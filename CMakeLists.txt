@@ -19,6 +19,16 @@ cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0091 NEW)
 cmake_policy(SET CMP0079 NEW)
 
+if(HEADLESS)
+    # no sound: no backend but None
+    set(QT OFF)
+    set(AUDIO4 OFF)
+    set(SNDIO OFF)
+    set(FAUDIO OFF)
+    set(RTMIDI OFF)
+    set(DISCORD OFF)
+endif()
+
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(CMAKE_C_STANDARD 11)
@@ -182,6 +192,7 @@ option(SDL2         "Use SDL2 instead of SDL3"                                  
 option(TIMING_TESTS "Build the headless CPU timing instruments and run them with ctest" OFF)
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
+option(HEADLESS     "Windowless build driven over a unix socket"                 OFF)
 
 if(DEV_BRANCH)
     add_compile_definitions(PC98_EXPERIMENTAL)
