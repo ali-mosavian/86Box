@@ -45,6 +45,14 @@ class Headless(unittest.TestCase):
         self.assertEqual(r.code, 7)
         self.assertEqual(r.debug, "hello from the guest\n")
 
+    def test_failed_launch_restores_autoexec(self) -> None:
+        """run_dos left its AUTOEXEC.BAT in the image when the emulator would not start."""
+        img = Path(args.vms) / "qb-486" / "c.img"
+        before = hl86.dos_get(img, "AUTOEXEC.BAT")
+        with self.assertRaises(hl86.Error):
+            hl86.run_dos("/usr/bin/false", img.parent, args.roms, EX / "hello.com")
+        self.assertEqual(hl86.dos_get(img, "AUTOEXEC.BAT"), before)
+
     @contextlib.contextmanager
     def hanging(self, com: str, vm_dir: str | Path = "qb-486") -> Iterator[hl86.Client]:
         """Boot the VM running one .COM that never exits; AUTOEXEC.BAT is restored afterwards."""
