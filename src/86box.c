@@ -137,6 +137,13 @@ int dump_on_exit        = 0; /* (O) dump regs on exit */
 int start_in_fullscreen = 0; /* (O) start in fullscreen */
 int start_fast_forward  = 0; /* (O) start in fast forward mode */
 int start_paused        = 0; /* (O) start paused */
+#ifdef USE_HL_CTL
+char hl_ctl_path[1024]; /* (O) --socket: the headless control socket */
+/* The headless frontend's spellings, so its tools launch either build. */
+#    define HL_ALIAS(arg, name) !strcasecmp(arg, name)
+#else
+#    define HL_ALIAS(arg, name) 0
+#endif
 #ifdef _WIN32
 int force_debug = 0; /* (O) force debug output */
 #endif
@@ -817,6 +824,9 @@ pc_show_usage(void)
 #endif
             "--fast-forward\t\t- start with fast forward enabled\n"
             "--paused\t\t\t- start with the machine paused\n"
+#ifdef USE_HL_CTL
+            "--socket path\t\t\t- serve the headless JSON control protocol on unix socket 'path'\n"
+#endif
             "-A or --assetpath path\t\t- set 'path' to be asset path\n"
 #ifdef SHOW_EXTRA_PARAMS
             "-C or --config path\t\t- set 'path' to be config file\n"
@@ -1029,7 +1039,7 @@ usage:
         } else if (!strcasecmp(argv[c], "--automation-insecure")) {
             automation_insecure = 1;
 #endif
-        } else if (!strcasecmp(argv[c], "--fast-forward")) {
+        } else if (!strcasecmp(argv[c], "--fast-forward") || HL_ALIAS(argv[c], "--unthrottled")) {
             start_fast_forward = 1;
         } else if (!strcasecmp(argv[c], "--paused")) {
             start_paused = 1;
@@ -1040,13 +1050,20 @@ usage:
                 goto usage;
 
             strcpy(log_path, argv[++c]);
-        } else if (!strcasecmp(argv[c], "--vmpath") || !strcasecmp(argv[c], "-P")) {
+#ifdef USE_HL_CTL
+        } else if (!strcasecmp(argv[c], "--socket")) {
+            if ((c + 1) == argc || strlen(argv[c + 1]) >= sizeof(hl_ctl_path))
+                goto usage;
+
+            strcpy(hl_ctl_path, argv[++c]);
+#endif
+        } else if (!strcasecmp(argv[c], "--vmpath") || !strcasecmp(argv[c], "-P") || HL_ALIAS(argv[c], "--vm")) {
             if ((c + 1) == argc)
                 goto usage;
 
             ppath = argv[++c];
             start_vmm = 0;
-        } else if (!strcasecmp(argv[c], "--rompath") || !strcasecmp(argv[c], "-R")) {
+        } else if (!strcasecmp(argv[c], "--rompath") || !strcasecmp(argv[c], "-R") || HL_ALIAS(argv[c], "--roms")) {
             if ((c + 1) == argc)
                 goto usage;
 

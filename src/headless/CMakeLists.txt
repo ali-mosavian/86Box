@@ -1,17 +1,29 @@
 #
 # 86Box headless frontend: no window, no audio; driven over a unix socket.
+# The Qt build takes only the control socket (CONTROL_SOCKET).
 #
 
-add_library(plat OBJECT
-    hl_main.c
-    hl_plat.c
-    hl_plat_unix.c
+set(HL_CONTROL_SOURCES
+    hl_run.c
     hl_ports.c
     hl_keys.c
     hl_video.c
     hl_ctl.c
     hl_prof.c
+)
+
+if(NOT HEADLESS)
+    add_library(hlctl OBJECT ${HL_CONTROL_SOURCES})
+    target_link_libraries(86Box hlctl)
+    return()
+endif()
+
+add_library(plat OBJECT
+    hl_main.c
+    hl_plat.c
+    hl_plat_unix.c
     hl_joystick.c
+    ${HL_CONTROL_SOURCES}
     ../unix/unix_netsocket.c
     ../unix/unix_dynld.c
 )

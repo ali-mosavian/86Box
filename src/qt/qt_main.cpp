@@ -66,6 +66,10 @@ extern "C" {
 #include <86box/renderdefs.h>
 }
 
+#ifdef USE_HL_CTL
+#    include "../headless/hl.h"
+#endif
+
 #ifdef Q_OS_WINDOWS
 #    include "qt_rendererstack.hpp"
 #    include "qt_winrawinputfilter.hpp"
@@ -461,7 +465,11 @@ main_thread_fn()
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
     plat_set_thread_name(nullptr, "main_thread");
+#ifdef USE_HL_CTL
+    runctl_thread_run_loop(hl_ctl_path[0] ? hl_run_pass : nullptr);
+#else
     runctl_thread_run_loop(nullptr);
+#endif
 
     cpu_thread_running = false;
     for (uint8_t i = 1; i < GFXCARD_MAX; i++) {
@@ -595,6 +603,15 @@ main(int argc, char *argv[])
     }
 
     pc_init_modules();
+
+#ifdef USE_HL_CTL
+    if (hl_ctl_path[0]) {
+        hl_video_init(0);
+        hl_run_init(plat_power_off, 0);
+        if (hl_ctl_open(hl_ctl_path))
+            return 1;
+    }
+#endif
 
     for (int i = 0; i < argc; i++) {
         if (!strcasecmp(argv[i], "--assume_copied_vm")) {
@@ -834,10 +851,21 @@ main(int argc, char *argv[])
     const auto ret = app.exec();
     runctl_request_stop();
     main_thread->join();
+#ifdef USE_HL_CTL
+    if (hl_ctl_path[0])
+        hl_ctl_announce_exit(hl_exit_code());
+#endif
     pc_close(nullptr);
     endblit();
 
     socket.close();
+#ifdef USE_HL_CTL
+    if (hl_ctl_path[0]) {
+        hl_ctl_close();
+        if (hl_quit_requested())
+            return hl_exit_code();
+    }
+#endif
     return ret;
 }
 

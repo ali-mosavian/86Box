@@ -67,6 +67,9 @@ extern "C" {
 #include <86box/network.h>
 #include <86box/machine_status.h>
 #include <86box/runctl.h>
+#ifdef USE_HL_CTL
+#    include "../headless/hl.h"
+#endif
 
 #ifdef Q_OS_WINDOWS
 #    include <86box/win.h>
@@ -102,12 +105,23 @@ ui_emu_status(int speed_percent)
 void
 ui_hard_reset_completed()
 {
+#ifdef USE_HL_CTL
+    /* The I/O map is rebuilt on every hard reset, so the control ports are re-added here. */
+    if (hl_ctl_path[0]) {
+        hl_ports_register();
+        hl_prof_reset();
+    }
+#endif
     emit main_window->hardResetCompleted();
 }
 
 extern "C" void
 qt_blit(int x, int y, int w, int h, int monitor_index)
 {
+#ifdef USE_HL_CTL
+    if (hl_ctl_path[0])
+        hl_video_capture(x, y, w, h, monitor_index);
+#endif
     main_window->blitToWidget(x, y, w, h, monitor_index);
 }
 

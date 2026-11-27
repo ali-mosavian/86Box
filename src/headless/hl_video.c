@@ -1,7 +1,7 @@
 /*
  * Frame capture and text-screen reading.
  *
- * The blit callback copies each frame into memory; nothing is drawn.
+ * Each blitted frame is copied into memory for screenshots.
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -27,10 +27,10 @@ static uint32_t       *frame;
 static int             frame_w;
 static int             frame_h;
 
-static void
-blit(int x, int y, int w, int h, int monitor_index)
+void
+hl_video_capture(int x, int y, int w, int h, int monitor_index)
 {
-    if (monitor_index == 0 && buffer32 && x >= 0 && y >= 0 && w > 0 && h > 0
+    if (frame && monitor_index == 0 && buffer32 && x >= 0 && y >= 0 && w > 0 && h > 0
         && w <= MAX_DIM && h <= MAX_DIM) {
         pthread_mutex_lock(&frame_lock);
         for (int row = 0; row < h; row++)
@@ -39,14 +39,21 @@ blit(int x, int y, int w, int h, int monitor_index)
         frame_h = h;
         pthread_mutex_unlock(&frame_lock);
     }
+}
+
+static void
+blit(int x, int y, int w, int h, int monitor_index)
+{
+    hl_video_capture(x, y, w, h, monitor_index);
     video_blit_complete_monitor(monitor_index);
 }
 
 void
-hl_video_init(void)
+hl_video_init(int own_blit)
 {
     frame = calloc((size_t) MAX_DIM * MAX_DIM, sizeof(uint32_t));
-    video_setblit(blit);
+    if (own_blit)
+        video_setblit(blit);
 }
 
 void

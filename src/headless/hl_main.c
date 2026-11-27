@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <86box/86box.h>
@@ -33,105 +32,16 @@ extern int exit_event;
 volatile int cpu_thread_run = 1;
 int          usb_activity;
 
-static volatile sig_atomic_t quit_flag;
-static volatile int          exit_code;
-static uint64_t              emu_ns;
-static unsigned              frame;
-
-uint64_t
-hl_now_ns(void)
-{
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t) ts.tv_sec * 1000000000ull + (uint64_t) ts.tv_nsec;
-}
-
 uint64_t
 plat_get_ns(void)
 {
     return hl_now_ns();
 }
 
-uint64_t
-hl_emu_ns(void)
-{
-    return emu_ns;
-}
-
-/* Safe from inside the CPU loop: the run ends at the next frame boundary. */
-void
-hl_request_quit(int code)
-{
-    if (!quit_flag) {
-        exit_code = code;
-        quit_flag = 1;
-    }
-    cycles -= 99999999;
-    runctl_request_stop();
-}
-
-int
-hl_quit_requested(void)
-{
-    return quit_flag;
-}
-
-int
-hl_exit_code(void)
-{
-    return exit_code;
-}
-
-int
-hl_paused(void)
-{
-    return runctl_paused();
-}
-
-/* Resume clears every reason the user's Resume may: a guest's ACPI sleep wakes. */
-void
-hl_set_paused(int p)
-{
-    if (p)
-        runctl_pause(RUN_PAUSE_USER);
-    else
-        runctl_resume((run_pause_t) RUN_PAUSE_USER_CLEARABLE);
-}
-
-int
-hl_unthrottled(void)
-{
-    return runctl_mode() == RUN_MODE_FAST;
-}
-
 static void
 on_signal(UNUSED(int sig))
 {
-    quit_flag = 1;
-}
-
-/* After every pass of the run loop: one quantum ran, or none (paused or early). */
-static void
-loop_pass(void)
-{
-    const uint64_t step_us = force_10ms ? 10000 : 1000;
-    static uint64_t done_us;
-    run_status_t    st;
-
-    if (quit_flag)
-        runctl_request_stop();
-
-    runctl_status(&st);
-    for (; done_us < st.emu_us; done_us += step_us) {
-        emu_ns += step_us * 1000;
-        hl_keys_step();
-        if ((++frame % (force_10ms ? 100 : 1000)) == 0)
-            pc_onesec();
-    }
-
-    if (!hl_unthrottled() || st.state != RUN_RUNNING || (frame % 4) == 0)
-        hl_ctl_poll(0);
+    hl_signal_quit();
 }
 
 static void
@@ -213,7 +123,8 @@ main(int argc, char **argv)
         return 6;
     }
     pc_init_modules();
-    hl_video_init();
+    hl_video_init(1);
+    hl_run_init(runctl_request_stop, 1);
     if (hl_ctl_open(sock))
         return 1;
 
@@ -224,10 +135,10 @@ main(int argc, char **argv)
     if (paused)
         runctl_pause(RUN_PAUSE_USER);
     runctl_thread_starting();
-    runctl_thread_run_loop(loop_pass);
+    runctl_thread_run_loop(hl_run_pass);
 
-    hl_ctl_announce_exit(exit_code);
+    hl_ctl_announce_exit(hl_exit_code());
     shutdown_emulator();
     hl_ctl_close();
-    return exit_code;
+    return hl_exit_code();
 }
