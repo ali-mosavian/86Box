@@ -16,6 +16,14 @@ ui_msgbox(int flags, char *message)
     return ui_msgbox_header(flags, NULL, message);
 }
 
+/* No event loop to keep alive: just wait for the work. */
+void
+ui_progress_wait(UNUSED(const char *message), int total, int (*poll)(void *arg), void *arg)
+{
+    while (poll(arg) < total)
+        plat_delay_ms(50);
+}
+
 int
 ui_msgbox_header(int flags, char *header, char *message)
 {
