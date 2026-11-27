@@ -253,9 +253,10 @@ def run_dos(
         dos_put(img, batfile, "AUTOEXEC.BAT", offset)
         sock = Path(tmp) / "s"
         debug, emu_ms = "", 0
-        proc = launch(binary, vm, roms, sock, unthrottled=unthrottled)
-        deadline = time.monotonic() + timeout
+        proc = None
         try:
+            proc = launch(binary, vm, roms, sock, unthrottled=unthrottled)
+            deadline = time.monotonic() + timeout
             with Client(sock, timeout=30.0) as c:
                 if profile_us:
                     c.profile_start(profile_us)
@@ -277,7 +278,8 @@ def run_dos(
                 proc.terminate()
             code = proc.wait(timeout=30)
         except BaseException:
-            proc.kill()
+            if proc:
+                proc.kill()
             raise
         finally:
             batfile.write_bytes(orig)
