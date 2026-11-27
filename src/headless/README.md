@@ -34,6 +34,13 @@ SIGTERM, SIGINT and the `quit` command shut down cleanly: disk images are
 synced and closed, the NVR and BIOS flash are written, the socket is removed.
 A global `86box_global.cfg` is written next to the binary.
 
+## Windowed build
+
+The Qt build (`CONTROL_SOCKET`, on by default outside Windows) serves the same
+protocol when started with `--socket PATH`, and accepts `--vm`, `--roms` and
+`--unthrottled`, so `hl86.py` launches either binary. The window stays
+interactive; commands run on the CPU thread between quanta, as here.
+
 ## Protocol
 
 One JSON object per line, one reply per request, `{"ok": true, ...}` or
@@ -128,3 +135,5 @@ python3 selftest.py --binary build/src/86Box-headless --roms ROMS --vms DIR
 ```
 
 `DIR` holds `qb-486`, `qb-p100` and `qb-ppro200`.
+`--windowed build-qt/src/86Box.app/Contents/MacOS/86Box` also checks the Qt
+build's socket.
