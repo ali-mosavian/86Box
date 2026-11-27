@@ -180,6 +180,7 @@ option(SDL2         "Use SDL2 instead of SDL3"                                  
 option(BUILD_TESTING "Build the unit test suite"                                  OFF)
 option(BUILD_BENCHMARKS "Build performance benchmarks"                            OFF)
 option(HEADLESS     "Windowless build driven over a unix socket"                 OFF)
+cmake_dependent_option(CONTROL_SOCKET "The headless control socket (--socket) in the Qt build" ON "QT;NOT WIN32;NOT HEADLESS" OFF)
 
 option(POWERVR_PCX_DEV "PowerVR PCX: developer/test settings in the device" OFF)
 option(ENABLE_VORTEX2_LOG "Enable Aureal Vortex 2 logging"                  OFF)

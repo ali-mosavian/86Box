@@ -1,6 +1,7 @@
-"""End-to-end checks for the headless build.
+"""End-to-end checks for the headless build, and for the Qt build's control socket.
 
-    python3 selftest.py --binary BUILD/src/86Box-headless --roms ROMS --vms DIR
+    python3 selftest.py --binary BUILD/src/86Box-headless --roms ROMS --vms DIR \
+        [--windowed BUILD-QT/src/86Box.app/Contents/MacOS/86Box]
 
 DIR holds qb-486, qb-p100 and qb-ppro200 (VM directories whose BIOS setup has
 been saved, so boot does not stop at the CMOS prompt).
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
 import shutil
 import signal
@@ -20,6 +22,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from unittest import mock
 
 import hl86
 
@@ -327,10 +330,45 @@ class Headless(unittest.TestCase):
             self.assertFalse(sock.exists())
 
 
+class Windowed(unittest.TestCase):
+    """The Qt build serves the headless protocol when started with --socket."""
+
+    def setUp(self) -> None:
+        if not args.windowed:
+            self.skipTest("--windowed not given")
+        env = mock.patch.dict(os.environ, {"QT_QPA_PLATFORM": "offscreen"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_guest_output_and_exit_code(self) -> None:
+        r = hl86.run_dos(args.windowed, Path(args.vms) / "qb-486", args.roms, EX / "hello.com")
+        self.assertEqual(r.code, 7)
+        self.assertEqual(r.debug, "hello from the guest\n")
+
+    def test_screenshot_is_the_displayed_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sock, png = Path(tmp) / "s", Path(tmp) / "f.png"
+            proc = hl86.launch(
+                args.windowed, Path(args.vms) / "qb-486", args.roms, sock, unthrottled=True
+            )
+            try:
+                with hl86.Client(sock) as c:
+                    c.wait_text(r"C:.>", 90)
+                    shot = c.screenshot(png)
+                    self.assertEqual((shot["width"], shot["height"]), (720, 400))
+                    self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+                    c.quit(3)
+                self.assertEqual(proc.wait(30), 3)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", required=True)
     ap.add_argument("--roms", required=True)
     ap.add_argument("--vms", required=True)
+    ap.add_argument("--windowed", help="a Qt build with CONTROL_SOCKET")
     args, rest = ap.parse_known_args()
     unittest.main(argv=[sys.argv[0], *rest])
