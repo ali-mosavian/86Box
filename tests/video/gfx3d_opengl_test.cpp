@@ -137,6 +137,32 @@ test_fill_of_one_of_two_copies_reaches_it(Renderer &gpu, Canvas &gl)
     assert(gl.vram == cpu.vram);
 }
 
+/* A fill cleared a copy kept across synchronize() without the memory written since, and drawing blended over
+   the stale pixels. */
+void
+test_fill_of_a_kept_copy_sees_memory_written_since(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State  st = Target();
+    DrawBoth(gpu, cpu, st, 40);
+    gpu.synchronize(); /* the copy stays, matching memory */
+    const uint32_t outside = 40 * kPitch + 40 * 4;
+    for (Canvas *c : { &gl, &cpu })
+        memset(&c->vram[outside], 0x30, 4);
+
+    DrawBoth(gpu, cpu, Target(kHeight * kPitch), 70); /* drawing waits again */
+    const Fill f = Square(0, 0xFF000000u);
+    assert(gpu.fill(f));
+    FillMemory(cpu.mem, f);
+
+    st.blend     = true;
+    st.blend_src = BlendFactor::One;
+    st.blend_dst = BlendFactor::One;
+    DrawBoth(gpu, cpu, st, 5);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
 } // namespace
 
 int
@@ -150,6 +176,7 @@ main(void)
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
         { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
+        { "fill_of_a_kept_copy_sees_memory_written_since", test_fill_of_a_kept_copy_sees_memory_written_since },
     };
     for (const auto &t : tests) {
         Canvas                    gl;

@@ -1503,6 +1503,10 @@ bool OpenGLRenderer::fill(const Fill& f)
         return false;
     flush();
     batch_ = false; /* the next draw binds its targets again */
+    if(color)
+        refresh(*color); /* memory may have changed under a kept copy */
+    else
+        refresh(*depth);
     gl_.Enable(GL_SCISSOR_TEST);
     gl_.Scissor(r.left, r.top, r.width(), r.height());
     if(color)
@@ -1794,8 +1798,7 @@ S* OpenGLRenderer::acquire(std::vector<std::unique_ptr<S>>& surfaces, const S& t
     S* s = Find(surfaces, target);
     if(s && s->valid.contains(clip))
     {
-        if(!s->dirty && s->checked != epoch_)
-            refresh(*s);
+        refresh(*s);
         s->used = epoch_;
         return s;
     }
@@ -1816,10 +1819,12 @@ S* OpenGLRenderer::acquire(std::vector<std::unique_ptr<S>>& surfaces, const S& t
     return s;
 }
 
-/* Uploads the rows video memory changed since the copy last matched it. */
+/* Uploads the rows video memory changed since a copy with nothing drawn last matched it. */
 template <class S>
 void OpenGLRenderer::refresh(S& s)
 {
+    if(s.dirty || s.checked == epoch_)
+        return;
     const Rect changed = Changed(mem_, s);
     if(!changed.empty())
     {
