@@ -1384,13 +1384,35 @@ graphics_stage:
 
 %ifdef TEST_PIO
 graphics_stage:
+%ifdef TEST_DVD_DMA
+    checkpoint 'j'
+%else
     checkpoint 'w'
+%endif
     call flat_pci_bars
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x2214], 0x140
     mov dword [fs:esi+0x7119b0], 0x1234
     mov dword [fs:esi+0x7119b4], 0x8201147c
+%ifdef TEST_DVD_DMA
+    mov dword [fs:esi+0x7147c0], 0x38
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001464
+    mov dword [fs:esi+0x7119a8], 0x1237
+    mov dword [fs:esi+0x7119ac], 0x82001465
+    mov dword [fs:esi+0x7119d0], 0x1238
+    mov dword [fs:esi+0x7119d4], 0x82001466
+    mov dword [fs:esi+0x714630], 0x3003
+    mov dword [fs:esi+0x714640], 0x3002
+    mov dword [fs:esi+0x714650], 0x3002
+    mov dword [fs:esi+0x714660], 0x3003
+    mov dword [fs:esi+0x714664], 0xfff
+    mov dword [fs:esi+0x714668], 0x2003
+%else
     mov dword [fs:esi+0x7147c0], 0x43
+%endif
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x2504], 3
     mov dword [fs:esi+0x3204], 15
@@ -1399,6 +1421,22 @@ graphics_stage:
     mov dword [fs:esi+0x400170], 0x10010000
     mov dword [fs:esi+0x400174], 0x02000000
     mov dword [fs:esi+0x400720], 1
+%ifdef TEST_DVD_DMA
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824180], 0x1235
+    mov dword [fs:esi+0x824184], 0x1236
+    mov dword [fs:esi+0x824188], 0x1237
+    mov dword [fs:esi+0x82418c], 0x1238
+    cmp dword [fs:esi+0x400164], 0x14630000
+    jne fail
+    cmp dword [fs:esi+0x400168], 0x14641465
+    jne fail
+    cmp dword [fs:esi+0x400668], 0x2000
+    jne fail
+    cmp dword [fs:esi+0x400694], 0xfff
+    jne fail
+%else
     cmp word [fs:esi+0x82e010], 20
     jb fail
     movzx ecx, word [fs:esi+0x82e010]
@@ -1417,6 +1455,7 @@ graphics_stage:
     add ecx, 8
     cmp word [fs:esi+0x824010], cx
     jne fail
+%endif
     ret
 %endif
 

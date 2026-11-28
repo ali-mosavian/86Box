@@ -67,7 +67,7 @@ typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     uint32_t current[4], context[4][8];
-    uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
+    uint32_t surface_offset[2], surface_base[6], surface_pitch[2], surface_limit[6];
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
@@ -202,19 +202,18 @@ nv4_graph_write_object(nv4_t *d, unsigned subchannel, unsigned field)
 }
 
 static int
-nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
+nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
     nv4_graph_t *graph = &d->graph;
     const unsigned dma_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
-    const unsigned expected = method == 0x184 ? 2 : 3;
     if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
         return 0;
     if (dma_class == 0x30)
         instance = 0;
 
-    const unsigned field = method == 0x180 ? 1 : 2;
+    const unsigned field = slot == 0 ? 1 : 2;
     uint32_t *context = &graph->context[field][subchannel];
-    if (method == 0x184) {
+    if (slot == 1) {
         const int m2mf_input = (graph->context[0][subchannel] & 0xff) == 0x39;
         *context = (m2mf_input ? 0 : *context & 0xffff0000) | instance;
     } else {
@@ -483,32 +482,40 @@ nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_
 }
 
 static int
+nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected, uint32_t instance)
+{
+    nv4_graph_t *graph = &d->graph;
+    const uint32_t offset_mask = 0x00fffff0;
+    const unsigned object = instance << 4;
+    const uint32_t flags = nv4_ramin_readl(d, object);
+    const unsigned dma_class = flags & 0xfff;
+    const uint32_t base = (nv4_ramin_readl(d, object + 8) & ~0xfffu) | (flags >> 20);
+    if (dma_class != 0x30 && dma_class != 0x3d && (!expected || dma_class != expected))
+        return 0;
+    if ((base & 31) || ((flags >> 16) & 3))
+        return 0;
+
+    const uint32_t limit = nv4_ramin_readl(d, object + 4);
+    graph->surface_base[surface] = base & offset_mask;
+    graph->surface_limit[surface] = (limit & offset_mask) | 0xf;
+    graph->context_valid &= ~(1u << surface);
+    if (dma_class == 0x30)
+        graph->surface_limit[surface] |= 0x80000000u;
+    else
+        graph->context_valid |= 1u << surface;
+    return 1;
+}
+
+static int
 nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
     const uint32_t offset_mask = 0x00fffff0;
     switch (method) {
         case 0x184:
-        case 0x188: {
-            const unsigned surface = method == 0x184 ? 1 : 0;
-            const uint32_t instance = data << 4;
-            const uint32_t flags = nv4_ramin_readl(d, instance);
-            const unsigned dma_class = flags & 0xfff;
-            const uint32_t base = (nv4_ramin_readl(d, instance + 8) & ~0xfffu) | (flags >> 20);
-            if (dma_class != 0x30 && dma_class != 0x3d && !(surface && dma_class == 2))
-                return 0;
-            if ((base & 31) || ((flags >> 16) & 3))
-                return 0;
-            const uint32_t limit = nv4_ramin_readl(d, instance + 4);
-            graph->surface_base[surface] = base & offset_mask;
-            graph->surface_limit[surface] = (limit & offset_mask) | 0xf;
-            graph->context_valid &= ~(1u << surface);
-            if (dma_class == 0x30)
-                graph->surface_limit[surface] |= 0x80000000u;
-            else
-                graph->context_valid |= 1u << surface;
-            return 1;
-        }
+            return nv4_graph_bind_surface(d, 1, 2, data);
+        case 0x188:
+            return nv4_graph_bind_surface(d, 0, 0, data);
         case 0x300: {
             static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd };
             if (!data || data >= sizeof(formats))
@@ -1027,10 +1034,22 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     graph->intr |= NV4_PGRAPH_NOTIFY;
                 graph->notify = 0;
             }
-        } else if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
-                   (class_id == 0x19 && method == 0x180) ||
-                   ((class_id == 0x4a || class_id == 0x60) && (method == 0x180 || method == 0x184))) {
-            if (!nv4_graph_bind_dma(d, subchannel, method, data))
+        } else if (method == 0x180 &&
+                   (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
+                    class_id == 0x4a || class_id == 0x60)) {
+            if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
+                return 0;
+        } else if (method == 0x184 && (class_id == 0x39 || class_id == 0x4a || class_id == 0x60)) {
+            if (!nv4_graph_bind_dma(d, subchannel, 1, 2, data))
+                return 0;
+        } else if (class_id == 0x39 && method == 0x188) {
+            if (!nv4_graph_bind_dma(d, subchannel, 2, 3, data))
+                return 0;
+        } else if (class_id == 0x38 && (method == 0x184 || method == 0x188)) {
+            if (!nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
+                return 0;
+        } else if (class_id == 0x38 && method == 0x18c) {
+            if (!nv4_graph_bind_surface(d, 4, 3, data))
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);
@@ -1370,6 +1389,10 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         return graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7];
     if (addr >= 0x160 && addr <= 0x16c)
         return graph->current[(addr - 0x160) >> 2];
+    if (addr >= 0x658 && addr < 0x670)
+        return graph->surface_base[(addr - 0x658) >> 2];
+    if (addr >= 0x684 && addr < 0x69c)
+        return graph->surface_limit[(addr - 0x684) >> 2];
     if (addr >= 0x900 && addr < 0xa00)
         return graph->color_pattern[(addr - 0x900) >> 2];
     switch (addr) {
@@ -1393,12 +1416,8 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x604: return graph->rop;
         case 0x640: return graph->surface_offset[0];
         case 0x644: return graph->surface_offset[1];
-        case 0x658: return graph->surface_base[0];
-        case 0x65c: return graph->surface_base[1];
         case 0x670: return graph->surface_pitch[0];
         case 0x674: return graph->surface_pitch[1];
-        case 0x684: return graph->surface_limit[0];
-        case 0x688: return graph->surface_limit[1];
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
         case 0x710: return graph->context_valid;
