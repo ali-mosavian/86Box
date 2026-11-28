@@ -18,6 +18,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_VBLANK_IRQ
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_PIO
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_GDI_SETUP
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_2D_SETUP
@@ -1377,6 +1379,44 @@ graphics_stage:
     jnz fail
     test byte [fs:esi+0x600100], 1
     jnz fail
+    ret
+%endif
+
+%ifdef TEST_PIO
+graphics_stage:
+    checkpoint 'w'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x2214], 0x140
+    mov dword [fs:esi+0x7119b0], 0x1234
+    mov dword [fs:esi+0x7119b4], 0x8201147c
+    mov dword [fs:esi+0x7147c0], 0x43
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x2504], 3
+    mov dword [fs:esi+0x3204], 15
+    mov dword [fs:esi+0x3200], 1
+    mov dword [fs:esi+0x2500], 1
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov dword [fs:esi+0x400174], 0x02000000
+    mov dword [fs:esi+0x400720], 1
+    cmp word [fs:esi+0x82e010], 20
+    jb fail
+    movzx ecx, word [fs:esi+0x82e010]
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824300], 0xcc
+    cmp dword [fs:esi+0x3204], 2
+    jne fail
+    sub ecx, 8
+    cmp word [fs:esi+0x82e010], cx
+    jne fail
+    cmp byte [fs:esi+0x400604], 0
+    jne fail
+    mov dword [fs:esi+0x3250], 1
+    cmp byte [fs:esi+0x400604], 0xcc
+    jne fail
+    add ecx, 8
+    cmp word [fs:esi+0x824010], cx
+    jne fail
     ret
 %endif
 
