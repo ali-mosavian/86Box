@@ -70,8 +70,8 @@ extern codegen_link_slot_t codegen_link_slots[BLOCK_SIZE][CODEGEN_LINK_SLOTS];
   records it held most recently before its current one. After a key
   mismatch the routine looks for the target there and, if it is found,
   swaps that record with the slot's and goes on with the same checks; the
-  slot always holds the target its exit last went to, so a set changes
-  nothing for an exit that matches the slot. Records are only ever made by
+  slot holds the target its exit last went to other than through the link
+  cache, so a set changes nothing for an exit that matches the slot. Records are only ever made by
   codegen_link_patch() and copied whole, and none of their fields depends on
   where they sit.*/
 #    define CODEGEN_LINK_SETS 16384
@@ -95,6 +95,16 @@ extern const uint8_t codegen_link_set_mtf[6][4];
 extern uint16_t codegen_link_site_set[BLOCK_SIZE * CODEGEN_LINK_SLOTS];
 #endif
 
+#ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
+/*A copy of every record codegen_link_patch() makes, at the hash of its
+  target's cs + pc, tried after the slot and its set: an exit with more
+  targets than those hold (a switch's jump, a return) still links. The
+  routine reads a record here in place; none is copied back to a slot.*/
+#    define CODEGEN_LINK_CACHE            1024
+#    define CODEGEN_LINK_CACHE_HASH(virt) (((virt) + ((virt) >> 10)) & (CODEGEN_LINK_CACHE - 1))
+extern codegen_link_slot_t codegen_link_cache[CODEGEN_LINK_CACHE];
+#endif
+
 /*Byte offset of the link entry from &block->data[BLOCK_START]: the first
   instruction after the prologue's register saves.*/
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -106,6 +116,10 @@ extern uint16_t codegen_link_site_set[BLOCK_SIZE * CODEGEN_LINK_SLOTS];
 /*Six pushes and the frame*/
 #    define CODEGEN_LINK_ENTRY_OFFSET 14
 #endif
+
+/*Exits the link routine sent back to the C loop, counted as each one is
+  patched.*/
+extern uint64_t codegen_link_misses;
 
 /*Fill a slot of the pair the previous block returned, for the block about
   to run at cs:pc from physical address phys. Does nothing if the block or

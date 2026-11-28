@@ -452,10 +452,17 @@ link_set_keep(codegen_link_slot_t *slot)
 }
 #    endif
 
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
+codegen_link_slot_t codegen_link_cache[CODEGEN_LINK_CACHE] __attribute__((aligned(64)));
+#    endif
+
 void
 codegen_link_reset(void)
 {
     memset(codegen_link_slots, 0, sizeof(codegen_link_slots));
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
+    memset(codegen_link_cache, 0, sizeof(codegen_link_cache));
+#    endif
 #    ifdef CODEGEN_BACKEND_HAS_LINK_SETS
     link_sets_reset();
 #    endif
@@ -490,6 +497,8 @@ link_slots_clear(codeblock_t *block)
     memset(codegen_link_slots[get_block_nr(block)], 0, sizeof(codegen_link_slots[0]));
 }
 
+uint64_t codegen_link_misses = 0;
+
 void
 codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
 {
@@ -501,6 +510,7 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     uintptr_t            xlat_val = 0;
     codegen_link_slot_t *slot;
 
+    codegen_link_misses++;
     /*Only a compiled block the hash already points to.*/
     if ((block->flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) != CODEBLOCK_WAS_RECOMPILED)
         return;
@@ -558,6 +568,9 @@ codegen_link_patch(codegen_link_slot_t *from, codeblock_t *block, uint32_t phys)
     slot->page_mask  = block->page_mask;
     slot->dirty_mask = block->dirty_mask;
     slot->entry      = &block->data[BLOCK_START + CODEGEN_LINK_ENTRY_OFFSET];
+#    ifdef CODEGEN_BACKEND_HAS_LINK_CACHE
+    codegen_link_cache[CODEGEN_LINK_CACHE_HASH(virt)] = *slot;
+#    endif
 }
 #else
 const int codegen_has_block_link = 0;

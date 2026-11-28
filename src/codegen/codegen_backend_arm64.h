@@ -73,6 +73,8 @@ void codegen_lazy_stubs_emit(codeblock_t *block);
 /* A slot whose target changes keeps the targets it held before in a set,
    tried after a key mismatch (codegen_link.h). */
 #    define CODEGEN_BACKEND_HAS_LINK_SETS
+/* After those, a record by target, shared by every exit (codegen_link.h). */
+#    define CODEGEN_BACKEND_HAS_LINK_CACHE
 /* A block whose bytes writes do not track (CODEBLOCK_CHECKED) starts with a
    compare of those bytes with memory, which every entry, the dispatcher's
    and a link's, goes through (codegen_entry_check). A backend without it

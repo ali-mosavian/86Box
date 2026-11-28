@@ -2330,13 +2330,16 @@ _Static_assert(offsetof(codegen_link_slot_t, set) == 86 && offsetof(codegen_link
 
   The new slot record is stored in pairs where the routine loads pairs, so
   each of the routine's loads reads from one store.*/
+_Static_assert(sizeof(codegen_link_slot_t) == 104, "a cache record's offset is its number times 13 times 8");
 static void
 build_link_set_routine(codeblock_t *block)
 {
-    static const void *const set_globals[] = { codegen_link_sets, codegen_link_set_mtf };
+    static const void *const set_globals[] = { codegen_link_sets, codegen_link_set_mtf, codegen_link_cache };
     uint8_t                 *start_data;
     uint32_t                *no_set;
     uint32_t                *no_entry;
+    uint32_t                *cache_miss;
+    uint8_t                 *cache;
     uint8_t                 *miss_dest;
     uint8_t                 *rout;
 
@@ -2421,6 +2424,21 @@ build_link_set_routine(codeblock_t *block)
     host_arm64_MOVX_REG(block, REG_X1, REG_X0, 0);
     host_arm64_B(block, link_set_return);
 
+    /*No set, or the key is not in it: the cache's record for W2 = cs + pc,
+      used where it lies. X1 = it, X15 = its entry*/
+    cache = &block_write_data[block_pos];
+    host_arm64_ADD_REG_LSR(block, REG_W3, REG_W2, REG_W2, 10);
+    host_arm64_AND_IMM(block, REG_W3, REG_W3, CODEGEN_LINK_CACHE - 1);
+    host_arm64_ADD_REG(block, REG_W6, REG_W3, REG_W3, 1);
+    host_arm64_ADD_REG(block, REG_W3, REG_W3, REG_W6, 2);
+    host_arm64_MOV_REG(block, REG_W3, REG_W3, 3);
+    link_addr_exact(block, REG_X5, codegen_link_cache);
+    host_arm64_ADDX_REG_UXTW(block, REG_X1, REG_X5, REG_W3);
+    host_arm64_LDP_IMM_X(block, REG_X6, REG_X15, REG_X1, LINK_SLOT(exit_pc));
+    host_arm64_CMPX_REG(block, REG_X6, REG_X4);
+    cache_miss = host_arm64_BNE_SHORT_(block);
+    host_arm64_B(block, link_set_return);
+
     miss_dest = &block_write_data[block_pos];
     host_arm64_B(block, codegen_link_miss_rout);
 
@@ -2429,8 +2447,9 @@ build_link_set_routine(codeblock_t *block)
 
     if (block_write_data != start_data)
         fatal("build_link_set_routine - routine does not fit in one allocator block\n");
-    host_arm64_short_branch_set_offset(no_set, miss_dest);
-    host_arm64_short_branch_set_offset(no_entry, miss_dest);
+    host_arm64_short_branch_set_offset(no_set, cache);
+    host_arm64_short_branch_set_offset(no_entry, cache);
+    host_arm64_short_branch_set_offset(cache_miss, miss_dest);
     host_arm64_branch_set_offset(link_set_branch, rout);
 }
 #    endif
