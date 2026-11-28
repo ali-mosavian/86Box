@@ -288,9 +288,107 @@ lazy_stub_hash(const lazy_stub_t *stub)
     return (uint32_t) (h >> (64 - LAZY_STUB_HASH_BITS));
 }
 
+/*A load's way to its routine (codegen_mem_load_inline): the branch to it, where
+  the block goes on, the routine and the abort exit's charge and lazy stub
+  (lazy_stubs[], or -1)*/
+typedef struct mem_stub_t {
+    uint32_t *patch;
+    void     *resume;
+    void     *routine;
+    int       add;
+    int       lazy;
+} mem_stub_t;
+
+#    define MEM_STUBS_MAX 256
+static mem_stub_t mem_stubs[MEM_STUBS_MAX];
+static int        nr_mem_stubs;
+
+/*The routine's own fast path in the block: X0 = address in, W0 = data out.
+  A page readlookup2[] does not map, or an address not aligned to size, goes
+  to a stub after the block that calls the routine and leaves through the
+  abort exit as the call did. Returns 0 if out of stubs, having emitted
+  nothing*/
+static int
+codegen_mem_load_inline(codeblock_t *block, uop_t *uop, int size, void *routine)
+{
+    mem_stub_t *stub;
+
+    if (nr_mem_stubs == MEM_STUBS_MAX)
+        return 0;
+    stub = &mem_stubs[nr_mem_stubs++];
+    codegen_alloc(block, 48);
+    host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
+    if (host_arm64_ADRP_in_range((uintptr_t) readlookup2)) {
+        host_arm64_ADRP(block, REG_X2, (uintptr_t) readlookup2);
+        host_arm64_ADDX_IMM(block, REG_X2, REG_X2, (uintptr_t) readlookup2 & 0xfff);
+    } else
+        host_arm64_MOVX_IMM(block, REG_X2, (uint64_t) readlookup2);
+    host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
+    if (size > 1) {
+        /*Z if misaligned, else if the entry is -1*/
+        host_arm64_TST_IMM(block, REG_W0, size - 1);
+        host_arm64_CCMNX_IMM_EQ(block, REG_X1, 1, 4);
+    } else
+        host_arm64_CMPX_IMM(block, REG_X1, -1);
+    stub->patch = host_arm64_BEQ_(block);
+    if (size == 1)
+        host_arm64_LDRB_REG(block, REG_W0, REG_W1, REG_W0);
+    else if (size == 2)
+        host_arm64_LDRH_REG(block, REG_W0, REG_W1, REG_W0);
+    else
+        host_arm64_LDR_REG(block, REG_W0, REG_W1, REG_W0);
+    stub->resume  = &block_write_data[block_pos];
+    stub->routine = routine;
+    stub->add     = uop->imm_data2;
+    stub->lazy    = -1;
+    if (codegen_lazy_site && codegen_lazy_site->nr) {
+        stub->lazy = nr_lazy_stubs;
+        codegen_lazy_exit(uop, NULL, codegen_exit_rout);
+    }
+    return 1;
+}
+
+static void codegen_exit_CBNZ(codeblock_t *block, uop_t *uop, int reg, void *route);
+
+/*W0 = the load at X0 through routine, or the abort exit*/
+static void
+codegen_mem_load(codeblock_t *block, uop_t *uop, int size, void *routine)
+{
+    if (!codegen_mem_load_inline(block, uop, size, routine)) {
+        host_arm64_call(block, routine);
+        codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
+    }
+}
+
+static void
+codegen_mem_stubs_emit(codeblock_t *block)
+{
+    for (int i = 0; i < nr_mem_stubs; i++) {
+        mem_stub_t *stub = &mem_stubs[i];
+        void       *dest = codegen_exit_dest(codegen_exit_rout, stub->add);
+
+        codegen_alloc(block, 16 + EXIT_ARM_SIZE);
+        host_arm64_branch_set_offset(stub->patch, &block_write_data[block_pos]);
+        host_arm64_call(block, stub->routine);
+        if (stub->lazy >= 0)
+            lazy_stubs[stub->lazy].patch = host_arm64_CBNZ_(block, REG_X1);
+        else if (dest)
+            host_arm64_CBNZ(block, REG_X1, (uintptr_t) dest);
+        else {
+            uint32_t *skip = host_arm64_CBZ_SHORT_(block, REG_X1);
+
+            codegen_exit_arm(block, stub->add, codegen_exit_rout);
+            host_arm64_short_branch_set_offset(skip, &block_write_data[block_pos]);
+        }
+        host_arm64_jump(block, (uintptr_t) stub->resume);
+    }
+    nr_mem_stubs = 0;
+}
+
 void
 codegen_lazy_stubs_emit(codeblock_t *block)
 {
+    codegen_mem_stubs_emit(block);
     /*The first stub of each set of equal ones, chained by hash: a later
       stub equal to it takes its code*/
     int16_t first[1 << LAZY_STUB_HASH_BITS];
@@ -1516,15 +1614,14 @@ codegen_MEM_LOAD_ABS(codeblock_t *block, uop_t *uop)
     int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real);
 
     host_arm64_ADD_IMM(block, REG_X0, seg_reg, uop->imm_data);
-    if (REG_IS_B(dest_size) || REG_IS_BH(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_byte);
-    } else if (REG_IS_W(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_word);
-    } else if (REG_IS_L(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_long);
-    } else
+    if (REG_IS_B(dest_size) || REG_IS_BH(dest_size))
+        codegen_mem_load(block, uop, 1, codegen_mem_load_byte);
+    else if (REG_IS_W(dest_size))
+        codegen_mem_load(block, uop, 2, codegen_mem_load_word);
+    else if (REG_IS_L(dest_size))
+        codegen_mem_load(block, uop, 4, codegen_mem_load_long);
+    else
         fatal("MEM_LOAD_ABS - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_B(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 8);
     } else if (REG_IS_BH(dest_size)) {
@@ -1576,16 +1673,16 @@ codegen_MEM_LOAD_REG(codeblock_t *block, uop_t *uop)
     if (uop->is_a16)
         host_arm64_AND_IMM(block, REG_X0, REG_X0, 0xffff);
     if (REG_IS_B(dest_size) || REG_IS_BH(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_byte);
+        codegen_mem_load(block, uop, 1, codegen_mem_load_byte);
     } else if (REG_IS_W(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_word);
+        codegen_mem_load(block, uop, 2, codegen_mem_load_word);
     } else if (REG_IS_L(dest_size)) {
-        host_arm64_call(block, codegen_mem_load_long);
+        codegen_mem_load(block, uop, 4, codegen_mem_load_long);
     } else if (REG_IS_Q(dest_size)) {
         host_arm64_call(block, codegen_mem_load_quad);
+        codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     } else
         fatal("MEM_LOAD_REG - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_B(dest_size)) {
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 8);
     } else if (REG_IS_BH(dest_size)) {
