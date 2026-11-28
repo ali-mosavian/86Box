@@ -90,7 +90,8 @@ DescribeCursor(const Card &card, const uint32_t *palette)
 {
     const uint32_t posn = card.reg(CUR_HORZ_VERT_POSN);
     const uint32_t off  = card.reg(CUR_HORZ_VERT_OFF);
-    const bool     lut  = DescribeDisplay(card).bpp <= 8;
+    /* an integrated DAC takes the RGB fields in every mode; CUR_CLRn_8 only drives the feature connector */
+    const bool     lut  = !card.chip().hasIntegratedDac() && DescribeDisplay(card).bpp <= 8;
     Cursor         c;
 
     c.enabled  = (card.reg(GEN_TEST_CNTL) & GEN_CUR_EN) != 0;
