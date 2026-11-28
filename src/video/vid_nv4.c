@@ -163,6 +163,29 @@ nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
 }
 
 static int
+nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
+{
+    nv4_graph_t *graph = &d->graph;
+    const unsigned dma_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    const unsigned expected = method == 0x184 ? 2 : 3;
+    if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
+        return 0;
+    if (dma_class == 0x30)
+        instance = 0;
+
+    const unsigned field = method == 0x180 ? 1 : 2;
+    uint32_t *context = &graph->context[field][subchannel];
+    if (method == 0x184)
+        *context = instance;
+    else
+        *context = (*context & 0xffff) | (instance << 16);
+
+    const uint32_t object = (graph->context[3][subchannel] << 4) + field * 4;
+    nv4_vram_writel(d, nv4_ramin_address(d, object), *context);
+    return 1;
+}
+
+static int
 nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
@@ -242,9 +265,14 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         graph->context[1][subchannel] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
         graph->context[2][subchannel] = nv4_ramin_readl(d, instance + 8);
         graph->context[3][subchannel] = data & 0xffff;
-    } else if ((graph->context[0][subchannel] & 0xff) != 0x42 ||
-               !nv4_graph_surface_method(d, method, data)) {
-        return 0;
+    } else {
+        const unsigned class_id = graph->context[0][subchannel] & 0xff;
+        if (class_id == 0x39 && method >= 0x180 && method <= 0x188) {
+            if (!nv4_graph_bind_dma(d, subchannel, method, data))
+                return 0;
+        } else if (class_id != 0x42 || !nv4_graph_surface_method(d, method, data)) {
+            return 0;
+        }
     }
     for (unsigned field = 0; field < 4; field++)
         graph->current[field] = graph->context[field][subchannel];

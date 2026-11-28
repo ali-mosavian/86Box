@@ -32,6 +32,18 @@ org 0x7c00
 %define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
+%elifdef TEST_M2MF_BIND
+    checkpoint 'Z'
+    mov ax, 0x0201
+    mov bx, test_m2mf_bind
+    mov cx, 2
+    xor dh, dh
+    int 0x13
+    jc fail
+    call test_m2mf_bind
+%define OMIT_PARTITION 1
+%define TEST_FLAT_PCI 1
+%define TEST_FIFO_SETUP 1
 %elifdef TEST_GRAPH_CONTEXT
     call test_graph_context
 %define OMIT_PARTITION 1
@@ -531,3 +543,47 @@ dd 63, 16 * 16 * 63 - 63
 %endif
 times 510-($-$$) db 0
 dw 0xaa55
+%ifdef TEST_M2MF_BIND
+test_m2mf_bind:
+    checkpoint 'N'
+    call flat_pci_bars
+    lea edi, [esi+0x710000]
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:edi+0xc8], 0x900b
+    mov dword [fs:edi+0xcc], 0x80011478
+    mov dword [fs:edi+0x80], 0x9002
+    mov dword [fs:edi+0x84], 0x80001463
+    mov dword [fs:edi+0xd0], 0x9008
+    mov dword [fs:edi+0xd4], 0x8000146f
+    mov dword [fs:edi+0xa0], 0x9006
+    mov dword [fs:edi+0xa4], 0x8000146b
+    mov dword [fs:edi+0x4780], 0x39
+    mov dword [fs:edi+0x4630], 0x05021003
+    mov dword [fs:edi+0x4634], 0x1f
+    mov dword [fs:edi+0x46f0], 0x3002
+    mov dword [fs:edi+0x46b0], 0x21003
+
+    mov word [0x9000], 0xc000
+    mov word [0x9002], 4
+    mov word [0x9004], 0x900b
+    mov word [0x9008], 0xc180
+    mov word [0x900a], 12
+    mov word [0x900c], 0x9002
+    mov word [0x9010], 0x9008
+    mov word [0x9014], 0x9006
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 24
+    cmp word [fs:edi+0x70], 16
+    jne fail
+    cmp dword [fs:esi+0x400164], 0x14630000
+    jne fail
+    cmp dword [fs:esi+0x400168], 0x146b146f
+    jne fail
+    cmp dword [fs:esi+0x714788], 0x146b146f
+    jne fail
+    ret
+%endif
