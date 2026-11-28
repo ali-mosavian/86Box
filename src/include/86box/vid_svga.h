@@ -416,6 +416,9 @@ extern void svga_vert_int_crtc_write(svga_t *svga);
 extern int  svga_vert_int_active(const svga_t *svga);
 extern void svga_close(svga_t *svga);
 
+extern void    svga_crtc_write(svga_t *svga, uint8_t val);
+extern uint8_t svga_crtc_read(const svga_t *svga);
+
 uint8_t  svga_read(uint32_t addr, void *priv);
 uint16_t svga_readw(uint32_t addr, void *priv);
 uint32_t svga_readl(uint32_t addr, void *priv);

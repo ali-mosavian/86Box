@@ -793,6 +793,48 @@ svga_vert_int_active(const svga_t *svga)
     return svga->vert_int && !(svga->crtc[0x11] & 0x20);
 }
 
+/* The standard VGA CRTC data port at the register svga->crtcreg selects. CR11 bit 7 protects 00h-07h,
+   except the line compare bit of CR07. */
+void
+svga_crtc_write(svga_t *svga, uint8_t val)
+{
+    uint8_t old;
+
+    if (svga->crtcreg & 0x20)
+        return;
+    if ((svga->crtcreg < 7) && (svga->crtc[0x11] & 0x80))
+        return;
+    if ((svga->crtcreg == 7) && (svga->crtc[0x11] & 0x80))
+        val = (svga->crtc[7] & ~0x10) | (val & 0x10);
+    old                       = svga->crtc[svga->crtcreg];
+    svga->crtc[svga->crtcreg] = val;
+    if ((old == val) || ((svga->crtcreg >= 0xe) && (svga->crtcreg <= 0x10)))
+        return;
+    if ((svga->crtcreg == 0xc) || (svga->crtcreg == 0xd)) {
+        svga->fullchange    = 3;
+        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+    } else {
+        svga->fullchange = svga->monitor->mon_changeframecount;
+        svga_recalctimings(svga);
+    }
+}
+
+uint8_t
+svga_crtc_read(const svga_t *svga)
+{
+    switch (svga->crtcreg) {
+        case 0x00 ... 0x1f:
+            return svga->crtc[svga->crtcreg];
+        case 0x22:
+            return svga->latch.b[svga->gdcreg[0x04] & 0x03];
+        case 0x24:
+            /* TODO: Palette Address Source in bit 2. */
+            return (svga->attrff & 0x01) | ((svga->attraddr & 0x1f) << 3);
+        default:
+            return 0xff;
+    }
+}
+
 void
 svga_recalctimings(svga_t *svga)
 {
