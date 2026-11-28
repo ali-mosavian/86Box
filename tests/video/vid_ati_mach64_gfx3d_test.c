@@ -1,7 +1,8 @@
 /* Regressions for how the Gfx3D Rage Pro device drives the SVGA core: dropped CRTC port writes left the
    card without a picture, a frame-start hook that never ran left 3D drawing out of video memory, and VGA
    address remapping scrambled the accelerator display; 4 MB by default was too little for 32 bpp games. VGA
-   modes ran at a fixed 25 or 28 MHz whatever the PLL's VCLK0-3 held. */
+   modes ran at a fixed 25 or 28 MHz whatever the PLL's VCLK0-3 held. Sparse I/O stayed decoded beside block
+   I/O, over COM4's 2ECh-2EFh. */
 #undef NDEBUG
 #include <assert.h>
 #include "../../src/video/vid_ati_mach64_gfx3d.c"
@@ -14,6 +15,7 @@ monitor_t test_monitor = { .mon_changeframecount = 2 };
 static char             card_storage;
 static mach64_display_t display;
 static int              scan_out_syncs;
+static int              com4_handlers; /* decoders installed at 2ECh */
 static uint8_t          crtc_written = 0xff;
 static uint8_t          crtc_written_index = 0xff;
 
@@ -21,7 +23,7 @@ static uint8_t          crtc_written_index = 0xff;
 mach64_card_t *mach64_card_create(UNUSED(mach64_model_t model), UNUSED(const mach64_card_host_t *host), UNUSED(int gpu)) { return (mach64_card_t *) &card_storage; }
 void mach64_card_close(UNUSED(mach64_card_t *card)) { }
 void mach64_card_reset(UNUSED(mach64_card_t *card), UNUSED(uint8_t *vram), UNUSED(uint32_t size)) { }
-void mach64_card_chip(UNUSED(const mach64_card_t *card), mach64_chip_t *chip) { memset(chip, 0, sizeof(*chip)); }
+void mach64_card_chip(UNUSED(const mach64_card_t *card), mach64_chip_t *chip) { memset(chip, 0, sizeof(*chip)); chip->has_sparse_io = chip->has_block_io = 1; }
 void mach64_card_display(UNUSED(const mach64_card_t *card), mach64_display_t *d) { *d = display; }
 void mach64_card_decoding(UNUSED(const mach64_card_t *card), mach64_decoding_t *d) { memset(d, 0, sizeof(*d)); }
 void mach64_card_cursor(UNUSED(mach64_card_t *card), mach64_cursor_t *c) { memset(c, 0, sizeof(*c)); }
@@ -111,16 +113,16 @@ void mem_mapping_set_handler(UNUSED(mem_mapping_t *map),
 void mem_mapping_set_p(UNUSED(mem_mapping_t *map), UNUSED(void *priv)) { }
 void mem_mapping_set_addr(UNUSED(mem_mapping_t *map), UNUSED(uint32_t base), UNUSED(uint32_t size)) { }
 void mem_mapping_disable(UNUSED(mem_mapping_t *map)) { }
-void io_sethandler(UNUSED(uint16_t base), UNUSED(uint16_t size),
+void io_sethandler(uint16_t base, UNUSED(uint16_t size),
                    UNUSED(uint8_t (*inb)(uint16_t port, void *priv)), UNUSED(uint16_t (*inw)(uint16_t port, void *priv)),
                    UNUSED(uint32_t (*inl)(uint16_t port, void *priv)), UNUSED(void (*outb)(uint16_t port, uint8_t val, void *priv)),
                    UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)), UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)),
-                   UNUSED(void *priv)) { }
-void io_removehandler(UNUSED(uint16_t base), UNUSED(uint16_t size),
+                   UNUSED(void *priv)) { com4_handlers += base == 0x2ec; }
+void io_removehandler(uint16_t base, UNUSED(uint16_t size),
                       UNUSED(uint8_t (*inb)(uint16_t port, void *priv)), UNUSED(uint16_t (*inw)(uint16_t port, void *priv)),
                       UNUSED(uint32_t (*inl)(uint16_t port, void *priv)), UNUSED(void (*outb)(uint16_t port, uint8_t val, void *priv)),
                       UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)), UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)),
-                      UNUSED(void *priv)) { }
+                      UNUSED(void *priv)) { com4_handlers -= base == 0x2ec; }
 void pci_add_card(UNUSED(uint8_t add_type), UNUSED(uint8_t (*read)(int func, int addr, int len, void *priv)),
                   UNUSED(void (*write)(int func, int addr, int len, uint8_t val, void *priv)), UNUSED(void *priv), UNUSED(uint8_t *slot)) { }
 void pci_irq(UNUSED(uint8_t slot), UNUSED(uint8_t pci_int), UNUSED(int level), UNUSED(int set), UNUSED(uint8_t *irq_state)) { }
@@ -228,6 +230,21 @@ test_vga_mode_clock_comes_from_the_pll(void)
     mach64_gfx3d_close(dev);
 }
 
+/* PCI 40h bit 2 picks block I/O instead of the sparse ports, not as well. */
+static void
+test_block_io_turns_the_sparse_ports_off(void)
+{
+    com4_handlers       = 0;
+    mach64_gfx3d_t *dev = make_device(); /* block I/O on, as the strap leaves it */
+
+    assert(com4_handlers == 0);
+    mach64_gfx3d_pci_write(0, PCI_USER_CONFIG, 1, 0x00, dev);
+    assert(com4_handlers == 1);
+    mach64_gfx3d_pci_write(0, PCI_USER_CONFIG, 1, USER_CONFIG_BLOCK_IO, dev);
+    assert(com4_handlers == 0);
+    mach64_gfx3d_close(dev);
+}
+
 int
 main(void)
 {
@@ -236,6 +253,7 @@ main(void)
     test_accelerator_display_scans_linearly();
     test_default_memory_fits_a_32bpp_game();
     test_vga_mode_clock_comes_from_the_pll();
+    test_block_io_turns_the_sparse_ports_off();
     puts("Mach64 Gfx3D device: all checks passed");
     return 0;
 }

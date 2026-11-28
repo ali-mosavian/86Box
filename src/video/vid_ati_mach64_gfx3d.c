@@ -614,10 +614,10 @@ mach64_gfx3d_update_mappings(mach64_gfx3d_t *dev)
         mem_mapping_disable(&dev->bios_rom.mapping);
 
     if (command & PCI_COMMAND_IO) {
-        if (dev->chip.has_sparse_io && ((user & 3) < 3))
-            sparse = sparse_bases[user & 3];
         if (dev->chip.has_block_io && (user & USER_CONFIG_BLOCK_IO))
             block = dev->block_io_base;
+        else if (dev->chip.has_sparse_io && ((user & 3) < 3))
+            sparse = sparse_bases[user & 3];
     }
     mach64_gfx3d_io_set(dev, sparse, block);
 }
