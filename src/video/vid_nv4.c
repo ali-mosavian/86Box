@@ -54,7 +54,8 @@ typedef struct {
     uint32_t current[4], context[4][8];
     uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
     uint32_t surface_format, context_valid;
-    uint32_t clip_min[2], clip_max[2];
+    uint32_t clip_min[2], clip_max[2], vertex_valid;
+    uint32_t pattern_color[2], pattern_config, context_format;
     int32_t clip_vertex[2];
 } nv4_graph_t;
 
@@ -75,6 +76,7 @@ typedef struct {
     double ptimer_fraction;
     int trace;
     unsigned trace_reads;
+    int trace_method_blocked;
     void *ddc_gpio, *ddc;
     nv4_fifo_t fifo;
     nv4_graph_t graph;
@@ -165,6 +167,14 @@ nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
     return 0;
 }
 
+static void
+nv4_graph_write_object(nv4_t *d, unsigned subchannel, unsigned field)
+{
+    const nv4_graph_t *graph = &d->graph;
+    const uint32_t object = ((graph->context[3][subchannel] & 0xffff) << 4) + field * 4;
+    nv4_vram_writel(d, nv4_ramin_address(d, object), graph->context[field][subchannel]);
+}
+
 static int
 nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
 {
@@ -183,8 +193,7 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t inst
     else
         *context = (*context & 0xffff) | (instance << 16);
 
-    const uint32_t object = (graph->context[3][subchannel] << 4) + field * 4;
-    nv4_vram_writel(d, nv4_ramin_address(d, object), *context);
+    nv4_graph_write_object(d, subchannel, field);
     return 1;
 }
 
@@ -237,11 +246,54 @@ nv4_graph_set_clip(nv4_graph_t *graph, unsigned method, uint32_t data)
         graph->clip_max[axis] = graph->clip_vertex[axis] & 0x3ffff;
     }
     if (extent) {
-        if (!(graph->context_valid & 0x10000000u))
-            graph->context_valid |= 0x40000000u;
-        graph->context_valid &= ~0x10000000u;
+        const uint32_t max_without_origin = (graph->vertex_valid & 0x10000000u) ? 0 : 0x40000000u;
+        graph->vertex_valid = (graph->vertex_valid & ~0x50000000u) | max_without_origin;
     } else {
-        graph->context_valid = (graph->context_valid & ~0x40080000u) | 0x10000000u;
+        graph->vertex_valid = (graph->vertex_valid & ~0x40080000u) | 0x10000000u;
+    }
+}
+
+static int
+nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    uint32_t *context = &graph->context[1][subchannel];
+    switch (method) {
+        case 0x300: {
+            static const uint8_t formats[] = { 0, 0xb, 8, 0xd };
+            if (!data || data >= sizeof(formats))
+                return 0;
+            const uint32_t format = formats[data];
+            *context = (*context & ~0x3f00u) | (format << 8);
+            graph->context_format = (graph->context_format & ~0x003f3f00u) | (format * 0x10100u);
+            graph->context_valid |= 0x100000;
+            nv4_graph_write_object(d, subchannel, 1);
+            return 1;
+        }
+        case 0x304:
+            if (data != 1 && data != 2)
+                return 0;
+            *context = (*context & ~3u) | data;
+            graph->context_valid |= 0x200000;
+            nv4_graph_write_object(d, subchannel, 1);
+            return 1;
+        case 0x308:
+            if (data > 2)
+                return 0;
+            graph->pattern_config = (graph->pattern_config & ~3u) | data;
+            return 1;
+        case 0x30c:
+            if (data != 1 && data != 2)
+                return 0;
+            graph->pattern_config = (graph->pattern_config & ~0x10u) | ((data - 1) << 4);
+            graph->context_valid |= 0x400000;
+            return 1;
+        case 0x310:
+        case 0x314:
+            graph->pattern_color[(method - 0x310) >> 2] = data;
+            return 1;
+        default:
+            return 0;
     }
 }
 
@@ -343,10 +395,17 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);
-        } else if (class_id != 0x42 || !nv4_graph_surface_method(d, method, data)) {
+        } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
+                   !(class_id == 0x42 && nv4_graph_surface_method(d, method, data))) {
+            if (d->trace && !d->trace_method_blocked) {
+                pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
+                      class_id, channel, subchannel, method, data);
+                d->trace_method_blocked = 1;
+            }
             return 0;
         }
     }
+    d->trace_method_blocked = 0;
     for (unsigned field = 0; field < 4; field++)
         graph->current[field] = graph->context[field][subchannel];
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
@@ -623,6 +682,7 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x174: return graph->ctx_user;
         case 0x434: return graph->clip_vertex[0];
         case 0x4b4: return graph->clip_vertex[1];
+        case 0x508: return graph->vertex_valid;
         case 0x53c: return graph->clip_min[0];
         case 0x540: return graph->clip_min[1];
         case 0x544: return graph->clip_max[0];
@@ -641,6 +701,10 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x714: return graph->notify;
         case 0x720: return graph->access;
         case 0x724: return graph->surface_format;
+        case 0x800: return graph->pattern_color[0];
+        case 0x804: return graph->pattern_color[1];
+        case 0x810: return graph->pattern_config;
+        case 0x830: return graph->context_format;
         default: return 0;
     }
 }
@@ -664,12 +728,18 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x174: graph->ctx_user = value & 0x0f00e000; break;
         case 0x434: graph->clip_vertex[0] = value; return;
         case 0x4b4: graph->clip_vertex[1] = value; return;
+        case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
         case 0x53c: graph->clip_min[0] = value & 0xffff; return;
         case 0x540: graph->clip_min[1] = value & 0xffff; return;
         case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
         case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
+        case 0x710: graph->context_valid = value & 0x0f731f3f; return;
         case 0x714: graph->notify = value & 0x110101; break;
         case 0x720: graph->access = value & 1; break;
+        case 0x800: graph->pattern_color[0] = value; return;
+        case 0x804: graph->pattern_color[1] = value; return;
+        case 0x810: graph->pattern_config = value & 0x13; return;
+        case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         default: return;
     }
     nv4_fifo_service(d);

@@ -10,6 +10,8 @@ org 0x7c00
 %elifdef TEST_NOTIFY
 %define TEST_GRAPH_STAGE 1
 %define TEST_CLIP_OBJECT 1
+%elifdef TEST_PATTERN
+%define TEST_GRAPH_STAGE 1
 %endif
 
 %macro checkpoint 1
@@ -633,9 +635,10 @@ graphics_stage:
     mov dword [0x9018], 0x00046100
     mov dword [0x901c], 0
 %else
-    mov dword [0x9010], 0x00086300
+    mov dword [0x9010], 0x00046300
     mov dword [0x9014], 0xffff0004
-    mov dword [0x9018], 0x00030006
+    mov dword [0x9018], 0x00046304
+    mov dword [0x901c], 0x00030006
 %endif
     xor eax, eax
     call fifo_enable
@@ -658,7 +661,12 @@ graphics_stage:
     test dword [fs:esi+0x400100], 1
     jnz fail
 %else
-    mov dword [fs:esi+0x800040], 28
+    mov dword [fs:esi+0x800040], 24
+    test dword [fs:esi+0x400508], 0x10000000
+    jz fail
+    mov dword [fs:esi+0x800040], 32
+    test dword [fs:esi+0x400508], 0x10000000
+    jnz fail
     cmp word [fs:edi+0x70], 16
     jne fail
     cmp dword [fs:esi+0x400164], 0x14620000
@@ -673,5 +681,47 @@ graphics_stage:
     cmp dword [fs:ebx+12], 2
     jne fail
 %endif
+    ret
+%endif
+
+%ifdef TEST_PATTERN
+graphics_stage:
+    checkpoint 'E'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100e0], 0x900e
+    mov dword [fs:esi+0x7100e4], 0x8001147b
+    mov dword [fs:esi+0x7147b0], 0x44
+    mov dword [0x9000], 0x00044000
+    mov dword [0x9004], 0x900e
+    mov dword [0x9008], 0x00184300
+    mov dword [0x900c], 1
+    mov dword [0x9010], 2
+    mov dword [0x9014], 2
+    mov dword [0x9018], 2
+    mov dword [0x901c], 0x10203040
+    mov dword [0x9020], 0x50607080
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 36
+    cmp word [fs:edi+0x70], 28
+    jne fail
+    cmp word [fs:esi+0x7147b4], 0x0b02
+    jne fail
+    mov eax, [fs:esi+0x400710]
+    and eax, 0x700000
+    cmp eax, 0x700000
+    jne fail
+    cmp dword [fs:esi+0x400830], 0x000b0b00
+    jne fail
+    cmp dword [fs:esi+0x400810], 0x12
+    jne fail
+    cmp dword [fs:esi+0x400800], 0x10203040
+    jne fail
+    cmp dword [fs:esi+0x400804], 0x50607080
+    jne fail
     ret
 %endif
