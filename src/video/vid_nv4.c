@@ -1264,7 +1264,7 @@ nv4_graph_scaled_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t 
 }
 
 static int
-nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, uint32_t indices)
+nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsigned class_id, uint32_t indices)
 {
     nv4_graph_t *graph = &d->graph;
     const nv4_triangle_state_t *state = &graph->triangles[channel];
@@ -1286,6 +1286,7 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, uint32
         .depth_offset = depth_base + depth_offset,
         .depth_pitch = graph->surface_pitch[3],
         .color_format = format,
+        .multitexture = class_id == 0x55,
         .left = (int16_t) graph->clip_min[0],
         .top = (int16_t) graph->clip_min[1],
         .right = graph->clip_max[0],
@@ -1314,17 +1315,20 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, uint32
             return 0;
     }
 
-    if (state->format & 3) {
-        const unsigned slot = (state->format & 1) ? 0 : 1;
+    for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
+        const nv4_texture_state_t *texture = &state->texture[unit];
+        if (!(texture->format & 3))
+            continue;
+        const unsigned slot = (texture->format & 1) ? 0 : 1;
         const unsigned instance = (graph->context[2][subchannel] >> (slot * 16)) & 0xffff;
         nv4_dma_t dma;
         if (!nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
-            !nv4_dma_span(d, &dma, state->offset, 0, &target.texture_offset))
+            !nv4_dma_span(d, &dma, texture->offset, 0, &target.texture_offset[unit]))
             return 0;
-        const uint64_t available = (uint64_t) dma.limit + 1 - state->offset;
-        target.texture_bytes = memory_size - target.texture_offset;
-        if (target.texture_bytes > available)
-            target.texture_bytes = available;
+        const uint64_t available = (uint64_t) dma.limit + 1 - texture->offset;
+        target.texture_bytes[unit] = memory_size - target.texture_offset[unit];
+        if (target.texture_bytes[unit] > available)
+            target.texture_bytes[unit] = available;
     }
     const int pixels = nv4_render_triangles(d->svga.vram, memory_size, state, &target, indices);
     if (pixels < 0)
@@ -1342,18 +1346,51 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, uint32
 }
 
 static int
-nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
+                          unsigned method, uint32_t data)
 {
     nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    if (class_id == 0x55) {
+        switch (method) {
+            case 0x308:
+            case 0x30c:
+                if (data & 0xff)
+                    return 0;
+                state->texture[(method - 0x308) >> 2].offset = data;
+                return 1;
+            case 0x310:
+            case 0x314: state->texture[(method - 0x310) >> 2].format = data; return 1;
+            case 0x318:
+            case 0x31c: state->texture[(method - 0x318) >> 2].filter = data; return 1;
+            case 0x320: state->combine_alpha[0] = data; return 1;
+            case 0x324: state->combine_color[0] = data; return 1;
+            case 0x32c: state->combine_alpha[1] = data; return 1;
+            case 0x330: state->combine_color[1] = data; return 1;
+            case 0x334: state->combine_constant = data; return 1;
+            case 0x338: state->blend = data; return 1;
+            case 0x33c: state->control = data; return 1;
+            case 0x340: state->stencil_func = data; return 1;
+            case 0x344: state->stencil_operation = data; return 1;
+            case 0x348: state->fog = data; return 1;
+            default: break;
+        }
+        if (method >= 0x400 && method < 0x540) {
+            const unsigned word = (method - 0x400) >> 2;
+            state->vertex[word / 10][word % 10] = data;
+            return 1;
+        }
+        return method >= 0x540 && method < 0x600 &&
+               nv4_graph_draw_triangles(d, channel, subchannel, class_id, data);
+    }
     switch (method) {
         case 0x300: state->key = data; return 1;
         case 0x304:
             if (data & 0xff)
                 return 0;
-            state->offset = data;
+            state->texture[0].offset = data;
             return 1;
-        case 0x308: state->format = data; return 1;
-        case 0x30c: state->filter = data; return 1;
+        case 0x308: state->texture[0].format = data; return 1;
+        case 0x30c: state->texture[0].filter = data; return 1;
         case 0x310: state->blend = data; return 1;
         case 0x314: state->control = data; return 1;
         case 0x318: state->fog = data; return 1;
@@ -1364,7 +1401,7 @@ nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         return 1;
     }
     if (method >= 0x600 && method < 0x700)
-        return nv4_graph_draw_triangles(d, channel, subchannel, data);
+        return nv4_graph_draw_triangles(d, channel, subchannel, class_id, data);
     return 0;
 }
 
@@ -1481,7 +1518,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
                    !(class_id == 0x52 && nv4_graph_swizzled_method(graph, method, data)) &&
                    !(class_id == 0x53 && nv4_graph_surface3d_method(graph, method, data)) &&
-                   !(class_id == 0x54 && nv4_graph_triangle_method(d, channel, subchannel, method, data)) &&
+                   !((class_id == 0x54 || class_id == 0x55) &&
+                     nv4_graph_triangle_method(d, channel, subchannel, class_id, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&

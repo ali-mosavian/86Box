@@ -61,6 +61,7 @@ STAGES = {
     "9": "class 5E raw Y32 fill",
     "0": "class 53 driver-assisted clipping",
     "c": "class 54 textured triangle writes RGB565 pixels",
+    "K": "class 55 combines two textures into an RGB565 triangle",
     "o": "class 5F copies raw Y16 surface rows",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
@@ -123,6 +124,7 @@ def main():
     probes.add_argument("--surface3d-format", action="store_true", help="Run the class 53 surface format regression")
     probes.add_argument("--textured-dma", action="store_true", help="Run the class 54 texture DMA and surface binding regression")
     probes.add_argument("--textured-triangle", action="store_true", help="Draw one indexed class 54 triangle")
+    probes.add_argument("--multitex-triangle", action="store_true", help="Draw one indexed class 55 triangle with two textures")
     probes.add_argument("--swizzled-dma", action="store_true", help="Run the class 52 swizzled surface DMA regression")
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
@@ -212,7 +214,7 @@ def main():
         elif (args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
-              args.swizzled_upload or args.textured_triangle):
+              args.swizzled_upload or args.textured_triangle or args.multitex_triangle):
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
@@ -222,8 +224,10 @@ def main():
                 defines.append("-DTEST_SURFACE3D_FORMAT=1")
             elif args.textured_dma:
                 defines.append("-DTEST_TEXTURED_DMA=1")
-            elif args.textured_triangle:
+            elif args.textured_triangle or args.multitex_triangle:
                 defines.append("-DTEST_TEXTURED_TRIANGLE=1")
+                if args.multitex_triangle:
+                    defines.append("-DTEST_MULTITEX_TRIANGLE=1")
             elif args.swizzled_dma:
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
@@ -398,6 +402,8 @@ fdd_02_type = none
             print("PASS: class 54 binds texture DMA objects and sets and clears its surface link")
         elif args.textured_triangle:
             print("PASS: class 54 draws a textured RGB565 triangle and preserves pixels outside it")
+        elif args.multitex_triangle:
+            print("PASS: class 55 combines two independently addressed textures into a triangle")
         elif args.swizzled_dma:
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:

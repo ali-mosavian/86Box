@@ -189,6 +189,13 @@ struct State
     bool            perspective      = true; /* texture coordinates are divided by w per pixel */
     TextureFunction texture_function = TextureFunction::Modulate;
     Texture         texture;
+    /* NV4's two cascaded color/alpha combiners, used by the software backend. */
+    bool            texture_combiner = false;
+    bool            second_textured = false;
+    Texture         second_texture;
+    uint32_t        combine_alpha[2] = {};
+    uint32_t        combine_color[2] = {};
+    uint32_t        combine_constant = 0;
 
     /* fog factor 1 keeps the colour, 0 gives fog_color */
     bool     fog       = false;
@@ -220,6 +227,7 @@ struct Attributes
     float sr = 0, sg = 0, sb = 0;
     float fog = 1;
     float s = 0, t = 0;
+    float s1 = 0, t1 = 0;
 };
 
 struct Vertex

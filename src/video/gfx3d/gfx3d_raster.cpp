@@ -224,27 +224,84 @@ inline void Step(Attributes& a, const Attributes& d, float n)
     a.fog += d.fog * n;
     a.s += d.s * n;
     a.t += d.t * n;
+    a.s1 += d.s1 * n;
+    a.t1 += d.t1 * n;
 }
 
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of the coordinates. */
-float TextureLod(const State& st, const Attributes& p, const Attributes& dx, const Attributes& dy, float s, float t)
+float TextureLod(const Texture& texture, bool perspective, const Attributes& p,
+                 const Attributes& dx, const Attributes& dy, float s, float t, bool second)
 {
-    float dsdx = dx.s, dtdx = dx.t, dsdy = dy.s, dtdy = dy.t;
-    if(st.perspective && p.w != 0.0f)
+    float dsdx = second ? dx.s1 : dx.s, dtdx = second ? dx.t1 : dx.t;
+    float dsdy = second ? dy.s1 : dy.s, dtdy = second ? dy.t1 : dy.t;
+    if(perspective && p.w != 0.0f)
     {
         const float iw = 1.0f / p.w;
-        dsdx           = (dx.s - s * dx.w) * iw;
-        dtdx           = (dx.t - t * dx.w) * iw;
-        dsdy           = (dy.s - s * dy.w) * iw;
-        dtdy           = (dy.t - t * dy.w) * iw;
+        dsdx = (dsdx - s * dx.w) * iw;
+        dtdx = (dtdx - t * dx.w) * iw;
+        dsdy = (dsdy - s * dy.w) * iw;
+        dtdy = (dtdy - t * dy.w) * iw;
     }
-    const float tw = (float)(1u << st.texture.log2_width), th = (float)(1u << st.texture.log2_height);
+    const float tw = (float)(1u << texture.log2_width), th = (float)(1u << texture.log2_height);
     dsdx *= tw;
     dsdy *= tw;
     dtdx *= th;
     dtdy *= th;
     const float rho2 = std::max(dsdx * dsdx + dtdx * dtdx, dsdy * dsdy + dtdy * dtdy);
     return (rho2 > 0.0f) ? 0.5f * log2f(rho2) : -16.0f;
+}
+
+uint32_t SampleSpanTexture(const Memory& mem, const State& st, const Attributes& p,
+                           const Attributes& dx, const Attributes& dy, bool second, bool& keyed)
+{
+    const Texture& texture = second ? st.second_texture : st.texture;
+    float s = second ? p.s1 : p.s, t = second ? p.t1 : p.t;
+    if(st.perspective && p.w != 0.0f)
+    {
+        s /= p.w;
+        t /= p.w;
+    }
+    const bool needs_lod = !texture.fixed_lod && (texture.mip_filter != MipFilter::None ||
+                                                 texture.min_filter != texture.mag_filter);
+    const float lod = needs_lod ? TextureLod(texture, st.perspective, p, dx, dy, s, t, second) : 0.0f;
+    return SampleTexture(texture.memory ? *texture.memory : mem, texture, s, t, lod, keyed);
+}
+
+unsigned CombineChannel(uint32_t control, const uint32_t (&sources)[7], unsigned shift)
+{
+    unsigned inputs[4];
+    for(unsigned i = 0; i < 4; i++)
+    {
+        const unsigned operand = (control >> (i * 8)) & (i == 3 ? 31 : 255);
+        const unsigned source = (operand >> 2) & 63;
+        const unsigned value = source < 7 ? Channel(sources[source], operand & 2 ? 24 : shift) : 0;
+        inputs[i] = operand & 1 ? 255 - value : value;
+    }
+    int result = (inputs[0] * inputs[1] + inputs[2] * inputs[3] + 127) / 255;
+    switch(control >> 29)
+    {
+        case 2: result *= 2; break;
+        case 3: result *= 4; break;
+        case 4: result -= 128; break;
+        case 7: result = (result - 128) * 2; break;
+        default: break;
+    }
+    return std::max(0, std::min(255, result));
+}
+
+uint32_t CombineTextures(const State& st, uint32_t primary, uint32_t tex0, uint32_t tex1)
+{
+    uint32_t sources[7] = {0, 0, st.combine_constant, primary, primary, tex0, tex1};
+    for(unsigned stage = 0; stage < 2; stage++)
+    {
+        const uint32_t alpha = st.combine_alpha[stage];
+        const uint32_t color = st.combine_color[stage];
+        sources[4] = (CombineChannel(alpha, sources, 24) << 24) |
+                     (CombineChannel(color, sources, 16) << 16) |
+                     (CombineChannel(color, sources, 8) << 8) |
+                     CombineChannel(color, sources, 0);
+    }
+    return sources[4];
 }
 
 } // namespace
@@ -283,20 +340,17 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
         uint32_t          color = ((uint32_t)Clamp255(c.a) << 24u) | ((uint32_t)Clamp255(c.r) << 16u) |
                          ((uint32_t)Clamp255(c.g) << 8u) | (uint32_t)Clamp255(c.b);
 
-        if(st.textured)
+        if(st.texture_combiner)
         {
-            float s = p.s, t = p.t;
-            if(st.perspective && p.w != 0.0f)
-            {
-                s /= p.w;
-                t /= p.w;
-            }
-            const bool     needs_lod = !st.texture.fixed_lod && (st.texture.mip_filter != MipFilter::None ||
-                                                             st.texture.min_filter != st.texture.mag_filter);
-            const float    lod       = needs_lod ? TextureLod(st, p, dx, dy, s, t) : 0.0f;
-            bool           keyed     = false;
-            const uint32_t texel =
-                SampleTexture(st.texture.memory ? *st.texture.memory : mem, st.texture, s, t, lod, keyed);
+            bool keyed = false;
+            const uint32_t tex0 = st.textured ? SampleSpanTexture(mem, st, p, dx, dy, false, keyed) : 0;
+            const uint32_t tex1 = st.second_textured ? SampleSpanTexture(mem, st, p, dx, dy, true, keyed) : 0;
+            color = CombineTextures(st, color, tex0, tex1);
+        }
+        else if(st.textured)
+        {
+            bool keyed = false;
+            const uint32_t texel = SampleSpanTexture(mem, st, p, dx, dy, false, keyed);
             if(keyed)
                 continue;
             color = CombineTexture(st.texture_function, texel, color, tex_alpha);
@@ -381,6 +435,8 @@ Attributes Prepare(const State& st, const Attributes& a)
     {
         out.s *= a.w;
         out.t *= a.w;
+        out.s1 *= a.w;
+        out.t1 *= a.w;
     }
     return out;
 }
@@ -460,6 +516,11 @@ unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, 
     GFX3D_PLANE(fog);
     GFX3D_PLANE(s);
     GFX3D_PLANE(t);
+    if(st.second_textured)
+    {
+        GFX3D_PLANE(s1);
+        GFX3D_PLANE(t1);
+    }
 #undef GFX3D_PLANE
 
     if(!st.gouraud)

@@ -1531,7 +1531,11 @@ graphics_stage:
 %elifdef TEST_TEXTURED_DMA
     checkpoint '3'
 %elifdef TEST_TEXTURED_TRIANGLE
+%ifdef TEST_MULTITEX_TRIANGLE
+    checkpoint 'K'
+%else
     checkpoint 'c'
+%endif
 %elifdef TEST_SWIZZLED_DMA
     checkpoint '2'
 %elifdef TEST_SURFACE3D_GEOMETRY
@@ -1601,10 +1605,16 @@ graphics_stage:
     mov dword [fs:esi+0x714630], 0x303d
     mov dword [fs:esi+0x714634], 0xffff
     mov dword [fs:esi+0x714638], 3
+%ifdef TEST_MULTITEX_TRIANGLE
+    mov dword [fs:esi+0x714640], 0x55
+    mov dword [fs:edi+0x1100], 0x07ff001f
+    mov dword [fs:edi+0x1008], 0xffffffe0
+%else
     mov dword [fs:esi+0x714640], 0x54
+    mov dword [fs:edi+0x1008], 0xffff07e0
+%endif
     mov dword [fs:edi+0x1000], 0xfffff800
     mov dword [fs:edi+0x1004], 0xffff001f
-    mov dword [fs:edi+0x1008], 0xffff07e0
     mov word [fs:edi+0x0000], 0xa5a5
     mov word [fs:edi+0x0044], 0xa5a5
     mov word [fs:edi+0x0066], 0xa5a5
@@ -1726,6 +1736,22 @@ graphics_stage:
     mov dword [fs:esi+0x824000], 0x1236
     mov dword [fs:esi+0x824184], 0x1235
     mov dword [fs:esi+0x82418c], 0x1234
+%ifdef TEST_MULTITEX_TRIANGLE
+    mov dword [fs:esi+0x824308], 0x1000
+    mov dword [fs:esi+0x82430c], 0x1100
+    mov dword [fs:esi+0x824310], 0x111215a1
+    mov dword [fs:esi+0x824314], 0x111115a1
+    mov dword [fs:esi+0x824318], 0x11000000
+    mov dword [fs:esi+0x82431c], 0x11000000
+    mov dword [fs:esi+0x824320], 0x2404050c
+    mov dword [fs:esi+0x824324], 0x2404140c
+    mov dword [fs:esi+0x82432c], 0x24040510
+    mov dword [fs:esi+0x824330], 0x24041810
+    mov dword [fs:esi+0x824338], 0x02000180
+    mov dword [fs:esi+0x82433c], 0x7c182000
+    %define VERTEX_STRIDE 40
+    %define DRAW_METHOD 0x824540
+%else
     mov dword [fs:esi+0x824300], 0
     mov dword [fs:esi+0x824304], 0x1000
     mov dword [fs:esi+0x824308], 0x111215a1
@@ -1733,6 +1759,9 @@ graphics_stage:
     mov dword [fs:esi+0x824310], 0x02000187
     mov dword [fs:esi+0x824314], 0x40182000
     mov dword [fs:esi+0x824318], 0
+    %define VERTEX_STRIDE 32
+    %define DRAW_METHOD 0x824600
+%endif
 %assign vertex 0
 %rep 3
 %assign sx 0
@@ -1742,17 +1771,21 @@ graphics_stage:
 %elif vertex == 2
 %assign sy 0x40800000
 %endif
-    mov dword [fs:esi+0x824400+vertex*32], sx
-    mov dword [fs:esi+0x824404+vertex*32], sy
-    mov dword [fs:esi+0x824408+vertex*32], 0
-    mov dword [fs:esi+0x82440c+vertex*32], 0x3f800000
-    mov dword [fs:esi+0x824410+vertex*32], 0xffffffff
-    mov dword [fs:esi+0x824414+vertex*32], 0
-    mov dword [fs:esi+0x824418+vertex*32], 0x3f000000
-    mov dword [fs:esi+0x82441c+vertex*32], 0
+    mov dword [fs:esi+0x824400+vertex*VERTEX_STRIDE], sx
+    mov dword [fs:esi+0x824404+vertex*VERTEX_STRIDE], sy
+    mov dword [fs:esi+0x824408+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+0x82440c+vertex*VERTEX_STRIDE], 0x3f800000
+    mov dword [fs:esi+0x824410+vertex*VERTEX_STRIDE], 0xffffffff
+    mov dword [fs:esi+0x824414+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+0x824418+vertex*VERTEX_STRIDE], 0x3f000000
+    mov dword [fs:esi+0x82441c+vertex*VERTEX_STRIDE], 0
+%ifdef TEST_MULTITEX_TRIANGLE
+    mov dword [fs:esi+0x824420+vertex*VERTEX_STRIDE], 0x3f000000
+    mov dword [fs:esi+0x824424+vertex*VERTEX_STRIDE], 0
+%endif
 %assign vertex vertex+1
 %endrep
-    mov dword [fs:esi+0x824600], 0x210
+    mov dword [fs:esi+DRAW_METHOD], 0x210
     cmp word [fs:edi+0x0000], 0x07e0
     jne fail
     cmp word [fs:edi+0x0022], 0x07e0
