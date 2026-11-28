@@ -641,13 +641,16 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint
     const uint32_t flags = nv4_ramin_readl(d, object);
     const uint32_t limit = nv4_ramin_readl(d, object + 4);
     const uint32_t pte = nv4_ramin_readl(d, object + 8);
-    if (graph->index_format != 1 || (flags & 0x33000) != 0x3000 || !(pte & 1))
+    if ((flags & 0x33000) != 0x3000 || !(pte & 1))
         return 0;
 
     const uint32_t base = (pte & ~0xfffu) | (flags >> 20);
-    uint16_t colors[4];
-    for (unsigned i = 0; i < 4; i++) {
-        const unsigned index = (data >> (i * 8)) & 0xff;
+    const unsigned bits = graph->index_format ? 8 : 4;
+    const unsigned pixels = 32 / bits;
+    const unsigned index_mask = (1u << bits) - 1;
+    uint16_t colors[8];
+    for (unsigned i = 0; i < pixels; i++) {
+        const unsigned index = (data >> (i * bits)) & index_mask;
         const uint64_t offset = (uint64_t) graph->palette_offset + index * 4;
         const uint64_t address = base + offset;
         if (offset + 3 > limit || address + 3 > d->svga.vram_mask)
@@ -655,7 +658,7 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint
         const uint8_t *color = &d->svga.vram[address];
         colors[i] = (color[2] & 0xf8) << 8 | (color[1] & 0xfc) << 3 | color[0] >> 3;
     }
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < pixels; i++)
         nv4_graph_upload_pixel(d, context_a, colors[i]);
     return 1;
 }

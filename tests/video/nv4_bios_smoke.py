@@ -32,6 +32,7 @@ STAGES = {
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
     "p": "class 43 stores the low eight bits of its raster operation",
+    "n": "class 60 expands eight four-bit indexes per word",
     "l": "class 60 CPU upload reads an XRGB8888 VRAM palette",
     "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
@@ -64,6 +65,7 @@ def main():
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
+    probes.add_argument("--indexed-upload-4", action="store_true", help="Run a class 60 upload with four-bit indexes")
     probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -109,8 +111,10 @@ def main():
                 defines.append("-DTEST_CACHE_METHOD=1")
         elif args.rop:
             defines = ["-DTEST_ROP=1"]
-        elif args.indexed_upload:
+        elif args.indexed_upload or args.indexed_upload_4:
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
+            if args.indexed_upload_4:
+                defines.append("-DTEST_INDEX4=1")
         elif args.cpu_upload:
             defines = ["-DTEST_CPU_UPLOAD=1"]
         elif args.pattern_fill:
@@ -231,6 +235,8 @@ fdd_02_type = none
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.rop:
             print("PASS: class 43 programs the eight-bit raster operation")
+        elif args.indexed_upload_4:
+            print("PASS: class 60 expands eight four-bit indexes in low-nibble-first order")
         elif args.indexed_upload:
             print("PASS: class 60 expands four indexes through the selected VRAM palette")
         elif args.cpu_upload:

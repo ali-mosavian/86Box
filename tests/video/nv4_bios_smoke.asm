@@ -1010,6 +1010,9 @@ graphics_stage:
     mov dword [fs:edx+0x108], 0x000000ff
     mov dword [fs:edx+0x10c], 0x00ffffff
     mov dword [fs:edx+0x28], 0xa5a5a5a5
+%ifdef TEST_INDEX4
+    mov dword [fs:edx+0x30], 0xa5a5a5a5
+%endif
 %elifdef TEST_BLIT
     mov dword [fs:edi+0x47e0], 0x0100a05f
 %else
@@ -1051,13 +1054,21 @@ graphics_stage:
     mov dword [0x9048], 0x45673456
 %elifdef TEST_INDEXED_UPLOAD
     mov dword [0x9030], 0x001483ec
-    mov dword [0x9034], 1
     mov dword [0x9038], 0x100
     mov dword [0x903c], 0x00010001
+    mov dword [0x9048], 0x00048400
+%ifdef TEST_INDEX4
+    checkpoint 'n'
+    mov dword [0x9034], 0
+    mov dword [0x9040], 0x00010008
+    mov dword [0x9044], 0x00010008
+    mov dword [0x904c], 0x01230123
+%else
+    mov dword [0x9034], 1
     mov dword [0x9040], 0x00010004
     mov dword [0x9044], 0x00010004
-    mov dword [0x9048], 0x00048400
     mov dword [0x904c], 0x00010203
+%endif
 %elifdef TEST_CLIPPED_RECT
     mov dword [0x9030], 0x001485f4
     mov dword [0x9034], 0x00010002
@@ -1115,8 +1126,17 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x24], 0x07e0001f
     jne fail
+%ifdef TEST_INDEX4
+    cmp dword [fs:edx+0x28], 0xfffff800
+    jne fail
+    cmp dword [fs:edx+0x2c], 0x07e0001f
+    jne fail
+    cmp dword [fs:edx+0x30], 0xa5a5f800
+    jne fail
+%else
     cmp dword [fs:edx+0x28], 0xa5a5f800
     jne fail
+%endif
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
 %elifdef TEST_CLIPPED_RECT
