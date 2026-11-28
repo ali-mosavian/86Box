@@ -714,11 +714,12 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_graph_t *graph = &d->graph;
     if (addr >= 0x180 && addr < 0x200) {
-        graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7] = value;
+        const unsigned field = (addr - 0x180) >> 5;
+        graph->context[field][(addr >> 2) & 7] = field == 3 ? value & 0xffff : value;
         return;
     }
     if (addr >= 0x160 && addr <= 0x16c) {
-        graph->current[(addr - 0x160) >> 2] = value;
+        graph->current[(addr - 0x160) >> 2] = addr == 0x16c ? value & 0xffff : value;
         return;
     }
     switch (addr) {

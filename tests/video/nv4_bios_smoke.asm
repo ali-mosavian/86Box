@@ -12,6 +12,8 @@ org 0x7c00
 %define TEST_CLIP_OBJECT 1
 %elifdef TEST_PATTERN
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_CTX_INSTANCE
+%define TEST_GRAPH_STAGE 1
 %endif
 
 %macro checkpoint 1
@@ -722,6 +724,19 @@ graphics_stage:
     cmp dword [fs:esi+0x400800], 0x10203040
     jne fail
     cmp dword [fs:esi+0x400804], 0x50607080
+    jne fail
+    ret
+%endif
+
+%ifdef TEST_CTX_INSTANCE
+graphics_stage:
+    checkpoint 'O'
+    call flat_pci_bars
+    mov dword [fs:esi+0x4001fc], 0xffff1477
+    cmp dword [fs:esi+0x4001fc], 0x1477
+    jne fail
+    mov dword [fs:esi+0x40016c], 0xffff1477
+    cmp dword [fs:esi+0x40016c], 0x1477
     jne fail
     ret
 %endif
