@@ -2208,7 +2208,7 @@ build_link_routine(codeblock_t *block)
     host_arm64_LDRH_IMM(block, REG_W4, REG_X16, offsetof(codeblock_t, used));
     host_arm64_CMP_IMM(block, REG_W4, 1);
     used_set = host_arm64_BNE_SHORT_(block);
-    host_arm64_BR(block, REG_X15);
+    host_arm64_RET(block, REG_X30);
 
     /*Miss: the block's own epilogue, X0 still the slots. codegen_exit_rout
       past its X0 = 0 is that epilogue.*/
@@ -2241,7 +2241,7 @@ build_link_routine(codeblock_t *block)
     host_arm64_LDRB_IMM_W(block, REG_W4, REG_X16, offsetof(codeblock_t, runs_left));
     host_arm64_MOV_REG_LSR(block, REG_W4, REG_W4, 1);
     host_arm64_STRB_IMM(block, REG_W4, REG_X16, offsetof(codeblock_t, runs_left));
-    host_arm64_BR(block, REG_X15);
+    host_arm64_RET(block, REG_X30);
 
     /*get_phys() cache miss: it would store the full address in
       get_phys_virt, and translate through readlookup2[] with paging on or
@@ -2720,13 +2720,16 @@ codegen_link_exit(codeblock_t *block)
 {
     codegen_link_slot_t *slot = &codegen_link_slots[get_block_nr(block)][link_site++ % CODEGEN_LINK_SLOTS];
 
-    codegen_alloc(block, 20);
+    codegen_alloc(block, 48);
     if (host_arm64_ADRP_in_range((uintptr_t) slot)) {
         host_arm64_ADRP(block, REG_X0, (uintptr_t) slot);
         host_arm64_ADDX_IMM(block, REG_X0, REG_X0, (uintptr_t) slot & 0xfff);
     } else
         host_arm64_MOVX_IMM(block, REG_X0, (uint64_t) (uintptr_t) slot);
-    host_arm64_B(block, codegen_link_rout);
+    /*The routine returns on a hit with X15 = the entry: each exit jumps from
+      a branch of its own, which the host predicts by that exit's targets*/
+    host_arm64_call(block, codegen_link_rout);
+    host_arm64_BR(block, REG_X15);
 }
 #    endif
 
