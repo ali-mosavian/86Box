@@ -1256,12 +1256,21 @@ graphics_stage:
     mov dword [0x903c], 0x00020003
 %elifdef TEST_DRAW_RECT
     mov dword [0x9030], 0x00088300
+%ifdef TEST_FILL_Y32
+    mov dword [0x9034], 3
+%else
     mov dword [0x9034], 1
+%endif
     mov dword [0x9038], 0x1234
     mov dword [0x903c], 0x00088400
     mov dword [0x9040], 0x00020001
 %ifdef TEST_FILL_Y32
     mov dword [0x9044], 0x00010001
+    mov dword [0x9048], 0x00048304
+    mov dword [0x904c], 0x00002c80
+    mov dword [0x9050], 0x00088400
+    mov dword [0x9054], 8
+    mov dword [0x9058], 0x00010001
 %else
     mov dword [0x9044], 0x00010002
 %endif
@@ -1433,9 +1442,18 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a5ffff
     jne fail
 %elifdef TEST_DRAW_RECT
+%ifdef TEST_FILL_Y32
+    mov dword [fs:esi+0x800040], 72
+    cmp dword [fs:edx+0x44], 0x00001234
+    jne fail
+    mov dword [fs:esi+0x800040], 92
+    cmp dword [fs:edx+0x20], 0x00002c80
+    jne fail
+%else
     mov dword [fs:esi+0x800040], 72
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
+%endif
     cmp dword [fs:edx+0x24], 0xa5a5a5a5
     jne fail
 %ifdef TEST_FILL_Y32

@@ -364,7 +364,7 @@ fdd_02_type = none
         elif args.clear_depth:
             print("PASS: class 5E copies the raw 16-bit clear value to Y16 and preserves its neighbors")
         elif args.fill_y32:
-            print("PASS: class 5E writes one raw Y32 pixel without changing its neighbors")
+            print("PASS: class 5E writes raw Y32 pixels including the first DWORD of the next pitch row")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
