@@ -1009,6 +1009,10 @@ exec386_dynarec_dyn(const int dbg)
         cpu_block_end = 0;
         x86_was_reset = 0;
         int record_discarded = 0;
+        /* The code since the last followed jump starts at span_start;
+           span_bytes were compiled before it. */
+        uint32_t span_start = start_pc;
+        uint32_t span_bytes = 0;
 
 #    if defined(__APPLE__) && defined(__aarch64__)
         if (__builtin_available(macOS 11.0, *)) {
@@ -1054,6 +1058,16 @@ exec386_dynarec_dyn(const int dbg)
 
                 if (x86_was_reset)
                     break;
+
+                /* A direct jump the compiler went on past: so does the block */
+                if (codegen_follow_dest) {
+                    if (!cpu_state.abrt && ((cs + cpu_state.pc) == codegen_follow_dest)) {
+                        cpu_block_end = 0;
+                        span_bytes += codegen_follow_end - span_start;
+                        span_start = codegen_follow_dest;
+                    }
+                    codegen_follow_dest = 0;
+                }
             }
 
             if (dbg && !cpu_state.abrt) {
@@ -1066,7 +1080,11 @@ exec386_dynarec_dyn(const int dbg)
                    will prevent any block from spanning more than
                    2 pages. In practice this limit will never be
                    hit, as host block size is only 2kB*/
-            if (((cs + cpu_state.pc) - start_pc) >= max_block_size)
+            if ((span_bytes + (cs + cpu_state.pc) - span_start) >= max_block_size)
+                CPU_BLOCK_END();
+            /* Past a followed jump, before an instruction that could leave
+               the first page, or one compiled into the block already */
+            if (codegen_followed && (((((cs + cpu_state.pc) + 15) ^ start_pc) & ~0xfff) || codegen_compiled_at(cpu_state.pc, block->ins)))
                 CPU_BLOCK_END();
 
             if (cpu_init)

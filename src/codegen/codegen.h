@@ -593,6 +593,23 @@ extern int codegen_in_recompile;
 void codegen_generate_reset(void);
 
 int  codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_instruction, int *TOP);
+/*Nonzero if one of the block's first nr instructions is at pc*/
+int codegen_compiled_at(uint32_t pc, int nr);
+
+/*A direct jump at the end of the block's first page's code: the compile
+  pass goes on at its target rather than ending the block, if it is on that
+  page and not compiled into the block yet. The timing models see a block
+  end there and a new one start, as they did when the jump ended the block.*/
+void codegen_jump_follow(codeblock_t *block, struct ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr);
+/*Linear address of the target of the jump being compiled, if the pass is
+  to follow it, else 0; and of the byte past the jump*/
+extern uint32_t codegen_follow_dest;
+extern uint32_t codegen_follow_end;
+/*Nonzero once the block has followed a jump. Its code is then kept to its
+  first page, a page_mask2 standing for the page at block->pc + 0x400, and
+  no loop in it is unrolled: the copies' timing would start from the wrong
+  block.*/
+extern int codegen_followed;
 void codegen_get_instruction_entered(int ins, int *fpu_entered, int *fpu_es_check, int *mmx_entered);
 void codegen_get_instruction_tags(int ins, uint8_t *tag_valid, uint8_t *tag_empty);
 void codegen_set_loop_start(struct ir_data_t *ir, int first_instruction);

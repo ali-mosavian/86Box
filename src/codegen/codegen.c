@@ -52,6 +52,45 @@ codegen_get_instruction_uop(codeblock_t *block, uint32_t pc, int *first_instruct
     return -1;
 }
 
+int
+codegen_compiled_at(uint32_t pc, int nr)
+{
+    for (int c = 0; c < nr; c++) {
+        if (codegen_instructions[c].pc == pc)
+            return 1;
+    }
+    return 0;
+}
+
+uint32_t codegen_follow_dest;
+uint32_t codegen_follow_end;
+int      codegen_followed;
+
+void
+codegen_jump_follow(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr)
+{
+    int drain_from;
+
+    /*A handler returning 0 compiled nothing (codegen_can_unroll())*/
+    if ((block->flags & CODEBLOCK_BYTE_MASK) || !dest_addr)
+        return;
+    if (((cs + dest_addr) ^ block->pc) & ~0xfff)
+        return;
+    /*This jump included*/
+    if (codegen_compiled_at(dest_addr, block->ins + 1))
+        return;
+    codegen_follow_dest = cs + dest_addr;
+    codegen_follow_end  = cs + next_pc;
+    codegen_followed    = 1;
+
+    /*codegen_block_end_recompile()'s timing, then codegen_block_start_recompile()'s*/
+    drain_from = codegen_block_cycles;
+    codegen_timing_block_end();
+    codegen_exit_end_charge_apply(ir, codegen_block_cycles - drain_from);
+    codegen_accumulate_timing(ir);
+    codegen_timing_block_start();
+}
+
 /*The x87 and MMX entry state instruction number ins of the block was
   compiled with*/
 void
