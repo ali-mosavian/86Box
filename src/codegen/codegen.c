@@ -144,13 +144,17 @@ uint32_t codegen_op_priced_pc;
 int codegen_bp_penalty;
 static int bp_two_level;
 
-static struct {
-    uint32_t pc;
-    uint32_t used; /*LRU stamp*/
-    uint8_t  valid;
-    uint8_t  history;
-    uint8_t  counter[16];
-} p6_btb[P6_BTB_SETS][P6_BTB_WAYS];
+/*A set's tags lie together, so a lookup reads 64 contiguous bytes instead of
+  striding over every entry's counters.*/
+typedef struct {
+    uint32_t pc[P6_BTB_WAYS];
+    uint32_t used[P6_BTB_WAYS]; /*LRU stamp*/
+    uint16_t valid;             /*a bit per way*/
+    uint8_t  history[P6_BTB_WAYS];
+    uint8_t  counter[P6_BTB_WAYS][16];
+} p6_btb_set_t;
+
+static p6_btb_set_t p6_btb[P6_BTB_SETS];
 static uint32_t p6_btb_clock;
 
 static struct {
@@ -162,37 +166,39 @@ static struct {
 static int
 bp_predict_p6(uint32_t pc, int taken, int backward)
 {
-    const int set = (pc >> 4) & (P6_BTB_SETS - 1);
-    int       way, victim = 0;
+    p6_btb_set_t *set  = &p6_btb[(pc >> 4) & (P6_BTB_SETS - 1)];
+    uint32_t      hits = 0;
+    int           way, victim = 0;
 
-    for (way = 0; way < P6_BTB_WAYS; way++) {
-        if (p6_btb[set][way].valid && p6_btb[set][way].pc == pc) {
-            uint8_t *c        = &p6_btb[set][way].counter[p6_btb[set][way].history];
-            const int predicted = *c >= 2;
+    for (way = 0; way < P6_BTB_WAYS; way++)
+        hits |= (uint32_t) (set->pc[way] == pc) << way;
+    hits &= set->valid;
+    if (hits) {
+        way                 = __builtin_ctz(hits);
+        uint8_t  *c         = &set->counter[way][set->history[way]];
+        const int predicted = *c >= 2;
 
-            if (taken && *c < 3)
-                (*c)++;
-            else if (!taken && *c > 0)
-                (*c)--;
-            p6_btb[set][way].history = ((p6_btb[set][way].history << 1) | taken) & 15;
-            p6_btb[set][way].used    = ++p6_btb_clock;
-            return predicted;
+        if (taken && *c < 3)
+            (*c)++;
+        else if (!taken && *c > 0)
+            (*c)--;
+        set->history[way] = ((set->history[way] << 1) | taken) & 15;
+        set->used[way]    = ++p6_btb_clock;
+        return predicted;
+    }
+    if (set->valid != (1u << P6_BTB_WAYS) - 1)
+        victim = __builtin_ctz(~set->valid);
+    else {
+        for (way = 1; way < P6_BTB_WAYS; way++) {
+            if (set->used[way] < set->used[victim])
+                victim = way;
         }
     }
-    for (way = 0; way < P6_BTB_WAYS; way++) {
-        if (!p6_btb[set][way].valid) {
-            victim = way;
-            break;
-        }
-        if (p6_btb[set][way].used < p6_btb[set][victim].used)
-            victim = way;
-    }
-    memset(&p6_btb[set][victim], 0, sizeof(p6_btb[set][victim]));
-    p6_btb[set][victim].valid   = 1;
-    p6_btb[set][victim].pc      = pc;
-    p6_btb[set][victim].used    = ++p6_btb_clock;
-    p6_btb[set][victim].history = taken;
-    memset(p6_btb[set][victim].counter, 1, sizeof(p6_btb[set][victim].counter));
+    set->valid |= 1u << victim;
+    set->pc[victim]      = pc;
+    set->used[victim]    = ++p6_btb_clock;
+    set->history[victim] = taken;
+    memset(set->counter[victim], 1, sizeof(set->counter[victim]));
     return backward;
 }
 
