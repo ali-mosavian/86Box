@@ -17,12 +17,15 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
+#include "cpu.h"
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 #define NV4_PCI_REVISION 4u
 #define NV4_ROM_SIZE 0x8000u
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_ROM_SHADOW_REGISTER 0x1850u
+#define NV4_PTIMER_ENABLE 0x10000u
+#define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 
 typedef struct {
     svga_t svga;
@@ -35,6 +38,10 @@ typedef struct {
     uint32_t rma_address, rma_data;
     uint32_t shadow_control, strap, fb_config[2];
     uint32_t pll[4];
+    uint32_t pmc_enable, ptimer_alarm;
+    uint16_t ptimer_div, ptimer_mul;
+    uint64_t ptimer_tsc, ptimer_ticks;
+    double ptimer_fraction;
     int trace;
     unsigned trace_reads;
 } nv4_t;
@@ -54,6 +61,29 @@ nv4_pci_read(int func, int addr, int len, void *priv)
     return d->pci[addr];
 }
 
+static double
+nv4_pll_frequency(uint32_t coefficients)
+{
+    const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
+    const unsigned p = (coefficients >> 16) & 7;
+    return m ? 13500000.0 * n / (m << p) : 0.0;
+}
+
+static void
+nv4_ptimer_update(nv4_t *d)
+{
+    const uint64_t now = tsc;
+    if (now > d->ptimer_tsc && d->ptimer_div && (d->pmc_enable & NV4_PTIMER_ENABLE)) {
+        const double nvclk = nv4_pll_frequency(d->pll[0]);
+        const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
+        const double accumulated = d->ptimer_fraction + elapsed * nvclk * d->ptimer_mul / d->ptimer_div;
+        const uint64_t whole_ticks = (uint64_t) accumulated;
+        d->ptimer_ticks = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
+        d->ptimer_fraction = accumulated - whole_ticks;
+    }
+    d->ptimer_tsc = now;
+}
+
 static uint32_t
 nv4_mmio_read(nv4_t *d, uint32_t addr)
 {
@@ -68,6 +98,16 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
 
     switch (addr) {
         case 0: return 0x00004000 | (NV4_PCI_REVISION << 16);
+        case 0x0200: return d->pmc_enable;
+        case 0x9200: return d->ptimer_div;
+        case 0x9210: return d->ptimer_mul;
+        case 0x9400:
+            nv4_ptimer_update(d);
+            return (uint32_t) (d->ptimer_ticks << 5);
+        case 0x9410:
+            nv4_ptimer_update(d);
+            return (uint32_t) (d->ptimer_ticks >> 27);
+        case 0x9420: return d->ptimer_alarm;
         case NV4_ROM_SHADOW_REGISTER: return d->shadow_control;
         case 0x100000: return 0x17; /* 16 MiB, 128-bit bus */
         case 0x100200: return d->fb_config[0];
@@ -81,11 +121,26 @@ static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     if (addr >= 0x680500 && addr < 0x680510) {
+        if (addr == 0x680500)
+            nv4_ptimer_update(d);
         d->pll[(addr - 0x680500) / 4] = value;
         svga_recalctimings(&d->svga);
         return;
     }
     switch (addr) {
+        case 0x0200:
+            nv4_ptimer_update(d);
+            d->pmc_enable = value;
+            break;
+        case 0x9200:
+            nv4_ptimer_update(d);
+            d->ptimer_div = value & 0xffff;
+            break;
+        case 0x9210:
+            nv4_ptimer_update(d);
+            d->ptimer_mul = value & 0xffff;
+            break;
+        case 0x9420: d->ptimer_alarm = value & ~31u; break;
         case NV4_ROM_SHADOW_REGISTER: d->shadow_control = value & 1; break;
         case 0x100200: d->fb_config[0] = value; break;
         case 0x100204: d->fb_config[1] = value; break;
@@ -125,12 +180,9 @@ nv4_recalc(svga_t *s)
                     pixel_format == 2 ? svga_render_16bpp_highres : svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
     }
-    const uint32_t vpll = d->pll[2];
-    const unsigned m = vpll & 0xff, n = (vpll >> 8) & 0xff, p = (vpll >> 16) & 7;
-    if ((s->miscout & 8) && m && n) {
-        const double frequency = 13500000.0 * n / (m << p);
+    const double frequency = nv4_pll_frequency(d->pll[2]);
+    if ((s->miscout & 8) && frequency > 0.0)
         s->clock = cpuclock * (double) (1ULL << 32) / frequency;
-    }
 }
 
 static uint8_t
@@ -292,6 +344,7 @@ nv4_init(const device_t *info)
     }
 
     d->trace = getenv("NV4_TRACE") != NULL;
+    d->ptimer_tsc = tsc;
     d->pci[0x00] = 0xde;
     d->pci[0x01] = 0x10;
     d->pci[0x02] = 0x20;
@@ -336,6 +389,7 @@ static void
 nv4_speed_changed(void *priv)
 {
     nv4_t *d = priv;
+    nv4_ptimer_update(d);
     svga_recalctimings(&d->svga);
 }
 

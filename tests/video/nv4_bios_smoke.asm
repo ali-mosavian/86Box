@@ -16,6 +16,7 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
+%ifndef TEST_PTIMER
     checkpoint 'P'
     mov ax, 0xb102
     mov dx, 0x10de
@@ -137,12 +138,67 @@ org 0x7c00
     cmp dword [es:0x100], 0x5aa5f00f
     jne fail
 
+%else
+    checkpoint 'C'
+    mov esi, 0x680500
+    mov edi, 0x00017809
+    call rma_write
+    mov esi, 0x000200
+    mov edi, 0x00010000
+    call rma_write
+    mov esi, 0x009200
+    mov edi, 0x24
+    call rma_write
+    mov esi, 0x009210
+    mov edi, 0x0d
+    call rma_write
+    mov esi, 0x009400
+    mov al, 5
+    call rma_select
+    in eax, dx
+    mov ebx, eax
+    mov cx, 0xffff
+.timer_tick:
+    in eax, dx
+    sub eax, ebx
+    cmp eax, 0x4014            ; Detonator 3.68 waits for this delta.
+    jae .timer_ready
+    loop .timer_tick
+    jmp fail
+.timer_ready:
+
+%endif
     mov al, 'K'
     out 0xe9, al
 stop:
     hlt
     jmp stop
 
+%ifdef TEST_PTIMER
+rma_select:
+    mov dx, 0x3d4
+    push ax
+    mov ax, 0x0338
+    out dx, ax
+    mov dx, 0x3d0
+    mov eax, esi
+    out dx, eax
+    pop ax
+    mov ah, al
+    mov al, 0x38
+    mov dx, 0x3d4
+    out dx, ax
+    mov dx, 0x3d0
+    ret
+
+rma_write:
+    mov al, 7
+    call rma_select
+    mov eax, edi
+    out dx, eax
+    ret
+
+%endif
 fail:
     mov al, '!'
     out 0xe9, al

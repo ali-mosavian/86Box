@@ -22,6 +22,7 @@ STAGES = {
     "V": "VBE controller information",
     "M": "VBE mode set and readback",
     "F": "VGA aperture readback",
+    "C": "PTIMER advancement at the Detonator clock ratio",
 }
 
 
@@ -30,6 +31,7 @@ def main():
     parser.add_argument("--emulator", type=Path, required=True)
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
+    parser.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     args = parser.parse_args()
     vbios = args.vbios.read_bytes()
@@ -45,7 +47,8 @@ def main():
         video_rom.parent.mkdir(parents=True)
         video_rom.write_bytes(vbios)
         disk = root / "probe.img"
-        subprocess.run(["nasm", "-f", "bin", str(Path(__file__).with_suffix(".asm")),
+        defines = ["-DTEST_PTIMER=1"] if args.ptimer else []
+        subprocess.run(["nasm", *defines, "-f", "bin", str(Path(__file__).with_suffix(".asm")),
                         "-o", str(disk)], check=True)
         with disk.open("r+b") as image:
             image.truncate(63 * 16 * 16 * 512)
@@ -117,7 +120,10 @@ fdd_02_type = none
             stage = output.split("S!", 1)[-1][:1] if "S!" in output else ""
             print(text, file=sys.stderr)
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
-        print("PASS: Creative TNT PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
+        if args.ptimer:
+            print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
+        else:
+            print("PASS: Creative TNT PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
 
 
 if __name__ == "__main__":
