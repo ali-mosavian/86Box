@@ -130,8 +130,8 @@ struct branch {
 
 // Loops with short periods (the local history learns them), branches with
 // random or biased outcomes, more branches than the BTB holds crowded into a
-// few sets (LRU replacement), and branches whose addresses share their low 12
-// bits or are zero.
+// few sets (LRU replacement), branches whose addresses share their low 12 bits
+// (the P6 way hint) and the zero address.
 std::vector<branch>
 make_trace(uint64_t seed, size_t n)
 {
@@ -156,6 +156,9 @@ make_trace(uint64_t seed, size_t n)
 
     std::vector<branch> trace;
     trace.reserve(n);
+    // Every tag is zero while the BTB is empty
+    for (int i = 0; i < 16; i++)
+        trace.push_back({ 0, r.below(2) });
     while (trace.size() < n) {
         site          &s     = sites[r.below((uint32_t) sites.size())];
         const uint32_t burst = (s.period > 0) ? 1 + r.below(40) : 1 + r.below(4);
