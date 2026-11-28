@@ -29,6 +29,7 @@
 #include "mach64_chip.h"
 #include "mach64_clock.h"
 #include "mach64_gui.h"
+#include "mach64_overlay.h"
 #include "mach64_regs.h"
 
 namespace Mach64
@@ -139,9 +140,15 @@ public:
         return clock_.pixelClock(reg_[CLOCK_CNTL]);
     }
 
+    /** The overlay as it shows now. */
+    OverlayFrame overlayFrame() const
+    {
+        return overlay_.frame(clock_.ecpShift());
+    }
+
     /** CRTC events, which latch their interrupt bits whether or not those are enabled. */
     void verticalBlankStarted();
-    void vlineReached();
+    void scanlineStarted(unsigned int line);
 
     /** The bus moved the linear aperture; CONFIG_CNTL reports it. */
     void apertureMoved(uint32_t base)
@@ -177,6 +184,7 @@ private:
     Engine3D                     engine3d_;
     BusMaster                    bm_;
     ClockSynth                   clock_;
+    Overlay                      overlay_;
     uint32_t                     reg_[0x200]    = {};
     uint8_t*                     vram_          = nullptr;
     uint32_t                     vram_size_     = 0;

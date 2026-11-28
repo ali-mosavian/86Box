@@ -62,6 +62,11 @@ struct ChipInfo
     {
         return generation >= Generation::VT;
     }
+    /** The overlay and the front-end scaler that feeds it. */
+    bool hasOverlay() const
+    {
+        return generation >= Generation::VT;
+    }
     bool hasBusMaster() const
     {
         return generation >= Generation::GTB;

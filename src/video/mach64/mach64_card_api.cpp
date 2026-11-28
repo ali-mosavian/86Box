@@ -265,6 +265,18 @@ mach64_card_cursor(mach64_card_t *card, mach64_cursor_t *cursor)
     cursor->height  = kCursorSize - c.v_off;
 }
 
+void
+mach64_card_overlay(const mach64_card_t *card, mach64_overlay_t *overlay)
+{
+    const OverlayFrame f = card->card.overlayFrame();
+
+    overlay->enabled = f.enabled;
+    overlay->x       = f.x0;
+    overlay->y       = f.y0;
+    overlay->width   = f.enabled ? f.x1 - f.x0 + 1 : 0;
+    overlay->height  = f.enabled ? f.y1 - f.y0 + 1 : 0;
+}
+
 uint32_t
 mach64_card_read(mach64_card_t *card, unsigned int index, uint32_t offset, int width)
 {
@@ -346,8 +358,7 @@ mach64_card_ati_write(mach64_card_t *card, uint8_t val)
 void
 mach64_card_scanline_started(mach64_card_t *card, unsigned int line)
 {
-    if (line == (card->card.reg(CRTC_VLINE_CRNT_VLINE) & 0x7FFu))
-        card->card.vlineReached();
+    card->card.scanlineStarted(line);
 }
 
 void
@@ -377,7 +388,18 @@ mach64_card_synchronize_scan_out(mach64_card_t *card)
     const Cursor cursor = DescribeCursor(card->card, card->palette());
     if (waiting && cursor.enabled)
         waiting = engine.synchronize(cursor.offset, kCursorBytes);
+    const Span overlay = OverlayBytes(card->card.overlayFrame());
+    if (waiting && overlay.size)
+        waiting = engine.synchronize(overlay.offset, overlay.size);
     return waiting;
+}
+
+void
+mach64_card_draw_overlay(const mach64_card_t *card, uint32_t *line, unsigned int y, unsigned int width)
+{
+    const Card &c = card->card;
+
+    DrawOverlayLine(c.overlayFrame(), DescribeDisplay(c), c.vram(), c.memorySize() - 1u, line, y, width);
 }
 
 void

@@ -713,6 +713,31 @@ mach64_gfx3d_update_cursor(mach64_gfx3d_t *dev)
     svga->hwcursor.cur_ysize = c.height;
 }
 
+/* The card latches the overlay window at vertical sync; svga draws the rows it covers. */
+static void
+mach64_gfx3d_update_overlay(mach64_gfx3d_t *dev)
+{
+    svga_t          *svga = &dev->svga;
+    mach64_overlay_t o;
+
+    mach64_card_overlay(dev->card, &o);
+    svga->overlay.ena       = o.enabled;
+    svga->overlay.x         = o.x;
+    svga->overlay.y         = o.y;
+    svga->overlay.xoff      = 0;
+    svga->overlay.yoff      = 0;
+    svga->overlay.cur_xsize = o.width;
+    svga->overlay.cur_ysize = o.height;
+}
+
+static void
+mach64_gfx3d_overlay_draw(svga_t *svga, int displine)
+{
+    mach64_gfx3d_t *dev = (mach64_gfx3d_t *) svga->priv;
+
+    mach64_card_draw_overlay(dev->card, &svga->monitor->target_buffer->line[displine][svga->x_add], svga->displine, svga->hdisp);
+}
+
 static void
 mach64_gfx3d_hwcursor_draw(svga_t *svga, int displine)
 {
@@ -748,6 +773,7 @@ mach64_gfx3d_vblank_start(svga_t *svga)
     mach64_gfx3d_t *dev = (mach64_gfx3d_t *) svga->priv;
 
     mach64_card_vblank_started(dev->card);
+    mach64_gfx3d_update_overlay(dev);
 }
 
 /* ---- Card host ---- */
@@ -1017,7 +1043,7 @@ mach64_gfx3d_init(const device_t *info)
     mem_mapping_disable(&dev->bios_rom.mapping);
 
     svga_init(info, svga, dev, vram, mach64_gfx3d_recalctimings, mach64_gfx3d_in, mach64_gfx3d_out,
-              mach64_gfx3d_hwcursor_draw, NULL);
+              mach64_gfx3d_hwcursor_draw, mach64_gfx3d_overlay_draw);
     svga->line_callback  = mach64_gfx3d_line_callback;
     svga->vblank_start   = mach64_gfx3d_vblank_start;
     svga->vsync_callback = mach64_gfx3d_vsync_callback;

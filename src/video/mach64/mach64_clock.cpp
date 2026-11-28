@@ -18,6 +18,8 @@
 
 #include "mach64_clock.h"
 
+#include <algorithm>
+
 #include <math.h>
 #include <string.h>
 
@@ -131,6 +133,11 @@ void ClockSynth::shiftIcs2595(uint32_t old_cntl, uint32_t new_cntl)
     if(location < 16)
         ics_clock_[location] = (double)RefFrequency * n / (kIcs2595RefDiv * divider);
     ics_bits_ = -1;
+}
+
+unsigned int ClockSynth::ecpShift() const
+{
+    return std::min((pll_[PLL_VCLK_CNTL] >> 4) & 3u, 2u); /* 3 is reserved */
 }
 
 double ClockSynth::pixelClock(uint32_t clock_cntl) const

@@ -21,6 +21,7 @@ add_library(mach64card OBJECT
     mach64_clock.cpp
     mach64_crtc.cpp
     mach64_gui.cpp
+    mach64_overlay.cpp
     mach64_vga.cpp
 )
 

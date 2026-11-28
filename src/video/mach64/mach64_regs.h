@@ -259,11 +259,21 @@ enum Reg : uint16_t
     OVERLAY_SCALE_INC        = 0x108,
     OVERLAY_SCALE_CNTL       = 0x109,
     SCALER_HEIGHT_WIDTH      = 0x10A,
+    SCALER_TEST              = 0x10B,
+    SCALER_THRESHOLD         = 0x10C,
     SCALER_BUF0_OFFSET       = 0x10D,
     SCALER_BUF1_OFFSET       = 0x10E,
     SCALER_BUF_PITCH         = 0x10F,
+    VIDEO_FORMAT             = 0x112,
+    CAPTURE_CONFIG           = 0x114,
+    TRIG_CNTL                = 0x115,
+    OVERLAY_EXCLUSIVE_HORZ   = 0x116,
+    OVERLAY_EXCLUSIVE_VERT   = 0x117,
     AGP_BASE                 = 0x152,
     AGP_CNTL                 = 0x153,
+    SCALER_COLOUR_CNTL       = 0x154,
+    SCALER_H_COEFF0          = 0x155,
+    SCALER_H_COEFF4          = 0x159,
     GUI_CMDFIFO_DEBUG        = 0x15C,
     GUI_CMDFIFO_DATA         = 0x15D,
     GUI_CNTL                 = 0x15E,
@@ -273,6 +283,10 @@ enum Reg : uint16_t
     BM_STATUS                = 0x163,
     BM_GUI_TABLE             = 0x16E,
     BM_SYSTEM_TABLE          = 0x16F,
+    SCALER_BUF0_OFFSET_U     = 0x175,
+    SCALER_BUF0_OFFSET_V     = 0x176,
+    SCALER_BUF1_OFFSET_U     = 0x177,
+    SCALER_BUF1_OFFSET_V     = 0x178,
     VERTEX_1_S               = 0x190,
     VERTEX_1_T               = 0x191,
     VERTEX_1_W               = 0x192,
@@ -454,10 +468,40 @@ const uint32_t CRTC_VLINE_INT_EN    = 1u << 3;
 const uint32_t CRTC_VLINE_INT       = 1u << 4;
 const uint32_t CRTC_VLINE_SYNC      = 1u << 5;
 const uint32_t CRTC_FRAME           = 1u << 6;
+const uint32_t OVERLAY_EOF_INT_EN   = 1u << 20;
+const uint32_t OVERLAY_EOF_INT      = 1u << 21;
 const uint32_t BUSMASTER_EOL_INT_EN = 1u << 24;
 const uint32_t BUSMASTER_EOL_INT    = 1u << 25;
 const uint32_t CRTC_INT_ENS         = 0x2555528Au;
 const uint32_t CRTC_INT_ACKS        = 0xCAAAA514u;
+
+/* OVERLAY_Y_X_START and _END */
+const uint32_t OVERLAY_Y_X_LOCK = 1u << 31;
+
+/* OVERLAY_SCALE_CNTL */
+const uint32_t SCALE_PIX_EXPAND = 1u << 0;
+const uint32_t SCALE_Y2R_TEMP   = 1u << 1;
+const uint32_t SCALE_HORZ_MODE  = 1u << 2;
+const uint32_t SCALE_VERT_MODE  = 1u << 3;
+const uint32_t SCALE_SIGNED_UV  = 1u << 4;
+const uint32_t SCALE_BANDWIDTH  = 1u << 26;
+const uint32_t OVERLAY_EN       = 1u << 30;
+const uint32_t SCALE_EN         = 1u << 31;
+
+/* SCALER_THRESHOLD */
+const uint32_t SCALER_SOURCE_LINE_MASK = 0x3FFu;
+
+/* VIDEO_FORMAT */
+const uint32_t SCALER_IN_SHIFT = 16;
+
+/* CAPTURE_CONFIG */
+const uint32_t SCALER_BUF_MODE = 1u << 28;
+const uint32_t SCALER_BUF_NEXT = 1u << 29;
+
+/* TRIG_CNTL */
+const uint32_t OVL_CUR_BUF    = 1u << 5;
+const uint32_t OVL_BUF_STATUS = 1u << 6;
+const uint32_t CAPTURE_EN     = 1u << 31;
 
 /* BUS_CNTL */
 const uint32_t BUS_APER_REG_DIS = 1u << 4;

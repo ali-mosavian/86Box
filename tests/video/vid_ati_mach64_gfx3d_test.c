@@ -40,6 +40,8 @@ void mach64_card_vblank_started(UNUSED(mach64_card_t *card)) { }
 void mach64_card_synchronize(UNUSED(mach64_card_t *card)) { }
 int mach64_card_synchronize_scan_out(UNUSED(mach64_card_t *card)) { scan_out_syncs++; return 0; }
 void mach64_card_draw_cursor(UNUSED(mach64_card_t *card), UNUSED(uint32_t *line), UNUSED(unsigned int y), UNUSED(unsigned int width)) { }
+void mach64_card_overlay(UNUSED(const mach64_card_t *card), mach64_overlay_t *o) { memset(o, 0, sizeof(*o)); }
+void mach64_card_draw_overlay(UNUSED(const mach64_card_t *card), UNUSED(uint32_t *line), UNUSED(unsigned int y), UNUSED(unsigned int width)) { }
 
 /* The SVGA core: what init installs, and the CRTC data port. */
 int

@@ -51,6 +51,9 @@ public:
     /** Programs the mode clock close to hz; returns the CLOCK_CNTL value that selects it. */
     uint32_t programModeClock(double hz);
 
+    /** log2 of the display clocks per scaler clock: ECP_DIV of PLL_VCLK_CNTL. */
+    unsigned int ecpShift() const;
+
     uint8_t pllRegister(unsigned int index) const
     {
         return pll_[index % PllRegCount];

@@ -136,6 +136,9 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Gui COMMAND mach64_gui_tests)
 
+    add_executable(mach64_overlay_tests mach64_overlay_test.cpp ../../src/video/mach64/mach64_overlay.cpp)
+    add_test(NAME Mach64.Overlay COMMAND mach64_overlay_tests)
+
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
     target_include_directories(gfx3d_opengl_tests PRIVATE

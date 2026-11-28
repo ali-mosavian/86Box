@@ -85,6 +85,7 @@ void Card::reset(uint8_t* vram, uint32_t size)
     engine3d_.reset();
     bm_.reset();
     clock_.reset(chip_.generation);
+    overlay_.reset();
 
     const Generation g   = chip_.generation;
     reg_[CONFIG_CHIP_ID] = chip_.config_chip_id;
@@ -153,6 +154,8 @@ uint32_t Card::readRegister(unsigned int index, uint32_t byte_mask)
         return engine3d_.read(index);
     if(chip_.hasBusMaster() && BusMaster::handles(index))
         return bm_.read(index);
+    if(chip_.hasOverlay() && Overlay::handles(index))
+        return overlay_.read(index, host_.scanline(), clock_.ecpShift());
 
     switch(index)
     {
@@ -222,6 +225,11 @@ void Card::apply(unsigned int index, uint32_t value, uint32_t byte_mask)
     {
         engine3d_.write(index, value, byte_mask);
         reportDeferredDrawing();
+        return;
+    }
+    if(chip_.hasOverlay() && Overlay::handles(index))
+    {
+        overlay_.write(index, value, byte_mask);
         return;
     }
 
@@ -369,11 +377,21 @@ void Card::raise(uint32_t interrupt)
 void Card::verticalBlankStarted()
 {
     host_.finishFrame();
+    overlay_.verticalSync();
     raise(CRTC_VBLANK_INT);
 }
 
-void Card::vlineReached()
+/* The overlay's frame ends as the line below its window starts. */
+void Card::scanlineStarted(unsigned int line)
 {
+    const OverlayFrame overlay = overlayFrame();
+    if(overlay.enabled && line == overlay.y1 + 1u)
+    {
+        overlay_.frameEnded();
+        raise(OVERLAY_EOF_INT);
+    }
+    if(line != (reg_[CRTC_VLINE_CRNT_VLINE] & 0x7FFu))
+        return;
     raise(CRTC_VLINE_INT);
 }
 

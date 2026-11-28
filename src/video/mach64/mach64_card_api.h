@@ -89,6 +89,13 @@ typedef struct mach64_cursor_t {
     unsigned width, height;
 } mach64_cursor_t;
 
+/* The overlay window on the screen, in pixels. */
+typedef struct mach64_overlay_t {
+    int      enabled;
+    unsigned x, y;
+    unsigned width, height;
+} mach64_overlay_t;
+
 /* How the card decodes memory and ports. */
 typedef struct mach64_decoding_t {
     uint32_t aperture_size;     /* bytes of each half of the linear aperture */
@@ -109,6 +116,7 @@ void mach64_card_chip(const mach64_card_t *card, mach64_chip_t *chip);
 void mach64_card_display(const mach64_card_t *card, mach64_display_t *display);
 void mach64_card_decoding(const mach64_card_t *card, mach64_decoding_t *decoding);
 void mach64_card_cursor(mach64_card_t *card, mach64_cursor_t *cursor);
+void mach64_card_overlay(const mach64_card_t *card, mach64_overlay_t *overlay);
 
 /* An access of width bytes (1, 2 or 4) at byte offset & 3 of the dword register at index: 0x000-0x0FF is
    block 0, 0x100-0x1FF block 1. */
@@ -135,11 +143,12 @@ void mach64_card_scanline_started(mach64_card_t *card, unsigned int line);
 void mach64_card_vblank_started(mach64_card_t *card);
 
 /* Puts deferred 3D drawing into video memory: all of it, or what covers what scan-out shows (the frame and
-   the cursor image). The latter returns whether other drawing still waits. */
+   the cursor image and the overlay's source). The latter returns whether other drawing still waits. */
 void mach64_card_synchronize(mach64_card_t *card);
 int  mach64_card_synchronize_scan_out(mach64_card_t *card);
 
-/* Draws row y of the hardware cursor over a scan line of XRGB8888 pixels. */
+/* Draw row y of the overlay and of the hardware cursor over a scan line of XRGB8888 pixels. */
+void mach64_card_draw_overlay(const mach64_card_t *card, uint32_t *line, unsigned int y, unsigned int width);
 void mach64_card_draw_cursor(mach64_card_t *card, uint32_t *line, unsigned int y, unsigned int width);
 
 #ifdef __cplusplus
