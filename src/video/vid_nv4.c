@@ -59,6 +59,8 @@ typedef struct {
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t pattern_color[2], pattern_config, context_format;
+    uint32_t solid_color, rectangle_position;
+    uint8_t rop;
     int32_t clip_vertex[2];
 } nv4_graph_t;
 
@@ -383,6 +385,79 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static int
+nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, uint32_t size)
+{
+    nv4_graph_t *graph = &d->graph;
+    const uint32_t context_a = graph->context[0][subchannel];
+    const unsigned operation = (context_a >> 15) & 7;
+    const unsigned source_format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned pitch = graph->surface_pitch[0];
+    if (!(context_a & 0x01000000) || source_format != 0xc ||
+        (graph->surface_format & 0xf) != 5 || !pitch ||
+        (graph->context_valid & 0x101) != 0x101)
+        return 0;
+
+    unsigned rop = 0xc;
+    if (operation == 1) {
+        rop = graph->rop & 0xf;
+        if ((graph->rop >> 4) != rop)
+            return 0;
+    } else if (operation != 0 && operation != 3) {
+        return 0;
+    }
+
+    const int x = (int16_t) (graph->rectangle_position >> 16);
+    const int y = (int16_t) graph->rectangle_position;
+    const int left = x < 0 ? 0 : x;
+    const int top = y < 0 ? 0 : y;
+    int right = x + (int) (size >> 16);
+    const int bottom = y + (int) (size & 0xffff);
+    if (right > (int) (pitch / 2))
+        right = pitch / 2;
+    if (left >= right || top >= bottom)
+        return 1;
+
+    const uint32_t offset = graph->surface_offset[0];
+    const uint32_t base = graph->surface_base[0];
+    const uint32_t last = offset + (bottom - 1) * pitch + right * 2 - 1;
+    if (last > graph->surface_limit[0] || last + base > d->svga.vram_mask)
+        return 0;
+
+    const uint16_t source = graph->solid_color;
+    const uint16_t dest_zero = ((rop & 1) ? ~source : 0) | ((rop & 4) ? source : 0);
+    const uint16_t dest_one = ((rop & 2) ? ~source : 0) | ((rop & 8) ? source : 0);
+    for (int row = top; row < bottom; row++) {
+        uint32_t addr = base + offset + row * pitch + left * 2;
+        for (int col = left; col < right; col++, addr += 2) {
+            uint16_t value = dest_zero;
+            if (dest_zero != dest_one) {
+                const uint16_t old = d->svga.vram[addr] | (uint16_t) d->svga.vram[addr + 1] << 8;
+                value ^= (dest_zero ^ dest_one) & old;
+            }
+            nv4_vram_writeb(d, addr, value);
+            nv4_vram_writeb(d, addr + 1, value >> 8);
+        }
+    }
+    return 1;
+}
+
+static int
+nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (method == 0x3fc) {
+        d->graph.solid_color = data;
+        return 1;
+    }
+    if (method >= 0x400 && method < 0x500) {
+        if (method & 4)
+            return nv4_graph_solid_rectangle(d, subchannel, data);
+        d->graph.rectangle_position = data;
+        return 1;
+    }
+    return 0;
+}
+
+static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
     // On NV4, the driver's PGRAPH ISR applies 2D object patches.
@@ -447,6 +522,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);
+        } else if (class_id == 0x43 && method == 0x300) {
+            graph->rop = data;
         } else if (nv4_graph_is_software_method(class_id, method)) {
             graph->trap_addr = (channel << 24) | (entry & 0xfffc);
             graph->trap_data = data;
@@ -458,6 +535,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
+                   !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
@@ -751,6 +829,7 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x540: return graph->clip_min[1];
         case 0x544: return graph->clip_max[0];
         case 0x548: return graph->clip_max[1];
+        case 0x604: return graph->rop;
         case 0x640: return graph->surface_offset[0];
         case 0x644: return graph->surface_offset[1];
         case 0x658: return graph->surface_base[0];
@@ -804,6 +883,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x540: graph->clip_min[1] = value & 0xffff; return;
         case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
         case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
+        case 0x604: graph->rop = value; return;
         case 0x710: graph->context_valid = value & 0x0f731f3f; return;
         case 0x714: graph->notify = value & 0x110101; break;
         case 0x720: graph->access = value & 1; break;

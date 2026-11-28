@@ -20,6 +20,10 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_2D_SETUP
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_ROP
+%define TEST_GRAPH_STAGE 1
+%elifdef TEST_SOLID_RECT
+%define TEST_GRAPH_STAGE 1
 %endif
 
 %macro checkpoint 1
@@ -910,5 +914,88 @@ graphics_stage:
     cmp dword [fs:esi+0x400704], 0xc3e0
     jne fail
 %endif
+    ret
+%endif
+
+%ifdef TEST_ROP
+graphics_stage:
+    checkpoint 'p'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100e8], 0x900f
+    mov dword [fs:esi+0x7100ec], 0x8001147c
+    mov dword [fs:esi+0x7147c0], 0x43
+    mov dword [0x9000], 0x00040000
+    mov dword [0x9004], 0x900f
+    mov dword [0x9008], 0x00040300
+    mov dword [0x900c], 0x123400cc
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 16
+    cmp word [fs:edi+0x70], 8
+    jne fail
+    cmp dword [fs:esi+0x400604], 0xcc
+    jne fail
+    ret
+%endif
+
+%ifdef TEST_SOLID_RECT
+graphics_stage:
+    checkpoint 'f'
+    call flat_pci_bars
+    mov edx, edi
+    lea edi, [esi+0x710000]
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:edi+0xc0], 0x900a
+    mov dword [fs:edi+0xc4], 0x80011477
+    mov dword [fs:edi+0xd8], 0x9009
+    mov dword [fs:edi+0xdc], 0x80001473
+    mov dword [fs:edi+0x18], 0x9011
+    mov dword [fs:edi+0x1c], 0x8001147e
+    mov dword [fs:edi+0x4770], 0x42
+    mov dword [fs:edi+0x4730], 0x303d
+    mov dword [fs:edi+0x4734], 0xfff
+    mov dword [fs:edi+0x4738], 3
+    mov dword [fs:edi+0x47e0], 0x0100804a
+    mov dword [fs:edi+0x47e4], 0x0c01
+
+    mov dword [fs:edx+0x20], 0xa5a5a5a5
+    mov dword [fs:edx+0x24], 0xa5a5a5a5
+    mov dword [fs:edx+0x40], 0xa5a5a5a5
+    mov dword [fs:edx+0x44], 0xa5a5a5a5
+    mov dword [0x9000], 0x00042000
+    mov dword [0x9004], 0x900a
+    mov dword [0x9008], 0x00082184
+    mov dword [0x900c], 0x9009
+    mov dword [0x9010], 0x9009
+    mov dword [0x9014], 0x00102300
+    mov dword [0x9018], 4
+    mov dword [0x901c], 0x00200020
+    mov dword [0x9020], 0
+    mov dword [0x9024], 0
+    mov dword [0x9028], 0x00048000
+    mov dword [0x902c], 0x9011
+    mov dword [0x9030], 0x000c83fc
+    mov dword [0x9034], 0x1234
+    mov dword [0x9038], 0x00010001
+    mov dword [0x903c], 0x00020002
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x400604], 0xcc
+    mov dword [fs:esi+0x800040], 64
+    cmp dword [fs:edx+0x20], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a51234
+    jne fail
+    cmp dword [fs:edx+0x40], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a51234
+    jne fail
     ret
 %endif

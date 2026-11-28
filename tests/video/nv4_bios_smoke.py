@@ -31,6 +31,8 @@ STAGES = {
     "L": "BAR1 writes visible through PRAMIN",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
+    "p": "class 43 stores the low eight bits of its raster operation",
+    "f": "class 4A draws a pitched RGB565 solid rectangle",
     "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
@@ -55,6 +57,8 @@ def main():
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
+    probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
+    probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
@@ -91,6 +95,10 @@ def main():
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
                 defines.append("-DTEST_CACHE_METHOD=1")
+        elif args.rop:
+            defines = ["-DTEST_ROP=1"]
+        elif args.solid_rect:
+            defines = ["-DTEST_SOLID_RECT=1"]
         elif args.setup_2d:
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
@@ -197,6 +205,10 @@ fdd_02_type = none
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
+        elif args.rop:
+            print("PASS: class 43 programs the eight-bit raster operation")
+        elif args.solid_rect:
+            print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
         elif args.setup_2d:
             print(f"PASS: NV4 {args.setup_2d} patches trap and the format executes")
         elif args.gdi_setup:
