@@ -20,6 +20,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_RASTER_STATUS
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PIO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_GDI_SETUP
@@ -1580,6 +1582,37 @@ graphics_stage:
     jb .fill_pages
     mov dword [fs:esi+0x600804], 1
     mov dword [fs:esi+0x600800], 0x80000
+    ret
+%endif
+
+%ifdef TEST_RASTER_STATUS
+graphics_stage:
+    checkpoint '*'
+    mov ax, 0x4f02
+    mov bx, 0x0101
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov ecx, 0x200000
+.wait_active:
+    test dword [fs:esi+0x600808], 0x10000
+    a32 loopnz .wait_active
+    jnz fail
+    mov ecx, 0x200000
+.wait_blank:
+    mov eax, [fs:esi+0x600808]
+    test eax, 0x10000
+    a32 loopz .wait_blank
+    jz fail
+    and ax, 0x7ff
+    cmp ax, 480
+    jb fail
+    mov ecx, 0x200000
+.leave_blank:
+    test dword [fs:esi+0x600808], 0x10000
+    a32 loopnz .leave_blank
+    jnz fail
     ret
 %endif
 

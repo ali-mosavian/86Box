@@ -76,6 +76,7 @@ STAGES = {
     "G": "PGRAPH context switch and RAMIN class binding",
     "-": "class 4A clears pitched XRGB8888 with ROP zero",
     "+": "PCRTC changes the displayed framebuffer base",
+    "*": "PCRTC raster line and vertical blank status",
     "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
@@ -138,6 +139,7 @@ def main():
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
+    probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
@@ -252,6 +254,8 @@ def main():
             defines = ["-DTEST_VBLANK_IRQ=1"]
         elif args.scanout_start:
             defines = ["-DTEST_SCANOUT_START=1"]
+        elif args.raster_status:
+            defines = ["-DTEST_RASTER_STATUS=1"]
         elif args.ctx_instance:
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
@@ -446,6 +450,8 @@ fdd_02_type = none
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
+        elif args.raster_status:
+            print("PASS: PCRTC raster status follows the scanline and enters and leaves vertical blank")
         elif args.ctx_instance:
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
         elif args.pattern:

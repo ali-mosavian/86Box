@@ -2042,6 +2042,11 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         case 0x600140: return d->pcrtc_intr_enable;
         case 0x600800: return d->pcrtc_start;
         case 0x600804: return d->pcrtc_config;
+        case 0x600808: {
+            const int line = d->svga.vc;
+            const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
+            return (line & 0x7ff) | (blank ? 0x10000 : 0);
+        }
         default: return 0;
     }
 }
