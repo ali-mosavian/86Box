@@ -16,7 +16,9 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
-%ifndef TEST_PTIMER
+%ifdef TEST_DDC
+    call test_ddc
+%elifndef TEST_PTIMER
     checkpoint 'P'
     mov ax, 0xb102
     mov dx, 0x10de
@@ -173,6 +175,95 @@ org 0x7c00
 stop:
     hlt
     jmp stop
+
+%ifdef TEST_DDC
+test_ddc:
+    checkpoint 'B'
+    mov ax, 0xb102
+    mov dx, 0x10de
+    mov cx, 0x0020
+    xor si, si
+    int 0x1a
+    jc fail
+    mov ax, 0xb10a
+    mov di, 0x10
+    int 0x1a
+    jc fail
+    and ecx, 0xff000000
+    jz fail
+    mov edi, ecx
+    add edi, 0x6013d4
+
+    ; Load a flat FS for the PCI aperture, then return to real mode.
+    cli
+    lgdt [gdt_ptr]
+    mov eax, cr0
+    or al, 1
+    mov cr0, eax
+    jmp short .protected
+.protected:
+    mov ax, 8
+    mov fs, ax
+    mov eax, cr0
+    and al, 0xfe
+    mov cr0, eax
+    jmp short .real
+.real:
+    mov byte [fs:edi], 0x3e
+    mov dx, 0x3d4
+    in al, dx
+    cmp al, 0x3e
+    jne fail
+
+    checkpoint 'D'
+    mov byte [fs:edi], 0x3f
+    mov byte [fs:edi + 1], 0x31
+    mov byte [fs:edi], 0x3e
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x0c
+    jne fail
+
+    mov byte [fs:edi], 0x3f
+    mov byte [fs:edi + 1], 0x11
+    mov byte [fs:edi], 0x3e
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x08
+    jne fail
+
+    ; An EDID device at address 0x50 pulls SDA down on the ninth clock.
+    mov byte [fs:edi], 0x3f
+    mov byte [fs:edi + 1], 0x31
+    mov byte [fs:edi + 1], 0x21
+    mov bl, 0xa0
+    mov cx, 8
+.address_bit:
+    mov al, 1
+    shl bl, 1
+    jnc .clock_bit
+    or al, 0x10
+.clock_bit:
+    mov [fs:edi + 1], al
+    or al, 0x20
+    mov [fs:edi + 1], al
+    loop .address_bit
+    mov byte [fs:edi + 1], 0x11
+    mov byte [fs:edi + 1], 0x31
+    mov byte [fs:edi], 0x3e
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x04
+    jne fail
+    ret
+
+gdt:
+    dq 0
+    dq 0x00cf92000000ffff
+gdt_ptr:
+    dw gdt_ptr - gdt - 1
+    dd gdt
+%endif
 
 %ifdef TEST_PTIMER
 rma_select:

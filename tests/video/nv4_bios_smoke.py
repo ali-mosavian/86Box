@@ -22,6 +22,8 @@ STAGES = {
     "V": "VBE controller information",
     "M": "VBE mode set and readback",
     "F": "VGA aperture readback",
+    "B": "BAR0 CRTC byte-port alias",
+    "D": "DDC clock and data readback",
     "C": "PTIMER advancement at the Detonator clock ratio",
 }
 
@@ -31,7 +33,9 @@ def main():
     parser.add_argument("--emulator", type=Path, required=True)
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
-    parser.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
+    probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
+    probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     args = parser.parse_args()
     vbios = args.vbios.read_bytes()
@@ -47,7 +51,11 @@ def main():
         video_rom.parent.mkdir(parents=True)
         video_rom.write_bytes(vbios)
         disk = root / "probe.img"
-        defines = ["-DTEST_PTIMER=1"] if args.ptimer else []
+        defines = []
+        if args.ptimer:
+            defines = ["-DTEST_PTIMER=1"]
+        elif args.ddc:
+            defines = ["-DTEST_DDC=1"]
         subprocess.run(["nasm", *defines, "-f", "bin", str(Path(__file__).with_suffix(".asm")),
                         "-o", str(disk)], check=True)
         with disk.open("r+b") as image:
@@ -122,6 +130,8 @@ fdd_02_type = none
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
         if args.ptimer:
             print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
+        elif args.ddc:
+            print("PASS: BAR0 CRTC byte writes and DDC line readback")
         else:
             print("PASS: Creative TNT PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
 

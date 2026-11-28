@@ -10,11 +10,13 @@
 #include <86box/86box.h>
 #include <86box/device.h>
 #include <86box/io.h>
+#include <86box/i2c.h>
 #include <86box/mem.h>
 #include <86box/pci.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
 #include <86box/video.h>
+#include <86box/vid_ddc.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
@@ -44,6 +46,7 @@ typedef struct {
     double ptimer_fraction;
     int trace;
     unsigned trace_reads;
+    void *ddc_gpio, *ddc;
 } nv4_t;
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
@@ -149,14 +152,23 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
     }
 }
 
+static uint16_t
+nv4_vga_alias(uint32_t addr)
+{
+    if ((addr >= 0x6013b0 && addr <= 0x6013df) ||
+        (addr >= 0x0c03c0 && addr <= 0x0c03cf))
+        return addr & 0xfff;
+    return 0;
+}
+
 static uint8_t
 nv4_read_register(nv4_t *d, uint32_t addr)
 {
     if (addr >= 0x300000 && addr < 0x300000 + NV4_ROM_SIZE)
         return d->rom.rom[addr - 0x300000];
-    if ((addr >= 0x6013b0 && addr <= 0x6013df) ||
-        (addr >= 0x0c03c0 && addr <= 0x0c03cf))
-        return nv4_in(addr & 0xfff, d);
+    const uint16_t port = nv4_vga_alias(addr);
+    if (port)
+        return nv4_in(port, d);
     const uint32_t value = nv4_mmio_read(d, addr & ~3u);
     if (d->trace && !(addr & 3) && d->trace_reads < 256) {
         pclog("NV4 REG READ %08x %08x\n", addr, value);
@@ -213,8 +225,11 @@ nv4_in(uint16_t port, void *priv)
     }
     if (port == 0x3d4)
         return s->crtcreg;
-    if (port == 0x3d5)
+    if (port == 0x3d5) {
+        if (s->crtcreg == 0x3e)
+            return (i2c_gpio_get_scl(d->ddc_gpio) << 2) | (i2c_gpio_get_sda(d->ddc_gpio) << 3);
         return s->crtcreg >= 0x19 ? s->crtc[s->crtcreg] : svga_crtc_read(s);
+    }
     return svga_in(port, s);
 }
 
@@ -256,7 +271,9 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
             svga_crtc_write(s, value);
         else {
             s->crtc[s->crtcreg] = value;
-            if (s->crtcreg != 0x38)
+            if (s->crtcreg == 0x3f)
+                i2c_gpio_set(d->ddc_gpio, !!(value & 0x20), !!(value & 0x10));
+            else if (s->crtcreg != 0x38 && s->crtcreg != 0x3e)
                 svga_recalctimings(s);
         }
     } else
@@ -268,6 +285,15 @@ nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
     return nv4_read_register(d, addr - d->bar[0]);
+}
+
+static void
+nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
+{
+    nv4_t *d = priv;
+    const uint16_t port = nv4_vga_alias(addr - d->bar[0]);
+    if (port)
+        nv4_out(port, value, d);
 }
 
 static void
@@ -358,9 +384,11 @@ nv4_init(const device_t *info)
     d->pci[0x32] = 0x0c;
     d->pci[0x3d] = PCI_INTA;
 
+    d->ddc_gpio = i2c_gpio_init("ddc_nv4");
+    d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     svga_init(info, &d->svga, d, NV4_APERTURE_SIZE, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
-    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, NULL, NULL, nv4_bar0_writel,
+    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
     mem_mapping_add(&d->linear, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear,
                     svga_write_linear, svga_writew_linear, svga_writel_linear, NULL,
@@ -374,6 +402,8 @@ static void
 nv4_close(void *priv)
 {
     nv4_t *d = priv;
+    ddc_close(d->ddc);
+    i2c_gpio_close(d->ddc_gpio);
     svga_close(&d->svga);
     free(d->rom.rom);
     free(d);
