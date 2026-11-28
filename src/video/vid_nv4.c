@@ -191,10 +191,12 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t inst
 
     const unsigned field = method == 0x180 ? 1 : 2;
     uint32_t *context = &graph->context[field][subchannel];
-    if (method == 0x184)
-        *context = instance;
-    else
+    if (method == 0x184) {
+        const int m2mf_input = (graph->context[0][subchannel] & 0xff) == 0x39;
+        *context = (m2mf_input ? 0 : *context & 0xffff0000) | instance;
+    } else {
         *context = (*context & 0xffff) | (instance << 16);
+    }
 
     nv4_graph_write_object(d, subchannel, field);
     return 1;
@@ -256,29 +258,49 @@ nv4_graph_set_clip(nv4_graph_t *graph, unsigned method, uint32_t data)
     }
 }
 
+static void
+nv4_graph_set_object_format(nv4_t *d, unsigned subchannel, uint32_t mask, uint32_t value)
+{
+    uint32_t *context = &d->graph.context[1][subchannel];
+    *context = (*context & ~mask) | value;
+    nv4_graph_write_object(d, subchannel, 1);
+}
+
+static int
+nv4_graph_gdi_format(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
+    if (method == 0x300 && data && data < sizeof(solid_formats)) {
+        nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
+        return 1;
+    }
+    if (method == 0x304 && (data == 1 || data == 2)) {
+        nv4_graph_set_object_format(d, subchannel, 3, data);
+        return 1;
+    }
+    return 0;
+}
+
 static int
 nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
-    uint32_t *context = &graph->context[1][subchannel];
     switch (method) {
         case 0x300: {
             static const uint8_t formats[] = { 0, 0xb, 8, 0xd };
             if (!data || data >= sizeof(formats))
                 return 0;
             const uint32_t format = formats[data];
-            *context = (*context & ~0x3f00u) | (format << 8);
+            nv4_graph_set_object_format(d, subchannel, 0x3f00, format << 8);
             graph->context_format = (graph->context_format & ~0x003f3f00u) | (format * 0x10100u);
             graph->context_valid |= 0x100000;
-            nv4_graph_write_object(d, subchannel, 1);
             return 1;
         }
         case 0x304:
             if (data != 1 && data != 2)
                 return 0;
-            *context = (*context & ~3u) | data;
+            nv4_graph_set_object_format(d, subchannel, 3, data);
             graph->context_valid |= 0x200000;
-            nv4_graph_write_object(d, subchannel, 1);
             return 1;
         case 0x308:
             if (data > 2)
@@ -354,6 +376,20 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static int
+nv4_graph_is_software_method(unsigned class_id, unsigned method)
+{
+    // On NV4, the driver's PGRAPH ISR applies 2D object patches.
+    switch (class_id) {
+        case 0x4a:
+            return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
+        case 0x5f:
+            return (method >= 0x184 && method <= 0x19c) || method == 0x2fc;
+        default:
+            return 0;
+    }
+}
+
+static int
 nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
@@ -393,13 +429,13 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 graph->notify = 0;
             }
         } else if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
-            (class_id == 0x19 && method == 0x180)) {
+                   (class_id == 0x19 && method == 0x180) ||
+                   (class_id == 0x4a && (method == 0x180 || method == 0x184))) {
             if (!nv4_graph_bind_dma(d, subchannel, method, data))
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);
-        } else if (class_id == 0x5f && ((method >= 0x184 && method <= 0x19c) || method == 0x2fc)) {
-            // NV4 leaves the blit patch bindings and operation to the driver's PGRAPH ISR.
+        } else if (nv4_graph_is_software_method(class_id, method)) {
             graph->trap_addr = (channel << 24) | (entry & 0xfffc);
             graph->trap_data = data;
             graph->status = NV4_PGRAPH_PROTECTION_FAULT;
@@ -409,7 +445,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             if (d->trace)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
-                   !(class_id == 0x42 && nv4_graph_surface_method(d, method, data))) {
+                   !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
+                   !(class_id == 0x4a && nv4_graph_gdi_format(d, subchannel, method, data))) {
             if (d->trace && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
                       class_id, channel, subchannel, method, data);
