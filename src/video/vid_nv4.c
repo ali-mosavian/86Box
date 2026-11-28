@@ -29,6 +29,7 @@
 #define NV4_PRAMIN_SIZE 0x100000u
 #define NV4_ROM_SHADOW_REGISTER 0x1850u
 #define NV4_PFIFO_ENABLE 0x100u
+#define NV4_PFIFO_CACHE_ERROR 1u
 #define NV4_PFIFO_DMA_ERROR 0x1000u
 #define NV4_PFIFO_DMA_PTE 0x10000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
@@ -37,7 +38,7 @@
 
 typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
-    uint32_t caches, channel_mode, push0, push1, pull0;
+    uint32_t caches, channel_mode, push0, push1, pull0, hash;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
     uint32_t put, get;
     struct {
@@ -51,12 +52,12 @@ typedef struct {
     mem_mapping_t mmio;
     mem_mapping_t linear;
     uint8_t pci[256];
-    uint8_t slot;
+    uint8_t slot, irq;
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t shadow_control, strap, fb_config[2];
     uint32_t pll[4];
-    uint32_t pmc_enable, ptimer_alarm;
+    uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -109,6 +110,66 @@ nv4_ramin_readl(const nv4_t *d, uint32_t offset)
     const uint8_t *bytes = &d->svga.vram[addr];
     return bytes[0] | ((uint32_t) bytes[1] << 8) |
            ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
+}
+
+static uint32_t
+nv4_pmc_intr(const nv4_t *d)
+{
+    return (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
+}
+
+static void
+nv4_update_irq(nv4_t *d)
+{
+    const int asserted = (d->pmc_intr_enable & 1) && nv4_pmc_intr(d);
+    if (asserted)
+        pci_set_irq(d->slot, PCI_INTA, &d->irq);
+    else
+        pci_clear_irq(d->slot, PCI_INTA, &d->irq);
+}
+
+static uint32_t
+nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
+{
+    const uint32_t ramht = d->fifo.ramht;
+    const unsigned bits = 9 + ((ramht >> 16) & 3);
+    const unsigned mask = (1u << bits) - 1;
+    const unsigned base = (ramht & 0x1f0) << 8;
+    const unsigned search = 16u << ((ramht >> 24) & 3);
+    unsigned index = channel << (bits - 4);
+    for (uint32_t chunk = handle; chunk; chunk >>= bits)
+        index ^= chunk & mask;
+    for (unsigned n = 0; n < search; n++) {
+        const unsigned entry = base + ((index + n) & mask) * 8;
+        const uint32_t context = nv4_ramin_readl(d, entry + 4);
+        if ((context & 0x80000000u) && ((context >> 24) & 15) == channel &&
+            nv4_ramin_readl(d, entry) == handle)
+            return context;
+    }
+    return 0;
+}
+
+static void
+nv4_fifo_pull(nv4_t *d)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(fifo->pull0 & 1) ||
+        (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->get == fifo->put)
+        return;
+
+    const unsigned method = fifo->cache[fifo->get].method & 0x1ffc;
+    if (method != 0)
+        return;
+    const unsigned channel = fifo->push1 & 15;
+    const uint32_t context = nv4_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
+    if (!context || !(context & 0x30000)) {
+        fifo->pull0 = context ? 0x100 : 0x10;
+        fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
+        fifo->intr |= NV4_PFIFO_CACHE_ERROR;
+        if (d->trace)
+            pclog("NV4 CACHE1 TRAP method=%04x context=%08x\n",
+                  fifo->cache[fifo->get].method, context);
+    }
 }
 
 static void
@@ -183,10 +244,22 @@ nv4_fifo_pump(nv4_t *d)
     }
 }
 
+static void
+nv4_fifo_service(nv4_t *d)
+{
+    nv4_fifo_pump(d);
+    nv4_fifo_pull(d);
+    nv4_update_irq(d);
+}
+
 static uint32_t
 nv4_fifo_read(nv4_t *d, uint32_t addr)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    if (addr >= 0x3800 && addr < 0x4000) {
+        const unsigned index = ((addr - 0x3800) >> 3) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+        return addr & 4 ? fifo->cache[index].data : fifo->cache[index].method;
+    }
     switch (addr) {
         case 0x2100: return fifo->intr;
         case 0x2140: return fifo->intr_enable;
@@ -208,6 +281,7 @@ nv4_fifo_read(nv4_t *d, uint32_t addr)
         case 0x3240: return fifo->dma_put;
         case 0x3244: return fifo->dma_get;
         case 0x3250: return fifo->pull0;
+        case 0x3258: return fifo->hash;
         case 0x3270: return fifo->get << 2;
         default: return 0;
     }
@@ -235,11 +309,12 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x3230: fifo->dma_ctl = value; break;
         case 0x3240: fifo->dma_put = value & ~3u; break;
         case 0x3244: fifo->dma_get = value & ~3u; break;
-        case 0x3250: fifo->pull0 = value & 1; break;
+        case 0x3250: fifo->pull0 = (fifo->pull0 & ~1u) | (value & 1); break;
+        case 0x3258: fifo->hash = value & 0x1ffff; fifo->pull0 &= 1; break;
         case 0x3270: fifo->get = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1); break;
         default: return;
     }
-    nv4_fifo_pump(d);
+    nv4_fifo_service(d);
 }
 
 static double
@@ -284,6 +359,8 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
 
     switch (addr) {
         case 0: return 0x00004000 | (NV4_PCI_REVISION << 16);
+        case 0x0100: return nv4_pmc_intr(d);
+        case 0x0140: return d->pmc_intr_enable;
         case 0x0200: return d->pmc_enable;
         case 0x9200: return d->ptimer_div;
         case 0x9210: return d->ptimer_mul;
@@ -327,9 +404,14 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
+        case 0x0140:
+            d->pmc_intr_enable = value & 3;
+            nv4_update_irq(d);
+            break;
         case 0x0200:
             nv4_ptimer_update(d);
             d->pmc_enable = value;
+            nv4_fifo_service(d);
             break;
         case 0x9200:
             nv4_ptimer_update(d);
@@ -620,6 +702,7 @@ static void
 nv4_close(void *priv)
 {
     nv4_t *d = priv;
+    pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     ddc_close(d->ddc);
     i2c_gpio_close(d->ddc_gpio);
     svga_close(&d->svga);

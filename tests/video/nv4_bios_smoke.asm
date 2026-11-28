@@ -25,6 +25,11 @@ org 0x7c00
 %elifdef TEST_FIFO
     call test_fifo
 %define TEST_FLAT_PCI 1
+%define TEST_FIFO_SETUP 1
+%elifdef TEST_CACHE_ERROR
+    call test_cache_error
+%define TEST_FLAT_PCI 1
+%define TEST_FIFO_SETUP 1
 %elifndef TEST_PTIMER
     checkpoint 'P'
     mov ax, 0xb102
@@ -205,7 +210,7 @@ flat_pci_bars:
     and ecx, 0xff000000
     jz fail
     mov edi, ecx
-%ifdef TEST_FIFO
+%ifdef TEST_FIFO_SETUP
     push edi
     mov ax, 0xb10b
     mov di, 4
@@ -270,19 +275,7 @@ test_fifo:
     mov dword [0x9004], 0xffffffff
     xor eax, eax
     mov dword [0x9008], eax
-    lea ebp, [esi+0x717810]
-    mov dword [fs:ebp], 0x00021002
-    mov dword [fs:ebp+4], 0x00000fff
-    mov dword [fs:ebp+8], 0x00009227
-    mov dword [fs:esi+0x0200], 0x100
-    inc eax
-    mov [fs:esi+0x2504], eax
-    lea edi, [esi+0x3200]
-    mov dword [fs:edi+4], 0x100
-    mov dword [fs:edi+0x2c], 0x1781
-    mov [fs:edi+0x20], eax
-    mov [fs:edi+0x50], eax
-    mov [fs:edi], eax
+    call fifo_enable
     mov dword [fs:esi+0x800040], 12
     cmp dword [fs:esi+0x800044], 12
     jne fail
@@ -300,6 +293,51 @@ test_fifo:
     jne fail
     test dword [fs:esi+0x2100], 0x00010000
     jz fail
+    ret
+%endif
+
+%ifdef TEST_CACHE_ERROR
+test_cache_error:
+    checkpoint 'X'
+    call flat_pci_bars
+    mov dword [0x9000], 0x0004c000
+    mov dword [0x9004], 0x00009020
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x710190], 0x00009020
+    mov dword [fs:esi+0x710194], 0x80000000
+    mov dword [fs:esi+0x2140], 1
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x800040], 8
+    test dword [fs:esi+0x2100], 1
+    jz fail
+    test dword [fs:esi+0x100], 0x100
+    jz fail
+    cmp dword [fs:esi+0x3800], 0xc000
+    jne fail
+    cmp dword [fs:esi+0x3804], 0x9020
+    jne fail
+    mov dword [fs:esi+0x2100], 1
+    test dword [fs:esi+0x100], 0x100
+    jnz fail
+    ret
+%endif
+
+%ifdef TEST_FIFO_SETUP
+fifo_enable:
+    lea ebp, [esi+0x717810]
+    mov dword [fs:ebp], 0x00021002
+    mov dword [fs:ebp+4], 0x00000fff
+    mov dword [fs:ebp+8], 0x00009227
+    mov dword [fs:esi+0x0200], 0x100
+    inc eax
+    mov [fs:esi+0x2504], eax
+    lea edi, [esi+0x3200]
+    mov dword [fs:edi+4], 0x100
+    mov dword [fs:edi+0x2c], 0x1781
+    mov [fs:edi+0x20], eax
+    mov [fs:edi+0x50], eax
+    mov [fs:edi], eax
     ret
 %endif
 
@@ -390,9 +428,11 @@ fail:
     jmp stop
 
 stage: db '?'
+%ifndef TEST_CACHE_ERROR
 times 446-($-$$) db 0
 ; One active partition so the system BIOS treats the image as bootable media.
 db 0x80, 1, 1, 0, 0x06, 15, 63, 15
 dd 63, 16 * 16 * 63 - 63
+%endif
 times 510-($-$$) db 0
 dw 0xaa55

@@ -28,6 +28,7 @@ STAGES = {
     "J": "PRAMIN writes visible through BAR1",
     "L": "BAR1 writes visible through PRAMIN",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
+    "X": "PFIFO software object trap and PMC interrupt aggregation",
     "C": "PTIMER advancement at the Detonator clock ratio",
 }
 
@@ -38,6 +39,7 @@ def main():
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
     probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
@@ -60,6 +62,8 @@ def main():
         defines = []
         if args.ptimer:
             defines = ["-DTEST_PTIMER=1"]
+        elif args.cache_error:
+            defines = ["-DTEST_CACHE_ERROR=1"]
         elif args.fifo:
             defines = ["-DTEST_FIFO=1"]
         elif args.ramin:
@@ -140,6 +144,8 @@ fdd_02_type = none
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
         if args.ptimer:
             print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
+        elif args.cache_error:
+            print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.fifo:
             print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
         elif args.ramin:
