@@ -986,7 +986,11 @@ graphics_stage:
 %elifdef TEST_GDI_MASK
     checkpoint 'e'
 %elifdef TEST_BLIT
+%ifdef TEST_BLIT_XOR
+    checkpoint 'x'
+%else
     checkpoint 'v'
+%endif
 %elifdef TEST_PATTERN_FILL
     checkpoint 't'
 %elifdef TEST_COLOR_PATTERN
@@ -1151,6 +1155,8 @@ graphics_stage:
     mov dword [fs:esi+0x400604], 0xf0
 %elifdef TEST_GDI_MASK
     mov dword [fs:esi+0x400604], 0x88
+%elifdef TEST_BLIT_XOR
+    mov dword [fs:esi+0x400604], 0x66
 %else
     mov dword [fs:esi+0x400604], 0xcc
 %endif
@@ -1213,6 +1219,16 @@ graphics_stage:
     jne fail
 %elifdef TEST_BLIT
     mov dword [fs:esi+0x800040], 64
+%ifdef TEST_BLIT_XOR
+    cmp dword [fs:edx+0x20], 0x00070005
+    jne fail
+    cmp dword [fs:edx+0x24], 0x00080005
+    jne fail
+    cmp dword [fs:edx+0x40], 0xa5a0a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a5a5a3
+    jne fail
+%else
     cmp dword [fs:edx+0x20], 0x00010005
     jne fail
     cmp dword [fs:edx+0x24], 0x00080002
@@ -1221,6 +1237,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a50006
     jne fail
+%endif
 %elifdef TEST_PATTERN_FILL
     mov dword [fs:esi+0x800040], 64
     cmp dword [fs:edx+0x20], 0x5678a5a5

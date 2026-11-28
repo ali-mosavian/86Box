@@ -37,6 +37,7 @@ STAGES = {
     "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
     "a": "class 44 expands packed RGB565 color pattern entries",
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
+    "x": "class 5F applies ROP 66 to a clipped overlapping blit",
     "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
     "e": "class 4A GDI E applies a two-color monochrome mask with ROP 88",
     "m": "class 4A GDI C expands its transparent CGA6 monochrome bitmap",
@@ -72,6 +73,7 @@ def main():
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
+    probes.add_argument("--blit-xor", action="store_true", help="Run an overlapping class 5F XOR blit")
     probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
@@ -125,8 +127,10 @@ def main():
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
             defines = ["-DTEST_PATTERN_FILL=1"]
-        elif args.blit:
+        elif args.blit or args.blit_xor:
             defines = ["-DTEST_BLIT=1"]
+            if args.blit_xor:
+                defines.append("-DTEST_BLIT_XOR=1")
         elif args.gdi_mask:
             defines = ["-DTEST_GDI_MASK=1"]
         elif args.gdi_mono:
@@ -253,6 +257,8 @@ fdd_02_type = none
             print("PASS: class 44 latches expanded RGB colors and GDI uses the four RGB565 entries")
         elif args.pattern_fill:
             print("PASS: GDI uses both mono pattern colors at the programmed positions")
+        elif args.blit_xor:
+            print("PASS: the overlapping class 5F blit combines original pixels with XOR")
         elif args.blit:
             print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
         elif args.gdi_mask:

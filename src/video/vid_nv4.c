@@ -511,6 +511,15 @@ nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
     }
 }
 
+static uint16_t
+nv4_rop2(unsigned rop, uint16_t source, uint16_t destination)
+{
+    return ((rop & 1) ? ~source & ~destination : 0) |
+           ((rop & 2) ? ~source &  destination : 0) |
+           ((rop & 4) ?  source & ~destination : 0) |
+           ((rop & 8) ?  source &  destination : 0);
+}
+
 static void
 nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t source, unsigned rop)
 {
@@ -525,10 +534,7 @@ nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t source, unsigned rop)
     uint16_t value = source;
     if (rop != 0xcc) {
         const uint16_t dst = d->svga.vram[address] | (uint16_t) d->svga.vram[address + 1] << 8;
-        value = ((rop & 1) ? ~source & ~dst : 0) |
-                ((rop & 2) ? ~source &  dst : 0) |
-                ((rop & 4) ?  source & ~dst : 0) |
-                ((rop & 8) ?  source &  dst : 0);
+        value = nv4_rop2(rop, source, dst);
     }
     nv4_vram_writeb(d, address, value);
     nv4_vram_writeb(d, address + 1, value >> 8);
@@ -775,8 +781,10 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     if (method != 0x308)
         return 0;
     const uint32_t context_a = graph->context[0][subchannel];
+    const unsigned operation = (context_a >> 15) & 7;
+    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     if (!(context_a & 0x01000000) || (context_a & 0x5000) ||
-        !nv4_graph_copy_operation(context_a, graph->rop) ||
+        (operation != 0 && operation != 1 && operation != 3) || (rop >> 4) != (rop & 0xf) ||
         (graph->surface_format & 0xff) != 0x55 ||
         (graph->context_valid & 0x303) != 0x303)
         return 0;
@@ -831,8 +839,22 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         const int row = backwards ? lengths[1] - 1 - i : i;
         const uint32_t out = address[0] + row * graph->surface_pitch[0];
         const uint32_t in = address[1] + row * graph->surface_pitch[1];
-        memmove(&d->svga.vram[out], &d->svga.vram[in], bytes);
-        for (uint32_t page = out >> 12; page <= (out + bytes - 1) >> 12; page++)
+        uint8_t *pixels = d->svga.vram;
+        if (rop == 0xcc) {
+            memmove(&pixels[out], &pixels[in], bytes);
+        } else {
+            for (uint32_t x = 0; x < bytes; x += 2) {
+                const uint32_t shift = backwards ? bytes - 2 - x : x;
+                const uint32_t src = in + shift;
+                const uint32_t dst = out + shift;
+                const uint16_t a = pixels[src] | (uint16_t) pixels[src + 1] << 8;
+                const uint16_t b = pixels[dst] | (uint16_t) pixels[dst + 1] << 8;
+                const uint16_t color = nv4_rop2(rop, a, b);
+                pixels[dst] = color;
+                pixels[dst + 1] = color >> 8;
+            }
+        }
+        for (uint32_t page = out >> 12; page <= ((out + bytes - 1) >> 12); page++)
             d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
     }
     return 1;
