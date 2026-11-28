@@ -594,8 +594,13 @@ times 510-($-$$) db 0
 dw 0xaa55
 %ifdef TEST_M2MF_BIND
 graphics_stage:
+%ifdef TEST_M2MF_COPY
+    checkpoint 'd'
+%else
     checkpoint 'N'
+%endif
     call flat_pci_bars
+    mov edx, edi
     lea edi, [esi+0x710000]
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:edi+0xc8], 0x900b
@@ -611,6 +616,29 @@ graphics_stage:
     mov dword [fs:edi+0x4634], 0x1f
     mov dword [fs:edi+0x46f0], 0x3002
     mov dword [fs:edi+0x46b0], 0x21003
+%ifdef TEST_M2MF_COPY
+    mov dword [fs:edi+0x4638], 0xb227
+    mov dword [fs:edi+0x46f4], 0xfff
+    mov dword [fs:edi+0x46f8], 3
+    mov dword [fs:edi+0x46b4], 0xfff
+    mov dword [fs:edi+0x46b8], 0xa227
+    mov word [fs:edx+0x100], 0x1234
+    mov word [fs:edx+0x104], 0x5678
+    mov dword [0xa020], 0xa5a5a5a5
+    mov dword [0xa024], 0xa5a5a5a5
+    mov word [0xb05e], 0x1234
+    mov word [0xb06e], 0xffff
+    mov dword [0x9018], 0x001cc30c
+    mov dword [0x901c], 0x100
+    mov dword [0x9020], 0x20
+    mov dword [0x9024], 4
+    mov dword [0x9028], 5
+    mov dword [0x902c], 2
+    mov dword [0x9030], 2
+    mov dword [0x9034], 0x101
+    mov dword [0x9038], 0x0004c328
+    mov dword [0x903c], 0
+%endif
 
     mov word [0x9000], 0xc000
     mov word [0x9002], 4
@@ -634,6 +662,22 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x714788], 0x146b146f
     jne fail
+%ifdef TEST_M2MF_COPY
+    mov dword [fs:esi+0x800040], 56
+    cmp dword [0xa020], 0xa5a5a5a5
+    jne fail
+    cmp word [0xb06e], 0xffff
+    jne fail
+    mov dword [fs:esi+0x800040], 64
+    cmp dword [0xa020], 0xa5a51234
+    jne fail
+    cmp dword [0xa024], 0xa55678a5
+    jne fail
+    cmp word [0xb05e], 0x1234
+    jne fail
+    cmp word [0xb06e], 0
+    jne fail
+%endif
     ret
 %endif
 

@@ -52,6 +52,7 @@ STAGES = {
     "E": "class 44 pattern formats, shape, select and colors",
     "W": "PGRAPH Notify then Nop retires a PCI DMA notifier",
     "U": "class 19 clip origin, extent and notifier binding",
+    "d": "class 39 copies pitched VRAM rows to PCI DMA and signals slot 1",
     "N": "class 39 DMA notifier, input and output binding",
     "G": "PGRAPH context switch and RAMIN class binding",
     "Y": "PFIFO schedules an inactive DMA channel through RAMFC",
@@ -90,6 +91,7 @@ def main():
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
+    probes.add_argument("--m2mf-copy", action="store_true", help="Run the class 39 pitched copy regression")
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
     probes.add_argument("--graph-context", action="store_true", help="Run the PGRAPH context switch and bind regression")
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
@@ -161,8 +163,10 @@ def main():
             defines = ["-DTEST_NOTIFY=1"]
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
-        elif args.m2mf_bind:
+        elif args.m2mf_bind or args.m2mf_copy:
             defines = ["-DTEST_M2MF_BIND=1"]
+            if args.m2mf_copy:
+                defines.append("-DTEST_M2MF_COPY=1")
         elif args.graph_context or args.surface2d:
             defines = ["-DTEST_GRAPH_CONTEXT=1"]
             if args.surface2d:
@@ -295,6 +299,8 @@ fdd_02_type = none
             print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:
             print("PASS: class 19 binds its notifier and programs clip bounds")
+        elif args.m2mf_copy:
+            print("PASS: class 39 transfers pitched VRAM rows and completes buffer notifier slot 1")
         elif args.m2mf_bind:
             print("PASS: class 39 binds and retires all three DMA-object methods")
         elif args.surface2d:
