@@ -56,6 +56,8 @@ STAGES = {
     "4": "class 53 clip, pitch and offset",
     "5": "class 52 swizzled format and offset",
     "6": "class 5E pitched RGB565 rectangle",
+    "7": "class 5E Y16 depth surface clear",
+    "8": "class 77 PCI DMA to swizzled RGB565 upload",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -106,6 +108,7 @@ def main():
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
+    probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
@@ -116,6 +119,7 @@ def main():
     probes.add_argument("--swizzled-dma", action="store_true", help="Run the class 52 swizzled surface DMA regression")
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
+    probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--blit-notify", action="store_true", help="Run the class 5F notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
@@ -181,10 +185,12 @@ def main():
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
-        elif args.solid_rect or args.draw_rect:
+        elif args.solid_rect or args.draw_rect or args.clear_depth:
             defines = ["-DTEST_SOLID_RECT=1"]
-            if args.draw_rect:
+            if args.draw_rect or args.clear_depth:
                 defines.append("-DTEST_DRAW_RECT=1")
+            if args.clear_depth:
+                defines.append("-DTEST_CLEAR_DEPTH=1")
         elif args.setup_2d:
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
@@ -193,7 +199,7 @@ def main():
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
         elif (args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
-              args.surface3d_geometry or args.swizzled_format):
+              args.surface3d_geometry or args.swizzled_format or args.swizzled_upload):
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
@@ -207,6 +213,8 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
+            elif args.swizzled_upload:
+                defines.append("-DTEST_SWIZZLED_UPLOAD=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface2d_notify:
@@ -349,6 +357,8 @@ fdd_02_type = none
             print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
         elif args.draw_rect:
             print("PASS: class 5E fills a non-square RGB565 rectangle and preserves adjacent pixels")
+        elif args.clear_depth:
+            print("PASS: class 5E copies the raw 16-bit clear value to Y16 and preserves its neighbors")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
@@ -369,6 +379,8 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.swizzled_upload:
+            print("PASS: class 77 copies padded PCI DMA rows into rectangular Morton order in VRAM")
         elif args.surface3d_geometry:
             print("PASS: class 53 programs the clip and separate color and depth pitches and offsets")
         elif args.surface2d_notify:

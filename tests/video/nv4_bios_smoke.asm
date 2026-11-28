@@ -1116,6 +1116,8 @@ graphics_stage:
     checkpoint 't'
 %elifdef TEST_COLOR_PATTERN
     checkpoint 'a'
+%elifdef TEST_CLEAR_DEPTH
+    checkpoint '7'
 %elifdef TEST_DRAW_RECT
     checkpoint '6'
 %else
@@ -1177,7 +1179,11 @@ graphics_stage:
     mov dword [0x900c], 0x9009
     mov dword [0x9010], 0x9009
     mov dword [0x9014], 0x00102300
+%ifdef TEST_CLEAR_DEPTH
+    mov dword [0x9018], 5
+%else
     mov dword [0x9018], 4
+%endif
     mov dword [0x901c], 0x00200020
     mov dword [0x9020], 0
     mov dword [0x9024], 0
@@ -1484,6 +1490,8 @@ graphics_stage:
     checkpoint '4'
 %elifdef TEST_SWIZZLED_FORMAT
     checkpoint '5'
+%elifdef TEST_SWIZZLED_UPLOAD
+    checkpoint '8'
 %elifdef TEST_OBJECT_NOTIFY
 %if TEST_OBJECT_NOTIFY == 0x42
     checkpoint 'u'
@@ -1548,6 +1556,26 @@ graphics_stage:
     mov dword [fs:esi+0x714644], 0xffff
     mov dword [fs:esi+0x714650], 0x53
     mov dword [fs:esi+0x714660], 0x30
+%elifdef TEST_SWIZZLED_UPLOAD
+    mov dword [fs:esi+0x7147c0], 0x52
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82011464
+    mov dword [fs:esi+0x7119a8], 0x1237
+    mov dword [fs:esi+0x7119ac], 0x82001465
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0x7fff
+    mov dword [fs:esi+0x714640], 0x0101c077
+    mov dword [fs:esi+0x714650], 0x8002103d
+    mov dword [fs:esi+0x714654], 0xfff
+    mov dword [fs:esi+0x714658], 0x8003
+    mov dword [0x8800], 0x22221111
+    mov dword [0x8804], 0x44443333
+    mov dword [0x8808], 0xbbbbbbbb
+    mov dword [0x880c], 0x66665555
+    mov dword [0x8810], 0x88887777
+    mov dword [fs:edi+0x110], 0xa5a5a5a5
 %elifdef TEST_SWIZZLED_DMA
     mov dword [fs:esi+0x7147c0], 0x52
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1671,6 +1699,35 @@ graphics_stage:
     cmp dword [fs:esi+0x4006a0], 0x06060000
     jne fail
     cmp dword [fs:esi+0x400654], 0x800200
+    jne fail
+%elifdef TEST_SWIZZLED_UPLOAD
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x824300], 0x01020004
+    mov dword [fs:esi+0x824304], 0x100
+    mov dword [fs:esi+0x824000], 0x1236
+    mov dword [fs:esi+0x824184], 0x1237
+    mov dword [fs:esi+0x824300], 7
+    mov dword [fs:esi+0x824308], 0
+    mov dword [fs:esi+0x82430c], 0x00020004
+    mov dword [fs:esi+0x824310], 0
+    mov dword [fs:esi+0x824314], 0x00020004
+    mov dword [fs:esi+0x824318], 0x100000
+    mov dword [fs:esi+0x82431c], 0x100000
+    mov dword [fs:esi+0x824400], 0x00020004
+    mov dword [fs:esi+0x824404], 0x0002000c
+    mov dword [fs:esi+0x824408], 0
+    mov dword [fs:esi+0x82440c], 0
+    cmp dword [fs:edi+0x100], 0x22221111
+    jne fail
+    cmp dword [fs:edi+0x104], 0x66665555
+    jne fail
+    cmp dword [fs:edi+0x108], 0x44443333
+    jne fail
+    cmp dword [fs:edi+0x10c], 0x88887777
+    jne fail
+    cmp dword [fs:edi+0x110], 0xa5a5a5a5
     jne fail
 %elifdef TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x3250], 1

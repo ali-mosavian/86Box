@@ -64,6 +64,11 @@ typedef struct {
 } nv4_m2mf_t;
 
 typedef struct {
+    uint32_t clip_point, clip_size, output_point, output_size;
+    uint32_t du_dx, dv_dy, input_size, input_format, input_offset;
+} nv4_scaled_image_t;
+
+typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     uint32_t current[4], context[4][8];
@@ -78,6 +83,7 @@ typedef struct {
     uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
     unsigned mono_bit;
     nv4_m2mf_t m2mf;
+    nv4_scaled_image_t scaled_image;
     unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
@@ -672,9 +678,12 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     const uint32_t context_a = graph->context[0][subchannel];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned source_format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
+    const int depth_clear = (context_a & 0xff) == 0x5e && destination_format == 6 &&
+                            (operation == 0 || operation == 3);
     if (!(context_a & 0x01000000) || source_format != 0xc ||
-        (graph->surface_format & 0xf) != 5 || !pitch ||
+        (destination_format != 5 && !depth_clear) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
 
@@ -1118,6 +1127,128 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 }
 
 static int
+nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
+{
+    nv4_graph_t *graph = &d->graph;
+    const nv4_scaled_image_t *image = &graph->scaled_image;
+    const uint32_t context_a = graph->context[0][subchannel];
+    const uint32_t context_b = graph->context[1][subchannel];
+    const unsigned pitch = image->input_format & 0xffff;
+    // NV4's ICD uploads RGB565 textures with unit steps and corner point sampling.
+    if ((context_a & 0x0103c000) != 0x0101c000 || ((context_b >> 8) & 0x3f) != 0xa ||
+        (graph->surface_format >> 20) != 5 || !(graph->context_valid & 0x20) ||
+        (image->input_format >> 16) != 2 || (point & 0x000f000f) ||
+        image->du_dx != 0x100000 || image->dv_dy != 0x100000)
+        return 0;
+
+    const unsigned log_width = (graph->surface_swizzle[1] >> 16) & 0xf;
+    const unsigned log_height = (graph->surface_swizzle[1] >> 24) & 0xf;
+    if (log_width > 11 || log_height > 11)
+        return 0;
+    const unsigned width = 1u << log_width;
+    const unsigned height = 1u << log_height;
+    const int out_x = (int16_t) image->output_point;
+    const int out_y = (int16_t) (image->output_point >> 16);
+    const int clip_x = (int16_t) image->clip_point;
+    const int clip_y = (int16_t) (image->clip_point >> 16);
+    const int clip_end_x = clip_x + (int) (image->clip_size & 0xffff);
+    const int clip_end_y = clip_y + (int) (image->clip_size >> 16);
+    int left = out_x > clip_x ? out_x : clip_x;
+    int top = out_y > clip_y ? out_y : clip_y;
+    int right = out_x + (int) (image->output_size & 0xffff);
+    int bottom = out_y + (int) (image->output_size >> 16);
+    left = left < 0 ? 0 : left;
+    top = top < 0 ? 0 : top;
+    right = right < clip_end_x ? right : clip_end_x;
+    bottom = bottom < clip_end_y ? bottom : clip_end_y;
+    right = right < (int) width ? right : (int) width;
+    bottom = bottom < (int) height ? bottom : (int) height;
+    if (left >= right || top >= bottom)
+        return 1;
+
+    const int src_x = (int16_t) point / 16 + left - out_x;
+    const int src_y = (int16_t) (point >> 16) / 16 + top - out_y;
+    const unsigned row_bytes = (right - left) * 2;
+    const unsigned rows = bottom - top;
+    const unsigned input_width = image->input_size & 0xffff;
+    const unsigned input_height = image->input_size >> 16;
+    if (src_x < 0 || src_y < 0 || src_x + row_bytes / 2 > input_width ||
+        src_y + rows > input_height || src_x * 2 + row_bytes > pitch)
+        return 0;
+    const uint32_t offset = graph->surface_offset[5];
+    const uint32_t base = graph->surface_base[5];
+    const uint32_t last = offset + width * height * 2 - 1;
+    if (last > graph->surface_limit[5] || base + last > d->svga.vram_mask)
+        return 0;
+
+    nv4_dma_t dma;
+    if (!nv4_dma_load(d, graph->context[2][subchannel] & 0xffff, &dma))
+        return 0;
+    uint8_t *pixels = malloc(row_bytes * rows);
+    if (!pixels)
+        return 0;
+    for (unsigned row = 0; row < rows; row++) {
+        const uint64_t start = (uint64_t) image->input_offset + (src_y + row) * pitch + src_x * 2;
+        for (unsigned copied = 0; copied < row_bytes;) {
+            uint32_t address;
+            unsigned length = nv4_dma_span(d, &dma, start + copied, 0, &address);
+            if (!length) {
+                free(pixels);
+                return 0;
+            }
+            if (length > row_bytes - copied)
+                length = row_bytes - copied;
+            uint8_t *out = pixels + row * row_bytes + copied;
+            if (dma.target) {
+                unsigned done = mem_read_phys_block(out, address, length);
+                for (; done < length; done++)
+                    out[done] = mem_readb_phys(address + done);
+            } else {
+                memcpy(out, d->svga.vram + address, length);
+            }
+            copied += length;
+        }
+    }
+    for (int y = top; y < bottom; y++) {
+        const uint8_t *row = pixels + (y - top) * row_bytes;
+        for (int x = left; x < right; x++) {
+            unsigned pixel = 0;
+            unsigned shift = 0;
+            for (unsigned bit = 0; bit < log_width || bit < log_height; bit++) {
+                if (bit < log_width)
+                    pixel |= ((x >> bit) & 1u) << shift++;
+                if (bit < log_height)
+                    pixel |= ((y >> bit) & 1u) << shift++;
+            }
+            const uint32_t address = base + offset + pixel * 2;
+            nv4_vram_writeb(d, address, row[(x - left) * 2]);
+            nv4_vram_writeb(d, address + 1, row[(x - left) * 2 + 1]);
+        }
+    }
+    free(pixels);
+    return 1;
+}
+
+static int
+nv4_graph_scaled_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_scaled_image_t *image = &d->graph.scaled_image;
+    switch (method) {
+        case 0x308: image->clip_point = data; return 1;
+        case 0x30c: image->clip_size = data; return 1;
+        case 0x310: image->output_point = data; return 1;
+        case 0x314: image->output_size = data; return 1;
+        case 0x318: image->du_dx = data; return 1;
+        case 0x31c: image->dv_dy = data; return 1;
+        case 0x400: image->input_size = data; return 1;
+        case 0x404: image->input_format = data; return 1;
+        case 0x408: image->input_offset = data; return 1;
+        case 0x40c: return nv4_scaled_upload(d, subchannel, data);
+        default: return 0;
+    }
+}
+
+static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
     // On NV4, the driver's PGRAPH ISR applies 2D object patches.
@@ -1232,6 +1363,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
                    !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
+                   !(class_id == 0x77 && nv4_graph_scaled_image(d, subchannel, method, data)) &&
                    !((class_id == 0x60 || class_id == 0x61) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
