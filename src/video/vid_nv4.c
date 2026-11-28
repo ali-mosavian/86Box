@@ -545,13 +545,6 @@ nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t source, unsigned rop)
 }
 
 static int
-nv4_graph_copy_operation(uint32_t context_a, unsigned rop)
-{
-    const unsigned operation = (context_a >> 15) & 7;
-    return operation == 0 || operation == 3 || (operation == 1 && rop == 0xcc);
-}
-
-static int
 nv4_graph_gdi_mono(nv4_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
     nv4_graph_t *graph = &d->graph;
@@ -671,7 +664,7 @@ nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data
 }
 
 static void
-nv4_graph_upload_pixel(nv4_t *d, uint32_t context_a, uint16_t color)
+nv4_graph_upload_pixel(nv4_t *d, uint32_t context_a, uint16_t color, unsigned rop)
 {
     nv4_graph_t *graph = &d->graph;
     const unsigned width = graph->image_in_size & 0xffff;
@@ -695,11 +688,11 @@ nv4_graph_upload_pixel(nv4_t *d, uint32_t context_a, uint16_t color)
          (int32_t) (graph->clip_max[0] << 14) >> 14 <= x ||
          (int32_t) (graph->clip_max[1] << 14) >> 14 <= y))
         return;
-    nv4_graph_write_565_pixel(d, x, y, color, 0xcc);
+    nv4_graph_write_565_pixel(d, x, y, color, rop);
 }
 
 static int
-nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint32_t data)
+nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint32_t data, unsigned rop)
 {
     nv4_graph_t *graph = &d->graph;
     const uint32_t object = (graph->context[2][subchannel] & 0xffff) << 4;
@@ -727,7 +720,7 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint
         colors[i] = nv4_rgb888_to_rgb565(rgb);
     }
     for (unsigned i = 0; i < pixels; i++)
-        nv4_graph_upload_pixel(d, context_a, colors[i]);
+        nv4_graph_upload_pixel(d, context_a, colors[i], rop);
     return 1;
 }
 
@@ -763,16 +756,18 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
     }
     const uint32_t context_a = graph->context[0][subchannel];
     const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned operation = (context_a >> 15) & 7;
+    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     if (!(context_a & 0x01000000) || (context_a & 0x1000) ||
         format != (indexed ? 0xe : 0xa) || (graph->surface_format & 0xf) != 5 ||
         (graph->context_valid & 0x101) != 0x101 ||
-        !nv4_graph_copy_operation(context_a, graph->rop))
+        (operation != 0 && operation != 1 && operation != 3))
         return 0;
 
     if (indexed)
-        return nv4_graph_upload_indexed(d, subchannel, context_a, data);
-    nv4_graph_upload_pixel(d, context_a, data);
-    nv4_graph_upload_pixel(d, context_a, data >> 16);
+        return nv4_graph_upload_indexed(d, subchannel, context_a, data, rop);
+    nv4_graph_upload_pixel(d, context_a, data, rop);
+    nv4_graph_upload_pixel(d, context_a, data >> 16, rop);
     return 1;
 }
 

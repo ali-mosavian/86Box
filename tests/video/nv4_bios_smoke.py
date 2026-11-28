@@ -34,6 +34,7 @@ STAGES = {
     "p": "class 43 stores the low eight bits of its raster operation",
     "n": "class 60 expands eight four-bit indexes per word",
     "l": "class 60 CPU upload reads an XRGB8888 VRAM palette",
+    "h": "class 61 CPU upload applies ROP 88 to the destination",
     "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
     "a": "class 44 expands packed RGB565 color pattern entries",
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
@@ -71,6 +72,7 @@ def main():
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
     probes.add_argument("--indexed-upload-4", action="store_true", help="Run a class 60 upload with four-bit indexes")
     probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
+    probes.add_argument("--cpu-upload-rop", action="store_true", help="Run a class 61 upload using ROP 88")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -123,8 +125,10 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
             if args.indexed_upload_4:
                 defines.append("-DTEST_INDEX4=1")
-        elif args.cpu_upload:
+        elif args.cpu_upload or args.cpu_upload_rop:
             defines = ["-DTEST_CPU_UPLOAD=1"]
+            if args.cpu_upload_rop:
+                defines.append("-DTEST_CPU_UPLOAD_ROP=1")
         elif args.color_pattern:
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
@@ -255,6 +259,8 @@ fdd_02_type = none
             print("PASS: class 60 expands eight four-bit indexes in high-nibble-first order")
         elif args.indexed_upload:
             print("PASS: class 60 expands four indexes through the selected VRAM palette")
+        elif args.cpu_upload_rop:
+            print("PASS: class 61 implements the same source AND destination ROP as GDI")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
         elif args.color_pattern:
