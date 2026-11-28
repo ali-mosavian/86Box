@@ -736,6 +736,37 @@ nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
     }
 }
 
+static int
+nv4_graph_rectangle_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (method == 0x304) {
+        graph->solid_color = data;
+        return 1;
+    }
+    if (method < 0x400 || method >= 0x480 || (method & 8))
+        return 0;
+    if (!(method & 4)) {
+        graph->rectangle_position = data;
+        return 1;
+    }
+    int left = (int16_t) graph->rectangle_position;
+    int top = (int16_t) (graph->rectangle_position >> 16);
+    int right = left + (int) (data & 0xffff);
+    int bottom = top + (int) (data >> 16);
+    if (graph->context[0][subchannel] & 0x2000) {
+        const int clip_left = (int16_t) graph->clip_min[0];
+        const int clip_top = (int16_t) graph->clip_min[1];
+        const int clip_right = (int32_t) (graph->clip_max[0] << 14) >> 14;
+        const int clip_bottom = (int32_t) (graph->clip_max[1] << 14) >> 14;
+        left = left > clip_left ? left : clip_left;
+        top = top > clip_top ? top : clip_top;
+        right = right < clip_right ? right : clip_right;
+        bottom = bottom < clip_bottom ? bottom : clip_bottom;
+    }
+    return nv4_graph_solid_rectangle(d, subchannel, left, top, right, bottom);
+}
+
 static uint16_t
 nv4_rop2(unsigned rop, uint16_t source, uint16_t destination)
 {
@@ -1198,6 +1229,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x52 && nv4_graph_swizzled_method(graph, method, data)) &&
                    !(class_id == 0x53 && nv4_graph_surface3d_method(graph, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
+                   !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
                    !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
                    !((class_id == 0x60 || class_id == 0x61) &&

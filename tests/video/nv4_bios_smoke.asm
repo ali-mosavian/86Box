@@ -1116,6 +1116,8 @@ graphics_stage:
     checkpoint 't'
 %elifdef TEST_COLOR_PATTERN
     checkpoint 'a'
+%elifdef TEST_DRAW_RECT
+    checkpoint '6'
 %else
     checkpoint 'f'
 %endif
@@ -1150,6 +1152,8 @@ graphics_stage:
 %endif
 %elifdef TEST_BLIT
     mov dword [fs:edi+0x47e0], 0x0100a05f
+%elifdef TEST_DRAW_RECT
+    mov dword [fs:edi+0x47e0], 0x0101805e
 %else
     mov dword [fs:edi+0x47e0], 0x0100804a
     mov dword [fs:edi+0x47e4], 0x0c01
@@ -1237,6 +1241,13 @@ graphics_stage:
     mov dword [0x9034], 0
     mov dword [0x9038], 0x00010001
     mov dword [0x903c], 0x00020003
+%elifdef TEST_DRAW_RECT
+    mov dword [0x9030], 0x00088300
+    mov dword [0x9034], 1
+    mov dword [0x9038], 0x1234
+    mov dword [0x903c], 0x00088400
+    mov dword [0x9040], 0x00020001
+    mov dword [0x9044], 0x00010002
 %else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
@@ -1403,6 +1414,16 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0x07e0a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a5ffff
+    jne fail
+%elifdef TEST_DRAW_RECT
+    mov dword [fs:esi+0x800040], 72
+    cmp dword [fs:edx+0x20], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x40], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %else
     mov dword [fs:esi+0x800040], 64

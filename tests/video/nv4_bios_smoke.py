@@ -55,6 +55,7 @@ STAGES = {
     "2": "class 52 swizzled surface DMA binding",
     "4": "class 53 clip, pitch and offset",
     "5": "class 52 swizzled format and offset",
+    "6": "class 5E pitched RGB565 rectangle",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -104,6 +105,7 @@ def main():
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
+    probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
@@ -179,8 +181,10 @@ def main():
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
-        elif args.solid_rect:
+        elif args.solid_rect or args.draw_rect:
             defines = ["-DTEST_SOLID_RECT=1"]
+            if args.draw_rect:
+                defines.append("-DTEST_DRAW_RECT=1")
         elif args.setup_2d:
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
@@ -343,6 +347,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI B fill preserves pixels outside the object clip")
         elif args.solid_rect:
             print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
+        elif args.draw_rect:
+            print("PASS: class 5E fills a non-square RGB565 rectangle and preserves adjacent pixels")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
