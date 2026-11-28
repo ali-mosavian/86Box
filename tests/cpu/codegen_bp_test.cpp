@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Drives a fixed branch trace through the production branch predictor and the
-// predictor as first written (commit e3e6a1542), and checks that every branch
-// is charged the same misprediction penalty.
+// predictor as first written (commit e3e6a1542, with 64-bit LRU stamps), and
+// checks that every branch is charged the same misprediction penalty.
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +11,7 @@ extern "C" {
 #include <86box/86box.h>
 #include "cpu.h"
 #include "../../src/codegen/codegen_bp.h"
+void codegen_bp_test_set_clock(uint64_t clock);
 }
 
 cpu_state_t cpu_state;
@@ -21,13 +22,13 @@ namespace ref {
 
 struct p6_entry {
     uint32_t pc;
-    uint32_t used;
+    uint64_t used;
     uint8_t  valid;
     uint8_t  history;
     uint8_t  counter[16];
 };
 p6_entry p6_btb[32][16];
-uint32_t p6_btb_clock;
+uint64_t p6_btb_clock;
 
 struct p5_entry {
     uint32_t pc;
@@ -217,8 +218,52 @@ check_model(const char *name, int model, int penalty, int (*reference)(uint32_t,
 } // namespace
 
 int
+charge(uint32_t pc)
+{
+    const int before = cycles;
+
+    codegen_bp_resolve(pc, 1);
+    return before - cycles;
+}
+
+// After 2^32 predictions a 32-bit LRU clock wrapped: the entries used since
+// read as the oldest, so a new branch evicted the most recently used one.
+void
+check_lru_across_clock_wrap()
+{
+    // Sixteen forward branches, always taken, filling set 5; five hits teach
+    // each one's counters to predict taken, which the static rule does not
+    uint32_t a[17];
+
+    for (uint32_t i = 0; i < 17; i++)
+        a[i] = (i << 9) | (5 << 4);
+    codegen_bp_set_model(CODEGEN_BP_P6);
+    codegen_bp_test_set_clock(0);
+    for (int i = 0; i < 16; i++)
+        for (int k = 0; k < 6; k++)
+            charge(a[i]);
+    codegen_bp_test_set_clock(0xffffffffu);
+    for (int i = 1; i < 16; i++)
+        charge(a[i]);
+    // a[0] is the least recently used, so the new branch takes its way
+    charge(a[16]);
+    for (int i = 1; i < 16; i++) {
+        if (charge(a[i])) {
+            std::fprintf(stderr, "LRU across the clock wrap: branch %d was evicted in place of branch 0\n", i);
+            failures++;
+            return;
+        }
+    }
+    if (charge(a[0]) != 15) {
+        std::fprintf(stderr, "LRU across the clock wrap: branch 0 was kept\n");
+        failures++;
+    }
+}
+
+int
 main()
 {
+    check_lru_across_clock_wrap();
     check_model("P6", CODEGEN_BP_P6, 15, ref::predict_p6, 1);
     // Selecting the model again empties the BTB; the LRU clock runs on
     check_model("P6 after reset", CODEGEN_BP_P6, 15, ref::predict_p6, 2);

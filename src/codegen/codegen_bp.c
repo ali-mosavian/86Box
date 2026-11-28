@@ -44,14 +44,14 @@ counter_next(uint8_t counter, int taken)
   striding over every entry's counters.*/
 typedef struct {
     uint32_t pc[P6_BTB_WAYS];
-    uint32_t used[P6_BTB_WAYS]; /*LRU stamp*/
+    uint64_t used[P6_BTB_WAYS]; /*LRU stamp; 32 bits wrap every few emulated minutes*/
     uint16_t valid;             /*a bit per way*/
     uint8_t  history[P6_BTB_WAYS];
     uint8_t  counter[P6_BTB_WAYS][16];
 } p6_btb_set_t;
 
 static p6_btb_set_t p6_btb[P6_BTB_SETS];
-static uint32_t     p6_btb_clock;
+static uint64_t     p6_btb_clock;
 
 /*The way a branch was last found in, by the low bits of its address. Only a
   hint: a valid way whose tag is pc is the one way holding pc, so a hint that
