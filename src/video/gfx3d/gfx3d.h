@@ -47,10 +47,13 @@ enum class PixelFormat : uint8_t
     CI8,
     AI44, /* alpha in the high nibble, intensity in the low */
     A8,
-    Y8 /* intensity */
+    Y8,      /* intensity */
+    YUYV,    /* 4:2:2, bytes Y0 U Y1 V; YUV converts to RGB by ITU-R BT.601 */
+    UYVY,    /* 4:2:2, bytes U Y0 V Y1 */
+    AYUV8888 /* A Y U V from the top byte */
 };
 
-/** Bytes per pixel, 0 for CI4. */
+/** Bytes per pixel, 0 for CI4; 2 for a 4:2:2 pixel. */
 unsigned int BytesPerPixel(PixelFormat format);
 
 enum class Compare : uint8_t
@@ -125,6 +128,9 @@ struct Texture
     PixelFormat  format                  = PixelFormat::RGB565;
     unsigned int log2_width              = 0;
     unsigned int log2_height             = 0;
+    /* texels Wrap::Clamp keeps to on the base level, fewer than the map holds; 0 means the map size */
+    uint32_t     clamp_width             = 0;
+    uint32_t     clamp_height            = 0;
     unsigned int levels                  = 1;
     uint32_t     level_offset[MaxLevels] = {};
     /* row pitch of each level in texels; 0 means the level width */
@@ -138,6 +144,7 @@ struct Texture
     bool            fixed_lod              = false; /* use lod instead of deriving it from the texture coordinates */
     float           lod                    = 0.0f;
     float           lod_bias               = 0.0f;
+    bool            signed_chroma = false; /* YUV: U and V are two's complement */
     bool            color_key = false; /* texels equal to key (in the texture's own format) are discarded */
     uint32_t        key       = 0;
     const Memory*   memory    = nullptr; /* texel memory; null means the memory drawn to */
@@ -332,7 +339,8 @@ uint32_t SampleTexture(const Memory& mem, const Texture& tex, float s, float t, 
 /** Converts ARGB8888 to the given format (no dithering). Bits beyond the format are zero. */
 uint32_t PackColor(PixelFormat format, uint32_t argb);
 
-/** Converts a pixel of the given format to ARGB8888. Formats without alpha read as opaque. */
+/** Converts a pixel of the given format to ARGB8888. Formats without alpha read as opaque; YUV reads as 0, its
+ * texels need FetchTexel. */
 uint32_t UnpackColor(PixelFormat format, uint32_t pixel, const uint32_t* palette = nullptr);
 
 bool CompareValues(Compare func, uint32_t value, uint32_t reference);

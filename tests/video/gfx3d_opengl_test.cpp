@@ -1,7 +1,8 @@
 /* Regressions for the Gfx3D OpenGL renderer. A 2D fill could not reach the GPU copies, so every fill read back and
    uploaded whole surfaces; and every batch attached its draw target anew, which started a GPU render pass per
    batch. Together they ran NFS3's menu at half speed. A fill of one of two copies then cleared the other's
-   coordinates, so NFS3's sky blended over old frames into a white band. Skipped without an OpenGL context. */
+   coordinates, so NFS3's sky blended over old frames into a white band. A texture clamped short of its map (the
+   Mach64 scaler) reused texels decoded for another clamp. Skipped without an OpenGL context. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -163,6 +164,55 @@ test_fill_of_a_kept_copy_sees_memory_written_since(Renderer &gpu, Canvas &gl)
     assert(gl.vram == cpu.vram);
 }
 
+/* A 4:2:2 row three texels wide in a four texel map, stretched twice as wide over row y. */
+void
+DrawScaledYuv(Renderer &gpu, Canvas &cpu, unsigned clamp_width, int y)
+{
+    State st                = Target();
+    st.textured             = true;
+    st.perspective          = false;
+    st.texture_function     = TextureFunction::Replace;
+    Texture &tex            = st.texture;
+    tex.format              = PixelFormat::YUYV;
+    tex.log2_width          = 2;
+    tex.clamp_width         = clamp_width;
+    tex.clamp_height        = 1;
+    tex.level_offset[0]     = 0x80000;
+    tex.wrap_s = tex.wrap_t = Wrap::Clamp;
+    tex.mag_filter = tex.min_filter = Filter::Linear;
+
+    /* pixel i samples texel i / 2, half a DDA step in */
+    const float eps = 1.0f / 8192.0f;
+    Vertex      v[4];
+    for (int i = 0; i < 4; i++) {
+        v[i].x      = (i & 1) ? 8.0f : 0.0f;
+        v[i].y      = (float) (y + (i >> 1));
+        v[i].attr.s = (0.5f * (v[i].x - 0.5f) + 0.5f + eps) / 4.0f;
+        v[i].attr.t = 0.5f + eps;
+        v[i].attr.a = 255;
+    }
+    gpu.drawTriangle(st, v[0], v[1], v[2], 0.5f);
+    gpu.drawTriangle(st, v[1], v[3], v[2], 0.5f);
+    DrawTriangle(cpu.mem, st, v[0], v[1], v[2]);
+    DrawTriangle(cpu.mem, st, v[1], v[3], v[2]);
+}
+
+void
+test_scaled_yuv_source_clamps_like_software(Renderer &gpu, Canvas &gl)
+{
+    Canvas        cpu;
+    const uint8_t yuyv[8] = { 128, 128, 235, 128, 64, 96, 255, 192 }; /* texel 3 lies past a 3 wide clamp */
+    memcpy(&gl.vram[0x80000], yuyv, sizeof(yuyv));
+    memcpy(&cpu.vram[0x80000], yuyv, sizeof(yuyv));
+
+    DrawScaledYuv(gpu, cpu, 3, 0);
+    DrawScaledYuv(gpu, cpu, 4, 1); /* the same texels with the fourth in reach */
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+    assert(memcmp(&cpu.vram[5 * 4], &cpu.vram[4 * 4], 4) == 0);
+    assert(memcmp(&cpu.vram[kPitch + 5 * 4], &cpu.vram[kPitch + 4 * 4], 4) != 0);
+}
+
 } // namespace
 
 int
@@ -177,6 +227,7 @@ main(void)
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
         { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
         { "fill_of_a_kept_copy_sees_memory_written_since", test_fill_of_a_kept_copy_sees_memory_written_since },
+        { "scaled_yuv_source_clamps_like_software", test_scaled_yuv_source_clamps_like_software },
     };
     for (const auto &t : tests) {
         Canvas                    gl;

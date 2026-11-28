@@ -69,7 +69,7 @@ bool DestinationFormat(uint32_t code, PixelFormat& format)
     }
 }
 
-/* DP_PIX_WIDTH SCALE field. Without TEX_MAP_AEN texels are opaque. YUV formats are not emulated. */
+/* DP_PIX_WIDTH SCALE field. Without TEX_MAP_AEN texels are opaque. */
 bool TextureFormat(uint32_t code, bool texel_alpha, PixelFormat& format)
 {
     switch(code)
@@ -93,6 +93,15 @@ bool TextureFormat(uint32_t code, bool texel_alpha, PixelFormat& format)
     case 9: /* RGB8, intensity */
         format = PixelFormat::Y8;
         return true;
+    case 11: /* VYUY422 */
+        format = PixelFormat::YUYV;
+        return true;
+    case 12: /* YVYU422 */
+        format = PixelFormat::UYVY;
+        return true;
+    case 14:
+        format = PixelFormat::AYUV8888;
+        return true;
     case 15:
         format = PixelFormat::ARGB4444;
         return true;
@@ -113,12 +122,27 @@ void TextureFilters(uint32_t scale_3d, Gfx3D::Texture& tex)
         tex.mip_filter = (blend & 1u) ? Gfx3D::MipFilter::Linear : Gfx3D::MipFilter::Nearest;
 }
 
+/* What texture maps and the scaler share: the format, the palette DAC for CI8 and the texel colour key. */
+bool DecodeSource(const PipelineInputs& in, uint32_t scale_3d, Gfx3D::Texture& tex)
+{
+    if(!TextureFormat(in.reg(DP_PIX_WIDTH) >> 28, (scale_3d & TEX_MAP_AEN) != 0, tex.format))
+        return false;
+    tex.signed_chroma = (scale_3d & APPLE_YUV_MODE) != 0;
+    tex.palette       = tex.format == PixelFormat::CI8 && in.palette ? in.palette() : nullptr;
+
+    /* texel colour key: a texel equal to CLR_CMP_CLR is not drawn */
+    const uint32_t cmp = in.reg(CLR_CMP_CNTL);
+    tex.color_key      = ((cmp >> CLR_CMP_SRC_SHIFT) & 3u) == CLR_CMP_SRC_TEXEL && (cmp & 7u) == CLR_CMP_FCN_EQUAL;
+    tex.key            = in.reg(CLR_CMP_CLR);
+    return true;
+}
+
 /* The largest map, 2^TEX_SIZE square, sits in TEX_<TEX_SIZE>_OFF; smaller maps follow down to TEX_0_OFF. The 3D
  * Rage scales S and T by TEX_SIZE, the Rage Pro S by TEX_PITCH and T by TEX_HEIGHT. The Rage Pro samples only the
  * largest map: atir3.drv leaves MIP_MAP_DISABLE clear and the smaller offsets 0. */
 bool DecodeTexture(const PipelineInputs& in, uint32_t scale_3d, Gfx3D::Texture& tex)
 {
-    if(!TextureFormat(in.reg(DP_PIX_WIDTH) >> 28, (scale_3d & TEX_MAP_AEN) != 0, tex.format))
+    if(!DecodeSource(in, scale_3d, tex))
         return false;
 
     const uint32_t     tsp    = in.reg(TEX_SIZE_PITCH);
@@ -138,12 +162,33 @@ bool DecodeTexture(const PipelineInputs& in, uint32_t scale_3d, Gfx3D::Texture& 
     const uint32_t tex_cntl = in.rage_pro ? in.reg(TEX_CNTL) : 0;
     tex.wrap_s              = (tex_cntl & TEXTURE_CLAMP_S) ? Gfx3D::Wrap::Clamp : Gfx3D::Wrap::Repeat;
     tex.wrap_t              = (tex_cntl & TEXTURE_CLAMP_T) ? Gfx3D::Wrap::Clamp : Gfx3D::Wrap::Repeat;
-    tex.palette             = tex.format == PixelFormat::CI8 && in.palette ? in.palette() : nullptr;
+    return true;
+}
 
-    /* texel colour key: a texel equal to CLR_CMP_CLR is not drawn */
-    const uint32_t cmp = in.reg(CLR_CMP_CNTL);
-    tex.color_key      = ((cmp >> CLR_CMP_SRC_SHIFT) & 3u) == CLR_CMP_SRC_TEXEL && (cmp & 7u) == CLR_CMP_FCN_EQUAL;
-    tex.key            = in.reg(CLR_CMP_CLR);
+unsigned int CeilLog2(uint32_t v)
+{
+    unsigned int n = 0;
+    while((1u << n) < v)
+        n++;
+    return n;
+}
+
+/* SCALE_WIDTH x SCALE_HEIGHT pixels at SCALE_OFF, SCALE_PITCH apart. The scaler blends two lines and two pixels,
+ * or with SCALE_PIX_REP takes the one under its accumulators; past the last pixel and line it repeats them. */
+bool DecodeScalerSource(const PipelineInputs& in, uint32_t scale_3d, Gfx3D::Texture& tex)
+{
+    if(!DecodeSource(in, scale_3d, tex))
+        return false;
+    tex.clamp_width     = in.reg(SCALE_WIDTH) & 0xFFFu;
+    tex.clamp_height    = in.reg(SCALE_HEIGHT) & 0xFFFu;
+    tex.log2_width      = CeilLog2(tex.clamp_width);
+    tex.log2_height     = CeilLog2(tex.clamp_height);
+    tex.levels          = 1;
+    tex.level_offset[0] = in.reg(SCALE_OFF) & 0x7FFFFFu;
+    tex.level_pitch[0]  = in.reg(SCALE_PITCH) & 0x1FFFu;
+    tex.wrap_s = tex.wrap_t = Gfx3D::Wrap::Clamp;
+    tex.mag_filter = tex.min_filter = (scale_3d & SCALE_PIX_REP) ? Gfx3D::Filter::Nearest : Gfx3D::Filter::Linear;
+    tex.mip_filter                  = Gfx3D::MipFilter::None;
     return true;
 }
 
@@ -187,10 +232,15 @@ bool DecodeState(const PipelineInputs& in, Gfx3D::State& st)
     }
 
     const uint32_t scale_3d = in.reg(SCALE_3D_CNTL);
-    st.textured             = ((scale_3d >> SCALE_3D_FCN_SHIFT) & 3u) == SCALE_3D_FCN_TEXTURE;
-    if(st.textured && !DecodeTexture(in, scale_3d, st.texture))
+    const uint32_t function = (scale_3d >> SCALE_3D_FCN_SHIFT) & 3u;
+    st.textured             = function == SCALE_3D_FCN_TEXTURE || function == SCALE_3D_FCN_SCALE;
+    if(function == SCALE_3D_FCN_TEXTURE && !DecodeTexture(in, scale_3d, st.texture))
         return false;
-    st.texture_function = kLighting[(scale_3d >> TEX_LIGHT_FCN_SHIFT) & 3u];
+    if(function == SCALE_3D_FCN_SCALE && !DecodeScalerSource(in, scale_3d, st.texture))
+        return false;
+    /* the scaler's accumulators are the colour interpolators, so nothing lights its pixels */
+    st.texture_function = function == SCALE_3D_FCN_SCALE ? Gfx3D::TextureFunction::Replace
+                                                         : kLighting[(scale_3d >> TEX_LIGHT_FCN_SHIFT) & 3u];
     st.dither           = (scale_3d & SCALE_DITHER_EN) != 0;
 
     switch((scale_3d >> ALPHA_FOG_EN_SHIFT) & 3u)

@@ -51,6 +51,7 @@ bool TextureHasAlpha(PixelFormat format)
     case PixelFormat::ARGB1555:
     case PixelFormat::ARGB4444:
     case PixelFormat::ARGB8888:
+    case PixelFormat::AYUV8888:
     case PixelFormat::AI44:
     case PixelFormat::A8:
     case PixelFormat::CI4:

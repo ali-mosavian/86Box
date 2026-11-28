@@ -141,13 +141,22 @@ enum Reg : uint16_t
     SRC_HEIGHT2_WIDTH2 = 0x6C,
     SRC_CNTL           = 0x6D,
 
-    TEX_0_OFF         = 0x70, /* SCALE_Y_OFF / SCALE_OFF on the scaler */
+    TEX_0_OFF         = 0x70,
     TEX_10_OFF        = 0x7A,
-    S_Y_INC_ALIAS     = 0x7B, /* SCALE_Y_PITCH */
-    RED_X_INC_ALIAS   = 0x7C, /* SCALE_X_INC */
-    GREEN_X_INC_ALIAS = 0x7D, /* SCALE_Y_INC */
+    S_Y_INC_ALIAS     = 0x7B,
+    RED_X_INC_ALIAS   = 0x7C,
+    GREEN_X_INC_ALIAS = 0x7D,
     SCALE_VACC        = 0x7E,
     SCALE_3D_CNTL     = 0x7F,
+
+    /* the scaler's names for 3D registers */
+    SCALE_OFF     = TEX_0_OFF,
+    SCALE_WIDTH   = 0x77,
+    SCALE_HEIGHT  = 0x78,
+    SCALE_PITCH   = S_Y_INC_ALIAS,
+    SCALE_X_INC   = RED_X_INC_ALIAS,
+    SCALE_Y_INC   = GREEN_X_INC_ALIAS,
+    SCALE_HACC    = 0xF2, /* RED_START */
 
     HOST_DATA0       = 0x80,
     HOST_DATAF       = 0x8F,
@@ -392,7 +401,10 @@ const uint32_t CLR_CMP_FCN_EQUAL = 5;
 /* SCALE_3D_CNTL */
 const uint32_t SCALE_DITHER_EN      = 1u << 2;
 const uint32_t SCALE_3D_FCN_SHIFT   = 6;
+const uint32_t SCALE_3D_FCN_SCALE   = 1;
 const uint32_t SCALE_3D_FCN_TEXTURE = 2;
+const uint32_t SCALE_PIX_REP        = 1u << 8;
+const uint32_t APPLE_YUV_MODE       = 1u << 10; /* signed U and V */
 const uint32_t ALPHA_FOG_EN_SHIFT   = 11;
 const uint32_t ALPHA_FOG_EN_BLEND   = 1;
 const uint32_t ALPHA_FOG_EN_FOG     = 2;

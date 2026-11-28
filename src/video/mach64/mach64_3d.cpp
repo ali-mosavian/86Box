@@ -100,6 +100,19 @@ struct Quadratic
     }
 };
 
+/* Scaler accumulators: signed 4.12 source pixels in bits 20:4 */
+int ScalerAccumulator(uint32_t reg)
+{
+    return SignExtend(reg >> 4, 17);
+}
+
+/* Texture coordinate of a scaler accumulator. Linear filtering blends from the pixel under it, half a texel on;
+ * half a DDA step in, float rounding cannot cross a texel edge the accumulator sits on. */
+double ScalerCoord(double acc, unsigned int log2_size, bool linear)
+{
+    return (acc / 4096.0 + (linear ? 0.5 : 0.0) + 1.0 / 8192.0) / (double)(1u << log2_size);
+}
+
 Linear ColorPlane(const uint32_t* reg, unsigned int x_inc, unsigned int y_inc, unsigned int start)
 {
     Linear l;
@@ -115,13 +128,15 @@ struct Engine3D::Interpolators
 {
     int       x0 = 0, y0 = 0, xdir = 1, ydir = 1;
     Linear    r, g, b, a, z, sr, sg, sb;
-    bool      rage_pro = false;
-    Quadratic s, t;      /* 3D Rage */
+    bool      perspective = false;
+    Quadratic s, t;      /* 3D Rage, and the scaler */
     Linear    sw, tw, w; /* Rage Pro: S and T times W, and W */
+    bool      scaling = false;
+    int       vacc = 0, v_inc = 0; /* SCALE_VACC at the first row, and its step */
 
     bool curved() const
     {
-        return !rage_pro && (s.x_inc2 != 0 || t.x_inc2 != 0);
+        return !perspective && (s.x_inc2 != 0 || t.x_inc2 != 0);
     }
 
     Gfx3D::Attributes at(double x, double y) const
@@ -137,7 +152,7 @@ struct Engine3D::Interpolators
         p.sg  = (float)sg.at(u, v);
         p.sb  = (float)sb.at(u, v);
         p.fog = p.a / 255.0f; /* fogging takes its factor from the alpha interpolator */
-        if(rage_pro)
+        if(perspective)
         {
             const double ww = w.at(u, v);
             p.w             = (float)ww;
@@ -265,8 +280,7 @@ PipelineInputs Engine3D::inputs() const
 
 void Engine3D::begin(int x, int y)
 {
-    span_drawable_          = renderer_ && DecodeState(inputs(), span_state_);
-    span_state_.perspective = rage_pro();
+    span_drawable_ = renderer_ && DecodeState(inputs(), span_state_);
 
     Interpolators& in   = *(interp_ = std::unique_ptr<Interpolators>(new Interpolators()));
     const uint32_t cntl = gui_.read(DST_CNTL);
@@ -281,8 +295,24 @@ void Engine3D::begin(int x, int y)
     in.z.start          = Depth(reg_[Z_START]);
     in.z.x_inc          = Depth(reg_[Z_X_INC]);
     in.z.y_inc          = Depth(reg_[Z_Y_INC]);
-    in.rage_pro         = rage_pro();
-    if(in.rage_pro)
+    in.scaling          = ((reg_[SCALE_3D_CNTL] >> SCALE_3D_FCN_SHIFT) & 3u) == SCALE_3D_FCN_SCALE;
+    in.perspective      = rage_pro() && !in.scaling;
+    span_state_.perspective = in.perspective;
+    if(in.scaling)
+    {
+        /* 4.12 increments in bits 19:4; the Rage Pro's have 8 integer bits */
+        const uint32_t        inc    = rage_pro() ? 0xFFFFFu : 0xFFFFu;
+        const Gfx3D::Texture& tex    = span_state_.texture;
+        const bool            linear = tex.mag_filter == Gfx3D::Filter::Linear;
+        const double          w = (double)(1u << tex.log2_width), h = (double)(1u << tex.log2_height);
+        in.vacc                      = ScalerAccumulator(reg_[SCALE_VACC]);
+        in.v_inc                     = (int)((reg_[canonical(SCALE_Y_INC)] >> 4) & inc);
+        in.s.start                   = ScalerCoord(ScalerAccumulator(reg_[SCALE_HACC]), tex.log2_width, linear);
+        in.s.x_inc                   = ((reg_[canonical(SCALE_X_INC)] >> 4) & inc) / 4096.0 / w;
+        in.t.start                   = ScalerCoord(in.vacc, tex.log2_height, linear);
+        in.t.y_inc                   = in.v_inc / 4096.0 / h;
+    }
+    else if(in.perspective)
     {
         in.sr                  = ColorPlane(reg_, SPECULAR_RED_X_INC, SPECULAR_RED_Y_INC, SPECULAR_RED_START);
         in.sg                  = ColorPlane(reg_, SPECULAR_GREEN_X_INC, SPECULAR_GREEN_Y_INC, SPECULAR_GREEN_START);
@@ -320,7 +350,12 @@ Gfx3D::Vertex Engine3D::spanVertex(float x, float y) const
  * are split into short segments. */
 void Engine3D::span(int y, int x0, int x1)
 {
-    if(!span_drawable_ || !interp_)
+    if(!interp_)
+        return;
+    if(interp_->scaling) /* SCALE_VACC counts the rows drawn */
+        reg_[SCALE_VACC] =
+            ((uint32_t)(interp_->vacc + ((y - interp_->y0) * interp_->ydir + 1) * interp_->v_inc) << 4) & 0x1FFFF0u;
+    if(!span_drawable_)
         return;
     const int step = interp_->curved() ? kQuadraticSegment : std::max(x1 - x0, 1);
     for(int a = x0; a < x1; a += step)

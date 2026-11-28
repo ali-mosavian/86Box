@@ -1038,9 +1038,9 @@ TextureKey KeyOf(const Memory& tmem, const Texture& tex)
     TextureKey key = {};
     key[0]         = (uint64_t)(uintptr_t)tmem.base;
     key[1]         = tmem.size;
-    key[2]         = (uint64_t)tex.format;
-    key[3]         = tex.log2_width;
-    key[4]         = tex.log2_height;
+    key[2]         = (uint64_t)tex.format | ((uint64_t)tex.signed_chroma << 8);
+    key[3]         = tex.log2_width | ((uint64_t)tex.clamp_width << 8); /* texels past it decode clamped */
+    key[4]         = tex.log2_height | ((uint64_t)tex.clamp_height << 8);
     key[5]         = LevelCount(tex);
     key[6]         = tex.color_key ? (0x100000000ull | tex.key) : 0u;
     key[7]         = (IsPaletted(tex.format) && tex.palette) ? 1u : 0u;
