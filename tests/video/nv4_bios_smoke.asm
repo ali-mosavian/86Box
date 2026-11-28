@@ -346,6 +346,20 @@ test_ramin:
 
 %ifdef TEST_FIFO
 test_fifo:
+%ifdef TEST_FIFO_ADJUST
+    checkpoint 'q'
+    call flat_pci_bars
+    mov dword [0x9000], 0xffffffff
+    mov dword [0x9020], 0
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:ebp], 0x02021002
+    mov dword [fs:esi+0x800040], 4
+    cmp dword [fs:esi+0x800044], 4
+    jne fail
+    test dword [fs:esi+0x2100], 0x1000
+    jnz fail
+%else
     checkpoint 'Q'
     call flat_pci_bars
     mov dword [0x9000], 0x20000008
@@ -370,6 +384,7 @@ test_fifo:
     jne fail
     test dword [fs:esi+0x2100], 0x00010000
     jz fail
+%endif
     ret
 %endif
 

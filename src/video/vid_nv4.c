@@ -1163,7 +1163,7 @@ nv4_fifo_pump(nv4_t *d)
     const uint32_t flags = nv4_ramin_readl(d, instance);
     const uint32_t limit = nv4_ramin_readl(d, instance + 4);
     const unsigned target = (flags >> 16) & 3;
-    const uint32_t adjust = flags & 0xffc;
+    const uint32_t adjust = flags >> 20;
     for (unsigned budget = 0; budget < 8192 && fifo->dma_get != fifo->dma_put; ++budget) {
         const uint32_t get = fifo->dma_get;
         if ((get & 3) || get > limit || limit - get < 3 || get > UINT32_MAX - adjust ||

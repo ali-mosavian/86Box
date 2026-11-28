@@ -29,6 +29,7 @@ STAGES = {
     "H": "PRAMIN write and readback",
     "J": "PRAMIN writes visible through BAR1",
     "L": "BAR1 writes visible through PRAMIN",
+    "q": "PFIFO fetches from the adjusted DMA object base",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
     "p": "class 43 stores the low eight bits of its raster operation",
@@ -101,6 +102,7 @@ def main():
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
     probes.add_argument("--graph-context", action="store_true", help="Run the PGRAPH context switch and bind regression")
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
+    probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
     probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
@@ -185,8 +187,10 @@ def main():
                 defines.append("-DTEST_SURFACE2D=1")
         elif args.ramfc:
             defines = ["-DTEST_RAMFC=1"]
-        elif args.fifo:
+        elif args.fifo or args.fifo_adjust:
             defines = ["-DTEST_FIFO=1"]
+            if args.fifo_adjust:
+                defines.append("-DTEST_FIFO_ADJUST=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
         elif args.ddc:
@@ -327,6 +331,8 @@ fdd_02_type = none
             print("PASS: PGRAPH requests a context switch and binds the pending RAMIN object")
         elif args.ramfc:
             print("PASS: USER PUT schedules an inactive RAMFC channel and advances GET")
+        elif args.fifo_adjust:
+            print("PASS: PFIFO fetches from the DMA object adjustment")
         elif args.fifo:
             print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
         elif args.ramin:
