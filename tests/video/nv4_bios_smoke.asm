@@ -377,6 +377,11 @@ test_graph_context:
     call flat_pci_bars
     mov dword [0x9000], 0x00042000
     mov dword [0x9004], 0x900a
+%ifdef TEST_SURFACE2D
+    mov dword [0x9008], 0x00082300
+    mov dword [0x900c], 4
+    mov dword [0x9010], 0x05000280
+%endif
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x7100c0], 0x900a
     mov dword [fs:esi+0x7100c4], 0x80011477
@@ -385,6 +390,17 @@ test_graph_context:
     call fifo_enable
     mov dword [fs:esi+0x0200], 0x1100
     lea ebx, [esi+0x400174]
+%ifdef TEST_SURFACE2D
+    mov dword [fs:ebx-4], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 20
+    cmp word [fs:esi+0x400724], 0x55
+    jne fail
+    cmp word [fs:esi+0x400670], 0x0500
+    jne fail
+    cmp word [fs:esi+0x400674], 0x0280
+    jne fail
+%else
     mov dword [fs:ebx], 0x0f000000
     mov [fs:esi+0x400720], eax
     mov dword [fs:esi+0x800040], 8
@@ -398,6 +414,7 @@ test_graph_context:
     jne fail
     cmp word [fs:edi+0x70], 4
     jne fail
+%endif
     ret
 %endif
 
