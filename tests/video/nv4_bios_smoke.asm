@@ -31,6 +31,9 @@ org 0x7c00
 %elifdef TEST_GDI_MONO
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
+%elifdef TEST_BLIT
+%define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
 %elifdef TEST_CPU_UPLOAD
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
@@ -965,6 +968,8 @@ graphics_stage:
     checkpoint 'b'
 %elifdef TEST_GDI_MONO
     checkpoint 'm'
+%elifdef TEST_BLIT
+    checkpoint 'v'
 %else
     checkpoint 'f'
 %endif
@@ -994,6 +999,8 @@ graphics_stage:
     mov dword [fs:edx+0x108], 0x000000ff
     mov dword [fs:edx+0x10c], 0x00ffffff
     mov dword [fs:edx+0x28], 0xa5a5a5a5
+%elifdef TEST_BLIT
+    mov dword [fs:edi+0x47e0], 0x0100a05f
 %else
     mov dword [fs:edi+0x47e0], 0x0100804a
     mov dword [fs:edi+0x47e4], 0x0c01
@@ -1003,6 +1010,14 @@ graphics_stage:
     mov dword [fs:edx+0x24], 0xa5a5a5a5
     mov dword [fs:edx+0x40], 0xa5a5a5a5
     mov dword [fs:edx+0x44], 0xa5a5a5a5
+%ifdef TEST_BLIT
+    mov dword [fs:edx], 0x00020001
+    mov dword [fs:edx+4], 0x00040003
+    mov dword [fs:edx+0x20], 0x00060005
+    mov dword [fs:edx+0x24], 0x00080007
+    mov dword [fs:esi+0x400544], 3
+    mov dword [fs:esi+0x400548], 3
+%endif
     mov dword [0x9000], 0x00042000
     mov dword [0x9004], 0x900a
     mov dword [0x9008], 0x00082184
@@ -1049,6 +1064,11 @@ graphics_stage:
     mov dword [0x9048], 0x00010001
     mov dword [0x904c], 0x00048800
     mov dword [0x9050], 0x00000090
+%elifdef TEST_BLIT
+    mov dword [0x9030], 0x000c8300
+    mov dword [0x9034], 0
+    mov dword [0x9038], 0x00010001
+    mov dword [0x903c], 0x00020003
 %else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
@@ -1100,6 +1120,16 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a51234
+    jne fail
+%elifdef TEST_BLIT
+    mov dword [fs:esi+0x800040], 64
+    cmp dword [fs:edx+0x20], 0x00010005
+    jne fail
+    cmp dword [fs:edx+0x24], 0x00080002
+    jne fail
+    cmp dword [fs:edx+0x40], 0x0005a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a50006
     jne fail
 %else
     mov dword [fs:esi+0x800040], 64

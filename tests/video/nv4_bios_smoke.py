@@ -34,6 +34,7 @@ STAGES = {
     "p": "class 43 stores the low eight bits of its raster operation",
     "l": "class 60 CPU upload reads an XRGB8888 VRAM palette",
     "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
+    "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
     "m": "class 4A GDI C expands its transparent CGA6 monochrome bitmap",
     "b": "class 4A clips its two-corner GDI B rectangle",
     "f": "class 4A draws a pitched RGB565 solid rectangle",
@@ -64,6 +65,7 @@ def main():
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
     probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
+    probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
@@ -109,6 +111,8 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
         elif args.cpu_upload:
             defines = ["-DTEST_CPU_UPLOAD=1"]
+        elif args.blit:
+            defines = ["-DTEST_BLIT=1"]
         elif args.gdi_mono:
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
@@ -227,6 +231,8 @@ fdd_02_type = none
             print("PASS: class 60 expands four indexes through the selected VRAM palette")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.blit:
+            print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
         elif args.gdi_mono:
             print("PASS: class 4A GDI C expands CGA6 bits and preserves transparent pixels")
         elif args.clipped_rect:

@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #include <86box/86box.h>
@@ -60,7 +61,7 @@ typedef struct {
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
     uint32_t pattern_color[2], pattern_config, context_format;
-    uint32_t solid_color, rectangle_position;
+    uint32_t solid_color, rectangle_position, blit_position[2];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
     uint32_t mono_color, mono_position, mono_size;
@@ -673,6 +674,80 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
 }
 
 static int
+nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (method == 0x300 || method == 0x304) {
+        graph->blit_position[method == 0x300 ? 1 : 0] = data;
+        return 1;
+    }
+    if (method != 0x308)
+        return 0;
+    const uint32_t context_a = graph->context[0][subchannel];
+    if (!(context_a & 0x01000000) || (context_a & 0x5000) ||
+        !nv4_graph_copy_operation(context_a, graph->rop) ||
+        (graph->surface_format & 0xff) != 0x55 ||
+        (graph->context_valid & 0x303) != 0x303)
+        return 0;
+
+    int coords[2][2], lengths[2];
+    for (unsigned axis = 0; axis < 2; axis++) {
+        int first = 0;
+        int end = (uint16_t) (data >> (axis * 16));
+        for (unsigned surface = 0; surface < 2; surface++) {
+            const int coord = (int16_t) (graph->blit_position[surface] >> (axis * 16));
+            coords[surface][axis] = coord;
+            if (coord < -first)
+                first = -coord;
+            if (axis == 0) {
+                const int available = (int) (graph->surface_pitch[surface] / 2) - coord;
+                if (available < end)
+                    end = available;
+            }
+        }
+        if (context_a & 0x2000) {
+            const int minimum = (int16_t) graph->clip_min[axis] - coords[0][axis];
+            const int maximum = ((int32_t) (graph->clip_max[axis] << 14) >> 14) - coords[0][axis];
+            if (minimum > first)
+                first = minimum;
+            if (maximum < end)
+                end = maximum;
+        }
+        if (first >= end)
+            return 1;
+        lengths[axis] = end - first;
+        coords[0][axis] += first;
+        coords[1][axis] += first;
+    }
+
+    const uint32_t bytes = lengths[0] * 2;
+    uint32_t address[2], last[2];
+    for (unsigned surface = 0; surface < 2; surface++) {
+        const unsigned pitch = graph->surface_pitch[surface];
+        const uint32_t offset = graph->surface_offset[surface] +
+                                coords[surface][1] * pitch + coords[surface][0] * 2;
+        const uint32_t limit = offset + (lengths[1] - 1) * pitch + bytes - 1;
+        if (limit > graph->surface_limit[surface] || limit + graph->surface_base[surface] > d->svga.vram_mask)
+            return 0;
+        address[surface] = graph->surface_base[surface] + offset;
+        last[surface] = graph->surface_base[surface] + limit;
+    }
+    const int overlap = address[0] <= last[1] && address[1] <= last[0];
+    if (overlap && graph->surface_pitch[0] != graph->surface_pitch[1])
+        return 0;
+    const int backwards = overlap && address[0] > address[1];
+    for (int i = 0; i < lengths[1]; i++) {
+        const int row = backwards ? lengths[1] - 1 - i : i;
+        const uint32_t out = address[0] + row * graph->surface_pitch[0];
+        const uint32_t in = address[1] + row * graph->surface_pitch[1];
+        memmove(&d->svga.vram[out], &d->svga.vram[in], bytes);
+        for (uint32_t page = out >> 12; page <= (out + bytes - 1) >> 12; page++)
+            d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
+    }
+    return 1;
+}
+
+static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
     // On NV4, the driver's PGRAPH ISR applies 2D object patches.
@@ -751,6 +826,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
+                   !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
                    !((class_id == 0x60 || class_id == 0x61) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
