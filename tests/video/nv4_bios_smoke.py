@@ -32,6 +32,8 @@ STAGES = {
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
     "p": "class 43 stores the low eight bits of its raster operation",
+    "l": "class 60 CPU upload reads an XRGB8888 VRAM palette",
+    "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
     "f": "class 4A draws a pitched RGB565 solid rectangle",
     "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
@@ -58,6 +60,8 @@ def main():
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
+    probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
+    probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
@@ -97,6 +101,10 @@ def main():
                 defines.append("-DTEST_CACHE_METHOD=1")
         elif args.rop:
             defines = ["-DTEST_ROP=1"]
+        elif args.indexed_upload:
+            defines = ["-DTEST_INDEXED_UPLOAD=1"]
+        elif args.cpu_upload:
+            defines = ["-DTEST_CPU_UPLOAD=1"]
         elif args.solid_rect:
             defines = ["-DTEST_SOLID_RECT=1"]
         elif args.setup_2d:
@@ -207,6 +215,10 @@ fdd_02_type = none
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.rop:
             print("PASS: class 43 programs the eight-bit raster operation")
+        elif args.indexed_upload:
+            print("PASS: class 60 expands four indexes through the selected VRAM palette")
+        elif args.cpu_upload:
+            print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
         elif args.solid_rect:
             print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
         elif args.setup_2d:

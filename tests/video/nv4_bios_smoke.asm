@@ -24,6 +24,13 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SOLID_RECT
 %define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
+%elifdef TEST_CPU_UPLOAD
+%define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
+%elifdef TEST_INDEXED_UPLOAD
+%define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
 %endif
 
 %macro checkpoint 1
@@ -58,7 +65,7 @@ org 0x7c00
 %define TEST_FIFO_SETUP 1
 %elifdef TEST_GRAPH_STAGE
     checkpoint 'Z'
-    mov ax, 0x0201
+    mov ax, 0x0200 | ((probe_end - graphics_stage + 511) / 512)
     mov bx, graphics_stage
     mov cx, 2
     xor dh, dh
@@ -942,9 +949,15 @@ graphics_stage:
     ret
 %endif
 
-%ifdef TEST_SOLID_RECT
+%ifdef TEST_DRAW_565
 graphics_stage:
+%ifdef TEST_CPU_UPLOAD
+    checkpoint 'i'
+%elifdef TEST_INDEXED_UPLOAD
+    checkpoint 'l'
+%else
     checkpoint 'f'
+%endif
     call flat_pci_bars
     mov edx, edi
     lea edi, [esi+0x710000]
@@ -959,8 +972,22 @@ graphics_stage:
     mov dword [fs:edi+0x4730], 0x303d
     mov dword [fs:edi+0x4734], 0xfff
     mov dword [fs:edi+0x4738], 3
+%ifdef TEST_CPU_UPLOAD
+    mov dword [fs:edi+0x47e0], 0x01008061
+    mov dword [fs:edi+0x47e4], 0x0a00
+%elifdef TEST_INDEXED_UPLOAD
+    mov dword [fs:edi+0x47e0], 0x01008060
+    mov dword [fs:edi+0x47e4], 0x0e00
+    mov dword [fs:edi+0x47e8], 0x1473
+    mov dword [fs:edx+0x100], 0x00ff0000
+    mov dword [fs:edx+0x104], 0x0000ff00
+    mov dword [fs:edx+0x108], 0x000000ff
+    mov dword [fs:edx+0x10c], 0x00ffffff
+    mov dword [fs:edx+0x28], 0xa5a5a5a5
+%else
     mov dword [fs:edi+0x47e0], 0x0100804a
     mov dword [fs:edi+0x47e4], 0x0c01
+%endif
 
     mov dword [fs:edx+0x20], 0xa5a5a5a5
     mov dword [fs:edx+0x24], 0xa5a5a5a5
@@ -978,16 +1005,56 @@ graphics_stage:
     mov dword [0x9024], 0
     mov dword [0x9028], 0x00048000
     mov dword [0x902c], 0x9011
+%ifdef TEST_CPU_UPLOAD
+    mov dword [0x9030], 0x000c8304
+    mov dword [0x9034], 0x00010001
+    mov dword [0x9038], 0x00020002
+    mov dword [0x903c], 0x00020002
+    mov dword [0x9040], 0x00088400
+    mov dword [0x9044], 0x23451234
+    mov dword [0x9048], 0x45673456
+%elifdef TEST_INDEXED_UPLOAD
+    mov dword [0x9030], 0x001483ec
+    mov dword [0x9034], 1
+    mov dword [0x9038], 0x100
+    mov dword [0x903c], 0x00010001
+    mov dword [0x9040], 0x00010004
+    mov dword [0x9044], 0x00010004
+    mov dword [0x9048], 0x00048400
+    mov dword [0x904c], 0x00010203
+%else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
     mov dword [0x9038], 0x00010001
     mov dword [0x903c], 0x00020002
+%endif
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
     mov dword [fs:esi+0x400604], 0xcc
+%ifdef TEST_CPU_UPLOAD
+    mov dword [fs:esi+0x800040], 76
+    cmp dword [fs:edx+0x20], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a52345
+    jne fail
+    cmp dword [fs:edx+0x40], 0x3456a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a54567
+    jne fail
+%elifdef TEST_INDEXED_UPLOAD
+    mov dword [fs:esi+0x800040], 80
+    cmp dword [fs:edx+0x20], 0xffffa5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0x07e0001f
+    jne fail
+    cmp dword [fs:edx+0x28], 0xa5a5f800
+    jne fail
+    cmp dword [fs:edx+0x40], 0xa5a5a5a5
+    jne fail
+%else
     mov dword [fs:esi+0x800040], 64
     cmp dword [fs:edx+0x20], 0x1234a5a5
     jne fail
@@ -997,5 +1064,8 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
+%endif
     ret
 %endif
+
+probe_end:

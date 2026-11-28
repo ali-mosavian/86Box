@@ -60,6 +60,9 @@ typedef struct {
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t pattern_color[2], pattern_config, context_format;
     uint32_t solid_color, rectangle_position;
+    uint32_t image_position, image_out_size, image_in_size;
+    uint32_t palette_offset, index_format;
+    unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
 } nv4_graph_t;
@@ -457,6 +460,114 @@ nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data
     return 0;
 }
 
+static void
+nv4_graph_upload_pixel(nv4_t *d, uint32_t context_a, uint16_t color)
+{
+    nv4_graph_t *graph = &d->graph;
+    const unsigned width = graph->image_in_size & 0xffff;
+    const unsigned height = graph->image_in_size >> 16;
+    if (!width || graph->image_row >= height)
+        return;
+
+    const unsigned column = graph->image_column;
+    const unsigned row = graph->image_row;
+    if (++graph->image_column == width) {
+        graph->image_column = 0;
+        graph->image_row++;
+    }
+
+    const int x = (int16_t) graph->image_position + (int) column;
+    const int y = (int16_t) (graph->image_position >> 16) + (int) row;
+    const unsigned pitch = graph->surface_pitch[0];
+    if (column >= (graph->image_out_size & 0xffff) || row >= (graph->image_out_size >> 16) ||
+        x < 0 || y < 0 || x >= (int) (pitch / 2))
+        return;
+    if ((context_a & 0x2000) &&
+        (x < (int16_t) graph->clip_min[0] || y < (int16_t) graph->clip_min[1] ||
+         (unsigned) x >= graph->clip_max[0] || (unsigned) y >= graph->clip_max[1]))
+        return;
+
+    const uint32_t offset = graph->surface_offset[0] + y * pitch + x * 2;
+    const uint32_t address = graph->surface_base[0] + offset;
+    if (offset >= graph->surface_limit[0] || address >= d->svga.vram_mask)
+        return;
+    nv4_vram_writeb(d, address, color);
+    nv4_vram_writeb(d, address + 1, color >> 8);
+}
+
+static int
+nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    const uint32_t object = (graph->context[2][subchannel] & 0xffff) << 4;
+    const uint32_t flags = nv4_ramin_readl(d, object);
+    const uint32_t limit = nv4_ramin_readl(d, object + 4);
+    const uint32_t pte = nv4_ramin_readl(d, object + 8);
+    if (graph->index_format != 1 || (flags & 0x33000) != 0x3000 || !(pte & 1))
+        return 0;
+
+    const uint32_t base = (pte & ~0xfffu) | (flags >> 20);
+    uint16_t colors[4];
+    for (unsigned i = 0; i < 4; i++) {
+        const unsigned index = (data >> (i * 8)) & 0xff;
+        const uint64_t offset = (uint64_t) graph->palette_offset + index * 4;
+        const uint64_t address = base + offset;
+        if (offset + 3 > limit || address + 3 > d->svga.vram_mask)
+            return 0;
+        const uint8_t *color = &d->svga.vram[address];
+        colors[i] = (color[2] & 0xf8) << 8 | (color[1] & 0xfc) << 3 | color[0] >> 3;
+    }
+    for (unsigned i = 0; i < 4; i++)
+        nv4_graph_upload_pixel(d, context_a, colors[i]);
+    return 1;
+}
+
+static int
+nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    const int indexed = class_id == 0x60;
+    const unsigned geometry = indexed ? 0x3f4 : 0x304;
+    if (indexed && method == 0x3ec && data <= 1) {
+        graph->index_format = data;
+        return 1;
+    }
+    if (indexed && method == 0x3f0) {
+        graph->palette_offset = data;
+        return 1;
+    }
+    switch (method - geometry) {
+        case 0:
+            graph->image_position = data;
+            return 1;
+        case 4:
+            graph->image_out_size = data;
+            return 1;
+        case 8:
+            graph->image_in_size = data;
+            graph->image_column = graph->image_row = 0;
+            return 1;
+        default:
+            if (method < 0x400)
+                return 0;
+            break;
+    }
+    const uint32_t context_a = graph->context[0][subchannel];
+    const unsigned operation = (context_a >> 15) & 7;
+    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    if (!(context_a & 0x01000000) || (context_a & 0x1000) ||
+        format != (indexed ? 0xe : 0xa) || (graph->surface_format & 0xf) != 5 ||
+        (graph->context_valid & 0x101) != 0x101 ||
+        (operation != 0 && operation != 3 && !(operation == 1 && graph->rop == 0xcc)))
+        return 0;
+
+    if (indexed)
+        return nv4_graph_upload_indexed(d, subchannel, context_a, data);
+    nv4_graph_upload_pixel(d, context_a, data);
+    nv4_graph_upload_pixel(d, context_a, data >> 16);
+    return 1;
+}
+
 static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
@@ -536,6 +647,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
+                   !((class_id == 0x60 || class_id == 0x61) &&
+                     nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
