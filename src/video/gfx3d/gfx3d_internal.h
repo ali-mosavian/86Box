@@ -29,15 +29,53 @@ namespace Gfx3D
 /** Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
 extern const uint8_t kBayer4[4][4];
 
+/* Little-endian load and store of whole sizes, which compilers turn into one memory access */
+inline uint32_t LoadLE(const uint8_t* p, unsigned int bytes)
+{
+    switch(bytes)
+    {
+    case 1:
+        return p[0];
+    case 2:
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+    case 3:
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+    default:
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    }
+}
+
+inline void StoreLE(uint8_t* p, unsigned int bytes, uint32_t v)
+{
+    switch(bytes)
+    {
+    case 1:
+        p[0] = (uint8_t)v;
+        break;
+    case 2:
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+        break;
+    case 3:
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+        p[2] = (uint8_t)(v >> 16);
+        break;
+    default:
+        p[0] = (uint8_t)v;
+        p[1] = (uint8_t)(v >> 8);
+        p[2] = (uint8_t)(v >> 16);
+        p[3] = (uint8_t)(v >> 24);
+        break;
+    }
+}
+
 /** Little-endian read of bytes (1-4) at addr; 0 outside the memory. */
 inline uint32_t ReadMem(const Memory& mem, uint32_t addr, unsigned int bytes)
 {
     if(addr >= mem.size || mem.size - addr < bytes)
         return 0;
-    uint32_t v = 0;
-    for(unsigned int i = 0; i < bytes; i++)
-        v |= (uint32_t)mem.base[addr + i] << (8u * i);
-    return v;
+    return LoadLE(mem.base + addr, bytes);
 }
 
 /** Little-endian write of the mask bits of value; dropped outside the memory. */
@@ -45,12 +83,8 @@ inline void WriteMem(const Memory& mem, uint32_t addr, unsigned int bytes, uint3
 {
     if(addr >= mem.size || mem.size - addr < bytes)
         return;
-    for(unsigned int i = 0; i < bytes; i++)
-    {
-        const uint8_t m = (uint8_t)(mask >> (8u * i));
-        uint8_t&      d = mem.base[addr + i];
-        d               = (uint8_t)((d & ~m) | ((uint8_t)(value >> (8u * i)) & m));
-    }
+    uint8_t* const p = mem.base + addr;
+    StoreLE(p, bytes, (LoadLE(p, bytes) & ~mask) | (value & mask));
 }
 
 /** The bits of a value that bytes (1-4) hold. */
