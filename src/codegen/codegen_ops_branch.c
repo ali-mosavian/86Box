@@ -11,6 +11,7 @@
 #include "x86_flags.h"
 #include "codegen.h"
 #include "codegen_backend.h"
+#include "codegen_bp.h"
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_helpers.h"
