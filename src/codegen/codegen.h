@@ -449,8 +449,6 @@ extern int cpu_reps;
 extern int cpu_notreps;
 
 extern int codegen_block_cycles;
-extern int codegen_bp_penalty;
-extern void codegen_bp_resolve(uint32_t pc, uint32_t flags);
 extern int  codegen_fpu_x87;
 extern int  codegen_fpu_busy;
 extern void codegen_fpu_block_start(void);
