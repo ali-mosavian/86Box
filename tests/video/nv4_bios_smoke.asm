@@ -1,0 +1,159 @@
+; Boot-sector probe for the Creative RIVA TNT AGP option ROM.
+bits 16
+org 0x7c00
+
+%macro checkpoint 1
+    mov byte [stage], %1
+%endmacro
+
+    cli
+    xor ax, ax
+    mov ss, ax
+    mov sp, 0x7c00
+    mov ds, ax
+    mov es, ax
+    sti
+    mov al, 'S'
+    out 0xe9, al
+
+    checkpoint 'P'
+    mov ax, 0xb102
+    mov dx, 0x10de
+    mov cx, 0x0020
+    xor si, si
+    int 0x1a
+    jc fail
+    mov ax, 0xb10a
+    mov di, 0x2c
+    int 0x1a
+    jc fail
+    cmp ecx, 0x10151102
+    jne fail
+    mov ax, 0xb108
+    mov di, 8
+    int 0x1a
+    jc fail
+    cmp cl, 4
+    jne fail
+
+    checkpoint 'R'
+    mov ax, 0xc000
+    mov es, ax
+    cmp word [es:0], 0xaa55
+    jne fail
+    mov bx, [es:0x18]
+    cmp dword [es:bx], 'PCIR'
+    jne fail
+    cmp dword [es:bx + 4], 0x002010de
+    jne fail
+
+    checkpoint 'I'
+    cmp word [0x42], 0xc000
+    jne fail
+    mov ax, 0x0003
+    int 0x10
+    mov ah, 0x0f
+    int 0x10
+    cmp al, 3
+    jne fail
+
+    checkpoint 'T'
+    mov dx, 0x3da
+    mov ecx, 4000000
+.wait_low:
+    in al, dx
+    test al, 8
+    a32 loopnz .wait_low
+    test al, 8
+    jnz fail
+    mov ecx, 4000000
+.wait_high:
+    in al, dx
+    test al, 8
+    a32 loopz .wait_high
+    test al, 8
+    jz fail
+
+    checkpoint 'V'
+    xor ax, ax
+    mov es, ax
+    mov di, 0x500
+    mov dword [es:di], 'VBE2'
+    mov ax, 0x4f00
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    cmp dword [es:di], 'VESA'
+    jne fail
+    cmp word [es:di + 18], 64   ; V2.04.6.18 returns a fixed 4 MiB here
+    jne fail
+
+    checkpoint 'M'
+    mov di, 0x600
+    mov ax, 0x4f01
+    mov cx, 0x0101
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    cmp dword [es:di+18], (480 << 16) | 640
+    jne fail
+    cmp byte [es:di+25], 8
+    jne fail
+    mov ax, 0x4f02
+    mov bx, 0x0101
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    mov ax, 0x4f03
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    cmp bx, 0x0101
+    jne fail
+
+    checkpoint 'A'
+    mov dx, 0x3d4
+    mov ax, 0x0338
+    out dx, ax
+    mov dx, 0x3d0
+    mov eax, 0x00100000
+    out dx, eax
+    mov dx, 0x3d4
+    mov ax, 0x0538
+    out dx, ax
+    mov dx, 0x3d0
+    in eax, dx
+    and eax, 7
+    cmp eax, 7                  ; 16 MiB and 128-bit bus in PFB_BOOT_0
+    jne fail
+    mov dx, 0x3d4
+    mov ax, 0x0038
+    out dx, ax
+
+    checkpoint 'F'
+    mov ax, 0xa000
+    mov es, ax
+    mov dword [es:0x100], 0x5aa5f00f
+    cmp dword [es:0x100], 0x5aa5f00f
+    jne fail
+
+    mov al, 'K'
+    out 0xe9, al
+stop:
+    hlt
+    jmp stop
+
+fail:
+    mov al, '!'
+    out 0xe9, al
+    mov al, [stage]
+    out 0xe9, al
+    jmp stop
+
+stage: db '?'
+times 446-($-$$) db 0
+; One active partition so the system BIOS treats the image as bootable media.
+db 0x80, 1, 1, 0, 0x06, 15, 63, 15
+dd 63, 16 * 16 * 63 - 63
+times 510-($-$$) db 0
+dw 0xaa55

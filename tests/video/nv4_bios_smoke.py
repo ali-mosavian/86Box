@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Boot a one-sector NV4 PCI, ROM, INT 10h and VBE probe in headless 86Box."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/headless"))
+from hl86 import Client, Error
+
+ROM_SHA256 = "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"
+STAGES = {
+    "P": "PCI identity",
+    "R": "mapped option ROM",
+    "I": "INT 10h text mode",
+    "T": "VGA input-status VBLANK transition",
+    "A": "RMA PFB_BOOT_0 readback",
+    "V": "VBE controller information",
+    "M": "VBE mode set and readback",
+    "F": "VGA aperture readback",
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--emulator", type=Path, required=True)
+    parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
+    parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
+    parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
+    args = parser.parse_args()
+    vbios = args.vbios.read_bytes()
+    if hashlib.sha256(vbios).hexdigest() != ROM_SHA256:
+        raise SystemExit("Unexpected Creative TNT ROM SHA-256")
+
+    with tempfile.TemporaryDirectory(prefix="nv4-", dir="/tmp") as directory:
+        root = Path(directory)
+        roms = root / "roms"
+        roms.mkdir()
+        (roms / "machines").symlink_to(args.roms.resolve() / "machines", target_is_directory=True)
+        video_rom = roms / "video/nvidia/nv4/creative-tnt-agp.rom"
+        video_rom.parent.mkdir(parents=True)
+        video_rom.write_bytes(vbios)
+        disk = root / "probe.img"
+        subprocess.run(["nasm", "-f", "bin", str(Path(__file__).with_suffix(".asm")),
+                        "-o", str(disk)], check=True)
+        with disk.open("r+b") as image:
+            image.truncate(63 * 16 * 16 * 512)
+        (root / "86box.cfg").write_text("""[General]
+confirm_exit = 0
+[Machine]
+machine = ax6bc
+cpu_family = pentium2_klamath
+cpu_multi = 4.5
+cpu_speed = 300000000
+cpu_use_dynarec = 1
+mem_size = 32768
+[Video]
+gfxcard = nv4_creative_tnt
+[Hard disks]
+hdd_01_fn = probe.img
+hdd_01_ide_channel = 0:0
+hdd_01_parameters = 63, 16, 16, 0, ide
+hdd_01_speed = ramdisk
+[Floppy and CD-ROM drives]
+fdd_01_type = none
+fdd_02_type = none
+""")
+        socket = root / "control.sock"
+        log_path = args.trace or root / "console.log"
+        with log_path.open("wb") as log:
+            command = [str(args.emulator.resolve()), "--vm", str(root), "--roms", str(roms),
+                       "--socket", str(socket), "--unthrottled"]
+            with subprocess.Popen(command, stdout=log, stderr=log) as emulator:
+                output = ""
+                text = []
+                try:
+                    deadline = time.monotonic() + 10
+                    while not socket.exists():
+                        if emulator.poll() is not None or time.monotonic() >= deadline:
+                            raise TimeoutError("86Box control socket did not open")
+                        time.sleep(0.05)
+                    with Client(socket, timeout=8) as client:
+                        deadline = time.monotonic() + 75
+                        # A blank scratch CMOS stops the Award BIOS during POST.
+                        continued = False
+                        while time.monotonic() < deadline:
+                            emu_ms = client.status()["emu_ms"]
+                            if emu_ms >= 100000:
+                                break
+                            if not continued and emu_ms >= 26000:
+                                client.keys(keys=["F1"])
+                                continued = True
+                            client.sleep(500)
+                            output += client.debug_out()
+                            if "SK" in output or ("S!" in output and output[-1] != "!"):
+                                break
+                        text = client.screen_text()
+                        if "SK" not in output and args.trace:
+                            client.screenshot(args.trace.with_suffix(".png").resolve())
+                            client.mem_read(0x500, 32, args.trace.with_suffix(".vbe").resolve())
+                            print(client.call("registers"), file=sys.stderr)
+                        client.quit()
+                except (Error, TimeoutError) as error:
+                    print(error, file=sys.stderr)
+                finally:
+                    if emulator.poll() is None:
+                        try:
+                            emulator.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            emulator.terminate()
+
+        if "SK" not in output:
+            stage = output.split("S!", 1)[-1][:1] if "S!" in output else ""
+            print(text, file=sys.stderr)
+            raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
+        print("PASS: Creative TNT PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
+
+
+if __name__ == "__main__":
+    main()

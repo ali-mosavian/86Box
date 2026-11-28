@@ -179,6 +179,7 @@ video_cards[] = {
     { .device = &nv3_pci_device, .flags = VIDEO_FLAG_TYPE_SEC },
     { .device = &nv3t_pci_device, .flags = VIDEO_FLAG_TYPE_SEC },
     { .device = &nv3_ct6730_device, .flags = VIDEO_FLAG_TYPE_SEC },
+    { .device = &nv4_creative_tnt_device, .flags = VIDEO_FLAG_TYPE_NONE },
     { .device = &mach64_gfx3d_ragepro_pci_device,               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach32_pci_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach64gx_pci_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },

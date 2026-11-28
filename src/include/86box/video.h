@@ -406,6 +406,7 @@ extern const device_t mach64_gfx3d_ragepro_pci_device;
 extern const device_t nv3_pci_device;
 extern const device_t nv3t_pci_device;
 extern const device_t nv3_ct6730_device;
+extern const device_t nv4_creative_tnt_device;
 extern const device_t mach64ragexl_pci_device;
 extern const device_t mach64ragelt_agp_device;
 extern const device_t mach64ragepro_onboard_device;
