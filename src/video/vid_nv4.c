@@ -38,7 +38,7 @@
 
 typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
-    uint32_t caches, channel_mode, push0, push1, pull0, hash;
+    uint32_t caches, channel_mode, push0, push1, pull0, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
     uint32_t put, get;
     struct {
@@ -157,19 +157,27 @@ nv4_fifo_pull(nv4_t *d)
         (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->get == fifo->put)
         return;
 
-    const unsigned method = fifo->cache[fifo->get].method & 0x1ffc;
-    if (method != 0)
-        return;
+    const uint32_t entry = fifo->cache[fifo->get].method;
+    const unsigned method = entry & 0x1ffc;
+    const unsigned subch_shift = ((entry >> 13) & 7) * 4;
     const unsigned channel = fifo->push1 & 15;
-    const uint32_t context = nv4_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
-    if (!context || !(context & 0x30000)) {
-        fifo->pull0 = context ? 0x100 : 0x10;
-        fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
-        fifo->intr |= NV4_PFIFO_CACHE_ERROR;
-        if (d->trace)
-            pclog("NV4 CACHE1 TRAP method=%04x context=%08x\n",
-                  fifo->cache[fifo->get].method, context);
-    }
+    uint32_t context = 0;
+    unsigned engine = (fifo->engines >> subch_shift) & 0xf;
+    const int has_handle = method == 0 || (method >= 0x180 && method < 0x200);
+    if (has_handle)
+        context = nv4_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
+    if (method == 0 && context)
+        engine = (context >> 16) & 3;
+
+    const int missing = has_handle && !context;
+    if (!missing && engine)
+        return; // PGRAPH consumption is not implemented yet.
+
+    fifo->pull0 = missing ? 0x10 : 0x100;
+    fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
+    fifo->intr |= NV4_PFIFO_CACHE_ERROR;
+    if (d->trace)
+        pclog("NV4 CACHE1 TRAP method=%04x context=%08x\n", entry, context);
 }
 
 static void
@@ -283,6 +291,7 @@ nv4_fifo_read(nv4_t *d, uint32_t addr)
         case 0x3250: return fifo->pull0;
         case 0x3258: return fifo->hash;
         case 0x3270: return fifo->get << 2;
+        case 0x3280: return fifo->engines;
         default: return 0;
     }
 }
@@ -312,6 +321,7 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x3250: fifo->pull0 = (fifo->pull0 & ~1u) | (value & 1); break;
         case 0x3258: fifo->hash = value & 0x1ffff; fifo->pull0 &= 1; break;
         case 0x3270: fifo->get = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1); break;
+        case 0x3280: fifo->engines = value & 0x11111111; break;
         default: return;
     }
     nv4_fifo_service(d);

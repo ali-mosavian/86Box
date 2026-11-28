@@ -298,13 +298,24 @@ test_fifo:
 
 %ifdef TEST_CACHE_ERROR
 test_cache_error:
+%ifndef TEST_CACHE_METHOD
+%define CACHE_METHOD 0xc000
+%define CACHE_HANDLE 0x9020
+%define CACHE_RAMHT 0x710190
+%define CACHE_CONTEXT 0x80000000
+%else
+%define CACHE_METHOD 0xc180
+%define CACHE_HANDLE 0x9005
+%define CACHE_RAMHT 0x7100b8
+%define CACHE_CONTEXT 0x80001466
+%endif
     checkpoint 'X'
     call flat_pci_bars
-    mov dword [0x9000], 0x0004c000
-    mov dword [0x9004], 0x00009020
+    mov dword [0x9000], 0x00040000 | CACHE_METHOD
+    mov dword [0x9004], CACHE_HANDLE
     mov dword [fs:esi+0x2210], 0x03020100
-    mov dword [fs:esi+0x710190], 0x00009020
-    mov dword [fs:esi+0x710194], 0x80000000
+    mov dword [fs:esi+CACHE_RAMHT], CACHE_HANDLE
+    mov dword [fs:esi+CACHE_RAMHT+4], CACHE_CONTEXT
     mov dword [fs:esi+0x2140], 1
     xor eax, eax
     call fifo_enable
@@ -313,9 +324,9 @@ test_cache_error:
     jz fail
     test dword [fs:esi+0x100], 0x100
     jz fail
-    cmp dword [fs:esi+0x3800], 0xc000
+    cmp dword [fs:esi+0x3800], CACHE_METHOD
     jne fail
-    cmp dword [fs:esi+0x3804], 0x9020
+    cmp dword [fs:esi+0x3804], CACHE_HANDLE
     jne fail
     mov dword [fs:esi+0x2100], 1
     test dword [fs:esi+0x100], 0x100
