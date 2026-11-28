@@ -234,6 +234,7 @@ mach64_card_display(const mach64_card_t *card, mach64_display_t *display)
     display->start       = d.start;
     display->pitch       = d.pitch;
     display->pixel_clock = d.pixel_clock;
+    display->low_nibble_first = d.low_nibble_first;
     for (unsigned i = 0; i < 4; i++)
         display->vga_clock[i] = d.vga_clock[i];
 }

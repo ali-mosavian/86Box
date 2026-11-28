@@ -59,6 +59,7 @@ DescribeDisplay(const Card &card)
     d.extended    = ExtendedDisplay(gen);
     d.blanked     = (gen & CRTC_DISPLAY_DIS) != 0;
     d.bpp         = bpp[PixelWidthCode(gen)];
+    d.low_nibble_first = (gen & CRTC_BYTE_PIX_ORDER) != 0;
     d.h_total     = ((h & 0x1FFu) + 1u) * 8u;
     d.h_disp      = (((h >> 16) & 0x1FFu) + 1u) * 8u;
     d.v_total     = (v & 0x7FFu) + 1u;

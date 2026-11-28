@@ -23,6 +23,7 @@ struct Display {
     bool     extended    = false; /* the accelerator CRTC drives the display, not the VGA registers */
     bool     blanked     = false;
     unsigned bpp         = 0; /* 4, 8, 15, 16, 24 or 32; 0 for an invalid pixel width */
+    bool     low_nibble_first = false; /* 4 bpp: CRTC_BYTE_PIX_ORDER */
     unsigned h_total     = 0; /* pixels */
     unsigned h_disp      = 0;
     unsigned v_total     = 0; /* lines */

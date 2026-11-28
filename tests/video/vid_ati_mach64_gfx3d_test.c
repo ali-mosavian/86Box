@@ -2,7 +2,7 @@
    card without a picture, a frame-start hook that never ran left 3D drawing out of video memory, and VGA
    address remapping scrambled the accelerator display; 4 MB by default was too little for 32 bpp games. VGA
    modes ran at a fixed 25 or 28 MHz whatever the PLL's VCLK0-3 held. Sparse I/O stayed decoded beside block
-   I/O, over COM4's 2ECh-2EFh. */
+   I/O, over COM4's 2ECh-2EFh. 4 bpp accelerator modes showed nothing. */
 #undef NDEBUG
 #include <assert.h>
 #include "../../src/video/vid_ati_mach64_gfx3d.c"
@@ -245,6 +245,42 @@ test_block_io_turns_the_sparse_ports_off(void)
     mach64_gfx3d_close(dev);
 }
 
+/* 4 bpp packs two palette indices a byte, the high nibble on the left unless CRTC_BYTE_PIX_ORDER. */
+static void
+test_4bpp_display_shows_packed_nibbles(void)
+{
+    static uint32_t map8[256];
+    static bitmap_t screen;
+    static uint32_t line[64];
+    mach64_gfx3d_t *dev  = make_device();
+    svga_t         *svga = &dev->svga;
+
+    for (unsigned i = 0; i < 256; i++)
+        map8[i] = i * 0x010101u;
+    screen.line[0]            = line;
+    test_monitor.target_buffer = &screen;
+    svga->map8                = map8;
+    svga->dac_mask            = 0xff;
+    svga->vram[0]             = 0x12;
+    svga->vram[1]             = 0x34;
+
+    for (int lsb = 0; lsb < 2; lsb++) {
+        display.bpp              = 4;
+        display.h_disp           = 4;
+        display.low_nibble_first = lsb;
+        svga_recalctimings(svga);
+        svga->displine   = 0;
+        svga->memaddr    = 0;
+        svga->fullchange = 1;
+        svga->render(svga);
+        const uint32_t want[2][4] = { { 1, 2, 3, 4 }, { 2, 1, 4, 3 } };
+        for (unsigned x = 0; x < 4; x++)
+            assert(line[x] == want[lsb][x] * 0x010101u);
+    }
+    test_monitor.target_buffer = NULL;
+    mach64_gfx3d_close(dev);
+}
+
 int
 main(void)
 {
@@ -254,6 +290,7 @@ main(void)
     test_default_memory_fits_a_32bpp_game();
     test_vga_mode_clock_comes_from_the_pll();
     test_block_io_turns_the_sparse_ports_off();
+    test_4bpp_display_shows_packed_nibbles();
     puts("Mach64 Gfx3D device: all checks passed");
     return 0;
 }

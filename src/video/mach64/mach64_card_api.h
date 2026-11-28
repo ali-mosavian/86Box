@@ -80,6 +80,7 @@ typedef struct mach64_display_t {
     uint32_t start;
     uint32_t pitch;
     double   pixel_clock;
+    int      low_nibble_first; /* 4 bpp: the left pixel of a byte is its low nibble */
     double   vga_clock[4]; /* Hz of VCLK0-3, which GENMO[3:2] picks in VGA modes; 0 when not programmed */
 } mach64_display_t;
 

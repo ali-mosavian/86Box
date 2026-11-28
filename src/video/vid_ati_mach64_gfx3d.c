@@ -77,6 +77,7 @@ typedef struct mach64_gfx3d_t {
     uint16_t sparse_io_mapped;
 
     int      extended; /* the accelerator CRTC drives the display */
+    int      low_nibble_first; /* 4 bpp: the left pixel of a byte is its low nibble */
     int      deferred; /* 3D drawing waits in the renderer */
     uint32_t palette[256];
 } mach64_gfx3d_t;
@@ -624,6 +625,33 @@ mach64_gfx3d_update_mappings(mach64_gfx3d_t *dev)
 
 /* ---- Display ---- */
 
+/* The accelerator's 4 bpp: two palette indices a byte, read linearly. */
+static void
+mach64_gfx3d_render_4bpp(svga_t *svga)
+{
+    const mach64_gfx3d_t *dev = (mach64_gfx3d_t *) svga->priv;
+    const unsigned        lo  = dev->low_nibble_first ? 0 : 4;
+    uint32_t             *p;
+
+    if (((svga->displine + svga->y_add) < 0) || (svga->monitor->target_buffer == NULL) ||
+        (svga->monitor->target_buffer->line[svga->displine + svga->y_add] == NULL))
+        return;
+    if (!svga->fullchange && !svga->changedvram[svga->memaddr >> 12] && !svga->changedvram[(svga->memaddr >> 12) + 1])
+        return;
+
+    p = &svga->monitor->target_buffer->line[svga->displine + svga->y_add][svga->x_add];
+    if (svga->firstline_draw == 2000)
+        svga->firstline_draw = svga->displine;
+    svga->lastline_draw = svga->displine;
+    for (int x = 0; x < svga->hdisp; x += 2) {
+        const uint8_t dat = svga->vram[svga->memaddr++ & svga->vram_display_mask];
+
+        p[x]     = svga->map8[svga->dac_mask & ((dat >> lo) & 0x0f)];
+        p[x + 1] = svga->map8[svga->dac_mask & ((dat >> (4 - lo)) & 0x0f)];
+    }
+    svga->memaddr &= svga->vram_display_mask;
+}
+
 static void
 mach64_gfx3d_recalctimings(svga_t *svga)
 {
@@ -674,7 +702,11 @@ mach64_gfx3d_recalctimings(svga_t *svga)
     svga->monitor->mon_overscan_x = 0;
     svga->monitor->mon_overscan_y = 0;
 
+    dev->low_nibble_first = d.low_nibble_first;
     switch (d.bpp) {
+        case 4:
+            svga->render = mach64_gfx3d_render_4bpp;
+            break;
         case 8:
             svga->render = svga_render_8bpp_clone_highres;
             break;
