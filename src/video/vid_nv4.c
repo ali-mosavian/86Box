@@ -104,6 +104,7 @@ typedef struct {
     uint32_t pll[4];
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
+    uint32_t pcrtc_start, pcrtc_config;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -2039,8 +2040,21 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         case 0x101000: return d->strap;
         case 0x600100: return d->pcrtc_intr;
         case 0x600140: return d->pcrtc_intr_enable;
+        case 0x600800: return d->pcrtc_start;
+        case 0x600804: return d->pcrtc_config;
         default: return 0;
     }
+}
+
+static void
+nv4_scanout_latch(nv4_t *d)
+{
+    svga_t *svga = &d->svga;
+    if (d->pcrtc_config & 5)
+        svga->memaddr_latch = d->pcrtc_start >> 2;
+    else
+        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+    svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
 static void
@@ -2111,6 +2125,15 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             d->pcrtc_intr_enable = value & 1;
             nv4_update_irq(d);
             break;
+        case 0x600800:
+            d->pcrtc_start = value & d->svga.vram_mask & ~3u;
+            if (d->pcrtc_config & 5)
+                nv4_scanout_latch(d);
+            break;
+        case 0x600804:
+            d->pcrtc_config = value & 5;
+            nv4_scanout_latch(d);
+            break;
         default: break;
     }
 }
@@ -2156,6 +2179,8 @@ static void
 nv4_recalc(svga_t *s)
 {
     nv4_t *d = s->priv;
+    if (d->pcrtc_config & 5)
+        nv4_scanout_latch(d);
     const unsigned bank_shift = s->chain4 ? 15 : 13;
     s->read_bank = (uint32_t) s->crtc[0x1e] << bank_shift;
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
@@ -2242,9 +2267,11 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
     if (port == 0x3d4)
         s->crtcreg = value;
     else if (port == 0x3d5) {
-        if (s->crtcreg < 0x19)
+        if (s->crtcreg < 0x19) {
             svga_crtc_write(s, value);
-        else {
+            if ((s->crtcreg == 0x0c || s->crtcreg == 0x0d) && (d->pcrtc_config & 5))
+                nv4_scanout_latch(d);
+        } else {
             s->crtc[s->crtcreg] = value;
             if (s->crtcreg == 0x3f)
                 i2c_gpio_set(d->ddc_gpio, !!(value & 0x20), !!(value & 0x10));

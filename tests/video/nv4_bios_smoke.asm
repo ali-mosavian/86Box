@@ -18,6 +18,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_VBLANK_IRQ
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_SCANOUT_START
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PIO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_GDI_SETUP
@@ -1543,6 +1545,41 @@ graphics_stage:
     jnz fail
     test byte [fs:esi+0x600100], 1
     jnz fail
+    ret
+%endif
+
+%ifdef TEST_SCANOUT_START
+graphics_stage:
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x0101
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dx, 0x3c8
+    mov al, 1
+    out dx, al
+    inc dx
+    mov al, 63
+    out dx, al
+    xor al, al
+    out dx, al
+    out dx, al
+    out dx, al
+    mov al, 63
+    out dx, al
+    xor al, al
+    out dx, al
+    xor ebx, ebx
+.fill_pages:
+    mov dword [fs:edi+ebx], 0x01010101
+    mov dword [fs:edi+ebx+0x80000], 0x02020202
+    add ebx, 4
+    cmp ebx, 640*480
+    jb .fill_pages
+    mov dword [fs:esi+0x600804], 1
+    mov dword [fs:esi+0x600800], 0x80000
     ret
 %endif
 

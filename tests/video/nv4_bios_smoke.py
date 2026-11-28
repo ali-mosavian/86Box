@@ -75,6 +75,7 @@ STAGES = {
     "f": "class 4A draws a pitched RGB565 solid rectangle",
     "G": "PGRAPH context switch and RAMIN class binding",
     "-": "class 4A clears pitched XRGB8888 with ROP zero",
+    "+": "PCRTC changes the displayed framebuffer base",
     "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
@@ -136,6 +137,7 @@ def main():
     probes.add_argument("--blit-notify", action="store_true", help="Run the class 5F notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
+    probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
@@ -248,6 +250,8 @@ def main():
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
             defines = ["-DTEST_VBLANK_IRQ=1"]
+        elif args.scanout_start:
+            defines = ["-DTEST_SCANOUT_START=1"]
         elif args.ctx_instance:
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
@@ -328,6 +332,18 @@ fdd_02_type = none
                             if "SK" in output or ("S!" in output and output[-1] != "!"):
                                 break
                         text = client.screen_text()
+                        if "SK" in output and args.scanout_start:
+                            from PIL import Image
+
+                            client.sleep(160)
+                            frame = root / "scanout.png"
+                            client.screenshot(frame)
+                            with Image.open(frame) as screenshot:
+                                actual = screenshot.convert("RGB").getpixel((320, 240))
+                            if actual != (0, 255, 0):
+                                if args.trace:
+                                    shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                raise SystemExit(f"FAIL: PCRTC alternate scanout sampled RGB {actual}")
                         if "SK" not in output and args.trace:
                             client.screenshot(args.trace.with_suffix(".png").resolve())
                             client.mem_read(0x500, 32, args.trace.with_suffix(".vbe").resolve())
@@ -428,6 +444,8 @@ fdd_02_type = none
             print("PASS: PIO admits commands on an idle channel and returns byte credits when they retire")
         elif args.vblank_irq:
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
+        elif args.scanout_start:
+            print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.ctx_instance:
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
         elif args.pattern:
