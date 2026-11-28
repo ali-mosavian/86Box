@@ -1263,8 +1263,10 @@ nv4_graph_scaled_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t 
 static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
-    // On NV4, the driver's PGRAPH ISR applies 2D object patches.
+    // On NV4, the driver's PGRAPH ISR applies these object patches and clip methods.
     switch (class_id) {
+        case 0x53:
+            return method == 0x2f8 || method == 0x2fc;
         case 0x4a:
             return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
         case 0x5c:

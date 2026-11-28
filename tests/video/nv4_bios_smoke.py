@@ -59,6 +59,7 @@ STAGES = {
     "7": "class 5E Y16 depth surface clear",
     "8": "class 77 PCI DMA to swizzled RGB565 upload",
     "9": "class 5E raw Y32 fill",
+    "0": "class 53 driver-assisted clipping",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -120,6 +121,7 @@ def main():
     probes.add_argument("--textured-dma", action="store_true", help="Run the class 54 texture DMA and surface binding regression")
     probes.add_argument("--swizzled-dma", action="store_true", help="Run the class 52 swizzled surface DMA regression")
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
+    probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
@@ -203,7 +205,7 @@ def main():
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
         elif (args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
-              args.surface3d_geometry or args.swizzled_format or args.swizzled_upload):
+              args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or args.swizzled_upload):
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
@@ -221,6 +223,8 @@ def main():
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
+            elif args.surface3d_clip:
+                defines.append("-DTEST_SURFACE3D_CLIP=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
             elif args.blit_notify:
@@ -389,6 +393,8 @@ fdd_02_type = none
             print("PASS: class 77 copies padded PCI DMA rows into rectangular Morton order in VRAM")
         elif args.surface3d_geometry:
             print("PASS: class 53 programs the clip and separate color and depth pitches and offsets")
+        elif args.surface3d_clip:
+            print("PASS: class 53 traps both driver-assisted clipping methods in order")
         elif args.surface2d_notify:
             print("PASS: class 42 binds its PCI notifier DMA object")
         elif args.blit_notify:
