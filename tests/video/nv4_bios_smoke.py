@@ -58,6 +58,7 @@ STAGES = {
     "6": "class 5E pitched RGB565 rectangle",
     "7": "class 5E Y16 depth surface clear",
     "8": "class 77 PCI DMA to swizzled RGB565 upload",
+    "9": "class 5E raw Y32 fill",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -109,6 +110,7 @@ def main():
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
     probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
+    probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
@@ -185,12 +187,14 @@ def main():
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
-        elif args.solid_rect or args.draw_rect or args.clear_depth:
+        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32:
             defines = ["-DTEST_SOLID_RECT=1"]
-            if args.draw_rect or args.clear_depth:
+            if args.draw_rect or args.clear_depth or args.fill_y32:
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
                 defines.append("-DTEST_CLEAR_DEPTH=1")
+            elif args.fill_y32:
+                defines.append("-DTEST_FILL_Y32=1")
         elif args.setup_2d:
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
@@ -359,6 +363,8 @@ fdd_02_type = none
             print("PASS: class 5E fills a non-square RGB565 rectangle and preserves adjacent pixels")
         elif args.clear_depth:
             print("PASS: class 5E copies the raw 16-bit clear value to Y16 and preserves its neighbors")
+        elif args.fill_y32:
+            print("PASS: class 5E writes one raw Y32 pixel without changing its neighbors")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:

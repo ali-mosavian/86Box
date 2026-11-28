@@ -680,10 +680,11 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     const unsigned source_format = (graph->context[1][subchannel] >> 8) & 0x3f;
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
-    const int depth_clear = (context_a & 0xff) == 0x5e && destination_format == 6 &&
-                            (operation == 0 || operation == 3);
+    const int raw_fill = (context_a & 0xff) == 0x5e &&
+                         (destination_format == 6 || destination_format == 0xd) &&
+                         (operation == 0 || operation == 3);
     if (!(context_a & 0x01000000) || source_format != 0xc ||
-        (destination_format != 5 && !depth_clear) || !pitch ||
+        (destination_format != 5 && !raw_fill) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
 
@@ -696,16 +697,26 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         left = 0;
     if (top < 0)
         top = 0;
-    if (right > (int) (pitch / 2))
-        right = pitch / 2;
+    const unsigned bytes_per_pixel = destination_format == 0xd ? 4 : 2;
+    if (right > (int) (pitch / bytes_per_pixel))
+        right = pitch / bytes_per_pixel;
     if (left >= right || top >= bottom)
         return 1;
 
     const uint32_t offset = graph->surface_offset[0];
     const uint32_t base = graph->surface_base[0];
-    const uint32_t last = offset + (bottom - 1) * pitch + right * 2 - 1;
+    const uint32_t last = offset + (bottom - 1) * pitch + right * bytes_per_pixel - 1;
     if (last > graph->surface_limit[0] || last + base > d->svga.vram_mask)
         return 0;
+
+    if (bytes_per_pixel == 4) {
+        for (int row = top; row < bottom; row++) {
+            uint32_t address = base + offset + row * pitch + left * 4;
+            for (int col = left; col < right; col++, address += 4)
+                nv4_vram_writel(d, address, graph->solid_color);
+        }
+        return 1;
+    }
 
     const uint16_t source = graph->solid_color;
     uint16_t truth[4];

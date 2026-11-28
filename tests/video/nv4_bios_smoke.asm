@@ -1118,6 +1118,8 @@ graphics_stage:
     checkpoint 'a'
 %elifdef TEST_CLEAR_DEPTH
     checkpoint '7'
+%elifdef TEST_FILL_Y32
+    checkpoint '9'
 %elifdef TEST_DRAW_RECT
     checkpoint '6'
 %else
@@ -1165,6 +1167,9 @@ graphics_stage:
     mov dword [fs:edx+0x24], 0xa5a5a5a5
     mov dword [fs:edx+0x40], 0xa5a5a5a5
     mov dword [fs:edx+0x44], 0xa5a5a5a5
+%ifdef TEST_FILL_Y32
+    mov dword [fs:edx+0x48], 0xa5a5a5a5
+%endif
 %ifdef TEST_BLIT
     mov dword [fs:edx], 0x00020001
     mov dword [fs:edx+4], 0x00040003
@@ -1181,6 +1186,8 @@ graphics_stage:
     mov dword [0x9014], 0x00102300
 %ifdef TEST_CLEAR_DEPTH
     mov dword [0x9018], 5
+%elifdef TEST_FILL_Y32
+    mov dword [0x9018], 0xb
 %else
     mov dword [0x9018], 4
 %endif
@@ -1253,7 +1260,11 @@ graphics_stage:
     mov dword [0x9038], 0x1234
     mov dword [0x903c], 0x00088400
     mov dword [0x9040], 0x00020001
+%ifdef TEST_FILL_Y32
+    mov dword [0x9044], 0x00010001
+%else
     mov dword [0x9044], 0x00010002
+%endif
 %else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
@@ -1427,10 +1438,19 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a5a5a5
     jne fail
+%ifdef TEST_FILL_Y32
+    cmp dword [fs:edx+0x40], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0x00001234
+    jne fail
+    cmp dword [fs:edx+0x48], 0xa5a5a5a5
+    jne fail
+%else
     cmp dword [fs:edx+0x40], 0x1234a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
+%endif
 %else
     mov dword [fs:esi+0x800040], 64
     cmp dword [fs:edx+0x20], 0x1234a5a5
