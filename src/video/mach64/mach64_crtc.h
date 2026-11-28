@@ -34,6 +34,7 @@ struct Display {
     uint32_t start       = 0; /* bytes */
     uint32_t pitch       = 0; /* bytes per line */
     double   pixel_clock = 0.0; /* Hz */
+    double   vga_clock[4] = {}; /* Hz of VCLK0-3, which GENMO[3:2] picks in VGA modes */
 };
 
 Display DescribeDisplay(const Card &card);

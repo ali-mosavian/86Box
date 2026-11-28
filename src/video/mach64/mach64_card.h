@@ -140,6 +140,12 @@ public:
         return clock_.pixelClock(reg_[CLOCK_CNTL]);
     }
 
+    /** Pixel clock in Hz of VCLK select, as VGA modes pick it. */
+    double vgaClock(unsigned int select) const
+    {
+        return clock_.pixelClock(select & 3u);
+    }
+
     /** The overlay as it shows now. */
     OverlayFrame overlayFrame() const
     {

@@ -70,6 +70,8 @@ DescribeDisplay(const Card &card)
     d.start       = (off & OFF_PITCH_OFFSET) * 8u;
     d.pitch       = ((off >> OFF_PITCH_SHIFT) * 8u * (d.bpp == 15 ? 16u : d.bpp)) / 8u;
     d.pixel_clock = card.pixelClock() > 0.0 ? card.pixelClock() : kFallbackClock;
+    for (unsigned i = 0; i < 4; i++)
+        d.vga_clock[i] = card.vgaClock(i);
     return d;
 }
 

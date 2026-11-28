@@ -639,6 +639,10 @@ mach64_gfx3d_recalctimings(svga_t *svga)
                      d.pixel_clock / 1e6, d.blanked ? ", blanked" : "");
 
     if (!d.extended) {
+        const double vga_clock = d.vga_clock[(svga->miscout >> 2) & 3];
+
+        if (vga_clock > 0.0)
+            svga->clock = (cpuclock * (double) (1ULL << 32)) / vga_clock;
         svga->vram_display_mask = d.vga_full_memory ? svga->vram_mask : 0x3ffff;
         svga->lut_map           = 0;
         return;

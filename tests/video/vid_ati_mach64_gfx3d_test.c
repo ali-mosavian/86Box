@@ -1,6 +1,7 @@
 /* Regressions for how the Gfx3D Rage Pro device drives the SVGA core: dropped CRTC port writes left the
    card without a picture, a frame-start hook that never ran left 3D drawing out of video memory, and VGA
-   address remapping scrambled the accelerator display; 4 MB by default was too little for 32 bpp games. */
+   address remapping scrambled the accelerator display; 4 MB by default was too little for 32 bpp games. VGA
+   modes ran at a fixed 25 or 28 MHz whatever the PLL's VCLK0-3 held. */
 #undef NDEBUG
 #include <assert.h>
 #include "../../src/video/vid_ati_mach64_gfx3d.c"
@@ -211,6 +212,22 @@ test_default_memory_fits_a_32bpp_game(void)
     mach64_gfx3d_close(dev);
 }
 
+/* The BIOS's 132-column modes program VCLK2 and pick it with GENMO[3:2]. */
+static void
+test_vga_mode_clock_comes_from_the_pll(void)
+{
+    mach64_gfx3d_t *dev  = make_device();
+    svga_t         *svga = &dev->svga;
+
+    display.extended     = 0;
+    display.vga_clock[2] = 40000000.0;
+    svga->miscout        = 0x0b;
+    svga->clock          = 0;
+    svga_recalctimings(svga);
+    assert(svga->clock == (cpuclock * (double) (1ULL << 32)) / 40000000.0);
+    mach64_gfx3d_close(dev);
+}
+
 int
 main(void)
 {
@@ -218,6 +235,7 @@ main(void)
     test_each_frame_shows_deferred_drawing();
     test_accelerator_display_scans_linearly();
     test_default_memory_fits_a_32bpp_game();
+    test_vga_mode_clock_comes_from_the_pll();
     puts("Mach64 Gfx3D device: all checks passed");
     return 0;
 }
