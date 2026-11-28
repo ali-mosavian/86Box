@@ -60,7 +60,7 @@ typedef struct {
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
-    uint32_t pattern_color[2], pattern_config, context_format;
+    uint32_t pattern_color[2], pattern_bitmap[2], pattern_config, context_format;
     uint32_t solid_color, rectangle_position, blit_position[2];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
@@ -333,6 +333,19 @@ nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_
         case 0x314:
             graph->pattern_color[(method - 0x310) >> 2] = data;
             return 1;
+        case 0x318:
+        case 0x31c: {
+            const uint32_t bit_order = graph->context[1][subchannel] & 3;
+            if (bit_order != 1 && bit_order != 2)
+                return 0;
+            if (bit_order == 1) {
+                data = ((data & 0x55555555u) << 1) | ((data >> 1) & 0x55555555u);
+                data = ((data & 0x33333333u) << 2) | ((data >> 2) & 0x33333333u);
+                data = ((data & 0x0f0f0f0fu) << 4) | ((data >> 4) & 0x0f0f0f0fu);
+            }
+            graph->pattern_bitmap[(method - 0x318) >> 2] = data;
+            return 1;
+        }
         default:
             return 0;
     }
@@ -391,6 +404,17 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
     }
 }
 
+static uint16_t
+nv4_graph_mono_pattern(const nv4_graph_t *graph, unsigned x, unsigned y)
+{
+    unsigned bit = ((y & 7) << 3) | (x & 7);
+    if ((graph->pattern_config & 3) == 1)
+        bit = x & 63;
+    else if ((graph->pattern_config & 3) == 2)
+        bit = y & 63;
+    return graph->pattern_color[(graph->pattern_bitmap[bit >> 5] >> (bit & 31)) & 1];
+}
+
 static int
 nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int right, int bottom)
 {
@@ -404,14 +428,12 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         (graph->context_valid & 0x101) != 0x101)
         return 0;
 
-    unsigned rop = 0xc;
-    if (operation == 1) {
-        rop = graph->rop & 0xf;
-        if ((graph->rop >> 4) != rop)
-            return 0;
-    } else if (operation != 0 && operation != 3) {
+    if (operation != 0 && operation != 1 && operation != 3)
         return 0;
-    }
+    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
+    const int use_pattern = (rop >> 4) != (rop & 0xf);
+    if (use_pattern && (graph->pattern_config & 0x10))
+        return 0;
 
     if (left < 0)
         left = 0;
@@ -429,15 +451,25 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
 
     const uint16_t source = graph->solid_color;
-    const uint16_t dest_zero = ((rop & 1) ? ~source : 0) | ((rop & 4) ? source : 0);
-    const uint16_t dest_one = ((rop & 2) ? ~source : 0) | ((rop & 8) ? source : 0);
+    uint16_t truth[4];
+    for (unsigned i = 0; i < 4; i++) {
+        // ROP index order is pattern, source, destination.
+        const unsigned entry = (i / 2) * 4 + (i % 2);
+        truth[i] = ((rop & (1u << entry)) ? ~source : 0) |
+                   ((rop & (4u << entry)) ? source : 0);
+    }
+    const int use_destination = truth[0] != truth[1] || truth[2] != truth[3];
+
     for (int row = top; row < bottom; row++) {
         uint32_t addr = base + offset + row * pitch + left * 2;
         for (int col = left; col < right; col++, addr += 2) {
-            uint16_t value = dest_zero;
-            if (dest_zero != dest_one) {
-                const uint16_t old = d->svga.vram[addr] | (uint16_t) d->svga.vram[addr + 1] << 8;
-                value ^= (dest_zero ^ dest_one) & old;
+            const uint16_t old = use_destination ?
+                                 d->svga.vram[addr] | (uint16_t) d->svga.vram[addr + 1] << 8 : 0;
+            uint16_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
+            if (use_pattern) {
+                const uint16_t pattern = nv4_graph_mono_pattern(graph, col, row);
+                const uint16_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
+                value ^= (value ^ high) & pattern;
             }
             nv4_vram_writeb(d, addr, value);
             nv4_vram_writeb(d, addr + 1, value >> 8);
@@ -1143,6 +1175,8 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x724: return graph->surface_format;
         case 0x800: return graph->pattern_color[0];
         case 0x804: return graph->pattern_color[1];
+        case 0x808: return graph->pattern_bitmap[0];
+        case 0x80c: return graph->pattern_bitmap[1];
         case 0x810: return graph->pattern_config;
         case 0x830: return graph->context_format;
         default: return 0;
@@ -1190,6 +1224,8 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x720: graph->access = value & 1; break;
         case 0x800: graph->pattern_color[0] = value; return;
         case 0x804: graph->pattern_color[1] = value; return;
+        case 0x808: graph->pattern_bitmap[0] = value; return;
+        case 0x80c: graph->pattern_bitmap[1] = value; return;
         case 0x810: graph->pattern_config = value & 0x13; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         default: return;

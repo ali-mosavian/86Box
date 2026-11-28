@@ -34,6 +34,9 @@ org 0x7c00
 %elifdef TEST_BLIT
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
+%elifdef TEST_PATTERN_FILL
+%define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
 %elifdef TEST_CPU_UPLOAD
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
@@ -722,22 +725,24 @@ graphics_stage:
     mov dword [fs:esi+0x7147b0], 0x44
     mov dword [0x9000], 0x00044000
     mov dword [0x9004], 0x900e
-    mov dword [0x9008], 0x00184300
+    mov dword [0x9008], 0x00204300
     mov dword [0x900c], 1
-    mov dword [0x9010], 2
+    mov dword [0x9010], 1
     mov dword [0x9014], 2
     mov dword [0x9018], 2
     mov dword [0x901c], 0x10203040
     mov dword [0x9020], 0x50607080
+    mov dword [0x9024], 0x01408010
+    mov dword [0x9028], 0xaa553366
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 36
-    cmp word [fs:edi+0x70], 28
+    mov dword [fs:esi+0x800040], 44
+    cmp word [fs:edi+0x70], 36
     jne fail
-    cmp word [fs:esi+0x7147b4], 0x0b02
+    cmp word [fs:esi+0x7147b4], 0x0b01
     jne fail
     mov eax, [fs:esi+0x400710]
     and eax, 0x700000
@@ -750,6 +755,10 @@ graphics_stage:
     cmp dword [fs:esi+0x400800], 0x10203040
     jne fail
     cmp dword [fs:esi+0x400804], 0x50607080
+    jne fail
+    cmp dword [fs:esi+0x400808], 0x80020108
+    jne fail
+    cmp dword [fs:esi+0x40080c], 0x55aacc66
     jne fail
     ret
 %endif
@@ -970,6 +979,8 @@ graphics_stage:
     checkpoint 'm'
 %elifdef TEST_BLIT
     checkpoint 'v'
+%elifdef TEST_PATTERN_FILL
+    checkpoint 't'
 %else
     checkpoint 'f'
 %endif
@@ -1080,7 +1091,14 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
+%ifdef TEST_PATTERN_FILL
+    mov dword [fs:esi+0x400604], 0xf0
+    mov dword [fs:esi+0x400800], 0x1234
+    mov dword [fs:esi+0x400804], 0x5678
+    mov dword [fs:esi+0x400808], 0x00000204
+%else
     mov dword [fs:esi+0x400604], 0xcc
+%endif
 %ifdef TEST_CPU_UPLOAD
     mov dword [fs:esi+0x800040], 76
     cmp dword [fs:edx+0x20], 0x1234a5a5
@@ -1130,6 +1148,16 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0x0005a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a50006
+    jne fail
+%elifdef TEST_PATTERN_FILL
+    mov dword [fs:esi+0x800040], 64
+    cmp dword [fs:edx+0x20], 0x5678a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a51234
+    jne fail
+    cmp dword [fs:edx+0x40], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %else
     mov dword [fs:esi+0x800040], 64
