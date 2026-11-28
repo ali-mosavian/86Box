@@ -15,6 +15,7 @@ from hl86 import Client, Error
 SETUP_CLASSES = {
     "chroma": 0x57,
     "line": 0x5C,
+    "solid-rectangle": 0x5E,
     "indexed-upload": 0x60,
     "upload": 0x61,
     "stretched-upload": 0x76,
@@ -49,6 +50,7 @@ STAGES = {
     "x": "class 5F applies ROP 66 to a clipped overlapping blit",
     "j": "class 38 notifier, source and destination DMA bindings",
     "s": "class 53 color and depth DMA bindings",
+    "z": "class 53 pitched and swizzled surface format",
     "u": "class 42 notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
     "y": "PCRTC latches vblank and signals the PMC interrupt summary",
@@ -102,6 +104,7 @@ def main():
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
     probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
+    probes.add_argument("--surface3d-format", action="store_true", help="Run the class 53 surface format regression")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
@@ -174,12 +177,14 @@ def main():
             defines = ["-DTEST_GDI_SETUP=1"]
         elif args.graph_software:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
-        elif args.pio or args.dvd_dma or args.surface3d_dma or args.surface2d_notify:
+        elif args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or args.surface2d_notify:
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
             elif args.surface3d_dma:
                 defines.append("-DTEST_SURFACE3D_DMA=1")
+            elif args.surface3d_format:
+                defines.append("-DTEST_SURFACE3D_FORMAT=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_SURFACE2D_NOTIFY=1")
         elif args.vblank_irq:
@@ -328,6 +333,8 @@ fdd_02_type = none
             print("PASS: class 38 binds its notifier, two inputs and destination surface")
         elif args.surface3d_dma:
             print("PASS: class 53 binds distinct color and depth DMA surfaces")
+        elif args.surface3d_format:
+            print("PASS: class 53 programs color format, surface mode and swizzle dimensions")
         elif args.surface2d_notify:
             print("PASS: class 42 binds its PCI notifier DMA object")
         elif args.pio:

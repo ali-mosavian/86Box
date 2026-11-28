@@ -949,6 +949,10 @@ graphics_stage:
     %define CLIP_METHOD 0x184
     %define COLOR_METHOD 0x300
     %define COLOR_FORMAT 0x900
+%elif TEST_2D_SETUP == 0x5e
+    %define CLIP_METHOD 0x198
+    %define COLOR_METHOD 0x300
+    %define COLOR_FORMAT 0x900
 %elif TEST_2D_SETUP == 0x60
     %define CLIP_METHOD 0x18c
     %define COLOR_METHOD 0x3e8
@@ -974,6 +978,8 @@ graphics_stage:
     mov dword [fs:edi+0x4780], TEST_2D_SETUP
 %if TEST_2D_SETUP == 0x76 || TEST_2D_SETUP == 0x77
     mov dword [fs:edi+0x47a0], 0x44
+%elif TEST_2D_SETUP == 0x5e
+    mov dword [fs:edi+0x47a0], 0x42
 %else
     mov dword [fs:edi+0x47a0], 0x19
 %endif
@@ -1004,6 +1010,9 @@ graphics_stage:
 %elif TEST_2D_SETUP == 0x77
     mov dword [0x9020], 0x0004c2fc
     mov dword [0x9024], 1
+%elif TEST_2D_SETUP == 0x5e
+    mov dword [0x9018], 0x0004c2fc
+    mov dword [0x901c], 3
 %endif
 %endif
     xor eax, eax
@@ -1031,6 +1040,13 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400164], COLOR_FORMAT
     jne fail
+%if TEST_2D_SETUP == 0x5e
+    mov dword [fs:esi+0x800040], 32
+    cmp dword [fs:esi+0x400108], 0x40
+    jne fail
+    cmp dword [fs:esi+0x400704], 0xc2fc
+    jne fail
+%endif
 %if TEST_2D_SETUP == 0x60
     mov dword [fs:esi+0x800040], 32
     cmp word [fs:esi+0x400168], 0x146f
@@ -1437,6 +1453,8 @@ graphics_stage:
     checkpoint 'j'
 %elifdef TEST_SURFACE3D_DMA
     checkpoint 's'
+%elifdef TEST_SURFACE3D_FORMAT
+    checkpoint 'z'
 %elifdef TEST_SURFACE2D_NOTIFY
     checkpoint 'u'
 %else
@@ -1475,6 +1493,8 @@ graphics_stage:
     mov dword [fs:esi+0x714640], 0x303d
     mov dword [fs:esi+0x714644], 0x1fff
     mov dword [fs:esi+0x714648], 0x4003
+%elifdef TEST_SURFACE3D_FORMAT
+    mov dword [fs:esi+0x7147c0], 0x53
 %elifdef TEST_SURFACE2D_NOTIFY
     mov dword [fs:esi+0x7147c0], 0x42
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1522,6 +1542,22 @@ graphics_stage:
     mov al, [fs:esi+0x400710]
     and al, 0x0c
     cmp al, 0x0c
+    jne fail
+%elifdef TEST_SURFACE3D_FORMAT
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x400724], 0x11
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824300], 0x0103
+    cmp dword [fs:esi+0x400724], 0x511
+    jne fail
+    cmp dword [fs:esi+0x40070c], 1
+    jne fail
+    mov dword [fs:esi+0x824300], 0x06040208
+    cmp dword [fs:esi+0x400724], 0xc11
+    jne fail
+    cmp dword [fs:esi+0x40070c], 2
+    jne fail
+    cmp dword [fs:esi+0x40069c], 0x06040000
     jne fail
 %elifdef TEST_SURFACE2D_NOTIFY
     mov dword [fs:esi+0x3250], 1
