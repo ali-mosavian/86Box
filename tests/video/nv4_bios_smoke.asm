@@ -1109,6 +1109,8 @@ graphics_stage:
 %elifdef TEST_BLIT
 %ifdef TEST_BLIT_XOR
     checkpoint 'x'
+%elifdef TEST_BLIT_Y16
+    checkpoint 'o'
 %else
     checkpoint 'v'
 %endif
@@ -1155,7 +1157,11 @@ graphics_stage:
     mov dword [fs:edx+0x30], 0xa5a5a5a5
 %endif
 %elifdef TEST_BLIT
+%ifdef TEST_BLIT_Y16
+    mov dword [fs:edi+0x47e0], 0x0101a05f
+%else
     mov dword [fs:edi+0x47e0], 0x0100a05f
+%endif
 %elifdef TEST_DRAW_RECT
     mov dword [fs:edi+0x47e0], 0x0101805e
 %else
@@ -1185,6 +1191,8 @@ graphics_stage:
     mov dword [0x9010], 0x9009
     mov dword [0x9014], 0x00102300
 %ifdef TEST_CLEAR_DEPTH
+    mov dword [0x9018], 5
+%elifdef TEST_BLIT_Y16
     mov dword [0x9018], 5
 %elifdef TEST_FILL_Y32
     mov dword [0x9018], 0xb

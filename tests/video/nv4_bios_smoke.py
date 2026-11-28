@@ -61,6 +61,7 @@ STAGES = {
     "9": "class 5E raw Y32 fill",
     "0": "class 53 driver-assisted clipping",
     "c": "class 54 textured triangle writes RGB565 pixels",
+    "o": "class 5F copies raw Y16 surface rows",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -105,6 +106,7 @@ def main():
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
     probes.add_argument("--blit-xor", action="store_true", help="Run an overlapping class 5F XOR blit")
     probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
+    probes.add_argument("--blit-y16", action="store_true", help="Run an overlapping class 5F raw Y16 blit")
     probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
@@ -179,10 +181,12 @@ def main():
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
             defines = ["-DTEST_PATTERN_FILL=1"]
-        elif args.blit or args.blit_xor:
+        elif args.blit or args.blit_xor or args.blit_y16:
             defines = ["-DTEST_BLIT=1"]
             if args.blit_xor:
                 defines.append("-DTEST_BLIT_XOR=1")
+            elif args.blit_y16:
+                defines.append("-DTEST_BLIT_Y16=1")
         elif args.gdi_mask or args.gdi_pattern_mask:
             defines = ["-DTEST_GDI_MASK=1"]
             if args.gdi_pattern_mask:
@@ -358,6 +362,8 @@ fdd_02_type = none
             print("PASS: the overlapping class 5F blit combines original pixels with XOR")
         elif args.blit:
             print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
+        elif args.blit_y16:
+            print("PASS: class 5F copies raw Y16 rows without converting their words")
         elif args.gdi_pattern_mask:
             print("PASS: class 4A GDI E applies the pattern through ROP B8")
         elif args.gdi_mask:

@@ -1063,9 +1063,10 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     const uint32_t context_a = graph->context[0][subchannel];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
+    const unsigned formats = graph->surface_format & 0xff;
     if (!(context_a & 0x01000000) || (context_a & 0x5000) ||
         (operation != 0 && operation != 1 && operation != 3) || (rop >> 4) != (rop & 0xf) ||
-        (graph->surface_format & 0xff) != 0x55 ||
+        (formats != 0x55 && !(formats == 0x66 && rop == 0xcc)) ||
         (graph->context_valid & 0x303) != 0x303)
         return 0;
 
