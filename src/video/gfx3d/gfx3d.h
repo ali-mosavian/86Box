@@ -145,6 +145,7 @@ struct Texture
     /* row pitch of each level in texels; 0 means the level width */
     uint32_t        level_pitch[MaxLevels] = {};
     bool            morton_order          = false; /* square levels with U bits at even positions */
+    bool            compact_morton        = false; /* pack the longer axis above the interleaved bits */
     const uint32_t* palette                = nullptr; /* 256 ARGB8888 entries for CI4/CI8 */
     Wrap            wrap_s                 = Wrap::Repeat;
     Wrap            wrap_t                 = Wrap::Repeat;

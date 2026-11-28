@@ -1522,6 +1522,8 @@ graphics_stage:
     checkpoint 'z'
 %elifdef TEST_TEXTURED_DMA
     checkpoint '3'
+%elifdef TEST_TEXTURED_TRIANGLE
+    checkpoint 'c'
 %elifdef TEST_SWIZZLED_DMA
     checkpoint '2'
 %elifdef TEST_SURFACE3D_GEOMETRY
@@ -1582,6 +1584,22 @@ graphics_stage:
     mov dword [fs:esi+0x7147c0], 0x53
 %elifdef TEST_SWIZZLED_FORMAT
     mov dword [fs:esi+0x7147c0], 0x52
+%elifdef TEST_TEXTURED_TRIANGLE
+    mov dword [fs:esi+0x7147c0], 0x53
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82011464
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0xffff
+    mov dword [fs:esi+0x714638], 3
+    mov dword [fs:esi+0x714640], 0x54
+    mov dword [fs:edi+0x1000], 0xfffff800
+    mov dword [fs:edi+0x1004], 0xffff001f
+    mov dword [fs:edi+0x1008], 0xffff07e0
+    mov word [fs:edi+0x0000], 0xa5a5
+    mov word [fs:edi+0x0044], 0xa5a5
+    mov word [fs:edi+0x0066], 0xa5a5
 %elifdef TEST_TEXTURED_DMA
     mov dword [fs:esi+0x7147c0], 0x54
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1688,6 +1706,52 @@ graphics_stage:
     cmp dword [fs:esi+0x40070c], 2
     jne fail
     cmp dword [fs:esi+0x40069c], 0x06040000
+    jne fail
+%elifdef TEST_TEXTURED_TRIANGLE
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x824300], 0x103
+    mov dword [fs:esi+0x824304], 0x00040004
+    mov dword [fs:esi+0x824308], 0x00200020
+    mov dword [fs:esi+0x82430c], 0
+    mov dword [fs:esi+0x824000], 0x1236
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x82418c], 0x1234
+    mov dword [fs:esi+0x824300], 0
+    mov dword [fs:esi+0x824304], 0x1000
+    mov dword [fs:esi+0x824308], 0x111215a1
+    mov dword [fs:esi+0x82430c], 0x11000000
+    mov dword [fs:esi+0x824310], 0x02000187
+    mov dword [fs:esi+0x824314], 0x40182000
+    mov dword [fs:esi+0x824318], 0
+%assign vertex 0
+%rep 3
+%assign sx 0
+%assign sy 0
+%if vertex == 1
+%assign sx 0x40800000
+%elif vertex == 2
+%assign sy 0x40800000
+%endif
+    mov dword [fs:esi+0x824400+vertex*32], sx
+    mov dword [fs:esi+0x824404+vertex*32], sy
+    mov dword [fs:esi+0x824408+vertex*32], 0
+    mov dword [fs:esi+0x82440c+vertex*32], 0x3f800000
+    mov dword [fs:esi+0x824410+vertex*32], 0xffffffff
+    mov dword [fs:esi+0x824414+vertex*32], 0
+    mov dword [fs:esi+0x824418+vertex*32], 0x3f000000
+    mov dword [fs:esi+0x82441c+vertex*32], 0
+%assign vertex vertex+1
+%endrep
+    mov dword [fs:esi+0x824600], 0x210
+    cmp word [fs:edi+0x0000], 0x07e0
+    jne fail
+    cmp word [fs:edi+0x0022], 0x07e0
+    jne fail
+    cmp word [fs:edi+0x0044], 0xa5a5
+    jne fail
+    cmp word [fs:edi+0x0066], 0xa5a5
     jne fail
 %elifdef TEST_TEXTURED_DMA
     mov dword [fs:esi+0x3250], 1

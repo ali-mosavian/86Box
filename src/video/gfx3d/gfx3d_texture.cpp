@@ -103,6 +103,16 @@ uint32_t SpreadCoordinate(uint32_t coordinate)
 
 uint32_t TexelIndex(const Texture& tex, unsigned int level, int u, int v)
 {
+    if(tex.compact_morton)
+    {
+        const unsigned width = tex.log2_width - std::min(tex.log2_width, level);
+        const unsigned height = tex.log2_height - std::min(tex.log2_height, level);
+        const unsigned common = std::min(width, height);
+        const unsigned mask = (1u << common) - 1;
+        const unsigned tail = (width > height ? (unsigned)u : (unsigned)v) >> common;
+        return SpreadCoordinate((unsigned)u & mask) | (SpreadCoordinate((unsigned)v & mask) << 1) |
+               (tail << (2 * common));
+    }
     if(tex.morton_order)
         return SpreadCoordinate((uint32_t)u) | (SpreadCoordinate((uint32_t)v) << 1);
     const unsigned int w     = 1u << ((tex.log2_width > level) ? tex.log2_width - level : 0u);

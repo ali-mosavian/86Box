@@ -21,6 +21,7 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
+#include "vid_nv4_render.h"
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 #define NV4_PCI_REVISION 4u
@@ -84,6 +85,7 @@ typedef struct {
     unsigned mono_bit;
     nv4_m2mf_t m2mf;
     nv4_scaled_image_t scaled_image;
+    nv4_triangle_state_t triangles[16];
     unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
@@ -1261,6 +1263,111 @@ nv4_graph_scaled_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t 
 }
 
 static int
+nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, uint32_t indices)
+{
+    nv4_graph_t *graph = &d->graph;
+    const nv4_triangle_state_t *state = &graph->triangles[channel];
+    const uint32_t memory_size = d->svga.vram_mask + 1;
+    if (!(graph->context[0][subchannel] & 0x02000000) || !(graph->context_valid & 4) ||
+        !graph->surface_pitch[2] || graph->surface_type != 1)
+        return 0;
+    const unsigned format = (graph->surface_format >> 8) & 15;
+    const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
+    const uint32_t color_offset = graph->surface_offset[2];
+    const uint32_t color_base = graph->surface_base[2];
+    const uint32_t color_limit = graph->surface_limit[2];
+    const uint32_t depth_offset = graph->surface_offset[3];
+    const uint32_t depth_base = graph->surface_base[3];
+    const uint32_t depth_limit = graph->surface_limit[3];
+    nv4_triangle_target_t target = {
+        .color_offset = color_base + color_offset,
+        .color_pitch = graph->surface_pitch[2],
+        .depth_offset = depth_base + depth_offset,
+        .depth_pitch = graph->surface_pitch[3],
+        .color_format = format,
+        .left = (int16_t) graph->clip_min[0],
+        .top = (int16_t) graph->clip_min[1],
+        .right = graph->clip_max[0],
+        .bottom = graph->clip_max[1],
+    };
+    if (target.left < 0)
+        target.left = 0;
+    if (target.top < 0)
+        target.top = 0;
+    if (target.right > (int) (target.color_pitch / pixel_bytes))
+        target.right = target.color_pitch / pixel_bytes;
+    if (target.right <= target.left || target.bottom <= target.top)
+        return 1;
+
+    const uint64_t color_end = color_offset + (uint64_t) (target.bottom - 1) * target.color_pitch +
+                               target.right * pixel_bytes;
+    if (color_end > (uint64_t) color_limit + 1 || color_base + color_end > memory_size)
+        return 0;
+    const int depth_active = (state->control & 0x01004000) != 0;
+    uint64_t depth_end = 0;
+    if (depth_active) {
+        depth_end = depth_offset + (uint64_t) (target.bottom - 1) * target.depth_pitch +
+                    target.right * pixel_bytes;
+        if (!(graph->context_valid & 8) || target.depth_pitch < target.right * pixel_bytes ||
+            depth_end > (uint64_t) depth_limit + 1 || depth_base + depth_end > memory_size)
+            return 0;
+    }
+
+    if (state->format & 3) {
+        const unsigned slot = (state->format & 1) ? 0 : 1;
+        const unsigned instance = (graph->context[2][subchannel] >> (slot * 16)) & 0xffff;
+        nv4_dma_t dma;
+        if (!nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
+            !nv4_dma_span(d, &dma, state->offset, 0, &target.texture_offset))
+            return 0;
+        const uint64_t available = (uint64_t) dma.limit + 1 - state->offset;
+        target.texture_bytes = memory_size - target.texture_offset;
+        if (target.texture_bytes > available)
+            target.texture_bytes = available;
+    }
+    const int pixels = nv4_render_triangles(d->svga.vram, memory_size, state, &target, indices);
+    if (pixels < 0)
+        return 0;
+    if (pixels) {
+        const unsigned frame = d->svga.monitor->mon_changeframecount;
+        for (unsigned page = target.color_offset >> 12; page <= (color_base + color_end - 1) >> 12; page++)
+            d->svga.changedvram[page] = frame;
+        if (state->control & 0x01000000) {
+            for (unsigned page = target.depth_offset >> 12; page <= (depth_base + depth_end - 1) >> 12; page++)
+                d->svga.changedvram[page] = frame;
+        }
+    }
+    return 1;
+}
+
+static int
+nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    switch (method) {
+        case 0x300: state->key = data; return 1;
+        case 0x304:
+            if (data & 0xff)
+                return 0;
+            state->offset = data;
+            return 1;
+        case 0x308: state->format = data; return 1;
+        case 0x30c: state->filter = data; return 1;
+        case 0x310: state->blend = data; return 1;
+        case 0x314: state->control = data; return 1;
+        case 0x318: state->fog = data; return 1;
+        default: break;
+    }
+    if (method >= 0x400 && method < 0x600) {
+        state->vertex[(method - 0x400) >> 5][(method >> 2) & 7] = data;
+        return 1;
+    }
+    if (method >= 0x600 && method < 0x700)
+        return nv4_graph_draw_triangles(d, channel, subchannel, data);
+    return 0;
+}
+
+static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
     // On NV4, the driver's PGRAPH ISR applies these object patches and clip methods.
@@ -1373,6 +1480,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
                    !(class_id == 0x52 && nv4_graph_swizzled_method(graph, method, data)) &&
                    !(class_id == 0x53 && nv4_graph_surface3d_method(graph, method, data)) &&
+                   !(class_id == 0x54 && nv4_graph_triangle_method(d, channel, subchannel, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
