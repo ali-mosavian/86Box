@@ -54,6 +54,8 @@ typedef struct {
     uint32_t current[4], context[4][8];
     uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
     uint32_t surface_format, context_valid;
+    uint32_t clip_min[2], clip_max[2];
+    int32_t clip_vertex[2];
 } nv4_graph_t;
 
 typedef struct {
@@ -185,6 +187,27 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t inst
     return 1;
 }
 
+static void
+nv4_graph_set_clip(nv4_graph_t *graph, unsigned method, uint32_t data)
+{
+    const int extent = method == 0x304;
+    for (unsigned axis = 0; axis < 2; axis++) {
+        const uint16_t component = data >> (16 * axis);
+        const int64_t coordinate = extent ? (int64_t) graph->clip_vertex[axis] + component :
+                                           (int16_t) component;
+        graph->clip_vertex[axis] = coordinate > INT32_MAX ? INT32_MAX : (int32_t) coordinate;
+        graph->clip_min[axis] = graph->clip_max[axis] & 0xffff;
+        graph->clip_max[axis] = graph->clip_vertex[axis] & 0x3ffff;
+    }
+    if (extent) {
+        if (!(graph->context_valid & 0x10000000u))
+            graph->context_valid |= 0x40000000u;
+        graph->context_valid &= ~0x10000000u;
+    } else {
+        graph->context_valid = (graph->context_valid & ~0x40080000u) | 0x10000000u;
+    }
+}
+
 static int
 nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 {
@@ -267,9 +290,12 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         graph->context[3][subchannel] = data & 0xffff;
     } else {
         const unsigned class_id = graph->context[0][subchannel] & 0xff;
-        if (class_id == 0x39 && method >= 0x180 && method <= 0x188) {
+        if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
+            (class_id == 0x19 && method == 0x180)) {
             if (!nv4_graph_bind_dma(d, subchannel, method, data))
                 return 0;
+        } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
+            nv4_graph_set_clip(graph, method, data);
         } else if (class_id != 0x42 || !nv4_graph_surface_method(d, method, data)) {
             return 0;
         }
@@ -548,6 +574,12 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x140: return graph->intr_enable;
         case 0x170: return graph->ctx_control;
         case 0x174: return graph->ctx_user;
+        case 0x434: return graph->clip_vertex[0];
+        case 0x4b4: return graph->clip_vertex[1];
+        case 0x53c: return graph->clip_min[0];
+        case 0x540: return graph->clip_min[1];
+        case 0x544: return graph->clip_max[0];
+        case 0x548: return graph->clip_max[1];
         case 0x640: return graph->surface_offset[0];
         case 0x644: return graph->surface_offset[1];
         case 0x658: return graph->surface_base[0];
@@ -582,6 +614,12 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x140: graph->intr_enable = value & 0x00011311; break;
         case 0x170: graph->ctx_control = value & 0x11010103; break;
         case 0x174: graph->ctx_user = value & 0x0f00e000; break;
+        case 0x434: graph->clip_vertex[0] = value; return;
+        case 0x4b4: graph->clip_vertex[1] = value; return;
+        case 0x53c: graph->clip_min[0] = value & 0xffff; return;
+        case 0x540: graph->clip_min[1] = value & 0xffff; return;
+        case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
+        case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
         case 0x720: graph->access = value & 1; break;
         default: return;
     }

@@ -2,6 +2,12 @@
 bits 16
 org 0x7c00
 
+%ifdef TEST_M2MF_BIND
+%define TEST_GRAPH_STAGE 1
+%elifdef TEST_CLIP
+%define TEST_GRAPH_STAGE 1
+%endif
+
 %macro checkpoint 1
     mov byte [stage], %1
 %endmacro
@@ -32,15 +38,15 @@ org 0x7c00
 %define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
-%elifdef TEST_M2MF_BIND
+%elifdef TEST_GRAPH_STAGE
     checkpoint 'Z'
     mov ax, 0x0201
-    mov bx, test_m2mf_bind
+    mov bx, graphics_stage
     mov cx, 2
     xor dh, dh
     int 0x13
     jc fail
-    call test_m2mf_bind
+    call graphics_stage
 %define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
@@ -544,7 +550,7 @@ dd 63, 16 * 16 * 63 - 63
 times 510-($-$$) db 0
 dw 0xaa55
 %ifdef TEST_M2MF_BIND
-test_m2mf_bind:
+graphics_stage:
     checkpoint 'N'
     call flat_pci_bars
     lea edi, [esi+0x710000]
@@ -584,6 +590,49 @@ test_m2mf_bind:
     cmp dword [fs:esi+0x400168], 0x146b146f
     jne fail
     cmp dword [fs:esi+0x714788], 0x146b146f
+    jne fail
+    ret
+%endif
+
+%ifdef TEST_CLIP
+graphics_stage:
+    checkpoint 'U'
+    call flat_pci_bars
+    lea edi, [esi+0x710000]
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:edi+0xf8], 0x900d
+    mov dword [fs:edi+0xfc], 0x8001147a
+    mov dword [fs:edi+0x98], 0x9001
+    mov dword [fs:edi+0x9c], 0x80001462
+    mov dword [fs:edi+0x47a0], 0x19
+    mov dword [fs:edi+0x4620], 0x21003
+    mov dword [fs:edi+0x4624], 0xf
+
+    mov dword [0x9000], 0x00046000
+    mov dword [0x9004], 0x900d
+    mov dword [0x9008], 0x00046180
+    mov dword [0x900c], 0x9001
+    mov dword [0x9010], 0x00086300
+    mov dword [0x9014], 0xffff0004
+    mov dword [0x9018], 0x00030006
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 28
+    cmp word [fs:edi+0x70], 16
+    jne fail
+    cmp dword [fs:esi+0x400164], 0x14620000
+    jne fail
+    lea ebx, [esi+0x40053c]
+    cmp dword [fs:ebx], 4
+    jne fail
+    cmp dword [fs:ebx+4], 0xffff
+    jne fail
+    cmp dword [fs:ebx+8], 10
+    jne fail
+    cmp dword [fs:ebx+12], 2
     jne fail
     ret
 %endif
