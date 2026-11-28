@@ -35,6 +35,13 @@ number of right shifts, stays zero after payment, and preserves the restored
 and unrolled block thresholds. They do not execute generated code or measure
 host performance.
 
+# Dynarec branch prediction
+
+Build `codegen_bp_tests` with `BUILD_TESTING=ON`, then run
+`ctest --test-dir build -R '^codegen_bp_tests$' --output-on-failure`.
+It drives a fixed branch trace through the P6 and P5 predictors and checks each
+branch's misprediction charge against the predictor as first written.
+
 # Dynarec register shifts by CL
 
 Build `codegen_shift_cl_tests` with `BUILD_TESTING=ON` and `DYNAREC=ON`, then run

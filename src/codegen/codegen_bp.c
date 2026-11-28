@@ -29,6 +29,17 @@
 int        codegen_bp_penalty;
 static int bp_two_level;
 
+/*A two-bit saturating counter's next value, at bits 2 * (counter * 2 + taken)
+  of COUNTER_NEXT. Looked up rather than branched on: the host predicts the
+  outcome of a branch no better than the guest's predictor does.*/
+#define COUNTER_NEXT 0xed84u
+
+static inline uint8_t
+counter_next(uint8_t counter, int taken)
+{
+    return (COUNTER_NEXT >> ((counter * 2 + taken) * 2)) & 3;
+}
+
 /*A set's tags lie together, so a lookup reads 64 contiguous bytes instead of
   striding over every entry's counters.*/
 typedef struct {
@@ -61,12 +72,9 @@ bp_predict_p6(uint32_t pc, int taken, int backward)
     if (hits) {
         way                 = __builtin_ctz(hits);
         uint8_t  *c         = &set->counter[way][set->history[way]];
-        const int predicted = *c >= 2;
+        const int predicted = *c >> 1;
 
-        if (taken && *c < 3)
-            (*c)++;
-        else if (!taken && *c > 0)
-            (*c)--;
+        *c                = counter_next(*c, taken);
         set->history[way] = ((set->history[way] << 1) | taken) & 15;
         set->used[way]    = ++p6_btb_clock;
         return predicted;
@@ -94,16 +102,13 @@ bp_predict_p5(uint32_t pc, int taken, int backward)
     int       predicted;
 
     if (p5_btb[slot].valid && p5_btb[slot].pc == pc) {
-        predicted = p5_btb[slot].counter >= 2;
-        if (taken && p5_btb[slot].counter < 3)
-            p5_btb[slot].counter++;
-        else if (!taken && p5_btb[slot].counter > 0)
-            p5_btb[slot].counter--;
+        predicted            = p5_btb[slot].counter >> 1;
+        p5_btb[slot].counter = counter_next(p5_btb[slot].counter, taken);
     } else {
         predicted            = backward;
         p5_btb[slot].valid   = 1;
         p5_btb[slot].pc      = pc;
-        p5_btb[slot].counter = taken ? 2 : 1;
+        p5_btb[slot].counter = 1 + taken;
     }
     return predicted;
 }
@@ -126,7 +131,6 @@ codegen_bp_resolve(uint32_t pc, uint32_t flags)
     if (codegen_bp_penalty) {
         const int predicted = bp_two_level ? bp_predict_p6(pc, taken, backward) : bp_predict_p5(pc, taken, backward);
 
-        if (predicted != taken)
-            cycles -= codegen_bp_penalty;
+        cycles -= codegen_bp_penalty & -(predicted ^ taken);
     }
 }
