@@ -1473,14 +1473,21 @@ bool OpenGLRenderer::fill(const Fill& f)
     Rect           r;
     ColorSurface*  color = nullptr;
     DepthSurface*  depth = nullptr;
+    /* the first copy that holds the fill is the only one, and r is in its coordinates */
     for(auto& s : colors_)
         if(FillRect(*s, f, r) && PackColor(s->format, UnpackColor(s->format, f.value)) == (f.value & bytes_mask))
+        {
             color = s.get();
+            break;
+        }
     if(!color)
         for(auto& s : depths_)
             if(FillRect(*s, f, r) && s->bits == 8 * s->bytes &&
                FromDepth(ToDepth(f.value & s->max(), s->bits), s->bits, s->max()) == (f.value & s->max()))
+            {
                 depth = s.get();
+                break;
+            }
     Surface* target = color ? (Surface*)color : (Surface*)depth;
     if(!target && !conflicts(span, nullptr))
     {

@@ -1,6 +1,7 @@
-/* Regressions for what the Gfx3D OpenGL renderer costs. A 2D fill could not reach the GPU copies, so every fill
-   read back and uploaded whole surfaces; and every batch attached its draw target anew, which started a GPU
-   render pass per batch. Together they ran NFS3's menu at half speed. Skipped without an OpenGL context. */
+/* Regressions for the Gfx3D OpenGL renderer. A 2D fill could not reach the GPU copies, so every fill read back and
+   uploaded whole surfaces; and every batch attached its draw target anew, which started a GPU render pass per
+   batch. Together they ran NFS3's menu at half speed. A fill of one of two copies then cleared the other's
+   coordinates, so NFS3's sky blended over old frames into a white band. Skipped without an OpenGL context. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -22,11 +23,12 @@ struct Canvas {
     Memory               mem  = { vram.data(), (uint32_t) vram.size() };
 };
 
-/* An ARGB8888 target at 0, drawn flat. */
+/* An ARGB8888 target, drawn flat. */
 State
-Target()
+Target(uint32_t offset = 0)
 {
     State st;
+    st.color_offset = offset;
     st.color_format = PixelFormat::ARGB8888;
     st.color_pitch  = kPitch;
     st.clip_right   = kWidth;
@@ -122,6 +124,19 @@ test_batches_keep_their_draw_target(Renderer &gpu, Canvas &gl)
     assert(gl.vram == cpu.vram);
 }
 
+void
+test_fill_of_one_of_two_copies_reaches_it(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    DrawBoth(gpu, cpu, Target(), 40);
+    DrawBoth(gpu, cpu, Target(kHeight * kPitch), 70);
+    const Fill f = Square(0, 0xFF000000u);
+    assert(gpu.fill(f));
+    FillMemory(cpu.mem, f);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
 } // namespace
 
 int
@@ -134,6 +149,7 @@ main(void)
         { "fill_over_drawing_reads_nothing_back", test_fill_over_drawing_reads_nothing_back },
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
+        { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
     };
     for (const auto &t : tests) {
         Canvas                    gl;
