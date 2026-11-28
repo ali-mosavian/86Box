@@ -24,6 +24,10 @@ STAGES = {
     "F": "VGA aperture readback",
     "B": "BAR0 CRTC byte-port alias",
     "D": "DDC clock and data readback",
+    "H": "PRAMIN write and readback",
+    "J": "PRAMIN writes visible through BAR1",
+    "L": "BAR1 writes visible through PRAMIN",
+    "Q": "PFIFO PCI DMA jump and page-fault handling",
     "C": "PTIMER advancement at the Detonator clock ratio",
 }
 
@@ -34,6 +38,8 @@ def main():
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
     probes = parser.add_mutually_exclusive_group()
+    probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
+    probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
@@ -54,6 +60,10 @@ def main():
         defines = []
         if args.ptimer:
             defines = ["-DTEST_PTIMER=1"]
+        elif args.fifo:
+            defines = ["-DTEST_FIFO=1"]
+        elif args.ramin:
+            defines = ["-DTEST_RAMIN=1"]
         elif args.ddc:
             defines = ["-DTEST_DDC=1"]
         subprocess.run(["nasm", *defines, "-f", "bin", str(Path(__file__).with_suffix(".asm")),
@@ -130,6 +140,10 @@ fdd_02_type = none
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
         if args.ptimer:
             print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
+        elif args.fifo:
+            print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
+        elif args.ramin:
+            print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
         elif args.ddc:
             print("PASS: BAR0 CRTC byte writes and DDC line readback")
         else:

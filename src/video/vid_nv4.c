@@ -25,9 +25,25 @@
 #define NV4_PCI_REVISION 4u
 #define NV4_ROM_SIZE 0x8000u
 #define NV4_APERTURE_SIZE 0x1000000u
+#define NV4_PRAMIN_BASE 0x700000u
+#define NV4_PRAMIN_SIZE 0x100000u
 #define NV4_ROM_SHADOW_REGISTER 0x1850u
+#define NV4_PFIFO_ENABLE 0x100u
+#define NV4_PFIFO_DMA_ERROR 0x1000u
+#define NV4_PFIFO_DMA_PTE 0x10000u
+#define NV4_PFIFO_CACHE_ENTRIES 128u
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
+
+typedef struct {
+    uint32_t intr, intr_enable, ramht, ramfc, ramro;
+    uint32_t caches, channel_mode, push0, push1, pull0;
+    uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
+    uint32_t put, get;
+    struct {
+        uint32_t method, data;
+    } cache[NV4_PFIFO_CACHE_ENTRIES];
+} nv4_fifo_t;
 
 typedef struct {
     svga_t svga;
@@ -47,6 +63,7 @@ typedef struct {
     int trace;
     unsigned trace_reads;
     void *ddc_gpio, *ddc;
+    nv4_fifo_t fifo;
 } nv4_t;
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
@@ -62,6 +79,167 @@ nv4_pci_read(int func, int addr, int len, void *priv)
     if (func)
         return 0xff;
     return d->pci[addr];
+}
+
+static uint32_t
+nv4_ramin_address(const nv4_t *d, uint32_t offset)
+{
+    // Instance blocks run down from the end of VRAM. Bytes within a block stay in order.
+    return offset ^ (d->svga.vram_mask & ~15u);
+}
+
+static void
+nv4_vram_writeb(nv4_t *d, uint32_t addr, uint8_t value)
+{
+    d->svga.vram[addr] = value;
+    d->svga.changedvram[addr >> 12] = d->svga.monitor->mon_changeframecount;
+}
+
+static void
+nv4_vram_writel(nv4_t *d, uint32_t addr, uint32_t value)
+{
+    for (unsigned lane = 0; lane < 4; lane++)
+        nv4_vram_writeb(d, (addr + lane) & d->svga.vram_mask, value >> (lane * 8));
+}
+
+static uint32_t
+nv4_ramin_readl(const nv4_t *d, uint32_t offset)
+{
+    const uint32_t addr = nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
+    const uint8_t *bytes = &d->svga.vram[addr];
+    return bytes[0] | ((uint32_t) bytes[1] << 8) |
+           ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
+}
+
+static void
+nv4_fifo_fault(nv4_fifo_t *fifo, unsigned error, uint32_t intr)
+{
+    fifo->dma_state = (fifo->dma_state & 0x1fffffffu) | (error << 29);
+    fifo->dma_push |= 0x1000;
+    fifo->intr |= intr;
+}
+
+static void
+nv4_fifo_pump(nv4_t *d)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    const unsigned channel = fifo->push1 & 15;
+    if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
+        !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
+        (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
+        return;
+
+    const uint32_t instance = fifo->dma_instance << 4;
+    const uint32_t flags = nv4_ramin_readl(d, instance);
+    const uint32_t limit = nv4_ramin_readl(d, instance + 4);
+    const unsigned target = (flags >> 16) & 3;
+    const uint32_t adjust = flags & 0xffc;
+    for (unsigned budget = 0; budget < 8192 && fifo->dma_get != fifo->dma_put; ++budget) {
+        const uint32_t get = fifo->dma_get;
+        if ((get & 3) || get > limit || limit - get < 3 || get > UINT32_MAX - adjust ||
+            (target != 2 && target != 3) || !(flags & 0x1000)) {
+            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+            return;
+        }
+
+        const uint32_t offset = get + adjust;
+        const uint32_t entry = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
+        const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv4_ramin_readl(d, entry) : 0;
+        if (!(pte & 1)) {
+            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_PTE);
+            return;
+        }
+
+        const uint32_t base = pte & 0xfffff000u;
+        const uint32_t displacement = (flags & 0x2000) ? offset : offset & 0xfff;
+        if (base > UINT32_MAX - displacement) {
+            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+            return;
+        }
+        const uint32_t word = mem_readl_phys(base + displacement);
+        const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
+        if (count) {
+            const uint32_t next = (fifo->put + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+            if (next == fifo->get)
+                return;
+            fifo->cache[fifo->put].method = fifo->dma_state & 0xfffc;
+            fifo->cache[fifo->put].data = word;
+            if (d->trace)
+                pclog("NV4 CACHE1 METHOD ch=%u method=%04x data=%08x\n",
+                      channel, fifo->cache[fifo->put].method, word);
+            fifo->put = next;
+            fifo->dma_state = (fifo->dma_state & 0xe000) |
+                              ((fifo->dma_state + 4) & 0x1ffc) | ((count - 1) << 18);
+        } else if ((word & 0xe0000003) == 0x20000000) {
+            fifo->dma_get = word & 0x1ffffffc;
+            continue;
+        } else if ((word & 0xe0030003) == 0) {
+            fifo->dma_state = word & 0x1ffcfffcu;
+        } else {
+            nv4_fifo_fault(fifo, 4, NV4_PFIFO_DMA_ERROR);
+            return;
+        }
+        fifo->dma_get = get + 4;
+    }
+}
+
+static uint32_t
+nv4_fifo_read(nv4_t *d, uint32_t addr)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    switch (addr) {
+        case 0x2100: return fifo->intr;
+        case 0x2140: return fifo->intr_enable;
+        case 0x2210: return fifo->ramht;
+        case 0x2214: return fifo->ramfc;
+        case 0x2218: return fifo->ramro;
+        case 0x2400: return 0x10;
+        case 0x2500: return fifo->caches;
+        case 0x2504: return fifo->channel_mode;
+        case 0x3200: return fifo->push0;
+        case 0x3204: return fifo->push1;
+        case 0x3210: return fifo->put << 2;
+        case 0x3214: return fifo->put == fifo->get ? 0x10 : 0;
+        case 0x3220: return fifo->dma_push | (fifo->dma_get == fifo->dma_put ? 0x100 : 0);
+        case 0x3224: return fifo->dma_fetch;
+        case 0x3228: return fifo->dma_state;
+        case 0x322c: return fifo->dma_instance;
+        case 0x3230: return fifo->dma_ctl;
+        case 0x3240: return fifo->dma_put;
+        case 0x3244: return fifo->dma_get;
+        case 0x3250: return fifo->pull0;
+        case 0x3270: return fifo->get << 2;
+        default: return 0;
+    }
+}
+
+static void
+nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    switch (addr) {
+        case 0x2100: fifo->intr &= ~value; break;
+        case 0x2140: fifo->intr_enable = value & 0x11111; break;
+        case 0x2210: fifo->ramht = value & 0x030301f0; break;
+        case 0x2214: fifo->ramfc = value & 0x1fe; break;
+        case 0x2218: fifo->ramro = value & 0x101fe; break;
+        case 0x2500: fifo->caches = value & 1; break;
+        case 0x2504: fifo->channel_mode = value & 0xffff; break;
+        case 0x3200: fifo->push0 = value & 1; break;
+        case 0x3204: fifo->push1 = value & 0x10f; break;
+        case 0x3210: fifo->put = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1); break;
+        case 0x3220: fifo->dma_push = value & 0x1001; break;
+        case 0x3224: fifo->dma_fetch = value & 0xfe0f8; break;
+        case 0x3228: fifo->dma_state = value & 0xfffcfffc; break;
+        case 0x322c: fifo->dma_instance = value & 0xffff; break;
+        case 0x3230: fifo->dma_ctl = value; break;
+        case 0x3240: fifo->dma_put = value & ~3u; break;
+        case 0x3244: fifo->dma_get = value & ~3u; break;
+        case 0x3250: fifo->pull0 = value & 1; break;
+        case 0x3270: fifo->get = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1); break;
+        default: return;
+    }
+    nv4_fifo_pump(d);
 }
 
 static double
@@ -96,6 +274,11 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
             data |= (uint32_t) nv4_pci_read(0, addr - 0x1800 + i, 1, d) << (i * 8);
         return data;
     }
+    if (addr >= 0x2000 && addr < 0x4000)
+        return nv4_fifo_read(d, addr);
+    if (addr >= 0x800000 && addr < 0x900000 && ((addr >> 16) & 15) == (d->fifo.push1 & 15) &&
+        (addr & 0xffff) == 0x44)
+        return d->fifo.dma_get;
     if (addr >= 0x680500 && addr < 0x680510)
         return d->pll[(addr - 0x680500) / 4];
 
@@ -123,6 +306,19 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
 static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
+        nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+        return;
+    }
+    if (addr >= 0x2000 && addr < 0x4000) {
+        nv4_fifo_write(d, addr, value);
+        return;
+    }
+    if (addr >= 0x800000 && addr < 0x900000 && ((addr >> 16) & 15) == (d->fifo.push1 & 15) &&
+        (addr & 0xffff) == 0x40) {
+        nv4_fifo_write(d, 0x3240, value);
+        return;
+    }
     if (addr >= 0x680500 && addr < 0x680510) {
         if (addr == 0x680500)
             nv4_ptimer_update(d);
@@ -166,6 +362,8 @@ nv4_read_register(nv4_t *d, uint32_t addr)
 {
     if (addr >= 0x300000 && addr < 0x300000 + NV4_ROM_SIZE)
         return d->rom.rom[addr - 0x300000];
+    if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
+        return d->svga.vram[nv4_ramin_address(d, addr - NV4_PRAMIN_BASE)];
     const uint16_t port = nv4_vga_alias(addr);
     if (port)
         return nv4_in(port, d);
@@ -213,7 +411,7 @@ nv4_in(uint16_t port, void *priv)
             const uint32_t address = (d->rma_address & ~3u) + lane;
             if (address < NV4_APERTURE_SIZE)
                 return nv4_read_register(d, address);
-            return svga_read_linear(address & s->vram_mask, s);
+            return s->vram[address & s->vram_mask];
         }
         return 0;
     }
@@ -253,7 +451,7 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 if (address < NV4_APERTURE_SIZE)
                     nv4_mmio_write(d, address, d->rma_data);
                 else
-                    svga_writel_linear(address & s->vram_mask, d->rma_data, s);
+                    nv4_vram_writel(d, address & s->vram_mask, d->rma_data);
             }
         }
         return;
@@ -291,7 +489,12 @@ static void
 nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
 {
     nv4_t *d = priv;
-    const uint16_t port = nv4_vga_alias(addr - d->bar[0]);
+    const uint32_t offset = addr - d->bar[0];
+    if (offset >= NV4_PRAMIN_BASE && offset < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
+        nv4_vram_writeb(d, nv4_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
+        return;
+    }
+    const uint16_t port = nv4_vga_alias(offset);
     if (port)
         nv4_out(port, value, d);
 }
@@ -304,6 +507,22 @@ nv4_bar0_writel(uint32_t addr, uint32_t value, void *priv)
     if (d->trace)
         pclog("NV4 BAR0 WRITE %08x %08x\n", offset, value);
     nv4_mmio_write(d, offset, value);
+}
+
+static uint8_t
+nv4_bar1_readb(uint32_t addr, void *priv)
+{
+    nv4_t *d = priv;
+    const uint32_t offset = addr - d->bar[1];
+    return d->svga.vram[offset & d->svga.vram_mask];
+}
+
+static void
+nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
+{
+    nv4_t *d = priv;
+    const uint32_t offset = addr - d->bar[1];
+    nv4_vram_writeb(d, offset & d->svga.vram_mask, value);
 }
 
 static void
@@ -390,9 +609,8 @@ nv4_init(const device_t *info)
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
-    mem_mapping_add(&d->linear, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear,
-                    svga_write_linear, svga_writew_linear, svga_writel_linear, NULL,
-                    MEM_MAPPING_EXTERNAL, &d->svga);
+    mem_mapping_add(&d->linear, 0, 0, nv4_bar1_readb, NULL, NULL, nv4_bar1_writeb, NULL, NULL,
+                    NULL, MEM_MAPPING_EXTERNAL, d);
     pci_add_card(PCI_ADD_AGP, nv4_pci_read, nv4_pci_write, d, &d->slot);
     nv4_update_mappings(d);
     return d;

@@ -18,6 +18,13 @@ org 0x7c00
 
 %ifdef TEST_DDC
     call test_ddc
+%define TEST_FLAT_PCI 1
+%elifdef TEST_RAMIN
+    call test_ramin
+%define TEST_FLAT_PCI 1
+%elifdef TEST_FIFO
+    call test_fifo
+%define TEST_FLAT_PCI 1
 %elifndef TEST_PTIMER
     checkpoint 'P'
     mov ax, 0xb102
@@ -176,9 +183,8 @@ stop:
     hlt
     jmp stop
 
-%ifdef TEST_DDC
-test_ddc:
-    checkpoint 'B'
+%ifdef TEST_FLAT_PCI
+flat_pci_bars:
     mov ax, 0xb102
     mov dx, 0x10de
     mov cx, 0x0020
@@ -191,10 +197,29 @@ test_ddc:
     jc fail
     and ecx, 0xff000000
     jz fail
+    mov esi, ecx
+    mov ax, 0xb10a
+    mov di, 0x14
+    int 0x1a
+    jc fail
+    and ecx, 0xff000000
+    jz fail
     mov edi, ecx
-    add edi, 0x6013d4
+%ifdef TEST_FIFO
+    push edi
+    mov ax, 0xb10b
+    mov di, 4
+    mov cl, 7
+    int 0x1a
+    jc fail
+    pop edi
+%endif
 
     ; Load a flat FS for the PCI aperture, then return to real mode.
+    in al, 0x92
+    and al, 0xfe
+    or al, 2
+    out 0x92, al
     cli
     lgdt [gdt_ptr]
     mov eax, cr0
@@ -209,6 +234,80 @@ test_ddc:
     mov cr0, eax
     jmp short .real
 .real:
+    ret
+
+gdt:
+    dq 0
+    dq 0x00cf92000000ffff
+gdt_ptr:
+    dw gdt_ptr - gdt - 1
+    dd gdt
+%endif
+
+%ifdef TEST_RAMIN
+test_ramin:
+    checkpoint 'H'
+    call flat_pci_bars
+    mov dword [fs:esi+0x717810], 0x00021002
+    mov dword [fs:esi+0x717814], 0x00409fff
+    cmp dword [fs:esi+0x717810], 0x00021002
+    jne fail
+    checkpoint 'J'
+    cmp dword [fs:edi+0xfe87e4], 0x00409fff
+    jne fail
+    checkpoint 'L'
+    mov dword [fs:edi+0xfe87d0], 0x12345678
+    cmp dword [fs:esi+0x717820], 0x12345678
+    jne fail
+    ret
+%endif
+
+%ifdef TEST_FIFO
+test_fifo:
+    checkpoint 'Q'
+    call flat_pci_bars
+    mov dword [0x9000], 0x20000008
+    mov dword [0x9004], 0xffffffff
+    xor eax, eax
+    mov dword [0x9008], eax
+    lea ebp, [esi+0x717810]
+    mov dword [fs:ebp], 0x00021002
+    mov dword [fs:ebp+4], 0x00000fff
+    mov dword [fs:ebp+8], 0x00009227
+    mov dword [fs:esi+0x0200], 0x100
+    inc eax
+    mov [fs:esi+0x2504], eax
+    lea edi, [esi+0x3200]
+    mov dword [fs:edi+4], 0x100
+    mov dword [fs:edi+0x2c], 0x1781
+    mov [fs:edi+0x20], eax
+    mov [fs:edi+0x50], eax
+    mov [fs:edi], eax
+    mov dword [fs:esi+0x800040], 12
+    cmp dword [fs:esi+0x800044], 12
+    jne fail
+
+    ; A broken next PTE must signal and keep the first unfetched offset.
+    mov dword [fs:ebp+4], 0x00001fff
+    xor eax, eax
+    mov [fs:ebp+12], eax
+    mov [fs:edi+0x20], eax
+    mov dword [fs:edi+0x44], 0x1000
+    mov dword [fs:esi+0x800040], 0x1004
+    inc eax
+    mov [fs:edi+0x20], eax
+    cmp dword [fs:esi+0x800044], 0x1000
+    jne fail
+    test dword [fs:esi+0x2100], 0x00010000
+    jz fail
+    ret
+%endif
+
+%ifdef TEST_DDC
+test_ddc:
+    checkpoint 'B'
+    call flat_pci_bars
+    lea edi,[esi+0x6013d4]
     mov byte [fs:edi], 0x3e
     mov dx, 0x3d4
     in al, dx
@@ -256,13 +355,6 @@ test_ddc:
     cmp al, 0x04
     jne fail
     ret
-
-gdt:
-    dq 0
-    dq 0x00cf92000000ffff
-gdt_ptr:
-    dw gdt_ptr - gdt - 1
-    dd gdt
 %endif
 
 %ifdef TEST_PTIMER
