@@ -1459,8 +1459,12 @@ graphics_stage:
     checkpoint '3'
 %elifdef TEST_SWIZZLED_DMA
     checkpoint '2'
-%elifdef TEST_SURFACE2D_NOTIFY
+%elifdef TEST_OBJECT_NOTIFY
+%if TEST_OBJECT_NOTIFY == 0x42
     checkpoint 'u'
+%else
+    checkpoint '1'
+%endif
 %else
     checkpoint 'w'
 %endif
@@ -1522,8 +1526,8 @@ graphics_stage:
     mov dword [fs:esi+0x714630], 0x303d
     mov dword [fs:esi+0x714634], 0x7fff
     mov dword [fs:esi+0x714638], 0x2003
-%elifdef TEST_SURFACE2D_NOTIFY
-    mov dword [fs:esi+0x7147c0], 0x42
+%elifdef TEST_OBJECT_NOTIFY
+    mov dword [fs:esi+0x7147c0], TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x7119b8], 0x1235
     mov dword [fs:esi+0x7119bc], 0x82001463
     mov dword [fs:esi+0x714630], 0x63021003
@@ -1609,7 +1613,7 @@ graphics_stage:
     jne fail
     test byte [fs:esi+0x400710], 0x20
     jz fail
-%elifdef TEST_SURFACE2D_NOTIFY
+%elifdef TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824180], 0x1235

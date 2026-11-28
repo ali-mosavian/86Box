@@ -1103,7 +1103,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x5e ||
-                    class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
+                    class_id == 0x5f || class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
