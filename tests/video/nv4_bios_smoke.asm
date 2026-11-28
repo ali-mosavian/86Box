@@ -943,7 +943,9 @@ graphics_stage:
 %endif
 
 %ifdef TEST_2D_SETUP
-%if TEST_2D_SETUP == 0x5c
+%if TEST_2D_SETUP == 0x57
+    %define COLOR_METHOD 0x300
+%elif TEST_2D_SETUP == 0x5c
     %define CLIP_METHOD 0x184
     %define COLOR_METHOD 0x300
     %define COLOR_FORMAT 0x900
@@ -977,6 +979,11 @@ graphics_stage:
 %endif
     mov dword [0x9000], 0x0004c000
     mov dword [0x9004], 0x900b
+%if TEST_2D_SETUP == 0x57
+    mov dword [0x9008], 0x0008c300
+    mov dword [0x900c], 1
+    mov dword [0x9010], 0x12345678
+%else
     mov dword [0x9008], 0x0004c000 | CLIP_METHOD
     mov dword [0x900c], 0x900d
     mov dword [0x9010], 0x0004c000 | COLOR_METHOD
@@ -998,11 +1005,21 @@ graphics_stage:
     mov dword [0x9020], 0x0004c2fc
     mov dword [0x9024], 1
 %endif
+%endif
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
+%if TEST_2D_SETUP == 0x57
+    mov dword [fs:esi+0x800040], 20
+    cmp dword [fs:esi+0x400164], 0x00000b00
+    jne fail
+    cmp dword [fs:esi+0x400830], 0x0b000000
+    jne fail
+    cmp dword [fs:esi+0x400814], 0x12345678
+    jne fail
+%else
     mov dword [fs:esi+0x800040], 24
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
@@ -1023,6 +1040,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400704], 0xc3e0
     jne fail
+%endif
 %endif
     ret
 %endif

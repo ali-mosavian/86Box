@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/headless"))
 from hl86 import Client, Error
 
 SETUP_CLASSES = {
+    "chroma": 0x57,
     "line": 0x5C,
     "indexed-upload": 0x60,
     "upload": 0x61,
@@ -307,6 +308,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI B fill preserves pixels outside the object clip")
         elif args.solid_rect:
             print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
+        elif args.setup_2d == "chroma":
+            print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
             print(f"PASS: NV4 {args.setup_2d} patches trap and the format executes")
         elif args.gdi_setup:

@@ -71,7 +71,7 @@ typedef struct {
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
-    uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format;
+    uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
     uint32_t solid_color, rectangle_position, blit_position[2];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
@@ -382,12 +382,29 @@ nv4_graph_set_object_format(nv4_t *d, unsigned subchannel, uint32_t mask, uint32
     nv4_graph_write_object(d, subchannel, 1);
 }
 
+static const uint8_t nv4_context_color_formats[] = { 0, 0xb, 8, 0xd };
+
 static int
 nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
 {
     static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
     static const uint8_t upload_formats[] = { 0, 0xa, 6, 7, 0xd, 0xe };
     static const uint8_t scaled_formats[] = { 0, 6, 7, 0xd, 0xe, 0x12, 0x13, 0xa };
+    if (class_id == 0x57) {
+        nv4_graph_t *graph = &d->graph;
+        if (method == 0x304) {
+            graph->chroma = data;
+            return 1;
+        }
+        if (method == 0x300 && data && data < sizeof(nv4_context_color_formats)) {
+            const uint32_t format = nv4_context_color_formats[data];
+            nv4_graph_set_object_format(d, subchannel, 0x3f00, format << 8);
+            graph->context_format = (graph->context_format & ~0x3f000000u) | (format << 24);
+            graph->context_valid |= 0x20000;
+            return 1;
+        }
+        return 0;
+    }
     if ((class_id == 0x4a || class_id == 0x5c) &&
         method == 0x300 && data && data < sizeof(solid_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
@@ -438,10 +455,9 @@ nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_
     }
     switch (method) {
         case 0x300: {
-            static const uint8_t formats[] = { 0, 0xb, 8, 0xd };
-            if (!data || data >= sizeof(formats))
+            if (!data || data >= sizeof(nv4_context_color_formats))
                 return 0;
-            const uint32_t format = formats[data];
+            const uint32_t format = nv4_context_color_formats[data];
             nv4_graph_set_object_format(d, subchannel, 0x3f00, format << 8);
             graph->context_format = (graph->context_format & ~0x003f3f00u) | (format * 0x10100u);
             graph->context_valid |= 0x100000;
@@ -1439,6 +1455,7 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x808: return graph->pattern_bitmap[0];
         case 0x80c: return graph->pattern_bitmap[1];
         case 0x810: return graph->pattern_config;
+        case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
         default: return 0;
     }
@@ -1492,6 +1509,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x808: graph->pattern_bitmap[0] = value; return;
         case 0x80c: graph->pattern_bitmap[1] = value; return;
         case 0x810: graph->pattern_config = value & 0x13; return;
+        case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         default: return;
     }
