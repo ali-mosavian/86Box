@@ -686,8 +686,9 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                          (destination_format == 6 || destination_format == 0xd) &&
                          (operation == 0 || operation == 3);
     const int raw_y32 = raw_fill && destination_format == 0xd;
-    if (!(context_a & 0x01000000) || (source_format != 0xc && !(raw_y32 && source_format == 0xe)) ||
-        (destination_format != 5 && !raw_fill) || !pitch ||
+    const int xrgb_fill = destination_format == 7 && source_format == 0xe;
+    if (!(context_a & 0x01000000) || (source_format != 0xc && !xrgb_fill && !(raw_y32 && source_format == 0xe)) ||
+        (destination_format != 5 && !raw_fill && !xrgb_fill) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
 
@@ -695,14 +696,16 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int use_pattern = (rop >> 4) != (rop & 0xf);
+    if (xrgb_fill && rop != 0 && rop != 0xcc)
+        return 0;
 
     if (left < 0)
         left = 0;
     if (top < 0)
         top = 0;
-    const unsigned bytes_per_pixel = raw_y32 ? 4 : 2;
-    if (!raw_y32 && right > (int) (pitch / 2))
-        right = pitch / 2;
+    const unsigned bytes_per_pixel = raw_y32 || xrgb_fill ? 4 : 2;
+    if (!raw_y32 && right > (int) (pitch / bytes_per_pixel))
+        right = pitch / bytes_per_pixel;
     if (left >= right || top >= bottom)
         return 1;
 
@@ -713,10 +716,11 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
 
     if (bytes_per_pixel == 4) {
+        const uint32_t value = rop ? graph->solid_color : 0;
         for (int row = top; row < bottom; row++) {
             uint32_t address = base + offset + row * pitch + left * 4;
             for (int col = left; col < right; col++, address += 4)
-                nv4_vram_writel(d, address, graph->solid_color);
+                nv4_vram_writel(d, address, value);
         }
         return 1;
     }

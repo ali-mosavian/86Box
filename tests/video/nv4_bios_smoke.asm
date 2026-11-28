@@ -1124,6 +1124,8 @@ graphics_stage:
     checkpoint '9'
 %elifdef TEST_DRAW_RECT
     checkpoint '6'
+%elifdef TEST_GDI_CLEAR_32
+    checkpoint '-'
 %else
     checkpoint 'f'
 %endif
@@ -1164,6 +1166,9 @@ graphics_stage:
 %endif
 %elifdef TEST_DRAW_RECT
     mov dword [fs:edi+0x47e0], 0x0101805e
+%elifdef TEST_GDI_CLEAR_32
+    mov dword [fs:edi+0x47e0], 0x0100804a
+    mov dword [fs:edi+0x47e4], 0x0e01
 %else
     mov dword [fs:edi+0x47e0], 0x0100804a
     mov dword [fs:edi+0x47e4], 0x0c01
@@ -1196,6 +1201,8 @@ graphics_stage:
     mov dword [0x9018], 5
 %elifdef TEST_FILL_Y32
     mov dword [0x9018], 0xb
+%elifdef TEST_GDI_CLEAR_32
+    mov dword [0x9018], 6
 %else
     mov dword [0x9018], 4
 %endif
@@ -1331,6 +1338,11 @@ graphics_stage:
     mov dword [fs:esi+0x400604], 0x66
 %elifdef TEST_CPU_UPLOAD_ROP
     mov dword [fs:esi+0x400604], 0x88
+%elifdef TEST_GDI_CLEAR_32
+    mov dword [fs:esi+0x400604], 0
+    mov dword [fs:edx+0x28], 0xa5a5a5a5
+    mov dword [fs:edx+0x48], 0xa5a5a5a5
+    mov dword [fs:edx+0x2c], 0xa5a5a5a5
 %else
     mov dword [fs:esi+0x400604], 0xcc
 %endif
@@ -1477,6 +1489,20 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %endif
+%elifdef TEST_GDI_CLEAR_32
+    mov dword [fs:esi+0x800040], 64
+    cmp dword [fs:edx+0x20], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0
+    jne fail
+    cmp dword [fs:edx+0x28], 0
+    jne fail
+    cmp dword [fs:edx+0x2c], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0
+    jne fail
+    cmp dword [fs:edx+0x48], 0
+    jne fail
 %else
     mov dword [fs:esi+0x800040], 64
     cmp dword [fs:edx+0x20], 0x1234a5a5

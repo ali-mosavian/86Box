@@ -73,6 +73,8 @@ STAGES = {
     "m": "class 4A GDI C expands its transparent CGA6 monochrome bitmap",
     "b": "class 4A clips its two-corner GDI B rectangle",
     "f": "class 4A draws a pitched RGB565 solid rectangle",
+    "G": "PGRAPH context switch and RAMIN class binding",
+    "-": "class 4A clears pitched XRGB8888 with ROP zero",
     "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
@@ -82,7 +84,6 @@ STAGES = {
     "U": "class 19 clip origin, extent and notifier binding",
     "d": "class 39 copies pitched VRAM rows to PCI DMA and signals slot 1",
     "N": "class 39 DMA notifier, input and output binding",
-    "G": "PGRAPH context switch and RAMIN class binding",
     "Y": "PFIFO schedules an inactive DMA channel through RAMFC",
     "X": "PFIFO software object trap and PMC interrupt aggregation",
     "C": "PTIMER advancement at the Detonator clock ratio",
@@ -113,6 +114,7 @@ def main():
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
+    probes.add_argument("--gdi-clear-32", action="store_true", help="Run a pitched XRGB8888 class 4A clear")
     probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
     probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
     probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
@@ -197,7 +199,7 @@ def main():
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
-        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32:
+        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
             if args.draw_rect or args.clear_depth or args.fill_y32:
                 defines.append("-DTEST_DRAW_RECT=1")
@@ -205,6 +207,8 @@ def main():
                 defines.append("-DTEST_CLEAR_DEPTH=1")
             elif args.fill_y32:
                 defines.append("-DTEST_FILL_Y32=1")
+            elif args.gdi_clear_32:
+                defines.append("-DTEST_GDI_CLEAR_32=1")
         elif args.setup_2d:
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
@@ -378,6 +382,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI B fill preserves pixels outside the object clip")
         elif args.solid_rect:
             print("PASS: class 4A writes the pitched RGB565 rectangle and preserves its neighbors")
+        elif args.gdi_clear_32:
+            print("PASS: class 4A clears an XRGB8888 rectangle and preserves neighboring pixels")
         elif args.draw_rect:
             print("PASS: class 5E fills a non-square RGB565 rectangle and preserves adjacent pixels")
         elif args.clear_depth:
