@@ -1435,6 +1435,10 @@ graphics_stage:
 graphics_stage:
 %ifdef TEST_DVD_DMA
     checkpoint 'j'
+%elifdef TEST_SURFACE3D_DMA
+    checkpoint 's'
+%elifdef TEST_SURFACE2D_NOTIFY
+    checkpoint 'u'
 %else
     checkpoint 'w'
 %endif
@@ -1459,6 +1463,23 @@ graphics_stage:
     mov dword [fs:esi+0x714660], 0x3003
     mov dword [fs:esi+0x714664], 0xfff
     mov dword [fs:esi+0x714668], 0x2003
+%elifdef TEST_SURFACE3D_DMA
+    mov dword [fs:esi+0x7147c0], 0x53
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001464
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0xfff
+    mov dword [fs:esi+0x714638], 0x2003
+    mov dword [fs:esi+0x714640], 0x303d
+    mov dword [fs:esi+0x714644], 0x1fff
+    mov dword [fs:esi+0x714648], 0x4003
+%elifdef TEST_SURFACE2D_NOTIFY
+    mov dword [fs:esi+0x7147c0], 0x42
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x714630], 0x63021003
 %else
     mov dword [fs:esi+0x7147c0], 0x43
 %endif
@@ -1484,6 +1505,29 @@ graphics_stage:
     cmp dword [fs:esi+0x400668], 0x2000
     jne fail
     cmp dword [fs:esi+0x400694], 0xfff
+    jne fail
+%elifdef TEST_SURFACE3D_DMA
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x824188], 0x1236
+    cmp dword [fs:esi+0x400660], 0x2000
+    jne fail
+    cmp dword [fs:esi+0x400664], 0x4000
+    jne fail
+    cmp dword [fs:esi+0x40068c], 0xfff
+    jne fail
+    cmp dword [fs:esi+0x400690], 0x1fff
+    jne fail
+    mov al, [fs:esi+0x400710]
+    and al, 0x0c
+    cmp al, 0x0c
+    jne fail
+%elifdef TEST_SURFACE2D_NOTIFY
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824180], 0x1235
+    cmp dword [fs:esi+0x400164], 0x14630000
     jne fail
 %else
     cmp word [fs:esi+0x82e010], 20

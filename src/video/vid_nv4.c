@@ -1061,7 +1061,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             }
         } else if (method == 0x180 &&
                    (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
-                    class_id == 0x4a || class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
+                    class_id == 0x42 || class_id == 0x4a || class_id == 0x53 ||
+                    class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
@@ -1076,6 +1077,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
         } else if (class_id == 0x38 && method == 0x18c) {
             if (!nv4_graph_bind_surface(d, 4, 3, data))
+                return 0;
+        } else if (class_id == 0x53 && (method == 0x184 || method == 0x188)) {
+            const unsigned surface = method == 0x184 ? 2 : 3;
+            if (!nv4_graph_bind_surface(d, surface, 0, data))
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);

@@ -48,6 +48,8 @@ STAGES = {
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
     "x": "class 5F applies ROP 66 to a clipped overlapping blit",
     "j": "class 38 notifier, source and destination DMA bindings",
+    "s": "class 53 color and depth DMA bindings",
+    "u": "class 42 notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
     "y": "PCRTC latches vblank and signals the PMC interrupt summary",
     "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
@@ -99,6 +101,8 @@ def main():
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
+    probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
+    probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
@@ -170,10 +174,14 @@ def main():
             defines = ["-DTEST_GDI_SETUP=1"]
         elif args.graph_software:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
-        elif args.pio or args.dvd_dma:
+        elif args.pio or args.dvd_dma or args.surface3d_dma or args.surface2d_notify:
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
+            elif args.surface3d_dma:
+                defines.append("-DTEST_SURFACE3D_DMA=1")
+            elif args.surface2d_notify:
+                defines.append("-DTEST_SURFACE2D_NOTIFY=1")
         elif args.vblank_irq:
             defines = ["-DTEST_VBLANK_IRQ=1"]
         elif args.ctx_instance:
@@ -318,6 +326,10 @@ fdd_02_type = none
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.dvd_dma:
             print("PASS: class 38 binds its notifier, two inputs and destination surface")
+        elif args.surface3d_dma:
+            print("PASS: class 53 binds distinct color and depth DMA surfaces")
+        elif args.surface2d_notify:
+            print("PASS: class 42 binds its PCI notifier DMA object")
         elif args.pio:
             print("PASS: PIO admits commands on an idle channel and returns byte credits when they retire")
         elif args.vblank_irq:
