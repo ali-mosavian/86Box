@@ -106,9 +106,11 @@ extern codegen_link_slot_t codegen_link_cache[CODEGEN_LINK_CACHE];
 #endif
 
 /*Byte offset of the link entry from &block->data[BLOCK_START]: the first
-  instruction after the prologue's register saves.*/
+  instruction after the prologue's register saves (and on arm64 after its
+  load of &cpu_state too, which the block that links holds already).*/
 #if defined(__aarch64__) || defined(_M_ARM64)
-#    define CODEGEN_LINK_ENTRY_OFFSET 24
+extern int codegen_link_entry_offset;
+#    define CODEGEN_LINK_ENTRY_OFFSET codegen_link_entry_offset
 #elif defined(_WIN64)
 /*Eight pushes, the frame and the XMM6/XMM7 saves*/
 #    define CODEGEN_LINK_ENTRY_OFFSET 28

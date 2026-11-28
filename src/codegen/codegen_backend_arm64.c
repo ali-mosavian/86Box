@@ -86,6 +86,7 @@ static void *codegen_link_rout;
 static void *codegen_link_miss_rout;
 /*Exits emitted so far for the block being compiled; each gets its own slot*/
 static int link_site;
+int        codegen_link_entry_offset;
 /*The routine's branch to the set lookup, and where that comes back to*/
 static uint32_t *link_set_branch;
 static uint8_t  *link_set_return;
@@ -1980,6 +1981,7 @@ build_link_routine(codeblock_t *block)
     uint32_t *byte_mask;
     uint32_t *no_paging_2;
     uint32_t *chk_none;
+    uint32_t *top_none;
     uint8_t  *nmi_done;
     uint8_t  *irq_done;
     uint8_t  *xlat_done;
@@ -2106,15 +2108,13 @@ build_link_routine(codeblock_t *block)
     host_arm64_CMPX_REG(block, REG_X11, REG_X7);
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
     host_arm64_LDR_IMM_W(block, REG_W7, base_cycles_old, off_cycles_old);
-    host_arm64_SUB_REG(block, REG_W7, REG_W7, REG_W14, 0);
-    host_arm64_CMP_IMM(block, REG_W7, 0);
+    host_arm64_SUBS_REG(block, REG_W7, REG_W7, REG_W14);
     miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
     host_arm64_ADDX_REG_UXTW(block, REG_X11, REG_X11, REG_W7);
     /*No timer due at the new TSC*/
     base = link_base(block, REG_X6, &timer_target, &offset);
     host_arm64_LDR_IMM_X(block, REG_X7, base, offset);
-    host_arm64_SUBX_REG(block, REG_X7, REG_X7, REG_X11);
-    host_arm64_CMPX_IMM(block, REG_X7, 0);
+    host_arm64_CMPX_REG(block, REG_X7, REG_X11);
     miss[nr_miss++] = host_arm64_BLE_SHORT_(block);
     /*Slice not used up*/
     host_arm64_CMP_IMM(block, REG_W14, 0);
@@ -2148,8 +2148,7 @@ build_link_routine(codeblock_t *block)
       block_nr | top_mask << 16 | top << 24 | two_page << 32*/
     host_arm64_LDR_IMM_X(block, REG_X9, REG_X1, LINK_SLOT(block_nr));
     host_arm64_LDRH_IMM(block, REG_W10, REG_X13, 0);
-    host_arm64_EOR_REG(block, REG_W10, REG_W10, REG_W9, 0);
-    host_arm64_TST_IMM(block, REG_W10, 0xffff);
+    host_arm64_CMP_REG_UXTH(block, REG_W10, REG_W9);
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
     host_arm64_LDP_IMM_X(block, REG_X10, REG_X13, REG_X1, LINK_SLOT(page_mask));
     host_arm64_LDR_IMM_X(block, REG_X13, REG_X13, 0);
@@ -2170,12 +2169,13 @@ build_link_routine(codeblock_t *block)
     host_arm64_TSTX_REG(block, REG_X17, REG_X10);
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
     host_arm64_short_branch_set_offset(chk_none, &block_write_data[block_pos]);
+    /*top_mask is 7 or 0, and top is 0 with it*/
+    top_none = host_arm64_TBZ_SHORT_(block, REG_X9, 16);
     host_arm64_LDR_IMM_W(block, REG_W10, REG_CPUSTATE, rep_state_offset(&cpu_state.TOP));
-    host_arm64_UBFX(block, REG_W13, REG_W9, 16, 8);
-    host_arm64_AND_REG(block, REG_W10, REG_W10, REG_W13, 0);
-    host_arm64_UBFX(block, REG_W13, REG_W9, 24, 8);
-    host_arm64_CMP_REG(block, REG_W10, REG_W13);
+    host_arm64_AND_IMM(block, REG_W10, REG_W10, 7);
+    host_arm64_CMP_REG_LSR(block, REG_W10, REG_W9, 24);
     miss[nr_miss++] = host_arm64_BNE_SHORT_(block);
+    host_arm64_short_branch_set_offset(top_none, &block_write_data[block_pos]);
     two_page      = host_arm64_TBNZ_SHORT_(block, REG_X9, 32);
     two_page_done = &block_write_data[block_pos];
 
@@ -2694,7 +2694,8 @@ codegen_backend_prologue(codeblock_t *block)
     host_arm64_MOVX_IMM(block, REG_CPUSTATE, (uint64_t) &cpu_state);
 
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
-    link_site = 0;
+    codegen_link_entry_offset = block_pos - BLOCK_START;
+    link_site                 = 0;
 #    endif
 #    ifdef CODEGEN_BACKEND_HAS_ENTRY_CHECK
     if (codegen_entry_check.nr)
@@ -2720,7 +2721,11 @@ codegen_link_exit(codeblock_t *block)
     codegen_link_slot_t *slot = &codegen_link_slots[get_block_nr(block)][link_site++ % CODEGEN_LINK_SLOTS];
 
     codegen_alloc(block, 20);
-    host_arm64_MOVX_IMM(block, REG_X0, (uint64_t) (uintptr_t) slot);
+    if (host_arm64_ADRP_in_range((uintptr_t) slot)) {
+        host_arm64_ADRP(block, REG_X0, (uintptr_t) slot);
+        host_arm64_ADDX_IMM(block, REG_X0, REG_X0, (uintptr_t) slot & 0xfff);
+    } else
+        host_arm64_MOVX_IMM(block, REG_X0, (uint64_t) (uintptr_t) slot);
     host_arm64_B(block, codegen_link_rout);
 }
 #    endif

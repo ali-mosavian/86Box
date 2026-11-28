@@ -1039,6 +1039,18 @@ host_arm64_CMP_REG_LSL(codeblock_t *block, int src_n_reg, int src_m_reg, int shi
 {
     codegen_addlong(block, OPCODE_CMP_LSL | Rd(0x1f) | Rn(src_n_reg) | Rm(src_m_reg) | DATPROC_SHIFT(shift));
 }
+/*CMP Wn, Wm, LSR #shift*/
+void
+host_arm64_CMP_REG_LSR(codeblock_t *block, int src_n_reg, int src_m_reg, int shift)
+{
+    codegen_addlong(block, (OPCODE_CMP_LSL | (1 << 22)) | Rd(0x1f) | Rn(src_n_reg) | Rm(src_m_reg) | DATPROC_SHIFT(shift));
+}
+/*CMP Wn, Wm, UXTH*/
+void
+host_arm64_CMP_REG_UXTH(codeblock_t *block, int src_n_reg, int src_m_reg)
+{
+    codegen_addlong(block, 0x6b202000 | Rd(0x1f) | Rn(src_n_reg) | Rm(src_m_reg));
+}
 /*CCMP: the flags of src_n_reg compared with src_m_reg when CS holds, else nzcv*/
 void
 host_arm64_CCMP_REG_CS(codeblock_t *block, int src_n_reg, int src_m_reg, int nzcv)
@@ -1982,6 +1994,11 @@ void
 host_arm64_SUBX_REG(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg)
 {
     codegen_addlong(block, OPCODE_SUBX_LSL | Rd(dst_reg) | Rn(src_n_reg) | Rm(src_m_reg));
+}
+void
+host_arm64_SUBS_REG(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg)
+{
+    codegen_addlong(block, OPCODE_CMP_LSL | Rd(dst_reg) | Rn(src_n_reg) | Rm(src_m_reg));
 }
 void
 host_arm64_SUB_V8B(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg)
