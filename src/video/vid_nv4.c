@@ -67,8 +67,8 @@ typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     uint32_t current[4], context[4][8];
-    uint32_t surface_offset[2], surface_base[6], surface_pitch[2], surface_limit[6];
-    uint32_t surface_format, surface_type, surface_swizzle, context_valid;
+    uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
+    uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
     uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
@@ -564,20 +564,70 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static int
-nv4_graph_surface3d_format(nv4_graph_t *graph, uint32_t data)
+nv4_graph_surface3d_method(nv4_graph_t *graph, unsigned method, uint32_t data)
 {
-    static const uint8_t formats[] = { 0, 2, 3, 5, 7, 0xb, 9, 0xa, 0xc };
-    const unsigned color = data & 0xff;
-    const unsigned type = (data >> 8) & 0xff;
-    const unsigned width_shift = (data >> 16) & 0xff;
-    const unsigned height_shift = data >> 24;
-    if (!color || color >= sizeof(formats) || (type != 1 && type != 2) ||
-        width_shift > 11 || height_shift > 11)
-        return 0;
-    graph->surface_format = (graph->surface_format & ~0xf00u) | ((uint32_t) formats[color] << 8);
-    graph->surface_type = type;
-    graph->surface_swizzle = data & 0x0f0f0000;
-    return 1;
+    switch (method) {
+        case 0x300: {
+            static const uint8_t formats[] = { 0, 2, 3, 5, 7, 0xb, 9, 0xa, 0xc };
+            const unsigned color = data & 0xff;
+            const unsigned type = (data >> 8) & 0xff;
+            const unsigned width_shift = (data >> 16) & 0xff;
+            const unsigned height_shift = data >> 24;
+            if (!color || color >= sizeof(formats) || (type != 1 && type != 2) ||
+                width_shift > 11 || height_shift > 11)
+                return 0;
+            graph->surface_format = (graph->surface_format & ~0xf00u) | ((uint32_t) formats[color] << 8);
+            graph->surface_type = type;
+            graph->surface_swizzle[0] = data & 0x0f0f0000;
+            return 1;
+        }
+        case 0x304:
+            graph->clip_min[0] = graph->clip_min[1] = 0;
+            graph->clip_vertex[0] = graph->clip_max[0] = data & 0xffff;
+            graph->clip_vertex[1] = graph->clip_max[1] = data >> 16;
+            graph->vertex_valid &= ~0x50000000u;
+            return 1;
+        case 0x308:
+            if (!(data & 0xffff) || !(data >> 16) || (data & 0xe01fe01f))
+                return 0;
+            graph->surface_pitch[2] = data & 0x1ff0;
+            graph->surface_pitch[3] = (data >> 16) & 0x1ff0;
+            graph->vertex_valid |= 4;
+            graph->context_valid |= 0xc00;
+            return 1;
+        case 0x30c:
+        case 0x310:
+            if (data & 31)
+                return 0;
+            graph->surface_offset[method == 0x30c ? 2 : 3] = data & 0x00fffff0;
+            graph->vertex_valid |= 8;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+nv4_graph_swizzled_method(nv4_graph_t *graph, unsigned method, uint32_t data)
+{
+    if (method == 0x300) {
+        static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd, 0, 0 };
+        const unsigned color = data & 0xffff;
+        const unsigned width_shift = (data >> 16) & 0xff;
+        const unsigned height_shift = data >> 24;
+        if (!color || color >= sizeof(formats) || !width_shift || width_shift > 11 ||
+            !height_shift || height_shift > 11)
+            return 0;
+        graph->surface_format = (graph->surface_format & ~0xf00000u) | ((uint32_t) formats[color] << 20);
+        graph->surface_swizzle[1] = data & 0x0f0f0000;
+        return 1;
+    }
+    if (method == 0x304 && !(data & 31)) {
+        graph->surface_offset[5] = data & 0x00fffff0;
+        graph->vertex_valid |= 8;
+        return 1;
+    }
+    return 0;
 }
 
 static int
@@ -1126,9 +1176,6 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             const unsigned surface = method == 0x184 ? 2 : 3;
             if (!nv4_graph_bind_surface(d, surface, 0, data))
                 return 0;
-        } else if (class_id == 0x53 && method == 0x300) {
-            if (!nv4_graph_surface3d_format(graph, data))
-                return 0;
         } else if ((class_id == 0x54 || class_id == 0x55) &&
                    (method == 0x184 || method == 0x188 || method == 0x18c)) {
             if (!nv4_graph_texture_context(d, subchannel, method, data))
@@ -1148,6 +1195,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
+                   !(class_id == 0x52 && nv4_graph_swizzled_method(graph, method, data)) &&
+                   !(class_id == 0x53 && nv4_graph_surface3d_method(graph, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
                    !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
@@ -1471,8 +1520,12 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         return graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7];
     if (addr >= 0x160 && addr <= 0x16c)
         return graph->current[(addr - 0x160) >> 2];
+    if (addr >= 0x640 && addr < 0x658)
+        return graph->surface_offset[(addr - 0x640) >> 2];
     if (addr >= 0x658 && addr < 0x670)
         return graph->surface_base[(addr - 0x658) >> 2];
+    if (addr >= 0x670 && addr < 0x684)
+        return graph->surface_pitch[(addr - 0x670) >> 2];
     if (addr >= 0x684 && addr < 0x69c)
         return graph->surface_limit[(addr - 0x684) >> 2];
     if (addr >= 0x900 && addr < 0xa00)
@@ -1496,11 +1549,8 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x568: return graph->object_clip_max[0];
         case 0x56c: return graph->object_clip_max[1];
         case 0x604: return graph->rop;
-        case 0x640: return graph->surface_offset[0];
-        case 0x644: return graph->surface_offset[1];
-        case 0x670: return graph->surface_pitch[0];
-        case 0x674: return graph->surface_pitch[1];
-        case 0x69c: return graph->surface_swizzle;
+        case 0x69c: return graph->surface_swizzle[0];
+        case 0x6a0: return graph->surface_swizzle[1];
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
         case 0x70c: return graph->surface_type;
@@ -1532,6 +1582,16 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         graph->current[(addr - 0x160) >> 2] = addr == 0x16c ? value & 0xffff : value;
         return;
     }
+    if (addr >= 0x640 && addr < 0x658) {
+        graph->surface_offset[(addr - 0x640) >> 2] = value & 0x00fffff0;
+        graph->vertex_valid |= 8;
+        return;
+    }
+    if (addr >= 0x670 && addr < 0x684) {
+        graph->surface_pitch[(addr - 0x670) >> 2] = value & 0x1ff0;
+        graph->vertex_valid |= 4;
+        return;
+    }
     if (addr >= 0x900 && addr < 0xa00) {
         graph->color_pattern[(addr - 0x900) >> 2] = value & 0xffffff;
         return;
@@ -1559,7 +1619,8 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
         case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
         case 0x604: graph->rop = value; return;
-        case 0x69c: graph->surface_swizzle = value & 0x0f0f0000; return;
+        case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
+        case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;
         case 0x70c: graph->surface_type = value & 3; return;
         case 0x710: graph->context_valid = value & 0x0f731f3f; return;
         case 0x714: graph->notify = value & 0x110101; break;

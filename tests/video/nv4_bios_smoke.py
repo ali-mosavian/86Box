@@ -53,6 +53,8 @@ STAGES = {
     "z": "class 53 pitched and swizzled surface format",
     "3": "class 54 texture DMA and 3D surface bindings",
     "2": "class 52 swizzled surface DMA binding",
+    "4": "class 53 clip, pitch and offset",
+    "5": "class 52 swizzled format and offset",
     "u": "class 42 notifier DMA binding",
     "1": "class 5F notifier DMA binding",
     "w": "PIO FIFO credits and subchannel submission",
@@ -110,6 +112,8 @@ def main():
     probes.add_argument("--surface3d-format", action="store_true", help="Run the class 53 surface format regression")
     probes.add_argument("--textured-dma", action="store_true", help="Run the class 54 texture DMA and surface binding regression")
     probes.add_argument("--swizzled-dma", action="store_true", help="Run the class 52 swizzled surface DMA regression")
+    probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
+    probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--blit-notify", action="store_true", help="Run the class 5F notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
@@ -184,7 +188,8 @@ def main():
         elif args.graph_software:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
         elif (args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
-              args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify):
+              args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
+              args.surface3d_geometry or args.swizzled_format):
             defines = ["-DTEST_PIO=1"]
             if args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
@@ -196,6 +201,10 @@ def main():
                 defines.append("-DTEST_TEXTURED_DMA=1")
             elif args.swizzled_dma:
                 defines.append("-DTEST_SWIZZLED_DMA=1")
+            elif args.swizzled_format:
+                defines.append("-DTEST_SWIZZLED_FORMAT=1")
+            elif args.surface3d_geometry:
+                defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
             elif args.blit_notify:
@@ -352,6 +361,10 @@ fdd_02_type = none
             print("PASS: class 54 binds texture DMA objects and sets and clears its surface link")
         elif args.swizzled_dma:
             print("PASS: class 52 binds DMA to the swizzled surface slot")
+        elif args.swizzled_format:
+            print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.surface3d_geometry:
+            print("PASS: class 53 programs the clip and separate color and depth pitches and offsets")
         elif args.surface2d_notify:
             print("PASS: class 42 binds its PCI notifier DMA object")
         elif args.blit_notify:

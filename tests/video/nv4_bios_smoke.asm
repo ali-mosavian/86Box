@@ -1459,6 +1459,10 @@ graphics_stage:
     checkpoint '3'
 %elifdef TEST_SWIZZLED_DMA
     checkpoint '2'
+%elifdef TEST_SURFACE3D_GEOMETRY
+    checkpoint '4'
+%elifdef TEST_SWIZZLED_FORMAT
+    checkpoint '5'
 %elifdef TEST_OBJECT_NOTIFY
 %if TEST_OBJECT_NOTIFY == 0x42
     checkpoint 'u'
@@ -1503,6 +1507,10 @@ graphics_stage:
     mov dword [fs:esi+0x714648], 0x4003
 %elifdef TEST_SURFACE3D_FORMAT
     mov dword [fs:esi+0x7147c0], 0x53
+%elifdef TEST_SURFACE3D_GEOMETRY
+    mov dword [fs:esi+0x7147c0], 0x53
+%elifdef TEST_SWIZZLED_FORMAT
+    mov dword [fs:esi+0x7147c0], 0x52
 %elifdef TEST_TEXTURED_DMA
     mov dword [fs:esi+0x7147c0], 0x54
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1613,6 +1621,36 @@ graphics_stage:
     jne fail
     test byte [fs:esi+0x400710], 0x20
     jz fail
+%elifdef TEST_SURFACE3D_GEOMETRY
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824304], 0x01e00280
+    mov dword [fs:esi+0x824308], 0x0a000500
+    mov dword [fs:esi+0x82430c], 0x00400000
+    mov dword [fs:esi+0x824310], 0x00e8a000
+    cmp dword [fs:esi+0x400544], 0x280
+    jne fail
+    cmp dword [fs:esi+0x400548], 0x1e0
+    jne fail
+    cmp dword [fs:esi+0x400678], 0x500
+    jne fail
+    cmp dword [fs:esi+0x40067c], 0xa00
+    jne fail
+    cmp dword [fs:esi+0x400648], 0x400000
+    jne fail
+    cmp dword [fs:esi+0x40064c], 0xe8a000
+    jne fail
+%elifdef TEST_SWIZZLED_FORMAT
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824300], 0x06060004
+    mov dword [fs:esi+0x824304], 0x00800200
+    cmp dword [fs:esi+0x400724], 0x500000
+    jne fail
+    cmp dword [fs:esi+0x4006a0], 0x06060000
+    jne fail
+    cmp dword [fs:esi+0x400654], 0x800200
+    jne fail
 %elifdef TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
