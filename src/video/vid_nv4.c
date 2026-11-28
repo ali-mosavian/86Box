@@ -387,6 +387,7 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
 {
     static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
     static const uint8_t upload_formats[] = { 0, 0xa, 6, 7, 0xd, 0xe };
+    static const uint8_t scaled_formats[] = { 0, 6, 7, 0xd, 0xe, 0x12, 0x13, 0xa };
     if ((class_id == 0x4a || class_id == 0x5c) &&
         method == 0x300 && data && data < sizeof(solid_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
@@ -396,9 +397,13 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
         nv4_graph_set_object_format(d, subchannel, 3, data);
         return 1;
     }
-    if (((class_id == 0x60 && method == 0x3e8) || (class_id == 0x61 && method == 0x300)) &&
+    if (((class_id == 0x60 && method == 0x3e8) || ((class_id == 0x61 || class_id == 0x76) && method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
+        return 1;
+    }
+    if (class_id == 0x77 && method == 0x300 && data && data < sizeof(scaled_formats)) {
+        nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) scaled_formats[data] << 8);
         return 1;
     }
     return 0;
@@ -990,6 +995,10 @@ nv4_graph_is_software_method(unsigned class_id, unsigned method)
             return (method >= 0x184 && method <= 0x19c) || method == 0x2fc;
         case 0x60:
             return (method >= 0x188 && method <= 0x1a0) || method == 0x3e0 || method == 0x3e4;
+        case 0x76:
+            return (method >= 0x184 && method <= 0x198) || method == 0x2f8 || method == 0x2fc;
+        case 0x77:
+            return (method >= 0x188 && method <= 0x198) || method == 0x2fc || method == 0x304;
         default:
             return 0;
     }
@@ -1036,10 +1045,11 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             }
         } else if (method == 0x180 &&
                    (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
-                    class_id == 0x4a || class_id == 0x60)) {
+                    class_id == 0x4a || class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
-        } else if (method == 0x184 && (class_id == 0x39 || class_id == 0x4a || class_id == 0x60)) {
+        } else if (method == 0x184 &&
+                   (class_id == 0x39 || class_id == 0x4a || class_id == 0x60 || class_id == 0x77)) {
             if (!nv4_graph_bind_dma(d, subchannel, 1, 2, data))
                 return 0;
         } else if (class_id == 0x39 && method == 0x188) {

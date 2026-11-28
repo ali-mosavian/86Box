@@ -951,10 +951,14 @@ graphics_stage:
     %define CLIP_METHOD 0x18c
     %define COLOR_METHOD 0x3e8
     %define COLOR_FORMAT 0x600
-%elif TEST_2D_SETUP == 0x61
+%elif TEST_2D_SETUP == 0x61 || TEST_2D_SETUP == 0x76 || TEST_2D_SETUP == 0x77
     %define CLIP_METHOD 0x188
     %define COLOR_METHOD 0x300
-    %define COLOR_FORMAT 0x600
+    %if TEST_2D_SETUP == 0x77
+        %define COLOR_FORMAT 0x700
+    %else
+        %define COLOR_FORMAT 0x600
+    %endif
 %endif
 graphics_stage:
     checkpoint 'r'
@@ -966,20 +970,32 @@ graphics_stage:
     mov dword [fs:edi+0xf8], 0x900d
     mov dword [fs:edi+0xfc], 0x8001147a
     mov dword [fs:edi+0x4780], TEST_2D_SETUP
+%if TEST_2D_SETUP == 0x76 || TEST_2D_SETUP == 0x77
+    mov dword [fs:edi+0x47a0], 0x44
+%else
     mov dword [fs:edi+0x47a0], 0x19
+%endif
     mov dword [0x9000], 0x0004c000
     mov dword [0x9004], 0x900b
     mov dword [0x9008], 0x0004c000 | CLIP_METHOD
     mov dword [0x900c], 0x900d
     mov dword [0x9010], 0x0004c000 | COLOR_METHOD
     mov dword [0x9014], 2
-%if TEST_2D_SETUP == 0x60
+%if TEST_2D_SETUP == 0x60 || TEST_2D_SETUP == 0x77
     mov dword [fs:edi+0xd0], 0x9008
     mov dword [fs:edi+0xd4], 0x8000146f
     mov dword [fs:edi+0x46f0], 0x3002
     mov dword [0x9018], 0x0004c184
     mov dword [0x901c], 0x9008
+%endif
+%if TEST_2D_SETUP == 0x60
     mov dword [0x9020], 0x0004c3e0
+    mov dword [0x9024], 1
+%elif TEST_2D_SETUP == 0x76
+    mov dword [0x9018], 0x0004c2f8
+    mov dword [0x901c], 1
+%elif TEST_2D_SETUP == 0x77
+    mov dword [0x9020], 0x0004c2fc
     mov dword [0x9024], 1
 %endif
     xor eax, eax

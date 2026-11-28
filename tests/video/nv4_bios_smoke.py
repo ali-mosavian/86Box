@@ -12,7 +12,13 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/headless"))
 from hl86 import Client, Error
 
-SETUP_CLASSES = {"line": 0x5C, "indexed-upload": 0x60, "upload": 0x61}
+SETUP_CLASSES = {
+    "line": 0x5C,
+    "indexed-upload": 0x60,
+    "upload": 0x61,
+    "stretched-upload": 0x76,
+    "scaled-copy": 0x77,
+}
 
 ROM_SHA256 = "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"
 STAGES = {
