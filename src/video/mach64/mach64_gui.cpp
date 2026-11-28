@@ -732,8 +732,13 @@ void GuiEngine::startLine()
         op_ = Op::None;
         return;
     }
-    touchMemory();
     op_ = Op::Line;
+    if(scalerSourced())
+    {
+        shadeLine();
+        return;
+    }
+    touchMemory();
     if(!r.source_host)
         runToEnd();
 }
@@ -865,6 +870,19 @@ bool GuiEngine::solidFill(Gfx3D::Fill& fill) const
     const int64_t first = (int64_t)fill.offset + (int64_t)fill.top * fill.pitch + (int64_t)fill.left * bytes;
     const int64_t end   = (int64_t)fill.offset + (int64_t)(fill.bottom - 1) * fill.pitch + (int64_t)fill.right * bytes;
     return first >= (int64_t)(features_.mem_boundary ? boundary_ : 0) && end <= (int64_t)vram_mask_ + 1;
+}
+
+/* Each pixel comes from the scaler/3D unit, which draws it. */
+void GuiEngine::shadeLine()
+{
+    const Run& r = run_;
+    scaler_->begin(r.dst_x, r.dst_y);
+    do
+    {
+        int x;
+        if(linePosition(x))
+            scaler_->span(r.dst_y, x, x + 1);
+    } while(!lineStep());
 }
 
 void GuiEngine::shadeRect()
@@ -1244,10 +1262,7 @@ bool GuiEngine::rectPixel(uint32_t host)
 
 bool GuiEngine::linePixel(uint32_t host)
 {
-    Run&           r        = run_;
-    const uint32_t dst_cntl = reg_[DST_CNTL];
-    const bool     err_pos  = r.err > 0 || (r.err == 0 && !(dst_cntl & DST_BRES_SIGN));
-    int            x        = r.dst_x;
+    const Run& r = run_;
 
     int mono = 0;
     switch(r.source_mix)
@@ -1268,19 +1283,40 @@ bool GuiEngine::linePixel(uint32_t host)
         break;
     }
 
-    bool draw = true;
+    int x;
+    if(linePosition(x))
+        drawPixel(x, r.dst_y, host, mono, r.src_x, r.src_y, false);
+    return lineStep();
+}
+
+bool GuiEngine::lineErrorPositive() const
+{
+    return run_.err > 0 || (run_.err == 0 && !(reg_[DST_CNTL] & DST_BRES_SIGN));
+}
+
+bool GuiEngine::linePosition(int& x) const
+{
+    const Run&     r        = run_;
+    const uint32_t dst_cntl = reg_[DST_CNTL];
+    bool           draw     = true;
+    x                       = r.dst_x;
     if(dst_cntl & DST_POLYGON_EN)
     {
         /* polygon outline: one pixel per scan line, saturated to the left scissor */
-        draw = (dst_cntl & DST_Y_MAJOR) || err_pos;
+        draw = (dst_cntl & DST_Y_MAJOR) || lineErrorPositive();
         if(x < r.scissors.left)
             x = r.scissors.left;
     }
     if(r.x_count == 1 && !(dst_cntl & DST_LAST_PEL))
         draw = false;
-    if(draw)
-        drawPixel(x, r.dst_y, host, mono, r.src_x, r.src_y, false);
+    return draw;
+}
 
+bool GuiEngine::lineStep()
+{
+    Run&           r        = run_;
+    const uint32_t dst_cntl = reg_[DST_CNTL];
+    const bool     err_pos  = lineErrorPositive();
     if(--r.x_count <= 0)
     {
         /* DST_X and DST_Y rest on the last pixel */

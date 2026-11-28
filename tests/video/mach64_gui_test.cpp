@@ -1,9 +1,12 @@
-/* Regressions for how the Mach64 GUI engine fills rectangles. Each solid fill once put all deferred 3D drawing
-   into video memory first, a whole-surface GPU read back and upload per fill, every frame. A fill now goes to
-   the renderer, and memory changes only through it; fills it cannot take keep the old order. */
+/* Regressions for how the Mach64 GUI engine fills rectangles and draws lines. Each solid fill once put all
+   deferred 3D drawing into video memory first, a whole-surface GPU read back and upload per fill, every frame. A
+   fill now goes to the renderer, and memory changes only through it; fills it cannot take keep the old order.
+   Lines coloured by the 3D unit (NFS3's map) drew black on the CPU after the same full sync, and ran its races at
+   0.69x; they are now shaded by the 3D unit like rectangles and trapezoids. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
+#include <utility>
 #include <vector>
 
 #include "../../src/video/mach64/mach64_gui.h"
@@ -13,6 +16,18 @@ using namespace Mach64;
 namespace {
 
 const uint32_t kPitch = 64; /* pixels */
+
+/* The 3D unit as the engine sees it: where operations start and the pixels it is asked to draw. */
+struct Scaler : ScalerSource {
+    std::vector<std::pair<int, int>> starts, pixels;
+
+    void begin(int x, int y) override { starts.push_back({ x, y }); }
+    void span(int y, int x0, int x1) override
+    {
+        for (int x = x0; x < x1; x++)
+            pixels.push_back({ x, y });
+    }
+};
 
 /* 256 KB of video memory, a 64 pixel wide 8 bpp surface at 0, and a renderer that may take fills. */
 struct Gui {
@@ -98,6 +113,31 @@ test_masked_fill_reads_memory_after_synchronizing(void)
     assert(g.vram[0] == 0x3F);
 }
 
+void
+test_line_from_the_3d_unit_is_shaded_by_it(void)
+{
+    GuiFeatures features;
+    features.rage3d = true;
+    Gui    g;
+    Scaler scaler;
+    g.e.setFeatures(features);
+    g.e.setScaler(&scaler);
+    g.e.write(DP_SRC, SRC_SCALER_3D << 8);
+    g.e.write(DST_CNTL, DST_X_DIR | DST_Y_DIR | DST_LAST_PEL);
+    g.e.write(DST_Y_X, 0);
+    g.e.write(DST_BRES_ERR, 0);                      /* 2dy - dx */
+    g.e.write(DST_BRES_INC, 4);                      /* 2dy */
+    g.e.write(DST_BRES_DEC, (uint32_t) -4 & 0x3FFFF); /* 2(dy - dx) */
+    g.e.write(DST_BRES_LNTH, 5);
+
+    const std::vector<std::pair<int, int>> line = { { 0, 0 }, { 1, 1 }, { 2, 1 }, { 3, 2 }, { 4, 2 } };
+    assert(scaler.starts == (std::vector<std::pair<int, int>> { { 0, 0 } }));
+    assert(scaler.pixels == line);
+    assert(g.synchronized == 0);
+    assert(g.row(0, 8) == std::vector<uint8_t>(8, 0));
+    assert(g.e.read(DST_Y_X) == ((4u << 16) | 2u)); /* rests on the last pixel */
+}
+
 } // namespace
 
 int
@@ -106,6 +146,7 @@ main(void)
     test_solid_fill_goes_to_the_renderer();
     test_declined_fill_synchronizes_first();
     test_masked_fill_reads_memory_after_synchronizing();
+    test_line_from_the_3d_unit_is_shaded_by_it();
     printf("all checks passed\n");
     return 0;
 }

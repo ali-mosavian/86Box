@@ -181,12 +181,18 @@ private:
     void     startTrapezoid(bool load_trail_x);
     bool     scalerSourced() const;
     void     shadeRect();
+    void     shadeLine();
     bool     solidFill(Gfx3D::Fill& fill) const;
     void     finishRect();
     void     touchMemory();
     void     runToEnd();
     bool     rectPixel(uint32_t host);
     bool     linePixel(uint32_t host);
+    bool     lineErrorPositive() const;
+    /** Where the line's current pixel goes; false when this step draws none. */
+    bool     linePosition(int& x) const;
+    /** Moves the line on a pixel; true when it has ended. */
+    bool     lineStep();
     bool     pixel(uint32_t host)
     {
         return op_ == Op::Line ? linePixel(host) : rectPixel(host);
