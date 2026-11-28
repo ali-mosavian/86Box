@@ -267,15 +267,22 @@ nv4_graph_set_object_format(nv4_t *d, unsigned subchannel, uint32_t mask, uint32
 }
 
 static int
-nv4_graph_gdi_format(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
 {
     static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
-    if (method == 0x300 && data && data < sizeof(solid_formats)) {
+    static const uint8_t upload_formats[] = { 0, 0xa, 6, 7, 0xd, 0xe };
+    if ((class_id == 0x4a || class_id == 0x5c) &&
+        method == 0x300 && data && data < sizeof(solid_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
         return 1;
     }
-    if (method == 0x304 && (data == 1 || data == 2)) {
+    if (class_id == 0x4a && method == 0x304 && (data == 1 || data == 2)) {
         nv4_graph_set_object_format(d, subchannel, 3, data);
+        return 1;
+    }
+    if (((class_id == 0x60 && method == 0x3e8) || (class_id == 0x61 && method == 0x300)) &&
+        data && data < sizeof(upload_formats)) {
+        nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
         return 1;
     }
     return 0;
@@ -382,8 +389,13 @@ nv4_graph_is_software_method(unsigned class_id, unsigned method)
     switch (class_id) {
         case 0x4a:
             return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
+        case 0x5c:
+            return (method >= 0x184 && method <= 0x198) || method == 0x2fc;
         case 0x5f:
+        case 0x61:
             return (method >= 0x184 && method <= 0x19c) || method == 0x2fc;
+        case 0x60:
+            return (method >= 0x188 && method <= 0x1a0) || method == 0x3e0 || method == 0x3e4;
         default:
             return 0;
     }
@@ -430,7 +442,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             }
         } else if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
                    (class_id == 0x19 && method == 0x180) ||
-                   (class_id == 0x4a && (method == 0x180 || method == 0x184))) {
+                   ((class_id == 0x4a || class_id == 0x60) && (method == 0x180 || method == 0x184))) {
             if (!nv4_graph_bind_dma(d, subchannel, method, data))
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
@@ -446,7 +458,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
-                   !(class_id == 0x4a && nv4_graph_gdi_format(d, subchannel, method, data))) {
+                   !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
                       class_id, channel, subchannel, method, data);

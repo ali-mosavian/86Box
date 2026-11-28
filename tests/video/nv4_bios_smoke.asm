@@ -18,6 +18,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_GDI_SETUP
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_2D_SETUP
+%define TEST_GRAPH_STAGE 1
 %endif
 
 %macro checkpoint 1
@@ -839,5 +841,74 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400708], 1
     jne fail
+    ret
+%endif
+
+%ifdef TEST_2D_SETUP
+%if TEST_2D_SETUP == 0x5c
+    %define CLIP_METHOD 0x184
+    %define COLOR_METHOD 0x300
+    %define COLOR_FORMAT 0x900
+%elif TEST_2D_SETUP == 0x60
+    %define CLIP_METHOD 0x18c
+    %define COLOR_METHOD 0x3e8
+    %define COLOR_FORMAT 0x600
+%elif TEST_2D_SETUP == 0x61
+    %define CLIP_METHOD 0x188
+    %define COLOR_METHOD 0x300
+    %define COLOR_FORMAT 0x600
+%endif
+graphics_stage:
+    checkpoint 'r'
+    call flat_pci_bars
+    lea edi, [esi+0x710000]
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:edi+0xc8], 0x900b
+    mov dword [fs:edi+0xcc], 0x80011478
+    mov dword [fs:edi+0xf8], 0x900d
+    mov dword [fs:edi+0xfc], 0x8001147a
+    mov dword [fs:edi+0x4780], TEST_2D_SETUP
+    mov dword [fs:edi+0x47a0], 0x19
+    mov dword [0x9000], 0x0004c000
+    mov dword [0x9004], 0x900b
+    mov dword [0x9008], 0x0004c000 | CLIP_METHOD
+    mov dword [0x900c], 0x900d
+    mov dword [0x9010], 0x0004c000 | COLOR_METHOD
+    mov dword [0x9014], 2
+%if TEST_2D_SETUP == 0x60
+    mov dword [fs:edi+0xd0], 0x9008
+    mov dword [fs:edi+0xd4], 0x8000146f
+    mov dword [fs:edi+0x46f0], 0x3002
+    mov dword [0x9018], 0x0004c184
+    mov dword [0x901c], 0x9008
+    mov dword [0x9020], 0x0004c3e0
+    mov dword [0x9024], 1
+%endif
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 24
+    cmp dword [fs:esi+0x400108], 0x40
+    jne fail
+    cmp dword [fs:esi+0x400704], 0xc000 | CLIP_METHOD
+    jne fail
+    mov dword [fs:esi+0x400100], 1
+    mov dword [fs:esi+0x400720], 1
+    cmp word [fs:edi+0x70], 12
+    jne fail
+    cmp dword [fs:esi+0x400164], COLOR_FORMAT
+    jne fail
+%if TEST_2D_SETUP == 0x60
+    mov dword [fs:esi+0x800040], 32
+    cmp word [fs:esi+0x400168], 0x146f
+    jne fail
+    mov dword [fs:esi+0x800040], 40
+    cmp dword [fs:esi+0x400108], 0x40
+    jne fail
+    cmp dword [fs:esi+0x400704], 0xc3e0
+    jne fail
+%endif
     ret
 %endif

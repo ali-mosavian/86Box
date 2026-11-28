@@ -12,6 +12,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/headless"))
 from hl86 import Client, Error
 
+SETUP_CLASSES = {"line": 0x5C, "indexed-upload": 0x60, "upload": 0x61}
+
 ROM_SHA256 = "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"
 STAGES = {
     "P": "PCI identity",
@@ -29,6 +31,7 @@ STAGES = {
     "L": "BAR1 writes visible through PRAMIN",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
+    "r": "NV4 2D upload or line boot methods",
     "k": "class 4A GDI font DMA, color and bitmap formats",
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
     "O": "PGRAPH current and cached instance registers are 16-bit",
@@ -52,6 +55,7 @@ def main():
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
+    probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
@@ -87,6 +91,8 @@ def main():
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
                 defines.append("-DTEST_CACHE_METHOD=1")
+        elif args.setup_2d:
+            defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
             defines = ["-DTEST_GDI_SETUP=1"]
         elif args.graph_software:
@@ -191,6 +197,8 @@ fdd_02_type = none
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
+        elif args.setup_2d:
+            print(f"PASS: NV4 {args.setup_2d} patches trap and the format executes")
         elif args.gdi_setup:
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
         elif args.graph_software:
