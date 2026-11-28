@@ -448,6 +448,9 @@ void GuiEngine::write(unsigned int reg, uint32_t value, uint32_t byte_mask)
             hostData(value >> shift, bits);
         return;
     }
+    /* RRG-G02700 5-33: another engine register ends an operation still owed host data, with garbage pixels */
+    if(op_ != Op::None && run_.source_host)
+        runToEnd();
 
     const uint32_t merged = (read(reg) & ~byte_mask) | (value & byte_mask);
     const bool     top    = (byte_mask & 0xFF000000u) != 0;

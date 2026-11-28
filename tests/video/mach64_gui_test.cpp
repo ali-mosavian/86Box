@@ -2,7 +2,8 @@
    deferred 3D drawing into video memory first, a whole-surface GPU read back and upload per fill, every frame. A
    fill now goes to the renderer, and memory changes only through it; fills it cannot take keep the old order.
    Lines coloured by the 3D unit (NFS3's map) drew black on the CPU after the same full sync, and ran its races at
-   0.69x; they are now shaded by the 3D unit like rectangles and trapezoids. */
+   0.69x; they are now shaded by the 3D unit like rectangles and trapezoids. A host-data operation short of its
+   data stayed busy through later register writes, where the RRG has it finish, so idle waits hung. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -138,6 +139,25 @@ test_line_from_the_3d_unit_is_shaded_by_it(void)
     assert(g.e.read(DST_Y_X) == ((4u << 16) | 2u)); /* rests on the last pixel */
 }
 
+void
+test_register_write_ends_a_starved_host_blit(void)
+{
+    Gui g;
+    for (unsigned x = 0; x < 8; x++)
+        g.vram[x] = 0xEE;
+    g.e.write(DP_SRC, SRC_HOST_DATA << 8);
+    g.fill(0, 0, 4, 1);
+    g.e.write(HOST_DATA0, 0x2211, 0xFFFF); /* two of the four pixels */
+    assert(g.e.read(GUI_STAT) & GUI_ACTIVE);
+
+    g.e.write(DP_FRGD_CLR, 0);
+    assert(!(g.e.read(GUI_STAT) & GUI_ACTIVE));
+    assert(g.vram[0] == 0x11 && g.vram[1] == 0x22);
+    const std::vector<uint8_t> after = g.row(0, 8);
+    g.e.write(HOST_DATA0, 0x44332211); /* expected by nothing */
+    assert(g.row(0, 8) == after);
+}
+
 } // namespace
 
 int
@@ -147,6 +167,7 @@ main(void)
     test_declined_fill_synchronizes_first();
     test_masked_fill_reads_memory_after_synchronizing();
     test_line_from_the_3d_unit_is_shaded_by_it();
+    test_register_write_ends_a_starved_host_blit();
     printf("all checks passed\n");
     return 0;
 }
