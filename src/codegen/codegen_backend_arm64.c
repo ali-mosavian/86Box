@@ -82,6 +82,8 @@ codegen_link_slot_t codegen_link_slots[BLOCK_SIZE][CODEGEN_LINK_SLOTS];
 #    endif
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
 static void *codegen_link_rout;
+/*The link routine for an exit whose target is computed: the cache first*/
+static void *codegen_link_dyn_rout;
 /*The block epilogue that returns X0 as it is*/
 static void *codegen_link_miss_rout;
 /*Exits emitted so far for the block being compiled; each gets its own slot*/
@@ -2331,6 +2333,22 @@ _Static_assert(offsetof(codegen_link_slot_t, set) == 86 && offsetof(codegen_link
   The new slot record is stored in pairs where the routine loads pairs, so
   each of the routine's loads reads from one store.*/
 _Static_assert(sizeof(codegen_link_slot_t) == 104, "a cache record's offset is its number times 13 times 8");
+/*X1 = the cache's record for W2 = cs + pc, X15 = its entry, and the flags of
+  its key against X4 = pc | cs << 32*/
+static void
+link_cache_lookup(codeblock_t *block)
+{
+    host_arm64_ADD_REG_LSR(block, REG_W3, REG_W2, REG_W2, 10);
+    host_arm64_AND_IMM(block, REG_W3, REG_W3, CODEGEN_LINK_CACHE - 1);
+    host_arm64_ADD_REG(block, REG_W6, REG_W3, REG_W3, 1);
+    host_arm64_ADD_REG(block, REG_W3, REG_W3, REG_W6, 2);
+    host_arm64_MOV_REG(block, REG_W3, REG_W3, 3);
+    link_addr_exact(block, REG_X5, codegen_link_cache);
+    host_arm64_ADDX_REG_UXTW(block, REG_X1, REG_X5, REG_W3);
+    host_arm64_LDP_IMM_X(block, REG_X6, REG_X15, REG_X1, LINK_SLOT(exit_pc));
+    host_arm64_CMPX_REG(block, REG_X6, REG_X4);
+}
+
 static void
 build_link_set_routine(codeblock_t *block)
 {
@@ -2339,6 +2357,7 @@ build_link_set_routine(codeblock_t *block)
     uint32_t                *no_set;
     uint32_t                *no_entry;
     uint32_t                *cache_miss;
+    uint32_t                *dyn_miss;
     uint8_t                 *cache;
     uint8_t                 *miss_dest;
     uint8_t                 *rout;
@@ -2427,20 +2446,25 @@ build_link_set_routine(codeblock_t *block)
     /*No set, or the key is not in it: the cache's record for W2 = cs + pc,
       used where it lies. X1 = it, X15 = its entry*/
     cache = &block_write_data[block_pos];
-    host_arm64_ADD_REG_LSR(block, REG_W3, REG_W2, REG_W2, 10);
-    host_arm64_AND_IMM(block, REG_W3, REG_W3, CODEGEN_LINK_CACHE - 1);
-    host_arm64_ADD_REG(block, REG_W6, REG_W3, REG_W3, 1);
-    host_arm64_ADD_REG(block, REG_W3, REG_W3, REG_W6, 2);
-    host_arm64_MOV_REG(block, REG_W3, REG_W3, 3);
-    link_addr_exact(block, REG_X5, codegen_link_cache);
-    host_arm64_ADDX_REG_UXTW(block, REG_X1, REG_X5, REG_W3);
-    host_arm64_LDP_IMM_X(block, REG_X6, REG_X15, REG_X1, LINK_SLOT(exit_pc));
-    host_arm64_CMPX_REG(block, REG_X6, REG_X4);
+    link_cache_lookup(block);
     cache_miss = host_arm64_BNE_SHORT_(block);
     host_arm64_B(block, link_set_return);
 
     miss_dest = &block_write_data[block_pos];
     host_arm64_B(block, codegen_link_miss_rout);
+
+    /*An exit whose target is computed (codegen_exit_dynamic): the cache's
+      record for cs + pc first, then the slot and its set. X0 = the slot*/
+    codegen_link_dyn_rout = &block_write_data[block_pos];
+    host_arm64_LDR_IMM_W(block, REG_W2, REG_CPUSTATE, rep_state_offset(&cpu_state.pc));
+    host_arm64_LDR_IMM_W(block, REG_W3, REG_CPUSTATE, rep_state_offset(&cpu_state.seg_cs.base));
+    host_arm64_ORRX_REG(block, REG_X4, REG_X2, REG_X3, 32);
+    host_arm64_ADD_REG(block, REG_W2, REG_W2, REG_W3, 0);
+    link_cache_lookup(block);
+    dyn_miss = host_arm64_BNE_SHORT_(block);
+    host_arm64_B(block, link_set_return);
+    host_arm64_short_branch_set_offset(dyn_miss, &block_write_data[block_pos]);
+    host_arm64_B(block, codegen_link_rout);
 
     if (link_pool_nr)
         link_pool_emit();
@@ -2715,8 +2739,8 @@ codegen_backend_prologue(codeblock_t *block)
   a miss. Each exit has a slot of its own, so the block's end and its taken
   branches do not take turns filling the same one; a block with more exits
   than slots shares them from the first again.*/
-void
-codegen_link_exit(codeblock_t *block)
+static void
+codegen_link_exit_to(codeblock_t *block, void *rout)
 {
     codegen_link_slot_t *slot = &codegen_link_slots[get_block_nr(block)][link_site++ % CODEGEN_LINK_SLOTS];
 
@@ -2728,8 +2752,13 @@ codegen_link_exit(codeblock_t *block)
         host_arm64_MOVX_IMM(block, REG_X0, (uint64_t) (uintptr_t) slot);
     /*The routine returns on a hit with X15 = the entry: each exit jumps from
       a branch of its own, which the host predicts by that exit's targets*/
-    host_arm64_call(block, codegen_link_rout);
+    host_arm64_call(block, rout);
     host_arm64_BR(block, REG_X15);
+}
+void
+codegen_link_exit(codeblock_t *block)
+{
+    codegen_link_exit_to(block, codegen_link_rout);
 }
 #    endif
 
@@ -2738,7 +2767,7 @@ codegen_backend_epilogue(codeblock_t *block)
 {
 #    ifdef CODEGEN_BACKEND_HAS_BLOCK_LINK
     if (codegen_block_link) {
-        codegen_link_exit(block);
+        codegen_link_exit_to(block, codegen_exit_dynamic ? codegen_link_dyn_rout : codegen_link_rout);
         codegen_lazy_stubs_emit(block);
         codegen_allocator_written(block_write_data, block_pos);
         codegen_allocator_clean_blocks(block->head_mem_block);

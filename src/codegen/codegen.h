@@ -610,6 +610,10 @@ extern uint32_t codegen_follow_end;
   no loop in it is unrolled: the copies' timing would start from the wrong
   block.*/
 extern int codegen_followed;
+/*The block ends at an indirect near JMP, whose target is computed. A
+  switch's jump has more targets than an exit's slot and set hold; an
+  indirect CALL or a RET mostly has few*/
+extern int codegen_exit_dynamic;
 void codegen_get_instruction_entered(int ins, int *fpu_entered, int *fpu_es_check, int *mmx_entered);
 void codegen_get_instruction_tags(int ins, uint8_t *tag_valid, uint8_t *tag_empty);
 void codegen_set_loop_start(struct ir_data_t *ir, int first_instruction);

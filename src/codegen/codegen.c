@@ -65,6 +65,7 @@ codegen_compiled_at(uint32_t pc, int nr)
 uint32_t codegen_follow_dest;
 uint32_t codegen_follow_end;
 int      codegen_followed;
+int      codegen_exit_dynamic;
 
 void
 codegen_jump_follow(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr)

@@ -1581,8 +1581,9 @@ codegen_block_start_recompile(codeblock_t *block)
 
     codegen_block_cycles = 0;
     codegen_timing_block_start();
-    codegen_followed    = 0;
-    codegen_follow_dest = 0;
+    codegen_followed     = 0;
+    codegen_follow_dest  = 0;
+    codegen_exit_dynamic = 0;
 
     recomp_page = block->phys & ~0xfff;
 
