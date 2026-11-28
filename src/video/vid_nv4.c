@@ -580,6 +580,28 @@ nv4_graph_surface3d_format(nv4_graph_t *graph, uint32_t data)
     return 1;
 }
 
+static int
+nv4_graph_texture_context(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
+{
+    const unsigned object = instance << 4;
+    const uint32_t flags = nv4_ramin_readl(d, object);
+    const unsigned class_id = flags & 0xfff;
+    if (method != 0x18c) {
+        if (class_id != 0x30 &&
+            ((flags & 0x0ff00000) || (nv4_ramin_readl(d, object + 4) & 0xff) != 0xff))
+            return 0;
+        return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
+    }
+    if (class_id != 0x53 && class_id != 0x30)
+        return 0;
+    uint32_t *context = &d->graph.context[0][subchannel];
+    *context &= ~0x02000000u;
+    if (class_id == 0x53)
+        *context |= 0x02000000u;
+    nv4_graph_write_object(d, subchannel, 0);
+    return 1;
+}
+
 static uint16_t
 nv4_graph_pattern_pixel(const nv4_graph_t *graph, unsigned x, unsigned y)
 {
@@ -1079,7 +1101,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             }
         } else if (method == 0x180 &&
                    (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
-                    class_id == 0x42 || class_id == 0x4a || class_id == 0x53 || class_id == 0x5e ||
+                    class_id == 0x42 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
+                    class_id == 0x54 || class_id == 0x55 || class_id == 0x5e ||
                     class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
@@ -1096,12 +1119,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (class_id == 0x38 && method == 0x18c) {
             if (!nv4_graph_bind_surface(d, 4, 3, data))
                 return 0;
+        } else if (class_id == 0x52 && method == 0x184) {
+            if (!nv4_graph_bind_surface(d, 5, 0, data))
+                return 0;
         } else if (class_id == 0x53 && (method == 0x184 || method == 0x188)) {
             const unsigned surface = method == 0x184 ? 2 : 3;
             if (!nv4_graph_bind_surface(d, surface, 0, data))
                 return 0;
         } else if (class_id == 0x53 && method == 0x300) {
             if (!nv4_graph_surface3d_format(graph, data))
+                return 0;
+        } else if ((class_id == 0x54 || class_id == 0x55) &&
+                   (method == 0x184 || method == 0x188 || method == 0x18c)) {
+            if (!nv4_graph_texture_context(d, subchannel, method, data))
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);

@@ -1455,6 +1455,10 @@ graphics_stage:
     checkpoint 's'
 %elifdef TEST_SURFACE3D_FORMAT
     checkpoint 'z'
+%elifdef TEST_TEXTURED_DMA
+    checkpoint '3'
+%elifdef TEST_SWIZZLED_DMA
+    checkpoint '2'
 %elifdef TEST_SURFACE2D_NOTIFY
     checkpoint 'u'
 %else
@@ -1495,6 +1499,29 @@ graphics_stage:
     mov dword [fs:esi+0x714648], 0x4003
 %elifdef TEST_SURFACE3D_FORMAT
     mov dword [fs:esi+0x7147c0], 0x53
+%elifdef TEST_TEXTURED_DMA
+    mov dword [fs:esi+0x7147c0], 0x54
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001464
+    mov dword [fs:esi+0x7119a8], 0x1237
+    mov dword [fs:esi+0x7119ac], 0x82011465
+    mov dword [fs:esi+0x7119d0], 0x1238
+    mov dword [fs:esi+0x7119d4], 0x82011466
+    mov dword [fs:esi+0x714630], 0x3002
+    mov dword [fs:esi+0x714634], 0xff
+    mov dword [fs:esi+0x714640], 0x303d
+    mov dword [fs:esi+0x714644], 0xffff
+    mov dword [fs:esi+0x714650], 0x53
+    mov dword [fs:esi+0x714660], 0x30
+%elifdef TEST_SWIZZLED_DMA
+    mov dword [fs:esi+0x7147c0], 0x52
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0x7fff
+    mov dword [fs:esi+0x714638], 0x2003
 %elifdef TEST_SURFACE2D_NOTIFY
     mov dword [fs:esi+0x7147c0], 0x42
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1559,6 +1586,29 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x40069c], 0x06040000
     jne fail
+%elifdef TEST_TEXTURED_DMA
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x824188], 0x1236
+    mov dword [fs:esi+0x82418c], 0x1237
+    cmp dword [fs:esi+0x400168], 0x14641463
+    jne fail
+    cmp dword [fs:esi+0x7147c0], 0x02000054
+    jne fail
+    mov dword [fs:esi+0x82418c], 0x1238
+    cmp dword [fs:esi+0x400160], 0x54
+    jne fail
+%elifdef TEST_SWIZZLED_DMA
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+    cmp dword [fs:esi+0x40066c], 0x2000
+    jne fail
+    cmp dword [fs:esi+0x400698], 0x7fff
+    jne fail
+    test byte [fs:esi+0x400710], 0x20
+    jz fail
 %elifdef TEST_SURFACE2D_NOTIFY
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
