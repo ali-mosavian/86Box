@@ -4,7 +4,7 @@ if(BUILD_TESTING)
     target_link_libraries(x87_f2xm1_tests PRIVATE softfloat3e)
     add_test(NAME x87_f2xm1_tests COMMAND x87_f2xm1_tests)
 
-    add_executable(codegen_bp_tests codegen_bp_test.cpp ${PROJECT_SOURCE_DIR}/src/codegen/codegen_bp.c)
+    add_executable(codegen_bp_tests codegen_bp_test.cpp codegen_bp_test_access.c)
     target_include_directories(codegen_bp_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
