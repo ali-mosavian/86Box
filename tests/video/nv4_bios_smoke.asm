@@ -24,10 +24,17 @@ org 0x7c00
 %define TEST_FLAT_PCI 1
 %elifdef TEST_FIFO
     call test_fifo
+%define OMIT_PARTITION 1
+%define TEST_FLAT_PCI 1
+%define TEST_FIFO_SETUP 1
+%elifdef TEST_RAMFC
+    call test_ramfc
+%define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
 %elifdef TEST_CACHE_ERROR
     call test_cache_error
+%define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
 %elifndef TEST_PTIMER
@@ -296,6 +303,31 @@ test_fifo:
     ret
 %endif
 
+%ifdef TEST_RAMFC
+test_ramfc:
+    checkpoint 'Y'
+    call flat_pci_bars
+    xor eax, eax
+    mov [0x9000], eax
+    call fifo_enable
+    mov dword [fs:esi+0x2214], 0x140
+    mov dword [fs:esi+0x714008], 0x1781
+    mov dword [fs:edi+4], 15
+    mov dword [fs:edi+0x20], 0
+    mov dword [fs:esi+0x800040], 4
+    cmp dword [fs:esi+0x714000], 4
+    jne fail
+    cmp dword [fs:esi+0x800044], 0
+    jne fail
+
+    mov dword [fs:esi+0x2500], 1
+    cmp dword [fs:esi+0x800044], 4
+    jne fail
+    cmp dword [fs:edi+4], 0x100
+    jne fail
+    ret
+%endif
+
 %ifdef TEST_CACHE_ERROR
 test_cache_error:
 %ifndef TEST_CACHE_METHOD
@@ -439,7 +471,7 @@ fail:
     jmp stop
 
 stage: db '?'
-%ifndef TEST_CACHE_ERROR
+%ifndef OMIT_PARTITION
 times 446-($-$$) db 0
 ; One active partition so the system BIOS treats the image as bootable media.
 db 0x80, 1, 1, 0, 0x06, 15, 63, 15
