@@ -16,6 +16,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_GRAPH_SOFTWARE
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_VBLANK_IRQ
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_GDI_SETUP
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_2D_SETUP
@@ -1346,6 +1348,35 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %endif
+    ret
+%endif
+
+
+%ifdef TEST_VBLANK_IRQ
+graphics_stage:
+    checkpoint 'y'
+    call flat_pci_bars
+    mov dword [fs:esi+0x200], 0x01000000
+    mov dword [fs:esi+0x600140], 0
+    mov dword [fs:esi+0x600100], 1
+    mov ecx, 0x200000
+.wait_vblank:
+    test byte [fs:esi+0x600100], 1
+    jnz .pending
+    dec ecx
+    jnz .wait_vblank
+    jmp fail
+.pending:
+    test dword [fs:esi+0x100], 0x01000000
+    jnz fail
+    mov dword [fs:esi+0x600140], 1
+    test dword [fs:esi+0x100], 0x01000000
+    jz fail
+    mov dword [fs:esi+0x600100], 1
+    test dword [fs:esi+0x100], 0x01000000
+    jnz fail
+    test byte [fs:esi+0x600100], 1
+    jnz fail
     ret
 %endif
 

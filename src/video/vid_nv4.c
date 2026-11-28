@@ -41,6 +41,7 @@
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
 #define NV4_PTIMER_ENABLE 0x10000u
+#define NV4_PCRTC_ENABLE 0x01000000u
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 
 typedef struct {
@@ -94,6 +95,7 @@ typedef struct {
     uint32_t shadow_control, strap, fb_config[2];
     uint32_t pll[4];
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
+    uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -156,7 +158,8 @@ nv4_pmc_intr(const nv4_t *d)
 {
     const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
     const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
-    return fifo | graph;
+    const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
+    return fifo | graph | crtc;
 }
 
 static void
@@ -1491,6 +1494,8 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
         case 0x101000: return d->strap;
+        case 0x600100: return d->pcrtc_intr;
+        case 0x600140: return d->pcrtc_intr_enable;
         default: return 0;
     }
 }
@@ -1553,6 +1558,14 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x100200: d->fb_config[0] = value; break;
         case 0x100204: d->fb_config[1] = value; break;
         case 0x101000: d->strap = value; break;
+        case 0x600100:
+            d->pcrtc_intr &= ~value;
+            nv4_update_irq(d);
+            break;
+        case 0x600140:
+            d->pcrtc_intr_enable = value & 1;
+            nv4_update_irq(d);
+            break;
         default: break;
     }
 }
@@ -1582,6 +1595,16 @@ nv4_read_register(nv4_t *d, uint32_t addr)
         d->trace_reads++;
     }
     return value >> ((addr & 3) * 8);
+}
+
+static void
+nv4_vblank(svga_t *s)
+{
+    nv4_t *d = s->priv;
+    if ((d->pmc_enable & NV4_PCRTC_ENABLE) && !d->pcrtc_intr) {
+        d->pcrtc_intr = 1;
+        nv4_update_irq(d);
+    }
 }
 
 static void
@@ -1815,6 +1838,7 @@ nv4_init(const device_t *info)
     d->ddc_gpio = i2c_gpio_init("ddc_nv4");
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     svga_init(info, &d->svga, d, NV4_APERTURE_SIZE, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
+    d->svga.vblank_start = nv4_vblank;
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);

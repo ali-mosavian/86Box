@@ -39,6 +39,7 @@ STAGES = {
     "a": "class 44 expands packed RGB565 color pattern entries",
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
     "x": "class 5F applies ROP 66 to a clipped overlapping blit",
+    "y": "PCRTC latches vblank and signals the PMC interrupt summary",
     "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
     "g": "class 4A GDI E uses a pattern as the masked background",
     "e": "class 4A GDI E applies a two-color monochrome mask with ROP 88",
@@ -87,6 +88,7 @@ def main():
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
+    probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
@@ -155,6 +157,8 @@ def main():
             defines = ["-DTEST_GDI_SETUP=1"]
         elif args.graph_software:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
+        elif args.vblank_irq:
+            defines = ["-DTEST_VBLANK_IRQ=1"]
         elif args.ctx_instance:
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
@@ -291,6 +295,8 @@ fdd_02_type = none
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
+        elif args.vblank_irq:
+            print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
         elif args.ctx_instance:
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
         elif args.pattern:
