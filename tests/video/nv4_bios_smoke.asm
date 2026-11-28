@@ -32,6 +32,11 @@ org 0x7c00
 %define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
+%elifdef TEST_GRAPH_CONTEXT
+    call test_graph_context
+%define OMIT_PARTITION 1
+%define TEST_FLAT_PCI 1
+%define TEST_FIFO_SETUP 1
 %elifdef TEST_CACHE_ERROR
     call test_cache_error
 %define OMIT_PARTITION 1
@@ -363,6 +368,36 @@ test_cache_error:
     mov dword [fs:esi+0x2100], 1
     test dword [fs:esi+0x100], 0x100
     jnz fail
+    ret
+%endif
+
+%ifdef TEST_GRAPH_CONTEXT
+test_graph_context:
+    checkpoint 'G'
+    call flat_pci_bars
+    mov dword [0x9000], 0x00042000
+    mov dword [0x9004], 0x900a
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100c0], 0x900a
+    mov dword [fs:esi+0x7100c4], 0x80011477
+    mov dword [fs:esi+0x714770], 0x42
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x0200], 0x1100
+    lea ebx, [esi+0x400174]
+    mov dword [fs:ebx], 0x0f000000
+    mov [fs:esi+0x400720], eax
+    mov dword [fs:esi+0x800040], 8
+    test word [fs:ebx-0x74], 0x1000
+    jz fail
+    mov dword [fs:ebx], 0
+    mov dword [fs:ebx-4], 0x10010000
+    mov dword [fs:ebx-0x74], 0x1000
+    mov dword [fs:esi+0x400720], 1
+    cmp word [fs:ebx+0x10], 0x42
+    jne fail
+    cmp word [fs:edi+0x70], 4
+    jne fail
     ret
 %endif
 

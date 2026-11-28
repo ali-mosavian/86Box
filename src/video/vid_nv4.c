@@ -33,6 +33,8 @@
 #define NV4_PFIFO_DMA_ERROR 0x1000u
 #define NV4_PFIFO_DMA_PTE 0x10000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
+#define NV4_PGRAPH_ENABLE 0x1000u
+#define NV4_PGRAPH_CONTEXT_SWITCH 0x1000u
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 
@@ -45,6 +47,12 @@ typedef struct {
         uint32_t method, data;
     } cache[NV4_PFIFO_CACHE_ENTRIES];
 } nv4_fifo_t;
+
+typedef struct {
+    uint32_t intr, intr_enable, ctx_control, ctx_user, access;
+    uint32_t trap_addr, trap_data;
+    uint32_t current[4], context[4][8];
+} nv4_graph_t;
 
 typedef struct {
     svga_t svga;
@@ -65,6 +73,7 @@ typedef struct {
     unsigned trace_reads;
     void *ddc_gpio, *ddc;
     nv4_fifo_t fifo;
+    nv4_graph_t graph;
 } nv4_t;
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
@@ -115,7 +124,9 @@ nv4_ramin_readl(const nv4_t *d, uint32_t offset)
 static uint32_t
 nv4_pmc_intr(const nv4_t *d)
 {
-    return (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
+    const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
+    const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
+    return fifo | graph;
 }
 
 static void
@@ -149,13 +160,45 @@ nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
     return 0;
 }
 
-static void
+static int
+nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (!(d->pmc_enable & NV4_PGRAPH_ENABLE) || !graph->access || graph->intr)
+        return 0;
+
+    const unsigned subchannel = (entry >> 13) & 7;
+    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & 15) != channel) {
+        graph->trap_addr = (channel << 24) | (entry & 0xfffc);
+        graph->trap_data = data;
+        graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
+        graph->access = 0;
+        if (d->trace)
+            pclog("NV4 PGRAPH CONTEXT SWITCH addr=%08x data=%08x\n", graph->trap_addr, data);
+        return 0;
+    }
+
+    if (entry & 0x1ffc)
+        return 0; // Drawing and per-class method execution follow object binding.
+
+    const uint32_t instance = (data & 0xffff) << 4;
+    graph->context[0][subchannel] = nv4_ramin_readl(d, instance) & 0x0303f0ff;
+    graph->context[1][subchannel] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
+    graph->context[2][subchannel] = nv4_ramin_readl(d, instance + 8);
+    graph->context[3][subchannel] = data & 0xffff;
+    for (unsigned field = 0; field < 4; field++)
+        graph->current[field] = graph->context[field][subchannel];
+    graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
+    return 1;
+}
+
+static int
 nv4_fifo_pull(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
     if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(fifo->pull0 & 1) ||
         (fifo->intr & NV4_PFIFO_CACHE_ERROR) || fifo->get == fifo->put)
-        return;
+        return 0;
 
     const uint32_t entry = fifo->cache[fifo->get].method;
     const unsigned method = entry & 0x1ffc;
@@ -170,14 +213,21 @@ nv4_fifo_pull(nv4_t *d)
         engine = (context >> 16) & 3;
 
     const int missing = has_handle && !context;
-    if (!missing && engine)
-        return; // PGRAPH consumption is not implemented yet.
+    if (!missing && engine) {
+        const uint32_t data = has_handle ? context & 0xffff : fifo->cache[fifo->get].data;
+        if (engine != 1 || !nv4_graph_method(d, channel, entry, data))
+            return 0;
+        fifo->engines = (fifo->engines & ~(0xfu << subch_shift)) | (engine << subch_shift);
+        fifo->get = (fifo->get + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+        return 1;
+    }
 
     fifo->pull0 = missing ? 0x10 : 0x100;
     fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
     fifo->intr |= NV4_PFIFO_CACHE_ERROR;
     if (d->trace)
         pclog("NV4 CACHE1 TRAP method=%04x context=%08x\n", entry, context);
+    return 0;
 }
 
 static void
@@ -299,7 +349,8 @@ nv4_fifo_service(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
     nv4_fifo_pump(d);
-    nv4_fifo_pull(d);
+    while (nv4_fifo_pull(d))
+        nv4_fifo_pump(d);
 
     const unsigned active = fifo->push1 & 15;
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
@@ -317,7 +368,8 @@ nv4_fifo_service(nv4_t *d)
                 channel = (channel + 1) & 15;
             nv4_fifo_switch(d, channel);
             nv4_fifo_pump(d);
-            nv4_fifo_pull(d);
+            while (nv4_fifo_pull(d))
+                nv4_fifo_pump(d);
             if (fifo->dma_get == fifo->dma_put)
                 fifo->pending &= ~(1u << channel);
         }
@@ -396,6 +448,48 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
     nv4_fifo_service(d);
 }
 
+static uint32_t
+nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
+{
+    if (addr >= 0x180 && addr < 0x200)
+        return graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7];
+    if (addr >= 0x160 && addr <= 0x16c)
+        return graph->current[(addr - 0x160) >> 2];
+    switch (addr) {
+        case 0x100: return graph->intr;
+        case 0x140: return graph->intr_enable;
+        case 0x170: return graph->ctx_control;
+        case 0x174: return graph->ctx_user;
+        case 0x704: return graph->trap_addr;
+        case 0x708: return graph->trap_data;
+        case 0x720: return graph->access;
+        default: return 0;
+    }
+}
+
+static void
+nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (addr >= 0x180 && addr < 0x200) {
+        graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7] = value;
+        return;
+    }
+    if (addr >= 0x160 && addr <= 0x16c) {
+        graph->current[(addr - 0x160) >> 2] = value;
+        return;
+    }
+    switch (addr) {
+        case 0x100: graph->intr &= ~value; break;
+        case 0x140: graph->intr_enable = value & 0x00011311; break;
+        case 0x170: graph->ctx_control = value & 0x11010103; break;
+        case 0x174: graph->ctx_user = value & 0x0f00e000; break;
+        case 0x720: graph->access = value & 1; break;
+        default: return;
+    }
+    nv4_fifo_service(d);
+}
+
 static double
 nv4_pll_frequency(uint32_t coefficients)
 {
@@ -428,6 +522,8 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
             data |= (uint32_t) nv4_pci_read(0, addr - 0x1800 + i, 1, d) << (i * 8);
         return data;
     }
+    if (addr >= 0x400000 && addr < 0x401000)
+        return nv4_graph_read(&d->graph, addr - 0x400000);
     if (addr >= 0x2000 && addr < 0x4000)
         return nv4_fifo_read(d, addr);
     if (addr >= 0x800000 && addr < 0x900000 && (addr & 0xffff) == 0x44) {
@@ -467,6 +563,10 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
         nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+        return;
+    }
+    if (addr >= 0x400000 && addr < 0x401000) {
+        nv4_graph_write(d, addr - 0x400000, value);
         return;
     }
     if (addr >= 0x2000 && addr < 0x4000) {
