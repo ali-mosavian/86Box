@@ -63,6 +63,8 @@ typedef struct {
     uint32_t solid_color, rectangle_position;
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
+    uint32_t mono_color, mono_position, mono_size;
+    unsigned mono_bit;
     unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
@@ -453,6 +455,59 @@ nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
     }
 }
 
+static void
+nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t color)
+{
+    const nv4_graph_t *graph = &d->graph;
+    const unsigned pitch = graph->surface_pitch[0];
+    if (x < 0 || y < 0 || x >= (int) (pitch / 2))
+        return;
+    const uint32_t offset = graph->surface_offset[0] + y * pitch + x * 2;
+    const uint32_t address = graph->surface_base[0] + offset;
+    if (offset >= graph->surface_limit[0] || address >= d->svga.vram_mask)
+        return;
+    nv4_vram_writeb(d, address, color);
+    nv4_vram_writeb(d, address + 1, color >> 8);
+}
+
+static int
+nv4_graph_copy_operation(uint32_t context_a, unsigned rop)
+{
+    const unsigned operation = (context_a >> 15) & 7;
+    return operation == 0 || operation == 3 || (operation == 1 && rop == 0xcc);
+}
+
+static int
+nv4_graph_gdi_mono(nv4_t *d, unsigned subchannel, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    const uint32_t context_a = graph->context[0][subchannel];
+    const uint32_t context_b = graph->context[1][subchannel];
+    const unsigned bit_order = context_b & 3;
+    if (!(context_a & 0x01000000) || ((context_b >> 8) & 0x3f) != 0xc ||
+        (bit_order != 1 && bit_order != 2) || (graph->surface_format & 0xf) != 5 ||
+        (graph->context_valid & 0x101) != 0x101 ||
+        !nv4_graph_copy_operation(context_a, graph->rop))
+        return 0;
+
+    const unsigned width = graph->mono_size & 0xffff;
+    const unsigned height = graph->mono_size >> 16;
+    const int left = (int16_t) graph->object_clip_min[0];
+    const int top = (int16_t) graph->object_clip_min[1];
+    const int right = (int32_t) (graph->object_clip_max[0] << 14) >> 14;
+    const int bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14;
+    for (unsigned bit = 0; bit < 32 && graph->mono_bit < width * height; bit++, graph->mono_bit++) {
+        const unsigned lane = bit_order == 1 ? bit ^ 7 : bit;
+        if (!(data & (1u << lane)))
+            continue;
+        const int x = (int16_t) graph->mono_position + (int) (graph->mono_bit % width);
+        const int y = (int16_t) (graph->mono_position >> 16) + (int) (graph->mono_bit / width);
+        if (x >= left && x < right && y >= top && y < bottom)
+            nv4_graph_write_565_pixel(d, x, y, graph->mono_color);
+    }
+    return 1;
+}
+
 static int
 nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -461,10 +516,31 @@ nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data
         graph->solid_color = data;
         return 1;
     }
-    if (method == 0x5f4 || method == 0x5f8) {
-        nv4_graph_object_clip(graph, data);
-        return 1;
+    switch (method) {
+        case 0x5f4:
+        case 0x5f8:
+        case 0x7ec:
+        case 0x7f0:
+        case 0xff4:
+        case 0xff8:
+            nv4_graph_object_clip(graph, data);
+            return 1;
+        case 0x7f4:
+        case 0xffc:
+            graph->mono_color = data;
+            return 1;
+        case 0x7f8:
+            graph->mono_size = data;
+            graph->mono_bit = 0;
+            return 1;
+        case 0x7fc:
+            graph->mono_position = data;
+            return 1;
+        default:
+            break;
     }
+    if (method >= 0x800 && method < 0xa00)
+        return nv4_graph_gdi_mono(d, subchannel, data);
     if (method >= 0x400 && method < 0x500) {
         if (method & 4) {
             const int x = (int16_t) (graph->rectangle_position >> 16);
@@ -514,21 +590,14 @@ nv4_graph_upload_pixel(nv4_t *d, uint32_t context_a, uint16_t color)
 
     const int x = (int16_t) graph->image_position + (int) column;
     const int y = (int16_t) (graph->image_position >> 16) + (int) row;
-    const unsigned pitch = graph->surface_pitch[0];
-    if (column >= (graph->image_out_size & 0xffff) || row >= (graph->image_out_size >> 16) ||
-        x < 0 || y < 0 || x >= (int) (pitch / 2))
+    if (column >= (graph->image_out_size & 0xffff) || row >= (graph->image_out_size >> 16))
         return;
     if ((context_a & 0x2000) &&
         (x < (int16_t) graph->clip_min[0] || y < (int16_t) graph->clip_min[1] ||
-         (unsigned) x >= graph->clip_max[0] || (unsigned) y >= graph->clip_max[1]))
+         (int32_t) (graph->clip_max[0] << 14) >> 14 <= x ||
+         (int32_t) (graph->clip_max[1] << 14) >> 14 <= y))
         return;
-
-    const uint32_t offset = graph->surface_offset[0] + y * pitch + x * 2;
-    const uint32_t address = graph->surface_base[0] + offset;
-    if (offset >= graph->surface_limit[0] || address >= d->svga.vram_mask)
-        return;
-    nv4_vram_writeb(d, address, color);
-    nv4_vram_writeb(d, address + 1, color >> 8);
+    nv4_graph_write_565_pixel(d, x, y, color);
 }
 
 static int
@@ -589,12 +658,11 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
             break;
     }
     const uint32_t context_a = graph->context[0][subchannel];
-    const unsigned operation = (context_a >> 15) & 7;
     const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
     if (!(context_a & 0x01000000) || (context_a & 0x1000) ||
         format != (indexed ? 0xe : 0xa) || (graph->surface_format & 0xf) != 5 ||
         (graph->context_valid & 0x101) != 0x101 ||
-        (operation != 0 && operation != 3 && !(operation == 1 && graph->rop == 0xcc)))
+        !nv4_graph_copy_operation(context_a, graph->rop))
         return 0;
 
     if (indexed)

@@ -28,6 +28,9 @@ org 0x7c00
 %elifdef TEST_CLIPPED_RECT
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
+%elifdef TEST_GDI_MONO
+%define TEST_GRAPH_STAGE 1
+%define TEST_DRAW_565 1
 %elifdef TEST_CPU_UPLOAD
 %define TEST_GRAPH_STAGE 1
 %define TEST_DRAW_565 1
@@ -960,6 +963,8 @@ graphics_stage:
     checkpoint 'l'
 %elifdef TEST_CLIPPED_RECT
     checkpoint 'b'
+%elifdef TEST_GDI_MONO
+    checkpoint 'm'
 %else
     checkpoint 'f'
 %endif
@@ -1034,6 +1039,16 @@ graphics_stage:
     mov dword [0x903c], 0x1234
     mov dword [0x9040], 0x00010001
     mov dword [0x9044], 0x00030004
+%elifdef TEST_GDI_MONO
+    mov dword [0x9030], 0x000c8ff4
+    mov dword [0x9034], 0x00000000
+    mov dword [0x9038], 0x00040004
+    mov dword [0x903c], 0x1234
+    mov dword [0x9040], 0x000887f8
+    mov dword [0x9044], 0x00020002
+    mov dword [0x9048], 0x00010001
+    mov dword [0x904c], 0x00048800
+    mov dword [0x9050], 0x00000090
 %else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
@@ -1071,6 +1086,16 @@ graphics_stage:
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a51234
+    jne fail
+    cmp dword [fs:edx+0x40], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a51234
+    jne fail
+%elifdef TEST_GDI_MONO
+    mov dword [fs:esi+0x800040], 84
+    cmp dword [fs:edx+0x20], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
