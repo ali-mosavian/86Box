@@ -14,6 +14,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_CTX_INSTANCE
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_GRAPH_SOFTWARE
+%define TEST_GRAPH_STAGE 1
 %endif
 
 %macro checkpoint 1
@@ -737,6 +739,57 @@ graphics_stage:
     jne fail
     mov dword [fs:esi+0x40016c], 0xffff1477
     cmp dword [fs:esi+0x40016c], 0x1477
+    jne fail
+    ret
+%endif
+
+%ifdef TEST_GRAPH_SOFTWARE
+graphics_stage:
+    checkpoint 'S'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x710010], 0x9010
+    mov dword [fs:esi+0x710014], 0x8001147d
+    mov dword [fs:esi+0x7100f8], 0x900d
+    mov dword [fs:esi+0x7100fc], 0x8001147a
+    mov dword [fs:esi+0x7147d0], 0x5f
+    mov dword [fs:esi+0x7147a0], 0x19
+    mov dword [0x9000], 0x0004a000
+    mov dword [0x9004], 0x9010
+    mov dword [0x9008], 0x0004a188
+    mov dword [0x900c], 0x900d
+    mov dword [0x9010], 0x0004a100
+    mov dword [0x9014], 0
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400170], 0x10010000
+    mov [fs:esi+0x400720], eax
+    mov [fs:esi+0x400140], eax
+    mov dword [fs:esi+0x800040], 24
+    cmp dword [fs:esi+0x400100], 1
+    jne fail
+    cmp dword [fs:esi+0x400104], 0x4000
+    jne fail
+    cmp dword [fs:esi+0x400108], 0x40
+    jne fail
+    cmp dword [fs:esi+0x400704], 0xa188
+    jne fail
+    cmp dword [fs:esi+0x400708], 0x147a
+    jne fail
+    cmp dword [fs:esi+0x40016c], 0x147d
+    jne fail
+    cmp word [fs:edi+0x70], 8
+    jne fail
+    test word [fs:esi+0x100], 0x1000
+    jz fail
+    mov dword [fs:esi+0x400100], 1
+    cmp dword [fs:esi+0x400108], 0
+    jne fail
+    cmp word [fs:edi+0x70], 8
+    jne fail
+    mov dword [fs:esi+0x400720], 1
+    cmp word [fs:edi+0x70], 12
     jne fail
     ret
 %endif

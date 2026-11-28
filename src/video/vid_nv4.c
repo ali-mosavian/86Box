@@ -34,7 +34,10 @@
 #define NV4_PFIFO_DMA_PTE 0x10000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
 #define NV4_PGRAPH_ENABLE 0x1000u
+#define NV4_PGRAPH_NOTIFY 1u
 #define NV4_PGRAPH_CONTEXT_SWITCH 0x1000u
+#define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
+#define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 
@@ -50,7 +53,7 @@ typedef struct {
 
 typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
-    uint32_t trap_addr, trap_data, notify;
+    uint32_t trap_addr, trap_data, notify, status, source;
     uint32_t current[4], context[4][8];
     uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
     uint32_t surface_format, context_valid;
@@ -386,7 +389,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16))
                     return 0;
                 if (graph->notify & 0x100000)
-                    graph->intr |= 1;
+                    graph->intr |= NV4_PGRAPH_NOTIFY;
                 graph->notify = 0;
             }
         } else if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
@@ -395,6 +398,16 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
         } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
             nv4_graph_set_clip(graph, method, data);
+        } else if (class_id == 0x5f && ((method >= 0x184 && method <= 0x19c) || method == 0x2fc)) {
+            // NV4 leaves the blit patch bindings and operation to the driver's PGRAPH ISR.
+            graph->trap_addr = (channel << 24) | (entry & 0xfffc);
+            graph->trap_data = data;
+            graph->status = NV4_PGRAPH_PROTECTION_FAULT;
+            graph->source = NV4_PGRAPH_ILLEGAL_METHOD;
+            graph->intr |= NV4_PGRAPH_NOTIFY;
+            graph->access = 0;
+            if (d->trace)
+                pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data))) {
             if (d->trace && !d->trace_method_blocked) {
@@ -677,6 +690,8 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         return graph->current[(addr - 0x160) >> 2];
     switch (addr) {
         case 0x100: return graph->intr;
+        case 0x104: return graph->status;
+        case 0x108: return graph->source;
         case 0x140: return graph->intr_enable;
         case 0x170: return graph->ctx_control;
         case 0x174: return graph->ctx_user;
@@ -723,7 +738,13 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
-        case 0x100: graph->intr &= ~value; break;
+        case 0x100:
+            graph->intr &= ~value;
+            if (value & NV4_PGRAPH_NOTIFY) {
+                graph->status = 0;
+                graph->source = 0;
+            }
+            break;
         case 0x140: graph->intr_enable = value & 0x00011311; break;
         case 0x170: graph->ctx_control = value & 0x11010103; break;
         case 0x174: graph->ctx_user = value & 0x0f00e000; break;

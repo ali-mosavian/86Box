@@ -29,6 +29,7 @@ STAGES = {
     "L": "BAR1 writes visible through PRAMIN",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
+    "S": "NV4 PGRAPH software-method trap and FIFO resume",
     "O": "PGRAPH current and cached instance registers are 16-bit",
     "E": "class 44 pattern formats, shape, select and colors",
     "W": "PGRAPH Notify then Nop retires a PCI DMA notifier",
@@ -50,6 +51,7 @@ def main():
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
+    probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
@@ -83,6 +85,8 @@ def main():
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
                 defines.append("-DTEST_CACHE_METHOD=1")
+        elif args.graph_software:
+            defines = ["-DTEST_GRAPH_SOFTWARE=1"]
         elif args.ctx_instance:
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
@@ -183,6 +187,8 @@ fdd_02_type = none
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
+        elif args.graph_software:
+            print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.ctx_instance:
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
         elif args.pattern:
