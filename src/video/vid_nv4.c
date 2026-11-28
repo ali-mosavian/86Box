@@ -710,12 +710,14 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint
         return 0;
 
     const uint32_t base = (pte & ~0xfffu) | (flags >> 20);
-    const unsigned bits = graph->index_format ? 8 : 4;
+    const unsigned bits = graph->index_format ? 4 : 8;
     const unsigned pixels = 32 / bits;
     const unsigned index_mask = (1u << bits) - 1;
     uint16_t colors[8];
     for (unsigned i = 0; i < pixels; i++) {
-        const unsigned index = (data >> (i * bits)) & index_mask;
+        // I4 consumes the high nibble of each little-endian byte first.
+        const unsigned shift = bits == 4 ? (i * 4) ^ 4 : i * 8;
+        const unsigned index = (data >> shift) & index_mask;
         const uint64_t offset = (uint64_t) graph->palette_offset + index * 4;
         const uint64_t address = base + offset;
         if (offset + 3 > limit || address + 3 > d->svga.vram_mask)

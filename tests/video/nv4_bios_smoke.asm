@@ -1077,12 +1077,12 @@ graphics_stage:
     mov dword [0x9048], 0x00048400
 %ifdef TEST_INDEX4
     checkpoint 'n'
-    mov dword [0x9034], 0
+    mov dword [0x9034], 1
     mov dword [0x9040], 0x00010008
     mov dword [0x9044], 0x00010008
-    mov dword [0x904c], 0x01230123
+    mov dword [0x904c], 0x10321032
 %else
-    mov dword [0x9034], 1
+    mov dword [0x9034], 0
     mov dword [0x9040], 0x00010004
     mov dword [0x9044], 0x00010004
     mov dword [0x904c], 0x00010203

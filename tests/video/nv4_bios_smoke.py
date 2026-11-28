@@ -252,7 +252,7 @@ fdd_02_type = none
         elif args.rop:
             print("PASS: class 43 programs the eight-bit raster operation")
         elif args.indexed_upload_4:
-            print("PASS: class 60 expands eight four-bit indexes in low-nibble-first order")
+            print("PASS: class 60 expands eight four-bit indexes in high-nibble-first order")
         elif args.indexed_upload:
             print("PASS: class 60 expands four indexes through the selected VRAM palette")
         elif args.cpu_upload:
