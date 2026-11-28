@@ -58,6 +58,7 @@ typedef struct {
     uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
+    uint32_t object_clip_min[2], object_clip_max[2];
     uint32_t pattern_color[2], pattern_config, context_format;
     uint32_t solid_color, rectangle_position;
     uint32_t image_position, image_out_size, image_in_size;
@@ -388,7 +389,7 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static int
-nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, uint32_t size)
+nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int right, int bottom)
 {
     nv4_graph_t *graph = &d->graph;
     const uint32_t context_a = graph->context[0][subchannel];
@@ -409,12 +410,10 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, uint32_t size)
         return 0;
     }
 
-    const int x = (int16_t) (graph->rectangle_position >> 16);
-    const int y = (int16_t) graph->rectangle_position;
-    const int left = x < 0 ? 0 : x;
-    const int top = y < 0 ? 0 : y;
-    int right = x + (int) (size >> 16);
-    const int bottom = y + (int) (size & 0xffff);
+    if (left < 0)
+        left = 0;
+    if (top < 0)
+        top = 0;
     if (right > (int) (pitch / 2))
         right = pitch / 2;
     if (left >= right || top >= bottom)
@@ -444,18 +443,55 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, uint32_t size)
     return 1;
 }
 
+static void
+nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
+{
+    for (unsigned axis = 0; axis < 2; axis++) {
+        const int16_t point = data >> (axis * 16);
+        graph->object_clip_min[axis] = graph->object_clip_max[axis] & 0xffff;
+        graph->object_clip_max[axis] = (uint32_t) point & 0x3ffff;
+    }
+}
+
 static int
 nv4_graph_gdi_draw(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
-    if (method == 0x3fc) {
-        d->graph.solid_color = data;
+    nv4_graph_t *graph = &d->graph;
+    if (method == 0x3fc || method == 0x5fc) {
+        graph->solid_color = data;
+        return 1;
+    }
+    if (method == 0x5f4 || method == 0x5f8) {
+        nv4_graph_object_clip(graph, data);
         return 1;
     }
     if (method >= 0x400 && method < 0x500) {
-        if (method & 4)
-            return nv4_graph_solid_rectangle(d, subchannel, data);
-        d->graph.rectangle_position = data;
+        if (method & 4) {
+            const int x = (int16_t) (graph->rectangle_position >> 16);
+            const int y = (int16_t) graph->rectangle_position;
+            return nv4_graph_solid_rectangle(d, subchannel, x, y,
+                                              x + (int) (data >> 16), y + (int) (data & 0xffff));
+        }
+        graph->rectangle_position = data;
         return 1;
+    }
+    if (method >= 0x600 && method < 0x700) {
+        if (!(method & 4)) {
+            graph->rectangle_position = data;
+            return 1;
+        }
+        const int x0 = (int16_t) graph->rectangle_position;
+        const int y0 = (int16_t) (graph->rectangle_position >> 16);
+        const int x1 = (int16_t) data;
+        const int y1 = (int16_t) (data >> 16);
+        const int clip_left = (int16_t) graph->object_clip_min[0];
+        const int clip_top = (int16_t) graph->object_clip_min[1];
+        const int clip_right = (int32_t) (graph->object_clip_max[0] << 14) >> 14;
+        const int clip_bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14;
+        return nv4_graph_solid_rectangle(d, subchannel, x0 > clip_left ? x0 : clip_left,
+                                          y0 > clip_top ? y0 : clip_top,
+                                          x1 < clip_right ? x1 : clip_right,
+                                          y1 < clip_bottom ? y1 : clip_bottom);
     }
     return 0;
 }
@@ -942,6 +978,10 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x540: return graph->clip_min[1];
         case 0x544: return graph->clip_max[0];
         case 0x548: return graph->clip_max[1];
+        case 0x560: return graph->object_clip_min[0];
+        case 0x564: return graph->object_clip_min[1];
+        case 0x568: return graph->object_clip_max[0];
+        case 0x56c: return graph->object_clip_max[1];
         case 0x604: return graph->rop;
         case 0x640: return graph->surface_offset[0];
         case 0x644: return graph->surface_offset[1];
@@ -996,6 +1036,10 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x540: graph->clip_min[1] = value & 0xffff; return;
         case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
         case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
+        case 0x560: graph->object_clip_min[0] = value & 0xffff; return;
+        case 0x564: graph->object_clip_min[1] = value & 0xffff; return;
+        case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
+        case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
         case 0x604: graph->rop = value; return;
         case 0x710: graph->context_valid = value & 0x0f731f3f; return;
         case 0x714: graph->notify = value & 0x110101; break;
