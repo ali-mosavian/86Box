@@ -310,6 +310,24 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
             color            = (color & 0xFF000000u) | (r << 16u) | (g << 8u) | b;
         }
 
+        if(st.alpha_test && !CompareValues(st.alpha_func, color >> 24u, st.alpha_ref))
+            continue;
+
+        switch(st.source_color)
+        {
+        case SourceColor::Invert:
+            color = ~color;
+            break;
+        case SourceColor::InvertAlpha:
+            color ^= 0xff000000u;
+            break;
+        case SourceColor::Opaque:
+            color |= 0xff000000u;
+            break;
+        case SourceColor::Normal:
+            break;
+        }
+
         if(st.fog)
         {
             const uint32_t f   = (uint32_t)Clamp255(p.fog * 255.0f);
@@ -318,9 +336,6 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
                 out |= ((Channel(color, sh) * f + Channel(st.fog_color, sh) * (255u - f) + 127u) / 255u) << sh;
             color = out;
         }
-
-        if(st.alpha_test && !CompareValues(st.alpha_func, color >> 24u, st.alpha_ref))
-            continue;
 
         if(st.depth_write)
         {

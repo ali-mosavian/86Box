@@ -206,3 +206,19 @@ if(BUILD_TESTING)
 
     add_subdirectory(rage128)
 endif()
+
+if(BUILD_TESTING)
+    add_executable(nv3_core_tests
+        nv3_card_tests.cpp nv3_pfifo_tests.cpp nv3_pgraph_tests.cpp nv3_ramdac_tests.cpp
+        ../../src/video/nv3/nv3_card.cpp
+        ../../src/video/nv3/nv3_pfifo.cpp
+        ../../src/video/nv3/nv3_pgraph.cpp
+        ../../src/video/nv3/nv3_pgraph_2d.cpp
+        ../../src/video/nv3/nv3_pgraph_d3d.cpp
+        ../../src/video/nv3/nv3_ramdac.cpp
+        ${GFX3D_TEST_SOURCES})
+    target_include_directories(nv3_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv3_core_tests PRIVATE GTest::gtest_main)
+    add_test(NAME NV3.Core COMMAND nv3_core_tests)
+endif()

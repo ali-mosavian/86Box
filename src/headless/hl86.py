@@ -90,6 +90,10 @@ class Client:
     def status(self) -> dict[str, Any]:
         return self.call("status")
 
+    def registers(self) -> dict[str, Any]:
+        """Read general registers, EIP and CS/SS bases; pause first for a stable snapshot."""
+        return self.call("registers")
+
     def screen_text(self) -> str:
         """The text screen, or an empty string when the video mode is not text."""
         return str(self.call("screen_text").get("text", ""))

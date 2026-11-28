@@ -93,8 +93,18 @@ int WrapCoord(int c, unsigned int size, Wrap mode)
     }
 }
 
+uint32_t SpreadCoordinate(uint32_t coordinate)
+{
+    coordinate = (coordinate | (coordinate << 8)) & 0x00ff00ffu;
+    coordinate = (coordinate | (coordinate << 4)) & 0x0f0f0f0fu;
+    coordinate = (coordinate | (coordinate << 2)) & 0x33333333u;
+    return (coordinate | (coordinate << 1)) & 0x55555555u;
+}
+
 uint32_t TexelIndex(const Texture& tex, unsigned int level, int u, int v)
 {
+    if(tex.morton_order)
+        return SpreadCoordinate((uint32_t)u) | (SpreadCoordinate((uint32_t)v) << 1);
     const unsigned int w     = 1u << ((tex.log2_width > level) ? tex.log2_width - level : 0u);
     const uint32_t     pitch = tex.level_pitch[level] ? tex.level_pitch[level] : w;
     return (uint32_t)v * pitch + (uint32_t)u;
@@ -207,8 +217,8 @@ uint32_t SampleLevel(const Memory& mem, const Texture& tex, unsigned int level, 
 {
     const unsigned int lw = (tex.log2_width > level) ? tex.log2_width - level : 0u;
     const unsigned int lh = (tex.log2_height > level) ? tex.log2_height - level : 0u;
-    const float        fu = s * (float)(1u << lw);
-    const float        fv = t * (float)(1u << lh);
+    const float        fu = s * (float)(1u << lw) + tex.texel_offset;
+    const float        fv = t * (float)(1u << lh) + tex.texel_offset;
 
     if(filter == Filter::Nearest)
     {

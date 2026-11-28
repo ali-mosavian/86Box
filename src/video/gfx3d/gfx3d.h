@@ -100,6 +100,15 @@ enum class Filter : uint8_t
     Linear
 };
 
+/** Source color transformation applied after the alpha comparison. */
+enum class SourceColor : uint8_t
+{
+    Normal,
+    Invert,
+    InvertAlpha,
+    Opaque
+};
+
 enum class MipFilter : uint8_t
 {
     None,
@@ -135,6 +144,7 @@ struct Texture
     uint32_t     level_offset[MaxLevels] = {};
     /* row pitch of each level in texels; 0 means the level width */
     uint32_t        level_pitch[MaxLevels] = {};
+    bool            morton_order          = false; /* square levels with U bits at even positions */
     const uint32_t* palette                = nullptr; /* 256 ARGB8888 entries for CI4/CI8 */
     Wrap            wrap_s                 = Wrap::Repeat;
     Wrap            wrap_t                 = Wrap::Repeat;
@@ -144,10 +154,13 @@ struct Texture
     bool            fixed_lod              = false; /* use lod instead of deriving it from the texture coordinates */
     float           lod                    = 0.0f;
     float           lod_bias               = 0.0f;
+    float           texel_offset           = 0.0f; /* added to U and V in texels at each level */
     bool            signed_chroma = false; /* YUV: U and V are two's complement */
     bool            color_key = false; /* texels equal to key (in the texture's own format) are discarded */
     uint32_t        key       = 0;
-    const Memory*   memory    = nullptr; /* texel memory; null means the memory drawn to */
+    /* External texels may change between draws. Null means video memory. */
+    const Memory*   memory    = nullptr;
+    uint64_t        memory_id = 0; /* stable identity for an external texture staged in shared scratch memory */
 };
 
 struct State
@@ -183,6 +196,7 @@ struct State
     bool    alpha_test = false;
     Compare alpha_func = Compare::Always;
     uint8_t alpha_ref  = 0;
+    SourceColor source_color = SourceColor::Normal;
 
     bool        blend     = false;
     BlendFactor blend_src = BlendFactor::One;
@@ -194,9 +208,9 @@ struct State
 /**
  * \brief Attributes interpolated across a span.
  *
- * Colours are 0-255, z is 0-1, fog is 0-1. With State::perspective, s and t hold s*w and t*w and w is the
- * reciprocal homogeneous w; otherwise s and t are used as they are. s and t are normalized: 1.0 is the
- * texture width or height.
+ * Colours are 0-255, z is 0-1, and fog is 0-1. Texture coordinates are normalized so 1.0 spans the texture.
+ * With State::perspective, w is the reciprocal homogeneous W. A Vertex holds unweighted s and t.
+ * ShadeSpan receives s and t already multiplied by w.
  */
 struct Attributes
 {
@@ -255,6 +269,7 @@ struct Transfers
     uint64_t uploaded  = 0;
     uint64_t read_back = 0;
     uint64_t targets   = 0; /* each one starts a new GPU render pass */
+    uint64_t texture_uploads = 0;
 };
 
 /** A rectangle of pixels in video memory that all become one value. */
@@ -294,6 +309,9 @@ public:
      * \return true while other drawing still waits outside video memory
      */
     virtual bool synchronize(uint32_t offset, uint32_t size);
+
+    /** Marks a CPU write performed after synchronizing this range. */
+    virtual void cpuMemoryWritten(uint32_t /*offset*/, uint32_t /*size*/) {}
 
     /**
      * \brief Fills video memory without putting unrelated drawing into it: a GPU copy that holds the

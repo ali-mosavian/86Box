@@ -51,9 +51,10 @@ At(float x, float y, uint8_t red)
 
 /* Covers the whole target on the GPU and in the software copy. */
 void
-DrawBoth(Renderer &gpu, Canvas &cpu, const State &st, uint8_t red)
+DrawBoth(Renderer &gpu, Canvas &cpu, const State &st, uint8_t red, float z = 0.0f)
 {
-    const Vertex a = At(0, 0, red), b = At(kWidth, 0, red), c = At(0, kHeight, red), d = At(kWidth, kHeight, red);
+    Vertex a = At(0, 0, red), b = At(kWidth, 0, red), c = At(0, kHeight, red), d = At(kWidth, kHeight, red);
+    a.attr.z = b.attr.z = c.attr.z = d.attr.z = z;
     gpu.drawTriangle(st, a, b, c, 0.5f);
     gpu.drawTriangle(st, b, d, c, 0.5f);
     DrawTriangle(cpu.mem, st, a, b, c);
@@ -107,6 +108,56 @@ test_fill_of_memory_no_copy_holds(Renderer &gpu, Canvas &gl)
     assert(gpu.fill(f));
     FillMemory(cpu.mem, f);
     assert(gpu.transfers().read_back == before.read_back);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_range_sync_retains_unrelated_depth(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.depth_write = true;
+    st.depth_bits = 16;
+    st.depth_offset = 0x20000;
+    st.depth_pitch = kWidth * 2;
+    DrawBoth(gpu, cpu, st, 90, 0.5f);
+
+    const Transfers before = gpu.transfers();
+    assert(gpu.synchronize(0x30000, 4096));
+    assert(gpu.transfers().read_back == before.read_back);
+    assert(gpu.synchronize(0, kHeight * kPitch));
+    assert(gpu.transfers().read_back - before.read_back == kHeight * kPitch);
+    assert(memcmp(gl.vram.data(), cpu.vram.data(), kHeight * kPitch) == 0);
+    assert(gl.vram[st.depth_offset + 1] == 0);
+
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_cpu_write_invalidates_overlapping_vram_texture(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.textured = true;
+    st.texture_function = TextureFunction::Replace;
+    st.texture.format = PixelFormat::ARGB8888;
+    const uint32_t texture = 0x8000;
+    st.texture.level_offset[0] = texture;
+
+    for (Canvas *canvas : { &gl, &cpu }) {
+        canvas->vram[texture + 2] = 255;
+        canvas->vram[texture + 3] = 255;
+    }
+    DrawBoth(gpu, cpu, st, 255);
+    assert(gpu.synchronize(texture, 4));
+    for (Canvas *canvas : { &gl, &cpu }) {
+        canvas->vram[texture + 1] = 255;
+        canvas->vram[texture + 2] = 0;
+    }
+    gpu.cpuMemoryWritten(texture, 4);
+    DrawBoth(gpu, cpu, st, 255);
     gpu.synchronize();
     assert(gl.vram == cpu.vram);
 }
@@ -213,6 +264,69 @@ test_scaled_yuv_source_clamps_like_software(Renderer &gpu, Canvas &gl)
     assert(memcmp(&cpu.vram[kPitch + 5 * 4], &cpu.vram[kPitch + 4 * 4], 4) != 0);
 }
 
+void
+test_external_texture_can_change_between_draws(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    uint8_t texels[] = { 0, 0, 255, 255 };
+    const Memory source = { texels, sizeof(texels) };
+    State st = Target();
+    st.textured = true;
+    st.texture_function = TextureFunction::Replace;
+    st.texture.format = PixelFormat::ARGB8888;
+    st.texture.memory = &source;
+    DrawBoth(gpu, cpu, st, 255);
+    texels[1] = 255;
+    texels[2] = 0;
+    DrawBoth(gpu, cpu, st, 255);
+    assert(gpu.transfers().read_back == 0);
+    gpu.synchronize();
+    assert(gl.vram[1] == 255 && gl.vram[2] == 0);
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_external_textures_keep_distinct_cache_entries(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    uint8_t texels[] = { 0, 0, 255, 255 };
+    const Memory source = { texels, sizeof(texels) };
+    State st = Target();
+    st.textured = true;
+    st.texture_function = TextureFunction::Replace;
+    st.texture.format = PixelFormat::ARGB8888;
+    st.texture.memory = &source;
+
+    st.texture.memory_id = 1;
+    DrawBoth(gpu, cpu, st, 255);
+    st.texture.memory_id = 2;
+    texels[1] = 255;
+    texels[2] = 0;
+    DrawBoth(gpu, cpu, st, 255);
+    st.texture.memory_id = 1;
+    texels[1] = 0;
+    texels[2] = 255;
+    DrawBoth(gpu, cpu, st, 255);
+    assert(gpu.transfers().texture_uploads == 2);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_source_color_follows_alpha_comparison(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.source_color = SourceColor::InvertAlpha;
+    st.alpha_test = true;
+    st.alpha_func = Compare::Equal;
+    st.alpha_ref = 255;
+    DrawBoth(gpu, cpu, st, 70);
+    gpu.synchronize();
+    assert(gl.vram[2] == 70 && gl.vram[3] == 0);
+    assert(gl.vram == cpu.vram);
+}
+
 } // namespace
 
 int
@@ -224,10 +338,15 @@ main(void)
     } tests[] = {
         { "fill_over_drawing_reads_nothing_back", test_fill_over_drawing_reads_nothing_back },
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
+        { "range_sync_retains_unrelated_depth", test_range_sync_retains_unrelated_depth },
+        { "cpu_write_invalidates_overlapping_vram_texture", test_cpu_write_invalidates_overlapping_vram_texture },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
         { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
         { "fill_of_a_kept_copy_sees_memory_written_since", test_fill_of_a_kept_copy_sees_memory_written_since },
         { "scaled_yuv_source_clamps_like_software", test_scaled_yuv_source_clamps_like_software },
+        { "external_texture_can_change_between_draws", test_external_texture_can_change_between_draws },
+        { "external_textures_keep_distinct_cache_entries", test_external_textures_keep_distinct_cache_entries },
+        { "source_color_follows_alpha_comparison", test_source_color_follows_alpha_comparison },
     };
     for (const auto &t : tests) {
         Canvas                    gl;

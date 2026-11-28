@@ -235,6 +235,7 @@ uniform bool       u_gouraud;
 uniform bool       u_textured;
 uniform int        u_function;
 uniform bool       u_texture_alpha;
+uniform float      u_texel_offset;
 uniform usampler2D u_texture; /* every level stacked, r g b a with 256 in alpha for a keyed texel */
 uniform ivec2      u_log2_size;
 uniform int        u_levels;
@@ -252,6 +253,7 @@ uniform ivec3      u_fog_color;
 uniform bool       u_alpha_test;
 uniform int        u_alpha_func;
 uniform int        u_alpha_ref;
+uniform int        u_source_color;
 uniform bool       u_dither;
 uniform ivec3      u_dither_bits;
 uniform bool       u_quantize;
@@ -342,7 +344,7 @@ uvec4 Fetch(int level, ivec2 size, int u, int v, out bool keyed)
 uvec4 SampleLevel(int level, vec2 st, bool linear, out bool keyed)
 {
     ivec2 size = LevelSize(level);
-    vec2  f    = st * vec2(size);
+    vec2  f    = st * vec2(size) + vec2(u_texel_offset);
     if(!linear)
         return Fetch(level, size, int(floor(f.x)), int(floor(f.y)), keyed);
 
@@ -485,13 +487,19 @@ void main()
     }
     if(u_specular)
         color.rgb = min(color.rgb + Clamp255(vec4(specular, 0.0)).rgb, uvec3(255u));
+    if(u_alpha_test && !Compare(u_alpha_func, color.a, uint(u_alpha_ref)))
+        discard;
+    if(u_source_color == SOURCE_INVERT)
+        color = uvec4(255u) - color;
+    else if(u_source_color == SOURCE_INVERT_ALPHA)
+        color.a = 255u - color.a;
+    else if(u_source_color == SOURCE_OPAQUE)
+        color.a = 255u;
     if(u_fog)
     {
         uint f    = Clamp255(v_specular.a * 255.0);
         color.rgb = (color.rgb * f + uvec3(u_fog_color) * (255u - f) + 127u) / 255u;
     }
-    if(u_alpha_test && !Compare(u_alpha_func, color.a, uint(u_alpha_ref)))
-        discard;
     if(u_dither)
         color = Dither(color);
     if(u_quantize)
@@ -591,6 +599,9 @@ std::string ShaderPrologue()
     define("FN_DECAL", (int)TextureFunction::Decal);
     define("FN_DECAL_ALPHA", (int)TextureFunction::DecalAlpha);
     define("FN_ADD", (int)TextureFunction::Add);
+    define("SOURCE_INVERT", (int)SourceColor::Invert);
+    define("SOURCE_INVERT_ALPHA", (int)SourceColor::InvertAlpha);
+    define("SOURCE_OPAQUE", (int)SourceColor::Opaque);
     define("WRAP_MIRROR", (int)Wrap::Mirror);
     define("WRAP_CLAMP", (int)Wrap::Clamp);
     define("MIP_NONE", (int)MipFilter::None);
@@ -617,6 +628,7 @@ std::string ShaderPrologue()
     X(textured)                                                                                                        \
     X(function)                                                                                                        \
     X(texture_alpha)                                                                                                   \
+    X(texel_offset)                                                                                                     \
     X(texture)                                                                                                         \
     X(log2_size)                                                                                                       \
     X(levels)                                                                                                          \
@@ -634,6 +646,7 @@ std::string ShaderPrologue()
     X(alpha_test)                                                                                                      \
     X(alpha_func)                                                                                                      \
     X(alpha_ref)                                                                                                       \
+    X(source_color)                                                                                                    \
     X(dither)                                                                                                          \
     X(dither_bits)                                                                                                     \
     X(quantize)                                                                                                        \
@@ -766,7 +779,7 @@ std::vector<Span> TextureSpans(const Texture& tex)
     for(unsigned int level = 0; level < LevelCount(tex); level++)
     {
         const uint64_t w = LevelWidth(tex, level), h = LevelHeight(tex, level);
-        const uint64_t pitch = tex.level_pitch[level] ? tex.level_pitch[level] : w;
+        const uint64_t pitch = !tex.morton_order && tex.level_pitch[level] ? tex.level_pitch[level] : w;
         const uint64_t last  = (h - 1) * pitch + (w - 1); /* highest texel index */
         Span           s;
         s.begin = tex.level_offset[level];
@@ -795,15 +808,37 @@ std::vector<uint8_t> Snapshot(const Memory& mem, const std::vector<Span>& spans)
     return bytes;
 }
 
+/* Checks the cached bytes without constructing another snapshot of the texture. */
+bool SnapshotMatches(const Memory& mem, const std::vector<Span>& spans, const std::vector<uint8_t>& bytes)
+{
+    size_t position = 0;
+    for(const Span& span : spans)
+    {
+        const size_t count = (size_t)(span.end - span.begin);
+        if(count > bytes.size() - position)
+            return false;
+        const size_t mapped = (span.begin < mem.size)
+                                  ? (size_t)(std::min<uint64_t>(span.end, mem.size) - span.begin)
+                                  : 0;
+        if(mapped && memcmp(mem.base + span.begin, bytes.data() + position, mapped))
+            return false;
+        for(size_t i = mapped; i < count; i++)
+            if(bytes[position + i])
+                return false;
+        position += count;
+    }
+    return position == bytes.size();
+}
+
 /* Depth as the GPU holds it: z * 2^-bits, exact up to 24 bits. */
 float ToDepth(uint32_t z, unsigned int bits)
 {
     return (float)std::ldexp((double)z, -(int)bits);
 }
 
-uint32_t FromDepth(float d, unsigned int bits, uint32_t zmax)
+uint32_t FromDepth(float d, double scale, uint32_t zmax)
 {
-    const double z = std::floor(std::ldexp((double)d, (int)bits) + 0.5);
+    const double z = std::floor((double)d * scale + 0.5);
     return (z <= 0.0) ? 0u : (z >= (double)zmax ? zmax : (uint32_t)z);
 }
 
@@ -1020,13 +1055,14 @@ Rect Changed(const Memory& mem, const Surface& s)
     return r;
 }
 
-using TextureKey = std::array<uint64_t, 8 + 2 * Texture::MaxLevels>;
+using TextureKey = std::array<uint64_t, 9 + 2 * Texture::MaxLevels>;
 
 struct TextureEntry
 {
     GLuint                texture = 0;
     int                   width = 0, height = 0;
     GLint                 level_row[Texture::MaxLevels] = {};
+    std::vector<Span>      spans;           /* layout is fixed by the texture cache key */
     std::vector<uint8_t>  bytes;           /* texel memory as last decoded */
     std::vector<uint32_t> palette;         /* palette as last decoded, for paletted formats */
     unsigned int          validated = ~0u; /* epoch */
@@ -1036,18 +1072,20 @@ struct TextureEntry
 TextureKey KeyOf(const Memory& tmem, const Texture& tex)
 {
     TextureKey key = {};
-    key[0]         = (uint64_t)(uintptr_t)tmem.base;
+    const uint64_t memory_id = tex.memory ? tex.memory_id : 0;
+    key[0]         = memory_id ? 0 : (uint64_t)(uintptr_t)tmem.base;
     key[1]         = tmem.size;
-    key[2]         = (uint64_t)tex.format | ((uint64_t)tex.signed_chroma << 8);
+    key[2]         = (uint64_t)tex.format | ((uint64_t)tex.signed_chroma << 8) | ((uint64_t)tex.morton_order << 9);
     key[3]         = tex.log2_width | ((uint64_t)tex.clamp_width << 8); /* texels past it decode clamped */
     key[4]         = tex.log2_height | ((uint64_t)tex.clamp_height << 8);
     key[5]         = LevelCount(tex);
     key[6]         = tex.color_key ? (0x100000000ull | tex.key) : 0u;
     key[7]         = (IsPaletted(tex.format) && tex.palette) ? 1u : 0u;
+    key[8]         = memory_id;
     for(unsigned int level = 0; level < LevelCount(tex); level++)
     {
-        key[8 + 2 * level]     = tex.level_offset[level];
-        key[8 + 2 * level + 1] = tex.level_pitch[level];
+        key[9 + 2 * level]     = tex.level_offset[level];
+        key[9 + 2 * level + 1] = tex.level_pitch[level];
     }
     return key;
 }
@@ -1069,6 +1107,7 @@ public:
                       float pixel_center) override;
     void synchronize() override;
     bool synchronize(uint32_t offset, uint32_t size) override;
+    void cpuMemoryWritten(uint32_t offset, uint32_t size) override;
     bool fill(const Fill& f) override;
     bool deferred() const override
     {
@@ -1176,6 +1215,8 @@ private:
     Setup              setup_;
     std::vector<float> vertices_;
     Transfers          transfers_;
+    std::vector<uint8_t> color_readback_, written_readback_;
+    std::vector<float>   depth_readback_;
 };
 
 OpenGLRenderer::~OpenGLRenderer()
@@ -1436,30 +1477,44 @@ bool OpenGLRenderer::synchronize(uint32_t offset, uint32_t size)
 {
     if(!live_)
         return false;
+    const Span range{ offset, (uint64_t)offset + size };
+    const auto overlaps = [&range](const auto& s)
+    {
+        return s->dirty && SpanOf(*s, s->valid).overlaps(range);
+    };
+    if(!std::any_of(colors_.begin(), colors_.end(), overlaps) &&
+       !std::any_of(depths_.begin(), depths_.end(), overlaps))
+        return true; /* keep queued drawing on unrelated surfaces */
+
     ContextScope scope(context_);
     if(!usable(scope))
         return false;
     flush();
     batch_ = false; /* the next draw marks its copies dirty again */
-    Span range;
-    range.begin  = offset;
-    range.end    = (uint64_t)offset + size;
     bool waiting = false;
     for(auto& s : colors_)
     {
-        if(s->dirty && SpanOf(*s, s->valid).overlaps(range))
+        if(overlaps(s))
             writeBack(*s, true);
         waiting = waiting || s->dirty;
     }
     for(auto& s : depths_)
     {
-        if(s->dirty && SpanOf(*s, s->valid).overlaps(range))
+        if(overlaps(s))
             writeBack(*s, true);
         waiting = waiting || s->dirty;
     }
     if(!waiting)
         settle();
     return waiting;
+}
+
+void OpenGLRenderer::cpuMemoryWritten(uint32_t offset, uint32_t size)
+{
+    ++epoch_;
+    if(batch_ && setup_.texture && !batch_state_.texture.memory &&
+       Overlaps(setup_.texture->spans, Span{ offset, (uint64_t)offset + size }))
+        batch_ = false;
 }
 
 /* Clears the GPU copy that holds the whole fill when it gives back exactly the filled bytes, or writes memory no
@@ -1483,7 +1538,7 @@ bool OpenGLRenderer::fill(const Fill& f)
     if(!color)
         for(auto& s : depths_)
             if(FillRect(*s, f, r) && s->bits == 8 * s->bytes &&
-               FromDepth(ToDepth(f.value & s->max(), s->bits), s->bits, s->max()) == (f.value & s->max()))
+               FromDepth(ToDepth(f.value & s->max(), s->bits), std::ldexp(1.0, (int)s->bits), s->max()) == (f.value & s->max()))
             {
                 depth = s.get();
                 break;
@@ -1569,6 +1624,8 @@ bool OpenGLRenderer::sameState(const State& st) const
     if(memcmp(&st, &batch_state_, sizeof(State)) != 0)
         return false;
     const TextureEntry* t = setup_.texture;
+    if(t && st.texture.memory && !SnapshotMatches(*st.texture.memory, t->spans, t->bytes))
+        return false;
     return !t || t->palette.empty() || memcmp(t->palette.data(), st.texture.palette, 256 * sizeof(uint32_t)) == 0;
 }
 
@@ -1730,6 +1787,7 @@ void OpenGLRenderer::applyUniforms(const State& st, const Setup& setup)
             !tex.fixed_lod && (tex.mip_filter != MipFilter::None || tex.min_filter != tex.mag_filter);
         gl_.Uniform1i(u.function, (GLint)st.texture_function);
         gl_.Uniform1i(u.texture_alpha, TextureHasAlpha(tex.format));
+        gl_.Uniform1f(u.texel_offset, tex.texel_offset);
         gl_.Uniform2i(u.log2_size, (GLint)tex.log2_width, (GLint)tex.log2_height);
         gl_.Uniform1i(u.levels, (GLint)LevelCount(tex));
         gl_.Uniform1iv(u.level_row, Texture::MaxLevels, setup.texture->level_row);
@@ -1748,6 +1806,7 @@ void OpenGLRenderer::applyUniforms(const State& st, const Setup& setup)
     gl_.Uniform1i(u.alpha_test, st.alpha_test);
     gl_.Uniform1i(u.alpha_func, (GLint)st.alpha_func);
     gl_.Uniform1i(u.alpha_ref, st.alpha_ref);
+    gl_.Uniform1i(u.source_color, (GLint)st.source_color);
 
     unsigned int rbits = 8, gbits = 8, bbits = 8;
     const bool   dither = st.dither && DitherBits(st.color_format, rbits, gbits, bbits);
@@ -1929,14 +1988,16 @@ void OpenGLRenderer::clearWritten(ColorSurface& s, const Rect& r)
 
 void OpenGLRenderer::upload(DepthSurface& s, const Rect& r)
 {
-    const int          w = r.width(), h = r.height();
+    const int          w    = r.width(), h = r.height();
     std::vector<float> depth((size_t)w * h, 0.0f);
+    const double       unit = std::ldexp(1.0, -(int)s.bits);
+    const uint32_t     zmax = s.max();
     for(int y = 0; y < h; y++)
         for(int x = 0; x < w; x++)
         {
             uint32_t addr;
             if(PixelAddress(mem_, s.offset, s.pitch, s.bytes, r.left + x, r.top + y, addr))
-                depth[(size_t)y * w + x] = ToDepth(ReadMem(mem_, addr, s.bytes) & s.max(), s.bits);
+                depth[(size_t)y * w + x] = (float)((ReadMem(mem_, addr, s.bytes) & zmax) * unit);
         }
     transfers_.uploaded += (uint64_t)w * h * s.bytes;
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -1962,14 +2023,27 @@ void OpenGLRenderer::upload(DepthSurface& s, const Rect& r)
 /* Leaves the copy equal to video memory, which holds the pixels rounded to the format, and returns true. */
 bool OpenGLRenderer::readBack(ColorSurface& s)
 {
-    const Rect&          r = s.valid;
-    const int            w = r.width(), h = r.height();
-    std::vector<uint8_t> rgba((size_t)w * h * 4), written(rgba.size());
+    const Rect& r       = s.valid;
+    const int   w       = r.width(), h = r.height();
+    auto&       rgba    = color_readback_;
+    auto&       written = written_readback_;
+    rgba.resize((size_t)w * h * 4);
+    written.resize(rgba.size());
     transfers_.read_back += (uint64_t)w * h * s.bytes;
     gl_.PixelStorei(GL_PACK_ALIGNMENT, 1);
-    bindScratch(s.color, 0);
+    const bool attached = s.color == draw_attached_.color && s.written == draw_attached_.written;
+    if(attached)
+    {
+        gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, draw_fbo_);
+        gl_.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    }
+    else
+        bindScratch(s.color, 0);
     gl_.ReadPixels(r.left, r.top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    bindScratch(s.written, 0);
+    if(attached)
+        gl_.ReadBuffer(GL_COLOR_ATTACHMENT1);
+    else
+        bindScratch(s.written, 0);
     gl_.ReadPixels(r.left, r.top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, written.data());
     const uint32_t all   = BytesMask(s.bytes);
     int            first = h, last = -1; /* rows where the copy differs from video memory */
@@ -2017,15 +2091,21 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
 /* True when the copy equals video memory afterwards. */
 bool OpenGLRenderer::readBack(DepthSurface& s)
 {
-    const Rect&        r = s.valid;
-    const int          w = r.width(), h = r.height();
-    std::vector<float> depth((size_t)w * h);
+    const Rect& r     = s.valid;
+    const int   w     = r.width(), h = r.height();
+    auto&       depth = depth_readback_;
+    depth.resize((size_t)w * h);
     transfers_.read_back += (uint64_t)w * h * s.bytes;
     gl_.PixelStorei(GL_PACK_ALIGNMENT, 4);
-    bindScratch(0, s.buffer);
+    if(s.buffer == draw_attached_.depth)
+        gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, draw_fbo_);
+    else
+        bindScratch(0, s.buffer);
     gl_.ReadPixels(r.left, r.top, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
-    const uint32_t zmax  = s.max();
-    bool           exact = true;
+    const uint32_t zmax        = s.max();
+    const double   depth_scale = std::ldexp(1.0, (int)s.bits);
+    const double   depth_unit  = 1.0 / depth_scale;
+    bool           exact       = true;
     for(int y = 0; y < h; y++)
         for(int x = 0; x < w; x++)
         {
@@ -2035,11 +2115,11 @@ bool OpenGLRenderer::readBack(DepthSurface& s)
             /* unchanged values are left alone: above 24 bits the GPU copy is rounded */
             const float    d   = depth[(size_t)y * w + x];
             const uint32_t old = ReadMem(mem_, addr, s.bytes);
-            if(d == ToDepth(old & zmax, s.bits))
+            if(d == (float)((old & zmax) * depth_unit))
                 continue;
-            const uint32_t z = FromDepth(d, s.bits, zmax);
+            const uint32_t z = FromDepth(d, depth_scale, zmax);
             WriteMem(mem_, addr, s.bytes, (old & ~zmax) | z, 0xFFFFFFFFu);
-            exact = exact && ToDepth(z, s.bits) == d;
+            exact = exact && (float)(z * depth_unit) == d;
         }
     return exact;
 }
@@ -2100,11 +2180,13 @@ TextureEntry* OpenGLRenderer::acquireTexture(const State& st)
     TextureEntry& entry = textures_[KeyOf(tmem, tex)];
     entry.used          = epoch_;
     bool changed        = false;
-    if(entry.validated != epoch_)
+    if(tex.memory || entry.validated != epoch_)
     {
-        std::vector<uint8_t> bytes = Snapshot(tmem, TextureSpans(tex));
-        changed                    = !entry.texture || bytes != entry.bytes;
-        entry.bytes.swap(bytes);
+        if(!entry.texture)
+            entry.spans = TextureSpans(tex);
+        changed = !entry.texture || !SnapshotMatches(tmem, entry.spans, entry.bytes);
+        if(changed)
+            entry.bytes = Snapshot(tmem, entry.spans);
         entry.validated = epoch_;
     }
     if(IsPaletted(tex.format) && tex.palette)
@@ -2154,6 +2236,7 @@ void OpenGLRenderer::decode(TextureEntry& entry, const Memory& tmem, const Textu
         gl_.BindTexture(GL_TEXTURE_2D, entry.texture);
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 2);
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, width, rows, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, texels.data());
+    transfers_.texture_uploads++;
     entry.width  = width;
     entry.height = rows;
 }

@@ -296,6 +296,20 @@ handle_line(client_t *c, const char *line)
         reply_error(c->fd, "cmd required");
     } else if (!strcmp(cmd, "status")) {
         cmd_status(c->fd);
+    } else if (!strcmp(cmd, "registers")) {
+        cJSON *o = ok_obj();
+        cJSON_AddNumberToObject(o, "eax", EAX);
+        cJSON_AddNumberToObject(o, "ebx", EBX);
+        cJSON_AddNumberToObject(o, "ecx", ECX);
+        cJSON_AddNumberToObject(o, "edx", EDX);
+        cJSON_AddNumberToObject(o, "esi", ESI);
+        cJSON_AddNumberToObject(o, "edi", EDI);
+        cJSON_AddNumberToObject(o, "ebp", EBP);
+        cJSON_AddNumberToObject(o, "esp", ESP);
+        cJSON_AddNumberToObject(o, "eip", cpu_state.pc);
+        cJSON_AddNumberToObject(o, "cs_base", cpu_state.seg_cs.base);
+        cJSON_AddNumberToObject(o, "ss_base", cpu_state.seg_ss.base);
+        reply(c->fd, o);
     } else if (!strcmp(cmd, "screen_text")) {
         cmd_screen_text(c->fd);
     } else if (!strcmp(cmd, "screenshot")) {

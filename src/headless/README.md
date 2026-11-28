@@ -59,6 +59,7 @@ One JSON object per line, one reply per request, `{"ok": true, ...}` or
 | `debug_out` | | `data`, `bytes`: what the guest wrote to port 0xE9 since the last call; also echoed to stderr |
 | `profile_start` | `interval_us` (emulated, default 20) | start sampling the guest PC |
 | `profile_stop` | `path` | writes `{"interval_us", "samples", "pcs": {"<hex linear pc>": count}}` to `path`; replies with `interval_us`, `samples`, `distinct` |
+| `registers` | | general registers, EIP, CS and SS bases; pause first for a stable snapshot |
 | `mem_read` | `addr` (linear), `len` (up to 16 MB), `path` | writes the raw bytes to `path` (paging walked if on; error on an unmapped page) |
 | `quit` | `code` (default 0) | then exits |
 
