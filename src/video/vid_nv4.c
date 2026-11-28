@@ -535,6 +535,10 @@ nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t source, unsigned rop)
     if (rop != 0xcc) {
         const uint16_t dst = d->svga.vram[address] | (uint16_t) d->svga.vram[address + 1] << 8;
         value = nv4_rop2(rop, source, dst);
+        if ((rop >> 4) != (rop & 0xf)) {
+            const uint16_t pattern = nv4_graph_pattern_pixel(graph, x, y);
+            value ^= (value ^ nv4_rop2(rop >> 4, source, dst)) & pattern;
+        }
     }
     nv4_vram_writeb(d, address, value);
     nv4_vram_writeb(d, address + 1, value >> 8);
@@ -558,7 +562,7 @@ nv4_graph_gdi_mono(nv4_t *d, unsigned subchannel, uint32_t data, int opaque)
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     if (!(context_a & 0x01000000) || ((context_b >> 8) & 0x3f) != 0xc ||
         (bit_order != 1 && bit_order != 2) || (graph->surface_format & 0xf) != 5 ||
-        (graph->context_valid & 0x101) != 0x101 || (rop >> 4) != (rop & 0xf) ||
+        (graph->context_valid & 0x101) != 0x101 ||
         (operation != 0 && operation != 1 && operation != 3))
         return 0;
 

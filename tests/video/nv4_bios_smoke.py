@@ -39,6 +39,7 @@ STAGES = {
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
     "x": "class 5F applies ROP 66 to a clipped overlapping blit",
     "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
+    "g": "class 4A GDI E uses a pattern as the masked background",
     "e": "class 4A GDI E applies a two-color monochrome mask with ROP 88",
     "m": "class 4A GDI C expands its transparent CGA6 monochrome bitmap",
     "b": "class 4A clips its two-corner GDI B rectangle",
@@ -75,6 +76,7 @@ def main():
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
     probes.add_argument("--blit-xor", action="store_true", help="Run an overlapping class 5F XOR blit")
     probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
+    probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
@@ -131,8 +133,10 @@ def main():
             defines = ["-DTEST_BLIT=1"]
             if args.blit_xor:
                 defines.append("-DTEST_BLIT_XOR=1")
-        elif args.gdi_mask:
+        elif args.gdi_mask or args.gdi_pattern_mask:
             defines = ["-DTEST_GDI_MASK=1"]
+            if args.gdi_pattern_mask:
+                defines.append("-DTEST_GDI_PATTERN_MASK=1")
         elif args.gdi_mono:
             defines = ["-DTEST_GDI_MONO=1"]
         elif args.clipped_rect:
@@ -261,6 +265,8 @@ fdd_02_type = none
             print("PASS: the overlapping class 5F blit combines original pixels with XOR")
         elif args.blit:
             print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
+        elif args.gdi_pattern_mask:
+            print("PASS: class 4A GDI E applies the pattern through ROP B8")
         elif args.gdi_mask:
             print("PASS: class 4A GDI E applies the two-color mask to the destination")
         elif args.gdi_mono:
