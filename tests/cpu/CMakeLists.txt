@@ -4,6 +4,14 @@ if(BUILD_TESTING)
     target_link_libraries(x87_f2xm1_tests PRIVATE softfloat3e)
     add_test(NAME x87_f2xm1_tests COMMAND x87_f2xm1_tests)
 
+    add_executable(codegen_bp_tests codegen_bp_test.cpp ${PROJECT_SOURCE_DIR}/src/codegen/codegen_bp.c)
+    target_include_directories(codegen_bp_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME codegen_bp_tests COMMAND codegen_bp_tests)
+
     add_executable(codegen_reuse_tests codegen_reuse_test.cpp)
     set(cpu_test_targets codegen_reuse_tests)
     foreach(target ${cpu_test_targets})
