@@ -60,7 +60,7 @@ typedef struct {
     uint32_t surface_format, context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
-    uint32_t pattern_color[2], pattern_bitmap[2], pattern_config, context_format;
+    uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format;
     uint32_t solid_color, rectangle_position, blit_position[2];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
@@ -297,10 +297,33 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
     return 0;
 }
 
+static uint32_t
+nv4_rgb565_to_rgb888(uint16_t color)
+{
+    const unsigned red = color >> 11;
+    const unsigned green = (color >> 5) & 63;
+    const unsigned blue = color & 31;
+    return ((red << 3) | (red >> 2)) << 16 |
+           ((green << 2) | (green >> 4)) << 8 |
+           (blue << 3) | (blue >> 2);
+}
+
+static uint16_t
+nv4_rgb888_to_rgb565(uint32_t color)
+{
+    return ((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 0x001f);
+}
+
 static int
 nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
+    if (method >= 0x500 && method < 0x580) {
+        const unsigned index = (method - 0x500) >> 1;
+        graph->color_pattern[index] = nv4_rgb565_to_rgb888(data);
+        graph->color_pattern[index + 1] = nv4_rgb565_to_rgb888(data >> 16);
+        return 1;
+    }
     switch (method) {
         case 0x300: {
             static const uint8_t formats[] = { 0, 0xb, 8, 0xd };
@@ -405,13 +428,15 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static uint16_t
-nv4_graph_mono_pattern(const nv4_graph_t *graph, unsigned x, unsigned y)
+nv4_graph_pattern_pixel(const nv4_graph_t *graph, unsigned x, unsigned y)
 {
     unsigned bit = ((y & 7) << 3) | (x & 7);
     if ((graph->pattern_config & 3) == 1)
         bit = x & 63;
     else if ((graph->pattern_config & 3) == 2)
         bit = y & 63;
+    if (graph->pattern_config & 0x10)
+        return nv4_rgb888_to_rgb565(graph->color_pattern[bit]);
     return graph->pattern_color[(graph->pattern_bitmap[bit >> 5] >> (bit & 31)) & 1];
 }
 
@@ -432,8 +457,6 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int use_pattern = (rop >> 4) != (rop & 0xf);
-    if (use_pattern && (graph->pattern_config & 0x10))
-        return 0;
 
     if (left < 0)
         left = 0;
@@ -467,7 +490,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                                  d->svga.vram[addr] | (uint16_t) d->svga.vram[addr + 1] << 8 : 0;
             uint16_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
             if (use_pattern) {
-                const uint16_t pattern = nv4_graph_mono_pattern(graph, col, row);
+                const uint16_t pattern = nv4_graph_pattern_pixel(graph, col, row);
                 const uint16_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
                 value ^= (value ^ high) & pattern;
             }
@@ -656,7 +679,8 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, uint
         if (offset + 3 > limit || address + 3 > d->svga.vram_mask)
             return 0;
         const uint8_t *color = &d->svga.vram[address];
-        colors[i] = (color[2] & 0xf8) << 8 | (color[1] & 0xfc) << 3 | color[0] >> 3;
+        const uint32_t rgb = color[0] | (uint32_t) color[1] << 8 | (uint32_t) color[2] << 16;
+        colors[i] = nv4_rgb888_to_rgb565(rgb);
     }
     for (unsigned i = 0; i < pixels; i++)
         nv4_graph_upload_pixel(d, context_a, colors[i]);
@@ -1143,6 +1167,8 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         return graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7];
     if (addr >= 0x160 && addr <= 0x16c)
         return graph->current[(addr - 0x160) >> 2];
+    if (addr >= 0x900 && addr < 0xa00)
+        return graph->color_pattern[(addr - 0x900) >> 2];
     switch (addr) {
         case 0x100: return graph->intr;
         case 0x104: return graph->status;
@@ -1197,6 +1223,10 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
     }
     if (addr >= 0x160 && addr <= 0x16c) {
         graph->current[(addr - 0x160) >> 2] = addr == 0x16c ? value & 0xffff : value;
+        return;
+    }
+    if (addr >= 0x900 && addr < 0xa00) {
+        graph->color_pattern[(addr - 0x900) >> 2] = value & 0xffffff;
         return;
     }
     switch (addr) {

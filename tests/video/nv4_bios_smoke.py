@@ -35,6 +35,7 @@ STAGES = {
     "n": "class 60 expands eight four-bit indexes per word",
     "l": "class 60 CPU upload reads an XRGB8888 VRAM palette",
     "i": "class 61 CPU upload writes little-endian RGB565 in destination pitch",
+    "a": "class 44 expands packed RGB565 color pattern entries",
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
     "v": "class 5F copies an overlapping RGB565 rectangle with clipping",
     "m": "class 4A GDI C expands its transparent CGA6 monochrome bitmap",
@@ -68,6 +69,7 @@ def main():
     probes.add_argument("--indexed-upload-4", action="store_true", help="Run a class 60 upload with four-bit indexes")
     probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
+    probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
     probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
@@ -117,6 +119,8 @@ def main():
                 defines.append("-DTEST_INDEX4=1")
         elif args.cpu_upload:
             defines = ["-DTEST_CPU_UPLOAD=1"]
+        elif args.color_pattern:
+            defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
             defines = ["-DTEST_PATTERN_FILL=1"]
         elif args.blit:
@@ -241,6 +245,8 @@ fdd_02_type = none
             print("PASS: class 60 expands four indexes through the selected VRAM palette")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.color_pattern:
+            print("PASS: class 44 latches expanded RGB colors and GDI uses the four RGB565 entries")
         elif args.pattern_fill:
             print("PASS: GDI uses both mono pattern colors at the programmed positions")
         elif args.blit:
