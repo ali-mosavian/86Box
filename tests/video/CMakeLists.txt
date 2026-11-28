@@ -114,6 +114,42 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Display COMMAND mach64_display_tests)
 
+    add_executable(mach64_gfx3d_tests vid_ati_mach64_gfx3d_test.c)
+    target_include_directories(mach64_gfx3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Mach64.Gfx3D COMMAND mach64_gfx3d_tests)
+
+    set(GFX3D_TEST_SOURCES
+        ../../src/video/gfx3d/gfx3d_raster.cpp
+        ../../src/video/gfx3d/gfx3d_renderer.cpp
+        ../../src/video/gfx3d/gfx3d_texture.cpp
+        ../../src/video/gfx3d/gfx3d_opengl.cpp
+    )
+
+    add_executable(mach64_gui_tests mach64_gui_test.cpp ../../src/video/mach64/mach64_gui.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(mach64_gui_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    add_test(NAME Mach64.Gui COMMAND mach64_gui_tests)
+
+    # Skips itself where no OpenGL context can be made.
+    add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(gfx3d_opengl_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(APPLE)
+        find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)
+        target_sources(gfx3d_opengl_tests PRIVATE ../../src/video/gfx3d/gfx3d_gl_cgl.cpp)
+        target_compile_definitions(gfx3d_opengl_tests PRIVATE USE_GFX3D_OPENGL)
+        target_link_libraries(gfx3d_opengl_tests PRIVATE ${GFX3D_OPENGL_FRAMEWORK})
+    endif()
+    add_test(NAME Gfx3D.OpenGL COMMAND gfx3d_opengl_tests)
+
 
     add_executable(ogc_deb_tests vid_ogc_deb_test.c)
     target_include_directories(ogc_deb_tests PRIVATE

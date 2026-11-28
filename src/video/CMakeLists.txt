@@ -130,6 +130,7 @@ add_library(vid OBJECT
     vid_ati_mach64_3d.c
     vid_ati_mach64_ragepro.c
     vid_ati_mach64_idct.c
+    vid_ati_mach64_gfx3d.c
     vid_ati_rage128.c
     vid_ati_rage128_vga.c
     vid_ati_rage128_display.c
@@ -290,6 +291,9 @@ if(R128_VULKAN_INCLUDE_DIR)
 else()
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
 endif()
+
+add_subdirectory(gfx3d)
+add_subdirectory(mach64)
 
 # 3Dfx Voodoo
 add_library(voodoo OBJECT
