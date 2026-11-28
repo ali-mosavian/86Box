@@ -50,7 +50,7 @@ typedef struct {
 
 typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
-    uint32_t trap_addr, trap_data;
+    uint32_t trap_addr, trap_data, notify;
     uint32_t current[4], context[4][8];
     uint32_t surface_offset[2], surface_base[2], surface_pitch[2], surface_limit[2];
     uint32_t surface_format, context_valid;
@@ -85,6 +85,7 @@ static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w
 
 static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
+static void nv4_ptimer_update(nv4_t *d);
 
 static uint8_t
 nv4_pci_read(int func, int addr, int len, void *priv)
@@ -187,6 +188,42 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned method, uint32_t inst
     return 1;
 }
 
+static int
+nv4_graph_write_notifier(nv4_t *d, unsigned instance)
+{
+    const uint32_t object = instance << 4;
+    const uint32_t flags = nv4_ramin_readl(d, object);
+    const uint32_t limit = nv4_ramin_readl(d, object + 4);
+    const unsigned target = (flags >> 16) & 3;
+    if (!instance || !(flags & 0x1000) || limit < 15 || target == 1 ||
+        (target && !(d->pci[4] & PCI_COMMAND_L_BM)))
+        return 0;
+
+    uint32_t addresses[16];
+    for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); i++) {
+        const uint32_t offset = (flags >> 20) + i;
+        const uint32_t pte_addr = object + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
+        const uint32_t pte = pte_addr < NV4_PRAMIN_SIZE ? nv4_ramin_readl(d, pte_addr) : 0;
+        const uint32_t base = pte & ~0xfffu;
+        const uint32_t displacement = (flags & 0x2000) ? offset : offset & 0xfff;
+        if ((pte & 3) != 3 || base > UINT32_MAX - displacement)
+            return 0;
+        addresses[i] = base + displacement;
+        if (!target && addresses[i] > d->svga.vram_mask)
+            return 0;
+    }
+
+    nv4_ptimer_update(d);
+    for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); i++) {
+        const uint8_t value = i < 8 ? d->ptimer_ticks >> (i * 8) : 0;
+        if (target)
+            mem_writeb_phys(addresses[i], value);
+        else
+            nv4_vram_writeb(d, addresses[i], value);
+    }
+    return 1;
+}
+
 static void
 nv4_graph_set_clip(nv4_graph_t *graph, unsigned method, uint32_t data)
 {
@@ -214,8 +251,6 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
     nv4_graph_t *graph = &d->graph;
     const uint32_t offset_mask = 0x00fffff0;
     switch (method) {
-        case 0x100:
-            return 1;
         case 0x184:
         case 0x188: {
             const unsigned surface = method == 0x184 ? 1 : 0;
@@ -290,7 +325,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         graph->context[3][subchannel] = data & 0xffff;
     } else {
         const unsigned class_id = graph->context[0][subchannel] & 0xff;
-        if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
+        if (method == 0x104 && class_id) {
+            if (data > 1 || (graph->notify & 0x10000) || !(graph->context[1][subchannel] >> 16))
+                return 0;
+            graph->notify = 0x10000 | (data << 20);
+        } else if (method == 0x100 && class_id) {
+            if (graph->notify & 0x10000) {
+                if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16))
+                    return 0;
+                if (graph->notify & 0x100000)
+                    graph->intr |= 1;
+                graph->notify = 0;
+            }
+        } else if ((class_id == 0x39 && method >= 0x180 && method <= 0x188) ||
             (class_id == 0x19 && method == 0x180)) {
             if (!nv4_graph_bind_dma(d, subchannel, method, data))
                 return 0;
@@ -591,6 +638,7 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
         case 0x710: return graph->context_valid;
+        case 0x714: return graph->notify;
         case 0x720: return graph->access;
         case 0x724: return graph->surface_format;
         default: return 0;
@@ -620,6 +668,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x540: graph->clip_min[1] = value & 0xffff; return;
         case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
         case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
+        case 0x714: graph->notify = value & 0x110101; break;
         case 0x720: graph->access = value & 1; break;
         default: return;
     }

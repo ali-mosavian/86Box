@@ -29,6 +29,7 @@ STAGES = {
     "L": "BAR1 writes visible through PRAMIN",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
+    "W": "PGRAPH Notify then Nop retires a PCI DMA notifier",
     "U": "class 19 clip origin, extent and notifier binding",
     "N": "class 39 DMA notifier, input and output binding",
     "G": "PGRAPH context switch and RAMIN class binding",
@@ -47,6 +48,7 @@ def main():
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
+    probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
     probes.add_argument("--graph-context", action="store_true", help="Run the PGRAPH context switch and bind regression")
@@ -77,6 +79,8 @@ def main():
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
                 defines.append("-DTEST_CACHE_METHOD=1")
+        elif args.notify:
+            defines = ["-DTEST_NOTIFY=1"]
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
         elif args.m2mf_bind:
@@ -171,6 +175,8 @@ fdd_02_type = none
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
+        elif args.notify:
+            print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:
             print("PASS: class 19 binds its notifier and programs clip bounds")
         elif args.m2mf_bind:
