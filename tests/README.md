@@ -345,3 +345,16 @@ They cover `DATAFILE` lengths given as MSF or bytes, `#byte-offset` arguments
 that split one file into tracks, `FILE` starts given in 4-byte samples, CR/LF
 line ends, and rejection of offsets that are not whole sectors. They do not
 cover WAVE audio files, CD-TEXT or multi-session TOC files.
+
+# Dependency builds
+
+`Scripts.BuildDepCache` checks `scripts/build-dep-cache.sh`, the cache
+`scripts/build-dep.sh` builds pinned dependencies into, and `Scripts.BuildDep`
+checks where `scripts/build-dep.sh --print` puts a dependency. Configure with
+`BUILD_TESTING=ON` on a Unix host, then run
+`ctest --test-dir build -R '^Scripts\.' --output-on-failure`.
+The tests check that a tree is complete or absent after a producer succeeds
+or fails, that four concurrent callers run the producer once, that a lock
+left by a dead process is taken over, and that a changed recipe names new
+trees for the dependency and for what depends on it. They do not fetch or
+build a dependency.
