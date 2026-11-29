@@ -2758,7 +2758,8 @@ nv4_fifo_pull(nv4_t *d)
     const unsigned subch_shift = ((entry >> 13) & 7) * 4;
     const unsigned channel = fifo->push1 & fifo->channel_mask;
     uint32_t context = 0;
-    unsigned engine = (fifo->engines >> subch_shift) & 0xf;
+    const unsigned bound_engine = (fifo->engines >> subch_shift) & 0xf;
+    unsigned engine = bound_engine;
     const int has_handle = method == 0 || (method >= 0x180 && method < 0x200);
     if (has_handle)
         context = nv4_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
@@ -2777,8 +2778,8 @@ nv4_fifo_pull(nv4_t *d)
     }
 
     fifo->pull0 = missing ? 0x10 : 0x100;
-    if (!missing && method)
-        fifo->pull1 = engine;
+    if (!missing)
+        fifo->pull1 = bound_engine;
     fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
     fifo->intr |= NV4_PFIFO_CACHE_ERROR;
     if (d->trace)

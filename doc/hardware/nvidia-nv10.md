@@ -261,12 +261,20 @@ integer top-left coverage on an RGB565 surface.
 The 45.23 interrupt handler compares CACHE1 PULL1 at `3254h` with
 the subchannel nibble in ENGINE at `3280h` before servicing a
 software-object trap. PGRAPH submissions update PULL1 to engine 1.
-A software OBJECT bind leaves that value intact so the handler can
-service the bind and change the subchannel to software. A method on
-the resulting software subchannel reports engine 0. The trap leaves
-CACHE1 GET on the current entry until the driver advances it.
-`--cache-pull-engine` checks both transitions. A fresh 45.23 install
-now retires the bind and starts the display object's method sequence.
+A software trap reports the engine already bound to its subchannel.
+A software OBJECT bind over PGRAPH therefore reports 1 until the
+handler changes that binding. A later software method or a bind on
+an unused subchannel reports 0. The trap leaves CACHE1 GET on the
+current entry until the driver advances it.
+`--cache-pull-engine` checks all three cases.
+
+```text
+RAMHT software OBJECT or method on a software subchannel
+  -> PFIFO PULL0.DEVICE_SOFTWARE, PULL1 = trapped subchannel's engine
+  -> NVCORE checks PULL1 against ENGINE[subchannel]
+  -> driver binds the software object or executes its method
+  -> driver advances CACHE1 GET and re-enables the puller
+```
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose

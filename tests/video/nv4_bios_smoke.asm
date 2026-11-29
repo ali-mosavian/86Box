@@ -979,6 +979,10 @@ graphics_stage:
     mov dword [0x900c], 0x9020
     mov dword [0x9010], 0x0004c180
     mov dword [0x9014], 0x9010
+    mov dword [0x9018], 0x0004c000
+    mov dword [0x901c], 0x9010
+    mov dword [0x9020], 0x0004e000
+    mov dword [0x9024], 0x9020
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x0200], 0x1100
@@ -1009,6 +1013,22 @@ graphics_stage:
     cmp dword [fs:esi+0x3254], 0
     jne fail
     cmp dword [fs:esi+0x3270], 8
+    jne fail
+    checkpoint '"', 'M'
+    ; A fresh subchannel starts in software even after another used PGRAPH.
+    mov dword [fs:esi+0x3270], 12
+    mov dword [fs:esi+0x2100], 1
+    mov dword [fs:esi+0x3250], 1
+    submit_dma 40
+    cmp dword [fs:esi+0x2100], 1
+    jne fail
+    cmp dword [fs:esi+0x3250], 0x100
+    jne fail
+    cmp dword [fs:esi+0x3280], 0x01000000
+    jne fail
+    cmp dword [fs:esi+0x3254], 0
+    jne fail
+    cmp dword [fs:esi+0x3270], 16
     jne fail
     ret
 %endif
