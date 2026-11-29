@@ -53,6 +53,8 @@
 #    define OPCODE_BCOND              (0x54 << OPCODE_SHIFT)
 #    define OPCODE_CBNZ               (0xb5 << OPCODE_SHIFT)
 #    define OPCODE_CBZ                (0xb4 << OPCODE_SHIFT)
+#    define OPCODE_CBNZ_W             (0x35 << OPCODE_SHIFT)
+#    define OPCODE_CBZ_W              (0x34 << OPCODE_SHIFT)
 #    define OPCODE_CMN_IMM            (0x31 << OPCODE_SHIFT)
 #    define OPCODE_CMNX_IMM           (0xb1 << OPCODE_SHIFT)
 #    define OPCODE_CCMP_REG           (0x7a400000)
@@ -668,23 +670,34 @@ host_arm64_BVS_(codeblock_t *block)
     codegen_addlong(block, OPCODE_B);
     return (uint32_t *) &block_write_data[block_pos - 4];
 }
-/*CBNZ Xreg in the same template: a CBZ over the B*/
-uint32_t *
-host_arm64_CBNZ_(codeblock_t *block, int reg)
+/*CBZ and CBNZ in the same template: the opposite test over the B*/
+static uint32_t *
+host_arm64_cbxz_(codeblock_t *block, uint32_t skip_opcode, int reg)
 {
     codegen_alloc(block, 12);
-    codegen_addlong(block, OPCODE_CBZ | OFFSET19(8) | Rt(reg));
+    codegen_addlong(block, skip_opcode | OFFSET19(8) | Rt(reg));
     codegen_addlong(block, OPCODE_B);
     return (uint32_t *) &block_write_data[block_pos - 4];
 }
-/*CBZ Xreg in the same template: a CBNZ over the B*/
+uint32_t *
+host_arm64_CBNZ_(codeblock_t *block, int reg)
+{
+    return host_arm64_cbxz_(block, OPCODE_CBZ, reg);
+}
 uint32_t *
 host_arm64_CBZ_(codeblock_t *block, int reg)
 {
-    codegen_alloc(block, 12);
-    codegen_addlong(block, OPCODE_CBNZ | OFFSET19(8) | Rt(reg));
-    codegen_addlong(block, OPCODE_B);
-    return (uint32_t *) &block_write_data[block_pos - 4];
+    return host_arm64_cbxz_(block, OPCODE_CBNZ, reg);
+}
+uint32_t *
+host_arm64_CBNZ_W_(codeblock_t *block, int reg)
+{
+    return host_arm64_cbxz_(block, OPCODE_CBZ_W, reg);
+}
+uint32_t *
+host_arm64_CBZ_W_(codeblock_t *block, int reg)
+{
+    return host_arm64_cbxz_(block, OPCODE_CBNZ_W, reg);
 }
 
 void
@@ -746,9 +759,10 @@ host_arm64_branch_set_offset(uint32_t *opcode, void *dest)
         }
     }
 
-    /* And to the CBZ/CBNZ skip+branch form of host_arm64_CBNZ_(). */
+    /* And to the CBZ/CBNZ skip+branch form of host_arm64_CBNZ_(), on an X
+       or a W register. */
     if (((branch_insn & 0xfc000000u) == OPCODE_B) &&
-        ((cond_insn & 0xfe000000u) == OPCODE_CBZ) &&
+        ((cond_insn & 0x7e000000u) == OPCODE_CBZ_W) &&
         (bcond_offset_bytes(cond_insn) == 8)) {
         uint8_t *cond_src = (uint8_t *) cond_opcode;
 

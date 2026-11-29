@@ -615,39 +615,45 @@ codegen_CMP_IMM_JZ(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*Sets Z for CMP_IMM_JZ_DEST and CMP_IMM_JNZ_DEST, or answers 1 for a whole
+  register against 0, which CBZ and CBNZ test themselves*/
 static int
-codegen_CMP_IMM_JNZ_DEST(codeblock_t *block, uop_t *uop)
+codegen_cmp_imm_is_cbz(codeblock_t *block, uop_t *uop)
 {
     int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
     int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
 
+    if (REG_IS_L(src_size) && !uop->imm_data)
+        return 1;
     if (REG_IS_L(src_size)) {
         host_arm64_CMP_IMM(block, src_reg, uop->imm_data);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_AND_IMM(block, REG_TEMP, src_reg, 0xffff);
-        host_arm64_CMP_IMM(block, REG_TEMP, uop->imm_data);
-    } else
-        fatal("CMP_IMM_JNZ_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BNE_(block);
-
-    return 0;
-}
-static int
-codegen_CMP_IMM_JZ_DEST(codeblock_t *block, uop_t *uop)
-{
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_CMP_IMM(block, src_reg, uop->imm_data);
+    } else if (REG_IS_W(src_size) && !uop->imm_data) {
+        host_arm64_TST_IMM(block, src_reg, 0xffff);
     } else if (REG_IS_W(src_size)) {
         host_arm64_AND_IMM(block, REG_TEMP, src_reg, 0xffff);
         host_arm64_CMP_IMM(block, REG_TEMP, uop->imm_data);
     } else
         fatal("CMP_IMM_JZ_DEST %02x\n", uop->src_reg_a_real);
 
-    uop->p = host_arm64_BEQ_(block);
+    return 0;
+}
+static int
+codegen_CMP_IMM_JNZ_DEST(codeblock_t *block, uop_t *uop)
+{
+    if (codegen_cmp_imm_is_cbz(block, uop))
+        uop->p = host_arm64_CBNZ_W_(block, HOST_REG_GET(uop->src_reg_a_real));
+    else
+        uop->p = host_arm64_BNE_(block);
+
+    return 0;
+}
+static int
+codegen_CMP_IMM_JZ_DEST(codeblock_t *block, uop_t *uop)
+{
+    if (codegen_cmp_imm_is_cbz(block, uop))
+        uop->p = host_arm64_CBZ_W_(block, HOST_REG_GET(uop->src_reg_a_real));
+    else
+        uop->p = host_arm64_BEQ_(block);
 
     return 0;
 }
@@ -3802,41 +3808,31 @@ codegen_SUB_IMM(codeblock_t *block, uop_t *uop)
     return 0;
 }
 
+/*The sign bit of TEST_JS_DEST's and TEST_JNS_DEST's source*/
+static int
+codegen_test_sign_bit(uop_t *uop)
+{
+    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
+
+    if (REG_IS_L(src_size))
+        return 31;
+    if (REG_IS_W(src_size))
+        return 15;
+    if (!REG_IS_B(src_size))
+        fatal("TEST_JS_DEST %02x\n", uop->src_reg_a_real);
+    return 7;
+}
 static int
 codegen_TEST_JNS_DEST(codeblock_t *block, uop_t *uop)
 {
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 31);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 15);
-    } else if (REG_IS_B(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 7);
-    } else
-        fatal("TEST_JNS_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BEQ_(block);
+    uop->p = host_arm64_TBZ(block, HOST_REG_GET(uop->src_reg_a_real), codegen_test_sign_bit(uop));
 
     return 0;
 }
 static int
 codegen_TEST_JS_DEST(codeblock_t *block, uop_t *uop)
 {
-    int src_reg  = HOST_REG_GET(uop->src_reg_a_real);
-    int src_size = IREG_GET_SIZE(uop->src_reg_a_real);
-
-    if (REG_IS_L(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 31);
-    } else if (REG_IS_W(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 15);
-    } else if (REG_IS_B(src_size)) {
-        host_arm64_TST_IMM(block, src_reg, 1 << 7);
-    } else
-        fatal("TEST_JS_DEST %02x\n", uop->src_reg_a_real);
-
-    uop->p = host_arm64_BNE_(block);
+    uop->p = host_arm64_TBNZ(block, HOST_REG_GET(uop->src_reg_a_real), codegen_test_sign_bit(uop));
 
     return 0;
 }
