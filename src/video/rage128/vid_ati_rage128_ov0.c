@@ -921,9 +921,10 @@ rage128_overlay_draw(svga_t *svga, int displine)
        the integer part is the number of lines the chip loads into its
        line buffers before the first output line (Multimedia supplement:
        OV0_P1_V_ACCUM_INIT). OV0_P1_ACTIVE_LINES_M1 [27:16] is the source
-       height minus one. For planar 4:2:0 the model steps chroma at half
-       the luma rate from the P23 registers, the way the DDX programs
-       them. */
+       height minus one. Planar chroma has its own start in the P23
+       registers, the way the DDX programs them, and steps at the rate the
+       format subsamples it by: half the luma rate for YUV12 (4:2:0), a
+       quarter for YUV9 (4:1:0, a sample per 4 x 4 pixels). */
     uint32_t v_acc0_y = OV0_ACT(dev, RAGE128_OV0_P1_V_ACCUM_INIT) & 0x03ff8000;
     uint32_t v_acc0_c = OV0_ACT(dev, RAGE128_OV0_P23_V_ACCUM_INIT) & 0x01ff8000;
     int      src_h_y  = ((OV0_ACT(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP) >> 16) & 0xfff) + 1;
@@ -999,6 +1000,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
         case RAGE128_OV0_SCALER_SOURCE_15BPP:
         case RAGE128_OV0_SCALER_SOURCE_16BPP:
         case RAGE128_OV0_SCALER_SOURCE_32BPP:
+        case RAGE128_OV0_SCALER_SOURCE_YUV9:
         case RAGE128_OV0_SCALER_SOURCE_YUV12:
         case RAGE128_OV0_SCALER_SOURCE_VYUY422:
         case RAGE128_OV0_SCALER_SOURCE_YVYU422:
@@ -1022,7 +1024,8 @@ rage128_overlay_draw(svga_t *svga, int displine)
        OV0_P1_BLANK_LINES_AT_TOP), which the model does not do. */
     {
         uint32_t acc_y = v_acc0_y + (uint32_t) dda_row * v_inc;
-        uint32_t acc_c = v_acc0_c + (uint32_t) dda_row * (v_inc >> 1);
+        uint32_t acc_c = v_acc0_c
+            + (uint32_t) dda_row * (v_inc >> ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV9) ? 2 : 1));
         int64_t  rel_y = (int64_t) acc_y - 0x180000;
         int64_t  rel_c = (int64_t) acc_c - 0x180000;
 
@@ -1066,7 +1069,8 @@ rage128_overlay_draw(svga_t *svga, int displine)
     int sp_on = !!(dev->subpic.active[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)]
                    & RAGE128_SUBPIC_CNTL_DISPLAY_EN);
 
-    if (dev->gpu && !sp_on) {
+    /* The GPU compose kernel has no YUV9 path; such frames compose here. */
+    if (dev->gpu && !sp_on && fmt != RAGE128_OV0_SCALER_SOURCE_YUV9) {
         r128_ov0_frame_t f;
 
         f.fmt       = (uint32_t) fmt;
@@ -1134,6 +1138,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
             sx = p1_xe;
 
         switch (fmt) {
+            case RAGE128_OV0_SCALER_SOURCE_YUV9:
             case RAGE128_OV0_SCALER_SOURCE_YUV12:
                 hc    = (int) ((h_rel0_c + (uint32_t) i * h_step_c) >> 20);
                 sxc_u = p2_x0 + hc;
