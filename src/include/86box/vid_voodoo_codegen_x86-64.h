@@ -107,6 +107,12 @@ codegen_table_disp(const void *table)
 static inline int
 codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int block_pos, int tmu)
 {
+    /*The TMU's combine reads the LOD for trilinear filtering and the detail factor, the LOD fraction for its factor*/
+    int tc_mselect_tmu  = (params->textureMode[tmu] >> 14) & 7;
+    int tca_mselect_tmu = (params->textureMode[tmu] >> 23) & 7;
+    int lod_read        = (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR) || tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
+    int lod_frac_read   = tc_mselect_tmu == TC_MSELECT_LOD_FRAC || tca_mselect_tmu == TCA_MSELECT_LOD_FRAC;
+
     if (params->textureMode[tmu] & 1) {
         int w_not_positive_jump_pos;
         int w_done_jump_pos;
@@ -228,19 +234,23 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0x4d);
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_max, tmu));
-        addbyte(0x89); /*MOV state->lod_frac[tmu], EAX*/
-        addbyte(0x87);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addbyte(0x81); /*AND state->lod_frac[tmu], 0xff (LOD fraction for trilinear LOD_FRAC blending)*/
-        addbyte(0xa7);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addlong(0xff);
+        if (lod_frac_read) {
+            addbyte(0x89); /*MOV state->lod_frac[tmu], EAX*/
+            addbyte(0x87);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addbyte(0x81); /*AND state->lod_frac[tmu], 0xff (LOD fraction for trilinear LOD_FRAC blending)*/
+            addbyte(0xa7);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addlong(0xff);
+        }
         addbyte(0xc1); /*SHR EAX, 8*/
         addbyte(0xe8);
         addbyte(8);
-        addbyte(0x89); /*MOV state->lod, EAX*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, lod));
+        if (lod_read) {
+            addbyte(0x89); /*MOV state->lod, EAX*/
+            addbyte(0x87);
+            addlong(offsetof(voodoo_state_t, lod));
+        }
         addbyte(0x41); /*MOV R8D, EAX*/
         addbyte(0x89);
         addbyte(0xc0);
@@ -258,22 +268,26 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0x8b);
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_max, tmu));
-        addbyte(0x44); /*MOV state->lod_frac[tmu], R8D*/
-        addbyte(0x89);
-        addbyte(0x87);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addbyte(0x81); /*AND state->lod_frac[tmu], 0xff*/
-        addbyte(0xa7);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addlong(0xff);
+        if (lod_frac_read) {
+            addbyte(0x44); /*MOV state->lod_frac[tmu], R8D*/
+            addbyte(0x89);
+            addbyte(0x87);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addbyte(0x81); /*AND state->lod_frac[tmu], 0xff*/
+            addbyte(0xa7);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addlong(0xff);
+        }
         addbyte(0x41); /*SHR R8D, 8*/
         addbyte(0xc1);
         addbyte(0xe8);
         addbyte(8);
-        addbyte(0x44); /*MOV state->lod, R8D*/
-        addbyte(0x89);
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, lod));
+        if (lod_read) {
+            addbyte(0x44); /*MOV state->lod, R8D*/
+            addbyte(0x89);
+            addbyte(0x87);
+            addlong(offsetof(voodoo_state_t, lod));
+        }
         addbyte(0x31); /*XOR EAX, EAX*/
         addbyte(0xc0);
         addbyte(0x31); /*XOR EBX, EBX*/
@@ -317,14 +331,16 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0x4d);
         addbyte(0x87);
         addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_max, tmu));
-        addbyte(0x44); /*MOV state->lod_frac[tmu], R8D*/
-        addbyte(0x89);
-        addbyte(0x87);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addbyte(0x81); /*AND state->lod_frac[tmu], 0xff*/
-        addbyte(0xa7);
-        addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
-        addlong(0xff);
+        if (lod_frac_read) {
+            addbyte(0x44); /*MOV state->lod_frac[tmu], R8D*/
+            addbyte(0x89);
+            addbyte(0x87);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addbyte(0x81); /*AND state->lod_frac[tmu], 0xff*/
+            addbyte(0xa7);
+            addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+            addlong(0xff);
+        }
         addbyte(0x48); /*SHR RBX, 28*/
         addbyte(0xc1);
         addbyte(0xeb);
@@ -333,10 +349,12 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(0xc1);
         addbyte(0xe8);
         addbyte(8);
-        addbyte(0x44); /*MOV state->lod, R8D*/
-        addbyte(0x89);
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, lod));
+        if (lod_read) {
+            addbyte(0x44); /*MOV state->lod, R8D*/
+            addbyte(0x89);
+            addbyte(0x87);
+            addlong(offsetof(voodoo_state_t, lod));
+        }
     }
     /*EAX = S, EBX = T, R8D = LOD index*/
 
