@@ -325,32 +325,7 @@ else()
 endif()
 
 # Triangle pipeline shared by the 3D engines, with its host backends
-add_library(gfx3d OBJECT
-    gfx3d/gfx3d_atlas.c
-    gfx3d/gfx3d_combine.c
-    gfx3d/gfx3d_format.c
-    gfx3d/gfx3d_raster.c
-    gfx3d/gfx3d_renderer.c
-    gfx3d/gfx3d_software.c
-    gfx3d/gfx3d_state.c
-    gfx3d/gfx3d_texcache.c
-    gfx3d/gfx3d_texture.c
-)
-# the backends built in, for what tests them
-set_property(TARGET gfx3d PROPERTY GFX3D_BACKENDS software)
-
-# The Vulkan backend needs the headers only: the loader is opened at run time, so the
-# emulator runs unchanged on hosts without it.
-find_path(GFX3D_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIR})
-if(GFX3D_VULKAN_INCLUDE_DIR)
-    target_sources(gfx3d PRIVATE gfx3d/gfx3d_vk.c gfx3d/gfx3d_vulkan.c)
-    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_VULKAN)
-    target_include_directories(gfx3d PRIVATE ${GFX3D_VULKAN_INCLUDE_DIR})
-    set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS vulkan)
-    message(STATUS "gfx3d: Vulkan backend enabled (${GFX3D_VULKAN_INCLUDE_DIR})")
-else()
-    message(STATUS "gfx3d: Vulkan headers not found, no Vulkan backend")
-endif()
+add_subdirectory(gfx3d)
 
 # 3Dfx Voodoo
 add_library(voodoo OBJECT

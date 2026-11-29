@@ -124,67 +124,7 @@ if(BUILD_TESTING)
     )
     add_test(NAME OGC.DEB COMMAND ogc_deb_tests)
 
-    add_executable(gfx3d_tests
-        gfx3d_test.c
-        ../../src/video/gfx3d/gfx3d_atlas.c
-        ../../src/video/gfx3d/gfx3d_combine.c
-        ../../src/video/gfx3d/gfx3d_format.c
-        ../../src/video/gfx3d/gfx3d_raster.c
-        ../../src/video/gfx3d/gfx3d_renderer.c
-        ../../src/video/gfx3d/gfx3d_software.c
-        ../../src/video/gfx3d/gfx3d_state.c
-        ../../src/video/gfx3d/gfx3d_texcache.c
-        ../../src/video/gfx3d/gfx3d_texture.c
-    )
-    target_include_directories(gfx3d_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/video/gfx3d
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    if(NOT MSVC)
-        target_link_libraries(gfx3d_tests PRIVATE m)
-    endif()
-    add_test(NAME Gfx3D COMMAND gfx3d_tests)
-
-    set(gfx3d_tested software)
-    get_target_property(gfx3d_backends gfx3d GFX3D_BACKENDS)
-    if(vulkan IN_LIST gfx3d_backends)
-        list(APPEND gfx3d_tested vulkan)
-        add_executable(gfx3d_vulkan_tests
-            gfx3d_vulkan_test.c
-            ../../src/video/gfx3d/gfx3d_atlas.c
-            ../../src/video/gfx3d/gfx3d_combine.c
-            ../../src/video/gfx3d/gfx3d_format.c
-            ../../src/video/gfx3d/gfx3d_raster.c
-            ../../src/video/gfx3d/gfx3d_renderer.c
-            ../../src/video/gfx3d/gfx3d_software.c
-            ../../src/video/gfx3d/gfx3d_state.c
-            ../../src/video/gfx3d/gfx3d_texcache.c
-            ../../src/video/gfx3d/gfx3d_texture.c
-            ../../src/video/gfx3d/gfx3d_vk.c
-            ../../src/video/gfx3d/gfx3d_vulkan.c
-            $<IF:$<BOOL:${WIN32}>,../../src/qt/win_dynld.c,../../src/unix/unix_dynld.c>
-        )
-        target_compile_definitions(gfx3d_vulkan_tests PRIVATE USE_GFX3D_VULKAN)
-        target_include_directories(gfx3d_vulkan_tests PRIVATE
-            ${PROJECT_SOURCE_DIR}/src/include
-            ${PROJECT_SOURCE_DIR}/src/video/gfx3d
-            ${PROJECT_BINARY_DIR}/src/include
-            ${GFX3D_VULKAN_INCLUDE_DIR}
-        )
-        if(NOT MSVC)
-            target_link_libraries(gfx3d_vulkan_tests PRIVATE m ${CMAKE_DL_LIBS})
-        endif()
-        add_test(NAME Gfx3D.Vulkan COMMAND gfx3d_vulkan_tests)
-        # again under the validation layer, where the host has it: an error it reports fails the test
-        add_test(NAME Gfx3D.Vulkan.Validation COMMAND gfx3d_vulkan_tests)
-        set_tests_properties(Gfx3D.Vulkan.Validation PROPERTIES
-            ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
-            FAIL_REGULAR_EXPRESSION "Validation Error")
-    endif()
-    # every backend gfx3d is built with has its tests
-    add_test(NAME Gfx3D.Backends COMMAND ${CMAKE_COMMAND} "-DTESTED=${gfx3d_tested}"
-             "-DBUILT=$<TARGET_PROPERTY:gfx3d,GFX3D_BACKENDS>" -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_backends.cmake)
+    add_subdirectory(gfx3d)
 
     # The Voodoo LOD test includes the renderer it tests.
     add_executable(voodoo_lod_log2_tests vid_voodoo_lod_log2_test.c)
