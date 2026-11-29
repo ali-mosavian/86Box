@@ -610,6 +610,14 @@ body. The remaining race defect therefore also occurs outside
 the DX5 renderer. Disabling Celsius alpha testing, depth
 rejection, and face culling independently and together left the
 missing body and terrain gaps visible in a diagnostic run.
+Disabling alpha blending during driving exposes the shadow and
+HUD rectangles as opaque quads, while the body and terrain gaps
+remain. The same game executable, DX8 renderer and Direct3D 8 DLL
+show the Corvette on Detonator 45.23. Its race trace contains draws
+with 256×256 ARGB1555 textures. That texture size and format is absent
+from the sampled 71.84 race draws. On 71.84 the game successfully
+creates and fills 256×256 managed ARGB1555 textures. The allocation
+and rendering results match at 64 and 128 MiB of guest RAM.
 
 ```text
 Game texture -> DirectDraw system-memory surface
@@ -891,6 +899,18 @@ Restricting packed scanout synchronization to its visible region
 cut readbacks to 458 at the same triangle count. The timed window
 reached 10.82 host FPS with an 88.1 ms median and 131.0 ms p95.
 Interlaced, split, cursor and overlay paths retain full synchronization.
+
+The experimental GPU copy now keeps the RGB565 blit on the host
+GPU and rounds the destination before the next draw. A complete
+copied target uses one 16-bit readback. Partial writes and
+overlapping surfaces retain the existing synchronization path.
+The one-pixel GL test checks copy rounding with a subsequent blend,
+preservation of an adjacent word and the partial-write fallback.
+The tested window reached 11.16 host FPS, with an 87.0 ms median and
+124.1 ms p95. Its separate control run measured 10.25 FPS and
+140.0 ms p95. At 1.3 million triangles the instrumented time
+spent in readback was 6.93 seconds for the packed copy and
+8.99 seconds for the control. Other host workloads were active.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
