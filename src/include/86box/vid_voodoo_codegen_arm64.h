@@ -3143,12 +3143,15 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      *   - Alpha buffer write: store the alpha for later multi-pass use
      * ================================================================== */
 
-    /* The alpha combine runs for the alpha test and alpha blending, and for the alpha mask
-     * test and the alpha planes, which read a_other and the combined alpha (w12). */
-    int alpha_combine = (params->alphaMode & ((1 << 0) | (1 << 4))) || (params->fbzMode & FBZ_ALPHA_MASK)
-        || ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE));
-    /* a_other (w14) and a_local (w15) also feed the colour combine factor */
-    int alpha_select = alpha_combine || (!(cc_mselect == 0 && cc_reverse_blend == 0) && (cc_mselect == CC_MSELECT_AOTHER || cc_mselect == CC_MSELECT_ALOCAL));
+    /* The combined alpha (w12) is read by the alpha test, the alpha planes, and alpha blending
+     * as a source alpha factor or for SATURATE */
+    int alpha_planes = (params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE);
+    int blend_src_a  = (params->alphaMode & (1 << 4))
+        && (src_afunc == AFUNC_ASRC_ALPHA || src_afunc == AFUNC_AOMSRC_ALPHA || src_afunc == AFUNC_ASATURATE || dest_afunc == AFUNC_ASRC_ALPHA || dest_afunc == AFUNC_AOMSRC_ALPHA);
+    int alpha_combine = (params->alphaMode & 1) || alpha_planes || blend_src_a;
+    /* a_other (w14) and a_local (w15) also feed the alpha mask test and the colour combine factor */
+    int alpha_select = alpha_combine || (params->fbzMode & FBZ_ALPHA_MASK)
+        || (!(cc_mselect == 0 && cc_reverse_blend == 0) && (cc_mselect == CC_MSELECT_AOTHER || cc_mselect == CC_MSELECT_ALOCAL));
 
     /* ----------------------------------------------------------------
      * Alpha select (a_other) and alpha mask test
@@ -3933,32 +3936,34 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         /* Pack to unsigned bytes with saturation */
         addlong(ARM64_SQXTUN_8B_8H(0, 0));
 
-        /* Alpha blend for alpha channel:
-         * dest_aafunc and src_aafunc compute the final alpha.
-         * x86-64 ref: lines 3034-3057
-         * w4 = 0, accumulate dest_aa and src_aa contributions. */
-        addlong(ARM64_MOV_ZERO(4));  /* w4 = 0 (accumulator for blended alpha) */
+        if (alpha_planes) {
+            /* Alpha blend for alpha channel, read only by the alpha planes:
+             * dest_aafunc and src_aafunc compute the final alpha.
+             * x86-64 ref: lines 3034-3057
+             * w4 = 0, accumulate dest_aa and src_aa contributions. */
+            addlong(ARM64_MOV_ZERO(4)); /* w4 = 0 (accumulator for blended alpha) */
 
-        if (dest_aafunc == 4) {
-            /* dest_aafunc == AFUNC_AONE (4): factor is 1.0, so the full
-             * destination alpha passes through to the blended output alpha.
-             * w5 holds dst_alpha * 2 (doubled for table indexing), so
-             * (w5 << 7) >> 8 = dst_alpha exactly. Matches x86-64 lines 3037-3042. */
-            addlong(ARM64_LSL_IMM(6, 5, 7));   /* w6 = (dst_alpha*2) << 7; >>8 later gives correct alpha */
-            addlong(ARM64_ADD_REG(4, 4, 6));
+            if (dest_aafunc == 4) {
+                /* dest_aafunc == AFUNC_AONE (4): factor is 1.0, so the full
+                 * destination alpha passes through to the blended output alpha.
+                 * w5 holds dst_alpha * 2 (doubled for table indexing), so
+                 * (w5 << 7) >> 8 = dst_alpha exactly. Matches x86-64 lines 3037-3042. */
+                addlong(ARM64_LSL_IMM(6, 5, 7)); /* w6 = (dst_alpha*2) << 7; >>8 later gives correct alpha */
+                addlong(ARM64_ADD_REG(4, 4, 6));
+            }
+
+            if (src_aafunc == 4) {
+                /* src_aafunc == AFUNC_AONE (4): factor is 1.0, so the full
+                 * source alpha passes through. w12 = src_alpha * 2, so (w12 << 7) >> 8 = src_alpha exactly. */
+                addlong(ARM64_LSL_IMM(6, 12, 7)); /* w6 = (src_alpha*2) << 7; >>8 later gives correct alpha */
+                addlong(ARM64_ADD_REG(4, 4, 6));
+            }
+
+            /* LSR w4, w4, #8 */
+            addlong(ARM64_LSR_IMM(4, 4, 8));
+            /* w12 = final blended alpha */
+            addlong(ARM64_MOV_REG(12, 4));
         }
-
-        if (src_aafunc == 4) {
-            /* src_aafunc == AFUNC_AONE (4): factor is 1.0, so the full
-             * source alpha passes through. w12 = src_alpha * 2, so (w12 << 7) >> 8 = src_alpha exactly. */
-            addlong(ARM64_LSL_IMM(6, 12, 7));  /* w6 = (src_alpha*2) << 7; >>8 later gives correct alpha */
-            addlong(ARM64_ADD_REG(4, 4, 6));
-        }
-
-        /* LSR w4, w4, #8 */
-        addlong(ARM64_LSR_IMM(4, 4, 8));
-        /* w12 = final blended alpha */
-        addlong(ARM64_MOV_REG(12, 4));
     }
 
     /* ================================================================
