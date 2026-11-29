@@ -6,6 +6,7 @@
 set(HL_CONTROL_SOURCES
     hl_run.c
     hl_ports.c
+    hl_input.c
     hl_keys.c
     hl_video.c
     hl_ctl.c

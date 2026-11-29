@@ -105,7 +105,7 @@ hl_run_pass(void)
     runctl_status(&st);
     for (; done_us < st.emu_us; done_us += step_us) {
         emu_ns += step_us * 1000;
-        hl_keys_step();
+        hl_input_step();
         if ((++frame % (force_10ms ? 100 : 1000)) == 0 && counts_seconds)
             pc_onesec();
     }

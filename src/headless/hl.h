@@ -46,12 +46,26 @@ void  hl_video_close(void);
 int   hl_screenshot(const char *path, int *w, int *h);
 char *hl_screen_text(int *is_text, int *mode, int *cols, int *rows, int *cx, int *cy);
 
-/* hl_keys.c */
-int  hl_keys_text(const char *text);
-int  hl_keys_named(const char *spec);
-void hl_keys_set_delay(int ms);
-void hl_keys_step(void);
-int  hl_keys_idle(void);
+/* hl_input.c: input events, fed to the guest in order, each delay_ms of
+   emulated time after the event before it. */
+typedef enum hl_input_kind_t {
+    HL_INPUT_KEY,
+} hl_input_kind_t;
+
+typedef struct hl_input_t {
+    hl_input_kind_t kind;
+    uint32_t        delay_ms;
+    uint16_t        scan; /* key: XT scancode, 0x100 for the E0 prefix */
+    uint8_t         down; /* key: 1 press, 0 release */
+} hl_input_t;
+
+int  hl_input_push(const hl_input_t *ev);
+int  hl_input_idle(void);
+void hl_input_step(void);
+
+/* hl_keys.c: -1 on an unknown key or character, or a full queue */
+int hl_keys_text(const char *text, uint32_t delay_ms);
+int hl_keys_named(const char *spec, uint32_t delay_ms);
 
 /* hl_prof.c */
 void     hl_prof_start(uint32_t interval_us);

@@ -33,7 +33,7 @@
 
 typedef enum wait_kind_t {
     WAIT_NONE,
-    WAIT_KEYS,
+    WAIT_INPUT,
     WAIT_TEXT,
     WAIT_EMU,
 } wait_kind_t;
@@ -118,6 +118,15 @@ num_arg(const cJSON *req, const char *key, double def)
     return cJSON_IsNumber(v) ? v->valuedouble : def;
 }
 
+/* A request's delay_ms: the emulated time before each input event it queues. */
+static uint32_t
+delay_arg(const cJSON *req)
+{
+    const double ms = num_arg(req, "delay_ms", 10);
+
+    return ms < 1 ? 1 : (ms >= UINT32_MAX ? UINT32_MAX : (uint32_t) ms);
+}
+
 static void
 cmd_status(int fd)
 {
@@ -194,28 +203,28 @@ cmd_screenshot(int fd, const cJSON *req)
 static int
 cmd_keys(client_t *c, const cJSON *req)
 {
-    const char  *text = str_arg(req, "text");
-    const cJSON *keys = cJSON_GetObjectItemCaseSensitive((cJSON *) req, "keys");
-    const cJSON *k;
+    const char    *text  = str_arg(req, "text");
+    const cJSON   *keys  = cJSON_GetObjectItemCaseSensitive((cJSON *) req, "keys");
+    const cJSON   *k;
+    const uint32_t delay = delay_arg(req);
 
-    hl_keys_set_delay((int) num_arg(req, "delay_ms", 10));
-    if (text && hl_keys_text(text)) {
+    if (text && hl_keys_text(text, delay)) {
         reply_error(c->fd, "untypable character or key queue full");
         return -1;
     }
     if (cJSON_IsArray(keys)) {
         cJSON_ArrayForEach(k, keys)
         {
-            if (!cJSON_IsString(k) || hl_keys_named(k->valuestring)) {
+            if (!cJSON_IsString(k) || hl_keys_named(k->valuestring, delay)) {
                 reply_error(c->fd, "unknown key");
                 return -1;
             }
         }
-    } else if (cJSON_IsString(keys) && hl_keys_named(keys->valuestring)) {
+    } else if (cJSON_IsString(keys) && hl_keys_named(keys->valuestring, delay)) {
         reply_error(c->fd, "unknown key");
         return -1;
     }
-    c->wait = WAIT_KEYS;
+    c->wait = WAIT_INPUT;
     return 0;
 }
 
@@ -414,8 +423,8 @@ static void
 client_check_wait(client_t *c, uint64_t now)
 {
     switch (c->wait) {
-        case WAIT_KEYS:
-            if (hl_keys_idle()) {
+        case WAIT_INPUT:
+            if (hl_input_idle()) {
                 c->wait = WAIT_NONE;
                 reply(c->fd, ok_obj());
             }

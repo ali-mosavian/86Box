@@ -1,8 +1,7 @@
 /*
- * Keyboard injection as XT (set 1) scancodes. Events wait in a queue and are
- * fed to the guest one per delay of *emulated* time so a fast sender cannot
- * overflow the keyboard controller. Each event keeps the delay it was queued
- * with: the emulated time between it and the event before it.
+ * Keyboard injection as XT (set 1) scancodes, queued as input events
+ * (hl_input.c): text and key names become key presses and releases, each
+ * delay_ms of emulated time after the event before it.
  */
 #include <ctype.h>
 #include <stdint.h>
@@ -11,29 +10,14 @@
 #include <strings.h>
 
 #include <86box/86box.h>
-#include <86box/keyboard.h>
 
 #include "hl.h"
-
-#define QUEUE_LEN 8192
 
 #define SC_LCTRL  0x1d
 #define SC_LSHIFT 0x2a
 #define SC_LALT   0x38
 #define SC_ENTER  0x1c
 #define SC_EXT    0x100
-
-typedef struct event_t {
-    uint16_t scan;
-    uint8_t  down;
-    uint32_t delay_ms;
-} event_t;
-
-static event_t  queue[QUEUE_LEN];
-static unsigned head;
-static unsigned tail;
-static uint32_t delay_ms = 10;
-static uint64_t last_ns;
 
 typedef struct named_t {
     const char *name;
@@ -62,25 +46,21 @@ static const char row_plain[]   = "\x1b" "1234567890-=\b\tqwertyuiop[]\n\0asdfgh
 static const char row_shifted[] = "\x1b" "!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
 
 static int
-queue_push(uint16_t scan, int down)
+push(uint16_t scan, int down, uint32_t delay_ms)
 {
-    const unsigned nt = (tail + 1) % QUEUE_LEN;
+    const hl_input_t ev = { .kind = HL_INPUT_KEY, .delay_ms = delay_ms, .scan = scan, .down = (uint8_t) down };
 
-    if (nt == head)
-        return -1;
-    queue[tail] = (event_t) { scan, (uint8_t) down, delay_ms };
-    tail        = nt;
-    return 0;
+    return hl_input_push(&ev);
 }
 
 static int
-tap(uint16_t scan, int shift)
+tap(uint16_t scan, int shift, uint32_t delay_ms)
 {
-    if (shift && queue_push(SC_LSHIFT, 1))
+    if (shift && push(SC_LSHIFT, 1, delay_ms))
         return -1;
-    if (queue_push(scan, 1) || queue_push(scan, 0))
+    if (push(scan, 1, delay_ms) || push(scan, 0, delay_ms))
         return -1;
-    if (shift && queue_push(SC_LSHIFT, 0))
+    if (shift && push(SC_LSHIFT, 0, delay_ms))
         return -1;
     return 0;
 }
@@ -110,13 +90,13 @@ char_scan(char ch, int *shift)
 
 /* Queues the text as keystrokes; '\n' is Enter. Returns -1 on an untypable character or full queue. */
 int
-hl_keys_text(const char *text)
+hl_keys_text(const char *text, uint32_t delay_ms)
 {
     for (const char *p = text; *p; p++) {
         int shift = 0;
         int scan  = char_scan(*p, &shift);
 
-        if (!scan || tap((uint16_t) scan, shift))
+        if (!scan || tap((uint16_t) scan, shift, delay_ms))
             return -1;
     }
     return 0;
@@ -140,7 +120,7 @@ lookup(const char *name)
 
 /* A key name or a '+' chain such as "Ctrl+Alt+Del": modifiers go down in order, release in reverse. */
 int
-hl_keys_named(const char *spec)
+hl_keys_named(const char *spec, uint32_t delay_ms)
 {
     char     buf[128];
     uint16_t codes[8];
@@ -150,7 +130,7 @@ hl_keys_named(const char *spec)
     if (strlen(spec) >= sizeof(buf))
         return -1;
     if (!strcmp(spec, "+")) {
-        return tap(0x4e, 0);
+        return tap(0x4e, 0, delay_ms);
     }
     strcpy(buf, spec);
     for (tok = strtok_r(buf, "+", &save); tok; tok = strtok_r(NULL, "+", &save)) {
@@ -163,34 +143,10 @@ hl_keys_named(const char *spec)
     if (!n)
         return -1;
     for (int i = 0; i < n; i++)
-        if (queue_push(codes[i], 1))
+        if (push(codes[i], 1, delay_ms))
             return -1;
     for (int i = n - 1; i >= 0; i--)
-        if (queue_push(codes[i], 0))
+        if (push(codes[i], 0, delay_ms))
             return -1;
     return 0;
-}
-
-/* The delay of the events queued from now on. */
-void
-hl_keys_set_delay(int ms)
-{
-    delay_ms = ms < 1 ? 1 : (uint32_t) ms;
-}
-
-int
-hl_keys_idle(void)
-{
-    return head == tail;
-}
-
-/* Called once per emulated frame. */
-void
-hl_keys_step(void)
-{
-    if (head == tail || hl_emu_ns() < last_ns + (uint64_t) queue[head].delay_ms * 1000000ull)
-        return;
-    keyboard_input(queue[head].down, queue[head].scan);
-    head    = (head + 1) % QUEUE_LEN;
-    last_ns = hl_emu_ns();
 }
