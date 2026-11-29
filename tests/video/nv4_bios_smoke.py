@@ -223,6 +223,7 @@ def main():
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
+    probes.add_argument("--scaled-swizzled-center", action="store_true", help="Use center-origin sampling for a native RGB565 upload")
     probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
@@ -302,6 +303,7 @@ def main():
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
     probes.add_argument("--celsius-software-window", action="store_true", help="Check the NV10 Celsius software window-method trap")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
+    probes.add_argument("--celsius-pipe-vertex-state", action="store_true", help="Expose the current Celsius vertex state in PIPE")
     probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
     probes.add_argument("--celsius-pipe-array", action="store_true", help="Draw from a Celsius vertex array configured through PIPE")
     probes.add_argument("--celsius-fog-plane", action="store_true", help="Check NV10 fog-plane methods and PIPE readback")
@@ -338,7 +340,7 @@ def main():
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
-        args.celsius_software_window, args.scaled_swizzled_upload,
+        args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
     if nv10_class_probe and args.board != "nv10":
@@ -390,8 +392,10 @@ def main():
             defines = ["-DTEST_PTIMER_PMC_RESET=1"]
         elif args.ptimer_write:
             defines = ["-DTEST_PTIMER_WRITE=1"]
-        elif args.celsius_pipe:
+        elif args.celsius_pipe or args.celsius_pipe_vertex_state:
             defines = ["-DTEST_CELSIUS_PIPE=1"]
+            if args.celsius_pipe_vertex_state:
+                defines.append("-DTEST_CELSIUS_PIPE_VERTEX_STATE=1")
         elif args.cache_pull_engine:
             defines = ["-DTEST_CACHE_PULL_ENGINE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
@@ -572,10 +576,12 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
-            elif args.swizzled_upload or args.scaled_swizzled_upload:
+            elif args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center:
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
-                if args.scaled_swizzled_upload:
+                if args.scaled_swizzled_upload or args.scaled_swizzled_center:
                     defines.append("-DTEST_SIFM_NATIVE=1")
+                if args.scaled_swizzled_center:
+                    defines.append("-DTEST_SIFM_CENTER=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface3d_clip:
@@ -868,6 +874,8 @@ fdd_02_type = none
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_depth_disabled:
             print("PASS: Celsius draws color and preserves zeta with depth testing disabled and the depth write mask set")
+        elif args.celsius_pipe_vertex_state:
+            print("PASS: PIPE exposes BEGIN_END and the current last vertex attribute")
         elif args.celsius_pipe:
             print("PASS: PIPE writes and reads advance through the Celsius eye vector")
         elif args.celsius_pipe_array:
@@ -942,6 +950,8 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.scaled_swizzled_center:
+            print("PASS: class 89 copies two RGB565 pixels with center-origin nearest sampling")
         elif args.scaled_swizzled_upload:
             print("PASS: class 89 copies two ARGB pixels through its native swizzled surface binding")
         elif args.swizzled_upload:

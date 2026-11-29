@@ -361,6 +361,17 @@ accessed by methods `0D00h`–`0D3Ch`. Both paths feed the same
 Celsius vertex fetch state. `--celsius-pipe-array` programs one
 attribute through PIPE and checks the triangle drawn from its array.
 
+Class `56h` PIPE addresses `0040h`–`004Ch` follow the eight
+vertex offset/format pairs. They expose primitive mode, edge flag,
+an additional control word and vertex state. Programming a format
+updates the last active attribute in the low five bits of state;
+programming a new offset clears the inline position field.
+The NFS III driver writes mode 8 before saving and restoring the
+vertex registers around PGRAPH context switches.
+`--celsius-pipe-vertex-state` checks the mode and one active
+attribute.
+[Envytools Celsius register save and restore tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+
 At Quake III startup, 45.23 binds the class `57h` chroma object's
 notifier DMA through `0180h`. `--chroma-notify` checks the
 resolved DMA instance in the active object on NV10 and NV4.
@@ -610,6 +621,11 @@ operation 3 copies the packed words. NV10 sets CTX_A bit 25 for the
 bound destination and bit 14 for its swizzled class `52h` layout.
 `--scaled-swizzled-upload` sends two adjacent pixels through that
 setup and checks their alpha bytes and the neighboring pixel.
+ForceWare uses the same class to copy RGB565 textures with center
+origin (`0001h` in the upper half of `0404h`). Corner origin is
+`0002h`. Both preserve the packed texels for integer coordinates,
+unit steps and nearest sampling. `--scaled-swizzled-center` runs
+a two-pixel RGB565 transfer.
 [Envytools SIFM hardware tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_sifm.cc)
 
 Hometown enters the race and accepts steering and acceleration.
@@ -672,6 +688,18 @@ A prototype measured 6.91 host FPS and 245.8 ms p95. The
 per-device implementation, with the AGP and VRAM read barriers,
 measured 5.00 host FPS, median 182.2 ms and p95 297.9 ms. The
 30 host FPS target remains open.
+
+A later software build with the PGRAPH clock model and contiguous
+2D fills measured 3.01 host FPS during a run with multiple guests
+active. Skipping triangles outside each worker's row band measured
+5.53 host FPS in a separate run, with a 158.2 ms median and
+329.9 ms p95. Host load differed between those runs.
+
+The experimental host OpenGL branch runs two texture units and the
+same Celsius combiner registers and preserves pixels through mapped
+VRAM. With fewer synchronous VRAM readbacks it reached 6.00 host
+FPS in the same 220-presentation window. Its deferred coherency
+paths remain under validation.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within

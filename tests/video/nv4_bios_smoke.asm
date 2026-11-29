@@ -327,6 +327,18 @@ org 0x7c00
 %elifdef TEST_CELSIUS_PIPE
     checkpoint '"', 'Y'
     call flat_pci_bars
+%ifdef TEST_CELSIUS_PIPE_VERTEX_STATE
+    mov dword [fs:esi+0x400f50], 0x1c
+    mov dword [fs:esi+0x400f54], 0x2022
+    mov dword [fs:esi+0x400f50], 0x4c
+    cmp dword [fs:esi+0x400f54], 3
+    jne fail
+    mov dword [fs:esi+0x400f50], 0x40
+    mov dword [fs:esi+0x400f54], 5
+    mov dword [fs:esi+0x400f50], 0x40
+    cmp dword [fs:esi+0x400f54], 5
+    jne fail
+%else
     mov dword [fs:esi+0x400f50], 0x6a80
     mov dword [fs:esi+0x400f54], 0x3e800000
     mov dword [fs:esi+0x400f54], 0x3f000000
@@ -338,6 +350,7 @@ org 0x7c00
     jne fail
     cmp dword [fs:esi+0x400f54], 0x3f800000
     jne fail
+%endif
 %define TEST_FLAT_PCI 1
 %elifdef TEST_PFB_TILE_ADDRESS
     checkpoint '"', 'U'
@@ -3441,7 +3454,9 @@ graphics_stage:
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824184], 0x1235
-%ifdef TEST_NV10
+%ifdef TEST_SIFM_CENTER
+    mov dword [fs:esi+0x824300], 0x01020004
+%elifdef TEST_NV10
     mov dword [fs:esi+0x824300], 0x0102000a
 %else
     mov dword [fs:esi+0x824300], 0x01020004
@@ -3455,7 +3470,9 @@ graphics_stage:
 %else
 %define SIFM_SIZE 0x00020004
 %endif
-%ifdef TEST_NV10
+%ifdef TEST_SIFM_CENTER
+    mov dword [fs:esi+0x824300], 7
+%elifdef TEST_NV10
     mov dword [fs:esi+0x824300], 3
 %else
     mov dword [fs:esi+0x824300], 7
@@ -3467,14 +3484,21 @@ graphics_stage:
     mov dword [fs:esi+0x824318], 0x100000
     mov dword [fs:esi+0x82431c], 0x100000
     mov dword [fs:esi+0x824400], SIFM_SIZE
-%ifdef TEST_NV10
+%ifdef TEST_SIFM_CENTER
+    mov dword [fs:esi+0x824404], 0x00010014
+%elifdef TEST_NV10
     mov dword [fs:esi+0x824404], 0x00020014
 %else
     mov dword [fs:esi+0x824404], 0x0002000c
 %endif
     mov dword [fs:esi+0x824408], 0
     mov dword [fs:esi+0x82440c], 0
-%ifdef TEST_NV10
+%ifdef TEST_SIFM_CENTER
+    cmp dword [fs:edi+0x100], 0x01010203
+    jne fail
+    cmp dword [fs:edi+0x108], 0xa5a5a5a5
+    jne fail
+%elifdef TEST_NV10
     cmp dword [fs:edi+0x100], 0x01010203
     jne fail
     cmp dword [fs:edi+0x104], 0x7f040506

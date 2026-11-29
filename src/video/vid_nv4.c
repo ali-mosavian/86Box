@@ -137,7 +137,8 @@ typedef struct {
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[3];
-    unsigned primitive, vertex_count, odd_triangle, edge_flag;
+    uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state;
+    unsigned vertex_count, odd_triangle;
     unsigned inline_words;
     uint32_t inline_data[32];
 } nv10_celsius_t;
@@ -1815,9 +1816,10 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     const uint32_t surface_bound = (context_a & 0xff) == 0x89 ? 0x02000000 : 0x01000000;
     const uint32_t swizzled_copy = surface_bound | 0x0001c000;
     const uint32_t surface_operation_mask = surface_bound | 0x0003c000;
-    // A unit-step upload with corner sampling preserves the packed source texels.
+    // Integer unit-step nearest sampling copies the same texels from either origin.
+    const unsigned origin = image->input_format >> 16;
     if ((context_a & surface_operation_mask) != swizzled_copy || !bytes || !(graph->context_valid & 0x20) ||
-        (image->input_format >> 16) != 2 || (point & 0x000f000f) ||
+        (origin != 1 && origin != 2) || (point & 0x000f000f) ||
         image->du_dx != 0x100000 || image->dv_dy != 0x100000)
         return 0;
 
@@ -2400,6 +2402,15 @@ nv10_graph_celsius_inline(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
     return 1;
 }
 
+static void
+nv10_graph_celsius_vertex_layout(nv10_celsius_t *celsius)
+{
+    unsigned last = 7;
+    while (last && !(celsius->vertex_format[last] & 0x70))
+        last--;
+    celsius->pipe_vertex_state = (celsius->pipe_vertex_state & ~0x1f1fu) | last;
+}
+
 static int
 nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -2438,10 +2449,13 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
     }
     if (method >= 0xd00 && method < 0xd40) {
         const unsigned attr = (method - 0xd00) >> 3;
-        if (method & 4)
+        if (method & 4) {
             celsius->vertex_format[attr] = data & 0x0100fc77;
-        else
+            nv10_graph_celsius_vertex_layout(celsius);
+        } else {
             celsius->vertex_offset[attr] = data & 0x0ffffffc;
+            celsius->pipe_vertex_state &= ~0x1f00u;
+        }
         return 1;
     }
     if (method >= 0xe00 && method < 0x1000) {
@@ -2742,6 +2756,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             if (data && (data < 4 || data > 7))
                 return 0;
             celsius->primitive = data;
+            celsius->pipe_vertex_state &= ~0x70000000u;
             celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
             return 1;
         default:
@@ -3504,6 +3519,14 @@ nv10_graph_pipe_word(nv4_t *d)
         const unsigned attribute = address >> 3;
         return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
     }
+    if (address == 0x40)
+        return &celsius->primitive;
+    if (address == 0x44)
+        return &celsius->edge_flag;
+    if (address == 0x48)
+        return &celsius->pipe_vertex_control;
+    if (address == 0x4c)
+        return &celsius->pipe_vertex_state;
     if (address >= 0x6740 && address < 0x6750)
         return &celsius->eye_position[(address - 0x6740) >> 2];
     if (address >= 0x6780 && address < 0x6790)
@@ -3697,6 +3720,10 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
                 uint32_t *word = nv10_graph_pipe_word(d);
                 if (word)
                     *word = value;
+                if (graph->pipe_address < 0x40 && (graph->pipe_address & 4)) {
+                    const unsigned channel = (graph->ctx_user >> 24) & d->fifo.channel_mask;
+                    nv10_graph_celsius_vertex_layout(&graph->celsius[channel]);
+                }
                 graph->pipe_address += 4;
             }
             return;
