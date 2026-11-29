@@ -5702,6 +5702,95 @@ rage128_2d_span_rect(rage128_t *dev, int y, int h, int xl, int xr,
     rage128_2d_paint_rect(dev, xl, y, xr - xl, h, mono8x8, col8x8, mono_la);
 }
 
+/* The pattern of the latched brush type (DP_DATATYPE DP_BRUSH_DATATYPE,
+   RRG: DP_DATATYPE, p. 3-168 / PDF 186), from BRUSH_DATA0-63 in the
+   layout of the brush packet (SDK: Table F-2, pp. F-16-F-17 / PDF
+   306-307), for an op that draws with it: one started by a register
+   write, a packet with no GMC dword (0x11, 0x1d), or a packet whose
+   brush data the parser has just loaded into the registers.
+     0, 1 -> the 8x8 mono pattern, BRUSH_DATA0 and BRUSH_DATA1
+     2, 3 -> the 8x1 mono row in the low byte of BRUSH_DATA0
+     4, 5 -> the 1x8 mono column in the low byte of BRUSH_DATA0
+     6, 7 -> the 32x1 mono pattern, BRUSH_DATA0
+     8, 9 -> the 32x32 mono pattern, BRUSH_DATA0-31
+       10 -> the 8x8 color pattern in the destination format; at 24 bpp
+             a pixel in the low 3 bytes of each dword, as the packet
+             sends it, so BRUSH_DATA0-63
+   11, 12 -> 8 destination-format pixels, an 8x1 row or a 1x8 column
+     13, 15 and the reserved 14 -> no pattern, the solid foreground
+   The 8x1 and 1x8 patterns and the 24 bpp tile are expanded into
+   brush_tile, the 8x8 mono rows or color tile they repeat as. Even mono
+   types expand clear bits to the background color and odd ones leave
+   the destination alone. The packet sends the brush data in this
+   layout; that the registers hold it the same way for an op started by
+   register writes is modeled. */
+static void
+rage128_2d_brush_regs(rage128_t *dev, const uint8_t **mono, const uint8_t **col, int *mono_la)
+{
+    uint32_t bt  = (uint32_t) rage128_dp_brush_dt(dev);
+    uint32_t bpp = (uint32_t) rage128_2d_bpp(rage128_dp_dst_dt(dev));
+
+    *mono    = NULL;
+    *col     = NULL;
+    *mono_la = (bt <= 9) && (bt & 1);
+    switch (bt) {
+        case 0:
+        case 1:
+        case 6:
+        case 7:
+        case 8:
+        case 9:
+            *mono = (const uint8_t *) dev->brush_data;
+            break;
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+            {
+                /* 8 pixels in the low bits of the pattern dword ("the
+                   pixels take the lower bits", SDK: Table F-4, p. F-18 /
+                   PDF 308). The 1x8 column runs down rows 0-7 in the bit
+                   order a row byte uses. */
+                uint32_t m = dev->brush_data[0] & 0xffu;
+
+                for (int r = 0; r < 8; r++) {
+                    int sh = rage128_dp_lsb_first(dev) ? r : 7 - r;
+
+                    dev->brush_tile[r] = (bt <= 3) ? (uint8_t) m
+                                                   : (uint8_t) (((m >> sh) & 1u) ? 0xffu : 0x00u);
+                }
+                *mono = dev->brush_tile;
+                break;
+            }
+        case 10:
+            if (bpp == 3) {
+                /* "a 24-BPP pixel is still represented by 4 bytes" (SDK:
+                   Table F-2, p. F-17 / PDF 307); the pixel is the low 3
+                   bytes of its dword, blue in [7:0] as in the color
+                   fields of Table F-4. */
+                for (uint32_t i = 0; i < 64 * 3; i++)
+                    dev->brush_tile[i] = (uint8_t) (dev->brush_data[i / 3] >> ((i % 3) * 8));
+                *col = dev->brush_tile;
+            } else
+                *col = (const uint8_t *) dev->brush_data;
+            break;
+        case 11:
+        case 12:
+            {
+                const uint8_t *src = (const uint8_t *) dev->brush_data;
+
+                for (uint32_t r = 0; r < 8; r++)
+                    for (uint32_t c = 0; c < 8; c++)
+                        memcpy(&dev->brush_tile[(r * 8 + c) * bpp],
+                               &src[(bt == 11 ? c : r) * bpp], bpp);
+                *col = dev->brush_tile;
+                break;
+            }
+        default:
+            break;
+    }
+}
+
 /* Parse the brush data that follows the setup dwords. The dword count
    and order per brush type are those of the SDK (SDK: Table F-2,
    pp. F-16-F-17 / PDF 306-307); the Windows 98 display driver uses
@@ -5717,150 +5806,74 @@ rage128_2d_span_rect(rage128_t *dev, int y, int h, int xl, int xr,
              destination format (64 dwords at 24 bpp)
    11, 12 -> 2 * bytes per pixel dwords: 8x1 or 1x8 color pattern
    The background color is sent only for the even type; the odd type
-   leaves clear cells alone. Returns 0 when the packet is too short and
-   for the reserved type 14. */
+   leaves clear cells alone. The colors go to DP_BRUSH_BKGD_CLR and
+   DP_BRUSH_FRGD_CLR and the pattern dwords to BRUSH_DATA0 on, where an
+   op drawn later from the latched state finds them (packets 0x11 and
+   0x1d, or a register trigger); the pattern is then read back from
+   there (rage128_2d_brush_regs). Returns 0 when the packet is too short
+   and for the reserved type 14. */
 static int
 rage128_2d_brush_block(rage128_t *dev, uint32_t g, const uint32_t *pl,
                        uint32_t count, uint32_t *pp,
                        const uint8_t **mono, const uint8_t **col,
                        int *mono_la, uint32_t *linepat, int *line_en)
 {
-    uint32_t p  = *pp;
-    uint32_t bt = RAGE128_GMC_BRUSH_TYPE(g);
+    uint32_t p   = *pp;
+    uint32_t bt  = RAGE128_GMC_BRUSH_TYPE(g);
+    uint32_t bpp = (uint32_t) rage128_2d_bpp(RAGE128_GMC_DST_DATATYPE(g));
+    uint32_t npat;
 
-    *mono    = NULL;
-    *col     = NULL;
-    *mono_la = 0;
-    *linepat = 0;
-    *line_en = 0;
     switch (bt) {
         case 15:
-            break;
         case 13:
-            if (p >= count)
-                return 0;
-            dev->dp_brush_frgd_clr = pl[p++];
+            npat = 0;
             break;
         case 0:
-            if (p + 3 >= count)
-                return 0;
-            dev->dp_brush_bkgd_clr = pl[p++];
-            dev->dp_brush_frgd_clr = pl[p++];
-            /* Copy the pattern to BRUSH_DATA0 and BRUSH_DATA1 so a later
-               paint from the latched state (packets 0x11 and 0x1d, or a
-               register trigger) uses the same brush as this packet. */
-            dev->brush_data[0] = pl[p];
-            dev->brush_data[1] = pl[p + 1];
-            *mono              = (const uint8_t *) &pl[p];
-            p += 2;
-            break;
         case 1:
-            if (p + 2 >= count)
-                return 0;
-            dev->dp_brush_frgd_clr = pl[p++];
-            dev->brush_data[0]     = pl[p];
-            dev->brush_data[1]     = pl[p + 1];
-            *mono                  = (const uint8_t *) &pl[p];
-            *mono_la               = 1;
-            p += 2;
-            break;
-        case 10:
-            {
-                uint32_t bpp = (uint32_t) rage128_2d_bpp(RAGE128_GMC_DST_DATATYPE(g));
-                uint32_t nb  = (bpp == 3) ? 64u : (64u * bpp + 3) / 4;
-
-                if (p + nb > count)
-                    return 0;
-                *col = (const uint8_t *) &pl[p];
-                if (bpp == 3) {
-                    /* "a 24-BPP pixel is still represented by 4 bytes"
-                       (SDK: Table F-2, p. F-17 / PDF 307); the pixel is the
-                       low 3 bytes of its dword, blue in [7:0] as in the
-                       color fields of Table F-4. */
-                    for (uint32_t i = 0; i < 64 * 3; i++)
-                        dev->brush_tile[i] = (uint8_t) (pl[p + i / 3] >> ((i % 3) * 8));
-                    *col = dev->brush_tile;
-                }
-                p += nb;
-                break;
-            }
-        case 6:
-            if (p + 2 >= count)
-                return 0;
-            dev->dp_brush_bkgd_clr = pl[p++];
-            dev->dp_brush_frgd_clr = pl[p++];
-            *linepat               = pl[p++];
-            *line_en               = 1;
-            break;
-        case 7:
-            if (p + 1 >= count)
-                return 0;
-            dev->dp_brush_frgd_clr = pl[p++];
-            *linepat               = pl[p++];
-            *line_en               = 1;
-            *mono_la               = 1;
+            npat = 2;
             break;
         case 2:
         case 3:
         case 4:
         case 5:
-            {
-                /* 8 pixels in the low bits of the one pattern dword ("the
-                   pixels take the lower bits", SDK: Table F-4, p. F-18 /
-                   PDF 308), expanded to the 8x8 tile they repeat as. The
-                   1x8 column runs down rows 0-7 in the bit order a row byte
-                   uses. */
-                uint32_t m;
-
-                if (p + ((bt & 1) ? 1u : 2u) >= count)
-                    return 0;
-                if (!(bt & 1))
-                    dev->dp_brush_bkgd_clr = pl[p++];
-                dev->dp_brush_frgd_clr = pl[p++];
-                m                      = pl[p++] & 0xffu;
-                for (int r = 0; r < 8; r++) {
-                    int sh = rage128_dp_lsb_first(dev) ? r : 7 - r;
-
-                    dev->brush_tile[r] = (bt <= 3) ? (uint8_t) m
-                                                   : (uint8_t) (((m >> sh) & 1u) ? 0xffu : 0x00u);
-                }
-                *mono    = dev->brush_tile;
-                *mono_la = (int) (bt & 1);
-                break;
-            }
+        case 6:
+        case 7:
+            npat = 1;
+            break;
         case 8:
         case 9:
-            if (p + ((bt & 1) ? 32u : 33u) >= count)
-                return 0;
-            if (!(bt & 1))
-                dev->dp_brush_bkgd_clr = pl[p++];
-            dev->dp_brush_frgd_clr = pl[p++];
-            *mono                  = (const uint8_t *) &pl[p];
-            *mono_la               = (int) (bt & 1);
-            p += 32;
+            npat = 32;
+            break;
+        case 10:
+            npat = (bpp == 3) ? 64u : (64u * bpp + 3) / 4;
             break;
         case 11:
         case 12:
-            {
-                /* 8 destination-format pixels (2 * N dwords, N bytes per
-                   pixel from SDK: Table F-3, pp. F-17-F-18 / PDF 307-308),
-                   expanded to the 8x8 color tile they repeat as. */
-                uint32_t       bpp = (uint32_t) rage128_2d_bpp(RAGE128_GMC_DST_DATATYPE(g));
-                const uint8_t *src = (const uint8_t *) &pl[p];
-
-                if (p + 2u * bpp > count)
-                    return 0;
-                for (uint32_t r = 0; r < 8; r++)
-                    for (uint32_t c = 0; c < 8; c++)
-                        memcpy(&dev->brush_tile[(r * 8 + c) * bpp],
-                               &src[(bt == 11 ? c : r) * bpp], bpp);
-                *col = dev->brush_tile;
-                p += 2u * bpp;
-                break;
-            }
+            npat = 2u * bpp;
+            break;
         default:
             return 0;
     }
+    if (bt == 13) {
+        if (p >= count)
+            return 0;
+        dev->dp_brush_frgd_clr = pl[p++];
+    } else if (bt <= 9) {
+        /* the background for the even mono types, then the foreground */
+        if (p + ((bt & 1) ? 0u : 1u) >= count)
+            return 0;
+        if (!(bt & 1))
+            dev->dp_brush_bkgd_clr = pl[p++];
+        dev->dp_brush_frgd_clr = pl[p++];
+    }
+    if (p + npat > count)
+        return 0;
+    memcpy(dev->brush_data, &pl[p], npat * sizeof(uint32_t));
+    p += npat;
+    rage128_2d_brush_regs(dev, mono, col, mono_la);
+    /* Types 6 and 7 are the line pattern of a polyline. */
+    *linepat = dev->brush_data[0];
+    *line_en = (bt == 6 || bt == 7);
     /* GMC_LD_BRUSH_Y_X (bit 31): a BRUSH_Y_X dword follows the brush data,
        before the geometry, and the register is loaded from it (RRG:
        DP_GUI_MASTER_CNTL, p. 3-175 / PDF 193; SDK: Table F-1, p. F-16 /
@@ -6017,25 +6030,22 @@ pkt3_paint(rage128_t *dev, uint32_t op, uint32_t g, const uint32_t *pl, uint32_t
    bits 1 and 3 of the latched GMC say: in captured Windows 98 traffic
    the display driver sends 0x11 with 2 dwords while those bits are set,
    so no setup dwords are read here. There is no brush data either: the
-   brush is the latched one, and DP_BRUSH_DATATYPE 0 and 1 take the 8x8
-   mono pattern from BRUSH_DATA0 and BRUSH_DATA1, as the paint started by
-   register writes does. */
+   brush is the latched one, as for the paint started by register
+   writes (rage128_2d_brush_regs). */
 static void
 pkt3_paint_nc(rage128_t *dev, const uint32_t *pl, uint32_t count)
 {
-    uint32_t bt       = (uint32_t) rage128_dp_brush_dt(dev);
-    int      pat_mono = (bt == 0 || bt == 1);
+    const uint8_t *mono, *col;
+    int            mono_la;
 
+    rage128_2d_brush_regs(dev, &mono, &col, &mono_la);
     for (uint32_t pp = 0; pp + 1 < count; pp += 2) {
         int x = rage128_sx14(pl[pp]);
         int y = rage128_sx14(pl[pp] >> 16);
         int w = rage128_sx14(pl[pp + 1]) - x; /* corner excluded, as 0x91 */
         int h = rage128_sx14(pl[pp + 1] >> 16) - y;
 
-        rage128_2d_paint_rect(dev, x, y, w, h,
-                              pat_mono ? (const uint8_t *) dev->brush_data
-                                       : NULL,
-                              NULL, bt == 1);
+        rage128_2d_paint_rect(dev, x, y, w, h, mono, col, mono_la);
     }
 }
 
@@ -6665,26 +6675,24 @@ pkt3_hostrow(rage128_t *dev, const uint32_t *pl, uint32_t count)
    remaining dword (SDK: Table F-38, p. F-45 / PDF 335), END excluded as
    for 0x98, drawn with the latched state; there is no GMC dword. The
    Windows 2000 display driver's DrvFillPath sends one dash of height 1
-   (RE: ati2dvaa.dll @21af8, which ORs in 0x10000). Brush types 0 and 1
-   expand BRUSH_DATA0 and BRUSH_DATA1, as the paint started by register
-   writes does. */
+   (RE: ati2dvaa.dll @21af8, which ORs in 0x10000). The brush is the
+   latched one, as for the paint started by register writes
+   (rage128_2d_brush_regs). */
 static int
 pkt3_ply_nextscan(rage128_t *dev, const uint32_t *pl, uint32_t count)
 {
-    uint32_t bt       = (uint32_t) rage128_dp_brush_dt(dev);
-    int      pat_mono = (bt == 0 || bt == 1);
-    int      y, h;
+    const uint8_t *mono, *col;
+    int            mono_la;
+    int            y, h;
 
     if (count < 2)
         return 0;
+    rage128_2d_brush_regs(dev, &mono, &col, &mono_la);
     y = (int) (pl[0] & 0xffff);
     h = (int) (pl[0] >> 16);
     for (uint32_t i = 1; i < count; i++)
         rage128_2d_span_rect(dev, y, h, (int) (pl[i] & 0xffff),
-                             (int) (pl[i] >> 16),
-                             pat_mono ? (const uint8_t *) dev->brush_data
-                                      : NULL,
-                             NULL, bt == 1);
+                             (int) (pl[i] >> 16), mono, col, mono_la);
     return 1;
 }
 
@@ -6814,11 +6822,12 @@ unhandled:
 int
 rage128_2d_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 {
-    /* BRUSH_DATA0 to BRUSH_DATA31 (0x1480-0x14fc) hold the 32x32 mono
-       pattern; the first two also serve as the 8x8 mono pattern. The
-       DRM loads a polygon stipple as one type-0 burst of all 32 (linux
-       r128 DRM r128_state.c r128_cce_dispatch_stipple). */
-    if (off >= RAGE128_BRUSH_DATA0 && off < RAGE128_BRUSH_DATA0 + 32 * 4) {
+    /* BRUSH_DATA0 to BRUSH_DATA63 (0x1480-0x157c) hold the brush
+       pattern of every type (rage128_2d_brush_regs); the 32x32 mono
+       pattern takes the first 32 and the 8x8 color one at 32 bpp all 64.
+       The DRM loads a polygon stipple as one type-0 burst of the first 32
+       (linux r128 DRM r128_state.c r128_cce_dispatch_stipple). */
+    if (off >= RAGE128_BRUSH_DATA0 && off < RAGE128_BRUSH_DATA0 + 64 * 4) {
         *val = dev->brush_data[(off - RAGE128_BRUSH_DATA0) >> 2];
         return 1;
     }
@@ -7602,16 +7611,14 @@ rage128_2d_gui_op_run(rage128_t *dev, int w, int h)
             sy -= h - 1;
             dy -= h - 1;
         }
-        /* the mono brush types from the brush registers, as for the
+        /* the brush from the brush registers, as for the
            register-started paint below */
         {
-            uint32_t bt       = (uint32_t) rage128_dp_brush_dt(dev);
-            int      pat_mono = (bt <= 1 || (bt >= 6 && bt <= 9));
+            const uint8_t *mono, *col;
+            int            mono_la;
 
-            rage128_2d_blit_rect_pat(dev, sx, sy, dx, dy, w, h,
-                                     pat_mono ? (const uint8_t *) dev->brush_data
-                                              : NULL,
-                                     NULL, bt == 1 || bt == 7 || bt == 9);
+            rage128_2d_brush_regs(dev, &mono, &col, &mono_la);
+            rage128_2d_blit_rect_pat(dev, sx, sy, dx, dy, w, h, mono, col, mono_la);
         }
     } else if (src >= 3) {
         /* Set up a host-data op (the X driver's color expansion). The
@@ -7629,22 +7636,13 @@ rage128_2d_gui_op_run(rage128_t *dev, int w, int h)
         dev->hostdata_ndw    = 0;
         return 0;
     } else {
-        /* A packet carries its pattern inline; a register-started op
-           uses what the brush registers hold (RRG: DP_DATATYPE, p. 3-169
-           / PDF 187). Types 0 and 1 are the 8x8 mono pattern in
-           BRUSH_DATA0 and BRUSH_DATA1, types 6 and 7 the 32x1 mono
-           pattern in BRUSH_DATA0, repeated on every row, and types 8 and
-           9 the 32x32 mono pattern in BRUSH_DATA0-31, a dword per row.
-           Types 0, 6 and 8 expand clear bits to the background color;
-           1, 7 and 9 leave the destination alone there. The other
-           pattern types paint the solid foreground on this path, which
-           is modeled, not documented. */
-        uint32_t bt       = (uint32_t) rage128_dp_brush_dt(dev);
-        int      pat_mono = (bt <= 1 || (bt >= 6 && bt <= 9));
+        /* A register-started op uses what the brush registers hold
+           (rage128_2d_brush_regs). */
+        const uint8_t *mono, *col;
+        int            mono_la;
 
-        rage128_2d_paint_rect(dev, dev->gui_dst_x, dev->gui_dst_y, w, h,
-                              pat_mono ? (const uint8_t *) dev->brush_data : NULL,
-                              NULL, bt == 1 || bt == 7 || bt == 9);
+        rage128_2d_brush_regs(dev, &mono, &col, &mono_la);
+        rage128_2d_paint_rect(dev, dev->gui_dst_x, dev->gui_dst_y, w, h, mono, col, mono_la);
     }
     return 1;
 }
@@ -7761,8 +7759,8 @@ int
 rage128_2d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 {
 #define MERGE(field) ((field) = ((field) & ~mask) | (val & mask))
-    /* BRUSH_DATA0 to BRUSH_DATA31: see rage128_2d_reg_read. */
-    if (off >= RAGE128_BRUSH_DATA0 && off < RAGE128_BRUSH_DATA0 + 32 * 4) {
+    /* BRUSH_DATA0 to BRUSH_DATA63: see rage128_2d_reg_read. */
+    if (off >= RAGE128_BRUSH_DATA0 && off < RAGE128_BRUSH_DATA0 + 64 * 4) {
         MERGE(dev->brush_data[(off - RAGE128_BRUSH_DATA0) >> 2]);
         return 1;
     }
