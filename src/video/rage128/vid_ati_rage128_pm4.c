@@ -1376,7 +1376,7 @@ rage128_pm4_gui_reset(rage128_t *dev)
     rage128_raster_abandon(dev);
     rage128_gpu_abandon(dev); /* the GPU backend's deferred batch */
     dev->hostdata_active     = 0;
-    dev->hostdata_ndw        = 0;
+    dev->hostdata_nbits      = 0;
     dev->pm4_vc_debug_config = 0;
     rage128_2d_eng_reset(dev); /* the register path's queued work goes too */
     /* Released only now: every store above has to be done before the
