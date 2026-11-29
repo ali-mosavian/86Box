@@ -202,7 +202,31 @@ legacy and Celsius paths.
 [Mesa NV10 transform state](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_tnl.c)
 
 The game traces show both renderers reaching native texture setup.
-Completing a timedemo, the NFS III intro and race, and the DxDiag
+The Direct3D path uses class `5Eh` with a class `62h` surface to
+clear depth before the NFS III intro. The Dolby and car intro frames
+are visible after the clear retires. The game then uploads ARGB8888
+textures via class `77h` into class `52h` swizzled surfaces. Its
+raster setup includes a Celsius `03F0h` command
+before an inline vertex list.
+
+Both drivers use Celsius inline vertices. After programming the
+formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
+triangle strip and Direct3D uses `17FCh` to start a triangle list.
+Each inline vertex at `1800h` streams enabled attributes in descending
+attribute order. In the first OpenGL strip, texture coordinates
+precede packed color and three floating-point position values.
+
+Detonator configures Quake III's 640×480 RGB565 target with
+`0208h = 0103h` and `020Ch = 06000600h`. The 1536-byte depth pitch
+is valid for Z16. NV10 selects depth storage from the color format.
+Hardware tests reserve the separate Z-format field on NV10 Celsius.
+[Envytools surface format validation](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_surf.cc)
+
+The shared GPU tests also exercise a triangle on channel 31 under
+Clang array-bounds instrumentation. The 16-entry per-channel triangle
+state traps after probe boot. The 32-entry state completes the draw.
+
+Completing a timedemo, a rendered NFS III race, and the DxDiag
 hardware cube remain acceptance checks.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
@@ -217,7 +241,7 @@ hardware cube remain acceptance checks.
 3. **2D.** Verify an accelerated 16-bit desktop, GDI fills, copies and
    uploads, DirectDraw surfaces and flips. Follow USER to PFIFO to
    PGRAPH and trace the notifier or scanout change.
-4. **Legacy 3D.** Run the DxDiag hardware cube, then NFS III through
+4. **Direct3D.** Run the DxDiag hardware cube, then NFS III through
    the intro, menus and a Hometown race. Record the HAL, color/depth
    formats, DMA, class IDs, flip completion and a rendered frame.
 5. **OpenGL and native 3D.** Record Quake III `gfxinfo`, a Q3DM6 frame

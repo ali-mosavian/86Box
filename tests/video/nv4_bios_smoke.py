@@ -31,6 +31,13 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    ";": "NV10 class 56 selects Z16 for an RGB565 target",
+    "\\": "NV10 class 56 programs the lighting eye position",
+    ".": "NV10 vertex batches validate their full DMA span before rendering",
+    "{": "NV10 class 56 draws a packed inline vertex stream",
+    "}": "NV10 class 56 updates the idle raster control",
+    "|": "NV10 class 56 completes transform synchronization",
+    "=": "NV10 point-size setup before vertex submission",
     "_": "NV10 class 56 samples and combines a texture",
     ",": "NV10 class 7B clips a Y8 upload to a pitched surface",
     "?": "NV10 class 56 fetches and projects a DMA vertex array",
@@ -160,7 +167,15 @@ def main():
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
+    probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
+    probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
+    probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
+    probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
+    probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
+    probes.add_argument("--celsius-point-size", action="store_true", help="Run NV10 point-size setup before drawing")
+    probes.add_argument("--celsius-validate", action="store_true", help="Run the NV10 vertex setup and idle validation sequence")
     probes.add_argument("--celsius-combiner", action="store_true", help="Run an NV10 textured triangle through its combiner")
+    probes.add_argument("--celsius-array-limit", action="store_true", help="Reject a batch crossing its vertex DMA limit")
     probes.add_argument("--celsius-array", action="store_true", help="Run an NV10 DMA vertex array triangle")
     probes.add_argument("--celsius-light", action="store_true", help="Run an NV10 projected and directionally lit triangle")
     probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
@@ -200,8 +215,16 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    celsius_setup_probes = any((
+        args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
+        args.celsius_eye_position,
+    ))
+    celsius_draw_probes = any((
+        args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit,
+        args.celsius_combiner, args.celsius_inline, args.celsius_depth16,
+    ))
     nv10_class_probe = any((
-        args.celsius_setup, args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_combiner,
+        args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8,
     ))
@@ -268,6 +291,8 @@ def main():
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
                 defines.append("-DTEST_CLEAR_DEPTH=1")
+                if args.board == "nv10":
+                    defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
             elif args.fill_y32:
                 defines.append("-DTEST_FILL_Y32=1")
             elif args.gdi_clear_32:
@@ -284,17 +309,32 @@ def main():
               args.swizzled_upload or args.textured_triangle or args.multitex_triangle or
               nv10_class_probe):
             defines = ["-DTEST_PIO=1"]
-            if any((args.celsius_setup, args.celsius_transform, args.celsius_light,
-                    args.celsius_array, args.celsius_combiner)):
+            if args.celsius_setup or celsius_setup_probes or celsius_draw_probes:
                 defines.append("-DTEST_CELSIUS_SETUP=1")
-                if not args.celsius_setup:
+                if celsius_setup_probes:
+                    defines.append("-DTEST_CELSIUS_VALIDATE=1")
+                    if args.celsius_point_size:
+                        defines.append("-DTEST_CELSIUS_POINT_SIZE=1")
+                    if args.celsius_raster_control:
+                        defines.append("-DTEST_CELSIUS_RASTER_CONTROL=1")
+                    if args.celsius_transform_sync:
+                        defines.append("-DTEST_CELSIUS_XF_SYNC=1")
+                    if args.celsius_eye_position:
+                        defines.append("-DTEST_CELSIUS_EYE_POSITION=1")
+                if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
+                if args.celsius_inline:
+                    defines.append("-DTEST_CELSIUS_INLINE=1")
+                if args.celsius_depth16:
+                    defines.append("-DTEST_CELSIUS_DEPTH16=1")
                 if args.celsius_combiner:
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
                 if args.celsius_light:
                     defines.append("-DTEST_CELSIUS_LIGHT=1")
-                if args.celsius_array:
+                if args.celsius_array or args.celsius_array_limit:
                     defines.append("-DTEST_CELSIUS_ARRAY=1")
+                if args.celsius_array_limit:
+                    defines.append("-DTEST_CELSIUS_ARRAY_LIMIT=1")
             elif args.scaled_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x89")
             elif args.sifc_context or args.scaled_context or args.scaled_operation:
@@ -509,8 +549,24 @@ fdd_02_type = none
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
+        elif args.celsius_depth16:
+            print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
+        elif args.celsius_eye_position:
+            print("PASS: Celsius installs the lighting eye position and executes the next method")
+        elif args.celsius_inline:
+            print("PASS: Celsius draws a triangle from packed inline texture, color and position fields")
+        elif args.celsius_raster_control:
+            print("PASS: Celsius retires the idle raster control method")
+        elif args.celsius_transform_sync:
+            print("PASS: Celsius retires transform synchronization before the next method")
+        elif args.celsius_point_size:
+            print("PASS: Celsius applies point size during idle raster setup")
+        elif args.celsius_validate:
+            print("PASS: Celsius retires the vertex setup validation method while idle")
         elif args.celsius_combiner:
             print("PASS: Celsius samples a VRAM texture and routes it through a general and final combiner")
+        elif args.celsius_array_limit:
+            print("PASS: Celsius rejects a batch crossing the vertex DMA limit without drawing its first triangle")
         elif args.celsius_array:
             print("PASS: Celsius fetches a DMA vertex array and projects its triangle")
         elif args.celsius_light:

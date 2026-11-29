@@ -97,11 +97,13 @@ typedef struct {
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
-    uint32_t config;
+    uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, triangle[3];
     unsigned primitive, vertices, odd_triangle, edge_flag;
+    unsigned inline_words;
+    uint32_t inline_data[32];
 } nv10_celsius_t;
 
 typedef struct {
@@ -1364,9 +1366,12 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     const uint32_t context_a = graph->context[0][subchannel];
     const uint32_t context_b = graph->context[1][subchannel];
     const unsigned pitch = image->input_format & 0xffff;
-    // NV4's ICD uploads RGB565 textures with unit steps and corner point sampling.
-    if ((context_a & 0x0103c000) != 0x0101c000 || ((context_b >> 8) & 0x3f) != 0xa ||
-        (graph->surface_format >> 20) != 5 || !(graph->context_valid & 0x20) ||
+    const unsigned source_format = (context_b >> 8) & 0x3f;
+    const unsigned dest_format = (graph->surface_format >> 20) & 0xf;
+    const unsigned bytes = source_format == 0xa && dest_format == 5 ? 2 :
+                           source_format == 0xd && dest_format == 0xc ? 4 : 0;
+    // A unit-step upload with corner sampling preserves the packed source texels.
+    if ((context_a & 0x0103c000) != 0x0101c000 || !bytes || !(graph->context_valid & 0x20) ||
         (image->input_format >> 16) != 2 || (point & 0x000f000f) ||
         image->du_dx != 0x100000 || image->dv_dy != 0x100000)
         return 0;
@@ -1398,16 +1403,16 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
 
     const int src_x = (int16_t) point / 16 + left - out_x;
     const int src_y = (int16_t) (point >> 16) / 16 + top - out_y;
-    const unsigned row_bytes = (right - left) * 2;
+    const unsigned row_bytes = (right - left) * bytes;
     const unsigned rows = bottom - top;
     const unsigned input_width = image->input_size & 0xffff;
     const unsigned input_height = image->input_size >> 16;
-    if (src_x < 0 || src_y < 0 || src_x + row_bytes / 2 > input_width ||
-        src_y + rows > input_height || src_x * 2 + row_bytes > pitch)
+    if (src_x < 0 || src_y < 0 || src_x + row_bytes / bytes > input_width ||
+        src_y + rows > input_height || src_x * bytes + row_bytes > pitch)
         return 0;
     const uint32_t offset = graph->surface_offset[5];
     const uint32_t base = graph->surface_base[5];
-    const uint32_t last = offset + width * height * 2 - 1;
+    const uint32_t last = offset + width * height * bytes - 1;
     if (last > graph->surface_limit[5] || base + last > d->svga.vram_mask)
         return 0;
 
@@ -1418,7 +1423,7 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     if (!pixels)
         return 0;
     for (unsigned row = 0; row < rows; row++) {
-        const uint64_t start = (uint64_t) image->input_offset + (src_y + row) * pitch + src_x * 2;
+        const uint64_t start = (uint64_t) image->input_offset + (src_y + row) * pitch + src_x * bytes;
         for (unsigned copied = 0; copied < row_bytes;) {
             uint32_t address;
             unsigned length = nv4_dma_span(d, &dma, start + copied, 0, &address);
@@ -1442,9 +1447,10 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     for (int y = top; y < bottom; y++) {
         const uint8_t *row = pixels + (y - top) * row_bytes;
         for (int x = left; x < right; x++) {
-            const uint32_t address = base + offset + nv4_swizzled_index(x, y, log_width, log_height) * 2;
-            nv4_vram_writeb(d, address, row[(x - left) * 2]);
-            nv4_vram_writeb(d, address + 1, row[(x - left) * 2 + 1]);
+            const uint32_t address = base + offset + nv4_swizzled_index(x, y, log_width, log_height) * bytes;
+            const uint8_t *pixel = &row[(x - left) * bytes];
+            for (unsigned byte = 0; byte < bytes; byte++)
+                nv4_vram_writeb(d, address + byte, pixel[byte]);
         }
     }
     free(pixels);
@@ -1536,6 +1542,24 @@ nv4_graph_dirty_triangle(nv4_t *d, const nv4_triangle_target_t *target, const nv
 }
 
 static int
+nv4_graph_texture_target(const nv4_t *d, unsigned subchannel, unsigned unit, unsigned binding,
+                         uint32_t offset, nv4_triangle_target_t *target)
+{
+    const unsigned slot = (binding & 1) ? 0 : 1;
+    const unsigned instance = (d->graph.context[2][subchannel] >> (slot * 16)) & 0xffff;
+    nv4_dma_t dma;
+    if (!binding || !nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
+        !nv4_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
+        return 0;
+
+    const uint64_t available = (uint64_t) dma.limit + 1 - offset;
+    target->texture_bytes[unit] = d->svga.vram_mask + 1 - target->texture_offset[unit];
+    if (target->texture_bytes[unit] > available)
+        target->texture_bytes[unit] = available;
+    return 1;
+}
+
+static int
 nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsigned class_id, uint32_t indices)
 {
     const nv4_graph_t *graph = &d->graph;
@@ -1558,16 +1582,8 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsign
         const nv4_texture_state_t *texture = &state->texture[unit];
         if (!(texture->format & 3))
             continue;
-        const unsigned slot = (texture->format & 1) ? 0 : 1;
-        const unsigned instance = (graph->context[2][subchannel] >> (slot * 16)) & 0xffff;
-        nv4_dma_t dma;
-        if (!nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
-            !nv4_dma_span(d, &dma, texture->offset, 0, &target.texture_offset[unit]))
+        if (!nv4_graph_texture_target(d, subchannel, unit, texture->format & 3, texture->offset, &target))
             return 0;
-        const uint64_t available = (uint64_t) dma.limit + 1 - texture->offset;
-        target.texture_bytes[unit] = memory_size - target.texture_offset[unit];
-        if (target.texture_bytes[unit] > available)
-            target.texture_bytes[unit] = available;
     }
     const int pixels = nv4_render_triangles(d->svga.vram, memory_size, state, &target, indices);
     if (pixels < 0)
@@ -1649,29 +1665,33 @@ nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *ce
     nv4_triangle_target_t target;
     nv4_triangle_bounds_t bounds;
     const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, &target, &bounds);
-    if (ready <= 0)
+    if (ready <= 0) {
+        if (ready < 0 && d->trace && !d->trace_method_blocked)
+            pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
+                  format, graph->context_valid, graph->surface_pitch[2], graph->surface_pitch[3], raster->depth_bits);
         return ready == 0;
+    }
 
     const uint32_t memory_size = d->svga.vram_mask + 1;
     for (unsigned unit = 0; unit < 2; unit++) {
         const nv10_celsius_texture_t *texture = &raster->texture[unit];
         if (!(texture->enable & 0x40000000))
             continue;
-        const unsigned slot = (texture->format & 1) ? 0 : 1;
-        const unsigned instance = (graph->context[2][subchannel] >> (slot * 16)) & 0xffff;
-        nv4_dma_t dma;
-        if (!(texture->format & 3) || !nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
-            !nv4_dma_span(d, &dma, texture->offset, 0, &target.texture_offset[unit]))
+        if (!nv4_graph_texture_target(d, subchannel, unit, texture->format & 3, texture->offset, &target)) {
+            if (d->trace && !d->trace_method_blocked)
+                pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
+                      unit, texture->format, texture->offset, graph->context[2][subchannel]);
             return 0;
-        const uint64_t available = (uint64_t) dma.limit + 1 - texture->offset;
-        target.texture_bytes[unit] = memory_size - target.texture_offset[unit];
-        if (target.texture_bytes[unit] > available)
-            target.texture_bytes[unit] = available;
+        }
     }
 
     const int pixels = nv10_render_triangle(d->svga.vram, memory_size, raster, &target, celsius->triangle);
-    if (pixels < 0)
+    if (pixels < 0) {
+        if (d->trace && !d->trace_method_blocked)
+            pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
+                  format, raster->texture[0].format, raster->texture[1].format, raster->blend_equation);
         return 0;
+    }
     if (pixels)
         nv4_graph_dirty_triangle(d, &target, &bounds, raster->depth_write);
     return 1;
@@ -1689,15 +1709,18 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         return 1;
     }
 
-    const nv10_celsius_vertex_t first = celsius->triangle[0];
-    const nv10_celsius_vertex_t second = celsius->triangle[1];
-    if (celsius->primitive == 6 && celsius->odd_triangle) {
-        celsius->triangle[0] = second;
+    const int swap = celsius->primitive == 6 && celsius->odd_triangle;
+    if (swap) {
+        const nv10_celsius_vertex_t first = celsius->triangle[0];
+        celsius->triangle[0] = celsius->triangle[1];
         celsius->triangle[1] = first;
     }
     const int drawn = nv10_graph_draw_triangle(d, subchannel, celsius);
-    celsius->triangle[0] = first;
-    celsius->triangle[1] = second;
+    if (swap) {
+        const nv10_celsius_vertex_t first = celsius->triangle[0];
+        celsius->triangle[0] = celsius->triangle[1];
+        celsius->triangle[1] = first;
+    }
     if (!drawn)
         return 0;
 
@@ -1705,7 +1728,7 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         celsius->vertices = 0;
     } else {
         if (celsius->primitive == 6) {
-            celsius->triangle[0] = second;
+            celsius->triangle[0] = celsius->triangle[1];
             celsius->odd_triangle ^= 1;
         }
         celsius->triangle[1] = *vertex;
@@ -1729,12 +1752,19 @@ static int
 nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
 {
     *result = 0;
-    for (unsigned i = 0; i < bytes; i++) {
+    for (unsigned i = 0; i < bytes;) {
         uint32_t address;
-        if (!nv4_dma_span(d, dma, offset + i, 0, &address))
+        unsigned length = nv4_dma_span(d, dma, offset + i, 0, &address);
+        if (!length)
             return 0;
-        const uint32_t value = dma->target ? mem_readb_phys(address) : d->svga.vram[address];
-        *result |= value << (i * 8);
+        if (length > bytes - i)
+            length = bytes - i;
+        while (length--) {
+            const uint32_t value = dma->target ? mem_readb_phys(address) : d->svga.vram[address];
+            *result |= value << (i * 8);
+            i++;
+            address++;
+        }
     }
     return 1;
 }
@@ -1745,6 +1775,48 @@ nv10_vertex_color_byte(uint32_t data)
     float scalar;
     memcpy(&scalar, &data, sizeof(scalar));
     return scalar >= 1 ? 255 : scalar > 0 ? (unsigned) (scalar * 255 + 0.5f) : 0;
+}
+
+static void
+nv10_graph_vertex_attribute(nv10_celsius_vertex_t *vertex, unsigned attr, unsigned type, unsigned fields,
+                            uint32_t value[4])
+{
+    if (type == 0 || type == 4) {
+        uint32_t color = value[0];
+        if (type == 0)
+            color = (color & 0xff00ff00u) | ((color & 255) << 16) | ((color >> 16) & 255);
+        if (attr == 1)
+            vertex->color = color;
+        else
+            vertex->secondary = color;
+        return;
+    }
+    if (type == 1) {
+        for (unsigned component = 0; component < fields; component++) {
+            const int16_t integer = value[component];
+            const float normalized = integer == INT16_MIN ? -1.0f : integer / 32767.0f;
+            memcpy(&value[component], &normalized, sizeof(normalized));
+        }
+    }
+    switch (attr) {
+        case 0: memcpy(vertex->position, value, sizeof(vertex->position)); break;
+        case 1:
+        case 2: {
+            uint32_t color = 0;
+            for (unsigned component = 0; component < 4; component++)
+                color |= nv10_vertex_color_byte(value[component]) << (component * 8);
+            if (attr == 1)
+                vertex->color = color;
+            else
+                vertex->secondary = color;
+            break;
+        }
+        case 3:
+        case 4: memcpy(vertex->texture[attr - 3], value, sizeof(vertex->texture[0])); break;
+        case 5: memcpy(vertex->normal, value, sizeof(vertex->normal)); break;
+        case 6: vertex->weight = value[0]; break;
+        case 7: vertex->fog = value[0]; break;
+    }
 }
 
 static int
@@ -1767,49 +1839,79 @@ nv10_graph_fetch_vertex(nv4_t *d, const nv10_celsius_t *celsius, uint32_t index,
         if (fields > 4)
             return 0;
         if (type == 0 || type == 4) {
-            uint32_t color;
-            if ((attr != 1 && attr != 2) || !nv10_graph_vertex_read(d, &dma, offset, 4, &color))
+            if ((attr != 1 && attr != 2) || !nv10_graph_vertex_read(d, &dma, offset, 4, &value[0]))
                 return 0;
-            if (type == 0)
-                color = (color & 0xff00ff00u) | ((color & 255) << 16) | ((color >> 16) & 255);
-            if (attr == 1)
-                vertex->color = color;
-            else
-                vertex->secondary = color;
-            continue;
-        }
-        if (type != 1 && type != 2)
-            return 0;
-        for (unsigned field = 0; field < fields; field++) {
+        } else {
+            if (type != 1 && type != 2)
+                return 0;
             const unsigned bytes = type == 1 ? 2 : 4;
-            if (!nv10_graph_vertex_read(d, &dma, offset + field * bytes, bytes, &value[field]))
-                return 0;
-            if (type == 1) {
-                const int16_t integer = value[field];
-                const float normalized = integer == INT16_MIN ? -1.0f : integer / 32767.0f;
-                memcpy(&value[field], &normalized, sizeof(normalized));
+            for (unsigned field = 0; field < fields; field++) {
+                if (!nv10_graph_vertex_read(d, &dma, offset + field * bytes, bytes, &value[field]))
+                    return 0;
             }
         }
-        switch (attr) {
-            case 0: memcpy(vertex->position, value, sizeof(vertex->position)); break;
-            case 1:
-            case 2: {
-                uint32_t color = 0;
-                for (unsigned component = 0; component < 4; component++)
-                    color |= nv10_vertex_color_byte(value[component]) << (component * 8);
-                if (attr == 1)
-                    vertex->color = color;
-                else
-                    vertex->secondary = color;
+        nv10_graph_vertex_attribute(vertex, attr, type, fields, value);
+    }
+    return 1;
+}
+
+static int
+nv10_graph_celsius_inline(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius, uint32_t data)
+{
+    unsigned count = 0;
+    for (unsigned attr = 0; attr < 8; attr++) {
+        const uint32_t format = celsius->vertex_format[attr];
+        const unsigned fields = (format >> 4) & 7;
+        const unsigned type = format & 7;
+        if (!fields)
+            continue;
+        if (fields > 4)
+            return 0;
+        switch (type) {
+            case 0:
+            case 4:
+                if (attr != 1 && attr != 2)
+                    return 0;
+                count++;
                 break;
-            }
-            case 3:
-            case 4: memcpy(vertex->texture[attr - 3], value, sizeof(value)); break;
-            case 5: memcpy(vertex->normal, value, sizeof(vertex->normal)); break;
-            case 6: vertex->weight = value[0]; break;
-            case 7: vertex->fog = value[0]; break;
+            case 1: count += (fields + 1) / 2; break;
+            case 2: count += fields; break;
+            default: return 0;
         }
     }
+    if (!celsius->primitive || !count || celsius->inline_words >= count)
+        return 0;
+    celsius->inline_data[celsius->inline_words] = data;
+    if (celsius->inline_words + 1 < count) {
+        celsius->inline_words++;
+        return 1;
+    }
+
+    // The inline stream serializes enabled attributes from fog down to position.
+    nv10_celsius_vertex_t vertex = celsius->vertex;
+    unsigned word = 0;
+    for (int attr = 7; attr >= 0; attr--) {
+        const uint32_t format = celsius->vertex_format[attr];
+        const unsigned fields = (format >> 4) & 7;
+        const unsigned type = format & 7;
+        if (!fields)
+            continue;
+        uint32_t value[4] = { 0, 0, 0, 0x3f800000 };
+        if (type == 0 || type == 4) {
+            value[0] = celsius->inline_data[word++];
+        } else if (type == 1) {
+            for (unsigned field = 0; field < fields; field++)
+                value[field] = (celsius->inline_data[word + field / 2] >> ((field & 1) * 16)) & 0xffff;
+            word += (fields + 1) / 2;
+        } else {
+            for (unsigned field = 0; field < fields; field++)
+                value[field] = celsius->inline_data[word++];
+        }
+        nv10_graph_vertex_attribute(&vertex, attr, type, fields, value);
+    }
+    if (!nv10_graph_submit_vertex(d, subchannel, celsius, &vertex))
+        return 0;
+    celsius->inline_words = 0;
     return 1;
 }
 
@@ -1819,6 +1921,9 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
     nv4_graph_t *graph = &d->graph;
     nv10_celsius_t *celsius = &graph->celsius[channel];
     nv10_celsius_raster_t *raster = &celsius->raster;
+
+    if (method >= 0x1800)
+        return nv10_graph_celsius_inline(d, subchannel, celsius, data);
 
     if (method >= 0x218 && method < 0x258) {
         nv10_celsius_texture_t *texture = &raster->texture[(method >> 2) & 1];
@@ -1869,10 +1974,13 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
     if (method >= 0x1400 && method < 0x1600) {
         const unsigned first = data & 0xffff;
         const unsigned count = (data >> 24) + 1;
+        nv10_celsius_vertex_t vertices[256];
         for (unsigned i = 0; i < count; i++) {
-            nv10_celsius_vertex_t vertex;
-            if (!nv10_graph_fetch_vertex(d, celsius, first + i, &vertex) ||
-                !nv10_graph_submit_vertex(d, subchannel, celsius, &vertex))
+            if (!nv10_graph_fetch_vertex(d, celsius, first + i, &vertices[i]))
+                return 0;
+        }
+        for (unsigned i = 0; i < count; i++) {
+            if (!nv10_graph_submit_vertex(d, subchannel, celsius, &vertices[i]))
                 return 0;
         }
         return 1;
@@ -1969,6 +2077,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         raster->projection[(method - 0x500) >> 2] = data;
         return 1;
     }
+    if (method >= 0x718 && method < 0x728) {
+        celsius->eye_position[(method - 0x718) >> 2] = data;
+        return 1;
+    }
     if (method >= 0x6e8 && method < 0x6f8) {
         raster->viewport_translate[(method - 0x6e8) >> 2] = data;
         return 1;
@@ -2011,9 +2123,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             return 1;
         }
         case 0x208:
-            if (!nv4_graph_surface3d_method(d, 0x300, data & ~0x30u))
+            if ((data & 0xf0) || !nv4_graph_surface3d_method(d, 0x300, data))
                 return 0;
-            raster->depth_bits = (data & 0x10) ? 16 : 24;
+            // NV10 selects Z16 for a 16-bit color target and Z24 for 32-bit color.
+            raster->depth_bits = (data & 0xf) <= 3 ? 16 : 24;
             return 1;
         case 0x20c:
             if (data & 0x003f003f)
@@ -2093,6 +2206,16 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             raster->texture_matrix_enable[(method - 0x3e0) >> 2] = data & 1;
             return 1;
         case 0x3e8: raster->tl_mode = data & 7; return 1;
+        case 0x3ec:
+            if (celsius->primitive || data >= 0x200)
+                return 0;
+            celsius->point_size = data;
+            return 1;
+        case 0x3f0:
+            if (data >= 4 || celsius->primitive)
+                return 0;
+            celsius->raster_control = data;
+            return 1;
         case 0x3f4:
             if (data > 1)
                 return 0;
@@ -2105,13 +2228,20 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0xcec: celsius->edge_flag = data & 1; return 1;
         case 0xcf0:
             return data == 0;
+        case 0xcf4:
+            return !celsius->primitive;
+        case 0xcf8:
+        case 0xcfc:
+            celsius->transform_latch = data;
+            return 1;
         case 0xdfc:
         case 0x10fc:
         case 0x13fc:
+        case 0x17fc:
             if (data && (data < 5 || data > 7))
                 return 0;
             celsius->primitive = data;
-            celsius->vertices = celsius->odd_triangle = 0;
+            celsius->vertices = celsius->odd_triangle = celsius->inline_words = 0;
             return 1;
         default:
             return 0;
@@ -2252,6 +2382,9 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                             (class_id == 0x7b && method == 0x2fc))) {
             if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
                 return 0;
+        } else if (nv10 && class_id == 0x5e && method == 0x198 &&
+                   nv10_graph_bind_surface2d(d, subchannel, class_id, data)) {
+            // A linear rectangle target is patched directly by NV10.
         } else if (nv4_graph_is_software_method(class_id, method)) {
             graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
             graph->trap_data = data;
