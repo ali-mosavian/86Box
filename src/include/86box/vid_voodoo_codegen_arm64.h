@@ -74,8 +74,8 @@
  * GPR:
  *   x0  = voodoo_state_t *state   (arg0, pinned)
  *   x1  = voodoo_params_t *params (arg1, pinned)
- *   x2  = x pixel position        (arg2)
- *   x3  = real_y                   (arg3)
+ *   x2  = dither_g row for real_y  (when dithering; the x argument is unused)
+ *   x3  = dither_rb row for real_y (when dithering; real_y is kept in x24)
  *   x4-x7   = scratch (caller-saved)
  *   x8      = fb_mem pointer       (pinned)
  *   x9      = aux_mem pointer      (pinned)
@@ -984,6 +984,10 @@ arm64_codegen_check_branch_offset(const char *kind, int32_t off, int imm_bits)
 
 /* LDR Qt, [Xn, #off] -- 128-bit SIMD immediate offset */
 #define ARM64_LDR_Q(t, n, off) (0x3DC00000 | OFFSET12_Q(off) | Rn(n) | Rt(t))
+
+/* LDR Xt / Qt, <literal at byte position pos of the block> (PC-relative, +-1 MB) */
+#define ARM64_LDR_LIT_X(t, pos) (0x58000000 | (((((pos) - block_pos) >> 2) & 0x7FFFF) << 5) | Rt(t))
+#define ARM64_LDR_LIT_Q(t, pos) (0x9C000000 | (((((pos) - block_pos) >> 2) & 0x7FFFF) << 5) | Rt(t))
 
 /* STR Dt, [Xn, #off] */
 #define ARM64_STR_D(t, n, off) (0xFD000000 | OFFSET12_X(off) | Rn(n) | Rt(t))
@@ -1926,6 +1930,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     int depth_jump_pos   = 0;
     int depth_jump_pos2  = 0;
     int loop_jump_pos    = 0;
+    int dither_bits      = dither2x2 ? 1 : 2; /* log2 of the dither matrix size */
 
     arm64_codegen_begin_emit();
 
@@ -1944,12 +1949,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         return block_pos;
     }
 
-    /* Re-initialize NEON constants before every emit. These constants are
-     * read by the PROLOGUE's LDR Q instructions that load them into pinned
-     * callee-saved NEON registers (v8-v11). Because the constants are in
-     * static global storage (not in the code block), they could in theory
-     * be initialized once in voodoo_codegen_init(). They are written here
-     * for safety in case future refactoring separates init from generate. */
+    /* NEON constants, copied into the block's literal pool below */
     neon_01_w.u32[0]      = 0x00010001;
     neon_01_w.u32[1]      = 0x00010001;
     neon_01_w.u32[2]      = 0;
@@ -1962,6 +1962,26 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     neon_ff_b.u32[1]      = 0;
     neon_ff_b.u32[2]      = 0;
     neon_ff_b.u32[3]      = 0;
+
+    /* Literal pool of the NEON constants and table pointers, each loaded below with one
+     * PC-relative LDR. The entry branches over it. */
+    int pool_skip = block_pos;
+    addlong(ARM64_B_PLACEHOLDER);
+    block_pos     = (block_pos + 15) & ~15;
+    int pool_neon = block_pos;
+    memcpy(&code_block[block_pos], &neon_01_w, 16);
+    memcpy(&code_block[block_pos + 16], &neon_ff_w, 16);
+    memcpy(&code_block[block_pos + 32], &neon_ff_b, 16);
+    block_pos += 48;
+    int pool_ptr = block_pos;
+    {
+        const void *ptrs[] = { &logtable, &alookup, &aminuslookup, &neon_00_ff_w, &i_00_ff_w, &bilinear_lookup, &rgb565,
+                               dither2x2 ? (void *) dither_rb2x2 : (void *) dither_rb, dither2x2 ? (void *) dither_g2x2 : (void *) dither_g };
+
+        memcpy(&code_block[block_pos], ptrs, sizeof(ptrs));
+        block_pos += sizeof(ptrs);
+    }
+    PATCH_FORWARD_B(pool_skip);
 
     /* ================================================================
      * Prologue: save callee-saved registers
@@ -2019,50 +2039,23 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     /* MOV x24, x3 -- save real_y */
     addlong(ARM64_MOV_REG_X(24, 3));
 
-    /* ================================================================
-     * Load pointer constants into callee-saved GPRs
-     * ================================================================
-     *
-     * These are static addresses known at codegen time.
-     * Use MOVZ + MOVK sequence to load 64-bit pointers.
-     */
-    {
-        /* Helper macro is #undef'd after use to avoid polluting the namespace.
-         * See the #undef immediately after the pointer loads below. */
-/* Skip zero halfwords -- MOVZ targets the first non-zero halfword
- * (which zeros everything else), then MOVK only for remaining non-zero
- * halfwords. On macOS ARM64, hw=3 is always 0 for user pointers, saving
- * 1+ MOVK per load. Typical macOS pointer saves 1-2 instructions. */
-#define EMIT_MOV_IMM64(d, ptr)                                                   \
-    do {                                                                          \
-        uint64_t _v = (uint64_t) (uintptr_t) (ptr);                              \
-        uint16_t _hw0 = (_v) & 0xFFFF;                                           \
-        uint16_t _hw1 = ((_v) >> 16) & 0xFFFF;                                   \
-        uint16_t _hw2 = ((_v) >> 32) & 0xFFFF;                                   \
-        uint16_t _hw3 = ((_v) >> 48) & 0xFFFF;                                   \
-        int _first = (_hw0) ? 0 : (_hw1) ? 1 : (_hw2) ? 2 : 3;                  \
-        uint16_t _first_val = (_first == 0) ? _hw0                               \
-                            : (_first == 1) ? _hw1                               \
-                            : (_first == 2) ? _hw2                               \
-                            : _hw3;                                               \
-        addlong(ARM64_MOVZ_X_HW((d), _first_val, _first));                       \
-        if (_first < 1 && _hw1)                                                  \
-            addlong(ARM64_MOVK_X((d), _hw1, 1));                                 \
-        if (_first < 2 && _hw2)                                                  \
-            addlong(ARM64_MOVK_X((d), _hw2, 2));                                 \
-        if (_first < 3 && _hw3)                                                  \
-            addlong(ARM64_MOVK_X((d), _hw3, 3));                                 \
-    } while (0)
+    /* Table pointers into callee-saved GPRs, from the literal pool */
+    addlong(ARM64_LDR_LIT_X(19, pool_ptr + 0 * 8)); /* logtable */
+    addlong(ARM64_LDR_LIT_X(20, pool_ptr + 1 * 8)); /* alookup */
+    addlong(ARM64_LDR_LIT_X(21, pool_ptr + 2 * 8)); /* aminuslookup */
+    addlong(ARM64_LDR_LIT_X(22, pool_ptr + 3 * 8)); /* neon_00_ff_w */
+    addlong(ARM64_LDR_LIT_X(23, pool_ptr + 4 * 8)); /* i_00_ff_w */
+    addlong(ARM64_LDR_LIT_X(25, pool_ptr + 5 * 8)); /* bilinear_lookup */
+    addlong(ARM64_LDR_LIT_X(26, pool_ptr + 6 * 8)); /* rgb565 */
 
-        EMIT_MOV_IMM64(19, &logtable);
-        EMIT_MOV_IMM64(20, &alookup);
-        EMIT_MOV_IMM64(21, &aminuslookup);
-        EMIT_MOV_IMM64(22, &neon_00_ff_w);
-        EMIT_MOV_IMM64(23, &i_00_ff_w);
-        EMIT_MOV_IMM64(25, &bilinear_lookup);
-        EMIT_MOV_IMM64(26, &rgb565);
-
-#undef EMIT_MOV_IMM64
+    /* The dither tables' rows for real_y, so the pixel loop only adds x & mask. A row of
+     * dither_rb[value][y][x] is 4 bytes (4x4) or 2 (2x2) apart; dither_g follows the same layout. */
+    if (dither && (params->fbzMode & FBZ_RGB_WMASK)) {
+        addlong(ARM64_LDR_LIT_X(3, pool_ptr + 7 * 8));
+        addlong(ARM64_LDR_LIT_X(2, pool_ptr + 8 * 8));
+        addlong(ARM64_AND_MASK(16, 24, dither_bits));        /* w16 = real_y & mask */
+        addlong(ARM64_ADD_REG_X_LSL(3, 3, 16, dither_bits)); /* x3 += w16 * row */
+        addlong(ARM64_ADD_REG_X_LSL(2, 2, 16, dither_bits)); /* x2 += w16 * row */
     }
 
     /* load loop bound STATE_x2 into callee-saved w27 */
@@ -2076,42 +2069,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * v9 = neon_ff_w  {0xFF,0xFF,0xFF,0xFF}
      * v10 = neon_ff_b {0x00FFFFFF,0,0,0}
      * v11 = fogColor (hoisted below, only when fog enabled)
-     *
-     * Load via a temporary register pointing to each constant.
      */
-    {
-        uint64_t addr;
-
-/* Same zero-halfword skip as EMIT_MOV_IMM64 for pointer into x16. */
-#define EMIT_LOAD_NEON_CONST(vreg, constaddr)                                        \
-    do {                                                                             \
-        addr = (uint64_t) (uintptr_t) (constaddr);                                  \
-        uint16_t _h0 = addr & 0xFFFF;                                               \
-        uint16_t _h1 = (addr >> 16) & 0xFFFF;                                       \
-        uint16_t _h2 = (addr >> 32) & 0xFFFF;                                       \
-        uint16_t _h3 = (addr >> 48) & 0xFFFF;                                       \
-        int _f = (_h0) ? 0 : (_h1) ? 1 : (_h2) ? 2 : 3;                            \
-        uint16_t _fv = (_f == 0) ? _h0 : (_f == 1) ? _h1                            \
-                      : (_f == 2) ? _h2 : _h3;                                      \
-        addlong(ARM64_MOVZ_X_HW(16, _fv, _f));                                      \
-        if (_f < 1 && _h1)                                                           \
-            addlong(ARM64_MOVK_X(16, _h1, 1));                                      \
-        if (_f < 2 && _h2)                                                           \
-            addlong(ARM64_MOVK_X(16, _h2, 2));                                      \
-        if (_f < 3 && _h3)                                                           \
-            addlong(ARM64_MOVK_X(16, _h3, 3));                                      \
-        addlong(ARM64_LDR_Q((vreg), 16, 0));                                        \
-    } while (0)
-
-        EMIT_LOAD_NEON_CONST(8, &neon_01_w);
-        EMIT_LOAD_NEON_CONST(9, &neon_ff_w);
-        EMIT_LOAD_NEON_CONST(10, &neon_ff_b);
-        /* v11 = fogColor, loaded below when fog is enabled */
-
-#undef EMIT_LOAD_NEON_CONST
-
-        (void) addr;
-    }
+    addlong(ARM64_LDR_LIT_Q(8, pool_neon));
+    addlong(ARM64_LDR_LIT_Q(9, pool_neon + 16));
+    addlong(ARM64_LDR_LIT_Q(10, pool_neon + 32));
+    /* v11 = fogColor, loaded below when fog is enabled */
 
     /* ================================================================
      * Hoist loop-invariant NEON deltas into callee-saved V registers
@@ -4025,98 +3987,20 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     if (params->fbzMode & FBZ_RGB_WMASK) {
         if (dither) {
             /* ---- Dither path ---- */
-            /* Load dither table base pointer into x7 (skip zero halfwords) */
-            {
-                uintptr_t dither_rb_addr = dither2x2 ? (uintptr_t) dither_rb2x2 : (uintptr_t) dither_rb;
-                uint16_t _dh0 = dither_rb_addr & 0xFFFF;
-                uint16_t _dh1 = (dither_rb_addr >> 16) & 0xFFFF;
-                uint16_t _dh2 = (dither_rb_addr >> 32) & 0xFFFF;
-                uint16_t _dh3 = (dither_rb_addr >> 48) & 0xFFFF;
-                int _df = (_dh0) ? 0 : (_dh1) ? 1 : (_dh2) ? 2 : 3;
-                uint16_t _dfv = (_df == 0) ? _dh0 : (_df == 1) ? _dh1
-                              : (_df == 2) ? _dh2 : _dh3;
-                addlong(ARM64_MOVZ_X_HW(7, _dfv, _df));
-                if (_df < 1 && _dh1)
-                    addlong(ARM64_MOVK_X(7, _dh1, 1));
-                if (_df < 2 && _dh2)
-                    addlong(ARM64_MOVK_X(7, _dh2, 2));
-                if (_df < 3 && _dh3)
-                    addlong(ARM64_MOVK_X(7, _dh3, 3));
-            }
-
-            /* w5 = real_y (saved in x24 by prologue) */
-            addlong(ARM64_MOV_REG(5, 24));
-
-            /* Extract R, G, B bytes from w4 (packed BGRA: B=byte0, G=byte1, R=byte2, A=byte3) */
-            /* w6 = G = (w4 >> 8) & 0xFF */
-            addlong(ARM64_UBFX(6, 4, 8, 8));
-            /* w10 = R = (w4 >> 16) & 0xFF -- but we need it for dither_rb */
-            /* Actually for dither, we need: R index, G index, B index
-             * dither_rb[value][y&mask][x&mask] for R and B
-             * dither_g[value][y&mask][x&mask] for G
-             *
-             * For 4x4: entry_size = 4*4 = 16 bytes per value
-             *   index = value*16 + (y&3)*4 + (x&3)
-             * For 2x2: entry_size = 2*2 = 4 bytes per value
-             *   index = value*4 + (y&1)*2 + (x&1)
-             */
-
-            if (dither2x2) {
-                /* 2x2 dither */
-                addlong(ARM64_AND_MASK(10, 14, 1));   /* w10 = x & 1 */
-                addlong(ARM64_AND_MASK(5, 5, 1));     /* w5 = y & 1 */
-                /* w11 = G*4 (for dither_g2x2 index) */
-                addlong(ARM64_LSL_IMM(11, 6, 2));
-                /* w13 = R (byte2) */
-                addlong(ARM64_UBFX(13, 4, 16, 8));
-                /* w6 = B (byte0) */
-                addlong(ARM64_AND_MASK(6, 4, 8));
-            } else {
-                /* 4x4 dither */
-                addlong(ARM64_AND_MASK(10, 14, 2));   /* w10 = x & 3 */
-                addlong(ARM64_AND_MASK(5, 5, 2));     /* w5 = y & 3 */
-                /* w11 = G*16 (for dither_g index) */
-                addlong(ARM64_LSL_IMM(11, 6, 4));
-                /* w13 = R (byte2) */
-                addlong(ARM64_UBFX(13, 4, 16, 8));
-                /* w6 = B (byte0) */
-                addlong(ARM64_AND_MASK(6, 4, 8));
-            }
-
-            if (dither2x2) {
-                /* dither offset = value*4 + y*2 + x */
-                addlong(ARM64_ADD_REG_LSL(5, 10, 5, 1));   /* w5 = x + y*2 */
-                addlong(ARM64_LSL_IMM(13, 13, 2));          /* R*4 */
-                addlong(ARM64_LSL_IMM(6, 6, 2));             /* B*4 */
-            } else {
-                /* dither offset = value*16 + y*4 + x */
-                addlong(ARM64_ADD_REG_LSL(5, 10, 5, 2));   /* w5 = x + y*4 */
-                addlong(ARM64_LSL_IMM(13, 13, 4));           /* R*16 */
-                addlong(ARM64_LSL_IMM(6, 6, 4));              /* B*16 */
-            }
-
-            /* w5 = dither sub-index (y*stride + x) -- add to each table base+value offset */
-            /* Add dither_rb base (x7) + sub-index (w5) */
-            addlong(ARM64_ADD_REG_X(7, 7, 5));
-
-            /* Load G from dither_g table:
-             * dither_g is at a fixed offset from dither_rb */
-            {
-                uintptr_t g_offset = dither2x2 ? ((uintptr_t) dither_g2x2 - (uintptr_t) dither_rb2x2) :
-                                                   ((uintptr_t) dither_g - (uintptr_t) dither_rb);
-                /* w11 = G value offset, add g_offset to get dither_g entry */
-                addlong(ARM64_ADD_REG_X(11, 7, 11));
-                /* x16 = g_offset */
-                addlong(ARM64_MOVZ_X(16, g_offset & 0xFFFF));
-                if ((g_offset >> 16) & 0xFFFF)
-                    addlong(ARM64_MOVK_X(16, (g_offset >> 16) & 0xFFFF, 1));
-                if ((g_offset >> 32) & 0xFFFF)
-                    addlong(ARM64_MOVK_X(16, (g_offset >> 32) & 0xFFFF, 2));
-                if ((g_offset >> 48) & 0xFFFF)
-                    addlong(ARM64_MOVK_X(16, (g_offset >> 48) & 0xFFFF, 3));
-                /* LDRB w11, [x11, x16] -- dithered G */
-                addlong(ARM64_LDRB_REG(11, 11, 16));
-            }
+            /* Extract R, G, B bytes from w4 (packed BGRA: B=byte0, G=byte1, R=byte2, A=byte3).
+             * dither_rb[value][y & mask][x & mask] for R and B, dither_g for G: the rows for
+             * real_y are in x3 and x2, an entry is value * 16 (4x4) or value * 4 (2x2). */
+            addlong(ARM64_UBFX(11, 4, 8, 8));             /* w11 = G */
+            addlong(ARM64_UBFX(13, 4, 16, 8));            /* w13 = R */
+            addlong(ARM64_AND_MASK(6, 4, 8));             /* w6 = B */
+            addlong(ARM64_AND_MASK(10, 14, dither_bits)); /* w10 = x & mask */
+            addlong(ARM64_LSL_IMM(11, 11, 2 * dither_bits));
+            addlong(ARM64_LSL_IMM(13, 13, 2 * dither_bits));
+            addlong(ARM64_LSL_IMM(6, 6, 2 * dither_bits));
+            addlong(ARM64_ADD_REG_X(7, 3, 10));  /* x7 = dither_rb row + x */
+            addlong(ARM64_ADD_REG_X(16, 2, 10)); /* x16 = dither_g row + x */
+            /* LDRB w11, [x16, x11] -- dithered G */
+            addlong(ARM64_LDRB_REG(11, 16, 11));
             /* LDRB w13, [x7, x13] -- dithered R */
             addlong(ARM64_LDRB_REG(13, 7, 13));
             /* LDRB w6, [x7, x6] -- dithered B */

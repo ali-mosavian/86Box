@@ -315,6 +315,21 @@ test_colour_factor_aother_is_a_other(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* Dithering looks up a matrix entry by x and y; the arm64 recompiler finds the row for y once per span. */
+static void
+test_dither_matches_interpreter(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.dGdX    = 3 << 12;
+    params.dBdX    = 5 << 12;
+    params.fbzMode = FBZ_RGB_WMASK | FBZ_DITHER;
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    params.fbzMode |= FBZ_DITHER_2x2;
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+}
+
 int
 main(void)
 {
@@ -338,6 +353,7 @@ main(void)
     test_alpha_planes_without_alpha_test_or_blend(voodoo);
     test_alpha_mask_without_alpha_test_or_blend(voodoo);
     test_colour_factor_aother_is_a_other(voodoo);
+    test_dither_matches_interpreter(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
