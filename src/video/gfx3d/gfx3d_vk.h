@@ -74,6 +74,7 @@
     X(GetBufferMemoryRequirements)   \
     X(GetDeviceQueue)                \
     X(GetImageMemoryRequirements)    \
+    X(InvalidateMappedMemoryRanges)  \
     X(MapMemory)                     \
     X(QueueSubmit)                   \
     X(ResetCommandBuffer)            \
@@ -102,12 +103,20 @@ typedef struct gfx3d_vk_t {
 #undef GFX3D_VK_MEMBER
 } gfx3d_vk_t;
 
+/* What a buffer's memory is for. */
+typedef enum gfx3d_vk_use_t {
+    GFX3D_VK_DEVICE,  /* the GPU's alone */
+    GFX3D_VK_UPLOAD,  /* written by the CPU, read by the GPU */
+    GFX3D_VK_READBACK /* written by the GPU, read by the CPU: cached where the device can */
+} gfx3d_vk_use_t;
+
 /* A buffer or image with its own memory. */
 typedef struct gfx3d_vk_buffer_t {
-    VkBuffer       buffer;
-    VkDeviceMemory memory;
-    VkDeviceSize   size;
-    void          *mapped; /* host-visible buffers stay mapped */
+    VkBuffer              buffer;
+    VkDeviceMemory        memory;
+    VkDeviceSize          size;
+    VkMemoryPropertyFlags flags;
+    void                 *mapped; /* host-visible buffers stay mapped */
 } gfx3d_vk_buffer_t;
 
 typedef struct gfx3d_vk_image_t {
@@ -120,10 +129,13 @@ typedef struct gfx3d_vk_image_t {
 extern int  gfx3d_vk_open(gfx3d_vk_t *vk, const VkPhysicalDeviceFeatures *features);
 extern void gfx3d_vk_close(gfx3d_vk_t *vk);
 
-/* A buffer of usage; host_visible makes it coherent and keeps it mapped. 0 on failure. */
+/* A buffer of usage, mapped unless for the device alone. 0 on failure. */
 extern int  gfx3d_vk_buffer(gfx3d_vk_t *vk, gfx3d_vk_buffer_t *buffer, VkDeviceSize size, VkBufferUsageFlags usage,
-                            int host_visible);
+                            gfx3d_vk_use_t use);
 extern void gfx3d_vk_buffer_free(gfx3d_vk_t *vk, gfx3d_vk_buffer_t *buffer);
+
+/* Makes what the GPU wrote to a mapped buffer visible to the CPU. */
+extern void gfx3d_vk_buffer_invalidate(gfx3d_vk_t *vk, const gfx3d_vk_buffer_t *buffer);
 
 /* A 2D device-local image of format and usage with a view of aspect. 0 on failure. */
 extern int  gfx3d_vk_image(gfx3d_vk_t *vk, gfx3d_vk_image_t *image, VkFormat format, uint32_t width, uint32_t height,

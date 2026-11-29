@@ -856,7 +856,7 @@ reserve_readback(vulkan_t *v, VkDeviceSize size)
     if (v->readback.size >= size)
         return 1;
     gfx3d_vk_buffer_free(&v->vk, &v->readback);
-    return gfx3d_vk_buffer(&v->vk, &v->readback, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+    return gfx3d_vk_buffer(&v->vk, &v->readback, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, GFX3D_VK_READBACK);
 }
 
 static void
@@ -913,6 +913,7 @@ write_back(vulkan_t *v, const span_t *range, int keep)
             copy_out(v, picked[k], picked[k]->written.image, VK_IMAGE_ASPECT_COLOR_BIT, at[k] + readback_size(picked[k]) / 2);
     }
     submit(v);
+    gfx3d_vk_buffer_invalidate(&v->vk, &v->readback);
     for (int k = 0; k < n; k++) {
         surface_t     *s = picked[k];
         const uint8_t *p = (const uint8_t *) v->readback.mapped + at[k];
@@ -2327,9 +2328,9 @@ create_objects(vulkan_t *v)
     v->pass[0]        = create_pass(v, 0);
     v->pass[1]        = create_pass(v, 1);
     return v->batch_vertices && v->vert && v->frag && v->pass[0] && v->pass[1]
-        && gfx3d_vk_buffer(&v->vk, &v->vertices, VK_VERTEX_RING, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 1)
-        && gfx3d_vk_buffer(&v->vk, &v->uniforms, VK_UNIFORM_RING, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 1)
-        && gfx3d_vk_buffer(&v->vk, &v->staging, VK_STAGING_RING, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1) && create_descriptors(v);
+        && gfx3d_vk_buffer(&v->vk, &v->vertices, VK_VERTEX_RING, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, GFX3D_VK_UPLOAD)
+        && gfx3d_vk_buffer(&v->vk, &v->uniforms, VK_UNIFORM_RING, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, GFX3D_VK_UPLOAD)
+        && gfx3d_vk_buffer(&v->vk, &v->staging, VK_STAGING_RING, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, GFX3D_VK_UPLOAD) && create_descriptors(v);
 }
 
 static void

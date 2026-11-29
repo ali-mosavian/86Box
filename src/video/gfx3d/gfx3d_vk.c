@@ -315,13 +315,10 @@ memory_type(const gfx3d_vk_t *vk, uint32_t bits, VkMemoryPropertyFlags flags)
 }
 
 static int
-allocate(gfx3d_vk_t *vk, const VkMemoryRequirements *req, VkMemoryPropertyFlags flags, VkDeviceMemory *memory)
+allocate_type(gfx3d_vk_t *vk, const VkMemoryRequirements *req, int type, VkDeviceMemory *memory)
 {
     VkMemoryAllocateInfo info;
-    const int            type = memory_type(vk, req->memoryTypeBits, flags);
 
-    if (type < 0)
-        return 0;
     memset(&info, 0, sizeof(info));
     info.sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     info.allocationSize  = req->size;
@@ -329,13 +326,40 @@ allocate(gfx3d_vk_t *vk, const VkMemoryRequirements *req, VkMemoryPropertyFlags 
     return vk->AllocateMemory(vk->device, &info, NULL, memory) == VK_SUCCESS;
 }
 
-int
-gfx3d_vk_buffer(gfx3d_vk_t *vk, gfx3d_vk_buffer_t *buffer, VkDeviceSize size, VkBufferUsageFlags usage, int host_visible)
+static int
+allocate(gfx3d_vk_t *vk, const VkMemoryRequirements *req, VkMemoryPropertyFlags flags, VkDeviceMemory *memory)
 {
-    const VkMemoryPropertyFlags flags = host_visible ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-                                                     : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    VkBufferCreateInfo          info;
-    VkMemoryRequirements        req;
+    const int type = memory_type(vk, req->memoryTypeBits, flags);
+
+    return (type >= 0) && allocate_type(vk, req, type, memory);
+}
+
+/* The memory type for a use: the first that has the properties of the first set in its list that one has. */
+static int
+memory_for(const gfx3d_vk_t *vk, uint32_t bits, gfx3d_vk_use_t use)
+{
+    static const VkMemoryPropertyFlags device[]   = { VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0 };
+    static const VkMemoryPropertyFlags upload[]   = { VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0 };
+    static const VkMemoryPropertyFlags readback[] = { VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0 };
+    const VkMemoryPropertyFlags       *wanted     = (use == GFX3D_VK_DEVICE) ? device : ((use == GFX3D_VK_UPLOAD) ? upload : readback);
+
+    for (; *wanted; wanted++) {
+        const int type = memory_type(vk, bits, *wanted);
+
+        if (type >= 0)
+            return type;
+    }
+    return -1;
+}
+
+int
+gfx3d_vk_buffer(gfx3d_vk_t *vk, gfx3d_vk_buffer_t *buffer, VkDeviceSize size, VkBufferUsageFlags usage, gfx3d_vk_use_t use)
+{
+    VkBufferCreateInfo   info;
+    VkMemoryRequirements req;
+    int                  type;
 
     memset(buffer, 0, sizeof(gfx3d_vk_buffer_t));
     memset(&info, 0, sizeof(info));
@@ -346,13 +370,29 @@ gfx3d_vk_buffer(gfx3d_vk_t *vk, gfx3d_vk_buffer_t *buffer, VkDeviceSize size, Vk
     if (vk->CreateBuffer(vk->device, &info, NULL, &buffer->buffer) != VK_SUCCESS)
         return 0;
     vk->GetBufferMemoryRequirements(vk->device, buffer->buffer, &req);
-    if (!allocate(vk, &req, flags, &buffer->memory) || (vk->BindBufferMemory(vk->device, buffer->buffer, buffer->memory, 0) != VK_SUCCESS)
-        || (host_visible && (vk->MapMemory(vk->device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->mapped) != VK_SUCCESS))) {
+    type = memory_for(vk, req.memoryTypeBits, use);
+    if ((type < 0) || !allocate_type(vk, &req, type, &buffer->memory) || (vk->BindBufferMemory(vk->device, buffer->buffer, buffer->memory, 0) != VK_SUCCESS)
+        || ((use != GFX3D_VK_DEVICE) && (vk->MapMemory(vk->device, buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->mapped) != VK_SUCCESS))) {
         gfx3d_vk_buffer_free(vk, buffer);
         return 0;
     }
-    buffer->size = size;
+    buffer->size  = size;
+    buffer->flags = vk->memory.memoryTypes[type].propertyFlags;
     return 1;
+}
+
+void
+gfx3d_vk_buffer_invalidate(gfx3d_vk_t *vk, const gfx3d_vk_buffer_t *buffer)
+{
+    VkMappedMemoryRange range;
+
+    if (!buffer->mapped || (buffer->flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+        return;
+    memset(&range, 0, sizeof(range));
+    range.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+    range.memory = buffer->memory;
+    range.size   = VK_WHOLE_SIZE;
+    vk->InvalidateMappedMemoryRanges(vk->device, 1, &range);
 }
 
 void
