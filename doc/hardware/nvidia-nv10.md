@@ -206,7 +206,8 @@ Detonator 3.68 accepts a `YUY2` surface in video RAM and writes slot 1
 at `8904h`–`895Ch`. A 64×32 source at VRAM `01000000h` uses a
 128-byte pitch and a 128×64 destination at (160,100). The driver sets
 `FORMAT=00010080h` and submits the slot by writing `10h` to `8700h`.
-`DDOVER_HIDE` writes `11h` to `8704h`.
+`DDOVER_HIDE` writes `11h` to `8704h` for an outstanding buffer or
+clears STOP when both buffers have completed.
 
 ```text
 DirectDraw UpdateOverlay
@@ -214,15 +215,22 @@ DirectDraw UpdateOverlay
   -> write BUFFER (01h or 10h)
   -> latch on vblank
   -> sample packed YUYV or UYVY and compose over primary scanout
+  -> report that slot at the next vblank, then driver acknowledges INTR
   -> STOP restores the primary pixels
 ```
 
 The `--pvideo` probe displays a two-pixel YUYV color-key pattern,
 switches to a scaled UYVY pair, and checks the restored desktop pixels.
-Detonator 3.68 also displayed and hid a scaled red-and-white YUY2
-surface through the DirectDraw 7 API. Sampling currently uses nearest
-neighbors. Buffer interrupts and the hardware filter remain open.
+`--pvideo-irq` also verifies slot status, interrupt masking, and
+write-one-to-clear acknowledgement. PVIDEO is enabled by PMC bit 28
+and signals PMC interrupt bit 16. Detonator 3.68 on DirectDraw 7
+showed a red-and-white YUY2 frame, flipped to green and back, and
+hid the overlay. The trace shows queueing and acknowledgement of
+slots 1, 0 and 1. Sampling currently uses nearest neighbors. Exact
+filtering and interrupt timing remain unverified on hardware.
 [Nouveau overlay programming](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/overlay.c) · [Envytools PVIDEO register map](https://github.com/envytools/envytools/blob/f102b823/rnndb/display/nv10_pvideo.xml)
+
+[Envytools PMC routing](https://envytools.readthedocs.io/en/latest/hw/bus/pmc.html)
 
 ### Driver startup after Detonator 3.68
 

@@ -59,6 +59,10 @@
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_RGB565 0x00001000u
 #define NV10_PRAMDAC_DAC_8BIT 0x00100000u
+#define NV10_PVIDEO_ENABLE 0x10000000u
+#define NV10_PVIDEO_IRQ 0x10000u
+#define NV10_PVIDEO_INTR 0x8100u
+#define NV10_PVIDEO_INTR_ENABLE 0x8140u
 #define NV10_PVIDEO_BUFFER 0x8700u
 #define NV10_PVIDEO_STOP 0x8704u
 #define NV10_PVIDEO_BASE 0x8900u
@@ -168,8 +172,9 @@ enum {
 
 typedef struct {
     uint32_t buffer[2][PVIDEO_REG_COUNT], active[PVIDEO_REG_COUNT];
-    uint32_t select, stop, key, active_key;
-    int dirty;
+    uint32_t intr, intr_enable, pending, scanning, stop, key, active_key;
+    unsigned slot;
+    int display, dirty;
 } nv10_pvideo_t;
 
 typedef struct {
@@ -210,6 +215,7 @@ static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 static void nv4_ptimer_update(nv4_t *d);
+static void nv4_update_irq(nv4_t *d);
 
 static uint32_t
 nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
@@ -218,7 +224,9 @@ nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
     if (offset < PVIDEO_REG_COUNT * 8)
         return video->buffer[(offset >> 2) & 1][offset >> 3];
     switch (addr) {
-        case NV10_PVIDEO_BUFFER: return video->select;
+        case NV10_PVIDEO_INTR: return video->intr;
+        case NV10_PVIDEO_INTR_ENABLE: return video->intr_enable;
+        case NV10_PVIDEO_BUFFER: return video->pending | (video->display ? 1u << (video->slot * 4) : 0);
         case NV10_PVIDEO_STOP: return video->stop;
         case NV10_PVIDEO_COLOR_KEY: return video->key;
         default: return 0;
@@ -226,20 +234,39 @@ nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
 }
 
 static void
-nv10_pvideo_write(nv10_pvideo_t *video, uint32_t addr, uint32_t value)
+nv10_pvideo_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    nv10_pvideo_t *video = &d->pvideo;
     const unsigned offset = addr - NV10_PVIDEO_BASE;
     if (offset < PVIDEO_REG_COUNT * 8) {
         video->buffer[(offset >> 2) & 1][offset >> 3] = value;
     } else {
         switch (addr) {
+            case NV10_PVIDEO_INTR:
+                video->intr &= ~value;
+                nv4_update_irq(d);
+                return;
+            case NV10_PVIDEO_INTR_ENABLE:
+                video->intr_enable = value & NV10_PVIDEO_BUFFER_MASK;
+                nv4_update_irq(d);
+                return;
             case NV10_PVIDEO_BUFFER:
-                video->select = value & NV10_PVIDEO_BUFFER_MASK;
+                video->pending = value & NV10_PVIDEO_BUFFER_MASK & ~video->scanning;
+                if ((value & NV10_PVIDEO_BUFFER_MASK) == NV10_PVIDEO_BUFFER_MASK && video->display)
+                    video->pending &= ~(1u << (video->slot * 4));
+                if (!(value & NV10_PVIDEO_BUFFER_MASK))
+                    video->display = 0;
                 break;
             case NV10_PVIDEO_STOP:
                 video->stop = value & 0x11;
-                if (video->stop & 1)
-                    video->select = 0;
+                if (video->stop & 1) {
+                    video->pending = 0;
+                    video->scanning = 0;
+                    video->display = 0;
+                } else if (video->stop & 0x10)
+                    video->pending = 0;
+                else if (!video->pending && !video->scanning)
+                    video->display = 0;
                 break;
             case NV10_PVIDEO_COLOR_KEY:
                 video->key = value & 0xffffff;
@@ -252,15 +279,44 @@ nv10_pvideo_write(nv10_pvideo_t *video, uint32_t addr, uint32_t value)
 }
 
 static void
+nv10_pvideo_reset(nv4_t *d)
+{
+    nv10_pvideo_t *video = &d->pvideo;
+    memset(video, 0, sizeof(*video));
+    for (unsigned i = 0; i < 2; i++) {
+        video->buffer[i][PVIDEO_LIMIT] = d->svga.vram_mask;
+        video->buffer[i][PVIDEO_LUMINANCE] = 0x1000;
+        video->buffer[i][PVIDEO_CHROMINANCE] = 0x1000;
+    }
+    video->dirty = 1;
+}
+
+static void
 nv10_pvideo_latch(nv4_t *d)
 {
     nv10_pvideo_t *video = &d->pvideo;
     svga_t *svga = &d->svga;
+    if (video->scanning) {
+        video->intr |= video->scanning;
+        video->scanning = 0;
+        nv4_update_irq(d);
+    }
+    if ((video->stop & 0x10) && video->display) {
+        video->display = 0;
+        video->dirty = 1;
+    }
+    if (video->pending && (d->pmc_enable & NV10_PVIDEO_ENABLE) && !(video->stop & 1)) {
+        video->scanning = (video->pending & 1) ? 1 : 0x10;
+        video->pending &= ~video->scanning;
+        video->slot = video->scanning == 0x10;
+        video->display = 1;
+        video->dirty = 1;
+    }
     if (!video->dirty)
         return;
-    const uint32_t *buffer = video->buffer[(video->select & 1) ? 0 : 1];
+    const uint32_t *buffer = video->buffer[video->slot];
     const uint32_t size = buffer[PVIDEO_SIZE_OUT];
-    if (svga->overlay.ena || video->select)
+    if (svga->overlay.ena || video->display)
         svga->fullchange = svga->monitor->mon_changeframecount;
     memcpy(video->active, buffer, sizeof(video->active));
     video->active_key = video->key;
@@ -268,7 +324,7 @@ nv10_pvideo_latch(nv4_t *d)
     svga->overlay.y = buffer[PVIDEO_POINT_OUT] >> 16;
     svga->overlay.cur_xsize = size & 0xffff;
     svga->overlay.cur_ysize = size >> 16;
-    svga->overlay.ena = video->select && !(video->stop & 1) &&
+    svga->overlay.ena = video->display && (d->pmc_enable & NV10_PVIDEO_ENABLE) &&
                         (size & 0xffff) && (size >> 16);
     video->dirty = 0;
 }
@@ -385,7 +441,9 @@ nv4_pmc_intr(const nv4_t *d)
     const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) &&
                            (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
     const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
-    return fifo | graph | timer | crtc;
+    const uint32_t video = (d->pmc_enable & NV10_PVIDEO_ENABLE) &&
+                           (d->pvideo.intr & d->pvideo.intr_enable) ? NV10_PVIDEO_IRQ : 0;
+    return fifo | graph | timer | crtc | video;
 }
 
 static void
@@ -3345,7 +3403,7 @@ static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000) {
-        nv10_pvideo_write(&d->pvideo, addr, value);
+        nv10_pvideo_write(d, addr, value);
         return;
     }
     if (d->board->chipset >= 0x10 &&
@@ -3415,6 +3473,8 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             if (d->board->chipset >= 0x10) {
                 if (disabled & NV4_PFIFO_ENABLE)
                     nv4_fifo_reset(&d->fifo);
+                if (disabled & NV10_PVIDEO_ENABLE)
+                    nv10_pvideo_reset(d);
                 if (disabled & NV4_PGRAPH_ENABLE) {
                     memset(&d->graph, 0, sizeof(d->graph));
                     d->trace_method_blocked = 0;
@@ -3805,13 +3865,8 @@ nv4_init(const device_t *info)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
     svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL,
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
-    if (board->chipset >= 0x10) {
-        for (unsigned i = 0; i < 2; i++) {
-            d->pvideo.buffer[i][PVIDEO_LIMIT] = d->svga.vram_mask;
-            d->pvideo.buffer[i][PVIDEO_LUMINANCE] = 0x1000;
-            d->pvideo.buffer[i][PVIDEO_CHROMINANCE] = 0x1000;
-        }
-    }
+    if (board->chipset >= 0x10)
+        nv10_pvideo_reset(d);
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);

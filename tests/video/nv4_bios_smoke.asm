@@ -61,6 +61,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_PVIDEO_IRQ
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_RASTER_STATUS
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PIO
@@ -123,6 +125,8 @@ org 0x7c00
 %elifdef TEST_PFB_TILE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_DAC_ALIAS
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PVIDEO_IRQ
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -2206,6 +2210,7 @@ graphics_stage:
     cmp ax, 0x004f
     jne fail
     call flat_pci_bars
+    or dword [fs:esi+0x0200], 0x10000000
     mov dword [fs:edi+0x100000], 0x801080eb ; YUYV white, black
     mov dword [fs:edi+0x100010], 0xeb801080 ; UYVY black, white
     mov dword [fs:edi+640*2*30+20*2], 0x0000f800 ; red key, black background
@@ -2242,8 +2247,64 @@ pvideo_flip:
     mov dword [fs:esi+0x8700], 0x10
     xor ah, ah
     int 0x16
-    mov dword [fs:esi+0x8704], 1
+    mov dword [fs:esi+0x8704], 0 ; the last frame has retired
     jmp stop
+%endif
+
+%ifdef TEST_PVIDEO_IRQ
+graphics_stage:
+    checkpoint '"', 'J'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    or dword [fs:esi+0x0200], 0x10000000
+    mov dword [fs:esi+0x8954], 0x00010002
+    mov dword [fs:esi+0x8700], 0x10
+    mov edx, 0x3da
+    call wait_retrace
+    call wait_retrace
+    cmp dword [fs:esi+0x8700], 0x10
+    jne fail
+    cmp dword [fs:esi+0x8100], 0x10
+    jne fail
+    test dword [fs:esi+0x0100], 0x10000
+    jnz fail
+    mov dword [fs:esi+0x8140], 0x10
+    test dword [fs:esi+0x0100], 0x10000
+    jz fail
+    mov dword [fs:esi+0x8100], 0x10
+    test dword [fs:esi+0x0100], 0x10000
+    jnz fail
+    mov dword [fs:esi+0x8950], 0x00010002
+    mov dword [fs:esi+0x8700], 0x11
+    call wait_retrace
+    call wait_retrace
+    cmp dword [fs:esi+0x8700], 1
+    jne fail
+    cmp dword [fs:esi+0x8100], 1
+    jne fail
+    mov dword [fs:esi+0x8704], 1
+    cmp dword [fs:esi+0x8700], 0
+    jne fail
+    ret
+
+wait_retrace:
+    mov ecx, 4000000
+.low:
+    in al, dx
+    test al, 8
+    a32 loopnz .low
+    jnz fail
+    mov ecx, 4000000
+.high:
+    in al, dx
+    test al, 8
+    a32 loopz .high
+    jz fail
+    ret
 %endif
 
 %ifdef TEST_RASTER_STATUS

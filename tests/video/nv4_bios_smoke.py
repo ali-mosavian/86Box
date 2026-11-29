@@ -38,6 +38,7 @@ STAGES = {
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
     '"E': "PFIFO loads the DMA context before fetching pushbuffer data",
+    '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
@@ -228,6 +229,7 @@ def main():
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
     probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
+    probes.add_argument("--pvideo-irq", action="store_true", help="Check PVIDEO buffer retirement and masked interrupt")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
@@ -288,8 +290,8 @@ def main():
         parser.error("--bar1-aperture requires --nv10")
     if args.rgb555_scanout and args.board != "nv10":
         parser.error("--rgb555-scanout requires --nv10")
-    if args.pvideo and args.board != "nv10":
-        parser.error("--pvideo requires --nv10")
+    if (args.pvideo or args.pvideo_irq) and args.board != "nv10":
+        parser.error("--pvideo and --pvideo-irq require --nv10")
     if args.dac_width and args.board != "nv10":
         parser.error("--dac-width requires --nv10")
     if args.fifo_vram and args.board == "nv4":
@@ -475,6 +477,8 @@ def main():
                 defines.append("-DTEST_RGB555_SCANOUT=1")
         elif args.pvideo:
             defines = ["-DTEST_PVIDEO=1"]
+        elif args.pvideo_irq:
+            defines = ["-DTEST_PVIDEO_IRQ=1"]
         elif args.raster_status:
             defines = ["-DTEST_RASTER_STATUS=1"]
         elif args.ctx_instance:
@@ -786,6 +790,8 @@ fdd_02_type = none
             print("PASS: PRAMDAC selects RGB555 in high color")
         elif args.pvideo:
             print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
+        elif args.pvideo_irq:
+            print("PASS: PVIDEO retires the buffer and acknowledges its masked completion interrupt")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.raster_status:
