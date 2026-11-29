@@ -81,12 +81,23 @@ and inclusive limit, with BASE bit 31 enabling the region. A valid
 pitch in 256-byte units is even and factors into 1, 3, 5 or 7 times
 a power of two. STATUS reports enable, shift and factor. The tile
 probe checks masks, the observed `0600h` pitch, and invalid `0300h`.
-Detonator 45.23 also initializes separate PGRAPH tile registers at
-`400B00h`–`400B7Ch`. `--pgraph-tile` checks readback, independence
-from PFB, and clearing on a PGRAPH reset. Framebuffer storage remains
-linear pending address translation.
+Detonator mirrors active regions into the separate PGRAPH tile
+registers at `400B00h`–`400B7Ch`. BAR1, RMA and scanout use the
+PFB regions. PGRAPH memory accesses use the graphics regions.
+`CFG0` supplies the partition and column bits. NV10 maps 256-byte
+chunks into VRAM banks and swaps adjacent banks in alternating row
+groups. A region change updates address translation while preserving
+the physical contents of VRAM.
+
+`--pfb-tile-address` checks bank and row selection, the inclusive
+limit and writes through BAR1. `--pgraph-tile` checks separate state
+and PGRAPH reset. `--tiled-blit` crosses a tile block boundary.
+`--celsius-tiled` tests color and Z16 writes and rejects an occluded
+triangle. `--tiled-scanout` checks a pixel stored at its bank-mapped
+address. Quake III renders textured Q3DM6 gameplay with both tile
+maps active.
 [ASUS V6600/V6800 hardware specifications](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v6800/E803_V6000.pdf#page=7)
-[Envytools tile-register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/nv10_tile.cc) · [Nouveau PGRAPH tile programming](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c)
+[Envytools tile hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/nv10_tile.cc) · [Envytools tile translation](https://github.com/envytools/envytools/blob/f102b823/nvhw/tile.c) · [Nouveau PGRAPH tile programming](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c)
 
 ## Technical sources
 

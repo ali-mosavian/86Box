@@ -4,6 +4,8 @@
 
 #include <stdint.h>
 
+#define NV10_TILE_BLOCK_SHIFT 8u
+
 typedef struct {
     uint32_t offset, format, filter;
 } nv4_texture_state_t;
@@ -70,9 +72,9 @@ extern "C" {
 typedef int (*nv4_solid_span_fn)(void *data, int y, int left, int right);
 int nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4],
                             nv4_solid_span_fn span, void *data);
-int nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
+int nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
                          const nv4_triangle_target_t *target, uint32_t indices);
-int nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+int nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                           const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count);
 #ifdef __cplusplus
 }

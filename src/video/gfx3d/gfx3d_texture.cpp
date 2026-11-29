@@ -20,7 +20,7 @@
 
 #include <math.h>
 
-#include "gfx3d.h"
+#include "gfx3d_internal.h"
 
 namespace Gfx3D
 {
@@ -46,24 +46,6 @@ inline uint32_t Expand3(uint32_t v)
 inline uint32_t Argb(uint32_t a, uint32_t r, uint32_t g, uint32_t b)
 {
     return (a << 24u) | (r << 16u) | (g << 8u) | b;
-}
-
-uint32_t ReadPixel(const Memory& mem, uint32_t addr, unsigned int bytes)
-{
-    if(addr >= mem.size || mem.size - addr < bytes)
-        return 0;
-    const uint8_t* p = mem.base + addr;
-    switch(bytes)
-    {
-    case 1:
-        return p[0];
-    case 2:
-        return (uint32_t)p[0] | ((uint32_t)p[1] << 8u);
-    case 3:
-        return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u);
-    default:
-        return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
-    }
 }
 
 /* Texels across a level that wrapping keeps to: the level's size, or for Clamp the extent it holds. */
@@ -149,11 +131,11 @@ uint32_t FetchRaw(const Memory& mem, const Texture& tex, uint32_t offset, uint32
 {
     if(tex.format == PixelFormat::CI4)
     {
-        const uint32_t byte = ReadPixel(mem, offset + (index >> 1u), 1);
+        const uint32_t byte = ReadMem(mem, offset + (index >> 1u), 1);
         return (index & 1u) ? (byte >> 4u) : (byte & 0xFu);
     }
     const unsigned int bpp = BytesPerPixel(tex.format);
-    return ReadPixel(mem, offset + index * bpp, bpp);
+    return ReadMem(mem, offset + index * bpp, bpp);
 }
 
 inline int Clamp8(int v)
@@ -172,7 +154,7 @@ uint32_t YuvToArgb(uint32_t a, int y, int u, int v)
 /* The 4:2:2 pair of texels holding texel u, as video memory holds it. */
 uint32_t Pair422(const Memory& mem, const TextureLevel& layout, int u, uint32_t row)
 {
-    return ReadPixel(mem, layout.offset + (layout.Column(u & ~1) + row) * 2u, 4);
+    return ReadMem(mem, layout.offset + (layout.Column(u & ~1) + row) * 2u, 4);
 }
 
 /* U in 7:0 and V in 15:8, unsigned. */

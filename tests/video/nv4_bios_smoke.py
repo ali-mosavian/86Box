@@ -50,6 +50,9 @@ STAGES = {
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
     '"t': "NV10 PFB tile-region masks and pitch status",
+    '"U': "NV10 framebuffer aperture translates tiled reads and writes",
+    '"V': "NV10 PGRAPH blits across tiled memory blocks",
+    '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
@@ -268,6 +271,10 @@ def main():
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
+    probes.add_argument("--pfb-tile-address", action="store_true", help="Check NV10 tile translation through the framebuffer aperture")
+    probes.add_argument("--tiled-scanout", action="store_true", help="Check NV10 scanout through tiled VRAM")
+    probes.add_argument("--tiled-blit", action="store_true", help="Blit across a tiled NV10 memory block boundary")
+    probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
     probes.add_argument("--pgraph-tile", action="store_true", help="Check the NV10 PGRAPH tile registers")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
@@ -288,6 +295,7 @@ def main():
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
+        args.celsius_tiled,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
@@ -304,8 +312,8 @@ def main():
         parser.error("--native-ifc requires --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
         parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
-    if (args.pfb_tile or args.pgraph_tile) and args.board != "nv10":
-        parser.error("--pfb-tile and --pgraph-tile require --nv10")
+    if (args.pfb_tile or args.pfb_tile_address or args.pgraph_tile or args.tiled_scanout or args.tiled_blit) and args.board != "nv10":
+        parser.error("PFB and PGRAPH tile probes require --nv10")
     if args.agp_cap and args.board != "nv10":
         parser.error("--agp-cap requires --nv10")
     if args.bar1_aperture and args.board != "nv10":
@@ -367,12 +375,14 @@ def main():
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
             defines = ["-DTEST_PATTERN_FILL=1"]
-        elif args.blit or args.blit_xor or args.blit_y16:
+        elif args.blit or args.blit_xor or args.blit_y16 or args.tiled_blit:
             defines = ["-DTEST_BLIT=1"]
             if args.blit_xor:
                 defines.append("-DTEST_BLIT_XOR=1")
             elif args.blit_y16:
                 defines.append("-DTEST_BLIT_Y16=1")
+            elif args.tiled_blit:
+                defines.append("-DTEST_TILED_BLIT=1")
         elif args.gdi_mask or args.gdi_pattern_mask:
             defines = ["-DTEST_GDI_MASK=1"]
             if args.gdi_pattern_mask:
@@ -441,8 +451,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_INLINE=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
-                if args.celsius_passthrough_depth:
+                if args.celsius_passthrough_depth or args.celsius_tiled:
                     defines.append("-DTEST_CELSIUS_PASSTHROUGH_DEPTH=1")
+                    if args.celsius_tiled:
+                        defines.append("-DTEST_CELSIUS_TILED=1")
                 if args.celsius_clip:
                     defines.append("-DTEST_CELSIUS_CLIP=1")
                 if args.celsius_xrgb_target:
@@ -503,10 +515,12 @@ def main():
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
             defines = ["-DTEST_VBLANK_IRQ=1"]
-        elif args.scanout_start or args.rgb555_scanout:
+        elif args.scanout_start or args.rgb555_scanout or args.tiled_scanout:
             defines = ["-DTEST_SCANOUT_START=1"]
-            if args.rgb555_scanout:
+            if args.rgb555_scanout or args.tiled_scanout:
                 defines.append("-DTEST_RGB555_SCANOUT=1")
+            if args.tiled_scanout:
+                defines.append("-DTEST_TILED_SCANOUT=1")
         elif args.pvideo:
             defines = ["-DTEST_PVIDEO=1"]
         elif args.pvideo_irq:
@@ -554,6 +568,8 @@ def main():
             defines = ["-DTEST_BAR1_APERTURE=1"]
         elif args.agp_cap:
             defines = ["-DTEST_AGP_CAP=1"]
+        elif args.pfb_tile_address:
+            defines = ["-DTEST_PFB_TILE_ADDRESS=1"]
         elif args.pfb_tile or args.pgraph_tile:
             defines = ["-DTEST_PFB_TILE=1"]
             if args.pgraph_tile:
@@ -642,14 +658,15 @@ fdd_02_type = none
                                     raise SystemExit(f"FAIL: overlay phase {phase} has RGB {actual}, expected {expected}")
                                 if phase < 2:
                                     client.keys(keys=["Space"])
-                        if "SK" in output and (args.scanout_start or args.rgb555_scanout):
+                        if "SK" in output and (args.scanout_start or args.rgb555_scanout or args.tiled_scanout):
                             from PIL import Image
 
                             client.sleep(160)
                             frame = root / "scanout.png"
                             client.screenshot(frame)
                             with Image.open(frame) as screenshot:
-                                actual = screenshot.convert("RGB").getpixel((320, 240))
+                                sample_y = 0 if args.tiled_scanout else 240
+                                actual = screenshot.convert("RGB").getpixel((320, sample_y))
                             expected = (255, 0, 0) if args.rgb555_scanout else (0, 255, 0)
                             if actual != expected:
                                 if args.trace:
@@ -700,6 +717,8 @@ fdd_02_type = none
             print("PASS: GDI uses both mono pattern colors at the programmed positions")
         elif args.blit_xor:
             print("PASS: the overlapping class 5F blit combines original pixels with XOR")
+        elif args.tiled_blit:
+            print("PASS: class 5F transfers packed pixels across a tiled block boundary")
         elif args.blit:
             print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
         elif args.blit_y16:
@@ -744,6 +763,8 @@ fdd_02_type = none
             print("PASS: Celsius draws into the XRGB8888 target and preserves its masked byte")
         elif args.celsius_clip:
             print("PASS: class 19's 2D clip leaves the active Celsius render-target clip intact")
+        elif args.celsius_tiled:
+            print("PASS: Celsius writes bank-mapped color and depth pixels and preserves occlusion")
         elif args.celsius_passthrough_depth:
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_depth16:
@@ -836,6 +857,8 @@ fdd_02_type = none
             print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
         elif args.pvideo_irq:
             print("PASS: PVIDEO retires the buffer and acknowledges its masked completion interrupt")
+        elif args.tiled_scanout:
+            print("PASS: PCRTC scanout resolves tiled VRAM through PFB")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.raster_status:
@@ -892,6 +915,8 @@ fdd_02_type = none
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
+        elif args.pfb_tile_address:
+            print("PASS: NV10 PFB translates tiled aperture reads and writes while preserving the raw backing")
         elif args.pgraph_tile:
             print("PASS: NV10 PGRAPH tile state is separate from PFB and clears on reset")
         elif args.dac_width:

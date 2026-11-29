@@ -125,7 +125,7 @@ nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4
 }
 
 extern "C" int
-nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
+nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
                      const nv4_triangle_target_t *target, uint32_t indices)
 {
     Gfx3D::State draw;
@@ -220,7 +220,7 @@ nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *s
         const float area = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
         if (!std::isfinite(area) || (cull == 2 && area > 0.0f) || (cull == 3 && area < 0.0f))
             continue;
-        covered += DrawTriangle({vram, size}, draw, v0, v1, v2, pixel_center);
+        covered += DrawTriangle({vram, size, tiled_blocks, NV10_TILE_BLOCK_SHIFT}, draw, v0, v1, v2, pixel_center);
     }
     return covered;
 }
@@ -639,7 +639,7 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
 } // namespace
 
 extern "C" int
-nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                       const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count)
 {
     Gfx3D::State draw;
@@ -776,7 +776,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t 
         out.attr.z = transform ? z / (state->depth_bits == 16 ? 65535.0f : 16777215.0f) : z;
         return out;
     };
-    const Memory memory {vram, size};
+    const Memory memory {vram, size, tiled_blocks, NV10_TILE_BLOCK_SHIFT};
     const CelsiusClip clip {{
         viewport[0] + 2048.0f - draw.clip_left, viewport[0] + 2048.0f - draw.clip_right,
         viewport[1] + 2048.0f - draw.clip_top, viewport[1] + 2048.0f - draw.clip_bottom,

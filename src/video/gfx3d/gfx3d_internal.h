@@ -70,12 +70,25 @@ inline void StoreLE(uint8_t* p, unsigned int bytes, uint32_t v)
     }
 }
 
+inline uint32_t MappedAddress(const Memory& mem, uint32_t addr, uint32_t mask)
+{
+    return mem.address_blocks[addr >> mem.address_shift] | (addr & mask);
+}
+
 /** Little-endian read of bytes (1-4) at addr; 0 outside the memory. */
 inline uint32_t ReadMem(const Memory& mem, uint32_t addr, unsigned int bytes)
 {
     if(addr >= mem.size || mem.size - addr < bytes)
         return 0;
-    return LoadLE(mem.base + addr, bytes);
+    if(!mem.address_blocks)
+        return LoadLE(mem.base + addr, bytes);
+    const uint32_t mask = (1u << mem.address_shift) - 1;
+    if(((addr & mask) + bytes - 1) <= mask)
+        return LoadLE(mem.base + MappedAddress(mem, addr, mask), bytes);
+    uint32_t value = 0;
+    for(unsigned i = 0; i < bytes; i++)
+        value |= uint32_t(mem.base[MappedAddress(mem, addr + i, mask)]) << (i * 8);
+    return value;
 }
 
 /** Little-endian write of the mask bits of value; dropped outside the memory. */
@@ -83,6 +96,21 @@ inline void WriteMem(const Memory& mem, uint32_t addr, unsigned int bytes, uint3
 {
     if(addr >= mem.size || mem.size - addr < bytes)
         return;
+    if(mem.address_blocks)
+    {
+        const uint32_t block_mask = (1u << mem.address_shift) - 1;
+        if(((addr & block_mask) + bytes - 1) > block_mask)
+        {
+            for(unsigned i = 0; i < bytes; i++)
+            {
+                const unsigned shift = i * 8;
+                uint8_t& byte = mem.base[MappedAddress(mem, addr + i, block_mask)];
+                byte = uint8_t((byte & ~(mask >> shift)) | ((value & mask) >> shift));
+            }
+            return;
+        }
+        addr = MappedAddress(mem, addr, block_mask);
+    }
     uint8_t* const p = mem.base + addr;
     StoreLE(p, bytes, (LoadLE(p, bytes) & ~mask) | (value & mask));
 }

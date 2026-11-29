@@ -128,6 +128,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PFB_TILE
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PFB_TILE_ADDRESS
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_DAC_ALIAS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PVIDEO_IRQ
@@ -139,6 +141,8 @@ org 0x7c00
 %elifdef TEST_CACHE_PULL_ENGINE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NATIVE_IFC
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_TILED_BLIT
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -300,6 +304,32 @@ org 0x7c00
     cmp dword [fs:esi+0x9400], 0x13579bc0
     jne fail
     cmp dword [fs:esi+0x9410], 0x12345678
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_PFB_TILE_ADDRESS
+    checkpoint '"', 'U'
+    call flat_pci_bars
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov dword [fs:edi+0x0300], 0x03000300
+    mov dword [fs:edi+0x1000], 0x10001000
+    mov dword [fs:edi+0x7000], 0x70007000
+    mov dword [fs:edi+0x8000], 0x80008000
+    mov dword [fs:esi+0x100248], 0x600
+    mov dword [fs:esi+0x100244], 0x7fff
+    mov dword [fs:esi+0x100240], 0x80000000
+    cmp dword [fs:edi+0x0100], 0x10001000
+    jne fail
+    cmp dword [fs:edi+0x0600], 0x03000300
+    jne fail
+    cmp dword [fs:edi+0x6000], 0x70007000
+    jne fail
+    cmp dword [fs:edi+0x8000], 0x80008000
+    jne fail
+    mov dword [fs:edi+0x0600], 0x2468acef
+    mov dword [fs:esi+0x100240], 0
+    cmp dword [fs:edi+0x0300], 0x2468acef
+    jne fail
+    cmp dword [fs:edi+0x1000], 0x10001000
     jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_PFB_TILE
@@ -1775,7 +1805,9 @@ graphics_stage:
     checkpoint 'e'
 %endif
 %elifdef TEST_BLIT
-%ifdef TEST_BLIT_XOR
+%ifdef TEST_TILED_BLIT
+    checkpoint '"', 'V'
+%elifdef TEST_BLIT_XOR
     checkpoint 'x'
 %elifdef TEST_BLIT_Y16
     checkpoint 'o'
@@ -1849,7 +1881,9 @@ graphics_stage:
     mov dword [fs:edx+0x30], 0xa5a5a5a5
 %endif
 %elifdef TEST_BLIT
-%ifdef TEST_BLIT_Y16
+%ifdef TEST_TILED_BLIT
+    mov dword [fs:edi+0x47e0], 0x0000805f
+%elifdef TEST_BLIT_Y16
     mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0001a05f)
 %else
     mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0000a05f)
@@ -2033,8 +2067,25 @@ graphics_stage:
 %endif
     mov dword [BLIT_POSITION], 0x000c8300
     mov dword [BLIT_POSITION + 4], 0
+%ifdef TEST_TILED_BLIT
+    mov dword [BLIT_POSITION + 8], 0
+    mov dword [BLIT_POSITION + 12], 0x00010012
+    mov dword [0x901c], 0x06000600
+    mov dword [0x9020], 0x00e0
+    mov dword [0x9024], 0x05e0
+    mov dword [fs:edx+0x00e0], 0x23451234
+    mov dword [fs:edx+0x1000], 0x45673456
+    mov dword [fs:edx+0x52e0], 0x55555555
+    mov dword [fs:edx+0x0300], 0x55555555
+    mov dword [fs:edx+0x0304], 0x55555555
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov dword [fs:esi+0x400b08], 0x600
+    mov dword [fs:esi+0x400b04], 0x7fff
+    mov dword [fs:esi+0x400b00], 0x80000000
+%else
     mov dword [BLIT_POSITION + 8], 0x00010001
     mov dword [BLIT_POSITION + 12], 0x00020003
+%endif
 %elifdef TEST_DRAW_RECT
 %ifdef TEST_NV10_DEPTH_CLEAR
 %define RECT_START 0x9038
@@ -2199,7 +2250,14 @@ graphics_stage:
     jne fail
 %elifdef TEST_BLIT
     submit_dma BLIT_POSITION + 16 - 0x9000
-%ifdef TEST_BLIT_XOR
+%ifdef TEST_TILED_BLIT
+    cmp dword [fs:edx+0x52e0], 0x23451234
+    jne fail
+    cmp dword [fs:edx+0x0300], 0x45673456
+    jne fail
+    cmp dword [fs:edx+0x0304], 0x55555555
+    jne fail
+%elifdef TEST_BLIT_XOR
     cmp dword [fs:edx+0x20], 0x00070005
     jne fail
     cmp dword [fs:edx+0x24], 0x00080005
@@ -2369,12 +2427,21 @@ graphics_stage:
     jne fail
     call flat_pci_bars
     mov dword [fs:esi+0x680600], 0x00100130
+%ifdef TEST_TILED_SCANOUT
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov word [fs:edi+0x0280], 0
+    mov word [fs:edi+0x2180], 0x03e0
+    mov dword [fs:esi+0x100248], 0x600
+    mov dword [fs:esi+0x100244], 0xb3fff
+    mov dword [fs:esi+0x100240], 0x80000000
+%else
     xor ebx, ebx
 .fill_rgb555:
     mov dword [fs:edi+ebx], 0x7c007c00
     add ebx, 4
     cmp ebx, 640*480*2
     jb .fill_rgb555
+%endif
     ret
 %else
     checkpoint '+'
@@ -2625,6 +2692,8 @@ graphics_stage:
     checkpoint 0x22, 'e'
 %elifdef TEST_CELSIUS_LINE_STRIP
     checkpoint 0x22, 'l'
+%elifdef TEST_CELSIUS_TILED
+    checkpoint 0x22, 'Z'
 %elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
     checkpoint 0x22, 'd'
 %elifdef TEST_CELSIUS_LIGHT_SPECULAR_SETUP
@@ -3381,9 +3450,19 @@ graphics_stage:
     %endrep
     mov dword [fs:esi+0x824dfc], 0
 %elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
+%ifdef TEST_CELSIUS_TILED
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov dword [fs:esi+0x400b08], 0x600
+    mov dword [fs:esi+0x400b04], 0x7fff
+    mov dword [fs:esi+0x400b00], 0x80000000
+    mov dword [fs:edi+0x4184], 0xffffffff
+    mov dword [fs:edi+0x4188], 0xffffffff
+    mov dword [fs:edi+0x5104], 0xffffffff
+%else
     mov dword [fs:edi+0x2284], 0xffffffff
     mov dword [fs:edi+0x2288], 0xffffffff
     mov dword [fs:edi+0x2304], 0xffffffff
+%endif
     mov dword [fs:esi+0x82420c], 0x00400040
     mov dword [fs:esi+0x82430c], 1
     mov dword [fs:esi+0x824354], 0x203
@@ -3405,7 +3484,11 @@ graphics_stage:
         mov dword [fs:esi+0x824c6c], 0xff0000ff
         %assign depth 0x3f400000
     %endrep
+%ifdef TEST_CELSIUS_TILED
+    cmp word [fs:edi+0x4184], 0x3fff
+%else
     cmp word [fs:edi+0x2284], 0x3fff
+%endif
     jne fail
 %else
 %ifdef TEST_CELSIUS_LINE_STRIP
@@ -3438,6 +3521,15 @@ graphics_stage:
     cmp dword [fs:edi+0x2188], 0x5500ff00
     jne fail
     cmp dword [fs:edi+0x2184], 0x55555555
+    jne fail
+%elifdef TEST_CELSIUS_TILED
+    cmp word [fs:edi+0x3084], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x3088], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x4104], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2184], 0x5555
     jne fail
 %else
     cmp word [fs:edi+0x2184], CELSIUS_COLOR

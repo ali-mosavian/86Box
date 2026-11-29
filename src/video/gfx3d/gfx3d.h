@@ -128,6 +128,8 @@ struct Memory
 {
     uint8_t* base = nullptr;
     uint32_t size = 0;
+    const uint32_t* address_blocks = nullptr;
+    unsigned int address_shift = 0; /* log2 bytes per remapped block */
 };
 
 struct Texture
