@@ -1448,8 +1448,13 @@ graphics_stage:
 %else
     mov dword [0x9014], 0
 %endif
+%ifdef TEST_NOTIFY_METHOD
+    mov dword [0x9018], 0x00046300
+    mov dword [0x901c], 0x00020001
+%else
     mov dword [0x9018], 0x00046100
     mov dword [0x901c], 0
+%endif
 %else
     mov dword [0x9010], 0x00046300
     mov dword [0x9014], 0xffff0004
@@ -1490,6 +1495,17 @@ graphics_stage:
     jz fail
     cmp dword [fs:esi+0x400108], 1
     jne fail
+%ifdef TEST_NOTIFY_METHOD
+    cmp dword [fs:esi+0x400544], 1
+    jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400704], 0x00030300
+%else
+    cmp dword [fs:esi+0x400704], 0x00006300
+%endif
+    jne fail
+    cmp dword [fs:esi+0x400708], 0x00020001
+%else
 %ifdef TEST_NV10
     cmp dword [fs:esi+0x400704], 0x00030100
 %else
@@ -1497,6 +1513,7 @@ graphics_stage:
 %endif
     jne fail
     cmp dword [fs:esi+0x400708], 0
+%endif
     jne fail
     mov dword [fs:esi+0x400100], 1
     cmp dword [fs:esi+0x400108], 0
@@ -3915,6 +3932,10 @@ graphics_stage:
     mov dword [fs:esi+0x824c08], 0
     mov dword [fs:esi+0x824c00], 0
     mov dword [fs:esi+0x824c04], 0x40000000
+%ifdef TEST_CELSIUS_TIMING
+    mov word [fs:edi+0x200e], 0x8000
+    mov dword [fs:esi+0x824104], 0
+%endif
 %ifdef TEST_CELSIUS_EYE_CLIP
     mov dword [fs:esi+0x824c08], 0xc0000000
 %else
@@ -3929,6 +3950,8 @@ graphics_stage:
 %ifdef TEST_CELSIUS_TIMING
     test byte [fs:esi+0x400700], 1
     jz fail
+    cmp word [fs:edi+0x200e], 0x8000
+    jne fail
     mov ecx, 0x10000
 .wait_celsius:
     test byte [fs:esi+0x400700], 1
@@ -3936,6 +3959,8 @@ graphics_stage:
     a32 loop .wait_celsius
     jmp fail
 .celsius_idle:
+    cmp word [fs:edi+0x200e], 0
+    jne fail
 %endif
     cmp dword [fs:edi+0x2100], 0x55555555
     jne fail

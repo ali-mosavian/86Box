@@ -158,7 +158,7 @@ STAGES = {
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
     "O": "PGRAPH current and cached instance registers are 16-bit",
     "E": "class 44 pattern formats, shape, select and colors",
-    "W": "PGRAPH Notify then Nop retires a PCI DMA notifier",
+    "W": "PGRAPH Notify retires a PCI DMA notifier after the next method",
     "U": "class 19 clip origin, extent and notifier binding",
     "d": "class 39 copies pitched VRAM rows to PCI DMA and signals slot 1",
     "N": "class 39 DMA notifier, input and output binding",
@@ -276,6 +276,7 @@ def main():
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
     probes.add_argument("--notify-event", action="store_true", help="Check the source and acknowledgement of a PGRAPH notifier interrupt")
+    probes.add_argument("--notify-method", action="store_true", help="Check that a regular PGRAPH method completes an armed notifier")
     probes.add_argument("--notify-timestamp", action="store_true", help="Check the timestamp in a PGRAPH notifier")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
     probes.add_argument("--m2mf-protection", action="store_true", help="Check the NV10 copy notifier after a DMA range fault")
@@ -618,12 +619,14 @@ def main():
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
             defines = ["-DTEST_PATTERN=1"]
-        elif args.notify or args.notify_timestamp or args.notify_event:
+        elif args.notify or args.notify_timestamp or args.notify_event or args.notify_method:
             defines = ["-DTEST_NOTIFY=1"]
             if args.notify_timestamp:
                 defines.append("-DTEST_NOTIFY_TIMESTAMP=1")
-            if args.notify_event:
+            if args.notify_event or args.notify_method:
                 defines.append("-DTEST_NOTIFY_EVENT=1")
+            if args.notify_method:
+                defines.append("-DTEST_NOTIFY_METHOD=1")
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
         elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
@@ -879,7 +882,7 @@ fdd_02_type = none
         elif args.celsius_passthrough_depth:
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_timing:
-            print("PASS: one Celsius triangle reports busy until the programmed engine delay expires")
+            print("PASS: one Celsius triangle holds BUSY and completes its notifier at the programmed engine delay")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_depth_disabled:
@@ -1004,6 +1007,8 @@ fdd_02_type = none
             print("PASS: class 44 programs formats, shape, select and mono pattern colors")
         elif args.notify_timestamp:
             print("PASS: PGRAPH writes PTIMER TIME_LOW and TIME_HIGH into the notifier")
+        elif args.notify_method:
+            print("PASS: setting clip coordinates completes the armed PGRAPH notifier")
         elif args.notify_event:
             print("PASS: Notify and Nop report a normal notification until the interrupt is acknowledged")
         elif args.notify:

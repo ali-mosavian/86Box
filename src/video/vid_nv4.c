@@ -154,8 +154,15 @@ typedef struct {
 } nv10_tile_map_t;
 
 typedef struct {
+    uint32_t address[16];
+    int target;
+} nv4_notifier_t;
+
+typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
+    nv4_notifier_t deferred_notifier;
+    int notify_deferred;
     uint32_t pipe_address;
     uint32_t current[5], context[5][8];
     uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
@@ -670,27 +677,53 @@ nv4_dma_span(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, int write, u
 }
 
 static int
-nv4_graph_write_notifier(nv4_t *d, unsigned instance, unsigned slot, uint16_t completion)
+nv4_graph_notifier_address(nv4_t *d, unsigned instance, unsigned slot, nv4_notifier_t *notifier)
 {
     nv4_dma_t dma;
     if (!nv4_dma_load(d, instance, &dma))
         return 0;
 
-    uint32_t addresses[16];
-    for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); i++)
-        if (!nv4_dma_span(d, &dma, slot * 16 + i, 1, &addresses[i]))
+    for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
+        if (!nv4_dma_span(d, &dma, slot * 16 + i, 1, &notifier->address[i]))
             return 0;
+    notifier->target = dma.target;
+    return 1;
+}
 
+static void
+nv4_graph_store_notifier(nv4_t *d, const nv4_notifier_t *notifier, uint16_t completion)
+{
     nv4_ptimer_update(d);
     const uint64_t timestamp = d->ptimer_ticks << 5;
-    for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); i++) {
+    for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
         const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
-        if (dma.target)
-            mem_writeb_phys(addresses[i], value);
+        if (notifier->target)
+            mem_writeb_phys(notifier->address[i], value);
         else
-            nv4_graph_writeb(d, addresses[i], value);
+            nv4_graph_writeb(d, notifier->address[i], value);
     }
+}
+
+static int
+nv4_graph_write_notifier(nv4_t *d, unsigned instance, unsigned slot, uint16_t completion)
+{
+    nv4_notifier_t notifier;
+    if (!nv4_graph_notifier_address(d, instance, slot, &notifier))
+        return 0;
+    nv4_graph_store_notifier(d, &notifier, completion);
     return 1;
+}
+
+static void
+nv4_graph_complete_notify(nv4_t *d, const nv4_notifier_t *notifier)
+{
+    nv4_graph_t *graph = &d->graph;
+    nv4_graph_store_notifier(d, notifier, 0);
+    if (graph->notify & 0x100000) {
+        graph->source |= NV4_PGRAPH_NOTIFICATION;
+        graph->intr |= NV4_PGRAPH_NOTIFY;
+    }
+    graph->notify = 0;
 }
 
 static int
@@ -2811,7 +2844,7 @@ static int
 nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
-    if (!(d->pmc_enable & NV4_PGRAPH_ENABLE) || !graph->access || graph->intr)
+    if (!(d->pmc_enable & NV4_PGRAPH_ENABLE) || !graph->access || graph->intr || graph->notify_deferred)
         return 0;
 
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
@@ -2826,8 +2859,16 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
 
     const unsigned method = entry & 0x1ffc;
+    const int complete_notify = (graph->notify & 0x10000) && method && method != 0x104 && method != 0x180;
+    nv4_notifier_t notifier;
+    if (complete_notify) {
+        nv10_graph_flush_raster(d);
+        if (timer_is_enabled(&d->graph_event) ||
+            !nv4_graph_notifier_address(d, graph->context[1][subchannel] >> 16, 0, &notifier))
+            return 0;
+    }
     const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & 0x10000));
-    if (d->raster_batch && !notify_only &&
+    if (d->raster_batch && !complete_notify && !notify_only &&
         (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
          (method >= 0xe00 && method < 0x1600)))
         nv10_graph_flush_raster(d);
@@ -2854,17 +2895,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
             graph->notify = 0x10000 | (data << 20);
         } else if (method == 0x100 && class_id) {
-            if (graph->notify & 0x10000) {
-                if (timer_is_enabled(&d->graph_event))
-                    return 0;
-                if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16, 0, 0))
-                    return 0;
-                if (graph->notify & 0x100000) {
-                    graph->source |= NV4_PGRAPH_NOTIFICATION;
-                    graph->intr |= NV4_PGRAPH_NOTIFY;
-                }
-                graph->notify = 0;
-            }
+            // Nop has no work. It still completes an armed notifier.
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
@@ -2968,6 +2999,14 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     for (unsigned field = 0; field < 5; field++)
         graph->current[field] = graph->context[field][subchannel];
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
+    if (complete_notify && !graph->intr) {
+        nv10_graph_flush_raster(d);
+        if (timer_is_enabled(&d->graph_event)) {
+            graph->deferred_notifier = notifier;
+            graph->notify_deferred = 1;
+        } else
+            nv4_graph_complete_notify(d, &notifier);
+    }
     return 1;
 }
 
@@ -3242,6 +3281,17 @@ static void
 nv4_fifo_dma_start(void *priv)
 {
     nv4_fifo_service(priv);
+}
+
+static void
+nv4_graph_finish_work(void *priv)
+{
+    nv4_t *d = priv;
+    if (d->graph.notify_deferred) {
+        d->graph.notify_deferred = 0;
+        nv4_graph_complete_notify(d, &d->graph.deferred_notifier);
+    }
+    nv4_fifo_service(d);
 }
 
 static unsigned
@@ -4435,7 +4485,7 @@ nv4_init(const device_t *info)
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
-    timer_add(&d->graph_event, nv4_fifo_dma_start, d, 0);
+    timer_add(&d->graph_event, nv4_graph_finish_work, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);

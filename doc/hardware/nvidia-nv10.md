@@ -547,6 +547,23 @@ Nop completion must expose the Nop's channel, subchannel, and
 payload. `--notify-event` checks the source, command, and acknowledgement.
 [Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml) · [Envytools PGRAPH method dispatch](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd.cc)
 
+Disassembly of the ForceWare DirectDraw lock callback shows it marking
+the notifier status at offset `0Eh` as `8000h`, submitting the channel's
+subchannel 2 Notify and Nop, and waiting on the associated event for up
+to 10 guest seconds. The blit callback also enters the driver's wait
+path. These waits persisted after the interrupt source and trapped
+command matched the expected values.
+
+A normal PGRAPH method can also complete an armed notifier. The
+engine resolves the notifier's DMA address before admitting the
+method. If that method starts timed graphics work, completion and the
+optional interrupt wait for the work timer. `--notify-method` uses one
+class `19h` clip write to check completion and the latched command
+on NV4 and NV10. `--celsius-timing` arms the notifier before the last
+vertex of one triangle and checks that its status remains pending
+while PGRAPH reports BUSY.
+[Envytools notifier sequence](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html#notifiers)
+
 The fullscreen Direct3D 2 probe also reproduced a GDI stall at
 `0404h` on class `4Ah` after creating a hardware device and viewport.
 ForceWare's NVCORE context restore at file offset `28938Fh`
@@ -785,7 +802,7 @@ barrier, and no software raster fallback. OpenGL pixel transfers
 took 19.6 seconds out of 29.7 seconds spent in readback.
 The method trace identified Celsius Nop without a pending
 notification and class `19h` clip writes as redundant barriers.
-Deferring those operations cut readbacks from 5,181 to 1,523 at
+Keeping draws queued across those operations cut readbacks from 5,181 to 1,523 at
 1.3 million submitted triangles. The measured window reached
 8.94 host FPS with a 103.1 ms median and 166.2 ms p95.
 
