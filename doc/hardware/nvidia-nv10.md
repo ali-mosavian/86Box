@@ -356,9 +356,19 @@ before and after the high write.
 
 Some 45.23 Quake III startup runs stop at a class `39h` transfer.
 The offending command requests 32 rows of 64 bytes and the bound
-source object's limit is `003Fh`. A separate instrumented run
-executes the same command and advances to class `8Ah` setup.
-The cause of the descriptor difference remains open.
+source object's limit is `003Fh`. The trace shows the driver
+replacing a local read DMA descriptor with a 64-byte write DMA
+descriptor before repeating the trigger. The preceding copy had
+used the same methods with the local descriptor.
+
+45.23 also restores PGRAPH's volatile DMA registers. The input and
+output offsets, line length and row count/format are at
+`401000h`–`40100Ch`. The paired pitches are at `400770h` on NV10
+and `400760h` on NV4/NV5. These registers share state with class
+`39h` methods. `--m2mf-context` reads back that setup, restores a
+one-row count through MMIO, and checks a single copied row and its
+notifier. The complete Quake III startup retest is still open.
+[Envytools PGRAPH register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
 
 At Need for Speed III startup, the driver submits a class `5Eh`
 rectangle to a raw Y32 surface with operation 1, zero source,

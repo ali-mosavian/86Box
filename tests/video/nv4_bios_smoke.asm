@@ -146,6 +146,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PGRAPH_TIMING
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_M2MF_CONTEXT
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CACHE_PULL_ENGINE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NATIVE_IFC
@@ -1250,7 +1252,9 @@ graphics_stage:
 
 %ifdef TEST_M2MF_BIND
 graphics_stage:
-%ifdef TEST_M2MF_COPY
+%ifdef TEST_M2MF_CONTEXT
+    checkpoint '"', 'm'
+%elifdef TEST_M2MF_COPY
     checkpoint 'd'
 %else
     checkpoint 'N'
@@ -1275,6 +1279,9 @@ graphics_stage:
 %ifdef TEST_M2MF_COPY
     mov dword [fs:edi+0x4638], 0xb227
     mov dword [fs:edi+0x46f4], 0xfff
+%ifdef TEST_M2MF_CONTEXT
+    mov dword [fs:edi+0x46f4], 0x101
+%endif
     mov dword [fs:edi+0x46f8], 3
     mov dword [fs:edi+0x46b4], 0xfff
     mov dword [fs:edi+0x46b8], 0xa227
@@ -1307,14 +1314,24 @@ graphics_stage:
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x400144], 0x10010000
+%else
     mov dword [fs:esi+0x400170], 0x10010000
+%endif
     mov [fs:esi+0x400720], eax
     submit_dma 24
     cmp word [fs:edi+0x70], 16
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400150], 0x14630000
+    jne fail
+    cmp dword [fs:esi+0x400154], 0x146b146f
+%else
     cmp dword [fs:esi+0x400164], 0x14630000
     jne fail
     cmp dword [fs:esi+0x400168], 0x146b146f
+%endif
     jne fail
     cmp dword [fs:esi+0x714788], 0x146b146f
     jne fail
@@ -1324,10 +1341,31 @@ graphics_stage:
     jne fail
     cmp word [0xb06e], 0xffff
     jne fail
+%ifdef TEST_M2MF_CONTEXT
+    cmp dword [fs:esi+0x401000], 0x100
+    jne fail
+    cmp dword [fs:esi+0x401004], 0x20
+    jne fail
+    cmp dword [fs:esi+0x401008], 2
+    jne fail
+    cmp dword [fs:esi+0x40100c], 0x00110002
+    jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400770], 0x00050004
+%else
+    cmp dword [fs:esi+0x400760], 0x00050004
+%endif
+    jne fail
+    mov dword [fs:esi+0x40100c], 0x00110001
+%endif
     submit_dma 64
     cmp dword [0xa020], 0xa5a51234
     jne fail
+%ifdef TEST_M2MF_CONTEXT
+    cmp dword [0xa024], 0xa5a5a5a5
+%else
     cmp dword [0xa024], 0xa55678a5
+%endif
     jne fail
     cmp word [0xb05e], 0x1234
     jne fail

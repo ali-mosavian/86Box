@@ -685,6 +685,7 @@ nv4_graph_m2mf_transfer(nv4_t *d, unsigned subchannel, unsigned notify)
 {
     nv4_graph_t *graph = &d->graph;
     const nv4_m2mf_t *copy = &graph->m2mf;
+    const unsigned rows = copy->rows & 0x7ff;
     if (notify > 1 || copy->format != 0x0101)
         return 0;
 
@@ -692,15 +693,15 @@ nv4_graph_m2mf_transfer(nv4_t *d, unsigned subchannel, unsigned notify)
     nv4_dma_t input, output;
     if (!nv4_dma_load(d, instances & 0xffff, &input) || !nv4_dma_load(d, instances >> 16, &output))
         return 0;
-    if (copy->width && copy->rows) {
-        const uint64_t last_input = (uint64_t) copy->offset[0] + (copy->rows - 1) * copy->pitch[0] + copy->width - 1;
-        const uint64_t last_output = (uint64_t) copy->offset[1] + (copy->rows - 1) * copy->pitch[1] + copy->width - 1;
+    if (copy->width && rows) {
+        const uint64_t last_input = (uint64_t) copy->offset[0] + (rows - 1) * copy->pitch[0] + copy->width - 1;
+        const uint64_t last_output = (uint64_t) copy->offset[1] + (rows - 1) * copy->pitch[1] + copy->width - 1;
         if (last_input > input.limit || last_output > output.limit)
             return 0;
     }
 
     uint8_t buffer[4096];
-    for (unsigned row = 0; row < copy->rows; row++) {
+    for (unsigned row = 0; row < rows; row++) {
         const uint64_t src_row = (uint64_t) copy->offset[0] + row * copy->pitch[0];
         const uint64_t dst_row = (uint64_t) copy->offset[1] + row * copy->pitch[1];
         for (unsigned copied = 0; copied < copy->width;) {
@@ -3440,6 +3441,9 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
 {
     const nv4_graph_t *graph = &d->graph;
     const int nv10 = d->board->chipset >= 0x10;
+    const nv4_m2mf_t *copy = &graph->m2mf;
+    if (addr == (nv10 ? 0x770 : 0x760))
+        return copy->pitch[0] | (copy->pitch[1] << 16);
     const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
     if (nv10 && tile_offset < NV10_TILE_COUNT * 16)
         return nv10_tile_read(graph->tile, tile_offset);
@@ -3492,6 +3496,10 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x810: return graph->pattern_config;
         case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
+        case 0x1000: return copy->offset[0];
+        case 0x1004: return copy->offset[1];
+        case 0x1008: return copy->width;
+        case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
         case NV10_PGRAPH_PIPE_ADDRESS: return nv10 ? graph->pipe_address : 0;
         case NV10_PGRAPH_PIPE_DATA: {
             const uint32_t *word = nv10 ? nv10_graph_pipe_word(d) : NULL;
@@ -3506,6 +3514,12 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_graph_t *graph = &d->graph;
     const int nv10 = d->board->chipset >= 0x10;
+    nv4_m2mf_t *copy = &graph->m2mf;
+    if (addr == (nv10 ? 0x770 : 0x760)) {
+        copy->pitch[0] = value & 0xffff;
+        copy->pitch[1] = value >> 16;
+        return;
+    }
     const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
     if (nv10 && tile_offset < NV10_TILE_COUNT * 16) {
         if (nv10_tile_write(graph->tile, tile_offset, value))
@@ -3588,6 +3602,13 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x810: graph->pattern_config = value & 0x13; return;
         case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
+        case 0x1000: copy->offset[0] = value; return;
+        case 0x1004: copy->offset[1] = value; return;
+        case 0x1008: copy->width = value & 0x3fffff; return;
+        case 0x100c:
+            copy->rows = value & 0xffff;
+            copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
+            return;
         case NV10_PGRAPH_PIPE_ADDRESS:
             if (nv10)
                 graph->pipe_address = value & ~3u;
@@ -3704,7 +3725,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
             data |= (uint32_t) nv4_pci_read(0, addr - 0x1800 + i, 1, d) << (i * 8);
         return data;
     }
-    if (addr >= 0x400000 && addr < 0x401000)
+    if (addr >= 0x400000 && addr < 0x401010)
         return nv4_graph_read(d, addr - 0x400000);
     if (addr >= 0x2000 && addr < 0x4000)
         return nv4_fifo_read(d, addr);
@@ -3796,7 +3817,7 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
         return;
     }
-    if (addr >= 0x400000 && addr < 0x401000) {
+    if (addr >= 0x400000 && addr < 0x401010) {
         nv4_graph_write(d, addr - 0x400000, value);
         return;
     }
