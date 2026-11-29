@@ -86,8 +86,8 @@ struct TextureLevel
 {
     unsigned int width, height;
     uint32_t pitch, offset;
-    unsigned int common;
-    bool morton, compact, wide;
+    unsigned int common, bytes;
+    bool morton, compact, wide, packed422;
 
     uint32_t Column(int u) const
     {
@@ -122,20 +122,18 @@ TextureLevel GetLevel(const Texture& tex, unsigned int level)
     const unsigned int lh = tex.log2_height - std::min(tex.log2_height, level);
     const unsigned int width = 1u << lw;
     return {width, 1u << lh, tex.level_pitch[level] ? tex.level_pitch[level] : width,
-            tex.level_offset[level], std::min(lw, lh), tex.morton_order || tex.compact_morton,
-            tex.compact_morton && lw != lh, lw > lh};
+            tex.level_offset[level], std::min(lw, lh), BytesPerPixel(tex.format),
+            tex.morton_order || tex.compact_morton, tex.compact_morton && lw != lh, lw > lh,
+            tex.format == PixelFormat::YUYV || tex.format == PixelFormat::UYVY};
 }
 
 /* Raw texel in the texture's own format. */
-uint32_t FetchRaw(const Memory& mem, const Texture& tex, uint32_t offset, uint32_t index)
+uint32_t FetchRaw(const Memory& mem, const TextureLevel& layout, uint32_t index)
 {
-    if(tex.format == PixelFormat::CI4)
-    {
-        const uint32_t byte = ReadMem(mem, offset + (index >> 1u), 1);
-        return (index & 1u) ? (byte >> 4u) : (byte & 0xFu);
-    }
-    const unsigned int bpp = BytesPerPixel(tex.format);
-    return ReadMem(mem, offset + index * bpp, bpp);
+    if(layout.bytes)
+        return ReadMem(mem, layout.offset + index * layout.bytes, layout.bytes);
+    const uint32_t byte = ReadMem(mem, layout.offset + (index >> 1u), 1);
+    return (index & 1u) ? (byte >> 4u) : (byte & 0xFu);
 }
 
 inline int Clamp8(int v)
@@ -206,10 +204,10 @@ struct Tap
 Tap FetchTap(const Memory& mem, const Texture& tex, const TextureLevel& layout,
              unsigned int wrap_width, int x, uint32_t column, uint32_t row)
 {
-    const uint32_t raw = FetchRaw(mem, tex, layout.offset, column + row);
+    const uint32_t raw = FetchRaw(mem, layout, column + row);
     if(tex.color_key && raw == tex.key)
         return {0u, true};
-    if(tex.format == PixelFormat::YUYV || tex.format == PixelFormat::UYVY)
+    if(layout.packed422)
         return {Texel422(mem, tex, layout, x, WrapCoord(x + 1, wrap_width, tex.wrap_s), row), false};
     return {TexelArgb(tex, raw), false};
 }
