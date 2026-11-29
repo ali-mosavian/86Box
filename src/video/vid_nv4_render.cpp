@@ -509,7 +509,8 @@ nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks,
 namespace
 {
 bool
-setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint32_t offset, uint32_t limit)
+setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint32_t offset, uint32_t limit,
+                      uint32_t& extent)
 {
     const unsigned format = (texture.format >> 7) & 31;
     const bool rectangular = format >= 0x10;
@@ -519,6 +520,7 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
         case 0x13: out.format = PixelFormat::Y8; break;
         case 2:
         case 0x10: out.format = PixelFormat::ARGB1555; break;
+        case 3: out.format = PixelFormat::XRGB1555; break;
         case 4: out.format = PixelFormat::ARGB4444; break;
         case 5:
         case 0x11: out.format = PixelFormat::RGB565; break;
@@ -549,9 +551,13 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
             out.log2_height++;
         out.level_pitch[0] = texture.pitch / bytes;
         out.level_offset[0] = offset;
-        return out.clamp_width && out.clamp_height && texture.pitch % bytes == 0 &&
-               out.level_pitch[0] >= out.clamp_width &&
-               uint64_t(out.clamp_height - 1) * texture.pitch + out.clamp_width * bytes <= limit;
+        if (!out.clamp_width || !out.clamp_height || texture.pitch % bytes || out.level_pitch[0] < out.clamp_width)
+            return false;
+        const uint64_t length = uint64_t(out.clamp_height - 1) * texture.pitch + out.clamp_width * bytes;
+        if (length > limit)
+            return false;
+        extent = length;
+        return true;
     }
     out.morton_order = out.compact_morton = true;
     out.levels = texture.format & 0x8000 ?
@@ -563,7 +569,8 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
         out.level_offset[level] = offset + used;
         used += (1u << (width + height)) * bytes;
     }
-    return used <= limit;
+    extent = used;
+    return extent <= limit;
 }
 
 BlendFactor
@@ -990,12 +997,26 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.specular = state->specular;
     draw.textured = target->texture_bytes[0] != 0;
     draw.second_textured = target->texture_bytes[1] != 0;
-    if (draw.textured && !setup_celsius_texture(draw.texture, state->texture[0], target->texture_offset[0],
-                                               target->texture_bytes[0]))
-        return -1;
-    if (draw.second_textured && !setup_celsius_texture(draw.second_texture, state->texture[1], target->texture_offset[1],
-                                                      target->texture_bytes[1]))
-        return -1;
+    Texture* textures[] = {&draw.texture, &draw.second_texture};
+    std::unique_ptr<uint8_t[]> storage[2];
+    Memory dma_memory[2];
+    for (unsigned unit = 0; unit < 2; unit++) {
+        if (!target->texture_bytes[unit])
+            continue;
+        const bool dma = target->texture_dma[unit] != 0;
+        uint32_t extent = 0;
+        if (!setup_celsius_texture(*textures[unit], state->texture[unit], dma ? 0 : target->texture_offset[unit],
+                                   target->texture_bytes[unit], extent))
+            return -1;
+        if (dma) {
+            storage[unit].reset(new (std::nothrow) uint8_t[extent]);
+            if (!storage[unit] || !target->texture_dma_read(target->texture_device, target->texture_dma[unit],
+                                                           target->texture_offset[unit], storage[unit].get(), extent))
+                return -1;
+            dma_memory[unit] = {storage[unit].get(), extent};
+            textures[unit]->memory = &dma_memory[unit];
+        }
+    }
     draw.fog_color = ((state->fog_color & 255) << 16) | (state->fog_color & 0xff00) | ((state->fog_color >> 16) & 255);
     if (state->combiner.enabled) {
         draw.register_combiner = state->combiner;

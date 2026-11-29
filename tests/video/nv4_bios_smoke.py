@@ -2,6 +2,7 @@
 """Boot a minimal NV4 firmware or graphics-engine probe in headless 86Box."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -70,6 +71,9 @@ STAGES = {
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
     '"f': "NV10 discards queued PFIFO methods on a PMC reset",
+    '"x': "XP 2D upload, blit and GDI formats",
+    '"y': "XP packed GDI line clipping and endpoint",
+    '"o': "XP signed 32-bit GDI line draw",
     '"p': "NV10 fetches vertices from a paged PCI DMA object",
     '"r': "NV10 accepts the directional-light local range",
     '"h': "NV10 accepts the directional-light half vector",
@@ -189,6 +193,10 @@ def main():
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--native-ifc", action="store_true", help="Run a pitched RGB565 class 65 upload")
     probes.add_argument("--ifc-y32", action="store_true", help="Copy one packed ARGB word into a raw Y32 surface")
+    probes.add_argument("--ifc-premult", action="store_true", help="Blend a paired class 8A ARGB upload with BETA4")
+    probes.add_argument("--xp-2d-formats", action="store_true", help="Exercise packed upload, palette, blit and GDI formats used by XP")
+    probes.add_argument("--xp-gdi-line", action="store_true", help="Draw a clipped NV10 GDI line with an exclusive end point")
+    probes.add_argument("--xp-gdi-line32", action="store_true", help="Draw a clipped NV10 GDI line from four signed 32-bit coordinates")
     probes.add_argument("--ifc-paired", action="store_true", help="Run a paired RGB565 class 8A upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -232,6 +240,7 @@ def main():
     probes.add_argument("--scaled-swizzled-pitch", action="store_true", help="Copy across the input pitch through native SIFM")
     probes.add_argument("--scaled-swizzled-center", action="store_true", help="Use center-origin sampling for a native RGB565 upload")
     probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
+    probes.add_argument("--scaled-linear-bilinear", action="store_true", help="Filter ARGB pixels into a linear NV10 surface")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--beta4-notify", action="store_true", help="Run the class 72 notifier DMA regression")
@@ -250,11 +259,14 @@ def main():
     probes.add_argument("--celsius-light-half-vector", action="store_true", help="Program a Celsius light's half vector")
     probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
     probes.add_argument("--celsius-inline-dma", action="store_true", help="Submit a packed inline packet larger than CACHE1")
+    probes.add_argument("--celsius-deferred-flip", action="store_true", help="Present a deferred OpenGL draw on its first scanout")
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
     probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
     probes.add_argument("--celsius-point-size", action="store_true", help="Run NV10 point-size setup before drawing")
     probes.add_argument("--celsius-validate", action="store_true", help="Run the NV10 vertex setup and idle validation sequence")
     probes.add_argument("--celsius-combiner", action="store_true", help="Run an NV10 textured triangle through its combiner")
+    probes.add_argument("--celsius-xrgb1555-texture", action="store_true", help="Draw a triangle textured with opaque X1R5G5B5")
+    probes.add_argument("--celsius-dma-texture", action="store_true", help="Sample a texture through a paged system-memory DMA object")
     probes.add_argument("--celsius-array-limit", action="store_true", help="Reject a batch crossing its vertex DMA limit")
     probes.add_argument("--celsius-array", action="store_true", help="Run an NV10 DMA vertex array triangle")
     probes.add_argument("--celsius-paged-array", action="store_true", help="Fetch NV10 vertex arrays from paged PCI memory")
@@ -351,15 +363,18 @@ def main():
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_local_light,
         args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
-        args.celsius_combiner, args.celsius_inline, args.celsius_inline_dma, args.celsius_depth16, args.celsius_clip,
+        args.celsius_combiner, args.celsius_xrgb1555_texture, args.celsius_dma_texture,
+        args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
+        args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
-        args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
+        args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context, args.scaled_linear_bilinear,
         args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center, args.scaled_swizzled_pitch,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
+        args.xp_2d_formats, args.xp_gdi_line, args.xp_gdi_line32,
     ))
     if nv10_class_probe and args.board != "nv10":
         parser.error("NV10 class probes require --nv10")
@@ -367,7 +382,7 @@ def main():
         parser.error("--cache-pull-engine requires --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
-    if (args.native_ifc or args.ifc_paired or args.ifc_y32) and args.board != "nv10":
+    if (args.native_ifc or args.ifc_paired or args.ifc_y32 or args.ifc_premult) and args.board != "nv10":
         parser.error("native IFC probes require --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle or args.draw_solid_mesh) and args.board != "nv10":
         parser.error("solid triangle probes require --nv10")
@@ -436,14 +451,16 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
             if args.indexed_upload_4:
                 defines.append("-DTEST_INDEX4=1")
-        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired or args.ifc_y32:
+        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired or args.ifc_y32 or args.ifc_premult:
             defines = ["-DTEST_CPU_UPLOAD=1"]
             if args.cpu_upload_rop:
                 defines.append("-DTEST_CPU_UPLOAD_ROP=1")
-            elif args.native_ifc or args.ifc_paired or args.ifc_y32:
-                defines.append(f"-DTEST_NATIVE_IFC={0x8a if args.ifc_paired else 0x65}")
-                if args.ifc_y32:
+            elif args.native_ifc or args.ifc_paired or args.ifc_y32 or args.ifc_premult:
+                defines.append(f"-DTEST_NATIVE_IFC={0x8a if args.ifc_paired or args.ifc_premult else 0x65}")
+                if args.ifc_y32 or args.ifc_premult:
                     defines.append("-DTEST_IFC_Y32=1")
+                if args.ifc_premult:
+                    defines.append("-DTEST_IFC_PREMULT=1")
         elif args.color_pattern:
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
@@ -522,6 +539,12 @@ def main():
                 defines.append("-DTEST_FIFO_RESET=1")
             elif args.graph_reset:
                 defines.append("-DTEST_GRAPH_RESET=1")
+            elif args.xp_2d_formats or args.xp_gdi_line or args.xp_gdi_line32:
+                defines.append("-DTEST_XP_2D_FORMATS=1")
+                if args.xp_gdi_line or args.xp_gdi_line32:
+                    defines.append("-DTEST_XP_GDI_LINE=1")
+                if args.xp_gdi_line32:
+                    defines.append("-DTEST_XP_GDI_LINE32=1")
             elif args.celsius_setup or celsius_setup_probes or celsius_draw_probes:
                 defines.append("-DTEST_CELSIUS_SETUP=1")
                 if celsius_setup_probes:
@@ -548,10 +571,12 @@ def main():
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
                 if args.celsius_timing:
                     defines.append("-DTEST_CELSIUS_TIMING=1")
-                if args.celsius_inline or args.celsius_inline_dma:
+                if args.celsius_inline or args.celsius_inline_dma or args.celsius_deferred_flip:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
-                if args.celsius_inline_dma:
+                if args.celsius_inline_dma or args.celsius_deferred_flip:
                     defines.append("-DTEST_CELSIUS_INLINE_DMA=1")
+                if args.celsius_deferred_flip:
+                    defines.append("-DTEST_CELSIUS_DEFERRED_FLIP=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
                 if args.celsius_depth_disabled:
@@ -568,8 +593,12 @@ def main():
                     defines.append("-DTEST_CELSIUS_EYE_CLIP=1")
                 if args.celsius_line_strip:
                     defines.append("-DTEST_CELSIUS_LINE_STRIP=1")
-                if args.celsius_combiner:
+                if args.celsius_combiner or args.celsius_xrgb1555_texture or args.celsius_dma_texture:
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
+                if args.celsius_xrgb1555_texture:
+                    defines.append("-DTEST_CELSIUS_XRGB1555_TEXTURE=1")
+                if args.celsius_dma_texture:
+                    defines.append("-DTEST_CELSIUS_DMA_TEXTURE=1")
                 if args.celsius_light or args.celsius_local_light:
                     defines.append("-DTEST_CELSIUS_LIGHT=1")
                 if args.celsius_local_light:
@@ -612,10 +641,13 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
-            elif args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
+            elif (args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center or
+                  args.scaled_swizzled_pitch or args.scaled_linear_bilinear):
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
-                if args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
+                if args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch or args.scaled_linear_bilinear:
                     defines.append("-DTEST_SIFM_NATIVE=1")
+                if args.scaled_linear_bilinear:
+                    defines.append("-DTEST_SIFM_LINEAR_BILINEAR=1")
                 if args.scaled_swizzled_center or args.scaled_swizzled_pitch:
                     defines.append("-DTEST_SIFM_CENTER=1")
                 if args.scaled_swizzled_pitch:
@@ -744,7 +776,8 @@ fdd_02_type = none
         with log_path.open("wb") as log:
             command = [str(args.emulator.resolve()), "--vm", str(root), "--roms", str(roms),
                        "--socket", str(socket), "--unthrottled"]
-            with subprocess.Popen(command, stdout=log, stderr=log) as emulator:
+            environment = dict(os.environ, NV10_OPENGL="1", NV10_OPENGL_DEFER="1") if args.celsius_deferred_flip else None
+            with subprocess.Popen(command, stdout=log, stderr=log, env=environment) as emulator:
                 output = ""
                 text = []
                 try:
@@ -808,6 +841,18 @@ fdd_02_type = none
                                     raise SystemExit(f"FAIL: overlay phase {phase} has RGB {actual}, expected {expected}")
                                 if phase < 2:
                                     client.keys(keys=["Space"])
+                        if "SK" in output and args.celsius_deferred_flip:
+                            from PIL import Image
+
+                            client.sleep(160)
+                            frame = root / "deferred-flip.png"
+                            client.screenshot(frame)
+                            with Image.open(frame) as screenshot:
+                                actual = screenshot.convert("RGB").getpixel((2, 2))
+                            if actual != (0, 255, 0):
+                                if args.trace:
+                                    shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                raise SystemExit(f"FAIL: deferred framebuffer pixel is {actual}, expected green")
                         if "SK" in output and (args.scanout_start or args.rgb555_scanout or args.tiled_scanout):
                             from PIL import Image
 
@@ -859,6 +904,14 @@ fdd_02_type = none
             print("PASS: class 61 implements the same source AND destination ROP as GDI")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.ifc_premult:
+            print("PASS: class 8A blends the paired ARGB upload with the destination on the high write")
+        elif args.xp_2d_formats:
+            print("PASS: XP IFC chroma and Y8 uploads, RGB565 LUT, Y8 and 32-bit blits, and GDI drawing")
+        elif args.xp_gdi_line:
+            print("PASS: NV10 GDI draws the clipped line and preserves its exclusive end point")
+        elif args.xp_gdi_line32:
+            print("PASS: NV10 GDI draws a signed 32-bit line after its fourth coordinate")
         elif args.ifc_y32:
             print("PASS: class 65 uploads one packed ARGB word into Y32 and preserves adjacent pixels")
         elif args.native_ifc:
@@ -963,6 +1016,8 @@ fdd_02_type = none
             print("PASS: Celsius accepts the light's range and executes the next method")
         elif args.celsius_light_half_vector:
             print("PASS: Celsius accepts the light's half vector and executes the next method")
+        elif args.celsius_deferred_flip:
+            print("PASS: scanout presents the deferred back buffer selected between vblank and vsync")
         elif args.celsius_inline_dma:
             print("PASS: Celsius drains an inline DMA packet larger than CACHE1 in order")
         elif args.celsius_inline:
@@ -975,6 +1030,10 @@ fdd_02_type = none
             print("PASS: Celsius applies point size during idle raster setup")
         elif args.celsius_validate:
             print("PASS: Celsius retires the vertex setup validation method while idle")
+        elif args.celsius_xrgb1555_texture:
+            print("PASS: class 56 draws with an opaque X1R5G5B5 texture")
+        elif args.celsius_dma_texture:
+            print("PASS: class 56 samples a texture spanning noncontiguous system-memory pages")
         elif args.celsius_combiner:
             print("PASS: Celsius samples a VRAM texture and routes it through a general and final combiner")
         elif args.celsius_array_limit:
@@ -1027,6 +1086,8 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.scaled_linear_bilinear:
+            print("PASS: class 89 filters ARGB pixels and clamps samples at the right edge")
         elif args.scaled_swizzled_pitch:
             print("PASS: native SIFM copies two RGB565 words spanning the input pitch")
         elif args.scaled_swizzled_center:

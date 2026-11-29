@@ -11,6 +11,9 @@ typedef struct {
     uint32_t offset, format, filter;
 } nv4_texture_state_t;
 
+typedef int (*nv10_texture_dma_read_fn)(void *device, unsigned instance, uint32_t offset,
+                                       uint8_t *dest, uint32_t size);
+
 typedef struct {
     nv4_texture_state_t texture[2];
     uint32_t key, blend, control, fog;
@@ -23,6 +26,9 @@ typedef struct {
     uint32_t color_offset, color_pitch, depth_offset, depth_pitch;
     uint32_t color_format;
     uint32_t texture_offset[2], texture_bytes[2];
+    uint16_t texture_dma[2];
+    nv10_texture_dma_read_fn texture_dma_read;
+    void *texture_device;
     int multitexture;
     int left, top, right, bottom;
 } nv4_triangle_target_t;

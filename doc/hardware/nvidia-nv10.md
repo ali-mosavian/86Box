@@ -1193,9 +1193,45 @@ checks the factor register.
 XP reached Device Manager with the CPU rasterizer and completed
 driver installation with host OpenGL enabled. Neither test produced
 a new bugcheck dump. DxDiag on the OpenGL clone identified the
-GeForce 256 and reported DirectDraw and Direct3D as enabled. Its
-rendering tests did not run. Desktop repaint and DirectX diagnostics
-still expose unsupported PGRAPH upload and blit cases.
+GeForce 256 and reported DirectDraw and Direct3D as enabled.
+
+#### Desktop drawing and the first 3D workloads
+
+XP SP3 and ForceWare 71.89 use class `8Ah` paired CPU uploads
+for keyed RGB565, premultiplied ARGB and packed Y8 surfaces.
+Class `64h` expands indices through a DMA palette, including a
+packed RGB565 table. Class `5Fh` copies Y8 and 32-bit rows,
+and class `4Ah` fills and draws glyphs on those surfaces.
+`--xp-2d-formats` checks these paths with VRAM readback.
+`--ifc-premult` checks BETA4 per-channel factors and that neither
+word takes effect until the high word of the pair is submitted.
+DirectDraw also uses class `5Ch` for GDI lines. `--xp-gdi-line`
+checks the packed 16-bit commands. `--xp-gdi-line32` checks the
+four-word command with signed coordinates, clipping and an exclusive
+end point.
+
+Class `89h` also writes linear surfaces on XP. The driver uses
+corner-origin bilinear filtering when loading the Quake III
+`four` demo. `--scaled-linear-bilinear` checks fractional
+sampling and clamping at the texture edge. DxDiag's Direct3D 7
+cube submits an inline Celsius draw with texture format `03h`.
+`--celsius-xrgb1555-texture` checks this opaque X1R5G5B5 path.
+ForceWare also binds textures through system-memory DMA.
+`--celsius-dma-texture` checks a texture that crosses a page
+boundary in a noncontiguous DMA object.
+
+ForceWare's Direct3D 8 path can change `PCRTC_START` after vblank
+starts and before vsync latches the next framebuffer address. With
+deferred OpenGL, synchronize the new framebuffer at vsync so scanout
+can see the completed draw. `--celsius-deferred-flip` selects a back
+buffer inside that interval and checks its pixels in a headless capture.
+
+The XP inbox installation contains the Microsoft OpenGL library.
+Quake III's default pixel-format selection requires an OpenGL
+driver that this installation lacks. ForceWare installs the NVIDIA
+ICD (`nvoglnt.dll`). With the inbox driver, Quake can reach its demo
+using `r_allowSoftwareGL 1` and a windowed Microsoft GDI Generic
+renderer.
 
 [Envytools PFIFO registers](https://github.com/envytools/envytools/blob/master/rnndb/fifo/nv4_pfifo.xml)
 · [Color pattern methods](https://envytools.readthedocs.io/en/latest/hw/graph/2d/pattern.html)
