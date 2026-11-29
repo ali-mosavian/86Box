@@ -721,15 +721,15 @@ fdd_02_type = none
                         time.sleep(0.05)
                     with Client(socket, timeout=8) as client:
                         deadline = time.monotonic() + 75
-                        # A blank scratch CMOS stops the Award BIOS during POST.
-                        continued = False
+                        # Award can show its CMOS prompt in a graphics mode.
+                        next_continue_ms = 8000
                         while time.monotonic() < deadline:
                             emu_ms = client.status()["emu_ms"]
                             if emu_ms >= 100000:
                                 break
-                            if not continued and emu_ms >= 26000:
+                            if emu_ms >= next_continue_ms:
                                 client.keys(keys=["F1"])
-                                continued = True
+                                next_continue_ms = emu_ms + 2000
                             client.sleep(500)
                             output += client.debug_out()
                             if "SK" in output or ("S!" in output and output[-1] not in '!"'):

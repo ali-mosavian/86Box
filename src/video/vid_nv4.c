@@ -3908,7 +3908,7 @@ nv4_ptimer_fire(void *priv)
 
 
 static uint32_t
-nv4_mmio_read(nv4_t *d, uint32_t addr)
+nv4_mmio_read_value(nv4_t *d, uint32_t addr)
 {
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
@@ -4161,6 +4161,21 @@ nv4_vga_alias(uint32_t addr)
     return 0;
 }
 
+static uint32_t
+nv4_mmio_read(nv4_t *d, uint32_t addr, unsigned size)
+{
+    const uint32_t aligned = addr & ~3u;
+    const uint32_t value = nv4_mmio_read_value(d, aligned);
+    if (d->board->chipset >= 0x10 && aligned == 0x400000 + NV10_PGRAPH_PIPE_DATA &&
+        (addr & 3) + size == 4)
+        d->graph.pipe_address += 4;
+    if (d->trace && !(addr & 3) && d->trace_reads < 256) {
+        pclog("NV4 REG READ %08x %08x\n", addr, value);
+        d->trace_reads++;
+    }
+    return value;
+}
+
 static uint8_t
 nv4_read_register(nv4_t *d, uint32_t addr)
 {
@@ -4171,15 +4186,7 @@ nv4_read_register(nv4_t *d, uint32_t addr)
     const uint16_t port = nv4_vga_alias(addr);
     if (port)
         return nv4_in(port, d);
-    const uint32_t value = nv4_mmio_read(d, addr & ~3u);
-    // A dword read reaches this byte handler in increasing address order.
-    if (d->board->chipset >= 0x10 && addr == (0x400000 + NV10_PGRAPH_PIPE_DATA + 3))
-        d->graph.pipe_address += 4;
-    if (d->trace && !(addr & 3) && d->trace_reads < 256) {
-        pclog("NV4 REG READ %08x %08x\n", addr, value);
-        d->trace_reads++;
-    }
-    return value >> ((addr & 3) * 8);
+    return nv4_mmio_read(d, addr, 1) >> ((addr & 3) * 8);
 }
 
 static void
@@ -4319,6 +4326,22 @@ nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
     return nv4_read_register(d, addr - d->bar[0]);
+}
+
+static uint32_t
+nv4_bar0_readl(uint32_t addr, void *priv)
+{
+    nv4_t *d = priv;
+    const uint32_t offset = addr - d->bar[0];
+    // The byte-addressed mirrors and unaligned accesses retain lane semantics.
+    if ((offset & 3) || offset - 0x300000u < d->board->rom_size ||
+        offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv4_vga_alias(offset) || nv4_vga_alias(offset + 3)) {
+        uint32_t value = 0;
+        for (unsigned i = 0; i < 4; i++)
+            value |= (uint32_t) nv4_read_register(d, offset + i) << (8 * i);
+        return value;
+    }
+    return nv4_mmio_read(d, offset, 4);
 }
 
 static void
@@ -4497,7 +4520,7 @@ nv4_init(const device_t *info)
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
     timer_add(&d->graph_event, nv4_graph_finish_work, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
-    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
+    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, nv4_bar0_readl, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
     mem_mapping_add(&d->linear, 0, 0, nv4_bar1_readb, NULL, NULL, nv4_bar1_writeb, NULL, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, d);

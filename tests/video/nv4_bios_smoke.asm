@@ -323,6 +323,8 @@ org 0x7c00
     jne fail
     cmp dword [fs:esi+0x9410], 0x12345678
     jne fail
+    cmp dword [fs:esi+0x9402], 0x00001357
+    jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_CELSIUS_PIPE
     checkpoint '"', 'Y'
