@@ -39,6 +39,7 @@ extern "C" {
 }
 
 #include "gfx3d_cpp_internal.h"
+#include "shaders/gfx3d_register_combiner_shader.h"
 
 #ifdef ENABLE_GFX3D_LOG
 int gfx3d_do_log = ENABLE_GFX3D_LOG;
@@ -229,7 +230,7 @@ void main()
 )";
 
 /* ShadeSpan per fragment; the depth test, depth write and blend that follow are fixed function. */
-const char* const kDrawFragmentShader = R"(
+const std::string kDrawFragmentShader = std::string(R"(
 noperspective in vec4 v_color;
 noperspective in vec4 v_specular;
 noperspective in vec4 v_texcoord;
@@ -421,95 +422,7 @@ uvec4 SampleUnit(usampler2D image, TextureParams tex, vec2 stw, out bool keyed)
     return SampleTexture(image, tex, st, tex.derive_lod ? TextureLod(tex, st, dx, dy) : 0.0, keyed);
 }
 
-vec4 CombinerInput(vec4 registers[16], uint field, bool alpha)
-{
-    vec4 source = registers[int(field & 15u)];
-    vec4 value = (field & 16u) != 0u ? source.aaaa : (alpha ? source.bbbb : source);
-    vec4 positive = max(value, 0.0);
-    switch(field >> 5u)
-    {
-    case 0u: return positive;
-    case 1u: return 1.0 - positive;
-    case 2u: return 2.0 * positive - 1.0;
-    case 3u: return 1.0 - 2.0 * positive;
-    case 4u: return positive - 0.5;
-    case 5u: return 0.5 - positive;
-    case 6u: return value;
-    default: return -value;
-    }
-}
-
-void CombinerOutputs(vec4 registers[16], uint input_word, uint output_word, bool alpha, out vec4 result[3])
-{
-    if((output_word & 4095u) == 0u)
-        return;
-    vec4 ab = CombinerInput(registers, input_word >> 24u, alpha) *
-              CombinerInput(registers, (input_word >> 16u) & 255u, alpha);
-    vec4 cd = CombinerInput(registers, (input_word >> 8u) & 255u, alpha) *
-              CombinerInput(registers, input_word & 255u, alpha);
-    if(!alpha && (output_word & 8192u) != 0u)
-        ab = vec4((ab.r + ab.g) + ab.b);
-    if(!alpha && (output_word & 4096u) != 0u)
-        cd = vec4((cd.r + cd.g) + cd.b);
-    vec4 sum = (output_word & 16384u) != 0u ? (registers[12].a >= 0.5 ? cd : ab) : ab + cd;
-    const float scales[4] = float[4](1.0, 2.0, 4.0, 0.5);
-    float scale = scales[int((output_word >> 16u) & 3u)];
-    float bias = (output_word & 32768u) != 0u ? -0.5 : 0.0;
-    result[0] = clamp((ab + bias) * scale, -1.0, 1.0);
-    result[1] = clamp((cd + bias) * scale, -1.0, 1.0);
-    result[2] = clamp((sum + bias) * scale, -1.0, 1.0);
-}
-
-vec4 UnpackARGB(uint packed_color)
-{
-    return vec4(uvec4(packed_color >> 16u, packed_color >> 8u, packed_color, packed_color >> 24u) & 255u) / 255.0;
-}
-
-uvec4 RegisterCombine(uvec4 primary, uvec3 secondary, uvec4 tex0, uvec4 tex1)
-{
-    vec4 registers[16];
-    for(int i = 0; i < 16; ++i)
-        registers[i] = vec4(0.0);
-    registers[1] = UnpackARGB(u_constant[0]);
-    registers[2] = UnpackARGB(u_constant[1]);
-    registers[3] = vec4(uvec4(uvec3(u_fog_color), Clamp255(v_specular.a * 255.0))) / 255.0;
-    registers[4] = vec4(primary) / 255.0;
-    registers[5] = vec4(uvec4(secondary, 0u)) / 255.0;
-    registers[8] = vec4(tex0) / 255.0;
-    registers[9] = vec4(tex1) / 255.0;
-    registers[12].a = registers[8].a;
-
-    int stages = min(int((u_output_color[1] >> 28u) & 3u), 2);
-    for(int stage = 0; stage < stages; ++stage)
-    {
-        uint rgb_out = u_output_color[stage], alpha_out = u_output_alpha[stage];
-        vec4 colors[3], alphas[3];
-        CombinerOutputs(registers, u_input_color[stage], rgb_out, false, colors);
-        CombinerOutputs(registers, u_input_alpha[stage], alpha_out, true, alphas);
-        const uint shifts[3] = uint[3](4u, 0u, 8u);
-        for(int pair = 0; pair < 3; ++pair)
-        {
-            int rgb_dest = int((rgb_out >> shifts[pair]) & 15u);
-            int alpha_dest = int((alpha_out >> shifts[pair]) & 15u);
-            if(rgb_dest != 0)
-                registers[rgb_dest].rgb = colors[pair].rgb;
-            if(alpha_dest != 0)
-                registers[alpha_dest].a = alphas[pair].r;
-        }
-    }
-
-    uint final1 = u_final[1], final0 = u_final[0];
-    vec3 sum = registers[12].rgb + registers[5].rgb;
-    registers[14].rgb = (final1 & 128u) != 0u ? min(sum, 1.0) : sum;
-    registers[15].rgb = (CombinerInput(registers, final1 >> 24u, false) *
-                         CombinerInput(registers, (final1 >> 16u) & 255u, false)).rgb;
-    vec3 a = CombinerInput(registers, final0 >> 24u, false).rgb;
-    vec3 b = CombinerInput(registers, (final0 >> 16u) & 255u, false).rgb;
-    vec3 c = CombinerInput(registers, (final0 >> 8u) & 255u, false).rgb;
-    vec3 d = CombinerInput(registers, final0 & 255u, false).rgb;
-    float alpha = CombinerInput(registers, (final1 >> 8u) & 255u, true).r;
-    return uvec4(clamp(vec4(a * b + (1.0 - a) * c + d, alpha), 0.0, 1.0) * 255.0 + 0.5);
-}
+)") + gfx3d_register_combiner_glsl + R"(
 
 uvec4 Combine(uvec4 tex, uvec4 diffuse)
 {
@@ -589,7 +502,11 @@ void main()
     if(u_register_combiner)
     {
         uvec4 tex1 = u_tex[1].enabled ? SampleUnit(u_texture1, u_tex[1], v_texcoord1, keyed) : uvec4(0u);
-        color = RegisterCombine(color, Clamp255(vec4(specular, 0.0)).rgb, tex0, tex1);
+        uvec4 inputs = uvec4(u_input_color[0], u_input_color[1], u_input_alpha[0], u_input_alpha[1]);
+        uvec4 outputs = uvec4(u_output_color[0], u_output_color[1], u_output_alpha[0], u_output_alpha[1]);
+        uvec4 constants = uvec4(u_constant[0], u_constant[1], u_final[0], u_final[1]);
+        uvec4 fog = uvec4(uvec3(u_fog_color), Clamp255(v_specular.a * 255.0));
+        color = RegisterCombine(color, Clamp255(vec4(specular, 0.0)).rgb, fog, tex0, tex1, inputs, outputs, constants);
     }
     else if(u_tex[0].enabled)
     {
@@ -1446,7 +1363,7 @@ bool OpenGLRenderer::initialize(std::string& error)
         return false;
     }
     loaded_       = true;
-    draw_program_ = link(kDrawVertexShader, kDrawFragmentShader, error);
+    draw_program_ = link(kDrawVertexShader, kDrawFragmentShader.c_str(), error);
     if(!draw_program_)
         return false;
     depth_program_ = link(kFullscreenVertexShader, kDepthFragmentShader, error);

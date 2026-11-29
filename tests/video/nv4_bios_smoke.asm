@@ -4444,6 +4444,8 @@ graphics_stage:
 %endif
 %elifdef TEST_CELSIUS_ARRAY_LIMIT
 %define CELSIUS_COLOR 0x5555
+%elifdef TEST_NV15_HOST_COMBINER
+%define CELSIUS_COLOR 0xf81f
 %else
 %define CELSIUS_COLOR 0x07e0
 %endif
@@ -4509,6 +4511,14 @@ graphics_stage:
     mov dword [fs:esi+0x824220], 0x11120281
     mov dword [fs:esi+0x824228], 0x40000000
     mov dword [fs:esi+0x824248], 0x11000000
+%endif
+%ifdef TEST_NV15_HOST_COMBINER
+    ; General stage multiplies diffuse by one, then the final stage inverts its RGB.
+    mov dword [fs:esi+0x824268], 0x04200000
+    mov dword [fs:esi+0x824280], 0x000000c0
+    mov dword [fs:esi+0x824284], 0x10000000
+    mov dword [fs:esi+0x824288], 0x0000002c
+    mov dword [fs:esi+0x82428c], 0x00002000
 %endif
     mov dword [fs:esi+0x824d04], 0x1832
     mov dword [fs:esi+0x824d0c], 0x0444
