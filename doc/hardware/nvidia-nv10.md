@@ -228,6 +228,12 @@ Independent probes verify counter writes and alarm delivery without
 polling the time counter.
 [Envytools PTIMER reference](https://envytools.readthedocs.io/en/latest/hw/bus/ptimer.html)
 
+PGRAPH writes TIME_LOW and TIME_HIGH, including the five zero bits
+in TIME_LOW, into the first eight bytes of a notifier. It writes the
+completion field last. The focused notifier probe freezes PTIMER,
+submits Notify and Nop through PCI DMA, and compares both words.
+[Envytools PGRAPH notifier format](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html#notifiers)
+
 ### Driver setup after the desktop
 
 | Guest workload | Observed command sequence |

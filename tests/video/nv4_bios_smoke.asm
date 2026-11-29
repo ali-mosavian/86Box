@@ -98,7 +98,9 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_PTIMER_ALARM
+%ifdef TEST_NOTIFY_TIMESTAMP
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PTIMER_ALARM
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PTIMER_WRITE
 %define EXTENDED_CHECKPOINT 1
@@ -1022,7 +1024,9 @@ graphics_stage:
 
 %ifdef TEST_CLIP_OBJECT
 graphics_stage:
-%ifdef TEST_NOTIFY
+%ifdef TEST_NOTIFY_TIMESTAMP
+    checkpoint 0x22, 'n'
+%elifdef TEST_NOTIFY
     checkpoint 'W'
 %else
     checkpoint 'U'
@@ -1063,23 +1067,39 @@ graphics_stage:
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
+%ifdef TEST_NOTIFY_TIMESTAMP
+    mov dword [fs:esi+0x9400], 0x13579bc0
+    mov dword [fs:esi+0x9410], 0x12345678
+%endif
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x400144], 0x10010000
+%define NOTIFY_REGISTER 0x400718
+%else
     mov dword [fs:esi+0x400170], 0x10010000
+%define NOTIFY_REGISTER 0x400714
+%endif
     mov [fs:esi+0x400720], eax
 %ifdef TEST_NOTIFY
     submit_dma 24
     cmp word [0xa05e], 0xffff
     jne fail
-    test dword [fs:esi+0x400714], 0x10000
+    test dword [fs:esi+NOTIFY_REGISTER], 0x10000
     jz fail
     submit_dma 32
     cmp word [0xa05e], 0
     jne fail
     cmp word [0xa00e], 0x1234
     jne fail
-    cmp dword [fs:esi+0x400714], 0
+    cmp dword [fs:esi+NOTIFY_REGISTER], 0
     jne fail
     test dword [fs:esi+0x400100], 1
     jnz fail
+%ifdef TEST_NOTIFY_TIMESTAMP
+    cmp dword [0xa050], 0x13579bc0
+    jne fail
+    cmp dword [0xa054], 0x12345678
+    jne fail
+%endif
 %else
     submit_dma 24
     test dword [fs:esi+0x400508], 0x10000000

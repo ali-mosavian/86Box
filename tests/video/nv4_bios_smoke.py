@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
     '"t': "NV10 PFB tile-region masks and pitch status",
@@ -222,6 +223,7 @@ def main():
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
+    probes.add_argument("--notify-timestamp", action="store_true", help="Check the timestamp in a PGRAPH notifier")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
     probes.add_argument("--m2mf-copy", action="store_true", help="Run the class 39 pitched copy regression")
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
@@ -445,8 +447,10 @@ def main():
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
             defines = ["-DTEST_PATTERN=1"]
-        elif args.notify:
+        elif args.notify or args.notify_timestamp:
             defines = ["-DTEST_NOTIFY=1"]
+            if args.notify_timestamp:
+                defines.append("-DTEST_NOTIFY_TIMESTAMP=1")
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
         elif args.m2mf_bind or args.m2mf_copy:
@@ -716,6 +720,8 @@ fdd_02_type = none
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
         elif args.pattern:
             print("PASS: class 44 programs formats, shape, select and mono pattern colors")
+        elif args.notify_timestamp:
+            print("PASS: PGRAPH writes PTIMER TIME_LOW and TIME_HIGH into the notifier")
         elif args.notify:
             print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:

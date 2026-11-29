@@ -390,8 +390,9 @@ nv4_graph_write_notifier(nv4_t *d, unsigned instance, unsigned slot)
             return 0;
 
     nv4_ptimer_update(d);
+    const uint64_t timestamp = d->ptimer_ticks << 5;
     for (unsigned i = 0; i < sizeof(addresses) / sizeof(addresses[0]); i++) {
-        const uint8_t value = i < 8 ? d->ptimer_ticks >> (i * 8) : 0;
+        const uint8_t value = i < 8 ? timestamp >> (i * 8) : 0;
         if (dma.target)
             mem_writeb_phys(addresses[i], value);
         else
