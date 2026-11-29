@@ -2364,12 +2364,15 @@ vulkan_close(void *priv)
 static void *
 vulkan_init(const gfx3d_memory_t *mem)
 {
-    vulkan_t *v = (vulkan_t *) calloc(1, sizeof(vulkan_t));
+    vulkan_t                *v = (vulkan_t *) calloc(1, sizeof(vulkan_t));
+    VkPhysicalDeviceFeatures features;
 
     if (!v)
         return NULL;
     v->mem = *mem;
-    if (!gfx3d_vk_open(&v->vk)) {
+    memset(&features, 0, sizeof(features));
+    features.independentBlend = VK_TRUE; /* the written mask takes no blend */
+    if (!gfx3d_vk_open(&v->vk, &features)) {
         free(v);
         return NULL;
     }

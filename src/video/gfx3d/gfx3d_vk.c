@@ -128,6 +128,19 @@ device_rank(VkPhysicalDeviceType type)
     }
 }
 
+/* Whether the device has every feature wanted; the struct holds VkBool32 members only. */
+static int
+has_features(const VkPhysicalDeviceFeatures *have, const VkPhysicalDeviceFeatures *want)
+{
+    const VkBool32 *h = (const VkBool32 *) have;
+    const VkBool32 *w = (const VkBool32 *) want;
+
+    for (size_t i = 0; i < (sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32)); i++)
+        if (w[i] && !h[i])
+            return 0;
+    return 1;
+}
+
 static int
 choose_device(gfx3d_vk_t *vk)
 {
@@ -137,11 +150,12 @@ choose_device(gfx3d_vk_t *vk)
                                                                                                                                      "vkGetPhysicalDeviceQueueFamilyProperties");
     PFN_vkGetPhysicalDeviceMemoryProperties      memory     = (PFN_vkGetPhysicalDeviceMemoryProperties) vk->GetInstanceProcAddr(vk->instance,
                                                                                                                                 "vkGetPhysicalDeviceMemoryProperties");
+    PFN_vkGetPhysicalDeviceFeatures              features   = (PFN_vkGetPhysicalDeviceFeatures) vk->GetInstanceProcAddr(vk->instance, "vkGetPhysicalDeviceFeatures");
     VkPhysicalDevice                            *devices    = NULL;
     uint32_t                                     count      = 0;
     int                                          best       = -1;
 
-    if (!enumerate || !properties || !families || !memory)
+    if (!enumerate || !properties || !families || !memory || !features)
         return 0;
     if ((enumerate(vk->instance, &count, NULL) != VK_SUCCESS) || !count)
         return 0;
@@ -153,9 +167,15 @@ choose_device(gfx3d_vk_t *vk)
     for (uint32_t i = 0; i < count; i++) {
         VkQueueFamilyProperties    queues[16];
         VkPhysicalDeviceProperties props;
+        VkPhysicalDeviceFeatures   has;
         uint32_t                   nqueues = 16;
 
         properties(devices[i], &props);
+        features(devices[i], &has);
+        if (!has_features(&has, &vk->features)) {
+            gfx3d_log("gfx3d: Vulkan device %s lacks a feature\n", props.deviceName);
+            continue;
+        }
         families(devices[i], &nqueues, queues);
         for (uint32_t q = 0; q < nqueues; q++)
             if ((queues[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (device_rank(props.deviceType) > best)) {
@@ -214,6 +234,7 @@ create_device(gfx3d_vk_t *vk)
     info.pQueueCreateInfos       = &queue;
     info.enabledExtensionCount   = enabled;
     info.ppEnabledExtensionNames = extensions;
+    info.pEnabledFeatures        = &vk->features;
     result                       = create_device(vk->physical, &info, NULL, &vk->device);
     if (result != VK_SUCCESS) {
         gfx3d_log("gfx3d: vkCreateDevice failed (%d)\n", result);
@@ -246,7 +267,7 @@ create_pool(gfx3d_vk_t *vk)
 }
 
 int
-gfx3d_vk_open(gfx3d_vk_t *vk)
+gfx3d_vk_open(gfx3d_vk_t *vk, const VkPhysicalDeviceFeatures *features)
 {
     dllimp_t imports[] = {
         { "vkGetInstanceProcAddr", &vk->GetInstanceProcAddr },
@@ -254,6 +275,7 @@ gfx3d_vk_open(gfx3d_vk_t *vk)
     };
 
     memset(vk, 0, sizeof(gfx3d_vk_t));
+    vk->features = *features;
     vk->library = dynld_module(GFX3D_VK_LIBRARY, imports);
     if (!vk->library) {
         gfx3d_log("gfx3d: no Vulkan loader (%s)\n", GFX3D_VK_LIBRARY);

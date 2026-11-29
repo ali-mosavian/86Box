@@ -93,6 +93,7 @@ typedef struct gfx3d_vk_t {
 
     VkPhysicalDeviceMemoryProperties memory;
     VkPhysicalDeviceLimits           limits;
+    VkPhysicalDeviceFeatures         features; /* enabled */
 
     PFN_vkGetInstanceProcAddr GetInstanceProcAddr;
     PFN_vkDestroyInstance     DestroyInstance;
@@ -115,8 +116,8 @@ typedef struct gfx3d_vk_image_t {
     VkDeviceMemory memory;
 } gfx3d_vk_image_t;
 
-/* Opens the loader and makes a device with a graphics queue; 0 when the host has none. */
-extern int  gfx3d_vk_open(gfx3d_vk_t *vk);
+/* Opens the loader and makes a device with a graphics queue and the features; 0 when the host has none. */
+extern int  gfx3d_vk_open(gfx3d_vk_t *vk, const VkPhysicalDeviceFeatures *features);
 extern void gfx3d_vk_close(gfx3d_vk_t *vk);
 
 /* A buffer of usage; host_visible makes it coherent and keeps it mapped. 0 on failure. */
