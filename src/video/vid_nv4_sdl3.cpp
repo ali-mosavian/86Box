@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vid_nv4_sdl3.h"
+#include "gfx3d/gfx3d_morton.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -11,11 +12,19 @@ extern "C" {
 
 namespace
 {
+uint32_t
+morton_texel_address(uint32_t x, uint32_t y, unsigned log_width, unsigned log_height, unsigned bytes)
+{
+    return gfx3d_morton_index(x, y, log_width, log_height) * bytes;
+}
+
 bool
 translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
 {
-    if (source.levels > GFX3D_MAX_LEVELS || source.memory || source.morton_order ||
-        source.compact_morton || source.color_key || source.texel_offset)
+    const bool morton = source.morton_order || source.compact_morton;
+    if (source.levels > GFX3D_MAX_LEVELS || source.memory || source.color_key || source.texel_offset ||
+        (morton && !source.compact_morton && source.log2_width != source.log2_height) ||
+        (morton && !Gfx3D::BytesPerPixel(source.format)))
         return false;
 
     static_assert(Gfx3D::Texture::MaxLevels == GFX3D_MAX_LEVELS);
@@ -27,6 +36,7 @@ translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
     target.levels = source.levels;
     std::copy_n(source.level_offset, source.levels, target.level_offset);
     std::copy_n(source.level_pitch, source.levels, target.level_pitch);
+    target.layout = morton ? morton_texel_address : nullptr;
     target.palette = source.palette;
     target.wrap_s = static_cast<gfx3d_wrap_t>(source.wrap_s);
     target.wrap_t = static_cast<gfx3d_wrap_t>(source.wrap_t);

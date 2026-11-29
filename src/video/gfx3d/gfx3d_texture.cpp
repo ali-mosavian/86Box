@@ -21,6 +21,7 @@
 #include <math.h>
 
 #include "gfx3d_cpp_internal.h"
+#include "gfx3d_morton.h"
 
 namespace Gfx3D
 {
@@ -74,14 +75,6 @@ int WrapCoord(int c, unsigned int size, Wrap mode)
     }
 }
 
-uint32_t SpreadCoordinate(uint32_t coordinate)
-{
-    coordinate = (coordinate | (coordinate << 8)) & 0x00ff00ffu;
-    coordinate = (coordinate | (coordinate << 4)) & 0x0f0f0f0fu;
-    coordinate = (coordinate | (coordinate << 2)) & 0x33333333u;
-    return (coordinate | (coordinate << 1)) & 0x55555555u;
-}
-
 struct TextureLevel
 {
     unsigned int width, height;
@@ -94,12 +87,7 @@ struct TextureLevel
         const uint32_t x = (uint32_t)u;
         if(!morton)
             return x;
-        if(compact && wide)
-        {
-            const uint32_t mask = (1u << common) - 1u;
-            return SpreadCoordinate(x & mask) | ((x >> common) << (2 * common));
-        }
-        return SpreadCoordinate(x);
+        return gfx3d_morton_axis(x, common, 0, compact && wide);
     }
 
     uint32_t Row(int v) const
@@ -107,12 +95,7 @@ struct TextureLevel
         const uint32_t y = (uint32_t)v;
         if(!morton)
             return y * pitch;
-        if(compact && !wide)
-        {
-            const uint32_t mask = (1u << common) - 1u;
-            return (SpreadCoordinate(y & mask) << 1) | ((y >> common) << (2 * common));
-        }
-        return SpreadCoordinate(y) << 1;
+        return gfx3d_morton_axis(y, common, 1, compact && !wide);
     }
 };
 

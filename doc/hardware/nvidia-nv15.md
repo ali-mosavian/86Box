@@ -30,14 +30,15 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
 | `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
 | `--sifc-stretch` | Class `66h` stretches a packed RGB565 upload and clips the destination |
-| `--nv15-host-gpu vulkan` or `opengl` | SDL3 takes a class `96h` DMA triangle and the guest reads back its pixels |
+| `--nv15-host-gpu vulkan` or `opengl` | SDL3 draws a class `96h` DMA triangle that samples a rectangular Morton texture, and the guest checks the resulting pixels |
 
 The host renderer integrates SDL3 Gfx3D from `a60a0b659d` on
 `infra`. NV15 uses automatic backend selection. Set `NV15_GFX3D`
 to `vulkan`, `metal`, `opengl` or `software` to record a specific
-test configuration. The bridge uses the reference rasterizer for
-register combiners, tiled VRAM, Morton textures and other state it
-cannot translate yet. Confirm the backend used for a draw before
+test configuration. The bridge handles compact Morton textures in linear
+VRAM through the SDL3 texture upload. It uses the reference rasterizer for
+register combiners, tiled VRAM, and other state it cannot translate yet.
+Confirm the backend used for a draw before
 recording accelerated benchmark results.
 
 ## Driver traces

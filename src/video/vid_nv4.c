@@ -22,6 +22,7 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
+#include "gfx3d/gfx3d_morton.h"
 #include "vid_nv4_render.h"
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
@@ -2177,20 +2178,6 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     return 1;
 }
 
-static unsigned
-nv4_swizzled_index(unsigned x, unsigned y, unsigned log_width, unsigned log_height)
-{
-    unsigned pixel = 0;
-    unsigned shift = 0;
-    for (unsigned bit = 0; bit < log_width || bit < log_height; bit++) {
-        if (bit < log_width)
-            pixel |= ((x >> bit) & 1u) << shift++;
-        if (bit < log_height)
-            pixel |= ((y >> bit) & 1u) << shift++;
-    }
-    return pixel;
-}
-
 static int
 nv10_graph_texture_upload(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -2263,7 +2250,7 @@ nv10_graph_texture_upload(nv4_t *d, unsigned subchannel, unsigned method, uint32
             continue;
 
         const uint64_t texel = offset + (swizzled ?
-                               (uint64_t) nv4_swizzled_index(x, y, log_width, log_height) * dest_bytes :
+                               (uint64_t) gfx3d_morton_index(x, y, log_width, log_height) * dest_bytes :
                                (uint64_t) y * pitch + x * dest_bytes);
         if (texel + dest_bytes > end || base + texel + dest_bytes > (uint64_t) d->svga.vram_mask + 1)
             return 0;
@@ -2416,7 +2403,7 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
             const uint8_t *pixel = row + (sx - src_x) * bytes;
             uint32_t color = 0;
             if (swizzled) {
-                const uint32_t address = base + offset + nv4_swizzled_index(x, y, log_width, log_height) * bytes;
+                const uint32_t address = base + offset + gfx3d_morton_index(x, y, log_width, log_height) * bytes;
                 for (unsigned lane = 0; lane < bytes; lane++)
                     color |= (uint32_t) pixel[lane] << (lane * 8);
                 nv4_graph_write_pixel(d, address, bytes, color);

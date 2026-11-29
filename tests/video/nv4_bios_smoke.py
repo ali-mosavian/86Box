@@ -597,6 +597,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
                 if args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_flip_index:
                     defines.append("-DTEST_NV15_CELSIUS_CLASS=1")
+                if args.nv15_host_gpu:
+                    defines.append("-DTEST_NV15_HOST_TEXTURE=1")
                 if args.nv15_flip_index:
                     defines.append("-DTEST_NV15_FLIP_INDEX=1")
                 if args.celsius_timing:
@@ -1114,7 +1116,7 @@ fdd_02_type = none
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
         elif args.nv15_host_gpu:
-            print(f"PASS: NV15 class 96 renders a DMA triangle via SDL3 {args.nv15_host_gpu}")
+            print(f"PASS: NV15 class 96 samples a rectangular Morton texture via SDL3 {args.nv15_host_gpu}")
         elif args.nv15_celsius_class:
             print("PASS: NV15 class 96 projects and draws an RGB565 triangle")
         elif args.nv15_flip_index:
