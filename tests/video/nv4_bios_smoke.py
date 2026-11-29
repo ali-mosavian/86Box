@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    "&": "NV10 preserves depth ordering for pretransformed vertices",
     "@": "NV10 draws two connected line-strip segments",
     "%": "NV10 clips a projected triangle crossing the eye plane",
     "`": "NV10 class 56 draws into a packed XRGB8888 render target",
@@ -176,6 +177,7 @@ def main():
     probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
+    probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
     probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
     probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
@@ -230,7 +232,7 @@ def main():
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
-        args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip,
+        args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
@@ -336,6 +338,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_INLINE=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
+                if args.celsius_passthrough_depth:
+                    defines.append("-DTEST_CELSIUS_PASSTHROUGH_DEPTH=1")
                 if args.celsius_clip:
                     defines.append("-DTEST_CELSIUS_CLIP=1")
                 if args.celsius_xrgb_target:
@@ -574,6 +578,8 @@ fdd_02_type = none
             print("PASS: Celsius draws into the XRGB8888 target and preserves its masked byte")
         elif args.celsius_clip:
             print("PASS: class 19's 2D clip leaves the active Celsius render-target clip intact")
+        elif args.celsius_passthrough_depth:
+            print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_eye_position:

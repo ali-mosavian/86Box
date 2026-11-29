@@ -2009,6 +2009,8 @@ graphics_stage:
     checkpoint 0x25
 %elifdef TEST_CELSIUS_LINE_STRIP
     checkpoint 0x40
+%elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
+    checkpoint 0x26
 %else
     checkpoint ':'
 %endif
@@ -2710,6 +2712,33 @@ graphics_stage:
         %assign vertex vertex+1
     %endrep
     mov dword [fs:esi+0x824dfc], 0
+%elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
+    mov dword [fs:edi+0x2284], 0xffffffff
+    mov dword [fs:edi+0x2288], 0xffffffff
+    mov dword [fs:edi+0x2304], 0xffffffff
+    mov dword [fs:esi+0x82420c], 0x00400040
+    mov dword [fs:esi+0x82430c], 1
+    mov dword [fs:esi+0x824354], 0x203
+    mov dword [fs:esi+0x82435c], 1
+    mov dword [fs:esi+0x8243e8], 3
+    %assign depth 0x3e800000
+    %rep 2
+        mov dword [fs:esi+0x824dfc], 5
+        mov dword [fs:esi+0x824c00], 0x40000000
+        mov dword [fs:esi+0x824c04], 0x40000000
+        mov dword [fs:esi+0x824c08], depth
+        mov dword [fs:esi+0x824c00], 0x40c00000
+        mov dword [fs:esi+0x824c04], 0x40000000
+        mov dword [fs:esi+0x824c08], depth
+        mov dword [fs:esi+0x824c00], 0x40000000
+        mov dword [fs:esi+0x824c04], 0x40c00000
+        mov dword [fs:esi+0x824c08], depth
+        mov dword [fs:esi+0x824dfc], 0
+        mov dword [fs:esi+0x824c6c], 0xff0000ff
+        %assign depth 0x3f400000
+    %endrep
+    cmp word [fs:edi+0x2284], 0x3fff
+    jne fail
 %else
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov dword [fs:esi+0x8257fc], 4

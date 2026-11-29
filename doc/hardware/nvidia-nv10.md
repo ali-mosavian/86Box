@@ -162,14 +162,16 @@ video memory estimate. DirectDraw and Direct3D acceleration are
 enabled in DxDiag. Its software and hardware spinning-cube tests both
 render and report success.
 
-ForceWare 71.84 installs from its original Windows 9x package and
-reboots to Explorer. Logged boot records successful loading of NVMINI,
-NVCORE and NVDISP and enumerates `10DE:0100` with ASUS subsystem
-`1043:0201`. Launching DxDiag on this DirectX 6.1a fixture raises
-guest exception `0E` at selector:offset `0337:00006E5B`. No rejected
-PGRAPH method accompanies the failure. NVIDIA lists DirectX 5 as the
-minimum for Windows 98. Its DirectX 9.0c runtime remains a separate
-compatibility check.
+ForceWare 71.84 is the newest inspected Windows 9x package whose
+INF matches `0100` and `0101`. Neither 77.72 nor 81.98 matches them.
+The original 71.84 installer finishes and logged boot records
+successful loading of NVMINI, NVCORE and NVDISP. It enumerates
+`10DE:0100` with ASUS subsystem `1043:0201` and briefly reaches
+Explorer. On the DirectX 6.1a fixture, Windows then raises exception
+`0E` at selector:offset `0337:00006E5B`, including on a restart
+without launching DxDiag. No rejected PGRAPH method accompanies
+the failure. NVIDIA lists DirectX 5 as the minimum for Windows 98.
+The DirectX 9.0c runtime remains a separate compatibility check.
 [ForceWare 71.84 system requirements](https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf#page=33)
 
 ### Driver setup after the desktop
@@ -236,6 +238,14 @@ untouched. On NV10 the line-width register retains eight bits of
 fixed-point state, with three fractional bits.
 [Envytools primitive IDs](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv_3ddefs.xml) · [Envytools Celsius line-width test](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc)
 
+Hometown enters the race and accepts steering and acceleration.
+Detonator's pretransformed stream uses screen coordinates and
+normalized Z in bypass mode (`03E8h` bit 0). Dividing that Z by the
+depth buffer's maximum again collapses different depths to the
+same stored value. The two-triangle probe verifies that a farther
+triangle fails the depth test and the near Z16 value stays `3FFFh`.
+The in-game comparison after this fix is pending.
+
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
 triangle strip and Direct3D uses `17FCh` to start a triangle list.
@@ -255,9 +265,12 @@ state traps after probe boot. The 32-entry state completes the draw.
 
 Quake III renders Q3DM6 through the NVIDIA ICD at 640×480 with the
 fixture's normal texture settings (`r_picmip 1`, detail textures and
-multitexturing enabled). The traced demo reaches the final scoreboard.
-The timedemo result and post-start NFS III driving remain acceptance
-checks.
+multitexturing enabled). Quake III 1.30 reports NVIDIA Corporation and
+`GeForce 256/PCI`. The untraced `four` run completes 1,260 frames in
+30.8 guest seconds at 40.9 guest FPS. The elapsed host time from a
+late loading screenshot to the result screenshot was about 8½ minutes
+while testing other guests. A dedicated wall-clock frame capture
+remains open.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR

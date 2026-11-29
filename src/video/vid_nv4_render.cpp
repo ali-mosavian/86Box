@@ -704,7 +704,8 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t 
             out.y = position[1] * out.attr.w + viewport[1] + 2048.0f;
             z = position[2] * out.attr.w + viewport[2];
         }
-        out.attr.z = z / (state->depth_bits == 16 ? 65535.0f : 16777215.0f);
+        // Direct3D passthrough vertices already carry normalized depth.
+        out.attr.z = transform ? z / (state->depth_bits == 16 ? 65535.0f : 16777215.0f) : z;
         return out;
     };
     const Memory memory {vram, size};
