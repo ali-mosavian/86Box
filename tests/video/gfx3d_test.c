@@ -335,6 +335,17 @@ test_combine_units(void)
     /* at an odd level the factor is 255 - 64: (16 - 240) * 192 >> 8 = -168, + 240 = 72 */
     in.level[0] = 1;
     CHECK(((gfx3d_combine_pixel(&c, 2, &in) >> 16) & 0xff) == 72);
+
+    /* the colour scales by the alpha unit's local, colour 0, not by its own local's alpha: 0x80 * 0x41 >> 8 */
+    memset(&c, 0, sizeof(c));
+    c.product           = GFX3D_PRODUCT_SHIFT;
+    c.color0            = 0x40000000;
+    c.color.rgb.other   = GFX3D_SOURCE_ITERATED;
+    c.color.rgb.local   = GFX3D_SOURCE_ITERATED;
+    c.color.rgb.factor  = GFX3D_FACTOR_LOCAL_ALPHA;
+    c.color.alpha.local = GFX3D_SOURCE_COLOR0;
+    in.iterated         = 0xff808080;
+    CHECK(((gfx3d_combine_pixel(&c, 0, &in) >> 16) & 0xff) == 0x20);
 }
 
 /* Blocks never overlap, and releasing them all gives back the whole square. */

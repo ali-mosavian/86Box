@@ -69,15 +69,15 @@ source(gfx3d_source_t s, const values_t *v)
 }
 
 static uint32_t
-factor(gfx3d_factor_t f, const values_t *v, uint32_t other, uint32_t local, unsigned int shift)
+factor(gfx3d_factor_t f, const gfx3d_unit_t *u, const values_t *v, uint32_t local, unsigned int shift)
 {
     switch (f) {
         case GFX3D_FACTOR_LOCAL:
             return channel(local, shift);
         case GFX3D_FACTOR_OTHER_ALPHA:
-            return channel(other, 24);
+            return channel(source(u->alpha.other, v), 24);
         case GFX3D_FACTOR_LOCAL_ALPHA:
-            return channel(local, 24);
+            return channel(source(u->alpha.local, v), 24);
         case GFX3D_FACTOR_TEXTURE_ALPHA:
             return channel(v->texture, 24);
         case GFX3D_FACTOR_TEXTURE:
@@ -97,15 +97,15 @@ scale(gfx3d_product_t product, int32_t x, uint32_t f)
     return floor_div(x * (int32_t) f + 127, 255);
 }
 
-/* One channel of a combine, shift 24 for the alpha. */
+/* One channel of a unit's colour or alpha combine, shift 24 for the alpha. */
 static uint32_t
-combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift, int flip)
+combine(const gfx3d_unit_t *u, const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift,
+        int flip)
 {
-    const uint32_t other = source(c->other, v);
     const uint32_t local = source(c->local, v);
     const int32_t  l     = (int32_t) channel(local, shift);
-    uint32_t       f     = factor(c->factor, v, other, local, shift);
-    int32_t        x     = (c->zero_other ? 0 : (int32_t) channel(other, shift)) - (c->sub_local ? l : 0);
+    uint32_t       f     = factor(c->factor, u, v, local, shift);
+    int32_t        x     = (c->zero_other ? 0 : (int32_t) channel(source(c->other, v), shift)) - (c->sub_local ? l : 0);
 
     if (c->one_minus != flip)
         f = 255 - f;
@@ -113,7 +113,7 @@ combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, un
     if (c->add == GFX3D_ADD_LOCAL)
         x += l;
     else if (c->add == GFX3D_ADD_LOCAL_ALPHA)
-        x += (int32_t) channel(local, 24);
+        x += (int32_t) channel(source(u->alpha.local, v), 24);
     x = (x < 0) ? 0 : ((x > 255) ? 255 : x);
     return (uint32_t) (c->invert ? (x ^ 0xff) : x);
 }
@@ -121,10 +121,10 @@ combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, un
 static uint32_t
 unit(const gfx3d_unit_t *u, gfx3d_product_t product, const values_t *v, int flip)
 {
-    uint32_t out = combine(&u->alpha, product, v, 24, flip) << 24;
+    uint32_t out = combine(u, &u->alpha, product, v, 24, flip) << 24;
 
     for (unsigned int shift = 0; shift < 24; shift += 8)
-        out |= combine(&u->rgb, product, v, shift, flip) << shift;
+        out |= combine(u, &u->rgb, product, v, shift, flip) << shift;
     return out;
 }
 
