@@ -479,6 +479,8 @@ verify that the Corvette's body occludes its far-side wheels.
 A later comparison played the same intro on two identical guest disk
 clones across the RAMDAC and PFIFO changes. The newer build also
 rendered a controllable Redrock Ridge race with the chase view and HUD.
+After adding VRAM tiling, the 3.68 fixture again reached a controllable
+Hometown race with the track, cars, rear-view mirror and HUD visible.
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
@@ -501,7 +503,9 @@ Quake III renders Q3DM6 through the NVIDIA ICD at 640×480 with the
 fixture's normal texture settings (`r_picmip 1`, detail textures and
 multitexturing enabled). Quake III 1.30 reports NVIDIA Corporation and
 `GeForce 256/PCI`. The untraced `four` run completes 1,260 frames in
-30.7 guest seconds at 41.0 guest FPS on the latest retest. A separate host-timed run reports
+30.7 guest seconds at 41.0 guest FPS before the tiling change.
+With tiled VRAM, it completes 1,260 frames in 31.6 guest seconds at
+39.9 guest FPS. A separate host-timed pre-tiling run reports
 31.0 guest seconds at 40.7 FPS. Timing the middle 1,000 full-frame
 640×480 blits gives 4.59 host FPS, median 197.4 ms and p95 352.9 ms
 between presentations. The run used synchronous software rasterization
