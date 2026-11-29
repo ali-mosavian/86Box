@@ -4292,25 +4292,27 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
     addlong(ARM64_STR_W(4, 0, STATE_z));
 
-    /* TMU0 s/t increment (64-bit add/sub).
-     * TMU0 ST deltas are hoisted in v15 from the prologue. */
-    addlong(ARM64_LDR_Q(0, 0, STATE_tmu0_s));
-    if (state->xdir > 0) {
-        addlong(ARM64_ADD_V2D(0, 0, 15));
-    } else {
-        addlong(ARM64_SUB_V2D(0, 0, 15));
-    }
-    addlong(ARM64_STR_Q(0, 0, STATE_tmu0_s));
+    /* TMU0 s/t increment (64-bit add/sub), only for a sampled TMU: nothing else reads
+     * a TMU's S, T and W. TMU0 ST deltas are hoisted in v15 from the prologue. */
+    if (voodoo_tmu_sampled(voodoo, params, 0)) {
+        addlong(ARM64_LDR_Q(0, 0, STATE_tmu0_s));
+        if (state->xdir > 0) {
+            addlong(ARM64_ADD_V2D(0, 0, 15));
+        } else {
+            addlong(ARM64_SUB_V2D(0, 0, 15));
+        }
+        addlong(ARM64_STR_Q(0, 0, STATE_tmu0_s));
 
-    /* TMU0 W increment (64-bit) */
-    addlong(ARM64_LDR_X(10, 0, STATE_tmu0_w));
-    addlong(ARM64_LDR_X(11, 1, PARAMS_tmu0_dWdX));
-    if (state->xdir > 0) {
-        addlong(ARM64_ADD_REG_X(10, 10, 11));
-    } else {
-        addlong(ARM64_SUB_REG_X(10, 10, 11));
+        /* TMU0 W increment (64-bit) */
+        addlong(ARM64_LDR_X(10, 0, STATE_tmu0_w));
+        addlong(ARM64_LDR_X(11, 1, PARAMS_tmu0_dWdX));
+        if (state->xdir > 0) {
+            addlong(ARM64_ADD_REG_X(10, 10, 11));
+        } else {
+            addlong(ARM64_SUB_REG_X(10, 10, 11));
+        }
+        addlong(ARM64_STR_X(10, 0, STATE_tmu0_w));
     }
-    addlong(ARM64_STR_X(10, 0, STATE_tmu0_w));
 
     /* Global W increment (64-bit) */
     addlong(ARM64_LDR_X(10, 0, STATE_w));
@@ -4322,8 +4324,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
     addlong(ARM64_STR_X(10, 0, STATE_w));
 
-    /* TMU1 s/t/w if dual TMUs */
-    if (voodoo->dual_tmus) {
+    /* TMU1 s/t/w if sampled */
+    if (voodoo_tmu_sampled(voodoo, params, 1)) {
         /* TMU1 s/t (128-bit NEON).
          * STATE_tmu1_s = 520, not 16-byte aligned -- use ADD+LD1/ST1.
          * TMU1 ST deltas are hoisted in v14 from the prologue. */
