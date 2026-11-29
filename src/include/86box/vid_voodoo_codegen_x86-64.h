@@ -1620,101 +1620,105 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xc8);
         }
 
-        switch (tc_mselect) {
-            case TC_MSELECT_ZERO:
-            default:
-                addbyte(0x66); /*PXOR XMM4, XMM4*/
+        /*Factor zero, not reversed: (other * 256) >> 8 leaves XMM1 as it is*/
+        int tc_factor_one = (tc_mselect == TC_MSELECT_ZERO || tc_mselect > TC_MSELECT_LOD_FRAC) && !tc_reverse_blend && !(params->textureMode[0] & TEXTUREMODE_TRILINEAR);
+        if (!tc_factor_one) {
+            switch (tc_mselect) {
+                case TC_MSELECT_ZERO:
+                default:
+                    addbyte(0x66); /*PXOR XMM4, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0xef);
+                    addbyte(0xe4);
+                    break;
+                case TC_MSELECT_CLOCAL:
+                    addbyte(0xf3); /*MOV XMM4, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe0);
+                    break;
+                case TC_MSELECT_AOTHER:
+                    addbyte(0xf2); /*PSHUFLW XMM4, XMM3, 3, 3, 3, 3*/
+                    addbyte(0x0f);
+                    addbyte(0x70);
+                    addbyte(0xe3);
+                    addbyte(0xff);
+                    break;
+                case TC_MSELECT_ALOCAL:
+                    addbyte(0xf2); /*PSHUFLW XMM4, XMM0, 3, 3, 3, 3*/
+                    addbyte(0x0f);
+                    addbyte(0x70);
+                    addbyte(0xe0);
+                    addbyte(0xff);
+                    break;
+                case TC_MSELECT_DETAIL:
+                    addbyte(0xb8); /*MOV EAX, params->detail_bias[0]*/
+                    addlong(params->detail_bias[0]);
+                    addbyte(0x2b); /*SUB EAX, state->lod*/
+                    addbyte(0x87);
+                    addlong(offsetof(voodoo_state_t, lod));
+                    addbyte(0xba); /*MOV EDX, params->detail_max[0]*/
+                    addlong(params->detail_max[0]);
+                    addbyte(0xc1); /*SHL EAX, params->detail_scale[0]*/
+                    addbyte(0xe0);
+                    addbyte(params->detail_scale[0]);
+                    addbyte(0x39); /*CMP EAX, EDX*/
+                    addbyte(0xd0);
+                    addbyte(0x0f); /*CMOVNL EAX, EDX*/
+                    addbyte(0x4d);
+                    addbyte(0xc2);
+                    addbyte(0x66); /*MOVD XMM4, EAX*/
+                    addbyte(0x0f);
+                    addbyte(0x6e);
+                    addbyte(0xe0);
+                    addbyte(0xf2); /*PSHUFLW XMM4, XMM4, 0*/
+                    addbyte(0x0f);
+                    addbyte(0x70);
+                    addbyte(0xe4);
+                    addbyte(0);
+                    break;
+                case TC_MSELECT_LOD_FRAC:
+                    addbyte(0x66); /*MOVD XMM0, state->lod_frac[0]*/
+                    addbyte(0x0f);
+                    addbyte(0x6e);
+                    addbyte(0xa7);
+                    addlong(offsetof(voodoo_state_t, lod_frac[0]));
+                    addbyte(0xf2); /*PSHUFLW XMM0, XMM0, 0*/
+                    addbyte(0x0f);
+                    addbyte(0x70);
+                    addbyte(0xe4);
+                    addbyte(0);
+                    break;
+            }
+            if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
+                addbyte(0x66); /*PXOR XMM4, xmm_00_ff_w[R10+RBX]*/
+                addbyte(0x41);
                 addbyte(0x0f);
                 addbyte(0xef);
-                addbyte(0xe4);
-                break;
-            case TC_MSELECT_CLOCAL:
-                addbyte(0xf3); /*MOV XMM4, XMM0*/
+                addbyte(0xa4);
+                addbyte(0x1a);
+                addlong(codegen_table_disp(xmm_00_ff_w));
+            } else if (!tc_reverse_blend) {
+                addbyte(0x66); /*PXOR XMM4, XMM9(xmm_ff_w)*/
+                addbyte(0x41);
                 addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe0);
-                break;
-            case TC_MSELECT_AOTHER:
-                addbyte(0xf2); /*PSHUFLW XMM4, XMM3, 3, 3, 3, 3*/
-                addbyte(0x0f);
-                addbyte(0x70);
-                addbyte(0xe3);
-                addbyte(0xff);
-                break;
-            case TC_MSELECT_ALOCAL:
-                addbyte(0xf2); /*PSHUFLW XMM4, XMM0, 3, 3, 3, 3*/
-                addbyte(0x0f);
-                addbyte(0x70);
-                addbyte(0xe0);
-                addbyte(0xff);
-                break;
-            case TC_MSELECT_DETAIL:
-                addbyte(0xb8); /*MOV EAX, params->detail_bias[0]*/
-                addlong(params->detail_bias[0]);
-                addbyte(0x2b); /*SUB EAX, state->lod*/
-                addbyte(0x87);
-                addlong(offsetof(voodoo_state_t, lod));
-                addbyte(0xba); /*MOV EDX, params->detail_max[0]*/
-                addlong(params->detail_max[0]);
-                addbyte(0xc1); /*SHL EAX, params->detail_scale[0]*/
-                addbyte(0xe0);
-                addbyte(params->detail_scale[0]);
-                addbyte(0x39); /*CMP EAX, EDX*/
-                addbyte(0xd0);
-                addbyte(0x0f); /*CMOVNL EAX, EDX*/
-                addbyte(0x4d);
-                addbyte(0xc2);
-                addbyte(0x66); /*MOVD XMM4, EAX*/
-                addbyte(0x0f);
-                addbyte(0x6e);
-                addbyte(0xe0);
-                addbyte(0xf2); /*PSHUFLW XMM4, XMM4, 0*/
-                addbyte(0x0f);
-                addbyte(0x70);
-                addbyte(0xe4);
-                addbyte(0);
-                break;
-            case TC_MSELECT_LOD_FRAC:
-                addbyte(0x66); /*MOVD XMM0, state->lod_frac[0]*/
-                addbyte(0x0f);
-                addbyte(0x6e);
-                addbyte(0xa7);
-                addlong(offsetof(voodoo_state_t, lod_frac[0]));
-                addbyte(0xf2); /*PSHUFLW XMM0, XMM0, 0*/
-                addbyte(0x0f);
-                addbyte(0x70);
-                addbyte(0xe4);
-                addbyte(0);
-                break;
-        }
-        if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
-            addbyte(0x66); /*PXOR XMM4, xmm_00_ff_w[R10+RBX]*/
+                addbyte(0xef);
+                addbyte(0xe1);
+            }
+            addbyte(0x66); /*PADDW XMM4, XMM8(xmm_01_w)*/
             addbyte(0x41);
             addbyte(0x0f);
-            addbyte(0xef);
-            addbyte(0xa4);
-            addbyte(0x1a);
-            addlong(codegen_table_disp(xmm_00_ff_w));
-        } else if (!tc_reverse_blend) {
-            addbyte(0x66); /*PXOR XMM4, XMM9(xmm_ff_w)*/
-            addbyte(0x41);
+            addbyte(0xfd);
+            addbyte(0xe0);
+            addbyte(0xf3); /*MOVQ XMM5, XMM1*/
             addbyte(0x0f);
-            addbyte(0xef);
-            addbyte(0xe1);
+            addbyte(0x7e);
+            addbyte(0xe9);
+            addbyte(0x66); /*PMULLW XMM1, XMM4*/
+            addbyte(0x0f);
+            addbyte(0xd5);
+            addbyte(0xcc);
         }
-        addbyte(0x66); /*PADDW XMM4, XMM8(xmm_01_w)*/
-        addbyte(0x41);
-        addbyte(0x0f);
-        addbyte(0xfd);
-        addbyte(0xe0);
-        addbyte(0xf3); /*MOVQ XMM5, XMM1*/
-        addbyte(0x0f);
-        addbyte(0x7e);
-        addbyte(0xe9);
-        addbyte(0x66); /*PMULLW XMM1, XMM4*/
-        addbyte(0x0f);
-        addbyte(0xd5);
-        addbyte(0xcc);
 
         if (tca_sub_clocal) {
             addbyte(0x66); /*MOV EBX, XMM7*/
@@ -1723,23 +1727,25 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xfb);
         }
 
-        addbyte(0x66); /*PMULHW XMM5, XMM4*/
-        addbyte(0x0f);
-        addbyte(0xe5);
-        addbyte(0xec);
-        addbyte(0x66); /*PUNPCKLWD XMM1, XMM5*/
-        addbyte(0x0f);
-        addbyte(0x61);
-        addbyte(0xcd);
-        addbyte(0x66); /*PSRAD XMM1, 8*/
-        addbyte(0x0f);
-        addbyte(0x72);
-        addbyte(0xe1);
-        addbyte(8);
-        addbyte(0x66); /*PACKSSDW XMM1, XMM1*/
-        addbyte(0x0f);
-        addbyte(0x6b);
-        addbyte(0xc9);
+        if (!tc_factor_one) {
+            addbyte(0x66); /*PMULHW XMM5, XMM4*/
+            addbyte(0x0f);
+            addbyte(0xe5);
+            addbyte(0xec);
+            addbyte(0x66); /*PUNPCKLWD XMM1, XMM5*/
+            addbyte(0x0f);
+            addbyte(0x61);
+            addbyte(0xcd);
+            addbyte(0x66); /*PSRAD XMM1, 8*/
+            addbyte(0x0f);
+            addbyte(0x72);
+            addbyte(0xe1);
+            addbyte(8);
+            addbyte(0x66); /*PACKSSDW XMM1, XMM1*/
+            addbyte(0x0f);
+            addbyte(0x6b);
+            addbyte(0xc9);
+        }
 
         if (tca_sub_clocal) {
             addbyte(0xc1); /*SHR EBX, 24*/
