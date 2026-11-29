@@ -1,0 +1,953 @@
+NVIDIA NV4 / RIVA TNT
+Technical reference and Windows 98 SE bring-up
+=================================================
+
+Target
+------
+Creative Graphics Blaster RIVA TNT AGP (CT6710), 16 MiB, 128-bit VRAM.
+PCI 10DE:0020, subsystem 1102:1015, VGA class 030000, INTA, revision 04
+from the CT6710 PCI ID reported with a photographed board. NV5/TNT2
+has different PCI IDs and uses a separate hardware profile. AGP capabilities, status and command still need
+board-specific measurement.
+
+86Box branch: alim/feat/nv4-tnt-emulation, based on validated NV3 snapshot
+6f9b55669, with firmware bring-up at 2242dcc51 and PTIMER at 820f97edd.
+Driver bring-up through class 55h multitexture, the XRGB8888 GDI clear,
+PCRTC page selection, raster status and posted DMA is at d06536227.
+The selected device ID in 86box.cfg is nv4_creative_tnt.
+The captured runs used a build under work/nv4-build and fixtures under
+work/nv4-research. Those paths and the named screenshots refer to local
+validation artifacts.
+The staged ROM goes at roms/video/nvidia/nv4/creative-tnt-agp.rom.
+
+Firmware evidence
+-----------------
+The archived PCem fixture rivatnt.bin identifies itself as Creative Graphics
+Blaster RIVA TNT (AGP), V2.04.6.18, dated 02/23/99. It has 32,768 bytes.
+SHA-256 82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b.
+Bytes 00–02 are 55 AA 40. The 8-bit checksum over 0x8000 bytes is zero.
+Header word 0x18 points to PCIR at 0x02DF. The PCI image is x86, last image,
+class 030000, 0x40 blocks, vendor/device 10DE:0020. The board subsystem
+bytes at 0x54 are 02 11 15 10. The image matches MAME’s Creative TNT
+V2.04.6.18 digest (SHA-1 2bb22bbaa7d2b61bce403f3163197abef85abdaa,
+CRC32 fe527a82). Creative's
+GBRTBIOS.EXE updater was also acquired. The updater's embedded payload
+still needs byte comparison with the working image. Its README distinguishes
+GT2046RE.EXE (normal) from PT2046RE.EXE (AGP sideband disabled for
+certain ASUS P2L97 and P2L97-DS revisions). The AX6BC fixture uses the
+regular firmware path.
+
+The ASUS V3400TNT 2.04.20 image is a 36,864-byte comparison ROM. It has a
+zero checksum across 0x9000 and an embedded 10DE:0020 PCIR record at 0x85EB
+with length 0x40 blocks. Its header word at 0x18 is 0x85EB. The header and
+PCIR advertise different lengths, and the header's PCIR pointer is at
+an odd offset. The Creative image has matching lengths and is the fixture.
+ASUS SHA-256 77dfdd2919b2eb57c313c2e074bf25788d3d0880975b15fda0e99fb42a3186bf.
+The ASUS archive and a Bochs contributor's copy agree byte for byte.
+
+Creative POST static disassembly and observed port trace
+
+  System BIOS -> Creative x86 option ROM 0003h -> 0050h -> 746Ch
+                                                        |
+                                              CRTC 38h / RMA
+                                                        |
+                                   PFB memory probe + PRAMDAC PLL setup
+                                                        |
+                                 VBE 0101h -> aperture test -> text 03h
+                                                        |
+                            installed INT 10h vector -> Windows VGA/VDD
+
+  0003 -> 0050 -> 746C. The entry tests its system-BIOS condition and has
+  two init paths. On the full path it opens VBE mode 0101h, exercises the
+  A0000 aperture with CRTC 1Ch bit 7 set, sets PBUS ROM shadow control
+  (BAR0+1850h bit 0) and returns to text mode 03h. The far return is at
+  74BCh. Follow other INT 10h service entries from the installed vector.
+  The RMA routines use CRTC index 38h and ports 3D0h–3D3h. Its values 03h,
+  05h and 07h select address, read and write. BAR0 access through RMA is
+  required before the Windows driver maps BAR0. The actual ROM wrote an
+  NV4A pattern (0x4E563441) through the RMA VRAM window while probing
+  memory and tried PFB BOOT_0 values 1Fh, 1Ah and 17h.
+  First PLL writes were 680500h=00017809h and 680504h=0001A30Ah.
+  Assuming the 13.5 MHz reference in the board profile and f = ref*N/M/2^P,
+  these are 90.000 MHz core and 110.025 MHz memory. VPLL at 680508h is
+  mode-dependent. Firmware also writes 68050Ch and 680600h.
+  POST waits for a real VGA Input Status 1 VBLANK transition around
+  C000:404C. Keep active mono/color I/O decoding and retrace observable.
+  VBE 4F00h writes TotalMemory using the value returned by ROM 0536h.
+  This ROM returns a literal 0040h, so VBE advertises 4 MiB even though
+  PFB_BOOT_0 reports 16 MiB through RMA. The smoke test covers both.
+
+BAR0 register and aperture map
+------------------------------
+000000 PMC       Chip ID, engine enable/reset, interrupt aggregation
+001000 PBUS      PCI config mirror at 001800 and ROM shadow at 001850
+002000 PFIFO     Channel state, runout, caches, PIO and DMA push/pull
+007000 PRMA      Real-mode MMIO mirror
+009000 PTIMER    Timer ratio, time and alarm
+0A0000 PRMFB     VGA memory window
+0C0000 PRMVIO    VGA miscellaneous and sequencer / graphics controller
+100000 PFB       Memory size/width, config, tiling and RAMIN write controls
+101000 PSTRAPS   Boot strap inputs and overrides
+200000 PMEDIA    Media/overlay and associated control
+300000 PROM      Firmware read aperture
+400000 PGRAPH    Object context and 2D/3D methods
+600000 PCRTC     Scanout start and VBLANK interrupt control
+601000 PRMCIO    CRTC and VGA color/mono aliases
+680000 PRAMDAC   Core/memory/pixel PLLs and DAC controls
+681000 PRMDIO    VGA DAC aliases
+700000 PRAMIN    Object, FIFO context and other instance memory
+800000 USER      Channel N at 800000h + N*10000h, 16 channels on NV4
+
+BAR0 is 16 MiB non-prefetchable. BAR1 is a separate 16 MiB prefetchable
+VRAM aperture. The NV3 BAR2 real-mode I/O aperture and BAR1 RAMIN alias
+are omitted in NV4. Model the PCI ROM BAR, PROM and VRAM shadow separately.
+The firmware first-generation ROM shadow route still needs validation.
+Use the card's programmed clocks for future engine/VRAM timing. With a
+128-bit single-data-rate memory bus, 110 MHz is a nominal 1.76 GB/s before
+scanout, contention, access overhead and other losses.
+
+Engine implementation map
+-------------------------
+PFIFO: Start with RAMHT, RAMFC and RAMRO. Reproduce channel wakeup,
+handle binding and GET/PUT ordering, then DMA targets, fault/retry, jump
+and counted packet handling. Channel USER DMA_PUT and DMA_GET are +40h
+and +44h. Validate actual NV4 DMA formats and report notifier/interrupt
+ordering against the guest before reusing any NV3 code. NV4 uses the
+FIFO DMA pusher rather than the standalone NV3 PDMA register block.
+USER PUT posts work. The emulator coalesces pending submissions until
+the next PFIFO timer event, currently 2 us. This is a service-time
+approximation. Per-command core and VRAM contention still need modeling.
+
+PGRAPH: Hardware class dispatch is part of NV4 context binding. Useful
+classes identified by envytools hardware tests:
+  4Ah GDI rectangle/text      5Fh blit
+  42h 2D surfaces            52h swizzled surfaces
+  5Eh solid rectangles       57h chroma key
+  61h image from CPU          77h scaled image from memory
+  76h stretched CPU upload
+  53h 3D surfaces             48h NV3 3D compatibility
+  54h single-texture D3D5      55h multitexture D3D6
+  38h DVD subpicture
+Add surfaces, clips, ROPs, blits and fills first. For 3D, verify texture
+units independently, then combinations, formats and mip levels, depth,
+blend, fog, notifier and flip ordering. Media and cursor require their
+own tests. NVIDIA's product brief describes the twin-texel pipeline,
+32-bit rendering, PCI bus-master DMA and 3D API capabilities. Treat
+peak throughput as a ceiling and measure the actual guest.
+
+Windows 98 SE driver intake
+---------------------------
+Unmodified NVIDIA packages, exact INF PCI match for 10DE:0020:
+  3.68 AGP       Yes  NVAGP.INF line 59, NV4. First Windows target.
+  44.03          Yes  NVAML.INF line 208.
+  45.23          No
+  53.04          No
+  56.64          No
+  61.76          Yes  NVAML.INF line 211.
+  66.94          Yes  NVAML.INF line 214.
+  71.84          Yes  NVAML.INF line 214. Newest match in NVIDIA archive.
+  77.72          No
+  81.98          No
+This is an INF check. It establishes selection eligibility. Boot and
+acceleration need separate verification. The 71.84 notes describe the
+Windows 98/Me release. The V368 and V7184 trees are on nv4-drivers.iso.
+
+3.68 archive SHA-256
+  fac3e8dfade53b62fb5b0df5e3a33b6105e5810e38391f211b8399558b2f6bde
+3.68 NVAGP.INF SHA-256
+  dd4a2afa76519036a5db68fe96815d537721681e36f25bf006d0eff6a4033f55
+71.84 international installer SHA-256
+  ef68c1db1adb3302edd297b31017fa7921e39e1bdec258c1e33d8a280bc76485
+71.84 NVAML.INF SHA-256
+  9f0f3a4d21afeb353011f272a68ef2379a64d2e7e266193a853e5490066a99ad
+
+Trace NVCORE.VXD and NVMINI.VXD from BOOTLOG.TXT and their relocated LE
+entry points. 3.68 also supplies NVMINI2.VXD. Trace NVDISP.DRV (NE),
+NVDD32.DLL (DirectDraw / Direct3D) and NVOPENGL.DLL (OpenGL ICD) separately.
+Follow PCI identity, config and physical mapping, INT 10h real/V86 paths,
+and the mode-set return values before tracing FIFO. The exact NV4 driver
+call order and waits are runtime questions. Use the NV3 runbook's debugger
+method and add the smallest failing regression for each fixed issue.
+
+Executed checkpoints
+--------------------
+The one-sector firmware test verifies PCI and subsystem IDs, matching
+PCIR and option ROM mapping, C000h INT 10h vector, text mode, VGA VBLANK,
+VBE controller/mode calls, RMA hardware memory size and A0000 readback.
+Windows 98 SE showed its 640x400 splash, detected the PCI VGA adapter,
+selected D:\V368\NVAGP.INF as NVIDIA RIVA TNT, copied the unmodified driver
+and offered a restart. Logged boot reports NVMINI and NVCORE dynamic
+initialization success. It then reached NVIDIA's timer calibration loop.
+
+Before the PTIMER fix, NVCORE.VXD at disk offset 0x304C2 (linear C148F662
+in the captured boot) polled BAR0+9400h for an unsigned delta of 4014h.
+The driver writes CLOCK_DIV=24h, CLOCK_MUL=0Dh and ALARM=FFFFFFFFh after
+enabling PMC bit 16. 12,181 of 12,184 samples landed on the same polling
+instruction. PTIMER now advances from the programmed core PLL in emulated
+time. The minimum repro enables PTIMER, programs the same ratio and polls
+for the observed delta. It fails on 2242dcc51 and passes on 820f97edd.
+The original firmware test passes on 820f97edd. PTIMER interrupt delivery
+remains pending.
+
+The following regressions establish the next driver-visible behavior:
+  --ddc          BAR0 byte aliases, DDC line states and EDID acknowledge.
+  --ramin        Bidirectional BAR0 PRAMIN and BAR1 VRAM alias.
+  --fifo         PCI DMA jump and missing PTE with unchanged GET.
+  --cache-error  A software-object trap, cache readback and interrupt summary.
+  --cache-method A handle-bearing method on a software subchannel.
+  --ramfc        Inactive USER PUT queues work and schedules from RAMFC.
+  --graph-context PGRAPH requests a channel context and resumes object bind.
+  --surface2d    Class 42h programs format and separate source/dest pitches.
+  --m2mf-bind    Class 39h writes the three DMA instances into GROBJ.
+  --m2mf-copy    Class 39h copies pitched VRAM rows to PCI system memory
+                 and completes the buffer notifier in slot 1.
+  --clip         Class 19h binds the notifier and programs clip bounds.
+  --notify       Notify/Nop completes an adjusted PCI DMA notifier record.
+  --pattern      Class 44h programs formats, shape, select and mono colors.
+  --ctx-instance PGRAPH current and cached instance fields retain 16 bits.
+  --pio          USER FREE reports byte credits across subchannels.
+                 PIO words enter CACHE1 and retire through PGRAPH.
+  --dvd-dma      Class 38h binds the notifier, overlay, source and output.
+  --surface2d-notify Class 42h binds the PCI notifier DMA object.
+  --surface3d-dma Class 53h binds separate color and depth DMA objects.
+  --surface3d-format Class 53h programs color format, surface type and
+                 swizzle dimensions for pitched and swizzled targets.
+  --surface3d-geometry Class 53h programs the clip, pitches and offsets.
+  --surface3d-clip Class 53h horizontal/vertical clip methods trap in
+                 order so the driver can program the bounds.
+  --textured-dma Class 54h binds both texture DMA objects and links 53h.
+  --textured-triangle Class 54h draws into pitched RGB565 from a 4x2
+                 VRAM texture. The probe checks the rectangular Morton
+                 address, two interior pixels and two untouched pixels.
+  --multitex-triangle Class 55h runs independent coordinates through
+                 both textures and the two RGB/alpha combiner stages.
+  --swizzled-dma Class 52h binds the DMA window to surface slot 5.
+  --swizzled-format Class 52h programs format, dimensions and offset.
+  --swizzled-upload Class 77h copies pitched PCI DMA into a swizzled
+                 RGB565 VRAM surface with unit steps and point sampling.
+  --fifo-adjust  PFIFO fetches at the DMA object's byte adjustment.
+  --fifo-post    Submit one software-object bind. PMC reports no PFIFO
+                 event immediately after USER PUT, then reports the trap.
+  --vblank-irq   PCRTC status latches while masked and changes the PMC
+                 interrupt summary when enabled or acknowledged.
+  --scanout-start PCRTC CONFIG=1 selects the byte address in START.
+                 The probe draws two pages and checks the displayed pixel.
+  --raster-status PCRTC 600808h reports the scanline and both transitions
+                 of vertical blank.
+  --graph-software PGRAPH method trap exposes the resolved instance and
+                  pauses until the driver acknowledges and reopens access.
+  --gdi-setup    Class 4Ah binds its font DMA and programs both formats.
+  --2d-setup     Choose chroma, line, solid-rectangle, upload, indexed-upload,
+                 stretched-upload or scaled-copy for class setup.
+  --rop          Class 43h latches the eight-bit raster operation.
+  --solid-rect   Class 4Ah writes a pitched RGB565 rectangle to VRAM.
+  --gdi-clear-32 Class 4Ah clears pitched XRGB8888 in ROP zero mode.
+  --draw-rect    Class 5Eh draws a non-square RGB565 rectangle and
+                 preserves the surrounding VRAM pixels.
+  --clear-depth  Class 5Eh writes the raw 16-bit clear value to Y16.
+  --fill-y32     Class 5Eh writes raw DWORDs to a Y32 surface with an
+                 XRGB8888 source format, including the next pitch row.
+  --cpu-upload       Class 61h transfers two packed RGB565 pixels per word.
+  --cpu-upload-rop   Class 61h applies ROP 88h against destination pixels.
+  --indexed-upload    Class 60h selector 0 expands four 8-bit indexes.
+  --indexed-upload-4  Class 60h selector 1 expands eight 4-bit indexes,
+                      most-significant nibble first within each byte.
+  --clipped-rect      GDI B clips a fill to the object's two corners.
+  --gdi-mono          GDI C draws a transparent CGA6 mono bitmap.
+  --gdi-mask          GDI E applies foreground/background with ROP 88h.
+  --gdi-pattern-mask  GDI E applies the pattern through ROP B8h.
+  --blit              Class 5Fh copies clipped overlapping RGB565 rows.
+  --blit-xor          Class 5Fh applies ROP 66h over the same geometry.
+  --blit-notify       Class 5Fh binds its PCI notifier DMA object.
+  --blit-y16          Class 5Fh copies overlapping raw Y16 rows.
+  --pattern-fill      GDI applies ROP F0h to a two-color mono pattern.
+  --color-pattern     Class 44h expands two packed RGB565 entries per word.
+Each fails on its preceding implementation and passes with the fix.
+All 63 probe variants passed on d06536227. The posted-DMA probe fails
+at guest checkpoint S!@ on dd349e20e and passes on d06536227.
+
+Run from the NV4 checkout. The same board and machine ROMs are used by
+all probes. Pass an option above to select one regression.
+
+  python3 tests/video/nv4_bios_smoke.py --emulator <headless-86box> \
+      --roms <86box-rom-set> --vbios <creative-tnt-agp.rom>
+
+The pre-driver clone is work/nv4-research/win98-pre-driver. The NVIDIA
+3.68 clone is work/nv4-research/win98-driver-368, with boot-menu option 2
+(Logged) set by default. The install ISO is work/nv4-research/nv4-drivers.iso.
+
+NVIDIA driver behavior by phase
+------------------------------
+
+  PCI identity + Creative option ROM
+                 |
+                 v
+  Win98 Setup -> NVAGP.INF [NV4] -> install mini-VDD, display driver, HAL and ICD
+                 |
+                 v
+  VMM / VDD -> NVMINI.VXD -> NVCORE.VXD
+                              |
+                              +-> PCI/BAR0 + PLL/PTIMER -> DDC2/EDID
+                              +-> PFIFO + PRAMIN + RAMHT/RAMFC
+                                            |
+                                            v
+                                      CACHE1 methods
+                                            |
+                   +------------------------+------------------------+
+                   v                                                 v
+             Software object                                  Graphics object
+             CACHE_ERROR -> driver ISR                       PGRAPH methods
+                   |                                                 |
+                   +-> resume CACHE1                   +----------+----------+
+                                                         |                     |
+                                                  driver-assisted       hardware draw
+                                                  patch update          and notifier
+                                                         |                     |
+                                                         +----------+----------+
+                                                                    v
+                                                         VRAM -> PCRTC -> screen
+  The live NVIDIA 3.68 run reaches the normal-mode monitor wizard.
+  See the execution notes and the wizard repaint flow below.
+
+Setup and driver selection [observed on 3.68, static for 71.84]
+  1. Windows detects PCI VGA and initially identifies it as Standard PCI
+     Graphics Adapter (VGA). Point Add New Hardware Wizard at D:\V368.
+     The hardware ID selects 3.68 NVAGP.INF [NV4]. The wizard displays
+     NVIDIA RIVA TNT, copies the files and prompts for a restart.
+  2. The 3.68 INF sets DevLoader=*vdd, NVDISP.DRV as the display driver,
+     NVMINI.VXD and NVMINI2.VXD as mini-VDDs, DDC=1, RefreshRate=-1 and
+     16 bpp at 640x480 as the default requested mode. It installs
+     VGARTD.VXD as a static service and NVOPENGL.DLL as the RIVATNT ICD.
+     The 71.84 INF also has a dedicated NV4 mode section. Installation
+     eligibility, actual AGP transactions and negotiated mode are separate
+     observations. The captured 3.68 pushbuffer uses the PCI DMA target.
+
+Detection and boot [observed on 3.68]
+  1. The AX6BC POST runs the Creative BIOS, then Windows renders the
+     640x400 VGA splash. The ROM posts a text display, supports INT 10h
+     mode changes and returns VBE controller memory of 4 MiB. The
+     hardware PFB_BOOT register reports 16 MiB through RMA. Record both.
+     The Windows driver's exact INT 10h caller and call list still need
+     runtime capture on NV4. The NV3 call sequence is a separate reference.
+  2. BOOTLOG records the VDD path dynamically loading NVMINI.VXD. NVMINI
+     starts the NVCORE.VXD dynamic load. Both initialize successfully.
+     The sample at NVCORE disk offset 304C2h establishes a later timer
+     wait, after PCI BAR0 access, with divider 24h and multiplier 0Dh.
+  3. At NVCORE image offset 23A06h, the driver writes CRTC index 3Eh as a
+     byte at BAR0+6013D4h and samples BAR0+6013D5h. The captured probe uses
+     CR3Eh input bits 2 (SCL) and 3 (SDA) and the CR3Fh output pair. Shared
+     VGA byte handling and the monitor's EDID endpoint allow the probe to
+     finish. The regression exercises readback and an EDID acknowledge.
+  4. NVIDIA sets RAMHT register 2210h=03020100h, RAMFC 2214h=140h and
+     RAMRO 2218h=142h. It creates channel 0 in DMA mode, uses
+     CACHE1 DMA_INSTANCE 1781h, and builds a PCI DMA descriptor at
+     BAR0+717810h. The descriptor starts 00021002h, 00409FFFh and
+     00402627h. It retains state in PRAMIN and submits through USER DMA_PUT.
+     This is driver-initialized state for the captured guest.
+  5. The first NVDISP.DRV wait is a compare against USER DMA_GET
+     (+800044h), file offset 5852h and captured linear 801F12B2h. The
+     driver waits there after PUT=9020h. The DMA pusher now fetches
+     through the RAMIN page table and advances GET. It then decodes the
+     next submission ending at PUT=9040h.
+
+       CACHE1 address   Word       Meaning
+       C000h            00009020h  subchannel 6, method 0, bind handle 9020h
+       C180h            00009005h  DMA object handle for method 180h
+       C184h            00009009h  DMA object handle for method 184h
+       C18Ch            00009007h  DMA object handle for method 18Ch
+
+     RAMHT maps 9020h at +710190h with context 80000000h, selecting
+     the software engine. The guest regression requires CACHE_ERROR,
+     readable method/data at CACHE1_GET, and the PMC PFIFO summary.
+     The traced ISR masks PMC interrupts, disables cache reassignment and
+     pulling, acknowledges PFIFO interrupt bit 0, clears CACHE1 engine and
+     hash registers, then increments CACHE1 GET from 0 to 4 and reenables
+     the cache. The next trace shows all four traps serviced. On the next
+     mode setup, CACHE1_PUSH1 changes to PIO channel 15. A subsequent
+     channel 0 USER PUT of 906Ch depends on the 32-byte RAMFC context:
+     PUT and GET at +00/+04 and DMA instance at +08. The --ramfc probe
+     verifies that the idle channel submits through RAMFC and becomes active.
+  6. The following live trace resumes channel 0 at GET=9040h and reaches
+     display mode software methods 340h–35Ch. The driver sets the display
+     PLL and PCRTC, then queues its first hardware graphics object:
+     handle 900Ah, RAMHT context 80011477h, instance 1477h and class 42h
+     (2D surfaces). Its source and destination DMA handles are both 9009h
+     and method 300h requests format 4 (R5G6B5). The following object is
+     handle 900Bh, instance 1478h, class 39h (memory-to-memory transfer).
+     This establishes the startup object sequence. It gives no pixel-output
+     result without a separate desktop or operation check.
+  7. The live PGRAPH trace traps channel 0, subchannel 1, method 0 with
+     TRAPPED_ADDR=2000h and instance 1477h in TRAPPED_DATA. NVCORE masks
+     PMC, clears PGRAPH INTR bit 12, then restores the channel's user,
+     clip and object context registers before enabling FIFO access.
+     The --graph-context regression completes the bind after restoration.
+     The --surface2d regression verifies R5G6B5 internal format 55h and
+     separate source/destination pitches.
+  8. The driver queues class 39h on subchannels 6 and 7 (900Bh and 900Ch).
+     Methods 180h/184h/188h bind notifier, input and output DMA instances.
+     Both use input handle 9008h and output 9006h. The notifier handles are
+     9002h and 9003h, respectively. Input sets GROBJ_C[15:0] and clears
+     the previous output; output sets GROBJ_C[31:16]. Notifier sets
+     GROBJ_B[31:16]. The --m2mf-bind probe checks both the PGRAPH cache and
+     RAMIN. See step 15 for the class 39h transfer and buffer notifier.
+  9. On subchannel 3, class 19h (handle 900Dh) binds notifier 9001h and
+     sets clip origin 00000000h and extent 7FFF7FFFh via methods 300h
+     and 304h. The --clip probe uses a signed nonzero origin and checks
+     that the hardware exposes origin and origin + extent in UCLIP.
+     VTX_VALID at 400508h tracks the origin and stays separate from
+     CTX_VALID at 400710h.
+ 10. On subchannel 2, class 44h (handle 900Eh) writes methods 300h–314h
+     with 1, 1, 0, 1, FFFF0000h, FFFF0000h. This sets R5G6B5 context
+     format Bh, CGA6 mono bit order, 8x8 shape, mono selection and both
+     colors. The next live run retires the class 44h packet and reaches
+     class 5Fh, which submits method 188h with clip handle 900Dh.
+     NV4's 2D patch bindings and operation are driver-assisted. The
+     emulator consumes the CACHE1 entry and raises PGRAPH INTR bit 0.
+     NSOURCE bit 6 reports the illegal method, NSTATUS bit 14 reports
+     protection fault, and 400704h/400708h expose A188h/147Ah for this
+     clip bind. 147Ah is the RAMHT-resolved instance. The ISR can change
+     the object and its cached/current context before acknowledging
+     the event and enabling FIFO access again. The regression covers
+     the trap and resume. Live 3.68 handles all five blit patch traps.
+     For the clip bind it updates GROBJ_A, CTX_CACHE_A[5] and CTX_SWITCH_A
+     to 0000205Fh. After the surface and operation updates the active
+     word is 0100A05Fh, with PATCH_VALID and ROP_AND selected.
+
+       CACHE1 advances -> PGRAPH trap -> ISR patches GROBJ and context
+                                           |
+                           next method <- FIFO_ACCESS=1 + IRQ acknowledged
+
+ 11. The remaining startup queue includes ROP (43h), blit (5Fh), GDI
+     (4Ah), CPU image (61h), line (5Ch) and indexed image (60h).
+     GDI and indexed image also bind hardware DMA through method 184h
+     for fonts and the lookup table respectively. The trace shows the
+     ISR handle each class's patch binds and operation updates. It also
+     handles class 60h method 3E0h before restoring FIFO access.
+     The driver then returns to subchannel 3 and submits 104h
+     (Notify) and 100h (Nop) with data zero. In the pre-fix live run,
+     the display driver polling loop at linear 801EEF29h waits while the
+     notifier's status word at +0Eh equals FFFFh. Mode 0 requests a
+     memory writeback. The --notify regression verifies that Notify
+     arms the record, Nop completes it in order, and DMA descriptor
+     ADJUST selects the proper 16-byte record. Later steps verify
+     normal-mode desktop repaint.
+
+       Notify 104h -> Nop 100h -> DMA record +0Eh clears -> driver resumes
+
+ 12. The first live draw programs class 42h destination pitch 0500h and
+     offset zero, sets class 43h ROP zero, then sends class 4Ah methods
+     3FCh/400h/404h with zero color, zero origin and 028001E0h size.
+     This is a 640x480 RGB565 clear. NV04 GDI packs X/width in the high
+     halfword. Later CPU image uploads pack X/width in the low halfword.
+     After the clear, the driver fences again, uploads its 32x1 RGB565
+     palette to VRAM at FCF000h through class 61h, and queues a 32x32
+     indexed upload through class 60h. Separate regressions check the
+     packed RGB565 copy and XRGB8888 palette lookup into RGB565. The next
+     live boot completes these uploads and starts desktop painting.
+ 13. The desktop queue uses GDI B two-corner fills (5F4h, 5F8h, 5FCh,
+     600h and 604h), GDI C transparent bitmap transfers (7F8h/7FCh and
+     800h onward), and GDI F's shared clip and foreground methods
+     (FF4h/FF8h/FFCh). Class 5Fh uses 300h/304h/308h for source,
+     destination and dimensions, with X/width in the low halfword.
+     The Windows driver composites offscreen UI tiles through these paths.
+     It then programs the class 44h bitmap words 318h/31Ch and selects
+     ROP F0h for a two-color patterned GDI fill. Later class 60h method
+     3ECh switches from 4-bit to 8-bit indexes for a 32x32 image.
+     Class 44h then selects color-pattern mode (30Ch=2) and loads 64
+     RGB565 tiles through 500h–57Ch. The hardware table stores expanded
+     RGB888 entries at 400900h–4009FCh. GDI uses ROP F0h to copy the tile.
+     The next live queue applies a GDI E bitmap mask (BE4h–BFCh setup,
+     C00h onward data) to an offscreen 32x32 RGB565 tile with ROP 88h.
+     Class 5Fh combines another 32x32 tile with ROP 66h, then uses
+     ROP CCh to copy the result to the primary surface. GDI E also uses
+     ROP B8h to combine a mono mask with the selected pattern and
+     destination.
+ 14. The Add New Hardware Wizard illustration is a 120x226 image.
+     Class 61h uploads a 16-entry XRGB8888 palette to VRAM FCF000h.
+     Class 60h sets INDEX_FORMAT (3ECh) to 1 and sends exactly 3,390
+     image DWORDs. Each DWORD supplies eight pixels. Within each byte
+     the high nibble is the first pixel. Selector 0 uses four byte-sized
+     indexes per DWORD. Decoding selector 1 as I8 produced two squeezed
+     images and corrupted colors. Decoding I4 low nibble first swapped
+     each adjacent pixel pair. The corrected probes pin both selectors
+     and verify the colors at distinct pixel locations. The live wizard
+     then shows one correctly colored illustration. See
+     NV4-Windows98-Monitor-Wizard.png alongside this reference.
+     When the wizard searches for monitor drivers, class 61h also uses
+     ROP 88h to mask an RGB565 upload against the destination. The
+     upload probe checks those writes as well as the copy operation.
+ 15. In the live run, Windows installs its Plug and Play Monitor from
+     C:\WINDOWS\INF\MONITOR.INF and shows the Explorer desktop.
+     The next class 39h readback binds the two startup transfer objects.
+     On subchannel 6, methods 30Ch–328h copy 8 lines of 0730h bytes
+     from VRAM offset 116EC0h to PCI DMA offset 0800h. Source pitch is
+     0740h and destination pitch 0730h. Format 0101h advances one byte
+     on each side. A second packet uses another source and sink offset.
+     Method 328h completes slot 1 after the copy. The generic Notify/Nop
+     sequence uses slot 0. The regression checks both slots and untouched
+     gaps between destination rows.
+
+       GDI readback -> class 39h -> pitched VRAM to PCI copy -> slot 1
+
+ 16. PCRTC records vblank at 600100h bit 0 and enables it at 600140h
+     bit 0. PMC summarizes the enabled source at +100h bit 24. The
+     live ISR masks PMC, writes 1 to PCRTC status, and reenables PMC.
+     The small regression checks masked status, enable and acknowledge.
+ 17. The game fixture had NFS3GO.BAT in Windows Startup, which launched
+     NFS III after Explorer painted. The subsequent black screen follows
+     a full-screen clear and DirectDraw object creation. The manual-game
+     fixture moves the Startup copy to C:\NFS3AUTO.BAK and retains the
+     installed game. It reaches a stable 640x480 RGB565 Explorer desktop.
+     Opening the Start menu verifies that the desktop responds and repaints.
+
+Normal 2D operation [startup and desktop repaint observed]
+
+  GDI -> NVDISP.DRV -> RM/FIFO -> PGRAPH 2D -> VRAM -> PCRTC -> screen
+  DirectDraw -> NVDD32.DLL ---^                 ^        |
+                              notifier/retry <--+        +-> VBLANK
+
+  Monitor wizard repaint (observed on NVIDIA 3.68)
+
+  GDI -> NVDISP.DRV -> PFIFO
+                         |
+                         +-> 61h -> XRGB8888 palette in VRAM
+                         |                      |
+                         +-> 60h I4 indexes ----+-> RGB565 offscreen image
+                                                          |
+                                                5Fh copy (ROP CCh)
+                                                          |
+                                                          v
+                                               primary VRAM -> PCRTC
+
+  * NVIDIA 3.68 visibly paints the normal-mode monitor wizard and the
+    Explorer desktop. A guest regression verifies the first drawing
+    primitive with a 2x2 RGB565 rectangle, nonzero origin and sentinel
+    pixels. Sustained repaint and mode switching remain acceptance checks.
+  * When PCRTC CONFIG at 600804h selects the MMIO path, START at
+    600800h supplies the byte base for framebuffer scanout. The legacy
+    VGA start pair still supplies the base when CONFIG is zero. In
+    DxDiag the 3.68 driver sets CONFIG=1 during modeset, then writes
+    400000h to START for the test surface. The scanout probe sees red
+    at the old VRAM base before the fix and green at the programmed
+    base afterward.
+  * Detonator 3.68 NVCORE.VXD reads the low 11 scanline bits at file
+    offset 31F14h and tests the blank bit at 31F4Dh. Its VBlank-handler
+    path at 32B1Fh–32B3Ch polls bit 16 of PCRTC 600808h. The emulator
+    derives both fields from shared SVGA scanout timing. The guest
+    probe checks an advancing scanline and both blank transitions in
+    VBE 640x480.
+  * VRAM checks cover plain and clipped fills, both indexed widths,
+    direct upload, transparent mono glyphs, patterned fills and clipped
+    overlapping copies. These regressions exercise the observed RGB565
+    paths. Additional color formats and scaled-image paths remain open.
+  * DirectDraw adds primary/off-screen placement, lock/readback,
+    flip ordering, overlay and VBLANK. INF enables the overlay and its
+    color-control setting. Use actual hardware submissions as evidence.
+    The standard-VGA Safe Mode Explorer capture is a control run.
+  * NVDD32 initializes 76h (stretched CPU upload) and 77h (scaled DMA
+    image copy). The ISR handles patch bindings and the operation/dither
+    methods. PGRAPH handles 77h source DMA at 184h and format at 300h.
+    Class 57h programs chroma format at 300h and key at 304h
+    (PGRAPH 400814h). The stretched-upload, scaled-copy and chroma
+    cases of `--2d-setup` exercise setup. Class 77h also has a verified
+    guest probe for swizzled RGB565 upload at unit scale.
+
+Hardware 3D operation [DxDiag, NFS III and Quake III validated]
+
+  Direct3D -> NVDD32.DLL HAL -+
+                              +-> PFIFO -> PGRAPH -> color/depth -> flip
+  OpenGL  -> NVOPENGL.DLL ICD -+           |
+                                          +-> notifier and guest readback
+
+  The captured runs used a clone of win98-driver-postmonitor. For a new run,
+  boot a Windows 98 SE fixture with the Creative ROM and NVIDIA 3.68. Use the
+  640x480x16 desktop and launch each app after Explorer is responsive.
+  Use DxDiag Display > Test Direct3D. For NFS III, run C:\NFS3\NFS3.EXE
+  with ThrashDriver=dx5 in the installed fixture. For Quake III 1.30,
+  run the command below. The four demo is four.dm_66 in pak6.pk3.
+
+  DxDiag -> software cube -> Escape -> Yes -> hardware prompt
+                                               |
+                                  rotating hardware cube
+                                               |
+                           Yes -> Direct3D tests successful
+
+    C:\QUAKE3\QUAKE3.EXE +set logfile 1 +set r_mode 3 +set r_glDriver opengl32 +set timedemo 1 +demo four
+
+  Use NV4_TRACE=1 to capture PFIFO and PGRAPH. A CACHE1 METHOD line
+  records the queued packet, while a PGRAPH BLOCKED line identifies
+  the first method that failed to retire. Use a later retired method
+  or hardware writeback to verify progress.
+
+  * DirectX 6.1a DxDiag identifies NVIDIA RIVA TNT, NVIDIA driver version
+    4.12.01.0368, NVDISP.DRV, NVMINI.VXD and 640x480 at 16 bpp. It reports
+    DirectDraw and Direct3D acceleration enabled. The Direct3D test first
+    starts the software renderer, which still presents through DirectDraw.
+    The original stall was a PIO FIFO-space poll before the first frame.
+    In a 900 ms sample, 21,576 of 21,619 samples were at guest linear
+    B00B1CB6h. The code waits for word [USER window + E010h] >= 14h.
+    E010h is subchannel 7 FREE. The next instructions write object bind
+    and DMA-context methods to subchannel 2 at 4000h and 4180h onward.
+    The PIO fix allows writes on channel 2 while channels 0 and 1 are
+    designated DMA. The live trace binds handle 8040h to class 38h and
+    retires 180h/184h/188h/18Ch for its notifier, overlay input, image
+    input and VRAM output. This is initialization of the DVD subpicture
+    object.
+  * DirectDraw then submits through DMA channel 1 at USER +810040h.
+    The pushbuffer descriptor flags are 10021002h and ADJUST is 100h.
+    Apply ADJUST before selecting the page and reading the word. Reading
+    the unadjusted backing page created a false class 30h method 0004h
+    and DMA parser errors. The probe places a valid packet only at the
+    adjusted location.
+
+      DxDiag software test -> DirectDraw -> NVDD32.DLL <- NFS III DX5
+                                           |
+                                  USER PIO FREE >= 20
+                                           |
+                             PIO ch 2 -> class 38 DMA bindings
+                                           |
+                             DMA ch 1 -> adjusted fetch -> CACHE1
+                                           |
+                            76h/77h setup -> 57h chroma key
+                                           |
+                         class 53h color/depth DMA methods
+                                           |
+                         class 5Eh rectangle setup
+                         198h/2FCh -> ISR, 300h -> PGRAPH
+                                           |
+                            54h/55h texture context setup
+                                           |
+                              5Fh ImageBlit notifier DMA
+                                           |
+                     NFS III -> 53h render-target and depth geometry
+                                           |
+                             5Eh rectangle color and draw
+                                           |
+                               Y16 depth clear -> 54h state
+                                           |
+                          54h indexed triangles -> color/depth
+                                           |
+                             race launch -> 32-bit mode set
+                                           |
+                           4Ah GDI clears the XRGB8888 primary
+                                           |
+                              Hometown grid -> race frames
+                                           |
+        NVDD32 posts USER PUT -> sets the flip record to 8000h
+                    |
+             PFIFO service timer
+                    |
+          software method trap -> NVCORE -> PCRTC START
+                                                 |
+                       PCRTC VBlank -> NVCORE completes the record
+
+      Quake III -> opengl32 -> NVIDIA ICD startup
+                                     |
+                           DMA ch 1 -> CACHE1
+                                     |
+                          42h notifier DMA (180h)
+                                     |
+                         53h surface format (300h)
+                          pitch/swizzle and color
+                                     |
+                         52h swizzled surface DMA (184h)
+                                     |
+                          5Fh ImageBlit notifier DMA
+                                     |
+                          52h texture format and offset
+                                     |
+                   77h DMA image -> 52h swizzled RGB565 VRAM
+                                     |
+                          5Eh Y32 texture-offset write
+                                     |
+                          53h clip bounds -> driver ISR
+                                     |
+                       54h setup and 55h multitexture draws
+                                     |
+                     5Fh Y16 RGB565 words -> primary scanout
+                                     |
+                           Q3DM6 rendered timedemo
+
+  * DxDiag and NFS III both reached class 53h on channel 1, subchannel 7.
+    Method 184h binds color DMA to PGRAPH surface slot 2 and 188h binds
+    depth DMA to slot 3. The driver uses handle DD001010h (RAMIN instance
+    1921h) for both. The probe uses distinct bases and limits to detect
+    swapped slots. After the fix, DxDiag advances to class 5Eh,
+    where method 198h binds the 2D surface (instance 1957h). On
+    class 5Eh, the driver's ISR applies the 198h surface bind and
+    2FCh operation. PGRAPH handles the 300h solid color format.
+    With those methods implemented, the NFS III trace reaches class
+    54h, channel 1, subchannel 7, method 184h. It supplies texture
+    DMA instance 1934h (flags 3002h, limit FFh). The queue then binds
+    the second texture DMA object at 188h and the class 53h surface
+    at 18Ch. The first two write the low/high halves of context C.
+    The surface bind sets context A bit 25. A null surface object
+    clears that bit. After the context fixes, NFS III advanced to
+    class 5Fh notifier at 180h (instance 188Bh).
+  * Quake III 1.30 was launched at 640x480 with opengl32 and timedemo
+    four. During ICD setup it binds class 42h notifier DMA with
+    method 180h on channel 1, subchannel 0. RAMIN instance 19DFh is
+    a PCI write descriptor with flags 63021003h and limit 0Fh. The
+    probe verifies that the binding reaches the object's context. After
+    the fix, Quake III advances to method 300h on class 53h, with
+    00000103h selecting a pitched RGB565 color surface. PGRAPH writes
+    the color format nibble at 400724h, the pitch/swizzle selector at
+    40070Ch and the width/height exponents at 40069Ch. The guest probe
+    checks both storage modes and preserves the 2D format bits.
+    After that format fix, Quake III reaches class 52h, method 184h,
+    with VRAM DMA instance 19E2h (flags 303Dh, limit FCFFFFh).
+    The method sets surface slot 5 base/limit and its context-valid
+    bit. After that binding, Quake III also reaches the class 5Fh
+    notifier at 180h (instance 19E1h).
+  * Class 5Fh method 180h stores the write-DMA instance in context B's
+    upper half. The NFS descriptor has flags 06021003h and limit 1Fh.
+    The probe isolates the binding from the copy and writeback methods.
+  * After the 5Fh fix, NFS III queues class 53h clip extent 640x480
+    (304h), color/depth pitches 0500h/0A00h (308h, color low),
+    and color/depth offsets 400000h/E8A000h (30Ch/310h). PGRAPH exposes
+    those pitches and offsets at 400678h/40067Ch and 400648h/40064Ch.
+  * The Quake III ICD then sends class 52h method 300h with 06060004h
+    for a 64x64 swizzled RGB565 surface and method 304h with 800200h
+    for the VRAM offset. PGRAPH uses the format nibble at 400724h,
+    dimensions at 4006A0h and surface offset at 400654h.
+    The follow-up trace passes both methods and stops at method 308h
+    of class 77h, which sets the clip point. The queued upload uses
+    RGB565 input (300h=7), unit U/V steps (318h/31Ch=00100000h),
+    corner-origin point sampling (404h=0002xxxxh, input pitch low)
+    and method 40Ch to submit the source point and start the copy.
+    The input DMA flags are 0002103Dh and describe PCI pages.
+    The driver ISR sets context A bit 14 for swizzled output.
+    The probe copies two padded PCI rows into a 4x2 RGB565 surface and
+    checks Morton order. Bilinear and non-unit scaling remain open.
+    The follow-up live run advances past the swizzled DMA uploads
+    to a 1x1 class 5Eh fill on a Y32 2D surface (class 42h format
+    method 300h=0Bh). The ICD interleaves these DWORD writes with
+    successive texture uploads. The source format is XRGB8888 (5Eh
+    method 300h=3). One packet uses VRAM offset 800000h, pitch 20h,
+    origin (8,0) and data 2C80h. The pitch is an address stride.
+    X=8 selects byte offset 20h for this DWORD, the first word of the
+    next pitch row. The probe separately checks the format and this
+    boundary address.
+    After that fix the trace reaches class 53h methods 2F8h and
+    2FCh on subchannel 5. The values 02800000h/01E00000h describe
+    zero origins and 640x480 extents. NV4 hands the methods to the
+    driver by raising the PGRAPH software-method interrupt. The live
+    run confirms that the ISR writes the bounds to 40053Ch–400548h,
+    reenables FIFO access and advances to class 54h, subchannel 1.
+    The trace that first reached this class submitted 300h (texture
+    color key, zero) ahead of the queued textured vertices.
+  * The follow-up NFS III trace passes class 53h geometry and reaches
+    class 5Eh method 304h (solid color FFFFFFFFh), then queues 400h
+    (origin) and 404h (extent). Class 5Eh puts X and width in the low
+    halfwords. The 4Ah GDI A rectangle uses the opposite packing.
+    To clear depth, the driver temporarily maps the depth address as
+    a 2D class 42h Y16 destination (format method 300h=5) and uses
+    5Eh to fill it with the raw 16-bit clear value. It then reuses
+    the draw method for the color surface. The clear fix advances NFS
+    III to class 54h, subchannel 7, method 304h, texture offset 88C000h.
+    Class 54h methods 300h–318h program the key, texture offset,
+    format, filter, blend, control and fog. 400h–5FCh store 16
+    pretransformed vertices at 20h-byte stride. 600h–6FCh submit two
+    triangles per DWORD in low-to-high nibbles. The first renderer
+    supports pitched color/depth targets and VRAM texture DMA.
+    The small textured draw has verified RGB565 framebuffer output.
+  * The live class 54h builds display the NFS III intro, main menu and
+    one-player race setup under the 3.68 driver. See the intro and
+    race-setup PNGs alongside this reference. Quake III fences its
+    draws with Notify/Nop, then points class 42h at source 400000h,
+    destination zero, pitches 0500h and format 5 (raw Y16). Class 5Fh
+    308h copies all 640x480 words to scanout. The raw-copy regression
+    checks overlap and word preservation. The next run displays the
+    Quake III loading screen for the four timedemo on Q3DM6.
+  * The Quake III 3D scene uses class 55h on channel 1, subchannel 2.
+    Methods 308h/30Ch select the texture offsets, 310h/314h set the
+    two formats and 318h/31Ch set filtering. 320h/324h and 32Ch/330h
+    each define one alpha/color combine stage as A*B+C*D. The first
+    observed RGB controls 2404140Ch and 24041810h multiply primary
+    color by texture 0, then the previous result by texture 1. Its
+    vertex stride is 28h bytes, eight vertices start at 400h, and
+    draw indices start at 540h. A captured Q3DM6 frame shows the scene
+    and HUD under this class 55h path (NV4-QuakeIII-Q3DM6.png). The
+    persisted Quake configuration uses mode 3, picmip 1,
+    GL_LINEAR_MIPMAP_NEAREST and extensions/multitexture enabled.
+    On d06536227 with MMIO tracing disabled, Quake III 1.30 completed
+    four on Q3DM6 and reported 1,260 frames in 40.8 guest seconds
+    (30.9 FPS).
+    See NV4-QuakeIII-Timedemo.png. The console prints the result
+    before the game returns to its CD-key screen.
+    gfxinfo reports NVIDIA Corporation, RIVA TNT/PCI, OpenGL 1.1.4,
+    two active texture units, 16-bit color and 16-bit depth. The
+    driver and mode are captured in NV4-QuakeIII-OpenGL-Driver.png
+    and the q3postedfinal settings capture under work/nv4-research.
+    Stencil rendering remains open.
+  * Host profiling on Apple M3 identified wrapped texel fetch and
+    Morton addressing as the largest Quake III renderer costs.
+    The shared software sampler computes the level layout once
+    and reuses row and column offsets across all four bilinear
+    taps. Two-channel interpolation preserves the old per-channel
+    rounding. Differential checks matched 1,866,240 fetch and
+    filter results across all pixel formats and layout types.
+    With the same normal 640x480 timedemo on a guest Pentium II
+    300, a 20-second interval took 162.1 host seconds before
+    and 137.4 after, an 18% increase in host throughput.
+    The optimized run completed 1,260 frames in 40.8 guest
+    seconds (30.9 guest FPS). See NV4-QuakeIII-Optimized-Timedemo.png.
+    The standalone bilinear sampler benchmark took 0.327 s
+    instead of 0.618 s for five million samples (alternating
+    runs, 15 measurements per build). See perf-window.log in
+    work/nv4-research for the before and after guest clock bounds.
+  * The shared software rasterizer decodes the RGB and alpha
+    equations for both class 55h combiner stages once per triangle.
+    Each pixel selects an RGB operand
+    once and uses it for all three channels. Alpha selection, bias,
+    scaling, rounding and saturation retain their previous order.
+    A one-pixel Gfx3D regression covers both stages, alpha broadcast,
+    input inversion, saturation and signed bias.
+    A differential span test matched 262,144 shaded pixels. The
+    two-texture span benchmark fell from 0.589 to 0.515 host seconds
+    for 3.93 million pixels (median of 20 runs per build).
+    Compared with the sampler-only build in the same 640x480 Quake III
+    window, host time fell from 118.6 to 113.4 seconds. Throughput
+    rose 4.6% to 0.176x real time in this run. See span-window.log.
+  * Selecting Race in NFS III switches the 640x480 primary to
+    XRGB8888. The Windows driver selects 42h format 6, pitch 0A00h
+    and GDI class 4Ah source format 3. ROP zero clears the full
+    primary through methods 3FCh/400h/404h. The minimal repro verifies
+    a 2x2 clear and the untouched surrounding VRAM words. The next
+    Windows run advances through the loading screen and renders the
+    Hometown grid (NV4-NFSIII-Hometown-Grid.png). Menu navigation
+    uses One Player, Single Race, then the bottom-row Race button.
+    Before raster status was implemented, a replay with movies
+    disabled reached the menu and waited on a flip notifier. In a 300 ms
+    sample, 15,021 of 15,399 PCs landed in NVDD32 at B00B8635h.
+    The called routine polls the flip records at +1Eh/+2Eh. The
+    second record remains at status 8000h.
+    The movies-disabled trace consumes the last USER PUT
+    (000A06B4h) and continues servicing PCRTC VBlank. NVDD32 binds
+    class 46h VIDEO_LUT_CURSOR_DAC at handle DD008000h on NV4 and
+    programs its notification DMA with handle DD001016h. Methods
+    300h/304h select offset and format for slot 0, and 308h/30Ch
+    select them for slot 1. NVCORE handles these PFIFO software
+    methods. The final consumed flip in that run wrote START=0.
+    Either notifier slot can be left pending.
+    The older movies-enabled trace also stalled mid-race at
+    5.60 seconds with the same pending status and completed PFIFO
+    submission. With raster status implemented, the untraced NVIDIA
+    3.68 DX5 replay advanced past that point. The movies-disabled
+    validation clone reached 1:08.65 at 95 KPH and continued through
+    1:18.26. Steering, the chase camera, mirror, minimap and HUD
+    continued updating.
+    The fresh movies-enabled dd349e20e replay played the intro, then
+    stalled in Single Race setup with the same NVDD32 wait. USER
+    channel 1 DMA GET and PUT both read 0000BCFCh. CACHE1 was empty,
+    PFIFO and PGRAPH interrupt status were clear, and one flip
+    record remained 8000h. NVDD32's flip path submits USER PUT
+    before writing 8000h on the synchronized branch (DLL file offsets
+    E232h–E273h). The diagnostic replay failed in Hometown when VBlank
+    arrived 79 guest CPU cycles after NVCORE wrote START=400000h.
+    The flip record acquired a fresh completion timestamp and then
+    status 8000h. Its timestamp and busy status stayed fixed while
+    VBlank IRQs continued. Processing USER PUT in the MMIO write
+    handler had allowed the flip and VBlank handlers to run before
+    NVDD32 could store the busy marker. The PFIFO service timer
+    introduces a delay between posting PUT and starting DMA.
+    See nfsnotifywatch-plain.log at TSC 59858326057–59860825109.
+    On d06536227, the stock movies-enabled Windows fixture played
+    through the intro, reached Single Race and sustained active
+    rendering through 1:19.18 on Hometown. It reached 85 KPH, took
+    steering input and recovered from an off-track reset. The main
+    view, mirror, HUD and minimap continued updating.
+    See NV4-NFSIII-Hometown-Driving.png and nfspostedfinal-drive-*.png.
+
+  * NV4 hardware classes 53h, 54h and 55h cover surfaces, single-texture
+    and multitexture rendering. Capture actual object binds, texture DMA
+    descriptors and method streams per workload. Track draw completion,
+    color/depth writes and the flip now visible through PCRTC.
+  * For Direct3D, use DxDiag hardware rendering, then NFS III intro, menu
+    and sustained race. Record surface masks and allocated VRAM before
+    interpreting a bad frame. NV3's RGB555 game fix is specific to the
+    NV3 validation fixture and requires an independent NV4 diagnosis.
+    Before posted DMA service, a staged DxDiag run confirmed the
+    hardware rendering prompt, displayed the cube and froze in
+    the same NVDD32 flip wait. A 300 ms sample took 15,520 PCs at
+    B00B8635h. With posted DMA, the same hardware test showed
+    three distinct orientations with all three cube colors visible.
+    DxDiag reported that all Direct3D tests succeeded.
+    See NV4-DxDiag-Cube.png and NV4-DxDiag-Direct3D-Passed.png.
+  * For OpenGL, capture gfxinfo to establish the NVIDIA ICD and hardware
+    context, then run a normal-settings Quake III timedemo through its
+    final FPS line. Record driver-reported renderer, pixel format, actual
+    settings, guest frame count and wall-clock frame time.
+
+Evidence in work/nv4-research: v368-after-ptimer-bootlog.txt, the NVCORE
+binary extracts, v368-ddc-restart.log, v368-fifo-restart.log.zst, the
+NVAGP.INF and NVAML.INF packages, v368-cache-restart.log.zst,
+v368-method-restart.log, v368-ramfc-restart.log, v368-graph-restart.log,
+v368-chroma-restart.log (DxDiag), v368-nfsmanual-restart.log,
+v368-quakegl-restart.log, v368-surfpost-restart.log (DxDiag after
+the DMA bindings), v368-glpost-restart.log (Quake III after the DMA
+bindings), v368-nfsgdi-restart.log (NFS III after rectangle setup),
+v368-quakeformat-restart.log (Quake III after the surface format fix),
+v368-nfstex-restart.log, v368-quakeswz-restart.log,
+v368-nfsblit-restart.log, v368-quakeblit-restart.log,
+v368-nfsgeo-restart.log, v368-quakegeo-restart.log, v368-nfsrect-restart.log,
+v368-nfsdepth-restart.log, v368-quakeupload-restart.log,
+v368-quakey32-restart.log, v368-quakey32x-restart.log,
+v368-quakeclip-restart.log, v368-nfsdraw-restart.log,
+v368-quakedraw-restart.log, v368-quakepresent-restart.log,
+v368-quakemulti-restart.log, v368-nfsrace32-restart.log,
+v368-dxscan-restart.log and the regression logs.
+
+Order of proof
+--------------
+1. Boot the board ROM on AX6BC. Verify PCI identity, mapped ROM, INT 10h,
+   VBE 0101h and banked framebuffer readback with the one-sector smoke test.
+2. Boot a Windows 98 SE clone, install NVIDIA 3.68 and trace normal restart.
+   First Windows pass is a visible responsive desktop with the NVIDIA
+   driver loaded, mode switch and 2D repaint.
+3. Run DirectDraw and the Direct3D hardware tests in DxDiag. Then run NFS
+   III at 640x480 and verify intro, menu and sustained race.
+4. Run Quake III through NVIDIA's OpenGL ICD. Use normal settings. Verify
+   that a timedemo reaches rendered frames and returns an FPS result.
+5. Repeat with 71.84 and measure guest flips separately from wall time.
+
+Sources
+-------
+NVIDIA RIVA TNT Product Overview
+https://vgamuseum.info/images/doc/nvidia/rivatnt_specs.pdf
+NVIDIA Windows 95/98/Me archive and ForceWare 71.84 release notes
+https://www.nvidia.com/ja-jp/drivers/win9x-archive/
+https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf
+https://download.nvidia.com/Windows/71.84/71.84_win9x_international.exe
+Linux RIVA DDC register definitions and legacy nouveau RAMHT/FIFO
+https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/riva/rivafb-i2c.c
+https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/core/ramht.c
+https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/nv04.c
+https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/include/nvhw/class/cl0039.h
+https://android.googlesource.com/kernel/common/+/d3601e56cf64a3f2df6f6380cccb3644274406e2/drivers/gpu/drm/nouveau/core/engine/graph/nv04.c
+NVIDIA Detonator 3.68 archive, AGP build and NVAGP.INF
+https://theretroweb.com/uploads/drivers/nvidia368-687402bb43245940026193.zip
+Creative factory update package, MAME ROM digest and photographed CT6710
+https://apajalista.net/id?id=77013
+https://raw.githubusercontent.com/mamedev/mame/master/src/devices/bus/pci/rivatnt.cpp
+https://vgamuseum.ru/gpu/nvidia/creative-labs-ct6710-nvidia-riva-tnt/
+Creative ROM bytes and independent PCem TNT register implementation
+https://raw.githubusercontent.com/Abdess/retrobios/main/bios/PC/PCem/roms/rivatnt.bin
+https://github.com/libretro/libretro-pcem/blob/e07923e902dc/src/vid_nv_rivatnt.c
+ASUS board documentation and ROM bytes
+https://dlcdnet.asus.com/pub/ASUS/vga/agp/v3400/v3400tnt-102.pdf
+https://theretroweb.com/expansioncard/bios/v3400tnt-67d5650f2167c560578763-683ccc140bbf0896393319.rom
+https://github.com/bochs-emu/Bochs/discussions/640
+Envytools NV4 reverse-engineering sources, f102b82381f3f11cee113d16374c87091db039d9
+https://envytools.readthedocs.io/en/latest/hw/mmio.html
+https://envytools.readthedocs.io/en/latest/hw/bus/bars.html
+https://envytools.readthedocs.io/en/latest/hw/bus/pci.html
+https://envytools.readthedocs.io/en/latest/hw/bus/ptimer.html
+https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html
+https://envytools.readthedocs.io/en/latest/hw/memory/nv4-dmaobj.html
+https://github.com/envytools/envytools/blob/f102b82381f3f11cee113d16374c87091db039d9/hwtest/pgraph.cc
+Nouveau NV4 CRTC start and mode programming
+https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/hw.h
+https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/crtc.c
+Nouveau class 46h image methods and notifier binding
+https://chromium.googlesource.com/chromiumos/third_party/drm/+/ee746a83cecd99d4c380fbc5d391399a6d9fde9e/libdrm/nouveau/nouveau_class.h#787
