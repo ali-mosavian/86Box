@@ -1,0 +1,367 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: draws batched for worker threads.
+ *
+ *          A draw goes into the batch with a copy of its state. When the
+ *          batch is flushed, every worker walks the whole batch in the
+ *          order it came and draws only its own rows, row y belonging to
+ *          worker y % workers. A row's pixels do not depend on the other
+ *          rows, so no two workers write the same bytes, no pixel needs a
+ *          lock, and every pixel sees the writes it would see drawn one
+ *          triangle at a time: the output is the same.
+ *
+ *          That holds only while no draw reads bytes another worker
+ *          writes. A draw whose textures overlap bytes the batch wrote,
+ *          or that writes bytes the batch's textures cover, waits for the
+ *          batch to be drawn first; so does a draw to other buffers,
+ *          whose rows could lie in the bytes of the batch's rows. Bytes
+ *          are tracked as one range for the colour buffer, one for the
+ *          depth buffer and one for the textures, each a whole number of
+ *          the rows a draw can reach.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <86box/thread.h>
+#include "gfx3d_internal.h"
+
+#define BATCH_MAX_WORKERS 16
+#define BATCH_MAX_DRAWS   8192 /* drawn when full, to bound the time a synchronize waits */
+
+typedef struct range_t {
+    uint64_t lo; /* empty when lo >= hi */
+    uint64_t hi;
+} range_t;
+
+/* A state as it was drawn with, its palettes copied: the caller may change them before the batch is drawn. */
+typedef struct stored_state_t {
+    gfx3d_state_t state;
+    uint32_t      palette[GFX3D_MAX_TEXTURES][256];
+} stored_state_t;
+
+typedef struct batch_draw_t {
+    uint32_t       state; /* index into the batch's states */
+    float          pixel_center;
+    gfx3d_vertex_t v[3];
+} batch_draw_t;
+
+typedef struct worker_t {
+    gfx3d_batch_t *batch;
+    unsigned int   row;
+    thread_t      *thread;
+    event_t       *wake; /* a batch is ready, or the batch is closing */
+    event_t       *done; /* this worker drew the batch */
+} worker_t;
+
+struct gfx3d_batch_t {
+    gfx3d_memory_t mem;
+    unsigned int   workers;
+    int            running; /* cleared to stop the workers */
+
+    batch_draw_t *draws;
+    uint32_t      draw_count;
+
+    stored_state_t *states;
+    uint32_t        state_count;
+    uint32_t        state_cap;
+
+    /* the buffers the batch draws to, and the bytes it wrote and sampled */
+    gfx3d_buffer_t color_buffer;
+    gfx3d_format_t color_format;
+    int            depth_valid;
+    gfx3d_buffer_t depth_buffer;
+    unsigned int   depth_bits;
+    range_t        color_written;
+    range_t        depth_written;
+    range_t        sampled;
+
+    worker_t worker[BATCH_MAX_WORKERS];
+};
+
+static int
+overlap(const range_t *a, const range_t *b)
+{
+    return (a->lo < a->hi) && (b->lo < b->hi) && (a->lo < b->hi) && (b->lo < a->hi);
+}
+
+static void
+widen(range_t *r, const range_t *by)
+{
+    if (by->lo >= by->hi)
+        return;
+    if (r->lo >= r->hi) {
+        *r = *by;
+        return;
+    }
+    if (by->lo < r->lo)
+        r->lo = by->lo;
+    if (by->hi > r->hi)
+        r->hi = by->hi;
+}
+
+/* The bytes of rows y0 to y1 of a buffer: whole rows, or whole rows of tiles. */
+static range_t
+rows_range(const gfx3d_buffer_t *b, int y0, int y1)
+{
+    range_t r = { 0, 0 };
+
+    if (y0 > y1)
+        return r;
+    if (b->log2_tile_height) {
+        y0 >>= b->log2_tile_height;
+        y1 >>= b->log2_tile_height;
+    }
+    r.lo = b->offset + (uint64_t) (uint32_t) y0 * b->pitch;
+    r.hi = b->offset + ((uint64_t) (uint32_t) y1 + 1) * b->pitch;
+    return r;
+}
+
+/* The bytes a texture's levels span, or nothing when its texels are in other memory. */
+static range_t
+texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
+{
+    const unsigned int levels = tex->levels ? tex->levels : 1;
+    const unsigned int bpt    = gfx3d_bytes_per_pixel(tex->format) ? gfx3d_bytes_per_pixel(tex->format) : 1;
+    range_t            r      = { 0, 0 };
+
+    if (tex->memory && (tex->memory->base != mem->base))
+        return r;
+    for (unsigned int l = 0; (l < levels) && (l < GFX3D_MAX_LEVELS); l++) {
+        const uint32_t w     = 1u << ((tex->log2_width > l) ? (tex->log2_width - l) : 0);
+        const uint32_t h     = 1u << ((tex->log2_height > l) ? (tex->log2_height - l) : 0);
+        const uint32_t pitch = (tex->level_pitch[l] && !tex->layout) ? tex->level_pitch[l] : w;
+        const range_t  level = { tex->level_offset[l], (uint64_t) tex->level_offset[l] + (uint64_t) pitch * h * bpt };
+
+        widen(&r, &level);
+    }
+    return r;
+}
+
+static void
+batch_run(gfx3d_batch_t *b, unsigned int row)
+{
+    for (uint32_t i = 0; i < b->draw_count; i++) {
+        const batch_draw_t *d = &b->draws[i];
+
+        gfx3d_draw_triangle_rows(&b->mem, &b->states[d->state].state, &d->v[0], &d->v[1], &d->v[2], d->pixel_center,
+                                 row, b->workers);
+    }
+}
+
+static void
+worker_thread(void *priv)
+{
+    worker_t      *w = (worker_t *) priv;
+    gfx3d_batch_t *b = w->batch;
+
+    for (;;) {
+        thread_wait_event(w->wake, -1);
+        thread_reset_event(w->wake);
+        if (!b->running)
+            break;
+        batch_run(b, w->row);
+        thread_set_event(w->done);
+    }
+}
+
+void
+gfx3d_batch_flush(gfx3d_batch_t *b)
+{
+    if (b->draw_count) {
+        for (unsigned int i = 0; i < b->workers; i++)
+            thread_set_event(b->worker[i].wake);
+        for (unsigned int i = 0; i < b->workers; i++) {
+            thread_wait_event(b->worker[i].done, -1);
+            thread_reset_event(b->worker[i].done);
+        }
+    }
+    b->draw_count  = 0;
+    b->state_count = 0;
+    b->depth_valid = 0;
+    memset(&b->color_written, 0, sizeof(b->color_written));
+    memset(&b->depth_written, 0, sizeof(b->depth_written));
+    memset(&b->sampled, 0, sizeof(b->sampled));
+}
+
+unsigned int
+gfx3d_batch_pending(const gfx3d_batch_t *b)
+{
+    return b->draw_count;
+}
+
+/* The state as stored: st with its palettes in the stored copy's. Equal byte for byte means the same draw state. */
+static int
+same_state(const stored_state_t *s, const gfx3d_state_t *st)
+{
+    gfx3d_state_t probe = *st;
+
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (st->texture[i].palette) {
+            if (memcmp(s->palette[i], st->texture[i].palette, sizeof(s->palette[i])))
+                return 0;
+            probe.texture[i].palette = s->palette[i];
+        }
+    return !memcmp(&s->state, &probe, sizeof(probe));
+}
+
+/* The index of the state in the batch: the last one when it is the same, else a new copy. */
+static int
+intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, uint32_t *index)
+{
+    stored_state_t *s;
+
+    if (b->state_count && same_state(&b->states[b->state_count - 1], st)) {
+        *index = b->state_count - 1;
+        return 1;
+    }
+    if (b->state_count == b->state_cap) {
+        const uint32_t  cap = b->state_cap ? (b->state_cap * 2) : 16;
+        stored_state_t *n   = (stored_state_t *) realloc(b->states, cap * sizeof(*n));
+
+        if (!n)
+            return 0;
+        b->states    = n;
+        b->state_cap = cap;
+    }
+    s        = &b->states[b->state_count];
+    s->state = *st;
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (st->texture[i].palette) {
+            memcpy(s->palette[i], st->texture[i].palette, sizeof(s->palette[i]));
+            s->state.texture[i].palette = s->palette[i];
+        }
+    *index = b->state_count++;
+    return 1;
+}
+
+static int
+same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return !memcmp(a, b, sizeof(*a));
+}
+
+void
+gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                 const gfx3d_vertex_t *v2, float pixel_center)
+{
+    const int     uses_depth = st->depth_test || st->depth_write;
+    const float   ymin       = fminf(v0->y, fminf(v1->y, v2->y));
+    const float   ymax       = fmaxf(v0->y, fmaxf(v1->y, v2->y));
+    int           y0;
+    int           y1;
+    range_t       color;
+    range_t       depth   = { 0, 0 };
+    range_t       sampled = { 0, 0 };
+    uint32_t      index;
+    batch_draw_t *d;
+
+    if (!(ymin <= ymax) || !isfinite(ymin) || !isfinite(ymax))
+        return; /* draws nothing, as gfx3d_draw_triangle */
+    /* every row the walk can reach, one more each way */
+    y0    = (ymin - 1.0f > (float) st->clip_top) ? (int) floorf(ymin) - 1 : st->clip_top;
+    y1    = (ymax + 1.0f < (float) (st->clip_bottom - 1)) ? (int) ceilf(ymax) + 1 : (st->clip_bottom - 1);
+    color = rows_range(&st->color_buffer, y0, y1);
+    if (uses_depth)
+        depth = rows_range(&st->depth_buffer, y0, y1);
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
+        const range_t t = texture_range(&b->mem, &st->texture[i]);
+
+        widen(&sampled, &t);
+    }
+
+    if (b->draw_count
+        && (!same_buffer(&b->color_buffer, &st->color_buffer) || (b->color_format != st->color_format)
+            || (uses_depth && b->depth_valid
+                && (!same_buffer(&b->depth_buffer, &st->depth_buffer) || (b->depth_bits != st->depth_bits)))
+            || overlap(&sampled, &b->color_written) || overlap(&sampled, &b->depth_written)
+            || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled) || (b->draw_count == BATCH_MAX_DRAWS)))
+        gfx3d_batch_flush(b);
+
+    /* a draw whose own buffers share bytes would have two workers write them: drawn on the caller's thread */
+    if (overlap(&color, &depth) || overlap(&sampled, &color) || overlap(&sampled, &depth)
+        || !intern_state(b, st, &index)) {
+        gfx3d_batch_flush(b);
+        gfx3d_draw_triangle(&b->mem, st, v0, v1, v2, pixel_center);
+        return;
+    }
+
+    if (!b->draw_count) {
+        b->color_buffer = st->color_buffer;
+        b->color_format = st->color_format;
+    }
+    if (uses_depth && !b->depth_valid) {
+        b->depth_valid  = 1;
+        b->depth_buffer = st->depth_buffer;
+        b->depth_bits   = st->depth_bits;
+    }
+    widen(&b->color_written, &color);
+    if (st->depth_write)
+        widen(&b->depth_written, &depth);
+    widen(&b->sampled, &sampled);
+
+    d               = &b->draws[b->draw_count++];
+    d->state        = index;
+    d->pixel_center = pixel_center;
+    d->v[0]         = *v0;
+    d->v[1]         = *v1;
+    d->v[2]         = *v2;
+}
+
+gfx3d_batch_t *
+gfx3d_batch_create(const gfx3d_memory_t *mem, int threads)
+{
+    gfx3d_batch_t *b;
+
+    if (threads < 2)
+        return NULL;
+    b = (gfx3d_batch_t *) calloc(1, sizeof(gfx3d_batch_t));
+    if (!b)
+        return NULL;
+    b->mem     = *mem;
+    b->workers = (threads > BATCH_MAX_WORKERS) ? BATCH_MAX_WORKERS : (unsigned int) threads;
+    b->draws   = (batch_draw_t *) malloc(BATCH_MAX_DRAWS * sizeof(batch_draw_t));
+    if (!b->draws) {
+        free(b);
+        return NULL;
+    }
+    b->running = 1;
+    for (unsigned int i = 0; i < b->workers; i++) {
+        worker_t *w = &b->worker[i];
+
+        w->batch  = b;
+        w->row    = i;
+        w->wake   = thread_create_event();
+        w->done   = thread_create_event();
+        w->thread = thread_create_named(worker_thread, w, "gfx3d_raster");
+    }
+    return b;
+}
+
+void
+gfx3d_batch_close(gfx3d_batch_t *b)
+{
+    if (!b)
+        return;
+    gfx3d_batch_flush(b);
+    b->running = 0;
+    for (unsigned int i = 0; i < b->workers; i++) {
+        thread_set_event(b->worker[i].wake);
+        thread_wait(b->worker[i].thread);
+        thread_destroy_event(b->worker[i].wake);
+        thread_destroy_event(b->worker[i].done);
+    }
+    free(b->states);
+    free(b->draws);
+    free(b);
+}

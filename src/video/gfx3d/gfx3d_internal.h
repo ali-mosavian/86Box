@@ -35,6 +35,7 @@ typedef struct gfx3d_backend_ops_t {
     int (*fill)(void *priv, const gfx3d_fill_t *fill);                     /* NULL: the caller fills */
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
+    void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
 } gfx3d_backend_ops_t;
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
@@ -51,6 +52,27 @@ extern const gfx3d_backend_ops_t gfx3d_metal_ops;
 #    define GFX3D_VULKAN_OPS NULL
 #    define GFX3D_METAL_OPS  NULL
 #endif
+
+/* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row. A row's pixels do not depend on the rows
+   drawn before it, so the rows' owners together draw what one caller does. */
+extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
+                                             const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                                             const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
+                                             unsigned int rows);
+
+/* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
+   A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
+   other buffers) waits for the batch first. */
+typedef struct gfx3d_batch_t gfx3d_batch_t;
+
+/* NULL when threads < 2 or the host cannot start them. */
+extern gfx3d_batch_t *gfx3d_batch_create(const gfx3d_memory_t *mem, int threads);
+extern void           gfx3d_batch_close(gfx3d_batch_t *batch);
+extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
+/* Draws the batch into video memory and empties it. */
+extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
+extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
 
 /* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
 extern const uint8_t gfx3d_bayer4[4][4];
