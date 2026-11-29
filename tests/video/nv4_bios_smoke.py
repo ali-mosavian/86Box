@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"v': "PFIFO exposes the fetched pushbuffer DMA context",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
@@ -230,6 +231,7 @@ def main():
     probes.add_argument("--graph-context", action="store_true", help="Run the PGRAPH context switch and bind regression")
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
     probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
+    probes.add_argument("--fifo-dma-context", action="store_true", help="Check the fetched PFIFO DMA context")
     probes.add_argument("--fifo-post", action="store_true", help="Verify that USER PUT posts DMA work asynchronously")
     probes.add_argument("--fifo-noninc", action="store_true", help="Verify NV10 non-increasing DMA packet submission")
     probes.add_argument("--fifo-ref", action="store_true", help="Verify NV10 FIFO reference marker retirement")
@@ -463,7 +465,7 @@ def main():
                 defines.append("-DTEST_SURFACE2D=1")
         elif args.ramfc:
             defines = ["-DTEST_RAMFC=1"]
-        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref:
+        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref or args.fifo_dma_context:
             defines = ["-DTEST_FIFO=1"]
             if args.fifo_adjust:
                 defines.append("-DTEST_FIFO_ADJUST=1")
@@ -471,6 +473,8 @@ def main():
                 defines.append("-DTEST_FIFO_NONINC=1")
             elif args.fifo_ref:
                 defines.append("-DTEST_FIFO_REF=1")
+            elif args.fifo_dma_context:
+                defines.append("-DTEST_FIFO_DMA_CONTEXT=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
         elif args.pfb_tile:
@@ -736,6 +740,8 @@ fdd_02_type = none
             print("PASS: PGRAPH requests a context switch and binds the pending RAMIN object")
         elif args.ramfc:
             print("PASS: USER PUT schedules an inactive RAMFC channel and advances GET")
+        elif args.fifo_dma_context:
+            print("PASS: PFIFO reports a fetched DMA context and invalidates it when the instance changes")
         elif args.fifo_adjust:
             print("PASS: PFIFO fetches from the DMA object adjustment")
         elif args.fifo_noninc:

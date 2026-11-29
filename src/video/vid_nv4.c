@@ -34,6 +34,7 @@
 #define NV4_PFIFO_CACHE_ERROR 1u
 #define NV4_PFIFO_DMA_ERROR 0x1000u
 #define NV4_PFIFO_DMA_PTE 0x10000u
+#define NV4_PFIFO_DMA_CTL_VALID 0x80000000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
 #define NV4_PFIFO_DMA_POST_DELAY (2 * TIMER_USEC)
 #define NV4_PGRAPH_ENABLE 0x1000u
@@ -79,6 +80,7 @@ typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
+    uint32_t dma_limit;
     uint32_t put, get, ref;
     unsigned channel_mask;
     struct {
@@ -2559,10 +2561,15 @@ nv4_fifo_pump(nv4_t *d)
     const uint32_t limit = nv4_ramin_readl(d, instance + 4);
     const unsigned target = (flags >> 16) & 3;
     const uint32_t adjust = flags >> 20;
+    if ((target != 2 && target != 3) || !(flags & 0x1000)) {
+        nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+        return;
+    }
+    fifo->dma_ctl = NV4_PFIFO_DMA_CTL_VALID | (flags & 0x33000u) | (adjust & 0xffcu);
+    fifo->dma_limit = limit;
     for (unsigned budget = 0; budget < 8192 && fifo->dma_get != fifo->dma_put; ++budget) {
         const uint32_t get = fifo->dma_get;
-        if ((get & 3) || get > limit || limit - get < 3 || get > UINT32_MAX - adjust ||
-            (target != 2 && target != 3) || !(flags & 0x1000)) {
+        if ((get & 3) || get > limit || limit - get < 3 || get > UINT32_MAX - adjust) {
             nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
             return;
         }
@@ -2641,6 +2648,7 @@ nv4_fifo_switch(nv4_t *d, unsigned channel)
     if (nv10)
         fifo->ref = nv4_ramin_readl(d, next + 8);
     fifo->dma_instance = nv4_ramin_readl(d, next + 8 + offset) & 0xffff;
+    fifo->dma_ctl &= ~NV4_PFIFO_DMA_CTL_VALID;
     fifo->dma_state = nv4_ramin_readl(d, next + 0xc + offset);
     fifo->dma_fetch = nv4_ramin_readl(d, next + 0x10 + offset);
     fifo->engines = nv4_ramin_readl(d, next + 0x14 + offset);
@@ -2764,6 +2772,7 @@ nv4_fifo_read(nv4_t *d, uint32_t addr)
         case 0x3228: return fifo->dma_state;
         case 0x322c: return fifo->dma_instance;
         case 0x3230: return fifo->dma_ctl;
+        case 0x3234: return fifo->dma_limit;
         case 0x3240: return fifo->dma_put;
         case 0x3244: return fifo->dma_get;
         case 0x3248: return fifo->ref;
@@ -2795,8 +2804,13 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x3220: fifo->dma_push = value & 0x1001; break;
         case 0x3224: fifo->dma_fetch = value & 0xfe0f8; break;
         case 0x3228: fifo->dma_state = value & (d->board->chipset >= 0x10 ? 0xfffcfffd : 0xfffcfffc); break;
-        case 0x322c: fifo->dma_instance = value & 0xffff; break;
+        case 0x322c:
+            if (fifo->dma_instance != (value & 0xffff))
+                fifo->dma_ctl &= ~NV4_PFIFO_DMA_CTL_VALID;
+            fifo->dma_instance = value & 0xffff;
+            break;
         case 0x3230: fifo->dma_ctl = value; break;
+        case 0x3234: fifo->dma_limit = value; break;
         case 0x3240: fifo->dma_put = value & ~3u; break;
         case 0x3244: fifo->dma_get = value & ~3u; break;
         case 0x3248:

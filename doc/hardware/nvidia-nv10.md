@@ -234,6 +234,15 @@ completion field last. The focused notifier probe freezes PTIMER,
 submits Notify and Nop through PCI DMA, and compares both words.
 [Envytools PGRAPH notifier format](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html#notifiers)
 
+With PTIMER running, a ForceWare restart reached an NVCORE wait with
+CACHE1 GET and PUT both `20h`. NVCORE polls bit 31 of DMA_CTL at
+`3230h` before checking CACHE1 status. The emulator now publishes
+VALID, target, page-table flags, adjustment and DMA_LIMIT when the
+pusher fetches the descriptor. A new instance or channel selection
+invalidates the old context. The regression retires a one-word
+pushbuffer and reads back the context before changing the instance.
+[Envytools PFIFO register definitions](https://github.com/envytools/envytools/blob/f102b823/rnndb/fifo/nv4_pfifo.xml)
+
 ### Driver setup after the desktop
 
 | Guest workload | Observed command sequence |

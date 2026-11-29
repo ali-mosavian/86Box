@@ -98,7 +98,9 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_NOTIFY_TIMESTAMP
+%ifdef TEST_FIFO_DMA_CONTEXT
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_NOTIFY_TIMESTAMP
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PTIMER_ALARM
 %define EXTENDED_CHECKPOINT 1
@@ -500,7 +502,22 @@ test_ramin:
 
 %ifdef TEST_FIFO
 test_fifo:
-%ifdef TEST_FIFO_NONINC
+%ifdef TEST_FIFO_DMA_CONTEXT
+    checkpoint 0x22, 'v'
+    call flat_pci_bars
+    mov dword [0x9000], 0
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x3230], 0
+    submit_dma 4
+    test dword [fs:esi+0x3230], 0x80000000
+    jz fail
+    cmp dword [fs:esi+0x3234], 0x0fff
+    jne fail
+    mov dword [fs:esi+0x322c], 0
+    test dword [fs:esi+0x3230], 0x80000000
+    jnz fail
+%elifdef TEST_FIFO_NONINC
     checkpoint ']'
     call flat_pci_bars
     mov dword [0x9000], 0x40080300
