@@ -78,8 +78,6 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
-#define MAXX_ROM_PATH "roms/video/ati_rage128/FuryMAXX_zerostate.VBI"
-
 /* PCI subsystem ids. A chip loads its subsystem vendor and id from ROM
    bytes 0x70-0x73 after PCI reset and, with no ROM, defaults them to
    1002h and its own device id (GCS: ROM Based Straps, p. 4-35 / PDF 83).
@@ -497,7 +495,7 @@ maxx_init(const device_t *info)
     const rage128_chip_cfg_t cfg_a = {
         .vga_disabled = 0,
         .subsys_strap = 0,
-        .rom_path     = MAXX_ROM_PATH,
+        .rom_path     = rage128_boards[RAGE128_BOARD_FURY_MAXX].rom_path,
         .cap_tag      = "A",
     };
     /* Modeled with one flash, wired to chip A. Chip B advertises no
@@ -573,7 +571,7 @@ maxx_close(void *priv)
 static int
 maxx_available(void)
 {
-    return rom_present(MAXX_ROM_PATH);
+    return rom_present(rage128_boards[RAGE128_BOARD_FURY_MAXX].rom_path);
 }
 
 static void
@@ -597,7 +595,7 @@ const device_t ati_rage128_maxx_device = {
     .name          = "ATI Rage Fury MAXX AGP",
     .internal_name = "ati_rage128_maxx",
     .flags         = DEVICE_AGP,
-    .local         = 0,
+    .local         = RAGE128_BOARD_FURY_MAXX,
     .init          = maxx_init,
     .close         = maxx_close,
     .reset         = maxx_reset,

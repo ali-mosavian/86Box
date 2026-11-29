@@ -131,6 +131,7 @@
    Rage128progl_zerostate.VBI @c000:01be). */
 #define RAGE128_ROM_PATH_AGP "roms/video/ati_rage128/Rage128progl_zerostate.VBI"
 #define RAGE128_ROM_PATH_PCI "roms/video/ati_rage128/Rage128gl_xpert128pci_zerostate.VBI"
+#define RAGE128_ROM_PATH_MAXX "roms/video/ati_rage128/FuryMAXX_zerostate.VBI"
 #define RAGE128_ROM_SIZE 0x00010000 /* 64 KB window; image padded with 0xff */
 
 /* Reference oscillator (XTALIN) frequency, per board, from the PLL

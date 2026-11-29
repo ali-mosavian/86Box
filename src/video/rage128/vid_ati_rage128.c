@@ -1069,10 +1069,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                its ASIC table lists (RE: ati2vxaa.vxd @7fc4); the reasoning
                for each value is next to RAGE128_CFG_ATI_REV_PF in
                vid_ati_rage128_regs.h. */
-            return (dev->config_cntl & ~0x000f0000)
-                | (dev->pci_device_id == RAGE128_PCI_DEVICE_RE
-                       ? RAGE128_CFG_ATI_REV_RE
-                       : RAGE128_CFG_ATI_REV_PF);
+            return (dev->config_cntl & ~0x000f0000) | dev->chip->cfg_ati_rev;
         case RAGE128_CONFIG_APER_0_BASE:
             /* Software is told to find the linear apertures through these
                registers (RRG: Description of Mapped Memory Apertures,
@@ -2750,27 +2747,52 @@ rage128_reset(void *priv)
     rage128_vga_decode_update(dev);
 }
 
+/* The chips the boards carry. CFG_ATI_REV_ID is next to its constant in
+   vid_ati_rage128_regs.h. Only the PF has a TMDS transmitter and its flat
+   panel registers among these: the RRG gives "TMDS" for PF and PR
+   (RRG: DEVICE_ID, p. 3-2 / PDF 20), and lists the
+   FP_* and TMDS_* registers among those the Pro added to the VR/GL's
+   (RRG: Revision History, pp. B-1-B-2 / PDF 315-316). */
+enum {
+    RAGE128_CHIP_RE = 0, /* Rage 128 GL, PCI */
+    RAGE128_CHIP_PF      /* Rage 128 Pro GL, AGP 4x, TMDS */
+};
+static const rage128_chip_t rage128_chips[] = {
+    [RAGE128_CHIP_RE] = { RAGE128_PCI_DEVICE_RE, RAGE128_CFG_ATI_REV_RE, 0                 },
+    [RAGE128_CHIP_PF] = { RAGE128_PCI_DEVICE_PF, RAGE128_CFG_ATI_REV_PF, RAGE128_FEAT_TMDS },
+};
+
+/* The boards, by device_t.local. The reference oscillator comes from
+   each BIOS image's PLL block (see RAGE128_REF_FREQ_AGP_HZ). The MAXX
+   image has not been read for it; its chips are taken to share the
+   Rage Fury Pro's 27 MHz. */
+/* clang-format off */
+const rage128_board_t rage128_boards[] = {
+    [RAGE128_BOARD_FURY_PRO]     = { &rage128_chips[RAGE128_CHIP_PF], RAGE128_ROM_PATH_AGP,  RAGE128_REF_FREQ_AGP_HZ },
+    [RAGE128_BOARD_XPERT128_PCI] = { &rage128_chips[RAGE128_CHIP_RE], RAGE128_ROM_PATH_PCI,  RAGE128_REF_FREQ_PCI_HZ },
+    [RAGE128_BOARD_FURY_MAXX]    = { &rage128_chips[RAGE128_CHIP_PF], RAGE128_ROM_PATH_MAXX, RAGE128_REF_FREQ_AGP_HZ },
+};
+/* clang-format on */
+
 /* Create one chip. With cfg NULL it is a single-chip board whose straps
    come from the device flags and instance number; a multi-chip board
    passes each chip's straps in cfg (vid_ati_rage128_maxx.c). */
 rage128_t *
 rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
 {
-    rage128_t  *dev  = calloc(1, sizeof(rage128_t));
-    svga_t     *svga = &dev->svga;
-    const char *log  = getenv("RAGE128_LOG");
+    rage128_t             *dev  = calloc(1, sizeof(rage128_t));
+    svga_t                *svga = &dev->svga;
+    const char            *log  = getenv("RAGE128_LOG");
+    const rage128_board_t *board;
 
     if (log && log[0])
         rage128_do_log = strcmp(log, "0") != 0;
 
-    dev->is_agp = !!(info->flags & DEVICE_AGP);
-    if (dev->is_agp) {
-        dev->pci_device_id = RAGE128_PCI_DEVICE_PF;
-        dev->ref_freq_hz   = RAGE128_REF_FREQ_AGP_HZ;
-    } else {
-        dev->pci_device_id = RAGE128_PCI_DEVICE_RE;
-        dev->ref_freq_hz   = RAGE128_REF_FREQ_PCI_HZ;
-    }
+    board              = &rage128_boards[info->local];
+    dev->is_agp        = !!(info->flags & DEVICE_AGP);
+    dev->chip          = board->chip;
+    dev->pci_device_id = board->chip->device_id;
+    dev->ref_freq_hz   = board->ref_freq_hz;
 
     /* A board installed as a secondary video card (86Box adds video
        cards as instance 1, 2 and so on) is strapped vga_disable, so it is
@@ -2938,7 +2960,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
        BAR at all. */
     if (dev->has_bios_rom) {
         rom_init(&dev->bios_rom,
-                 cfg ? cfg->rom_path : (dev->is_agp ? RAGE128_ROM_PATH_AGP : RAGE128_ROM_PATH_PCI),
+                 cfg ? cfg->rom_path : board->rom_path,
                  0xc0000, RAGE128_ROM_SIZE, RAGE128_ROM_SIZE - 1, 0, MEM_MAPPING_EXTERNAL);
         mem_mapping_disable(&dev->bios_rom.mapping);
     }
@@ -3013,13 +3035,13 @@ rage128_close(void *priv)
 static int
 rage128_available(void)
 {
-    return rom_present(RAGE128_ROM_PATH_AGP);
+    return rom_present(rage128_boards[RAGE128_BOARD_FURY_PRO].rom_path);
 }
 
 static int
 rage128_pci_available(void)
 {
-    return rom_present(RAGE128_ROM_PATH_PCI);
+    return rom_present(rage128_boards[RAGE128_BOARD_XPERT128_PCI].rom_path);
 }
 
 void
@@ -3126,7 +3148,7 @@ const device_t ati_rage128_pro_device = {
     .name          = "ATI Rage 128 Pro (Fury Pro)",
     .internal_name = "ati_rage128_pro",
     .flags         = DEVICE_AGP,
-    .local         = 0,
+    .local         = RAGE128_BOARD_FURY_PRO,
     .init          = rage128_init,
     .close         = rage128_close,
     .reset         = rage128_reset,
@@ -3145,7 +3167,7 @@ const device_t ati_xpert128_pci_device = {
     .name          = "ATI Rage 128 GL PCI (Xpert 128)",
     .internal_name = "ati_xpert128_pci",
     .flags         = DEVICE_PCI,
-    .local         = 0,
+    .local         = RAGE128_BOARD_XPERT128_PCI,
     .init          = rage128_init,
     .close         = rage128_close,
     .reset         = rage128_reset,
