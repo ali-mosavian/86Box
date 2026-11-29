@@ -41,5 +41,6 @@ gfx3d_state_reset(gfx3d_state_t *state)
     state->alpha_func       = GFX3D_CMP_ALWAYS;
     state->blend_src        = GFX3D_BLEND_ONE;
     state->blend_dst        = GFX3D_BLEND_ZERO;
-    gfx3d_texture_reset(&state->texture);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        gfx3d_texture_reset(&state->texture[i]);
 }

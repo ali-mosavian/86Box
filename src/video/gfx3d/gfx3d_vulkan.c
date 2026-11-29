@@ -1161,9 +1161,9 @@ texture_spans(const gfx3d_texture_t *tex, span_t *spans)
 static unsigned int
 drawn_texels(const vulkan_t *v, const gfx3d_state_t *st, span_t *spans)
 {
-    if (!st->textured || (texel_memory(v, &st->texture)->base != v->mem.base))
+    if (!st->textures || (texel_memory(v, &st->texture[0])->base != v->mem.base))
         return 0;
-    return texture_spans(&st->texture, spans);
+    return texture_spans(&st->texture[0], spans);
 }
 
 static int
@@ -1849,7 +1849,7 @@ framebuffer_for(vulkan_t *v, const surface_t *color, const surface_t *depth)
 static void
 fill_draw(const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
 {
-    const gfx3d_texture_t *tex = &st->texture;
+    const gfx3d_texture_t *tex = &st->texture[0];
     alpha_write_t          alpha;
     unsigned int           rbits = 8, gbits = 8, bbits = 8;
     const int              reduce = gfx3d_dither_bits(st->color_format, &rbits, &gbits, &bbits);
@@ -2056,7 +2056,7 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
     clip.bottom = st->clip_bottom;
     if (rect_empty(&clip))
         return PATH_NOTHING;
-    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha))
+    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || (st->textures > 1))
         return PATH_CPU;
 
     /* a draw that reads what it writes, or writes colour and depth to the same bytes, only works pixel by pixel */
@@ -2090,8 +2090,8 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
         synchronize_all(v, 1);
         return PATH_CPU;
     }
-    if (st->textured) {
-        texture = acquire_texture(v, &st->texture);
+    if (st->textures) {
+        texture = acquire_texture(v, &st->texture[0]);
         if (!texture)
             return PATH_CPU;
     }
@@ -2103,7 +2103,7 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
         setup.depth->dirty = 1;
     setup.color_span = cspan;
     setup.depth_span = dspan;
-    set_texture(&setup, texture, &st->texture);
+    set_texture(&setup, texture, &st->texture[0]);
     v->live  = 1;
     v->batch = 1;
     v->setup = setup;
@@ -2117,9 +2117,9 @@ static int
 same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
 {
     const size_t           before = offsetof(gfx3d_state_t, texture);
-    const size_t           after  = before + sizeof(gfx3d_texture_t);
-    const gfx3d_texture_t *ta     = &a->texture;
-    const gfx3d_texture_t *tb     = &b->texture;
+    const size_t           after  = before + sizeof(a->texture);
+    const gfx3d_texture_t *ta     = &a->texture[0];
+    const gfx3d_texture_t *tb     = &b->texture[0];
 
     return !memcmp(a, b, before) && !memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after)
         && (ta->wrap_s == tb->wrap_s) && (ta->wrap_t == tb->wrap_t) && (ta->mag_filter == tb->mag_filter)
@@ -2137,10 +2137,10 @@ join(vulkan_t *v, const gfx3d_state_t *st)
 
     if (spans_overlap(texels, n, &v->setup.color_span) || spans_overlap(texels, n, &v->setup.depth_span) || stale(v, texels, n))
         return 0;
-    t = acquire_texture(v, &st->texture);
+    t = acquire_texture(v, &st->texture[0]);
     if (!t || !v->batch || (t->page != v->setup.texture->page))
         return 0;
-    set_texture(&v->setup, t, &st->texture);
+    set_texture(&v->setup, t, &st->texture[0]);
     memcpy(&v->batch_state, st, sizeof(gfx3d_state_t));
     return 1;
 }
@@ -2149,13 +2149,13 @@ join(vulkan_t *v, const gfx3d_state_t *st)
 static int
 continues_batch(vulkan_t *v, const gfx3d_state_t *st)
 {
-    const gfx3d_texture_t *tex = &st->texture;
+    const gfx3d_texture_t *tex = &st->texture[0];
 
     if (!v->batch || !same_but_texture(st, &v->batch_state))
         return 0;
-    if (!st->textured)
+    if (!st->textures)
         return 1;
-    if (!memcmp(tex, &v->batch_state.texture, sizeof(gfx3d_texture_t))
+    if (!memcmp(tex, &v->batch_state.texture[0], sizeof(gfx3d_texture_t))
         && (!paletted(tex) || !memcmp(v->setup.texture->palette, tex->palette, sizeof(v->setup.texture->palette))))
         return 1;
     return join(v, st);
@@ -2175,7 +2175,7 @@ append(vulkan_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertic
         out[0]  = vertices[i]->x + shift;
         out[1]  = vertices[i]->y + shift;
         out[2]  = a->z;
-        out[3]  = st->perspective ? a->w : 1.0f;
+        out[3]  = st->perspective ? a->tex[0].w : 1.0f;
         out[4]  = c->r;
         out[5]  = c->g;
         out[6]  = c->b;
@@ -2184,8 +2184,8 @@ append(vulkan_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertic
         out[9]  = c->sg;
         out[10] = c->sb;
         out[11] = a->fog;
-        out[12] = st->perspective ? (a->s * a->w) : a->s;
-        out[13] = st->perspective ? (a->t * a->w) : a->t;
+        out[12] = st->perspective ? (a->tex[0].s * a->tex[0].w) : a->tex[0].s;
+        out[13] = st->perspective ? (a->tex[0].t * a->tex[0].w) : a->tex[0].t;
         memcpy(&out[14], v->setup.texture_attr, sizeof(v->setup.texture_attr));
     }
     v->batch_floats += 3 * VK_VERTEX_FLOATS;

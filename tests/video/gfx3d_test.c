@@ -61,7 +61,7 @@ vertex(float x, float y, float z, uint32_t argb)
     v.x      = x;
     v.y      = y;
     v.attr.z = z;
-    v.attr.w = 1.0f;
+    v.attr.tex[0].w = 1.0f;
     v.attr.a = (float) (argb >> 24);
     v.attr.r = (float) ((argb >> 16) & 0xff);
     v.attr.g = (float) ((argb >> 8) & 0xff);

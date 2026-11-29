@@ -62,15 +62,15 @@ random_vertex(void)
     v.x        = coord(WIDTH + 8);
     v.y        = coord(HEIGHT + 8);
     v.attr.z   = (float) (next() % 1000) / 1000.0f;
-    v.attr.w   = 1.0f;
+    v.attr.tex[0].w = 1.0f;
     v.attr.r   = (float) (next() % 256);
     v.attr.g   = (float) (next() % 256);
     v.attr.b   = (float) (next() % 256);
     v.attr.a   = (float) (next() % 256);
     v.attr.fog = (float) (next() % 1000) / 1000.0f;
-    v.attr.w   = 0.5f + (float) (next() % 1000) / 666.0f;
-    v.attr.s   = (float) (next() % 3000) / 1000.0f - 1.0f;
-    v.attr.t   = (float) (next() % 3000) / 1000.0f - 1.0f;
+    v.attr.tex[0].w = 0.5f + (float) (next() % 1000) / 666.0f;
+    v.attr.tex[0].s = (float) (next() % 3000) / 1000.0f - 1.0f;
+    v.attr.tex[0].t = (float) (next() % 3000) / 1000.0f - 1.0f;
     return v;
 }
 
@@ -100,9 +100,9 @@ tile(gfx3d_buffer_t *b, unsigned int bytes)
 static void
 texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels, uint32_t at)
 {
-    gfx3d_texture_t *tex = &st->texture;
+    gfx3d_texture_t *tex = &st->texture[0];
 
-    st->textured     = 1;
+    st->textures     = 1;
     tex->format      = format;
     tex->log2_width  = log2_size;
     tex->log2_height = log2_size;
@@ -196,10 +196,10 @@ fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, co
 static void
 touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
 {
-    gfx3d_texture_t *tex = &st->texture;
+    gfx3d_texture_t *tex = &st->texture[0];
     const uint32_t   at  = tex->level_offset[0] + 64 * (uint32_t) round;
 
-    if (!st->textured)
+    if (!st->textures)
         return;
     if (tex->format == GFX3D_FMT_CI8) {
         for (int i = 0; i < 64; i++)
@@ -387,56 +387,56 @@ main(void)
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
         st.texture_function   = GFX3D_TEX_REPLACE;
-        st.texture.mag_filter = GFX3D_FILTER_LINEAR;
-        st.texture.min_filter = GFX3D_FILTER_LINEAR;
-        st.texture.wrap_s     = GFX3D_WRAP_MIRROR;
-        st.texture.wrap_t     = GFX3D_WRAP_MIRROR;
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].wrap_s     = GFX3D_WRAP_MIRROR;
+        st.texture[0].wrap_t     = GFX3D_WRAP_MIRROR;
         check(gpu, "texture bilinear mirror", &st, NULL, 1);
 
-        st.texture.weight_bits = 4;
+        st.texture[0].weight_bits = 4;
         check(gpu, "texture bilinear four-tap", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
-        st.texture.mag_filter   = GFX3D_FILTER_LINEAR;
-        st.texture.min_filter   = GFX3D_FILTER_LINEAR;
-        st.texture.wrap_s       = GFX3D_WRAP_CLAMP;
-        st.texture.wrap_t       = GFX3D_WRAP_CLAMP;
-        st.texture.clamp_width  = 20;
-        st.texture.clamp_height = 12;
+        st.texture[0].mag_filter   = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter   = GFX3D_FILTER_LINEAR;
+        st.texture[0].wrap_s       = GFX3D_WRAP_CLAMP;
+        st.texture[0].wrap_t       = GFX3D_WRAP_CLAMP;
+        st.texture[0].clamp_width  = 20;
+        st.texture[0].clamp_height = 12;
         check(gpu, "texture clamp", &st, NULL, 1);
 
         /* the same texels clamped and repeated */
         reset_memory();
         other                = st;
-        other.texture.wrap_s = GFX3D_WRAP_REPEAT;
-        other.texture.wrap_t = GFX3D_WRAP_REPEAT;
+        other.texture[0].wrap_s = GFX3D_WRAP_REPEAT;
+        other.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
         check(gpu, "texture clamp and repeat", &st, &other, 1);
 
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
-        st.texture.min_filter = GFX3D_FILTER_LINEAR;
-        st.texture.mip_filter = GFX3D_MIP_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
         check(gpu, "texture trilinear", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB1555, 6, 7, TEXELS);
-        st.texture.mip_filter = GFX3D_MIP_NEAREST;
-        st.texture.lod_bias   = 0.5f;
+        st.texture[0].mip_filter = GFX3D_MIP_NEAREST;
+        st.texture[0].lod_bias   = 0.5f;
         st.texel_alpha_mask   = GFX3D_TEXEL_ALPHA_CUT;
         check(gpu, "texture mip nearest alpha mask", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
-        st.texture.mag_filter = GFX3D_FILTER_LINEAR;
-        st.texture.min_filter = GFX3D_FILTER_LINEAR;
-        st.texture.key_func   = GFX3D_CMP_EQUAL;
-        st.texture.key        = 0x40;
-        st.texture.key_mask   = 0xc0;
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].key_func   = GFX3D_CMP_EQUAL;
+        st.texture[0].key        = 0x40;
+        st.texture[0].key_mask   = 0xc0;
         check(gpu, "texture key", &st, NULL, 1);
 
         reset_memory();
@@ -448,8 +448,8 @@ main(void)
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, 0);
-        st.texture.memory    = &texture_mem;
-        st.texture.memory_id = 1;
+        st.texture[0].memory    = &texture_mem;
+        st.texture[0].memory_id = 1;
         st.texture_function  = GFX3D_TEX_ADD;
         check(gpu, "texture memory", &st, NULL, 1);
 
