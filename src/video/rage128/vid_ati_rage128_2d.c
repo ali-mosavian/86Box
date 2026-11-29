@@ -3426,15 +3426,9 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
     rage128_2d_vq_end(dev);
 }
 
-static void
-rage128_2d_blit_rect(rage128_t *dev, int sx, int sy, int dx, int dy, int w, int h)
-{
-    rage128_2d_blit_rect_pat(dev, sx, sy, dx, dy, w, h, NULL, NULL, 0);
-}
-
 /* Transparent (color-keyed) screen-to-screen blit, packet 0x9c
    (R128_CCE_PACKET3_CNTL_TRANS_BITBLT in xf86-video-r128).
-   Same datapath as rage128_2d_blit_rect, plus a per-pixel key test
+   Same datapath as rage128_2d_blit_rect_pat, plus a per-pixel key test
    from the color compare values the packet carries: a source pixel
    that equals the key (under the mask) is skipped (key_eq_skip = 1, as
    CLR_CMP_FN_SRC 5, draw when not equal) or is the only kind drawn
@@ -5791,6 +5785,20 @@ rage128_2d_brush_regs(rage128_t *dev, const uint8_t **mono, const uint8_t **col,
     }
 }
 
+/* The brush of a packet with no SETTINGS, or whose brush data the
+   parser has just loaded: the latched one, with the line pattern of
+   brush types 6 and 7 for a polyline. */
+static void
+rage128_2d_brush_latched(rage128_t *dev, const uint8_t **mono, const uint8_t **col,
+                         int *mono_la, uint32_t *linepat, int *line_en)
+{
+    uint32_t bt = (uint32_t) rage128_dp_brush_dt(dev);
+
+    rage128_2d_brush_regs(dev, mono, col, mono_la);
+    *linepat = dev->brush_data[0];
+    *line_en = (bt == 6 || bt == 7);
+}
+
 /* Parse the brush data that follows the setup dwords. The dword count
    and order per brush type are those of the SDK (SDK: Table F-2,
    pp. F-16-F-17 / PDF 306-307); the Windows 98 display driver uses
@@ -5870,10 +5878,7 @@ rage128_2d_brush_block(rage128_t *dev, uint32_t g, const uint32_t *pl,
         return 0;
     memcpy(dev->brush_data, &pl[p], npat * sizeof(uint32_t));
     p += npat;
-    rage128_2d_brush_regs(dev, mono, col, mono_la);
-    /* Types 6 and 7 are the line pattern of a polyline. */
-    *linepat = dev->brush_data[0];
-    *line_en = (bt == 6 || bt == 7);
+    rage128_2d_brush_latched(dev, mono, col, mono_la, linepat, line_en);
     /* GMC_LD_BRUSH_Y_X (bit 31): a BRUSH_Y_X dword follows the brush data,
        before the geometry, and the register is loaded from it (RRG:
        DP_GUI_MASTER_CNTL, p. 3-175 / PDF 193; SDK: Table F-1, p. F-16 /
@@ -5899,14 +5904,20 @@ rage128_2d_brush_block(rage128_t *dev, uint32_t g, const uint32_t *pl,
    DST_Y_X, p. 3-139 / PDF 157; RRG: SC_TOP_LEFT, p. 3-162 / PDF 180).
    The layouts also match the packets the Windows 98 display driver
    builds.
-   A parser that can meet a malformed payload returns 1 = consumed, 0 =
-   malformed (the dispatcher then logs one UNHANDLED line);
-   pkt3_paint_nc has no such case and returns nothing. g = pl[0], the
-   GMC dword, where the packet has one. */
+   A parser returns 1 = consumed, 0 = malformed (the dispatcher then
+   logs one UNHANDLED line). cntl says whether the packet starts with
+   the GMC dword; the forms with bit 7 of the opcode clear carry none and
+   start with the DATA_BLOCK. */
 
-/* 0x91 PAINT / 0x9a PAINT_MULTI / 0x95 POLYLINE / 0x98 SPANLIST */
+/* 0x91 PAINT / 0x9a PAINT_MULTI / 0x95 POLYLINE / 0x98 SPANLIST, and
+   without cntl their forms with no GMC: 0x11, 0x1a, 0x15 and 0x18, drawn
+   with the latched state. In captured Windows 98 traffic the display
+   driver sends 0x11 with 2 dwords, one corner pair, while the latched
+   GMC has bits 1 and 3 set; the form carries no setup dwords whatever
+   those bits say. Captured Quake III traffic clears the screen with
+   0x11. op is the CNTL opcode. */
 static int
-pkt3_paint(rage128_t *dev, uint32_t op, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_paint(rage128_t *dev, uint32_t op, int cntl, const uint32_t *pl, uint32_t count)
 {
     uint32_t       p   = 1;
     const uint8_t *pat = NULL;
@@ -5914,21 +5925,28 @@ pkt3_paint(rage128_t *dev, uint32_t op, uint32_t g, const uint32_t *pl, uint32_t
     int            mono_la, line_en;
     uint32_t       linepat;
 
-    rage128_2d_apply_gmc(dev, g);
-    if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
+    if (cntl) {
+        uint32_t g = pl[0];
+
+        rage128_2d_apply_gmc(dev, g);
+        if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
+            if (p >= count)
+                return 0;
+            rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
+        }
+        if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
+            if (p + 1 >= count)
+                return 0;
+            dev->sc_top_left     = pl[p++];
+            dev->sc_bottom_right = pl[p++];
+        }
+        if (!rage128_2d_brush_block(dev, g, pl, count, &p,
+                                    &pat, &col, &mono_la, &linepat, &line_en))
             return 0;
-        rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
+    } else {
+        p = 0;
+        rage128_2d_brush_latched(dev, &pat, &col, &mono_la, &linepat, &line_en);
     }
-    if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
-        if (p + 1 >= count)
-            return 0;
-        dev->sc_top_left     = pl[p++];
-        dev->sc_bottom_right = pl[p++];
-    }
-    if (!rage128_2d_brush_block(dev, g, pl, count, &p,
-                                &pat, &col, &mono_la, &linepat, &line_en))
-        return 0;
     if (op == RAGE128_PM4_OP_POLYLINE) {
         /* Connected points, y << 16 | x (x in [13:0]). The Windows
            98 display driver copies them straight from GDI, one dword
@@ -6022,75 +6040,29 @@ pkt3_paint(rage128_t *dev, uint32_t op, uint32_t g, const uint32_t *pl, uint32_t
     return 1;
 }
 
-/* Packet 0x11 (RAGE128_PM4_OP_PAINT_NC; R128_CCE_PACKET3_PAINT in
-   xf86-video-r128): a paint with the latched GUI state. There
-   is no GMC dword, so rage128_2d_apply_gmc is not called (its default
-   reloads would move the destination and the scissor). The payload is
-   only top-left and bottom-right pairs, bottom-right excluded, whatever
-   bits 1 and 3 of the latched GMC say: in captured Windows 98 traffic
-   the display driver sends 0x11 with 2 dwords while those bits are set,
-   so no setup dwords are read here. There is no brush data either: the
-   brush is the latched one, as for the paint started by register
-   writes (rage128_2d_brush_regs). */
-static void
-pkt3_paint_nc(rage128_t *dev, const uint32_t *pl, uint32_t count)
-{
-    const uint8_t *mono, *col;
-    int            mono_la;
-
-    rage128_2d_brush_regs(dev, &mono, &col, &mono_la);
-    for (uint32_t pp = 0; pp + 1 < count; pp += 2) {
-        int x = rage128_sx14(pl[pp]);
-        int y = rage128_sx14(pl[pp] >> 16);
-        int w = rage128_sx14(pl[pp + 1]) - x; /* corner excluded, as 0x91 */
-        int h = rage128_sx14(pl[pp + 1] >> 16) - y;
-
-        rage128_2d_paint_rect(dev, x, y, w, h, mono, col, mono_la);
-    }
-}
-
-/* Packet 0x1b (RAGE128_PM4_OP_BITBLT_NC; R128_CCE_PACKET3_BITBLT_MULTI
-   in xf86-video-r128): a blit with no DP_GUI_MASTER_CNTL
-   dword and no setup dwords, using the GUI state latched now (the
-   driver writes DP_GUI_MASTER_CNTL, SRC_PITCH_OFFSET and
-   DST_PITCH_OFFSET with type-0 packets first). The payload is only
-   triples in the 0x92 / 0x28 coordinate layout. The Windows 2000 OpenGL
-   driver presents every frame this way (RE: atioglaa.dll @69005e1c and
-   @69063a44, header 0xc0021b00); if the packet is dropped, the driver's
-   swap chain stalls and the game stops. */
+/* The SETTINGS of a 2D packet (SDK: Tables 4-15 and F-1, pp. F-12-F-16 /
+   PDF 302-306): with cntl, the GMC dword, the setup dwords its bits ask
+   for in the SDK's order and the brush data for its brush type; *pp is
+   left at the DATA_BLOCK. Without cntl, the packet is a form with bit 7
+   of its opcode clear, which carries no SETTINGS: *pp is 0 and the
+   latched GUI state draws, with the latched brush. Returns 0 for a
+   short packet. */
 static int
-pkt3_bitblt_nc(rage128_t *dev, const uint32_t *pl, uint32_t count)
+pkt3_settings(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count, uint32_t *pp,
+              const uint8_t **pat, const uint8_t **col, int *mono_la, uint32_t *linepat,
+              int *line_en)
 {
-    uint32_t q = 0;
+    uint32_t p = 1;
+    uint32_t g;
 
-    if (count % 3)
+    if (!cntl) {
+        *pp = 0;
+        rage128_2d_brush_latched(dev, pat, col, mono_la, linepat, line_en);
+        return 1;
+    }
+    if (count < 1)
         return 0;
-    for (; q + 2 < count; q += 3) {
-        int sx = rage128_sx14(pl[q] >> 16);
-        int sy = rage128_sx14(pl[q]);
-        int dx = rage128_sx14(pl[q + 1] >> 16);
-        int dy = rage128_sx14(pl[q + 1]);
-        int w  = (pl[q + 2] >> 16) & 0x3fff;
-        int h  = pl[q + 2] & 0x3fff;
-
-        rage128_2d_blit_rect(dev, sx, sy, dx, dy, w, h);
-    }
-    return 1;
-}
-
-/* Packets 0x28 (RAGE128_PM4_OP_BLIT_MULTI), 0x92
-   (RAGE128_PM4_OP_CNTL_BITBLT) and 0x9b (RAGE128_PM4_OP_BITBLT_MULTI):
-   the setup dwords the GMC asks for, then (src x_y, dst x_y,
-   width_height) triples. */
-static int
-pkt3_blit_multi(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
-{
-    uint32_t       p   = 1;
-    const uint8_t *pat = NULL;
-    const uint8_t *col = NULL;
-    int            mono_la, line_en;
-    uint32_t       linepat;
-
+    g = pl[0];
     rage128_2d_apply_gmc(dev, g);
     if (g & RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE) {
         if (p >= count)
@@ -6131,14 +6103,34 @@ pkt3_blit_multi(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
         dev->sc_bottom_right = pl[p++];
     }
     /* ROPs that use both pattern and source (0xB8 and 0xE2, for
-       example) carry brush data before the triples (RE:
+       example) carry brush data before the blit triples (RE:
        ati2draa.drv @4fe2, a file offset); the parsed mono or color
        pattern is the blit's pattern operand per destination pixel. */
-    if (!rage128_2d_brush_block(dev, g, pl, count, &p,
-                                &pat, &col, &mono_la, &linepat, &line_en))
+    if (!rage128_2d_brush_block(dev, g, pl, count, &p, pat, col, mono_la, linepat, line_en))
         return 0;
-    (void) linepat;
-    (void) line_en;
+    *pp = p;
+    return 1;
+}
+
+/* Packets 0x28 (RAGE128_PM4_OP_BLIT_MULTI), 0x92
+   (RAGE128_PM4_OP_CNTL_BITBLT) and 0x9b (RAGE128_PM4_OP_BITBLT_MULTI),
+   and their forms without the GMC, 0x12 and 0x1b: the SETTINGS, then
+   (src x_y, dst x_y, width_height) triples. The Windows 2000 OpenGL
+   driver presents every frame with 0x1b, after type-0 writes of
+   DP_GUI_MASTER_CNTL, SRC_PITCH_OFFSET and DST_PITCH_OFFSET (RE:
+   atioglaa.dll @69005e1c and @69063a44, header 0xc0021b00); if the
+   packet is dropped, the driver's swap chain stalls and the game
+   stops. */
+static int
+pkt3_blit_multi(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
+{
+    uint32_t       p;
+    const uint8_t *pat, *col;
+    int            mono_la, line_en;
+    uint32_t       linepat;
+
+    if (!pkt3_settings(dev, cntl, pl, count, &p, &pat, &col, &mono_la, &linepat, &line_en))
+        return 0;
     if ((count - p) % 3)
         return 0;
     /* (src x_y, dst x_y, width_height) triples, x and width in [29:16]
@@ -6183,55 +6175,18 @@ pkt3_blit_multi(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
    clears the compare functions first; GMC_WR_MSK_DIS leaves CLR_CMP_MSK
    all ones. The Windows 2000 driver leaves leftover data or 0 in the
    destination reference slot, which is harmless while its destination
-   compare function is 0. */
+   compare function is 0. 0x1c is the form without the GMC. */
 static int
-pkt3_trans_bitblt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_trans_bitblt(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
-    uint32_t       p   = 1;
-    const uint8_t *pat = NULL;
-    const uint8_t *col = NULL;
+    uint32_t       p;
+    const uint8_t *pat, *col;
     int            mono_la, line_en;
     uint32_t       linepat;
     int            sx, sy, dx, dy, w, h;
 
-    rage128_2d_apply_gmc(dev, g);
-    if (g & RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 0, pl[p++]);
-    }
-    if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
-    }
-    if (g & RAGE128_GMC_SRC_CLIP_LEAVE) {
-        /* One dword, the source scissor bottom-right, latched as in
-           pkt3_bitblt. The Windows 98 driver fills it with the blit's
-           own source rect. */
-        if (p >= count)
-            return 0;
-        dev->src_sc_right  = pl[p] & 0x3fff;
-        dev->src_sc_bottom = (pl[p] >> 16) & 0x3fff;
-        p++;
-    }
-    if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
-        /* The destination scissor pair, latched so that the stretch
-           packets, which carry the same slots, do not leave their rect
-           as the scissor of the next blit. The Windows 98 driver fills
-           it with the blit's own destination rect, bottom-right one
-           past the rect; read as inclusive that is one pixel of slack,
-           never a wrong clip. */
-        if (p + 1 >= count)
-            return 0;
-        dev->sc_top_left     = pl[p++];
-        dev->sc_bottom_right = pl[p++];
-    }
-    if (!rage128_2d_brush_block(dev, g, pl, count, &p,
-                                &pat, &col, &mono_la, &linepat, &line_en))
+    if (!pkt3_settings(dev, cntl, pl, count, &p, &pat, &col, &mono_la, &linepat, &line_en))
         return 0;
-    (void) linepat;
-    (void) line_en;
     if (count != p + 6)
         return 0;
     dev->clr_cmp_cntl    = pl[p];
@@ -6280,24 +6235,28 @@ pkt3_trans_bitblt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count
    Windows 98 traffic 0xff means -1 (a kerning step, or ink below the
    baseline: an underscore is a 6x1 glyph with dY -1). Read unsigned,
    they put the pen or the glyph outside the scissor and the text
-   disappears. */
+   disappears. 0x13 is the form without the GMC. */
 static int
-pkt3_smalltext(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_smalltext(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
-    uint32_t p = 1;
+    uint32_t p = cntl ? 1 : 0;
     int      x, y;
 
-    rage128_2d_apply_gmc(dev, g);
-    if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
-    }
-    if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
-        if (p + 1 >= count)
-            return 0;
-        dev->sc_top_left     = pl[p++];
-        dev->sc_bottom_right = pl[p++];
+    if (cntl) {
+        uint32_t g = pl[0];
+
+        rage128_2d_apply_gmc(dev, g);
+        if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
+            if (p >= count)
+                return 0;
+            rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
+        }
+        if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
+            if (p + 1 >= count)
+                return 0;
+            dev->sc_top_left     = pl[p++];
+            dev->sc_bottom_right = pl[p++];
+        }
     }
     if (p + 1 >= count)
         return 0;
@@ -6331,9 +6290,10 @@ pkt3_smalltext(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
    bitmaps sent inline, mono or color (SDK: Tables F-12 and
    F-13, pp. F-24-F-25 / PDF 314-315). */
 static int
-pkt3_hostdata_blt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_hostdata_blt(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
     uint32_t       p = 1;
+    uint32_t       g = cntl ? pl[0] : dev->dp_gui_master_cntl;
     int            x, y, w, h;
     uint32_t       nd;
     uint32_t       srcdt;
@@ -6342,34 +6302,40 @@ pkt3_hostdata_blt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count
     int            bmono_la, bline_en;
     uint32_t       blinepat;
 
-    rage128_2d_apply_gmc(dev, g);
-    if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
-    }
-    if (g & RAGE128_GMC_SRC_CLIP_LEAVE) {
-        /* One dword, the source scissor bottom-right, the same slot
-           the blit packets carry. The Windows 98 display driver's
-           upload of a device-independent bitmap to 8 bpp (a
-           palette-index image staged for the scaler) sends it; the
-           stamp forms do not. If it were not read, the destination
-           scissor pair and the color pair would shift by one dword
-           and the size would read as 0x0. */
-        if (p >= count)
-            return 0;
-        dev->src_sc_right  = pl[p] & 0x3fff;
-        dev->src_sc_bottom = (pl[p] >> 16) & 0x3fff;
-        p++;
-    }
-    if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
-        if (p + 1 >= count)
-            return 0;
-        dev->sc_top_left     = pl[p++];
-        dev->sc_bottom_right = pl[p++];
-    }
-    srcdt = RAGE128_GMC_SRC_DATATYPE(g);
-    if (RAGE128_GMC_SRC_SOURCE(g) == 3 && srcdt == 1) {
+    if (cntl) {
+        rage128_2d_apply_gmc(dev, g);
+        if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
+            if (p >= count)
+                return 0;
+            rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
+        }
+        if (g & RAGE128_GMC_SRC_CLIP_LEAVE) {
+            /* One dword, the source scissor bottom-right, the same slot
+               the blit packets carry. The Windows 98 display driver's
+               upload of a device-independent bitmap to 8 bpp (a
+               palette-index image staged for the scaler) sends it; the
+               stamp forms do not. If it were not read, the destination
+               scissor pair and the color pair would shift by one dword
+               and the size would read as 0x0. */
+            if (p >= count)
+                return 0;
+            dev->src_sc_right  = pl[p] & 0x3fff;
+            dev->src_sc_bottom = (pl[p] >> 16) & 0x3fff;
+            p++;
+        }
+        if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
+            if (p + 1 >= count)
+                return 0;
+            dev->sc_top_left     = pl[p++];
+            dev->sc_bottom_right = pl[p++];
+        }
+    } else
+        p = 0;
+    /* The form without the GMC (0x14) takes the source datatype and the
+       source from the latched state, as its drawing does. */
+    srcdt = cntl ? RAGE128_GMC_SRC_DATATYPE(g) : (uint32_t) rage128_dp_src_dt(dev);
+    if ((cntl ? RAGE128_GMC_SRC_SOURCE(g) : (uint32_t) rage128_dp_src_source(dev)) == 3
+        && srcdt == 1) {
         /* The large-glyph text form (the Windows 98 display driver's
            ExtTextOut path for large fonts, RE: ati2draa.drv @7b2e, a
            file offset). The foreground color, then the background
@@ -6408,10 +6374,12 @@ pkt3_hostdata_blt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count
        The common stamps carry type 13 (one solid pattern dword) or
        15 (none); in captured Windows 98 traffic at 16 bpp, patterned
        window fills arrive as type 10 stamps with ROP 0xE2 (GMC
-       0x74e204aa). */
-    if (!rage128_2d_brush_block(dev, g, pl, count, &p,
-                                &bpat, &bcol, &bmono_la,
-                                &blinepat, &bline_en))
+       0x74e204aa). The form without the GMC uses the latched brush. */
+    if (!cntl)
+        rage128_2d_brush_latched(dev, &bpat, &bcol, &bmono_la, &blinepat, &bline_en);
+    else if (!rage128_2d_brush_block(dev, g, pl, count, &p,
+                                     &bpat, &bcol, &bmono_la,
+                                     &blinepat, &bline_en))
         return 0;
     if (p + 4 >= count)
         return 0;
@@ -6496,34 +6464,38 @@ pkt3_hostdata_blt(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count
      +9 destination x_y (x high)   +10 (h << 16) | w
    The increments are (source size << 16) / destination size with the
    low 4 bits cleared; in captured traffic a 48x48 to 16x16 shrink
-   carries 0x30000. */
+   carries 0x30000. 0x16 is the form without the GMC. */
 static int
-pkt3_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_scaling(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
-    uint32_t p = 1;
+    uint32_t p = cntl ? 1 : 0;
 
-    rage128_2d_apply_gmc(dev, g);
-    if (g & RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 0, pl[p++]);
-    }
-    if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
-        if (p >= count)
-            return 0;
-        rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
-    }
-    if (g & RAGE128_GMC_SRC_CLIP_LEAVE) {
-        if (p >= count)
-            return 0;
-        p++; /* source scissor bottom-right, unused (one dword, in
-                the same place as in the 0x28 blit) */
-    }
-    if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
-        if (p + 1 >= count)
-            return 0;
-        dev->sc_top_left     = pl[p++];
-        dev->sc_bottom_right = pl[p++];
+    if (cntl) {
+        uint32_t g = pl[0];
+
+        rage128_2d_apply_gmc(dev, g);
+        if (g & RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE) {
+            if (p >= count)
+                return 0;
+            rage128_2d_set_pitch_offset(dev, 0, pl[p++]);
+        }
+        if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE) {
+            if (p >= count)
+                return 0;
+            rage128_2d_set_pitch_offset(dev, 1, pl[p++]);
+        }
+        if (g & RAGE128_GMC_SRC_CLIP_LEAVE) {
+            if (p >= count)
+                return 0;
+            p++; /* source scissor bottom-right, unused (one dword, in
+                    the same place as in the 0x28 blit) */
+        }
+        if (g & RAGE128_GMC_DST_CLIP_LEAVE) {
+            if (p + 1 >= count)
+                return 0;
+            dev->sc_top_left     = pl[p++];
+            dev->sc_bottom_right = pl[p++];
+        }
     }
     if (count - p < 11)
         return 0;
@@ -6575,7 +6547,7 @@ pkt3_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
    and, when only the BRUSH_Y_X dword is missing, after the brush
    colors of the types that carry them are latched as well. */
 static int
-pkt3_trans_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t count)
+pkt3_trans_scaling(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
     const uint8_t *pat = NULL;
     const uint8_t *col = NULL;
@@ -6583,7 +6555,17 @@ pkt3_trans_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t coun
     uint32_t       linepat;
     uint32_t       p    = 1;
     uint32_t       need = 1 + 3 + 11;
+    uint32_t       g;
 
+    if (!cntl) {
+        /* The form without the GMC (0x17): the compare and scaler
+           dwords alone. */
+        if (count < 3 + 11)
+            return 0;
+        p = 0;
+        goto data;
+    }
+    g = pl[0];
     if (g & RAGE128_GMC_SRC_PITCH_OFFSET_LEAVE)
         need++;
     if (g & RAGE128_GMC_DST_PITCH_OFFSET_LEAVE)
@@ -6616,6 +6598,7 @@ pkt3_trans_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t coun
     (void) mono_la;
     (void) linepat;
     (void) line_en;
+data:
     dev->clr_cmp_cntl    = pl[p];
     dev->clr_cmp_clr_src = pl[p + 1];
     dev->clr_cmp_clr_dst = pl[p + 2];
@@ -6635,13 +6618,22 @@ pkt3_trans_scaling(rage128_t *dev, uint32_t g, const uint32_t *pl, uint32_t coun
    destination format. Mono rows (0 or 1) are bit-packed glyphs, w bits
    per row packed one after another with no row padding, MSB first in
    each byte, as captured Windows 2000 glyph traffic shows (GMC
-   0x73cc12fa). */
+   0x73cc12fa). Packet 0x99 (R128_CCE_PACKET3_CNTL_NEXT_CHAR in
+   xf86-video-r128) is the form with the SETTINGS in front, which load
+   that state first. */
 static int
-pkt3_hostrow(rage128_t *dev, const uint32_t *pl, uint32_t count)
+pkt3_hostrow(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
 {
-    int      x, y, w, h;
-    uint32_t nd, srcdt;
+    int            x, y, w, h;
+    uint32_t       nd, srcdt, p;
+    const uint8_t *pat, *col;
+    int            mono_la, line_en;
+    uint32_t       linepat;
 
+    if (!pkt3_settings(dev, cntl, pl, count, &p, &pat, &col, &mono_la, &linepat, &line_en))
+        return 0;
+    pl += p;
+    count -= p;
     if (count < 2)
         return 0;
     srcdt = rage128_dp_src_dt(dev);
@@ -6702,29 +6694,30 @@ void
 rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t count)
 {
     uint32_t op = RAGE128_PM4_T3_OPCODE(hdr);
-    uint32_t g;
+    int      cntl;
 
     if (op == RAGE128_PM4_OP_NOP)
         return;
-    if (count < 1)
+    /* The 2D operations 0x11-0x18 and 0x1a-0x1c are the CNTL ones
+       0x91-0x98 and 0x9a-0x9c without the GUI_CONTROL dword and its
+       SETUP_BODY (xf86-video-r128 r128_reg.h names R128_CCE_PACKET3_PAINT
+       0x11 next to R128_CCE_PACKET3_CNTL_PAINT 0x91, and so on): they
+       carry only the DATA_BLOCK and draw with the latched GUI state.
+       Each parser takes both forms; cntl says which. 0x19 NEXTCHAR,
+       which the SDK lists in this form, and 0x99 pair the same way. Every
+       other 2D operation, 0x28 among them, carries the GMC dword. */
+    cntl = !(op >= 0x11 && op <= 0x1c);
+    if (!cntl && op != RAGE128_PM4_OP_HOSTROW)
+        op |= 0x80;
+    if (cntl && count < 1)
         goto unhandled;
-    g = pl[0];
 
     switch (op) {
         case RAGE128_PM4_OP_PAINT:
         case RAGE128_PM4_OP_PAINT_MULTI:
         case RAGE128_PM4_OP_POLYLINE:
         case RAGE128_PM4_OP_SPANLIST:
-            if (!pkt3_paint(dev, op, g, pl, count))
-                goto unhandled;
-            return;
-
-        case RAGE128_PM4_OP_PAINT_NC:
-            pkt3_paint_nc(dev, pl, count);
-            return;
-
-        case RAGE128_PM4_OP_BITBLT_NC:
-            if (!pkt3_bitblt_nc(dev, pl, count))
+            if (!pkt3_paint(dev, op, cntl, pl, count))
                 goto unhandled;
             return;
 
@@ -6744,22 +6737,22 @@ rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t co
                (front buffer at 0), 300x300. Same layout as 0x28. */
             /* FALLTHROUGH */
         case RAGE128_PM4_OP_BLIT_MULTI:
-            if (!pkt3_blit_multi(dev, g, pl, count))
+            if (!pkt3_blit_multi(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
         case 0x9c: /* TRANS_BITBLT: transparent color-keyed blit */
-            if (!pkt3_trans_bitblt(dev, g, pl, count))
+            if (!pkt3_trans_bitblt(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
         case RAGE128_PM4_OP_SMALLTEXT:
-            if (!pkt3_smalltext(dev, g, pl, count))
+            if (!pkt3_smalltext(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
         case 0x94: /* HOSTDATA_BLT: inline bitmap stamp (mono or color) */
-            if (!pkt3_hostdata_blt(dev, g, pl, count))
+            if (!pkt3_hostdata_blt(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
@@ -6773,17 +6766,18 @@ rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t co
             return;
 
         case 0x96: /* SCALE: stretch blit (the drivers' StretchBlt paths) */
-            if (!pkt3_scaling(dev, g, pl, count))
+            if (!pkt3_scaling(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
         case 0x97: /* TRANS_SCALE: color-keyed stretch blit */
-            if (!pkt3_trans_scaling(dev, g, pl, count))
+            if (!pkt3_trans_scaling(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
         case RAGE128_PM4_OP_HOSTROW: /* 0x19: one host-data bitmap */
-            if (!pkt3_hostrow(dev, pl, count))
+        case 0x99:                   /* CNTL_NEXT_CHAR */
+            if (!pkt3_hostrow(dev, cntl, pl, count))
                 goto unhandled;
             return;
 
@@ -6812,7 +6806,7 @@ rage128_2d_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t co
 
 unhandled:
     pclog("[r128 UNHANDLED] op=%02x count=%u g=%08x\n",
-          op, count, (count >= 1) ? pl[0] : 0);
+          RAGE128_PM4_T3_OPCODE(hdr), count, (count >= 1) ? pl[0] : 0);
     /* Unknown or malformed packet: logged and skipped. */
     return;
 }
