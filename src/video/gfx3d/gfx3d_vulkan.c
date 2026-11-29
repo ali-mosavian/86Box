@@ -56,7 +56,7 @@
 #define VK_MAX_SURFACES     32
 #define VK_MAX_PIPELINES    64
 #define VK_MAX_FRAMEBUFFERS 64
-#define VK_VERTEX_FLOATS    18 /* x y z w, r g b a, specular r g b, fog, s t, texture */
+#define VK_VERTEX_FLOATS    25 /* x y z, r g b a, specular r g b, fog, each stage's s t w, each stage's texture */
 #define VK_BATCH_FLOATS     (3 * 8192 * VK_VERTEX_FLOATS)
 #define VK_VERTEX_RING      ((VkDeviceSize) 8 << 20)
 #define VK_UNIFORM_RING     ((VkDeviceSize) 1 << 20)
@@ -72,11 +72,6 @@
 
 /* The shaders take the codes of gfx3d.h. */
 #define VK_SAME(a, b) _Static_assert((int) (a) == (int) (b), #a " must equal " #b)
-VK_SAME(SH_FN_REPLACE, GFX3D_TEX_REPLACE);
-VK_SAME(SH_FN_MODULATE, GFX3D_TEX_MODULATE);
-VK_SAME(SH_FN_DECAL, GFX3D_TEX_DECAL);
-VK_SAME(SH_FN_DECAL_ALPHA, GFX3D_TEX_DECAL_ALPHA);
-VK_SAME(SH_FN_ADD, GFX3D_TEX_ADD);
 VK_SAME(SH_MASK_CUT, GFX3D_TEXEL_ALPHA_CUT);
 VK_SAME(SH_MASK_EDGE, GFX3D_TEXEL_ALPHA_EDGE);
 VK_SAME(SH_MASK_MSB, GFX3D_TEXEL_ALPHA_MSB);
@@ -96,6 +91,32 @@ VK_SAME(SH_CMP_LESS_EQUAL, GFX3D_CMP_LESS_EQUAL);
 VK_SAME(SH_CMP_GREATER, GFX3D_CMP_GREATER);
 VK_SAME(SH_CMP_NOT_EQUAL, GFX3D_CMP_NOT_EQUAL);
 VK_SAME(SH_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER_EQUAL);
+VK_SAME(SH_SOURCE_ZERO, GFX3D_SOURCE_ZERO);
+VK_SAME(SH_SOURCE_ITERATED, GFX3D_SOURCE_ITERATED);
+VK_SAME(SH_SOURCE_COLOR0, GFX3D_SOURCE_COLOR0);
+VK_SAME(SH_SOURCE_COLOR1, GFX3D_SOURCE_COLOR1);
+VK_SAME(SH_SOURCE_TEXEL, GFX3D_SOURCE_TEXEL);
+VK_SAME(SH_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE);
+VK_SAME(SH_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE);
+VK_SAME(SH_SOURCE_DEPTH, GFX3D_SOURCE_DEPTH);
+VK_SAME(SH_SOURCE_SELECTED, GFX3D_SOURCE_SELECTED);
+VK_SAME(SH_FACTOR_ZERO, GFX3D_FACTOR_ZERO);
+VK_SAME(SH_FACTOR_LOCAL, GFX3D_FACTOR_LOCAL);
+VK_SAME(SH_FACTOR_OTHER_ALPHA, GFX3D_FACTOR_OTHER_ALPHA);
+VK_SAME(SH_FACTOR_LOCAL_ALPHA, GFX3D_FACTOR_LOCAL_ALPHA);
+VK_SAME(SH_FACTOR_TEXTURE_ALPHA, GFX3D_FACTOR_TEXTURE_ALPHA);
+VK_SAME(SH_FACTOR_TEXTURE, GFX3D_FACTOR_TEXTURE);
+VK_SAME(SH_FACTOR_LOD_FRACTION, GFX3D_FACTOR_LOD_FRACTION);
+VK_SAME(SH_ADD_NONE, GFX3D_ADD_NONE);
+VK_SAME(SH_ADD_LOCAL, GFX3D_ADD_LOCAL);
+VK_SAME(SH_ADD_LOCAL_ALPHA, GFX3D_ADD_LOCAL_ALPHA);
+VK_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
+VK_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
+VK_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
+VK_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
+VK_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
+VK_SAME(SH_MAX_TEXTURES, GFX3D_MAX_TEXTURES);
+VK_SAME(SH_MAX_PAGES, VK_MAX_PAGES);
 
 typedef struct rect_t {
     int left, top, right, bottom; /* right and bottom exclusive */
@@ -147,17 +168,22 @@ typedef struct pipeline_t {
 
 /* The Draw block of gfx3d_draw.glsl, std140. */
 typedef struct vk_draw_t {
-    int32_t target_bits[4];
-    int32_t dither_bits[4];
-    int32_t fog_color[4];
-    int32_t sampling[4];
-    float   size[2];
-    int32_t target_mix, gouraud, textured, function, alpha_mask, diffuse_texel, mip, derive_lod, fixed_lod;
-    float   lod, lod_bias;
-    int32_t weight_bits;
-    int32_t specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
-    float   depth_scale, depth_unit;
-    int32_t depth_max;
+    int32_t  target_bits[4];
+    int32_t  dither_bits[4];
+    int32_t  fog_color[4];
+    int32_t  sampling[GFX3D_MAX_TEXTURES][4];
+    int32_t  stage_mode[GFX3D_MAX_TEXTURES][4];
+    float    stage_lod[GFX3D_MAX_TEXTURES][4];
+    int32_t  units_rgb[4];
+    int32_t  units_alpha[4];
+    int32_t  flips[4];
+    uint32_t colors[4];
+    int32_t  pages[4];
+    float    size[2];
+    int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
+    int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    float    depth_scale, depth_unit;
+    int32_t  depth_max;
 } vk_draw_t;
 
 /* How the GPU writes the destination's alpha: the alpha blend factors and the shader's alpha. */
@@ -171,7 +197,6 @@ typedef struct page_t {
     gfx3d_vk_image_t image; /* kept while empty, until the next settle */
     gfx3d_atlas_t    atlas;
     unsigned int     log2_size;
-    VkDescriptorSet  set;
     int              entries;
 } page_t;
 
@@ -191,8 +216,8 @@ typedef struct texture_t {
 typedef struct setup_t {
     surface_t *color;
     surface_t *depth;
-    texture_t *texture;         /* NULL: untextured */
-    float      texture_attr[4]; /* the texture vertex attribute */
+    texture_t *texture[GFX3D_MAX_TEXTURES];         /* those of the stages that sample */
+    float      texture_attr[GFX3D_MAX_TEXTURES][4]; /* the texture vertex attribute of each stage */
     rect_t     clip;
     span_t     color_span, depth_span; /* video memory the draws write */
 } setup_t;
@@ -226,8 +251,9 @@ typedef struct vulkan_t {
 
     surface_t surfaces[VK_MAX_SURFACES];
 
-    page_t      pages[VK_MAX_PAGES];
-    texture_t **textures;
+    page_t           pages[VK_MAX_PAGES];
+    const texture_t *taken[GFX3D_MAX_TEXTURES]; /* by the draw being begun, which eviction leaves */
+    texture_t      **textures;
     int         ntextures, textures_capacity;
     size_t      texture_bytes; /* of the pages, in the blocks textures take */
 
@@ -1158,13 +1184,17 @@ texture_spans(const gfx3d_texture_t *tex, span_t *spans)
     return n;
 }
 
-/* The spans of the memory drawn to that a draw's texture reads; their number, 0 when it reads none. */
+/* The spans of the memory drawn to that a draw's textures read, for every stage; their number, 0 when they read
+   none of it. */
 static unsigned int
 drawn_texels(const vulkan_t *v, const gfx3d_state_t *st, span_t *spans)
 {
-    if (!st->textures || (texel_memory(v, &st->texture[0])->base != v->mem.base))
-        return 0;
-    return texture_spans(&st->texture[0], spans);
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (texel_memory(v, &st->texture[i])->base == v->mem.base)
+            n += texture_spans(&st->texture[i], spans + n);
+    return n;
 }
 
 static int
@@ -1269,11 +1299,12 @@ block_bytes(const gfx3d_block_t *block)
 static void
 remove_texture(vulkan_t *v, texture_t *t)
 {
-    if (v->setup.texture == t) {
-        flush(v);
-        v->batch         = 0;
-        v->setup.texture = NULL;
-    }
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (v->setup.texture[i] == t) {
+            flush(v);
+            v->batch = 0;
+            memset(v->setup.texture, 0, sizeof(v->setup.texture));
+        }
     if (t->page) {
         gfx3d_atlas_release(&t->page->atlas, &t->block);
         t->page->entries--;
@@ -1288,8 +1319,18 @@ remove_texture(vulkan_t *v, texture_t *t)
     free(t);
 }
 
-/* Evicts the texture least recently used but for keep and the batch's; 0 when there is none. Draws recorded with
-   it stay right: a later decode into its block is recorded after them. */
+/* Whether a texture is one the batch draws with or the draw being begun took. */
+static int
+held(const vulkan_t *v, const texture_t *t)
+{
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if ((v->setup.texture[i] == t) || (v->taken[i] == t))
+            return 1;
+    return 0;
+}
+
+/* Evicts the texture least recently used but for keep and those held; 0 when there is none. Draws recorded with it
+   stay right: a later decode into its block is recorded after them. */
 static int
 evict_texture(vulkan_t *v, const texture_t *keep)
 {
@@ -1298,7 +1339,7 @@ evict_texture(vulkan_t *v, const texture_t *keep)
     for (int i = 0; i < v->ntextures; i++) {
         const texture_t *t = v->textures[i];
 
-        if ((t != keep) && (t != v->setup.texture) && ((oldest < 0) || (t->used < v->textures[oldest]->used)))
+        if ((t != keep) && !held(v, t) && ((oldest < 0) || (t->used < v->textures[oldest]->used)))
             oldest = i;
     }
     if (oldest < 0)
@@ -1307,9 +1348,35 @@ evict_texture(vulkan_t *v, const texture_t *keep)
     return 1;
 }
 
+/* Points the page's element of the sampler array at view, or at the texel of 0 for none. The set must not be in
+   commands being recorded, so those are submitted first. */
+static void
+bind_page(vulkan_t *v, const page_t *p, VkImageView view)
+{
+    VkDescriptorImageInfo info;
+    VkWriteDescriptorSet  write;
+
+    submit(v);
+    info.sampler     = v->sampler;
+    info.imageView   = view ? view : v->no_texture.view;
+    info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    memset(&write, 0, sizeof(write));
+    write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet          = v->set;
+    write.dstBinding      = 1;
+    write.dstArrayElement = (uint32_t) (p - v->pages);
+    write.descriptorCount = 1;
+    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo      = &info;
+    v->vk.UpdateDescriptorSets(v->vk.device, 1, &write, 0, NULL);
+}
+
+/* The GPU must be done with the page. */
 static void
 free_page(vulkan_t *v, page_t *p)
 {
+    if (p->image.image)
+        bind_page(v, p, VK_NULL_HANDLE);
     gfx3d_vk_image_free(&v->vk, &p->image);
     gfx3d_atlas_close(&p->atlas);
     p->log2_size = 0;
@@ -1319,37 +1386,26 @@ free_page(vulkan_t *v, page_t *p)
 static int
 open_page(vulkan_t *v, page_t *p, unsigned int log2_size)
 {
-    VkDescriptorImageInfo info;
-    VkWriteDescriptorSet  write;
-
     gfx3d_atlas_close(&p->atlas);
     if (p->image.image && (p->log2_size == log2_size))
         return gfx3d_atlas_init(&p->atlas, log2_size);
     if (p->image.image) {
-        submit(v); /* recorded draws may still read the image through the page's set */
+        submit(v); /* recorded draws may still read the image */
         free_page(v, p);
     }
     if (!gfx3d_vk_image(&v->vk, &p->image, VK_TEXTURE_FORMAT, 1u << log2_size, 1u << log2_size,
                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
-        || !gfx3d_atlas_init(&p->atlas, log2_size) || !record(v)) {
+        || !gfx3d_atlas_init(&p->atlas, log2_size)) {
         free_page(v, p);
         return 0;
     }
     p->log2_size = log2_size;
-    end_pass(v);
+    bind_page(v, p, p->image.view);
+    if (!record(v)) {
+        free_page(v, p);
+        return 0;
+    }
     barrier(v, p->image.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
-    info.sampler     = v->sampler;
-    info.imageView   = p->image.view;
-    info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    memset(&write, 0, sizeof(write));
-    write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet          = p->set;
-    write.dstBinding      = 1;
-    write.descriptorCount = 1;
-    write.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    write.pImageInfo      = &info;
-    v->vk.UpdateDescriptorSets(v->vk.device, 1, &write, 0, NULL);
     return 1;
 }
 
@@ -1560,17 +1616,19 @@ acquire_texture(vulkan_t *v, const gfx3d_texture_t *tex)
 }
 
 static void
-set_texture(setup_t *setup, texture_t *t, const gfx3d_texture_t *tex)
+set_texture(setup_t *setup, unsigned int stage, texture_t *t, const gfx3d_texture_t *tex)
 {
-    setup->texture = t;
+    float *attr = setup->texture_attr[stage];
+
+    setup->texture[stage] = t;
     if (!t) {
-        memset(setup->texture_attr, 0, sizeof(setup->texture_attr));
+        memset(attr, 0, 4 * sizeof(float));
         return;
     }
-    setup->texture_attr[0] = (float) t->block.x;
-    setup->texture_attr[1] = (float) t->block.y;
-    setup->texture_attr[2] = (float) (tex->log2_width | (tex->log2_height << 4) | (level_count(tex) << 8));
-    setup->texture_attr[3] = gfx3d_format_has_alpha(tex->format) ? 1.0f : 0.0f;
+    attr[0] = (float) t->block.x;
+    attr[1] = (float) t->block.y;
+    attr[2] = (float) (tex->log2_width | (tex->log2_height << 4) | (level_count(tex) << 8));
+    attr[3] = 0.0f;
 }
 
 /* ---- Pipelines ---- */
@@ -1666,7 +1724,7 @@ create_pipeline(vulkan_t *v, const pipeline_key_t *key)
     static const VkDynamicState            dynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineShaderStageCreateInfo        stages[2];
     VkVertexInputBindingDescription        binding;
-    VkVertexInputAttributeDescription      attributes[5];
+    VkVertexInputAttributeDescription      attributes[7];
     VkPipelineVertexInputStateCreateInfo   input;
     VkPipelineInputAssemblyStateCreateInfo assembly;
     VkPipelineViewportStateCreateInfo      viewport;
@@ -1678,9 +1736,10 @@ create_pipeline(vulkan_t *v, const pipeline_key_t *key)
     VkPipelineDynamicStateCreateInfo       dyn;
     VkGraphicsPipelineCreateInfo           info;
     VkPipeline                             pipeline   = VK_NULL_HANDLE;
-    static const uint32_t                  offsets[5] = { 0, 16, 32, 48, 56 };
-    static const VkFormat                  formats[5] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
-                                                          VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
+    /* position, colour, specular and fog, each stage's coordinates, each stage's texture */
+    static const uint32_t floats[7]  = { 3, 4, 4, 3, 3, 4, 4 };
+    static const VkFormat formats[5] = { 0, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
+    uint32_t              offset     = 0;
 
     memset(stages, 0, sizeof(stages));
     stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1694,17 +1753,18 @@ create_pipeline(vulkan_t *v, const pipeline_key_t *key)
     binding.binding   = 0;
     binding.stride    = VK_VERTEX_FLOATS * sizeof(float);
     binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-    for (uint32_t i = 0; i < 5; i++) {
+    for (uint32_t i = 0; i < 7; i++) {
         attributes[i].location = i;
         attributes[i].binding  = 0;
-        attributes[i].format   = formats[i];
-        attributes[i].offset   = offsets[i];
+        attributes[i].format   = formats[floats[i]];
+        attributes[i].offset   = offset;
+        offset += floats[i] * (uint32_t) sizeof(float);
     }
     memset(&input, 0, sizeof(input));
     input.sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     input.vertexBindingDescriptionCount   = 1;
     input.pVertexBindingDescriptions      = &binding;
-    input.vertexAttributeDescriptionCount = 5;
+    input.vertexAttributeDescriptionCount = 7;
     input.pVertexAttributeDescriptions    = attributes;
 
     memset(&assembly, 0, sizeof(assembly));
@@ -1847,10 +1907,35 @@ framebuffer_for(vulkan_t *v, const surface_t *color, const surface_t *depth)
 
 /* ---- Drawing ---- */
 
-static void
-fill_draw(const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
+/* A combine of a unit as SH_UNIT_* lay it out in one int. */
+static int32_t
+unit_bits(const gfx3d_combine_t *c)
 {
-    const gfx3d_texture_t *tex = &st->texture[0];
+    return (int32_t) c->other | ((int32_t) c->local << SH_UNIT_LOCAL) | ((int32_t) c->factor << SH_UNIT_FACTOR)
+        | ((int32_t) c->add << SH_UNIT_ADD) | ((c->zero_other != 0) << SH_UNIT_ZERO_OTHER) | ((c->sub_local != 0) << SH_UNIT_SUB_LOCAL)
+        | ((c->one_minus != 0) << SH_UNIT_ONE_MINUS) | ((c->invert != 0) << SH_UNIT_INVERT);
+}
+
+static void
+fill_stage(const gfx3d_texture_t *tex, unsigned int i, int32_t page, vk_draw_t *d)
+{
+    d->sampling[i][0]   = (int32_t) tex->wrap_s;
+    d->sampling[i][1]   = (int32_t) tex->wrap_t;
+    d->sampling[i][2]   = (int32_t) tex->mag_filter;
+    d->sampling[i][3]   = (int32_t) tex->min_filter;
+    d->stage_mode[i][0] = (int32_t) tex->mip_filter;
+    d->stage_mode[i][1] = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    d->stage_mode[i][2] = tex->fixed_lod;
+    d->stage_mode[i][3] = (int32_t) tex->weight_bits;
+    d->stage_lod[i][0]  = tex->lod;
+    d->stage_lod[i][1]  = tex->lod_bias;
+    d->pages[i]         = page;
+}
+
+static void
+fill_draw(const vulkan_t *v, const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
+{
+    gfx3d_combiner_t       combiner;
     alpha_write_t          alpha;
     unsigned int           rbits = 8, gbits = 8, bbits = 8;
     const int              reduce = gfx3d_dither_bits(st->color_format, &rbits, &gbits, &bbits);
@@ -1868,22 +1953,22 @@ fill_draw(const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
     d->size[0]        = (float) setup->color->width;
     d->size[1]        = (float) setup->color->height;
     d->gouraud        = st->gouraud;
-    if (setup->texture) {
-        d->textured      = 1;
-        d->function      = (int32_t) st->texture_function;
-        d->alpha_mask    = (int32_t) st->texel_alpha_mask;
-        d->diffuse_texel = st->diffuse_texel;
-        d->sampling[0]   = (int32_t) tex->wrap_s;
-        d->sampling[1]   = (int32_t) tex->wrap_t;
-        d->sampling[2]   = (int32_t) tex->mag_filter;
-        d->sampling[3]   = (int32_t) tex->min_filter;
-        d->mip           = (int32_t) tex->mip_filter;
-        d->derive_lod    = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
-        d->fixed_lod     = tex->fixed_lod;
-        d->lod           = tex->lod;
-        d->lod_bias      = tex->lod_bias;
-        d->weight_bits   = (int32_t) tex->weight_bits;
+    d->alpha_mask     = (int32_t) st->texel_alpha_mask;
+    d->diffuse_texel  = st->diffuse_texel;
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        fill_stage(&st->texture[i], i, (int32_t) (setup->texture[i]->page - v->pages), d);
+    d->textures = (int32_t) st->textures;
+    gfx3d_combiner_of(st, &combiner);
+    d->product        = (int32_t) combiner.product;
+    d->units_rgb[0]   = unit_bits(&combiner.color.rgb);
+    d->units_alpha[0] = unit_bits(&combiner.color.alpha);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+        d->units_rgb[1 + i]   = unit_bits(&combiner.stage[i].rgb);
+        d->units_alpha[1 + i] = unit_bits(&combiner.stage[i].alpha);
+        d->flips[i]           = (int32_t) combiner.stage[i].flip;
     }
+    d->colors[0]        = combiner.color0;
+    d->colors[1]        = combiner.color1;
     d->specular         = st->specular;
     d->fog              = st->fog;
     d->alpha_test       = st->alpha_test;
@@ -1926,7 +2011,6 @@ flush(vulkan_t *v)
     const setup_t        *setup = &v->setup;
     const pipeline_key_t  key   = pipeline_key(&v->batch_state, setup->depth != NULL);
     const VkDeviceSize    bytes = v->batch_floats * sizeof(float);
-    const VkDescriptorSet set   = setup->texture ? setup->texture->page->set : v->set;
     const framebuffer_t  *fb;
     vk_draw_t             draw;
     VkDeviceSize          vat;
@@ -1948,13 +2032,13 @@ flush(vulkan_t *v)
         return;
     }
     memcpy((uint8_t *) v->vertices.mapped + vat, v->batch_vertices, (size_t) bytes);
-    fill_draw(&v->batch_state, setup, &draw);
+    fill_draw(v, &v->batch_state, setup, &draw);
     memcpy((uint8_t *) v->uniforms.mapped + uat, &draw, sizeof(draw));
     dynamic = (uint32_t) uat;
 
     begin_pass(v, fb);
     v->vk.CmdBindPipeline(v->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_for(v, &key));
-    v->vk.CmdBindDescriptorSets(v->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, 0, 1, &set, 1, &dynamic);
+    v->vk.CmdBindDescriptorSets(v->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, 0, 1, &v->set, 1, &dynamic);
     v->vk.CmdBindVertexBuffers(v->cmd, 0, 1, &v->vertices.buffer, &vat);
     memset(&viewport, 0, sizeof(viewport));
     viewport.width    = (float) setup->color->width;
@@ -2031,6 +2115,24 @@ depth_target(const gfx3d_state_t *st)
     return t;
 }
 
+/* The decoded texture of each stage that samples; 0 when one cannot be held. Those taken stay while the others
+   are placed. */
+static int
+take_textures(vulkan_t *v, const gfx3d_state_t *st, texture_t **textures)
+{
+    unsigned int i;
+
+    memset(v->taken, 0, sizeof(v->taken));
+    for (i = 0; i < st->textures; i++) {
+        textures[i] = acquire_texture(v, &st->texture[i]);
+        if (!textures[i])
+            break;
+        v->taken[i] = textures[i];
+    }
+    memset(v->taken, 0, sizeof(v->taken));
+    return i == st->textures;
+}
+
 /* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
 static path_t
 begin(vulkan_t *v, const gfx3d_state_t *st)
@@ -2039,14 +2141,13 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
     const surface_t    ctarget    = color_target(st);
     const surface_t    dtarget    = depth_target(st);
     const uint32_t     kept       = gfx3d_pack_color(st->color_format, 0xffffffff);
-    span_t             texels[GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int ntexels = drawn_texels(v, st, texels);
     alpha_write_t      alpha;
     rect_t             clip;
     span_t             cspan;
     span_t             dspan = { 0, 0 };
     setup_t            setup;
-    texture_t         *texture = NULL;
 
     flush(v);
     v->batch = 0;
@@ -2057,7 +2158,7 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
     clip.bottom = st->clip_bottom;
     if (rect_empty(&clip))
         return PATH_NOTHING;
-    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || (st->textures > 1) || st->combine)
+    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || (st->textures > GFX3D_MAX_TEXTURES))
         return PATH_CPU;
 
     /* a draw that reads what it writes, or writes colour and depth to the same bytes, only works pixel by pixel */
@@ -2091,11 +2192,8 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
         synchronize_all(v, 1);
         return PATH_CPU;
     }
-    if (st->textures) {
-        texture = acquire_texture(v, &st->texture[0]);
-        if (!texture)
-            return PATH_CPU;
-    }
+    if (!take_textures(v, st, setup.texture))
+        return PATH_CPU;
 
     setup.color->dirty = 1;
     setup.color->write_mask |= st->color_write_mask;
@@ -2104,7 +2202,8 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
         setup.depth->dirty = 1;
     setup.color_span = cspan;
     setup.depth_span = dspan;
-    set_texture(&setup, texture, &st->texture[0]);
+    for (unsigned int i = 0; i < st->textures; i++)
+        set_texture(&setup, i, setup.texture[i], &st->texture[i]);
     v->live  = 1;
     v->batch = 1;
     v->setup = setup;
@@ -2112,36 +2211,50 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
     return PATH_GPU;
 }
 
-/* Whether two states draw alike but for their textures, which they sample alike. A byte compare: a false mismatch
-   only costs a new batch. */
+static int
+same_sampling(const gfx3d_texture_t *a, const gfx3d_texture_t *b)
+{
+    return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
+        && (a->mip_filter == b->mip_filter) && (a->fixed_lod == b->fixed_lod) && (a->lod == b->lod) && (a->lod_bias == b->lod_bias)
+        && (a->weight_bits == b->weight_bits);
+}
+
+/* Whether two states draw alike but for their textures, which they sample alike and combine alike: a texture
+   function's combiner takes the texture's format. A byte compare: a false mismatch only costs a new batch. */
 static int
 same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
 {
-    const size_t           before = offsetof(gfx3d_state_t, texture);
-    const size_t           after  = before + sizeof(a->texture);
-    const gfx3d_texture_t *ta     = &a->texture[0];
-    const gfx3d_texture_t *tb     = &b->texture[0];
+    const size_t     before = offsetof(gfx3d_state_t, texture);
+    const size_t     after  = before + sizeof(a->texture);
+    gfx3d_combiner_t ca;
+    gfx3d_combiner_t cb;
 
-    return !memcmp(a, b, before) && !memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after)
-        && (ta->wrap_s == tb->wrap_s) && (ta->wrap_t == tb->wrap_t) && (ta->mag_filter == tb->mag_filter)
-        && (ta->min_filter == tb->min_filter) && (ta->mip_filter == tb->mip_filter) && (ta->fixed_lod == tb->fixed_lod)
-        && (ta->lod == tb->lod) && (ta->lod_bias == tb->lod_bias) && (ta->weight_bits == tb->weight_bits);
+    if (memcmp(a, b, before) || memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after))
+        return 0;
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (!same_sampling(&a->texture[i], &b->texture[i]))
+            return 0;
+    gfx3d_combiner_of(a, &ca);
+    gfx3d_combiner_of(b, &cb);
+    return !memcmp(&ca, &cb, sizeof(gfx3d_combiner_t));
 }
 
-/* Lets a draw that differs from the batch only in its texture join it; 0 when it needs a batch of its own. */
+/* Lets a draw that differs from the batch only in its textures join it; 0 when it needs a batch of its own. */
 static int
 join(vulkan_t *v, const gfx3d_state_t *st)
 {
-    span_t             texels[GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int n = drawn_texels(v, st, texels);
-    texture_t         *t;
+    texture_t         *t[GFX3D_MAX_TEXTURES];
 
-    if (spans_overlap(texels, n, &v->setup.color_span) || spans_overlap(texels, n, &v->setup.depth_span) || stale(v, texels, n))
+    if (spans_overlap(texels, n, &v->setup.color_span) || spans_overlap(texels, n, &v->setup.depth_span) || stale(v, texels, n)
+        || !take_textures(v, st, t) || !v->batch)
         return 0;
-    t = acquire_texture(v, &st->texture[0]);
-    if (!t || !v->batch || (t->page != v->setup.texture->page))
-        return 0;
-    set_texture(&v->setup, t, &st->texture[0]);
+    for (unsigned int i = 0; i < st->textures; i++)
+        if (!v->setup.texture[i] || (t[i]->page != v->setup.texture[i]->page))
+            return 0;
+    for (unsigned int i = 0; i < st->textures; i++)
+        set_texture(&v->setup, i, t[i], &st->texture[i]);
     memcpy(&v->batch_state, st, sizeof(gfx3d_state_t));
     return 1;
 }
@@ -2150,16 +2263,16 @@ join(vulkan_t *v, const gfx3d_state_t *st)
 static int
 continues_batch(vulkan_t *v, const gfx3d_state_t *st)
 {
-    const gfx3d_texture_t *tex = &st->texture[0];
-
     if (!v->batch || !same_but_texture(st, &v->batch_state))
         return 0;
-    if (!st->textures)
-        return 1;
-    if (!memcmp(tex, &v->batch_state.texture[0], sizeof(gfx3d_texture_t))
-        && (!paletted(tex) || !memcmp(v->setup.texture->palette, tex->palette, sizeof(v->setup.texture->palette))))
-        return 1;
-    return join(v, st);
+    for (unsigned int i = 0; i < st->textures; i++) {
+        const gfx3d_texture_t *tex = &st->texture[i];
+
+        if (memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
+            || (paletted(tex) && memcmp(v->setup.texture[i]->palette, tex->palette, sizeof(v->setup.texture[i]->palette))))
+            return join(v, st);
+    }
+    return 1;
 }
 
 static void
@@ -2176,18 +2289,22 @@ append(vulkan_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertic
         out[0]  = vertices[i]->x + shift;
         out[1]  = vertices[i]->y + shift;
         out[2]  = a->z;
-        out[3]  = st->perspective ? a->tex[0].w : 1.0f;
-        out[4]  = c->r;
-        out[5]  = c->g;
-        out[6]  = c->b;
-        out[7]  = c->a;
-        out[8]  = c->sr;
-        out[9]  = c->sg;
-        out[10] = c->sb;
-        out[11] = a->fog;
-        out[12] = st->perspective ? (a->tex[0].s * a->tex[0].w) : a->tex[0].s;
-        out[13] = st->perspective ? (a->tex[0].t * a->tex[0].w) : a->tex[0].t;
-        memcpy(&out[14], v->setup.texture_attr, sizeof(v->setup.texture_attr));
+        out[3]  = c->r;
+        out[4]  = c->g;
+        out[5]  = c->b;
+        out[6]  = c->a;
+        out[7]  = c->sr;
+        out[8]  = c->sg;
+        out[9]  = c->sb;
+        out[10] = a->fog;
+        for (int k = 0; k < GFX3D_MAX_TEXTURES; k++) {
+            const gfx3d_coord_t *tc = &a->tex[k];
+
+            out[11 + 3 * k] = st->perspective ? (tc->s * tc->w) : tc->s;
+            out[12 + 3 * k] = st->perspective ? (tc->t * tc->w) : tc->t;
+            out[13 + 3 * k] = st->perspective ? tc->w : 1.0f;
+        }
+        memcpy(&out[11 + 3 * GFX3D_MAX_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
     }
     v->batch_floats += 3 * VK_VERTEX_FLOATS;
 }
@@ -2347,7 +2464,7 @@ vulkan_cpu_written(void *priv, uint32_t offset, uint32_t size)
 {
     vulkan_t          *v     = (vulkan_t *) priv;
     const span_t       range = { offset, (uint64_t) offset + size };
-    span_t             texels[GFX3D_MAX_LEVELS];
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
     const unsigned int n = v->batch ? drawn_texels(v, &v->batch_state, texels) : 0;
 
     v->epoch++; /* copies and textures compare video memory with their snapshots before their next draw */
@@ -2379,12 +2496,10 @@ create_descriptors(vulkan_t *v)
     VkDescriptorPoolSize            sizes[2];
     VkDescriptorPoolCreateInfo      pool;
     VkDescriptorSetAllocateInfo     alloc;
-    VkDescriptorSetLayout           layouts[1 + VK_MAX_PAGES];
-    VkDescriptorSet                 sets[1 + VK_MAX_PAGES];
     VkSamplerCreateInfo             sampler;
     VkDescriptorBufferInfo          buffer;
-    VkDescriptorImageInfo           image;
-    VkWriteDescriptorSet            writes[2 + VK_MAX_PAGES];
+    VkDescriptorImageInfo           images[VK_MAX_PAGES];
+    VkWriteDescriptorSet            writes[2];
 
     memset(bindings, 0, sizeof(bindings));
     bindings[0].binding         = 0;
@@ -2393,7 +2508,7 @@ create_descriptors(vulkan_t *v)
     bindings[0].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     bindings[1].binding         = 1;
     bindings[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    bindings[1].descriptorCount = 1;
+    bindings[1].descriptorCount = VK_MAX_PAGES;
     bindings[1].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
     memset(&layout, 0, sizeof(layout));
     layout.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -2409,31 +2524,26 @@ create_descriptors(vulkan_t *v)
     if (v->vk.CreatePipelineLayout(v->vk.device, &pipeline, NULL, &v->layout) != VK_SUCCESS)
         return 0;
 
-    /* one set for untextured draws and one for each page */
+    /* the draw's parameters and every page */
     sizes[0].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    sizes[0].descriptorCount = 1 + VK_MAX_PAGES;
+    sizes[0].descriptorCount = 1;
     sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    sizes[1].descriptorCount = 1 + VK_MAX_PAGES;
+    sizes[1].descriptorCount = VK_MAX_PAGES;
     memset(&pool, 0, sizeof(pool));
     pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool.maxSets       = 1 + VK_MAX_PAGES;
+    pool.maxSets       = 1;
     pool.poolSizeCount = 2;
     pool.pPoolSizes    = sizes;
     if (v->vk.CreateDescriptorPool(v->vk.device, &pool, NULL, &v->descriptors) != VK_SUCCESS)
         return 0;
 
-    for (int i = 0; i < (1 + VK_MAX_PAGES); i++)
-        layouts[i] = v->set_layout;
     memset(&alloc, 0, sizeof(alloc));
     alloc.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     alloc.descriptorPool     = v->descriptors;
-    alloc.descriptorSetCount = 1 + VK_MAX_PAGES;
-    alloc.pSetLayouts        = layouts;
-    if (v->vk.AllocateDescriptorSets(v->vk.device, &alloc, sets) != VK_SUCCESS)
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts        = &v->set_layout;
+    if (v->vk.AllocateDescriptorSets(v->vk.device, &alloc, &v->set) != VK_SUCCESS)
         return 0;
-    v->set = sets[0];
-    for (int i = 0; i < VK_MAX_PAGES; i++)
-        v->pages[i].set = sets[1 + i];
 
     memset(&sampler, 0, sizeof(sampler));
     sampler.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -2446,7 +2556,7 @@ create_descriptors(vulkan_t *v)
     if (v->vk.CreateSampler(v->vk.device, &sampler, NULL, &v->sampler) != VK_SUCCESS)
         return 0;
 
-    /* untextured draws bind a texel of 0 */
+    /* pages not open read a texel of 0 */
     if (!gfx3d_vk_image(&v->vk, &v->no_texture, VK_TEXTURE_FORMAT, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
         || !record(v))
         return 0;
@@ -2466,28 +2576,28 @@ create_descriptors(vulkan_t *v)
         submit(v);
     }
 
-    buffer.buffer     = v->uniforms.buffer;
-    buffer.offset     = 0;
-    buffer.range      = sizeof(vk_draw_t);
-    image.sampler     = v->sampler;
-    image.imageView   = v->no_texture.view;
-    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    memset(writes, 0, sizeof(writes));
-    for (int i = 0; i < (1 + VK_MAX_PAGES); i++) {
-        writes[i].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet          = sets[i];
-        writes[i].dstBinding      = 0;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-        writes[i].pBufferInfo     = &buffer;
+    buffer.buffer = v->uniforms.buffer;
+    buffer.offset = 0;
+    buffer.range  = sizeof(vk_draw_t);
+    for (int i = 0; i < VK_MAX_PAGES; i++) {
+        images[i].sampler     = v->sampler;
+        images[i].imageView   = v->no_texture.view;
+        images[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-    /* a page binds its image when it opens */
-    writes[1 + VK_MAX_PAGES]                = writes[0];
-    writes[1 + VK_MAX_PAGES].dstBinding     = 1;
-    writes[1 + VK_MAX_PAGES].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    writes[1 + VK_MAX_PAGES].pBufferInfo    = NULL;
-    writes[1 + VK_MAX_PAGES].pImageInfo     = &image;
-    v->vk.UpdateDescriptorSets(v->vk.device, 2 + VK_MAX_PAGES, writes, 0, NULL);
+    memset(writes, 0, sizeof(writes));
+    writes[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet          = v->set;
+    writes[0].dstBinding      = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    writes[0].pBufferInfo     = &buffer;
+    writes[1]                 = writes[0];
+    writes[1].dstBinding      = 1;
+    writes[1].descriptorCount = VK_MAX_PAGES;
+    writes[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pBufferInfo     = NULL;
+    writes[1].pImageInfo      = images;
+    v->vk.UpdateDescriptorSets(v->vk.device, 2, writes, 0, NULL);
     return 1;
 }
 
@@ -2585,7 +2695,8 @@ vulkan_init(const gfx3d_memory_t *mem)
         return NULL;
     v->mem = *mem;
     memset(&features, 0, sizeof(features));
-    features.independentBlend = VK_TRUE; /* the written mask takes no blend */
+    features.independentBlend                       = VK_TRUE; /* the written mask takes no blend */
+    features.shaderSampledImageArrayDynamicIndexing = VK_TRUE; /* a draw picks its pages */
     if (!gfx3d_vk_open(&v->vk, &features)) {
         free(v);
         return NULL;

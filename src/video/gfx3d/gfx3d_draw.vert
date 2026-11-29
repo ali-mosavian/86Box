@@ -18,27 +18,35 @@
 
 #include "gfx3d_draw.glsl"
 
-layout(location = 0) in vec4 a_position; /* x, y in pixels, z, w */
+layout(location = 0) in vec3 a_position; /* x, y in pixels, z */
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_specular; /* specular r g b, fog */
-layout(location = 3) in vec2 a_texcoord;
-layout(location = 4) in vec4 a_texture;
+layout(location = 3) in vec3 a_coord0;   /* s*w, t*w, w of stage 0 */
+layout(location = 4) in vec3 a_coord1;
+layout(location = 5) in vec4 a_texture0; /* where stage 0's texture lies in its page */
+layout(location = 6) in vec4 a_texture1;
 
 layout(location = 0) noperspective out vec4 v_color;
 layout(location = 1) noperspective out vec4 v_specular;
-layout(location = 2) noperspective out vec4 v_texcoord; /* s, t, w, z */
-layout(location = 3) flat out vec4 v_flat_color;
-layout(location = 4) flat out vec4 v_flat_specular;
-layout(location = 5) flat out ivec4 v_texture;
+layout(location = 2) noperspective out vec3 v_coord0;
+layout(location = 3) noperspective out vec3 v_coord1;
+layout(location = 4) noperspective out float v_depth;
+layout(location = 5) flat out vec4 v_flat_color;
+layout(location = 6) flat out vec4 v_flat_specular;
+layout(location = 7) flat out ivec4 v_texture0;
+layout(location = 8) flat out ivec4 v_texture1;
 
 void
 main()
 {
-    v_texture       = ivec4(a_texture);
+    v_texture0      = ivec4(a_texture0);
+    v_texture1      = ivec4(a_texture1);
     v_color         = a_color;
     v_flat_color    = a_color;
     v_specular      = a_specular;
     v_flat_specular = a_specular;
-    v_texcoord      = vec4(a_texcoord, a_position.w, a_position.z);
+    v_coord0        = a_coord0;
+    v_coord1        = a_coord1;
+    v_depth         = a_position.z;
     gl_Position     = vec4(a_position.xy * (2.0 / u.size) - 1.0, 0.0, 1.0);
 }
