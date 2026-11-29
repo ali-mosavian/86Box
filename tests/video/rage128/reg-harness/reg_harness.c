@@ -18062,6 +18062,33 @@ run_monid_mask(void)
     close_dev(dev);
 }
 
+/* An offset no block decodes reads 0 and drops writes, which a driver
+   cannot tell from a register holding 0, so the log has to name it.
+   0x0e00 lies in the gap between AGP_CNTL_B and the configuration
+   mirror. */
+static void
+run_unclaimed(void)
+{
+    rage128_t *dev;
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    harness_log_tail_reset();
+    check32("unclaimed: a read returns 0", rd(dev, 0x0e00), 0);
+    (void) rd(dev, 0x0e00);
+    check32("unclaimed: the first read of an offset is logged, once",
+            (uint32_t) log_tail_count("unclaimed register read 0e00"), 1);
+    wr(dev, 0x0e00, 0x12345678u);
+    wr(dev, 0x0e00, 0x9abcdef0u);
+    check32("unclaimed: the first write to an offset is logged, once",
+            (uint32_t) log_tail_count("unclaimed register write 0e00"), 1);
+    harness_log_tail_reset();
+    (void) rd(dev, RAGE128_CRTC_PITCH);
+    wr(dev, RAGE128_CRTC_PITCH, 0x50);
+    check_log("unclaimed: a decoded register is not logged", "unclaimed", 0);
+    close_dev(dev);
+}
+
 /* ------------------------------------------------------------------ */
 /* The AMCGPIO pads, PLL HTOTAL_CNTL slip readback, and genlock mini-frame
    are modeled on one chip with no connected pad peer. The vectors write
@@ -34156,7 +34183,8 @@ static const char *const shard_units[] = {
     "x64legs", "synctel", "yuv-border", "texture-alpha", "dither-init",
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
-    "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks"
+    "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
+    "unclaimed"
 };
 static char *selected_units;
 
@@ -34847,6 +34875,8 @@ main(int argc, char **argv)
         run_pci_variant();
     if (unit_selected("monid-mask"))
         run_monid_mask();
+    if (unit_selected("unclaimed"))
+        run_unclaimed();
     if (unit_selected("amcgpio"))
         run_amcgpio();
     if (unit_selected("maxx"))
