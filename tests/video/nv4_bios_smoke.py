@@ -76,6 +76,9 @@ STAGES = {
     '"x': "XP 2D upload, blit and GDI formats",
     '"y': "XP packed GDI line clipping and endpoint",
     '"o': "XP signed 32-bit GDI line draw",
+    '"O': "NV15 image blit clip binding and draw",
+    '"5': "NV15 Celsius flip wait and display-index increment",
+    '"S': "class 66 stretched CPU image upload",
     '"p': "NV10 fetches vertices from a paged PCI DMA object",
     '"r': "NV10 accepts the directional-light local range",
     '"h': "NV10 accepts the directional-light half vector",
@@ -182,7 +185,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emulator", type=Path, required=True)
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
-    parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
+    parser.add_argument("--vbios", type=Path, required=True, help="Option ROM for the selected board")
+    parser.add_argument("--video-bus-trace", action="store_true",
+                        help="Check firmware, PCI/AGP (--agp-cap), or FIFO (--nv15-flip-index) tracing")
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-pull-engine", action="store_true", help="Check the active puller engine during an NV10 software trap")
@@ -199,6 +204,8 @@ def main():
     probes.add_argument("--xp-2d-formats", action="store_true", help="Exercise packed upload, palette, blit and GDI formats used by XP")
     probes.add_argument("--xp-gdi-line", action="store_true", help="Draw a clipped NV10 GDI line with an exclusive end point")
     probes.add_argument("--xp-gdi-line32", action="store_true", help="Draw a clipped NV10 GDI line from four signed 32-bit coordinates")
+    probes.add_argument("--nv15-blit", action="store_true", help="Bind an NV15 class 9F clip and blit a row")
+    probes.add_argument("--sifc-stretch", action="store_true", help="Stretch a packed RGB565 CPU upload with clipping")
     probes.add_argument("--ifc-paired", action="store_true", help="Run a paired RGB565 class 8A upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -276,6 +283,9 @@ def main():
     probes.add_argument("--celsius-local-light", action="store_true", help="Run an NV10 triangle lit by a positional light")
     probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
     probes.add_argument("--nv15-celsius-class", action="store_true", help="Render an NV15 class 96 projected triangle")
+    probes.add_argument("--nv15-flip-index", action="store_true", help="Verify NV15 flip counters and the display-index wait")
+    probes.add_argument("--nv15-host-gpu", choices=("vulkan", "opengl", "metal"),
+                        help="Render an NV15 class 96 DMA packet through the selected SDL3 backend")
     probes.add_argument("--celsius-setup", action="store_true", help="Run the NV10 class 56 render target setup regression")
     probes.add_argument("--scaled-notify", action="store_true", help="Run the NV10 class 89 notifier DMA regression")
     probes.add_argument("--scaled-operation", action="store_true", help="Run the NV10 class 89 operation regression")
@@ -351,8 +361,8 @@ def main():
     boards.add_argument("--nv15", dest="board", action="store_const", const="nv15", help="Use the ASUS AGP-V7700/32M TVR")
     args = parser.parse_args()
     celsius_board = args.board in ("nv10", "nv15")
-    if args.nv15_celsius_class and args.board != "nv15":
-        parser.error("--nv15-celsius-class requires --nv15")
+    if (args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_blit or args.nv15_flip_index) and args.board != "nv15":
+        parser.error("NV15-specific probes require --nv15")
     if (args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565) and not celsius_board:
         parser.error("NV10 GDI probes require --nv10 or --nv15")
     if args.m2mf_protection and not celsius_board:
@@ -368,7 +378,8 @@ def main():
         args.celsius_pipe_components,
     ))
     celsius_draw_probes = any((
-        args.celsius_transform, args.nv15_celsius_class, args.celsius_light, args.celsius_local_light,
+        args.celsius_transform, args.nv15_celsius_class, args.nv15_host_gpu, args.nv15_flip_index,
+        args.celsius_light, args.celsius_local_light,
         args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_xrgb1555_texture, args.celsius_dma_texture,
         args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
@@ -381,7 +392,7 @@ def main():
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context, args.scaled_linear_bilinear,
         args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center, args.scaled_swizzled_pitch,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
-        args.xp_2d_formats, args.xp_gdi_line, args.xp_gdi_line32,
+        args.xp_2d_formats, args.xp_gdi_line, args.xp_gdi_line32, args.nv15_blit, args.sifc_stretch,
     ))
     if nv10_class_probe and not celsius_board:
         parser.error("NV10 class probes require --nv10 or --nv15")
@@ -546,8 +557,12 @@ def main():
                 defines.append("-DTEST_FIFO_RESET=1")
             elif args.graph_reset:
                 defines.append("-DTEST_GRAPH_RESET=1")
-            elif args.xp_2d_formats or args.xp_gdi_line or args.xp_gdi_line32:
+            elif args.xp_2d_formats or args.xp_gdi_line or args.xp_gdi_line32 or args.nv15_blit or args.sifc_stretch:
                 defines.append("-DTEST_XP_2D_FORMATS=1")
+                if args.nv15_blit:
+                    defines.append("-DTEST_NV15_BLIT=1")
+                if args.sifc_stretch:
+                    defines.append("-DTEST_SIFC_STRETCH=1")
                 if args.xp_gdi_line or args.xp_gdi_line32:
                     defines.append("-DTEST_XP_GDI_LINE=1")
                 if args.xp_gdi_line32:
@@ -576,13 +591,15 @@ def main():
                         defines.append("-DTEST_CELSIUS_LIGHT_HALF_VECTOR=1")
                 if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
-                if args.nv15_celsius_class:
+                if args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_flip_index:
                     defines.append("-DTEST_NV15_CELSIUS_CLASS=1")
+                if args.nv15_flip_index:
+                    defines.append("-DTEST_NV15_FLIP_INDEX=1")
                 if args.celsius_timing:
                     defines.append("-DTEST_CELSIUS_TIMING=1")
-                if args.celsius_inline or args.celsius_inline_dma or args.celsius_deferred_flip:
+                if args.celsius_inline or args.celsius_inline_dma or args.celsius_deferred_flip or args.nv15_host_gpu:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
-                if args.celsius_inline_dma or args.celsius_deferred_flip:
+                if args.celsius_inline_dma or args.celsius_deferred_flip or args.nv15_host_gpu:
                     defines.append("-DTEST_CELSIUS_INLINE_DMA=1")
                 if args.celsius_deferred_flip:
                     defines.append("-DTEST_CELSIUS_DEFERRED_FLIP=1")
@@ -738,6 +755,8 @@ def main():
             defines = ["-DTEST_BAR1_APERTURE=1"]
         elif args.agp_cap:
             defines = ["-DTEST_AGP_CAP=1"]
+            if args.video_bus_trace:
+                defines.append("-DTEST_AGP_TRACE=1")
         elif args.pfifo_reset_ready:
             defines = ["-DTEST_PFIFO_RESET_READY=1"]
         elif args.pbus_pci_latency:
@@ -785,7 +804,13 @@ fdd_02_type = none
         with log_path.open("wb") as log:
             command = [str(args.emulator.resolve()), "--vm", str(root), "--roms", str(roms),
                        "--socket", str(socket), "--unthrottled"]
-            environment = dict(os.environ, NV10_OPENGL="1", NV10_OPENGL_DEFER="1") if args.celsius_deferred_flip else None
+            environment = None
+            if args.celsius_deferred_flip:
+                environment = dict(os.environ, NV10_OPENGL="1", NV10_OPENGL_DEFER="1")
+            elif args.nv15_host_gpu:
+                environment = dict(os.environ, NV15_GFX3D=args.nv15_host_gpu)
+            if args.video_bus_trace:
+                environment = dict(environment or os.environ, BOX_VIDEO_TRACE="1")
             with subprocess.Popen(command, stdout=log, stderr=log, env=environment) as emulator:
                 output = ""
                 text = []
@@ -895,6 +920,26 @@ fdd_02_type = none
             stage = stage[:2] if stage.startswith('"') else stage[:1]
             print(text, file=sys.stderr)
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
+        if args.nv15_host_gpu:
+            expected = f"NV15 SDL3 draw: {args.nv15_host_gpu}"
+            if expected not in log_path.read_text(errors="replace"):
+                raise SystemExit(f"FAIL: no NV15 draw reached the SDL3 {args.nv15_host_gpu} backend")
+        if args.video_bus_trace:
+            trace = log_path.read_text(errors="replace")
+            expected = ["PCI CFG R ", "PCI CFG W "]
+            if args.agp_cap:
+                expected.extend(("NV MMIO R BAR0 ", "NV MMIO W BAR0 ",
+                                 "NV MMIO W BAR1 off=00000170 size=1 value=ad",
+                                 "NV MMIO R BAR1 off=00000170 size=1 value=ad",
+                                 "AGP W addr=d0000000 phys=0000b000 size=4 value=12345678",
+                                 "AGP R addr=d0000000 phys=0000b000 size=4 value=12345678"))
+            elif args.nv15_flip_index:
+                expected.append("NV PFIFO W ch=2 subch=2 method=0120 value=00000001")
+            else:
+                expected.extend(("INT10 CALL ", "INT10 RETURN ", "NV MMIO R RMA ", "NV MMIO W RMA "))
+            for event in expected:
+                if event not in trace:
+                    raise SystemExit(f"FAIL: video bus trace is missing {event!r}")
         if args.ptimer:
             print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
         elif args.cache_method:
@@ -921,6 +966,10 @@ fdd_02_type = none
             print("PASS: NV10 GDI draws the clipped line and preserves its exclusive end point")
         elif args.xp_gdi_line32:
             print("PASS: NV10 GDI draws a signed 32-bit line after its fourth coordinate")
+        elif args.nv15_blit:
+            print("PASS: NV15 class 9F binds its clip and surface and copies the clipped row")
+        elif args.sifc_stretch:
+            print("PASS: class 66 stretches a packed RGB565 row and clips its destination")
         elif args.ifc_y32:
             print("PASS: class 65 uploads one packed ARGB word into Y32 and preserves adjacent pixels")
         elif args.native_ifc:
@@ -1055,8 +1104,12 @@ fdd_02_type = none
             print("PASS: Celsius projects a triangle and applies its positional light and attenuation")
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
+        elif args.nv15_host_gpu:
+            print(f"PASS: NV15 class 96 renders a DMA triangle via SDL3 {args.nv15_host_gpu}")
         elif args.nv15_celsius_class:
             print("PASS: NV15 class 96 projects and draws an RGB565 triangle")
+        elif args.nv15_flip_index:
+            print("PASS: NV15 class 96 flip waits for the display index and wraps its counters")
         elif args.celsius_transform:
             print("PASS: Celsius projects object-space positions and draws into the RGB565 render target")
         elif args.celsius_setup:

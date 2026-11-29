@@ -86,7 +86,7 @@ int nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blo
 int nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                           const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
                           nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu, nv10_raster_work_t *work);
-nv10_raster_gpu_t *nv10_raster_gpu_create(void);
+nv10_raster_gpu_t *nv10_raster_gpu_create(int sdl3);
 void nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size);
 void nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu);
 int nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, unsigned bytes,

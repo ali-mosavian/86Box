@@ -133,6 +133,7 @@ add_library(vid OBJECT
     vid_nv3.c
     vid_nv4.c
     vid_nv4_render.cpp
+    vid_nv4_sdl3.cpp
     vid_ati_rage128.c
     vid_ati_rage128_vga.c
     vid_ati_rage128_display.c

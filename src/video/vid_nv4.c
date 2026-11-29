@@ -28,6 +28,7 @@
 #define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 #define NV15_ROM "roms/video/nvidia/nv15/asus-v7700-tvr.rom"
+#define NV15_SURFACE_FLIP_MASK 0x77777700u
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_PRAMIN_BASE 0x700000u
 #define NV4_PRAMIN_SIZE 0x100000u
@@ -145,6 +146,12 @@ typedef struct {
 } nv4_scaled_image_t;
 
 typedef struct {
+    uint32_t size, point, clip_point, clip_size;
+    int32_t dx_du, dy_dv;
+    unsigned column, row;
+} nv4_stretched_image_t;
+
+typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
@@ -196,6 +203,7 @@ typedef struct {
     unsigned mono_bit;
     nv4_m2mf_t m2mf;
     nv4_scaled_image_t scaled_image;
+    nv4_stretched_image_t stretched_image;
     nv10_tile_t tile[NV10_TILE_COUNT];
     nv4_triangle_state_t triangles[32];
     nv10_celsius_t celsius[32];
@@ -244,7 +252,7 @@ typedef struct {
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
     pc_timer_t ptimer_event, graph_event;
-    int trace, trace_errors;
+    int trace, trace_errors, trace_bus;
     unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
@@ -1163,7 +1171,7 @@ nv4_graph_surface3d_method(nv4_t *d, unsigned method, uint32_t data)
                 width_shift > 11 || height_shift > 11)
                 return 0;
             graph->surface_format = (graph->surface_format & ~0xf00u) | ((uint32_t) formats[color] << 8);
-            graph->surface_type = type;
+            graph->surface_type = (graph->surface_type & ~3u) | type;
             graph->surface_swizzle[0] = data & 0x0f0f0000;
             return 1;
         }
@@ -1906,6 +1914,79 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
 }
 
 static int
+nv10_graph_stretched_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    nv4_stretched_image_t *image = &graph->stretched_image;
+    switch (method) {
+        case 0x304: image->size = data; return 1;
+        case 0x308: image->dx_du = data; return 1;
+        case 0x30c: image->dy_dv = data; return 1;
+        case 0x310: image->clip_point = data; return 1;
+        case 0x314: image->clip_size = data; return 1;
+        case 0x318:
+            image->point = data;
+            image->column = image->row = 0;
+            return 1;
+        default:
+            if (method < 0x400)
+                return 0;
+            break;
+    }
+
+    const uint32_t context_a = graph->context[0][subchannel];
+    const unsigned operation = (context_a >> 15) & 7;
+    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned destination = graph->surface_format & 0xf;
+    const unsigned pitch = graph->surface_pitch[0];
+    const unsigned bytes = destination == 5 ? 2 : 4;
+    if ((context_a & 0x02004000) != 0x02000000 || (graph->context_valid & 0x101) != 0x101 ||
+        operation == 2 || operation > 5 || !pitch || image->dx_du <= 0 || image->dy_dv <= 0 ||
+        (destination != 5 && destination != 7 && destination != 0xc) ||
+        (format != 0xa && format != 0xd && format != 0xe))
+        return 0;
+
+    const unsigned width = image->size & 0xffff;
+    const unsigned height = image->size >> 16;
+    const int clip_x = (int16_t) image->clip_point;
+    const int clip_y = (int16_t) (image->clip_point >> 16);
+    const int clip_left = MAX(0, clip_x);
+    const int clip_top = MAX(0, clip_y);
+    const int clip_right = MIN((int) (pitch / bytes), clip_x + (int) (image->clip_size & 0xffff));
+    const uint32_t base = graph->surface_base[0];
+    const uint32_t offset = graph->surface_offset[0];
+    if (base > d->svga.vram_mask)
+        return 0;
+    const uint32_t limit = MIN(graph->surface_limit[0], d->svga.vram_mask - base);
+    if (offset > limit)
+        return 0;
+    const int clip_bottom = MIN((int) ((limit - offset) / pitch + 1), clip_y + (int) (image->clip_size >> 16));
+    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
+    const unsigned count = format == 0xa ? 2 : 1;
+    const int64_t origin_x = (int16_t) image->point * 0x10000ll;
+    const int64_t origin_y = (int16_t) (image->point >> 16) * 0x10000ll;
+    for (unsigned i = 0; i < count && width && image->row < height; i++) {
+        const int64_t x = origin_x + (int64_t) image->column * image->dx_du;
+        const int64_t y = origin_y + (int64_t) image->row * image->dy_dv;
+        const int left = MAX(clip_left, (x + 0xfffff) >> 20);
+        const int top = MAX(clip_top, (y + 0xfffff) >> 20);
+        const int right = MIN(clip_right, (x + image->dx_du + 0xfffff) >> 20);
+        const int bottom = MIN(clip_bottom, (y + image->dy_dv + 0xfffff) >> 20);
+        const uint32_t color = format == 0xa ? nv4_rgb565_to_rgb888((uint16_t) (data >> (i * 16))) | 0xff000000u :
+                               format == 0xe ? data | 0xff000000u : data;
+        for (int py = top; py < bottom; py++)
+            for (int px = left; px < right; px++)
+                nv4_graph_write_image_pixel(d, context_a, px, py, color, rop);
+        if (++image->column == width) {
+            image->column = 0;
+            image->row++;
+            break;
+        }
+    }
+    return 1;
+}
+
+static int
 nv4_blit_color_key(const nv4_graph_t *graph, uint16_t *key)
 {
     const uint32_t color = graph->chroma;
@@ -2349,7 +2430,7 @@ nv4_graph_triangle_target(const nv4_t *d, unsigned color_bytes, unsigned depth_b
                           const int32_t clip[4], nv4_triangle_target_t *target, nv4_triangle_bounds_t *bounds)
 {
     const nv4_graph_t *graph = &d->graph;
-    if (graph->surface_type != 1 || !(graph->context_valid & 4) || !graph->surface_pitch[2])
+    if ((graph->surface_type & 3) != 1 || !(graph->context_valid & 4) || !graph->surface_pitch[2])
         return -1;
 
     *target = (nv4_triangle_target_t) {
@@ -3239,10 +3320,48 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
+nv4_graph_is_blit(const nv4_t *d, unsigned class_id)
+{
+    return class_id == 0x5f || (class_id == 0x9f && d->board->chipset >= 0x15);
+}
+
+static int
 nv4_graph_is_celsius(const nv4_t *d, unsigned class_id)
 {
     return (class_id == 0x56 && d->board->chipset >= 0x10) ||
            (class_id == 0x96 && d->board->chipset >= 0x15);
+}
+
+static void
+nv15_graph_flip_bump(nv4_graph_t *graph, unsigned base, unsigned shift)
+{
+    const unsigned modulo = (graph->surface_type >> (base + 8)) & 7;
+    const unsigned next = ((graph->surface_type >> shift) & 7) + 1;
+    const unsigned index = next == modulo ? 0 : (next & 7);
+    graph->surface_type = (graph->surface_type & ~(7u << shift)) | (index << shift);
+}
+
+static int
+nv15_graph_flip_method(nv4_graph_t *graph, unsigned class_id, unsigned method, uint32_t data)
+{
+    const unsigned base = class_id == 0x96 ? 20 : 8;
+    unsigned shift;
+    switch (method) {
+        case 0x120: shift = base + 4; break;
+        case 0x124: shift = base; break;
+        case 0x128: shift = base + 8; break;
+        case 0x12c:
+            nv15_graph_flip_bump(graph, base, base);
+            return 1;
+        case 0x130:
+            // PFIFO retries the method after the driver advances the display index.
+            return !data && ((graph->surface_type >> base) & 7) != ((graph->surface_type >> (base + 4)) & 7);
+        default: return 0;
+    }
+    if (data > 7)
+        return 0;
+    graph->surface_type = (graph->surface_type & ~(7u << shift)) | (data << shift);
+    return 1;
 }
 
 static int
@@ -3316,6 +3435,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     const int notify_method = method == 0x104 || method == 0x100;
     const unsigned bound_class = graph->context[0][subchannel] & 0xff;
     const int celsius = nv4_graph_is_celsius(d, bound_class);
+    const int blit = nv4_graph_is_blit(d, bound_class);
     const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
                          (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
     if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || !celsius || array_read)) {
@@ -3328,7 +3448,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         // Vertex and state DMA binds only read a descriptor through the RAMIN barrier.
         const int celsius_dma_bind = celsius && (method == 0x18c || method == 0x190);
         const int gpu_safe = bind || notify_method || clip_state || gpu_fill || array_read || celsius_dma_bind ||
-                             bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
+                             bound_class == 0x42 || bound_class == 0x62 || blit;
         if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
@@ -3351,6 +3471,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
         const int native_ifc = nv10 && (class_id == 0x65 || class_id == 0x8a);
         const int ifc = class_id == 0x61 || native_ifc;
+        const int nv15_blit = blit && class_id == 0x9f;
         if (method == 0x104 && class_id) {
             if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(graph->context[1][subchannel] >> 16))
                 return 0;
@@ -3358,11 +3479,14 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                             NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
         } else if (method == 0x100 && class_id) {
             // Nop has no work. It still completes an armed notifier.
+        } else if ((nv15_blit || (celsius && class_id == 0x96)) && method >= 0x120 && method <= 0x130) {
+            if (!nv15_graph_flip_method(graph, class_id, method, data))
+                return 0;
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
-                    class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
+                    blit || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
@@ -3396,18 +3520,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             graph->rop = data;
         } else if (class_id == 0x72 && method == 0x300) {
             graph->beta4 = data;
-        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a) && method == 0x108 && !data)) {
+        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a || nv15_blit) &&
+                           method == 0x108 && !data)) {
             if (timer_is_enabled(&d->graph_event))
                 return 0;
         } else if (nv10 &&
                    (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||
-                    ((class_id == 0x5f || ifc) && method == 0x19c) ||
+                    ((blit || ifc) && method == 0x19c) ||
                     (class_id == 0x64 && method == 0x1a0) ||
                     (class_id == 0x7b && method == 0x184))) {
             if (!nv10_graph_bind_surface2d(d, subchannel, class_id, data))
                 return 0;
         } else if (nv10 && method >= 0x184 &&
-                   ((native_ifc && method <= 0x198) ||
+                   (((native_ifc || nv15_blit) && method <= 0x198) ||
                     (class_id == 0x64 && method >= 0x188 && method <= 0x19c) ||
                     ((class_id == 0x66 || class_id == 0x89 || solid_shape) && method <= 0x194))) {
             static const uint8_t ifc_slots[] = {
@@ -3416,7 +3541,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             unsigned slot = (method - 0x184) >> 2;
             if (class_id == 0x64)
                 slot--;
-            if (native_ifc || class_id == 0x64)
+            if (native_ifc || nv15_blit || class_id == 0x64)
                 slot = ifc_slots[slot];
             else if (solid_shape && !slot)
                 slot = NV10_2D_CLIP;
@@ -3425,7 +3550,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (nv10 && (((native_ifc || class_id == 0x66) && (method == 0x2f8 || method == 0x2fc)) ||
                             (class_id == 0x64 && (method == 0x3e0 || method == 0x3e4)) ||
                             (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
-                            ((class_id == 0x7b || solid_shape) && method == 0x2fc))) {
+                            ((class_id == 0x7b || solid_shape || nv15_blit) && method == 0x2fc))) {
             if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
                 return 0;
         } else if (nv10 && solid_shape && method == 0x198 &&
@@ -3450,18 +3575,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(celsius && nv10_graph_celsius_method(d, channel, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
-                   !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
+                   !(blit && nv4_graph_blit(d, subchannel, method, data)) &&
                    !(nv10 && class_id == 0x7b && nv10_graph_texture_upload(d, subchannel, method, data)) &&
                    !(scaled && nv4_graph_scaled_image(d, subchannel, method, data)) &&
+                   !(nv10 && class_id == 0x66 && nv10_graph_stretched_image(d, subchannel, method, data)) &&
                    !((nv4_graph_indexed_class(class_id) || ifc) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace_errors && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
-                      "context=%08x/%08x/%08x surface=%08x valid=%08x\n",
+                      "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
                       class_id, channel, subchannel, method, data, graph->context[0][subchannel],
                       graph->context[1][subchannel], graph->context[2][subchannel], graph->surface_format,
-                      graph->context_valid);
+                      graph->context_valid, graph->surface_type);
                 if (scaled && method == 0x40c) {
                     const nv4_scaled_image_t *image = &graph->scaled_image;
                     pclog("NV4 scaled image clip=%08x/%08x output=%08x/%08x step=%08x/%08x input=%08x/%08x/%08x\n",
@@ -3561,6 +3687,9 @@ nv4_fifo_enqueue(nv4_t *d, uint32_t method, uint32_t data)
     fifo->cache[fifo->put].method = method;
     fifo->cache[fifo->put].data = data;
     fifo->put = next;
+    if (d->trace_bus)
+        always_log("NV PFIFO W ch=%u subch=%u method=%04x value=%08x\n",
+                   fifo->push1 & fifo->channel_mask, (method >> 13) & 7, method & 0x1ffc, data);
     if (d->trace)
         pclog("NV4 CACHE1 METHOD ch=%u method=%04x data=%08x\n", fifo->push1 & fifo->channel_mask, method, data);
     return 1;
@@ -4302,7 +4431,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
             return;
         case 0x710:
             if (nv10)
-                graph->surface_type = value & 3;
+                graph->surface_type = value & (d->board->chipset >= 0x15 ? NV15_SURFACE_FLIP_MASK | 3 : 3);
             else
                 graph->context_valid = value & 0x0f731f3f;
             return;
@@ -4317,6 +4446,14 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
             if (!nv10)
                 return;
             graph->notify = value & 0x73110101;
+            break;
+        case 0x71c:
+            if (d->board->chipset < 0x15 || !(value & 3))
+                return;
+            if (value & 1)
+                nv15_graph_flip_bump(graph, 8, 12);
+            if (value & 2)
+                nv15_graph_flip_bump(graph, 20, 24);
             break;
         case 0x720: graph->access = value & 1; break;
         case 0x724: graph->surface_format = value & 0xffffff; return;
@@ -4851,9 +4988,11 @@ nv4_in(uint16_t port, void *priv)
             return d->rma_address >> (lane * 8);
         if (window == 5) {
             const uint32_t address = (d->rma_address & ~3u) + lane;
-            if (address < NV4_APERTURE_SIZE)
-                return nv4_read_register(d, address);
-            return s->vram[nv4_aperture_address(d, address - NV4_APERTURE_SIZE)];
+            const uint8_t value = address < NV4_APERTURE_SIZE ? nv4_read_register(d, address) :
+                                  s->vram[nv4_aperture_address(d, address - NV4_APERTURE_SIZE)];
+            if (d->trace_bus)
+                always_log("NV MMIO R RMA off=%08x size=1 value=%02x\n", address, value);
+            return value;
         }
         return 0;
     }
@@ -4891,6 +5030,8 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 const uint32_t address = d->rma_address & ~3u;
                 if (d->trace)
                     pclog("NV4 RMA WRITE %08x %08x\n", address, d->rma_data);
+                if (d->trace_bus)
+                    always_log("NV MMIO W RMA off=%08x size=4 value=%08x\n", address, d->rma_data);
                 if (address < NV4_APERTURE_SIZE)
                     nv4_mmio_write(d, address, d->rma_data);
                 else
@@ -4932,7 +5073,11 @@ static uint8_t
 nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
-    return nv4_read_register(d, addr - d->bar[0]);
+    const uint32_t offset = addr - d->bar[0];
+    const uint8_t value = nv4_read_register(d, offset);
+    if (d->trace_bus)
+        always_log("NV MMIO R BAR0 off=%08x size=1 value=%02x\n", offset, value);
+    return value;
 }
 
 static uint32_t
@@ -4941,14 +5086,16 @@ nv4_bar0_readl(uint32_t addr, void *priv)
     nv4_t *d = priv;
     const uint32_t offset = addr - d->bar[0];
     // The byte-addressed mirrors and unaligned accesses retain lane semantics.
+    uint32_t value = 0;
     if ((offset & 3) || offset - 0x300000u < d->board->rom_size ||
         offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv4_vga_alias(offset) || nv4_vga_alias(offset + 3)) {
-        uint32_t value = 0;
         for (unsigned i = 0; i < 4; i++)
             value |= (uint32_t) nv4_read_register(d, offset + i) << (8 * i);
-        return value;
-    }
-    return nv4_mmio_read(d, offset, 4);
+    } else
+        value = nv4_mmio_read(d, offset, 4);
+    if (d->trace_bus)
+        always_log("NV MMIO R BAR0 off=%08x size=4 value=%08x\n", offset, value);
+    return value;
 }
 
 static void
@@ -4956,6 +5103,8 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
 {
     nv4_t *d = priv;
     const uint32_t offset = addr - d->bar[0];
+    if (d->trace_bus)
+        always_log("NV MMIO W BAR0 off=%08x size=1 value=%02x\n", offset, value);
     if (offset >= NV4_PRAMIN_BASE && offset < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
         nv4_vram_writeb(d, nv4_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
@@ -4972,6 +5121,8 @@ nv4_bar0_writel(uint32_t addr, uint32_t value, void *priv)
     const uint32_t offset = addr - d->bar[0];
     if (d->trace)
         pclog("NV4 BAR0 WRITE %08x %08x\n", offset, value);
+    if (d->trace_bus)
+        always_log("NV MMIO W BAR0 off=%08x size=4 value=%08x\n", offset, value);
     nv4_mmio_write(d, offset, value);
 }
 
@@ -4979,16 +5130,23 @@ static uint8_t
 nv4_bar1_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
-    const uint32_t offset = nv4_aperture_address(d, addr - d->bar[1]);
+    const uint32_t bar_offset = addr - d->bar[1];
+    const uint32_t offset = nv4_aperture_address(d, bar_offset);
     nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
-    return d->svga.vram[offset];
+    const uint8_t value = d->svga.vram[offset];
+    if (d->trace_bus)
+        always_log("NV MMIO R BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
+    return value;
 }
 
 static void
 nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
 {
     nv4_t *d = priv;
-    const uint32_t offset = nv4_aperture_address(d, addr - d->bar[1]);
+    const uint32_t bar_offset = addr - d->bar[1];
+    const uint32_t offset = nv4_aperture_address(d, bar_offset);
+    if (d->trace_bus)
+        always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
     nv4_vram_writeb(d, offset, value);
     if (d->raster_gpu_defer)
@@ -5093,6 +5251,7 @@ nv4_init(const device_t *info)
     const char *trace = getenv("NV4_TRACE");
     d->trace_errors = trace != NULL;
     d->trace = trace && strcmp(trace, "errors");
+    d->trace_bus = getenv("BOX_VIDEO_TRACE") != NULL;
     d->ptimer_tsc = tsc;
     d->pci[0x00] = 0xde;
     d->pci[0x01] = 0x10;
@@ -5129,9 +5288,11 @@ nv4_init(const device_t *info)
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
     if (board->chipset >= 0x10) {
         nv10_pvideo_reset(d);
-        if (getenv("NV10_OPENGL")) {
-            d->raster_gpu = nv10_raster_gpu_create();
-            d->raster_gpu_defer = getenv("NV10_OPENGL_DEFER") != NULL;
+        const int sdl3 = board->chipset >= 0x15;
+        const char *backend = getenv("NV15_GFX3D");
+        if (sdl3 ? !backend || strcmp(backend, "software") : getenv("NV10_OPENGL") != NULL) {
+            d->raster_gpu = nv10_raster_gpu_create(sdl3);
+            d->raster_gpu_defer = d->raster_gpu && (sdl3 || getenv("NV10_OPENGL_DEFER"));
             if (d->raster_gpu_defer)
                 d->svga.vsync_callback = nv10_vsync;
         }
