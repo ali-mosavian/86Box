@@ -1313,6 +1313,12 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
             | ((uint32_t) rage128_pci_read(0, base + 3, 1, dev) << 24);
     }
 
+    /* A driver cannot tell this from a register that holds 0, so the
+       first read of each such offset is logged. */
+    if (!dev->reg_rd_none[off >> 2]) {
+        dev->reg_rd_none[off >> 2] = 1;
+        rage128_log("RAGE128: unclaimed register read %04x\n", off);
+    }
     return 0x00000000;
 }
 
@@ -1855,9 +1861,10 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
        before it. The 3D context registers, most of a game's command
        stream, would otherwise reach their handler only after five
        others. An offset no block claims, the read-only copy of
-       configuration space among them, is remembered as such and the
-       write is dropped. Either thread can find an owner first; both
-       store the same block, so the entries are relaxed atomics. */
+       configuration space among them, is remembered as such and logged
+       once, and the write is dropped. Either thread can find an owner
+       first; both store the same block, so the entries are relaxed
+       atomics. */
     {
         uint32_t idx = off >> 2;
         int      blk = atomic_load_explicit(&dev->reg_wr_blk[idx], memory_order_relaxed);
@@ -1866,6 +1873,8 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             for (blk = RAGE128_WBLK_DISPLAY; blk < RAGE128_WBLK_NONE; blk++)
                 if (rage128_wblk_write(dev, blk, off, val, mask))
                     break;
+            if (blk == RAGE128_WBLK_NONE)
+                rage128_log("RAGE128: unclaimed register write %04x = %08x\n", off, val);
             atomic_store_explicit(&dev->reg_wr_blk[idx], (unsigned char) blk,
                                   memory_order_relaxed);
         } else if (blk != RAGE128_WBLK_NONE)
