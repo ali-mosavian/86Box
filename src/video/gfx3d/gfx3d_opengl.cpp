@@ -130,6 +130,7 @@ namespace
     X(const GLubyte*, GetString, (GLenum))                                                                             \
     X(GLint, GetUniformLocation, (GLuint, const GLchar*))                                                              \
     X(void, LinkProgram, (GLuint))                                                                                     \
+    X(void*, MapBufferRange, (GLenum, GLintptr, GLsizeiptr, GLbitfield))                                                 \
     X(void, PixelStorei, (GLenum, GLint))                                                                              \
     X(void, ReadBuffer, (GLenum))                                                                                      \
     X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*))                                       \
@@ -147,6 +148,7 @@ namespace
     X(void, Uniform2i, (GLint, GLint, GLint))                                                                          \
     X(void, Uniform3i, (GLint, GLint, GLint, GLint))                                                                   \
     X(void, Uniform4i, (GLint, GLint, GLint, GLint, GLint))                                                            \
+    X(GLboolean, UnmapBuffer, (GLenum))                                                                                \
     X(void, UseProgram, (GLuint))                                                                                      \
     X(void, VertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*))                             \
     X(void, Viewport, (GLint, GLint, GLsizei, GLsizei))
@@ -1311,6 +1313,7 @@ private:
     template <class S>
     void evictSurfaces(std::vector<std::unique_ptr<S>>& surfaces);
     void bindScratch(GLuint texture, GLuint depth);
+    void readColorAttachments(const ColorSurface& s, void* color, void* written);
 
     TextureEntry* acquireTexture(const Texture& tex);
     void          decode(TextureEntry& entry, const Memory& tmem, const Texture& tex);
@@ -1331,6 +1334,8 @@ private:
     TextureUniforms texture_uniforms_[2];
     GLint        depth_origin_ = -1;
     GLuint       vao_ = 0, empty_vao_ = 0, vbo_ = 0;
+    GLuint       readback_buffer_ = 0;
+    size_t       readback_capacity_ = 0;
     GLuint       draw_fbo_ = 0, scratch_fbo_ = 0;
     /* what draw_fbo_ holds; attaching anew ends the GPU's render pass, so only a different target is attached */
     struct Attachments
@@ -1420,6 +1425,7 @@ bool OpenGLRenderer::initialize(std::string& error)
     gl_.GenVertexArrays(1, &vao_);
     gl_.GenVertexArrays(1, &empty_vao_);
     gl_.GenBuffers(1, &vbo_);
+    gl_.GenBuffers(1, &readback_buffer_);
     gl_.BindVertexArray(vao_);
     gl_.BindBuffer(GL_ARRAY_BUFFER, vbo_);
     const GLsizei stride = (GLsizei)(kFloatsPerVertex * sizeof(float));
@@ -1503,6 +1509,7 @@ void OpenGLRenderer::release()
     gl_.DeleteVertexArrays(1, &vao_);
     gl_.DeleteVertexArrays(1, &empty_vao_);
     gl_.DeleteBuffers(1, &vbo_);
+    gl_.DeleteBuffers(1, &readback_buffer_);
     gl_.DeleteFramebuffers(1, &draw_fbo_);
     gl_.DeleteFramebuffers(1, &scratch_fbo_);
     gl_.DeleteTextures(1, &depth_source_);
@@ -2202,17 +2209,9 @@ void OpenGLRenderer::upload(DepthSurface& s, const Rect& r)
     gl_.DrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-/* Leaves the copy equal to video memory, which holds the pixels rounded to the format, and returns true. */
-bool OpenGLRenderer::readBack(ColorSurface& s)
+void OpenGLRenderer::readColorAttachments(const ColorSurface& s, void* color, void* written)
 {
-    const Rect& r       = s.valid;
-    const int   w       = r.width(), h = r.height();
-    auto&       rgba    = color_readback_;
-    auto&       written = written_readback_;
-    rgba.resize((size_t)w * h * 4);
-    written.resize(rgba.size());
-    transfers_.read_back += (uint64_t)w * h * s.bytes;
-    gl_.PixelStorei(GL_PACK_ALIGNMENT, 1);
+    const Rect& r = s.valid;
     const bool attached = s.color == draw_attached_.color && s.written == draw_attached_.written;
     if(attached)
     {
@@ -2221,12 +2220,48 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
     }
     else
         bindScratch(s.color, 0);
-    gl_.ReadPixels(r.left, r.top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+    gl_.ReadPixels(r.left, r.top, r.width(), r.height(), GL_RGBA, GL_UNSIGNED_BYTE, color);
     if(attached)
         gl_.ReadBuffer(GL_COLOR_ATTACHMENT1);
     else
         bindScratch(s.written, 0);
-    gl_.ReadPixels(r.left, r.top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, written.data());
+    gl_.ReadPixels(r.left, r.top, r.width(), r.height(), GL_RGBA, GL_UNSIGNED_BYTE, written);
+}
+
+/* Leaves the copy equal to video memory, which holds the pixels rounded to the format, and returns true. */
+bool OpenGLRenderer::readBack(ColorSurface& s)
+{
+    const Rect& r       = s.valid;
+    const int   w       = r.width(), h = r.height();
+    const size_t bytes  = (size_t)w * h * 4;
+    auto&       rgba    = color_readback_;
+    auto&       written = written_readback_;
+    rgba.resize(bytes);
+    written.resize(bytes);
+    transfers_.read_back += (uint64_t)w * h * s.bytes;
+    gl_.PixelStorei(GL_PACK_ALIGNMENT, 1);
+
+    // Queue both transfers before waiting for either attachment.
+    gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, readback_buffer_);
+    if(bytes * 2 > readback_capacity_)
+    {
+        gl_.BufferData(GL_PIXEL_PACK_BUFFER, bytes * 2, nullptr, GL_STREAM_READ);
+        readback_capacity_ = bytes * 2;
+    }
+    readColorAttachments(s, nullptr, reinterpret_cast<void*>(bytes));
+    const auto* mapped = static_cast<const uint8_t*>(
+        gl_.MapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes * 2, GL_MAP_READ_BIT));
+    bool copied = false;
+    if(mapped)
+    {
+        memcpy(rgba.data(), mapped, bytes);
+        memcpy(written.data(), mapped + bytes, bytes);
+        copied = gl_.UnmapBuffer(GL_PIXEL_PACK_BUFFER) == GL_TRUE;
+    }
+    gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    if(!copied)
+        readColorAttachments(s, rgba.data(), written.data());
+
     const uint32_t all   = BytesMask(s.bytes);
     int            first = h, last = -1; /* rows where the copy differs from video memory */
     for(int y = 0; y < h; y++)
