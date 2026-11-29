@@ -2766,11 +2766,9 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     dev->is_agp = !!(info->flags & DEVICE_AGP);
     if (dev->is_agp) {
         dev->pci_device_id = RAGE128_PCI_DEVICE_PF;
-        dev->family        = RAGE128_FAMILY_PRO;
         dev->ref_freq_hz   = RAGE128_REF_FREQ_AGP_HZ;
     } else {
         dev->pci_device_id = RAGE128_PCI_DEVICE_RE;
-        dev->family        = RAGE128_FAMILY_VRGL;
         dev->ref_freq_hz   = RAGE128_REF_FREQ_PCI_HZ;
     }
 

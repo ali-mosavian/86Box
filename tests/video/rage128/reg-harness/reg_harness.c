@@ -18237,6 +18237,17 @@ run_vip(void)
     check32("vip: the host port registers are decoded",
             (uint32_t) log_tail_count("unclaimed register"), 0);
     close_dev(dev);
+
+    /* The VR/GL has the same host port: ATI's Windows 98 display driver
+       clears VIPH_CONTROL at 0x0c40 on the Xpert 128 PCI too. */
+    dev = rage128_init(&ati_xpert128_pci_device);
+    wr(dev, VIPV_CONTROL, 0x002f0003u);
+    check32("vip: the VR/GL decodes VIPH_CONTROL", rd(dev, VIPV_CONTROL), 0x002f0003u);
+    wr(dev, VIPV_REG_ADDR, 0x6000u);
+    (void) rd(dev, VIPV_REG_DATA);
+    check32("vip: the VR/GL's empty bus times out", rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT,
+            VIPV_REG_STAT);
+    close_dev(dev);
 }
 
 /* A slave fitted at a VIP slave address answers its cycles: a read

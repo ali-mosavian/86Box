@@ -6,7 +6,7 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          ATI Rage 128 Pro -- VIP host port: VIPH_REG_ADDR,
+ *          ATI Rage 128 -- VIP host port: VIPH_REG_ADDR,
  *          VIPH_REG_DATA and VIPH_CH0_DATA to VIPH_TIMEOUT_STAT.
  *
  *          The chip is the master of a VESA Video Interface Port bus with
@@ -25,7 +25,9 @@
  *          BIOS drives the port the same way at POST
  *          (Rage128progl_zerostate.VBI @c000:9438-9510), and its Rage
  *          Theater probe reads register 0 of each slave and looks for the
- *          Theater's device ID (@c000:a614).
+ *          Theater's device ID (@c000:a614). The VR/GL has the same port
+ *          at the same offsets: ATI's Windows 98 display driver clears
+ *          VIPH_CONTROL at 0x0c40 on the Xpert 128 PCI as on the Pro.
  *
  *          A slave is a rage128_vip_slave_t a board attaches to one of
  *          the four slave addresses; no board does yet, so every cycle
@@ -213,17 +215,12 @@ vip_ch_decode(uint32_t off, int *n)
     return off & ~0x0cu;
 }
 
-/* Whether the host port decodes off. The Pro's map; the VR/GL has the
-   port at other offsets (VIPH_CONTROL at 0x01d0 in xf86-video-r128
-   r128_reg.h, the channel data ports at 0x01e4-0x01f0 per RRG p. B-6 /
-   PDF 320), and the rest of its map is not documented, so it is not
-   decoded there. */
+/* Whether the host port decodes off. */
 static int
-vip_decodes(const rage128_t *dev, uint32_t off)
+vip_decodes(uint32_t off)
 {
-    return dev->family == RAGE128_FAMILY_PRO
-        && (off == RAGE128_VIPH_REG_ADDR || off == RAGE128_VIPH_REG_DATA
-            || (off >= RAGE128_VIPH_CH0_DATA && off <= RAGE128_VIPH_TIMEOUT_STAT));
+    return off == RAGE128_VIPH_REG_ADDR || off == RAGE128_VIPH_REG_DATA
+        || (off >= RAGE128_VIPH_CH0_DATA && off <= RAGE128_VIPH_TIMEOUT_STAT);
 }
 
 /* Register reads. VIPH_REG_DATA returns the data register and, with
@@ -238,7 +235,7 @@ rage128_vip_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
     int      n  = 0;
     uint32_t ch = vip_ch_decode(off, &n);
 
-    if (!vip_decodes(dev, off))
+    if (!vip_decodes(off))
         return 0;
 
     thread_wait_mutex(dev->vip_mtx);
@@ -299,7 +296,7 @@ rage128_vip_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 
 #define MERGE(r, m) (r) = (((r) & ~(mask & (m))) | (val & mask & (m)))
 
-    if (!vip_decodes(dev, off))
+    if (!vip_decodes(off))
         return 0;
 
     thread_wait_mutex(dev->vip_mtx);
