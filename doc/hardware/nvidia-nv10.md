@@ -575,6 +575,14 @@ standalone 8×8 RGB565 probe following that sequence returns success
 from Load and draws `002Ch` where the source holds `07E0h`. Writing
 directly to the video texture through Lock and Unlock draws the
 expected `07E0h`. A direct 256×256 ARGB1555 upload also passes.
+Detonator 45.23 draws `07E0h` through the same Load probe with
+the same DirectDraw DLL. In the game on 71.84, SetSurfaceDesc
+succeeds and Texture2::Load returns DirectDraw's `DDERR_EXCEPTION`
+(`88760037h`). The loader passes nonzero source data for some
+textures. In the standalone 71.84 probe, the driver writes
+`002Ch` and `0041h` through BAR1, and Celsius reads back those
+same texels. The transfer is already wrong at the driver's CPU
+copy into video memory.
 [VEG Modern Patch](https://veg.by/en/projects/nfs3/)
 
 ```text
