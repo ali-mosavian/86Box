@@ -141,6 +141,7 @@ namespace
     X(void, TexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*))               \
     X(void, Uniform1f, (GLint, GLfloat))                                                                               \
     X(void, Uniform1i, (GLint, GLint))                                                                                 \
+    X(void, Uniform1uiv, (GLint, GLsizei, const GLuint*))                                                               \
     X(void, Uniform1iv, (GLint, GLsizei, const GLint*))                                                                \
     X(void, Uniform2f, (GLint, GLfloat, GLfloat))                                                                      \
     X(void, Uniform2i, (GLint, GLint, GLint))                                                                          \
@@ -202,13 +203,14 @@ const char* const kDrawVertexShader = R"(
 in vec4 a_position; /* x, y in pixels, z, w */
 in vec4 a_color;
 in vec4 a_specular; /* specular rgb, fog */
-in vec2 a_texcoord;
+in vec4 a_texcoord;
 
 uniform vec2 u_size;
 
 noperspective out vec4 v_color;
 noperspective out vec4 v_specular;
 noperspective out vec4 v_texcoord; /* s, t, w, z */
+noperspective out vec2 v_texcoord1;
 flat out vec4          v_flat_color;
 flat out vec4          v_flat_specular;
 
@@ -218,7 +220,8 @@ void main()
     v_flat_color    = a_color;
     v_specular      = a_specular;
     v_flat_specular = a_specular;
-    v_texcoord      = vec4(a_texcoord, a_position.w, a_position.z);
+    v_texcoord      = vec4(a_texcoord.xy, a_position.w, a_position.z);
+    v_texcoord1     = a_texcoord.zw;
     gl_Position     = vec4(a_position.xy * (2.0 / u_size) - 1.0, 0.0, 1.0);
 }
 )";
@@ -228,25 +231,34 @@ const char* const kDrawFragmentShader = R"(
 noperspective in vec4 v_color;
 noperspective in vec4 v_specular;
 noperspective in vec4 v_texcoord;
+noperspective in vec2 v_texcoord1;
 flat in vec4          v_flat_color;
 flat in vec4          v_flat_specular;
 
 uniform bool       u_gouraud;
-uniform bool       u_textured;
-uniform int        u_function;
-uniform bool       u_texture_alpha;
-uniform float      u_texel_offset;
-uniform usampler2D u_texture; /* every level stacked, r g b a with 256 in alpha for a keyed texel */
-uniform ivec2      u_log2_size;
-uniform int        u_levels;
-uniform int        u_level_row[MAX_LEVELS];
-uniform ivec2      u_wrap;
-uniform bvec2      u_linear; /* magnification, minification */
-uniform int        u_mip;
-uniform bool       u_derive_lod;
-uniform bool       u_fixed_lod;
-uniform float      u_lod;
-uniform float      u_lod_bias;
+uniform int  u_function;
+uniform bool u_texture_alpha;
+uniform usampler2D u_texture0, u_texture1;
+
+struct TextureParams
+{
+    bool  enabled;
+    float texel_offset;
+    ivec2 log2_size;
+    int   levels;
+    int   level_row[MAX_LEVELS];
+    ivec2 wrap;
+    bvec2 linear; /* magnification, minification */
+    int   mip;
+    bool  derive_lod;
+    bool  fixed_lod;
+    float lod;
+    float lod_bias;
+};
+uniform TextureParams u_tex[2];
+uniform bool u_register_combiner;
+uniform uint u_input_alpha[2], u_input_color[2], u_constant[2];
+uniform uint u_output_alpha[2], u_output_color[2], u_final[2];
 uniform bool       u_specular;
 uniform bool       u_fog;
 uniform ivec3      u_fog_color;
@@ -328,61 +340,61 @@ int WrapCoord(int c, int n, int mode)
     return c & (n - 1);
 }
 
-ivec2 LevelSize(int level)
+ivec2 LevelSize(TextureParams tex, int level)
 {
-    return ivec2(1) << max(u_log2_size - ivec2(level), ivec2(0));
+    return ivec2(1) << max(tex.log2_size - ivec2(level), ivec2(0));
 }
 
-uvec4 Fetch(int level, ivec2 size, int u, int v, out bool keyed)
+uvec4 Fetch(usampler2D image, TextureParams tex, int level, ivec2 size, int u, int v, out bool keyed)
 {
-    ivec2 at    = ivec2(WrapCoord(u, size.x, u_wrap.x), u_level_row[level] + WrapCoord(v, size.y, u_wrap.y));
-    uvec4 texel = texelFetch(u_texture, at, 0);
+    ivec2 at    = ivec2(WrapCoord(u, size.x, tex.wrap.x), tex.level_row[level] + WrapCoord(v, size.y, tex.wrap.y));
+    uvec4 texel = texelFetch(image, at, 0);
     keyed       = texel.a > 255u;
     return keyed ? uvec4(0u) : texel;
 }
 
-uvec4 SampleLevel(int level, vec2 st, bool linear, out bool keyed)
+uvec4 SampleLevel(usampler2D image, TextureParams tex, int level, vec2 st, bool linear, out bool keyed)
 {
-    ivec2 size = LevelSize(level);
-    vec2  f    = st * vec2(size) + vec2(u_texel_offset);
+    ivec2 size = LevelSize(tex, level);
+    vec2  f    = st * vec2(size) + vec2(tex.texel_offset);
     if(!linear)
-        return Fetch(level, size, int(floor(f.x)), int(floor(f.y)), keyed);
+        return Fetch(image, tex, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
 
     vec2  g = f - 0.5;
     ivec2 i = ivec2(floor(g));
     uvec2 w = uvec2((g - vec2(i)) * 256.0);
     bool  k00, k10, k01, k11;
-    uvec4 t00 = Fetch(level, size, i.x, i.y, k00);
-    uvec4 t10 = Fetch(level, size, i.x + 1, i.y, k10);
-    uvec4 t01 = Fetch(level, size, i.x, i.y + 1, k01);
-    uvec4 t11 = Fetch(level, size, i.x + 1, i.y + 1, k11);
+    uvec4 t00 = Fetch(image, tex, level, size, i.x, i.y, k00);
+    uvec4 t10 = Fetch(image, tex, level, size, i.x + 1, i.y, k10);
+    uvec4 t01 = Fetch(image, tex, level, size, i.x, i.y + 1, k01);
+    uvec4 t11 = Fetch(image, tex, level, size, i.x + 1, i.y + 1, k11);
     keyed     = k00 && k10 && k01 && k11;
     return Lerp(Lerp(t00, t10, w.x), Lerp(t01, t11, w.x), w.y);
 }
 
-uvec4 SampleTexture(vec2 st, float derived_lod, out bool keyed)
+uvec4 SampleTexture(usampler2D image, TextureParams tex, vec2 st, float derived_lod, out bool keyed)
 {
-    float lod    = (u_fixed_lod ? u_lod : derived_lod) + u_lod_bias;
-    bool  linear = lod > 0.0 ? u_linear.y : u_linear.x;
-    int   last   = max(u_levels - 1, 0);
-    if(u_mip == MIP_NONE || last == 0 || lod <= 0.0)
-        return SampleLevel(0, st, linear, keyed);
-    if(u_mip == MIP_NEAREST)
-        return SampleLevel(min(int(floor(min(lod, 64.0) + 0.5)), last), st, linear, keyed);
+    float lod    = (tex.fixed_lod ? tex.lod : derived_lod) + tex.lod_bias;
+    bool  linear = lod > 0.0 ? tex.linear.y : tex.linear.x;
+    int   last   = max(tex.levels - 1, 0);
+    if(tex.mip == MIP_NONE || last == 0 || lod <= 0.0)
+        return SampleLevel(image, tex, 0, st, linear, keyed);
+    if(tex.mip == MIP_NEAREST)
+        return SampleLevel(image, tex, min(int(floor(min(lod, 64.0) + 0.5)), last), st, linear, keyed);
 
     int level = int(floor(min(lod, 64.0)));
     if(level >= last)
-        return SampleLevel(last, st, linear, keyed);
+        return SampleLevel(image, tex, last, st, linear, keyed);
     uint  f = uint((lod - float(level)) * 256.0);
     bool  k0, k1;
-    uvec4 c0 = SampleLevel(level, st, linear, k0);
-    uvec4 c1 = SampleLevel(level + 1, st, linear, k1);
+    uvec4 c0 = SampleLevel(image, tex, level, st, linear, k0);
+    uvec4 c1 = SampleLevel(image, tex, level + 1, st, linear, k1);
     keyed    = k0 && k1;
     return Lerp(c0, c1, f);
 }
 
 /* TextureLod; dx and dy are the screen-space derivatives of v_texcoord. */
-float TextureLod(vec2 st, vec4 dx, vec4 dy)
+float TextureLod(TextureParams tex, vec2 st, vec3 dx, vec3 dy)
 {
     vec2  ddx = dx.xy, ddy = dy.xy;
     float w   = v_texcoord.z;
@@ -392,11 +404,109 @@ float TextureLod(vec2 st, vec4 dx, vec4 dy)
         ddx      = (dx.xy - st * dx.z) * iw;
         ddy      = (dy.xy - st * dy.z) * iw;
     }
-    vec2 size  = vec2(ivec2(1) << u_log2_size);
+    vec2 size  = vec2(ivec2(1) << tex.log2_size);
     ddx       *= size;
     ddy       *= size;
     float rho2 = max(dot(ddx, ddx), dot(ddy, ddy));
     return rho2 > 0.0 ? 0.5 * log2(rho2) : -16.0;
+}
+
+uvec4 SampleUnit(usampler2D image, TextureParams tex, vec2 stw, out bool keyed)
+{
+    vec3 st_weight = vec3(stw, v_texcoord.z);
+    vec3 dx = dFdx(st_weight), dy = dFdy(st_weight);
+    vec2 st = st_weight.z == 0.0 ? stw : stw / st_weight.z;
+    return SampleTexture(image, tex, st, tex.derive_lod ? TextureLod(tex, st, dx, dy) : 0.0, keyed);
+}
+
+vec4 CombinerInput(vec4 registers[16], uint field, bool alpha)
+{
+    vec4 source = registers[int(field & 15u)];
+    vec4 value = (field & 16u) != 0u ? source.aaaa : (alpha ? source.bbbb : source);
+    vec4 positive = max(value, 0.0);
+    switch(field >> 5u)
+    {
+    case 0u: return positive;
+    case 1u: return 1.0 - positive;
+    case 2u: return 2.0 * positive - 1.0;
+    case 3u: return 1.0 - 2.0 * positive;
+    case 4u: return positive - 0.5;
+    case 5u: return 0.5 - positive;
+    case 6u: return value;
+    default: return -value;
+    }
+}
+
+void CombinerOutputs(vec4 registers[16], uint input_word, uint output_word, bool alpha, out vec4 result[3])
+{
+    if((output_word & 4095u) == 0u)
+        return;
+    vec4 ab = CombinerInput(registers, input_word >> 24u, alpha) *
+              CombinerInput(registers, (input_word >> 16u) & 255u, alpha);
+    vec4 cd = CombinerInput(registers, (input_word >> 8u) & 255u, alpha) *
+              CombinerInput(registers, input_word & 255u, alpha);
+    if(!alpha && (output_word & 8192u) != 0u)
+        ab = vec4((ab.r + ab.g) + ab.b);
+    if(!alpha && (output_word & 4096u) != 0u)
+        cd = vec4((cd.r + cd.g) + cd.b);
+    vec4 sum = (output_word & 16384u) != 0u ? (registers[12].a >= 0.5 ? cd : ab) : ab + cd;
+    const float scales[4] = float[4](1.0, 2.0, 4.0, 0.5);
+    float scale = scales[int((output_word >> 16u) & 3u)];
+    float bias = (output_word & 32768u) != 0u ? -0.5 : 0.0;
+    result[0] = clamp((ab + bias) * scale, -1.0, 1.0);
+    result[1] = clamp((cd + bias) * scale, -1.0, 1.0);
+    result[2] = clamp((sum + bias) * scale, -1.0, 1.0);
+}
+
+vec4 UnpackARGB(uint packed_color)
+{
+    return vec4(uvec4(packed_color >> 16u, packed_color >> 8u, packed_color, packed_color >> 24u) & 255u) / 255.0;
+}
+
+uvec4 RegisterCombine(uvec4 primary, uvec3 secondary, uvec4 tex0, uvec4 tex1)
+{
+    vec4 registers[16];
+    for(int i = 0; i < 16; ++i)
+        registers[i] = vec4(0.0);
+    registers[1] = UnpackARGB(u_constant[0]);
+    registers[2] = UnpackARGB(u_constant[1]);
+    registers[3] = vec4(uvec4(uvec3(u_fog_color), Clamp255(v_specular.a * 255.0))) / 255.0;
+    registers[4] = vec4(primary) / 255.0;
+    registers[5] = vec4(uvec4(secondary, 0u)) / 255.0;
+    registers[8] = vec4(tex0) / 255.0;
+    registers[9] = vec4(tex1) / 255.0;
+    registers[12].a = registers[8].a;
+
+    int stages = min(int((u_output_color[1] >> 28u) & 3u), 2);
+    for(int stage = 0; stage < stages; ++stage)
+    {
+        uint rgb_out = u_output_color[stage], alpha_out = u_output_alpha[stage];
+        vec4 colors[3], alphas[3];
+        CombinerOutputs(registers, u_input_color[stage], rgb_out, false, colors);
+        CombinerOutputs(registers, u_input_alpha[stage], alpha_out, true, alphas);
+        const uint shifts[3] = uint[3](4u, 0u, 8u);
+        for(int pair = 0; pair < 3; ++pair)
+        {
+            int rgb_dest = int((rgb_out >> shifts[pair]) & 15u);
+            int alpha_dest = int((alpha_out >> shifts[pair]) & 15u);
+            if(rgb_dest != 0)
+                registers[rgb_dest].rgb = colors[pair].rgb;
+            if(alpha_dest != 0)
+                registers[alpha_dest].a = alphas[pair].r;
+        }
+    }
+
+    uint final1 = u_final[1], final0 = u_final[0];
+    vec3 sum = registers[12].rgb + registers[5].rgb;
+    registers[14].rgb = (final1 & 128u) != 0u ? min(sum, 1.0) : sum;
+    registers[15].rgb = (CombinerInput(registers, final1 >> 24u, false) *
+                         CombinerInput(registers, (final1 >> 16u) & 255u, false)).rgb;
+    vec3 a = CombinerInput(registers, final0 >> 24u, false).rgb;
+    vec3 b = CombinerInput(registers, (final0 >> 16u) & 255u, false).rgb;
+    vec3 c = CombinerInput(registers, (final0 >> 8u) & 255u, false).rgb;
+    vec3 d = CombinerInput(registers, final0 & 255u, false).rgb;
+    float alpha = CombinerInput(registers, (final1 >> 8u) & 255u, true).r;
+    return uvec4(clamp(vec4(a * b + (1.0 - a) * c + d, alpha), 0.0, 1.0) * 255.0 + 0.5);
 }
 
 uvec4 Combine(uvec4 tex, uvec4 diffuse)
@@ -470,20 +580,20 @@ float Depth(float z)
 
 void main()
 {
-    vec4  dx       = dFdx(v_texcoord), dy = dFdy(v_texcoord);
-    uvec4 color    = Clamp255(u_gouraud ? v_color : v_flat_color);
-    vec3  specular = u_gouraud ? v_specular.rgb : v_flat_specular.rgb;
-
-    if(u_textured)
+    uvec4 color = Clamp255(u_gouraud ? v_color : v_flat_color);
+    vec3 specular = u_gouraud ? v_specular.rgb : v_flat_specular.rgb;
+    bool keyed;
+    uvec4 tex0 = u_tex[0].enabled ? SampleUnit(u_texture0, u_tex[0], v_texcoord.xy, keyed) : uvec4(0u);
+    if(u_register_combiner)
     {
-        vec2 st = v_texcoord.xy;
-        if(v_texcoord.z != 0.0)
-            st /= v_texcoord.z;
-        bool  keyed;
-        uvec4 texel = SampleTexture(st, u_derive_lod ? TextureLod(st, dx, dy) : 0.0, keyed);
+        uvec4 tex1 = u_tex[1].enabled ? SampleUnit(u_texture1, u_tex[1], v_texcoord1, keyed) : uvec4(0u);
+        color = RegisterCombine(color, Clamp255(vec4(specular, 0.0)).rgb, tex0, tex1);
+    }
+    else if(u_tex[0].enabled)
+    {
         if(keyed)
             discard;
-        color = Combine(texel, color);
+        color = Combine(tex0, color);
     }
     if(u_specular)
         color.rgb = min(color.rgb + Clamp255(vec4(specular, 0.0)).rgb, uvec3(255u));
@@ -625,21 +735,8 @@ std::string ShaderPrologue()
 #define GFX3D_DRAW_UNIFORMS(X)                                                                                         \
     X(size)                                                                                                            \
     X(gouraud)                                                                                                         \
-    X(textured)                                                                                                        \
     X(function)                                                                                                        \
     X(texture_alpha)                                                                                                   \
-    X(texel_offset)                                                                                                     \
-    X(texture)                                                                                                         \
-    X(log2_size)                                                                                                       \
-    X(levels)                                                                                                          \
-    X(level_row)                                                                                                       \
-    X(wrap)                                                                                                            \
-    X(linear)                                                                                                          \
-    X(mip)                                                                                                             \
-    X(derive_lod)                                                                                                      \
-    X(fixed_lod)                                                                                                       \
-    X(lod)                                                                                                             \
-    X(lod_bias)                                                                                                        \
     X(specular)                                                                                                        \
     X(fog)                                                                                                             \
     X(fog_color)                                                                                                       \
@@ -654,12 +751,40 @@ std::string ShaderPrologue()
     X(target_bits)                                                                                                     \
     X(depth_scale)                                                                                                     \
     X(depth_unit)                                                                                                      \
-    X(depth_max)
+    X(depth_max) \
+    X(register_combiner) \
+    X(input_alpha) \
+    X(input_color) \
+    X(constant) \
+    X(output_alpha) \
+    X(output_color) \
+    X(final)
 
 struct DrawUniforms
 {
 #define GFX3D_UNIFORM_MEMBER(name) GLint name = -1;
     GFX3D_DRAW_UNIFORMS(GFX3D_UNIFORM_MEMBER)
+#undef GFX3D_UNIFORM_MEMBER
+};
+
+#define GFX3D_TEXTURE_UNIFORMS(X) \
+    X(enabled) \
+    X(texel_offset) \
+    X(log2_size) \
+    X(levels) \
+    X(level_row) \
+    X(wrap) \
+    X(linear) \
+    X(mip) \
+    X(derive_lod) \
+    X(fixed_lod) \
+    X(lod) \
+    X(lod_bias)
+
+struct TextureUniforms
+{
+#define GFX3D_UNIFORM_MEMBER(name) GLint name = -1;
+    GFX3D_TEXTURE_UNIFORMS(GFX3D_UNIFORM_MEMBER)
 #undef GFX3D_UNIFORM_MEMBER
 };
 
@@ -671,13 +796,13 @@ enum VertexAttribute : GLuint
     kTexcoord
 };
 
-/* x y z w, r g b a, specular r g b, fog, s t */
-const unsigned int kFloatsPerVertex = 14;
+/* x y z w, r g b a, specular r g b, fog, s t for each texture */
+const unsigned int kFloatsPerVertex = 16;
 const size_t       kBatchFloats     = 3 * 8192 * kFloatsPerVertex;
 const size_t       kTextureBudget   = (size_t)256 << 20; /* decoded texture bytes kept across synchronize() */
 const size_t       kMaxSurfaces     = 32;
 const GLint        kTextureUnit     = 0;
-const GLint        kDepthSourceUnit = 1;
+const GLint        kDepthSourceUnit = 2;
 
 /* ---- Memory regions ---- */
 
@@ -779,7 +904,7 @@ std::vector<Span> TextureSpans(const Texture& tex)
     for(unsigned int level = 0; level < LevelCount(tex); level++)
     {
         const uint64_t w = LevelWidth(tex, level), h = LevelHeight(tex, level);
-        const uint64_t pitch = !tex.morton_order && tex.level_pitch[level] ? tex.level_pitch[level] : w;
+        const uint64_t pitch = !tex.morton_order && !tex.compact_morton && tex.level_pitch[level] ? tex.level_pitch[level] : w;
         const uint64_t last  = (h - 1) * pitch + (w - 1); /* highest texel index */
         Span           s;
         s.begin = tex.level_offset[level];
@@ -792,6 +917,27 @@ std::vector<Span> TextureSpans(const Texture& tex)
     return spans;
 }
 
+/* Visits contiguous backing ranges in logical address order. */
+template <class F>
+bool ForEachMemorySpan(const Memory& mem, uint32_t begin, uint32_t end, F visit)
+{
+    if(begin >= end)
+        return true;
+    if(!mem.address_blocks)
+        return visit(mem.base + begin, 0, end - begin);
+
+    const uint32_t block_size = 1u << mem.address_shift;
+    const uint32_t mask = block_size - 1;
+    for(uint32_t address = begin; address < end;)
+    {
+        const uint32_t count = std::min(end - address, block_size - (address & mask));
+        if(!visit(mem.base + MappedAddress(mem, address, mask), address - begin, count))
+            return false;
+        address += count;
+    }
+    return true;
+}
+
 /* The bytes of the spans, 0 beyond the memory as the texel fetch reads them. */
 std::vector<uint8_t> Snapshot(const Memory& mem, const std::vector<Span>& spans)
 {
@@ -802,8 +948,12 @@ std::vector<uint8_t> Snapshot(const Memory& mem, const std::vector<Span>& spans)
         bytes.resize(at + (size_t)(s.end - s.begin), 0);
         if(s.begin >= mem.size)
             continue;
-        const uint64_t end = std::min(s.end, (uint64_t)mem.size);
-        memcpy(&bytes[at], mem.base + s.begin, (size_t)(end - s.begin));
+        const uint32_t end = std::min(s.end, (uint64_t)mem.size);
+        ForEachMemorySpan(mem, s.begin, end, [&](const uint8_t* backing, uint32_t offset, uint32_t count)
+        {
+            memcpy(bytes.data() + at + offset, backing, count);
+            return true;
+        });
     }
     return bytes;
 }
@@ -820,7 +970,11 @@ bool SnapshotMatches(const Memory& mem, const std::vector<Span>& spans, const st
         const size_t mapped = (span.begin < mem.size)
                                   ? (size_t)(std::min<uint64_t>(span.end, mem.size) - span.begin)
                                   : 0;
-        if(mapped && memcmp(mem.base + span.begin, bytes.data() + position, mapped))
+        if(mapped && !ForEachMemorySpan(mem, span.begin, span.begin + mapped,
+                                        [&](const uint8_t* backing, uint32_t offset, uint32_t size)
+        {
+            return memcmp(backing, bytes.data() + position + offset, size) == 0;
+        }))
             return false;
         for(size_t i = mapped; i < count; i++)
             if(bytes[position + i])
@@ -1007,7 +1161,7 @@ bool FillRect(const Surface& s, const Fill& f, Rect& r)
     return (int64_t)r.right * s.bytes <= (int64_t)s.pitch && s.valid.contains(r);
 }
 
-/* Calls row(y, bytes, count) for each row of r with the part of it inside the memory. */
+/* Visits each row of r in contiguous backing pieces. */
 template <class F>
 void ForEachRow(const Memory& mem, const Surface& s, const Rect& r, F row)
 {
@@ -1016,7 +1170,10 @@ void ForEachRow(const Memory& mem, const Surface& s, const Rect& r, F row)
         const uint64_t begin = s.offset + (uint64_t)y * s.pitch + (uint64_t)r.left * s.bytes;
         const uint64_t end   = std::min<uint64_t>(begin + (uint64_t)r.width() * s.bytes, mem.size);
         if(begin < end)
-            row(y, mem.base + begin, (size_t)(end - begin));
+            ForEachMemorySpan(mem, begin, end, [&](const uint8_t* backing, uint32_t offset, uint32_t count)
+            {
+                return row(y, backing, offset, count);
+            });
     }
 }
 
@@ -1025,9 +1182,10 @@ void Snap(const Memory& mem, Surface& s)
     const size_t row_bytes = (size_t)s.valid.width() * s.bytes;
     s.snapshot.assign(row_bytes * (size_t)s.valid.height(), 0);
     ForEachRow(mem, s, s.valid,
-               [&](int y, const uint8_t* bytes, size_t count)
+               [&](int y, const uint8_t* bytes, size_t offset, size_t count)
                {
-                   memcpy(&s.snapshot[(size_t)(y - s.valid.top) * row_bytes], bytes, count);
+                   memcpy(s.snapshot.data() + (size_t)(y - s.valid.top) * row_bytes + offset, bytes, count);
+                   return true;
                });
 }
 
@@ -1037,12 +1195,13 @@ Rect Changed(const Memory& mem, const Surface& s)
     const size_t row_bytes = (size_t)s.valid.width() * s.bytes;
     int          first = -1, last = -1;
     ForEachRow(mem, s, s.valid,
-               [&](int y, const uint8_t* bytes, size_t count)
+               [&](int y, const uint8_t* bytes, size_t offset, size_t count)
                {
-                   if(memcmp(&s.snapshot[(size_t)(y - s.valid.top) * row_bytes], bytes, count) == 0)
-                       return;
+                   if(memcmp(s.snapshot.data() + (size_t)(y - s.valid.top) * row_bytes + offset, bytes, count) == 0)
+                       return true;
                    first = (first < 0) ? y : first;
                    last  = y;
+                   return false;
                });
     Rect r;
     if(first >= 0)
@@ -1075,7 +1234,8 @@ TextureKey KeyOf(const Memory& tmem, const Texture& tex)
     const uint64_t memory_id = tex.memory ? tex.memory_id : 0;
     key[0]         = memory_id ? 0 : (uint64_t)(uintptr_t)tmem.base;
     key[1]         = tmem.size;
-    key[2]         = (uint64_t)tex.format | ((uint64_t)tex.signed_chroma << 8) | ((uint64_t)tex.morton_order << 9);
+    key[2]         = (uint64_t)tex.format | ((uint64_t)tex.signed_chroma << 8) | ((uint64_t)tex.morton_order << 9) |
+                      ((uint64_t)tex.compact_morton << 10);
     key[3]         = tex.log2_width | ((uint64_t)tex.clamp_width << 8); /* texels past it decode clamped */
     key[4]         = tex.log2_height | ((uint64_t)tex.clamp_height << 8);
     key[5]         = LevelCount(tex);
@@ -1134,7 +1294,7 @@ private:
     {
         ColorSurface* color   = nullptr;
         DepthSurface* depth   = nullptr;
-        TextureEntry* texture = nullptr;
+        TextureEntry* textures[2] = {};
         Rect          clip;
     };
 
@@ -1148,6 +1308,7 @@ private:
     void flush();
     void applyState(const State& st, const Setup& setup);
     void applyUniforms(const State& st, const Setup& setup);
+    void applyTexture(unsigned unit, const Texture& tex, const TextureEntry* entry);
     void synchronizeLocked(bool keep = true);
     void settle();
 
@@ -1172,7 +1333,7 @@ private:
     void evictSurfaces(std::vector<std::unique_ptr<S>>& surfaces);
     void bindScratch(GLuint texture, GLuint depth);
 
-    TextureEntry* acquireTexture(const State& st);
+    TextureEntry* acquireTexture(const Texture& tex);
     void          decode(TextureEntry& entry, const Memory& tmem, const Texture& tex);
     void          evictTextures();
 
@@ -1188,6 +1349,7 @@ private:
 
     GLuint       draw_program_ = 0, depth_program_ = 0;
     DrawUniforms draw_uniforms_;
+    TextureUniforms texture_uniforms_[2];
     GLint        depth_origin_ = -1;
     GLuint       vao_ = 0, empty_vao_ = 0, vbo_ = 0;
     GLuint       draw_fbo_ = 0, scratch_fbo_ = 0;
@@ -1262,7 +1424,16 @@ bool OpenGLRenderer::initialize(std::string& error)
     GFX3D_DRAW_UNIFORMS(GFX3D_UNIFORM_LOCATION)
 #undef GFX3D_UNIFORM_LOCATION
     gl_.UseProgram(draw_program_);
-    gl_.Uniform1i(draw_uniforms_.texture, kTextureUnit);
+    for(unsigned unit = 0; unit < 2; ++unit)
+    {
+        const std::string sampler = "u_texture" + std::to_string(unit);
+        const std::string prefix = "u_tex[" + std::to_string(unit) + "].";
+        gl_.Uniform1i(gl_.GetUniformLocation(draw_program_, sampler.c_str()), kTextureUnit + unit);
+#define GFX3D_TEXTURE_LOCATION(name) \
+        texture_uniforms_[unit].name = gl_.GetUniformLocation(draw_program_, (prefix + #name).c_str());
+        GFX3D_TEXTURE_UNIFORMS(GFX3D_TEXTURE_LOCATION)
+#undef GFX3D_TEXTURE_LOCATION
+    }
     depth_origin_ = gl_.GetUniformLocation(depth_program_, "u_origin");
     gl_.UseProgram(depth_program_);
     gl_.Uniform1i(gl_.GetUniformLocation(depth_program_, "u_source"), kDepthSourceUnit);
@@ -1277,7 +1448,7 @@ bool OpenGLRenderer::initialize(std::string& error)
     {
         VertexAttribute attribute;
         GLint           size, first;
-    } layout[] = { { kPosition, 4, 0 }, { kColor, 4, 4 }, { kSpecular, 4, 8 }, { kTexcoord, 2, 12 } };
+    } layout[] = { { kPosition, 4, 0 }, { kColor, 4, 4 }, { kSpecular, 4, 8 }, { kTexcoord, 4, 12 } };
     for(const auto& a : layout)
     {
         gl_.EnableVertexAttribArray(a.attribute);
@@ -1512,9 +1683,11 @@ bool OpenGLRenderer::synchronize(uint32_t offset, uint32_t size)
 void OpenGLRenderer::cpuMemoryWritten(uint32_t offset, uint32_t size)
 {
     ++epoch_;
-    if(batch_ && setup_.texture && !batch_state_.texture.memory &&
-       Overlaps(setup_.texture->spans, Span{ offset, (uint64_t)offset + size }))
-        batch_ = false;
+    const Span written{ offset, (uint64_t)offset + size };
+    const Texture* textures[] = { &batch_state_.texture, &batch_state_.second_texture };
+    for(unsigned unit = 0; batch_ && unit < 2; ++unit)
+        if(setup_.textures[unit] && !textures[unit]->memory && Overlaps(setup_.textures[unit]->spans, written))
+            batch_ = false;
 }
 
 /* Clears the GPU copy that holds the whole fill when it gives back exactly the filled bytes, or writes memory no
@@ -1623,10 +1796,17 @@ bool OpenGLRenderer::sameState(const State& st) const
     /* a byte compare: the caller usually passes the same object, and a false mismatch only costs a new batch */
     if(memcmp(&st, &batch_state_, sizeof(State)) != 0)
         return false;
-    const TextureEntry* t = setup_.texture;
-    if(t && st.texture.memory && !SnapshotMatches(*st.texture.memory, t->spans, t->bytes))
-        return false;
-    return !t || t->palette.empty() || memcmp(t->palette.data(), st.texture.palette, 256 * sizeof(uint32_t)) == 0;
+    const Texture* textures[] = { &st.texture, &st.second_texture };
+    for(unsigned unit = 0; unit < 2; ++unit)
+    {
+        const TextureEntry* entry = setup_.textures[unit];
+        const Texture& tex = *textures[unit];
+        if(entry && ((tex.memory && !SnapshotMatches(*tex.memory, entry->spans, entry->bytes)) ||
+                     (!entry->palette.empty() &&
+                      memcmp(entry->palette.data(), tex.palette, 256 * sizeof(uint32_t)) != 0)))
+            return false;
+    }
+    return true;
 }
 
 /* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
@@ -1643,17 +1823,24 @@ OpenGLRenderer::Path OpenGLRenderer::begin(const State& st)
     if(clip.empty())
         return Path::Nothing;
     const unsigned int cbpp = BytesPerPixel(st.color_format);
-    if(clip.right > max_size_ || clip.bottom > max_size_ || cbpp == 0)
+    if(clip.right > max_size_ || clip.bottom > max_size_ || cbpp == 0 || st.texture_combiner)
         return Path::Cpu;
 
     /* a draw that reads what it writes, or writes colour and depth to the same bytes, only works pixel by pixel */
     const bool         uses_depth = st.depth_test || st.depth_write;
     const ColorSurface ctarget    = ColorTarget(st);
     const DepthSurface dtarget    = DepthTarget(st);
-    const Memory&      tmem       = st.texture.memory ? *st.texture.memory : mem_;
-    std::vector<Span>  tspans;
-    if(st.textured && tmem.base == mem_.base)
-        tspans = TextureSpans(st.texture);
+    const Texture* textures[] = { st.textured ? &st.texture : nullptr,
+                                 st.register_combiner.enabled && st.second_textured ? &st.second_texture : nullptr };
+    std::vector<Span> tspans;
+    for(const Texture* tex : textures)
+        if(tex && (!tex->memory || tex->memory->base == mem_.base))
+        {
+            if(tex->log2_width > 15 || tex->log2_height > 15)
+                return Path::Cpu;
+            const auto spans = TextureSpans(*tex);
+            tspans.insert(tspans.end(), spans.begin(), spans.end());
+        }
     const Span cspan = SpanOf(ctarget, clip), dspan = uses_depth ? SpanOf(dtarget, clip) : Span();
     if(Overlaps(tspans, cspan) || Overlaps(tspans, dspan) || cspan.overlaps(dspan))
         return Path::Cpu;
@@ -1671,12 +1858,13 @@ OpenGLRenderer::Path OpenGLRenderer::begin(const State& st)
     setup.color = acquire(colors_, ctarget, clip);
     if(uses_depth)
         setup.depth = acquire(depths_, dtarget, clip);
-    if(st.textured)
-    {
-        setup.texture = acquireTexture(st);
-        if(!setup.texture)
-            return Path::Cpu;
-    }
+    for(unsigned unit = 0; unit < 2; ++unit)
+        if(textures[unit])
+        {
+            setup.textures[unit] = acquireTexture(*textures[unit]);
+            if(!setup.textures[unit])
+                return Path::Cpu;
+        }
 
     setup.color->dirty = true;
     setup.color->write_mask |= st.color_write_mask;
@@ -1702,8 +1890,8 @@ void OpenGLRenderer::append(const State& st, const Vertex& v0, const Vertex& v1,
         const float       w                      = st.perspective ? a.w : 1.0f;
         const float       s                      = st.perspective ? a.s * a.w : a.s;
         const float       t                      = st.perspective ? a.t * a.w : a.t;
-        const float       data[kFloatsPerVertex] = { p->x + shift, p->y + shift, a.z,  w,    c.r,   c.g, c.b,
-                                                     c.a,          c.sr,         c.sg, c.sb, a.fog, s,   t };
+        const float       data[kFloatsPerVertex] = { p->x + shift, p->y + shift, a.z, w, c.r, c.g, c.b, c.a,
+                                                     c.sr, c.sg, c.sb, a.fog, s, t, a.s1 * w, a.t1 * w };
         vertices_.insert(vertices_.end(), data, data + kFloatsPerVertex);
     }
 }
@@ -1770,34 +1958,49 @@ void OpenGLRenderer::applyState(const State& st, const Setup& setup)
     gl_.ColorMaski(1, byte(0), byte(1), byte(2), byte(3));
 
     gl_.UseProgram(draw_program_);
-    gl_.ActiveTexture(GL_TEXTURE0 + kTextureUnit);
-    gl_.BindTexture(GL_TEXTURE_2D, setup.texture ? setup.texture->texture : no_texture_);
+}
+
+void OpenGLRenderer::applyTexture(unsigned unit, const Texture& tex, const TextureEntry* entry)
+{
+    const TextureUniforms& u = texture_uniforms_[unit];
+    gl_.ActiveTexture(GL_TEXTURE0 + kTextureUnit + unit);
+    gl_.BindTexture(GL_TEXTURE_2D, entry ? entry->texture : no_texture_);
+    gl_.Uniform1i(u.enabled, entry != nullptr);
+    if(!entry)
+        return;
+    const bool derive_lod = !tex.fixed_lod && (tex.mip_filter != MipFilter::None || tex.min_filter != tex.mag_filter);
+    gl_.Uniform1f(u.texel_offset, tex.texel_offset);
+    gl_.Uniform2i(u.log2_size, (GLint)tex.log2_width, (GLint)tex.log2_height);
+    gl_.Uniform1i(u.levels, (GLint)LevelCount(tex));
+    gl_.Uniform1iv(u.level_row, Texture::MaxLevels, entry->level_row);
+    gl_.Uniform2i(u.wrap, (GLint)tex.wrap_s, (GLint)tex.wrap_t);
+    gl_.Uniform2i(u.linear, tex.mag_filter == Filter::Linear, tex.min_filter == Filter::Linear);
+    gl_.Uniform1i(u.mip, (GLint)tex.mip_filter);
+    gl_.Uniform1i(u.derive_lod, derive_lod);
+    gl_.Uniform1i(u.fixed_lod, tex.fixed_lod);
+    gl_.Uniform1f(u.lod, tex.lod);
+    gl_.Uniform1f(u.lod_bias, tex.lod_bias);
 }
 
 void OpenGLRenderer::applyUniforms(const State& st, const Setup& setup)
 {
-    const DrawUniforms& u   = draw_uniforms_;
-    const Texture&      tex = st.texture;
+    const DrawUniforms& u = draw_uniforms_;
     gl_.Uniform2f(u.size, (float)setup.color->width, (float)setup.color->height);
     gl_.Uniform1i(u.gouraud, st.gouraud);
-    gl_.Uniform1i(u.textured, setup.texture != nullptr);
-    if(setup.texture)
+    gl_.Uniform1i(u.function, (GLint)st.texture_function);
+    gl_.Uniform1i(u.texture_alpha, TextureHasAlpha(st.texture.format));
+    applyTexture(0, st.texture, setup.textures[0]);
+    applyTexture(1, st.second_texture, setup.textures[1]);
+    const auto& combiner = st.register_combiner;
+    gl_.Uniform1i(u.register_combiner, combiner.enabled != 0);
+    if(combiner.enabled)
     {
-        const bool derive_lod =
-            !tex.fixed_lod && (tex.mip_filter != MipFilter::None || tex.min_filter != tex.mag_filter);
-        gl_.Uniform1i(u.function, (GLint)st.texture_function);
-        gl_.Uniform1i(u.texture_alpha, TextureHasAlpha(tex.format));
-        gl_.Uniform1f(u.texel_offset, tex.texel_offset);
-        gl_.Uniform2i(u.log2_size, (GLint)tex.log2_width, (GLint)tex.log2_height);
-        gl_.Uniform1i(u.levels, (GLint)LevelCount(tex));
-        gl_.Uniform1iv(u.level_row, Texture::MaxLevels, setup.texture->level_row);
-        gl_.Uniform2i(u.wrap, (GLint)tex.wrap_s, (GLint)tex.wrap_t);
-        gl_.Uniform2i(u.linear, tex.mag_filter == Filter::Linear, tex.min_filter == Filter::Linear);
-        gl_.Uniform1i(u.mip, (GLint)tex.mip_filter);
-        gl_.Uniform1i(u.derive_lod, derive_lod);
-        gl_.Uniform1i(u.fixed_lod, tex.fixed_lod);
-        gl_.Uniform1f(u.lod, tex.lod);
-        gl_.Uniform1f(u.lod_bias, tex.lod_bias);
+        gl_.Uniform1uiv(u.input_alpha, 2, combiner.input_alpha);
+        gl_.Uniform1uiv(u.input_color, 2, combiner.input_color);
+        gl_.Uniform1uiv(u.constant, 2, combiner.constant);
+        gl_.Uniform1uiv(u.output_alpha, 2, combiner.output_alpha);
+        gl_.Uniform1uiv(u.output_color, 2, combiner.output_color);
+        gl_.Uniform1uiv(u.final, 2, combiner.final);
     }
     gl_.Uniform1i(u.specular, st.specular);
     gl_.Uniform1i(u.fog, st.fog);
@@ -2165,9 +2368,8 @@ void OpenGLRenderer::bindScratch(GLuint texture, GLuint depth)
 }
 
 /* The decoded texture, checked against its texel memory once per epoch and its palette on every draw. */
-TextureEntry* OpenGLRenderer::acquireTexture(const State& st)
+TextureEntry* OpenGLRenderer::acquireTexture(const Texture& tex)
 {
-    const Texture& tex  = st.texture;
     const Memory&  tmem = tex.memory ? *tex.memory : mem_;
     if(tex.log2_width > 15 || tex.log2_height > 15)
         return nullptr;

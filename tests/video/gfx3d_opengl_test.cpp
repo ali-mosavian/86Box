@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-#include "../../src/video/gfx3d/gfx3d.h"
+#include "../../src/video/gfx3d/gfx3d_internal.h"
 
 using namespace Gfx3D;
 
@@ -327,6 +327,70 @@ test_source_color_follows_alpha_comparison(Renderer &gpu, Canvas &gl)
     assert(gl.vram == cpu.vram);
 }
 
+void
+test_register_combiner_uses_two_textures(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.textured = st.second_textured = true;
+    st.texture.format = st.second_texture.format = PixelFormat::ARGB8888;
+    st.texture.level_offset[0] = 0x8000;
+    st.second_texture.level_offset[0] = 0x9000;
+    st.register_combiner.enabled = true;
+    st.register_combiner.input_color[0] = 0x08090000; /* texture 0 × texture 1 */
+    st.register_combiner.output_color[0] = 0xc0;      /* AB -> spare 0 */
+    st.register_combiner.output_color[1] = 1u << 28;
+    st.register_combiner.final[0] = 0x0c;            /* D = spare 0 */
+    st.register_combiner.final[1] = 0x1900;          /* alpha = texture 1 alpha */
+    for (Canvas *canvas : { &gl, &cpu }) {
+        WriteMem(canvas->mem, 0x8000, 4, 0xff408020, ~0u);
+        WriteMem(canvas->mem, 0x9000, 4, 0x8060ff80, ~0u);
+    }
+    DrawBoth(gpu, cpu, st, 0);
+    assert(gpu.deferred());
+    assert(gpu.transfers().texture_uploads == 2);
+    gpu.synchronize();
+    assert(ReadMem(gl.mem, 0, 4) == 0x80188010);
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_mapped_vram_texture_refresh()
+{
+    Canvas gl, cpu;
+    constexpr unsigned shift = 12;
+    std::vector<uint32_t> blocks(gl.mem.size >> shift);
+    for (unsigned block = 0; block < blocks.size(); ++block)
+        blocks[block] = block << shift;
+    std::swap(blocks[0], blocks[1]);
+    std::swap(blocks[8], blocks[9]);
+    for (Canvas *canvas : { &gl, &cpu }) {
+        canvas->mem.address_blocks = blocks.data();
+        canvas->mem.address_shift = shift;
+        WriteMem(canvas->mem, 0x8000, 4, 0xff123456, ~0u);
+    }
+
+    auto gpu = OpenGL(gl);
+    if (!gpu)
+        return;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.textured = true;
+    st.texture_function = TextureFunction::Replace;
+    st.texture.format = PixelFormat::ARGB8888;
+    st.texture.level_offset[0] = 0x8000;
+    DrawBoth(*gpu, cpu, st, 0);
+    gpu->synchronize();
+    assert(gl.vram == cpu.vram);
+    for (Canvas *canvas : { &gl, &cpu })
+        WriteMem(canvas->mem, 0x8000, 4, 0xffaabbcc, ~0u);
+    DrawBoth(*gpu, cpu, st, 0);
+    gpu->synchronize();
+    assert(ReadMem(gl.mem, 0, 4) == 0xffaabbcc);
+    assert(gl.vram == cpu.vram);
+}
+
 } // namespace
 
 int
@@ -347,6 +411,7 @@ main(void)
         { "external_texture_can_change_between_draws", test_external_texture_can_change_between_draws },
         { "external_textures_keep_distinct_cache_entries", test_external_textures_keep_distinct_cache_entries },
         { "source_color_follows_alpha_comparison", test_source_color_follows_alpha_comparison },
+        { "register_combiner_uses_two_textures", test_register_combiner_uses_two_textures },
     };
     for (const auto &t : tests) {
         Canvas                    gl;
@@ -358,6 +423,8 @@ main(void)
         t.run(*gpu, gl);
         printf("%s: ok\n", t.name);
     }
+    test_mapped_vram_texture_refresh();
+    printf("mapped_vram_texture_refresh: ok\n");
     printf("all checks passed\n");
     return 0;
 }

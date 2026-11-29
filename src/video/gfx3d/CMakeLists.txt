@@ -13,10 +13,15 @@
 # OpenGL one where the host has a context backend (gfx3d_gl_*.cpp).
 add_library(gfx3d OBJECT
     gfx3d_raster.cpp
+    gfx3d_register_combiner.cpp
     gfx3d_renderer.cpp
     gfx3d_texture.cpp
     gfx3d_opengl.cpp
 )
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_source_files_properties(gfx3d_register_combiner.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 if(APPLE)
     find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)

@@ -3,6 +3,7 @@
 #define VID_NV4_RENDER_H
 
 #include <stdint.h>
+#include "gfx3d/gfx3d_register_combiner.h"
 
 #define NV10_TILE_BLOCK_SHIFT 8u
 
@@ -41,12 +42,6 @@ typedef struct {
 } nv10_celsius_texture_t;
 
 typedef struct {
-    uint32_t input_alpha[2], input_color[2], constant[2];
-    uint32_t output_alpha[2], output_color[2], final[2];
-    unsigned enabled;
-} nv10_celsius_combiner_t;
-
-typedef struct {
     uint32_t projection[16], viewport_translate[4], tl_mode;
     uint32_t inverse_modelview[2][16], modelview[2][16];
     uint32_t lighting, light_model, color_material, normalize, lights;
@@ -64,7 +59,7 @@ typedef struct {
     uint32_t texgen_mode[2][4], texgen_coeff[2][16];
     uint32_t texture_matrix_enable[2], texture_matrix[2][16];
     nv10_celsius_texture_t texture[2];
-    nv10_celsius_combiner_t combiner;
+    gfx3d_register_combiner_t combiner;
 } nv10_celsius_raster_t;
 
 #ifdef __cplusplus
@@ -72,13 +67,22 @@ extern "C" {
 #endif
 typedef int (*nv4_solid_span_fn)(void *data, int y, int left, int right);
 typedef struct nv10_raster_batch nv10_raster_batch_t;
+typedef struct nv10_raster_gpu nv10_raster_gpu_t;
 int nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4],
                             nv4_solid_span_fn span, void *data);
 int nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
                          const nv4_triangle_target_t *target, uint32_t indices);
 int nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                           const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
-                          nv10_raster_batch_t *batch);
+                          nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu);
+nv10_raster_gpu_t *nv10_raster_gpu_create(void);
+void nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size);
+void nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu);
+int nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, unsigned bytes,
+                         int left, int top, int right, int bottom, uint32_t value);
+void nv10_raster_gpu_flush_read(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
+void nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu);
+void nv10_raster_gpu_destroy(nv10_raster_gpu_t *gpu);
 nv10_raster_batch_t *nv10_raster_batch_create(void);
 void nv10_raster_batch_flush(nv10_raster_batch_t *batch);
 void nv10_raster_batch_flush_for_read(nv10_raster_batch_t *batch, uint32_t address, unsigned bytes);

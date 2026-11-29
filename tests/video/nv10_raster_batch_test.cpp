@@ -52,8 +52,8 @@ int main()
             vertices[v].position[2] = float_word(depth);
             vertices[v].position[3] = float_word(1.0f);
         }
-        if (nv10_render_primitive(serial.data(), serial.size(), blocks.data(), &raster, &target, vertices, 3, nullptr) <= 0 ||
-            nv10_render_primitive(batched.data(), batched.size(), blocks.data(), &raster, &target, vertices, 3, batch.get()) <= 0)
+        if (nv10_render_primitive(serial.data(), serial.size(), blocks.data(), &raster, &target, vertices, 3, nullptr, nullptr) <= 0 ||
+            nv10_render_primitive(batched.data(), batched.size(), blocks.data(), &raster, &target, vertices, 3, batch.get(), nullptr) <= 0)
             return 1;
     }
     nv10_raster_batch_flush_for_read(batch.get(), 0, 4);
