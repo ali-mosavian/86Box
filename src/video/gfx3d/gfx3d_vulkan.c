@@ -153,6 +153,7 @@ typedef struct vk_draw_t {
     float   size[2];
     int32_t target_mix, gouraud, textured, function, alpha_mask, diffuse_texel, mip, derive_lod, fixed_lod;
     float   lod, lod_bias;
+    int32_t weight_bits;
     int32_t specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
     float   depth_scale, depth_unit;
     int32_t depth_max;
@@ -1880,6 +1881,7 @@ fill_draw(const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
         d->fixed_lod     = tex->fixed_lod;
         d->lod           = tex->lod;
         d->lod_bias      = tex->lod_bias;
+        d->weight_bits   = (int32_t) tex->weight_bits;
     }
     d->specular         = st->specular;
     d->fog              = st->fog;
@@ -2122,7 +2124,7 @@ same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
     return !memcmp(a, b, before) && !memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after)
         && (ta->wrap_s == tb->wrap_s) && (ta->wrap_t == tb->wrap_t) && (ta->mag_filter == tb->mag_filter)
         && (ta->min_filter == tb->min_filter) && (ta->mip_filter == tb->mip_filter) && (ta->fixed_lod == tb->fixed_lod)
-        && (ta->lod == tb->lod) && (ta->lod_bias == tb->lod_bias);
+        && (ta->lod == tb->lod) && (ta->lod_bias == tb->lod_bias) && (ta->weight_bits == tb->weight_bits);
 }
 
 /* Lets a draw that differs from the batch only in its texture join it; 0 when it needs a batch of its own. */

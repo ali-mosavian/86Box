@@ -201,6 +201,24 @@ lerp_argb(uint32_t a, uint32_t b, uint32_t f)
     return out;
 }
 
+/* The four texels weighed in one sum by fractions of bits bits. */
+static uint32_t
+weigh_argb(const uint32_t texel[4], uint32_t fx, uint32_t fy, unsigned int bits)
+{
+    const uint32_t one  = 1u << bits;
+    const uint32_t w[4] = { (one - fx) * (one - fy), fx * (one - fy), (one - fx) * fy, fx * fy };
+    uint32_t       out  = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        uint32_t sum = 0;
+
+        for (int i = 0; i < 4; i++)
+            sum += ((texel[i] >> sh) & 0xff) * w[i];
+        out |= (sum >> (2 * bits)) << sh;
+    }
+    return out;
+}
+
 static tap_t
 fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
@@ -249,13 +267,19 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     vv     = fv - 0.5f;
     u0     = (int) floorf(uu);
     v0     = (int) floorf(vv);
-    fx     = (uint32_t) ((uu - (float) u0) * 256.0f);
-    fy     = (uint32_t) ((vv - (float) v0) * 256.0f);
     t00    = fetch_wrapped(mem, tex, level, u0, v0);
     t10    = fetch_wrapped(mem, tex, level, u0 + 1, v0);
     t01    = fetch_wrapped(mem, tex, level, u0, v0 + 1);
     t11    = fetch_wrapped(mem, tex, level, u0 + 1, v0 + 1);
     *keyed = t00.keyed && t10.keyed && t01.keyed && t11.keyed;
+    if (tex->weight_bits) {
+        const uint32_t texel[4] = { t00.argb, t10.argb, t01.argb, t11.argb };
+        const float    one      = (float) (1u << tex->weight_bits);
+
+        return weigh_argb(texel, (uint32_t) ((uu - (float) u0) * one), (uint32_t) ((vv - (float) v0) * one), tex->weight_bits);
+    }
+    fx = (uint32_t) ((uu - (float) u0) * 256.0f);
+    fy = (uint32_t) ((vv - (float) v0) * 256.0f);
     return lerp_argb(lerp_argb(t00.argb, t10.argb, fx), lerp_argb(t01.argb, t11.argb, fx), fy);
 }
 
