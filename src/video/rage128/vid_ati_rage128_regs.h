@@ -1324,15 +1324,7 @@
    which carry no DP_GUI_MASTER_CNTL dword and draw with the GUI state
    already loaded. */
 #define RAGE128_PM4_OP_NOP         0x10
-#define RAGE128_PM4_OP_PAINT_NC    0x11 /* PAINT without the control dword; seen in
-                                           captured Quake III traffic clearing the
-                                           screen */
 #define RAGE128_PM4_OP_HOSTROW     0x19
-#define RAGE128_PM4_OP_BITBLT_NC   0x1b /* BITBLT_MULTI without the control dword:
-                                           the body is bare (src_x_y, dst_x_y, w_h)
-                                           triples. The Windows 2000 OpenGL driver
-                                           builds it for its per-frame present blit
-                                           (RE: atioglaa.dll @69005e1c) */
 #define RAGE128_PM4_OP_BLIT_MULTI  0x28
 #define RAGE128_PM4_OP_PAINT       0x91
 #define RAGE128_PM4_OP_CNTL_BITBLT 0x92 /* R128_CCE_PACKET3_CNTL_BITBLT in

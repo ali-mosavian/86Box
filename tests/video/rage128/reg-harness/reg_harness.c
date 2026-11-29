@@ -27017,6 +27017,145 @@ vectors_brush_reg_908(rage128_t *dev)
 #undef BRUSH908
 }
 
+/* 910: the 2D packets with bit 7 of the opcode clear. xf86-video-r128
+   names them next to the CNTL forms (R128_CCE_PACKET3_PAINT 0x11 to
+   R128_CCE_PACKET3_BITBLT_MULTI 0x1b): the same packet without the
+   GUI_CONTROL dword and its SETUP_BODY, drawn with the state the
+   engine holds (SDK: Tables 4-14 and 4-15, p. F-12 / PDF 302). So a
+   CNTL packet followed by its twin carrying only the DATA_BLOCK draws
+   the same pixels twice. Each pair runs on a cleared 64 x 24 8888
+   target at 0x300000; the CNTL form's image is the reference, and must
+   not be blank. */
+#define NC910_DST (*(uint32_t (*)[64]) & dev->svga.vram[0x00300000])
+
+static void
+nc910_pair(rage128_t *dev, const char *what, uint32_t op, const uint32_t *pl, uint32_t n,
+           uint32_t data_at)
+{
+    static uint32_t a[24 * 64];
+    char            name[112];
+    int             drawn = 0;
+
+    flush_sync(dev);
+    memset(&dev->svga.vram[0x00300000], 0, 64 * 24 * 4);
+    rage128_2d_packet3(dev, op << 8, pl, n);
+    flush_sync(dev);
+    memcpy(a, &dev->svga.vram[0x00300000], sizeof(a));
+    memset(&dev->svga.vram[0x00300000], 0, 64 * 24 * 4);
+    rage128_2d_packet3(dev, (op & 0x7f) << 8, pl + data_at, n - data_at);
+    flush_sync(dev);
+    for (int i = 0; i < 24 * 64; i++)
+        drawn = drawn || a[i] != 0;
+    snprintf(name, sizeof(name), "2d 910: control: %s (0x%02x) draws", what, op);
+    check_true(name, drawn);
+    snprintf(name, sizeof(name), "2d 910: 0x%02x draws as 0x%02x with the latched state", op & 0x7f,
+             op);
+    check_true(name, memcmp(a, &dev->svga.vram[0x00300000], sizeof(a)) == 0);
+}
+
+static void
+vectors_nc_packets_910(rage128_t *dev)
+{
+    /* GMC: dst 8888, bits 28-30 (no compare, no aux scissors, mask open) */
+    const uint32_t base = (6u << 8) | (1u << 28) | (1u << 29) | (1u << 30);
+    const uint32_t dpo  = (8u << 21) | (0x300000u >> 5); /* 64 px at 0x300000 */
+    const uint32_t spo  = (8u << 21) | (0x310000u >> 5); /* 64 px at 0x310000 */
+    uint32_t       pl[64];
+
+    flush_sync(dev);
+    harness_log_tail_reset();
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_SC_TOP_LEFT, 0);
+    wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_CNTL, 0x00000003);
+    wr(dev, RAGE128_BRUSH_Y_X, 0);
+    for (int i = 0; i < 64 * 24; i++) {
+        *(uint32_t *) &dev->svga.vram[0x00310000 + i * 4] = 0x00102030u + 0x00010203u * (uint32_t) i;
+        *(uint16_t *) &dev->svga.vram[0x00320000 + i * 2] = (uint16_t) (0x1234u + 37u * (uint32_t) i);
+    }
+
+    /* PAINT, 8x8 mono pattern brush (type 0), PATCOPY: corner pairs */
+    pl[0] = base | 2u | (0u << 4) | (0xf0u << 16);
+    pl[1] = dpo;
+    pl[2] = 0x00404040u; pl[3] = 0x00c0c0c0u; pl[4] = 0x5aa55aa5u; pl[5] = 0x0ff00ff0u;
+    pl[6] = (2u << 16) | 3u; pl[7] = (20u << 16) | 40u;
+    nc910_pair(dev, "paint, mono pattern", 0x91, pl, 8, 6);
+
+    /* PAINT_MULTI, solid: x << 16 | y, w << 16 | h */
+    pl[0] = base | 2u | (13u << 4) | (0xf0u << 16);
+    pl[1] = dpo; pl[2] = 0x00abcdefu;
+    pl[3] = (4u << 16) | 5u; pl[4] = (30u << 16) | 9u;
+    nc910_pair(dev, "paint multi", 0x9a, pl, 5, 3);
+
+    /* POLYLINE, solid */
+    pl[0] = base | 2u | (13u << 4) | (0xf0u << 16);
+    pl[1] = dpo; pl[2] = 0x0000ff00u;
+    pl[3] = (1u << 16) | 1u; pl[4] = (10u << 16) | 40u; pl[5] = (20u << 16) | 5u;
+    nc910_pair(dev, "polyline", 0x95, pl, 6, 3);
+
+    /* POLYSCANLINES, solid: one entry of two spans */
+    pl[0] = base | 2u | (13u << 4) | (0xf0u << 16);
+    pl[1] = dpo; pl[2] = 0x00ff0000u;
+    pl[3] = 1; pl[4] = 2; pl[5] = (6u << 16) | 3u;
+    pl[6] = (20u << 16) | 4u; pl[7] = (50u << 16) | 30u;
+    nc910_pair(dev, "polyscanlines", 0x98, pl, 8, 3);
+
+    /* BITBLT and BITBLT_MULTI, SRCCOPY from memory */
+    pl[0] = base | 3u | (15u << 4) | (3u << 12) | (0xccu << 16) | (2u << 24);
+    pl[1] = spo; pl[2] = dpo;
+    pl[3] = (1u << 16) | 2u; pl[4] = (6u << 16) | 3u; pl[5] = (33u << 16) | 17u;
+    nc910_pair(dev, "bitblt", 0x92, pl, 6, 3);
+    nc910_pair(dev, "bitblt multi", 0x9b, pl, 6, 3);
+
+    /* TRANS_BITBLT: CLR_CMP_CNTL source compare, function 5, then the
+       key, the destination reference and the triple */
+    pl[0] = base | 3u | (15u << 4) | (3u << 12) | (0xccu << 16) | (2u << 24);
+    pl[1] = spo; pl[2] = dpo;
+    pl[3] = 0x01000005u; pl[4] = 0x00102030u + 0x00010203u * 70u; pl[5] = 0;
+    pl[6] = (0u << 16) | 1u; pl[7] = (2u << 16) | 2u; pl[8] = (40u << 16) | 12u;
+    nc910_pair(dev, "trans bitblt", 0x9c, pl, 9, 3);
+
+    /* SMALLTEXT: the glyph color, the base, one 8 x 4 glyph */
+    pl[0] = base | 2u | (15u << 4) | (1u << 12) | (0xccu << 16) | (3u << 24);
+    pl[1] = dpo;
+    pl[2] = 0x00ffff00u; pl[3] = (10u << 16) | 6u;
+    pl[4] = (4u << 24) | (8u << 16) | (4u << 8) | 2u; pl[5] = 0x81c3e7ffu;
+    nc910_pair(dev, "small text", 0x93, pl, 6, 2);
+
+    /* HOSTDATA_BLT, large-glyph form: colors, then y_x, h_w, count, rows */
+    pl[0] = base | 2u | (15u << 4) | (1u << 12) | (0xccu << 16) | (3u << 24);
+    pl[1] = dpo;
+    pl[2] = 0x0000ffffu; pl[3] = 0;
+    pl[4] = (3u << 16) | 4u; pl[5] = (8u << 16) | 16u; pl[6] = 4;
+    pl[7] = 0xf00ff00fu; pl[8] = 0x3cc33cc3u; pl[9] = 0x0ff00ff0u; pl[10] = 0xa55aa55au;
+    nc910_pair(dev, "hostdata blt", 0x94, pl, 11, 2);
+
+    /* SCALING: 1:1 from an RGB565 source, 16 x 8 */
+    pl[0] = base | 2u | (15u << 4) | (3u << 12) | (0xccu << 16) | (2u << 24);
+    pl[1] = dpo;
+    pl[2] = 0x00000500u; pl[3] = 0x00800000u; pl[4] = 0x02180840u; pl[5] = 4u;
+    pl[6] = 0x00320000u; pl[7] = 8u; pl[8] = 0; pl[9] = 0x00010000u; pl[10] = 0x00010000u;
+    pl[11] = (3u << 16) | 5u; pl[12] = (8u << 16) | 16u;
+    nc910_pair(dev, "scaling", 0x96, pl, 13, 2);
+
+    /* NEXT_CHAR: a CNTL form with the GMC, then y_x, h_w and the rows */
+    pl[0] = base | 2u | (15u << 4) | (0u << 12) | (0xccu << 16) | (3u << 24);
+    pl[1] = dpo;
+    pl[2] = (5u << 16) | 7u; pl[3] = (2u << 16) | 32u; pl[4] = 0x13579bdfu; pl[5] = 0xfdb97531u;
+    wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0x00ff00ffu);
+    wr(dev, RAGE128_DP_SRC_BKGD_CLR, 0x00202020u);
+    nc910_pair(dev, "next char", 0x99, pl, 6, 2);
+
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL,
+       0x00000003u | (13u << 4) | (6u << 8) | (0xf0u << 16)
+           | (1u << 28) | (1u << 29) | (1u << 30));
+    check_log("2d 910: no packet was refused", "UNHANDLED", 0);
+    check_log("2d 910: the 2D oracle saw no mismatch", "VERIFY MISMATCH", 0);
+}
+#undef NC910_DST
+
 /* 903: the bit order inside a 32-pixel mono pattern row, on the users
    the earlier vectors do not cover at both settings of
    DP_BYTE_PIX_ORDER: a packet 32x32 brush (0x9a, type 8), a packet
@@ -30518,6 +30657,7 @@ run_gpu2d_verify(void)
     vectors_brush_903(dev);
     vectors_hostdata_904(dev);
     vectors_hostdata_909(dev);
+    vectors_nc_packets_910(dev);
     vectors_line_brush_905(dev);
     vectors_brush10_24bpp(dev);
     vectors_rmw_24bpp_src_stride(dev);
