@@ -158,27 +158,27 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.Gfx3D COMMAND voodoo_gfx3d_tests)
 
-    # The Voodoo front-end of gfx3d across threads, through a backend that stands in for Vulkan: the pipeline built
-    # from its own sources but for those of the host GPU backends.
+    # The Voodoo front-end of gfx3d on a backend that stands in for a host GPU: the pipeline built from its own sources
+    # but for those of the host GPU backends.
     get_target_property(gfx3d_dir gfx3d SOURCE_DIR)
     get_target_property(gfx3d_sources gfx3d SOURCES)
     list(FILTER gfx3d_sources EXCLUDE REGEX "^gpu/gfx3d_(gl|gpu|queue|sdl|sdl_gpu)\\.c$")
     list(TRANSFORM gfx3d_sources PREPEND "${gfx3d_dir}/")
-    add_executable(voodoo_gfx3d_thread_tests vid_voodoo_gfx3d_thread_test.c ../../src/video/vid_voodoo_gfx3d.c
+    add_executable(voodoo_gfx3d_host_tests vid_voodoo_gfx3d_host_test.c ../../src/video/vid_voodoo_gfx3d.c
         ../../src/thread.cpp gfx3d/gfx3d_test_host.c ${gfx3d_sources})
-    target_compile_definitions(voodoo_gfx3d_thread_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS> USE_GFX3D_GPU)
-    target_compile_options(voodoo_gfx3d_thread_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_OPTIONS>)
-    target_include_directories(voodoo_gfx3d_thread_tests PRIVATE
+    target_compile_definitions(voodoo_gfx3d_host_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS> USE_GFX3D_GPU)
+    target_compile_options(voodoo_gfx3d_host_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_OPTIONS>)
+    target_include_directories(voodoo_gfx3d_host_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_SOURCE_DIR}/src/cpu
         ${PROJECT_BINARY_DIR}/src/include
         $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
     )
-    target_link_libraries(voodoo_gfx3d_thread_tests PRIVATE Threads::Threads)
+    target_link_libraries(voodoo_gfx3d_host_tests PRIVATE Threads::Threads)
     if(NOT MSVC)
-        target_link_libraries(voodoo_gfx3d_thread_tests PRIVATE m)
+        target_link_libraries(voodoo_gfx3d_host_tests PRIVATE m)
     endif()
-    add_test(NAME Voodoo.Gfx3D.Threads COMMAND voodoo_gfx3d_thread_tests)
+    add_test(NAME Voodoo.Gfx3D.Host COMMAND voodoo_gfx3d_host_tests)
 
     # The Voodoo recompiler test includes the renderer and the host's recompiler.
     add_executable(voodoo_codegen_tests vid_voodoo_codegen_test.c)

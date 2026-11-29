@@ -172,7 +172,7 @@ voodoo_v2_blit_start(voodoo_t *voodoo)
                   voodoo->bltCommand, voodoo->bltSrcX, voodoo->bltSrcY, voodoo->bltDstX, voodoo->bltDstY, voodoo->bltSizeX, voodoo->bltSizeY, voodoo->bltColorFg, voodoo->bltColorBg);
 #endif
 
-    voodoo_wait_for_render_thread_idle(voodoo);
+    voodoo_wait_for_video_memory(voodoo);
 
     switch (voodoo->bltCommand & BLIT_COMMAND_MASK) {
         case BLIT_COMMAND_SCREEN_TO_SCREEN:
