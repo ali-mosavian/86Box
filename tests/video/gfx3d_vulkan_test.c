@@ -170,6 +170,28 @@ cpu_write(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, in
     }
 }
 
+/* Fills a rectangle of both memories, the GPU's through the renderer when it takes the fill. */
+static void
+fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, const int rect[4], uint32_t value)
+{
+    gfx3d_fill_t f;
+
+    memset(&f, 0, sizeof(f));
+    f.buffer = *b;
+    f.bytes  = bytes;
+    f.left   = rect[0];
+    f.top    = rect[1];
+    f.right  = rect[2];
+    f.bottom = rect[3];
+    f.value  = value;
+    gfx3d_fill_memory(&cpu_mem, &f);
+    if (!gfx3d_fill(gpu, &f)) {
+        gfx3d_synchronize(gpu);
+        gfx3d_fill_memory(&gpu_mem, &f);
+        gfx3d_cpu_written(gpu, 0, VRAM);
+    }
+}
+
 /* Changes the texels a state draws with, as the CPU or the chip would between draws. */
 static void
 touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
@@ -197,8 +219,8 @@ touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
     gfx3d_cpu_written(gpu, at, 64);
 }
 
-/* Draws the same random triangles both ways over a few synchronizes, the CPU writing before each and the texels
-   changing within them. Draws alternate between st and other. */
+/* Draws the same random triangles both ways over a few synchronizes, the CPU writing before each, and fills and
+   texel changes within them. Draws alternate between st and other. */
 static void
 check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t *other, int steps)
 {
@@ -215,8 +237,16 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
             const gfx3d_vertex_t c = random_vertex();
             gfx3d_state_t       *s = (other && (i & 1)) ? other : st;
 
+            static const int color_fill[4] = { 8, 4, 40, 30 };
+            static const int depth_fill[4] = { 20, 10, 90, 70 };
+
+            if (i == 6)
+                fill_both(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), color_fill,
+                          gfx3d_pack_color(st->color_format, 0x80c08040u + (uint32_t) round));
             if (i == 12)
                 touch(gpu, st, round);
+            if (i == 18)
+                fill_both(gpu, &st->depth_buffer, 2, depth_fill, 0x4000u + (uint32_t) round * 0x1000u);
             gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
             gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
         }
