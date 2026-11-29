@@ -270,6 +270,35 @@ test_dest_alpha_is_low_byte_of_aux(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* The alpha planes store the combined alpha in the aux buffer. The arm64 recompiler only
+   computed that alpha for the alpha test and alpha blending, and otherwise stored whatever
+   its register held. */
+static void
+test_alpha_planes_without_alpha_test_or_blend(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_ITER_RGB;
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+}
+
+/* The alpha mask test drops pixels whose a_other is even. The arm64 recompiler only ran
+   it together with the alpha test or alpha blending. */
+static void
+test_alpha_mask_without_alpha_test_or_blend(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_ITER_RGB;
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_ALPHA_MASK;
+    params.startA       = 0x80 << 12;
+    params.dAdX         = 1 << 12;
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+}
+
 int
 main(void)
 {
@@ -290,6 +319,8 @@ main(void)
 
     test_untextured_texture_colour_is_black(voodoo);
     test_dest_alpha_is_low_byte_of_aux(voodoo);
+    test_alpha_planes_without_alpha_test_or_blend(voodoo);
+    test_alpha_mask_without_alpha_test_or_blend(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
