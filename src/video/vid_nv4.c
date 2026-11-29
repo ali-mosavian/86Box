@@ -1709,6 +1709,12 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         address[surface] = graph->surface_base[surface] + offset;
         last[surface] = graph->surface_base[surface] + limit;
     }
+    if (d->raster_gpu_defer && rop == 0xcc && formats == 0x55 &&
+        nv10_raster_gpu_copy(d->raster_gpu, address[1], address[0], graph->surface_pitch[1],
+                            graph->surface_pitch[0], lengths[0], lengths[1])) {
+        d->svga.fullchange = d->svga.monitor->mon_changeframecount;
+        return 1;
+    }
     if (d->raster_gpu_defer) {
         for (unsigned surface = 0; surface < 2; ++surface)
             nv10_raster_gpu_synchronize(d->raster_gpu, address[surface], last[surface] - address[surface] + 1);

@@ -84,6 +84,8 @@ void nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu);
 int nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, unsigned bytes,
                          int left, int top, int right, int bottom, uint32_t value);
 void nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
+int nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination,
+                        unsigned source_pitch, unsigned destination_pitch, int width, int height);
 void nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
 void nv10_raster_gpu_flush_read(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
 void nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu);

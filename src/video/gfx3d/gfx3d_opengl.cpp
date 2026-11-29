@@ -623,8 +623,8 @@ void main()
 }
 )";
 
-/* A triangle over the viewport; the fragment shader copies depth from a texture inside the scissor. */
-const char* const kDepthVertexShader = R"(
+/* A triangle over the viewport for copies within a scissor rectangle. */
+const char* const kFullscreenVertexShader = R"(
 void main()
 {
     vec2 p      = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -639,6 +639,22 @@ uniform ivec2     u_origin;
 void main()
 {
     gl_FragDepth = texelFetch(u_source, ivec2(gl_FragCoord.xy) - u_origin, 0).r;
+}
+)";
+
+const char* const kRgb565CopyFragmentShader = R"(
+uniform sampler2D u_source;
+uniform ivec2 u_origin;
+out vec4 o_color;
+out vec4 o_written;
+
+void main()
+{
+    vec3 rgba = texelFetch(u_source, ivec2(gl_FragCoord.xy) + u_origin, 0).rgb;
+    uvec3 c = uvec3(rgba * 255.0 + 0.5) >> uvec3(3, 2, 3);
+    c = (c << uvec3(3, 2, 3)) | (c >> uvec3(2, 4, 2));
+    o_color = vec4(vec3(c) / 255.0, 1.0);
+    o_written = vec4(1.0);
 }
 )";
 
@@ -827,6 +843,10 @@ struct Rect
     bool contains(const Rect& r) const
     {
         return r.left >= left && r.top >= top && r.right <= right && r.bottom <= bottom;
+    }
+    bool operator==(const Rect& r) const
+    {
+        return left == r.left && top == r.top && right == r.right && bottom == r.bottom;
     }
     Rect united(const Rect& r) const
     {
@@ -1055,6 +1075,8 @@ struct ColorSurface : Surface
 {
     PixelFormat format     = PixelFormat::RGB565;
     uint32_t    write_mask = 0; /* every color_write_mask drawn with since the upload */
+    bool        copy_safe  = true; /* full pixel writes with no overlapping CPU writes */
+    bool        packed_copy = false; /* the entire valid region was replaced with exact RGB565 */
     GLuint      color      = 0;
     GLuint      written    = 0; /* red to alpha: byte 0 to 3 of the pixel was written */
 
@@ -1151,7 +1173,7 @@ void ForEachRow(const Memory& mem, const Surface& s, const Rect& r, F row)
         const uint64_t begin = s.offset + (uint64_t)y * s.pitch + (uint64_t)r.left * s.bytes;
         const uint64_t end   = std::min<uint64_t>(begin + (uint64_t)r.width() * s.bytes, mem.size);
         if(begin < end)
-            ForEachMemorySpan(mem, begin, end, [&](const uint8_t* backing, uint32_t offset, uint32_t count)
+            ForEachMemorySpan(mem, begin, end, [&](uint8_t* backing, uint32_t offset, uint32_t count)
             {
                 return row(y, backing, offset, count);
             });
@@ -1250,6 +1272,7 @@ public:
     bool synchronize(uint32_t offset, uint32_t size) override;
     void cpuMemoryWritten(uint32_t offset, uint32_t size) override;
     bool fill(const Fill& f) override;
+    bool copySurface(const SurfaceCopy& copy) override;
     bool deferred() const override
     {
         return live_;
@@ -1304,6 +1327,7 @@ private:
     void upload(ColorSurface& s, const Rect& r);
     void upload(DepthSurface& s, const Rect& r);
     bool readBack(ColorSurface& s);
+    bool readPackedCopy(const ColorSurface& s);
     bool readBack(DepthSurface& s);
     void clearWritten(ColorSurface& s, const Rect& r);
     void destroy(ColorSurface& s);
@@ -1328,11 +1352,14 @@ private:
     bool          loaded_         = false; /* gl_ holds every entry point */
     bool          ready_          = false; /* GPU objects made; false falls back to the software rasterizer */
     bool          error_reported_ = false;
+    bool          packed_read_supported_ = true;
 
     GLuint       draw_program_ = 0, depth_program_ = 0;
+    GLuint       rgb565_copy_program_ = 0;
     DrawUniforms draw_uniforms_;
     TextureUniforms texture_uniforms_[2];
     GLint        depth_origin_ = -1;
+    GLint        rgb565_copy_origin_ = -1;
     GLuint       vao_ = 0, empty_vao_ = 0, vbo_ = 0;
     GLuint       readback_buffer_ = 0;
     size_t       readback_capacity_ = 0;
@@ -1401,8 +1428,11 @@ bool OpenGLRenderer::initialize(std::string& error)
     draw_program_ = link(kDrawVertexShader, kDrawFragmentShader, error);
     if(!draw_program_)
         return false;
-    depth_program_ = link(kDepthVertexShader, kDepthFragmentShader, error);
+    depth_program_ = link(kFullscreenVertexShader, kDepthFragmentShader, error);
     if(!depth_program_)
+        return false;
+    rgb565_copy_program_ = link(kFullscreenVertexShader, kRgb565CopyFragmentShader, error);
+    if(!rgb565_copy_program_)
         return false;
 #define GFX3D_UNIFORM_LOCATION(name) draw_uniforms_.name = gl_.GetUniformLocation(draw_program_, "u_" #name);
     GFX3D_DRAW_UNIFORMS(GFX3D_UNIFORM_LOCATION)
@@ -1421,6 +1451,9 @@ bool OpenGLRenderer::initialize(std::string& error)
     depth_origin_ = gl_.GetUniformLocation(depth_program_, "u_origin");
     gl_.UseProgram(depth_program_);
     gl_.Uniform1i(gl_.GetUniformLocation(depth_program_, "u_source"), kDepthSourceUnit);
+    rgb565_copy_origin_ = gl_.GetUniformLocation(rgb565_copy_program_, "u_origin");
+    gl_.UseProgram(rgb565_copy_program_);
+    gl_.Uniform1i(gl_.GetUniformLocation(rgb565_copy_program_, "u_source"), kTextureUnit);
 
     gl_.GenVertexArrays(1, &vao_);
     gl_.GenVertexArrays(1, &empty_vao_);
@@ -1506,6 +1539,7 @@ void OpenGLRenderer::release()
     textures_.clear();
     gl_.DeleteProgram(draw_program_);
     gl_.DeleteProgram(depth_program_);
+    gl_.DeleteProgram(rgb565_copy_program_);
     gl_.DeleteVertexArrays(1, &vao_);
     gl_.DeleteVertexArrays(1, &empty_vao_);
     gl_.DeleteBuffers(1, &vbo_);
@@ -1670,10 +1704,68 @@ void OpenGLRenderer::cpuMemoryWritten(uint32_t offset, uint32_t size)
 {
     ++epoch_;
     const Span written{ offset, (uint64_t)offset + size };
+    for(auto& s : colors_)
+        if(s->dirty && SpanOf(*s, s->valid).overlaps(written))
+        {
+            s->copy_safe = false;
+            s->packed_copy = false;
+        }
     const Texture* textures[] = { &batch_state_.texture, &batch_state_.second_texture };
     for(unsigned unit = 0; batch_ && unit < 2; ++unit)
         if(setup_.textures[unit] && !textures[unit]->memory && Overlaps(setup_.textures[unit]->spans, written))
             batch_ = false;
+}
+
+bool OpenGLRenderer::copySurface(const SurfaceCopy& copy)
+{
+    if(!live_ || copy.bytes != 2 || copy.width <= 0 || copy.height <= 0 ||
+       copy.width > max_size_ || copy.height > max_size_ ||
+       (uint64_t)copy.width * copy.bytes > copy.destination_pitch)
+        return false;
+
+    const Rect clip{ 0, 0, copy.width, copy.height };
+    const Fill source{ copy.source, copy.source_pitch, copy.bytes, 0, 0, copy.width, copy.height, 0 };
+    ColorSurface* src = nullptr;
+    Rect rect;
+    for(auto& s : colors_)
+        if(s->format == PixelFormat::RGB565 && s->dirty && s->copy_safe && FillRect(*s, source, rect))
+        {
+            src = s.get();
+            break;
+        }
+    if(!src)
+        return false;
+
+    ColorSurface target;
+    target.offset = copy.destination;
+    target.pitch = copy.destination_pitch;
+    target.bytes = copy.bytes;
+    const ColorSurface* dst = Find(colors_, target);
+    const Span span = SpanOf(target, Wanted(dst, clip));
+    if(dst == src || span.end > mem_.size || conflicts(span, dst))
+        return false;
+
+    ContextScope scope(context_);
+    if(!usable(scope))
+        return false;
+    flush();
+    batch_ = false;
+    ColorSurface* out = acquire(colors_, target, clip);
+    Setup setup;
+    setup.clip = clip;
+    setup.color = out;
+    applyState(State{}, setup);
+    gl_.UseProgram(rgb565_copy_program_);
+    gl_.ActiveTexture(GL_TEXTURE0 + kTextureUnit);
+    gl_.BindTexture(GL_TEXTURE_2D, src->color);
+    gl_.Uniform2i(rgb565_copy_origin_, rect.left, rect.top);
+    gl_.BindVertexArray(empty_vao_);
+    gl_.DrawArrays(GL_TRIANGLES, 0, 3);
+
+    out->dirty = true;
+    out->write_mask |= BytesMask(copy.bytes);
+    out->packed_copy = out->valid == clip;
+    return true;
 }
 
 /* Clears the GPU copy that holds the whole fill when it gives back exactly the filled bytes, or writes memory no
@@ -1736,6 +1828,7 @@ bool OpenGLRenderer::fill(const Fill& f)
         bindScratch(color->written, 0);
         gl_.ClearBufferfv(GL_COLOR, 0, kWritten);
         color->write_mask |= bytes_mask;
+        color->packed_copy = false;
     }
     else
     {
@@ -1853,7 +1946,12 @@ OpenGLRenderer::Path OpenGLRenderer::begin(const State& st)
         }
 
     setup.color->dirty = true;
+    setup.color->packed_copy = false;
     setup.color->write_mask |= st.color_write_mask;
+    const uint32_t full_mask = BytesMask(setup.color->bytes);
+    const uint32_t mask = st.color_write_mask & full_mask;
+    if(mask && mask != full_mask)
+        setup.color->copy_safe = false;
     if(setup.depth && st.depth_write)
         setup.depth->dirty = true;
     live_  = true;
@@ -2163,6 +2261,8 @@ void OpenGLRenderer::upload(ColorSurface& s, const Rect& r)
     gl_.TexSubImage2D(GL_TEXTURE_2D, 0, r.left, r.top, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     clearWritten(s, r);
     s.write_mask = 0;
+    s.copy_safe = true;
+    s.packed_copy = false;
 }
 
 void OpenGLRenderer::clearWritten(ColorSurface& s, const Rect& r)
@@ -2228,17 +2328,62 @@ void OpenGLRenderer::readColorAttachments(const ColorSurface& s, void* color, vo
     gl_.ReadPixels(r.left, r.top, r.width(), r.height(), GL_RGBA, GL_UNSIGNED_BYTE, written);
 }
 
+bool OpenGLRenderer::readPackedCopy(const ColorSurface& s)
+{
+    if(!packed_read_supported_)
+        return false;
+    const Rect& r = s.valid;
+    const size_t row_bytes = (size_t)r.width() * 2;
+    auto& packed = color_readback_;
+    packed.resize(row_bytes * (size_t)r.height());
+    if(s.color == draw_attached_.color)
+    {
+        gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, draw_fbo_);
+        gl_.ReadBuffer(GL_COLOR_ATTACHMENT0);
+    }
+    else
+        bindScratch(s.color, 0);
+    gl_.PixelStorei(GL_PACK_ALIGNMENT, 2);
+    const uint16_t little_endian = 1;
+    const bool swap = *reinterpret_cast<const uint8_t*>(&little_endian) == 0;
+    if(swap)
+        gl_.PixelStorei(GL_PACK_SWAP_BYTES, GL_TRUE);
+    gl_.ReadPixels(r.left, r.top, r.width(), r.height(), GL_RGB, GL_UNSIGNED_SHORT_5_6_5, packed.data());
+    if(swap)
+        gl_.PixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+    if(gl_.GetError() != GL_NO_ERROR)
+    {
+        packed_read_supported_ = false;
+        return false;
+    }
+    ForEachRow(mem_, s, r, [&](int y, uint8_t* dest, size_t offset, size_t count)
+    {
+        memcpy(dest, packed.data() + (size_t)(y - r.top) * row_bytes + offset, count);
+        return true;
+    });
+    return true;
+}
+
 /* Leaves the copy equal to video memory, which holds the pixels rounded to the format, and returns true. */
 bool OpenGLRenderer::readBack(ColorSurface& s)
 {
     const Rect& r       = s.valid;
     const int   w       = r.width(), h = r.height();
+    transfers_.read_back += (uint64_t)w * h * s.bytes;
+    if(s.packed_copy && readPackedCopy(s))
+    {
+        clearWritten(s, r);
+        s.write_mask = 0;
+        s.copy_safe = true;
+        s.packed_copy = false;
+        return true;
+    }
+    s.packed_copy = false;
     const size_t bytes  = (size_t)w * h * 4;
     auto&       rgba    = color_readback_;
     auto&       written = written_readback_;
     rgba.resize(bytes);
     written.resize(bytes);
-    transfers_.read_back += (uint64_t)w * h * s.bytes;
     gl_.PixelStorei(GL_PACK_ALIGNMENT, 1);
 
     // Queue both transfers before waiting for either attachment.
@@ -2302,6 +2447,7 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
     }
     clearWritten(s, r);
     s.write_mask = 0;
+    s.copy_safe = true;
     return true;
 }
 

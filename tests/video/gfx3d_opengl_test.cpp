@@ -136,6 +136,43 @@ test_range_sync_retains_unrelated_depth(Renderer &gpu, Canvas &gl)
 }
 
 void
+test_copy_rounds_blended_rgb565_before_the_next_draw(Renderer &gpu, Canvas &gl)
+{
+    constexpr uint32_t destination = 0x10000;
+    Canvas cpu;
+    State st = Target();
+    st.color_format = PixelFormat::RGB565;
+    st.color_pitch = kWidth * 2;
+    st.clip_right = st.clip_bottom = 1;
+    st.blend = true;
+    DrawBoth(gpu, cpu, st, 164);
+    WriteMem(gl.mem, destination + 2, 2, 0x07e0, 0xffff);
+
+    const Transfers before = gpu.transfers();
+    assert(gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
+    assert(gpu.transfers().read_back == before.read_back);
+    assert(gpu.synchronize(destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == 0xa000);
+    assert(gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
+    WriteMem(cpu.mem, destination, 2, ReadMem(cpu.mem, 0, 2), 0xffff);
+    st.color_offset = destination;
+    st.blend_dst = BlendFactor::One;
+    DrawBoth(gpu, cpu, st, 3);
+
+    assert(gpu.synchronize(destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == ReadMem(cpu.mem, destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == 0xa800);
+    assert(ReadMem(gl.mem, destination + 2, 2) == 0x07e0);
+    assert(ReadMem(gl.mem, 0, 2) == 0);
+
+    gpu.synchronize();
+    st.color_offset = 0;
+    st.color_write_mask = 0x00ff;
+    DrawBoth(gpu, cpu, st, 3);
+    assert(!gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
+}
+
+void
 test_cpu_write_invalidates_overlapping_vram_texture(Renderer &gpu, Canvas &gl)
 {
     Canvas cpu;
@@ -416,6 +453,7 @@ main(void)
         { "fill_over_drawing_reads_nothing_back", test_fill_over_drawing_reads_nothing_back },
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "range_sync_retains_unrelated_depth", test_range_sync_retains_unrelated_depth },
+        { "copy_rounds_blended_rgb565_before_the_next_draw", test_copy_rounds_blended_rgb565_before_the_next_draw },
         { "cpu_write_invalidates_overlapping_vram_texture", test_cpu_write_invalidates_overlapping_vram_texture },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
         { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
