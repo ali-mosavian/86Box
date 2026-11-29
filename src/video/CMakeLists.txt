@@ -276,6 +276,9 @@ if(NOT MSVC)
     set_source_files_properties(vid_nv4_render.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
+find_package(Threads REQUIRED)
+target_link_libraries(vid PUBLIC Threads::Threads)
+
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs
 # Vulkan HEADERS only -- the library is dlopen'd at runtime (after the
 # MoltenVK/loader environment is staged), so the binary carries no Vulkan

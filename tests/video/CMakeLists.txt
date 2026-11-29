@@ -133,6 +133,13 @@ if(BUILD_TESTING)
         ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp)
     add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
 
+    find_package(Threads REQUIRED)
+    add_executable(nv10_raster_batch_tests nv10_raster_batch_test.cpp
+        ../../src/video/vid_nv4_render.cpp ../../src/video/gfx3d/gfx3d_raster.cpp
+        ../../src/video/gfx3d/gfx3d_texture.cpp)
+    target_link_libraries(nv10_raster_batch_tests PRIVATE Threads::Threads)
+    add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
+
     add_executable(mach64_gui_tests mach64_gui_test.cpp ../../src/video/mach64/mach64_gui.cpp ${GFX3D_TEST_SOURCES})
     target_include_directories(mach64_gui_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

@@ -5,7 +5,234 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <new>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+struct nv10_raster_batch {
+    using Memory = Gfx3D::Memory;
+    using State = Gfx3D::State;
+    using Vertex = Gfx3D::Vertex;
+
+    ~nv10_raster_batch()
+    {
+        {
+            const std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        ready.notify_all();
+        for (auto& worker : workers)
+            worker.join();
+    }
+
+    bool queue(const Memory& memory, const State& state, const nv10_celsius_combiner_t& combiner,
+               const Vertex& first, const Vertex& second, const Vertex& third)
+    {
+        if (!draws.empty() && !compatible(memory, state))
+            flush();
+        if (!parallel_safe(state)) {
+            flush();
+            return false;
+        }
+        if (draws.empty()) {
+            vram = memory;
+            color_writes = mapped_range(surface_range(state, false));
+            depth_writes = state.depth_write ? mapped_range(surface_range(state, true)) : Range{};
+        }
+        draws.push_back({state, {first, second, third}, combiner});
+        if (draws.size() == 512)
+            flush();
+        return true;
+    }
+
+    void flush()
+    {
+        if (draws.empty())
+            return;
+        const State& state = draws.front().state;
+        if (draws.size() >= 8 && state.clip_bottom - state.clip_top >= 16 && start_workers()) {
+            {
+                const std::lock_guard lock(mutex);
+                pending = workers.size();
+                ++generation;
+            }
+            ready.notify_all();
+            draw_band(0, workers.size() + 1);
+            std::unique_lock lock(mutex);
+            done.wait(lock, [this] { return pending == 0; });
+        } else {
+            draw_band(0, 1);
+        }
+        draws.clear();
+    }
+
+    void flush_for_read(uint32_t address, unsigned bytes)
+    {
+        const Range read{address, uint64_t(address) + bytes};
+        if (!draws.empty() && (color_writes.overlaps(read) || depth_writes.overlaps(read)))
+            flush();
+    }
+
+private:
+    struct Draw {
+        State state;
+        Vertex vertices[3];
+        nv10_celsius_combiner_t combiner;
+    };
+    struct Range {
+        uint64_t first = 0, end = 0;
+        bool overlaps(const Range& other) const
+        {
+            return first < other.end && other.first < end;
+        }
+    };
+
+    static Range surface_range(const State& state, bool depth)
+    {
+        const uint32_t base = depth ? state.depth_offset : state.color_offset;
+        const uint32_t pitch = depth ? state.depth_pitch : state.color_pitch;
+        const unsigned bytes = depth ? (state.depth_bits == 16 ? 2 : 4) : Gfx3D::BytesPerPixel(state.color_format);
+        return {base + uint64_t(state.clip_top) * pitch + state.clip_left * bytes,
+                base + uint64_t(state.clip_bottom - 1) * pitch + state.clip_right * bytes};
+    }
+
+    Range mapped_range(const Range& logical) const
+    {
+        if (!vram.address_blocks)
+            return logical;
+        const uint32_t first = logical.first >> vram.address_shift;
+        const uint32_t last = (logical.end - 1) >> vram.address_shift;
+        const uint32_t block_bytes = 1u << vram.address_shift;
+        Range physical{vram.size, 0};
+        for (uint32_t block = first; block <= last; ++block) {
+            const uint64_t start = vram.address_blocks[block];
+            physical.first = std::min(physical.first, start);
+            physical.end = std::max(physical.end, start + block_bytes);
+        }
+        return physical;
+    }
+
+    static bool parallel_safe(const State& state)
+    {
+        const Range color = surface_range(state, false);
+        const bool depth_active = state.depth_test || state.depth_write;
+        const Range depth = surface_range(state, true);
+        if (depth_active && color.overlaps(depth))
+            return false;
+        const auto aliases_target = [&](const Gfx3D::Texture& texture) {
+            if (!texture.compact_morton || texture.memory || texture.palette)
+                return true;
+            const unsigned last = texture.levels - 1;
+            const unsigned width = texture.log2_width - std::min(texture.log2_width, last);
+            const unsigned height = texture.log2_height - std::min(texture.log2_height, last);
+            const Range texels{texture.level_offset[0], uint64_t(texture.level_offset[last]) +
+                               (1u << (width + height)) * Gfx3D::BytesPerPixel(texture.format)};
+            return color.overlaps(texels) || (depth_active && depth.overlaps(texels));
+        };
+        return (!state.textured || !aliases_target(state.texture)) &&
+               (!state.second_textured || !aliases_target(state.second_texture));
+    }
+
+    bool compatible(const Memory& memory, const State& state) const
+    {
+        const State& first = draws.front().state;
+        return vram.base == memory.base && vram.size == memory.size && vram.address_blocks == memory.address_blocks &&
+               first.color_offset == state.color_offset && first.color_pitch == state.color_pitch &&
+               first.color_format == state.color_format && first.depth_offset == state.depth_offset &&
+               first.depth_pitch == state.depth_pitch && first.depth_bits == state.depth_bits &&
+               first.depth_test == state.depth_test && first.depth_write == state.depth_write &&
+               first.clip_left == state.clip_left && first.clip_right == state.clip_right &&
+               first.clip_top == state.clip_top && first.clip_bottom == state.clip_bottom;
+    }
+
+    bool start_workers()
+    {
+        if (!started) {
+            started = true;
+            const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 6u);
+            try {
+                for (unsigned band = 1; band < count; ++band)
+                    workers.emplace_back([this, band] { run(band); });
+            } catch (const std::system_error&) {
+                // Use the workers that could be created, or draw synchronously.
+            }
+        }
+        return !workers.empty();
+    }
+
+    void run(unsigned band)
+    {
+        unsigned seen = 0;
+        std::unique_lock lock(mutex);
+        for (;;) {
+            ready.wait(lock, [&] { return stopping || generation != seen; });
+            if (stopping)
+                return;
+            seen = generation;
+            const unsigned bands = workers.size() + 1;
+            lock.unlock();
+            draw_band(band, bands);
+            lock.lock();
+            if (--pending == 0)
+                done.notify_one();
+        }
+    }
+
+    void draw_band(unsigned band, unsigned bands) const
+    {
+        const State& first = draws.front().state;
+        const int height = first.clip_bottom - first.clip_top;
+        const int top = first.clip_top + height * band / bands;
+        const int bottom = first.clip_top + height * (band + 1) / bands;
+        for (const Draw& job : draws) {
+            State state = job.state;
+            state.clip_top = top;
+            state.clip_bottom = bottom;
+            if (state.fragment_combiner)
+                state.fragment_combiner_state = &job.combiner;
+            Gfx3D::DrawTriangle(vram, state, job.vertices[0], job.vertices[1], job.vertices[2], 0.5f);
+        }
+    }
+
+    Memory vram;
+    Range color_writes, depth_writes;
+    std::vector<Draw> draws;
+    std::vector<std::thread> workers;
+    std::mutex mutex;
+    std::condition_variable ready, done;
+    unsigned generation = 0, pending = 0;
+    bool started = false, stopping = false;
+};
+
+extern "C" nv10_raster_batch_t *
+nv10_raster_batch_create(void)
+{
+    return new (std::nothrow) nv10_raster_batch;
+}
+
+extern "C" void
+nv10_raster_batch_flush(nv10_raster_batch_t *batch)
+{
+    if (batch)
+        batch->flush();
+}
+
+extern "C" void
+nv10_raster_batch_flush_for_read(nv10_raster_batch_t *batch, uint32_t address, unsigned bytes)
+{
+    if (batch)
+        batch->flush_for_read(address, bytes);
+}
+
+extern "C" void
+nv10_raster_batch_destroy(nv10_raster_batch_t *batch)
+{
+    delete batch;
+}
 
 namespace
 {
@@ -623,7 +850,7 @@ celsius_vertex_is_finite(const Vertex& vertex)
 
 unsigned
 draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t& state,
-                      const Vertex& first, const Vertex& second, const Vertex& third)
+                      const Vertex& first, const Vertex& second, const Vertex& third, nv10_raster_batch_t *batch)
 {
     if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second) || !celsius_vertex_is_finite(third))
         return 0;
@@ -634,13 +861,16 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
         if (state.cull_face == 0x0408 || (front ? state.cull_face == 0x0404 : state.cull_face == 0x0405))
             return 0;
     }
+    if (batch && batch->queue(memory, draw, state.combiner, first, second, third))
+        return 1;
     return DrawTriangle(memory, draw, first, second, third, 0.5f);
 }
 } // namespace
 
 extern "C" int
 nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
-                      const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count)
+                      const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
+                      nv10_raster_batch_t *batch)
 {
     Gfx3D::State draw;
     switch (target->color_format) {
@@ -782,6 +1012,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         viewport[1] + 2048.0f - draw.clip_top, viewport[1] + 2048.0f - draw.clip_bottom,
     }};
     if (count == 2) {
+        nv10_raster_batch_flush(batch);
         if (visible != count && !celsius_clip_line(clip, input))
             return 0;
         const Vertex first = window_vertex(input[0]);
@@ -792,7 +1023,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     }
     if (visible == 3) {
         return draw_celsius_triangle(memory, draw, *state, window_vertex(input[0]),
-                                     window_vertex(input[1]), window_vertex(input[2]));
+                                     window_vertex(input[1]), window_vertex(input[2]), batch);
     }
     CelsiusVertex clipped[7];
     const unsigned clipped_count = celsius_clip_triangle(clip, input, clipped);
@@ -803,7 +1034,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     unsigned pixels = 0;
     for (unsigned i = 2; i < clipped_count; i++) {
         const Vertex current = window_vertex(clipped[i]);
-        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current);
+        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch);
         previous = current;
     }
     return pixels;

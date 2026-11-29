@@ -591,11 +591,19 @@ and host load.
 
 With tiled VRAM, a 220-presentation window of the same timedemo
 measured 3.71 host FPS and 430.7 ms p95 on the serial renderer.
-A prototype that batches draws within one PFIFO service measured
-6.91 host FPS and 245.8 ms p95. A variant that checks for texture
-and target overlap measured 6.60 host FPS and 239.1 ms p95.
-The branch still uses the serial renderer. These measurements
-establish a speedup and leave the 30 host FPS target open.
+A prototype measured 6.91 host FPS and 245.8 ms p95. The
+per-device implementation, with the AGP and VRAM read barriers,
+measured 5.00 host FPS, median 182.2 ms and p95 297.9 ms. The
+30 host FPS target remains open.
+
+Each PFIFO service batches compatible Celsius triangles. The workers
+rasterize separate row ranges and preserve primitive order within
+each range. Texture or target overlap and aliased tile maps select
+the serial path. A RAMIN read that overlaps pending physical writes
+flushes the batch, as do reads through unresolved bus handlers.
+PFIFO flushes before returning to the CPU. `NV10.RasterBatch`
+compares tiled color and depth byte for byte with serial draws
+and exercises a read barrier through the physical tile mapping.
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
    identity, INT 10h vector, VGA retrace, VBE memory and mode, and VRAM

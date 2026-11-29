@@ -13,6 +13,7 @@
 #include <86box/io.h>
 #include <86box/i2c.h>
 #include <86box/mem.h>
+#include <86box/agpgart.h>
 #include <86box/pci.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
@@ -145,7 +146,7 @@ typedef struct {
 
 typedef struct {
     uint32_t *blocks;
-    int active;
+    int active, aliases;
 } nv10_tile_map_t;
 
 typedef struct {
@@ -219,6 +220,7 @@ typedef struct {
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
     nv4_fifo_t fifo;
     nv4_graph_t graph;
+    nv10_raster_batch_t *raster_batch;
 } nv4_t;
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
@@ -474,7 +476,10 @@ nv4_graph_writeb(nv4_t *d, uint32_t address, uint8_t value)
 static uint32_t
 nv4_ramin_readl(const nv4_t *d, uint32_t offset)
 {
-    return nv4_vram_readl(d, nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4)));
+    const uint32_t address = nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
+    if (d->raster_batch)
+        nv10_raster_batch_flush_for_read(d->raster_batch, address, 4);
+    return nv4_vram_readl(d, address);
 }
 
 static uint32_t
@@ -2054,7 +2059,16 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     }
 
     const uint32_t *blocks = d->graph_map.active ? d->graph_map.blocks : NULL;
-    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, celsius->assembly, count);
+    nv10_raster_batch_t *batch = NULL;
+    if (!d->trace && (d->fifo.push1 & 0x100) && (!blocks || !d->graph_map.aliases)) {
+        if (!d->raster_batch)
+            d->raster_batch = nv10_raster_batch_create();
+        batch = d->raster_batch;
+    } else {
+        nv10_raster_batch_flush(d->raster_batch);
+    }
+    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, celsius->assembly,
+                                            count, batch);
     if (pixels < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
@@ -2710,6 +2724,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
 
     const unsigned method = entry & 0x1ffc;
+    if (d->raster_batch &&
+        (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
+         (method >= 0xe00 && method < 0x1600)))
+        nv10_raster_batch_flush(d->raster_batch);
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
         const int nv10 = d->board->chipset >= 0x10;
@@ -2967,7 +2985,25 @@ nv4_fifo_pump(nv4_t *d)
             return;
         }
         const uint32_t addr = base + displacement;
-        const uint32_t word = local ? nv4_vram_readl(d, addr) : mem_readl_phys(addr);
+        uint32_t word;
+        if (local) {
+            nv10_raster_batch_flush(d->raster_batch);
+            word = nv4_vram_readl(d, addr);
+        } else if (d->raster_batch) {
+            // A DMA pushbuffer can live in the host bridge's AGP aperture.
+            const uint8_t *data = agpgart_bus_ptr(addr, sizeof(word));
+            if (data && (uintptr_t) data - (uintptr_t) d->svga.vram > d->svga.vram_mask) {
+                word = (uint32_t) data[0] |
+                       ((uint32_t) data[1] << 8) |
+                       ((uint32_t) data[2] << 16) |
+                       ((uint32_t) data[3] << 24);
+            } else {
+                nv10_raster_batch_flush(d->raster_batch);
+                word = mem_readl_phys(addr);
+            }
+        } else {
+            word = mem_readl_phys(addr);
+        }
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
             const uint32_t method = fifo->dma_state & 0xfffdu;
@@ -3078,6 +3114,7 @@ nv4_fifo_service(nv4_t *d)
             unsigned channel = (active + 1) & fifo->channel_mask;
             while (!(pending & (1u << channel)))
                 channel = (channel + 1) & fifo->channel_mask;
+            nv10_raster_batch_flush(d->raster_batch);
             nv4_fifo_switch(d, channel);
             nv4_fifo_pump(d);
             while (nv4_fifo_pull(d))
@@ -3086,6 +3123,8 @@ nv4_fifo_service(nv4_t *d)
                 fifo->pending &= ~(1u << channel);
         }
     }
+    // Publish all writes before guest CPU or scanout can observe VRAM.
+    nv10_raster_batch_flush(d->raster_batch);
     nv4_update_irq(d);
 }
 
@@ -3341,6 +3380,32 @@ nv10_update_fb_map(nv4_t *d)
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
 
+static void
+nv10_update_graph_map(nv4_t *d)
+{
+    nv10_tile_map_t *map = &d->graph_map;
+    nv10_update_tile_map(d, d->graph.tile, map);
+    if (!map->active)
+        return;
+
+    // Separate raster bands can run in parallel only when no blocks alias.
+    const uint32_t size = d->svga.vram_mask + 1;
+    uint8_t *seen = calloc(size / NV10_TILE_BLOCK, 1);
+    map->aliases = 1;
+    if (!seen)
+        return;
+    map->aliases = 0;
+    for (uint32_t block = 0; block < size / NV10_TILE_BLOCK; ++block) {
+        const uint32_t mapped = map->blocks[block] / NV10_TILE_BLOCK;
+        if (seen[mapped]) {
+            map->aliases = 1;
+            break;
+        }
+        seen[mapped] = 1;
+    }
+    free(seen);
+}
+
 static uint32_t *
 nv10_graph_pipe_word(nv4_t *d)
 {
@@ -3436,7 +3501,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
     const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
     if (nv10 && tile_offset < NV10_TILE_COUNT * 16) {
         if (nv10_tile_write(graph->tile, tile_offset, value))
-            nv10_update_tile_map(d, graph->tile, &d->graph_map);
+            nv10_update_graph_map(d);
         return;
     }
     uint32_t mask;
@@ -3806,7 +3871,7 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
                 d->fb_config[0] = value;
                 if (d->board->chipset >= 0x10) {
                     nv10_update_fb_map(d);
-                    nv10_update_tile_map(d, d->graph.tile, &d->graph_map);
+                    nv10_update_graph_map(d);
                 }
             }
             break;
@@ -4205,6 +4270,7 @@ nv4_close(void *priv)
     if (d->secondary_ddc_gpio)
         i2c_gpio_close(d->secondary_ddc_gpio);
     i2c_gpio_close(d->ddc_gpio);
+    nv10_raster_batch_destroy(d->raster_batch);
     svga_close(&d->svga);
     free(d->rom.rom);
     free(d->fb_map.blocks);
