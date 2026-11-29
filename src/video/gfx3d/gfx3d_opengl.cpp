@@ -1195,6 +1195,12 @@ void ForEachRow(const Memory& mem, const Surface& s, const Rect& r, F row)
     }
 }
 
+bool PixelsFitMemorySpans(const Memory& mem, const Surface& s)
+{
+    return !((s.offset | s.pitch) & (s.bytes - 1)) &&
+           (!mem.address_blocks || (1u << mem.address_shift) >= s.bytes);
+}
+
 void Snap(const Memory& mem, Surface& s)
 {
     const size_t row_bytes = (size_t)s.valid.width() * s.bytes;
@@ -2438,32 +2444,59 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
 
     const uint32_t all   = BytesMask(s.bytes);
     int            first = h, last = -1; /* rows where the copy differs from video memory */
-    for(int y = 0; y < h; y++)
-        for(int x = 0; x < w; x++)
+    const auto resolve = [&](int y, size_t i, auto store)
+    {
+        uint32_t mask = 0;
+        for(unsigned int b = 0; b < 4; b++)
+            mask |= written[i + b] ? 0xFFu << (8 * b) : 0u;
+        mask &= s.write_mask & all;
+        if(!mask)
+            return;
+        uint8_t*       p    = &rgba[i];
+        const uint32_t argb = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+        const uint32_t packed = PackColor(s.format, argb);
+        const uint32_t now    = UnpackColor(s.format, store(packed, mask));
+        if(now == argb)
+            return;
+        p[0]  = (uint8_t)(now >> 16);
+        p[1]  = (uint8_t)(now >> 8);
+        p[2]  = (uint8_t)now;
+        p[3]  = (uint8_t)(now >> 24);
+        first = std::min(first, y);
+        last  = y;
+    };
+    if(PixelsFitMemorySpans(mem_, s))
+    {
+        ForEachRow(mem_, s, r, [&](int y, uint8_t* dest, uint32_t offset, uint32_t count)
         {
-            const size_t i    = ((size_t)y * w + x) * 4;
-            uint32_t     mask = 0;
-            for(unsigned int b = 0; b < 4; b++)
-                mask |= written[i + b] ? 0xFFu << (8 * b) : 0u;
-            mask &= s.write_mask;
-            uint32_t addr;
-            if(!mask || !PixelAddress(mem_, s.offset, s.pitch, s.bytes, r.left + x, r.top + y, addr))
-                continue;
-            uint8_t*       p    = &rgba[i];
-            const uint32_t argb = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
-            const uint32_t packed = PackColor(s.format, argb);
-            WriteMem(mem_, addr, s.bytes, packed, mask);
-            /* only a partly written pixel keeps bytes memory held before */
-            const uint32_t now = UnpackColor(s.format, (mask & all) == all ? packed & all : ReadMem(mem_, addr, s.bytes));
-            if(now == argb)
-                continue;
-            p[0]  = (uint8_t)(now >> 16);
-            p[1]  = (uint8_t)(now >> 8);
-            p[2]  = (uint8_t)now;
-            p[3]  = (uint8_t)(now >> 24);
-            first = std::min(first, y);
-            last  = y;
-        }
+            const int row = y - r.top;
+            size_t i = ((size_t)row * w + offset / s.bytes) * 4;
+            for(uint32_t at = 0; at + s.bytes <= count; at += s.bytes, i += 4)
+                resolve(row, i, [&](uint32_t value, uint32_t mask)
+                {
+                    if(mask != all)
+                        value = (LoadLE(dest + at, s.bytes) & ~mask) | (value & mask);
+                    StoreLE(dest + at, s.bytes, value);
+                    return value & all;
+                });
+            return true;
+        });
+    }
+    else
+    {
+        for(int y = 0; y < h; y++)
+            for(int x = 0; x < w; x++)
+            {
+                uint32_t addr;
+                if(!PixelAddress(mem_, s.offset, s.pitch, s.bytes, r.left + x, r.top + y, addr))
+                    continue;
+                resolve(y, ((size_t)y * w + x) * 4, [&](uint32_t value, uint32_t mask)
+                {
+                    WriteMem(mem_, addr, s.bytes, value, mask);
+                    return mask == all ? value & all : ReadMem(mem_, addr, s.bytes);
+                });
+            }
+    }
     if(last >= 0)
     {
         const int rows = last - first + 1;
@@ -2509,8 +2542,7 @@ bool OpenGLRenderer::readBack(DepthSurface& s)
     };
 
     // Resolve each mapped span once if no pixel can straddle a span boundary.
-    if(!((s.offset | s.pitch) & (s.bytes - 1)) &&
-       (!mem_.address_blocks || (1u << mem_.address_shift) >= s.bytes))
+    if(PixelsFitMemorySpans(mem_, s))
     {
         ForEachRow(mem_, s, r, [&](int y, uint8_t* dest, uint32_t offset, uint32_t count)
         {

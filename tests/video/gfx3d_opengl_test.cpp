@@ -486,30 +486,35 @@ test_mapped_vram_texture_refresh()
 }
 
 void
-test_mapped_depth_readback()
+test_mapped_surface_readback()
 {
     constexpr unsigned shift = 12;
     constexpr uint32_t boundary = 0x2000;
     constexpr uint32_t stencil = 0xab000000;
     for (uint32_t offset : { boundary - 4, boundary - 2 }) {
+        const uint32_t color = offset + boundary;
         Canvas gl, cpu;
         std::vector<uint32_t> blocks(gl.mem.size >> shift);
         for (unsigned block = 0; block < blocks.size(); ++block)
             blocks[block] = block << shift;
         std::swap(blocks[1], blocks[2]);
+        std::swap(blocks[3], blocks[4]);
         for (Canvas *canvas : { &gl, &cpu }) {
             canvas->mem.address_blocks = blocks.data();
             canvas->mem.address_shift = shift;
             WriteMem(canvas->mem, offset, 4, stencil, ~0u);
             WriteMem(canvas->mem, offset + 4, 4, stencil, ~0u);
+            WriteMem(canvas->mem, color, 4, 0xff001122, ~0u);
+            WriteMem(canvas->mem, color + 4, 4, 0xff001122, ~0u);
         }
 
         auto gpu = OpenGL(gl);
         if (!gpu)
             return;
-        State st = Target();
+        State st = Target(color);
         st.clip_right = 2;
         st.clip_bottom = 1;
+        st.color_write_mask = 0x00ff0000;
         st.depth_write = true;
         st.depth_bits = 24;
         st.depth_offset = offset;
@@ -518,6 +523,8 @@ test_mapped_depth_readback()
         gpu->synchronize();
         assert(ReadMem(gl.mem, offset, 4) == (stencil | 0x7fffff));
         assert(ReadMem(gl.mem, offset + 4, 4) == (stencil | 0x7fffff));
+        assert(ReadMem(gl.mem, color, 4) == 0xff5a1122);
+        assert(ReadMem(gl.mem, color + 4, 4) == 0xff5a1122);
         assert(gl.vram == cpu.vram);
     }
 }
@@ -560,8 +567,8 @@ main(void)
     }
     test_mapped_vram_texture_refresh();
     printf("mapped_vram_texture_refresh: ok\n");
-    test_mapped_depth_readback();
-    printf("mapped_depth_readback: ok\n");
+    test_mapped_surface_readback();
+    printf("mapped_surface_readback: ok\n");
     printf("all checks passed\n");
     return 0;
 }
