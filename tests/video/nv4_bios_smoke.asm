@@ -1230,6 +1230,43 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x2100], 0
     jne fail
+
+    checkpoint '"', '1'
+    ; Rewind after the pusher fills the slot freed by the first GET write.
+    mov dword [0x9028], 0x42040050
+    mov edi, 0x902c
+    mov eax, 1
+    mov cx, 129
+.fill_cache:
+    mov [edi], eax
+    add edi, 4
+    inc eax
+    loop .fill_cache
+    mov dword [fs:esi+0x3250], 0
+    mov dword [fs:esi+0x800040], 560
+    wait_dma 552
+    mov dword [fs:esi+0x3270], 24
+    cmp dword [fs:esi+0x3244], 556
+    jne fail
+    mov dword [fs:esi+0x3220], 0
+    mov dword [fs:esi+0x3200], 0
+    mov dword [fs:esi+0x3270], 20
+    mov dword [fs:esi+0x3828], 0x50
+    mov dword [fs:esi+0x382c], 0xcafe0011
+    mov dword [fs:esi+0x3200], 1
+    mov dword [fs:esi+0x3220], 1
+    cmp dword [fs:esi+0x3244], 556
+    jne fail
+    cmp dword [fs:esi+0x382c], 0xcafe0011
+    jne fail
+    cmp dword [fs:esi+0x3214], 0x100
+    jne fail
+    mov dword [fs:esi+0x3250], 1
+    wait_dma 560
+    cmp dword [fs:esi+0x3248], 129
+    jne fail
+    cmp dword [fs:esi+0x3214], 0x10
+    jne fail
     ret
 %endif
 

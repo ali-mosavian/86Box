@@ -24,6 +24,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | Probe | Coverage |
 | --- | --- |
 | `--agp-cap`, `--pfifo-reset-ready` | AGP capability and PFIFO DMA-ready state |
+| `--cache-pull-engine` | CACHE1 software trap, replacement method, and GET rewind after DMA refill |
 | `--scanout-hsync` | Celsius PCRTC scanout selects the page at the programmed start address |
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
@@ -112,7 +113,12 @@ raises a CACHE1 trap. The driver reads the trapped METHOD and DATA at
 and rewinds GET. It replaces the trapped entry with PFIFO method `0050h`
 and the current REF value, then restarts the pusher and puller. Both CACHE1
 words are writable. Writing the slot leaves GET where the driver put it
-until the puller can retire the replacement method.
+until the puller can retire the replacement method. If the pusher fills
+the freed slot before the rewind, the restored GET equals PUT with a
+full cache. Treating the cache as empty at this point overwrote queued
+geometry commands, leaving inline data without its begin command.
+The regression fills the cache, advances and rewinds GET, and verifies
+that the replacement and queued data survive the pusher restart.
 
 For comparisons, record a separate interval for each workload. Capture the
 display mode set, channel and class binding, DMA object and command submission,
