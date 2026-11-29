@@ -164,6 +164,23 @@ test_full_depth_stencil_fill_avoids_readback(Renderer &gpu, Canvas &gl)
 }
 
 void
+test_sync_ignores_pitch_padding(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = 1;
+    st.clip_bottom = 2;
+    DrawBoth(gpu, cpu, st, 90);
+
+    const Transfers before = gpu.transfers();
+    assert(gpu.synchronize(4, kPitch - 4));
+    assert(gpu.transfers().read_back == before.read_back);
+    gpu.synchronize(kPitch, 4);
+    assert(gpu.transfers().read_back - before.read_back == 8);
+    assert(gl.vram == cpu.vram);
+}
+
+void
 test_copy_rounds_blended_rgb565_before_the_next_draw(Renderer &gpu, Canvas &gl)
 {
     constexpr uint32_t destination = 0x10000;
@@ -519,6 +536,7 @@ main(void)
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "range_sync_retains_unrelated_depth", test_range_sync_retains_unrelated_depth },
         { "full_depth_stencil_fill_avoids_readback", test_full_depth_stencil_fill_avoids_readback },
+        { "sync_ignores_pitch_padding", test_sync_ignores_pitch_padding },
         { "copy_rounds_blended_rgb565_before_the_next_draw", test_copy_rounds_blended_rgb565_before_the_next_draw },
         { "cpu_write_invalidates_overlapping_vram_texture", test_cpu_write_invalidates_overlapping_vram_texture },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },

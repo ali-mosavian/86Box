@@ -1141,6 +1141,21 @@ Span SpanOf(const Surface& s, const Rect& r)
     return SpanOf(s.offset, s.pitch, s.bytes, r);
 }
 
+/* A range in pitch padding does not read or change pixels in this copy. */
+bool OverlapsRows(const Surface& s, const Span& range)
+{
+    const Span footprint = SpanOf(s, s.valid);
+    if(s.valid.empty() || range.begin >= range.end || !range.overlaps(footprint))
+        return false;
+    const uint64_t row_bytes = (uint64_t)s.valid.width() * s.bytes;
+    if(row_bytes >= s.pitch || range.begin <= footprint.begin)
+        return true;
+    const uint64_t row = (range.begin - footprint.begin) / s.pitch;
+    const uint64_t start = footprint.begin + row * s.pitch;
+    return range.begin < start + row_bytes ||
+           (row + 1 < (uint64_t)s.valid.height() && start + s.pitch < range.end);
+}
+
 /* Where a fill lies in a surface of its layout; false unless it lies in the GPU copy. */
 bool FillRect(const Surface& s, const Fill& f, Rect& r)
 {
@@ -1671,7 +1686,7 @@ bool OpenGLRenderer::synchronize(uint32_t offset, uint32_t size)
     const Span range{ offset, (uint64_t)offset + size };
     const auto overlaps = [&range](const auto& s)
     {
-        return s->dirty && SpanOf(*s, s->valid).overlaps(range);
+        return s->dirty && OverlapsRows(*s, range);
     };
     if(!std::any_of(colors_.begin(), colors_.end(), overlaps) &&
        !std::any_of(depths_.begin(), depths_.end(), overlaps))
@@ -1705,7 +1720,7 @@ void OpenGLRenderer::cpuMemoryWritten(uint32_t offset, uint32_t size)
     ++epoch_;
     const Span written{ offset, (uint64_t)offset + size };
     for(auto& s : colors_)
-        if(s->dirty && SpanOf(*s, s->valid).overlaps(written))
+        if(s->dirty && OverlapsRows(*s, written))
         {
             s->copy_safe = false;
             s->packed_copy = false;
