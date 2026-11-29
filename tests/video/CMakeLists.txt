@@ -124,6 +124,24 @@ if(BUILD_TESTING)
     )
     add_test(NAME OGC.DEB COMMAND ogc_deb_tests)
 
+    add_executable(gfx3d_tests
+        gfx3d_test.c
+        ../../src/video/gfx3d/gfx3d_format.c
+        ../../src/video/gfx3d/gfx3d_raster.c
+        ../../src/video/gfx3d/gfx3d_renderer.c
+        ../../src/video/gfx3d/gfx3d_software.c
+        ../../src/video/gfx3d/gfx3d_state.c
+        ../../src/video/gfx3d/gfx3d_texture.c
+    )
+    target_include_directories(gfx3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC)
+        target_link_libraries(gfx3d_tests PRIVATE m)
+    endif()
+    add_test(NAME Gfx3D COMMAND gfx3d_tests)
+
     # The Voodoo LOD test includes the renderer it tests.
     add_executable(voodoo_lod_log2_tests vid_voodoo_lod_log2_test.c)
     target_include_directories(voodoo_lod_log2_tests PRIVATE

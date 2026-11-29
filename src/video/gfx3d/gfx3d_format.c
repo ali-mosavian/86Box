@@ -1,0 +1,206 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: pixel formats and comparisons.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include "gfx3d_internal.h"
+
+static inline uint32_t
+expand3(uint32_t v)
+{
+    return (v << 5) | (v << 2) | (v >> 1);
+}
+
+static inline uint32_t
+expand5(uint32_t v)
+{
+    return (v << 3) | (v >> 2);
+}
+
+static inline uint32_t
+expand6(uint32_t v)
+{
+    return (v << 2) | (v >> 4);
+}
+
+static inline uint32_t
+argb(uint32_t a, uint32_t r, uint32_t g, uint32_t b)
+{
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+unsigned int
+gfx3d_bytes_per_pixel(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB332:
+        case GFX3D_FMT_CI8:
+        case GFX3D_FMT_AI44:
+        case GFX3D_FMT_A8:
+        case GFX3D_FMT_Y8:
+            return 1;
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_XRGB1555:
+        case GFX3D_FMT_RGB565:
+        case GFX3D_FMT_ARGB4444:
+        case GFX3D_FMT_YUYV:
+        case GFX3D_FMT_UYVY:
+            return 2;
+        case GFX3D_FMT_RGB888:
+            return 3;
+        case GFX3D_FMT_ARGB8888:
+        case GFX3D_FMT_XRGB8888:
+        case GFX3D_FMT_AYUV8888:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
+uint32_t
+gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
+{
+    const uint32_t a = color >> 24;
+    const uint32_t r = (color >> 16) & 0xff;
+    const uint32_t g = (color >> 8) & 0xff;
+    const uint32_t b = color & 0xff;
+
+    switch (format) {
+        case GFX3D_FMT_RGB332:
+            return (r & 0xe0) | ((g >> 3) & 0x1c) | (b >> 6);
+        case GFX3D_FMT_ARGB1555:
+            return ((a >> 7) << 15) | ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        case GFX3D_FMT_XRGB1555:
+            return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+        case GFX3D_FMT_RGB565:
+            return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        case GFX3D_FMT_ARGB4444:
+            return ((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+        case GFX3D_FMT_RGB888:
+        case GFX3D_FMT_XRGB8888:
+            return color & 0xffffff;
+        case GFX3D_FMT_ARGB8888:
+            return color;
+        case GFX3D_FMT_AI44:
+            return ((a >> 4) << 4) | (r >> 4);
+        case GFX3D_FMT_A8:
+            return a;
+        case GFX3D_FMT_Y8:
+            return (r * 77 + g * 151 + b * 28) >> 8;
+        default:
+            return 0;
+    }
+}
+
+uint32_t
+gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
+{
+    uint32_t i;
+
+    switch (format) {
+        case GFX3D_FMT_RGB332:
+            return argb(0xff, expand3((p >> 5) & 7), expand3((p >> 2) & 7), (p & 3) * 0x55);
+        case GFX3D_FMT_ARGB1555:
+            return argb((p & 0x8000) ? 0xff : 0, expand5((p >> 10) & 31), expand5((p >> 5) & 31), expand5(p & 31));
+        case GFX3D_FMT_XRGB1555:
+            return argb(0xff, expand5((p >> 10) & 31), expand5((p >> 5) & 31), expand5(p & 31));
+        case GFX3D_FMT_RGB565:
+            return argb(0xff, expand5((p >> 11) & 31), expand6((p >> 5) & 63), expand5(p & 31));
+        case GFX3D_FMT_ARGB4444:
+            return argb(((p >> 12) & 15) * 17, ((p >> 8) & 15) * 17, ((p >> 4) & 15) * 17, (p & 15) * 17);
+        case GFX3D_FMT_RGB888:
+        case GFX3D_FMT_XRGB8888:
+            return 0xff000000 | (p & 0xffffff);
+        case GFX3D_FMT_ARGB8888:
+            return p;
+        case GFX3D_FMT_CI4:
+        case GFX3D_FMT_CI8:
+            return palette ? palette[p & 0xff] : argb(0xff, p & 0xff, p & 0xff, p & 0xff);
+        case GFX3D_FMT_AI44:
+            i = (p & 15) * 17;
+            return argb(((p >> 4) & 15) * 17, i, i, i);
+        case GFX3D_FMT_A8:
+            return argb(p & 0xff, 0xff, 0xff, 0xff);
+        case GFX3D_FMT_Y8:
+            return argb(0xff, p & 0xff, p & 0xff, p & 0xff);
+        default:
+            return 0;
+    }
+}
+
+int
+gfx3d_format_has_alpha(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_ARGB4444:
+        case GFX3D_FMT_ARGB8888:
+        case GFX3D_FMT_AYUV8888:
+        case GFX3D_FMT_AI44:
+        case GFX3D_FMT_A8:
+        case GFX3D_FMT_CI4:
+        case GFX3D_FMT_CI8:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+int
+gfx3d_dither_bits(gfx3d_format_t format, unsigned int *r, unsigned int *g, unsigned int *b)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB565:
+            *r = 5;
+            *g = 6;
+            *b = 5;
+            return 1;
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_XRGB1555:
+            *r = *g = *b = 5;
+            return 1;
+        case GFX3D_FMT_ARGB4444:
+            *r = *g = *b = 4;
+            return 1;
+        case GFX3D_FMT_RGB332:
+            *r = 3;
+            *g = 3;
+            *b = 2;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+int
+gfx3d_compare(gfx3d_compare_t func, uint32_t value, uint32_t reference)
+{
+    switch (func) {
+        case GFX3D_CMP_NEVER:
+            return 0;
+        case GFX3D_CMP_LESS:
+            return value < reference;
+        case GFX3D_CMP_EQUAL:
+            return value == reference;
+        case GFX3D_CMP_LESS_EQUAL:
+            return value <= reference;
+        case GFX3D_CMP_GREATER:
+            return value > reference;
+        case GFX3D_CMP_NOT_EQUAL:
+            return value != reference;
+        case GFX3D_CMP_GREATER_EQUAL:
+            return value >= reference;
+        default:
+            return 1;
+    }
+}
