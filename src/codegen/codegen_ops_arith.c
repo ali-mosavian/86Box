@@ -2308,8 +2308,6 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
     /*As on the interpreter path, the cycles so far are charged before IMUL
       can fault*/
     codegen_accumulate_flush(ir);
-    if (!codegen_flags_rebuild_known(ir, 0))
-        uop_CALL_FUNC(ir, jit_flags_rebuild);
 
     if ((fetchdat & 0xc0) == 0xc0)
         src = size32 ? IREG_32(fetchdat & 7) : IREG_16(fetchdat & 7);
@@ -2325,6 +2323,11 @@ imul_common(codeblock_t *block, ir_data_t *ir, uint32_t fetchdat, uint32_t op_32
           charge for an operand inside its page*/
         uop_MEM_LOAD_REG_EA(ir, src, ireg_seg_base(target_seg), IREG_eaaddr);
     }
+    /*After the operand's fault exits, where the C loop rebuilds the flags
+      from what the last op left, so that the dead-flags pass can leave the
+      rebuild out; before temp1 holds the immediate*/
+    if (!codegen_flags_rebuild_known(ir, 0))
+        uop_CALL_FUNC(ir, jit_flags_rebuild);
 
     if (imm_len) {
         /*Fetched after the operand, before the product is written*/
