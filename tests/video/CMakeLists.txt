@@ -129,6 +129,10 @@ if(BUILD_TESTING)
         ../../src/video/gfx3d/gfx3d_opengl.cpp
     )
 
+    add_executable(gfx3d_combiner_tests gfx3d_combiner_test.cpp
+        ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp)
+    add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
+
     add_executable(mach64_gui_tests mach64_gui_test.cpp ../../src/video/mach64/mach64_gui.cpp ${GFX3D_TEST_SOURCES})
     target_include_directories(mach64_gui_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include

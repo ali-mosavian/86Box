@@ -267,47 +267,91 @@ uint32_t SampleSpanTexture(const Memory& mem, const State& st, const Attributes&
     return SampleTexture(texture.memory ? *texture.memory : mem, texture, s, t, lod, keyed);
 }
 
-unsigned CombineChannel(uint32_t control, const uint32_t (&sources)[7], unsigned shift)
+struct CombinerOperand
 {
-    unsigned inputs[4];
+    unsigned source;
+    bool alpha;
+    uint32_t invert;
+};
+
+struct CombinerEquation
+{
+    CombinerOperand operands[4];
+    int bias, scale;
+};
+
+CombinerEquation DecodeEquation(uint32_t control)
+{
+    CombinerEquation equation;
     for(unsigned i = 0; i < 4; i++)
     {
         const unsigned operand = (control >> (i * 8)) & (i == 3 ? 31 : 255);
-        const unsigned source = (operand >> 2) & 63;
-        const unsigned value = source < 7 ? Channel(sources[source], operand & 2 ? 24 : shift) : 0;
-        inputs[i] = operand & 1 ? 255 - value : value;
+        const unsigned source = operand >> 2;
+        equation.operands[i] = {source < 7 ? source : 0, (operand & 2) != 0,
+                                (operand & 1) ? 0xffffffffu : 0u};
     }
-    int result = (inputs[0] * inputs[1] + inputs[2] * inputs[3] + 127) / 255;
-    switch(control >> 29)
-    {
-        case 2: result *= 2; break;
-        case 3: result *= 4; break;
-        case 4: result -= 128; break;
-        case 7: result = (result - 128) * 2; break;
-        default: break;
-    }
-    return std::max(0, std::min(255, result));
+    const unsigned operation = control >> 29;
+    equation.bias = (operation == 4 || operation == 7) ? -128 : 0;
+    equation.scale = operation == 3 ? 4 : (operation == 2 || operation == 7 ? 2 : 1);
+    return equation;
 }
 
-uint32_t CombineTextures(const State& st, uint32_t primary, uint32_t tex0, uint32_t tex1)
+uint32_t SelectColor(const CombinerOperand& operand, const uint32_t (&sources)[7])
 {
-    uint32_t sources[7] = {0, 0, st.combine_constant, primary, primary, tex0, tex1};
-    for(unsigned stage = 0; stage < 2; stage++)
-    {
-        const uint32_t alpha = st.combine_alpha[stage];
-        const uint32_t color = st.combine_color[stage];
-        sources[4] = (CombineChannel(alpha, sources, 24) << 24) |
-                     (CombineChannel(color, sources, 16) << 16) |
-                     (CombineChannel(color, sources, 8) << 8) |
-                     CombineChannel(color, sources, 0);
-    }
-    return sources[4];
+    const uint32_t value = sources[operand.source] ^ operand.invert;
+    return operand.alpha ? (value >> 24) * 0x01010101u : value;
 }
 
-} // namespace
+unsigned CombineComponent(const CombinerEquation& equation, unsigned a, unsigned b, unsigned c, unsigned d)
+{
+    const int sum = (a * b + c * d + 127u) / 255u;
+    return std::max(0, std::min(255, (sum + equation.bias) * equation.scale));
+}
 
-void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const Attributes& start, const Attributes& dx,
-               const Attributes& dy)
+struct TextureCombiner
+{
+    CombinerEquation color[2], alpha[2];
+
+    explicit TextureCombiner(const State& st)
+    {
+        if(st.texture_combiner)
+        {
+            for(unsigned stage = 0; stage < 2; stage++)
+            {
+                color[stage] = DecodeEquation(st.combine_color[stage]);
+                alpha[stage] = DecodeEquation(st.combine_alpha[stage]);
+            }
+        }
+    }
+
+    uint32_t Evaluate(uint32_t constant, uint32_t primary, uint32_t tex0, uint32_t tex1) const
+    {
+        uint32_t sources[7] = {0, 0, constant, primary, primary, tex0, tex1};
+        for(unsigned stage = 0; stage < 2; stage++)
+        {
+            const CombinerEquation& ac = alpha[stage];
+            const CombinerEquation& cc = color[stage];
+            unsigned a[4];
+            uint32_t rgb[4];
+            for(unsigned i = 0; i < 4; i++)
+            {
+                a[i] = (sources[ac.operands[i].source] ^ ac.operands[i].invert) >> 24;
+                rgb[i] = SelectColor(cc.operands[i], sources);
+            }
+            sources[4] = (CombineComponent(ac, a[0], a[1], a[2], a[3]) << 24) |
+                         (CombineComponent(cc, Channel(rgb[0], 16), Channel(rgb[1], 16),
+                                           Channel(rgb[2], 16), Channel(rgb[3], 16)) << 16) |
+                         (CombineComponent(cc, Channel(rgb[0], 8), Channel(rgb[1], 8),
+                                           Channel(rgb[2], 8), Channel(rgb[3], 8)) << 8) |
+                          CombineComponent(cc, Channel(rgb[0], 0), Channel(rgb[1], 0),
+                                           Channel(rgb[2], 0), Channel(rgb[3], 0));
+        }
+        return sources[4];
+    }
+};
+
+void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner& combiner, int y, int x0, int x1,
+                       const Attributes& start, const Attributes& dx, const Attributes& dy)
 {
     if(y < st.clip_top || y >= st.clip_bottom)
         return;
@@ -345,7 +389,7 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
             bool keyed = false;
             const uint32_t tex0 = st.textured ? SampleSpanTexture(mem, st, p, dx, dy, false, keyed) : 0;
             const uint32_t tex1 = st.second_textured ? SampleSpanTexture(mem, st, p, dx, dy, true, keyed) : 0;
-            color = CombineTextures(st, color, tex0, tex1);
+            color = combiner.Evaluate(st.combine_constant, color, tex0, tex1);
         }
         else if(st.textured)
         {
@@ -408,9 +452,6 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
     }
 }
 
-namespace
-{
-
 /* Attribute plane: value(x, y) = base + dx * x + dy * y, in screen space. */
 struct Planes
 {
@@ -450,6 +491,12 @@ Attributes Evaluate(const Planes& pl, float x, float y)
 }
 
 } // namespace
+
+void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const Attributes& start, const Attributes& dx,
+               const Attributes& dy)
+{
+    ShadeSpanPrepared(mem, st, TextureCombiner(st), y, x0, x1, start, dx, dy);
+}
 
 void WalkTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, int clip_top, int clip_bottom,
                   float pixel_center, const std::function<void(int y, int x0, int x1)>& span)
@@ -537,6 +584,7 @@ unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, 
         pl.dy.r = pl.dy.g = pl.dy.b = pl.dy.a = pl.dy.sr = pl.dy.sg = pl.dy.sb = 0.0f;
     }
 
+    const TextureCombiner combiner(st);
     unsigned int covered = 0;
     WalkTriangle(v0, v1, v2, st.clip_top, st.clip_bottom, pixel_center,
                  [&](int y, int x0, int x1)
@@ -546,7 +594,7 @@ unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, 
                          return;
                      covered += (unsigned int)(cx1 - cx0);
                      const Attributes start = Evaluate(pl, (float)(x0 + pixel_center), (float)(y + pixel_center));
-                     ShadeSpan(mem, st, y, x0, x1, start, pl.dx, pl.dy);
+                     ShadeSpanPrepared(mem, st, combiner, y, x0, x1, start, pl.dx, pl.dy);
                  });
     return covered;
 }
