@@ -610,6 +610,7 @@ skip_draw:
         voodoodisp_log("retrace %i %i %08x %i\n", voodoo->retrace_count, voodoo->swap_interval, voodoo->swap_offset, voodoo->swap_pending);
 #endif
         voodoo->retrace_count++;
+        voodoo_retrace_drawing(voodoo);
         if (SLI_ENABLED && (voodoo->fbiInit2 & FBIINIT2_SWAP_ALGORITHM_MASK) == FBIINIT2_SWAP_ALGORITHM_SLI_SYNC) {
             if (voodoo == voodoo->set->voodoos[0]) {
                 voodoo_t *voodoo_1 = voodoo->set->voodoos[1];

@@ -37,8 +37,15 @@ extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
 /* Fills as voodoo_fastfill() does. */
 extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
 
-/* Puts the pixels drawn to the colour buffer at offset into video memory, as for showing it. */
-extern void voodoo_gfx3d_synchronize_buffer(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
+/* Scan-out shows the colour buffer at offset from now on: puts what was drawn into it into video memory. */
+extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
+
+/* At a retrace: puts what was drawn into the shown buffer since into video memory; 1 when anything was. */
+extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
+
+/* The CPU reads [offset, offset + size) next: puts what was drawn over it into video memory. Before a write, so
+   that the CPU's bytes land on what was drawn. */
+extern void voodoo_gfx3d_cpu_reads(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
 
 /* Puts every pixel drawn into video memory. */
 extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);

@@ -1713,7 +1713,7 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 #endif
             break;
         case 0x70:
-            voodoo_wait_for_render_thread_idle(voodoo);
+            voodoo_wait_for_video_memory(voodoo);
             voodoo->banshee_blt.command = val;
             voodoo->launch_pending = 1;
             switch (voodoo->banshee_blt.command & COMMAND_CMD_MASK) {

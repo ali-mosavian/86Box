@@ -264,7 +264,7 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 }
                 break;
             case FIFO_WRITEW_FB:
-                voodoo_wait_for_render_thread_idle(voodoo);
+                voodoo_wait_for_video_memory(voodoo);
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEW_FB) {
                     uint8_t target_buf = fifo->target_buf;
 
@@ -280,7 +280,7 @@ voodoo_fifo_run(voodoo_t *voodoo)
                 }
                 break;
             case FIFO_WRITEL_FB:
-                voodoo_wait_for_render_thread_idle(voodoo);
+                voodoo_wait_for_video_memory(voodoo);
                 while ((fifo->addr_type & FIFO_TYPE) == FIFO_WRITEL_FB) {
                     uint8_t target_buf = fifo->target_buf;
 

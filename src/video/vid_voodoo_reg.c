@@ -112,6 +112,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
 #endif
 
                 voodoo_wait_for_render_thread_idle(voodoo);
+                if (voodoo->gfx3d) /* the overlay shows it, addressed as colBufferAddr is */
+                    voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->leftOverlayBuf & 0xfffff0);
                 if (!(val & 1)) {
                     banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
                     thread_wait_mutex(voodoo->swap_mutex);
@@ -153,6 +155,8 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             voodoo->front_offset = params->front_offset;
 #endif
             voodoo_wait_for_render_thread_idle(voodoo);
+            if (voodoo->gfx3d)
+                voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->params.front_offset);
             if (!(val & 1)) {
                 memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
                 voodoo->front_offset = voodoo->params.front_offset;
@@ -598,13 +602,11 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             voodoo->fbiPixelsOut  = 0;
             break;
         case SST_fastfillCMD:
-            if (voodoo->gfx3d) {
-                voodoo_wait_for_render_threads(voodoo);
+            voodoo_wait_for_render_thread_idle(voodoo);
+            if (voodoo->gfx3d)
                 voodoo_gfx3d_fastfill(voodoo->gfx3d, voodoo, &voodoo->params);
-            } else {
-                voodoo_wait_for_render_thread_idle(voodoo);
+            else
                 voodoo_fastfill(voodoo, &voodoo->params);
-            }
             voodoo->cmd_read++;
             break;
 

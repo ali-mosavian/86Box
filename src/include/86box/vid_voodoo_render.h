@@ -295,9 +295,8 @@ voodoo_wake_render_thread(voodoo_t *voodoo)
     }
 }
 
-/* Waits until the render threads have drawn every triangle queued. */
 static __inline void
-voodoo_wait_for_render_threads(voodoo_t *voodoo)
+voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
 {
     while (!PARAM_EMPTY(0) || (voodoo->render_threads >= 2 && !PARAM_EMPTY(1)) || (voodoo->render_threads == 4 && (!PARAM_EMPTY(2) || !PARAM_EMPTY(3))) || RENDER_VOODOO_BUSY(voodoo, 0) || (voodoo->render_threads >= 2 && RENDER_VOODOO_BUSY(voodoo, 1)) || (voodoo->render_threads == 4 && (RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3)))) {
         /*The events can stay set from the last time a render thread went idle. Where they are manual-reset, the waits below would then return at once and this loop would spin*/
@@ -320,11 +319,20 @@ voodoo_wait_for_render_threads(voodoo_t *voodoo)
     }
 }
 
-/* Waits until every triangle queued is in video memory, which the CPU may then read and change. */
+/* At a retrace: what was drawn into the shown buffer since the last one goes to video memory, to be shown. */
 static __inline void
-voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
+voodoo_retrace_drawing(voodoo_t *voodoo)
 {
-    voodoo_wait_for_render_threads(voodoo);
+    if (voodoo->gfx3d && voodoo_gfx3d_retrace(voodoo->gfx3d, voodoo))
+        memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+}
+
+/* Waits for the render threads, then puts every pixel drawn into video memory, which the CPU may then read and change
+   anywhere. */
+static __inline void
+voodoo_wait_for_video_memory(voodoo_t *voodoo)
+{
+    voodoo_wait_for_render_thread_idle(voodoo);
     if (voodoo->gfx3d) {
         voodoo_gfx3d_hand_over(voodoo->gfx3d);
         memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
