@@ -26748,6 +26748,100 @@ vectors_brush_reg32(rage128_t *dev)
 #undef BRUSH_REG32
 }
 
+/* 908: the brush types a register-started op used to paint as the
+   solid foreground: 8x1 and 1x8 mono (2-5) and 8x8, 8x1 and 1x8 color
+   (10-12). The pattern comes from BRUSH_DATA0-63 (RRG: DP_DATATYPE,
+   p. 3-168 / PDF 186, the brush types), laid out as the brush packet
+   carries it (SDK: Table F-2, pp. F-16-F-17 / PDF 306-307): the mono
+   types' 8 bits in the low byte of BRUSH_DATA0, the color types' pixels
+   in the destination format from BRUSH_DATA0 on. The 8x8 color pattern
+   fills BRUSH_DATA0-63 at 32 bpp. Even mono types expand clear bits to
+   the background color, odd ones leave the destination alone. 8888 at
+   0x300000, 64-px pitch, prefill 0x99, PATCOPY fills and blits, the
+   pattern anchored at BRUSH_Y_X (5, 3). */
+static uint32_t
+brush908_px(int i)
+{
+    return 0x00010203u * (uint32_t) (i + 1) ^ 0x00a05010u;
+}
+
+static void
+vectors_brush_reg_908(rage128_t *dev)
+{
+    const uint32_t fg = 0x00808080u, bg = 0x00404040u, pre = 0x99999999u;
+    const uint32_t mono = 0xa6u; /* 1010 0110 */
+    const int      X0 = 2, Y0 = 1, W = 21, H = 19, PAX = 5, PAY = 3;
+    static const uint32_t types[] = { 2, 3, 4, 5, 10, 11, 12 };
+    char           name[96];
+#define BRUSH908(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 64 + (x)) * 4])
+
+    flush_sync(dev);
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_SC_TOP_LEFT, 0);
+    wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_DST_PITCH_OFFSET, (8u << 21) | (0x300000u >> 5));
+    wr(dev, RAGE128_SRC_PITCH_OFFSET, (8u << 21) | (0x310000u >> 5));
+    wr(dev, RAGE128_DP_CNTL, 0x00000003);
+    wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, fg);
+    wr(dev, RAGE128_DP_BRUSH_BKGD_CLR, bg);
+    wr(dev, RAGE128_BRUSH_Y_X, ((uint32_t) PAY << 8) | (uint32_t) PAX);
+    for (int i = 0; i < 64 * 40; i++)
+        *(uint32_t *) &dev->svga.vram[0x00310000 + i * 4] = 0x00123456u + (uint32_t) i;
+
+    for (size_t ti = 0; ti < sizeof(types) / sizeof(types[0]); ti++) {
+        uint32_t bt = types[ti];
+
+        for (int i = 0; i < 64; i++)
+            wr(dev, RAGE128_BRUSH_DATA0 + 4u * (uint32_t) i,
+               (bt >= 10) ? brush908_px(i) : (i ? 0xdeadbeefu : (0xffffff00u | mono)));
+        for (int form = 0; form < 2; form++) {
+            int ok = 1;
+
+            flush_sync(dev);
+            memset(&dev->svga.vram[0x00300000], 0x99, 64 * 40 * 4);
+            wr(dev, RAGE128_DP_GUI_MASTER_CNTL,
+               0x00000003u | (bt << 4) | (6u << 8) | (3u << 12) | (0xf0u << 16)
+                   | ((form ? 2u : 0u) << 24) | (1u << 28) | (1u << 29) | (1u << 30));
+            wr(dev, RAGE128_DP_DATATYPE, 6u | (bt << 8) | (3u << 16));
+            wr(dev, RAGE128_DP_MIX, (0xf0u << 16) | ((form ? 2u : 0u) << 8));
+            wr(dev, RAGE128_SRC_Y_X, (1u << 16) | 1u);
+            wr(dev, RAGE128_DST_Y_X, ((uint32_t) Y0 << 16) | (uint32_t) X0);
+            wr(dev, RAGE128_DST_HEIGHT_WIDTH, ((uint32_t) H << 16) | (uint32_t) W);
+            flush_sync(dev);
+            for (int y = 0; y < Y0 + H + 2; y++)
+                for (int x = 0; x < X0 + W + 2; x++) {
+                    uint32_t want = pre;
+
+                    if (x >= X0 && x < X0 + W && y >= Y0 && y < Y0 + H) {
+                        int c = (x + PAX) % 8, r = (y + PAY) % 8;
+
+                        if (bt >= 10)
+                            want = brush908_px(bt == 10 ? r * 8 + c : (bt == 11 ? c : r));
+                        else {
+                            int bit = (bt <= 3) ? (int) ((mono >> (7 - c)) & 1u)
+                                                : (int) ((mono >> (7 - r)) & 1u);
+
+                            want = bit ? fg : ((bt & 1) ? pre : bg);
+                        }
+                    }
+                    ok = ok && BRUSH908(x, y) == want;
+                }
+            snprintf(name, sizeof(name), "2d 908: reg %s brush %u from BRUSH_DATA",
+                     form ? "blit PATCOPY" : "fill", bt);
+            check_true(name, ok);
+        }
+    }
+    wr(dev, RAGE128_BRUSH_DATA0 + 63 * 4, 0x13572468u);
+    check32("2d 908: BRUSH_DATA63 keeps a write", rd(dev, RAGE128_BRUSH_DATA0 + 63 * 4),
+            0x13572468u);
+    wr(dev, RAGE128_BRUSH_Y_X, 0);
+    check_log("2d 908: the 2D oracle saw no brush mismatch", "VERIFY MISMATCH", 0);
+#undef BRUSH908
+}
+
 /* 903: the bit order inside a 32-pixel mono pattern row, on the users
    the earlier vectors do not cover at both settings of
    DP_BYTE_PIX_ORDER: a packet 32x32 brush (0x9a, type 8), a packet
@@ -30148,6 +30242,7 @@ run_gpu2d_verify(void)
     /* on this device the GPU lane runs the brush-type paints through the 2D queues */
     vectors_brush_types(dev);
     vectors_brush_reg32(dev);
+    vectors_brush_reg_908(dev);
     vectors_brush_903(dev);
     vectors_hostdata_904(dev);
     vectors_line_brush_905(dev);
