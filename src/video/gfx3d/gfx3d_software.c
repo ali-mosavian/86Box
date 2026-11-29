@@ -18,11 +18,23 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "gfx3d_internal.h"
+#include "jit/gfx3d_jit.h"
 
 typedef struct software_t {
-    gfx3d_memory_t mem;
-    gfx3d_batch_t *batch; /* NULL: one thread */
+    gfx3d_memory_t   mem;
+    int              threads;
+    gfx3d_batch_t   *batch; /* NULL: one thread */
+    gfx3d_jit_mode_t jit_mode;
+    gfx3d_jit_t     *jit; /* NULL: the interpreter */
 } software_t;
+
+/* Batches with more than one thread; verify checks each row on the caller's thread, so it draws with one. */
+static void
+apply_threads(software_t *sw)
+{
+    gfx3d_batch_close(sw->batch);
+    sw->batch = gfx3d_batch_create(&sw->mem, (sw->jit_mode == GFX3D_JIT_VERIFY) ? 1 : sw->threads);
+}
 
 static void *
 software_init(const gfx3d_memory_t *mem)
@@ -40,6 +52,7 @@ software_close(void *priv)
     software_t *sw = (software_t *) priv;
 
     gfx3d_batch_close(sw->batch);
+    gfx3d_jit_close(sw->jit);
     free(sw);
 }
 
@@ -47,12 +60,14 @@ static int
 software_draw(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
               const gfx3d_vertex_t *v2, float pixel_center)
 {
-    software_t *sw = (software_t *) priv;
+    software_t            *sw       = (software_t *) priv;
+    const gfx3d_compiled_t compiled = { sw->jit ? gfx3d_jit_span(sw->jit, state) : NULL,
+                                        sw->jit_mode == GFX3D_JIT_VERIFY };
 
     if (sw->batch)
-        gfx3d_batch_draw(sw->batch, state, v0, v1, v2, pixel_center);
+        gfx3d_batch_draw(sw->batch, state, compiled.fn, v0, v1, v2, pixel_center);
     else
-        gfx3d_draw_triangle(&sw->mem, state, v0, v1, v2, pixel_center);
+        gfx3d_draw_triangle_rows(&sw->mem, state, v0, v1, v2, pixel_center, 0, 1, &compiled);
     return 1;
 }
 
@@ -87,8 +102,19 @@ software_set_threads(void *priv, int threads)
 {
     software_t *sw = (software_t *) priv;
 
-    gfx3d_batch_close(sw->batch);
-    sw->batch = gfx3d_batch_create(&sw->mem, threads);
+    sw->threads = threads;
+    apply_threads(sw);
+}
+
+static void
+software_set_jit(void *priv, gfx3d_jit_mode_t mode)
+{
+    software_t *sw = (software_t *) priv;
+
+    sw->jit_mode = gfx3d_jit_mode(mode);
+    apply_threads(sw);
+    gfx3d_jit_close(sw->jit);
+    sw->jit = (sw->jit_mode == GFX3D_JIT_OFF) ? NULL : gfx3d_jit_create(gfx3d_jit_host_compile);
 }
 
 const gfx3d_backend_ops_t gfx3d_software_ops = {
@@ -98,5 +124,6 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .synchronize       = software_synchronize,
     .synchronize_range = software_synchronize_range,
     .deferred          = software_deferred,
-    .set_threads       = software_set_threads
+    .set_threads       = software_set_threads,
+    .set_jit           = software_set_jit
 };

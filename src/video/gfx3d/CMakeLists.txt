@@ -24,6 +24,7 @@ add_library(gfx3d OBJECT
     gfx3d_software.c
     gfx3d_state.c
     gfx3d_texture.c
+    jit/gfx3d_jit.c
     gpu/gfx3d_atlas.c
     gpu/gfx3d_texcache.c
 )

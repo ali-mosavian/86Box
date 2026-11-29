@@ -22,6 +22,7 @@
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
 #include "gfx3d_texcache.h"
+#include "jit/gfx3d_jit.h"
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -322,13 +323,13 @@ test_batch_flushes_before_overlap(void)
     reader.depth_test  = 0;
     reader.depth_write = 0;
 
-    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f);
+    gfx3d_batch_draw(batch, &writer, NULL, &top[0], &top[1], &top[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 1);
-    gfx3d_batch_draw(batch, &reader, &bottom[0], &bottom[1], &bottom[2], 0.5f); /* samples what the writer wrote */
+    gfx3d_batch_draw(batch, &reader, NULL, &bottom[0], &bottom[1], &bottom[2], 0.5f); /* samples what the writer wrote */
     CHECK(gfx3d_batch_pending(batch) == 1);
-    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f); /* writes what the reader sampled */
+    gfx3d_batch_draw(batch, &writer, NULL, &top[0], &top[1], &top[2], 0.5f); /* writes what the reader sampled */
     CHECK(gfx3d_batch_pending(batch) == 1);
-    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f); /* neither: joins the batch */
+    gfx3d_batch_draw(batch, &writer, NULL, &top[0], &top[1], &top[2], 0.5f); /* neither: joins the batch */
     CHECK(gfx3d_batch_pending(batch) == 2);
     gfx3d_batch_flush(batch);
     CHECK(gfx3d_batch_pending(batch) == 0);
@@ -346,11 +347,11 @@ test_batch_flushes_on_target_change(void)
     if (!batch)
         return;
     state_rgb565(&st);
-    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
-    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 2);
     st.color_buffer.pitch = PITCH / 2;
-    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
     CHECK(gfx3d_batch_pending(batch) == 1);
     gfx3d_batch_close(batch);
 }
@@ -388,6 +389,136 @@ test_batch_keeps_palette(void)
             memcpy(expected, vram, sizeof(vram));
     }
     gfx3d_renderer_close(renderer);
+}
+
+/* A stand-in compiler: every state compiles to the interpreter itself, except states with alpha testing, which it
+   refuses; it counts its calls. */
+static int compiles;
+
+static gfx3d_span_fn
+compile_to_interpreter(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
+{
+    (void) code;
+    (void) cap;
+    *used = 0;
+    compiles++;
+    return st->alpha_test ? NULL : gfx3d_shade_span;
+}
+
+/* A span that shades nothing, for verify to catch. */
+static void
+span_draws_nothing(const gfx3d_memory_t *m, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    (void) m;
+    (void) st;
+    (void) y;
+    (void) x0;
+    (void) x1;
+    (void) start;
+    (void) dx;
+    (void) dy;
+}
+
+/* A state compiles once while it is cached, a refused one is not tried again, and another state compiles anew. */
+static void
+test_jit_cache(void)
+{
+    gfx3d_jit_t  *jit = gfx3d_jit_create(compile_to_interpreter);
+    gfx3d_state_t st;
+
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiles = 0;
+    state_rgb565(&st);
+    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(compiles == 1);
+    st.alpha_test = 1;
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
+    CHECK(compiles == 2);
+    st.alpha_test = 0;
+    st.specular   = 1;
+    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(compiles == 3);
+    st.specular = 0;
+    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(compiles == 3);
+    gfx3d_jit_close(jit);
+}
+
+/* Verify finds a span whose bytes differ from the interpreter's and keeps the interpreter's. */
+static void
+test_jit_verify(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff336699), vertex(32, 0, 0.5f, 0xff336699), vertex(0, 32, 0.5f, 0xff336699) };
+    gfx3d_attr_t         start;
+    gfx3d_attr_t         dx;
+    gfx3d_attr_t         dy;
+
+    textured_state(&st, sizeof(vram) - 32);
+    st.textures = 0;
+    memset(&start, 0, sizeof(start));
+    memset(&dx, 0, sizeof(dx));
+    memset(&dy, 0, sizeof(dy));
+    start   = v[0].attr;
+    start.z = 0.5f;
+    memset(vram, 0, sizeof(vram));
+    memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
+    gfx3d_shade_span(&mem, &st, 3, 2, 20, &start, &dx, &dy);
+    memcpy(expected, vram, sizeof(vram));
+
+    memset(vram, 0, sizeof(vram));
+    memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
+    CHECK(gfx3d_jit_verify_row(gfx3d_shade_span, &mem, &st, 3, 2, 20, &start, &dx, &dy));
+    CHECK(!memcmp(vram, expected, sizeof(vram)));
+
+    memset(vram, 0, sizeof(vram));
+    memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
+    CHECK(!gfx3d_jit_verify_row(span_draws_nothing, &mem, &st, 3, 2, 20, &start, &dx, &dy));
+    CHECK(!memcmp(vram, expected, sizeof(vram)));
+}
+
+/* Rows drawn with a compiled span, on worker threads or checked by verify, come out as the interpreter draws them. */
+static void
+test_compiled_rows(void)
+{
+    static uint8_t         expected[sizeof(vram)];
+    gfx3d_batch_t         *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t          st;
+    gfx3d_vertex_t         v[3];
+    const gfx3d_compiled_t wrong_checked = { span_draws_nothing, 1 };
+    uint32_t               seed;
+
+    if (!batch)
+        return;
+    textured_state(&st, sizeof(vram) - 32);
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0, sizeof(vram));
+        memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
+        for (int i = 0; i < 32; i++)
+            vram[sizeof(vram) - 32 + i] = (uint8_t) (i * 37);
+        seed = 3;
+        for (int i = 0; i < 50; i++) {
+            random_triangle(&seed, v);
+            if (pass == 0)
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            else if (pass == 1)
+                gfx3d_batch_draw(batch, &st, gfx3d_shade_span, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked);
+        }
+        gfx3d_batch_flush(batch);
+        if (pass)
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_batch_close(batch);
 }
 
 /* The texture functions as the pipeline had them before the combiner, for the presets to match. */
@@ -711,6 +842,9 @@ main(void)
     test_batch_flushes_before_overlap();
     test_batch_flushes_on_target_change();
     test_batch_keeps_palette();
+    test_jit_cache();
+    test_jit_verify();
+    test_compiled_rows();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_fog_preset();

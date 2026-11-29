@@ -46,8 +46,9 @@ typedef struct range_t {
 
 /* A state as it was drawn with, its palettes copied: the caller may change them before the batch is drawn. */
 typedef struct stored_state_t {
-    gfx3d_state_t state;
-    uint32_t      palette[GFX3D_MAX_TEXTURES][256];
+    gfx3d_state_t    state;
+    gfx3d_compiled_t compiled; /* looked up by the thread that fills the batch; the workers only call it */
+    uint32_t         palette[GFX3D_MAX_TEXTURES][256];
 } stored_state_t;
 
 typedef struct batch_draw_t {
@@ -152,10 +153,11 @@ static void
 batch_run(gfx3d_batch_t *b, unsigned int row)
 {
     for (uint32_t i = 0; i < b->draw_count; i++) {
-        const batch_draw_t *d = &b->draws[i];
+        const batch_draw_t   *d = &b->draws[i];
+        const stored_state_t *s = &b->states[d->state];
 
-        gfx3d_draw_triangle_rows(&b->mem, &b->states[d->state].state, &d->v[0], &d->v[1], &d->v[2], d->pixel_center,
-                                 row, b->workers);
+        gfx3d_draw_triangle_rows(&b->mem, &s->state, &d->v[0], &d->v[1], &d->v[2], d->pixel_center, row, b->workers,
+                                 &s->compiled);
     }
 }
 
@@ -217,7 +219,7 @@ same_state(const stored_state_t *s, const gfx3d_state_t *st)
 
 /* The index of the state in the batch: the last one when it is the same, else a new copy. */
 static int
-intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, uint32_t *index)
+intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32_t *index)
 {
     stored_state_t *s;
 
@@ -234,8 +236,10 @@ intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, uint32_t *index)
         b->states    = n;
         b->state_cap = cap;
     }
-    s        = &b->states[b->state_count];
-    s->state = *st;
+    s                  = &b->states[b->state_count];
+    s->state           = *st;
+    s->compiled.fn     = fn;
+    s->compiled.verify = 0;
     for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
         if (st->texture[i].palette) {
             memcpy(s->palette[i], st->texture[i].palette, sizeof(s->palette[i]));
@@ -252,8 +256,8 @@ same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 }
 
 void
-gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                 const gfx3d_vertex_t *v2, float pixel_center)
+gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const gfx3d_vertex_t *v0,
+                 const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
     const int     uses_depth = st->depth_test || st->depth_write;
     const float   ymin       = fminf(v0->y, fminf(v1->y, v2->y));
@@ -290,9 +294,11 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, const gfx3d_vertex_t
 
     /* a draw whose own buffers share bytes would have two workers write them: drawn on the caller's thread */
     if (overlap(&color, &depth) || overlap(&sampled, &color) || overlap(&sampled, &depth)
-        || !intern_state(b, st, &index)) {
+        || !intern_state(b, st, fn, &index)) {
+        const gfx3d_compiled_t compiled = { fn, 0 };
+
         gfx3d_batch_flush(b);
-        gfx3d_draw_triangle(&b->mem, st, v0, v1, v2, pixel_center);
+        gfx3d_draw_triangle_rows(&b->mem, st, v0, v1, v2, pixel_center, 0, 1, &compiled);
         return;
     }
 

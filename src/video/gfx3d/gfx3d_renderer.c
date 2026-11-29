@@ -31,6 +31,7 @@ struct gfx3d_renderer_t {
     void                      *priv;
     gfx3d_memory_t             mem;
     int                        threads; /* asked for with gfx3d_renderer_set_threads */
+    gfx3d_jit_mode_t           jit;     /* asked for with gfx3d_renderer_set_jit */
 };
 
 static const struct {
@@ -115,6 +116,14 @@ gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 }
 
 void
+gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t mode)
+{
+    renderer->jit = mode;
+    if (renderer->ops->set_jit)
+        renderer->ops->set_jit(renderer->priv, mode);
+}
+
+void
 gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            const gfx3d_vertex_t *v2, float pixel_center)
 {
@@ -133,6 +142,7 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     renderer->ops     = &gfx3d_software_ops;
     renderer->backend = GFX3D_BACKEND_SOFTWARE;
     renderer->ops->set_threads(renderer->priv, renderer->threads);
+    renderer->ops->set_jit(renderer->priv, renderer->jit);
     renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
 }
 
