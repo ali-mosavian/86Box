@@ -41,7 +41,16 @@ void FillMemory(const Memory& mem, const Fill& fill)
     for(size_t i = 0; i < row_bytes; i++)
         row[i] = (uint8_t)(fill.value >> (8 * (i % fill.bytes)));
     for(int y = fill.top; y < fill.bottom; y++)
-        memcpy(mem.base + fill.offset + (size_t)y * fill.pitch + (size_t)fill.left * fill.bytes, row.data(), row_bytes);
+    {
+        const uint64_t begin = fill.offset + (uint64_t)y * fill.pitch + (uint64_t)fill.left * fill.bytes;
+        const uint64_t end   = std::min<uint64_t>(begin + row_bytes, mem.size);
+        if(begin < end)
+            ForEachMemorySpan(mem, begin, end, [&](uint8_t* backing, uint32_t offset, uint32_t count)
+            {
+                memcpy(backing, row.data() + offset, count);
+                return true;
+            });
+    }
 }
 
 bool TextureHasAlpha(PixelFormat format)

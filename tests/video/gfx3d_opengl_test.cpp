@@ -356,6 +356,18 @@ test_register_combiner_uses_two_textures(Renderer &gpu, Canvas &gl)
 }
 
 void
+test_fill_across_remapped_blocks()
+{
+    uint8_t bytes[16] = {};
+    const uint32_t blocks[] = { 8, 0 };
+    const Memory memory{ bytes, sizeof(bytes), blocks, 3 };
+    FillMemory(memory, Fill{ 6, 4, 2, 0, 0, 2, 1, 0x1234 });
+    assert(bytes[14] == 0x34 && bytes[15] == 0x12);
+    assert(bytes[0] == 0x34 && bytes[1] == 0x12);
+    assert(bytes[2] == 0 && bytes[13] == 0);
+}
+
+void
 test_mapped_vram_texture_refresh()
 {
     Canvas gl, cpu;
@@ -396,6 +408,7 @@ test_mapped_vram_texture_refresh()
 int
 main(void)
 {
+    test_fill_across_remapped_blocks();
     const struct {
         const char *name;
         void (*run)(Renderer &gpu, Canvas &gl);
