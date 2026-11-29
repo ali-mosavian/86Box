@@ -146,6 +146,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_SOFTWARE
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_CELSIUS_PIPE
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_RESET
@@ -306,6 +308,21 @@ org 0x7c00
     cmp dword [fs:esi+0x9400], 0x13579bc0
     jne fail
     cmp dword [fs:esi+0x9410], 0x12345678
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_CELSIUS_PIPE
+    checkpoint '"', 'Y'
+    call flat_pci_bars
+    mov dword [fs:esi+0x400f50], 0x6a80
+    mov dword [fs:esi+0x400f54], 0x3e800000
+    mov dword [fs:esi+0x400f54], 0x3f000000
+    mov dword [fs:esi+0x400f54], 0x3f800000
+    mov dword [fs:esi+0x400f50], 0x6a80
+    cmp dword [fs:esi+0x400f54], 0x3e800000
+    jne fail
+    cmp dword [fs:esi+0x400f54], 0x3f000000
+    jne fail
+    cmp dword [fs:esi+0x400f54], 0x3f800000
     jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_PFB_TILE_ADDRESS
@@ -2711,6 +2728,8 @@ graphics_stage:
     checkpoint ';'
 %elifdef TEST_CELSIUS_EYE_POSITION
     checkpoint 0x5c
+%elifdef TEST_CELSIUS_FOG_PLANE
+    checkpoint '"', 'F'
 %elifdef TEST_CELSIUS_CLIP
     checkpoint 0x27
 %elifdef TEST_CELSIUS_XRGB_TARGET
@@ -3333,6 +3352,20 @@ graphics_stage:
     mov dword [fs:esi+0x82471c], 0
     mov dword [fs:esi+0x824720], 0
     mov dword [fs:esi+0x824724], 0x3f800000
+%elifdef TEST_CELSIUS_FOG_PLANE
+    mov dword [fs:esi+0x82468c], 0x3e800000
+    mov dword [fs:esi+0x824690], 0x3f000000
+    mov dword [fs:esi+0x824694], 0x3f800000
+    mov dword [fs:esi+0x824698], 0x40000000
+    mov dword [fs:esi+0x400f50], 0x6780
+    cmp dword [fs:esi+0x400f54], 0x3e800000
+    jne fail
+    cmp dword [fs:esi+0x400f54], 0x3f000000
+    jne fail
+    cmp dword [fs:esi+0x400f54], 0x3f800000
+    jne fail
+    cmp dword [fs:esi+0x400f54], 0x40000000
+    jne fail
 %elifdef TEST_CELSIUS_LIGHT_SPECULAR_SETUP
     mov dword [fs:esi+0x824818], 0
 %elifdef TEST_CELSIUS_LIGHT_RANGE

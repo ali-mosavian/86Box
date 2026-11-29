@@ -50,6 +50,8 @@
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV10_PGRAPH_TILE_BASE 0xb00u
+#define NV10_PGRAPH_PIPE_ADDRESS 0xf50u
+#define NV10_PGRAPH_PIPE_DATA 0xf54u
 #define NV10_TILE_COUNT 8u
 #define NV10_TILE_ENABLE 0x80000000u
 #define NV10_TILE_ADDRESS 0x07ffc000u
@@ -149,6 +151,7 @@ typedef struct {
 typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
+    uint32_t pipe_address;
     uint32_t current[5], context[5][8];
     uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
     uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
@@ -2463,6 +2466,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         raster->projection[(method - 0x500) >> 2] = data;
         return 1;
     }
+    if (method >= 0x68c && method < 0x69c) {
+        raster->fog_plane[(method - 0x68c) >> 2] = data;
+        return 1;
+    }
     if (method >= 0x718 && method < 0x728) {
         celsius->eye_position[(method - 0x718) >> 2] = data;
         return 1;
@@ -3322,6 +3329,24 @@ nv10_update_fb_map(nv4_t *d)
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
 
+static uint32_t *
+nv10_graph_pipe_word(nv4_t *d)
+{
+    nv4_graph_t *graph = &d->graph;
+    const unsigned channel = (graph->ctx_user >> 24) & d->fifo.channel_mask;
+    nv10_celsius_t *celsius = &graph->celsius[channel];
+    const unsigned address = graph->pipe_address;
+    if (address >= 0x6740 && address < 0x6750)
+        return &celsius->eye_position[(address - 0x6740) >> 2];
+    if (address >= 0x6780 && address < 0x6790)
+        return &celsius->raster.fog_plane[(address - 0x6780) >> 2];
+    if (address >= 0x6790 && address < 0x67a0)
+        return &celsius->raster.viewport_translate[(address - 0x6790) >> 2];
+    if (address >= 0x6a80 && address < 0x6a8c)
+        return &celsius->raster.distant_eye[(address - 0x6a80) >> 2];
+    return NULL;
+}
+
 static uint32_t
 nv4_graph_read(nv4_t *d, uint32_t addr)
 {
@@ -3378,6 +3403,11 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x810: return graph->pattern_config;
         case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
+        case NV10_PGRAPH_PIPE_ADDRESS: return nv10 ? graph->pipe_address : 0;
+        case NV10_PGRAPH_PIPE_DATA: {
+            const uint32_t *word = nv10 ? nv10_graph_pipe_word(d) : NULL;
+            return word ? *word : 0;
+        }
         default: return 0;
     }
 }
@@ -3469,6 +3499,18 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x810: graph->pattern_config = value & 0x13; return;
         case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
+        case NV10_PGRAPH_PIPE_ADDRESS:
+            if (nv10)
+                graph->pipe_address = value & ~3u;
+            return;
+        case NV10_PGRAPH_PIPE_DATA:
+            if (nv10) {
+                uint32_t *word = nv10_graph_pipe_word(d);
+                if (word)
+                    *word = value;
+                graph->pipe_address += 4;
+            }
+            return;
         default: return;
     }
     nv4_fifo_service(d);
@@ -3803,6 +3845,9 @@ nv4_read_register(nv4_t *d, uint32_t addr)
     if (port)
         return nv4_in(port, d);
     const uint32_t value = nv4_mmio_read(d, addr & ~3u);
+    // A dword read reaches this byte handler in increasing address order.
+    if (d->board->chipset >= 0x10 && addr == (0x400000 + NV10_PGRAPH_PIPE_DATA + 3))
+        d->graph.pipe_address += 4;
     if (d->trace && !(addr & 3) && d->trace_reads < 256) {
         pclog("NV4 REG READ %08x %08x\n", addr, value);
         d->trace_reads++;

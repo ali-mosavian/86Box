@@ -54,6 +54,8 @@ STAGES = {
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
     '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
+    '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
+    '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
@@ -277,6 +279,8 @@ def main():
     probes.add_argument("--tiled-blit", action="store_true", help="Blit across a tiled NV10 memory block boundary")
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
+    probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
+    probes.add_argument("--celsius-fog-plane", action="store_true", help="Check NV10 fog-plane methods and PIPE readback")
     probes.add_argument("--pgraph-tile", action="store_true", help="Check the NV10 PGRAPH tile registers")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
@@ -291,6 +295,7 @@ def main():
     celsius_setup_probes = any((
         args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
         args.celsius_eye_position, args.celsius_light_specular_setup, args.celsius_light_range,
+        args.celsius_fog_plane,
         args.celsius_light_half_vector,
     ))
     celsius_draw_probes = any((
@@ -300,7 +305,7 @@ def main():
         args.celsius_tiled,
     ))
     nv10_class_probe = any((
-        args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software,
+        args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
@@ -353,6 +358,8 @@ def main():
             defines = ["-DTEST_PTIMER_PMC_RESET=1"]
         elif args.ptimer_write:
             defines = ["-DTEST_PTIMER_WRITE=1"]
+        elif args.celsius_pipe:
+            defines = ["-DTEST_CELSIUS_PIPE=1"]
         elif args.cache_pull_engine:
             defines = ["-DTEST_CACHE_PULL_ENGINE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
@@ -443,6 +450,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_XF_SYNC=1")
                     if args.celsius_eye_position:
                         defines.append("-DTEST_CELSIUS_EYE_POSITION=1")
+                    if args.celsius_fog_plane:
+                        defines.append("-DTEST_CELSIUS_FOG_PLANE=1")
                     if args.celsius_light_specular_setup:
                         defines.append("-DTEST_CELSIUS_LIGHT_SPECULAR_SETUP=1")
                     if args.celsius_light_range:
@@ -775,6 +784,10 @@ fdd_02_type = none
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
+        elif args.celsius_pipe:
+            print("PASS: PIPE writes and reads advance through the Celsius eye vector")
+        elif args.celsius_fog_plane:
+            print("PASS: Celsius fog-plane methods update the transform vector visible through PIPE")
         elif args.celsius_eye_position:
             print("PASS: Celsius installs the lighting eye position and executes the next method")
         elif args.celsius_light_specular_setup:

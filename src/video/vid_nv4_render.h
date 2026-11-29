@@ -51,13 +51,14 @@ typedef struct {
     uint32_t inverse_modelview[2][16], modelview[2][16];
     uint32_t lighting, light_model, color_material, normalize, lights;
     uint32_t scene_ambient[3], material_factor[4], shininess[6];
+    uint32_t distant_eye[3];
     nv10_celsius_light_t light[8];
     uint32_t color_mask, shade_model, provoking_vertex;
     uint32_t alpha_enable, alpha_func, alpha_ref;
     uint32_t depth_enable, depth_func, depth_write, depth_bits;
     uint32_t cull_enable, cull_face, front_face;
     uint32_t blend_enable, blend_src, blend_dst, blend_color, blend_equation, dither;
-    uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3];
+    uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
     uint32_t depth_range[2], raster_enables;
     uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, specular;
     uint32_t texgen_mode[2][4], texgen_coeff[2][16];
