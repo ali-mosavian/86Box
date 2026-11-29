@@ -133,6 +133,7 @@ if(BUILD_TESTING)
         ../../src/video/gfx3d/gfx3d_renderer.c
         ../../src/video/gfx3d/gfx3d_software.c
         ../../src/video/gfx3d/gfx3d_state.c
+        ../../src/video/gfx3d/gfx3d_texcache.c
         ../../src/video/gfx3d/gfx3d_texture.c
     )
     target_include_directories(gfx3d_tests PRIVATE
@@ -155,6 +156,7 @@ if(BUILD_TESTING)
             ../../src/video/gfx3d/gfx3d_renderer.c
             ../../src/video/gfx3d/gfx3d_software.c
             ../../src/video/gfx3d/gfx3d_state.c
+            ../../src/video/gfx3d/gfx3d_texcache.c
             ../../src/video/gfx3d/gfx3d_texture.c
             ../../src/video/gfx3d/gfx3d_vk.c
             ../../src/video/gfx3d/gfx3d_vulkan.c

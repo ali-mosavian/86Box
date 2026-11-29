@@ -49,6 +49,7 @@
 #include <86box/86box.h>
 #include "gfx3d_internal.h"
 #include "gfx3d_atlas.h"
+#include "gfx3d_texcache.h"
 #include "gfx3d_shader.h"
 #include "gfx3d_vk.h"
 #include "gfx3d_vk_spv.h"
@@ -68,7 +69,6 @@
 #define VK_PAGE_LOG2        11
 #define VK_MAX_PAGES        16
 #define VK_TEXTURE_BUDGET   ((size_t) 256 << 20) /* page bytes textures keep across synchronizes */
-#define VK_KEY_WORDS        (10 + 2 * GFX3D_MAX_LEVELS)
 
 /* The shaders take the codes of gfx3d.h. */
 #define VK_SAME(a, b) _Static_assert((int) (a) == (int) (b), #a " must equal " #b)
@@ -122,10 +122,7 @@ typedef struct rect_t {
     int left, top, right, bottom; /* right and bottom exclusive */
 } rect_t;
 
-/* Bytes [begin, end) of memory; addresses may lie beyond it. */
-typedef struct span_t {
-    uint64_t begin, end;
-} span_t;
+typedef gfx3d_range_t span_t;
 
 /* A GPU copy of part of a colour target or a depth buffer. */
 typedef struct surface_t {
@@ -202,15 +199,9 @@ typedef struct page_t {
 
 /* A texture decoded into a page: level 0 at the top of its block, each level below the one before. */
 typedef struct texture_t {
-    uint64_t      key[VK_KEY_WORDS];
-    uint64_t      hash;
-    page_t       *page;
-    gfx3d_block_t block;
-    uint8_t      *bytes; /* the texel memory inside the memory when last decoded */
-    size_t        size;
-    uint32_t      palette[256];
-    unsigned int  validated; /* epoch */
-    unsigned int  used;
+    gfx3d_cached_t cached; /* first: what the cache keeps of it */
+    page_t        *page;
+    gfx3d_block_t  block;
 } texture_t;
 
 typedef struct setup_t {
@@ -253,8 +244,7 @@ typedef struct vulkan_t {
 
     page_t           pages[VK_MAX_PAGES];
     const texture_t *taken[GFX3D_MAX_TEXTURES]; /* by the draw being begun, which eviction leaves */
-    texture_t      **textures;
-    int         ntextures, textures_capacity;
+    gfx3d_texcache_t cache;
     size_t      texture_bytes; /* of the pages, in the blocks textures take */
 
     unsigned int  epoch; /* advances whenever video memory may change */
@@ -1127,14 +1117,6 @@ acquire(vulkan_t *v, const surface_t *target, const rect_t *clip)
 
 static void flush(vulkan_t *v);
 
-static unsigned int
-level_count(const gfx3d_texture_t *tex)
-{
-    if (tex->levels < 1)
-        return 1;
-    return (tex->levels > GFX3D_MAX_LEVELS) ? GFX3D_MAX_LEVELS : tex->levels;
-}
-
 static int
 level_size(unsigned int log2_size, unsigned int level)
 {
@@ -1147,41 +1129,15 @@ texture_rows(const gfx3d_texture_t *tex)
 {
     int rows = 0;
 
-    for (unsigned int level = 0; level < level_count(tex); level++)
+    for (unsigned int level = 0; level < gfx3d_level_count(tex); level++)
         rows += level_size(tex->log2_height, level);
     return rows;
-}
-
-static int
-paletted(const gfx3d_texture_t *tex)
-{
-    return ((tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8)) && tex->palette;
 }
 
 static const gfx3d_memory_t *
 texel_memory(const vulkan_t *v, const gfx3d_texture_t *tex)
 {
     return tex->memory ? tex->memory : &v->mem;
-}
-
-/* Bytes of texel memory each level reads, addressed as gfx3d_fetch_texel does; the number of levels. */
-static unsigned int
-texture_spans(const gfx3d_texture_t *tex, span_t *spans)
-{
-    const int          by_rows = !tex->layout || (tex->format == GFX3D_FMT_CI4);
-    const unsigned int n       = level_count(tex);
-
-    for (unsigned int level = 0; level < n; level++) {
-        const uint64_t w     = (uint64_t) level_size(tex->log2_width, level);
-        const uint64_t h     = (uint64_t) level_size(tex->log2_height, level);
-        const uint64_t pitch = (by_rows && tex->level_pitch[level]) ? tex->level_pitch[level] : w;
-        const uint64_t last  = (h - 1) * pitch + (w - 1); /* highest texel index */
-
-        spans[level].begin = tex->level_offset[level];
-        spans[level].end   = spans[level].begin
-            + ((tex->format == GFX3D_FMT_CI4) ? ((last >> 1) + 1) : ((last + 1) * gfx3d_bytes_per_pixel(tex->format)));
-    }
-    return n;
 }
 
 /* The spans of the memory drawn to that a draw's textures read, for every stage; their number, 0 when they read
@@ -1193,7 +1149,7 @@ drawn_texels(const vulkan_t *v, const gfx3d_state_t *st, span_t *spans)
 
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
         if (texel_memory(v, &st->texture[i])->base == v->mem.base)
-            n += texture_spans(&st->texture[i], spans + n);
+            n += gfx3d_texture_spans(&st->texture[i], spans + n);
     return n;
 }
 
@@ -1220,75 +1176,6 @@ stale(const vulkan_t *v, const span_t *spans, unsigned int n)
     return 0;
 }
 
-/* What the decoded texels depend on, but for the texel memory and the palette. */
-static void
-key_of(const vulkan_t *v, const gfx3d_texture_t *tex, uint64_t *key)
-{
-    const gfx3d_memory_t *tmem = texel_memory(v, tex);
-
-    memset(key, 0, VK_KEY_WORDS * sizeof(uint64_t));
-    key[0] = (uint64_t) (uintptr_t) tmem->base;
-    key[1] = tmem->size;
-    key[2] = (uint64_t) tex->format | ((uint64_t) (tex->signed_chroma != 0) << 8) | ((uint64_t) tex->index_shift << 16)
-        | ((uint64_t) tex->index_mask << 24) | ((uint64_t) tex->index_base << 32) | ((uint64_t) (tex->zero_extend != 0) << 40);
-    /* texels past the clamp extent decode clamped, and an odd 4:2:2 texel at the edge takes chroma from the one its
-       wrap leads to */
-    key[3] = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);
-    key[4] = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
-    key[5] = level_count(tex);
-    key[6] = ((uint64_t) tex->key_func << 32) | (tex->key & tex->key_mask);
-    key[7] = ((uint64_t) tex->key_mask << 32) | (uint64_t) paletted(tex);
-    key[8] = (uint64_t) (uintptr_t) tex->layout;
-    key[9] = tex->memory ? tex->memory_id : 0;
-    for (unsigned int level = 0; level < level_count(tex); level++) {
-        key[10 + 2 * level] = tex->level_offset[level];
-        key[11 + 2 * level] = tex->level_pitch[level];
-    }
-}
-
-static uint64_t
-hash_of(const uint64_t *key)
-{
-    uint64_t h = 0xcbf29ce484222325ull;
-
-    for (int i = 0; i < VK_KEY_WORDS; i++)
-        h = (h ^ key[i]) * 0x100000001b3ull;
-    return h;
-}
-
-static texture_t *
-find_texture(const vulkan_t *v, const uint64_t *key, uint64_t hash)
-{
-    for (int i = 0; i < v->ntextures; i++)
-        if ((v->textures[i]->hash == hash) && !memcmp(v->textures[i]->key, key, sizeof(v->textures[i]->key)))
-            return v->textures[i];
-    return NULL;
-}
-
-static texture_t *
-add_texture(vulkan_t *v, const uint64_t *key, uint64_t hash)
-{
-    texture_t *t;
-
-    if (v->ntextures == v->textures_capacity) {
-        const int   capacity = v->textures_capacity ? (2 * v->textures_capacity) : 64;
-        texture_t **grown    = (texture_t **) realloc(v->textures, (size_t) capacity * sizeof(texture_t *));
-
-        if (!grown)
-            return NULL;
-        v->textures          = grown;
-        v->textures_capacity = capacity;
-    }
-    t = (texture_t *) calloc(1, sizeof(texture_t));
-    if (!t)
-        return NULL;
-    memcpy(t->key, key, sizeof(t->key));
-    t->hash                     = hash;
-    t->validated                = v->epoch - 1;
-    v->textures[v->ntextures++] = t;
-    return t;
-}
-
 static size_t
 block_bytes(const gfx3d_block_t *block)
 {
@@ -1310,12 +1197,7 @@ remove_texture(vulkan_t *v, texture_t *t)
         t->page->entries--;
         v->texture_bytes -= block_bytes(&t->block);
     }
-    for (int i = 0; i < v->ntextures; i++)
-        if (v->textures[i] == t) {
-            v->textures[i] = v->textures[--v->ntextures];
-            break;
-        }
-    free(t->bytes);
+    gfx3d_texcache_remove(&v->cache, &t->cached);
     free(t);
 }
 
@@ -1334,17 +1216,13 @@ held(const vulkan_t *v, const texture_t *t)
 static int
 evict_texture(vulkan_t *v, const texture_t *keep)
 {
-    int oldest = -1;
+    gfx3d_cached_t *e = v->cache.oldest;
 
-    for (int i = 0; i < v->ntextures; i++) {
-        const texture_t *t = v->textures[i];
-
-        if ((t != keep) && !held(v, t) && ((oldest < 0) || (t->used < v->textures[oldest]->used)))
-            oldest = i;
-    }
-    if (oldest < 0)
+    while (e && ((e == &keep->cached) || held(v, (const texture_t *) e)))
+        e = e->newer;
+    if (!e)
         return 0;
-    remove_texture(v, v->textures[oldest]);
+    remove_texture(v, (texture_t *) e);
     return 1;
 }
 
@@ -1533,78 +1411,25 @@ decode(vulkan_t *v, texture_t *t, const gfx3d_texture_t *tex)
     return 1;
 }
 
-/* Keeps the texel memory inside the memory the texture reads, the rest reading 0; 1 when it changed. */
-static int
-snap_texture(vulkan_t *v, texture_t *t, const gfx3d_texture_t *tex)
-{
-    const gfx3d_memory_t *tmem = texel_memory(v, tex);
-    span_t                spans[GFX3D_MAX_LEVELS];
-    const unsigned int    n       = texture_spans(tex, spans);
-    size_t                size    = 0;
-    size_t                at      = 0;
-    int                   differs = 0;
-    int                   fresh;
-
-    for (unsigned int i = 0; i < n; i++) {
-        if (spans[i].end > tmem->size)
-            spans[i].end = tmem->size;
-        if (spans[i].begin > spans[i].end)
-            spans[i].begin = spans[i].end;
-        size += (size_t) (spans[i].end - spans[i].begin);
-    }
-    fresh = size != t->size;
-    if (fresh) {
-        free(t->bytes);
-        t->bytes = (uint8_t *) malloc(size);
-        t->size  = t->bytes ? size : 0;
-        differs  = 1;
-    }
-    for (unsigned int i = 0; (i < n) && t->bytes; i++) {
-        const size_t count = (size_t) (spans[i].end - spans[i].begin);
-
-        if (!count)
-            continue;
-        if (fresh || memcmp(t->bytes + at, tmem->base + spans[i].begin, count)) {
-            memcpy(t->bytes + at, tmem->base + spans[i].begin, count);
-            differs = 1;
-        }
-        at += count;
-    }
-    return differs;
-}
-
 /* The decoded texture, checked against its texel memory once per epoch and its palette on every draw; NULL when it
    cannot be held. */
 static texture_t *
 acquire_texture(vulkan_t *v, const gfx3d_texture_t *tex)
 {
-    uint64_t   key[VK_KEY_WORDS];
-    uint64_t   hash;
-    texture_t *t;
-    int        changed = 0;
+    const gfx3d_memory_t *tmem = texel_memory(v, tex);
+    texture_t            *t;
 
     if ((tex->log2_width > 15) || (tex->log2_height > 15))
         return NULL;
-    key_of(v, tex, key);
-    hash = hash_of(key);
-    t    = find_texture(v, key, hash);
+    t = (texture_t *) gfx3d_texcache_find(&v->cache, tmem, tex);
     if (!t) {
-        t = add_texture(v, key, hash);
+        t = (texture_t *) calloc(1, sizeof(texture_t));
         if (!t)
             return NULL;
-        changed = 1;
+        gfx3d_texcache_add(&v->cache, &t->cached, tmem, tex);
     }
-    t->used = v->epoch;
-    /* the key holds a memory_id, which names the texels */
-    if ((t->validated != v->epoch) && !(tex->memory && tex->memory_id)) {
-        changed      = snap_texture(v, t, tex) || changed;
-        t->validated = v->epoch;
-    }
-    if (paletted(tex) && memcmp(t->palette, tex->palette, sizeof(t->palette))) {
-        memcpy(t->palette, tex->palette, sizeof(t->palette));
-        changed = 1;
-    }
-    if (changed) {
+    gfx3d_texcache_use(&v->cache, &t->cached);
+    if (gfx3d_texcache_changed(&t->cached, tmem, tex, v->epoch) || !t->page) {
         if (t->page)
             flush(v); /* the batch may still draw the texels this replaces */
         if (!decode(v, t, tex)) {
@@ -1627,7 +1452,7 @@ set_texture(setup_t *setup, unsigned int stage, texture_t *t, const gfx3d_textur
     }
     attr[0] = (float) t->block.x;
     attr[1] = (float) t->block.y;
-    attr[2] = (float) (tex->log2_width | (tex->log2_height << 4) | (level_count(tex) << 8));
+    attr[2] = (float) (tex->log2_width | (tex->log2_height << 4) | (gfx3d_level_count(tex) << 8));
     attr[3] = 0.0f;
 }
 
@@ -2269,7 +2094,7 @@ continues_batch(vulkan_t *v, const gfx3d_state_t *st)
         const gfx3d_texture_t *tex = &st->texture[i];
 
         if (memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
-            || (paletted(tex) && memcmp(v->setup.texture[i]->palette, tex->palette, sizeof(v->setup.texture[i]->palette))))
+            || (gfx3d_texture_paletted(tex) && memcmp(v->setup.texture[i]->cached.palette, tex->palette, sizeof(v->setup.texture[i]->cached.palette))))
             return join(v, st);
     }
     return 1;
@@ -2676,11 +2501,12 @@ vulkan_close(void *priv)
             v->vk.DestroyFence(v->vk.device, v->fence, NULL);
     }
     gfx3d_vk_close(&v->vk);
-    for (int i = 0; i < v->ntextures; i++) {
-        free(v->textures[i]->bytes);
-        free(v->textures[i]);
+    while (v->cache.oldest) {
+        texture_t *t = (texture_t *) v->cache.oldest;
+
+        gfx3d_texcache_remove(&v->cache, &t->cached);
+        free(t);
     }
-    free(v->textures);
     free(v->batch_vertices);
     free(v);
 }
