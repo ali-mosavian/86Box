@@ -1301,6 +1301,9 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         /* Descriptor-list bus master (vid_ati_rage128_bm.c). */
         if (rage128_bm_reg_read(dev, off, &v))
             return v;
+        /* VIP host port (vid_ati_rage128_vip.c). */
+        if (rage128_vip_reg_read(dev, off, &v))
+            return v;
     }
 
     /* Read-only copy of PCI configuration space (RRG: Description of
@@ -1363,6 +1366,7 @@ enum {
     RAGE128_WBLK_MPEG,        /* MPEG-2 macroblock assist */
     RAGE128_WBLK_I2C,         /* hardware-assisted I2C master */
     RAGE128_WBLK_BM,          /* descriptor-list bus master */
+    RAGE128_WBLK_VIP,         /* VIP host port */
     RAGE128_WBLK_NONE         /* no block claims the offset */
 };
 
@@ -1388,6 +1392,8 @@ rage128_wblk_write(rage128_t *dev, int blk, uint32_t off, uint32_t val, uint32_t
             return rage128_i2c_reg_write(dev, off, val, mask);
         case RAGE128_WBLK_BM:
             return rage128_bm_reg_write(dev, off, val, mask);
+        case RAGE128_WBLK_VIP:
+            return rage128_vip_reg_write(dev, off, val, mask);
         default:
             return 0;
     }
@@ -2739,6 +2745,7 @@ rage128_reset(void *priv)
     rage128_mpeg_reset(dev);
     rage128_i2c_reset(dev);
     rage128_bm_reset(dev);
+    rage128_vip_reset(dev);
 
     rage128_vga_decode_update(dev);
 }
@@ -2759,9 +2766,11 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     dev->is_agp = !!(info->flags & DEVICE_AGP);
     if (dev->is_agp) {
         dev->pci_device_id = RAGE128_PCI_DEVICE_PF;
+        dev->family        = RAGE128_FAMILY_PRO;
         dev->ref_freq_hz   = RAGE128_REF_FREQ_AGP_HZ;
     } else {
         dev->pci_device_id = RAGE128_PCI_DEVICE_RE;
+        dev->family        = RAGE128_FAMILY_VRGL;
         dev->ref_freq_hz   = RAGE128_REF_FREQ_PCI_HZ;
     }
 
@@ -2826,6 +2835,10 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     /* The multimedia I2C master's own bus, empty on every board
        (vid_ati_rage128_i2c.c). */
     rage128_i2c_init(dev);
+
+    /* The VIP host port, with an empty bus on every board
+       (vid_ati_rage128_vip.c). */
+    rage128_vip_init(dev);
 
     /* Rasterizer worker pool, size set by the render_threads option. The
        optional GPU backend draws the states it supports and hands the
@@ -2987,6 +3000,7 @@ rage128_chip_close(rage128_t *dev)
                      rage128_vga_out, NULL, NULL, dev);
     ddc_close(dev->ddc);
     rage128_i2c_close(dev);
+    rage128_vip_close(dev);
     i2c_gpio_close(dev->i2c);
     svga_close(&dev->svga);
     free(dev);

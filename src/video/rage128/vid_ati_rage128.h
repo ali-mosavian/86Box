@@ -179,6 +179,14 @@ rage128_now_ns(void)
 #define R128_TEX_CST_SHIFT 12
 #define R128_TEX_CST_MARKS (0x02000000u >> R128_TEX_CST_SHIFT)
 
+/* Chip family, for the blocks whose register map differs between the
+   RAGE 128 VR/GL and the RAGE 128 PRO (RRG: Revision History, pp. B-1-B-8
+   / PDF 315-322, the Pro's additions, deletions and moves). */
+enum {
+    RAGE128_FAMILY_VRGL = 0, /* RAGE 128 VR / GL, e.g. device 0x5245 (RE) */
+    RAGE128_FAMILY_PRO       /* RAGE 128 PRO, e.g. device 0x5046 (PF) */
+};
+
 typedef struct rage128_t {
     svga_t svga;
     rom_t  bios_rom;
@@ -1126,7 +1134,28 @@ typedef struct rage128_t {
     void    *mm_i2c;
     mutex_t *i2c_mtx;
 
+    /* VIP host port (vid_ati_rage128_vip.c). Every field is read and
+       written under vip_mtx, for the same reason as the I2C master's.
+       vip_slave[n] is the device a board fits at VIP slave address n,
+       NULL for an empty slot; vip_hung is set while a register cycle to
+       an empty slot runs with no time-out. */
+    uint32_t                          viph_reg_addr;
+    uint32_t                          viph_reg_data;
+    uint32_t                          viph_ch_data[4];
+    uint32_t                          viph_ch_addr[4];
+    uint32_t                          viph_ch_sbcnt[4];
+    uint32_t                          viph_ch_abcnt[4];
+    uint32_t                          viph_control;
+    uint32_t                          viph_dv_lat;
+    uint32_t                          viph_dma_chunk;
+    uint32_t                          viph_dv_int;
+    uint32_t                          viph_timeout_stat;
+    int                               vip_hung;
+    const struct rage128_vip_slave_t *vip_slave[4];
+    mutex_t                          *vip_mtx;
+
     uint16_t pci_device_id;
+    uint8_t  family;            /* RAGE128_FAMILY_*, from the device ID */
     uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
                                    straps at reset, then by any write to the
                                    ADAPTER_ID_W alias at 0x4c */
@@ -2432,6 +2461,25 @@ extern void rage128_bm_reset(rage128_t *dev);
 extern void rage128_bm_sync(rage128_t *dev);
 extern int  rage128_bm_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_bm_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_vip.c: VIP host port. A slave a board fits on the
+   VIP bus, such as a Rage Theater. Each call is one bus cycle to the
+   slave at reg, the 12-bit register address or FIFO port, and returns 1
+   when the slave answers, 0 when it does not, which the host port
+   treats as no answer: a time-out. */
+typedef struct rage128_vip_slave_t {
+    void *priv;
+    int (*reg_read)(void *priv, uint16_t reg, uint32_t *val);
+    int (*reg_write)(void *priv, uint16_t reg, uint32_t val);
+    int (*fifo_read)(void *priv, uint16_t port, uint32_t *val);
+    int (*fifo_write)(void *priv, uint16_t port, uint32_t val);
+} rage128_vip_slave_t;
+extern void rage128_vip_init(rage128_t *dev);
+extern void rage128_vip_close(rage128_t *dev);
+extern void rage128_vip_reset(rage128_t *dev);
+extern void rage128_vip_attach(rage128_t *dev, int slot, const rage128_vip_slave_t *slave);
+extern int  rage128_vip_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_vip_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 
 /* vid_ati_rage128_i2c.c: hardware-assisted I2C master. */
 extern void rage128_i2c_init(rage128_t *dev);
