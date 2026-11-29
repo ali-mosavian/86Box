@@ -593,6 +593,24 @@ copy, swizzle, BAR1 write and Celsius fetch propagate the driver's
 input. This narrows the remaining investigation to the source
 address before swizzling. Physical-card behavior for this upload
 sequence remains unverified.
+
+A diagnostic change to the DX5 renderer in a scratch copy fills
+the DirectDraw-owned source surface using Lock and Unlock. The
+rest of the upload and rendering sequence stays the same.
+With the original ForceWare 71.84 binaries, this restores the
+menus, race loading, and keyboard driving in Hometown. The car
+body is missing from the chase camera and some track geometry
+has gaps in this run. The unmodified game fixture remains
+verified on Detonator 45.23, including the car body.
+
+```text
+Game texture -> DirectDraw system-memory surface
+                |
+                +-> SetSurfaceDesc -> 71.84 takes unrelated source bytes
+                |
+                +-> Lock / copy rows / Unlock -> Load -> BAR1 -> Celsius
+```
+
 [VEG Modern Patch](https://veg.by/en/projects/nfs3/)
 
 ```text
@@ -927,3 +945,10 @@ Build an IA-32 Windows GUI executable targeting Pentium II without SSE.
 Use `entry` as the freestanding entry point and link the Win32
 `kernel32`, `user32` and `ddraw` import libraries. Run it on the
 Detonator 3.68 fixture with DirectX 9.0c and a 16-bit desktop.
+
+Build `tests/video/nv10_win98_texture_load.c` the same way to isolate
+the Direct3D 2 upload. It transfers one 8×8 RGB565 texture per
+source allocation path and locks the destination to check its first
+pixel. It writes `C:\UPLOAD.TXT` and requires `07E0h` from both
+paths to pass. On 71.84 the application-owned case returned success
+with a wrong pixel, while the DirectDraw-owned case returned `07E0h`.
