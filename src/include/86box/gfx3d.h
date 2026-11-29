@@ -200,6 +200,9 @@ typedef struct gfx3d_texture_t {
     int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
     float              lod;
     float              lod_bias;
+    /* bilinear weights: 0 lerps twice with 8-bit weights; n weighs the four texels in one sum, with n fraction bits
+       an axis */
+    unsigned int       weight_bits;
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */
     /* a texel is discarded when key_func(value & key_mask, key & key_mask) holds; value is the palette index of

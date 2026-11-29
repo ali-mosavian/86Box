@@ -32,6 +32,7 @@ layout(std140, set = 0, binding = 0) uniform Draw {
     int   fixed_lod;
     float lod;
     float lod_bias;
+    int   weight_bits; /* bilinear: 0 lerps twice at 8 bits, else one sum of four with this many fraction bits */
     int   specular;
     int   fog;
     int   alpha_test;

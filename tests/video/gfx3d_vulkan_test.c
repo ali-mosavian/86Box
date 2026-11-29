@@ -393,6 +393,9 @@ main(void)
         st.texture.wrap_t     = GFX3D_WRAP_MIRROR;
         check(gpu, "texture bilinear mirror", &st, NULL, 1);
 
+        st.texture.weight_bits = 4;
+        check(gpu, "texture bilinear four-tap", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);

@@ -187,12 +187,19 @@ sample_level(int level, vec2 st, int mode, out bool keyed)
 
     g     = f - 0.5;
     i     = ivec2(floor(g));
-    w     = uvec2((g - vec2(i)) * 256.0);
     t00   = fetch(level, size, i.x, i.y, k00);
     t10   = fetch(level, size, i.x + 1, i.y, k10);
     t01   = fetch(level, size, i.x, i.y + 1, k01);
     t11   = fetch(level, size, i.x + 1, i.y + 1, k11);
     keyed = k00 && k10 && k01 && k11;
+    if (u.weight_bits != 0) {
+        uint one = 1u << uint(u.weight_bits);
+
+        w = uvec2((g - vec2(i)) * float(one));
+        return (t00 * ((one - w.x) * (one - w.y)) + t10 * (w.x * (one - w.y)) + t01 * ((one - w.x) * w.y) + t11 * (w.x * w.y))
+            >> uvec4(2u * uint(u.weight_bits));
+    }
+    w = uvec2((g - vec2(i)) * 256.0);
     return lerp8(lerp8(t00, t10, w.x), lerp8(t01, t11, w.x), w.y);
 }
 
