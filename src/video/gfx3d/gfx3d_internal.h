@@ -36,6 +36,7 @@ typedef struct gfx3d_backend_ops_t {
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
+    void (*set_jit)(void *priv, gfx3d_jit_mode_t mode);                    /* NULL: never compiles */
 } gfx3d_backend_ops_t;
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
@@ -53,12 +54,27 @@ extern const gfx3d_backend_ops_t gfx3d_metal_ops;
 #    define GFX3D_METAL_OPS  NULL
 #endif
 
-/* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row. A row's pixels do not depend on the rows
-   drawn before it, so the rows' owners together draw what one caller does. */
+/* A row shaded as gfx3d_shade_span shades it. */
+typedef void (*gfx3d_span_fn)(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+                              const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
+
+/* The span compiled for a state (jit/gfx3d_jit.h), and whether to check it against the interpreter. */
+typedef struct gfx3d_compiled_t {
+    gfx3d_span_fn fn; /* NULL: the interpreter */
+    int           verify;
+} gfx3d_compiled_t;
+
+/* Runs fn on the row and keeps its bytes away, then the interpreter, whose bytes stay; returns 0 when they differ. */
+extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
+                                int x1, const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
+
+/* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row, each with the compiled span (NULL: the
+   interpreter). A row's pixels do not depend on the rows drawn before it, so the rows' owners together draw what
+   one caller does. */
 extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
                                              const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
-                                             unsigned int rows);
+                                             unsigned int rows, const gfx3d_compiled_t *compiled);
 
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
@@ -68,8 +84,10 @@ typedef struct gfx3d_batch_t gfx3d_batch_t;
 /* NULL when threads < 2 or the host cannot start them. */
 extern gfx3d_batch_t *gfx3d_batch_create(const gfx3d_memory_t *mem, int threads);
 extern void           gfx3d_batch_close(gfx3d_batch_t *batch);
-extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
-                                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
+/* fn: the span compiled for st, or NULL for the interpreter */
+extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t *st, gfx3d_span_fn fn,
+                                       const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
+                                       float pixel_center);
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */

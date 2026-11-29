@@ -40,6 +40,7 @@ typedef struct draw_t {
     unsigned int          covered;
     unsigned int          row; /* the rows drawn: y % rows == row */
     unsigned int          rows;
+    gfx3d_compiled_t      compiled;
 } draw_t;
 
 const uint8_t gfx3d_bayer4[4][4] = {
@@ -460,20 +461,25 @@ draw_span(void *priv, int y, int x0, int x1)
     start = d->planes.base;
     attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center);
     attr_step(&start, &d->planes.dy, (float) y + d->pixel_center);
-    gfx3d_shade_span(d->mem, st, y, x0, x1, &start, &d->planes.dx, &d->planes.dy);
+    if (!d->compiled.fn)
+        gfx3d_shade_span(d->mem, st, y, x0, x1, &start, &d->planes.dx, &d->planes.dy);
+    else if (!d->compiled.verify)
+        d->compiled.fn(d->mem, st, y, x0, x1, &start, &d->planes.dx, &d->planes.dy);
+    else
+        gfx3d_jit_verify_row(d->compiled.fn, d->mem, st, y, x0, x1, &start, &d->planes.dx, &d->planes.dy);
 }
 
 unsigned int
 gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                     const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
-    return gfx3d_draw_triangle_rows(mem, st, v0, v1, v2, pixel_center, 0, 1);
+    return gfx3d_draw_triangle_rows(mem, st, v0, v1, v2, pixel_center, 0, 1, NULL);
 }
 
 unsigned int
 gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                          const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
-                         unsigned int rows)
+                         unsigned int rows, const gfx3d_compiled_t *compiled)
 {
     const double ex1  = (double) v1->x - v0->x;
     const double ey1  = (double) v1->y - v0->y;
@@ -513,6 +519,8 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     d.pixel_center = pixel_center;
     d.row          = row;
     d.rows         = rows;
+    if (compiled)
+        d.compiled = *compiled;
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }
