@@ -54,9 +54,16 @@ decode to 120 MHz and 166.05 MHz.
 ASUS documents four pixel pipelines and a peak rate of 480 million
 pixels per second. The emulator uses NVPLL for PTIMER and VPLL for
 scanout, and executes PGRAPH raster work synchronously. PGRAPH timing
-and VRAM bandwidth contention remain open. Verify RMA aliasing,
-refresh and tiling separately.
+and VRAM bandwidth contention remain open. Quake III programs three
+PFB tile regions at `100240h`–`10026Ch` for front, back and depth
+surfaces. The eight programmable regions store a 16 KiB-aligned base
+and inclusive limit, with BASE bit 31 enabling the region. A valid
+pitch in 256-byte units is even and factors into 1, 3, 5 or 7 times
+a power of two. STATUS reports enable, shift and factor. The tile
+probe checks masks, the observed `0600h` pitch, and invalid `0300h`.
+Framebuffer storage remains linear pending address translation.
 [ASUS V6600/V6800 hardware specifications](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v6800/E803_V6000.pdf#page=7)
+[Envytools tile-register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/nv10_tile.cc)
 
 ## Technical sources
 
@@ -181,6 +188,8 @@ Explorer. On the DirectX 6.1a fixture, Windows then raises exception
 `0E` at selector:offset `0337:00006E5B`, including on a restart
 without launching DxDiag. A separate clone with DirectX 9.0c installed
 before ForceWare reproduces the same exception after reboot.
+A first-time 71.84 install on a clone of the Windows 98 SE ATI fixture
+also reproduces it. That disk had never loaded a vendor NVIDIA driver.
 The faulting instruction is in NVDISP.DRV segment 3 at offset
 `6E5Bh` (file offset `1053Bh`). Windows correctly converts the
 temporary stack address `00C7:1A6A` to linear `0001AF7Ah`.
@@ -206,7 +215,18 @@ subchannel contexts. The regression seeds one current and one
 cached context word and checks that both clear. Detonator 3.68
 still boots and draws the expected lit RGB565 triangle through
 the Direct3D 7 hardware T&L HAL with both reset paths enabled.
+ForceWare still faults at the same instruction after the resets and
+with the PRMDIO VGA palette alias in place.
 [Envytools PMC engine reset semantics](https://envytools.readthedocs.io/en/latest/hw/bus/pmc.html)
+
+During startup ForceWare writes both halves of PTIMER at `9400h` and
+`9410h`, then programs `9420h` and clears or unmasks the alarm using
+`9100h` and `9140h`. The time counter is 56 bits. TIME_LOW contains
+27 bits shifted left by five. An alarm matches TIME_LOW across wrap,
+latches even when masked and reaches PMC bit 20 when unmasked.
+Independent probes verify counter writes and alarm delivery without
+polling the time counter.
+[Envytools PTIMER reference](https://envytools.readthedocs.io/en/latest/hw/bus/ptimer.html)
 
 ### Driver setup after the desktop
 

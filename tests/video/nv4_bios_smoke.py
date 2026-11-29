@@ -31,6 +31,9 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
+    '"w': "PTIMER accepts writes to both halves of the time counter",
+    '"t': "NV10 PFB tile-region masks and pitch status",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
     '"f': "NV10 discards queued PFIFO methods on a PMC reset",
@@ -232,7 +235,10 @@ def main():
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
+    probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
+    probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
+    probes.add_argument("--ptimer-write", action="store_true", help="Set both halves of the PTIMER counter")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     boards = parser.add_mutually_exclusive_group()
     boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
@@ -256,6 +262,8 @@ def main():
     ))
     if nv10_class_probe and args.board != "nv10":
         parser.error("NV10 class probes require --nv10")
+    if args.pfb_tile and args.board != "nv10":
+        parser.error("--pfb-tile requires --nv10")
     if (args.fifo_noninc or args.fifo_ref or args.fifo_reset) and args.board != "nv10":
         parser.error("--fifo-noninc, --fifo-ref and --fifo-reset require --nv10")
     name, device, rom_path, rom_hash = BOARDS[args.board]
@@ -275,6 +283,10 @@ def main():
         defines = []
         if args.ptimer:
             defines = ["-DTEST_PTIMER=1"]
+        elif args.ptimer_alarm:
+            defines = ["-DTEST_PTIMER_ALARM=1"]
+        elif args.ptimer_write:
+            defines = ["-DTEST_PTIMER_WRITE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
@@ -457,6 +469,8 @@ def main():
                 defines.append("-DTEST_FIFO_REF=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
+        elif args.pfb_tile:
+            defines = ["-DTEST_PFB_TILE=1"]
         elif args.dac_alias:
             defines = ["-DTEST_DAC_ALIAS=1"]
         elif args.ddc:
@@ -730,6 +744,12 @@ fdd_02_type = none
             print("PASS: PRAMIN aliases the top of VRAM and RMA matches BAR1 above 16 MiB")
         elif args.ramin:
             print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
+        elif args.ptimer_alarm:
+            print("PASS: PTIMER latches a masked alarm, asserts PMC when enabled, and acknowledges it")
+        elif args.ptimer_write:
+            print("PASS: PTIMER accepts writes to both halves of the time counter")
+        elif args.pfb_tile:
+            print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
         elif args.dac_alias:
             print("PASS: the PRMDIO palette mask is visible through the VGA DAC port")
         elif args.ddc:

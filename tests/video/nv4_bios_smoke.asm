@@ -98,7 +98,13 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_DAC_ALIAS
+%ifdef TEST_PTIMER_ALARM
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PTIMER_WRITE
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PFB_TILE
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_DAC_ALIAS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -140,7 +146,62 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
-%ifdef TEST_DAC_ALIAS
+%ifdef TEST_PTIMER_ALARM
+    checkpoint '"', 'i'
+    call flat_pci_bars
+    mov dword [fs:esi+0x9140], 0
+    mov dword [fs:esi+0x9200], 1
+    mov dword [fs:esi+0x9210], 1
+    or dword [fs:esi+0x200], 0x10000
+    mov eax, [fs:esi+0x9400]
+    add eax, 0x00080000
+    mov [fs:esi+0x9420], eax
+    mov dword [fs:esi+0x9100], 1
+    mov ecx, 0x20000
+.wait:
+    a32 loop .wait
+    test dword [fs:esi+0x100], 0x100000
+    jnz fail
+    cmp dword [fs:esi+0x9100], 1
+    jne fail
+    mov dword [fs:esi+0x9140], 1
+    test dword [fs:esi+0x100], 0x100000
+    jz fail
+    mov dword [fs:esi+0x9100], 1
+    test dword [fs:esi+0x100], 0x100000
+    jnz fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_PTIMER_WRITE
+    checkpoint '"', 'w'
+    call flat_pci_bars
+    and dword [fs:esi+0x200], ~0x10000
+    mov dword [fs:esi+0x9400], 0x13579bdf
+    mov dword [fs:esi+0x9410], 0xf2345678
+    cmp dword [fs:esi+0x9400], 0x13579bc0
+    jne fail
+    cmp dword [fs:esi+0x9410], 0x12345678
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_PFB_TILE
+    checkpoint '"', 't'
+    call flat_pci_bars
+    lea edi, [esi+0x100240]
+    mov dword [fs:edi+8], 0x6ff
+    mov dword [fs:edi+4], 0x000b3fff
+    mov dword [fs:edi], 0x800001ff
+    cmp dword [fs:edi], 0x80000000
+    jne fail
+    cmp dword [fs:edi+4], 0x000b0000
+    jne fail
+    cmp dword [fs:edi+8], 0x600
+    jne fail
+    cmp dword [fs:edi+12], 0x80000011
+    jne fail
+    mov dword [fs:edi+8], 0x300
+    cmp dword [fs:edi+12], 0
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_DAC_ALIAS
     checkpoint '"', 'a'
     call flat_pci_bars
     mov byte [fs:esi+0x6813c6], 0x35

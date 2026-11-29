@@ -43,8 +43,14 @@
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
 #define NV4_PTIMER_ENABLE 0x10000u
+#define NV4_PTIMER_IRQ 0x100000u
 #define NV4_PCRTC_ENABLE 0x01000000u
+#define NV4_PTIMER_LOW_MASK ((1u << 27) - 1)
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
+#define NV10_PFB_TILE_BASE 0x100240u
+#define NV10_PFB_TILE_COUNT 8u
+#define NV10_PFB_TILE_ENABLE 0x80000000u
+#define NV10_PFB_TILE_ADDRESS 0x07ffc000u
 
 typedef struct {
     const char *rom;
@@ -132,6 +138,10 @@ typedef struct {
 } nv4_graph_t;
 
 typedef struct {
+    uint32_t base, limit, pitch;
+} nv10_pfb_tile_t;
+
+typedef struct {
     svga_t svga;
     rom_t rom;
     const nv4_board_t *board;
@@ -142,13 +152,16 @@ typedef struct {
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t shadow_control, strap, fb_config[2];
+    nv10_pfb_tile_t fb_tile[NV10_PFB_TILE_COUNT];
     uint32_t pll[4];
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
+    uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
+    pc_timer_t ptimer_event;
     int trace, trace_errors;
     unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
@@ -208,8 +221,9 @@ nv4_pmc_intr(const nv4_t *d)
 {
     const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
     const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
+    const uint32_t timer = (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
     const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
-    return fifo | graph | crtc;
+    return fifo | graph | timer | crtc;
 }
 
 static void
@@ -2980,19 +2994,76 @@ nv4_pll_frequency(uint32_t coefficients)
     return m ? 13500000.0 * n / (m << p) : 0.0;
 }
 
+static double
+nv4_ptimer_frequency(const nv4_t *d)
+{
+    if (!d->ptimer_div || !(d->pmc_enable & NV4_PTIMER_ENABLE))
+        return 0.0;
+    return nv4_pll_frequency(d->pll[0]) * d->ptimer_mul / d->ptimer_div;
+}
+
+static uint32_t
+nv4_ptimer_alarm_ticks(const nv4_t *d)
+{
+    // Matching the current tick schedules the next match after one low-word wrap.
+    const uint32_t distance = (d->ptimer_alarm >> 5) - (uint32_t) d->ptimer_ticks;
+    return ((distance - 1) & NV4_PTIMER_LOW_MASK) + 1;
+}
+
 static void
 nv4_ptimer_update(nv4_t *d)
 {
     const uint64_t now = tsc;
-    if (now > d->ptimer_tsc && d->ptimer_div && (d->pmc_enable & NV4_PTIMER_ENABLE)) {
-        const double nvclk = nv4_pll_frequency(d->pll[0]);
+    if (now > d->ptimer_tsc) {
         const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
-        const double accumulated = d->ptimer_fraction + elapsed * nvclk * d->ptimer_mul / d->ptimer_div;
+        const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
         const uint64_t whole_ticks = (uint64_t) accumulated;
+        if (!d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
+            d->ptimer_intr = 1;
+            nv4_update_irq(d);
+        }
         d->ptimer_ticks = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
         d->ptimer_fraction = accumulated - whole_ticks;
     }
     d->ptimer_tsc = now;
+}
+
+static void
+nv4_ptimer_schedule(nv4_t *d)
+{
+    const double frequency = nv4_ptimer_frequency(d);
+    if (!frequency || d->ptimer_intr) {
+        timer_disable(&d->ptimer_event);
+        return;
+    }
+    const double remaining_cycles = (nv4_ptimer_alarm_ticks(d) - d->ptimer_fraction) * cpuclock / frequency;
+    // The timer queue accepts a signed 32-bit cycle delta.
+    const uint64_t delay = remaining_cycles < 0x40000000u ? (uint64_t) remaining_cycles + 1 : 0x40000000u;
+    timer_set_delay_u64(&d->ptimer_event, delay << 32);
+}
+
+static void
+nv4_ptimer_fire(void *priv)
+{
+    nv4_t *d = priv;
+    nv4_ptimer_update(d);
+    nv4_ptimer_schedule(d);
+}
+
+static uint32_t
+nv10_pfb_tile_status(const nv10_pfb_tile_t *tile)
+{
+    unsigned pitch = tile->pitch >> 8;
+    if (!pitch || (pitch & 1))
+        return 0;
+    unsigned shift = 0;
+    while (!(pitch & 1)) {
+        pitch >>= 1;
+        shift++;
+    }
+    if (pitch > 7)
+        return 0;
+    return (tile->base & NV10_PFB_TILE_ENABLE) | (shift << 4) | (pitch >> 1);
 }
 
 static uint32_t
@@ -3028,12 +3099,24 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
     }
     if (addr >= 0x680500 && addr < 0x680510)
         return d->pll[(addr - 0x680500) / 4];
+    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_PFB_TILE_COUNT * 16) {
+        const nv10_pfb_tile_t *tile = &d->fb_tile[tile_offset >> 4];
+        switch (tile_offset & 15) {
+            case 0: return tile->base;
+            case 4: return tile->limit;
+            case 8: return tile->pitch;
+            case 12: return nv10_pfb_tile_status(tile);
+        }
+    }
 
     switch (addr) {
         case 0: return d->board->pmc_boot;
         case 0x0100: return nv4_pmc_intr(d);
         case 0x0140: return d->pmc_intr_enable;
         case 0x0200: return d->pmc_enable;
+        case 0x9100: return d->ptimer_intr;
+        case 0x9140: return d->ptimer_intr_enable;
         case 0x9200: return d->ptimer_div;
         case 0x9210: return d->ptimer_mul;
         case 0x9400:
@@ -3109,7 +3192,19 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         if (addr == 0x680500)
             nv4_ptimer_update(d);
         d->pll[(addr - 0x680500) / 4] = value;
+        if (addr == 0x680500)
+            nv4_ptimer_schedule(d);
         svga_recalctimings(&d->svga);
+        return;
+    }
+    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_PFB_TILE_COUNT * 16) {
+        nv10_pfb_tile_t *tile = &d->fb_tile[tile_offset >> 4];
+        switch (tile_offset & 15) {
+            case 0: tile->base = value & (NV10_PFB_TILE_ENABLE | NV10_PFB_TILE_ADDRESS); break;
+            case 4: tile->limit = value & NV10_PFB_TILE_ADDRESS; break;
+            case 8: tile->pitch = value & 0xff00u; break;
+        }
         return;
     }
     switch (addr) {
@@ -3121,6 +3216,7 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             nv4_ptimer_update(d);
             const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;
+            nv4_ptimer_schedule(d);
             if (d->board->chipset >= 0x10) {
                 if (disabled & NV4_PFIFO_ENABLE)
                     nv4_fifo_reset(&d->fifo);
@@ -3132,15 +3228,41 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             nv4_fifo_service(d);
             break;
         }
+        case 0x9100:
+            nv4_ptimer_update(d);
+            d->ptimer_intr &= ~value;
+            nv4_ptimer_schedule(d);
+            nv4_update_irq(d);
+            break;
+        case 0x9140:
+            d->ptimer_intr_enable = value & 1;
+            nv4_update_irq(d);
+            break;
         case 0x9200:
             nv4_ptimer_update(d);
             d->ptimer_div = value & 0xffff;
+            nv4_ptimer_schedule(d);
             break;
         case 0x9210:
             nv4_ptimer_update(d);
             d->ptimer_mul = value & 0xffff;
+            nv4_ptimer_schedule(d);
             break;
-        case 0x9420: d->ptimer_alarm = value & ~31u; break;
+        case 0x9400:
+            nv4_ptimer_update(d);
+            d->ptimer_ticks = (d->ptimer_ticks & ~(uint64_t) NV4_PTIMER_LOW_MASK) | (value >> 5);
+            nv4_ptimer_schedule(d);
+            break;
+        case 0x9410:
+            nv4_ptimer_update(d);
+            d->ptimer_ticks = (d->ptimer_ticks & NV4_PTIMER_LOW_MASK) | (((uint64_t) value << 27) & NV4_PTIMER_MASK);
+            nv4_ptimer_schedule(d);
+            break;
+        case 0x9420:
+            nv4_ptimer_update(d);
+            d->ptimer_alarm = value & ~31u;
+            nv4_ptimer_schedule(d);
+            break;
         case NV4_ROM_SHADOW_REGISTER: d->shadow_control = value & 1; break;
         case 0x100200: d->fb_config[0] = value; break;
         case 0x100204: d->fb_config[1] = value; break;
@@ -3455,6 +3577,7 @@ nv4_init(const device_t *info)
     svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
+    timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
@@ -3471,6 +3594,7 @@ nv4_close(void *priv)
     nv4_t *d = priv;
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     timer_disable(&d->fifo.dma_timer);
+    timer_disable(&d->ptimer_event);
     ddc_close(d->ddc);
     if (d->secondary_ddc_gpio)
         i2c_gpio_close(d->secondary_ddc_gpio);
@@ -3503,6 +3627,7 @@ nv4_speed_changed(void *priv)
 {
     nv4_t *d = priv;
     nv4_ptimer_update(d);
+    nv4_ptimer_schedule(d);
     svga_recalctimings(&d->svga);
 }
 
