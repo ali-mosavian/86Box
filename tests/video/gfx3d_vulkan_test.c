@@ -569,6 +569,17 @@ main(void)
         st.combiner.color.alpha        = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_DEPTH, GFX3D_FACTOR_OTHER_ALPHA, 0, GFX3D_ADD_LOCAL_ALPHA);
         st.combiner.color.alpha.invert = 1;
         check(gpu, "combiner sources", &st, NULL, 1);
+
+        /* fog as the Voodoo has it: colour + (fog colour - colour) * (fog + 1) >> 8 */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        voodoo_units(&st);
+        st.fog                = 1;
+        st.fog_color          = 0x2080c0;
+        st.combiner.fog.rgb   = combine_of(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_FACTOR_FOG, 1, GFX3D_ADD_LOCAL);
+        st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
+        check(gpu, "combiner fog", &st, NULL, 1);
     }
 
     gfx3d_renderer_close(gpu);

@@ -298,6 +298,35 @@ test_presets_match_texture_functions(void)
     CHECK(wrong == 0);
 }
 
+/* The fog unit of the texture functions makes what their fog did: (colour * fog + fog colour * (255 - fog)) / 255,
+   rounded. */
+static void
+test_fog_preset(void)
+{
+    gfx3d_state_t    st;
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+    int              wrong = 0;
+
+    gfx3d_state_reset(&st);
+    st.fog = 1;
+    gfx3d_combiner_of(&st, &c);
+    memset(&in, 0, sizeof(in));
+    for (uint32_t f = 0; f < 256; f++)
+        for (uint32_t fc = 0; fc < 256; fc += 3)
+            for (uint32_t cc = 0; cc < 256; cc++) {
+                const uint32_t color = 0x5a000000 | (cc << 16) | ((255 - cc) << 8) | (cc ^ 0x5a);
+                uint32_t       want  = color & 0xff000000;
+
+                in.fog       = f;
+                in.fog_color = (fc << 16) | ((fc ^ 0xa5) << 8) | (255 - fc);
+                for (unsigned int sh = 0; sh < 24; sh += 8)
+                    want |= ((((color >> sh) & 0xff) * f + ((in.fog_color >> sh) & 0xff) * (255 - f) + 127) / 255) << sh;
+                wrong += gfx3d_fog_pixel(&c, &in, color) != want;
+            }
+    CHECK(wrong == 0);
+}
+
 /* Voodoo-style units: the shifting product of a negative difference, an inverted output, a factor that flips at odd
    levels, and stage 1's output feeding stage 0. */
 static void
@@ -512,6 +541,7 @@ main(void)
     test_renderer_falls_back_to_software();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
+    test_fog_preset();
     test_combine_units();
     test_texcache_finds_and_orders();
     test_texcache_changes();

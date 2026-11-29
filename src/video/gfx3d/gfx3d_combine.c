@@ -25,6 +25,7 @@ typedef struct values_t {
     uint32_t                texel;    /* the stage's */
     uint32_t                next;     /* the output of the stage after it */
     uint32_t                texture;  /* stage 0's output */
+    uint32_t                color;    /* the colour unit's output */
     unsigned int            fraction; /* the stage's */
 } values_t;
 
@@ -63,6 +64,10 @@ source(gfx3d_source_t s, const values_t *v)
             return ((depth > 0xff) ? 0xff : depth) * 0x01010101u;
         case GFX3D_SOURCE_SELECTED:
             return (v->texture & 0x80000000) ? v->combiner->color0 : v->in->iterated;
+        case GFX3D_SOURCE_COLOR:
+            return v->color;
+        case GFX3D_SOURCE_FOG_COLOR:
+            return v->in->fog_color;
         default:
             return 0;
     }
@@ -84,6 +89,8 @@ factor(gfx3d_factor_t f, const gfx3d_unit_t *u, const values_t *v, uint32_t loca
             return channel(v->texture, shift);
         case GFX3D_FACTOR_LOD_FRACTION:
             return v->fraction;
+        case GFX3D_FACTOR_FOG:
+            return v->in->fog;
         default:
             return 0;
     }
@@ -153,6 +160,18 @@ gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_
     return unit(&c->color, c->product, &v, 0);
 }
 
+uint32_t
+gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t color)
+{
+    values_t v;
+
+    memset(&v, 0, sizeof(v));
+    v.combiner = c;
+    v.in       = in;
+    v.color    = color;
+    return unit(&c->fog, c->product, &v, 0);
+}
+
 /* A source as it is: scaled by one. */
 static gfx3d_combine_t
 pass(gfx3d_source_t s)
@@ -177,6 +196,14 @@ preset(gfx3d_tex_func_t function, int textured, int has_alpha, gfx3d_combiner_t 
     c->stage[0].alpha = pass(GFX3D_SOURCE_TEXEL);
     c->color.rgb      = pass(GFX3D_SOURCE_ITERATED);
     c->color.alpha    = pass(GFX3D_SOURCE_ITERATED);
+    /* fog colour + (colour - fog colour) * fog */
+    c->fog.rgb           = pass(GFX3D_SOURCE_COLOR);
+    c->fog.rgb.local     = GFX3D_SOURCE_FOG_COLOR;
+    c->fog.rgb.sub_local = 1;
+    c->fog.rgb.factor    = GFX3D_FACTOR_FOG;
+    c->fog.rgb.one_minus = 0;
+    c->fog.rgb.add       = GFX3D_ADD_LOCAL;
+    c->fog.alpha         = pass(GFX3D_SOURCE_COLOR);
     if (!textured)
         return;
 
