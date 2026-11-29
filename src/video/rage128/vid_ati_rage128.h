@@ -179,14 +179,6 @@ rage128_now_ns(void)
 #define R128_TEX_CST_SHIFT 12
 #define R128_TEX_CST_MARKS (0x02000000u >> R128_TEX_CST_SHIFT)
 
-/* Chip family, for the blocks whose register map differs between the
-   RAGE 128 VR/GL and the RAGE 128 PRO (RRG: Revision History, pp. B-1-B-8
-   / PDF 315-322, the Pro's additions, deletions and moves). */
-enum {
-    RAGE128_FAMILY_VRGL = 0, /* RAGE 128 VR / GL, e.g. device 0x5245 (RE) */
-    RAGE128_FAMILY_PRO       /* RAGE 128 PRO, e.g. device 0x5046 (PF) */
-};
-
 typedef struct rage128_t {
     svga_t svga;
     rom_t  bios_rom;
@@ -1155,7 +1147,6 @@ typedef struct rage128_t {
     mutex_t                          *vip_mtx;
 
     uint16_t pci_device_id;
-    uint8_t  family;            /* RAGE128_FAMILY_*, from the device ID */
     uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
                                    straps at reset, then by any write to the
                                    ADAPTER_ID_W alias at 0x4c */
