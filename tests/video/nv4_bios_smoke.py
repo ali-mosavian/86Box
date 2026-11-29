@@ -54,11 +54,11 @@ STAGES = {
     '"U': "NV10 framebuffer aperture translates tiled reads and writes",
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
-    '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
+    '"W': "NV10 Celsius forwards a driver-handled method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"N': "NV10 fetches a vertex array configured through PIPE",
-    '"C': "class 57 binds its notifier DMA object",
+    '"C': "class 57 or class 72 binds its notifier DMA object",
     '"z': "NV10 PGRAPH stays busy while the rectangle is in flight",
     '"m': "PGRAPH DMA registers restore the class 39 transfer",
     '"j': "NV10 draws and preserves zeta with depth testing disabled",
@@ -133,7 +133,7 @@ STAGES = {
     "5": "class 52 swizzled format and offset",
     "6": "class 5E pitched RGB565 rectangle",
     "7": "class 5E Y16 depth surface clear",
-    "8": "class 77 PCI DMA to swizzled RGB565 upload",
+    "8": "SIFM DMA upload to a swizzled surface",
     "9": "class 5E raw Y32 fill",
     "0": "class 53 driver-assisted clipping",
     "c": "class 54 textured triangle writes RGB565 pixels",
@@ -158,7 +158,7 @@ STAGES = {
     "S": "NV4 PGRAPH software-method trap and FIFO resume",
     "O": "PGRAPH current and cached instance registers are 16-bit",
     "E": "class 44 pattern formats, shape, select and colors",
-    "W": "PGRAPH Notify then Nop retires a PCI DMA notifier",
+    "W": "PGRAPH Notify retires a PCI DMA notifier after the next method",
     "U": "class 19 clip origin, extent and notifier binding",
     "d": "class 39 copies pitched VRAM rows to PCI DMA and signals slot 1",
     "N": "class 39 DMA notifier, input and output binding",
@@ -184,6 +184,7 @@ def main():
     probes.add_argument("--cpu-upload-rop", action="store_true", help="Run a class 61 upload using ROP 88")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--native-ifc", action="store_true", help="Run a pitched RGB565 class 65 upload")
+    probes.add_argument("--ifc-y32", action="store_true", help="Copy one packed ARGB word into a raw Y32 surface")
     probes.add_argument("--ifc-paired", action="store_true", help="Run a paired RGB565 class 8A upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -193,6 +194,9 @@ def main():
     probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
+    probes.add_argument("--gdi-tiled-depth", action="store_true", help="Clear two raw Y16 words across a tile boundary")
+    probes.add_argument("--gdi-rgb888-to-565", action="store_true", help="Convert one NV10 GDI source word into RGB565")
+    probes.add_argument("--gdi-clear-depth", action="store_true", help="Copy a raw Y16 word through the NV10 GDI B clip")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--gdi-clear-32", action="store_true", help="Run a pitched XRGB8888 class 4A clear")
@@ -219,13 +223,18 @@ def main():
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
+    probes.add_argument("--scaled-swizzled-pitch", action="store_true", help="Copy across the input pitch through native SIFM")
+    probes.add_argument("--scaled-swizzled-center", action="store_true", help="Use center-origin sampling for a native RGB565 upload")
+    probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
+    probes.add_argument("--beta4-notify", action="store_true", help="Run the class 72 notifier DMA regression")
     probes.add_argument("--chroma-notify", action="store_true", help="Run the class 57 notifier DMA regression")
     probes.add_argument("--celsius-xrgb-target", action="store_true", help="Run NV10 drawing into a packed XRGB8888 target")
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
     probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
+    probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
     probes.add_argument("--celsius-depth-disabled", action="store_true", help="Ignore zeta pitch and write mask when depth testing is disabled")
     probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
@@ -266,8 +275,11 @@ def main():
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
+    probes.add_argument("--notify-event", action="store_true", help="Check the source and acknowledgement of a PGRAPH notifier interrupt")
+    probes.add_argument("--notify-method", action="store_true", help="Check that a regular PGRAPH method completes an armed notifier")
     probes.add_argument("--notify-timestamp", action="store_true", help="Check the timestamp in a PGRAPH notifier")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
+    probes.add_argument("--m2mf-protection", action="store_true", help="Check the NV10 copy notifier after a DMA range fault")
     probes.add_argument("--m2mf-copy", action="store_true", help="Run the class 39 pitched copy regression")
     probes.add_argument("--m2mf-context", action="store_true", help="Restore the class 39 row count via its DMA register")
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
@@ -292,7 +304,10 @@ def main():
     probes.add_argument("--tiled-scanout", action="store_true", help="Check NV10 scanout through tiled VRAM")
     probes.add_argument("--tiled-blit", action="store_true", help="Blit across a tiled NV10 memory block boundary")
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
+    probes.add_argument("--celsius-software-window", action="store_true", help="Check the NV10 Celsius software window-method trap")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
+    probes.add_argument("--celsius-pipe-components", action="store_true", help="Read the packed Celsius vertex component counts used for restore")
+    probes.add_argument("--celsius-pipe-vertex-state", action="store_true", help="Expose the current Celsius vertex state in PIPE")
     probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
     probes.add_argument("--celsius-pipe-array", action="store_true", help="Draw from a Celsius vertex array configured through PIPE")
     probes.add_argument("--celsius-fog-plane", action="store_true", help="Check NV10 fog-plane methods and PIPE readback")
@@ -307,6 +322,10 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    if (args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565) and args.board != "nv10":
+        parser.error("NV10 GDI probes require --nv10")
+    if args.m2mf_protection and args.board != "nv10":
+        parser.error("--m2mf-protection requires --nv10")
     if args.pgraph_timing and args.board != "nv10":
         parser.error("--pgraph-timing requires --nv10")
     y32_rop_probe = args.fill_y32_rop or args.fill_y32_pattern_rop
@@ -315,16 +334,18 @@ def main():
         args.celsius_eye_position, args.celsius_light_specular_setup, args.celsius_light_range,
         args.celsius_fog_plane,
         args.celsius_light_half_vector,
+        args.celsius_pipe_components,
     ))
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
-        args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array,
+        args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
+        args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center, args.scaled_swizzled_pitch,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
     if nv10_class_probe and args.board != "nv10":
@@ -333,7 +354,7 @@ def main():
         parser.error("--cache-pull-engine requires --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
-    if (args.native_ifc or args.ifc_paired) and args.board != "nv10":
+    if (args.native_ifc or args.ifc_paired or args.ifc_y32) and args.board != "nv10":
         parser.error("native IFC probes require --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
         parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
@@ -376,8 +397,10 @@ def main():
             defines = ["-DTEST_PTIMER_PMC_RESET=1"]
         elif args.ptimer_write:
             defines = ["-DTEST_PTIMER_WRITE=1"]
-        elif args.celsius_pipe:
+        elif args.celsius_pipe or args.celsius_pipe_vertex_state:
             defines = ["-DTEST_CELSIUS_PIPE=1"]
+            if args.celsius_pipe_vertex_state:
+                defines.append("-DTEST_CELSIUS_PIPE_VERTEX_STATE=1")
         elif args.cache_pull_engine:
             defines = ["-DTEST_CACHE_PULL_ENGINE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
@@ -392,12 +415,14 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
             if args.indexed_upload_4:
                 defines.append("-DTEST_INDEX4=1")
-        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired:
+        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired or args.ifc_y32:
             defines = ["-DTEST_CPU_UPLOAD=1"]
             if args.cpu_upload_rop:
                 defines.append("-DTEST_CPU_UPLOAD_ROP=1")
-            elif args.native_ifc or args.ifc_paired:
+            elif args.native_ifc or args.ifc_paired or args.ifc_y32:
                 defines.append(f"-DTEST_NATIVE_IFC={0x8a if args.ifc_paired else 0x65}")
+                if args.ifc_y32:
+                    defines.append("-DTEST_IFC_Y32=1")
         elif args.color_pattern:
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
@@ -420,8 +445,14 @@ def main():
             defines = ["-DTEST_NV10_LINE_SURFACE=1"]
             if args.solid_triangle_setup:
                 defines.append("-DTEST_NV10_TRI_SETUP=1")
-        elif args.clipped_rect:
+        elif args.clipped_rect or args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565:
             defines = ["-DTEST_CLIPPED_RECT=1"]
+            if args.gdi_clear_depth or args.gdi_tiled_depth:
+                defines.append("-DTEST_GDI_CLEAR_DEPTH=1")
+            if args.gdi_tiled_depth:
+                defines.append("-DTEST_GDI_TILED_DEPTH=1")
+            if args.gdi_rgb888_to_565:
+                defines.append("-DTEST_GDI_RGB888_TO_565=1")
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
         elif args.pgraph_timing:
@@ -451,12 +482,13 @@ def main():
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
             defines = ["-DTEST_GDI_SETUP=1"]
-        elif args.graph_software or args.celsius_software:
+        elif args.graph_software or args.celsius_software or args.celsius_software_window:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
-            if args.celsius_software:
-                defines.append("-DTEST_CELSIUS_SOFTWARE=1")
+            if args.celsius_software or args.celsius_software_window:
+                method = 0x1638 if args.celsius_software_window else 0x72c
+                defines.append(f"-DTEST_CELSIUS_SOFTWARE={method:#x}")
         elif (args.pio or args.fifo_reset or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
-              args.surface2d_notify or args.chroma_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
+              args.surface2d_notify or args.chroma_notify or args.beta4_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
               args.swizzled_upload or args.textured_triangle or args.multitex_triangle or
               nv10_class_probe):
@@ -477,6 +509,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_XF_SYNC=1")
                     if args.celsius_eye_position:
                         defines.append("-DTEST_CELSIUS_EYE_POSITION=1")
+                    if args.celsius_pipe_components:
+                        defines.append("-DTEST_CELSIUS_PIPE_COMPONENTS=1")
                     if args.celsius_fog_plane:
                         defines.append("-DTEST_CELSIUS_FOG_PLANE=1")
                     if args.celsius_light_specular_setup:
@@ -487,6 +521,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_LIGHT_HALF_VECTOR=1")
                 if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
+                if args.celsius_timing:
+                    defines.append("-DTEST_CELSIUS_TIMING=1")
                 if args.celsius_inline:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
                 if args.celsius_depth16:
@@ -547,16 +583,22 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
-            elif args.swizzled_upload:
+            elif args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
+                if args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
+                    defines.append("-DTEST_SIFM_NATIVE=1")
+                if args.scaled_swizzled_center or args.scaled_swizzled_pitch:
+                    defines.append("-DTEST_SIFM_CENTER=1")
+                if args.scaled_swizzled_pitch:
+                    defines.append("-DTEST_SIFM_OVERLAP_PITCH=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface3d_clip:
                 defines.append("-DTEST_SURFACE3D_CLIP=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
-            elif args.chroma_notify:
-                defines.append("-DTEST_OBJECT_NOTIFY=0x57")
+            elif args.chroma_notify or args.beta4_notify:
+                defines.append(f"-DTEST_OBJECT_NOTIFY={0x72 if args.beta4_notify else 0x57}")
             elif args.blit_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
@@ -577,18 +619,24 @@ def main():
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
             defines = ["-DTEST_PATTERN=1"]
-        elif args.notify or args.notify_timestamp:
+        elif args.notify or args.notify_timestamp or args.notify_event or args.notify_method:
             defines = ["-DTEST_NOTIFY=1"]
             if args.notify_timestamp:
                 defines.append("-DTEST_NOTIFY_TIMESTAMP=1")
+            if args.notify_event or args.notify_method:
+                defines.append("-DTEST_NOTIFY_EVENT=1")
+            if args.notify_method:
+                defines.append("-DTEST_NOTIFY_METHOD=1")
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
-        elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context:
+        elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
             defines = ["-DTEST_M2MF_BIND=1"]
-            if args.m2mf_copy or args.m2mf_context:
+            if args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
                 defines.append("-DTEST_M2MF_COPY=1")
             if args.m2mf_context:
                 defines.append("-DTEST_M2MF_CONTEXT=1")
+            if args.m2mf_protection:
+                defines.append("-DTEST_M2MF_PROTECTION=1")
         elif args.graph_context or args.surface2d:
             defines = ["-DTEST_GRAPH_CONTEXT=1"]
             if args.surface2d:
@@ -757,6 +805,8 @@ fdd_02_type = none
             print("PASS: class 61 implements the same source AND destination ROP as GDI")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.ifc_y32:
+            print("PASS: class 65 uploads one packed ARGB word into Y32 and preserves adjacent pixels")
         elif args.native_ifc:
             print("PASS: class 65 binds a notifier and uses the shared packed RGB565 upload path")
         elif args.ifc_paired:
@@ -779,6 +829,12 @@ fdd_02_type = none
             print("PASS: class 4A GDI E applies the two-color mask to the destination")
         elif args.gdi_mono:
             print("PASS: class 4A GDI C expands CGA6 bits and preserves transparent pixels")
+        elif args.gdi_tiled_depth:
+            print("PASS: the NV10 depth fill writes two Y16 words across a tile block and preserves their neighbors")
+        elif args.gdi_rgb888_to_565:
+            print("PASS: NV10 GDI converts one XRGB8888 source pixel into RGB565")
+        elif args.gdi_clear_depth:
+            print("PASS: NV10 GDI B clears one raw depth word through the clip and preserves its neighbors")
         elif args.clipped_rect:
             print("PASS: class 4A GDI B fill preserves pixels outside the object clip")
         elif args.solid_rect:
@@ -809,8 +865,8 @@ fdd_02_type = none
             print("PASS: NV10 class 5D installs its clip, surface, pixel format and operation in hardware")
         elif args.draw_solid_triangle:
             print("PASS: NV10 class 5D draws a solid triangle with integer top-left coverage")
-        elif args.celsius_software:
-            print("PASS: Celsius reports the transform method and payload, and resumes after the driver acknowledges it")
+        elif args.celsius_software or args.celsius_software_window:
+            print("PASS: Celsius reports the software method and payload, and resumes after acknowledgement")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:
@@ -825,10 +881,16 @@ fdd_02_type = none
             print("PASS: Celsius writes bank-mapped color and depth pixels and preserves occlusion")
         elif args.celsius_passthrough_depth:
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
+        elif args.celsius_timing:
+            print("PASS: one Celsius triangle holds BUSY and completes its notifier at the programmed engine delay")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_depth_disabled:
             print("PASS: Celsius draws color and preserves zeta with depth testing disabled and the depth write mask set")
+        elif args.celsius_pipe_components:
+            print("PASS: PIPE exposes the packed component count for the active texture attribute")
+        elif args.celsius_pipe_vertex_state:
+            print("PASS: PIPE exposes BEGIN_END and the current last vertex attribute")
         elif args.celsius_pipe:
             print("PASS: PIPE writes and reads advance through the Celsius eye vector")
         elif args.celsius_pipe_array:
@@ -869,6 +931,8 @@ fdd_02_type = none
             print("PASS: Celsius class 56 binds DMA and programs an RGB565 render target")
         elif args.scaled_notify:
             print("PASS: class 89 installs its notifier DMA object")
+        elif args.beta4_notify:
+            print("PASS: class 72 binds its notifier DMA object")
         elif args.chroma_notify:
             print("PASS: class 57 installs its notifier DMA object")
         elif args.scaled_operation:
@@ -901,6 +965,12 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.scaled_swizzled_pitch:
+            print("PASS: native SIFM copies two RGB565 words spanning the input pitch")
+        elif args.scaled_swizzled_center:
+            print("PASS: class 89 copies two RGB565 pixels with center-origin nearest sampling")
+        elif args.scaled_swizzled_upload:
+            print("PASS: class 89 copies two ARGB pixels through its native swizzled surface binding")
         elif args.swizzled_upload:
             print("PASS: class 77 copies padded PCI DMA rows into rectangular Morton order in VRAM")
         elif args.surface3d_geometry:
@@ -937,10 +1007,16 @@ fdd_02_type = none
             print("PASS: class 44 programs formats, shape, select and mono pattern colors")
         elif args.notify_timestamp:
             print("PASS: PGRAPH writes PTIMER TIME_LOW and TIME_HIGH into the notifier")
+        elif args.notify_method:
+            print("PASS: setting clip coordinates completes the armed PGRAPH notifier")
+        elif args.notify_event:
+            print("PASS: Notify and Nop report a normal notification until the interrupt is acknowledged")
         elif args.notify:
             print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:
             print("PASS: class 19 binds its notifier and programs clip bounds")
+        elif args.m2mf_protection:
+            print("PASS: an out-of-range NV10 copy retires with the protection status and preserves its destination")
         elif args.m2mf_copy:
             print("PASS: class 39 transfers pitched VRAM rows and completes buffer notifier slot 1")
         elif args.m2mf_context:

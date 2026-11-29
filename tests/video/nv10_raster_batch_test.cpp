@@ -46,14 +46,15 @@ int main()
         const float depth = float(9 - i) / 10;
         const float corners[3][2] = {{2.0f + i, 2}, {31, 5.0f + i}, {4.0f + i, 31}};
         nv10_celsius_vertex_t vertices[3]{};
+        nv10_raster_work_t serial_work = {};
         for (unsigned v = 0; v < 3; ++v) {
             vertices[v].position[0] = float_word(corners[v][0]);
             vertices[v].position[1] = float_word(corners[v][1]);
             vertices[v].position[2] = float_word(depth);
             vertices[v].position[3] = float_word(1.0f);
         }
-        if (nv10_render_primitive(serial.data(), serial.size(), blocks.data(), &raster, &target, vertices, 3, nullptr, nullptr) <= 0 ||
-            nv10_render_primitive(batched.data(), batched.size(), blocks.data(), &raster, &target, vertices, 3, batch.get(), nullptr) <= 0)
+        if (nv10_render_primitive(serial.data(), serial.size(), blocks.data(), &raster, &target, vertices, 3, nullptr, nullptr, &serial_work) <= 0 ||
+            nv10_render_primitive(batched.data(), batched.size(), blocks.data(), &raster, &target, vertices, 3, batch.get(), nullptr, nullptr) <= 0)
             return 1;
     }
     nv10_raster_batch_flush_for_read(batch.get(), 0, 4);

@@ -80,8 +80,19 @@ scanout demand from the available SDR bandwidth when that leaves
 positive bandwidth. PGRAPH STATUS bit 0 at `400700h` stays set
 until the estimated time elapses. NOP-triggered notifications
 and SYNC wait for that deadline. `--pgraph-timing` checks the
-busy interval and the resulting pixels. Engine timing for other
-commands and the physical VRAM arbiter remain open. Quake III programs three
+busy interval and the resulting pixels.
+
+Celsius counts covered fragments before depth and alpha rejection,
+with a peak rate of four fragments per NVPLL cycle. Each fragment
+charges an estimated color write, destination read for blending,
+enabled zeta traffic and one texel per active unit against MPLL
+bandwidth. This is a throughput model. Texture cache behavior and
+filter footprints need measurements on hardware. The serial renderer
+and the worker bands produce the same counts. `--celsius-timing`
+observes busy and idle around one triangle, and `NV10.RasterBatch`
+compares both fragment and byte counts.
+
+Quake III programs three
 PFB tile regions at `100240h`–`10026Ch` for front, back and depth
 surfaces. The eight programmable regions store a 16 KiB-aligned base
 and inclusive limit, with BASE bit 31 enabling the region. A valid
@@ -324,7 +335,12 @@ class 56h 072Ch–0734h -> PGRAPH software interrupt
   -> class 56h 068Ch–0698h -> transform context 38h (fog plane)
 ```
 
-`--celsius-software` checks the PGRAPH trap and FIFO continuation.
+Quake III with 45.23 also issues class `56h` method `1638h` after
+texture DMA. NVCORE includes `1638h`–`1644h` alongside the
+`072Ch`–`0734h` software methods in its dispatch tables. On NV10
+these commands follow the same PGRAPH trap and acknowledgement path.
+`--celsius-software` and `--celsius-software-window` each check one
+method, its payload and FIFO continuation.
 `--celsius-pipe` checks indirect reads, writes, and address advance.
 `--celsius-fog-plane` checks native method writes through the same
 indirect register interface. Fog rasterization still needs validation.
@@ -345,6 +361,37 @@ accessed by methods `0D00h`–`0D3Ch`. Both paths feed the same
 Celsius vertex fetch state. `--celsius-pipe-array` programs one
 attribute through PIPE and checks the triangle drawn from its array.
 
+Class `56h` PIPE addresses `0040h`–`004Ch` follow the eight
+vertex offset/format pairs. They expose primitive mode, edge flag,
+an additional control word and vertex state. Programming a format
+updates the last active attribute in the low five bits of state;
+programming a new offset clears the inline position field.
+The NFS III driver writes mode 8 before saving and restoring the
+vertex registers around PGRAPH context switches.
+`--celsius-pipe-vertex-state` checks the mode and one active
+attribute.
+
+NVCORE 45.23 reconstructs the low byte of each class `56h`
+vertex format immediately before restoring the 16 PIPE words at
+`0000h`. The component counts come from the eight nibbles in
+transform word `653Ch`, with attribute 0 in the low nibble.
+For each attribute the driver preserves the format type and
+puts the count in bits 4–7. Its first NFS III menu uses
+`00002444h` for XYZW, packed primary and secondary colors, and
+two texture coordinates. A zero result clears every count and
+leaves the next `1800h` inline stream without a vertex layout.
+`--celsius-pipe-components` checks one texture attribute's nibble.
+
+```text
+PGRAPH context switch
+  -> NVCORE saves vertex formats and transform word 653Ch
+  -> NVCORE reconstructs the eight component counts
+  -> PIPE restores offsets, formats, and primitive state
+  -> PFIFO resumes the Celsius inline stream
+```
+
+[Envytools Celsius register save and restore tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+
 At Quake III startup, 45.23 binds the class `57h` chroma object's
 notifier DMA through `0180h`. `--chroma-notify` checks the
 resolved DMA instance in the active object on NV10 and NV4.
@@ -354,12 +401,17 @@ It also initializes native IFC class `8Ah`. The class uses the
 both in order. `--ifc-paired` checks the notifier and the pixels
 before and after the high write.
 
-Some 45.23 Quake III startup runs stop at a class `39h` transfer.
-The offending command requests 32 rows of 64 bytes and the bound
+Some 45.23 startup runs for either game encounter a class `39h` transfer
+that exceeds the source DMA limit. The command requests 32 rows of 64 bytes and the bound
 source object's limit is `003Fh`. The trace shows the driver
 replacing a local read DMA descriptor with a 64-byte write DMA
 descriptor before repeating the trigger. The preceding copy had
 used the same methods with the local descriptor.
+A recognized copy with an out-of-range address completes slot 1
+with status `4000h` (protection fault). The range check precedes any
+writes. `--m2mf-protection` reduces the source limit to one byte,
+requests a two-byte row and checks the notifier and destination.
+[NVIDIA class 39 method definitions](https://linux.googlesource.com/linux/kernel/git/tip/tip/+/refs/heads/x86/apic/drivers/gpu/drm/nouveau/include/nvhw/class/cl0039.h)
 
 45.23 also restores PGRAPH's volatile DMA registers. The input and
 output offsets, line length and row count/format are at
@@ -367,7 +419,13 @@ output offsets, line length and row count/format are at
 and `400760h` on NV4/NV5. These registers share state with class
 `39h` methods. `--m2mf-context` reads back that setup, restores a
 one-row count through MMIO, and checks a single copied row and its
-notifier. The complete Quake III startup retest is still open.
+notifier. On a run that reaches level startup, 45.23 clears a Y16
+depth stripe with a clipped class `4Ah` GDI B rectangle
+(`05F4h`–`05FCh` for clip and fill value, then
+`0600h/0604h` for the rectangle corners). The class `62h`
+surface uses Y16 and the source is the raw word `FFFFh`.
+`--gdi-clear-depth` clears one word and checks the adjacent word
+and the next row.
 [Envytools PGRAPH register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
 
 At Need for Speed III startup, the driver submits a class `5Eh`
@@ -457,6 +515,83 @@ probe checks that the counter continues after the exact write.
 ForceWare then reproduces the NVDISP display-head fault. This also
 reproduces after exposing the AGP capability and larger BAR1 window.
 
+A later 71.84 clone reached the NVIDIA GeForce 256 desktop after
+Windows recovered the display configuration and selected
+640×480 at 16 bpp. A subsequent boot reached Explorer with that
+mode already selected. Logged boot confirmed NVMINI, NVCORE and
+NVDISP, and the device files matched the original 71.84 install.
+This run used DirectX 6.1a. Selecting the Display tab in DxDiag
+submits native IFC class `65h` in DMA channel 1. It programs an
+ARGB8888 source and a Y32 class `62h` target, operation 3 and
+a `1000h` pitch. Each `0400h` word supplies one raw destination
+pixel. `--ifc-y32` checks one four-byte value and its neighbors.
+The Display tab then reports version `4.14.10.7184`, 31.5 MiB
+usable video memory and enabled DirectDraw and Direct3D acceleration.
+A separate 71.84 clone with DirectX 9.0c passes the Direct3D 7 hardware
+T&L pixel probe after recovering to 640×480 at 16 bpp.
+The original `IDirectDraw` interface in that clone also succeeds
+at exclusive fullscreen, a 640×480 RGB565 mode set, creation of a
+primary surface with one back buffer, and a blocking page flip.
+NFS III still goes black with the 71.84 driver and DirectX 9.0c.
+It reproduces with its DX5 and DX7 renderers and with both
+640×480 and 800×600 desktop starting modes. The 800×600 run
+switches to 640×480 before the black screen.
+A guest stack sample located the wait in DirectDraw's lock and
+blit callbacks. ForceWare submits a class `4Ah` Notify with value 1
+followed by Nop, then reads PGRAPH INTR and NSOURCE. The interrupt
+must identify a normal notification with NSOURCE bit 0. An
+acknowledgement of INTR.NOTIFY clears that reason.
+PGRAPH also latches the current command in TRAPPED_ADDR and
+TRAPPED_DATA. ForceWare reads both in its interrupt handler. The
+Nop completion must expose the Nop's channel, subchannel, and
+payload. `--notify-event` checks the source, command, and acknowledgement.
+[Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml) · [Envytools PGRAPH method dispatch](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd.cc)
+
+Disassembly of the ForceWare DirectDraw lock callback shows it marking
+the notifier status at offset `0Eh` as `8000h`, submitting the channel's
+subchannel 2 Notify and Nop, and waiting on the associated event for up
+to 10 guest seconds. The blit callback also enters the driver's wait
+path. In the failing run, PGRAPH found the pending `8000h` status at
+the translated PCI DMA address and completed the notifier. ForceWare
+acknowledged INTR.NOTIFY roughly 46 guest microseconds later. GDI
+notifications still recurred about 10 guest seconds apart.
+The interrupt handler also reads the NV10 NOTIFY register at
+`400718h` before acknowledgement. Completion clears ARMED at bit
+16 and retains the requested WRITE_AND_AWAKEN type at bit 20.
+`--notify-event` checks both bits immediately after completion.
+
+A normal PGRAPH method can also complete an armed notifier. The
+engine resolves the notifier's DMA address before admitting the
+method. If that method starts timed graphics work, completion and the
+optional interrupt wait for the work timer. `--notify-method` uses one
+class `19h` clip write to check completion and the latched command
+on NV4 and NV10. `--celsius-timing` arms the notifier before the last
+vertex of one triangle and checks that its status remains pending
+while PGRAPH reports BUSY.
+[Envytools notifier sequence](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html#notifiers)
+
+The fullscreen Direct3D 2 probe also reproduced a GDI stall at
+`0404h` on class `4Ah` after creating a hardware device and viewport.
+ForceWare's NVCORE context restore at file offset `28938Fh`
+writes all six PGRAPH surface offsets, bases and limits before
+restoring pitches and CTX_VALID. SURF_BASE starts at `400658h`.
+SURF_LIMIT starts at `400684h` and reads with its low four bits
+set. Ignoring those writes left a valid surface with a zero limit.
+The `--surface2d` probe checks aligned base writes and inclusive
+limit readback. [Envytools PGRAPH surface registers](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+After the fix, an x86 probe compiled for the fixture's Pentium II
+created a fullscreen Direct3D 2 HAL device, drew a green triangle
+on a red RGB565 back buffer, locked both buffers, and flipped.
+The back buffer read `07E0h` inside the triangle and `F800h` outside.
+The new front buffer also read `F800h` outside the triangle.
+
+ForceWare's OpenGL startup links the class `72h` BETA4 object's
+notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
+an RGB565 surface with an XRGB8888 source value and a ROP. The
+source is converted to RGB565 before evaluation of the ROP.
+`--beta4-notify` and `--gdi-rgb888-to-565` cover those two operations.
+[PGRAPH context objects and notifier methods](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html)
+
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization
                 -> program PTIMER and service first alarm
@@ -464,11 +599,18 @@ reproduces after exposing the AGP capability and larger BAR1 window.
                 -> poll DMA_CTL.VALID, then wait for CACHE1 idle
                 -> pulse PMC PFIFO/PTIMER enable and wait on TIME_LOW
                 -> resume device setup and initialize the Windows display
+                -> select a valid 16-bit display mode
+                -> DxDiag display enumeration submits class 65h IFC
 ```
 
 NV5 and NV10 can fetch pushbuffers directly from VRAM, in addition
 to PCI and AGP memory. The probe uses a local linear DMA descriptor
-to fetch one method and reads its data from the FIFO cache.
+to fetch one method and reads its data from the FIFO cache. The
+pusher exposes the fetched page-table entry at CACHE1.DMA_TLB_PTE
+(`323Ch`), which the ForceWare resource manager reads and clears
+while saving or resetting FIFO state. The probe checks that entry
+and its software clear. Local pushbuffer reads wait for raster
+writes when their physical VRAM ranges overlap.
 [Envytools DMA pusher target types](https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html#nv4-style-mode)
 
 ### Driver setup after the desktop
@@ -552,6 +694,24 @@ untouched. On NV10 the line-width register retains eight bits of
 fixed-point state, with three fractional bits.
 [Envytools primitive IDs](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv_3ddefs.xml) · [Envytools Celsius line-width test](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc)
 
+Later Detonator 45.23 traces show the same type of ARGB8888 texture
+upload using class `89h`. The source and destination are 256×256,
+with a 1024-byte input pitch, unit steps and corner sampling. Driver
+operation 3 copies the packed words. NV10 sets CTX_A bit 25 for the
+bound destination and bit 14 for its swizzled class `52h` layout.
+`--scaled-swizzled-upload` sends two adjacent pixels through that
+setup and checks their alpha bytes and the neighboring pixel.
+ForceWare uses the same class to copy RGB565 textures with center
+origin (`0001h` in the upper half of `0404h`). Corner origin is
+`0002h`. Both preserve the packed texels for integer coordinates,
+unit steps and nearest sampling. `--scaled-swizzled-center` runs
+a two-pixel RGB565 transfer. During the Quake III timedemo,
+71.84 uploads 128 RGB565 pixels from X=4 on a 144-pixel surface
+with a 256-byte pitch. The pitch advances between rows, while the
+input extent and DMA descriptor bound the reads.
+`--scaled-swizzled-pitch` checks two texels spanning a row pitch.
+[Envytools SIFM hardware tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_sifm.cc)
+
 Hometown enters the race and accepts steering and acceleration.
 Detonator's pretransformed stream uses screen coordinates and
 normalized Z in bypass mode (`03E8h` bit 0). Dividing that Z by the
@@ -565,6 +725,17 @@ clones across the RAMDAC and PFIFO changes. The newer build also
 rendered a controllable Redrock Ridge race with the chase view and HUD.
 After adding VRAM tiling, the 3.68 fixture again reached a controllable
 Hometown race with the track, cars, rear-view mirror and HUD visible.
+Detonator 45.23 also drove the Corvette at Hometown after the
+Celsius PIPE vertex-count fix. That run skipped the intro movies
+with `NoMovies=1`. A separate 45.23 run verified the intro frames.
+
+Quake III 1.30 completed the `four` timedemo through the NVIDIA
+OpenGL ICD with 45.23 and 71.84. Both reached the CD-key prompt
+after the demo. The 71.84 run also captured the final scoreboard
+after the SIFM pitch fix. The fixture uses mode 3 (640×480),
+`r_picmip = 1`, multitexture enabled, and default color, depth
+and texture precision. Guest console FPS is recorded below for
+3.68. The 45.23 and 71.84 console logs remained empty.
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
@@ -612,6 +783,34 @@ A prototype measured 6.91 host FPS and 245.8 ms p95. The
 per-device implementation, with the AGP and VRAM read barriers,
 measured 5.00 host FPS, median 182.2 ms and p95 297.9 ms. The
 30 host FPS target remains open.
+
+A later software build with the PGRAPH clock model and contiguous
+2D fills measured 3.01 host FPS during a run with multiple guests
+active. Skipping triangles outside each worker's row band measured
+5.53 host FPS in a separate run, with a 158.2 ms median and
+329.9 ms p95. The software renderer later reached 7.37 host FPS,
+with a 127.5 ms median and 213.6 ms p95, after workers began taking
+small row ranges from a shared queue. It also reuses the programmed
+inline vertex word count and determines texel storage once per
+sampled mip level. Host load differed between these runs.
+
+The experimental host OpenGL branch runs two texture units and the
+same Celsius combiner registers and preserves pixels through mapped
+VRAM. Its deferred renderer reached 6.00 host FPS. Restricting blit
+readback to the source and destination reached 7.42 host FPS
+with a 132.9 ms median and 169.1 ms p95, using the same
+220-presentation window under Detonator 3.68. The deferred
+coherency paths remain under validation.
+An instrumented run reached 7.64 host FPS with a 126.5 ms median
+and 168.2 ms p95. At 1.4 million submitted triangles it recorded
+5,360 surface readbacks, 4,202 from the general PGRAPH method
+barrier, and no software raster fallback. OpenGL pixel transfers
+took 19.6 seconds out of 29.7 seconds spent in readback.
+The method trace identified Celsius Nop without a pending
+notification and class `19h` clip writes as redundant barriers.
+Keeping draws queued across those operations cut readbacks from 5,181 to 1,523 at
+1.3 million submitted triangles. The measured window reached
+8.94 host FPS with a 103.1 ms median and 166.2 ms p95.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within

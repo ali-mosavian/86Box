@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -12,6 +13,20 @@
 #include <system_error>
 #include <thread>
 #include <vector>
+
+static void
+account_raster_work(const Gfx3D::State& state, unsigned pixels, nv10_raster_work_t& work)
+{
+    const unsigned color = state.color_write_mask ? Gfx3D::BytesPerPixel(state.color_format) : 0;
+    const unsigned depth = state.depth_bits == 16 ? 2 : 4;
+    unsigned bytes = color * (1 + state.blend) + depth * (state.depth_test + state.depth_write);
+    if (state.textured)
+        bytes += Gfx3D::BytesPerPixel(state.texture.format);
+    if (state.second_textured)
+        bytes += Gfx3D::BytesPerPixel(state.second_texture.format);
+    work.fragments += pixels;
+    work.bytes += uint64_t(pixels) * bytes;
+}
 
 struct nv10_raster_batch {
     using Memory = Gfx3D::Memory;
@@ -42,7 +57,9 @@ struct nv10_raster_batch {
             color_writes = mapped_range(surface_range(state, false));
             depth_writes = state.depth_write ? mapped_range(surface_range(state, true)) : Range{};
         }
-        draws.push_back({state, {first, second, third}});
+        const float top = std::min({first.y, second.y, third.y});
+        const float bottom = std::max({first.y, second.y, third.y});
+        draws.push_back({state, {first, second, third}, top, bottom});
         if (draws.size() == 512)
             flush();
         return true;
@@ -53,20 +70,37 @@ struct nv10_raster_batch {
         if (draws.empty())
             return;
         const State& state = draws.front().state;
+        unsigned worker_count = 1;
         if (draws.size() >= 8 && state.clip_bottom - state.clip_top >= 16 && start_workers()) {
+            worker_count = workers.size() + 1;
+            const int height = state.clip_bottom - state.clip_top;
+            const int chunks = worker_count * 2;
+            rows_per_chunk = std::max(8, (height + chunks - 1) / chunks);
+            next_row.store(state.clip_top, std::memory_order_relaxed);
             {
                 const std::lock_guard lock(mutex);
                 pending = workers.size();
                 ++generation;
             }
             ready.notify_all();
-            draw_band(0, workers.size() + 1);
+            draw_chunks(0);
             std::unique_lock lock(mutex);
             done.wait(lock, [this] { return pending == 0; });
         } else {
-            draw_band(0, 1);
+            worker_work[0] = draw_rows(state.clip_top, state.clip_bottom);
+        }
+        for (unsigned worker = 0; worker < worker_count; ++worker) {
+            work.fragments += worker_work[worker].fragments;
+            work.bytes += worker_work[worker].bytes;
         }
         draws.clear();
+    }
+
+    nv10_raster_work_t take_work()
+    {
+        const nv10_raster_work_t result = work;
+        work = {};
+        return result;
     }
 
     void flush_for_read(uint32_t address, unsigned bytes)
@@ -80,6 +114,7 @@ private:
     struct Draw {
         State state;
         Vertex vertices[3];
+        float top, bottom;
     };
     struct Range {
         uint64_t first = 0, end = 0;
@@ -153,8 +188,8 @@ private:
             started = true;
             const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 6u);
             try {
-                for (unsigned band = 1; band < count; ++band)
-                    workers.emplace_back([this, band] { run(band); });
+                for (unsigned worker = 1; worker < count; ++worker)
+                    workers.emplace_back([this, worker] { run(worker); });
             } catch (const std::system_error&) {
                 // Use the workers that could be created, or draw synchronously.
             }
@@ -162,7 +197,7 @@ private:
         return !workers.empty();
     }
 
-    void run(unsigned band)
+    void run(unsigned worker)
     {
         unsigned seen = 0;
         std::unique_lock lock(mutex);
@@ -171,35 +206,52 @@ private:
             if (stopping)
                 return;
             seen = generation;
-            const unsigned bands = workers.size() + 1;
             lock.unlock();
-            draw_band(band, bands);
+            draw_chunks(worker);
             lock.lock();
             if (--pending == 0)
                 done.notify_one();
         }
     }
 
-    void draw_band(unsigned band, unsigned bands) const
+    void draw_chunks(unsigned worker)
     {
-        const State& first = draws.front().state;
-        const int height = first.clip_bottom - first.clip_top;
-        const int top = first.clip_top + height * band / bands;
-        const int bottom = first.clip_top + height * (band + 1) / bands;
+        const int bottom = draws.front().state.clip_bottom;
+        nv10_raster_work_t total = {};
+        for (int top = next_row.fetch_add(rows_per_chunk, std::memory_order_relaxed); top < bottom;
+             top = next_row.fetch_add(rows_per_chunk, std::memory_order_relaxed)) {
+            const auto chunk = draw_rows(top, std::min(top + rows_per_chunk, bottom));
+            total.fragments += chunk.fragments;
+            total.bytes += chunk.bytes;
+        }
+        worker_work[worker] = total;
+    }
+
+    nv10_raster_work_t draw_rows(int top, int bottom)
+    {
+        nv10_raster_work_t covered = {};
         for (const Draw& job : draws) {
+            if (job.top >= bottom || job.bottom <= top)
+                continue;
             State state = job.state;
             state.clip_top = top;
             state.clip_bottom = bottom;
-            Gfx3D::DrawTriangle(vram, state, job.vertices[0], job.vertices[1], job.vertices[2], 0.5f);
+            const unsigned pixels = Gfx3D::DrawTriangle(vram, state, job.vertices[0], job.vertices[1], job.vertices[2], 0.5f);
+            account_raster_work(state, pixels, covered);
         }
+        return covered;
     }
 
     Memory vram;
+    nv10_raster_work_t work = {};
+    std::array<nv10_raster_work_t, 6> worker_work;
     Range color_writes, depth_writes;
     std::vector<Draw> draws;
     std::vector<std::thread> workers;
     std::mutex mutex;
     std::condition_variable ready, done;
+    std::atomic<int> next_row{0};
+    int rows_per_chunk = 0;
     unsigned generation = 0, pending = 0;
     bool started = false, stopping = false;
 };
@@ -215,6 +267,12 @@ nv10_raster_batch_flush(nv10_raster_batch_t *batch)
 {
     if (batch)
         batch->flush();
+}
+
+extern "C" nv10_raster_work_t
+nv10_raster_batch_take_work(nv10_raster_batch_t *batch)
+{
+    return batch ? batch->take_work() : nv10_raster_work_t{};
 }
 
 extern "C" void
@@ -810,7 +868,7 @@ namespace
 unsigned
 draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t& state,
                       const Vertex& first, const Vertex& second, const Vertex& third, nv10_raster_batch_t *batch,
-                      nv10_raster_gpu_t *gpu)
+                      nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
 {
     if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second) || !celsius_vertex_is_finite(third))
         return 0;
@@ -824,19 +882,31 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
     if (gpu) {
         if (Gfx3D::Renderer *renderer = gpu->get(memory)) {
             renderer->drawTriangle(draw, first, second, third, 0.5f);
+            if (work) {
+                unsigned covered = 0;
+                Gfx3D::WalkTriangle(first, second, third, draw.clip_top, draw.clip_bottom, 0.5f,
+                                    [&](int, int left, int right) {
+                                        covered += std::max(0, std::min(right, draw.clip_right) -
+                                                               std::max(left, draw.clip_left));
+                                    });
+                account_raster_work(draw, covered, *work);
+            }
             return 1;
         }
     }
     if (batch && batch->queue(memory, draw, first, second, third))
         return 1;
-    return DrawTriangle(memory, draw, first, second, third, 0.5f);
+    const unsigned pixels = DrawTriangle(memory, draw, first, second, third, 0.5f);
+    if (work)
+        account_raster_work(draw, pixels, *work);
+    return pixels;
 }
 } // namespace
 
 extern "C" int
 nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                       const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
-                      nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu)
+                      nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
 {
     Gfx3D::State draw;
     switch (target->color_format) {
@@ -987,11 +1057,13 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
             return 0;
         const unsigned pixels = DrawLine(memory, draw, first, second, std::max(1.0f, state->line_width / 8.0f));
         nv10_raster_gpu_memory_changed(gpu, size);
+        if (work)
+            account_raster_work(draw, pixels, *work);
         return pixels;
     }
     if (visible == 3) {
         return draw_celsius_triangle(memory, draw, *state, window_vertex(input[0]),
-                                     window_vertex(input[1]), window_vertex(input[2]), batch, gpu);
+                                     window_vertex(input[1]), window_vertex(input[2]), batch, gpu, work);
     }
     CelsiusVertex clipped[7];
     const unsigned clipped_count = celsius_clip_triangle(clip, input, clipped);
@@ -1002,7 +1074,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     unsigned pixels = 0;
     for (unsigned i = 2; i < clipped_count; i++) {
         const Vertex current = window_vertex(clipped[i]);
-        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch, gpu);
+        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch, gpu, work);
         previous = current;
     }
     return pixels;
