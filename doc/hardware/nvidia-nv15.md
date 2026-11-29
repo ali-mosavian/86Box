@@ -74,22 +74,81 @@ that the selected page appears in the captured frame.
 
 [Nouveau PCRTC definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h)
 
-## Windows validation
+## Windows driver control flow
 
-Use the NV3 bring-up workflow with separate stopped snapshots for
-Windows 98 SE and XP SP3. NVIDIA Detonator 45.23's Windows 98 INF
-and XP SP3's inbox INF both match `10de:0150`. NVIDIA ForceWare
-71.89 is a second XP driver whose INF matches the board.
+Use the NV3 bring-up workflow and start each driver/runtime combination from a
+separate guest snapshot. In the trace, use PCI bus/device/function
+`01:00.0` for the board on the AX6BC. Pair VGA BIOS calls with their
+return registers and pair each MMIO operation with the phase in which it was
+issued. A read or write seen during POST can come from the BIOS or the OS
+enumerator. Use the guest boot or install log and the first display-mode set to
+locate the NVIDIA driver takeover. The early traces share the PMC enable
+writes `01100011h`, `01110111h`, and `FFFFFFFFh` at BAR0+`0200h`.
+CACHE1 initialization stops the puller, clears DMA PUT and GET at
+`3240h` and `3244h`, and resets the channel mode at `2504h`.
+The driver writes the DMA fetch configuration through `3224h`
+before enabling the pusher. Follow the capability header at PCI
+offset `44h` and AGP command at `4Ch`, then check the aperture
+traffic against the host bridge’s GART settings.
 
-The acceptance runs cover DirectDraw and all available hardware
-Direct3D versions in DxDiag, a sustained textured NFS III Hometown
-race, a completed Quake III `four` timedemo with frame count and FPS,
-and a completed 3DMark2000 hardware T&L run with a score on both
-operating systems. Record the driver, backend and video settings for
-each capture. The firmware and command probes do not establish this
-guest acceptance on their own.
+| Phase | Windows 98 SE with Detonator 45.23 | Windows XP SP3 with inbox 5.6.7.3 or ForceWare 71.89 |
+| --- | --- | --- |
+| POST and handoff | The firmware and PCI enumerator identify `10de:0150`, probe the BARs, and use the option ROM. BOOTLOG records successful initialization of `NVMINI` and `NVCORE` and loading of `NVDISP.DRV`. The guest switches to 800×600×16 through the NVIDIA stack. | SetupAPI selects the inbox `[nv4]` entry for `DEV_0150`. DxDiag names `nv4_mini.sys` and `nv4_disp.dll`. For 71.89, SetupAPI selects `C:\XPBENCH\DRIVER\nv4_disp.inf` and requests a reboot after the display device vetoes removal. The rebooted clone has display driver version `6.14.10.7189`. |
+| Resource and engine setup | The startup trace contains PCI BAR sizing and programming, AGP aperture traffic, and PFIFO CACHE1 pusher and DMA control writes at BAR0+`3200h` and `3220h`. DxDiag reports AGP Texture Acceleration enabled. | The inbox trace contains the same BAR and CACHE1 setup and AGP aperture/GART configuration. DxDiag reports AGP Texture Acceleration unavailable for this driver. Collect the 71.89 aperture transactions separately. |
+| 2D drawing | Detonator uses class `66h` method `0304h` for a packed RGB565 stretched CPU upload. The class binds a destination surface and clip, and the stretch test checks pixel placement and clipping. | The inbox driver binds class `9Fh` with a clip and a surface for VRAM-to-VRAM blits. DirectDraw produced the alternating rectangles and the windowed and fullscreen bouncing box. |
+| DirectDraw flips | Both traces program the class `96h` indices with `0120h`, `0124h`, and `0128h` and increment with `012Ch`. With both indices equal, `0130h` holds the FIFO until the driver writes `2` to BAR0+`40071Ch`. | The inbox driver issues the same sequence. The flip regression queues a second method behind `0130h` and checks that the register write releases it. |
+| Direct3D and mode return | DxDiag rendered the 7, 8 and 9 hardware cubes. On the Direct3D 8 return, Detonator writes the framebuffer tile at BAR0+`100240h` with base `168000h` and pitch `0800h`, selects horizontal-sync start-address mode at BAR0+`600804h`, and writes `168000h` at BAR0+`600800h`. The patched capture returns to 800×600. | The inbox driver rendered all three cubes on 9.0c. Its error log records one class `96h` method `1800h` with a zero payload outside a primitive. The sequence recovered and DxDiag completed. The same suite is pending on 71.89. |
+| OpenGL initialization and rendering | Quake III 1.30 switched to 640×480 and played the `four` demo. The application reported 1,260 frames in 26.4 guest seconds, or 47.7 FPS. Capture the ICD string and PFIFO stream together on the next traced launch. | ForceWare 71.89 installs `nvoglnt.dll`. Quake III reports NVIDIA as the vendor and `GeForce2 GTS/AGP/forceSW` as the renderer at 640×480. Quake loaded the map and rendered demo frames. Hardware T&L in the ICD and the final timedemo result remain open. |
+| Gameplay and sustained 3D | NFS III's DX5 renderer loaded a single race at Hometown. The Corvette responded to throttle and the road, cars, HUD and mirror rendered. The menus showed intermittent horizontal corruption. 3DMark2000 rendered Helicopter with D3D hardware T&L selected. | With the inbox driver, 3DMark2000 rendered Helicopter at 1024×768×16, Z16, with hardware T&L selected. A ForceWare 71.89 NFS III run and the final 3DMark scores are pending. |
+
+For comparisons, record a separate interval for each workload. Capture the
+display mode set, channel and class binding, DMA object and command submission,
+render target format and pitch, textures and combiner state, and the
+presentation boundary. For NFS III, record the renderer selected in
+`nfs3.ini`, the menu-to-race transition, the first textured frame, and a
+frame after steering or throttle. For Quake III, capture `gfxinfo`, the
+command for the timedemo, the ICD's renderer string, and the final frame
+count and FPS. For 3DMark2000, capture the T&L selection, the first test
+transition, and the final score. Keep driver-command evidence distinct
+from application screenshots and from host renderer activity. A screenshot
+establishes visible behavior. A decoded FIFO trace establishes the submitted
+methods.
+
+## Driver and DirectX matrix
+
+Record the exact runtime reported by DxDiag and the file versions of
+`ddraw.dll`, `d3d8.dll`, and `d3d9.dll` where present. Record the OS service
+pack, display driver version, the application's API or renderer, and the
+host backend independently. On the current images, the installed DirectX
+runtime is 9.0c (`4.09.0000.0904`). The Direct3D 7, 8, and 9 cubes
+exercise three API interfaces through that installed runtime.
+
+| Guest and driver | Installed DirectX | Evidence in this pass |
+| --- | --- | --- |
+| Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, Quake score, NFS III race, 3DMark Helicopter |
+| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone, and the matching `NVDISP.DRV` and `NVCORE.VXD` are on disk. Guest validation is in progress. |
+| Windows 98 SE, Detonator 45.23 | Runtime on a clean downlevel Windows 98 SE snapshot, then DirectX 7 or 8.1 as separate images | Requires a pre-upgrade guest and versioned installation media. |
+| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
+| Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | SetupAPI and driver file evidence, NVIDIA OpenGL ICD and demo frames |
+| Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
+
+The Windows 98 ForceWare package used for the second-driver run is
+`71.84_win9x_english.exe`, SHA-256
+`c0657392fdd4ee41504e35e89f926e3bf174d25662809b7353b135efce588b94`.
+Its INF reports `7.1.8.4`. Microsoft identifies DirectX 8.1 on XP SP1
+and DirectX 9.0c on XP SP2. Record the June 2010 side-by-side libraries
+separately from the OS runtime version.
+[Microsoft's XP runtime versions](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2005/ms05-050)
+· [Microsoft's June 2010 redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
+
+The complete acceptance run for each applicable row covers DirectDraw and
+all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
+Hometown race, a Quake III `four` timedemo result, and a 3DMark2000
+hardware T&L score. Run with tracing once to establish the driver request
+sequence, then repeat performance runs with tracing disabled.
 
 [NVIDIA Detonator 45.23 for Windows 98](https://www.nvidia.com/en-us/drivers/win9x-4523/)
+· [NVIDIA ForceWare 71.84 for Windows 98](https://www.nvidia.cn/Download/driverResults.aspx/12/1000/)
 · [NVIDIA ForceWare 71.89 for Windows XP](https://www.nvidia.com.br/download/driverResults.aspx/1892/br/1000)
 · [Celsius methods](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv10_3d.xml)
 · [Image blit methods](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_blit.xml)
