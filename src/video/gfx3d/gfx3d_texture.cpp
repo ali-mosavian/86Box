@@ -67,9 +67,8 @@ uint32_t ReadPixel(const Memory& mem, uint32_t addr, unsigned int bytes)
 }
 
 /* Texels across a level that wrapping keeps to: the level's size, or for Clamp the extent it holds. */
-unsigned int WrapSize(unsigned int log2_size, uint32_t clamp_size, unsigned int level, Wrap mode)
+unsigned int WrapSize(unsigned int size, uint32_t clamp_size, unsigned int level, Wrap mode)
 {
-    const unsigned int size = 1u << ((log2_size > level) ? log2_size - level : 0u);
     if(mode != Wrap::Clamp || !clamp_size)
         return size;
     const uint32_t extent = clamp_size >> level;
@@ -101,37 +100,60 @@ uint32_t SpreadCoordinate(uint32_t coordinate)
     return (coordinate | (coordinate << 1)) & 0x55555555u;
 }
 
-uint32_t TexelIndex(const Texture& tex, unsigned int level, int u, int v)
+struct TextureLevel
 {
-    if(tex.compact_morton)
+    unsigned int width, height;
+    uint32_t pitch, offset;
+    unsigned int common;
+    bool morton, compact, wide;
+
+    uint32_t Column(int u) const
     {
-        const unsigned width = tex.log2_width - std::min(tex.log2_width, level);
-        const unsigned height = tex.log2_height - std::min(tex.log2_height, level);
-        const unsigned common = std::min(width, height);
-        const unsigned mask = (1u << common) - 1;
-        const unsigned tail = (width > height ? (unsigned)u : (unsigned)v) >> common;
-        return SpreadCoordinate((unsigned)u & mask) | (SpreadCoordinate((unsigned)v & mask) << 1) |
-               (tail << (2 * common));
+        const uint32_t x = (uint32_t)u;
+        if(!morton)
+            return x;
+        if(compact && wide)
+        {
+            const uint32_t mask = (1u << common) - 1u;
+            return SpreadCoordinate(x & mask) | ((x >> common) << (2 * common));
+        }
+        return SpreadCoordinate(x);
     }
-    if(tex.morton_order)
-        return SpreadCoordinate((uint32_t)u) | (SpreadCoordinate((uint32_t)v) << 1);
-    const unsigned int w     = 1u << ((tex.log2_width > level) ? tex.log2_width - level : 0u);
-    const uint32_t     pitch = tex.level_pitch[level] ? tex.level_pitch[level] : w;
-    return (uint32_t)v * pitch + (uint32_t)u;
+
+    uint32_t Row(int v) const
+    {
+        const uint32_t y = (uint32_t)v;
+        if(!morton)
+            return y * pitch;
+        if(compact && !wide)
+        {
+            const uint32_t mask = (1u << common) - 1u;
+            return (SpreadCoordinate(y & mask) << 1) | ((y >> common) << (2 * common));
+        }
+        return SpreadCoordinate(y) << 1;
+    }
+};
+
+TextureLevel GetLevel(const Texture& tex, unsigned int level)
+{
+    const unsigned int lw = tex.log2_width - std::min(tex.log2_width, level);
+    const unsigned int lh = tex.log2_height - std::min(tex.log2_height, level);
+    const unsigned int width = 1u << lw;
+    return {width, 1u << lh, tex.level_pitch[level] ? tex.level_pitch[level] : width,
+            tex.level_offset[level], std::min(lw, lh), tex.morton_order || tex.compact_morton,
+            tex.compact_morton && lw != lh, lw > lh};
 }
 
-/* Raw texel in the texture's own format; coordinates already wrapped. */
-uint32_t FetchRaw(const Memory& mem, const Texture& tex, unsigned int level, int u, int v)
+/* Raw texel in the texture's own format. */
+uint32_t FetchRaw(const Memory& mem, const Texture& tex, uint32_t offset, uint32_t index)
 {
-    const uint32_t index = TexelIndex(tex, level, u, v);
-
     if(tex.format == PixelFormat::CI4)
     {
-        const uint32_t byte = ReadPixel(mem, tex.level_offset[level] + (index >> 1u), 1);
+        const uint32_t byte = ReadPixel(mem, offset + (index >> 1u), 1);
         return (index & 1u) ? (byte >> 4u) : (byte & 0xFu);
     }
     const unsigned int bpp = BytesPerPixel(tex.format);
-    return ReadPixel(mem, tex.level_offset[level] + index * bpp, bpp);
+    return ReadPixel(mem, offset + index * bpp, bpp);
 }
 
 inline int Clamp8(int v)
@@ -148,9 +170,9 @@ uint32_t YuvToArgb(uint32_t a, int y, int u, int v)
 }
 
 /* The 4:2:2 pair of texels holding texel u, as video memory holds it. */
-uint32_t Pair422(const Memory& mem, const Texture& tex, unsigned int level, int u, int v)
+uint32_t Pair422(const Memory& mem, const TextureLevel& layout, int u, uint32_t row)
 {
-    return ReadPixel(mem, tex.level_offset[level] + TexelIndex(tex, level, u & ~1, v) * 2u, 4);
+    return ReadPixel(mem, layout.offset + (layout.Column(u & ~1) + row) * 2u, 4);
 }
 
 /* U in 7:0 and V in 15:8, unsigned. */
@@ -161,47 +183,36 @@ uint32_t Chroma422(const Texture& tex, uint32_t pair)
 }
 
 /* A 4:2:2 texel: an odd one takes the mean of its pair's chroma and that of the pair holding u_next. */
-uint32_t Texel422(const Memory& mem, const Texture& tex, unsigned int level, int u, int u_next, int v)
+uint32_t Texel422(const Memory& mem, const Texture& tex, const TextureLevel& layout, int u, int u_next, uint32_t row)
 {
-    const uint32_t pair = Pair422(mem, tex, level, u, v);
+    const uint32_t pair = Pair422(mem, layout, u, row);
     const int      luma = (int)((pair >> ((tex.format == PixelFormat::YUYV ? 0u : 8u) + 16u * (u & 1u))) & 0xFFu);
     uint32_t       uv   = Chroma422(tex, pair);
     if(u & 1)
     {
-        const uint32_t next = Chroma422(tex, Pair422(mem, tex, level, u_next, v));
+        const uint32_t next = Chroma422(tex, Pair422(mem, layout, u_next, row));
         uv                  = (((uv & 0xFFu) + (next & 0xFFu)) >> 1u) | ((((uv >> 8u) + (next >> 8u)) >> 1u) << 8u);
     }
     return YuvToArgb(0xFFu, luma, (int)(uv & 0xFFu), (int)(uv >> 8u));
 }
 
-uint32_t TexelArgb(const Memory& mem, const Texture& tex, unsigned int level, int u, int u_next, int v, uint32_t raw)
+uint32_t TexelArgb(const Texture& tex, uint32_t raw)
 {
-    switch(tex.format)
-    {
-    case PixelFormat::YUYV:
-    case PixelFormat::UYVY:
-        return Texel422(mem, tex, level, u, u_next, v);
-    case PixelFormat::AYUV8888:
+    if(tex.format == PixelFormat::AYUV8888)
     {
         const uint32_t uv = (raw & 0xFFFFu) ^ (tex.signed_chroma ? 0x8080u : 0u);
         return YuvToArgb(raw >> 24u, (int)((raw >> 16u) & 0xFFu), (int)(uv >> 8u), (int)(uv & 0xFFu));
     }
-    default:
-        return UnpackColor(tex.format, raw, tex.palette);
-    }
-}
-
-inline uint32_t Lerp8(uint32_t a, uint32_t b, uint32_t f /* 0-256 */)
-{
-    return (a * (256u - f) + b * f) >> 8u;
+    return UnpackColor(tex.format, raw, tex.palette);
 }
 
 uint32_t LerpArgb(uint32_t a, uint32_t b, uint32_t f)
 {
-    uint32_t out = 0;
-    for(unsigned int sh = 0; sh < 32; sh += 8)
-        out |= Lerp8((a >> sh) & 0xFFu, (b >> sh) & 0xFFu, f) << sh;
-    return out;
+    // Each weighted sum fits in 16 bits, so interpolate two channels at once.
+    constexpr uint32_t lanes = 0x00ff00ffu;
+    const uint32_t rb = (a & lanes) * (256u - f) + (b & lanes) * f;
+    const uint32_t ag = ((a >> 8) & lanes) * (256u - f) + ((b >> 8) & lanes) * f;
+    return ((rb >> 8) & lanes) | (ag & (lanes << 8));
 }
 
 struct Tap
@@ -210,41 +221,52 @@ struct Tap
     bool     keyed;
 };
 
-Tap FetchWrapped(const Memory& mem, const Texture& tex, unsigned int level, int u, int v)
+Tap FetchTap(const Memory& mem, const Texture& tex, const TextureLevel& layout,
+             unsigned int wrap_width, int x, uint32_t column, uint32_t row)
 {
-    const unsigned int w   = WrapSize(tex.log2_width, tex.clamp_width, level, tex.wrap_s);
-    const unsigned int h   = WrapSize(tex.log2_height, tex.clamp_height, level, tex.wrap_t);
-    const int          x   = WrapCoord(u, w, tex.wrap_s), y = WrapCoord(v, h, tex.wrap_t);
-    const uint32_t     raw = FetchRaw(mem, tex, level, x, y);
-    Tap                tap;
-    tap.keyed = tex.color_key && raw == tex.key;
-    tap.argb  = tap.keyed ? 0u : TexelArgb(mem, tex, level, x, WrapCoord(x + 1, w, tex.wrap_s), y, raw);
-    return tap;
+    const uint32_t raw = FetchRaw(mem, tex, layout.offset, column + row);
+    if(tex.color_key && raw == tex.key)
+        return {0u, true};
+    if(tex.format == PixelFormat::YUYV || tex.format == PixelFormat::UYVY)
+        return {Texel422(mem, tex, layout, x, WrapCoord(x + 1, wrap_width, tex.wrap_s), row), false};
+    return {TexelArgb(tex, raw), false};
+}
+
+Tap FetchWrapped(const Memory& mem, const Texture& tex, const TextureLevel& layout,
+                 unsigned int w, unsigned int h, int u, int v)
+{
+    const int x = WrapCoord(u, w, tex.wrap_s), y = WrapCoord(v, h, tex.wrap_t);
+    return FetchTap(mem, tex, layout, w, x, layout.Column(x), layout.Row(y));
 }
 
 uint32_t SampleLevel(const Memory& mem, const Texture& tex, unsigned int level, float s, float t, Filter filter,
                      bool& keyed)
 {
-    const unsigned int lw = (tex.log2_width > level) ? tex.log2_width - level : 0u;
-    const unsigned int lh = (tex.log2_height > level) ? tex.log2_height - level : 0u;
-    const float        fu = s * (float)(1u << lw) + tex.texel_offset;
-    const float        fv = t * (float)(1u << lh) + tex.texel_offset;
+    const TextureLevel layout = GetLevel(tex, level);
+    const unsigned int w = WrapSize(layout.width, tex.clamp_width, level, tex.wrap_s);
+    const unsigned int h = WrapSize(layout.height, tex.clamp_height, level, tex.wrap_t);
+    const float fu = s * (float)layout.width + tex.texel_offset;
+    const float fv = t * (float)layout.height + tex.texel_offset;
 
     if(filter == Filter::Nearest)
     {
-        const Tap tap = FetchWrapped(mem, tex, level, (int)floorf(fu), (int)floorf(fv));
-        keyed         = tap.keyed;
+        const Tap tap = FetchWrapped(mem, tex, layout, w, h, (int)floorf(fu), (int)floorf(fv));
+        keyed = tap.keyed;
         return tap.argb;
     }
 
-    const float    uu = fu - 0.5f, vv = fv - 0.5f;
-    const int      u0 = (int)floorf(uu), v0 = (int)floorf(vv);
-    const uint32_t fx  = (uint32_t)((uu - (float)u0) * 256.0f);
-    const uint32_t fy  = (uint32_t)((vv - (float)v0) * 256.0f);
-    const Tap      t00 = FetchWrapped(mem, tex, level, u0, v0);
-    const Tap      t10 = FetchWrapped(mem, tex, level, u0 + 1, v0);
-    const Tap      t01 = FetchWrapped(mem, tex, level, u0, v0 + 1);
-    const Tap      t11 = FetchWrapped(mem, tex, level, u0 + 1, v0 + 1);
+    const float uu = fu - 0.5f, vv = fv - 0.5f;
+    const int u0 = (int)floorf(uu), v0 = (int)floorf(vv);
+    const uint32_t fx = (uint32_t)((uu - (float)u0) * 256.0f);
+    const uint32_t fy = (uint32_t)((vv - (float)v0) * 256.0f);
+    const int x0 = WrapCoord(u0, w, tex.wrap_s), x1 = WrapCoord(u0 + 1, w, tex.wrap_s);
+    const uint32_t col0 = layout.Column(x0), col1 = layout.Column(x1);
+    const uint32_t row0 = layout.Row(WrapCoord(v0, h, tex.wrap_t));
+    const uint32_t row1 = layout.Row(WrapCoord(v0 + 1, h, tex.wrap_t));
+    const Tap t00 = FetchTap(mem, tex, layout, w, x0, col0, row0);
+    const Tap t10 = FetchTap(mem, tex, layout, w, x1, col1, row0);
+    const Tap t01 = FetchTap(mem, tex, layout, w, x0, col0, row1);
+    const Tap t11 = FetchTap(mem, tex, layout, w, x1, col1, row1);
     keyed              = t00.keyed && t10.keyed && t01.keyed && t11.keyed;
     return LerpArgb(LerpArgb(t00.argb, t10.argb, fx), LerpArgb(t01.argb, t11.argb, fx), fy);
 }
@@ -356,7 +378,10 @@ uint32_t FetchTexel(const Memory& mem, const Texture& tex, unsigned int level, i
 {
     if(level >= tex.levels)
         level = tex.levels ? tex.levels - 1 : 0;
-    const Tap tap = FetchWrapped(mem, tex, level, u, v);
+    const TextureLevel layout = GetLevel(tex, level);
+    const unsigned int w = WrapSize(layout.width, tex.clamp_width, level, tex.wrap_s);
+    const unsigned int h = WrapSize(layout.height, tex.clamp_height, level, tex.wrap_t);
+    const Tap tap = FetchWrapped(mem, tex, layout, w, h, u, v);
     keyed         = tap.keyed;
     return tap.argb;
 }
