@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")/.."
 
 GLSLC=${GLSLC:-glslc}
-DIR=src/video/gfx3d
+DIR=src/video/gfx3d/shaders
 OUT=$DIR/gfx3d_vk_spv.h
 TT=${TMPDIR:-/tmp}
 VERT=$(mktemp "$TT/gfx3dvert.XXXXXX")
