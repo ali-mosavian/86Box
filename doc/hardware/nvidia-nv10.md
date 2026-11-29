@@ -80,8 +80,19 @@ scanout demand from the available SDR bandwidth when that leaves
 positive bandwidth. PGRAPH STATUS bit 0 at `400700h` stays set
 until the estimated time elapses. NOP-triggered notifications
 and SYNC wait for that deadline. `--pgraph-timing` checks the
-busy interval and the resulting pixels. Engine timing for other
-commands and the physical VRAM arbiter remain open. Quake III programs three
+busy interval and the resulting pixels.
+
+Celsius counts covered fragments before depth and alpha rejection,
+with a peak rate of four fragments per NVPLL cycle. Each fragment
+charges an estimated color write, destination read for blending,
+enabled zeta traffic and one texel per active unit against MPLL
+bandwidth. This is a throughput model. Texture cache behavior and
+filter footprints need measurements on hardware. The serial renderer
+and the worker bands produce the same counts. `--celsius-timing`
+observes busy and idle around one triangle, and `NV10.RasterBatch`
+compares both fragment and byte counts.
+
+Quake III programs three
 PFB tile regions at `100240h`–`10026Ch` for front, back and depth
 surfaces. The eight programmable regions store a 16 KiB-aligned base
 and inclusive limit, with BASE bit 31 enabling the region. A valid
@@ -95,16 +106,6 @@ PFB regions. PGRAPH memory accesses use the graphics regions.
 chunks into VRAM banks and swaps adjacent banks in alternating row
 groups. A region change updates address translation while preserving
 the physical contents of VRAM.
-
-Celsius counts covered fragments before depth and alpha rejection,
-with a peak rate of four fragments per NVPLL cycle. Each fragment
-charges an estimated color write, destination read for blending,
-enabled zeta traffic and one texel per active unit against MPLL
-bandwidth. This is a throughput model. Texture cache behavior and
-filter footprints need measurements on hardware. The serial renderer
-and the worker bands produce the same counts. `--celsius-timing`
-observes busy and idle around one triangle, and `NV10.RasterBatch`
-compares both fragment and byte counts.
 
 `--pfb-tile-address` checks bank and row selection, the inclusive
 limit and writes through BAR1. `--pgraph-tile` checks separate state
@@ -369,12 +370,17 @@ It also initializes native IFC class `8Ah`. The class uses the
 both in order. `--ifc-paired` checks the notifier and the pixels
 before and after the high write.
 
-Some 45.23 Quake III startup runs stop at a class `39h` transfer.
-The offending command requests 32 rows of 64 bytes and the bound
+Some 45.23 startup runs for either game encounter a class `39h` transfer
+that exceeds the source DMA limit. The command requests 32 rows of 64 bytes and the bound
 source object's limit is `003Fh`. The trace shows the driver
 replacing a local read DMA descriptor with a 64-byte write DMA
 descriptor before repeating the trigger. The preceding copy had
 used the same methods with the local descriptor.
+A recognized copy with an out-of-range address completes slot 1
+with status `4000h` (protection fault). The range check precedes any
+writes. `--m2mf-protection` reduces the source limit to one byte,
+requests a two-byte row and checks the notifier and destination.
+[NVIDIA class 39 method definitions](https://linux.googlesource.com/linux/kernel/git/tip/tip/+/refs/heads/x86/apic/drivers/gpu/drm/nouveau/include/nvhw/class/cl0039.h)
 
 45.23 also restores PGRAPH's volatile DMA registers. The input and
 output offsets, line length and row count/format are at
@@ -382,7 +388,13 @@ output offsets, line length and row count/format are at
 and `400760h` on NV4/NV5. These registers share state with class
 `39h` methods. `--m2mf-context` reads back that setup, restores a
 one-row count through MMIO, and checks a single copied row and its
-notifier. The complete Quake III startup retest is still open.
+notifier. On a run that reaches level startup, 45.23 clears a Y16
+depth stripe with a clipped class `4Ah` GDI B rectangle
+(`05F4h`–`05FCh` for clip and fill value, then
+`0600h/0604h` for the rectangle corners). The class `62h`
+surface uses Y16 and the source is the raw word `FFFFh`.
+`--gdi-clear-depth` clears one word and checks the adjacent word
+and the next row.
 [Envytools PGRAPH register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
 
 At Need for Speed III startup, the driver submits a class `5Eh`
@@ -472,6 +484,17 @@ probe checks that the counter continues after the exact write.
 ForceWare then reproduces the NVDISP display-head fault. This also
 reproduces after exposing the AGP capability and larger BAR1 window.
 
+A later 71.84 clone reached the NVIDIA GeForce 256 desktop after
+Windows recovered the display configuration and selected
+640×480 at 16 bpp. A subsequent boot reached Explorer with that
+mode already selected. Logged boot confirmed NVMINI, NVCORE and
+NVDISP, and the device files matched the original 71.84 install.
+This run used DirectX 6.1a. Selecting the Display tab in DxDiag
+submits native IFC class `65h` in DMA channel 1. It programs an
+ARGB8888 source and a Y32 class `62h` target, operation 3 and
+a `1000h` pitch. Each `0400h` word supplies one raw destination
+pixel. `--ifc-y32` checks one four-byte value and its neighbors.
+
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization
                 -> program PTIMER and service first alarm
@@ -479,6 +502,8 @@ reproduces after exposing the AGP capability and larger BAR1 window.
                 -> poll DMA_CTL.VALID, then wait for CACHE1 idle
                 -> pulse PMC PFIFO/PTIMER enable and wait on TIME_LOW
                 -> resume device setup and initialize the Windows display
+                -> select a valid 16-bit display mode
+                -> DxDiag display enumeration submits class 65h IFC
 ```
 
 NV5 and NV10 can fetch pushbuffers directly from VRAM, in addition

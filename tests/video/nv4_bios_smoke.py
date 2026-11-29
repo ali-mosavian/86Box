@@ -184,6 +184,7 @@ def main():
     probes.add_argument("--cpu-upload-rop", action="store_true", help="Run a class 61 upload using ROP 88")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
     probes.add_argument("--native-ifc", action="store_true", help="Run a pitched RGB565 class 65 upload")
+    probes.add_argument("--ifc-y32", action="store_true", help="Copy one packed ARGB word into a raw Y32 surface")
     probes.add_argument("--ifc-paired", action="store_true", help="Run a paired RGB565 class 8A upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
@@ -193,6 +194,7 @@ def main():
     probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
+    probes.add_argument("--gdi-clear-depth", action="store_true", help="Copy a raw Y16 word through the NV10 GDI B clip")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
     probes.add_argument("--gdi-clear-32", action="store_true", help="Run a pitched XRGB8888 class 4A clear")
@@ -270,6 +272,7 @@ def main():
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
     probes.add_argument("--notify-timestamp", action="store_true", help="Check the timestamp in a PGRAPH notifier")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
+    probes.add_argument("--m2mf-protection", action="store_true", help="Check the NV10 copy notifier after a DMA range fault")
     probes.add_argument("--m2mf-copy", action="store_true", help="Run the class 39 pitched copy regression")
     probes.add_argument("--m2mf-context", action="store_true", help="Restore the class 39 row count via its DMA register")
     probes.add_argument("--m2mf-bind", action="store_true", help="Run the class 39 DMA binding regression")
@@ -310,6 +313,10 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    if args.gdi_clear_depth and args.board != "nv10":
+        parser.error("--gdi-clear-depth requires --nv10")
+    if args.m2mf_protection and args.board != "nv10":
+        parser.error("--m2mf-protection requires --nv10")
     if args.pgraph_timing and args.board != "nv10":
         parser.error("--pgraph-timing requires --nv10")
     y32_rop_probe = args.fill_y32_rop or args.fill_y32_pattern_rop
@@ -337,7 +344,7 @@ def main():
         parser.error("--cache-pull-engine requires --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
-    if (args.native_ifc or args.ifc_paired) and args.board != "nv10":
+    if (args.native_ifc or args.ifc_paired or args.ifc_y32) and args.board != "nv10":
         parser.error("native IFC probes require --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
         parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
@@ -396,12 +403,14 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
             if args.indexed_upload_4:
                 defines.append("-DTEST_INDEX4=1")
-        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired:
+        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc or args.ifc_paired or args.ifc_y32:
             defines = ["-DTEST_CPU_UPLOAD=1"]
             if args.cpu_upload_rop:
                 defines.append("-DTEST_CPU_UPLOAD_ROP=1")
-            elif args.native_ifc or args.ifc_paired:
+            elif args.native_ifc or args.ifc_paired or args.ifc_y32:
                 defines.append(f"-DTEST_NATIVE_IFC={0x8a if args.ifc_paired else 0x65}")
+                if args.ifc_y32:
+                    defines.append("-DTEST_IFC_Y32=1")
         elif args.color_pattern:
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
@@ -424,8 +433,10 @@ def main():
             defines = ["-DTEST_NV10_LINE_SURFACE=1"]
             if args.solid_triangle_setup:
                 defines.append("-DTEST_NV10_TRI_SETUP=1")
-        elif args.clipped_rect:
+        elif args.clipped_rect or args.gdi_clear_depth:
             defines = ["-DTEST_CLIPPED_RECT=1"]
+            if args.gdi_clear_depth:
+                defines.append("-DTEST_GDI_CLEAR_DEPTH=1")
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
         elif args.pgraph_timing:
@@ -592,12 +603,14 @@ def main():
                 defines.append("-DTEST_NOTIFY_TIMESTAMP=1")
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
-        elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context:
+        elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
             defines = ["-DTEST_M2MF_BIND=1"]
-            if args.m2mf_copy or args.m2mf_context:
+            if args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
                 defines.append("-DTEST_M2MF_COPY=1")
             if args.m2mf_context:
                 defines.append("-DTEST_M2MF_CONTEXT=1")
+            if args.m2mf_protection:
+                defines.append("-DTEST_M2MF_PROTECTION=1")
         elif args.graph_context or args.surface2d:
             defines = ["-DTEST_GRAPH_CONTEXT=1"]
             if args.surface2d:
@@ -766,6 +779,8 @@ fdd_02_type = none
             print("PASS: class 61 implements the same source AND destination ROP as GDI")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.ifc_y32:
+            print("PASS: class 65 uploads one packed ARGB word into Y32 and preserves adjacent pixels")
         elif args.native_ifc:
             print("PASS: class 65 binds a notifier and uses the shared packed RGB565 upload path")
         elif args.ifc_paired:
@@ -788,6 +803,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI E applies the two-color mask to the destination")
         elif args.gdi_mono:
             print("PASS: class 4A GDI C expands CGA6 bits and preserves transparent pixels")
+        elif args.gdi_clear_depth:
+            print("PASS: NV10 GDI B clears one raw depth word through the clip and preserves its neighbors")
         elif args.clipped_rect:
             print("PASS: class 4A GDI B fill preserves pixels outside the object clip")
         elif args.solid_rect:
@@ -954,6 +971,8 @@ fdd_02_type = none
             print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:
             print("PASS: class 19 binds its notifier and programs clip bounds")
+        elif args.m2mf_protection:
+            print("PASS: an out-of-range NV10 copy retires with the protection status and preserves its destination")
         elif args.m2mf_copy:
             print("PASS: class 39 transfers pitched VRAM rows and completes buffer notifier slot 1")
         elif args.m2mf_context:
