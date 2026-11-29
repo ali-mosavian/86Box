@@ -3994,6 +3994,7 @@ banshee_init_common(const device_t *info, const char *fn, const int has_sgram,
     banshee->voodoo->texture_mask = banshee->svga.vram_mask;
     banshee->voodoo->cmd_status   = (1 << 28);
     banshee->voodoo->cmd_status_2 = (1 << 28);
+    banshee->voodoo->gfx3d        = voodoo_gfx3d_open_host(banshee->voodoo);
     voodoo_generate_filter_v1(banshee->voodoo);
 
     banshee->vidSerialParallelPort = VIDSERIAL_DDC_DCK_W | VIDSERIAL_DDC_DDA_W |
@@ -4395,6 +4396,17 @@ static const device_config_t voodoo_sgram_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4529,6 +4541,17 @@ static const device_config_t voodoo_banshee_pci_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4663,6 +4686,17 @@ static const device_config_t voodoo_banshee_agp_config[] = {
         .bios           = { { 0 } }
     },
     #endif
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4740,6 +4774,17 @@ static const device_config_t voodoo_nomem_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
 };
 
@@ -4889,6 +4934,17 @@ static const device_config_t voodoo_3_3500_agp_config[] = {
             { .description = "Philips SAA7114", .value = 1 },
             { .description = "" }
         }
+    },
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
     },
     { .name = "", .description = "", .type = CONFIG_END }
 };

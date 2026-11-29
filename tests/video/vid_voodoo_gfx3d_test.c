@@ -91,6 +91,28 @@ voodoo_create(void)
     return voodoo;
 }
 
+/* A render worker that draws a queued triangle gives up its texture cache entries, through either renderer, or the
+   cache fills with entries in use and voodoo_use_texture() waits for them forever. */
+static void
+check_queued_releases_textures(voodoo_t *voodoo, voodoo_gfx3d_t *g, voodoo_params_t *params)
+{
+    for (int with_gfx3d = 0; with_gfx3d < 2; with_gfx3d++) {
+        voodoo->gfx3d = with_gfx3d ? g : NULL;
+        for (int tmu = 0; tmu < 2; tmu++) {
+            params->tex_entry[tmu]                      = 1;
+            voodoo->texture_cache[tmu][1].refcount      = 1;
+            voodoo->texture_cache[tmu][1].refcount_r[0] = 0;
+        }
+        voodoo_render_queued(voodoo, params, 0);
+        for (int tmu = 0; tmu < 2; tmu++)
+            if (voodoo->texture_cache[tmu][1].refcount_r[0] != 1) {
+                fprintf(stderr, "queued %s: TMU%d's texture still in use\n", with_gfx3d ? "gfx3d" : "voodoo", tmu);
+                failures++;
+            }
+    }
+    voodoo->gfx3d = NULL;
+}
+
 /* A triangle from integer pixel positions, its colour and depth iterated in X and Y. */
 static void
 params_triangle(voodoo_params_t *params)
@@ -244,6 +266,9 @@ main(void)
     reference              = malloc(FB_SIZE);
     voodoo->use_recompiler = 0;
     voodoo_lod_table_init();
+
+    params_triangle(&params);
+    check_queued_releases_textures(voodoo, g, &params);
 
     params_triangle(&params);
     check(voodoo, g, "iterated", &params);

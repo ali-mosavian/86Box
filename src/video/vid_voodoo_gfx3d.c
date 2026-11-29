@@ -53,6 +53,7 @@
 
 struct voodoo_gfx3d_t {
     gfx3d_renderer_t *renderer;
+    mutex_t          *lock; /* the render thread draws while the FIFO and CPU threads hand pixels over */
     gfx3d_memory_t    fb;
     gfx3d_memory_t    textures[2][TEX_CACHE_MAX]; /* the texture cache entries */
 };
@@ -652,7 +653,9 @@ voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
     vertex_of(&vs, params->vertexAx, params->vertexAy, &v[0]);
     vertex_of(&vs, params->vertexBx, params->vertexBy, &v[1]);
     vertex_of(&vs, params->vertexCx, params->vertexCy, &v[2]);
+    thread_wait_mutex(g->lock);
     gfx3d_draw(g->renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    thread_release_mutex(g->lock);
 }
 
 /* Fills a rectangle of 16-bit pixels, through the renderer when it takes the fill. */
@@ -669,11 +672,13 @@ fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, i
     f.right  = right;
     f.bottom = bottom;
     f.value  = value;
-    if (gfx3d_fill(g->renderer, &f))
-        return;
-    gfx3d_synchronize(g->renderer);
-    gfx3d_fill_memory(&g->fb, &f);
-    gfx3d_cpu_written(g->renderer, 0, g->fb.size);
+    thread_wait_mutex(g->lock);
+    if (!gfx3d_fill(g->renderer, &f)) {
+        gfx3d_synchronize(g->renderer);
+        gfx3d_fill_memory(&g->fb, &f);
+        gfx3d_cpu_written(g->renderer, 0, g->fb.size);
+    }
+    thread_release_mutex(g->lock);
 }
 
 /* As voodoo_fastfill() addresses the buffers: by the layout in force, not the triangle's. */
@@ -708,7 +713,9 @@ voodoo_gfx3d_synchronize_buffer(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint3
 {
     const uint32_t rows = voodoo->col_tiled ? (uint32_t) ((voodoo->v_disp + 31) >> 5) : (uint32_t) voodoo->v_disp;
 
+    thread_wait_mutex(g->lock);
     gfx3d_synchronize_range(g->renderer, offset, rows * (uint32_t) voodoo->row_width);
+    thread_release_mutex(g->lock);
 }
 
 voodoo_gfx3d_t *
@@ -730,6 +737,23 @@ voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend)
         free(g);
         return NULL;
     }
+    g->lock = thread_create_mutex();
+    return g;
+}
+
+voodoo_gfx3d_t *
+voodoo_gfx3d_open_host(voodoo_t *voodoo)
+{
+    voodoo_gfx3d_t *g;
+
+    if (!voodoo->gpu_renderer)
+        return NULL;
+    g = voodoo_gfx3d_open(voodoo, "auto");
+    if (g && (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_SOFTWARE)) {
+        voodoo_gfx3d_close(g);
+        g = NULL;
+    }
+    pclog("Voodoo: triangles drawn %s\n", g ? "on the host GPU" : "here, no host GPU starting");
     return g;
 }
 
@@ -739,13 +763,14 @@ voodoo_gfx3d_close(voodoo_gfx3d_t *g)
     if (!g)
         return;
     gfx3d_renderer_close(g->renderer);
+    thread_close_mutex(g->lock);
     free(g);
 }
 
 const char *
 voodoo_gfx3d_backend(const voodoo_gfx3d_t *g)
 {
-    return (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_VULKAN) ? "vulkan" : "software";
+    return gfx3d_backend_name(gfx3d_renderer_backend(g->renderer));
 }
 
 struct gfx3d_renderer_t *
@@ -757,11 +782,24 @@ voodoo_gfx3d_renderer(voodoo_gfx3d_t *g)
 void
 voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g)
 {
+    thread_wait_mutex(g->lock);
     gfx3d_synchronize(g->renderer);
+    thread_release_mutex(g->lock);
 }
 
 void
 voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
 {
+    thread_wait_mutex(g->lock);
     gfx3d_cpu_written(g->renderer, offset, size);
+    thread_release_mutex(g->lock);
+}
+
+void
+voodoo_gfx3d_hand_over(voodoo_gfx3d_t *g)
+{
+    thread_wait_mutex(g->lock);
+    gfx3d_synchronize(g->renderer);
+    gfx3d_cpu_written(g->renderer, 0, g->fb.size);
+    thread_release_mutex(g->lock);
 }

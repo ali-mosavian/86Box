@@ -112,6 +112,11 @@ voodoo_use_texture(UNUSED(voodoo_t *voodoo), UNUSED(voodoo_params_t *params), UN
 }
 
 void
+voodoo_gfx3d_triangle(UNUSED(voodoo_gfx3d_t *g), UNUSED(const voodoo_t *voodoo), UNUSED(const voodoo_params_t *params))
+{
+}
+
+void
 fatal(const char *fmt, ...)
 {
     va_list ap;

@@ -598,8 +598,13 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             voodoo->fbiPixelsOut  = 0;
             break;
         case SST_fastfillCMD:
-            voodoo_wait_for_render_thread_idle(voodoo);
-            voodoo_fastfill(voodoo, &voodoo->params);
+            if (voodoo->gfx3d) {
+                voodoo_wait_for_render_threads(voodoo);
+                voodoo_gfx3d_fastfill(voodoo->gfx3d, voodoo, &voodoo->params);
+            } else {
+                voodoo_wait_for_render_thread_idle(voodoo);
+                voodoo_fastfill(voodoo, &voodoo->params);
+            }
             voodoo->cmd_read++;
             break;
 

@@ -1679,9 +1679,6 @@ next_line:
         state->xstart += state->dx1;
         state->xend += state->dx2;
     }
-
-    voodoo->texture_cache[0][params->tex_entry[0]].refcount_r[odd_even]++;
-    voodoo->texture_cache[1][params->tex_entry[1]].refcount_r[odd_even]++;
 }
 
 void
@@ -1815,6 +1812,18 @@ voodoo_render_log("voodoo_triangle %i %i %i : vA %f, %f  vB %f, %f  vC %f, %f f 
     voodoo_half_triangle(voodoo, params, &state, vertexAy_adjusted, vertexCy_adjusted, odd_even);
 }
 
+/* Draws a triangle a render worker took off its queue, then gives up the worker's hold on its textures. */
+static void
+voodoo_render_queued(voodoo_t *voodoo, voodoo_params_t *params, int odd_even)
+{
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_triangle(voodoo->gfx3d, voodoo, params);
+    else
+        voodoo_triangle(voodoo, params, odd_even);
+    voodoo->texture_cache[0][params->tex_entry[0]].refcount_r[odd_even]++;
+    voodoo->texture_cache[1][params->tex_entry[1]].refcount_r[odd_even]++;
+}
+
 static void
 render_thread(void *param, int odd_even)
 {
@@ -1834,7 +1843,7 @@ render_thread(void *param, int odd_even)
             uint64_t         end_time;
             voodoo_params_t *params = &voodoo->params_buffer[PARAMS_READ_IDX(voodoo, odd_even) & PARAM_MASK];
 
-            voodoo_triangle(voodoo, params, odd_even);
+            voodoo_render_queued(voodoo, params, odd_even);
 
             PARAMS_READ_IDX(voodoo, odd_even)++;
 
