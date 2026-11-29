@@ -92,7 +92,7 @@
  *   x27     = STATE_x2 (loop bound, callee-saved)
  *   x28     = STATE_x  (pixel x coord, callee-saved)
  *   x29     = frame pointer        (saved/restored)
- *   x30     = link register        (saved/restored)
+ *   x30     = x_tiled              (saved/restored; the block makes no calls)
  *
  * NEON (in generated code):
  *   v0-v5,v7 = scratch (caller-saved)
@@ -2254,16 +2254,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * (each tile has 32 scanlines).
      * ================================================================== */
     if (params->col_tiled || params->aux_tiled) {
-        /* MOV w4, w28 -- cached STATE_x */
-        addlong(ARM64_MOV_REG(4, 28));
-        /* AND w5, w4, #63 */
-        addlong(ARM64_AND_MASK(5, 4, 6));
-        /* LSR w6, w4, #6 */
-        addlong(ARM64_LSR_IMM(6, 4, 6));
-        /* ADD w5, w5, w6, LSL #11 */
-        addlong(ARM64_ADD_REG_LSL(5, 5, 6, 11));
-        /* STR w5, [x0, #STATE_x_tiled] */
-        addlong(ARM64_STR_W(5, 0, STATE_x_tiled));
+        addlong(ARM64_AND_MASK(30, 28, 6));        /* w30 = x & 63 */
+        addlong(ARM64_LSR_IMM(6, 28, 6));          /* w6 = x >> 6 */
+        addlong(ARM64_ADD_REG_LSL(30, 30, 6, 11)); /* w30 += w6 << 11 */
     }
 
     /* ====================================================================
@@ -2470,8 +2463,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     if ((params->fbzMode & FBZ_DEPTH_ENABLE) && (depthop != DEPTHOP_ALWAYS) && (depthop != DEPTHOP_NEVER)) {
         /* Load x index (tiled or regular) */
         if (params->aux_tiled) {
-            /* LDR w4, [x0, #STATE_x_tiled] */
-            addlong(ARM64_LDR_W(4, 0, STATE_x_tiled));
+            addlong(ARM64_MOV_REG(4, 30)); /* x_tiled */
         } else {
             /* MOV w4, w28 -- cached STATE_x */
             addlong(ARM64_MOV_REG(4, 28));
@@ -3716,7 +3708,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         if (params->fbzMode & FBZ_ALPHA_ENABLE) {
             /* Load x coordinate for aux buffer (tiled or linear) */
             if (params->aux_tiled)
-                addlong(ARM64_LDR_W(5, 0, STATE_x_tiled));
+                addlong(ARM64_MOV_REG(5, 30));
             else
                 addlong(ARM64_MOV_REG(5, 28));  /* cached STATE_x */
             /* LDRH w5, [x9, x5, LSL #1] -- load 16-bit aux value */
@@ -3731,7 +3723,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         /* Load dest RGB from framebuffer */
         /* Load x coordinate (tiled or linear) */
         if (params->col_tiled)
-            addlong(ARM64_LDR_W(4, 0, STATE_x_tiled));
+            addlong(ARM64_MOV_REG(4, 30));
         else
             addlong(ARM64_MOV_REG(4, 28));  /* cached STATE_x */
 
@@ -3987,7 +3979,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * ================================================================ */
     if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) {
         if (params->aux_tiled)
-            addlong(ARM64_LDR_W(4, 0, STATE_x_tiled));
+            addlong(ARM64_MOV_REG(4, 30));
         else
             addlong(ARM64_MOV_REG(4, 28));  /* cached STATE_x */
         /* STRH w12, [x9, x4, LSL #1] -- store alpha/depth to aux buffer */
@@ -4023,7 +4015,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
     /* Load x coordinate for framebuffer write */
     if (params->col_tiled)
-        addlong(ARM64_LDR_W(14, 0, STATE_x_tiled));
+        addlong(ARM64_MOV_REG(14, 30));
     else
         addlong(ARM64_MOV_REG(14, 28));  /* cached STATE_x */
 
@@ -4178,7 +4170,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)
         && !(params->fbzMode & FBZ_ALPHA_ENABLE)) {
         if (params->aux_tiled)
-            addlong(ARM64_LDR_W(4, 0, STATE_x_tiled));
+            addlong(ARM64_MOV_REG(4, 30));
         else
             addlong(ARM64_MOV_REG(4, 28));  /* cached STATE_x */
         /* Load new_depth */
