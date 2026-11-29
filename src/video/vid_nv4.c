@@ -723,6 +723,10 @@ static void
 nv4_graph_complete_notify(nv4_t *d, const nv4_notifier_t *notifier)
 {
     nv4_graph_t *graph = &d->graph;
+    if (!notifier->target && d->raster_gpu_defer) {
+        for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
+            nv10_raster_gpu_synchronize(d->raster_gpu, notifier->address[i], 1);
+    }
     nv4_graph_store_notifier(d, notifier, 0);
     if (!notifier->target && d->raster_gpu_defer)
         nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
@@ -2894,19 +2898,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             !nv4_graph_notifier_address(d, graph->context[1][subchannel] >> 16, 0, &notifier))
             return 0;
     }
-    const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & NV4_NOTIFY_ARMED));
+    const int notify_method = method == 0x104 || method == 0x100;
     const unsigned bound_class = graph->context[0][subchannel] & 0xff;
     const int array_read = bound_class == 0x56 && method >= 0xe00 && method < 0x1600;
     if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || bound_class != 0x56 || array_read)) {
-        if (!complete_notify && !notify_only)
+        if (!complete_notify && !notify_method)
             nv10_graph_flush_raster(d);
         const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
         const int bind = method == 0;
-        // Notify arms a later write. Nop only publishes VRAM when it retires that notification.
+        // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
         const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
-        const int gpu_safe = bind || notify_only || clip_state || gpu_fill || bound_class == 0x42 ||
+        const int gpu_safe = bind || notify_method || clip_state || gpu_fill || bound_class == 0x42 ||
                              bound_class == 0x62 || bound_class == 0x5f;
-        if (complete_notify || !d->raster_gpu_defer || !gpu_safe) {
+        if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
         }
@@ -3041,7 +3045,6 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     if (complete_notify && !graph->intr) {
         nv10_graph_flush_raster(d);
-        nv10_raster_gpu_flush(d->raster_gpu);
         if (timer_is_enabled(&d->graph_event)) {
             graph->deferred_notifier = notifier;
             graph->notify_deferred = 1;
