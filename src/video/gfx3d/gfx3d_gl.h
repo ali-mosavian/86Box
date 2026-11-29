@@ -18,6 +18,8 @@
 #ifdef __APPLE__
 #    define GL_SILENCE_DEPRECATION
 #    include <OpenGL/gl3.h>
+#elif defined(__linux__)
+#    include <GL/glcorearb.h>
 #endif
 
 #ifndef APIENTRY

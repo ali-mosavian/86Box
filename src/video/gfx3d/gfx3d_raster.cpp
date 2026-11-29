@@ -41,7 +41,16 @@ void FillMemory(const Memory& mem, const Fill& fill)
     for(size_t i = 0; i < row_bytes; i++)
         row[i] = (uint8_t)(fill.value >> (8 * (i % fill.bytes)));
     for(int y = fill.top; y < fill.bottom; y++)
-        memcpy(mem.base + fill.offset + (size_t)y * fill.pitch + (size_t)fill.left * fill.bytes, row.data(), row_bytes);
+    {
+        const uint64_t begin = fill.offset + (uint64_t)y * fill.pitch + (uint64_t)fill.left * fill.bytes;
+        const uint64_t end   = std::min<uint64_t>(begin + row_bytes, mem.size);
+        if(begin < end)
+            ForEachMemorySpan(mem, begin, end, [&](uint8_t* backing, uint32_t offset, uint32_t count)
+            {
+                memcpy(backing, row.data() + offset, count);
+                return true;
+            });
+    }
 }
 
 bool TextureHasAlpha(PixelFormat format)
@@ -384,7 +393,7 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
         uint32_t          color = ((uint32_t)Clamp255(c.a) << 24u) | ((uint32_t)Clamp255(c.r) << 16u) |
                          ((uint32_t)Clamp255(c.g) << 8u) | (uint32_t)Clamp255(c.b);
 
-        if(st.fragment_combiner)
+        if(st.register_combiner.enabled)
         {
             bool keyed = false;
             const uint32_t tex0 = st.textured ? SampleSpanTexture(mem, st, p, dx, dy, false, keyed) : 0;
@@ -392,7 +401,7 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
             const uint32_t secondary = (uint32_t(Clamp255(c.sr)) << 16) |
                                        (uint32_t(Clamp255(c.sg)) << 8) | uint32_t(Clamp255(c.sb));
             const uint32_t fog = (uint32_t(Clamp255(p.fog * 255)) << 24) | (st.fog_color & 0xffffff);
-            color = st.fragment_combiner(st.fragment_combiner_state, color, secondary, fog, tex0, tex1);
+            color = EvaluateRegisterCombiner(st.register_combiner, color, secondary, fog, tex0, tex1);
         }
         else if(st.texture_combiner)
         {

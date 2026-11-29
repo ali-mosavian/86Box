@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-#include "../../src/video/gfx3d/gfx3d.h"
+#include "../../src/video/gfx3d/gfx3d_internal.h"
 
 using namespace Gfx3D;
 
@@ -133,6 +133,88 @@ test_range_sync_retains_unrelated_depth(Renderer &gpu, Canvas &gl)
 
     gpu.synchronize();
     assert(gl.vram == cpu.vram);
+}
+
+void
+test_full_depth_stencil_fill_avoids_readback(Renderer &gpu, Canvas &gl)
+{
+    constexpr uint32_t value = 0xabffffff;
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.depth_write = true;
+    st.depth_bits = 24;
+    st.depth_offset = 0x20000;
+    st.depth_pitch = kPitch;
+    DrawBoth(gpu, cpu, st, 90, 0.5f);
+
+    const Fill fill{ st.depth_offset, st.depth_pitch, 4, 0, 0, 1, 1, value };
+    const Transfers before = gpu.transfers();
+    assert(gpu.fill(fill));
+    FillMemory(cpu.mem, fill);
+    assert(gpu.synchronize(st.depth_offset, 4));
+    assert(gpu.transfers().read_back == before.read_back);
+    assert(ReadMem(gl.mem, st.depth_offset, 4) == value);
+
+    st.depth_test = true;
+    st.depth_func = Compare::Less;
+    DrawBoth(gpu, cpu, st, 150, 0.75f);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_sync_ignores_pitch_padding(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = 1;
+    st.clip_bottom = 2;
+    DrawBoth(gpu, cpu, st, 90);
+
+    const Transfers before = gpu.transfers();
+    assert(gpu.synchronize(4, kPitch - 4));
+    assert(gpu.transfers().read_back == before.read_back);
+    gpu.synchronize(kPitch, 4);
+    assert(gpu.transfers().read_back - before.read_back == 8);
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_copy_rounds_blended_rgb565_before_the_next_draw(Renderer &gpu, Canvas &gl)
+{
+    constexpr uint32_t destination = 0x10000;
+    Canvas cpu;
+    State st = Target();
+    st.color_format = PixelFormat::RGB565;
+    st.color_pitch = kWidth * 2;
+    st.clip_right = st.clip_bottom = 1;
+    st.blend = true;
+    DrawBoth(gpu, cpu, st, 164);
+    WriteMem(gl.mem, destination + 2, 2, 0x07e0, 0xffff);
+
+    const Transfers before = gpu.transfers();
+    assert(gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
+    assert(gpu.transfers().read_back == before.read_back);
+    assert(gpu.synchronize(destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == 0xa000);
+    assert(gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
+    WriteMem(cpu.mem, destination, 2, ReadMem(cpu.mem, 0, 2), 0xffff);
+    st.color_offset = destination;
+    st.blend_dst = BlendFactor::One;
+    DrawBoth(gpu, cpu, st, 3);
+
+    assert(gpu.synchronize(destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == ReadMem(cpu.mem, destination, 2));
+    assert(ReadMem(gl.mem, destination, 2) == 0xa800);
+    assert(ReadMem(gl.mem, destination + 2, 2) == 0x07e0);
+    assert(ReadMem(gl.mem, 0, 2) == 0);
+
+    gpu.synchronize();
+    st.color_offset = 0;
+    st.color_write_mask = 0x00ff;
+    DrawBoth(gpu, cpu, st, 3);
+    assert(!gpu.copySurface({ 0, destination, st.color_pitch, st.color_pitch, 2, 1, 1 }));
 }
 
 void
@@ -327,11 +409,132 @@ test_source_color_follows_alpha_comparison(Renderer &gpu, Canvas &gl)
     assert(gl.vram == cpu.vram);
 }
 
+void
+test_register_combiner_uses_two_textures(Renderer &gpu, Canvas &gl)
+{
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.textured = st.second_textured = true;
+    st.texture.format = st.second_texture.format = PixelFormat::ARGB8888;
+    st.texture.level_offset[0] = 0x8000;
+    st.second_texture.level_offset[0] = 0x9000;
+    st.register_combiner.enabled = true;
+    st.register_combiner.input_color[0] = 0x08090000; /* texture 0 × texture 1 */
+    st.register_combiner.output_color[0] = 0xc0;      /* AB -> spare 0 */
+    st.register_combiner.output_color[1] = 1u << 28;
+    st.register_combiner.final[0] = 0x0c;            /* D = spare 0 */
+    st.register_combiner.final[1] = 0x1900;          /* alpha = texture 1 alpha */
+    for (Canvas *canvas : { &gl, &cpu }) {
+        WriteMem(canvas->mem, 0x8000, 4, 0xff408020, ~0u);
+        WriteMem(canvas->mem, 0x9000, 4, 0x8060ff80, ~0u);
+    }
+    DrawBoth(gpu, cpu, st, 0);
+    assert(gpu.deferred());
+    assert(gpu.transfers().texture_uploads == 2);
+    gpu.synchronize();
+    assert(ReadMem(gl.mem, 0, 4) == 0x80188010);
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_fill_across_remapped_blocks()
+{
+    uint8_t bytes[16] = {};
+    const uint32_t blocks[] = { 8, 0 };
+    const Memory memory{ bytes, sizeof(bytes), blocks, 3 };
+    FillMemory(memory, Fill{ 6, 4, 2, 0, 0, 2, 1, 0x1234 });
+    assert(bytes[14] == 0x34 && bytes[15] == 0x12);
+    assert(bytes[0] == 0x34 && bytes[1] == 0x12);
+    assert(bytes[2] == 0 && bytes[13] == 0);
+}
+
+void
+test_mapped_vram_texture_refresh()
+{
+    Canvas gl, cpu;
+    constexpr unsigned shift = 12;
+    std::vector<uint32_t> blocks(gl.mem.size >> shift);
+    for (unsigned block = 0; block < blocks.size(); ++block)
+        blocks[block] = block << shift;
+    std::swap(blocks[0], blocks[1]);
+    std::swap(blocks[8], blocks[9]);
+    for (Canvas *canvas : { &gl, &cpu }) {
+        canvas->mem.address_blocks = blocks.data();
+        canvas->mem.address_shift = shift;
+        WriteMem(canvas->mem, 0x8000, 4, 0xff123456, ~0u);
+    }
+
+    auto gpu = OpenGL(gl);
+    if (!gpu)
+        return;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.textured = true;
+    st.texture_function = TextureFunction::Replace;
+    st.texture.format = PixelFormat::ARGB8888;
+    st.texture.level_offset[0] = 0x8000;
+    DrawBoth(*gpu, cpu, st, 0);
+    gpu->synchronize();
+    assert(gl.vram == cpu.vram);
+    for (Canvas *canvas : { &gl, &cpu })
+        WriteMem(canvas->mem, 0x8000, 4, 0xffaabbcc, ~0u);
+    DrawBoth(*gpu, cpu, st, 0);
+    gpu->synchronize();
+    assert(ReadMem(gl.mem, 0, 4) == 0xffaabbcc);
+    assert(gl.vram == cpu.vram);
+}
+
+void
+test_mapped_surface_readback()
+{
+    constexpr unsigned shift = 12;
+    constexpr uint32_t boundary = 0x2000;
+    constexpr uint32_t stencil = 0xab000000;
+    for (uint32_t offset : { boundary - 4, boundary - 2 }) {
+        const uint32_t color = offset + boundary;
+        Canvas gl, cpu;
+        std::vector<uint32_t> blocks(gl.mem.size >> shift);
+        for (unsigned block = 0; block < blocks.size(); ++block)
+            blocks[block] = block << shift;
+        std::swap(blocks[1], blocks[2]);
+        std::swap(blocks[3], blocks[4]);
+        for (Canvas *canvas : { &gl, &cpu }) {
+            canvas->mem.address_blocks = blocks.data();
+            canvas->mem.address_shift = shift;
+            WriteMem(canvas->mem, offset, 4, stencil, ~0u);
+            WriteMem(canvas->mem, offset + 4, 4, stencil, ~0u);
+            WriteMem(canvas->mem, color, 4, 0xff001122, ~0u);
+            WriteMem(canvas->mem, color + 4, 4, 0xff001122, ~0u);
+        }
+
+        auto gpu = OpenGL(gl);
+        if (!gpu)
+            return;
+        State st = Target(color);
+        st.clip_right = 2;
+        st.clip_bottom = 1;
+        st.color_write_mask = 0x00ff0000;
+        st.depth_write = true;
+        st.depth_bits = 24;
+        st.depth_offset = offset;
+        st.depth_pitch = kPitch;
+        DrawBoth(*gpu, cpu, st, 90, 0.5f);
+        gpu->synchronize();
+        assert(ReadMem(gl.mem, offset, 4) == (stencil | 0x7fffff));
+        assert(ReadMem(gl.mem, offset + 4, 4) == (stencil | 0x7fffff));
+        assert(ReadMem(gl.mem, color, 4) == 0xff5a1122);
+        assert(ReadMem(gl.mem, color + 4, 4) == 0xff5a1122);
+        assert(gl.vram == cpu.vram);
+    }
+}
+
 } // namespace
 
 int
 main(void)
 {
+    test_fill_across_remapped_blocks();
     const struct {
         const char *name;
         void (*run)(Renderer &gpu, Canvas &gl);
@@ -339,6 +542,9 @@ main(void)
         { "fill_over_drawing_reads_nothing_back", test_fill_over_drawing_reads_nothing_back },
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "range_sync_retains_unrelated_depth", test_range_sync_retains_unrelated_depth },
+        { "full_depth_stencil_fill_avoids_readback", test_full_depth_stencil_fill_avoids_readback },
+        { "sync_ignores_pitch_padding", test_sync_ignores_pitch_padding },
+        { "copy_rounds_blended_rgb565_before_the_next_draw", test_copy_rounds_blended_rgb565_before_the_next_draw },
         { "cpu_write_invalidates_overlapping_vram_texture", test_cpu_write_invalidates_overlapping_vram_texture },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
         { "fill_of_one_of_two_copies_reaches_it", test_fill_of_one_of_two_copies_reaches_it },
@@ -347,6 +553,7 @@ main(void)
         { "external_texture_can_change_between_draws", test_external_texture_can_change_between_draws },
         { "external_textures_keep_distinct_cache_entries", test_external_textures_keep_distinct_cache_entries },
         { "source_color_follows_alpha_comparison", test_source_color_follows_alpha_comparison },
+        { "register_combiner_uses_two_textures", test_register_combiner_uses_two_textures },
     };
     for (const auto &t : tests) {
         Canvas                    gl;
@@ -358,6 +565,10 @@ main(void)
         t.run(*gpu, gl);
         printf("%s: ok\n", t.name);
     }
+    test_mapped_vram_texture_refresh();
+    printf("mapped_vram_texture_refresh: ok\n");
+    test_mapped_surface_readback();
+    printf("mapped_surface_readback: ok\n");
     printf("all checks passed\n");
     return 0;
 }

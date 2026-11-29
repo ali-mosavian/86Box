@@ -44,8 +44,7 @@ struct nv10_raster_batch {
             worker.join();
     }
 
-    bool queue(const Memory& memory, const State& state, const nv10_celsius_combiner_t& combiner,
-               const Vertex& first, const Vertex& second, const Vertex& third)
+    bool queue(const Memory& memory, const State& state, const Vertex& first, const Vertex& second, const Vertex& third)
     {
         if (!draws.empty() && !compatible(memory, state))
             flush();
@@ -60,7 +59,7 @@ struct nv10_raster_batch {
         }
         const float top = std::min({first.y, second.y, third.y});
         const float bottom = std::max({first.y, second.y, third.y});
-        draws.push_back({state, {first, second, third}, combiner, top, bottom});
+        draws.push_back({state, {first, second, third}, top, bottom});
         if (draws.size() == 512)
             flush();
         return true;
@@ -115,7 +114,6 @@ private:
     struct Draw {
         State state;
         Vertex vertices[3];
-        nv10_celsius_combiner_t combiner;
         float top, bottom;
     };
     struct Range {
@@ -238,8 +236,6 @@ private:
             State state = job.state;
             state.clip_top = top;
             state.clip_bottom = bottom;
-            if (state.fragment_combiner)
-                state.fragment_combiner_state = &job.combiner;
             const unsigned pixels = Gfx3D::DrawTriangle(vram, state, job.vertices[0], job.vertices[1], job.vertices[2], 0.5f);
             account_raster_work(state, pixels, covered);
         }
@@ -512,164 +508,6 @@ nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks,
 
 namespace
 {
-#if (defined(__GNUC__) || defined(__clang__)) && (defined(__SSE2__) || defined(__aarch64__))
-#define NV10_COMBINER_VECTOR 1
-using CombinerColor = float __attribute__((vector_size(16)));
-#else
-struct CombinerColor {
-    float components[4];
-    float& operator[](unsigned i) { return components[i]; }
-    float operator[](unsigned i) const { return components[i]; }
-};
-
-CombinerColor operator+(CombinerColor a, CombinerColor b)
-{
-    return {a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]};
-}
-
-CombinerColor operator-(CombinerColor a, CombinerColor b)
-{
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]};
-}
-
-CombinerColor operator*(CombinerColor a, CombinerColor b)
-{
-    return {a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]};
-}
-#endif
-using CombinerRegisters = std::array<CombinerColor, 16>;
-
-CombinerColor
-rgba(uint32_t packed)
-{
-    return CombinerColor{float((packed >> 16) & 255) / 255, float((packed >> 8) & 255) / 255,
-            float(packed & 255) / 255, float(packed >> 24) / 255};
-}
-
-CombinerColor
-splat(float x)
-{
-    return CombinerColor{x, x, x, x};
-}
-
-CombinerColor
-maximum(CombinerColor v, float x)
-{
-#if defined(NV10_COMBINER_VECTOR) && defined(__clang__) && __clang_major__ >= 15
-    return __builtin_elementwise_max(v, splat(x));
-#else
-    return CombinerColor{std::max(v[0], x), std::max(v[1], x), std::max(v[2], x), std::max(v[3], x)};
-#endif
-}
-
-CombinerColor
-minimum(CombinerColor v, float x)
-{
-#if defined(NV10_COMBINER_VECTOR) && defined(__clang__) && __clang_major__ >= 15
-    return __builtin_elementwise_min(v, splat(x));
-#else
-    return CombinerColor{std::min(v[0], x), std::min(v[1], x), std::min(v[2], x), std::min(v[3], x)};
-#endif
-}
-
-template<bool alpha = false>
-CombinerColor
-combiner_input(const CombinerRegisters& reg, unsigned field)
-{
-    const CombinerColor source = reg[field & 15];
-    const CombinerColor value = field & 16 ? splat(source[3]) : alpha ? splat(source[2]) : source;
-    const auto positive = maximum(value, 0.0f);
-    switch (field >> 5) {
-        case 0: return positive;
-        case 1: return splat(1.0f) - positive;
-        case 2: return splat(2.0f) * positive - splat(1.0f);
-        case 3: return splat(1.0f) - splat(2.0f) * positive;
-        case 4: return positive - splat(0.5f);
-        case 5: return splat(0.5f) - positive;
-        case 6: return value;
-        default: return splat(0.0f) - value;
-    }
-}
-
-template<bool alpha>
-std::array<CombinerColor, 3>
-combiner_outputs(const CombinerRegisters& reg, uint32_t input, uint32_t output)
-{
-    if (!(output & 0xfff))
-        return {};
-    CombinerColor ab = combiner_input<alpha>(reg, (input >> 24) & 255) *
-                       combiner_input<alpha>(reg, (input >> 16) & 255);
-    CombinerColor cd = combiner_input<alpha>(reg, (input >> 8) & 255) *
-                       combiner_input<alpha>(reg, input & 255);
-    if (!alpha && (output & 0x2000))
-        ab = splat(ab[0] + ab[1] + ab[2]);
-    if (!alpha && (output & 0x1000))
-        cd = splat(cd[0] + cd[1] + cd[2]);
-    const CombinerColor sum = output & 0x4000 ? (reg[12][3] >= 0.5f ? cd : ab) : ab + cd;
-    static constexpr float scales[] = {1, 2, 4, 0.5f};
-    const CombinerColor scale = splat(scales[(output >> 16) & 3]);
-    const CombinerColor bias = splat(output & 0x8000 ? -0.5f : 0.0f);
-    return {minimum(maximum((ab + bias) * scale, -1.0f), 1.0f),
-            minimum(maximum((cd + bias) * scale, -1.0f), 1.0f),
-            minimum(maximum((sum + bias) * scale, -1.0f), 1.0f)};
-}
-
-void
-write_combiner_rgb(CombinerColor& destination, CombinerColor color)
-{
-    color[3] = destination[3];
-    destination = color;
-}
-
-uint32_t
-celsius_combine(const void* data, uint32_t primary, uint32_t secondary, uint32_t fog,
-                uint32_t texture0, uint32_t texture1)
-{
-    const auto& state = *static_cast<const nv10_celsius_combiner_t*>(data);
-    CombinerRegisters reg = {};
-    reg[1] = rgba(state.constant[0]);
-    reg[2] = rgba(state.constant[1]);
-    reg[3] = rgba(fog);
-    reg[4] = rgba(primary);
-    reg[5] = rgba(secondary);
-    reg[8] = rgba(texture0);
-    reg[9] = rgba(texture1);
-    reg[12][3] = reg[8][3];
-
-    const unsigned stages = std::min((state.output_color[1] >> 28) & 3, 2u);
-    for (unsigned stage = 0; stage < stages; stage++) {
-        const uint32_t rgb_out = state.output_color[stage];
-        const uint32_t alpha_out = state.output_alpha[stage];
-        const auto color = combiner_outputs<false>(reg, state.input_color[stage], rgb_out);
-        const auto alpha = combiner_outputs<true>(reg, state.input_alpha[stage], alpha_out);
-        for (unsigned pair = 0; pair < 3; pair++) {
-            static constexpr unsigned destination_shift[] = {4, 0, 8};
-            const unsigned color_dest = (rgb_out >> destination_shift[pair]) & 15;
-            const unsigned alpha_dest = (alpha_out >> destination_shift[pair]) & 15;
-            if (color_dest)
-                write_combiner_rgb(reg[color_dest], color[pair]);
-            if (alpha_dest)
-                reg[alpha_dest][3] = alpha[pair][0];
-        }
-    }
-
-    const uint32_t final = state.final[1];
-    const CombinerColor sum = reg[12] + reg[5];
-    write_combiner_rgb(reg[14], final & 0x80 ? minimum(sum, 1.0f) : sum);
-    write_combiner_rgb(reg[15], combiner_input(reg, (final >> 24) & 255) *
-                                combiner_input(reg, (final >> 16) & 255));
-    const uint32_t inputs = state.final[0];
-    const auto a = combiner_input(reg, (inputs >> 24) & 255);
-    const auto b = combiner_input(reg, (inputs >> 16) & 255);
-    const auto c = combiner_input(reg, (inputs >> 8) & 255);
-    const auto d = combiner_input(reg, inputs & 255);
-    auto rgb = a * b + (splat(1.0f) - a) * c + d;
-    rgb[3] = combiner_input<true>(reg, (final >> 8) & 255)[0];
-    const auto bytes = minimum(maximum(rgb, 0.0f), 1.0f) * splat(255.0f) + splat(0.5f);
-    return (unsigned(bytes[3]) << 24) | (unsigned(bytes[0]) << 16) |
-           (unsigned(bytes[1]) << 8) | unsigned(bytes[2]);
-}
-
 bool
 setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint32_t offset, uint32_t limit)
 {
@@ -948,10 +786,139 @@ celsius_vertex_is_finite(const Vertex& vertex)
            std::isfinite(vertex.attr.w);
 }
 
+} // namespace
+
+struct nv10_raster_gpu {
+    std::unique_ptr<Gfx3D::Renderer> renderer;
+    Gfx3D::Memory memory;
+    std::vector<uint32_t> inverse_blocks;
+    bool unavailable = false;
+
+    Gfx3D::Renderer* get(const Gfx3D::Memory& next)
+    {
+        if (unavailable)
+            return nullptr;
+        if (renderer && memory.address_blocks != next.address_blocks)
+            nv10_raster_gpu_reset(this);
+        if (!renderer) {
+            memory = next;
+            renderer = Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);
+            if (renderer->backend() != Gfx3D::Backend::OpenGL) {
+                renderer.reset();
+                unavailable = true;
+            } else if (memory.address_blocks) {
+                const unsigned blocks = memory.size >> memory.address_shift;
+                inverse_blocks.resize(blocks);
+                for (unsigned block = 0; block < blocks; ++block)
+                    inverse_blocks[memory.address_blocks[block] >> memory.address_shift] = block << memory.address_shift;
+            }
+        }
+        return renderer.get();
+    }
+};
+
+extern "C" nv10_raster_gpu_t *
+nv10_raster_gpu_create(void)
+{
+    return new (std::nothrow) nv10_raster_gpu;
+}
+
+extern "C" void
+nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size)
+{
+    nv10_raster_gpu_written(gpu, 0, size);
+}
+
+extern "C" void
+nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu)
+{
+    if (gpu && gpu->renderer)
+        gpu->renderer->synchronize();
+}
+
+extern "C" int
+nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, unsigned bytes,
+                     int left, int top, int right, int bottom, uint32_t value)
+{
+    if (!gpu || !gpu->renderer)
+        return 0;
+    Gfx3D::Fill fill;
+    fill.offset = offset;
+    fill.pitch = pitch;
+    fill.bytes = bytes;
+    fill.left = left;
+    fill.top = top;
+    fill.right = right;
+    fill.bottom = bottom;
+    fill.value = value;
+    return gpu->renderer->fill(fill);
+}
+
+extern "C" void
+nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    if (gpu && gpu->renderer)
+        gpu->renderer->synchronize(address, size);
+}
+
+extern "C" int
+nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination,
+                    unsigned source_pitch, unsigned destination_pitch, int width, int height)
+{
+    return gpu && gpu->renderer &&
+           gpu->renderer->copySurface({ source, destination, source_pitch, destination_pitch, 2, width, height });
+}
+
+extern "C" void
+nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    if (gpu && gpu->renderer)
+        gpu->renderer->cpuMemoryWritten(address, size);
+}
+
+extern "C" void
+nv10_raster_gpu_flush_read(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    if (!gpu || !gpu->renderer || !gpu->renderer->deferred())
+        return;
+    if (!gpu->memory.address_blocks) {
+        gpu->renderer->synchronize(address, size);
+        return;
+    }
+    const uint32_t block_size = 1u << gpu->memory.address_shift;
+    const uint32_t block_mask = block_size - 1;
+    const uint32_t end = std::min<uint64_t>(uint64_t(address) + size, gpu->memory.size);
+    while (address < end) {
+        const uint32_t offset = address & block_mask;
+        const uint32_t count = std::min(end - address, block_size - offset);
+        const uint32_t logical = gpu->inverse_blocks[address >> gpu->memory.address_shift] | offset;
+        if (!gpu->renderer->synchronize(logical, count))
+            break;
+        address += count;
+    }
+}
+
+extern "C" void
+nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu)
+{
+    nv10_raster_gpu_flush(gpu);
+    if (gpu)
+        gpu->renderer.reset();
+}
+
+extern "C" void
+nv10_raster_gpu_destroy(nv10_raster_gpu_t *gpu)
+{
+    nv10_raster_gpu_flush(gpu);
+    delete gpu;
+}
+
+namespace
+{
 unsigned
 draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t& state,
                       const Vertex& first, const Vertex& second, const Vertex& third, nv10_raster_batch_t *batch,
-                      nv10_raster_work_t *work)
+                      nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
 {
     if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second) || !celsius_vertex_is_finite(third))
         return 0;
@@ -962,7 +929,22 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
         if (state.cull_face == 0x0408 || (front ? state.cull_face == 0x0404 : state.cull_face == 0x0405))
             return 0;
     }
-    if (batch && batch->queue(memory, draw, state.combiner, first, second, third))
+    if (gpu) {
+        if (Gfx3D::Renderer *renderer = gpu->get(memory)) {
+            renderer->drawTriangle(draw, first, second, third, 0.5f);
+            if (work) {
+                unsigned covered = 0;
+                Gfx3D::WalkTriangle(first, second, third, draw.clip_top, draw.clip_bottom, 0.5f,
+                                    [&](int, int left, int right) {
+                                        covered += std::max(0, std::min(right, draw.clip_right) -
+                                                               std::max(left, draw.clip_left));
+                                    });
+                account_raster_work(draw, covered, *work);
+            }
+            return 1;
+        }
+    }
+    if (batch && batch->queue(memory, draw, first, second, third))
         return 1;
     const unsigned pixels = DrawTriangle(memory, draw, first, second, third, 0.5f);
     if (work)
@@ -974,7 +956,7 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
 extern "C" int
 nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                       const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
-                      nv10_raster_batch_t *batch, nv10_raster_work_t *work)
+                      nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
 {
     Gfx3D::State draw;
     switch (target->color_format) {
@@ -1016,8 +998,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         return -1;
     draw.fog_color = ((state->fog_color & 255) << 16) | (state->fog_color & 0xff00) | ((state->fog_color >> 16) & 255);
     if (state->combiner.enabled) {
-        draw.fragment_combiner = celsius_combine;
-        draw.fragment_combiner_state = &state->combiner;
+        draw.register_combiner = state->combiner;
         draw.specular = false;
     }
     if (draw.color_format == PixelFormat::RGB565) {
@@ -1111,6 +1092,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     }};
     if (count == 2) {
         nv10_raster_batch_flush(batch);
+        nv10_raster_gpu_flush(gpu);
         if (visible != count && !celsius_clip_line(clip, input))
             return 0;
         const Vertex first = window_vertex(input[0]);
@@ -1118,13 +1100,14 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second))
             return 0;
         const unsigned pixels = DrawLine(memory, draw, first, second, std::max(1.0f, state->line_width / 8.0f));
+        nv10_raster_gpu_memory_changed(gpu, size);
         if (work)
             account_raster_work(draw, pixels, *work);
         return pixels;
     }
     if (visible == 3) {
         return draw_celsius_triangle(memory, draw, *state, window_vertex(input[0]),
-                                     window_vertex(input[1]), window_vertex(input[2]), batch, work);
+                                     window_vertex(input[1]), window_vertex(input[2]), batch, gpu, work);
     }
     CelsiusVertex clipped[7];
     const unsigned clipped_count = celsius_clip_triangle(clip, input, clipped);
@@ -1135,7 +1118,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     unsigned pixels = 0;
     for (unsigned i = 2; i < clipped_count; i++) {
         const Vertex current = window_vertex(clipped[i]);
-        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch, work);
+        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch, gpu, work);
         previous = current;
     }
     return pixels;

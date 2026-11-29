@@ -21,6 +21,8 @@
 #ifndef DOSBOX_GFX3D_INTERNAL_H
 #define DOSBOX_GFX3D_INTERNAL_H
 
+#include <algorithm>
+
 #include "gfx3d.h"
 
 namespace Gfx3D
@@ -73,6 +75,27 @@ inline void StoreLE(uint8_t* p, unsigned int bytes, uint32_t v)
 inline uint32_t MappedAddress(const Memory& mem, uint32_t addr, uint32_t mask)
 {
     return mem.address_blocks[addr >> mem.address_shift] | (addr & mask);
+}
+
+/* Visits contiguous backing ranges in logical address order. */
+template <class F>
+bool ForEachMemorySpan(const Memory& mem, uint32_t begin, uint32_t end, F visit)
+{
+    if(begin >= end)
+        return true;
+    if(!mem.address_blocks)
+        return visit(mem.base + begin, 0, end - begin);
+
+    const uint32_t block_size = 1u << mem.address_shift;
+    const uint32_t mask = block_size - 1;
+    for(uint32_t address = begin; address < end;)
+    {
+        const uint32_t count = std::min(end - address, block_size - (address & mask));
+        if(!visit(mem.base + MappedAddress(mem, address, mask), address - begin, count))
+            return false;
+        address += count;
+    }
+    return true;
 }
 
 /** Little-endian read of bytes (1-4) at addr; 0 outside the memory. */

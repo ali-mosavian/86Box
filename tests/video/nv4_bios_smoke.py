@@ -248,6 +248,7 @@ def main():
     probes.add_argument("--celsius-light-range", action="store_true", help="Program a Celsius light's range")
     probes.add_argument("--celsius-light-half-vector", action="store_true", help="Program a Celsius light's half vector")
     probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
+    probes.add_argument("--celsius-inline-dma", action="store_true", help="Submit a packed inline packet larger than CACHE1")
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
     probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
     probes.add_argument("--celsius-point-size", action="store_true", help="Run NV10 point-size setup before drawing")
@@ -347,7 +348,7 @@ def main():
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_local_light,
         args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
-        args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
+        args.celsius_combiner, args.celsius_inline, args.celsius_inline_dma, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
@@ -540,8 +541,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
                 if args.celsius_timing:
                     defines.append("-DTEST_CELSIUS_TIMING=1")
-                if args.celsius_inline:
+                if args.celsius_inline or args.celsius_inline_dma:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
+                if args.celsius_inline_dma:
+                    defines.append("-DTEST_CELSIUS_INLINE_DMA=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
                 if args.celsius_depth_disabled:
@@ -949,6 +952,8 @@ fdd_02_type = none
             print("PASS: Celsius accepts the light's range and executes the next method")
         elif args.celsius_light_half_vector:
             print("PASS: Celsius accepts the light's half vector and executes the next method")
+        elif args.celsius_inline_dma:
+            print("PASS: Celsius drains an inline DMA packet larger than CACHE1 in order")
         elif args.celsius_inline:
             print("PASS: Celsius draws a triangle from packed inline texture, color and position fields")
         elif args.celsius_raster_control:

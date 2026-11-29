@@ -122,7 +122,12 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Gfx3D COMMAND mach64_gfx3d_tests)
 
+    set(GFX3D_REGISTER_COMBINER ../../src/video/gfx3d/gfx3d_register_combiner.cpp)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        set_source_files_properties(${GFX3D_REGISTER_COMBINER} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
     set(GFX3D_TEST_SOURCES
+        ${GFX3D_REGISTER_COMBINER}
         ../../src/video/gfx3d/gfx3d_raster.cpp
         ../../src/video/gfx3d/gfx3d_renderer.cpp
         ../../src/video/gfx3d/gfx3d_texture.cpp
@@ -130,13 +135,17 @@ if(BUILD_TESTING)
     )
 
     add_executable(gfx3d_combiner_tests gfx3d_combiner_test.cpp
-        ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp)
+        ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp
+        ${GFX3D_REGISTER_COMBINER})
     add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
 
     find_package(Threads REQUIRED)
     add_executable(nv10_raster_batch_tests nv10_raster_batch_test.cpp
-        ../../src/video/vid_nv4_render.cpp ../../src/video/gfx3d/gfx3d_raster.cpp
-        ../../src/video/gfx3d/gfx3d_texture.cpp)
+        ../../src/video/vid_nv4_render.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(nv10_raster_batch_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
     target_link_libraries(nv10_raster_batch_tests PRIVATE Threads::Threads)
     add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
 

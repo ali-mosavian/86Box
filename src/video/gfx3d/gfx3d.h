@@ -30,6 +30,8 @@
 #include <functional>
 #include <memory>
 
+#include "gfx3d_register_combiner.h"
+
 namespace Gfx3D
 {
 
@@ -166,9 +168,6 @@ struct Texture
     uint64_t        memory_id = 0; /* stable identity for an external texture staged in shared scratch memory */
 };
 
-using FragmentCombiner = uint32_t (*)(const void* state, uint32_t primary, uint32_t secondary,
-                                      uint32_t fog, uint32_t texture0, uint32_t texture1);
-
 struct State
 {
     /* destination */
@@ -201,8 +200,7 @@ struct State
     uint32_t        combine_alpha[2] = {};
     uint32_t        combine_color[2] = {};
     uint32_t        combine_constant = 0;
-    FragmentCombiner fragment_combiner = nullptr;
-    const void*     fragment_combiner_state = nullptr;
+    gfx3d_register_combiner_t register_combiner = {};
 
     /* fog factor 1 keeps the colour, 0 gives fog_color */
     bool     fog       = false;
@@ -302,6 +300,14 @@ struct Fill
     uint32_t     value = 0; /* the pixel as video memory holds it */
 };
 
+struct SurfaceCopy
+{
+    uint32_t source, destination;
+    uint32_t source_pitch, destination_pitch;
+    unsigned int bytes;
+    int width, height;
+};
+
 /** Writes a fill into memory; its rows must lie inside it. */
 void FillMemory(const Memory& mem, const Fill& fill);
 
@@ -340,6 +346,9 @@ public:
      * \return false when the caller must synchronize and write the bytes itself
      */
     virtual bool fill(const Fill& fill);
+
+    /** Queues a copy between matching GPU surfaces, or lets the caller fall back. */
+    virtual bool copySurface(const SurfaceCopy&) { return false; }
 
     /** Drawing waits outside video memory until synchronize(). */
     virtual bool deferred() const = 0;

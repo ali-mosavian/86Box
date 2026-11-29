@@ -246,6 +246,8 @@ typedef struct {
     nv4_fifo_t fifo;
     nv4_graph_t graph;
     nv10_raster_batch_t *raster_batch;
+    nv10_raster_gpu_t *raster_gpu;
+    int raster_gpu_defer;
 } nv4_t;
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
@@ -562,6 +564,7 @@ nv4_ramin_readl(const nv4_t *d, uint32_t offset)
     const uint32_t address = nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
     if (d->raster_batch)
         nv10_raster_batch_flush_for_read(d->raster_batch, address, 4);
+    nv10_raster_gpu_flush_read(d->raster_gpu, address, 4);
     return nv4_vram_readl(d, address);
 }
 
@@ -779,7 +782,13 @@ static void
 nv4_graph_complete_notify(nv4_t *d, const nv4_notifier_t *notifier)
 {
     nv4_graph_t *graph = &d->graph;
+    if (!notifier->target && d->raster_gpu_defer) {
+        for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
+            nv10_raster_gpu_synchronize(d->raster_gpu, notifier->address[i], 1);
+    }
     nv4_graph_store_notifier(d, notifier, 0);
+    if (!notifier->target && d->raster_gpu_defer)
+        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
     if (graph->notify & NV4_NOTIFY_AWAKEN) {
         graph->source |= NV4_PGRAPH_NOTIFICATION;
         graph->intr |= NV4_PGRAPH_NOTIFY;
@@ -1277,6 +1286,17 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
 
     const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
+    if (d->raster_gpu_defer) {
+        if ((rop == 0 || rop == 0xcc) &&
+            nv10_raster_gpu_fill(d->raster_gpu, base + offset, pitch, bytes_per_pixel,
+                                 left, top, right, bottom, rop ? source : 0)) {
+            nv10_graph_charge(d, pixels, pixels * bytes_per_pixel);
+            d->svga.fullchange = d->svga.monitor->mon_changeframecount;
+            return 1;
+        }
+        nv10_raster_gpu_flush(d->raster_gpu);
+        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+    }
     if (rop == 0 || rop == 0xcc) {
         nv10_graph_charge(d, pixels, bytes_per_pixel * pixels);
         nv4_graph_copy_solid_rows(d, base + offset + top * pitch + left * bytes_per_pixel, pitch,
@@ -1774,6 +1794,16 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         address[surface] = graph->surface_base[surface] + offset;
         last[surface] = graph->surface_base[surface] + limit;
     }
+    if (d->raster_gpu_defer && rop == 0xcc && formats == 0x55 && !keyed &&
+        nv10_raster_gpu_copy(d->raster_gpu, address[1], address[0], graph->surface_pitch[1],
+                            graph->surface_pitch[0], lengths[0], lengths[1])) {
+        d->svga.fullchange = d->svga.monitor->mon_changeframecount;
+        return 1;
+    }
+    if (d->raster_gpu_defer) {
+        for (unsigned surface = 0; surface < 2; ++surface)
+            nv10_raster_gpu_synchronize(d->raster_gpu, address[surface], last[surface] - address[surface] + 1);
+    }
     const int overlap = address[0] <= last[1] && address[1] <= last[0];
     if (overlap && graph->surface_pitch[0] != graph->surface_pitch[1])
         return 0;
@@ -1823,6 +1853,8 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
             d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
     }
     free(tiled_row);
+    if (d->raster_gpu_defer)
+        nv10_raster_gpu_written(d->raster_gpu, address[0], last[0] - address[0] + 1);
     return 1;
 }
 
@@ -2265,16 +2297,19 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
 
     const uint32_t *blocks = d->graph_map.active ? d->graph_map.blocks : NULL;
     nv10_raster_batch_t *batch = NULL;
+    nv10_raster_gpu_t *gpu = NULL;
     if (!d->trace && (d->fifo.push1 & 0x100) && (!blocks || !d->graph_map.aliases)) {
         if (!d->raster_batch)
             d->raster_batch = nv10_raster_batch_create();
         batch = d->raster_batch;
+        gpu = d->raster_gpu;
     } else {
         nv10_graph_flush_raster(d);
+        nv10_raster_gpu_flush(d->raster_gpu);
     }
     nv10_raster_work_t work = { 0, 0 };
     const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, celsius->assembly,
-                                            count, batch, &work);
+                                            count, batch, gpu, &work);
     nv10_graph_charge_raster(d, work);
     if (pixels < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
@@ -2351,6 +2386,16 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
     return nv10_graph_submit_vertex(d, subchannel, celsius, &celsius->vertex);
 }
 
+static const uint8_t *
+nv10_dma_system_ptr(const nv4_t *d, uint32_t address, unsigned length)
+{
+    const uint8_t *memory = agpgart_bus_ptr(address, length);
+    const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
+    if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
+        return NULL;
+    return memory;
+}
+
 static int
 nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
 {
@@ -2369,12 +2414,23 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
             return 0;
         if (length > bytes - i)
             length = bytes - i;
-        while (length--) {
-            const uint32_t value = dma->target ? mem_readb_phys(address) : nv4_graph_readb(d, address);
-            *result |= value << (i * 8);
-            i++;
-            address++;
+        const uint8_t *memory = dma->target ? nv10_dma_system_ptr(d, address, length) : NULL;
+        if (d->raster_gpu_defer) {
+            if (!dma->target)
+                nv10_raster_gpu_synchronize(d->raster_gpu, address, length);
+            else if (!memory)
+                nv10_raster_gpu_flush(d->raster_gpu);
         }
+        if (memory) {
+            for (unsigned lane = 0; lane < length; lane++)
+                *result |= (uint32_t) memory[lane] << ((i + lane) * 8);
+        } else {
+            for (unsigned lane = 0; lane < length; lane++) {
+                const uint32_t value = dma->target ? mem_readb_phys(address + lane) : nv4_graph_readb(d, address + lane);
+                *result |= value << ((i + lane) * 8);
+            }
+        }
+        i += length;
     }
     return 1;
 }
@@ -2560,7 +2616,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         }
     }
     if (method >= 0x260 && method < 0x290) {
-        nv10_celsius_combiner_t *combiner = &raster->combiner;
+        gfx3d_register_combiner_t *combiner = &raster->combiner;
         const unsigned stage = (method >> 2) & 1;
         combiner->enabled = 1;
         switch (method & ~4u) {
@@ -2968,11 +3024,26 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             !nv4_graph_notifier_address(d, graph->context[1][subchannel] >> 16, 0, &notifier))
             return 0;
     }
-    const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & NV4_NOTIFY_ARMED));
-    if (d->raster_batch && !complete_notify && !notify_only &&
-        (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
-         (method >= 0xe00 && method < 0x1600)))
-        nv10_graph_flush_raster(d);
+    const int notify_method = method == 0x104 || method == 0x100;
+    const unsigned bound_class = graph->context[0][subchannel] & 0xff;
+    const int array_read = bound_class == 0x56 && ((method >= 0xe00 && method < 0x1000) ||
+                         (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
+    if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || bound_class != 0x56 || array_read)) {
+        if (!complete_notify && !notify_method)
+            nv10_graph_flush_raster(d);
+        const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
+        const int bind = method == 0;
+        // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
+        const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
+        // Vertex and state DMA binds only read a descriptor through the RAMIN barrier.
+        const int celsius_dma_bind = bound_class == 0x56 && (method == 0x18c || method == 0x190);
+        const int gpu_safe = bind || notify_method || clip_state || gpu_fill || array_read || celsius_dma_bind ||
+                             bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
+        if (!d->raster_gpu_defer || !gpu_safe) {
+            nv10_raster_gpu_flush(d->raster_gpu);
+            nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+        }
+    }
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
         const int nv10 = d->board->chipset >= 0x10;
@@ -3239,17 +3310,19 @@ nv4_fifo_pump(nv4_t *d)
                 nv10_raster_batch_flush_for_read(d->raster_batch, addr, sizeof(word));
                 nv10_graph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
             }
+            nv10_raster_gpu_flush_read(d->raster_gpu, addr, sizeof(word));
             word = nv4_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
-            const uint8_t *data = agpgart_bus_ptr(addr, sizeof(word));
-            if (data && (uintptr_t) data - (uintptr_t) d->svga.vram > d->svga.vram_mask) {
+            const uint8_t *data = nv10_dma_system_ptr(d, addr, sizeof(word));
+            if (data) {
                 word = (uint32_t) data[0] |
                        ((uint32_t) data[1] << 8) |
                        ((uint32_t) data[2] << 16) |
                        ((uint32_t) data[3] << 24);
             } else {
                 nv10_graph_flush_raster(d);
+                nv10_raster_gpu_flush(d->raster_gpu);
                 word = mem_readl_phys(addr);
             }
         } else {
@@ -3338,6 +3411,53 @@ nv4_fifo_reset(nv4_fifo_t *fifo)
     *fifo = reset;
 }
 
+static int
+nv10_fifo_inline_method(const nv4_t *d)
+{
+    const nv4_fifo_t *fifo = &d->fifo;
+    const unsigned method = fifo->cache[fifo->get].method;
+    const unsigned subchannel = (method >> 13) & 7;
+    return (method & 0x1ffc) >= 0x1800 && (d->graph.context[0][subchannel] & 0xff) == 0x56;
+}
+
+static unsigned
+nv10_fifo_inline_budget(const nv4_t *d)
+{
+    const nv4_fifo_t *fifo = &d->fifo;
+    const unsigned count = (fifo->dma_state >> 18) & 0x7ff;
+    if (d->board->chipset < 0x10 || !count || !(fifo->dma_state & 1) ||
+        (fifo->dma_state & 0x1ffc) < 0x1800 || fifo->dma_put <= fifo->dma_get ||
+        (d->graph.notify & NV4_NOTIFY_ARMED) || fifo->get == fifo->put || !nv10_fifo_inline_method(d))
+        return 0;
+
+    // Celsius inline methods only write VRAM. Refill within a verified system RAM span after draining them.
+    nv4_dma_t dma;
+    uint32_t address;
+    if (!nv4_dma_load(d, fifo->dma_instance, &dma) || !dma.target)
+        return 0;
+    const unsigned span = nv4_dma_span(d, &dma, fifo->dma_get, 0, &address);
+    const unsigned length = MIN(span, MIN(count * 4, fifo->dma_put - fifo->dma_get)) & ~3u;
+    return length && nv10_dma_system_ptr(d, address, length) ? length / 4 : 0;
+}
+
+static void
+nv4_fifo_retire_cache(nv4_t *d)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    nv4_fifo_pump(d);
+    for (;;) {
+        unsigned budget = nv10_fifo_inline_budget(d);
+        if (!nv4_fifo_pull(d))
+            return;
+        while (budget > 1 && fifo->get != fifo->put && nv10_fifo_inline_method(d)) {
+            if (!nv4_fifo_pull(d))
+                break;
+            budget--;
+        }
+        nv4_fifo_pump(d);
+    }
+}
+
 static void
 nv4_fifo_service(nv4_t *d)
 {
@@ -3347,9 +3467,7 @@ nv4_fifo_service(nv4_t *d)
         return;
     }
 
-    nv4_fifo_pump(d);
-    while (nv4_fifo_pull(d))
-        nv4_fifo_pump(d);
+    nv4_fifo_retire_cache(d);
 
     const unsigned active = fifo->push1 & fifo->channel_mask;
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
@@ -3367,15 +3485,17 @@ nv4_fifo_service(nv4_t *d)
                 channel = (channel + 1) & fifo->channel_mask;
             nv10_graph_flush_raster(d);
             nv4_fifo_switch(d, channel);
-            nv4_fifo_pump(d);
-            while (nv4_fifo_pull(d))
-                nv4_fifo_pump(d);
+            nv4_fifo_retire_cache(d);
             if (fifo->dma_get == fifo->dma_put)
                 fifo->pending &= ~(1u << channel);
         }
     }
     // Publish all writes before guest CPU or scanout can observe VRAM.
     nv10_graph_flush_raster(d);
+    if (!d->raster_gpu_defer) {
+        nv10_raster_gpu_flush(d->raster_gpu);
+        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+    }
     nv4_update_irq(d);
 }
 
@@ -3647,6 +3767,7 @@ nv10_update_fb_map(nv4_t *d)
 static void
 nv10_update_graph_map(nv4_t *d)
 {
+    nv10_raster_gpu_reset(d->raster_gpu);
     nv10_tile_map_t *map = &d->graph_map;
     nv10_update_tile_map(d, d->graph.tile, map);
     if (!map->active)
@@ -4314,9 +4435,38 @@ nv4_read_register(nv4_t *d, uint32_t addr)
 }
 
 static void
+nv10_gpu_sync_scanout(nv4_t *d)
+{
+    const svga_t *s = &d->svga;
+    const int matching_map = d->fb_map.active == d->graph_map.active &&
+                             (!d->fb_map.active || (s->remap_scanout && !s->force_old_addr &&
+                              !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile))));
+    if (s->bpp < 15 || !matching_map || s->rowoffset <= 0 || s->dispend <= 0 || s->hdisp <= 0 ||
+        s->interlace || !(s->crtc[0x28] & 3) || (s->split > 0 && s->split < s->dispend) ||
+        s->overlay.ena || d->pvideo.pending || s->hwcursor.ena || s->dac_hwcursor.ena ||
+        (s->adv_flags & FLAG_NO_SHIFT3) || s->hblank_sub || s->scrollcache ||
+        (s->remap_required && !s->remap_scanout && !s->force_old_addr)) {
+        nv10_raster_gpu_flush(d->raster_gpu);
+        return;
+    }
+
+    // The packed SVGA renderer can read one group past the last visible pixel.
+    const unsigned pitch = s->rowoffset << 3;
+    const uint64_t extent = (uint64_t) (s->dispend - 1) * pitch + (s->hdisp + 8) * ((s->bpp + 7) / 8);
+    const uint64_t start = (uint64_t) s->memaddr_latch << 2;
+    if (start + extent > (uint64_t) s->vram_display_mask + 1) {
+        nv10_raster_gpu_flush(d->raster_gpu);
+        return;
+    }
+    nv10_raster_gpu_synchronize(d->raster_gpu, start, extent);
+}
+
+static void
 nv4_vblank(svga_t *s)
 {
     nv4_t *d = s->priv;
+    if (d->raster_gpu_defer)
+        nv10_gpu_sync_scanout(d);
     if (d->board->chipset >= 0x10)
         nv10_pvideo_latch(d);
     if (s->remap_scanout)
@@ -4500,16 +4650,20 @@ static uint8_t
 nv4_bar1_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
-    const uint32_t offset = addr - d->bar[1];
-    return d->svga.vram[nv4_aperture_address(d, offset)];
+    const uint32_t offset = nv4_aperture_address(d, addr - d->bar[1]);
+    nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
+    return d->svga.vram[offset];
 }
 
 static void
 nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
 {
     nv4_t *d = priv;
-    const uint32_t offset = addr - d->bar[1];
-    nv4_vram_writeb(d, nv4_aperture_address(d, offset), value);
+    const uint32_t offset = nv4_aperture_address(d, addr - d->bar[1]);
+    nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
+    nv4_vram_writeb(d, offset, value);
+    if (d->raster_gpu_defer)
+        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
 }
 
 static void
@@ -4642,8 +4796,13 @@ nv4_init(const device_t *info)
     svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out,
               board->chipset >= 0x10 ? nv10_cursor_draw : NULL,
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
-    if (board->chipset >= 0x10)
+    if (board->chipset >= 0x10) {
         nv10_pvideo_reset(d);
+        if (getenv("NV10_OPENGL")) {
+            d->raster_gpu = nv10_raster_gpu_create();
+            d->raster_gpu_defer = getenv("NV10_OPENGL_DEFER") != NULL;
+        }
+    }
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
@@ -4671,6 +4830,7 @@ nv4_close(void *priv)
         i2c_gpio_close(d->secondary_ddc_gpio);
     i2c_gpio_close(d->ddc_gpio);
     nv10_raster_batch_destroy(d->raster_batch);
+    nv10_raster_gpu_destroy(d->raster_gpu);
     svga_close(&d->svga);
     free(d->rom.rom);
     free(d->fb_map.blocks);
