@@ -177,13 +177,23 @@ Explorer. On the DirectX 6.1a fixture, Windows then raises exception
 without launching DxDiag. A separate clone with DirectX 9.0c installed
 before ForceWare reproduces the same exception after reboot.
 The faulting instruction is in NVDISP.DRV segment 3 at offset
-`6E5Bh` (file offset `1053Bh`). It reads through ESI and faults
-on unmapped linear address `00700499h`. Earlier in the same trace,
-channel 30 binds class `19h` and its notifier, then a later
-`0104h` submission stalls with class `00h`. The relation between
-the context loss and the page fault is unverified. NVIDIA lists
-DirectX 5 as the minimum for Windows 98.
+`6E5Bh` (file offset `1053Bh`). Windows correctly converts the
+temporary stack address `00C7:1A6A` to linear `0001AF7Ah`.
+The other argument is derived from a null display-head pointer.
+The driver reads the word at `NULL + 3Ch` as a pointer, adds
+`34h`, and faults at unmapped linear address `00700499h`.
+NVIDIA lists DirectX 5 as the minimum for Windows 98.
 [ForceWare 71.84 system requirements](https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf#page=33)
+
+Earlier in that trace, channel 30 binds class `19h` and its
+notifier. ForceWare then clears PMC enable bit 8 and sets it again.
+The earlier implementation kept the pending `0104h` notifier
+commands across the reset. Their later execution found a cleared
+class `00h` context. NV10 now clears PFIFO state and cancels posted
+DMA when the enable bit is cleared. The regression queues one PIO
+method and checks the cache after the pulse. The relation between
+that stale queue and the display-head allocation remains unverified.
+[Envytools PMC engine reset semantics](https://envytools.readthedocs.io/en/latest/hw/bus/pmc.html)
 
 ### Driver setup after the desktop
 
@@ -296,10 +306,11 @@ Quake III renders Q3DM6 through the NVIDIA ICD at 640×480 with the
 fixture's normal texture settings (`r_picmip 1`, detail textures and
 multitexturing enabled). Quake III 1.30 reports NVIDIA Corporation and
 `GeForce 256/PCI`. The untraced `four` run completes 1,260 frames in
-30.8 guest seconds at 40.9 guest FPS. The elapsed host time from a
-late loading screenshot to the result screenshot was about 8½ minutes
-while testing other guests. A dedicated wall-clock frame capture
-remains open.
+30.8 guest seconds at 40.9 guest FPS. A separate host-timed run reports
+31.0 guest seconds at 40.7 FPS. Timing the middle 1,000 full-frame
+640×480 blits gives 4.59 host FPS, median 197.4 ms and p95 352.9 ms
+between presentations. The run used synchronous software rasterization
+with the other test guests paused.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR

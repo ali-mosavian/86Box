@@ -2639,6 +2639,17 @@ nv4_fifo_switch(nv4_t *d, unsigned channel)
 }
 
 static void
+nv4_fifo_reset(nv4_fifo_t *fifo)
+{
+    timer_disable(&fifo->dma_timer);
+    const nv4_fifo_t reset = {
+        .dma_timer = fifo->dma_timer,
+        .channel_mask = fifo->channel_mask,
+    };
+    *fifo = reset;
+}
+
+static void
 nv4_fifo_service(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
@@ -3106,11 +3117,15 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             d->pmc_intr_enable = value & 3;
             nv4_update_irq(d);
             break;
-        case 0x0200:
+        case 0x0200: {
             nv4_ptimer_update(d);
+            const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;
+            if (d->board->chipset >= 0x10 && (disabled & NV4_PFIFO_ENABLE))
+                nv4_fifo_reset(&d->fifo);
             nv4_fifo_service(d);
             break;
+        }
         case 0x9200:
             nv4_ptimer_update(d);
             d->ptimer_div = value & 0xffff;

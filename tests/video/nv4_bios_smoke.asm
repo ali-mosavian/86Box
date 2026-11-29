@@ -98,7 +98,13 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_CELSIUS_SETUP
+%ifdef TEST_FIFO_RESET
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_CELSIUS_SETUP
+%define EXTENDED_CHECKPOINT 1
+%endif
+
+%ifdef EXTENDED_CHECKPOINT
     %macro checkpoint 1-2 0
         mov word [stage], (%1) | ((%2) << 8)
     %endmacro
@@ -672,7 +678,7 @@ rma_write:
 fail:
     mov al, '!'
     out 0xe9, al
-%ifdef TEST_CELSIUS_SETUP
+%ifdef EXTENDED_CHECKPOINT
     mov ax, [stage]
     out 0xe9, al
     test ah, ah
@@ -685,7 +691,7 @@ fail:
 %endif
     jmp stop
 
-%ifdef TEST_CELSIUS_SETUP
+%ifdef EXTENDED_CHECKPOINT
 stage: dw '?'
 %else
 stage: db '?'
@@ -1959,7 +1965,9 @@ graphics_stage:
 
 %ifdef TEST_PIO
 graphics_stage:
-%ifdef TEST_DVD_DMA
+%ifdef TEST_FIFO_RESET
+    checkpoint 0x22, 'f'
+%elifdef TEST_DVD_DMA
     checkpoint 'j'
 %elifdef TEST_SURFACE3D_DMA
     checkpoint 's'
@@ -2055,7 +2063,9 @@ graphics_stage:
     checkpoint 'w'
 %endif
 %ifdef TEST_NV10
-%ifdef TEST_TEXTURED_TRIANGLE
+%ifdef TEST_FIFO_RESET
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_TEXTURED_TRIANGLE
 %define PIO_CHANNEL 31
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_DVD_DMA
@@ -2261,7 +2271,18 @@ graphics_stage:
     mov dword [fs:esi+0x400174], PIO_CHANNEL << 24
 %endif
     mov dword [fs:esi+0x400720], 1
-%ifdef TEST_DVD_DMA
+%ifdef TEST_FIFO_RESET
+    mov dword [fs:esi+0x3250], 0
+    mov dword [fs:esi+0x824104], 0
+    cmp dword [fs:esi+0x3210], 4
+    jne fail
+    mov dword [fs:esi+0x200], 0x1000
+    mov dword [fs:esi+0x200], 0x1100
+    cmp dword [fs:esi+0x3210], 0
+    jne fail
+    cmp dword [fs:esi+0x3214], 0x10
+    jne fail
+%elifdef TEST_DVD_DMA
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824180], 0x1235
