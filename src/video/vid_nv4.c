@@ -25,6 +25,7 @@
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 #define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
+#define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_PRAMIN_BASE 0x700000u
 #define NV4_PRAMIN_SIZE 0x100000u
@@ -52,16 +53,19 @@ typedef struct {
     uint8_t pci_revision;
     uint8_t secondary_ddc;
     uint32_t pmc_boot, pfb_boot, surface_offset_mask;
+    uint8_t has_pfb_cstatus;
 } nv4_board_t;
 
 enum {
     NV4_CT6710,
-    NV5_V3800_ULTRA
+    NV5_V3800_ULTRA,
+    NV10_V6600
 };
 
 static const nv4_board_t nv4_boards[] = {
     [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0 },
-    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0 }
+    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0 },
+    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 1 }
 };
 
 typedef struct {
@@ -2070,6 +2074,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         case 0x100000: return d->board->pfb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
+        case 0x10020c: return d->board->has_pfb_cstatus ? d->board->vram_size : 0;
         case 0x101000: return d->strap;
         case 0x600100: return d->pcrtc_intr;
         case 0x600140: return d->pcrtc_intr_enable;
@@ -2500,6 +2505,12 @@ nv5_available(void)
     return rom_present(NV5_ROM);
 }
 
+static int
+nv10_available(void)
+{
+    return rom_present(NV10_ROM);
+}
+
 static void
 nv4_speed_changed(void *priv)
 {
@@ -2534,6 +2545,18 @@ const device_t nv5_asus_v3800_ultra_device = {
     .init = nv4_init,
     .close = nv4_close,
     .available = nv5_available,
+    .speed_changed = nv4_speed_changed,
+    .force_redraw = nv4_redraw
+};
+
+const device_t nv10_asus_v6600_device = {
+    .name = "ASUS AGP-V6600 SDRAM (GeForce 256)",
+    .internal_name = "nv10_asus_v6600",
+    .flags = DEVICE_AGP,
+    .local = NV10_V6600,
+    .init = nv4_init,
+    .close = nv4_close,
+    .available = nv10_available,
     .speed_changed = nv4_speed_changed,
     .force_redraw = nv4_redraw
 };

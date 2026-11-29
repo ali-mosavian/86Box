@@ -2,11 +2,24 @@
 bits 16
 org 0x7c00
 
-%ifdef TEST_NV5
+%ifdef TEST_NV10
+%define PCI_DEVICE 0x0100
+%define PCI_REVISION 0x10
+%define PCI_SUBSYSTEM 0x02011043
+%define ROM_PCI_ID 0x010010de
+%define PFB_REGISTER 0x10020c
+%define PFB_MASK 0xfff00000
+%define PFB_MEMORY 0x2000000
+%define VBE_MEMORY 64 ; The ASUS VBE handler calls the fixed size helper at 0bb2h.
+%define VRAM_SIZE 0x2000000
+%define SURFACE_BANK 0x1000000
+%elifdef TEST_NV5
 %define PCI_DEVICE 0x0029
 %define PCI_REVISION 0x11
 %define PCI_SUBSYSTEM 0x02001043
 %define ROM_PCI_ID 0x002810de
+%define PFB_REGISTER 0x100000
+%define PFB_MASK 7
 %define PFB_MEMORY 4
 %define VBE_MEMORY 512
 %define VRAM_SIZE 0x2000000
@@ -16,6 +29,8 @@ org 0x7c00
 %define PCI_REVISION 4
 %define PCI_SUBSYSTEM 0x10151102
 %define ROM_PCI_ID 0x002010de
+%define PFB_REGISTER 0x100000
+%define PFB_MASK 7
 %define PFB_MEMORY 7
 %define VBE_MEMORY 64 ; The Creative ROM reports a fixed 4 MiB here.
 %define VRAM_SIZE 0x1000000
@@ -241,14 +256,14 @@ org 0x7c00
     mov ax, 0x0338
     out dx, ax
     mov dx, 0x3d0
-    mov eax, 0x00100000
+    mov eax, PFB_REGISTER
     out dx, eax
     mov dx, 0x3d4
     mov ax, 0x0538
     out dx, ax
     mov dx, 0x3d0
     in eax, dx
-    and eax, 7
+    and eax, PFB_MASK
     cmp eax, PFB_MEMORY
     jne fail
     mov dx, 0x3d4
@@ -545,7 +560,7 @@ test_ddc:
     and al, 0x0c
     cmp al, 0x04
     jne fail
-%ifdef TEST_NV5
+%ifdef TEST_UPPER_VRAM
     checkpoint '%'
     mov byte [fs:edi], 0x36
     mov al, [fs:edi + 1]

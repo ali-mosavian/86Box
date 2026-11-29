@@ -23,10 +23,12 @@ SETUP_CLASSES = {
 }
 
 BOARDS = {
-    False: ("Creative TNT", "nv4_creative_tnt", "nv4/creative-tnt-agp.rom",
+    "nv4": ("Creative TNT", "nv4_creative_tnt", "nv4/creative-tnt-agp.rom",
             "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"),
-    True: ("ASUS TNT2 Ultra", "nv5_asus_v3800_ultra", "nv5/asus-v3800-ultra.rom",
+    "nv5": ("ASUS TNT2 Ultra", "nv5_asus_v3800_ultra", "nv5/asus-v3800-ultra.rom",
            "c8eea9f9d44d0a26583048685df7a3b6bfd85ca224643a38576d9fdd365321a0"),
+    "nv10": ("ASUS GeForce 256 SDR", "nv10_asus_v6600", "nv10/asus-v6600-sdram.rom",
+             "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
     "^": "upper VRAM alias through RMA and BAR1",
@@ -36,7 +38,7 @@ STAGES = {
     "R": "mapped option ROM",
     "I": "INT 10h text mode",
     "T": "VGA input-status VBLANK transition",
-    "A": "RMA PFB_BOOT_0 readback",
+    "A": "RMA framebuffer size register readback",
     "V": "VBE controller information",
     "M": "VBE mode set and readback",
     "F": "VGA aperture readback",
@@ -164,9 +166,12 @@ def main():
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
-    parser.add_argument("--nv5", action="store_true", help="Use the ASUS AGP-V3800 Ultra Deluxe")
+    boards = parser.add_mutually_exclusive_group()
+    boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
+    boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
+    parser.set_defaults(board="nv4")
     args = parser.parse_args()
-    name, device, rom_path, rom_hash = BOARDS[args.nv5]
+    name, device, rom_path, rom_hash = BOARDS[args.board]
     vbios = args.vbios.read_bytes()
     if hashlib.sha256(vbios).hexdigest() != rom_hash:
         raise SystemExit(f"Unexpected {name} ROM SHA-256")
@@ -296,8 +301,8 @@ def main():
             defines = ["-DTEST_RAMIN=1"]
         elif args.ddc:
             defines = ["-DTEST_DDC=1"]
-        if args.nv5:
-            defines.append("-DTEST_NV5=1")
+        if args.board != "nv4":
+            defines.append(f"-DTEST_{args.board.upper()}=1")
         subprocess.run(["nasm", *defines, "-f", "bin", str(Path(__file__).with_suffix(".asm")),
                         "-o", str(disk)], check=True)
         with disk.open("r+b") as image:
@@ -492,7 +497,7 @@ fdd_02_type = none
             print("PASS: PFIFO reports a software trap after the posted USER DMA PUT")
         elif args.fifo:
             print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
-        elif args.ramin and args.nv5:
+        elif args.ramin and args.board == "nv5":
             print("PASS: PRAMIN aliases the top of VRAM and RMA matches BAR1 above 16 MiB")
         elif args.ramin:
             print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
