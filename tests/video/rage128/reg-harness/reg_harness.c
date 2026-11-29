@@ -18348,6 +18348,50 @@ run_vip_slave(void)
     close_dev(dev);
 }
 
+/* The CCE microcode RAM: 256 entries, each a high and a low half,
+   loaded from PM4_MICROCODE_ADDR on as high, low pairs with the address
+   moving on after the low half (SDK: Load the Microcode into the
+   Microengine, p. 5-3 / PDF 99; linux r128 DRM r128_cce.c
+   r128_cce_load_microcode). An entry is 37 bits, so the high half keeps
+   5 (CCE 3D supplement, as cited in vid_ati_rage128_pm4.c). Reading
+   back goes through
+   PM4_MICROCODE_RADDR and the same two data ports. The DRM loads the
+   microcode and then pulses SOFT_RESET_GUI before it starts the engine
+   (r128_do_cce_reset after r128_cce_load_microcode), so the reset keeps
+   the RAM. */
+static void
+run_microcode(void)
+{
+    static const uint32_t ucode[4][2] = {
+        { 0, 0x10802800u }, { 0, 0x10002200u }, { 2, 0x0000008eu }, { 0x1f, 0xfedcba98u }
+    };
+    rage128_t *dev;
+    int        ok = 1;
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    wr(dev, RAGE128_PM4_MICROCODE_ADDR, 0x40);
+    for (int i = 0; i < 4; i++) {
+        wr(dev, RAGE128_PM4_MICROCODE_DATAH, ucode[i][0] | 0xffffffe0u);
+        wr(dev, RAGE128_PM4_MICROCODE_DATAL, ucode[i][1]);
+    }
+    check32("microcode: the address moves on after each low half",
+            rd(dev, RAGE128_PM4_MICROCODE_ADDR), 0x44);
+    wr(dev, RAGE128_GEN_RESET_CNTL, RAGE128_GEN_SOFT_RESET_GUI);
+    wr(dev, RAGE128_GEN_RESET_CNTL, 0);
+    wr(dev, RAGE128_PM4_MICROCODE_RADDR, 0x40);
+    for (int i = 0; i < 4; i++) {
+        uint32_t h = rd(dev, RAGE128_PM4_MICROCODE_DATAH);
+        uint32_t l = rd(dev, RAGE128_PM4_MICROCODE_DATAL);
+
+        ok = ok && h == ucode[i][0] && l == ucode[i][1];
+    }
+    check_true("microcode: the entries read back, 5 bits high, past a GUI reset", ok);
+    check32("microcode: the read address moves on after each low half",
+            rd(dev, RAGE128_PM4_MICROCODE_RADDR), 0x44);
+    close_dev(dev);
+}
+
 /* The Rage 128 Pro PF has a TMDS transmitter and the flat panel
    registers that drive it; the GL does not (RRG: DEVICE_ID, p. 3-2 /
    PDF 20; RRG: Revision History, pp. B-1-B-2 / PDF 315-316). ATI's
@@ -34831,7 +34875,7 @@ static const char *const shard_units[] = {
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
     "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
-    "unclaimed", "vip", "vip-slave", "fp", "cap"
+    "unclaimed", "vip", "vip-slave", "fp", "cap", "microcode"
 };
 static char *selected_units;
 
@@ -35532,6 +35576,8 @@ main(int argc, char **argv)
         run_fp();
     if (unit_selected("cap"))
         run_cap();
+    if (unit_selected("microcode"))
+        run_microcode();
     if (unit_selected("amcgpio"))
         run_amcgpio();
     if (unit_selected("maxx"))
