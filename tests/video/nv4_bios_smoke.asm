@@ -1561,7 +1561,7 @@ graphics_stage:
     mov dword [0x9000], 0x0004a000
     mov dword [0x9004], 0x9010
 %ifdef TEST_CELSIUS_SOFTWARE
-    mov dword [0x9008], 0x0004a72c
+    mov dword [0x9008], (0x0004a000 | TEST_CELSIUS_SOFTWARE)
     mov dword [0x900c], 0x3f800000
 %else
     mov dword [0x9008], 0x0004a188
@@ -1587,7 +1587,7 @@ graphics_stage:
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
 %ifdef TEST_CELSIUS_SOFTWARE
-    cmp dword [fs:esi+0x400704], 0x5072c
+    cmp dword [fs:esi+0x400704], (0x50000 | TEST_CELSIUS_SOFTWARE)
     jne fail
     cmp dword [fs:esi+0x400708], 0x3f800000
     jne fail
@@ -3017,7 +3017,11 @@ graphics_stage:
     mov dword [fs:esi+0x7119ac], 0x82001465
     mov dword [fs:esi+0x714630], 0x303d
     mov dword [fs:esi+0x714634], 0x7fff
+%ifdef TEST_SIFM_NATIVE
+    mov dword [fs:esi+0x714640], 0x00018089
+%else
     mov dword [fs:esi+0x714640], 0x0101c077
+%endif
     mov dword [fs:esi+0x714650], 0x8002103d
     mov dword [fs:esi+0x714654], 0xfff
     mov dword [fs:esi+0x714658], 0x8003
@@ -3032,6 +3036,9 @@ graphics_stage:
     mov dword [0x881c], 0x33445566
     mov dword [0x8820], 0x44556677
     mov dword [fs:edi+0x120], 0xa5a5a5a5
+%ifdef TEST_SIFM_NATIVE
+    mov dword [fs:edi+0x108], 0xa5a5a5a5
+%endif
 %else
     mov dword [0x8800], 0x22221111
     mov dword [0x8804], 0x44443333
@@ -3336,18 +3343,24 @@ graphics_stage:
     mov dword [fs:esi+0x824304], 0x100
     mov dword [fs:esi+0x824000], 0x1236
     mov dword [fs:esi+0x824184], 0x1237
+%ifdef TEST_SIFM_NATIVE
+    mov dword [fs:esi+0x824198], 0x1234
+%define SIFM_SIZE 0x00010002
+%else
+%define SIFM_SIZE 0x00020004
+%endif
 %ifdef TEST_NV10
     mov dword [fs:esi+0x824300], 3
 %else
     mov dword [fs:esi+0x824300], 7
 %endif
     mov dword [fs:esi+0x824308], 0
-    mov dword [fs:esi+0x82430c], 0x00020004
+    mov dword [fs:esi+0x82430c], SIFM_SIZE
     mov dword [fs:esi+0x824310], 0
-    mov dword [fs:esi+0x824314], 0x00020004
+    mov dword [fs:esi+0x824314], SIFM_SIZE
     mov dword [fs:esi+0x824318], 0x100000
     mov dword [fs:esi+0x82431c], 0x100000
-    mov dword [fs:esi+0x824400], 0x00020004
+    mov dword [fs:esi+0x824400], SIFM_SIZE
 %ifdef TEST_NV10
     mov dword [fs:esi+0x824404], 0x00020014
 %else
@@ -3360,6 +3373,10 @@ graphics_stage:
     jne fail
     cmp dword [fs:edi+0x104], 0x7f040506
     jne fail
+%ifdef TEST_SIFM_NATIVE
+    cmp dword [fs:edi+0x108], 0xa5a5a5a5
+    jne fail
+%else
     cmp dword [fs:edi+0x108], 0x11223344
     jne fail
     cmp dword [fs:edi+0x10c], 0x22334455
@@ -3374,6 +3391,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:edi+0x120], 0xa5a5a5a5
     jne fail
+%endif
 %else
     cmp dword [fs:edi+0x100], 0x22221111
     jne fail

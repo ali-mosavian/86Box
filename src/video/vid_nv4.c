@@ -1740,8 +1740,11 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     const unsigned dest_format = (graph->surface_format >> 20) & 0xf;
     const unsigned bytes = source_format == 0xa && dest_format == 5 ? 2 :
                            source_format == 0xd && dest_format == 0xc ? 4 : 0;
+    const uint32_t surface_bound = (context_a & 0xff) == 0x89 ? 0x02000000 : 0x01000000;
+    const uint32_t swizzled_copy = surface_bound | 0x0001c000;
+    const uint32_t surface_operation_mask = surface_bound | 0x0003c000;
     // A unit-step upload with corner sampling preserves the packed source texels.
-    if ((context_a & 0x0103c000) != 0x0101c000 || !bytes || !(graph->context_valid & 0x20) ||
+    if ((context_a & surface_operation_mask) != swizzled_copy || !bytes || !(graph->context_valid & 0x20) ||
         (image->input_format >> 16) != 2 || (point & 0x000f000f) ||
         image->du_dx != 0x100000 || image->dv_dy != 0x100000)
         return 0;
@@ -2680,7 +2683,9 @@ nv4_graph_is_software_method(const nv4_t *d, unsigned class_id, unsigned method)
         case 0x53:
             return method == 0x2f8 || method == 0x2fc;
         case 0x56:
-            return d->board->chipset >= 0x10 && method >= 0x72c && method <= 0x734;
+            return d->board->chipset >= 0x10 &&
+                   ((method >= 0x72c && method <= 0x734) ||
+                    (method >= 0x1638 && method <= 0x1644));
         case 0x4a:
             return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
         case 0x5c:

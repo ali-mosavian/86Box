@@ -54,7 +54,7 @@ STAGES = {
     '"U': "NV10 framebuffer aperture translates tiled reads and writes",
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
-    '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
+    '"W': "NV10 Celsius forwards a driver-handled method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"N': "NV10 fetches a vertex array configured through PIPE",
@@ -133,7 +133,7 @@ STAGES = {
     "5": "class 52 swizzled format and offset",
     "6": "class 5E pitched RGB565 rectangle",
     "7": "class 5E Y16 depth surface clear",
-    "8": "class 77 PCI DMA to swizzled RGB565 upload",
+    "8": "SIFM DMA upload to a swizzled surface",
     "9": "class 5E raw Y32 fill",
     "0": "class 53 driver-assisted clipping",
     "c": "class 54 textured triangle writes RGB565 pixels",
@@ -219,6 +219,7 @@ def main():
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
+    probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--chroma-notify", action="store_true", help="Run the class 57 notifier DMA regression")
@@ -292,6 +293,7 @@ def main():
     probes.add_argument("--tiled-scanout", action="store_true", help="Check NV10 scanout through tiled VRAM")
     probes.add_argument("--tiled-blit", action="store_true", help="Blit across a tiled NV10 memory block boundary")
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
+    probes.add_argument("--celsius-software-window", action="store_true", help="Check the NV10 Celsius software window-method trap")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
     probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
     probes.add_argument("--celsius-pipe-array", action="store_true", help="Draw from a Celsius vertex array configured through PIPE")
@@ -325,6 +327,7 @@ def main():
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
+        args.celsius_software_window, args.scaled_swizzled_upload,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
     if nv10_class_probe and args.board != "nv10":
@@ -451,10 +454,11 @@ def main():
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
             defines = ["-DTEST_GDI_SETUP=1"]
-        elif args.graph_software or args.celsius_software:
+        elif args.graph_software or args.celsius_software or args.celsius_software_window:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
-            if args.celsius_software:
-                defines.append("-DTEST_CELSIUS_SOFTWARE=1")
+            if args.celsius_software or args.celsius_software_window:
+                method = 0x1638 if args.celsius_software_window else 0x72c
+                defines.append(f"-DTEST_CELSIUS_SOFTWARE={method:#x}")
         elif (args.pio or args.fifo_reset or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.chroma_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
@@ -547,8 +551,10 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
-            elif args.swizzled_upload:
+            elif args.swizzled_upload or args.scaled_swizzled_upload:
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
+                if args.scaled_swizzled_upload:
+                    defines.append("-DTEST_SIFM_NATIVE=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface3d_clip:
@@ -809,8 +815,8 @@ fdd_02_type = none
             print("PASS: NV10 class 5D installs its clip, surface, pixel format and operation in hardware")
         elif args.draw_solid_triangle:
             print("PASS: NV10 class 5D draws a solid triangle with integer top-left coverage")
-        elif args.celsius_software:
-            print("PASS: Celsius reports the transform method and payload, and resumes after the driver acknowledges it")
+        elif args.celsius_software or args.celsius_software_window:
+            print("PASS: Celsius reports the software method and payload, and resumes after acknowledgement")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:
@@ -901,6 +907,8 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.scaled_swizzled_upload:
+            print("PASS: class 89 copies two ARGB pixels through its native swizzled surface binding")
         elif args.swizzled_upload:
             print("PASS: class 77 copies padded PCI DMA rows into rectangular Morton order in VRAM")
         elif args.surface3d_geometry:

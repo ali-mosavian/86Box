@@ -324,7 +324,12 @@ class 56h 072Ch–0734h -> PGRAPH software interrupt
   -> class 56h 068Ch–0698h -> transform context 38h (fog plane)
 ```
 
-`--celsius-software` checks the PGRAPH trap and FIFO continuation.
+Quake III with 45.23 also issues class `56h` method `1638h` after
+texture DMA. NVCORE includes `1638h`–`1644h` alongside the
+`072Ch`–`0734h` software methods in its dispatch tables. On NV10
+these commands follow the same PGRAPH trap and acknowledgement path.
+`--celsius-software` and `--celsius-software-window` each check one
+method, its payload and FIFO continuation.
 `--celsius-pipe` checks indirect reads, writes, and address advance.
 `--celsius-fog-plane` checks native method writes through the same
 indirect register interface. Fog rasterization still needs validation.
@@ -551,6 +556,15 @@ two rasterized segments and verifies that the neighboring pixel stays
 untouched. On NV10 the line-width register retains eight bits of
 fixed-point state, with three fractional bits.
 [Envytools primitive IDs](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv_3ddefs.xml) · [Envytools Celsius line-width test](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc)
+
+Later Detonator 45.23 traces show the same type of ARGB8888 texture
+upload using class `89h`. The source and destination are 256×256,
+with a 1024-byte input pitch, unit steps and corner sampling. Driver
+operation 3 copies the packed words. NV10 sets CTX_A bit 25 for the
+bound destination and bit 14 for its swizzled class `52h` layout.
+`--scaled-swizzled-upload` sends two adjacent pixels through that
+setup and checks their alpha bytes and the neighboring pixel.
+[Envytools SIFM hardware tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_sifm.cc)
 
 Hometown enters the race and accepts steering and acceleration.
 Detonator's pretransformed stream uses screen coordinates and
