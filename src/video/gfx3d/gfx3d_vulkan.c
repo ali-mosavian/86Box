@@ -1382,12 +1382,39 @@ place(vulkan_t *v, texture_t *t, int width, int height)
     return 1;
 }
 
+/* Whether gfx3d_fetch_texel would take the texels of a level as they lie in memory: ARGB8888 in rows, unkeyed, not
+   clamped short of the level. */
+static int
+plain_texels(const gfx3d_texture_t *tex, unsigned int level)
+{
+    const uint32_t w = (uint32_t) level_size(tex->log2_width, level);
+    const uint32_t h = (uint32_t) level_size(tex->log2_height, level);
+
+    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->layout && (tex->key_func == GFX3D_CMP_NEVER)
+        && ((tex->wrap_s != GFX3D_WRAP_CLAMP) || !tex->clamp_width || ((tex->clamp_width >> level) >= w))
+        && ((tex->wrap_t != GFX3D_WRAP_CLAMP) || !tex->clamp_height || ((tex->clamp_height >> level) >= h));
+}
+
 /* Row v of a level, as wide as level 0: RGBA, 256 in alpha for a keyed texel, 0 right of the level. */
 static void
 decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int level, int v, int width, uint16_t *out)
 {
-    const int w = level_size(tex->log2_width, level);
+    const int      w     = level_size(tex->log2_width, level);
+    const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : (uint32_t) w;
+    const uint64_t row   = tex->level_offset[level] + (uint64_t) v * pitch * 4;
 
+    if (plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
+        const uint8_t *in = tmem->base + row;
+
+        for (int u = 0; u < w; u++, in += 4, out += 4) {
+            out[0] = in[2];
+            out[1] = in[1];
+            out[2] = in[0];
+            out[3] = in[3];
+        }
+        memset(out, 0, (size_t) (width - w) * 4 * sizeof(uint16_t));
+        return;
+    }
     for (int u = 0; u < width; u++, out += 4) {
         int      keyed = 0;
         uint32_t argb;
