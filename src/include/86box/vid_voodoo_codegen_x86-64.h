@@ -956,6 +956,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addbyte(0xc6);
     }
 
+    /*XMM2 = 0 for unpacking; nothing in the loop writes it*/
+    addbyte(0x66); /*PXOR XMM2, XMM2*/
+    addbyte(0x0f);
+    addbyte(0xef);
+    addbyte(0xd2);
+
     loop_jump_pos = block_pos;
     if (params->fbzMode & FBZ_STIPPLE) {
         /* Stipple enabled. */
@@ -1044,10 +1050,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addbyte(0x01);
         addbyte(0xdd);
     }
-    addbyte(0x66); /*PXOR XMM2, XMM2*/
-    addbyte(0x0f);
-    addbyte(0xef);
-    addbyte(0xd2);
 
     if ((params->fbzMode & FBZ_W_BUFFER) || (params->fogMode & (FOG_ENABLE | FOG_CONSTANT | FOG_Z | FOG_ALPHA)) == FOG_ENABLE) {
         addbyte(0xb8); /*MOV new_depth, 0*/
