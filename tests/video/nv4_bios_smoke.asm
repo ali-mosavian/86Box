@@ -71,6 +71,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_2D_SETUP
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_NV10_LINE_SURFACE
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_ROP
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SOLID_RECT
@@ -127,6 +129,8 @@ org 0x7c00
 %elifdef TEST_DAC_ALIAS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PVIDEO_IRQ
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_NV10_LINE_SURFACE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -1436,6 +1440,34 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400708], 1
     jne fail
+    ret
+%endif
+
+%ifdef TEST_NV10_LINE_SURFACE
+graphics_stage:
+    checkpoint '"', 'L'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100c8], 0x900b
+    mov dword [fs:esi+0x7100cc], 0x80011478
+    mov dword [fs:esi+0x7100f8], 0x900d
+    mov dword [fs:esi+0x7100fc], 0x8001147a
+    mov dword [fs:esi+0x714780], 0x5c
+    mov dword [fs:esi+0x7147a0], 0x62
+    mov dword [0x9000], 0x0004c000
+    mov dword [0x9004], 0x900b
+    mov dword [0x9008], 0x0004c198
+    mov dword [0x900c], 0x900d
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x0200], 0x1100
+    mov dword [fs:esi+0x400144], 0x10010000
+    mov [fs:esi+0x400720], eax
+    submit_dma 16
+    cmp dword [fs:esi+0x714780], 0x0200005c
+    jne fail
+    test dword [fs:esi+0x400100], 1
+    jnz fail
     ret
 %endif
 

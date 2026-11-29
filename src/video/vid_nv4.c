@@ -2653,9 +2653,9 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                             (class_id == 0x7b && method == 0x2fc))) {
             if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
                 return 0;
-        } else if (nv10 && class_id == 0x5e && method == 0x198 &&
+        } else if (nv10 && (class_id == 0x5c || class_id == 0x5e) && method == 0x198 &&
                    nv10_graph_bind_surface2d(d, subchannel, class_id, data)) {
-            // A linear rectangle target is patched directly by NV10.
+            // NV10 patches the linear target for these solid shapes.
         } else if (nv4_graph_is_software_method(class_id, method)) {
             graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
             graph->trap_data = data;

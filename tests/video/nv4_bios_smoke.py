@@ -39,6 +39,7 @@ STAGES = {
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
     '"E': "PFIFO loads the DMA context before fetching pushbuffer data",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
+    '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
@@ -178,6 +179,7 @@ def main():
     probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
+    probes.add_argument("--line-surface", action="store_true", help="Bind a class 62 surface to an NV10 class 5C line")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
     probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
@@ -282,6 +284,8 @@ def main():
     ))
     if nv10_class_probe and args.board != "nv10":
         parser.error("NV10 class probes require --nv10")
+    if args.line_surface and args.board != "nv10":
+        parser.error("--line-surface requires --nv10")
     if args.pfb_tile and args.board != "nv10":
         parser.error("--pfb-tile requires --nv10")
     if args.agp_cap and args.board != "nv10":
@@ -353,6 +357,8 @@ def main():
                 defines.append("-DTEST_GDI_PATTERN_MASK=1")
         elif args.gdi_mono:
             defines = ["-DTEST_GDI_MONO=1"]
+        elif args.line_surface:
+            defines = ["-DTEST_NV10_LINE_SURFACE=1"]
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
         elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.gdi_clear_32:
@@ -690,6 +696,8 @@ fdd_02_type = none
             print(f"PASS: NV4 {args.setup_2d} patches trap and the format executes")
         elif args.gdi_setup:
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
+        elif args.line_surface:
+            print("PASS: NV10 patches a class 5C line's class 62 surface in hardware")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:
