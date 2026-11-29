@@ -196,6 +196,14 @@ typedef struct gfx3d_combiner_t {
     uint32_t        color1;
 } gfx3d_combiner_t;
 
+/* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo
+   TMU with the odd or the even maps of a texture split across two does. */
+typedef enum gfx3d_parity_t {
+    GFX3D_PARITY_ANY,
+    GFX3D_PARITY_ODD,
+    GFX3D_PARITY_EVEN
+} gfx3d_parity_t;
+
 typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_REPEAT,
     GFX3D_WRAP_MIRROR,
@@ -272,6 +280,7 @@ typedef struct gfx3d_texture_t {
     gfx3d_filter_t     mag_filter;
     gfx3d_filter_t     min_filter;
     gfx3d_mip_filter_t mip_filter;
+    gfx3d_parity_t     level_parity;
     int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
     float              lod;
     float              lod_bias;

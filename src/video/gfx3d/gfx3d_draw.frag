@@ -216,6 +216,17 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
     return lerp8(lerp8(t00, t10, w.x), lerp8(t01, t11, w.x), w.y);
 }
 
+/* the level that holds texels for a level of detail that selects level */
+int
+held_level(int stage, int level)
+{
+    int parity = u.stage_levels[stage].x;
+
+    if (((parity == SH_PARITY_ODD) && ((level & 1) == 0)) || ((parity == SH_PARITY_EVEN) && ((level & 1) != 0)))
+        level++;
+    return min(level, max(levels(stage) - 1, 0));
+}
+
 float
 full_lod(int stage, float derived)
 {
@@ -229,8 +240,8 @@ nearest_level(int stage, float lod)
     int mip = u.stage_mode[stage].x;
 
     if ((mip == SH_MIP_NONE) || (lod <= 0.0))
-        return 0;
-    return min(int(floor(min(lod, 64.0) + ((mip == SH_MIP_FLOOR) ? 0.0 : 0.5))), max(levels(stage) - 1, 0));
+        return held_level(stage, 0);
+    return held_level(stage, min(int(floor(min(lod, 64.0) + ((mip == SH_MIP_FLOOR) ? 0.0 : 0.5))), max(levels(stage) - 1, 0)));
 }
 
 uvec4
@@ -245,15 +256,15 @@ sample_texture(int stage, vec2 st, float derived, out bool keyed)
     uvec4 c0, c1;
 
     if ((mip == SH_MIP_NONE) || (last == 0) || (lod <= 0.0))
-        return sample_level(stage, 0, st, mode, keyed);
+        return sample_level(stage, held_level(stage, 0), st, mode, keyed);
     if ((mip == SH_MIP_NEAREST) || (mip == SH_MIP_FLOOR))
         return sample_level(stage, nearest_level(stage, lod), st, mode, keyed);
 
     level = int(floor(min(lod, 64.0)));
     if (level >= last)
-        return sample_level(stage, last, st, mode, keyed);
-    c0    = sample_level(stage, level, st, mode, k0);
-    c1    = sample_level(stage, level + 1, st, mode, k1);
+        return sample_level(stage, held_level(stage, last), st, mode, keyed);
+    c0    = sample_level(stage, held_level(stage, level), st, mode, k0);
+    c1    = sample_level(stage, held_level(stage, level + 1), st, mode, k1);
     keyed = k0 && k1;
     return lerp8(c0, c1, uint((lod - float(level)) * 256.0));
 }
