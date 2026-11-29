@@ -13,6 +13,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -521,6 +522,85 @@ test_compiled_rows(void)
     gfx3d_batch_close(batch);
 }
 
+/* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
+   untextured states and triangles, with colours and depths out of range, NaN, partial write masks and rows that
+   leave video memory. */
+static void
+test_jit_host_matches_interpreter(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
+                                              GFX3D_FMT_ARGB4444, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
+    static uint8_t       jvram[64 * 64 * 4 * 2];
+    static uint8_t       start[sizeof(jvram)];
+    static uint8_t       expected[sizeof(jvram)];
+    const gfx3d_memory_t jmem = { jvram, sizeof(jvram) };
+    gfx3d_jit_t         *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
+    uint32_t             seed = 99;
+    int                  compiled = 0;
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    for (size_t i = 0; i < sizeof(start); i++)
+        start[i] = (uint8_t) (i * 2654435761u >> 13);
+    for (int iter = 0; iter < 400; iter++) {
+        gfx3d_state_t    st;
+        gfx3d_vertex_t   v[3];
+        gfx3d_compiled_t code;
+        unsigned int     bpp;
+
+#define RND() (seed = seed * 1103515245u + 12345u, seed >> 8)
+        gfx3d_state_reset(&st);
+        st.color_format          = formats[RND() % 6];
+        bpp                      = gfx3d_bytes_per_pixel(st.color_format);
+        st.color_buffer.pitch    = 64 * bpp;
+        st.color_buffer.offset   = (RND() % 8 == 0) ? (sizeof(jvram) - 30 * 64 * bpp) : 0; /* rows past the end */
+        st.color_write_mask      = (RND() % 3) ? 0xffffffff : RND();
+        st.clip_left             = (int) (RND() % 8) - 2;
+        st.clip_top              = (int) (RND() % 8);
+        st.clip_right            = 64 - (int) (RND() % 8);
+        st.clip_bottom           = 64 - (int) (RND() % 8);
+        st.gouraud               = RND() & 1;
+        st.depth_test            = RND() & 1;
+        st.depth_write           = RND() & 1;
+        st.depth_func            = (gfx3d_compare_t) (RND() % 8);
+        st.depth_bits            = (RND() % 3 == 0) ? 16 : ((RND() & 1) ? 24 : 32);
+        st.depth_buffer.pitch    = 64 * 4;
+        st.depth_buffer.offset   = sizeof(jvram) / 2;
+        for (int k = 0; k < 3; k++) {
+            v[k] = vertex((float) (RND() % 80) - 8.0f, (float) (RND() % 80) - 8.0f, 0, 0);
+            v[k].attr.z = (RND() % 16 == 0) ? NAN : ((float) (RND() % 1200) / 1000.0f - 0.1f);
+            v[k].attr.r = (float) (RND() % 320) - 30.0f;
+            v[k].attr.g = (float) (RND() % 320) - 30.0f;
+            v[k].attr.b = (RND() % 32 == 0) ? NAN : ((float) (RND() % 320) - 30.0f);
+            v[k].attr.a = (float) (RND() % 320) - 30.0f;
+        }
+#undef RND
+        memcpy(jvram, start, sizeof(jvram));
+        gfx3d_draw_triangle(&jmem, &st, &v[0], &v[1], &v[2], 0.5f);
+        memcpy(expected, jvram, sizeof(jvram));
+
+        code.fn     = gfx3d_jit_span(jit, &st);
+        code.verify = 0;
+        CHECK(code.fn != NULL);
+        if (!code.fn)
+            continue;
+        compiled++;
+        memcpy(jvram, start, sizeof(jvram));
+        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+        if (memcmp(jvram, expected, sizeof(jvram))) {
+            fprintf(stderr, "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u\n", iter,
+                    st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits);
+            failures++;
+            break;
+        }
+    }
+    CHECK(compiled > 0);
+    gfx3d_jit_close(jit);
+}
+
 /* The texture functions as the pipeline had them before the combiner, for the presets to match. */
 static uint32_t
 mul8(uint32_t a, uint32_t b)
@@ -845,6 +925,7 @@ main(void)
     test_jit_cache();
     test_jit_verify();
     test_compiled_rows();
+    test_jit_host_matches_interpreter();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_fog_preset();

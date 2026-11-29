@@ -29,6 +29,12 @@ add_library(gfx3d OBJECT
     gpu/gfx3d_texcache.c
 )
 target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders)
+
+# the span compiler for the host, where there is one; elsewhere every row runs on the interpreter
+if(ARCH STREQUAL "x86_64")
+    target_sources(gfx3d PRIVATE jit/gfx3d_jit_x86_64.c)
+    target_compile_definitions(gfx3d PRIVATE GFX3D_JIT_X86_64)
+endif()
 # the backends built in, for what tests them
 set_property(TARGET gfx3d PROPERTY GFX3D_BACKENDS software)
 
