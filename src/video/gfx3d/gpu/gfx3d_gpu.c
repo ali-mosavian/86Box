@@ -1,0 +1,1865 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the host GPU backend, on one device of a
+ *          graphics API (gfx3d_device.h).
+ *
+ *          Video memory is authoritative at creation and after each
+ *          synchronize. Draws go to GPU copies of the clip region of
+ *          their colour target and of their depth region, uploaded on
+ *          first use. A synchronize writes back what was drawn and keeps
+ *          the copies; a later draw compares video memory with a snapshot
+ *          and uploads the rows that changed. The fragment shader follows
+ *          gfx3d_shade_span in integer arithmetic.
+ *
+ *          A second colour image records which bytes of each pixel a draw
+ *          wrote, so that write-back keeps what the write mask left.
+ *          Without blending the shader rounds its colour to the target
+ *          format, so the copy holds what video memory will; a copy that
+ *          was blended into is dropped at write-back instead, and
+ *          uploaded anew from video memory by its next draw.
+ *
+ *          Textures are decoded on the CPU by gfx3d_fetch_texel into
+ *          pages that draws with different textures share, and filtered
+ *          in the shader as gfx3d_sample_texture does. A decoded texture
+ *          is checked against its texel memory once per epoch, unless
+ *          its memory_id names its texels.
+ *
+ *          Every draw runs on the device. A draw that samples what it
+ *          writes goes one triangle at a time, each put into video memory
+ *          before the next decodes its texels. A destination alpha the
+ *          blend cannot write goes in a second draw of the alpha alone.
+ *          A draw the device cannot run at all, colour and depth in the
+ *          same bytes, is refused, and the renderer moves to software.
+ *
+ *          Approximate: blending is fixed function at 8 bits a channel,
+ *          dithering comes before the blend, and 32-bit depth keeps 24
+ *          bits.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define HAVE_STDARG_H
+#include <86box/86box.h>
+#include "gfx3d_internal.h"
+#include "gfx3d_atlas.h"
+#include "gfx3d_device.h"
+#include "gfx3d_texcache.h"
+#include "gfx3d_shader.h"
+
+#define GPU_MAX_SURFACES   32
+#define GPU_BATCH_FLOATS   (3 * 8192 * GFX3D_VERTEX_FLOATS)
+#define GPU_STAGING_BYTES  ((size_t) 4 << 20) /* of texture rows decoded at a time */
+#define GPU_TEXEL_BYTES    8
+#define GPU_PAGE_LOG2      11
+#define GPU_MAX_PAGES      16
+#define GPU_TEXTURE_BUDGET ((size_t) 256 << 20) /* page bytes textures keep across synchronizes */
+
+/* The shaders take the codes of gfx3d.h. */
+#define GPU_SAME(a, b) _Static_assert((int) (a) == (int) (b), #a " must equal " #b)
+
+GPU_SAME(SH_MASK_CUT, GFX3D_TEXEL_ALPHA_CUT);
+GPU_SAME(SH_MASK_EDGE, GFX3D_TEXEL_ALPHA_EDGE);
+GPU_SAME(SH_MASK_MSB, GFX3D_TEXEL_ALPHA_MSB);
+GPU_SAME(SH_ALPHA_TEXEL, GFX3D_ALPHA_TEXEL);
+GPU_SAME(SH_ALPHA_DIFFUSE, GFX3D_ALPHA_DIFFUSE);
+GPU_SAME(SH_FILTER_NEAREST, GFX3D_FILTER_NEAREST);
+GPU_SAME(SH_FILTER_DISCARD, GFX3D_FILTER_DISCARD);
+GPU_SAME(SH_MIP_NONE, GFX3D_MIP_NONE);
+GPU_SAME(SH_MIP_NEAREST, GFX3D_MIP_NEAREST);
+GPU_SAME(SH_MIP_FLOOR, GFX3D_MIP_FLOOR);
+GPU_SAME(SH_WRAP_MIRROR, GFX3D_WRAP_MIRROR);
+GPU_SAME(SH_WRAP_CLAMP, GFX3D_WRAP_CLAMP);
+GPU_SAME(SH_CMP_NEVER, GFX3D_CMP_NEVER);
+GPU_SAME(SH_CMP_LESS, GFX3D_CMP_LESS);
+GPU_SAME(SH_CMP_EQUAL, GFX3D_CMP_EQUAL);
+GPU_SAME(SH_CMP_LESS_EQUAL, GFX3D_CMP_LESS_EQUAL);
+GPU_SAME(SH_CMP_GREATER, GFX3D_CMP_GREATER);
+GPU_SAME(SH_CMP_NOT_EQUAL, GFX3D_CMP_NOT_EQUAL);
+GPU_SAME(SH_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER_EQUAL);
+GPU_SAME(SH_SOURCE_ZERO, GFX3D_SOURCE_ZERO);
+GPU_SAME(SH_SOURCE_ITERATED, GFX3D_SOURCE_ITERATED);
+GPU_SAME(SH_SOURCE_COLOR0, GFX3D_SOURCE_COLOR0);
+GPU_SAME(SH_SOURCE_COLOR1, GFX3D_SOURCE_COLOR1);
+GPU_SAME(SH_SOURCE_TEXEL, GFX3D_SOURCE_TEXEL);
+GPU_SAME(SH_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE);
+GPU_SAME(SH_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE);
+GPU_SAME(SH_SOURCE_DEPTH, GFX3D_SOURCE_DEPTH);
+GPU_SAME(SH_SOURCE_SELECTED, GFX3D_SOURCE_SELECTED);
+GPU_SAME(SH_SOURCE_COLOR, GFX3D_SOURCE_COLOR);
+GPU_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
+GPU_SAME(SH_FACTOR_ZERO, GFX3D_FACTOR_ZERO);
+GPU_SAME(SH_FACTOR_LOCAL, GFX3D_FACTOR_LOCAL);
+GPU_SAME(SH_FACTOR_OTHER_ALPHA, GFX3D_FACTOR_OTHER_ALPHA);
+GPU_SAME(SH_FACTOR_LOCAL_ALPHA, GFX3D_FACTOR_LOCAL_ALPHA);
+GPU_SAME(SH_FACTOR_TEXTURE_ALPHA, GFX3D_FACTOR_TEXTURE_ALPHA);
+GPU_SAME(SH_FACTOR_TEXTURE, GFX3D_FACTOR_TEXTURE);
+GPU_SAME(SH_FACTOR_LOD_FRACTION, GFX3D_FACTOR_LOD_FRACTION);
+GPU_SAME(SH_FACTOR_FOG, GFX3D_FACTOR_FOG);
+GPU_SAME(SH_ADD_NONE, GFX3D_ADD_NONE);
+GPU_SAME(SH_ADD_LOCAL, GFX3D_ADD_LOCAL);
+GPU_SAME(SH_ADD_LOCAL_ALPHA, GFX3D_ADD_LOCAL_ALPHA);
+GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
+GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
+GPU_SAME(SH_PARITY_ANY, GFX3D_PARITY_ANY);
+GPU_SAME(SH_PARITY_ODD, GFX3D_PARITY_ODD);
+GPU_SAME(SH_PARITY_EVEN, GFX3D_PARITY_EVEN);
+GPU_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
+GPU_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
+GPU_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
+GPU_SAME(SH_MAX_TEXTURES, GFX3D_MAX_TEXTURES);
+
+typedef gfx3d_rect_t rect_t;
+
+typedef gfx3d_range_t span_t;
+
+/* A GPU copy of part of a colour target or a depth buffer. */
+typedef struct surface_t {
+    int            in_use;
+    int            is_depth;
+    gfx3d_buffer_t buffer;
+    unsigned int   bytes;  /* per pixel */
+    gfx3d_format_t format; /* colour */
+    unsigned int   bits;   /* depth */
+    rect_t         valid;  /* region the copy holds; empty when video memory holds the only copy */
+    int            width, height;
+    int            dirty;      /* drawn since video memory last matched */
+    int            blended;    /* blended into since the upload: the copy holds what memory will not */
+    uint32_t       write_mask; /* every colour write mask drawn with since the upload */
+    unsigned int   used;       /* epoch of the last use */
+    unsigned int   checked;    /* epoch at which video memory matched the snapshot */
+    uint8_t       *snapshot;   /* video memory under valid, row after row, when it last matched */
+    size_t         snapshot_size;
+    void          *image;
+    void          *written; /* colour: r g b a set where byte 0 1 2 3 of the pixel was written */
+} surface_t;
+
+/* The Draw block of gfx3d_draw.glsl, std140. */
+typedef struct draw_t {
+    int32_t  target_bits[4];
+    int32_t  dither_bits[4];
+    int32_t  fog_color[4];
+    int32_t  sampling[GFX3D_MAX_TEXTURES][4];
+    int32_t  stage_mode[GFX3D_MAX_TEXTURES][4];
+    float    stage_lod[GFX3D_MAX_TEXTURES][4];
+    int32_t  stage_levels[GFX3D_MAX_TEXTURES][4];
+    int32_t  units_rgb[4];
+    int32_t  units_alpha[4];
+    int32_t  flips[4];
+    uint32_t colors[4];
+    float    size[2];
+    int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
+    int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    float    depth_scale, depth_unit;
+    int32_t  depth_max;
+    float    y_dir;
+} draw_t;
+
+/* How the GPU writes the destination's alpha: the alpha blend factors and the shader's alpha. */
+typedef struct alpha_write_t {
+    gfx3d_blend_t src, dst;
+    int           shader;
+} alpha_write_t;
+
+/* An image that decoded textures share. */
+typedef struct page_t {
+    void         *image; /* kept while empty, until the next settle */
+    gfx3d_atlas_t atlas;
+    unsigned int  log2_size;
+    int           entries;
+} page_t;
+
+/* A texture decoded into a page: level 0 at the top of its block, each level below the one before. */
+typedef struct texture_t {
+    gfx3d_cached_t cached; /* first: what the cache keeps of it */
+    page_t        *page;
+    gfx3d_block_t  block;
+} texture_t;
+
+typedef struct setup_t {
+    surface_t *color;
+    surface_t *depth;
+    texture_t *texture[GFX3D_MAX_TEXTURES];         /* those of the stages that sample */
+    float      texture_attr[GFX3D_MAX_TEXTURES][4]; /* the texture vertex attribute of each stage */
+    rect_t     clip;
+    span_t     color_span, depth_span; /* video memory the draws write */
+    int        split_alpha;            /* the destination alpha goes in a draw of its own */
+    int        feedback;               /* the draws sample what they write: one triangle at a time */
+} setup_t;
+
+typedef struct gpu_t {
+    gfx3d_memory_t        mem;
+    const gfx3d_device_t *device;
+    void                 *dev;
+
+    uint8_t *staging; /* pixels on their way to the device */
+    size_t   staging_size;
+    uint8_t *readback; /* and back */
+    size_t   readback_size;
+
+    surface_t surfaces[GPU_MAX_SURFACES];
+
+    page_t           pages[GPU_MAX_PAGES];
+    const texture_t *taken[GFX3D_MAX_TEXTURES]; /* by the draw being begun, which eviction leaves */
+    gfx3d_texcache_t cache;
+    size_t           texture_bytes; /* of the pages, in the blocks textures take */
+
+    unsigned int  epoch; /* advances whenever video memory may change */
+    int           live;  /* the GPU holds copies of video memory */
+    int           batch; /* batch_state and setup describe the vertices */
+    gfx3d_state_t batch_state;
+    setup_t       setup;
+    float        *batch_vertices;
+    size_t        batch_floats;
+
+    gfx3d_transfers_t transfers;
+} gpu_t;
+
+/* ---- Rectangles and spans ---- */
+
+static int
+rect_empty(const rect_t *r)
+{
+    return (r->right <= r->left) || (r->bottom <= r->top);
+}
+
+static int
+rect_contains(const rect_t *a, const rect_t *b)
+{
+    return (b->left >= a->left) && (b->top >= a->top) && (b->right <= a->right) && (b->bottom <= a->bottom);
+}
+
+static rect_t
+rect_union(const rect_t *a, const rect_t *b)
+{
+    rect_t u;
+
+    u.left   = (a->left < b->left) ? a->left : b->left;
+    u.top    = (a->top < b->top) ? a->top : b->top;
+    u.right  = (a->right > b->right) ? a->right : b->right;
+    u.bottom = (a->bottom > b->bottom) ? a->bottom : b->bottom;
+    return u;
+}
+
+static int
+span_overlaps(const span_t *a, const span_t *b)
+{
+    return (a->begin < b->end) && (b->begin < a->end);
+}
+
+/* Bytes the rows of a rectangle cover in a buffer: for a tiled one, the bands of tiles they cross. */
+static span_t
+span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
+{
+    span_t s = { 0, 0 };
+
+    if (rect_empty(r))
+        return s;
+    if (b->tiled) {
+        s.begin = b->offset + ((uint64_t) r->top >> b->log2_tile_height) * b->pitch;
+        s.end   = b->offset + (((uint64_t) (r->bottom - 1) >> b->log2_tile_height) + 1) * b->pitch;
+        return s;
+    }
+    s.begin = b->offset + (uint64_t) r->top * b->pitch + (uint64_t) r->left * bytes;
+    s.end   = b->offset + (uint64_t) (r->bottom - 1) * b->pitch + (uint64_t) r->right * bytes;
+    return s;
+}
+
+static span_t
+surface_span(const surface_t *s, const rect_t *r)
+{
+    return span_of(&s->buffer, s->bytes, r);
+}
+
+static int
+next_pow2(int v)
+{
+    int p = 1;
+
+    while (p < v)
+        p <<= 1;
+    return p;
+}
+
+/* ---- Formats ---- */
+
+/* How a colour target format keeps colour, as gfx3d_unpack_color(gfx3d_pack_color(c)) sees it: red, green, blue
+   and alpha widths, 0 for a channel that reads as 255. */
+static int
+target_layout(gfx3d_format_t format, int bits[4])
+{
+    static const struct {
+        gfx3d_format_t format;
+        int            mix;
+        int            bits[4];
+    } layouts[] = {
+        { GFX3D_FMT_RGB332,   SH_MIX_CHANNELS,  { 3, 3, 2, 0 } },
+        { GFX3D_FMT_ARGB1555, SH_MIX_CHANNELS,  { 5, 5, 5, 1 } },
+        { GFX3D_FMT_XRGB1555, SH_MIX_CHANNELS,  { 5, 5, 5, 0 } },
+        { GFX3D_FMT_RGB565,   SH_MIX_CHANNELS,  { 5, 6, 5, 0 } },
+        { GFX3D_FMT_ARGB4444, SH_MIX_CHANNELS,  { 4, 4, 4, 4 } },
+        { GFX3D_FMT_RGB888,   SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
+        { GFX3D_FMT_XRGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
+        { GFX3D_FMT_ARGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 8 } },
+        { GFX3D_FMT_AI44,     SH_MIX_INTENSITY, { 4, 4, 4, 4 } },
+        { GFX3D_FMT_A8,       SH_MIX_CHANNELS,  { 0, 0, 0, 8 } },
+        { GFX3D_FMT_Y8,       SH_MIX_LUMA,      { 8, 8, 8, 0 } }
+    };
+
+    for (size_t i = 0; i < (sizeof(layouts) / sizeof(layouts[0])); i++)
+        if (layouts[i].format == format) {
+            memcpy(bits, layouts[i].bits, sizeof(layouts[i].bits));
+            return layouts[i].mix;
+        }
+    memset(bits, 0, 4 * sizeof(int)); /* CI8 packs every colour to 0 */
+    return SH_MIX_CHANNELS;
+}
+
+/* Packed bits that channel i (red, green, blue, alpha) of a target ends up in. */
+static uint32_t
+packed_bits(gfx3d_format_t format, int mix, unsigned int i)
+{
+    static const uint32_t channel[4] = { 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000 };
+    uint32_t              source     = channel[i];
+
+    if ((i < 3) && (mix == SH_MIX_LUMA))
+        source = 0x00ffffff;
+    else if ((i < 3) && (mix == SH_MIX_INTENSITY))
+        source = channel[0];
+    return gfx3d_pack_color(format, source);
+}
+
+/* Depth as the GPU holds it: z * 2^-bits, exact up to 24 bits. */
+static inline float
+to_depth(uint32_t z, float unit)
+{
+    return (float) z * unit;
+}
+
+/* scale is 2^bits; both ways exact up to 24 bits */
+static inline uint32_t
+from_depth(float d, float scale, uint32_t zmax)
+{
+    const float z = d * scale + 0.5f;
+
+    return (z <= 0.0f) ? 0 : ((z >= (float) zmax) ? zmax : (uint32_t) z);
+}
+
+static uint32_t
+depth_max(unsigned int bits)
+{
+    return (bits >= 32) ? 0xffffffff : ((1u << bits) - 1);
+}
+
+static int
+uses_source_alpha(gfx3d_blend_t f)
+{
+    return (f == GFX3D_BLEND_SRC_ALPHA) || (f == GFX3D_BLEND_INV_SRC_ALPHA) || (f == GFX3D_BLEND_SRC_ALPHA_SATURATE);
+}
+
+/* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend
+   still needs. */
+static int
+alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
+{
+    const int needed = st->blend && (uses_source_alpha(st->blend_src) || uses_source_alpha(st->blend_dst));
+
+    w->src    = GFX3D_BLEND_ONE;
+    w->dst    = GFX3D_BLEND_ZERO;
+    w->shader = SH_ALPHA_OUT_KEEP;
+    switch (st->dest_alpha) {
+        case GFX3D_DEST_ALPHA_RESULT:
+            if (st->blend) {
+                w->src = st->blend_src;
+                w->dst = st->blend_dst;
+            }
+            return 1;
+        case GFX3D_DEST_ALPHA_ZERO:
+            w->src = GFX3D_BLEND_ZERO;
+            return 1;
+        case GFX3D_DEST_ALPHA_DST:
+            w->src = GFX3D_BLEND_ZERO;
+            w->dst = GFX3D_BLEND_ONE;
+            return 1;
+        case GFX3D_DEST_ALPHA_ONE:
+            w->shader = SH_ALPHA_OUT_ONE;
+            return !needed;
+        case GFX3D_DEST_ALPHA_INV_SRC:
+            w->shader = SH_ALPHA_OUT_INVERT;
+            return !needed;
+        case GFX3D_DEST_ALPHA_INV_DST:
+            w->shader = SH_ALPHA_OUT_ONE;
+            w->src    = GFX3D_BLEND_INV_DST_ALPHA;
+            return !needed;
+        default: /* the alpha going into the blend */
+            return 1;
+    }
+}
+
+/* ---- Commands ---- */
+
+/* Runs what the device was given and waits for it. */
+static void
+submit(gpu_t *v)
+{
+    v->device->finish(v->dev);
+}
+
+/* A buffer of the backend's own of at least size bytes; NULL when it cannot grow. */
+static uint8_t *
+reserve(uint8_t **buffer, size_t *buffer_size, size_t size)
+{
+    uint8_t *grown;
+
+    if (size <= *buffer_size)
+        return *buffer;
+    grown = (uint8_t *) realloc(*buffer, size);
+    if (!grown)
+        return NULL;
+    *buffer      = grown;
+    *buffer_size = size;
+    return grown;
+}
+
+/* ---- GPU copies of video memory ---- */
+
+/* Calls run(v, s, x, y, bytes, count, priv) for each run of r's pixels that lie together in memory, with the part of
+   it inside the memory. */
+typedef void (*run_t)(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv);
+
+static void
+for_each_run(gpu_t *v, surface_t *s, const rect_t *r, run_t run, void *priv)
+{
+    for (int y = r->top; y < r->bottom; y++)
+        for (int x = r->left, n; x < r->right; x += n) {
+            const uint64_t begin = gfx3d_address(&s->buffer, x, y, s->bytes);
+            uint64_t       end;
+
+            n   = gfx3d_run(&s->buffer, x, r->right, s->bytes);
+            end = begin + (uint64_t) n * s->bytes;
+            if (end > v->mem.size)
+                end = v->mem.size;
+            if (begin < end)
+                run(v, s, x, y, v->mem.base + begin, (size_t) (end - begin), priv);
+        }
+}
+
+/* Where pixel (x, y) of the copy is in its snapshot. */
+static uint8_t *
+snapshot_at(const surface_t *s, int x, int y)
+{
+    const size_t row_bytes = (size_t) (s->valid.right - s->valid.left) * s->bytes;
+
+    return s->snapshot + (size_t) (y - s->valid.top) * row_bytes + (size_t) (x - s->valid.left) * s->bytes;
+}
+
+static void
+snap_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    (void) v;
+    (void) priv;
+    memcpy(snapshot_at(s, x, y), bytes, count);
+}
+
+/* Keeps what video memory holds under the copy, to find what changes behind it. */
+static void
+snap(gpu_t *v, surface_t *s)
+{
+    const size_t size = (size_t) (s->valid.right - s->valid.left) * s->bytes * (size_t) (s->valid.bottom - s->valid.top);
+
+    if (size > s->snapshot_size) {
+        free(s->snapshot);
+        s->snapshot      = (uint8_t *) malloc(size);
+        s->snapshot_size = s->snapshot ? size : 0;
+    }
+    if (s->snapshot)
+        for_each_run(v, s, &s->valid, snap_run, NULL);
+}
+
+static void
+changed_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    rect_t *r = (rect_t *) priv;
+
+    (void) v;
+    if (!memcmp(snapshot_at(s, x, y), bytes, count))
+        return;
+    if (rect_empty(r)) {
+        r->top  = y;
+        r->left = s->valid.left;
+    }
+    r->right  = s->valid.right;
+    r->bottom = y + 1;
+}
+
+/* Rows of the copy whose video memory differs from the snapshot; empty when none does. */
+static rect_t
+changed(gpu_t *v, surface_t *s)
+{
+    rect_t r = { 0, 0, 0, 0 };
+
+    if (s->snapshot)
+        for_each_run(v, s, &s->valid, changed_run, &r);
+    else
+        r = s->valid;
+    return r;
+}
+
+/* Pixels of a rectangle as the copy holds them, row after row: RGBA8 colour or float depth, and for colour the
+   written mask after them. */
+typedef struct image_t {
+    rect_t   r;
+    uint8_t *pixels;
+    uint8_t *written;
+} image_t;
+
+static inline size_t
+image_index(const image_t *im, int x, int y)
+{
+    return ((size_t) (y - im->r.top) * (size_t) (im->r.right - im->r.left) + (size_t) (x - im->r.left)) * 4;
+}
+
+static void
+stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    const image_t *im   = (const image_t *) priv;
+    uint8_t       *out  = im->pixels + image_index(im, x, y);
+    const uint32_t zmax = depth_max(s->bits);
+    const float    unit = (float) ldexp(1.0, -(int) s->bits);
+
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, out += 4) {
+        const uint32_t p = gfx3d_load_le(bytes + i, s->bytes);
+        uint32_t       c;
+        float          d;
+
+        if (s->is_depth) {
+            d = to_depth(p & zmax, unit);
+            memcpy(out, &d, sizeof(d));
+            continue;
+        }
+        c      = gfx3d_unpack_color(s->format, p, NULL);
+        out[0] = (uint8_t) (c >> 16);
+        out[1] = (uint8_t) (c >> 8);
+        out[2] = (uint8_t) c;
+        out[3] = (uint8_t) (c >> 24);
+    }
+}
+
+/* Video memory under r as the copy holds it, 0 beyond the memory. */
+static void
+stage_pixels(gpu_t *v, surface_t *s, const rect_t *r, uint8_t *out)
+{
+    image_t im;
+
+    im.r       = *r;
+    im.pixels  = out;
+    im.written = NULL;
+    if (surface_span(s, r).end > v->mem.size)
+        memset(out, 0, (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * 4);
+    for_each_run(v, s, r, stage_run, &im);
+}
+
+/* Copies video memory under r into the copy. */
+static void
+upload(gpu_t *v, surface_t *s, const rect_t *r)
+{
+    const size_t size = (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * 4;
+
+    if (rect_empty(r) || !reserve(&v->staging, &v->staging_size, size))
+        return;
+    stage_pixels(v, s, r, v->staging);
+    v->device->upload(v->dev, s->image, r, v->staging);
+    v->transfers.uploaded += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top) * s->bytes;
+}
+
+static void
+clear_written(gpu_t *v, surface_t *s)
+{
+    static const float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    const rect_t       all     = { 0, 0, s->width, s->height };
+
+    if (!s->is_depth)
+        v->device->clear(v->dev, s->written, &all, zero);
+}
+
+static void
+free_images(gpu_t *v, surface_t *s)
+{
+    v->device->release(v->dev, s->image);
+    v->device->release(v->dev, s->written);
+    s->image   = NULL;
+    s->written = NULL;
+    s->width   = 0;
+    s->height  = 0;
+}
+
+/* Makes the images at least width by height and hold r, with what they held lost. */
+static int
+allocate(gpu_t *v, surface_t *s, const rect_t *r, int width, int height)
+{
+    if (r->right > width)
+        width = r->right;
+    if (r->bottom > height)
+        height = r->bottom;
+    if (s->image && (width <= s->width) && (height <= s->height))
+        return 1;
+    /* power-of-two sizes keep the mapping from pixels to clip coordinates exact */
+    width  = next_pow2((width > s->width) ? width : s->width);
+    height = next_pow2((height > s->height) ? height : s->height);
+    if ((width > GFX3D_DEVICE_MAX_SIZE) || (height > GFX3D_DEVICE_MAX_SIZE))
+        return 0;
+    free_images(v, s);
+    s->image = v->device->image(v->dev, s->is_depth ? GFX3D_IMAGE_DEPTH : GFX3D_IMAGE_COLOR, width, height);
+    if (!s->is_depth)
+        s->written = v->device->image(v->dev, GFX3D_IMAGE_COLOR, width, height);
+    if (!s->image || (!s->is_depth && !s->written)) {
+        free_images(v, s);
+        return 0;
+    }
+    s->width  = width;
+    s->height = height;
+    return 1;
+}
+
+/* The bytes of each pixel the copy wrote, of those its write masks let through. */
+static void
+store_color_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    const image_t *im        = (const image_t *) priv;
+    const uint8_t *color     = im->pixels + image_index(im, x, y);
+    const uint8_t *written   = im->written + image_index(im, x, y);
+    const uint32_t keep_mask = gfx3d_pack_color(s->format, 0xffffffff) & s->write_mask;
+
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, color += 4, written += 4) {
+        const uint32_t argb = ((uint32_t) color[3] << 24) | ((uint32_t) color[0] << 16) | ((uint32_t) color[1] << 8) | color[2];
+        uint32_t       mask = 0;
+
+        for (unsigned int b = 0; b < 4; b++)
+            if (written[b] > 127)
+                mask |= 0xffu << (8 * b);
+        mask &= keep_mask;
+        if (mask)
+            gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~mask) | (gfx3d_pack_color(s->format, argb) & mask));
+    }
+}
+
+static void
+store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    const image_t *im    = (const image_t *) priv;
+    const uint8_t *depth = im->pixels + image_index(im, x, y);
+    const uint32_t zmax  = depth_max(s->bits);
+    const float    scale = (float) ldexp(1.0, (int) s->bits);
+
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, depth += 4) {
+        float d;
+
+        memcpy(&d, depth, sizeof(d));
+        gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~zmax) | from_depth(d, scale, zmax));
+    }
+}
+
+/* Puts a read-back of the copy, valid and laid out as image_t, into video memory. */
+static void
+store(gpu_t *v, surface_t *s, uint8_t *pixels)
+{
+    image_t im;
+
+    im.r       = s->valid;
+    im.pixels  = pixels;
+    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * 4;
+    for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
+}
+
+/* Bytes a read-back of the copy takes: the image, and for colour its written mask. */
+static size_t
+readback_size(const surface_t *s)
+{
+    const size_t pixels = (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top);
+
+    return pixels * 4 * (s->is_depth ? 1 : 2);
+}
+
+static void
+drop(surface_t *s)
+{
+    s->valid.left = s->valid.top = s->valid.right = s->valid.bottom = 0;
+    s->dirty                                                        = 0;
+    s->blended                                                      = 0;
+    s->write_mask                                                   = 0;
+}
+
+/* Whether a write-back over range, or over everything when it is NULL, takes the copy. */
+static int
+selected(const surface_t *s, const span_t *range)
+{
+    const span_t ss = surface_span(s, &s->valid);
+
+    return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
+}
+
+/* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
+   holds on to the copies that match it; the others are dropped. */
+static void
+write_back(gpu_t *v, const span_t *range, int keep)
+{
+    size_t     at[GPU_MAX_SURFACES];
+    surface_t *picked[GPU_MAX_SURFACES];
+    size_t     total = 0;
+    int        n     = 0;
+
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        if (selected(&v->surfaces[i], range)) {
+            picked[n] = &v->surfaces[i];
+            at[n++]   = total;
+            total += readback_size(&v->surfaces[i]);
+        }
+    if (!n || !reserve(&v->readback, &v->readback_size, total))
+        return;
+    for (int k = 0; k < n; k++) {
+        v->device->download(v->dev, picked[k]->image, &picked[k]->valid, v->readback + at[k]);
+        if (!picked[k]->is_depth)
+            v->device->download(v->dev, picked[k]->written, &picked[k]->valid, v->readback + at[k] + readback_size(picked[k]) / 2);
+    }
+    submit(v);
+    for (int k = 0; k < n; k++) {
+        surface_t *s = picked[k];
+
+        store(v, s, v->readback + at[k]);
+        v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
+        s->dirty = 0;
+        v->epoch++; /* video memory changed */
+        if (!keep || s->blended)
+            drop(s);
+        else {
+            clear_written(v, s);
+            s->write_mask = 0;
+            snap(v, s);
+            s->checked = v->epoch;
+        }
+    }
+}
+
+/* True when the span overlaps a GPU copy other than self. */
+static int
+conflicts(const gpu_t *v, const span_t *span, const surface_t *self)
+{
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        const surface_t *s  = &v->surfaces[i];
+        const span_t     ss = surface_span(s, &s->valid);
+
+        if (s->in_use && (s != self) && !rect_empty(&s->valid) && span_overlaps(&ss, span))
+            return 1;
+    }
+    return 0;
+}
+
+static int
+same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled)
+        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)));
+}
+
+static int
+same_target(const surface_t *a, const surface_t *b)
+{
+    return (a->is_depth == b->is_depth) && same_buffer(&a->buffer, &b->buffer)
+        && (a->is_depth ? (a->bits == b->bits) : (a->format == b->format));
+}
+
+static surface_t *
+find(gpu_t *v, const surface_t *target)
+{
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        if (v->surfaces[i].in_use && same_target(&v->surfaces[i], target))
+            return &v->surfaces[i];
+    return NULL;
+}
+
+/* A free slot, freeing the copy least recently used when none is. */
+static surface_t *
+slot(gpu_t *v)
+{
+    surface_t *oldest = NULL;
+
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        surface_t *s = &v->surfaces[i];
+
+        if (!s->in_use)
+            return s;
+        if (!s->dirty && (!oldest || (s->used < oldest->used)))
+            oldest = s;
+    }
+    if (!oldest)
+        return NULL;
+    submit(v);
+    free_images(v, oldest);
+    free(oldest->snapshot);
+    memset(oldest, 0, sizeof(surface_t));
+    return oldest;
+}
+
+/* Uploads the rows video memory changed since a copy with nothing drawn last matched it. */
+static void
+refresh(gpu_t *v, surface_t *s)
+{
+    rect_t r;
+
+    if (s->dirty || (s->checked == v->epoch))
+        return;
+    r = changed(v, s);
+    if (!rect_empty(&r)) {
+        upload(v, s, &r);
+        snap(v, s);
+    }
+    s->checked = v->epoch;
+}
+
+/* Finds or makes the GPU copy of a target and makes it cover the clip rectangle, its images at least width by
+   height. Conflicts are resolved first. */
+static surface_t *
+acquire(gpu_t *v, const surface_t *target, const rect_t *clip, int width, int height)
+{
+    surface_t *s = find(v, target);
+    rect_t     want;
+
+    if (s && !rect_empty(&s->valid) && rect_contains(&s->valid, clip) && (s->width >= width) && (s->height >= height)) {
+        refresh(v, s);
+        s->used = v->epoch;
+        return s;
+    }
+    want = (s && !rect_empty(&s->valid)) ? rect_union(&s->valid, clip) : *clip;
+    if (s && s->dirty) {
+        const span_t ss = surface_span(s, &s->valid);
+
+        write_back(v, &ss, 0);
+    }
+    if (!s) {
+        s = slot(v);
+        if (!s)
+            return NULL;
+        *s        = *target;
+        s->in_use = 1;
+    }
+    if (!allocate(v, s, &want, width, height)) {
+        drop(s);
+        return NULL;
+    }
+    s->valid = want;
+    upload(v, s, &want);
+    clear_written(v, s);
+    snap(v, s);
+    s->checked = v->epoch;
+    s->used    = v->epoch;
+    return s;
+}
+
+/* ---- Textures ---- */
+
+static void flush(gpu_t *v);
+
+static int
+level_size(unsigned int log2_size, unsigned int level)
+{
+    return 1 << ((log2_size > level) ? (log2_size - level) : 0);
+}
+
+/* Rows of the block that every level takes. */
+static int
+texture_rows(const gfx3d_texture_t *tex)
+{
+    int rows = 0;
+
+    for (unsigned int level = 0; level < gfx3d_level_count(tex); level++)
+        rows += level_size(tex->log2_height, level);
+    return rows;
+}
+
+static const gfx3d_memory_t *
+texel_memory(const gpu_t *v, const gfx3d_texture_t *tex)
+{
+    return tex->memory ? tex->memory : &v->mem;
+}
+
+/* The spans of the memory drawn to that a draw's textures read, for every stage; their number, 0 when they read
+   none of it. */
+static unsigned int
+drawn_texels(const gpu_t *v, const gfx3d_state_t *st, span_t *spans)
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (texel_memory(v, &st->texture[i])->base == v->mem.base)
+            n += gfx3d_texture_spans(&st->texture[i], spans + n);
+    return n;
+}
+
+static int
+spans_overlap(const span_t *spans, unsigned int n, const span_t *span)
+{
+    for (unsigned int i = 0; i < n; i++)
+        if (span_overlaps(&spans[i], span))
+            return 1;
+    return 0;
+}
+
+/* True when a GPU copy holds drawing over the spans that video memory lacks. */
+static int
+stale(const gpu_t *v, const span_t *spans, unsigned int n)
+{
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        const surface_t *s  = &v->surfaces[i];
+        const span_t     ss = surface_span(s, &s->valid);
+
+        if (s->in_use && s->dirty && spans_overlap(spans, n, &ss))
+            return 1;
+    }
+    return 0;
+}
+
+static size_t
+block_bytes(const gfx3d_block_t *block)
+{
+    return (size_t) gfx3d_block_width(block) * (size_t) gfx3d_block_height(block) * GPU_TEXEL_BYTES;
+}
+
+/* Gives back the texture's block; its page keeps the image until the next settle. */
+static void
+remove_texture(gpu_t *v, texture_t *t)
+{
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (v->setup.texture[i] == t) {
+            flush(v);
+            v->batch = 0;
+            memset(v->setup.texture, 0, sizeof(v->setup.texture));
+        }
+    if (t->page) {
+        gfx3d_atlas_release(&t->page->atlas, &t->block);
+        t->page->entries--;
+        v->texture_bytes -= block_bytes(&t->block);
+    }
+    gfx3d_texcache_remove(&v->cache, &t->cached);
+    free(t);
+}
+
+/* Whether a texture is one the batch draws with or the draw being begun took. */
+static int
+held(const gpu_t *v, const texture_t *t)
+{
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if ((v->setup.texture[i] == t) || (v->taken[i] == t))
+            return 1;
+    return 0;
+}
+
+/* Evicts the texture least recently used but for keep and those held; 0 when there is none. Draws recorded with it
+   stay right: a later decode into its block is recorded after them. */
+static int
+evict_texture(gpu_t *v, const texture_t *keep)
+{
+    gfx3d_cached_t *e = v->cache.oldest;
+
+    while (e && ((e == &keep->cached) || held(v, (const texture_t *) e)))
+        e = e->newer;
+    if (!e)
+        return 0;
+    remove_texture(v, (texture_t *) e);
+    return 1;
+}
+
+/* The GPU must be done with the page. */
+static void
+free_page(gpu_t *v, page_t *p)
+{
+    v->device->release(v->dev, p->image);
+    p->image = NULL;
+    gfx3d_atlas_close(&p->atlas);
+    p->log2_size = 0;
+}
+
+/* Makes an empty page an atlas of 2^log2_size texels a side. */
+static int
+open_page(gpu_t *v, page_t *p, unsigned int log2_size)
+{
+    gfx3d_atlas_close(&p->atlas);
+    if (p->image && (p->log2_size == log2_size))
+        return gfx3d_atlas_init(&p->atlas, log2_size);
+    free_page(v, p);
+    p->image = v->device->image(v->dev, GFX3D_IMAGE_TEXELS, 1 << log2_size, 1 << log2_size);
+    if (!p->image || !gfx3d_atlas_init(&p->atlas, log2_size)) {
+        free_page(v, p);
+        return 0;
+    }
+    p->log2_size = log2_size;
+    return 1;
+}
+
+/* Gives the texture a block of a page, evicting others until one has room. */
+static int
+place(gpu_t *v, texture_t *t, int width, int height)
+{
+    unsigned int log2_size = GPU_PAGE_LOG2;
+
+    while (((1 << log2_size) < width) || ((1 << log2_size) < height))
+        log2_size++;
+    if ((1 << log2_size) > GFX3D_DEVICE_MAX_SIZE)
+        return 0;
+    while (!t->page) {
+        page_t *empty = NULL;
+
+        for (int i = 0; (i < GPU_MAX_PAGES) && !t->page; i++) {
+            page_t *p = &v->pages[i];
+
+            if (p->entries)
+                t->page = gfx3d_atlas_allocate(&p->atlas, width, height, &t->block) ? p : NULL;
+            else if (!empty || (p->image && (p->log2_size == log2_size)))
+                empty = p;
+        }
+        if (!t->page && empty && open_page(v, empty, log2_size) && gfx3d_atlas_allocate(&empty->atlas, width, height, &t->block))
+            t->page = empty;
+        if (!t->page && !evict_texture(v, t))
+            return 0;
+    }
+    t->page->entries++;
+    v->texture_bytes += block_bytes(&t->block);
+    return 1;
+}
+
+/* Whether gfx3d_fetch_texel would take the texels of a level as they lie in memory: ARGB8888 in rows, unkeyed, not
+   clamped short of the level. */
+static int
+plain_texels(const gfx3d_texture_t *tex, unsigned int level)
+{
+    const uint32_t w = (uint32_t) level_size(tex->log2_width, level);
+    const uint32_t h = (uint32_t) level_size(tex->log2_height, level);
+
+    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->layout && (tex->key_func == GFX3D_CMP_NEVER)
+        && ((tex->wrap_s != GFX3D_WRAP_CLAMP) || !tex->clamp_width || ((tex->clamp_width >> level) >= w))
+        && ((tex->wrap_t != GFX3D_WRAP_CLAMP) || !tex->clamp_height || ((tex->clamp_height >> level) >= h));
+}
+
+/* Row v of a level, as wide as level 0: RGBA, 256 in alpha for a keyed texel, 0 right of the level. */
+static void
+decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int level, int v, int width, uint16_t *out)
+{
+    const int      w     = level_size(tex->log2_width, level);
+    const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : (uint32_t) w;
+    const uint64_t row   = tex->level_offset[level] + (uint64_t) v * pitch * 4;
+
+    if (plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
+        const uint8_t *in = tmem->base + row;
+
+        for (int u = 0; u < w; u++, in += 4, out += 4) {
+            out[0] = in[2];
+            out[1] = in[1];
+            out[2] = in[0];
+            out[3] = in[3];
+        }
+        memset(out, 0, (size_t) (width - w) * 4 * sizeof(uint16_t));
+        return;
+    }
+    for (int u = 0; u < width; u++, out += 4) {
+        int      keyed = 0;
+        uint32_t argb;
+
+        if (u >= w) {
+            out[0] = out[1] = out[2] = out[3] = 0;
+            continue;
+        }
+        argb   = gfx3d_fetch_texel(tmem, tex, level, u, v, &keyed);
+        out[0] = (uint16_t) ((argb >> 16) & 0xff);
+        out[1] = (uint16_t) ((argb >> 8) & 0xff);
+        out[2] = (uint16_t) (argb & 0xff);
+        out[3] = keyed ? 256 : (uint16_t) (argb >> 24);
+    }
+}
+
+/* Decodes every level into the texture's block, as many rows at a time as the staging buffer holds. */
+static int
+decode(gpu_t *v, texture_t *t, const gfx3d_texture_t *tex)
+{
+    const gfx3d_memory_t *tmem      = texel_memory(v, tex);
+    const int             width     = level_size(tex->log2_width, 0);
+    const int             height    = texture_rows(tex);
+    const size_t          row_bytes = (size_t) width * GPU_TEXEL_BYTES;
+    const int             band      = (int) (GPU_STAGING_BYTES / row_bytes);
+    unsigned int          level     = 0;
+    int                   level_top = 0; /* block row of the level's first */
+
+    if (!band || (!t->page && !place(v, t, width, height)) || !reserve(&v->staging, &v->staging_size, GPU_STAGING_BYTES))
+        return 0;
+    for (int top = 0; top < height; top += band) {
+        const int    rows = ((height - top) < band) ? (height - top) : band;
+        const rect_t r    = { t->block.x, t->block.y + top, t->block.x + width, t->block.y + top + rows };
+        uint16_t    *out  = (uint16_t *) v->staging;
+
+        for (int y = top; y < (top + rows); y++, out += 4 * width) {
+            if ((y - level_top) >= level_size(tex->log2_height, level)) {
+                level_top += level_size(tex->log2_height, level);
+                level++;
+            }
+            decode_row(tmem, tex, level, y - level_top, width, out);
+        }
+        v->device->upload(v->dev, t->page->image, &r, v->staging);
+    }
+    v->transfers.texture_uploads++;
+    return 1;
+}
+
+/* The decoded texture, checked against its texel memory once per epoch and its palette on every draw; NULL when it
+   cannot be held. */
+static texture_t *
+acquire_texture(gpu_t *v, const gfx3d_texture_t *tex)
+{
+    const gfx3d_memory_t *tmem = texel_memory(v, tex);
+    texture_t            *t;
+
+    if ((tex->log2_width > 15) || (tex->log2_height > 15))
+        return NULL;
+    t = (texture_t *) gfx3d_texcache_find(&v->cache, tmem, tex);
+    if (!t) {
+        t = (texture_t *) calloc(1, sizeof(texture_t));
+        if (!t)
+            return NULL;
+        gfx3d_texcache_add(&v->cache, &t->cached, tmem, tex);
+    }
+    gfx3d_texcache_use(&v->cache, &t->cached);
+    if (gfx3d_texcache_changed(&t->cached, tmem, tex, v->epoch) || !t->page) {
+        if (t->page)
+            flush(v); /* the batch may still draw the texels this replaces */
+        if (!decode(v, t, tex)) {
+            remove_texture(v, t);
+            return NULL;
+        }
+    }
+    return t;
+}
+
+static void
+set_texture(setup_t *setup, unsigned int stage, texture_t *t, const gfx3d_texture_t *tex)
+{
+    float *attr = setup->texture_attr[stage];
+
+    setup->texture[stage] = t;
+    if (!t) {
+        memset(attr, 0, 4 * sizeof(float));
+        return;
+    }
+    attr[0] = (float) t->block.x;
+    attr[1] = (float) t->block.y;
+    attr[2] = (float) (tex->log2_width | (tex->log2_height << 4) | (gfx3d_level_count(tex) << 8));
+    attr[3] = 0.0f;
+}
+
+/* ---- Fixed function ---- */
+
+static gfx3d_pipeline_t
+pipeline_key(const gfx3d_state_t *st, int has_depth)
+{
+    gfx3d_pipeline_t key;
+    alpha_write_t    alpha;
+    int              bits[4];
+    const int        mix = target_layout(st->color_format, bits);
+
+    memset(&key, 0, sizeof(key));
+    alpha_write_of(st, &alpha);
+    if (has_depth) {
+        key.depth_test  = (uint8_t) st->depth_test;
+        key.depth_func  = (uint8_t) (st->depth_test ? st->depth_func : GFX3D_CMP_ALWAYS);
+        key.depth_write = (uint8_t) st->depth_write;
+    }
+    key.blend     = (uint8_t) (st->blend || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
+    key.src_color = (uint8_t) (st->blend ? st->blend_src : GFX3D_BLEND_ONE);
+    key.dst_color = (uint8_t) (st->blend ? st->blend_dst : GFX3D_BLEND_ZERO);
+    key.src_alpha = (uint8_t) alpha.src;
+    key.dst_alpha = (uint8_t) alpha.dst;
+    for (unsigned int i = 0; i < 4; i++) {
+        if (bits[i] && (st->color_write_mask & packed_bits(st->color_format, mix, i)))
+            key.color_mask |= (uint8_t) (1u << i);
+        if ((st->color_write_mask >> (8 * i)) & 0xff)
+            key.written_mask |= (uint8_t) (1u << i);
+    }
+    return key;
+}
+
+/* ---- Drawing ---- */
+
+/* A combine of a unit as SH_UNIT_* lay it out in one int. */
+static int32_t
+unit_bits(const gfx3d_combine_t *c)
+{
+    return (int32_t) c->other | ((int32_t) c->local << SH_UNIT_LOCAL) | ((int32_t) c->factor << SH_UNIT_FACTOR)
+        | ((int32_t) c->add << SH_UNIT_ADD) | ((c->zero_other != 0) << SH_UNIT_ZERO_OTHER) | ((c->sub_local != 0) << SH_UNIT_SUB_LOCAL)
+        | ((c->one_minus != 0) << SH_UNIT_ONE_MINUS) | ((c->invert != 0) << SH_UNIT_INVERT);
+}
+
+static void
+fill_stage(const gfx3d_texture_t *tex, unsigned int i, draw_t *d)
+{
+    d->sampling[i][0]     = (int32_t) tex->wrap_s;
+    d->sampling[i][1]     = (int32_t) tex->wrap_t;
+    d->sampling[i][2]     = (int32_t) tex->mag_filter;
+    d->sampling[i][3]     = (int32_t) tex->min_filter;
+    d->stage_mode[i][0]   = (int32_t) tex->mip_filter;
+    d->stage_mode[i][1]   = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    d->stage_mode[i][2]   = tex->fixed_lod;
+    d->stage_mode[i][3]   = (int32_t) tex->weight_bits;
+    d->stage_lod[i][0]    = tex->lod;
+    d->stage_lod[i][1]    = tex->lod_bias;
+    d->stage_levels[i][0] = (int32_t) tex->level_parity;
+}
+
+static void
+fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t *d)
+{
+    gfx3d_combiner_t   combiner;
+    alpha_write_t      alpha;
+    unsigned int       rbits = 8, gbits = 8, bbits = 8;
+    const int          reduce = gfx3d_dither_bits(st->color_format, &rbits, &gbits, &bbits);
+    const unsigned int bits   = setup->depth ? setup->depth->bits : 16;
+    const float        scale  = (float) ldexp(1.0, (int) bits);
+
+    memset(d, 0, sizeof(draw_t));
+    d->target_mix     = target_layout(st->color_format, d->target_bits);
+    d->dither_bits[0] = (int32_t) rbits;
+    d->dither_bits[1] = (int32_t) gbits;
+    d->dither_bits[2] = (int32_t) bbits;
+    d->fog_color[0]   = (int32_t) ((st->fog_color >> 16) & 0xff);
+    d->fog_color[1]   = (int32_t) ((st->fog_color >> 8) & 0xff);
+    d->fog_color[2]   = (int32_t) (st->fog_color & 0xff);
+    d->size[0]        = (float) setup->color->width;
+    d->size[1]        = (float) setup->color->height;
+    d->gouraud        = st->gouraud;
+    d->alpha_mask     = (int32_t) st->texel_alpha_mask;
+    d->diffuse_texel  = st->diffuse_texel;
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        fill_stage(&st->texture[i], i, d);
+    d->textures = (int32_t) st->textures;
+    gfx3d_combiner_of(st, &combiner);
+    d->product        = (int32_t) combiner.product;
+    d->units_rgb[0]   = unit_bits(&combiner.color.rgb);
+    d->units_alpha[0] = unit_bits(&combiner.color.alpha);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+        d->units_rgb[1 + i]   = unit_bits(&combiner.stage[i].rgb);
+        d->units_alpha[1 + i] = unit_bits(&combiner.stage[i].alpha);
+        d->flips[i]           = (int32_t) combiner.stage[i].flip;
+    }
+    d->units_rgb[3]     = unit_bits(&combiner.fog.rgb);
+    d->units_alpha[3]   = unit_bits(&combiner.fog.alpha);
+    d->colors[0]        = combiner.color0;
+    d->colors[1]        = combiner.color1;
+    d->specular         = st->specular;
+    d->fog              = st->fog;
+    d->alpha_test       = st->alpha_test;
+    d->alpha_func       = (int32_t) st->alpha_func;
+    d->alpha_ref        = st->alpha_ref;
+    d->alpha_test_input = (int32_t) st->alpha_test_input;
+    alpha_write_of(st, &alpha);
+    d->alpha_out  = alpha.shader;
+    d->dither     = st->dither && reduce;
+    d->round_half = st->round && reduce;
+    /* without blending the GPU copy keeps exactly what video memory would, so later draws read the same */
+    d->quantize    = !st->blend;
+    d->depth_scale = scale;
+    d->depth_unit  = 1.0f / scale;
+    d->depth_max   = (int32_t) (setup->depth ? depth_max(setup->depth->bits) : 0xffff);
+    d->y_dir       = v->device->y_up ? -1.0f : 1.0f;
+}
+
+/* Whether a blend factor reads the destination's alpha. */
+static int
+reads_dest_alpha(gfx3d_blend_t f)
+{
+    return (f == GFX3D_BLEND_DST_ALPHA) || (f == GFX3D_BLEND_INV_DST_ALPHA) || (f == GFX3D_BLEND_SRC_ALPHA_SATURATE);
+}
+
+/* Whether a depth test passes where the same fragment passed before and wrote its depth: one that takes equality. */
+static int
+passes_again(gfx3d_compare_t func)
+{
+    return (func == GFX3D_CMP_ALWAYS) || (func == GFX3D_CMP_EQUAL) || (func == GFX3D_CMP_LESS_EQUAL) || (func == GFX3D_CMP_GREATER_EQUAL);
+}
+
+/* Whether the destination alpha the blend cannot write can go in a draw of its own over the same pixels: before the
+   colour, unless the colour blend reads it; after, when the depth test passes again where the colour's drew. */
+static int
+splits_alpha(const gfx3d_state_t *st)
+{
+    const int after = st->blend && (reads_dest_alpha(st->blend_src) || reads_dest_alpha(st->blend_dst));
+
+    return !after || !st->depth_write || passes_again(st->depth_func);
+}
+
+static void
+draw_batch(gpu_t *v, gfx3d_batch_t *b, draw_t *draw, const gfx3d_pipeline_t *pipeline, int alpha_out)
+{
+    draw->alpha_out = alpha_out;
+    b->pipeline     = *pipeline;
+    v->device->draw(v->dev, b);
+    v->transfers.draws++;
+}
+
+static void
+flush(gpu_t *v)
+{
+    const setup_t       *setup = &v->setup;
+    const gfx3d_state_t *st    = &v->batch_state;
+    gfx3d_pipeline_t     key   = pipeline_key(st, setup->depth != NULL);
+    gfx3d_batch_t        b;
+    draw_t               draw;
+
+    if (!v->batch_floats)
+        return;
+    fill_draw(v, st, setup, &draw);
+    memset(&b, 0, sizeof(b));
+    b.color         = setup->color->image;
+    b.written       = setup->color->written;
+    b.depth         = setup->depth ? setup->depth->image : NULL;
+    b.clip          = setup->clip;
+    b.uniforms      = &draw;
+    b.uniform_bytes = sizeof(draw);
+    b.vertices      = v->batch_vertices;
+    b.vertex_count  = (unsigned int) (v->batch_floats / GFX3D_VERTEX_FLOATS);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        b.texture[i] = setup->texture[i] ? setup->texture[i]->page->image : NULL;
+    if (!setup->split_alpha)
+        draw_batch(v, &b, &draw, &key, draw.alpha_out);
+    else {
+        /* the colour blended with the shader's alpha, and the destination alpha in a draw of its own */
+        gfx3d_pipeline_t color = key;
+        gfx3d_pipeline_t alpha = key;
+        alpha_write_t    w;
+        const int        after = st->blend && (reads_dest_alpha(st->blend_src) || reads_dest_alpha(st->blend_dst));
+
+        alpha_write_of(st, &w);
+        color.color_mask &= 7;
+        color.written_mask &= 7;
+        alpha.color_mask &= 8;
+        alpha.written_mask &= 8;
+        alpha.blend       = 1;
+        alpha.src_alpha   = (uint8_t) w.src;
+        alpha.dst_alpha   = (uint8_t) w.dst;
+        alpha.depth_write = 0;
+        if (after && st->depth_write)
+            alpha.depth_func = GFX3D_CMP_EQUAL;
+        if (!after)
+            draw_batch(v, &b, &draw, &alpha, w.shader);
+        draw_batch(v, &b, &draw, &color, SH_ALPHA_OUT_KEEP);
+        if (after)
+            draw_batch(v, &b, &draw, &alpha, w.shader);
+    }
+    v->batch_floats = 0;
+}
+
+/* Nothing waits any more: video memory may change behind the copies from here on. */
+static void
+settle(gpu_t *v)
+{
+    v->live  = 0;
+    v->batch = 0;
+    v->epoch++;
+    while ((v->texture_bytes > GPU_TEXTURE_BUDGET) && evict_texture(v, NULL))
+        ;
+    /* the GPU is done with the images of empty pages */
+    for (int i = 0; i < GPU_MAX_PAGES; i++)
+        if (!v->pages[i].entries && v->pages[i].image)
+            free_page(v, &v->pages[i]);
+}
+
+/* keep 0 drops every copy, as when another target overlaps them */
+static void
+synchronize_all(gpu_t *v, int keep)
+{
+    flush(v);
+    write_back(v, NULL, keep);
+    submit(v);
+    if (!keep)
+        for (int i = 0; i < GPU_MAX_SURFACES; i++)
+            if (v->surfaces[i].in_use)
+                drop(&v->surfaces[i]);
+    settle(v);
+}
+
+typedef enum path_t {
+    PATH_GPU,
+    PATH_NOTHING,
+    PATH_REFUSED /* the device cannot draw it */
+} path_t;
+
+static surface_t
+color_target(const gfx3d_state_t *st)
+{
+    surface_t t;
+
+    memset(&t, 0, sizeof(t));
+    t.buffer = st->color_buffer;
+    t.bytes  = gfx3d_bytes_per_pixel(st->color_format);
+    t.format = st->color_format;
+    return t;
+}
+
+static surface_t
+depth_target(const gfx3d_state_t *st)
+{
+    surface_t t;
+
+    memset(&t, 0, sizeof(t));
+    t.is_depth = 1;
+    t.buffer   = st->depth_buffer;
+    t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
+    t.bytes    = (st->depth_bits == 16) ? 2 : 4;
+    return t;
+}
+
+/* The decoded texture of each stage that samples; 0 when one cannot be held. Those taken stay while the others
+   are placed. */
+static int
+take_textures(gpu_t *v, const gfx3d_state_t *st, texture_t **textures)
+{
+    unsigned int i;
+
+    memset(v->taken, 0, sizeof(v->taken));
+    for (i = 0; i < st->textures; i++) {
+        textures[i] = acquire_texture(v, &st->texture[i]);
+        if (!textures[i])
+            break;
+        v->taken[i] = textures[i];
+    }
+    memset(v->taken, 0, sizeof(v->taken));
+    return i == st->textures;
+}
+
+/* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
+static path_t
+begin(gpu_t *v, const gfx3d_state_t *st)
+{
+    const int          uses_depth = st->depth_test || st->depth_write;
+    const surface_t    ctarget    = color_target(st);
+    const surface_t    dtarget    = depth_target(st);
+    const uint32_t     kept       = gfx3d_pack_color(st->color_format, 0xffffffff);
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    const unsigned int ntexels = drawn_texels(v, st, texels);
+    alpha_write_t      alpha;
+    rect_t             clip;
+    span_t             cspan;
+    span_t             dspan = { 0, 0 };
+    setup_t            setup;
+
+    flush(v);
+    v->batch = 0;
+
+    clip.left   = (st->clip_left > 0) ? st->clip_left : 0;
+    clip.top    = (st->clip_top > 0) ? st->clip_top : 0;
+    clip.right  = (st->clip_right < GFX3D_DEVICE_MAX_SIZE) ? st->clip_right : GFX3D_DEVICE_MAX_SIZE;
+    clip.bottom = (st->clip_bottom < GFX3D_DEVICE_MAX_SIZE) ? st->clip_bottom : GFX3D_DEVICE_MAX_SIZE;
+    if (rect_empty(&clip) || !ctarget.bytes)
+        return PATH_NOTHING;
+    memset(&setup, 0, sizeof(setup));
+    setup.split_alpha = !alpha_write_of(st, &alpha);
+    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES))
+        return PATH_REFUSED;
+
+    /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
+    cspan = surface_span(&ctarget, &clip);
+    if (uses_depth)
+        dspan = surface_span(&dtarget, &clip);
+    if (span_overlaps(&cspan, &dspan))
+        return PATH_REFUSED;
+    /* a draw that samples what it writes goes one triangle at a time, each in video memory before the next */
+    setup.feedback = spans_overlap(texels, ntexels, &cspan) || spans_overlap(texels, ntexels, &dspan);
+
+    /* GPU copies never overlap one another, and textures read no drawing that video memory lacks */
+    {
+        const surface_t *c     = find(v, &ctarget);
+        const surface_t *d     = uses_depth ? find(v, &dtarget) : NULL;
+        const rect_t     cwant = (c && !rect_empty(&c->valid)) ? rect_union(&c->valid, &clip) : clip;
+        const rect_t     dwant = (d && !rect_empty(&d->valid)) ? rect_union(&d->valid, &clip) : clip;
+        const span_t     cw    = surface_span(&ctarget, &cwant);
+        const span_t     dw    = uses_depth ? surface_span(&dtarget, &dwant) : (span_t) { 0, 0 };
+
+        if (conflicts(v, &cw, c) || (uses_depth && conflicts(v, &dw, d)) || span_overlaps(&cw, &dw))
+            synchronize_all(v, 0);
+        else if (setup.feedback || stale(v, texels, ntexels))
+            synchronize_all(v, 1);
+    }
+
+    /* a device draws into images of one size */
+    setup.clip  = clip;
+    setup.color = acquire(v, &ctarget, &clip, 0, 0);
+    if (setup.color && uses_depth) {
+        setup.depth = acquire(v, &dtarget, &clip, setup.color->width, setup.color->height);
+        if (setup.depth && ((setup.depth->width > setup.color->width) || (setup.depth->height > setup.color->height)))
+            setup.color = acquire(v, &ctarget, &clip, setup.depth->width, setup.depth->height);
+    }
+    if (!setup.color || (uses_depth && !setup.depth) || !take_textures(v, st, setup.texture))
+        return PATH_REFUSED;
+
+    setup.color->dirty = 1;
+    setup.color->write_mask |= st->color_write_mask;
+    setup.color->blended = setup.color->blended || st->blend || ((st->color_write_mask & kept) != kept);
+    if (setup.depth && st->depth_write)
+        setup.depth->dirty = 1;
+    setup.color_span = cspan;
+    setup.depth_span = dspan;
+    for (unsigned int i = 0; i < st->textures; i++)
+        set_texture(&setup, i, setup.texture[i], &st->texture[i]);
+    v->live  = 1;
+    v->batch = 1;
+    v->setup = setup;
+    memcpy(&v->batch_state, st, sizeof(gfx3d_state_t));
+    return PATH_GPU;
+}
+
+static int
+same_sampling(const gfx3d_texture_t *a, const gfx3d_texture_t *b)
+{
+    return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
+        && (a->mip_filter == b->mip_filter) && (a->fixed_lod == b->fixed_lod) && (a->lod == b->lod) && (a->lod_bias == b->lod_bias)
+        && (a->weight_bits == b->weight_bits) && (a->level_parity == b->level_parity);
+}
+
+/* Whether two states draw alike but for their textures, which they sample alike and combine alike: a texture
+   function's combiner takes the texture's format. A byte compare: a false mismatch only costs a new batch. */
+static int
+same_but_texture(const gfx3d_state_t *a, const gfx3d_state_t *b)
+{
+    const size_t     before = offsetof(gfx3d_state_t, texture);
+    const size_t     after  = before + sizeof(a->texture);
+    gfx3d_combiner_t ca;
+    gfx3d_combiner_t cb;
+
+    if (memcmp(a, b, before) || memcmp((const uint8_t *) a + after, (const uint8_t *) b + after, sizeof(gfx3d_state_t) - after))
+        return 0;
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (!same_sampling(&a->texture[i], &b->texture[i]))
+            return 0;
+    gfx3d_combiner_of(a, &ca);
+    gfx3d_combiner_of(b, &cb);
+    return !memcmp(&ca, &cb, sizeof(gfx3d_combiner_t));
+}
+
+/* Lets a draw that differs from the batch only in its textures join it; 0 when it needs a batch of its own. */
+static int
+join(gpu_t *v, const gfx3d_state_t *st)
+{
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    const unsigned int n = drawn_texels(v, st, texels);
+    texture_t         *t[GFX3D_MAX_TEXTURES];
+
+    if (spans_overlap(texels, n, &v->setup.color_span) || spans_overlap(texels, n, &v->setup.depth_span) || stale(v, texels, n)
+        || !take_textures(v, st, t) || !v->batch)
+        return 0;
+    for (unsigned int i = 0; i < st->textures; i++)
+        if (!v->setup.texture[i] || (t[i]->page != v->setup.texture[i]->page))
+            return 0;
+    for (unsigned int i = 0; i < st->textures; i++)
+        set_texture(&v->setup, i, t[i], &st->texture[i]);
+    memcpy(&v->batch_state, st, sizeof(gfx3d_state_t));
+    return 1;
+}
+
+/* Whether a draw goes on with the batch, perhaps with another texture. */
+static int
+continues_batch(gpu_t *v, const gfx3d_state_t *st)
+{
+    if (!v->batch || !same_but_texture(st, &v->batch_state))
+        return 0;
+    for (unsigned int i = 0; i < st->textures; i++) {
+        const gfx3d_texture_t *tex = &st->texture[i];
+
+        if (memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
+            || (gfx3d_texture_paletted(tex) && memcmp(v->setup.texture[i]->cached.palette, tex->palette, sizeof(v->setup.texture[i]->cached.palette))))
+            return join(v, st);
+    }
+    return 1;
+}
+
+static void
+append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices, float pixel_center)
+{
+    /* the GPU samples pixel x at x + 0.5 */
+    const float shift = 0.5f - pixel_center;
+    float      *out   = v->batch_vertices + v->batch_floats;
+
+    for (int i = 0; i < 3; i++, out += GFX3D_VERTEX_FLOATS) {
+        const gfx3d_attr_t *a = &vertices[i]->attr;
+        const gfx3d_attr_t *c = st->gouraud ? a : &vertices[0]->attr;
+
+        out[0]  = vertices[i]->x + shift;
+        out[1]  = vertices[i]->y + shift;
+        out[2]  = a->z;
+        out[3]  = c->r;
+        out[4]  = c->g;
+        out[5]  = c->b;
+        out[6]  = c->a;
+        out[7]  = c->sr;
+        out[8]  = c->sg;
+        out[9]  = c->sb;
+        out[10] = a->fog;
+        for (int k = 0; k < GFX3D_MAX_TEXTURES; k++) {
+            const gfx3d_coord_t *tc = &a->tex[k];
+
+            out[11 + 3 * k] = st->perspective ? (tc->s * tc->w) : tc->s;
+            out[12 + 3 * k] = st->perspective ? (tc->t * tc->w) : tc->t;
+            out[13 + 3 * k] = st->perspective ? tc->w : 1.0f;
+        }
+        memcpy(&out[11 + 3 * GFX3D_MAX_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
+    }
+    v->batch_floats += 3 * GFX3D_VERTEX_FLOATS;
+}
+
+static int
+gpu_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
+         float pixel_center)
+{
+    gpu_t                      *v           = (gpu_t *) priv;
+    const gfx3d_vertex_t *const vertices[3] = { v0, v1, v2 };
+    const double                area        = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+
+    if ((area == 0.0) || !isfinite(area))
+        return 1;
+    if (!continues_batch(v, st)) {
+        switch (begin(v, st)) {
+            case PATH_NOTHING:
+                return 1;
+            case PATH_REFUSED:
+                return 0;
+            default:
+                break;
+        }
+    }
+    append(v, st, vertices, pixel_center);
+    if (v->setup.feedback)
+        synchronize_all(v, 1);
+    else if (v->batch_floats >= GPU_BATCH_FLOATS)
+        flush(v);
+    return 1;
+}
+
+static void
+gpu_synchronize(void *priv)
+{
+    gpu_t *v = (gpu_t *) priv;
+
+    if (v->live)
+        synchronize_all(v, 1);
+}
+
+static int
+gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
+{
+    gpu_t       *v       = (gpu_t *) priv;
+    const span_t range   = { offset, (uint64_t) offset + size };
+    int          waiting = 0;
+
+    if (!v->live)
+        return 0;
+    flush(v);
+    v->batch = 0; /* the next draw marks its copies dirty again */
+    write_back(v, &range, 1);
+    submit(v);
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        waiting = waiting || (v->surfaces[i].in_use && v->surfaces[i].dirty);
+    if (!waiting)
+        settle(v);
+    return waiting;
+}
+
+/* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
+static int
+clear_copy(gpu_t *v, surface_t *s, const rect_t *r, uint32_t value)
+{
+    static const float every_byte[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    float              c4[4];
+    uint32_t           c;
+
+    if (s->is_depth) {
+        c4[0] = to_depth(value, (float) ldexp(1.0, -(int) s->bits));
+        c4[1] = c4[2] = c4[3] = 0.0f;
+        v->device->clear(v->dev, s->image, r, c4);
+        return 1;
+    }
+    c     = gfx3d_unpack_color(s->format, value, NULL);
+    c4[0] = (float) ((c >> 16) & 0xff) / 255.0f;
+    c4[1] = (float) ((c >> 8) & 0xff) / 255.0f;
+    c4[2] = (float) (c & 0xff) / 255.0f;
+    c4[3] = (float) (c >> 24) / 255.0f;
+    v->device->clear(v->dev, s->image, r, c4);
+    v->device->clear(v->dev, s->written, r, every_byte);
+    return 1;
+}
+
+/* Whether a copy holds the pixel value as it is: a format it unpacks losslessly, a depth of every bit. */
+static int
+holds_exactly(const surface_t *s, uint32_t value)
+{
+    if (s->is_depth)
+        return (s->bits == (8 * s->bytes)) && (s->bits <= 24);
+    return gfx3d_pack_color(s->format, gfx3d_unpack_color(s->format, value, NULL)) == value;
+}
+
+/* A fill no copy overlaps goes to video memory; one inside the copy of its own buffer goes to that copy. */
+static int
+gpu_fill(void *priv, const gfx3d_fill_t *fill)
+{
+    gpu_t       *v    = (gpu_t *) priv;
+    const rect_t r    = { fill->left, fill->top, fill->right, fill->bottom };
+    const span_t span = span_of(&fill->buffer, fill->bytes, &r);
+    surface_t   *copy = NULL;
+
+    if (rect_empty(&r))
+        return 1;
+    for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+        surface_t   *s  = &v->surfaces[i];
+        const span_t ss = surface_span(s, &s->valid);
+
+        if (!s->in_use || rect_empty(&s->valid) || !span_overlaps(&ss, &span))
+            continue;
+        if (copy || !same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes) || !holds_exactly(s, fill->value))
+            return 0;
+        copy = s;
+    }
+    if (!copy) {
+        gfx3d_fill_memory(&v->mem, fill);
+        v->epoch++; /* textures may read what it filled */
+        return 1;
+    }
+    /* the copy takes in what video memory changed, and grows to the rectangle */
+    flush(v);
+    if (!rect_contains(&copy->valid, &r))
+        v->batch = 0;
+    copy = acquire(v, copy, &r, 0, 0);
+    if (!copy || !clear_copy(v, copy, &r, fill->value))
+        return 0;
+    copy->dirty = 1;
+    copy->write_mask |= 0xffffffff;
+    copy->used = v->epoch;
+    v->live    = 1;
+    return 1;
+}
+
+static void
+gpu_cpu_written(void *priv, uint32_t offset, uint32_t size)
+{
+    gpu_t             *v     = (gpu_t *) priv;
+    const span_t       range = { offset, (uint64_t) offset + size };
+    span_t             texels[GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS];
+    const unsigned int n = v->batch ? drawn_texels(v, &v->batch_state, texels) : 0;
+
+    v->epoch++; /* copies and textures compare video memory with their snapshots before their next draw */
+    /* which the batch's would not */
+    if (spans_overlap(texels, n, &range))
+        v->batch = 0;
+}
+
+static int
+gpu_deferred(const void *priv)
+{
+    return ((const gpu_t *) priv)->live;
+}
+
+static void
+gpu_transfers(const void *priv, gfx3d_transfers_t *transfers)
+{
+    *transfers = ((const gpu_t *) priv)->transfers;
+}
+
+/* ---- Creation ---- */
+
+static void
+gpu_close(void *priv)
+{
+    gpu_t *v = (gpu_t *) priv;
+
+    /* drawing not yet synchronized is dropped: video memory may already be gone */
+    if (v->dev) {
+        for (int i = 0; i < GPU_MAX_SURFACES; i++) {
+            free_images(v, &v->surfaces[i]);
+            free(v->surfaces[i].snapshot);
+        }
+        for (int i = 0; i < GPU_MAX_PAGES; i++)
+            free_page(v, &v->pages[i]);
+        v->device->close(v->dev);
+    }
+    while (v->cache.oldest) {
+        texture_t *t = (texture_t *) v->cache.oldest;
+
+        gfx3d_texcache_remove(&v->cache, &t->cached);
+        free(t);
+    }
+    free(v->batch_vertices);
+    free(v->staging);
+    free(v->readback);
+    free(v);
+}
+
+/* The backend on a device of a driver it names; NULL when the host cannot run it. */
+static void *
+gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *driver)
+{
+    gpu_t *v = (gpu_t *) calloc(1, sizeof(gpu_t));
+
+    if (!v)
+        return NULL;
+    v->mem            = *mem;
+    v->device         = device;
+    v->batch_vertices = (float *) malloc(GPU_BATCH_FLOATS * sizeof(float));
+    v->dev            = v->batch_vertices ? device->open(driver) : NULL;
+    if (!v->dev) {
+        gpu_close(v);
+        return NULL;
+    }
+    return v;
+}
+
+#define GPU_OPS(init_fn)                            \
+    {                                               \
+        .init              = init_fn,               \
+        .close             = gpu_close,             \
+        .draw              = gpu_draw,              \
+        .synchronize       = gpu_synchronize,       \
+        .synchronize_range = gpu_synchronize_range, \
+        .cpu_written       = gpu_cpu_written,       \
+        .fill              = gpu_fill,              \
+        .deferred          = gpu_deferred,          \
+        .transfers         = gpu_transfers          \
+    }
+
+static void *
+vulkan_init(const gfx3d_memory_t *mem)
+{
+    return gpu_init(mem, &gfx3d_sdl_gpu_device, "vulkan");
+}
+
+static void *
+metal_init(const gfx3d_memory_t *mem)
+{
+    return gpu_init(mem, &gfx3d_sdl_gpu_device, "metal");
+}
+
+static void *
+opengl_init(const gfx3d_memory_t *mem)
+{
+    return gpu_init(mem, &gfx3d_gl_device, NULL);
+}
+
+const gfx3d_backend_ops_t gfx3d_vulkan_ops = GPU_OPS(vulkan_init);
+const gfx3d_backend_ops_t gfx3d_metal_ops  = GPU_OPS(metal_init);
+const gfx3d_backend_ops_t gfx3d_opengl_ops = GPU_OPS(opengl_init);

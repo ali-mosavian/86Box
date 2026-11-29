@@ -30,15 +30,24 @@ target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders
 # the backends built in, for what tests them
 set_property(TARGET gfx3d PROPERTY GFX3D_BACKENDS software)
 
-# The Vulkan backend needs the headers only: the loader is opened at run time, so the
-# emulator runs unchanged on hosts without it.
-find_path(GFX3D_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIR})
-if(GFX3D_VULKAN_INCLUDE_DIR)
-    target_sources(gfx3d PRIVATE gpu/gfx3d_vk.c gpu/gfx3d_vulkan.c)
-    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_VULKAN)
-    target_include_directories(gfx3d PRIVATE ${GFX3D_VULKAN_INCLUDE_DIR})
-    set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS vulkan)
-    message(STATUS "gfx3d: Vulkan backend enabled (${GFX3D_VULKAN_INCLUDE_DIR})")
+# The host GPU backends draw through SDL3: Vulkan and Metal on SDL_gpu, OpenGL in a context SDL makes.
+find_package(SDL3 CONFIG QUIET)
+if(TARGET SDL3::SDL3)
+    target_sources(gfx3d PRIVATE
+        gpu/gfx3d_gl.c
+        gpu/gfx3d_gpu.c
+        gpu/gfx3d_queue.c
+        gpu/gfx3d_sdl.c
+        gpu/gfx3d_sdl_gpu.c
+    )
+    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_GPU)
+    target_link_libraries(gfx3d PRIVATE SDL3::SDL3)
+    if(APPLE)
+        set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS metal opengl)
+    else()
+        set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS vulkan opengl)
+    endif()
+    message(STATUS "gfx3d: host GPU backends on SDL3 ${SDL3_VERSION}")
 else()
-    message(STATUS "gfx3d: Vulkan headers not found, no Vulkan backend")
+    message(STATUS "gfx3d: SDL3 not found, software backend only")
 endif()

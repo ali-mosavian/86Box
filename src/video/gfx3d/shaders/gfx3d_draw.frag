@@ -32,7 +32,8 @@ layout(location = 7) flat in ivec4 v_texture0;
 layout(location = 8) flat in ivec4 v_texture1;
 
 /* every level stacked, r g b a with 256 in alpha for a keyed texel */
-layout(set = 0, binding = 1) uniform usampler2D u_pages[SH_MAX_PAGES];
+GFX3D_SAMPLER(0) uniform usampler2D u_stage0; /* the page each stage samples */
+GFX3D_SAMPLER(1) uniform usampler2D u_stage1;
 
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_written;
@@ -171,7 +172,7 @@ uvec4
 fetch(int stage, int level, ivec2 size, int s, int t, out bool keyed)
 {
     ivec2 at    = texture_of(stage).xy + ivec2(wrap_coord(s, size.x, u.sampling[stage].x), level_row(stage, level) + wrap_coord(t, size.y, u.sampling[stage].y));
-    uvec4 texel = texelFetch(u_pages[u.pages[stage]], at, 0);
+    uvec4 texel = (stage == 0) ? texelFetch(u_stage0, at, 0) : texelFetch(u_stage1, at, 0);
 
     keyed = texel.a > 255u;
     return keyed ? uvec4(0u) : texel;
@@ -358,11 +359,14 @@ source(int s, values_t v)
     }
 }
 
-/* a / b rounded down, in integer division of what is not negative */
+/* a / b rounded down for b above 0: integer division rounds toward 0, a step too high where it leaves a remainder
+   below 0 */
 ivec4
 floor_div(ivec4 a, int b)
 {
-    return mix(max(a, ivec4(0)) / b, -((b - 1 - min(a, ivec4(0))) / b), lessThan(a, ivec4(0)));
+    ivec4 q = a / b;
+
+    return q - ivec4(lessThan(a - q * b, ivec4(0)));
 }
 
 /* A combine on every channel; alpha_bits is the unit's alpha combine, whose inputs the alpha factors read. */
