@@ -727,6 +727,8 @@ typedef struct voodoo_t {
     uint16_t purpleline[256][3];
 
     texture_t texture_cache[2][TEX_CACHE_MAX];
+    int                    gpu_renderer; /* the config asks for triangles on the host GPU */
+    struct voodoo_gfx3d_t *gfx3d;        /* draws them there; NULL: the renderer here does */
     uint64_t  texture_ids; /* the last texture_t id given */
     uint8_t   texture_present[2][16384];
     int       texture_last_removed;

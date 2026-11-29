@@ -18,6 +18,10 @@
 
 typedef struct voodoo_gfx3d_t voodoo_gfx3d_t;
 
+/* The host GPU renderer the config asks for, on the first of Metal or Vulkan, then OpenGL, that starts; NULL when it
+   asks for none or none starts. */
+extern voodoo_gfx3d_t *voodoo_gfx3d_open_host(voodoo_t *voodoo);
+
 /* backend by its gfx3d name; one that fails to open falls back to software. NULL when out of memory. */
 extern voodoo_gfx3d_t *voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend);
 extern void            voodoo_gfx3d_close(voodoo_gfx3d_t *g);
@@ -41,5 +45,9 @@ extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);
 
 /* Video memory changed other than by drawing. */
 extern void voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
+
+/* Puts every pixel drawn into video memory for the CPU to read and change; the GPU takes in what changes before
+   it next draws. */
+extern void voodoo_gfx3d_hand_over(voodoo_gfx3d_t *g);
 
 #endif /*VIDEO_VOODOO_GFX3D_H*/

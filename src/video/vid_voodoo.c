@@ -1232,6 +1232,10 @@ voodoo_card_init(const device_t *info)
     voodoo->texture_mask      = (voodoo->texture_size << 20) - 1;
     voodoo->fb_size           = device_get_config_int("framebuffer_memory");
     voodoo->render_threads    = device_get_config_int("render_threads");
+    /* one thread draws on the host GPU, which splits no lines across cards */
+    voodoo->gpu_renderer = device_get_config_int("gpu_renderer") && !device_get_config_int("sli");
+    if (voodoo->gpu_renderer)
+        voodoo->render_threads = 1;
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
 
     const uint64_t bios_flags = device_get_bios_flags(info, device_get_config_bios("type"));
@@ -1443,6 +1447,8 @@ voodoo_card_init(const device_t *info)
     voodoo->can_blit         = 0;
     voodoo->force_blit_mutex = thread_create_mutex();
 
+    voodoo->gfx3d = voodoo_gfx3d_open_host(voodoo);
+
     return voodoo;
 }
 
@@ -1457,6 +1463,9 @@ voodoo_2d3d_card_init(int type)
     voodoo->dithersub_enabled = device_get_config_int("dithersub");
     voodoo->scrfilter         = device_get_config_int("dacfilter");
     voodoo->render_threads    = device_get_config_int("render_threads");
+    voodoo->gpu_renderer      = device_get_config_int("gpu_renderer");
+    if (voodoo->gpu_renderer)
+        voodoo->render_threads = 1;
     voodoo->odd_even_mask     = voodoo->render_threads - 1;
 #ifndef NO_CODEGEN
     voodoo->use_recompiler = device_get_config_int("recompiler");
@@ -1745,6 +1754,7 @@ voodoo_card_close(voodoo_t *voodoo)
               voodoo->readl_tex_count);
     }
 
+    voodoo_gfx3d_close(voodoo->gfx3d);
     for (uint8_t c = 0; c < TEX_CACHE_MAX; c++) {
         if (voodoo->dual_tmus)
             free(voodoo->texture_cache[1][c].data);
@@ -1946,6 +1956,17 @@ static const device_config_t voodoo_config[] = {
         .bios           = { { 0 } }
     },
 #endif
+    {
+        .name           = "gpu_renderer",
+        .description    = "Draw triangles on the host GPU",
+        .type           = CONFIG_BINARY,
+        .default_string = NULL,
+        .default_int    = 0,
+        .file_filter    = NULL,
+        .spinner        = { 0 },
+        .selection      = { { 0 } },
+        .bios           = { { 0 } }
+    },
     { .name = "", .description = "", .type = CONFIG_END }
   // clang-format on
 };

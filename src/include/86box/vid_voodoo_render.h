@@ -1,6 +1,8 @@
 #ifndef VIDEO_VOODOO_RENDER_H
 #define VIDEO_VOODOO_RENDER_H
 
+#include <86box/vid_voodoo_gfx3d.h>
+
 #if !(defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64)
 #    define NO_CODEGEN
 #endif
@@ -293,8 +295,9 @@ voodoo_wake_render_thread(voodoo_t *voodoo)
     }
 }
 
+/* Waits until the render threads have drawn every triangle queued. */
 static __inline void
-voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
+voodoo_wait_for_render_threads(voodoo_t *voodoo)
 {
     while (!PARAM_EMPTY(0) || (voodoo->render_threads >= 2 && !PARAM_EMPTY(1)) || (voodoo->render_threads == 4 && (!PARAM_EMPTY(2) || !PARAM_EMPTY(3))) || RENDER_VOODOO_BUSY(voodoo, 0) || (voodoo->render_threads >= 2 && RENDER_VOODOO_BUSY(voodoo, 1)) || (voodoo->render_threads == 4 && (RENDER_VOODOO_BUSY(voodoo, 2) || RENDER_VOODOO_BUSY(voodoo, 3)))) {
         /*The events can stay set from the last time a render thread went idle. Where they are manual-reset, the waits below would then return at once and this loop would spin*/
@@ -314,6 +317,17 @@ voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
             thread_wait_event(voodoo->render_not_full_event[2], 1);
         if (voodoo->render_threads == 4 && (!PARAM_EMPTY(3) || RENDER_VOODOO_BUSY(voodoo, 3)))
             thread_wait_event(voodoo->render_not_full_event[3], 1);
+    }
+}
+
+/* Waits until every triangle queued is in video memory, which the CPU may then read and change. */
+static __inline void
+voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
+{
+    voodoo_wait_for_render_threads(voodoo);
+    if (voodoo->gfx3d) {
+        voodoo_gfx3d_hand_over(voodoo->gfx3d);
+        memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
     }
 }
 
