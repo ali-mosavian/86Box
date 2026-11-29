@@ -44,6 +44,7 @@ STAGES = {
     '"P': "PFIFO reports the last active engine during a software object trap",
     '"K': "PFIFO selects the software engine when trapping a method on the bound subchannel",
     '"M': "PFIFO reports the trapped engine and replays a replaced CACHE1 entry",
+    '"1': "CACHE1 preserves a full queue when the driver rewinds GET",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"I': "NV10 class 65 binds a notifier and uploads packed RGB565 pixels",
@@ -896,7 +897,7 @@ fdd_02_type = none
         elif args.cache_method:
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_pull_engine:
-            print("PASS: CACHE1 reports the trapped engine and replays the driver's replacement method")
+            print("PASS: CACHE1 reports the trapped engine, replays the replacement, and preserves queued methods")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.rop:
