@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <86box/gfx3d.h>
+#include "gfx3d_atlas.h"
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -177,6 +178,42 @@ test_renderer_falls_back_to_software(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* Blocks never overlap, and releasing them all gives back the whole square. */
+static void
+test_atlas_packs_and_merges(void)
+{
+    static const int sizes[3][2] = {
+        { 16, 32 },
+        { 16, 16 },
+        { 5,  3  }
+    };
+    static uint8_t used[64][64];
+    gfx3d_atlas_t  atlas;
+    gfx3d_block_t  blocks[64];
+    int            n = 0;
+
+    memset(used, 0, sizeof(used));
+    CHECK(gfx3d_atlas_init(&atlas, 6));
+    while ((n < 64) && gfx3d_atlas_allocate(&atlas, sizes[n % 3][0], sizes[n % 3][1], &blocks[n])) {
+        const gfx3d_block_t *b = &blocks[n];
+
+        CHECK((gfx3d_block_width(b) >= sizes[n % 3][0]) && (gfx3d_block_height(b) >= sizes[n % 3][1]));
+        for (int y = b->y; y < (b->y + gfx3d_block_height(b)); y++)
+            for (int x = b->x; x < (b->x + gfx3d_block_width(b)); x++) {
+                CHECK((x < 64) && (y < 64) && !used[y & 63][x & 63]);
+                used[y & 63][x & 63] = 1;
+            }
+        n++;
+    }
+    CHECK(n > 4);
+    for (int i = 0; i < n; i += 2)
+        gfx3d_atlas_release(&atlas, &blocks[i]);
+    for (int i = 1; i < n; i += 2)
+        gfx3d_atlas_release(&atlas, &blocks[i]);
+    CHECK(gfx3d_atlas_allocate(&atlas, 64, 64, &blocks[0]));
+    gfx3d_atlas_close(&atlas);
+}
+
 int
 main(void)
 {
@@ -186,6 +223,7 @@ main(void)
     test_rgb565_round_trip();
     test_fill();
     test_renderer_falls_back_to_software();
+    test_atlas_packs_and_merges();
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

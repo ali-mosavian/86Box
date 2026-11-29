@@ -24,13 +24,20 @@
 #define HEIGHT 80
 #define VRAM   (1 << 20)
 #define DEPTH  (VRAM / 2)
+#define TEXELS (VRAM / 4) /* where textures start */
+/* pixels a case may differ in by more than its steps: a texel or a rounding right on a boundary may go the other
+   way in single precision */
+#define OUTLIERS 4
 
 static int            failures;
 static uint8_t        gpu_vram[VRAM];
 static uint8_t        cpu_vram[VRAM];
-static gfx3d_memory_t gpu_mem = { gpu_vram, VRAM };
-static gfx3d_memory_t cpu_mem = { cpu_vram, VRAM };
-static uint32_t       rng     = 12345;
+static uint8_t        texture_ram[1 << 16]; /* memory of the chip's own that both read */
+static uint32_t       palette[256];
+static gfx3d_memory_t gpu_mem     = { gpu_vram, VRAM };
+static gfx3d_memory_t cpu_mem     = { cpu_vram, VRAM };
+static gfx3d_memory_t texture_mem = { texture_ram, sizeof(texture_ram) };
+static uint32_t       rng         = 12345;
 
 static uint32_t
 next(void)
@@ -60,6 +67,9 @@ random_vertex(void)
     v.attr.b   = (float) (next() % 256);
     v.attr.a   = (float) (next() % 256);
     v.attr.fog = (float) (next() % 1000) / 1000.0f;
+    v.attr.w   = 0.5f + (float) (next() % 1000) / 666.0f;
+    v.attr.s   = (float) (next() % 3000) / 1000.0f - 1.0f;
+    v.attr.t   = (float) (next() % 3000) / 1000.0f - 1.0f;
     return v;
 }
 
@@ -73,6 +83,26 @@ target(gfx3d_state_t *st, gfx3d_format_t format)
     st->clip_bottom  = HEIGHT;
     st->depth_offset = DEPTH;
     st->depth_pitch  = WIDTH * 2;
+}
+
+/* A square texture whose levels follow one another from at. */
+static void
+texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels, uint32_t at)
+{
+    gfx3d_texture_t *tex = &st->texture;
+
+    st->textured     = 1;
+    tex->format      = format;
+    tex->log2_width  = log2_size;
+    tex->log2_height = log2_size;
+    tex->levels      = levels;
+    tex->palette     = palette;
+    for (unsigned int level = 0; level < levels; level++) {
+        const uint32_t side = 1u << ((log2_size > level) ? (log2_size - level) : 0);
+
+        tex->level_offset[level] = at;
+        at += side * side * gfx3d_bytes_per_pixel(format);
+    }
 }
 
 static uint32_t
@@ -117,9 +147,37 @@ differences(gfx3d_format_t format, int steps)
     return count;
 }
 
-/* Draws the same random triangles both ways over a few synchronizes, the CPU writing between them. */
+/* Changes the texels a state draws with, as the CPU or the chip would between draws. */
 static void
-check(gfx3d_renderer_t *gpu, const char *name, const gfx3d_state_t *st, int steps)
+touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
+{
+    gfx3d_texture_t *tex = &st->texture;
+    const uint32_t   at  = tex->level_offset[0] + 64 * (uint32_t) round;
+
+    if (!st->textured)
+        return;
+    if (tex->format == GFX3D_FMT_CI8) {
+        for (int i = 0; i < 64; i++)
+            palette[(round * 64 + i) & 0xff] ^= 0x00ff00ff;
+        return;
+    }
+    if (tex->memory) {
+        for (uint32_t i = 0; i < 64; i++)
+            texture_ram[at + i] ^= 0x5a;
+        tex->memory_id++;
+        return;
+    }
+    for (uint32_t i = 0; i < 64; i++) {
+        gpu_vram[at + i] ^= 0x5a;
+        cpu_vram[at + i] ^= 0x5a;
+    }
+    gfx3d_cpu_written(gpu, at, 64);
+}
+
+/* Draws the same random triangles both ways over a few synchronizes, the CPU writing between them and the texels
+   changing within them. Draws alternate between st and other. */
+static void
+check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t *other, int steps)
 {
     int diff;
 
@@ -128,9 +186,12 @@ check(gfx3d_renderer_t *gpu, const char *name, const gfx3d_state_t *st, int step
             const gfx3d_vertex_t a = random_vertex();
             const gfx3d_vertex_t b = random_vertex();
             const gfx3d_vertex_t c = random_vertex();
+            gfx3d_state_t       *s = (other && (i & 1)) ? other : st;
 
-            gfx3d_draw(gpu, st, &a, &b, &c, 0.5f);
-            gfx3d_draw_triangle(&cpu_mem, st, &a, &b, &c, 0.5f);
+            if (i == 12)
+                touch(gpu, st, round);
+            gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
+            gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
         }
         gfx3d_synchronize(gpu);
         /* a CPU write between rounds, which the copies must pick up */
@@ -139,7 +200,7 @@ check(gfx3d_renderer_t *gpu, const char *name, const gfx3d_state_t *st, int step
         gfx3d_cpu_written(gpu, round * 64 + 1, 1);
     }
     diff = differences(st->color_format, steps);
-    if (diff) {
+    if (diff > OUTLIERS) {
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
@@ -149,7 +210,11 @@ static void
 reset_memory(void)
 {
     for (size_t i = 0; i < VRAM; i++)
-        gpu_vram[i] = cpu_vram[i] = (uint8_t) (i * 7);
+        gpu_vram[i] = cpu_vram[i] = (uint8_t) (i * 7 + (i >> 9));
+    for (size_t i = 0; i < sizeof(texture_ram); i++)
+        texture_ram[i] = (uint8_t) (i * 13 + (i >> 7));
+    for (int i = 0; i < 256; i++)
+        palette[i] = 0x01000193u * (uint32_t) i;
 }
 
 int
@@ -157,6 +222,7 @@ main(void)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, GFX3D_BACKEND_VULKAN);
     gfx3d_state_t     st;
+    gfx3d_state_t     other;
 
     if (!gpu || (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_VULKAN)) {
         printf("no Vulkan device: skipped\n");
@@ -170,41 +236,41 @@ main(void)
         reset_memory();
         target(&st, format);
         st.gouraud = 0;
-        check(gpu, "flat", &st, 0);
+        check(gpu, "flat", &st, NULL, 0);
 
         reset_memory();
         target(&st, format);
-        check(gpu, "gouraud", &st, 1);
+        check(gpu, "gouraud", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.depth_test  = 1;
         st.depth_write = 1;
         st.depth_func  = GFX3D_CMP_LESS;
-        check(gpu, "depth", &st, 1);
+        check(gpu, "depth", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.dither = 1;
-        check(gpu, "dither", &st, 1);
+        check(gpu, "dither", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.fog       = 1;
         st.fog_color = 0x204080;
-        check(gpu, "fog", &st, 1);
+        check(gpu, "fog", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.alpha_test = 1;
         st.alpha_func = GFX3D_CMP_GREATER;
         st.alpha_ref  = 0x80;
-        check(gpu, "alpha test", &st, 1);
+        check(gpu, "alpha test", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.color_write_mask = f ? 0x00ff00ff : 0x07e0;
-        check(gpu, "write mask", &st, 1);
+        check(gpu, "write mask", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
@@ -212,14 +278,105 @@ main(void)
         st.clip_top    = 7;
         st.clip_right  = 70;
         st.clip_bottom = 50;
-        check(gpu, "clip", &st, 1);
+        check(gpu, "clip", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
         st.blend     = 1;
         st.blend_src = GFX3D_BLEND_SRC_ALPHA;
         st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
-        check(gpu, "blend", &st, 2);
+        check(gpu, "blend", &st, NULL, 2);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        check(gpu, "texture nearest", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
+        st.texture_function   = GFX3D_TEX_REPLACE;
+        st.texture.mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture.min_filter = GFX3D_FILTER_LINEAR;
+        st.texture.wrap_s     = GFX3D_WRAP_MIRROR;
+        st.texture.wrap_t     = GFX3D_WRAP_MIRROR;
+        check(gpu, "texture bilinear mirror", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
+        st.texture.mag_filter   = GFX3D_FILTER_LINEAR;
+        st.texture.min_filter   = GFX3D_FILTER_LINEAR;
+        st.texture.wrap_s       = GFX3D_WRAP_CLAMP;
+        st.texture.wrap_t       = GFX3D_WRAP_CLAMP;
+        st.texture.clamp_width  = 20;
+        st.texture.clamp_height = 12;
+        check(gpu, "texture clamp", &st, NULL, 1);
+
+        /* the same texels clamped and repeated */
+        reset_memory();
+        other                = st;
+        other.texture.wrap_s = GFX3D_WRAP_REPEAT;
+        other.texture.wrap_t = GFX3D_WRAP_REPEAT;
+        check(gpu, "texture clamp and repeat", &st, &other, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
+        st.texture.min_filter = GFX3D_FILTER_LINEAR;
+        st.texture.mip_filter = GFX3D_MIP_LINEAR;
+        check(gpu, "texture trilinear", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB1555, 6, 7, TEXELS);
+        st.texture.mip_filter = GFX3D_MIP_NEAREST;
+        st.texture.lod_bias   = 0.5f;
+        st.texel_alpha_mask   = GFX3D_TEXEL_ALPHA_CUT;
+        check(gpu, "texture mip nearest alpha mask", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        st.texture.mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture.min_filter = GFX3D_FILTER_LINEAR;
+        st.texture.key_func   = GFX3D_CMP_EQUAL;
+        st.texture.key        = 0x40;
+        st.texture.key_mask   = 0xc0;
+        check(gpu, "texture key", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_CI8, 5, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_DECAL_ALPHA;
+        check(gpu, "texture palette", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, 0);
+        st.texture.memory    = &texture_mem;
+        st.texture.memory_id = 1;
+        st.texture_function  = GFX3D_TEX_ADD;
+        check(gpu, "texture memory", &st, NULL, 1);
+
+        /* textures that share a batch */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        other = st;
+        texture(&other, GFX3D_FMT_ARGB4444, 4, 1, TEXELS + 0x4000);
+        check(gpu, "texture switch", &st, &other, 1);
+
+        /* a texture that other draws into */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        target(&other, GFX3D_FMT_RGB565);
+        other.color_offset = TEXELS;
+        other.color_pitch  = 64;
+        other.clip_right   = 32;
+        other.clip_bottom  = 32;
+        check(gpu, "texture drawn into", &st, &other, 1);
     }
 
     gfx3d_renderer_close(gpu);
