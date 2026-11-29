@@ -1105,6 +1105,37 @@ nv4_graph_pattern_pixel(const nv4_graph_t *graph, unsigned x, unsigned y, unsign
     return graph->pattern_color[(graph->pattern_bitmap[bit >> 5] >> (bit & 31)) & 1];
 }
 
+static void
+nv4_graph_copy_solid_rows(nv4_t *d, uint32_t start, unsigned pitch, unsigned row_bytes, unsigned rows,
+                          unsigned bytes_per_pixel, uint32_t value)
+{
+    uint8_t pattern[NV10_TILE_BLOCK];
+    for (unsigned i = 0; i < bytes_per_pixel; ++i)
+        pattern[i] = value >> (i * 8);
+    for (unsigned length = bytes_per_pixel; length < sizeof(pattern); length *= 2)
+        memcpy(pattern + length, pattern, length);
+
+    const int uniform = value == 0 || (bytes_per_pixel == 2 ? (uint16_t) value == 0xffff : value == 0xffffffff);
+    const uint8_t frame = d->svga.monitor->mon_changeframecount;
+    for (unsigned row = 0; row < rows; ++row) {
+        const uint32_t first = start + row * pitch;
+        for (unsigned written = 0; written < row_bytes;) {
+            uint32_t address = first + written;
+            const unsigned span = nv4_graph_local_span(d, &address, row_bytes - written);
+            const unsigned count = uniform ? span : MIN(span, sizeof(pattern));
+            uint8_t *dest = d->svga.vram + address;
+            if (uniform)
+                memset(dest, value & 0xff, count);
+            else
+                memcpy(dest, pattern, count);
+            const unsigned first_page = address >> 12;
+            const unsigned last_page = (address + count - 1) >> 12;
+            memset(d->svga.changedvram + first_page, frame, last_page - first_page + 1);
+            written += count;
+        }
+    }
+}
+
 static int
 nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int right, int bottom)
 {
@@ -1143,21 +1174,16 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
 
     const uint32_t offset = graph->surface_offset[0];
     const uint32_t base = graph->surface_base[0];
-    const uint32_t last = offset + (bottom - 1) * pitch + right * bytes_per_pixel - 1;
+    const uint64_t last = offset + (uint64_t) (bottom - 1) * pitch + right * bytes_per_pixel - 1;
     if (last > graph->surface_limit[0] || last + base > d->svga.vram_mask)
         return 0;
 
     const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
-    if (bytes_per_pixel == 4 && (rop == 0 || rop == 0xcc)) {
-        nv10_graph_charge(d, pixels, 4 * pixels);
-        const uint32_t value = rop ? graph->solid_color : 0;
-        for (int row = top; row < bottom; row++) {
-            uint32_t address = base + offset + row * pitch + left * 4;
-            for (int col = left; col < right; col++, address += 4) {
-                for (unsigned lane = 0; lane < 4; lane++)
-                    nv4_graph_writeb(d, address + lane, value >> (lane * 8));
-            }
-        }
+    if (rop == 0 || rop == 0xcc) {
+        nv10_graph_charge(d, pixels, bytes_per_pixel * pixels);
+        nv4_graph_copy_solid_rows(d, base + offset + top * pitch + left * bytes_per_pixel, pitch,
+                                  (right - left) * bytes_per_pixel, bottom - top,
+                                  bytes_per_pixel, rop ? graph->solid_color : 0);
         return 1;
     }
 

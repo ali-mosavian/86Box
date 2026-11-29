@@ -1964,7 +1964,11 @@ graphics_stage:
     mov dword [fs:edi+0x4770], 0x42
 %endif
     mov dword [fs:edi+0x4730], 0x303d
+%ifdef TEST_GDI_TILED_DEPTH
+    mov dword [fs:edi+0x4734], 0x3fff
+%else
     mov dword [fs:edi+0x4734], 0xfff
+%endif
     mov dword [fs:edi+0x4738], 3
 %ifdef TEST_CPU_UPLOAD
 %ifdef TEST_NATIVE_IFC
@@ -2078,6 +2082,8 @@ graphics_stage:
     mov dword [fs:edx+0x84], 0xa5a5a5a5
     mov dword [fs:edx+0xc0], 0xa5a5a5a5
     mov dword [fs:edx+0x100], 0xa5a5a5a5
+%elifdef TEST_GDI_TILED_DEPTH
+    mov dword [0x901c], 0x06000600
 %elifdef TEST_GDI_CLEAR_DEPTH
     mov dword [0x901c], 0x00400040
     mov dword [fs:edx+0x84], 0xa5a5a5a5
@@ -2177,6 +2183,13 @@ graphics_stage:
 %endif
 %elifdef TEST_CLIPPED_RECT
     mov dword [0x9030], 0x001485f4
+%ifdef TEST_GDI_TILED_DEPTH
+    mov dword [0x9034], 0x0000007f
+    mov dword [0x9038], 0x00010081
+    mov dword [0x903c], 0x1234
+    mov dword [0x9040], 0x0000007e
+    mov dword [0x9044], 0x00010082
+%else
     mov dword [0x9034], 0x00010002
 %ifdef TEST_GDI_CLEAR_DEPTH
     mov dword [0x9038], 0x00020003
@@ -2186,6 +2199,7 @@ graphics_stage:
     mov dword [0x903c], 0x1234
     mov dword [0x9040], 0x00010001
     mov dword [0x9044], 0x00030004
+%endif
 %elifdef TEST_GDI_MONO
     mov dword [0x9030], 0x000c8ff4
     mov dword [0x9034], 0x00000000
@@ -2410,8 +2424,20 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
 %elifdef TEST_CLIPPED_RECT
+%ifdef TEST_GDI_TILED_DEPTH
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov dword [fs:esi+0x400b08], 0x600
+    mov dword [fs:esi+0x400b04], 0x3fff
+    mov dword [fs:esi+0x400b00], 0x80000000
+    mov dword [fs:edx+0xfc], 0xa5a5a5a5
+    mov dword [fs:edx+0x1000], 0xa5a5a5a5
+%endif
     submit_dma 72
-%ifdef TEST_GDI_CLEAR_DEPTH
+%ifdef TEST_GDI_TILED_DEPTH
+    cmp dword [fs:edx+0xfc], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x1000], 0xa5a51234
+%elifdef TEST_GDI_CLEAR_DEPTH
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a51234

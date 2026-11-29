@@ -194,6 +194,7 @@ def main():
     probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
+    probes.add_argument("--gdi-tiled-depth", action="store_true", help="Clear two raw Y16 words across a tile boundary")
     probes.add_argument("--gdi-clear-depth", action="store_true", help="Copy a raw Y16 word through the NV10 GDI B clip")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
@@ -313,8 +314,8 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
-    if args.gdi_clear_depth and args.board != "nv10":
-        parser.error("--gdi-clear-depth requires --nv10")
+    if (args.gdi_clear_depth or args.gdi_tiled_depth) and args.board != "nv10":
+        parser.error("NV10 GDI depth probes require --nv10")
     if args.m2mf_protection and args.board != "nv10":
         parser.error("--m2mf-protection requires --nv10")
     if args.pgraph_timing and args.board != "nv10":
@@ -433,10 +434,12 @@ def main():
             defines = ["-DTEST_NV10_LINE_SURFACE=1"]
             if args.solid_triangle_setup:
                 defines.append("-DTEST_NV10_TRI_SETUP=1")
-        elif args.clipped_rect or args.gdi_clear_depth:
+        elif args.clipped_rect or args.gdi_clear_depth or args.gdi_tiled_depth:
             defines = ["-DTEST_CLIPPED_RECT=1"]
-            if args.gdi_clear_depth:
+            if args.gdi_clear_depth or args.gdi_tiled_depth:
                 defines.append("-DTEST_GDI_CLEAR_DEPTH=1")
+            if args.gdi_tiled_depth:
+                defines.append("-DTEST_GDI_TILED_DEPTH=1")
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
         elif args.pgraph_timing:
@@ -803,6 +806,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI E applies the two-color mask to the destination")
         elif args.gdi_mono:
             print("PASS: class 4A GDI C expands CGA6 bits and preserves transparent pixels")
+        elif args.gdi_tiled_depth:
+            print("PASS: the NV10 depth fill writes two Y16 words across a tile block and preserves their neighbors")
         elif args.gdi_clear_depth:
             print("PASS: NV10 GDI B clears one raw depth word through the clip and preserves its neighbors")
         elif args.clipped_rect:
