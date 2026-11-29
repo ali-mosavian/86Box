@@ -4,6 +4,7 @@
  * The blit callback copies each frame into memory; nothing is drawn.
  */
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

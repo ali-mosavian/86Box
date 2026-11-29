@@ -1,4 +1,5 @@
 /* UI hooks the core calls; the headless build has no UI to update. */
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 

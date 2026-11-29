@@ -4,6 +4,7 @@
  * overflow the keyboard controller.
  */
 #include <ctype.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
