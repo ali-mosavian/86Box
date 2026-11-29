@@ -139,7 +139,7 @@ typedef struct {
     nv10_celsius_vertex_t vertex, assembly[3];
     uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     unsigned vertex_count, odd_triangle;
-    unsigned inline_words;
+    unsigned inline_words, inline_vertex_words;
     uint32_t inline_data[32];
 } nv10_celsius_t;
 
@@ -2345,27 +2345,7 @@ nv10_graph_fetch_vertex(nv4_t *d, const nv10_celsius_t *celsius, uint32_t index,
 static int
 nv10_graph_celsius_inline(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius, uint32_t data)
 {
-    unsigned count = 0;
-    for (unsigned attr = 0; attr < 8; attr++) {
-        const uint32_t format = celsius->vertex_format[attr];
-        const unsigned fields = (format >> 4) & 7;
-        const unsigned type = format & 7;
-        if (!fields)
-            continue;
-        if (fields > 4)
-            return 0;
-        switch (type) {
-            case 0:
-            case 4:
-                if (attr != 1 && attr != 2)
-                    return 0;
-                count++;
-                break;
-            case 1: count += (fields + 1) / 2; break;
-            case 2: count += fields; break;
-            default: return 0;
-        }
-    }
+    const unsigned count = celsius->inline_vertex_words;
     if (!celsius->primitive || !count || celsius->inline_words >= count)
         return 0;
     celsius->inline_data[celsius->inline_words] = data;
@@ -2406,13 +2386,29 @@ static void
 nv10_graph_celsius_vertex_layout(nv10_celsius_t *celsius)
 {
     unsigned last = 0;
+    unsigned words = 0;
+    int inline_valid = 1;
     uint32_t components = 0;
     for (unsigned attr = 0; attr < 8; ++attr) {
-        const unsigned count = (celsius->vertex_format[attr] >> 4) & 7;
-        if (count)
-            last = attr;
+        const uint32_t format = celsius->vertex_format[attr];
+        const unsigned count = (format >> 4) & 7;
+        if (!count)
+            continue;
+        last = attr;
         components |= count << (attr * 4);
+        switch (format & 7) {
+            case 0:
+            case 4:
+                inline_valid &= attr == 1 || attr == 2;
+                words++;
+                break;
+            case 1: words += (count + 1) / 2; break;
+            case 2: words += count; break;
+            default: inline_valid = 0; break;
+        }
+        inline_valid &= count <= 4;
     }
+    celsius->inline_vertex_words = inline_valid ? words : 0;
     celsius->pipe_vertex_state = (celsius->pipe_vertex_state & ~0x1f1fu) | last;
     celsius->pipe_vertex_components = components;
 }
