@@ -494,6 +494,17 @@ submits native IFC class `65h` in DMA channel 1. It programs an
 ARGB8888 source and a Y32 class `62h` target, operation 3 and
 a `1000h` pitch. Each `0400h` word supplies one raw destination
 pixel. `--ifc-y32` checks one four-byte value and its neighbors.
+The Display tab then reports version `4.14.10.7184`, 31.5 MiB
+usable video memory and enabled DirectDraw and Direct3D acceleration.
+A separate 71.84 clone with DirectX 9.0c passes the Direct3D 7 hardware
+T&L pixel probe after recovering to 640×480 at 16 bpp.
+
+ForceWare's OpenGL startup links the class `72h` BETA4 object's
+notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
+an RGB565 surface with an XRGB8888 source value and a ROP. The
+source is converted to RGB565 before evaluation of the ROP.
+`--beta4-notify` and `--gdi-rgb888-to-565` cover those two operations.
+[PGRAPH context objects and notifier methods](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html)
 
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization

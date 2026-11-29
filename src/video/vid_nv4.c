@@ -1150,7 +1150,9 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                          (class_id == 0x5e || (class_id == 0x4a && d->board->chipset >= 0x10));
     const int raw_y32 = destination_format == 0xd && class_id == 0x5e;
     const int xrgb_fill = destination_format == 7 && source_format == 0xe;
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (source_format != 0xc && !xrgb_fill && !(raw_y32 && source_format == 0xe)) ||
+    const int xrgb_to_565 = destination_format == 5 && source_format == 0xe && class_id == 0x4a;
+    const uint32_t source = xrgb_to_565 ? nv4_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (source_format != 0xc && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_y16 && !raw_y32 && !xrgb_fill) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
@@ -1183,11 +1185,10 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         nv10_graph_charge(d, pixels, bytes_per_pixel * pixels);
         nv4_graph_copy_solid_rows(d, base + offset + top * pitch + left * bytes_per_pixel, pitch,
                                   (right - left) * bytes_per_pixel, bottom - top,
-                                  bytes_per_pixel, rop ? graph->solid_color : 0);
+                                  bytes_per_pixel, rop ? source : 0);
         return 1;
     }
 
-    const uint32_t source = graph->solid_color;
     uint32_t truth[4];
     for (unsigned i = 0; i < 4; i++) {
         // ROP index order is pattern, source, destination.
@@ -2846,7 +2847,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
-                    class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || solid_shape ||
+                    class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
                     class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))

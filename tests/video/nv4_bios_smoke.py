@@ -58,7 +58,7 @@ STAGES = {
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"N': "NV10 fetches a vertex array configured through PIPE",
-    '"C': "class 57 binds its notifier DMA object",
+    '"C': "class 57 or class 72 binds its notifier DMA object",
     '"z': "NV10 PGRAPH stays busy while the rectangle is in flight",
     '"m': "PGRAPH DMA registers restore the class 39 transfer",
     '"j': "NV10 draws and preserves zeta with depth testing disabled",
@@ -195,6 +195,7 @@ def main():
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
     probes.add_argument("--gdi-tiled-depth", action="store_true", help="Clear two raw Y16 words across a tile boundary")
+    probes.add_argument("--gdi-rgb888-to-565", action="store_true", help="Convert one NV10 GDI source word into RGB565")
     probes.add_argument("--gdi-clear-depth", action="store_true", help="Copy a raw Y16 word through the NV10 GDI B clip")
     probes.add_argument("--clipped-rect", action="store_true", help="Run a clipped RGB565 class 4A fill")
     probes.add_argument("--solid-rect", action="store_true", help="Run a pitched RGB565 class 4A fill")
@@ -225,6 +226,7 @@ def main():
     probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
+    probes.add_argument("--beta4-notify", action="store_true", help="Run the class 72 notifier DMA regression")
     probes.add_argument("--chroma-notify", action="store_true", help="Run the class 57 notifier DMA regression")
     probes.add_argument("--celsius-xrgb-target", action="store_true", help="Run NV10 drawing into a packed XRGB8888 target")
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
@@ -314,8 +316,8 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
-    if (args.gdi_clear_depth or args.gdi_tiled_depth) and args.board != "nv10":
-        parser.error("NV10 GDI depth probes require --nv10")
+    if (args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565) and args.board != "nv10":
+        parser.error("NV10 GDI probes require --nv10")
     if args.m2mf_protection and args.board != "nv10":
         parser.error("--m2mf-protection requires --nv10")
     if args.pgraph_timing and args.board != "nv10":
@@ -434,12 +436,14 @@ def main():
             defines = ["-DTEST_NV10_LINE_SURFACE=1"]
             if args.solid_triangle_setup:
                 defines.append("-DTEST_NV10_TRI_SETUP=1")
-        elif args.clipped_rect or args.gdi_clear_depth or args.gdi_tiled_depth:
+        elif args.clipped_rect or args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565:
             defines = ["-DTEST_CLIPPED_RECT=1"]
             if args.gdi_clear_depth or args.gdi_tiled_depth:
                 defines.append("-DTEST_GDI_CLEAR_DEPTH=1")
             if args.gdi_tiled_depth:
                 defines.append("-DTEST_GDI_TILED_DEPTH=1")
+            if args.gdi_rgb888_to_565:
+                defines.append("-DTEST_GDI_RGB888_TO_565=1")
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
         elif args.pgraph_timing:
@@ -475,7 +479,7 @@ def main():
                 method = 0x1638 if args.celsius_software_window else 0x72c
                 defines.append(f"-DTEST_CELSIUS_SOFTWARE={method:#x}")
         elif (args.pio or args.fifo_reset or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
-              args.surface2d_notify or args.chroma_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
+              args.surface2d_notify or args.chroma_notify or args.beta4_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
               args.swizzled_upload or args.textured_triangle or args.multitex_triangle or
               nv10_class_probe):
@@ -578,8 +582,8 @@ def main():
                 defines.append("-DTEST_SURFACE3D_CLIP=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
-            elif args.chroma_notify:
-                defines.append("-DTEST_OBJECT_NOTIFY=0x57")
+            elif args.chroma_notify or args.beta4_notify:
+                defines.append(f"-DTEST_OBJECT_NOTIFY={0x72 if args.beta4_notify else 0x57}")
             elif args.blit_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
@@ -808,6 +812,8 @@ fdd_02_type = none
             print("PASS: class 4A GDI C expands CGA6 bits and preserves transparent pixels")
         elif args.gdi_tiled_depth:
             print("PASS: the NV10 depth fill writes two Y16 words across a tile block and preserves their neighbors")
+        elif args.gdi_rgb888_to_565:
+            print("PASS: NV10 GDI converts one XRGB8888 source pixel into RGB565")
         elif args.gdi_clear_depth:
             print("PASS: NV10 GDI B clears one raw depth word through the clip and preserves its neighbors")
         elif args.clipped_rect:
@@ -902,6 +908,8 @@ fdd_02_type = none
             print("PASS: Celsius class 56 binds DMA and programs an RGB565 render target")
         elif args.scaled_notify:
             print("PASS: class 89 installs its notifier DMA object")
+        elif args.beta4_notify:
+            print("PASS: class 72 binds its notifier DMA object")
         elif args.chroma_notify:
             print("PASS: class 57 installs its notifier DMA object")
         elif args.scaled_operation:

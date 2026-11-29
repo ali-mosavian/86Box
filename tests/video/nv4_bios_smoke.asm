@@ -165,7 +165,7 @@ org 0x7c00
 %elifdef TEST_CELSIUS_SETUP
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_OBJECT_NOTIFY
-%if TEST_OBJECT_NOTIFY == 0x57
+%if TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x72
 %define EXTENDED_CHECKPOINT 1
 %endif
 %endif
@@ -1960,6 +1960,8 @@ graphics_stage:
     mov dword [fs:edi+0x4770], 0x62
 %elifdef TEST_GDI_CLEAR_DEPTH
     mov dword [fs:edi+0x4770], 0x62
+%elifdef TEST_GDI_RGB888_TO_565
+    mov dword [fs:edi+0x4770], 0x62
 %else
     mov dword [fs:edi+0x4770], 0x42
 %endif
@@ -2026,6 +2028,9 @@ graphics_stage:
 %elifdef TEST_GDI_CLEAR_DEPTH
     mov dword [fs:edi+0x47e0], 0x0201804a
     mov dword [fs:edi+0x47e4], 0x0c01
+%elifdef TEST_GDI_RGB888_TO_565
+    mov dword [fs:edi+0x47e0], 0x0201804a
+    mov dword [fs:edi+0x47e4], 0x0e01
 %else
 %ifdef TEST_NV10_SOLID_RECT
     mov dword [fs:edi+0x47e0], 0x0000804a
@@ -2085,6 +2090,9 @@ graphics_stage:
 %elifdef TEST_GDI_TILED_DEPTH
     mov dword [0x901c], 0x06000600
 %elifdef TEST_GDI_CLEAR_DEPTH
+    mov dword [0x901c], 0x00400040
+    mov dword [fs:edx+0x84], 0xa5a5a5a5
+%elifdef TEST_GDI_RGB888_TO_565
     mov dword [0x901c], 0x00400040
     mov dword [fs:edx+0x84], 0xa5a5a5a5
 %elifdef TEST_IFC_Y32
@@ -2191,12 +2199,17 @@ graphics_stage:
     mov dword [0x9044], 0x00010082
 %else
     mov dword [0x9034], 0x00010002
+%ifdef TEST_GDI_RGB888_TO_565
+    mov dword [0x9038], 0x00020003
+    mov dword [0x903c], 0x00f88408
+%else
 %ifdef TEST_GDI_CLEAR_DEPTH
     mov dword [0x9038], 0x00020003
 %else
     mov dword [0x9038], 0x00030003
 %endif
     mov dword [0x903c], 0x1234
+%endif
     mov dword [0x9040], 0x00010001
     mov dword [0x9044], 0x00030004
 %endif
@@ -2437,6 +2450,12 @@ graphics_stage:
     cmp dword [fs:edx+0xfc], 0x1234a5a5
     jne fail
     cmp dword [fs:edx+0x1000], 0xa5a51234
+%elifdef TEST_GDI_RGB888_TO_565
+    cmp dword [fs:edx+0x40], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a5fc21
+    jne fail
+    cmp dword [fs:edx+0x84], 0xa5a5a5a5
 %elifdef TEST_GDI_CLEAR_DEPTH
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
@@ -2972,7 +2991,7 @@ graphics_stage:
     checkpoint '>'
 %elif TEST_OBJECT_NOTIFY == 0x89
     checkpoint '~'
-%elif TEST_OBJECT_NOTIFY == 0x57
+%elif TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x72
     checkpoint '"', 'C'
 %else
     checkpoint '1'
@@ -2999,7 +3018,7 @@ graphics_stage:
 %elifdef TEST_TFC_UPLOAD
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_OBJECT_NOTIFY
-%if TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
+%if TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x72 || TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
 %define PIO_NV10_CONTEXT 1
 %endif
 %endif
