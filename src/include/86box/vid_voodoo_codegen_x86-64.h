@@ -3487,16 +3487,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x6f);
     addbyte(0x8f);
     addlong(offsetof(voodoo_state_t, ib));
-    addbyte(0xf3); /*MOVDQU XMM3, state->tmu0_s[EDI]*/
-    addbyte(0x0f);
-    addbyte(0x6f);
-    addbyte(0x9f);
-    addlong(offsetof(voodoo_state_t, tmu0_s));
-    addbyte(0xf3); /*MOVQ XMM4, state->tmu0_w[EDI]*/
-    addbyte(0x0f);
-    addbyte(0x7e);
-    addbyte(0xa7);
-    addlong(offsetof(voodoo_state_t, tmu0_w));
     addbyte(0xf3); /*MOVDQU XMM0, params->dBdX[ESI]*/
     addbyte(0x0f);
     addbyte(0x6f);
@@ -3505,120 +3495,53 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x8b); /*MOV EAX, params->dZdX[ESI]*/
     addbyte(0x86);
     addlong(offsetof(voodoo_params_t, dZdX));
-    addbyte(0xf3); /*MOVDQU XMM5, params->tmu[0].dSdX[ESI]*/
-    addbyte(0x0f);
-    addbyte(0x6f);
-    addbyte(0xae);
-    addlong(offsetof(voodoo_params_t, tmu[0].dSdX));
-    addbyte(0xf3); /*MOVQ XMM6, params->tmu[0].dWdX[ESI]*/
-    addbyte(0x0f);
-    addbyte(0x7e);
-    addbyte(0xb6);
-    addlong(offsetof(voodoo_params_t, tmu[0].dWdX));
-
     if (state->xdir > 0) {
         addbyte(0x66); /*PADDD XMM1, XMM0*/
         addbyte(0x0f);
         addbyte(0xfe);
         addbyte(0xc8);
+        addbyte(0x01); /*ADD state->z[EDI], EAX*/
+        addbyte(0x87);
+        addlong(offsetof(voodoo_state_t, z));
     } else {
         addbyte(0x66); /*PSUBD XMM1, XMM0*/
         addbyte(0x0f);
         addbyte(0xfa);
         addbyte(0xc8);
+        addbyte(0x29); /*SUB state->z[EDI], EAX*/
+        addbyte(0x87);
+        addlong(offsetof(voodoo_state_t, z));
     }
-
-    addbyte(0xf3); /*MOVQ XMM0, state->w*/
-    addbyte(0x0f);
-    addbyte(0x7e);
-    addbyte(0x87);
-    addlong(offsetof(voodoo_state_t, w));
     addbyte(0xf3); /*MOVDQU state->ib, XMM1*/
     addbyte(0x0f);
     addbyte(0x7f);
     addbyte(0x8f);
     addlong(offsetof(voodoo_state_t, ib));
-    addbyte(0xf3); /*MOVQ XMM7, params->dWdX*/
-    addbyte(0x0f);
-    addbyte(0x7e);
-    addbyte(0xbe);
-    addlong(offsetof(voodoo_params_t, dWdX));
 
-    if (state->xdir > 0) {
-        addbyte(0x66); /*PADDQ XMM3, XMM5*/
-        addbyte(0x0f);
-        addbyte(0xd4);
-        addbyte(0xdd);
-        addbyte(0x66); /*PADDQ XMM4, XMM6*/
-        addbyte(0x0f);
-        addbyte(0xd4);
-        addbyte(0xe6);
-        addbyte(0x66); /*PADDQ XMM0, XMM7*/
-        addbyte(0x0f);
-        addbyte(0xd4);
-        addbyte(0xc7);
-        addbyte(0x01); /*ADD state->z[EDI], EAX*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, z));
-    } else {
-        addbyte(0x66); /*PSUBQ XMM3, XMM5*/
-        addbyte(0x0f);
-        addbyte(0xfb);
-        addbyte(0xdd);
-        addbyte(0x66); /*PSUBQ XMM4, XMM6*/
-        addbyte(0x0f);
-        addbyte(0xfb);
-        addbyte(0xe6);
-        addbyte(0x66); /*PSUBQ XMM0, XMM7*/
-        addbyte(0x0f);
-        addbyte(0xfb);
-        addbyte(0xc7);
-        addbyte(0x29); /*SUB state->z[EDI], EAX*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, z));
-    }
-
-    if (voodoo->dual_tmus) {
-        addbyte(0xf3); /*MOVDQU XMM5, params->tmu[1].dSdX[ESI]*/
-        addbyte(0x0f);
-        addbyte(0x6f);
-        addbyte(0xae);
-        addlong(offsetof(voodoo_params_t, tmu[1].dSdX));
-        addbyte(0xf3); /*MOVQ XMM6, params->tmu[1].dWdX[ESI]*/
-        addbyte(0x0f);
-        addbyte(0x7e);
-        addbyte(0xb6);
-        addlong(offsetof(voodoo_params_t, tmu[1].dWdX));
-    }
-
-    addbyte(0xf3); /*MOVDQU state->tmu0_s, XMM3*/
-    addbyte(0x0f);
-    addbyte(0x7f);
-    addbyte(0x9f);
-    addlong(offsetof(voodoo_state_t, tmu0_s));
-    addbyte(0x66); /*MOVQ state->tmu0_w, XMM4*/
-    addbyte(0x0f);
-    addbyte(0xd6);
-    addbyte(0xa7);
-    addlong(offsetof(voodoo_state_t, tmu0_w));
-    addbyte(0x66); /*MOVQ state->w, XMM0*/
-    addbyte(0x0f);
-    addbyte(0xd6);
-    addbyte(0x87);
-    addlong(offsetof(voodoo_state_t, w));
-
-    if (voodoo->dual_tmus) {
-        addbyte(0xf3); /*MOVDQU XMM3, state->tmu1_s[EDI]*/
+    /*Only a sampled TMU reads its S, T and W, only the W buffer and W fog read W*/
+    for (int tmu = 0; tmu < 2; tmu++) {
+        if (!voodoo_tmu_sampled(voodoo, params, tmu))
+            continue;
+        addbyte(0xf3); /*MOVDQU XMM3, state->tmu_s[EDI]*/
         addbyte(0x0f);
         addbyte(0x6f);
         addbyte(0x9f);
-        addlong(offsetof(voodoo_state_t, tmu1_s));
-        addbyte(0xf3); /*MOVQ XMM4, state->tmu1_w[EDI]*/
+        addlong(tmu ? offsetof(voodoo_state_t, tmu1_s) : offsetof(voodoo_state_t, tmu0_s));
+        addbyte(0xf3); /*MOVQ XMM4, state->tmu_w[EDI]*/
         addbyte(0x0f);
         addbyte(0x7e);
         addbyte(0xa7);
-        addlong(offsetof(voodoo_state_t, tmu1_w));
-
+        addlong(tmu ? offsetof(voodoo_state_t, tmu1_w) : offsetof(voodoo_state_t, tmu0_w));
+        addbyte(0xf3); /*MOVDQU XMM5, params->tmu[tmu].dSdX[ESI]*/
+        addbyte(0x0f);
+        addbyte(0x6f);
+        addbyte(0xae);
+        addlong(tmu ? offsetof(voodoo_params_t, tmu[1].dSdX) : offsetof(voodoo_params_t, tmu[0].dSdX));
+        addbyte(0xf3); /*MOVQ XMM6, params->tmu[tmu].dWdX[ESI]*/
+        addbyte(0x0f);
+        addbyte(0x7e);
+        addbyte(0xb6);
+        addlong(tmu ? offsetof(voodoo_params_t, tmu[1].dWdX) : offsetof(voodoo_params_t, tmu[0].dWdX));
         if (state->xdir > 0) {
             addbyte(0x66); /*PADDQ XMM3, XMM5*/
             addbyte(0x0f);
@@ -3638,17 +3561,44 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xfb);
             addbyte(0xe6);
         }
-
-        addbyte(0xf3); /*MOVDQU state->tmu1_s, XMM3*/
+        addbyte(0xf3); /*MOVDQU state->tmu_s, XMM3*/
         addbyte(0x0f);
         addbyte(0x7f);
         addbyte(0x9f);
-        addlong(offsetof(voodoo_state_t, tmu1_s));
-        addbyte(0x66); /*MOVQ state->tmu1_w, XMM4*/
+        addlong(tmu ? offsetof(voodoo_state_t, tmu1_s) : offsetof(voodoo_state_t, tmu0_s));
+        addbyte(0x66); /*MOVQ state->tmu_w, XMM4*/
         addbyte(0x0f);
         addbyte(0xd6);
         addbyte(0xa7);
-        addlong(offsetof(voodoo_state_t, tmu1_w));
+        addlong(tmu ? offsetof(voodoo_state_t, tmu1_w) : offsetof(voodoo_state_t, tmu0_w));
+    }
+    if ((params->fbzMode & FBZ_W_BUFFER) || ((params->fogMode & (FOG_ENABLE | FOG_CONSTANT)) == FOG_ENABLE && (params->fogMode & FOG_W) != FOG_ALPHA && (params->fogMode & FOG_W) != FOG_Z)) {
+        addbyte(0xf3); /*MOVQ XMM0, state->w*/
+        addbyte(0x0f);
+        addbyte(0x7e);
+        addbyte(0x87);
+        addlong(offsetof(voodoo_state_t, w));
+        addbyte(0xf3); /*MOVQ XMM7, params->dWdX*/
+        addbyte(0x0f);
+        addbyte(0x7e);
+        addbyte(0xbe);
+        addlong(offsetof(voodoo_params_t, dWdX));
+        if (state->xdir > 0) {
+            addbyte(0x66); /*PADDQ XMM0, XMM7*/
+            addbyte(0x0f);
+            addbyte(0xd4);
+            addbyte(0xc7);
+        } else {
+            addbyte(0x66); /*PSUBQ XMM0, XMM7*/
+            addbyte(0x0f);
+            addbyte(0xfb);
+            addbyte(0xc7);
+        }
+        addbyte(0x66); /*MOVQ state->w, XMM0*/
+        addbyte(0x0f);
+        addbyte(0xd6);
+        addbyte(0x87);
+        addlong(offsetof(voodoo_state_t, w));
     }
 
     addbyte(0x83); /*ADD state->pixel_count[EDI], 1*/
