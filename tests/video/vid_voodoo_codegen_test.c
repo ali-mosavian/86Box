@@ -299,6 +299,22 @@ test_alpha_mask_without_alpha_test_or_blend(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* cc_mselect AOTHER scales the colour by a_other. The arm64 recompiler took the combined
+   alpha instead, or 0 without alpha test or blending. */
+static void
+test_colour_factor_aother_is_a_other(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = (CC_MSELECT_AOTHER << 10) | (1 << 17); /*cca_zero_other: the combined alpha is 0*/
+    params.startA       = 0x60 << 12;
+    params.dAdX         = 3 << 12;
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    params.alphaMode = (1 << 4) | (AFUNC_AONE << 8) | (AFUNC_AZERO << 12);
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+}
+
 int
 main(void)
 {
@@ -321,6 +337,7 @@ main(void)
     test_dest_alpha_is_low_byte_of_aux(voodoo);
     test_alpha_planes_without_alpha_test_or_blend(voodoo);
     test_alpha_mask_without_alpha_test_or_blend(voodoo);
+    test_colour_factor_aother_is_a_other(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

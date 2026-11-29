@@ -3147,6 +3147,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * test and the alpha planes, which read a_other and the combined alpha (w12). */
     int alpha_combine = (params->alphaMode & ((1 << 0) | (1 << 4))) || (params->fbzMode & FBZ_ALPHA_MASK)
         || ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE));
+    /* a_other (w14) and a_local (w15) also feed the colour combine factor */
+    int alpha_select = alpha_combine || (!(cc_mselect == 0 && cc_reverse_blend == 0) && (cc_mselect == CC_MSELECT_AOTHER || cc_mselect == CC_MSELECT_ALOCAL));
 
     /* ----------------------------------------------------------------
      * Alpha select (a_other) and alpha mask test
@@ -3156,7 +3158,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      *
      * a_other -> w14 (EBX in x86)
      * ---------------------------------------------------------------- */
-    if (alpha_combine) {
+    if (alpha_select) {
         /* a_other (EBX) -> w14 */
         switch (a_sel) {
             case A_SEL_ITER_A:
@@ -3225,16 +3227,18 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 break;
         }
 
-        /* cca_zero_other: EDX -> w12 */
-        if (cca_zero_other) {
-            addlong(ARM64_MOV_ZERO(12));
-        } else {
-            addlong(ARM64_MOV_REG(12, 14));  /* w12 = a_other */
-        }
+        if (alpha_combine) {
+            /* cca_zero_other: EDX -> w12 */
+            if (cca_zero_other) {
+                addlong(ARM64_MOV_ZERO(12));
+            } else {
+                addlong(ARM64_MOV_REG(12, 14)); /* w12 = a_other */
+            }
 
-        /* cca_sub_clocal */
-        if (cca_sub_clocal) {
-            addlong(ARM64_SUB_REG(12, 12, 15));  /* w12 -= a_local */
+            /* cca_sub_clocal */
+            if (cca_sub_clocal) {
+                addlong(ARM64_SUB_REG(12, 12, 15)); /* w12 -= a_local */
+            }
         }
     }
 
@@ -3355,15 +3359,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         }
     }
 
-    /* Broadcast alpha combine result (w12) to v3 for CC_MSELECT_AOTHER before cca_add modifies it */
-    if (!(cc_mselect == 0 && cc_reverse_blend == 0) && cc_mselect == CC_MSELECT_AOTHER) {
-        if (params->alphaMode & ((1 << 0) | (1 << 4))) {
-            addlong(ARM64_DUP_V4H_GPR(3, 12));
-        } else {
-            addlong(ARM64_MOVI_V2D_ZERO(3));
-        }
-    }
-
     /* cca_add: add a_local to result */
     if (cca_add && alpha_combine) {
         addlong(ARM64_ADD_REG(12, 12, 15));
@@ -3399,40 +3394,10 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addlong(ARM64_MOV_V(3, 1));
                 break;
             case CC_MSELECT_ALOCAL:
-                /* Broadcast a_local (w15) to all 4 lanes of v3 */
-                if (params->alphaMode & ((1 << 0) | (1 << 4))) {
-                    addlong(ARM64_DUP_V4H_GPR(3, 15));
-                } else {
-                    /* Need to compute a_local if not done above */
-                    switch (cca_localselect) {
-                        case CCA_LOCALSELECT_ITER_A:
-                            addlong(ARM64_LDR_W(4, 0, STATE_ia));
-                            addlong(ARM64_ASR_IMM(4, 4, 12));
-                            addlong(ARM64_MOVZ_W(10, 0xFF));
-                            addlong(ARM64_BIC_REG_ASR(4, 4, 4, 31));   /* zero if negative */
-                            addlong(ARM64_CMP_IMM(4, 0xFF));
-                            addlong(ARM64_CSEL(4, 10, 4, COND_HI));    /* cap at 0xFF */
-                            break;
-                        case CCA_LOCALSELECT_COLOR0:
-                            addlong(ARM64_LDRB_IMM(4, 1, PARAMS_color0 + 3));
-                            break;
-                        case CCA_LOCALSELECT_ITER_Z:
-                            addlong(ARM64_LDR_W(4, 0, STATE_z));
-                            addlong(ARM64_ASR_IMM(4, 4, 20));
-                            addlong(ARM64_MOVZ_W(10, 0xFF));
-                            addlong(ARM64_BIC_REG_ASR(4, 4, 4, 31));   /* zero if negative */
-                            addlong(ARM64_CMP_IMM(4, 0xFF));
-                            addlong(ARM64_CSEL(4, 10, 4, COND_HI));    /* cap at 0xFF */
-                            break;
-                        default:
-                            addlong(ARM64_MOVZ_W(4, 0xFF));
-                            break;
-                    }
-                    addlong(ARM64_DUP_V4H_GPR(3, 4));
-                }
+                addlong(ARM64_DUP_V4H_GPR(3, 15));
                 break;
             case CC_MSELECT_AOTHER:
-                /* Already copied to v3 above */
+                addlong(ARM64_DUP_V4H_GPR(3, 14));
                 break;
             case CC_MSELECT_TEX:
                 /* Broadcast tex_a to all lanes */
