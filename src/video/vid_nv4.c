@@ -101,8 +101,8 @@ typedef struct {
     uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
-    nv10_celsius_vertex_t vertex, triangle[3];
-    unsigned primitive, vertices, odd_triangle, edge_flag;
+    nv10_celsius_vertex_t vertex, assembly[3];
+    unsigned primitive, vertex_count, odd_triangle, edge_flag;
     unsigned inline_words;
     uint32_t inline_data[32];
 } nv10_celsius_t;
@@ -149,7 +149,7 @@ typedef struct {
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
-    int trace;
+    int trace, trace_errors;
     unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
@@ -1658,7 +1658,7 @@ nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
-nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *celsius)
+nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *celsius, unsigned count)
 {
     const nv4_graph_t *graph = &d->graph;
     const nv10_celsius_raster_t *raster = &celsius->raster;
@@ -1670,7 +1670,7 @@ nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *ce
     nv4_triangle_bounds_t bounds;
     const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
     if (ready <= 0) {
-        if (ready < 0 && d->trace && !d->trace_method_blocked)
+        if (ready < 0 && d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
                   format, graph->context_valid, graph->surface_pitch[2], graph->surface_pitch[3], raster->depth_bits);
         return ready == 0;
@@ -1682,16 +1682,16 @@ nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *ce
         if (!(texture->enable & 0x40000000))
             continue;
         if (!nv4_graph_texture_target(d, subchannel, unit, texture->format & 3, texture->offset, &target)) {
-            if (d->trace && !d->trace_method_blocked)
+            if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
                       unit, texture->format, texture->offset, graph->context[2][subchannel]);
             return 0;
         }
     }
 
-    const int pixels = nv10_render_triangle(d->svga.vram, memory_size, raster, &target, celsius->triangle);
+    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, raster, &target, celsius->assembly, count);
     if (pixels < 0) {
-        if (d->trace && !d->trace_method_blocked)
+        if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
                   format, raster->texture[0].format, raster->texture[1].format, raster->blend_equation);
         return 0;
@@ -1712,35 +1712,43 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     if (!celsius->primitive)
         return 1;
-    celsius->triangle[celsius->vertices] = *vertex;
-    if (celsius->vertices < 2) {
-        celsius->vertices++;
+    const int line_strip = celsius->primitive == 4;
+    const unsigned count = line_strip ? 2 : 3;
+    celsius->assembly[celsius->vertex_count] = *vertex;
+    if (celsius->vertex_count < count - 1) {
+        celsius->vertex_count++;
+        return 1;
+    }
+    if (line_strip) {
+        if (!nv10_graph_draw_primitive(d, subchannel, celsius, count))
+            return 0;
+        celsius->assembly[0] = *vertex;
         return 1;
     }
 
     const int swap = celsius->primitive == 6 && celsius->odd_triangle;
     if (swap) {
-        const nv10_celsius_vertex_t first = celsius->triangle[0];
-        celsius->triangle[0] = celsius->triangle[1];
-        celsius->triangle[1] = first;
+        const nv10_celsius_vertex_t first = celsius->assembly[0];
+        celsius->assembly[0] = celsius->assembly[1];
+        celsius->assembly[1] = first;
     }
-    const int drawn = nv10_graph_draw_triangle(d, subchannel, celsius);
+    const int drawn = nv10_graph_draw_primitive(d, subchannel, celsius, count);
     if (swap) {
-        const nv10_celsius_vertex_t first = celsius->triangle[0];
-        celsius->triangle[0] = celsius->triangle[1];
-        celsius->triangle[1] = first;
+        const nv10_celsius_vertex_t first = celsius->assembly[0];
+        celsius->assembly[0] = celsius->assembly[1];
+        celsius->assembly[1] = first;
     }
     if (!drawn)
         return 0;
 
     if (celsius->primitive == 5) {
-        celsius->vertices = 0;
+        celsius->vertex_count = 0;
     } else {
         if (celsius->primitive == 6) {
-            celsius->triangle[0] = celsius->triangle[1];
+            celsius->assembly[0] = celsius->assembly[1];
             celsius->odd_triangle ^= 1;
         }
-        celsius->triangle[1] = *vertex;
+        celsius->assembly[1] = *vertex;
     }
     return 1;
 }
@@ -2192,7 +2200,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x358: raster->color_mask = data & 0x01010101; return 1;
         case 0x35c: raster->depth_write = data & 1; return 1;
         case 0x37c: raster->shade_model = data; return 1;
-        case 0x380: raster->line_width = data; return 1;
+        case 0x380: raster->line_width = data & 0xff; return 1;
         case 0x384:
         case 0x388:
             raster->polygon_offset[(method - 0x384) >> 2] = data;
@@ -2247,10 +2255,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x10fc:
         case 0x13fc:
         case 0x17fc:
-            if (data && (data < 5 || data > 7))
+            if (data && (data < 4 || data > 7))
                 return 0;
             celsius->primitive = data;
-            celsius->vertices = celsius->odd_triangle = celsius->inline_words = 0;
+            celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
             return 1;
         default:
             return 0;
@@ -2419,7 +2427,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !((nv4_graph_indexed_class(class_id) || class_id == 0x61) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
-            if (d->trace && !d->trace_method_blocked) {
+            if (d->trace_errors && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x\n",
                       class_id, channel, subchannel, method, data);
                 d->trace_method_blocked = 1;
@@ -3381,7 +3389,9 @@ nv4_init(const device_t *info)
         return NULL;
     }
 
-    d->trace = getenv("NV4_TRACE") != NULL;
+    const char *trace = getenv("NV4_TRACE");
+    d->trace_errors = trace != NULL;
+    d->trace = trace && strcmp(trace, "errors");
     d->ptimer_tsc = tsc;
     d->pci[0x00] = 0xde;
     d->pci[0x01] = 0x10;

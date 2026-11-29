@@ -31,6 +31,8 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    "@": "NV10 draws two connected line-strip segments",
+    "%": "NV10 clips a projected triangle crossing the eye plane",
     "`": "NV10 class 56 draws into a packed XRGB8888 render target",
     "'": "NV10 2D clipping leaves the Celsius render-target clip intact",
     ";": "NV10 class 56 selects Z16 for an RGB565 target",
@@ -170,6 +172,8 @@ def main():
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
     probes.add_argument("--celsius-xrgb-target", action="store_true", help="Run NV10 drawing into a packed XRGB8888 target")
+    probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
+    probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
     probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
@@ -225,7 +229,8 @@ def main():
     ))
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit,
-        args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip, args.celsius_xrgb_target,
+        args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
+        args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
@@ -335,6 +340,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_CLIP=1")
                 if args.celsius_xrgb_target:
                     defines.append("-DTEST_CELSIUS_XRGB_TARGET=1")
+                if args.celsius_eye_clip:
+                    defines.append("-DTEST_CELSIUS_EYE_CLIP=1")
+                if args.celsius_line_strip:
+                    defines.append("-DTEST_CELSIUS_LINE_STRIP=1")
                 if args.celsius_combiner:
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
                 if args.celsius_light:
@@ -557,6 +566,10 @@ fdd_02_type = none
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
+        elif args.celsius_line_strip:
+            print("PASS: Celsius renders both segments of a connected line strip")
+        elif args.celsius_eye_clip:
+            print("PASS: Celsius draws only the visible portion of a projected triangle crossing the eye plane")
         elif args.celsius_xrgb_target:
             print("PASS: Celsius draws into the XRGB8888 target and preserves its masked byte")
         elif args.celsius_clip:

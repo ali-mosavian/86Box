@@ -68,8 +68,8 @@ extern "C" {
 #endif
 int nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
                          const nv4_triangle_target_t *target, uint32_t indices);
-int nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
-                         const nv4_triangle_target_t *target, const nv10_celsius_vertex_t vertices[3]);
+int nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+                          const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count);
 #ifdef __cplusplus
 }
 #endif

@@ -451,11 +451,128 @@ celsius_vertex_color(const nv10_celsius_raster_t& state, const nv10_celsius_vert
     attributes.a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) * 255.0f : 0;
     return true;
 }
+
+struct CelsiusVertex {
+    std::array<float, 4> position;
+    Attributes attr;
+};
+
+CelsiusVertex
+interpolate_celsius_vertex(const CelsiusVertex& first, const CelsiusVertex& second, float amount)
+{
+    CelsiusVertex result;
+    const auto interpolate = [amount](float a, float b) { return a + (b - a) * amount; };
+    for (unsigned i = 0; i < result.position.size(); i++)
+        result.position[i] = interpolate(first.position[i], second.position[i]);
+    static constexpr float Attributes::* varyings[] = {
+        &Attributes::r, &Attributes::g, &Attributes::b, &Attributes::a,
+        &Attributes::sr, &Attributes::sg, &Attributes::sb, &Attributes::fog,
+        &Attributes::s, &Attributes::t, &Attributes::s1, &Attributes::t1,
+    };
+    for (auto varying : varyings)
+        result.attr.*varying = interpolate(first.attr.*varying, second.attr.*varying);
+    return result;
+}
+
+struct CelsiusClip {
+    float limits[4];
+
+    float distance(const CelsiusVertex& vertex, unsigned plane) const
+    {
+        const float extent = vertex.position[plane / 2] + limits[plane] * vertex.position[3];
+        return plane & 1 ? -extent : extent;
+    }
+};
+
+unsigned
+celsius_clip_triangle(const CelsiusClip& clip, const CelsiusVertex input[3], CelsiusVertex output[7])
+{
+    // Clip in homogeneous coordinates before dividing by W. The four target
+    // planes bound the visible part even when an input vertex is behind the eye.
+    CelsiusVertex scratch[7];
+    std::copy_n(input, 3, scratch);
+    CelsiusVertex* source = scratch;
+    CelsiusVertex* dest = output;
+    unsigned count = 3;
+    for (unsigned plane = 0; plane < 4 && count; plane++) {
+        unsigned next_count = 0;
+        const CelsiusVertex* previous = &source[count - 1];
+        float previous_distance = clip.distance(*previous, plane);
+        for (unsigned i = 0; i < count; i++) {
+            const CelsiusVertex& current = source[i];
+            const float current_distance = clip.distance(current, plane);
+            if ((previous_distance < 0 && current_distance > 0) ||
+                (previous_distance > 0 && current_distance < 0)) {
+                dest[next_count++] = interpolate_celsius_vertex(*previous, current,
+                                                               previous_distance / (previous_distance - current_distance));
+            }
+            if (current_distance >= 0)
+                dest[next_count++] = current;
+            previous = &current;
+            previous_distance = current_distance;
+        }
+        count = next_count;
+        std::swap(source, dest);
+    }
+    unsigned visible = 0;
+    for (unsigned i = 0; i < count; i++) {
+        if (source[i].position[3] > 0)
+            output[visible++] = source[i];
+    }
+    return visible;
+}
+
+bool
+celsius_clip_line(const CelsiusClip& clip, CelsiusVertex input[2])
+{
+    float start = 0.0f, end = 1.0f;
+    for (unsigned plane = 0; plane < 4; plane++) {
+        const float first = clip.distance(input[0], plane);
+        const float second = clip.distance(input[1], plane);
+        if (first < 0 && second < 0)
+            return false;
+        if (first < 0)
+            start = std::max(start, first / (first - second));
+        else if (second < 0)
+            end = std::min(end, first / (first - second));
+    }
+    if (start >= end)
+        return false;
+    const CelsiusVertex original_start = input[0];
+    if (start > 0)
+        input[0] = interpolate_celsius_vertex(original_start, input[1], start);
+    if (end < 1)
+        input[1] = interpolate_celsius_vertex(original_start, input[1], end);
+    return input[0].position[3] > 0 && input[1].position[3] > 0;
+}
+
+bool
+celsius_vertex_is_finite(const Vertex& vertex)
+{
+    return std::isfinite(vertex.x) && std::isfinite(vertex.y) && std::isfinite(vertex.attr.z) &&
+           std::isfinite(vertex.attr.w);
+}
+
+unsigned
+draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t& state,
+                      const Vertex& first, const Vertex& second, const Vertex& third)
+{
+    if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second) || !celsius_vertex_is_finite(third))
+        return 0;
+    if (state.cull_enable) {
+        const float area = (second.x - first.x) * (third.y - first.y) -
+                           (second.y - first.y) * (third.x - first.x);
+        const bool front = (area < 0) == (state.front_face == 0x0901);
+        if (state.cull_face == 0x0408 || (front ? state.cull_face == 0x0404 : state.cull_face == 0x0405))
+            return 0;
+    }
+    return DrawTriangle(memory, draw, first, second, third, 0.5f);
+}
 } // namespace
 
 extern "C" int
-nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
-                     const nv4_triangle_target_t *target, const nv10_celsius_vertex_t vertices[3])
+nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+                      const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count)
 {
     Gfx3D::State draw;
     switch (target->color_format) {
@@ -512,34 +629,32 @@ nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *
                                 ((state->color_mask & 1) ? 0x000000ff : 0);
     }
 
-    Vertex out[3];
-    for (unsigned i = 0; i < 3; i++) {
+    const bool transform = !(state->tl_mode & 1);
+    const float viewport[] = {
+        float_bits(state->viewport_translate[0]), float_bits(state->viewport_translate[1]),
+        float_bits(state->viewport_translate[2]),
+    };
+    CelsiusVertex input[3];
+    unsigned visible = 0;
+    for (unsigned i = 0; i < count; i++) {
         const nv10_celsius_vertex_t& vertex = vertices[i];
-        float position[4];
+        CelsiusVertex& result = input[i];
+        std::array<float, 4> position;
         for (unsigned component = 0; component < 4; component++)
             position[component] = float_bits(vertex.position[component]);
-        if (!(state->tl_mode & 1)) {
-            float projected[4] = {};
+        if (transform) {
+            std::array<float, 4> projected = {};
             for (unsigned row = 0; row < 4; row++) {
                 for (unsigned col = 0; col < 4; col++)
                     projected[row] += position[col] * float_bits(state->projection[row * 4 + col]);
             }
-            if (!(projected[3] > 0) || !std::isfinite(projected[3]))
-                return 0;
-            position[3] = 1.0f / projected[3];
-            for (unsigned axis = 0; axis < 3; axis++)
-                position[axis] = projected[axis] * position[3] + float_bits(state->viewport_translate[axis]);
-            // Celsius uses a screen origin biased by 2048 on both axes.
-            position[0] += 2048.0f;
-            position[1] += 2048.0f;
+            position = projected;
         }
-        if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2]))
+        if (!std::all_of(position.begin(), position.end(), [](float component) { return std::isfinite(component); }))
             return 0;
+        visible += !transform || position[3] > 0;
+        result.position = position;
 
-        out[i].x = position[0];
-        out[i].y = position[1];
-        out[i].attr.z = position[2] / (state->depth_bits == 16 ? 65535.0f : 16777215.0f);
-        out[i].attr.w = position[3];
         for (unsigned unit = 0; unit < 2; unit++) {
             float coord[4];
             for (unsigned c = 0; c < 4; c++)
@@ -561,25 +676,66 @@ nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *
                 coord[0] /= 1u << texture.log2_width;
                 coord[1] /= 1u << texture.log2_height;
             }
-            float& s = unit ? out[i].attr.s1 : out[i].attr.s;
-            float& t = unit ? out[i].attr.t1 : out[i].attr.t;
+            float& s = unit ? result.attr.s1 : result.attr.s;
+            float& t = unit ? result.attr.t1 : result.attr.t;
             s = std::isfinite(coord[0]) ? coord[0] : 0;
             t = std::isfinite(coord[1]) ? coord[1] : 0;
         }
         const nv10_celsius_vertex_t& lit = state->shade_model == 0x1d00 ?
-                                           vertices[state->provoking_vertex ? 0 : 2] : vertex;
-        if (!celsius_vertex_color(*state, lit, out[i].attr))
+                                           vertices[state->provoking_vertex ? 0 : count - 1] : vertex;
+        if (!celsius_vertex_color(*state, lit, result.attr))
             return -1;
-        out[i].attr.sr = lit.secondary & 255;
-        out[i].attr.sg = (lit.secondary >> 8) & 255;
-        out[i].attr.sb = (lit.secondary >> 16) & 255;
+        result.attr.sr = lit.secondary & 255;
+        result.attr.sg = (lit.secondary >> 8) & 255;
+        result.attr.sb = (lit.secondary >> 16) & 255;
     }
-    if (state->cull_enable) {
-        const float area = (out[1].x - out[0].x) * (out[2].y - out[0].y) -
-                           (out[1].y - out[0].y) * (out[2].x - out[0].x);
-        const bool front = (area < 0) == (state->front_face == 0x0901);
-        if (state->cull_face == 0x0408 || (front ? state->cull_face == 0x0404 : state->cull_face == 0x0405))
+
+    if (!visible)
+        return 0;
+    const auto window_vertex = [transform, &viewport, state](const CelsiusVertex& vertex) {
+        const auto& position = vertex.position;
+        Vertex out {position[0], position[1], vertex.attr};
+        float z = position[2];
+        out.attr.w = position[3];
+        if (transform) {
+            out.attr.w = 1.0f / position[3];
+            // Celsius uses a screen origin biased by 2048 on both axes.
+            out.x = position[0] * out.attr.w + viewport[0] + 2048.0f;
+            out.y = position[1] * out.attr.w + viewport[1] + 2048.0f;
+            z = position[2] * out.attr.w + viewport[2];
+        }
+        out.attr.z = z / (state->depth_bits == 16 ? 65535.0f : 16777215.0f);
+        return out;
+    };
+    const Memory memory {vram, size};
+    const CelsiusClip clip {{
+        viewport[0] + 2048.0f - draw.clip_left, viewport[0] + 2048.0f - draw.clip_right,
+        viewport[1] + 2048.0f - draw.clip_top, viewport[1] + 2048.0f - draw.clip_bottom,
+    }};
+    if (count == 2) {
+        if (visible != count && !celsius_clip_line(clip, input))
             return 0;
+        const Vertex first = window_vertex(input[0]);
+        const Vertex second = window_vertex(input[1]);
+        if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second))
+            return 0;
+        return DrawLine(memory, draw, first, second, std::max(1.0f, state->line_width / 8.0f));
     }
-    return DrawTriangle({vram, size}, draw, out[0], out[1], out[2], 0.5f);
+    if (visible == 3) {
+        return draw_celsius_triangle(memory, draw, *state, window_vertex(input[0]),
+                                     window_vertex(input[1]), window_vertex(input[2]));
+    }
+    CelsiusVertex clipped[7];
+    const unsigned clipped_count = celsius_clip_triangle(clip, input, clipped);
+    if (clipped_count < 3)
+        return 0;
+    const Vertex root = window_vertex(clipped[0]);
+    Vertex previous = window_vertex(clipped[1]);
+    unsigned pixels = 0;
+    for (unsigned i = 2; i < clipped_count; i++) {
+        const Vertex current = window_vertex(clipped[i]);
+        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current);
+        previous = current;
+    }
+    return pixels;
 }

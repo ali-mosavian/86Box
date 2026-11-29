@@ -159,7 +159,18 @@ and upload probes check these stages in isolation. Windows 98 SE
 reaches a 640×480, 16-bit desktop. DirectX 6.1a DxDiag identifies
 GeForce 256, NVDISP.DRV 4.12.01.0368, NVMINI.VXD and a 31.5 MB
 video memory estimate. DirectDraw and Direct3D acceleration are
-enabled in DxDiag.
+enabled in DxDiag. Its software and hardware spinning-cube tests both
+render and report success.
+
+ForceWare 71.84 installs from its original Windows 9x package and
+reboots to Explorer. Logged boot records successful loading of NVMINI,
+NVCORE and NVDISP and enumerates `10DE:0100` with ASUS subsystem
+`1043:0201`. Launching DxDiag on this DirectX 6.1a fixture raises
+guest exception `0E` at selector:offset `0337:00006E5B`. No rejected
+PGRAPH method accompanies the failure. NVIDIA lists DirectX 5 as the
+minimum for Windows 98. Its DirectX 9.0c runtime remains a separate
+compatibility check.
+[ForceWare 71.84 system requirements](https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf#page=33)
 
 ### Driver setup after the desktop
 
@@ -204,6 +215,9 @@ this bias after projection restores the expected screen origin near
 transformation separately. The legacy and Celsius paths share the
 rasterizer. The Celsius target clip comes from its own `0200h` and
 `0204h` methods. Class `19h` 2D clip changes leave those bounds intact.
+A transformed triangle that straddles the eye plane is clipped against
+the target's homogeneous side planes before division by W. Its
+generated vertices interpolate color and texture coordinates.
 [Mesa NV10 viewport setup](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_fb.c) · [Mesa NV10 transform state](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_tnl.c) · [Envytools clip method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_clip.cc)
 
 The game traces show both renderers reaching native texture setup.
@@ -215,6 +229,12 @@ raster setup includes a Celsius `03F0h` command
 before an inline vertex list. The Hometown race switches to Celsius
 target format `0104h`, a packed XRGB8888 surface. The target probe
 checks RGB writes and preservation of the masked upper byte.
+Hometown's introduction renders the track and cars, then starts
+submitting line strips with `17FCh = 4`. A connected-strip probe checks
+two rasterized segments and verifies that the neighboring pixel stays
+untouched. On NV10 the line-width register retains eight bits of
+fixed-point state, with three fractional bits.
+[Envytools primitive IDs](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv_3ddefs.xml) · [Envytools Celsius line-width test](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc)
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
@@ -235,8 +255,9 @@ state traps after probe boot. The 32-entry state completes the draw.
 
 Quake III renders Q3DM6 through the NVIDIA ICD at 640×480 with the
 fixture's normal texture settings (`r_picmip 1`, detail textures and
-multitexturing enabled). The timedemo result, a rendered NFS III
-race, and the DxDiag hardware cube remain acceptance checks.
+multitexturing enabled). The traced demo reaches the final scoreboard.
+The timedemo result and post-start NFS III driving remain acceptance
+checks.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
@@ -281,3 +302,7 @@ python3 tests/video/nv4_bios_smoke.py --nv10 \
 The NV10 firmware probe passed PCI identity, ROM mapping, INT 10h,
 VBE 640×480×8 and VRAM readback. Removing `PFB_CSTATUS` fails at the
 RMA framebuffer size checkpoint. The NV4 and NV5 probes also passed.
+
+Set `NV4_TRACE=errors` to capture unsupported PGRAPH methods without
+logging every command. Set `NV4_TRACE=1` for full MMIO and FIFO tracing
+during a reduced reproduction.

@@ -260,6 +260,10 @@ void ShadeSpan(const Memory& mem, const State& state, int y, int x0, int x1, con
 unsigned int DrawTriangle(const Memory& mem, const State& state, const Vertex& v0, const Vertex& v1, const Vertex& v2,
                           float pixel_center = 0.5f);
 
+/** Rasterizes a line segment using the same fragment state as DrawTriangle. */
+unsigned int DrawLine(const Memory& mem, const State& state, const Vertex& v0, const Vertex& v1, float width,
+                      float pixel_center = 0.5f);
+
 /**
  * \brief Calls span(y, x0, x1) for every row a triangle covers, with the fill rule of DrawTriangle.
  *

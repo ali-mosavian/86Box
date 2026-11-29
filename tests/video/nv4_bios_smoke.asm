@@ -2005,6 +2005,10 @@ graphics_stage:
     checkpoint 0x27
 %elifdef TEST_CELSIUS_XRGB_TARGET
     checkpoint 0x60
+%elifdef TEST_CELSIUS_EYE_CLIP
+    checkpoint 0x25
+%elifdef TEST_CELSIUS_LINE_STRIP
+    checkpoint 0x40
 %else
     checkpoint ':'
 %endif
@@ -2595,6 +2599,10 @@ graphics_stage:
     mov dword [fs:edi+0x2184], 0x55555555
     mov dword [fs:edi+0x2188], 0x55555555
     mov word [fs:edi+0x2204], 0x5555
+%ifdef TEST_CELSIUS_LINE_STRIP
+    mov word [fs:edi+0x2206], 0x5555
+    mov dword [fs:esi+0x824380], 0x108
+%endif
     mov dword [fs:esi+0x824200], 0x00080000
     mov dword [fs:esi+0x824204], 0x00080000
 %ifdef TEST_CELSIUS_CLIP
@@ -2612,6 +2620,10 @@ graphics_stage:
     mov dword [fs:esi+0x824514], 0x40000000
     mov dword [fs:esi+0x824528], 0x3f800000
     mov dword [fs:esi+0x82453c], 0x3f800000
+%ifdef TEST_CELSIUS_EYE_CLIP
+    ; W = input Z + 1, so only the third vertex is behind the eye.
+    mov dword [fs:esi+0x824538], 0x3f800000
+%endif
     ; The two-pixel viewport offset is stored with the Celsius screen bias.
     mov dword [fs:esi+0x8246e8], 0xc4ffc000
     mov dword [fs:esi+0x8246ec], 0xc4ffc000
@@ -2699,7 +2711,11 @@ graphics_stage:
     %endrep
     mov dword [fs:esi+0x824dfc], 0
 %else
+%ifdef TEST_CELSIUS_LINE_STRIP
+    mov dword [fs:esi+0x8257fc], 4
+%else
     mov dword [fs:esi+0x824dfc], 5
+%endif
     mov dword [fs:esi+0x824c00], 0
     mov dword [fs:esi+0x824c04], 0
     mov dword [fs:esi+0x824c08], 0
@@ -2708,8 +2724,16 @@ graphics_stage:
     mov dword [fs:esi+0x824c08], 0
     mov dword [fs:esi+0x824c00], 0
     mov dword [fs:esi+0x824c04], 0x40000000
+%ifdef TEST_CELSIUS_EYE_CLIP
+    mov dword [fs:esi+0x824c08], 0xc0000000
+%else
     mov dword [fs:esi+0x824c08], 0
+%endif
+%ifdef TEST_CELSIUS_LINE_STRIP
+    mov dword [fs:esi+0x8257fc], 0
+%else
     mov dword [fs:esi+0x824dfc], 0
+%endif
 %endif
     cmp dword [fs:edi+0x2100], 0x55555555
     jne fail
@@ -2723,7 +2747,13 @@ graphics_stage:
     jne fail
     cmp word [fs:edi+0x2188], CELSIUS_COLOR
     jne fail
+%ifdef TEST_CELSIUS_LINE_STRIP
+    cmp word [fs:edi+0x2206], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2204], 0x5555
+%else
     cmp word [fs:edi+0x2204], CELSIUS_COLOR
+%endif
     jne fail
 %endif
 %ifdef TEST_CELSIUS_DEPTH16

@@ -609,4 +609,61 @@ unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, 
     return covered;
 }
 
+unsigned int DrawLine(const Memory& mem, const State& st, const Vertex& v0, const Vertex& v1, float width,
+                      float pixel_center)
+{
+    const double dx = (double)v1.x - v0.x, dy = (double)v1.y - v0.y;
+    const bool horizontal = std::abs(dx) >= std::abs(dy);
+    const double major_length = horizontal ? dx : dy;
+    if(!std::isfinite(major_length) || major_length == 0.0)
+        return 0;
+
+    const double major_start = horizontal ? v0.x : v0.y;
+    const double major_end = horizontal ? v1.x : v1.y;
+    const double minor_start = horizontal ? v0.y : v0.x;
+    const double minor_length = horizontal ? dy : dx;
+    const int major_min = horizontal ? st.clip_left : st.clip_top;
+    const int major_max = horizontal ? st.clip_right : st.clip_bottom;
+    const int minor_min = horizontal ? st.clip_top : st.clip_left;
+    const int minor_max = horizontal ? st.clip_bottom : st.clip_right;
+    if(major_min >= major_max || minor_min >= minor_max)
+        return 0;
+
+    // Keep the first endpoint and exclude the last so a strip shades its joins once.
+    const auto pixel_bound = [&](double coordinate)
+    {
+        const double shifted = coordinate - pixel_center;
+        const double rounded = major_length > 0 ? std::ceil(shifted) : std::floor(shifted) + 1;
+        return static_cast<int>(std::clamp(rounded, (double)major_min, (double)major_max));
+    };
+    const int first = pixel_bound(std::min(major_start, major_end));
+    const int last = pixel_bound(std::max(major_start, major_end));
+
+    const TextureCombiner combiner(st);
+    const Attributes start = Prepare(st, v0.attr);
+    Attributes delta = Prepare(st, v1.attr);
+    Step(delta, start, -1.0f);
+    Attributes along, across;
+    along.w = along.fog = across.w = across.fog = 0;
+    Step(along, delta, (float)(1.0 / major_length));
+    unsigned covered = 0;
+    for(int major = first; major < last; major++)
+    {
+        const double t = ((double)major + pixel_center - major_start) / major_length;
+        const double minor = minor_start + t * minor_length - pixel_center;
+        const int near = (int)std::clamp(std::floor(minor - width * 0.5) + 1, (double)minor_min, (double)minor_max);
+        const int far = (int)std::clamp(std::floor(minor + width * 0.5) + 1, (double)minor_min, (double)minor_max);
+        Attributes at_pixel = start;
+        Step(at_pixel, delta, (float)t);
+        for(int lane = near; lane < far; lane++)
+        {
+            const int x = horizontal ? major : lane, y = horizontal ? lane : major;
+            ShadeSpanPrepared(mem, st, combiner, y, x, x + 1, at_pixel,
+                              horizontal ? along : across, horizontal ? across : along);
+            covered++;
+        }
+    }
+    return covered;
+}
+
 } // namespace Gfx3D
