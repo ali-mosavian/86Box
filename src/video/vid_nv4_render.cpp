@@ -726,8 +726,7 @@ nv10_raster_gpu_create(void)
 extern "C" void
 nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size)
 {
-    if (gpu && gpu->renderer)
-        gpu->renderer->cpuMemoryWritten(0, size);
+    nv10_raster_gpu_written(gpu, 0, size);
 }
 
 extern "C" void
@@ -753,6 +752,20 @@ nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, un
     fill.bottom = bottom;
     fill.value = value;
     return gpu->renderer->fill(fill);
+}
+
+extern "C" void
+nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    if (gpu && gpu->renderer)
+        gpu->renderer->synchronize(address, size);
+}
+
+extern "C" void
+nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    if (gpu && gpu->renderer)
+        gpu->renderer->cpuMemoryWritten(address, size);
 }
 
 extern "C" void

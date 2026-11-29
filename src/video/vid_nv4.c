@@ -1594,6 +1594,10 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         address[surface] = graph->surface_base[surface] + offset;
         last[surface] = graph->surface_base[surface] + limit;
     }
+    if (d->raster_gpu_defer) {
+        for (unsigned surface = 0; surface < 2; ++surface)
+            nv10_raster_gpu_synchronize(d->raster_gpu, address[surface], last[surface] - address[surface] + 1);
+    }
     const int overlap = address[0] <= last[1] && address[1] <= last[0];
     if (overlap && graph->surface_pitch[0] != graph->surface_pitch[1])
         return 0;
@@ -1641,6 +1645,8 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
             d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
     }
     free(tiled_row);
+    if (d->raster_gpu_defer)
+        nv10_raster_gpu_written(d->raster_gpu, address[0], last[0] - address[0] + 1);
     return 1;
 }
 
@@ -2752,7 +2758,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         nv10_raster_batch_flush(d->raster_batch);
         const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
         const int bind = method == 0;
-        const int gpu_safe = bind || gpu_fill || bound_class == 0x42 || bound_class == 0x62;
+        const int gpu_safe = bind || gpu_fill || bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
         if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
