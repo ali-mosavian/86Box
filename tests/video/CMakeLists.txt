@@ -167,6 +167,11 @@ if(BUILD_TESTING)
             target_link_libraries(gfx3d_vulkan_tests PRIVATE m ${CMAKE_DL_LIBS})
         endif()
         add_test(NAME Gfx3D.Vulkan COMMAND gfx3d_vulkan_tests)
+        # again under the validation layer, where the host has it: an error it reports fails the test
+        add_test(NAME Gfx3D.Vulkan.Validation COMMAND gfx3d_vulkan_tests)
+        set_tests_properties(Gfx3D.Vulkan.Validation PROPERTIES
+            ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
+            FAIL_REGULAR_EXPRESSION "Validation Error")
     endif()
 
     # The Voodoo LOD test includes the renderer it tests.
