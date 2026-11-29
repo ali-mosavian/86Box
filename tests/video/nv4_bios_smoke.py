@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"X': "NV10 PFIFO exposes a valid reset DMA context with the pusher stopped",
     '"D': "NV10 exposes eight-bit palette data when PRAMDAC selects it",
     '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
     '"A': "NV10 PCI capability chain and AGP command readback",
@@ -281,6 +282,7 @@ def main():
     probes.add_argument("--pvideo-irq", action="store_true", help="Check PVIDEO buffer retirement and masked interrupt")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
+    probes.add_argument("--pattern-formats", action="store_true", help="Check the four class 44 color-pattern formats")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
     probes.add_argument("--notify-event", action="store_true", help="Check the source and acknowledgement of a PGRAPH notifier interrupt")
@@ -306,6 +308,7 @@ def main():
     probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
     probes.add_argument("--dac-width", action="store_true", help="Check the NV10 eight-bit DAC palette mode")
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
+    probes.add_argument("--pfifo-reset-ready", action="store_true", help="Check the reset DMA context with the pusher stopped")
     probes.add_argument("--pbus-pci-latency", action="store_true", help="Check the NV10 PBUS PCI latency timer alias")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
@@ -372,6 +375,10 @@ def main():
         parser.error("PFB and PGRAPH tile probes require --nv10")
     if args.agp_cap and args.board != "nv10":
         parser.error("--agp-cap requires --nv10")
+    if args.pattern_formats and args.board != "nv10":
+        parser.error("--pattern-formats requires --nv10")
+    if args.pfifo_reset_ready and args.board != "nv10":
+        parser.error("--pfifo-reset-ready requires --nv10")
     if args.pbus_pci_latency and args.board != "nv10":
         parser.error("--pbus-pci-latency requires --nv10")
     if args.bar1_aperture and args.board != "nv10":
@@ -641,6 +648,8 @@ def main():
             defines = ["-DTEST_RASTER_STATUS=1"]
         elif args.ctx_instance:
             defines = ["-DTEST_CTX_INSTANCE=1"]
+        elif args.pattern_formats:
+            defines = ["-DTEST_PATTERN_FORMATS=1"]
         elif args.pattern:
             defines = ["-DTEST_PATTERN=1"]
         elif args.notify or args.notify_timestamp or args.notify_event or args.notify_method:
@@ -688,6 +697,8 @@ def main():
             defines = ["-DTEST_BAR1_APERTURE=1"]
         elif args.agp_cap:
             defines = ["-DTEST_AGP_CAP=1"]
+        elif args.pfifo_reset_ready:
+            defines = ["-DTEST_PFIFO_RESET_READY=1"]
         elif args.pbus_pci_latency:
             defines = ["-DTEST_PBUS_PCI_LATENCY=1"]
         elif args.pfb_tile_address:
@@ -983,7 +994,7 @@ fdd_02_type = none
         elif args.scaled_notify:
             print("PASS: class 89 installs its notifier DMA object")
         elif args.beta4_notify:
-            print("PASS: class 72 binds its notifier DMA object")
+            print("PASS: class 72 binds its notifier DMA object and stores the BETA4 factors")
         elif args.chroma_notify:
             print("PASS: class 57 installs its notifier DMA object")
         elif args.scaled_operation:
@@ -1056,6 +1067,8 @@ fdd_02_type = none
             print("PASS: PCRTC raster status follows the scanline and enters and leaves vertical blank")
         elif args.ctx_instance:
             print("PASS: both PGRAPH instance registers mask writes to 16 bits")
+        elif args.pattern_formats:
+            print("PASS: class 44 stores Y8, R5G6B5, X1R5G5B5 and X8R8G8B8 patterns")
         elif args.pattern:
             print("PASS: class 44 programs formats, shape, select and mono pattern colors")
         elif args.notify_timestamp:
@@ -1112,6 +1125,8 @@ fdd_02_type = none
             print("PASS: NV10 BAR1 advertises a 128 MiB prefetchable aperture")
         elif args.agp_cap:
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
+        elif args.pfifo_reset_ready:
+            print("PASS: NV10 exposes a valid DMA context after reset and after switching to PIO")
         elif args.pbus_pci_latency:
             print("PASS: NV10 PCI config reads the latency timer written through PBUS")
         elif args.pfb_tile:

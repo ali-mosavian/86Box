@@ -1139,6 +1139,68 @@ at 640×480 and reported 1,260 frames in 39.3 guest seconds, or
 from both guests. A matched physical NV10 run is still needed
 for FPS and frame-time parity.
 
+### Windows XP SP3 inbox driver initialization and control flow
+
+On XP Professional SP3 x86, Plug and Play matches the ASUS V6600
+(`PCI\VEN_10DE&DEV_0100`) to the `[nv4]` section of `nv4_disp.inf`.
+The inbox driver is version 5.6.7.3, reported by DxDiag as
+6.14.0010.5673. `nv4_mini.sys` is the video miniport that programs
+the GPU during initialization. `nv4_disp.dll` is the display driver.
+The sequence below comes from SetupAPI and the guest MMIO and
+interrupt traces on the emulated card. Offsets are relative to BAR0.
+
+1. **Arm the timer and configure the engines.** The miniport reads
+   PTIMER time, writes the alarm target to `9420h`, clears the
+   alarm status at `9100h` and enables the alarm at `9140h`.
+   The subsequent engine setup programs PGRAPH and stops the
+   PFIFO CACHE1 pusher by writing zero to PUSH0 at `3200h`.
+2. **Wait for CACHE1 after reset.** With the pusher stopped, the
+   miniport polls DMA_CTL at `3230h` for VALID (bit 31). It
+   then saves the previous channel's CACHE1 state and selects
+   PIO channel 31 by writing `0000001Fh` to PUSH1 at `3204h`.
+   Bit 8 of PUSH1 is clear for PIO. After restoring the channel
+   state, the miniport writes zero to DMA_CTL and polls VALID
+   again. NV10 emulation supplies a valid reset context and
+   restores VALID for selected PIO channels while PFIFO is enabled.
+   PIO channels have no pushbuffer descriptor to fetch. DMA
+   channels update VALID through the descriptor path.
+3. **Complete installation and initialize the desktop.** With both
+   waits satisfied, SetupAPI records a successful device install.
+   Desktop setup uploads the shared class `44h` color-pattern table
+   in Y8, RGB565, X1R5G5B5 and X8R8G8B8 formats, then programs
+   the class `72h` BETA4 factor at method `0300h`.
+
+On the failing build, the driver stalled at the first DMA_CTL poll.
+A build with only the reset correction passed that poll but stalled
+after the PIO DMA_CTL write. In both cases, the delay allowed the PTIMER
+alarm to become pending. When the miniport enabled hardware
+interrupts at PMC `0140h`, PMC status at `0100h` reported the
+PTIMER source (`00100000h`). The interrupt path reached
+`VideoPortQueueDpc`. Deferred processing then attempted to
+execute at address zero, producing bugcheck `0x100000D1 (0, 2, 0, 0)`.
+Satisfying both PFIFO waits let installation complete with the
+existing PTIMER behavior. The local captures are
+`logs/windows-xp-nv10-diag.log.gz` for the original failure,
+`logs/windows-xp-nv10-fixed-diag.log.gz` for the reset-only build,
+and `logs/windows-xp-nv10-validated.log` for the validated build.
+
+`--pfifo-reset-ready` covers both VALID checks,
+`--fifo-dma-context` exercises the DMA descriptor path,
+and `--ptimer-alarm` checks alarm delivery. `--pattern-formats`
+checks the converted pattern entries and `--beta4-notify`
+checks the factor register.
+
+XP reached Device Manager with the CPU rasterizer and completed
+driver installation with host OpenGL enabled. Neither test produced
+a new bugcheck dump. DxDiag on the OpenGL clone identified the
+GeForce 256 and reported DirectDraw and Direct3D as enabled. Its
+rendering tests did not run. Desktop repaint and DirectX diagnostics
+still expose unsupported PGRAPH upload and blit cases.
+
+[Envytools PFIFO registers](https://github.com/envytools/envytools/blob/master/rnndb/fifo/nv4_pfifo.xml)
+· [Color pattern methods](https://envytools.readthedocs.io/en/latest/hw/graph/2d/pattern.html)
+· [BETA4](https://envytools.readthedocs.io/en/latest/hw/graph/2d/ctxobj.html#beta4)
+
 ### Bring-up sequence
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR

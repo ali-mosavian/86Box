@@ -197,6 +197,7 @@ typedef struct {
     nv10_celsius_t celsius[32];
     unsigned image_row, image_column;
     uint8_t rop;
+    uint32_t beta4;
     int32_t clip_vertex[2];
 } nv4_graph_t;
 
@@ -985,10 +986,26 @@ static int
 nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
+    if (method >= 0x400 && method < 0x440) {
+        const unsigned index = method - 0x400;
+        for (unsigned i = 0; i < 4; i++)
+            graph->color_pattern[index + i] = ((data >> (i * 8)) & 0xff) * 0x010101;
+        return 1;
+    }
     if (method >= 0x500 && method < 0x580) {
         const unsigned index = (method - 0x500) >> 1;
         graph->color_pattern[index] = nv4_rgb565_to_rgb888(data);
         graph->color_pattern[index + 1] = nv4_rgb565_to_rgb888(data >> 16);
+        return 1;
+    }
+    if (method >= 0x600 && method < 0x680) {
+        const unsigned index = (method - 0x600) >> 1;
+        graph->color_pattern[index] = video_15to32[data & 0x7fff] & 0xffffff;
+        graph->color_pattern[index + 1] = video_15to32[(data >> 16) & 0x7fff] & 0xffffff;
+        return 1;
+    }
+    if (method >= 0x700 && method < 0x800) {
+        graph->color_pattern[(method - 0x700) >> 2] = data & 0xffffff;
         return 1;
     }
     switch (method) {
@@ -3105,6 +3122,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv4_graph_set_clip(graph, method, data);
         } else if (class_id == 0x43 && method == 0x300) {
             graph->rop = data;
+        } else if (class_id == 0x72 && method == 0x300) {
+            graph->beta4 = data;
         } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a) && method == 0x108 && !data)) {
             if (timer_is_enabled(&d->graph_event))
                 return 0;
@@ -3261,6 +3280,11 @@ nv4_fifo_pump(nv4_t *d)
     const int nv10 = d->board->chipset >= 0x10;
     const unsigned channel = fifo->push1 & fifo->channel_mask;
     const int empty = fifo->dma_get == fifo->dma_put;
+    if (nv10 && (d->pmc_enable & NV4_PFIFO_ENABLE) && !(fifo->push1 & 0x100)) {
+        // PIO channels have no pushbuffer descriptor to load.
+        fifo->dma_ctl |= NV4_PFIFO_DMA_CTL_VALID;
+        return;
+    }
     if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
         !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
         (fifo->dma_push & 0x1001) != 1 ||
@@ -3407,6 +3431,8 @@ nv4_fifo_reset(nv4_fifo_t *fifo)
     const nv4_fifo_t reset = {
         .dma_timer = fifo->dma_timer,
         .channel_mask = fifo->channel_mask,
+        // NV10 reports a valid default context while the pusher is stopped.
+        .dma_ctl = NV4_PFIFO_DMA_CTL_VALID,
     };
     *fifo = reset;
 }
@@ -3873,6 +3899,7 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x568: return graph->object_clip_max[0];
         case 0x56c: return graph->object_clip_max[1];
         case 0x604: return graph->rop;
+        case 0x60c: return graph->beta4;
         case 0x69c: return graph->surface_swizzle[0];
         case 0x6a0: return graph->surface_swizzle[1];
         case 0x700: return nv10 && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
@@ -3972,6 +3999,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
         case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
         case 0x604: graph->rop = value; return;
+        case 0x60c: graph->beta4 = value; return;
         case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
         case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;
         case 0x70c:
@@ -4752,6 +4780,8 @@ nv4_init(const device_t *info)
         d->graph_map.blocks = d->fb_map.blocks + blocks;
     }
     d->fifo.channel_mask = board->chipset >= 0x10 ? 31 : 15;
+    if (board->chipset >= 0x10)
+        d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
     if (rom_init(&d->rom, board->rom, 0xc0000, board->rom_size, board->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {
         free(d->fb_map.blocks);

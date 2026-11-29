@@ -51,6 +51,8 @@ org 0x7c00
 %elifdef TEST_NOTIFY
 %define TEST_GRAPH_STAGE 1
 %define TEST_CLIP_OBJECT 1
+%elifdef TEST_PATTERN_FORMATS
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PATTERN
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_CTX_INSTANCE
@@ -119,6 +121,8 @@ org 0x7c00
 %elifdef TEST_BAR1_APERTURE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_AGP_CAP
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PFIFO_RESET_READY
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PBUS_PCI_LATENCY
 %define EXTENDED_CHECKPOINT 1
@@ -257,6 +261,21 @@ org 0x7c00
     mov ax, 0xb10d
     int 0x1a
     jc fail
+%elifdef TEST_PFIFO_RESET_READY
+    checkpoint '"', 'X'
+    call flat_pci_bars
+    or dword [fs:esi+0x0200], 0x100
+    and dword [fs:esi+0x0200], ~0x100
+    or dword [fs:esi+0x0200], 0x100
+    mov dword [fs:esi+0x3200], 0
+    mov dword [fs:esi+0x3220], 0x100
+    cmp dword [fs:esi+0x3230], 0x80000000
+    jne fail
+    mov dword [fs:esi+0x3204], 0x1f ; PIO channel with the pusher still stopped
+    mov dword [fs:esi+0x3230], 0
+    cmp dword [fs:esi+0x3230], 0x80000000
+    jne fail
+%define TEST_FLAT_PCI 1
 %elifdef TEST_PBUS_PCI_LATENCY
     checkpoint '"', 'u'
     call flat_pci_bars
@@ -1579,6 +1598,47 @@ graphics_stage:
     cmp dword [fs:ebx+12], 2
     jne fail
 %endif
+    ret
+%endif
+
+%ifdef TEST_PATTERN_FORMATS
+graphics_stage:
+    checkpoint 'E'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100e0], 0x900e
+    mov dword [fs:esi+0x7100e4], 0x8001147b
+    mov dword [fs:esi+0x7147b0], 0x44
+    mov dword [0x9000], 0x00044000
+    mov dword [0x9004], 0x900e
+    mov dword [0x9008], 0x0004443c ; Y8 cells 60–63
+    mov dword [0x900c], 0x71352906
+    mov dword [0x9010], 0x00044500 ; R5G6B5 cells 0–1
+    mov dword [0x9014], 0x001ff800
+    mov dword [0x9018], 0x00044670 ; X1R5G5B5 cells 56–57
+    mov dword [0x901c], 0x83e0fc00
+    mov dword [0x9020], 0x000447d8 ; X8R8G8B8 cell 54
+    mov dword [0x9024], 0xab123456
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x200], 0x1100
+    mov dword [fs:esi+0x400144], 0x10010000
+    mov [fs:esi+0x400720], eax
+    submit_dma 40
+    cmp dword [fs:esi+0x4009f0], 0x00060606
+    jne fail
+    cmp dword [fs:esi+0x4009fc], 0x00717171
+    jne fail
+    cmp dword [fs:esi+0x400900], 0x00ff0000
+    jne fail
+    cmp dword [fs:esi+0x400904], 0x000000ff
+    jne fail
+    cmp dword [fs:esi+0x4009e0], 0x00ff0000
+    jne fail
+    cmp dword [fs:esi+0x4009e4], 0x0000ff00
+    jne fail
+    cmp dword [fs:esi+0x4009d8], 0x00123456
+    jne fail
     ret
 %endif
 
@@ -4202,6 +4262,11 @@ graphics_stage:
     cmp dword [fs:esi+0x400164], 0x14630000
 %endif
     jne fail
+%if TEST_OBJECT_NOTIFY == 0x72
+    mov dword [fs:esi+0x824300], 0xf080c040
+    cmp dword [fs:esi+0x40060c], 0xf080c040
+    jne fail
+%endif
 %else
     cmp word [fs:esi+0x82e010], 20
     jb fail
