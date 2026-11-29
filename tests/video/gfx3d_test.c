@@ -15,10 +15,12 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
+#include "gfx3d_texcache.h"
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -348,6 +350,85 @@ test_combine_units(void)
     CHECK(((gfx3d_combine_pixel(&c, 0, &in) >> 16) & 0xff) == 0x20);
 }
 
+/* A 4x4 RGB565 texture at offset. */
+static void
+small_texture(gfx3d_texture_t *tex, uint32_t offset)
+{
+    gfx3d_texture_reset(tex);
+    tex->log2_width      = 2;
+    tex->log2_height     = 2;
+    tex->level_offset[0] = offset;
+}
+
+/* Every texture of more than the buckets hold is found, entries keep the order of use, and one taken out is gone. */
+static void
+test_texcache_finds_and_orders(void)
+{
+    enum { COUNT = 5000 };
+    static gfx3d_cached_t   entries[COUNT];
+    static gfx3d_texcache_t cache;
+    gfx3d_texture_t         tex;
+    int                     lost = 0;
+
+    memset(entries, 0, sizeof(entries));
+    memset(&cache, 0, sizeof(cache));
+    for (int i = 0; i < COUNT; i++) {
+        small_texture(&tex, (uint32_t) i * 32);
+        gfx3d_texcache_add(&cache, &entries[i], &mem, &tex);
+    }
+    for (int i = 0; i < COUNT; i++) {
+        small_texture(&tex, (uint32_t) i * 32);
+        lost += gfx3d_texcache_find(&cache, &mem, &tex) != &entries[i];
+    }
+    CHECK(lost == 0);
+    CHECK((cache.oldest == &entries[0]) && (cache.newest == &entries[COUNT - 1]));
+
+    gfx3d_texcache_use(&cache, &entries[0]);
+    CHECK((cache.oldest == &entries[1]) && (cache.newest == &entries[0]) && (entries[0].older == &entries[COUNT - 1]));
+    gfx3d_texcache_remove(&cache, &entries[1]);
+    small_texture(&tex, 32);
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+    CHECK((cache.oldest == &entries[2]) && (entries[2].older == NULL));
+}
+
+/* Texel memory is compared once per epoch, a memory_id names the texels instead, and a palette is compared always. */
+static void
+test_texcache_changes(void)
+{
+    static uint32_t palette[256];
+    gfx3d_cached_t  e;
+    gfx3d_texture_t tex;
+    gfx3d_memory_t  other = { vram + 1024, 1024 };
+
+    memset(vram, 0, sizeof(vram));
+    memset(&e, 0, sizeof(e));
+    small_texture(&tex, 64);
+    CHECK(gfx3d_texcache_changed(&e, &mem, &tex, 1));
+    CHECK(!gfx3d_texcache_changed(&e, &mem, &tex, 1));
+    vram[64 + 5] ^= 0xff;
+    CHECK(!gfx3d_texcache_changed(&e, &mem, &tex, 1));
+    CHECK(gfx3d_texcache_changed(&e, &mem, &tex, 2));
+    CHECK(!gfx3d_texcache_changed(&e, &mem, &tex, 3));
+    free(e.bytes);
+
+    memset(&e, 0, sizeof(e));
+    tex.memory    = &other;
+    tex.memory_id = 7;
+    other.base[64] ^= 0xff;
+    CHECK(!gfx3d_texcache_changed(&e, &other, &tex, 4));
+
+    memset(&e, 0, sizeof(e));
+    small_texture(&tex, 64);
+    tex.format  = GFX3D_FMT_CI8;
+    tex.palette = palette;
+    palette[3]  = 0x123456;
+    CHECK(gfx3d_texcache_changed(&e, &mem, &tex, 5));
+    CHECK(!gfx3d_texcache_changed(&e, &mem, &tex, 5));
+    palette[3] = 0x654321;
+    CHECK(gfx3d_texcache_changed(&e, &mem, &tex, 5));
+    free(e.bytes);
+}
+
 /* Blocks never overlap, and releasing them all gives back the whole square. */
 static void
 test_atlas_packs_and_merges(void)
@@ -398,6 +479,8 @@ main(void)
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_combine_units();
+    test_texcache_finds_and_orders();
+    test_texcache_changes();
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

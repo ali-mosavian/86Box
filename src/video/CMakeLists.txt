@@ -300,6 +300,7 @@ add_library(gfx3d OBJECT
     gfx3d/gfx3d_renderer.c
     gfx3d/gfx3d_software.c
     gfx3d/gfx3d_state.c
+    gfx3d/gfx3d_texcache.c
     gfx3d/gfx3d_texture.c
 )
 
