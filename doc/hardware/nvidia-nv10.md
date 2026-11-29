@@ -330,6 +330,12 @@ depth write mask on (`035Ch = 1`). The bound zeta pitch is only
 depth-test enable. `--celsius-depth-disabled` checks one triangle
 with those pitches and verifies that the sampled zeta word is preserved.
 
+The 45.23 state restore also visits PIPE address `0000h`. Its first
+16 words hold the eight interleaved vertex offsets and formats
+accessed by methods `0D00h`–`0D3Ch`. Both paths feed the same
+Celsius vertex fetch state. `--celsius-pipe-array` programs one
+attribute through PIPE and checks the triangle drawn from its array.
+
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 [Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)
 [Envytools PIPE access on hardware](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
@@ -556,6 +562,14 @@ reverse-order comparison went from 3.71 to 4.00 FPS. Its matching window
 in the first run was effectively flat, so the gain varies with the scene
 and host load.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
+
+With tiled VRAM, a 220-presentation window of the same timedemo
+measured 3.71 host FPS and 430.7 ms p95 on the serial renderer.
+A prototype that batches draws within one PFIFO service measured
+6.91 host FPS and 245.8 ms p95. A variant that checks for texture
+and target overlap measured 6.60 host FPS and 239.1 ms p95.
+The branch still uses the serial renderer. These measurements
+establish a speedup and leave the 30 host FPS target open.
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
    identity, INT 10h vector, VGA retrace, VBE memory and mode, and VRAM

@@ -3335,6 +3335,10 @@ nv10_graph_pipe_word(nv4_t *d)
     const unsigned channel = (graph->ctx_user >> 24) & d->fifo.channel_mask;
     nv10_celsius_t *celsius = &graph->celsius[channel];
     const unsigned address = graph->pipe_address;
+    if (address < 0x40) {
+        const unsigned attribute = address >> 3;
+        return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
+    }
     if (address >= 0x6740 && address < 0x6750)
         return &celsius->eye_position[(address - 0x6740) >> 2];
     if (address >= 0x6780 && address < 0x6790)

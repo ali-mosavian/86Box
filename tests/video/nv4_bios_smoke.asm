@@ -2712,6 +2712,8 @@ graphics_stage:
     checkpoint '.'
 %elifdef TEST_CELSIUS_PAGED_ARRAY
     checkpoint 0x22, 'p'
+%elifdef TEST_CELSIUS_PIPE_ARRAY
+    checkpoint '"', 'N'
 %elifdef TEST_CELSIUS_ARRAY
     checkpoint '?'
 %elifdef TEST_CELSIUS_COMBINER
@@ -3476,7 +3478,13 @@ graphics_stage:
     mov dword [fs:esi+0x824d00], 0x200
 %else
     lea ebx, [edi+0x2800]
+%ifdef TEST_CELSIUS_PIPE_ARRAY
+    mov dword [fs:esi+0x400f50], 0
+    mov dword [fs:esi+0x400f54], 0x800
+    mov dword [fs:esi+0x400f54], 0x0c32
+%else
     mov dword [fs:esi+0x824d00], 0x800
+%endif
 %endif
     mov dword [fs:ebx+0x00], 0
     mov dword [fs:ebx+0x04], 0
@@ -3487,7 +3495,9 @@ graphics_stage:
     mov dword [fs:ebx+0x18], 0
     mov dword [fs:ebx+0x1c], 0x40000000
     mov dword [fs:ebx+0x20], 0
+%ifndef TEST_CELSIUS_PIPE_ARRAY
     mov dword [fs:esi+0x824d04], 0x0c32
+%endif
     mov dword [fs:esi+0x8253fc], 5
 %ifdef TEST_CELSIUS_ARRAY_LIMIT
     mov dword [fs:esi+0x714634], 0x823

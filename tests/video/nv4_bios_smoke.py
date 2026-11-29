@@ -56,6 +56,7 @@ STAGES = {
     '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
+    '"N': "NV10 fetches a vertex array configured through PIPE",
     '"j': "NV10 draws and preserves zeta with depth testing disabled",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
@@ -282,6 +283,7 @@ def main():
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
     probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
+    probes.add_argument("--celsius-pipe-array", action="store_true", help="Draw from a Celsius vertex array configured through PIPE")
     probes.add_argument("--celsius-fog-plane", action="store_true", help="Check NV10 fog-plane methods and PIPE readback")
     probes.add_argument("--pgraph-tile", action="store_true", help="Check the NV10 PGRAPH tile registers")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
@@ -304,7 +306,7 @@ def main():
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
-        args.celsius_tiled, args.celsius_depth_disabled,
+        args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
@@ -484,8 +486,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
                 if args.celsius_light:
                     defines.append("-DTEST_CELSIUS_LIGHT=1")
-                if args.celsius_array or args.celsius_array_limit or args.celsius_paged_array:
+                if args.celsius_array or args.celsius_array_limit or args.celsius_paged_array or args.celsius_pipe_array:
                     defines.append("-DTEST_CELSIUS_ARRAY=1")
+                if args.celsius_pipe_array:
+                    defines.append("-DTEST_CELSIUS_PIPE_ARRAY=1")
                 if args.celsius_paged_array:
                     defines.append("-DTEST_CELSIUS_PAGED_ARRAY=1")
                 if args.celsius_array_limit:
@@ -792,6 +796,8 @@ fdd_02_type = none
             print("PASS: Celsius draws color and preserves zeta with depth testing disabled and the depth write mask set")
         elif args.celsius_pipe:
             print("PASS: PIPE writes and reads advance through the Celsius eye vector")
+        elif args.celsius_pipe_array:
+            print("PASS: Celsius draws using the offset and format written through PIPE")
         elif args.celsius_fog_plane:
             print("PASS: Celsius fog-plane methods update the transform vector visible through PIPE")
         elif args.celsius_eye_position:
