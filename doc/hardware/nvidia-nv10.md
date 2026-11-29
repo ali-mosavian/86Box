@@ -541,8 +541,11 @@ blit callbacks. ForceWare submits a class `4Ah` Notify with value 1
 followed by Nop, then reads PGRAPH INTR and NSOURCE. The interrupt
 must identify a normal notification with NSOURCE bit 0. An
 acknowledgement of INTR.NOTIFY clears that reason.
-`--notify-event` exercises the two methods and the acknowledgement.
-[Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml)
+PGRAPH also latches the current command in TRAPPED_ADDR and
+TRAPPED_DATA. ForceWare reads both in its interrupt handler. The
+Nop completion must expose the Nop's channel, subchannel, and
+payload. `--notify-event` checks the source, command, and acknowledgement.
+[Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml) · [Envytools PGRAPH method dispatch](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd.cc)
 
 ForceWare's OpenGL startup links the class `72h` BETA4 object's
 notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill

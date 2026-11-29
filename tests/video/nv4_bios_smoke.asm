@@ -1477,6 +1477,14 @@ graphics_stage:
     jz fail
     cmp dword [fs:esi+0x400108], 1
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400704], 0x00030100
+%else
+    cmp dword [fs:esi+0x400704], 0x00006100
+%endif
+    jne fail
+    cmp dword [fs:esi+0x400708], 0
+    jne fail
     mov dword [fs:esi+0x400100], 1
     cmp dword [fs:esi+0x400108], 0
     jne fail

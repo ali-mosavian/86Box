@@ -2814,10 +2814,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if (!(d->pmc_enable & NV4_PGRAPH_ENABLE) || !graph->access || graph->intr)
         return 0;
 
+    graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
+    graph->trap_data = data;
     const unsigned subchannel = (entry >> 13) & 7;
     if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & d->fifo.channel_mask) != channel) {
-        graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
-        graph->trap_data = data;
         graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
         graph->access = 0;
         if (d->trace)
@@ -2932,8 +2932,6 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    nv10_graph_bind_surface2d(d, subchannel, class_id, data)) {
             // NV10 patches the linear target for these solid shapes.
         } else if (nv4_graph_is_software_method(d, class_id, method)) {
-            graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
-            graph->trap_data = data;
             graph->status = NV4_PGRAPH_PROTECTION_FAULT;
             graph->source = NV4_PGRAPH_ILLEGAL_METHOD;
             graph->intr |= NV4_PGRAPH_NOTIFY;
