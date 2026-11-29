@@ -235,7 +235,7 @@ int codegen_can_unroll_full(codeblock_t *block, ir_data_t *ir, uint32_t next_pc,
 static inline int
 codegen_can_unroll(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr)
 {
-    if ((block->flags & CODEBLOCK_BYTE_MASK) || codegen_followed)
+    if (block->flags & CODEBLOCK_BYTE_MASK)
         return 0;
 
     /*An unrolled loop's handler returns the loop's start, and a handler
@@ -244,10 +244,11 @@ codegen_can_unroll(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t
     if (!dest_addr)
         return 0;
 
-    /*Is dest within block?*/
+    /*Is dest within block? Code past a followed jump can lie below
+      block->pc: codegen_can_unroll_full() finds the instruction*/
     if (dest_addr > next_pc)
         return 0;
-    if ((cs + dest_addr) < block->pc)
+    if (((cs + dest_addr) < block->pc) && !codegen_followed)
         return 0;
 
     return codegen_can_unroll_full(block, ir, next_pc, dest_addr);

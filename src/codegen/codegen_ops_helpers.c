@@ -1065,6 +1065,11 @@ codegen_can_unroll_full(codeblock_t *block, ir_data_t *ir, UNUSED(uint32_t next_
     if (TOP != cpu_state.TOP)
         return 0;
 
+    /*Round a followed jump: the copies' timing would start from the wrong
+      block*/
+    if (first_instruction < codegen_followed)
+        return 0;
+
     /*An x87 or MMX instruction compiled after the block has entered the FPU
       or MMX leaves out its entry check (and MMX's, its setting of every tag
       valid), and the copies run the loop's first instruction again after its
