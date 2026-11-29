@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -70,24 +71,28 @@ struct nv10_raster_batch {
         if (draws.empty())
             return;
         const State& state = draws.front().state;
-        unsigned bands = 1;
+        unsigned worker_count = 1;
         if (draws.size() >= 8 && state.clip_bottom - state.clip_top >= 16 && start_workers()) {
-            bands = workers.size() + 1;
+            worker_count = workers.size() + 1;
+            const int height = state.clip_bottom - state.clip_top;
+            const int chunks = worker_count * 2;
+            rows_per_chunk = std::max(8, (height + chunks - 1) / chunks);
+            next_row.store(state.clip_top, std::memory_order_relaxed);
             {
                 const std::lock_guard lock(mutex);
                 pending = workers.size();
                 ++generation;
             }
             ready.notify_all();
-            draw_band(0, bands);
+            draw_chunks(0);
             std::unique_lock lock(mutex);
             done.wait(lock, [this] { return pending == 0; });
         } else {
-            draw_band(0, 1);
+            worker_work[0] = draw_rows(state.clip_top, state.clip_bottom);
         }
-        for (unsigned band = 0; band < bands; ++band) {
-            work.fragments += band_work[band].fragments;
-            work.bytes += band_work[band].bytes;
+        for (unsigned worker = 0; worker < worker_count; ++worker) {
+            work.fragments += worker_work[worker].fragments;
+            work.bytes += worker_work[worker].bytes;
         }
         draws.clear();
     }
@@ -185,8 +190,8 @@ private:
             started = true;
             const unsigned count = std::clamp(std::thread::hardware_concurrency(), 1u, 6u);
             try {
-                for (unsigned band = 1; band < count; ++band)
-                    workers.emplace_back([this, band] { run(band); });
+                for (unsigned worker = 1; worker < count; ++worker)
+                    workers.emplace_back([this, worker] { run(worker); });
             } catch (const std::system_error&) {
                 // Use the workers that could be created, or draw synchronously.
             }
@@ -194,7 +199,7 @@ private:
         return !workers.empty();
     }
 
-    void run(unsigned band)
+    void run(unsigned worker)
     {
         unsigned seen = 0;
         std::unique_lock lock(mutex);
@@ -203,21 +208,29 @@ private:
             if (stopping)
                 return;
             seen = generation;
-            const unsigned bands = workers.size() + 1;
             lock.unlock();
-            draw_band(band, bands);
+            draw_chunks(worker);
             lock.lock();
             if (--pending == 0)
                 done.notify_one();
         }
     }
 
-    void draw_band(unsigned band, unsigned bands)
+    void draw_chunks(unsigned worker)
     {
-        const State& first = draws.front().state;
-        const int height = first.clip_bottom - first.clip_top;
-        const int top = first.clip_top + height * band / bands;
-        const int bottom = first.clip_top + height * (band + 1) / bands;
+        const int bottom = draws.front().state.clip_bottom;
+        nv10_raster_work_t total = {};
+        for (int top = next_row.fetch_add(rows_per_chunk, std::memory_order_relaxed); top < bottom;
+             top = next_row.fetch_add(rows_per_chunk, std::memory_order_relaxed)) {
+            const auto chunk = draw_rows(top, std::min(top + rows_per_chunk, bottom));
+            total.fragments += chunk.fragments;
+            total.bytes += chunk.bytes;
+        }
+        worker_work[worker] = total;
+    }
+
+    nv10_raster_work_t draw_rows(int top, int bottom)
+    {
         nv10_raster_work_t covered = {};
         for (const Draw& job : draws) {
             if (job.top >= bottom || job.bottom <= top)
@@ -230,17 +243,19 @@ private:
             const unsigned pixels = Gfx3D::DrawTriangle(vram, state, job.vertices[0], job.vertices[1], job.vertices[2], 0.5f);
             account_raster_work(state, pixels, covered);
         }
-        band_work[band] = covered;
+        return covered;
     }
 
     Memory vram;
     nv10_raster_work_t work = {};
-    std::array<nv10_raster_work_t, 6> band_work;
+    std::array<nv10_raster_work_t, 6> worker_work;
     Range color_writes, depth_writes;
     std::vector<Draw> draws;
     std::vector<std::thread> workers;
     std::mutex mutex;
     std::condition_variable ready, done;
+    std::atomic<int> next_row{0};
+    int rows_per_chunk = 0;
     unsigned generation = 0, pending = 0;
     bool started = false, stopping = false;
 };

@@ -728,7 +728,11 @@ A later software build with the PGRAPH clock model and contiguous
 2D fills measured 3.01 host FPS during a run with multiple guests
 active. Skipping triangles outside each worker's row band measured
 5.53 host FPS in a separate run, with a 158.2 ms median and
-329.9 ms p95. Host load differed between those runs.
+329.9 ms p95. The software renderer later reached 7.37 host FPS,
+with a 127.5 ms median and 213.6 ms p95, after workers began taking
+small row ranges from a shared queue. It also reuses the programmed
+inline vertex word count and determines texel storage once per
+sampled mip level. Host load differed between these runs.
 
 The experimental host OpenGL branch runs two texture units and the
 same Celsius combiner registers and preserves pixels through mapped
