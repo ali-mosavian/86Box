@@ -855,6 +855,12 @@ after the SIFM pitch fix. The fixture uses mode 3 (640×480),
 and texture precision. Guest console FPS is recorded below for
 3.68. The 45.23 and 71.84 console logs remained empty.
 
+A later run of the experimental host OpenGL backend on Apple M3
+completed the same demo with stock ForceWare 71.84. The console showed
+1,260 frames in 37.6 guest seconds (33.5 guest FPS). This run verified
+completion and gameplay on the accelerated path. Host presentation
+timestamps were unavailable for this run.
+
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
 triangle strip and Direct3D uses `17FCh` to start a triangle list.
@@ -977,6 +983,54 @@ Guillemot GeForce 256 SDR at 120/166 MHz. Their review used Detonator
 3.47, a different motherboard and `demo1`. That run provides period
 context for the hardware's capacity.
 [HardWare.fr benchmark](https://www.hardware.fr/articles/41-8/performances-opengl-quake-iii.html) · [Test configuration](https://www.hardware.fr/articles/41-5/config-test-compatibilite-stabilite.html)
+
+#### Direct3D benchmarks
+
+| Benchmark | NV10 paths to check |
+| --- | --- |
+| 3DMark 99 MAX | DirectX 6 game scenes and the legacy Direct3D HAL. |
+| 3DMark2000 | DirectX 7 Helicopter and Adventure at low, medium and high detail. Use the NVIDIA hardware T&L device. Check single-texture and multitexture fill rate and the T&L feature tests. |
+| 3DMark2001 SE | DirectX 8.1 fixed-function portions of Car Chase, Dragothic and Lobby. Record capability-based skips such as Nature. |
+| 3DMark03 | Optional capability check. Record any fixed-function tests offered by the stock driver and the tests skipped because of shader requirements. |
+
+Start with 3DMark2000 on a Win98 SE clone with stock Detonator 45.23.
+Keep the installed DirectX runtime fixed. Record the benchmark build,
+rendering device, resolution, color, depth and texture formats, sync
+and each scene's FPS. Compare the same test on the physical machine
+and record host-wall FPS and p50/p95 present intervals for the
+accelerated emulator. Preserve the benchmark score for reproducibility.
+For any rendering fault, reduce the first failing scene to a method
+or API probe with a pixel or state assertion.
+[UL benchmark descriptions](https://benchmarks.ul.com/legacy-benchmarks) · [Period AGP-V6600 Deluxe results](https://www.tomshardware.com/reviews/asus-agp,153-7.html)
+
+3DMark2000 v1.1 starts a 420×170 RGB565 splash blit on channel 1,
+subchannel 3. Detonator 45.23 submits class `5Fh` method `0308h`
+with `CTX_SWITCH_A = 0200905Fh`, ROP `CCh`, and CHROMA and stored
+format both zero. PGRAPH must execute this copy with the inactive
+key. An active key compares the source color and preserves matching
+destination pixels. The `--blit-chroma` probe checks both states.
+[CHROMA hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ctx.cc)
+
+The v1.1 InstallShield preparation screen stalled on the Win98 SE
+fixture. To exercise the benchmark, extract the outer cabinet with
+7-Zip and the inner `data1.cab` with Unshield. Copy the complete
+`Program_Executable_Files` group to a guest directory and launch
+`3DMark2000.exe` with that working directory. This kept the existing
+DirectX runtime in place. On the accelerated build, the original
+benchmark executable displayed its splash after the class `5Fh` fix.
+[Unshield](https://github.com/twogood/unshield)
+
+The default 3DMark2000 run selects Direct3D hardware T&L with
+1024×768 RGB565 color, Z16, 16-bit textures and triple buffering.
+The first Helicopter scenes rendered terrain, aircraft and the HUD
+through the host OpenGL backend. Detonator programs positional lights
+with class `56h` at `085Ch–0864h` for position and `0868h–0870h`
+for attenuation, with an `80h` stride per light. Attenuation and the
+directional half vector share a PIPE slot. Positional lighting applies
+the model-view transform, the PIPE range test and the distance
+polynomial. Light model bit 2 selects direct or reciprocal attenuation.
+The `--celsius-local-light` probe checks a lit RGB565 triangle.
+[Celsius hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc) · [Celsius lighting model](https://github.com/envytools/envytools/blob/f102b823/nvhw/pgraph_celsius_xfrm.c)
 
 ### Bring-up sequence
 
