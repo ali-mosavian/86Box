@@ -153,6 +153,21 @@ test_fill(void)
 }
 
 /* A backend this build lacks falls back to software, which draws what the software pipeline draws. */
+/* A fill past the end of the memory writes nothing beyond it. */
+static void
+test_fill_stays_in_memory(void)
+{
+    static uint8_t       backing[80];
+    const gfx3d_memory_t small = { backing, 64 };
+    const gfx3d_fill_t   fill  = { .offset = 0, .pitch = 16, .bytes = 2, .left = 0, .top = 3, .right = 8, .bottom = 5, .value = 0xabcd };
+
+    memset(backing, 0, sizeof(backing));
+    gfx3d_fill_memory(&small, &fill);
+    CHECK((backing[48] == 0xcd) && (backing[63] == 0xab));
+    for (size_t i = 64; i < sizeof(backing); i++)
+        CHECK(backing[i] == 0);
+}
+
 static void
 test_renderer_falls_back_to_software(void)
 {
@@ -222,6 +237,7 @@ main(void)
     test_wrap_modes();
     test_rgb565_round_trip();
     test_fill();
+    test_fill_stays_in_memory();
     test_renderer_falls_back_to_software();
     test_atlas_packs_and_merges();
 

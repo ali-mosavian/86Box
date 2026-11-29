@@ -537,17 +537,18 @@ gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gf
     return d.covered;
 }
 
+/* Stores count pixels from at on, those inside the memory. */
+static void
+fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
+{
+    for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes)
+        gfx3d_store_le(mem->base + at, bytes, value);
+}
+
 void
 gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
 {
-    const size_t row_bytes = (size_t) (fill->right - fill->left) * fill->bytes;
-    uint8_t     *first;
-
-    if ((fill->right <= fill->left) || (fill->bottom <= fill->top))
-        return;
-    first = mem->base + fill->offset + (size_t) fill->top * fill->pitch + (size_t) fill->left * fill->bytes;
-    for (size_t i = 0; i < row_bytes; i += fill->bytes)
-        gfx3d_store_le(first + i, fill->bytes, fill->value);
-    for (int y = fill->top + 1; y < fill->bottom; y++)
-        memcpy(first + (size_t) (y - fill->top) * fill->pitch, first, row_bytes);
+    for (int y = fill->top; y < fill->bottom; y++)
+        fill_run(mem, fill->offset + (uint64_t) y * fill->pitch + (uint64_t) fill->left * fill->bytes, fill->bytes, fill->right - fill->left,
+                 fill->value);
 }
