@@ -1865,6 +1865,7 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
 
             /* LDR w4, [x12, x5, LSL #2] -- load texel */
             addlong(ARM64_LDR_W_REG_LSL2(4, 12, 5));
+            addlong(ARM64_FMOV_S_W(0, 4));
         }
     }
 
@@ -2490,15 +2491,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      *        unpacked 4x16 in v0.4H depending on path)
      *   state->tex_a[0] = texture alpha value
      *
-     * codegen_texture_fetch() returns the texel in w4 (packed BGRA32).
+     * codegen_texture_fetch() returns the texel (packed BGRA32) in w4 and in v0.S[0], other lanes zero.
      * ================================================================ */
     if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
         if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
             /* TMU0 only sampling local colour, or only one TMU */
             block_pos = codegen_texture_fetch(code_block, voodoo, params, state, block_pos, 0);
 
-            /* FMOV s0, w4 -- move texel to NEON v0 */
-            addlong(ARM64_FMOV_S_W(0, 4));
             /* LSR w4, w4, #24 -- extract alpha */
             addlong(ARM64_LSR_IMM(4, 4, 24));
             /* STR w4, [x0, #STATE_tex_a] */
@@ -2507,8 +2506,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             /* TMU0 in pass-through mode, only sample TMU1 */
             block_pos = codegen_texture_fetch(code_block, voodoo, params, state, block_pos, 1);
 
-            /* FMOV s0, w4 */
-            addlong(ARM64_FMOV_S_W(0, 4));
             /* LSR w4, w4, #24 */
             addlong(ARM64_LSR_IMM(4, 4, 24));
             /* STR w4, [x0, #STATE_tex_a] */
@@ -2533,8 +2530,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
              * ============================================================ */
             block_pos = codegen_texture_fetch(code_block, voodoo, params, state, block_pos, 1);
 
-            /* FMOV s3, w4 -- TMU1 result in v3 */
-            addlong(ARM64_FMOV_S_W(3, 4));
+            /* TMU1 result in v3 */
+            addlong(ARM64_MOV_V(3, 0));
 
             /* ---- TMU1 texture combine (tc_*_1 / tca_*_1 vars) ---- */
             if ((params->textureMode[1] & TEXTUREMODE_TRILINEAR) && tc_sub_clocal_1) {
@@ -2734,10 +2731,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             /* ---- Now fetch TMU0 ---- */
             block_pos = codegen_texture_fetch(code_block, voodoo, params, state, block_pos, 0);
 
-            /* FMOV s0, w4 -- TMU0 result in v0 */
-            addlong(ARM64_FMOV_S_W(0, 4));
-            /* Also save raw TMU0 result in v7 for later tca processing */
-            addlong(ARM64_FMOV_S_W(7, 4));
+            /* w13 = TMU0 alpha, for the tca combine */
+            addlong(ARM64_LSR_IMM(13, 4, 24));
 
             /* ---- TMU0 trilinear setup ---- */
             if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
@@ -2774,63 +2769,63 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addlong(ARM64_SUB_V4H(1, 1, 0));
             }
 
-            /* tc_mselect: compute blend factor for TMU0 combine */
-            switch (tc_mselect) {
-                case TC_MSELECT_ZERO:
-                    addlong(ARM64_MOVI_V2D_ZERO(4));
-                    break;
-                case TC_MSELECT_CLOCAL:
-                    addlong(ARM64_MOV_V(4, 0));
-                    break;
-                case TC_MSELECT_AOTHER:
-                    /* Broadcast alpha of TMU1 (v3.H[3]) to v4 */
-                    addlong(ARM64_DUP_V4H_LANE(4, 3, 3));
-                    break;
-                case TC_MSELECT_ALOCAL:
-                    /* Broadcast alpha of TMU0 (v0.H[3]) to v4 */
-                    addlong(ARM64_DUP_V4H_LANE(4, 0, 3));
-                    break;
-                case TC_MSELECT_DETAIL:
-                    addlong(ARM64_MOVZ_W(4, params->detail_bias[0] & 0xFFFF));
-                    if (params->detail_bias[0] >> 16)
-                        addlong(ARM64_MOVK_W_16(4, params->detail_bias[0] >> 16));
-                    addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                    addlong(ARM64_SUB_REG(4, 4, 10));
-                    addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
-                    if (params->detail_max[0] >> 16)
-                        addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
-                    if (params->detail_scale[0])
-                        addlong(ARM64_LSL_IMM(4, 4, params->detail_scale[0]));
-                    addlong(ARM64_CMP_REG(4, 11));
-                    addlong(ARM64_CSEL(4, 11, 4, COND_GE));
-                    addlong(ARM64_DUP_V4H_GPR(4, 4));
-                    break;
-                case TC_MSELECT_LOD_FRAC:
-                    addlong(ARM64_LDR_W(4, 0, STATE_lod_frac_n(0)));
-                    addlong(ARM64_DUP_V4H_GPR(4, 4));
-                    break;
+            /* A factor of 256 (zero, not reversed) leaves v1 unchanged */
+            int tc_factor_256  = !(params->textureMode[0] & TEXTUREMODE_TRILINEAR) && tc_mselect == TC_MSELECT_ZERO && !tc_reverse_blend;
+            int tca_factor_256 = !(params->textureMode[0] & TEXTUREMODE_TRILINEAR) && tca_mselect == TCA_MSELECT_ZERO && !tca_reverse_blend;
+
+            if (!tc_factor_256) {
+                /* tc_mselect: compute blend factor for TMU0 combine */
+                switch (tc_mselect) {
+                    case TC_MSELECT_ZERO:
+                        addlong(ARM64_MOVI_V2D_ZERO(4));
+                        break;
+                    case TC_MSELECT_CLOCAL:
+                        addlong(ARM64_MOV_V(4, 0));
+                        break;
+                    case TC_MSELECT_AOTHER:
+                        /* Broadcast alpha of TMU1 (v3.H[3]) to v4 */
+                        addlong(ARM64_DUP_V4H_LANE(4, 3, 3));
+                        break;
+                    case TC_MSELECT_ALOCAL:
+                        /* Broadcast alpha of TMU0 (v0.H[3]) to v4 */
+                        addlong(ARM64_DUP_V4H_LANE(4, 0, 3));
+                        break;
+                    case TC_MSELECT_DETAIL:
+                        addlong(ARM64_MOVZ_W(4, params->detail_bias[0] & 0xFFFF));
+                        if (params->detail_bias[0] >> 16)
+                            addlong(ARM64_MOVK_W_16(4, params->detail_bias[0] >> 16));
+                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
+                        addlong(ARM64_SUB_REG(4, 4, 10));
+                        addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
+                        if (params->detail_max[0] >> 16)
+                            addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
+                        if (params->detail_scale[0])
+                            addlong(ARM64_LSL_IMM(4, 4, params->detail_scale[0]));
+                        addlong(ARM64_CMP_REG(4, 11));
+                        addlong(ARM64_CSEL(4, 11, 4, COND_GE));
+                        addlong(ARM64_DUP_V4H_GPR(4, 4));
+                        break;
+                    case TC_MSELECT_LOD_FRAC:
+                        addlong(ARM64_LDR_W(4, 0, STATE_lod_frac_n(0)));
+                        addlong(ARM64_DUP_V4H_GPR(4, 4));
+                        break;
+                }
+
+                /* Apply reverse blend */
+                if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
+                    addlong(ARM64_LDR_Q_REG(16, 22, 5));
+                    addlong(ARM64_EOR_V(4, 4, 16));
+                } else if (!tc_reverse_blend) {
+                    addlong(ARM64_EOR_V(4, 4, 9));
+                }
+                /* ADD v4.4H, v4.4H, v8.4H */
+                addlong(ARM64_ADD_V4H(4, 4, 8));
+
+                /* Multiply: signed 16x16 -> 32 -> >>8 -> narrow */
+                addlong(ARM64_SMULL_4S_4H(16, 1, 4));
+                addlong(ARM64_SSHR_V4S(16, 16, 8));
+                addlong(ARM64_SQXTN_4H_4S(1, 16));
             }
-
-            /* Apply reverse blend */
-            if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
-                addlong(ARM64_LDR_Q_REG(16, 22, 5));
-                addlong(ARM64_EOR_V(4, 4, 16));
-            } else if (!tc_reverse_blend) {
-                addlong(ARM64_EOR_V(4, 4, 9));
-            }
-            /* ADD v4.4H, v4.4H, v8.4H */
-            addlong(ARM64_ADD_V4H(4, 4, 8));
-
-            /* Extract TMU0 alpha from v7 into w13 for reuse.
-             * v7 holds raw TMU0 packed BGRA; alpha is byte 3 (bits [31:24]).
-             * Must happen before tca_sub_clocal reads w13 below. */
-            addlong(ARM64_FMOV_W_S(13, 7));
-            addlong(ARM64_LSR_IMM(13, 13, 24));
-
-            /* Multiply: signed 16x16 -> 32 -> >>8 -> narrow */
-            addlong(ARM64_SMULL_4S_4H(16, 1, 4));
-            addlong(ARM64_SSHR_V4S(16, 16, 8));
-            addlong(ARM64_SQXTN_4H_4S(1, 16));
 
             if (tca_sub_clocal) {
                 /* w5 = TMU0 alpha (from w13) */
@@ -2850,75 +2845,72 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addlong(ARM64_EOR_V(1, 1, 9));  /* XOR with 0xFF */
             }
 
-            /* Narrow v0, v3, v1 from 8H to 8B in-place for alpha processing */
-            addlong(ARM64_SQXTUN_8B_8H(0, 0));   /* v0 = packed TMU0 */
-            addlong(ARM64_SQXTUN_8B_8H(3, 3));   /* v3 = packed TMU1 */
-            addlong(ARM64_SQXTUN_8B_8H(1, 1));   /* v1 = packed combined RGB */
+            /* v0 = packed combined RGB */
+            addlong(ARM64_SQXTUN_8B_8H(0, 1));
 
-            /* ---- TCA (alpha combine for TMU0) ----
-             * w13 already holds TMU0 alpha, extracted before the SMULL above. */
+            /* ---- TCA (alpha combine for TMU0), w13 = TMU0 alpha ---- */
 
             if (tca_zero_other) {
                 addlong(ARM64_MOV_ZERO(4));
             } else {
-                /* Other alpha = TMU1 alpha */
-                addlong(ARM64_FMOV_W_S(4, 3));
-                addlong(ARM64_LSR_IMM(4, 4, 24));
+                /* Other alpha = TMU1 alpha, 0..255 in v3.H[3] */
+                addlong(ARM64_UMOV_W_H(4, 3, 3));
             }
 
             if (tca_sub_clocal) {
                 addlong(ARM64_SUB_REG(4, 4, 5));  /* w5 = TMU0 alpha */
             }
 
-            switch (tca_mselect) {
-                case TCA_MSELECT_ZERO:
-                    addlong(ARM64_MOV_ZERO(5));
-                    break;
-                case TCA_MSELECT_CLOCAL:
-                    /* w5 = TMU0 alpha (from w13) */
-                    addlong(ARM64_MOV_REG(5, 13));
-                    break;
-                case TCA_MSELECT_AOTHER:
-                    addlong(ARM64_FMOV_W_S(5, 3));
-                    addlong(ARM64_LSR_IMM(5, 5, 24));
-                    break;
-                case TCA_MSELECT_ALOCAL:
-                    /* w5 = TMU0 alpha (from w13) */
-                    addlong(ARM64_MOV_REG(5, 13));
-                    break;
-                case TCA_MSELECT_DETAIL:
-                    addlong(ARM64_MOVZ_W(5, params->detail_bias[0] & 0xFFFF));
-                    if (params->detail_bias[0] >> 16)
-                        addlong(ARM64_MOVK_W_16(5, params->detail_bias[0] >> 16));
-                    addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                    addlong(ARM64_SUB_REG(5, 5, 10));
-                    addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
-                    if (params->detail_max[0] >> 16)
-                        addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
-                    if (params->detail_scale[0])
-                        addlong(ARM64_LSL_IMM(5, 5, params->detail_scale[0]));
-                    addlong(ARM64_CMP_REG(5, 11));
-                    addlong(ARM64_CSEL(5, 11, 5, COND_GE));
-                    break;
-                case TCA_MSELECT_LOD_FRAC:
-                    addlong(ARM64_LDR_W(5, 0, STATE_lod_frac_n(0)));
-                    break;
-            }
+            if (!tca_factor_256) {
+                switch (tca_mselect) {
+                    case TCA_MSELECT_ZERO:
+                        addlong(ARM64_MOV_ZERO(5));
+                        break;
+                    case TCA_MSELECT_CLOCAL:
+                        /* w5 = TMU0 alpha (from w13) */
+                        addlong(ARM64_MOV_REG(5, 13));
+                        break;
+                    case TCA_MSELECT_AOTHER:
+                        addlong(ARM64_UMOV_W_H(5, 3, 3));
+                        break;
+                    case TCA_MSELECT_ALOCAL:
+                        /* w5 = TMU0 alpha (from w13) */
+                        addlong(ARM64_MOV_REG(5, 13));
+                        break;
+                    case TCA_MSELECT_DETAIL:
+                        addlong(ARM64_MOVZ_W(5, params->detail_bias[0] & 0xFFFF));
+                        if (params->detail_bias[0] >> 16)
+                            addlong(ARM64_MOVK_W_16(5, params->detail_bias[0] >> 16));
+                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
+                        addlong(ARM64_SUB_REG(5, 5, 10));
+                        addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
+                        if (params->detail_max[0] >> 16)
+                            addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
+                        if (params->detail_scale[0])
+                            addlong(ARM64_LSL_IMM(5, 5, params->detail_scale[0]));
+                        addlong(ARM64_CMP_REG(5, 11));
+                        addlong(ARM64_CSEL(5, 11, 5, COND_GE));
+                        break;
+                    case TCA_MSELECT_LOD_FRAC:
+                        addlong(ARM64_LDR_W(5, 0, STATE_lod_frac_n(0)));
+                        break;
+                }
 
-            /* Apply tca reverse blend */
-            if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
-                addlong(ARM64_LDR_W_REG_LSL2(10, 23, 6));
-                addlong(ARM64_EOR_REG(5, 5, 10));
-            } else if (!tca_reverse_blend) {
-                addlong(ARM64_EOR_MASK(5, 5, 8));  /* XOR with 0xFF */
-            }
+                /* Apply tca reverse blend */
+                if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
+                    addlong(ARM64_LDR_W_REG_LSL2(10, 23, 6));
+                    addlong(ARM64_EOR_REG(5, 5, 10));
+                } else if (!tca_reverse_blend) {
+                    addlong(ARM64_EOR_MASK(5, 5, 8)); /* XOR with 0xFF */
+                }
 
-            /* ADD w5, w5, #1 */
-            addlong(ARM64_ADD_IMM(5, 5, 1));
-            /* MUL w4, w4, w5 */
-            addlong(ARM64_MUL(4, 4, 5));
-            /* ASR w4, w4, #8 */
-            addlong(ARM64_ASR_IMM(4, 4, 8));
+                /* ADD w5, w5, #1 */
+                addlong(ARM64_ADD_IMM(5, 5, 1));
+                /* MUL w4, w4, w5 */
+                addlong(ARM64_MUL(4, 4, 5));
+                /* ASR w4, w4, #8 */
+                addlong(ARM64_ASR_IMM(4, 4, 8));
+            }
 
             if (tca_add_clocal || tca_add_alocal) {
                 /* ADD w4, w4, w13 -- TMU0 alpha from w13 */
@@ -2937,9 +2929,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
             /* Store tex_a: STR w4, [x0, #STATE_tex_a] */
             addlong(ARM64_STR_W(4, 0, STATE_tex_a));
-
-            /* Move final combined RGB to v0 (v1 has the combined result) */
-            addlong(ARM64_MOV_V(0, 1));
         }
 
         /* ============================================================
