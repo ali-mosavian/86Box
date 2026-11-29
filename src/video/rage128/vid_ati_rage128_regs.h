@@ -693,6 +693,23 @@
 #define RAGE128_DAC_EXT_CNTL 0x0280
 #define RAGE128_DAC_CRC_SIG  0x02cc
 
+/* Flat panel and TMDS transmitter, on chips with RAGE128_FEAT_TMDS. The
+   RRG lists the registers among the Pro's additions but gives no pages
+   for them (RRG: Revision History, pp. B-1-B-2 / PDF 315-316); the
+   offsets and the fields used here are xf86-video-r128 r128_reg.h's.
+   FP_GEN_CNTL FP_DETECT_SENSE [8] is read-only; TMDS_CRC is read-only. */
+#define RAGE128_FP_CRTC_H_TOTAL_DISP  0x0250
+#define RAGE128_FP_CRTC_V_TOTAL_DISP  0x0254
+#define RAGE128_FP_GEN_CNTL           0x0284
+#define RAGE128_FP_PANEL_CNTL         0x0288
+#define RAGE128_FP_HORZ_STRETCH       0x028c
+#define RAGE128_FP_VERT_STRETCH       0x0290
+#define RAGE128_TMDS_CRC              0x02a0
+#define RAGE128_TMDS_TRANSMITTER_CNTL 0x02a4
+#define RAGE128_FP_H_SYNC_STRT_WID    0x02c4
+#define RAGE128_FP_V_SYNC_STRT_WID    0x02c8
+#define RAGE128_FP_DETECT_SENSE       (1u << 8)
+
 #define RAGE128_DAC_FORCE_BLANK_OFF_EN (1 << 4) /* DAC BLANK forced off */
 #define RAGE128_DAC_FORCE_DATA_EN      (1 << 5) /* DAC inputs forced to DAC_FORCE_DATA */
 #define RAGE128_DAC_FORCE_DATA_SEL_SHIFT 6      /* [7:6] forced channel: 0=R 1=G 2=B 3=all */
