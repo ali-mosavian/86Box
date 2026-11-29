@@ -67,6 +67,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_NV10_CURSOR
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO_IRQ
@@ -117,6 +119,8 @@ org 0x7c00
 %elifdef TEST_BAR1_APERTURE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_AGP_CAP
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PBUS_PCI_LATENCY
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_VRAM
 %define EXTENDED_CHECKPOINT 1
@@ -253,6 +257,17 @@ org 0x7c00
     mov ax, 0xb10d
     int 0x1a
     jc fail
+%elifdef TEST_PBUS_PCI_LATENCY
+    checkpoint '"', 'u'
+    call flat_pci_bars
+    mov dword [fs:esi+0x180c], 0x0000f800
+    mov ax, 0xb108
+    mov di, 0x0d
+    int 0x1a
+    jc fail
+    cmp cl, 0xf8
+    jne fail
+%define TEST_FLAT_PCI 1
 %elifdef TEST_AGP_CAP
     checkpoint '"', 'A'
     call flat_pci_bars
@@ -620,6 +635,8 @@ org 0x7c00
     out 0xe9, al
 %ifdef TEST_PVIDEO
     jmp pvideo_flip
+%elifdef TEST_NV10_CURSOR
+    jmp cursor_switch
 %endif
 stop:
     hlt
@@ -2859,6 +2876,37 @@ graphics_stage:
     mov dword [fs:esi+0x600800], 0x80000
     ret
 %endif
+%endif
+
+%ifdef TEST_NV10_CURSOR
+graphics_stage:
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dword [fs:edi+640*2*30+20*2], 0x001f001f ; blue background
+    mov dword [fs:edi+0x100000], 0x0000fc00 ; opaque red, transparent
+    mov dword [fs:esi+0x680300], 0x001e0014 ; (20, 30)
+    mov dword [fs:esi+0x600810], 0x02000100 ; 32-line VRAM cursor
+    mov dword [fs:esi+0x60080c], 0x100000
+    mov dx, 0x3d4
+    mov ax, 0x0131
+    out dx, ax                 ; Detonator enables through CRTC 31h
+    ret
+
+cursor_switch:
+    xor ah, ah
+    int 0x16
+    mov dx, 0x3d4
+    mov ax, 0x0031
+    out dx, ax
+    xor ah, ah
+    int 0x16
+    or dword [fs:esi+0x600810], 1 ; ForceWare enables through MMIO
+    jmp stop
 %endif
 
 %ifdef TEST_PVIDEO

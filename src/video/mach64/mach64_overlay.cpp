@@ -11,6 +11,7 @@
  *          peaking filter, OVERLAY_EXCLUSIVE_* and SCALE_GAMMA_SEL.
  */
 #include <algorithm>
+#include <iterator>
 
 #include "mach64_overlay.h"
 

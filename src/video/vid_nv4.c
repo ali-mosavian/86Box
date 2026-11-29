@@ -69,6 +69,15 @@
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_RGB565 0x00001000u
 #define NV10_PRAMDAC_DAC_8BIT 0x00100000u
+#define NV10_CURSOR_OFFSET 0x60080cu
+#define NV10_CURSOR_CONFIG 0x600810u
+#define NV10_CURSOR_POSITION 0x680300u
+#define NV10_CURSOR_ENABLE 1u
+#define NV10_CURSOR_VRAM (1u << 8)
+#define NV10_CURSOR_BPP32 (1u << 12)
+#define NV10_CURSOR_WIDTH_64 (1u << 16)
+#define NV10_CURSOR_HEIGHT_64 (4u << 24)
+
 #define NV10_PVIDEO_ENABLE 0x10000000u
 #define NV10_PVIDEO_IRQ 0x10000u
 #define NV10_PVIDEO_INTR 0x8100u
@@ -225,6 +234,7 @@ typedef struct {
     uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
+    uint32_t cursor_offset, cursor_config, cursor_position;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -398,6 +408,53 @@ nv10_pvideo_rgb(const uint32_t *buffer, const uint8_t *pair, unsigned x)
     const int g = (y - (bt709 ? 55 : 100) * u - (bt709 ? 136 : 208) * v + 128) >> 8;
     const int b = (y + (bt709 ? 541 : 516) * u + 128) >> 8;
     return (MAX(0, MIN(r, 255)) << 16) | (MAX(0, MIN(g, 255)) << 8) | MAX(0, MIN(b, 255));
+}
+
+static void
+nv10_cursor_update(nv4_t *d)
+{
+    svga_t *svga = &d->svga;
+    hwcursor_t *cursor = &svga->hwcursor;
+    const uint32_t config = d->cursor_config;
+    const int was_enabled = cursor->ena;
+    const int x = d->cursor_position & 0xfff;
+    const int y = (d->cursor_position >> 16) & 0xfff;
+
+    cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
+    cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
+    cursor->yoff = MAX(0, -cursor->y);
+    cursor->cur_xsize = (config & NV10_CURSOR_WIDTH_64) ? 64 : 32;
+    cursor->cur_ysize = (config & NV10_CURSOR_HEIGHT_64) ? 64 : 32;
+    cursor->pitch = cursor->cur_xsize * 2;
+    cursor->addr = d->cursor_offset;
+    cursor->ena = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) &&
+                  (config & NV10_CURSOR_VRAM) && !(config & NV10_CURSOR_BPP32);
+    if (cursor->ena || was_enabled)
+        svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
+static void
+nv10_cursor_draw(svga_t *svga, int displine)
+{
+    const nv4_t *d = svga->priv;
+    const hwcursor_t *cursor = &svga->hwcursor_latch;
+    bitmap_t *target = svga->monitor->target_buffer;
+    const int line = cursor->cur_ysize - svga->hwcursor_on;
+    // The shared cursor hook subtracts the hidden rows from the output line.
+    const int target_y = (displine + cursor->yoff) & 2047;
+    if (target_y >= target->h)
+        return;
+
+    const int start = MAX(cursor->x, MAX(0, -svga->x_add));
+    const int end = MIN(cursor->x + cursor->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
+    const uint32_t row = cursor->addr + line * cursor->pitch;
+    uint32_t *pixels = target->line[target_y];
+    for (int x = start; x < end; x++) {
+        const uint32_t addr = nv4_aperture_address(d, row + (x - cursor->x) * 2);
+        const uint16_t pixel = svga->vram[addr] | ((uint16_t) svga->vram[addr + 1] << 8);
+        if (pixel & 0x8000)
+            pixels[x + svga->x_add] = video_15to32[pixel & 0x7fff];
+    }
 }
 
 static void
@@ -3953,6 +4010,13 @@ nv4_ptimer_fire(void *priv)
 static uint32_t
 nv4_mmio_read_value(nv4_t *d, uint32_t addr)
 {
+    if (d->board->chipset >= 0x10) {
+        switch (addr) {
+            case NV10_CURSOR_OFFSET: return d->cursor_offset;
+            case NV10_CURSOR_CONFIG: return d->cursor_config;
+            case NV10_CURSOR_POSITION: return d->cursor_position;
+        }
+    }
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
     if (addr >= 0x1800 && addr < (d->board->chipset >= 0x10 ? 0x1900u : 0x1840u) &&
@@ -4040,12 +4104,29 @@ nv4_scanout_latch(nv4_t *d)
 static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    if (d->board->chipset >= 0x10) {
+        switch (addr) {
+            case NV10_CURSOR_OFFSET:
+                d->cursor_offset = value & d->svga.vram_mask & ~1u;
+                nv10_cursor_update(d);
+                return;
+            case NV10_CURSOR_CONFIG:
+                d->cursor_config = value;
+                nv10_cursor_update(d);
+                return;
+            case NV10_CURSOR_POSITION:
+                d->cursor_position = value & 0x0fff0fff;
+                nv10_cursor_update(d);
+                return;
+        }
+    }
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000) {
         nv10_pvideo_write(d, addr, value);
         return;
     }
     if (d->board->chipset >= 0x10 &&
-        (addr == 0x1800 + NV10_PCI_AGP_COMMAND || addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
+        (addr == 0x1800 + PCI_REG_CACHELINE_SIZE || addr == 0x1800 + NV10_PCI_AGP_COMMAND ||
+         addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
         for (unsigned i = 0; i < 4; i++)
             nv4_pci_write(0, addr - 0x1800 + i, 1, value >> (i * 8), d);
         return;
@@ -4354,6 +4435,10 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 nv4_scanout_latch(d);
         } else {
             s->crtc[s->crtcreg] = value;
+            if (d->board->chipset >= 0x10 && s->crtcreg == 0x31) {
+                nv10_cursor_update(d);
+                return;
+            }
             void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio : NULL;
             if (ddc_gpio)
                 i2c_gpio_set(ddc_gpio, !!(value & 0x20), !!(value & 0x10));
@@ -4554,7 +4639,8 @@ nv4_init(const device_t *info)
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     if (board->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
-    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL,
+    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out,
+              board->chipset >= 0x10 ? nv10_cursor_draw : NULL,
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
     if (board->chipset >= 0x10)
         nv10_pvideo_reset(d);

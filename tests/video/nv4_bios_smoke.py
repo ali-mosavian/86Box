@@ -34,6 +34,7 @@ STAGES = {
     '"D': "NV10 exposes eight-bit palette data when PRAMDAC selects it",
     '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
     '"A': "NV10 PCI capability chain and AGP command readback",
+    '"u': "NV10 PBUS latency timer write reaches PCI configuration",
     '"c': "PTIMER remains readable and advances during the PMC reset pulse",
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
@@ -274,6 +275,7 @@ def main():
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
+    probes.add_argument("--nv10-cursor", action="store_true", help="Check NV10 hardware cursor scanout")
     probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
     probes.add_argument("--pvideo-irq", action="store_true", help="Check PVIDEO buffer retirement and masked interrupt")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
@@ -303,6 +305,7 @@ def main():
     probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
     probes.add_argument("--dac-width", action="store_true", help="Check the NV10 eight-bit DAC palette mode")
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
+    probes.add_argument("--pbus-pci-latency", action="store_true", help="Check the NV10 PBUS PCI latency timer alias")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
     probes.add_argument("--pfb-tile-address", action="store_true", help="Check NV10 tile translation through the framebuffer aperture")
@@ -368,10 +371,14 @@ def main():
         parser.error("PFB and PGRAPH tile probes require --nv10")
     if args.agp_cap and args.board != "nv10":
         parser.error("--agp-cap requires --nv10")
+    if args.pbus_pci_latency and args.board != "nv10":
+        parser.error("--pbus-pci-latency requires --nv10")
     if args.bar1_aperture and args.board != "nv10":
         parser.error("--bar1-aperture requires --nv10")
     if args.rgb555_scanout and args.board != "nv10":
         parser.error("--rgb555-scanout requires --nv10")
+    if args.nv10_cursor and args.board != "nv10":
+        parser.error("--nv10-cursor requires --nv10")
     if (args.pvideo or args.pvideo_irq) and args.board != "nv10":
         parser.error("--pvideo and --pvideo-irq require --nv10")
     if args.dac_width and args.board != "nv10":
@@ -621,6 +628,8 @@ def main():
                 defines.append("-DTEST_RGB555_SCANOUT=1")
             if args.tiled_scanout:
                 defines.append("-DTEST_TILED_SCANOUT=1")
+        elif args.nv10_cursor:
+            defines = ["-DTEST_NV10_CURSOR=1"]
         elif args.pvideo:
             defines = ["-DTEST_PVIDEO=1"]
         elif args.pvideo_irq:
@@ -676,6 +685,8 @@ def main():
             defines = ["-DTEST_BAR1_APERTURE=1"]
         elif args.agp_cap:
             defines = ["-DTEST_AGP_CAP=1"]
+        elif args.pbus_pci_latency:
+            defines = ["-DTEST_PBUS_PCI_LATENCY=1"]
         elif args.pfb_tile_address:
             defines = ["-DTEST_PFB_TILE_ADDRESS=1"]
         elif args.pfb_tile or args.pgraph_tile:
@@ -744,6 +755,23 @@ fdd_02_type = none
                             if "SK" in output or ("S!" in output and output[-1] not in '!"'):
                                 break
                         text = client.screen_text()
+                        if "SK" in output and args.nv10_cursor:
+                            from PIL import Image
+
+                            blue, red = (0, 0, 255), (255, 0, 0)
+                            frame = root / "cursor.png"
+                            for phase, expected in enumerate(((red, blue), (blue, blue), (red, blue))):
+                                client.sleep(160)
+                                client.screenshot(frame)
+                                with Image.open(frame) as screenshot:
+                                    rgb = screenshot.convert("RGB")
+                                    actual = (rgb.getpixel((20, 30)), rgb.getpixel((21, 30)))
+                                if actual != expected:
+                                    if args.trace:
+                                        shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                    raise SystemExit(f"FAIL: cursor phase {phase} has RGB {actual}, expected {expected}")
+                                if phase < 2:
+                                    client.keys(keys=["Space"])
                         if "SK" in output and args.pvideo:
                             from PIL import Image
 
@@ -1009,6 +1037,8 @@ fdd_02_type = none
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
         elif args.rgb555_scanout:
             print("PASS: PRAMDAC selects RGB555 in high color")
+        elif args.nv10_cursor:
+            print("PASS: NV10 cursor composites through both enable controls and restores the background")
         elif args.pvideo:
             print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
         elif args.pvideo_irq:
@@ -1077,6 +1107,8 @@ fdd_02_type = none
             print("PASS: NV10 BAR1 advertises a 128 MiB prefetchable aperture")
         elif args.agp_cap:
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
+        elif args.pbus_pci_latency:
+            print("PASS: NV10 PCI config reads the latency timer written through PBUS")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
         elif args.pfb_tile_address:

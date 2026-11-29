@@ -1051,6 +1051,94 @@ The extracted 3DMark2001 SE executable exited with a C++ runtime
 error. Its complete installer reached the license agreement on
 a clean clone. Its Direct3D tests remain unverified.
 
+### Firmware and Windows register audit
+
+Capture from reset on the AOpen AX6BC i440BX with the original ASUS
+AGP-V6600 SDR ROM. Split the capture at Windows driver start, desktop,
+and entry to the Direct3D workload. Trace PCI configuration byte
+lanes, PBUS and RMA, MMIO register dispatch, AGP aperture and GART
+activity, PFIFO/PGRAPH methods, and executed software INT 10h.
+Record the returned values and register offsets even when the
+emulator uses its default handler.
+
+```text
+Award PCI scan -> ASUS ROM -> VGA/RMA -> PFB, PBUS, PRAMDAC
+                    |
+                    +-> INT 10h / VBE
+                    |
+                    v
+Win98 PCI enumeration -> NVIDIA VxDs -> AGP command / i440BX GART
+                              |
+                              +-> NVDISP mode setup and GDI commands
+                              |
+                              v
+D3D7 HAL -> PFIFO DMA -> Celsius class 56h -> color/zeta -> display
+```
+
+| Path | Trace evidence and status |
+| --- | --- |
+| PCI and PBUS | The BIOS writes PCI latency timer byte `0Dh` with `20h`. Detonator 45.23 writes the same register through PBUS with DWORD `0000F800h` at `180Ch`. The old MMIO path discarded it. Route the cache-line/latency DWORD through the shared PCI configuration handler. `--pbus-pci-latency` writes the driver DWORD and checks PCI byte `0Dh` for `F8h`. |
+| AGP | NVIDIA writes GPU AGP_COMMAND through PCI and PBUS. The i440BX enables a 64 MiB aperture at `E8000000h` and programs nonzero GART bases. At Direct3D startup, the bridge driver clears and restores AGPCTRL bit 7 around an ATTBASE update at `B8h–BBh`. The workload exercises CPU aperture access and GPU DMA translations. |
+| ASUS POST | RMA writes to `100210h` toggle REFCTRL auto-refresh. Additional PFB writes at `100080h`, `100218h–100228h`, `1002C0h`, `1002D0h` and `1002D4h` use the default path. SDRAM programming and timing effects need physical NV10 validation. |
+| NVIDIA display setup | The emulator handles the traced 16-bit VRAM hardware cursor sequence described below. Flat-panel and PRAMDAC setup also accesses unmodeled offsets, including `680848h` and `680880h`. |
+| NVIDIA engine setup | PFIFO setup writes DELAY and timeslice registers `2040h`, `2044h` and `204Ch`. ForceWare 71.84 reads PFIFO DEBUG_0 at `2080h` 600,095 times and receives zero from the default handler. PGRAPH setup pulses DEBUG_0 bit 0 at `400080h` and touches defaulted state around `400400h–4005FFh` and `400E00h–400F4Fh`. Use the register inventory to test readback, masks and state effects on hardware before assigning semantics. |
+| Firmware services | The ASUS ROM smoke probe checks PCI identity, ROM mapping, INT 10h, VBE `4F00h–4F03h`, 640×480×8 and VRAM readback. Capture interrupt attempts and dispatch targets. Far-call BIOS entry and returns through the Windows VMM require additional tracing. |
+
+Detonator 45.23 programs the cursor position at `680300h` with X in
+the low half and Y in the high half, writes `02000100h` to PCRTC cursor
+configuration `600810h`, and writes the VRAM bitmap offset to `60080Ch`.
+It then sets bit 0 of VGA CRTC index `31h`. ForceWare 71.84 also writes
+the MMIO position and offset, and uses bit 0 of `600810h` to enable the
+cursor. The scanout model uses the MMIO offset throughout these sequences
+and treats either enable bit as sufficient for the 16-bit VRAM bitmap.
+
+The `--nv10-cursor` probe shows an opaque ARGB1555 pixel and a transparent
+neighbor over a blue RGB565 framebuffer. It clears CRTC index `31h` bit 0
+and checks that the background returns, then enables the cursor through
+MMIO and checks both pixels again. The legacy bitmap address fields in
+CRTC indices `2Fh–31h` and their address precedence against `60080Ch`
+still need physical NV10 validation.
+
+[Nouveau cursor register definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h)
+
+The traced 3DMark2000 v1.1 run completed Helicopter Low and Adventure
+Low at 1024×768×16 with Z16 and NVIDIA hardware T&L. The benchmark
+phase recorded 44,792,397 PGRAPH methods and 725,134,915 successful
+AGP pointer resolutions. These are emulator operation counts. It
+recorded no PGRAPH blocks, AGP translation failures on the instrumented
+routes, or executed software INT 10h. The i440BX received 12 PCI
+configuration read byte lanes and 16 write byte lanes. GPU register
+dispatch fell through on 9,831 reads across 179 offsets and 3,919 writes
+across 172 offsets. Setup and restore traffic account for many of these
+accesses. The aggregate trace retained every event count with zero
+collector drops. The trace cannot establish physical register values,
+refresh timing or performance parity.
+
+The stock Detonator 45.23 installer completed an upgrade from 3.68
+on Windows 98 SE. The following logged boot initialized NVMINI and
+NVCORE and loaded NVDISP. The desktop appeared and the installed
+NVDD32.DLL reported version 4.14.10.4523.
+
+Detonator 45.23 and ForceWare 71.84 both passed the native Direct3D 7
+pixel probe on the same Pentium II fixture. The PBUS regression fails on
+the captured implementation and passes with the shared handler change.
+NV10 ROM, BAR1 and AGP capability probes also pass with the change.
+
+[PBUS register map](https://envytools.readthedocs.io/en/latest/hw/bus/pbus.html) · [NVIDIA PCI_NV_3 description, p. 77](https://manuals.plus/m/d790a9d91ef1763ce684194080beaf79c8de855ac80ab4c635d8595126cfb5cc) · [PFB register definitions](https://github.com/envytools/envytools/blob/f102b823/rnndb/memory/nv10_pfb.xml) · [PRAMDAC register definitions](https://github.com/envytools/envytools/blob/f102b823/rnndb/display/nv3_pramdac.xml) · [PFIFO registers](https://github.com/envytools/envytools/blob/f102b823/rnndb/fifo/nv4_pfifo.xml) · [PGRAPH registers](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml)
+
+### Linux host validation
+
+The headless Linux OpenGL build on alim-omen used the RTX 3090
+through EGL. All 17 Gfx3D OpenGL regressions passed. The ASUS ROM,
+PBUS latency timer, AGP capability, BAR1, RGB565 color key,
+Celsius positional-light, RGB555 scanout and PVIDEO probes passed.
+Under Detonator 45.23, NFS III reached the Hometown race and
+responded to driving input. Quake III 1.30 ran the `four` timedemo
+at 640×480 and reported 1,260 frames in 39.3 guest seconds, or
+32.0 guest FPS. NVIDIA process monitoring confirmed GPU work
+from both guests. A matched physical NV10 run is still needed
+for FPS and frame-time parity.
+
 ### Bring-up sequence
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
