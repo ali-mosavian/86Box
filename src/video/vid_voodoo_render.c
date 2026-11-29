@@ -848,12 +848,15 @@ voodoo_codegen_tiled_key(const voodoo_params_t *params)
 }
 
 #if (defined __amd64__ || defined _M_X64)
-/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, alpha blending,
-  the alpha mask, the colour combine, or the alpha planes.*/
+/*Whether a block needs a_other, a_local and the combined alpha: for the alpha test, a blend factor of
+  the source alpha, the alpha mask, the colour combine, or the alpha planes.*/
 static inline int
 voodoo_codegen_alpha_used(const voodoo_params_t *params)
 {
-    if (params->alphaMode & ((1 << 0) | (1 << 4)))
+    if (params->alphaMode & (1 << 0))
+        return 1;
+    if ((params->alphaMode & (1 << 4))
+        && (src_afunc == AFUNC_ASRC_ALPHA || src_afunc == AFUNC_AOMSRC_ALPHA || src_afunc == AFUNC_ASATURATE || dest_afunc == AFUNC_ASRC_ALPHA || dest_afunc == AFUNC_AOMSRC_ALPHA))
         return 1;
     if (params->fbzMode & FBZ_ALPHA_MASK)
         return 1;

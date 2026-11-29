@@ -2690,24 +2690,32 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     if (params->alphaMode & (1 << 4)) {
         /*Source factor one and destination factor zero leave the colour as it is*/
         int blend_colour = !(src_afunc == AFUNC_AONE && dest_afunc == AFUNC_AZERO);
+        /*The blended alpha only goes to the alpha planes*/
+        int alpha_planes = (params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE);
+        int dest_alpha   = (blend_colour && (src_afunc == AFUNC_ADST_ALPHA || src_afunc == AFUNC_AOMDST_ALPHA || src_afunc == AFUNC_ASATURATE || dest_afunc == AFUNC_ADST_ALPHA || dest_afunc == AFUNC_AOMDST_ALPHA))
+            || (alpha_planes && dest_aafunc == 4);
 
-        if (params->fbzMode & FBZ_ALPHA_ENABLE) {
-            addbyte(X86_REX(0, 3, aux_x, REG_AUX_MEM)); /*MOVZX EBX, BYTE PTR [R9(aux_mem)+aux_x*2]: alpha is the low byte; all 16 bits index past the blend tables*/
-            addbyte(0x0f);
-            addbyte(0xb6);
-            addbyte(0x1c);
-            addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
-        } else {
-            addbyte(0x48); /*MOV RBX, 0xff*/
-            addbyte(0xc7);
-            addbyte(0xc3);
-            addlong(0xff);
+        if (dest_alpha) {
+            if (params->fbzMode & FBZ_ALPHA_ENABLE) {
+                addbyte(X86_REX(0, 3, aux_x, REG_AUX_MEM)); /*MOVZX EBX, BYTE PTR [R9(aux_mem)+aux_x*2]: alpha is the low byte; all 16 bits index past the blend tables*/
+                addbyte(0x0f);
+                addbyte(0xb6);
+                addbyte(0x1c);
+                addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
+            } else {
+                addbyte(0x48); /*MOV RBX, 0xff*/
+                addbyte(0xc7);
+                addbyte(0xc3);
+                addlong(0xff);
+            }
         }
         if (!blend_colour) {
-            addbyte(0x01); /*ADD EDX, EDX*/
-            addbyte(0xd2);
-            addbyte(0x01); /*ADD EBX, EBX*/
-            addbyte(0xdb);
+            if (alpha_planes) {
+                addbyte(0x01); /*ADD EDX, EDX*/
+                addbyte(0xd2);
+                addbyte(0x01); /*ADD EBX, EBX*/
+                addbyte(0xdb);
+            }
         } else {
             addbyte(0x49); /*MOV R8, rgb565*/
             addbyte(0xb8);
@@ -3252,30 +3260,32 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xc0);
         }
 
-        addbyte(0x31); /*XOR EAX, EAX */
-        addbyte(0xc0);
+        if (alpha_planes) {
+            addbyte(0x31); /*XOR EAX, EAX */
+            addbyte(0xc0);
 
-        if (dest_aafunc == 4) {
-            addbyte(0xc1); /*SHL EBX, 0x7*/
-            addbyte(0xe3);
-            addbyte(0x07);
-            addbyte(0x01); /*ADD EAX, EBX*/
-            addbyte(0xd8);
+            if (dest_aafunc == 4) {
+                addbyte(0xc1); /*SHL EBX, 0x7*/
+                addbyte(0xe3);
+                addbyte(0x07);
+                addbyte(0x01); /*ADD EAX, EBX*/
+                addbyte(0xd8);
+            }
+
+            if (src_aafunc == 4) {
+                addbyte(0xc1); /*SHL EDX, 0x7*/
+                addbyte(0xe2);
+                addbyte(0x07);
+                addbyte(0x01); /*ADD EAX, EDX*/
+                addbyte(0xd0);
+            }
+
+            addbyte(0xc1); /* SHR EAX, 8 */
+            addbyte(0xc8);
+            addbyte(0x08);
+            addbyte(0x89); /* MOV EDX, EAX */
+            addbyte(0xC2);
         }
-
-        if (src_aafunc == 4) {
-            addbyte(0xc1); /*SHL EDX, 0x7*/
-            addbyte(0xe2);
-            addbyte(0x07);
-            addbyte(0x01); /*ADD EAX, EDX*/
-            addbyte(0xd0);
-        }
-
-        addbyte(0xc1); /* SHR EAX, 8 */
-        addbyte(0xc8);
-        addbyte(0x08);
-        addbyte(0x89); /* MOV EDX, EAX */
-        addbyte(0xC2);
     }
 
     if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) {
