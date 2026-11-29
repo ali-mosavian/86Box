@@ -4488,6 +4488,17 @@ graphics_stage:
     mov dword [fs:esi+0x8253fc], 0
 %endif
 %elifdef TEST_CELSIUS_INLINE
+%ifdef TEST_NV15_HOST_TILED
+    ; PGRAPH remaps the target while BAR1 remains linear for physical readback.
+    mov dword [fs:esi+0x100200], 0x08b11110
+    mov dword [fs:esi+0x400b08], 0x400
+    mov dword [fs:esi+0x400b04], 0x7fff
+    mov dword [fs:esi+0x400b00], 0x80000000
+    mov dword [fs:edi+0x1800], 0x55555555
+    mov dword [fs:edi+0x1884], 0x55555555
+    mov dword [fs:edi+0x1888], 0x55555555
+    mov word [fs:edi+0x2804], 0x5555
+%endif
 %ifdef TEST_NV15_HOST_TEXTURE
     ; Texel (2, 0) is at index 4 in compact 4x2 Morton order.
     mov dword [fs:edi+0x2900], 0x001f001f
@@ -4708,6 +4719,17 @@ graphics_stage:
     jne fail
 %ifdef TEST_CELSIUS_XRGB_TARGET
     cmp dword [fs:edi+0x2188], 0x5500ff00
+    jne fail
+    cmp dword [fs:edi+0x2184], 0x55555555
+    jne fail
+%elifdef TEST_NV15_HOST_TILED
+    cmp word [fs:edi+0x1884], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x1888], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2804], CELSIUS_COLOR
+    jne fail
+    cmp dword [fs:edi+0x1800], 0x55555555
     jne fail
     cmp dword [fs:edi+0x2184], 0x55555555
     jne fail

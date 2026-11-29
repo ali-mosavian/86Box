@@ -102,7 +102,7 @@ class HostRenderer final : public Gfx3D::Renderer
 public:
     explicit HostRenderer(const Gfx3D::Memory& memory)
         : memory_(memory),
-          gfx_memory_ { memory.base, memory.size },
+          gfx_memory_ { memory.base, memory.size, memory.address_blocks, memory.address_shift },
           renderer_(gfx3d_renderer_create(&gfx_memory_, gfx3d_backend_named(std::getenv("NV15_GFX3D"))))
     {}
 

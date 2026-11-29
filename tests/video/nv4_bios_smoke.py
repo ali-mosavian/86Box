@@ -356,12 +356,15 @@ def main():
     probes.add_argument("--ptimer-write", action="store_true", help="Set both halves of the PTIMER counter")
     probes.add_argument("--ptimer-pmc-reset", action="store_true", help="Keep PTIMER advancing during a PMC reset pulse")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
+    parser.add_argument("--nv15-tiled-target", action="store_true", help="Use tiled VRAM with --nv15-host-gpu")
     boards = parser.add_mutually_exclusive_group()
     boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     boards.add_argument("--nv15", dest="board", action="store_const", const="nv15", help="Use the ASUS AGP-V7700/32M TVR")
     args = parser.parse_args()
+    if args.nv15_tiled_target and not args.nv15_host_gpu:
+        parser.error("--nv15-tiled-target requires --nv15-host-gpu")
     celsius_board = args.board in ("nv10", "nv15")
     if (args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_blit or args.nv15_flip_index) and args.board != "nv15":
         parser.error("NV15-specific probes require --nv15")
@@ -598,7 +601,7 @@ def main():
                 if args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_flip_index:
                     defines.append("-DTEST_NV15_CELSIUS_CLASS=1")
                 if args.nv15_host_gpu:
-                    defines.append("-DTEST_NV15_HOST_TEXTURE=1")
+                    defines.append("-DTEST_NV15_HOST_TILED=1" if args.nv15_tiled_target else "-DTEST_NV15_HOST_TEXTURE=1")
                 if args.nv15_flip_index:
                     defines.append("-DTEST_NV15_FLIP_INDEX=1")
                 if args.celsius_timing:
@@ -1116,7 +1119,8 @@ fdd_02_type = none
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
         elif args.nv15_host_gpu:
-            print(f"PASS: NV15 class 96 samples a rectangular Morton texture via SDL3 {args.nv15_host_gpu}")
+            operation = "draws into tiled VRAM" if args.nv15_tiled_target else "samples a rectangular Morton texture"
+            print(f"PASS: NV15 class 96 {operation} via SDL3 {args.nv15_host_gpu}")
         elif args.nv15_celsius_class:
             print("PASS: NV15 class 96 projects and draws an RGB565 triangle")
         elif args.nv15_flip_index:
