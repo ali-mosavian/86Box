@@ -1,0 +1,247 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the Voodoo pixel pipeline recompiler.
+ *
+ *          The renderer is included as C, with the recompiler of the host,
+ *          and draws triangles straight through voodoo_triangle(), once
+ *          recompiled and once interpreted.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#    include <windows.h>
+#else
+#    include <sys/mman.h>
+#endif
+
+#include "../../src/video/vid_voodoo_render.c"
+
+#define CHECK(cond)                                                    \
+    do {                                                               \
+        if (!(cond)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            failures++;                                                \
+        }                                                              \
+    } while (0)
+
+#if defined __amd64__ || defined _M_X64 || defined __aarch64__ || defined _M_ARM64
+#    define HAVE_RECOMPILER 1
+#endif
+
+#define FB_SIZE    (1 << 20)
+#define ROW_BYTES  1024
+#define TEX_WORDS  (256 * 256 + 256 * 256 + 128 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2)
+#define TRI_WIDTH  32
+#define TRI_HEIGHT 16
+#define TRI_PIXELS (TRI_WIDTH * TRI_HEIGHT / 2)
+
+static int failures;
+
+/* Stubs for what the renderer calls outside this test. */
+rgba8_t rgb565[0x10000];
+int     tris;
+
+void *
+plat_mmap(size_t size, uint8_t executable, UNUSED(uint8_t *large))
+{
+#ifdef _WIN32
+    return VirtualAlloc(NULL, size, MEM_COMMIT, executable ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+#else
+    int   flags = MAP_ANON | MAP_PRIVATE;
+    void *ret;
+
+#    if defined __APPLE__ && defined MAP_JIT
+    if (executable)
+        flags |= MAP_JIT;
+#    endif
+    ret = mmap(0, size, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0), flags, -1, 0);
+    return (ret == MAP_FAILED) ? NULL : ret;
+#endif
+}
+
+void
+plat_munmap(void *ptr, size_t size)
+{
+#ifdef _WIN32
+    (void) size;
+    VirtualFree(ptr, 0, MEM_RELEASE);
+#else
+    munmap(ptr, size);
+#endif
+}
+
+uint64_t
+plat_timer_read(void)
+{
+    return 0;
+}
+
+void
+thread_set_event(UNUSED(event_t *arg))
+{
+}
+
+void
+thread_reset_event(UNUSED(event_t *arg))
+{
+}
+
+int
+thread_wait_event(UNUSED(event_t *arg), UNUSED(int timeout))
+{
+    return 0;
+}
+
+void
+voodoo_use_texture(UNUSED(voodoo_t *voodoo), UNUSED(voodoo_params_t *params), UNUSED(int tmu))
+{
+}
+
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    abort();
+}
+
+static voodoo_t *
+voodoo_create(void)
+{
+    voodoo_t *voodoo = calloc(1, sizeof(voodoo_t));
+
+    voodoo->type             = VOODOO_3;
+    voodoo->dual_tmus        = 1;
+    voodoo->bilinear_enabled = 1;
+    voodoo->render_threads   = 1;
+    voodoo->fb_mem           = calloc(1, FB_SIZE);
+    voodoo->fb_mask          = FB_SIZE - 1;
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int c = 0; c < TEX_CACHE_MAX; c++)
+            voodoo->texture_cache[tmu][c].data = calloc(TEX_WORDS, sizeof(uint32_t));
+#ifdef HAVE_RECOMPILER
+    voodoo_codegen_init(voodoo);
+#endif
+    return voodoo;
+}
+
+/* A right triangle with its right angle at the bottom left, TRI_WIDTH by TRI_HEIGHT pixels.
+   Iterated colours and texture coordinates have non-zero low bytes, so a register left
+   holding one of them does not read as black. */
+static void
+params_triangle(voodoo_params_t *params)
+{
+    memset(params, 0, sizeof(*params));
+    params->vertexAx = 0;
+    params->vertexAy = 0;
+    params->vertexBx = TRI_WIDTH << 4;
+    params->vertexBy = TRI_HEIGHT << 4;
+    params->vertexCx = 0;
+    params->vertexCy = TRI_HEIGHT << 4;
+    params->startR   = 0x8f7f7;
+    params->startG   = 0x4f7f7;
+    params->startB   = 0x2f7f7;
+    params->startA   = 0xff << 12;
+    params->dRdX     = 1 << 12;
+    params->startW   = 1LL << 32;
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params->tmu[tmu].startS = 0x123456789LL;
+        params->tmu[tmu].startT = 0x987654321LL;
+        params->tmu[tmu].startW = 1LL << 32;
+        params->tmu[tmu].dSdX   = 0x10203040LL;
+        params->tmu[tmu].dTdX   = 0x50607080LL;
+    }
+    params->fbzMode       = FBZ_RGB_WMASK;
+    params->row_width     = ROW_BYTES;
+    params->aux_row_width = ROW_BYTES;
+    params->aux_offset    = FB_SIZE / 2;
+}
+
+static void
+draw(voodoo_t *voodoo, const voodoo_params_t *params, int recompiled)
+{
+    voodoo_params_t copy = *params;
+
+    memset(voodoo->fb_mem, 0xaa, FB_SIZE);
+    voodoo->use_recompiler = recompiled;
+    voodoo_triangle(voodoo, &copy, 0);
+}
+
+static uint16_t
+pixel(const voodoo_t *voodoo, int x, int y)
+{
+    return ((const uint16_t *) voodoo->fb_mem)[(y * ROW_BYTES) / 2 + x];
+}
+
+/* With texturing off the colour combine may still select the texture colour, which the
+   interpreter keeps at 0. Both recompilers read it from a register they had not set, so
+   such pixels took the previous pixel's iterated colour or texture coordinates. */
+static void
+test_untextured_texture_colour_is_black(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+    int             drawn = 0;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_TEX;
+
+    for (int recompiled = 0; recompiled < 2; recompiled++) {
+        draw(voodoo, &params, recompiled);
+        for (int y = 0; y < TRI_HEIGHT; y++)
+            for (int x = 0; x < TRI_WIDTH; x++) {
+                if (pixel(voodoo, x, y) == 0xaaaa)
+                    continue;
+                drawn++;
+                if (pixel(voodoo, x, y) != 0) {
+                    fprintf(stderr, "%s: pixel %d,%d = %04x\n", recompiled ? "recompiled" : "interpreted", x, y, pixel(voodoo, x, y));
+                    failures++;
+                    return;
+                }
+            }
+    }
+    CHECK(drawn >= TRI_PIXELS / 2);
+}
+
+int
+main(void)
+{
+#ifndef HAVE_RECOMPILER
+    printf("no Voodoo recompiler on this host\n");
+    return 0;
+#else
+    voodoo_t *voodoo;
+
+    for (int c = 0; c < 0x10000; c++) {
+        rgb565[c].r = ((c >> 8) & 0xf8) | (((c >> 8) & 0xf8) >> 5);
+        rgb565[c].g = ((c >> 3) & 0xfc) | (((c >> 3) & 0xfc) >> 6);
+        rgb565[c].b = ((c << 3) & 0xf8) | (((c << 3) & 0xf8) >> 5);
+        rgb565[c].a = 0xff;
+    }
+    voodoo_lod_table_init();
+    voodoo = voodoo_create();
+
+    test_untextured_texture_colour_is_black(voodoo);
+
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    return 0;
+#endif
+}

@@ -1878,6 +1878,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addbyte(0x7e);
         addbyte(0xc1);
     }
+    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED)) {
+        /*No texture: the colour combine may still read the texture colour, which the interpreter keeps at 0*/
+        addbyte(0x66); /*PXOR XMM0, XMM0*/
+        addbyte(0x0f);
+        addbyte(0xef);
+        addbyte(0xc0);
+    }
     if (cc_mselect == CC_MSELECT_TEXRGB) {
         addbyte(0xf3); /*MOVD XMM4, XMM0*/
         addbyte(0x0f);
