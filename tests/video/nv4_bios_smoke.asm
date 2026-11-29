@@ -1,6 +1,26 @@
-; Boot-sector probe for the Creative RIVA TNT AGP option ROM.
+; Boot-sector probes for NVIDIA RIVA TNT and TNT2.
 bits 16
 org 0x7c00
+
+%ifdef TEST_NV5
+%define PCI_DEVICE 0x0029
+%define PCI_REVISION 0x11
+%define PCI_SUBSYSTEM 0x02001043
+%define ROM_PCI_ID 0x002810de
+%define PFB_MEMORY 4
+%define VBE_MEMORY 512
+%define VRAM_SIZE 0x2000000
+%define SURFACE_BANK 0x1000000
+%else
+%define PCI_DEVICE 0x0020
+%define PCI_REVISION 4
+%define PCI_SUBSYSTEM 0x10151102
+%define ROM_PCI_ID 0x002010de
+%define PFB_MEMORY 7
+%define VBE_MEMORY 64 ; The Creative ROM reports a fixed 4 MiB here.
+%define VRAM_SIZE 0x1000000
+%define SURFACE_BANK 0
+%endif
 
 %ifdef TEST_M2MF_BIND
 %define TEST_GRAPH_STAGE 1
@@ -95,6 +115,9 @@ org 0x7c00
 %elifdef TEST_RAMIN
     call test_ramin
 %define TEST_FLAT_PCI 1
+%ifdef TEST_NV5
+%define TEST_RMA 1
+%endif
 %elifdef TEST_FIFO
     call test_fifo
 %define OMIT_PARTITION 1
@@ -121,7 +144,7 @@ org 0x7c00
     checkpoint 'P'
     mov ax, 0xb102
     mov dx, 0x10de
-    mov cx, 0x0020
+    mov cx, PCI_DEVICE
     xor si, si
     int 0x1a
     jc fail
@@ -129,13 +152,13 @@ org 0x7c00
     mov di, 0x2c
     int 0x1a
     jc fail
-    cmp ecx, 0x10151102
+    cmp ecx, PCI_SUBSYSTEM
     jne fail
     mov ax, 0xb108
     mov di, 8
     int 0x1a
     jc fail
-    cmp cl, 4
+    cmp cl, PCI_REVISION
     jne fail
 
     checkpoint 'R'
@@ -146,7 +169,7 @@ org 0x7c00
     mov bx, [es:0x18]
     cmp dword [es:bx], 'PCIR'
     jne fail
-    cmp dword [es:bx + 4], 0x002010de
+    cmp dword [es:bx + 4], ROM_PCI_ID
     jne fail
 
     checkpoint 'I'
@@ -187,7 +210,7 @@ org 0x7c00
     jne fail
     cmp dword [es:di], 'VESA'
     jne fail
-    cmp word [es:di + 18], 64   ; V2.04.6.18 returns a fixed 4 MiB here
+    cmp word [es:di + 18], VBE_MEMORY
     jne fail
 
     checkpoint 'M'
@@ -226,7 +249,7 @@ org 0x7c00
     mov dx, 0x3d0
     in eax, dx
     and eax, 7
-    cmp eax, 7                  ; 16 MiB and 128-bit bus in PFB_BOOT_0
+    cmp eax, PFB_MEMORY
     jne fail
     mov dx, 0x3d4
     mov ax, 0x0038
@@ -240,6 +263,7 @@ org 0x7c00
     jne fail
 
 %else
+%define TEST_RMA 1
     checkpoint 'C'
     mov esi, 0x680500
     mov edi, 0x00017809
@@ -279,7 +303,7 @@ stop:
 flat_pci_bars:
     mov ax, 0xb102
     mov dx, 0x10de
-    mov cx, 0x0020
+    mov cx, PCI_DEVICE
     xor si, si
     int 0x1a
     jc fail
@@ -345,12 +369,29 @@ test_ramin:
     cmp dword [fs:esi+0x717810], 0x00021002
     jne fail
     checkpoint 'J'
-    cmp dword [fs:edi+0xfe87e4], 0x00409fff
+    cmp dword [fs:edi+VRAM_SIZE-0x1781c], 0x00409fff
     jne fail
     checkpoint 'L'
-    mov dword [fs:edi+0xfe87d0], 0x12345678
+    mov dword [fs:edi+VRAM_SIZE-0x17830], 0x12345678
     cmp dword [fs:esi+0x717820], 0x12345678
     jne fail
+%ifdef TEST_NV5
+    ; RMA addresses begin 16 MiB above the corresponding BAR1 offsets.
+    checkpoint '^'
+    push edi
+    mov esi, 0x82000000
+    mov edi, 0x76543210
+    call rma_write
+    pop edi
+    cmp dword [fs:edi+0x1000000], 0x76543210
+    jne fail
+    mov dword [fs:edi+0x1000000], 0xa5f0c33c
+    mov al, 5
+    call rma_select
+    in eax, dx
+    cmp eax, 0xa5f0c33c
+    jne fail
+%endif
     ret
 %endif
 
@@ -504,10 +545,30 @@ test_ddc:
     and al, 0x0c
     cmp al, 0x04
     jne fail
+%ifdef TEST_NV5
+    checkpoint '%'
+    mov byte [fs:edi], 0x36
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x0c
+    jne fail
+    mov byte [fs:edi], 0x37
+    mov byte [fs:edi + 1], 0x11
+    mov byte [fs:edi], 0x36
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x08
+    jne fail
+    mov byte [fs:edi], 0x3e
+    mov al, [fs:edi + 1]
+    and al, 0x0c
+    cmp al, 0x04
+    jne fail
+%endif
     ret
 %endif
 
-%ifdef TEST_PTIMER
+%ifdef TEST_RMA
 rma_select:
     mov dx, 0x3d4
     push ax
@@ -605,9 +666,11 @@ graphics_stage:
     mov dword [0x9000], 0x00042000
     mov dword [0x9004], 0x900a
 %ifdef TEST_SURFACE2D
-    mov dword [0x9008], 0x00082300
+    mov dword [0x9008], 0x00102300
     mov dword [0x900c], 4
     mov dword [0x9010], 0x05000280
+    mov dword [0x9014], SURFACE_BANK + 0x2000
+    mov dword [0x9018], SURFACE_BANK + 0x4000
 %endif
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x7100c0], 0x900a
@@ -620,12 +683,20 @@ graphics_stage:
 %ifdef TEST_SURFACE2D
     mov dword [fs:ebx-4], 0x10010000
     mov [fs:esi+0x400720], eax
-    submit_dma 20
+    submit_dma 28
     cmp word [fs:esi+0x400724], 0x55
     jne fail
     cmp word [fs:esi+0x400670], 0x0500
     jne fail
     cmp word [fs:esi+0x400674], 0x0280
+    jne fail
+    checkpoint '&'
+    cmp dword [fs:esi+0x400644], SURFACE_BANK + 0x2000
+    jne fail
+    cmp dword [fs:esi+0x400640], SURFACE_BANK + 0x4000
+    jne fail
+    mov dword [fs:esi+0x400640], SURFACE_BANK + 0x8008
+    cmp dword [fs:esi+0x400640], SURFACE_BANK + 0x8000
     jne fail
 %else
     mov dword [fs:ebx], 0x0f000000
@@ -1709,8 +1780,8 @@ graphics_stage:
     mov dword [fs:esi+0x7119a0], 0x1236
     mov dword [fs:esi+0x7119a4], 0x82001464
     mov dword [fs:esi+0x714630], 0x303d
-    mov dword [fs:esi+0x714634], 0xfff
-    mov dword [fs:esi+0x714638], 0x2003
+    mov dword [fs:esi+0x714634], SURFACE_BANK + 0xfff
+    mov dword [fs:esi+0x714638], SURFACE_BANK + 0x2003
     mov dword [fs:esi+0x714640], 0x303d
     mov dword [fs:esi+0x714644], 0x1fff
     mov dword [fs:esi+0x714648], 0x4003
@@ -1823,11 +1894,11 @@ graphics_stage:
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824184], 0x1235
     mov dword [fs:esi+0x824188], 0x1236
-    cmp dword [fs:esi+0x400660], 0x2000
+    cmp dword [fs:esi+0x400660], SURFACE_BANK + 0x2000
     jne fail
     cmp dword [fs:esi+0x400664], 0x4000
     jne fail
-    cmp dword [fs:esi+0x40068c], 0xfff
+    cmp dword [fs:esi+0x40068c], SURFACE_BANK + 0xfff
     jne fail
     cmp dword [fs:esi+0x400690], 0x1fff
     jne fail
@@ -1948,7 +2019,7 @@ graphics_stage:
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824304], 0x01e00280
     mov dword [fs:esi+0x824308], 0x0a000500
-    mov dword [fs:esi+0x82430c], 0x00400000
+    mov dword [fs:esi+0x82430c], SURFACE_BANK + 0x00400000
     mov dword [fs:esi+0x824310], 0x00e8a000
     cmp dword [fs:esi+0x400544], 0x280
     jne fail
@@ -1958,7 +2029,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x40067c], 0xa00
     jne fail
-    cmp dword [fs:esi+0x400648], 0x400000
+    cmp dword [fs:esi+0x400648], SURFACE_BANK + 0x400000
     jne fail
     cmp dword [fs:esi+0x40064c], 0xe8a000
     jne fail
@@ -1985,12 +2056,12 @@ graphics_stage:
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824300], 0x06060004
-    mov dword [fs:esi+0x824304], 0x00800200
+    mov dword [fs:esi+0x824304], SURFACE_BANK + 0x00800200
     cmp dword [fs:esi+0x400724], 0x500000
     jne fail
     cmp dword [fs:esi+0x4006a0], 0x06060000
     jne fail
-    cmp dword [fs:esi+0x400654], 0x800200
+    cmp dword [fs:esi+0x400654], SURFACE_BANK + 0x800200
     jne fail
 %elifdef TEST_SWIZZLED_UPLOAD
     mov dword [fs:esi+0x3250], 1

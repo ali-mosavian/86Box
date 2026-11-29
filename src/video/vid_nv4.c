@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 VGA and firmware bring-up.
+ * 86Box NVIDIA RIVA TNT and TNT2.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -24,8 +24,7 @@
 #include "vid_nv4_render.h"
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
-#define NV4_PCI_REVISION 4u
-#define NV4_ROM_SIZE 0x8000u
+#define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_PRAMIN_BASE 0x700000u
 #define NV4_PRAMIN_SIZE 0x100000u
@@ -45,6 +44,25 @@
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PCRTC_ENABLE 0x01000000u
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
+
+typedef struct {
+    const char *rom;
+    unsigned rom_size, vram_size;
+    uint16_t pci_device;
+    uint8_t pci_revision;
+    uint8_t secondary_ddc;
+    uint32_t pmc_boot, pfb_boot, surface_offset_mask;
+} nv4_board_t;
+
+enum {
+    NV4_CT6710,
+    NV5_V3800_ULTRA
+};
+
+static const nv4_board_t nv4_boards[] = {
+    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0 },
+    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0 }
+};
 
 typedef struct {
     pc_timer_t dma_timer;
@@ -96,6 +114,7 @@ typedef struct {
 typedef struct {
     svga_t svga;
     rom_t rom;
+    const nv4_board_t *board;
     mem_mapping_t mmio;
     mem_mapping_t linear;
     uint8_t pci[256];
@@ -113,7 +132,7 @@ typedef struct {
     int trace;
     unsigned trace_reads;
     int trace_method_blocked;
-    void *ddc_gpio, *ddc;
+    void *ddc_gpio, *secondary_ddc_gpio, *ddc;
     nv4_fifo_t fifo;
     nv4_graph_t graph;
 } nv4_t;
@@ -517,7 +536,7 @@ static int
 nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected, uint32_t instance)
 {
     nv4_graph_t *graph = &d->graph;
-    const uint32_t offset_mask = 0x00fffff0;
+    const uint32_t offset_mask = d->board->surface_offset_mask;
     const unsigned object = instance << 4;
     const uint32_t flags = nv4_ramin_readl(d, object);
     const unsigned dma_class = flags & 0xfff;
@@ -542,7 +561,6 @@ static int
 nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
-    const uint32_t offset_mask = 0x00fffff0;
     switch (method) {
         case 0x184:
             return nv4_graph_bind_surface(d, 1, 2, data);
@@ -567,7 +585,7 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
         case 0x30c:
             if (data & 31)
                 return 0;
-            graph->surface_offset[method == 0x308 ? 1 : 0] = data & offset_mask;
+            graph->surface_offset[method == 0x308 ? 1 : 0] = data & d->board->surface_offset_mask;
             return 1;
         default:
             return 0;
@@ -575,8 +593,9 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
 }
 
 static int
-nv4_graph_surface3d_method(nv4_graph_t *graph, unsigned method, uint32_t data)
+nv4_graph_surface3d_method(nv4_t *d, unsigned method, uint32_t data)
 {
+    nv4_graph_t *graph = &d->graph;
     switch (method) {
         case 0x300: {
             static const uint8_t formats[] = { 0, 2, 3, 5, 7, 0xb, 9, 0xa, 0xc };
@@ -610,7 +629,7 @@ nv4_graph_surface3d_method(nv4_graph_t *graph, unsigned method, uint32_t data)
         case 0x310:
             if (data & 31)
                 return 0;
-            graph->surface_offset[method == 0x30c ? 2 : 3] = data & 0x00fffff0;
+            graph->surface_offset[method == 0x30c ? 2 : 3] = data & d->board->surface_offset_mask;
             graph->vertex_valid |= 8;
             return 1;
         default:
@@ -619,8 +638,9 @@ nv4_graph_surface3d_method(nv4_graph_t *graph, unsigned method, uint32_t data)
 }
 
 static int
-nv4_graph_swizzled_method(nv4_graph_t *graph, unsigned method, uint32_t data)
+nv4_graph_swizzled_method(nv4_t *d, unsigned method, uint32_t data)
 {
+    nv4_graph_t *graph = &d->graph;
     if (method == 0x300) {
         static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd, 0, 0 };
         const unsigned color = data & 0xffff;
@@ -634,7 +654,7 @@ nv4_graph_swizzled_method(nv4_graph_t *graph, unsigned method, uint32_t data)
         return 1;
     }
     if (method == 0x304 && !(data & 31)) {
-        graph->surface_offset[5] = data & 0x00fffff0;
+        graph->surface_offset[5] = data & d->board->surface_offset_mask;
         graph->vertex_valid |= 8;
         return 1;
     }
@@ -1523,8 +1543,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
-                   !(class_id == 0x52 && nv4_graph_swizzled_method(graph, method, data)) &&
-                   !(class_id == 0x53 && nv4_graph_surface3d_method(graph, method, data)) &&
+                   !(class_id == 0x52 && nv4_graph_swizzled_method(d, method, data)) &&
+                   !(class_id == 0x53 && nv4_graph_surface3d_method(d, method, data)) &&
                    !((class_id == 0x54 || class_id == 0x55) &&
                      nv4_graph_triangle_method(d, channel, subchannel, class_id, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
@@ -1926,7 +1946,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {
-        graph->surface_offset[(addr - 0x640) >> 2] = value & 0x00fffff0;
+        graph->surface_offset[(addr - 0x640) >> 2] = value & d->board->surface_offset_mask;
         graph->vertex_valid |= 8;
         return;
     }
@@ -2033,7 +2053,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         return d->pll[(addr - 0x680500) / 4];
 
     switch (addr) {
-        case 0: return 0x00004000 | (NV4_PCI_REVISION << 16);
+        case 0: return d->board->pmc_boot;
         case 0x0100: return nv4_pmc_intr(d);
         case 0x0140: return d->pmc_intr_enable;
         case 0x0200: return d->pmc_enable;
@@ -2047,7 +2067,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
             return (uint32_t) (d->ptimer_ticks >> 27);
         case 0x9420: return d->ptimer_alarm;
         case NV4_ROM_SHADOW_REGISTER: return d->shadow_control;
-        case 0x100000: return 0x17; /* 16 MiB, 128-bit bus */
+        case 0x100000: return d->board->pfb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
         case 0x101000: return d->strap;
@@ -2170,7 +2190,7 @@ nv4_vga_alias(uint32_t addr)
 static uint8_t
 nv4_read_register(nv4_t *d, uint32_t addr)
 {
-    if (addr >= 0x300000 && addr < 0x300000 + NV4_ROM_SIZE)
+    if (addr >= 0x300000 && addr < 0x300000 + d->board->rom_size)
         return d->rom.rom[addr - 0x300000];
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
         return d->svga.vram[nv4_ramin_address(d, addr - NV4_PRAMIN_BASE)];
@@ -2233,7 +2253,7 @@ nv4_in(uint16_t port, void *priv)
             const uint32_t address = (d->rma_address & ~3u) + lane;
             if (address < NV4_APERTURE_SIZE)
                 return nv4_read_register(d, address);
-            return s->vram[address & s->vram_mask];
+            return s->vram[(address - NV4_APERTURE_SIZE) & s->vram_mask];
         }
         return 0;
     }
@@ -2246,8 +2266,9 @@ nv4_in(uint16_t port, void *priv)
     if (port == 0x3d4)
         return s->crtcreg;
     if (port == 0x3d5) {
-        if (s->crtcreg == 0x3e)
-            return (i2c_gpio_get_scl(d->ddc_gpio) << 2) | (i2c_gpio_get_sda(d->ddc_gpio) << 3);
+        void *ddc_gpio = s->crtcreg == 0x3e ? d->ddc_gpio : s->crtcreg == 0x36 ? d->secondary_ddc_gpio : NULL;
+        if (ddc_gpio)
+            return (i2c_gpio_get_scl(ddc_gpio) << 2) | (i2c_gpio_get_sda(ddc_gpio) << 3);
         return s->crtcreg >= 0x19 ? s->crtc[s->crtcreg] : svga_crtc_read(s);
     }
     return svga_in(port, s);
@@ -2273,7 +2294,7 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 if (address < NV4_APERTURE_SIZE)
                     nv4_mmio_write(d, address, d->rma_data);
                 else
-                    nv4_vram_writel(d, address & s->vram_mask, d->rma_data);
+                    nv4_vram_writel(d, (address - NV4_APERTURE_SIZE) & s->vram_mask, d->rma_data);
             }
         }
         return;
@@ -2293,8 +2314,9 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 nv4_scanout_latch(d);
         } else {
             s->crtc[s->crtcreg] = value;
-            if (s->crtcreg == 0x3f)
-                i2c_gpio_set(d->ddc_gpio, !!(value & 0x20), !!(value & 0x10));
+            void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio : NULL;
+            if (ddc_gpio)
+                i2c_gpio_set(ddc_gpio, !!(value & 0x20), !!(value & 0x10));
             else if (s->crtcreg != 0x38 && s->crtcreg != 0x3e)
                 svga_recalctimings(s);
         }
@@ -2358,9 +2380,10 @@ nv4_update_mappings(nv4_t *d)
     else
         mem_mapping_disable(&d->svga.mapping);
     mem_mapping_t *maps[] = { &d->mmio, &d->linear };
+    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->board->vram_size };
     for (unsigned i = 0; i < 2; i++) {
         if (memory && d->bar[i])
-            mem_mapping_set_addr(maps[i], d->bar[i], NV4_APERTURE_SIZE);
+            mem_mapping_set_addr(maps[i], d->bar[i], sizes[i]);
         else
             mem_mapping_disable(maps[i]);
     }
@@ -2369,7 +2392,7 @@ nv4_update_mappings(nv4_t *d)
                               ((uint32_t) d->pci[0x32] << 16) |
                               ((uint32_t) d->pci[0x31] << 8);
     if (memory && (d->pci[0x30] & 1) && rom_base)
-        mem_mapping_set_addr(&d->rom.mapping, rom_base, NV4_ROM_SIZE);
+        mem_mapping_set_addr(&d->rom.mapping, rom_base, d->board->rom_size);
     else
         mem_mapping_disable(&d->rom.mapping);
 
@@ -2387,9 +2410,12 @@ nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv)
     switch (addr) {
         case 0x04: value &= 0x07; break;
         case 0x13: d->bar[0] = (uint32_t) value << 24; break;
-        case 0x17: d->bar[1] = (uint32_t) value << 24; break;
+        case 0x17:
+            value &= (uint8_t) (~(d->board->vram_size - 1u) >> 24);
+            d->bar[1] = (uint32_t) value << 24;
+            break;
         case 0x30: value &= 1; break;
-        case 0x31: value &= 0x80; break;
+        case 0x31: value &= (uint8_t) (~(d->board->rom_size - 1u) >> 8); break;
         case 0x0c:
         case 0x0d:
         case 0x32:
@@ -2406,7 +2432,9 @@ static void *
 nv4_init(const device_t *info)
 {
     nv4_t *d = calloc(1, sizeof(*d));
-    if (rom_init(&d->rom, NV4_ROM, 0xc0000, NV4_ROM_SIZE, NV4_ROM_SIZE - 1, 0,
+    const nv4_board_t *board = &nv4_boards[info->local];
+    d->board = board;
+    if (rom_init(&d->rom, board->rom, 0xc0000, board->rom_size, board->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {
         free(d);
         return NULL;
@@ -2416,9 +2444,10 @@ nv4_init(const device_t *info)
     d->ptimer_tsc = tsc;
     d->pci[0x00] = 0xde;
     d->pci[0x01] = 0x10;
-    d->pci[0x02] = 0x20;
+    d->pci[0x02] = board->pci_device & 0xff;
+    d->pci[0x03] = board->pci_device >> 8;
     d->pci[0x04] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
-    d->pci[0x08] = NV4_PCI_REVISION;
+    d->pci[0x08] = board->pci_revision;
     d->pci[0x0b] = 3;
     d->pci[0x14] = 8;
     for (unsigned i = 0; i < 4; i++)
@@ -2429,7 +2458,9 @@ nv4_init(const device_t *info)
 
     d->ddc_gpio = i2c_gpio_init("ddc_nv4");
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
-    svga_init(info, &d->svga, d, NV4_APERTURE_SIZE, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
+    if (board->secondary_ddc)
+        d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
+    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
@@ -2449,6 +2480,8 @@ nv4_close(void *priv)
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     timer_disable(&d->fifo.dma_timer);
     ddc_close(d->ddc);
+    if (d->secondary_ddc_gpio)
+        i2c_gpio_close(d->secondary_ddc_gpio);
     i2c_gpio_close(d->ddc_gpio);
     svga_close(&d->svga);
     free(d->rom.rom);
@@ -2459,6 +2492,12 @@ static int
 nv4_available(void)
 {
     return rom_present(NV4_ROM);
+}
+
+static int
+nv5_available(void)
+{
+    return rom_present(NV5_ROM);
 }
 
 static void
@@ -2483,6 +2522,18 @@ const device_t nv4_creative_tnt_device = {
     .init = nv4_init,
     .close = nv4_close,
     .available = nv4_available,
+    .speed_changed = nv4_speed_changed,
+    .force_redraw = nv4_redraw
+};
+
+const device_t nv5_asus_v3800_ultra_device = {
+    .name = "ASUS AGP-V3800 Ultra Deluxe (RIVA TNT2 Ultra)",
+    .internal_name = "nv5_asus_v3800_ultra",
+    .flags = DEVICE_AGP,
+    .local = NV5_V3800_ULTRA,
+    .init = nv4_init,
+    .close = nv4_close,
+    .available = nv5_available,
     .speed_changed = nv4_speed_changed,
     .force_redraw = nv4_redraw
 };

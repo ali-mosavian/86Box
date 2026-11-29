@@ -22,8 +22,16 @@ SETUP_CLASSES = {
     "scaled-copy": 0x77,
 }
 
-ROM_SHA256 = "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"
+BOARDS = {
+    False: ("Creative TNT", "nv4_creative_tnt", "nv4/creative-tnt-agp.rom",
+            "82d4a9ce45330baf5453a1be26ae9b97343921de25f06f4a76de50a0bf3e515b"),
+    True: ("ASUS TNT2 Ultra", "nv5_asus_v3800_ultra", "nv5/asus-v3800-ultra.rom",
+           "c8eea9f9d44d0a26583048685df7a3b6bfd85ca224643a38576d9fdd365321a0"),
+}
 STAGES = {
+    "^": "upper VRAM alias through RMA and BAR1",
+    "&": "class 42 surface offsets and PGRAPH readback",
+    "%": "independent secondary DDC bus line state",
     "P": "PCI identity",
     "R": "mapped option ROM",
     "I": "INT 10h text mode",
@@ -156,17 +164,19 @@ def main():
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
+    parser.add_argument("--nv5", action="store_true", help="Use the ASUS AGP-V3800 Ultra Deluxe")
     args = parser.parse_args()
+    name, device, rom_path, rom_hash = BOARDS[args.nv5]
     vbios = args.vbios.read_bytes()
-    if hashlib.sha256(vbios).hexdigest() != ROM_SHA256:
-        raise SystemExit("Unexpected Creative TNT ROM SHA-256")
+    if hashlib.sha256(vbios).hexdigest() != rom_hash:
+        raise SystemExit(f"Unexpected {name} ROM SHA-256")
 
     with tempfile.TemporaryDirectory(prefix="nv4-", dir="/tmp") as directory:
         root = Path(directory)
         roms = root / "roms"
         roms.mkdir()
         (roms / "machines").symlink_to(args.roms.resolve() / "machines", target_is_directory=True)
-        video_rom = roms / "video/nvidia/nv4/creative-tnt-agp.rom"
+        video_rom = roms / "video/nvidia" / rom_path
         video_rom.parent.mkdir(parents=True)
         video_rom.write_bytes(vbios)
         disk = root / "probe.img"
@@ -286,11 +296,13 @@ def main():
             defines = ["-DTEST_RAMIN=1"]
         elif args.ddc:
             defines = ["-DTEST_DDC=1"]
+        if args.nv5:
+            defines.append("-DTEST_NV5=1")
         subprocess.run(["nasm", *defines, "-f", "bin", str(Path(__file__).with_suffix(".asm")),
                         "-o", str(disk)], check=True)
         with disk.open("r+b") as image:
             image.truncate(63 * 16 * 16 * 512)
-        (root / "86box.cfg").write_text("""[General]
+        (root / "86box.cfg").write_text(f"""[General]
 confirm_exit = 0
 [Machine]
 machine = ax6bc
@@ -300,7 +312,7 @@ cpu_speed = 300000000
 cpu_use_dynarec = 1
 mem_size = 32768
 [Video]
-gfxcard = nv4_creative_tnt
+gfxcard = {device}
 [Hard disks]
 hdd_01_fn = probe.img
 hdd_01_ide_channel = 0:0
@@ -469,7 +481,7 @@ fdd_02_type = none
         elif args.m2mf_bind:
             print("PASS: class 39 binds and retires all three DMA-object methods")
         elif args.surface2d:
-            print("PASS: class 42 programs separate 2D pitches and the NV4 format")
+            print("PASS: class 42 programs 2D format, pitches and surface offsets")
         elif args.graph_context:
             print("PASS: PGRAPH requests a context switch and binds the pending RAMIN object")
         elif args.ramfc:
@@ -480,12 +492,14 @@ fdd_02_type = none
             print("PASS: PFIFO reports a software trap after the posted USER DMA PUT")
         elif args.fifo:
             print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
+        elif args.ramin and args.nv5:
+            print("PASS: PRAMIN aliases the top of VRAM and RMA matches BAR1 above 16 MiB")
         elif args.ramin:
             print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
         elif args.ddc:
             print("PASS: BAR0 CRTC byte writes and DDC line readback")
         else:
-            print("PASS: Creative TNT PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
+            print(f"PASS: {name} PCI identity, mapped ROM, INT 10h, VBE 640x480x8 and VRAM readback")
 
 
 if __name__ == "__main__":
