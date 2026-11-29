@@ -92,6 +92,21 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
     gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
 
+/* What a pixel's combine units read. */
+typedef struct gfx3d_inputs_t {
+    uint32_t     iterated;                     /* ARGB8888 */
+    uint32_t     texel[GFX3D_MAX_TEXTURES];    /* of each stage that samples */
+    unsigned int level[GFX3D_MAX_TEXTURES];    /* the level each sampled */
+    unsigned int fraction[GFX3D_MAX_TEXTURES]; /* of a level its level of detail lies beyond that, 0 to 255 */
+    uint32_t     depth;                        /* the iterated depth in 16 bits, beyond them when it is */
+} gfx3d_inputs_t;
+
+/* The combiner a state draws with: its own, or the one its texture function stands for. */
+extern void gfx3d_combiner_of(const gfx3d_state_t *st, gfx3d_combiner_t *c);
+
+/* A pixel's colour from its inputs, through the first stages texture stages and the colour unit. */
+extern uint32_t gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
+
 /* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
 extern int gfx3d_format_has_alpha(gfx3d_format_t format);
 

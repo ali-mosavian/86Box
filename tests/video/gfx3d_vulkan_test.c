@@ -429,6 +429,9 @@ main(void)
         st.texel_alpha_mask   = GFX3D_TEXEL_ALPHA_CUT;
         check(gpu, "texture mip nearest alpha mask", &st, NULL, 1);
 
+        st.texture[0].mip_filter = GFX3D_MIP_FLOOR;
+        check(gpu, "texture mip floor alpha mask", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);

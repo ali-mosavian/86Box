@@ -86,6 +86,7 @@ VK_SAME(SH_FILTER_NEAREST, GFX3D_FILTER_NEAREST);
 VK_SAME(SH_FILTER_DISCARD, GFX3D_FILTER_DISCARD);
 VK_SAME(SH_MIP_NONE, GFX3D_MIP_NONE);
 VK_SAME(SH_MIP_NEAREST, GFX3D_MIP_NEAREST);
+VK_SAME(SH_MIP_FLOOR, GFX3D_MIP_FLOOR);
 VK_SAME(SH_WRAP_MIRROR, GFX3D_WRAP_MIRROR);
 VK_SAME(SH_WRAP_CLAMP, GFX3D_WRAP_CLAMP);
 VK_SAME(SH_CMP_NEVER, GFX3D_CMP_NEVER);
@@ -2056,7 +2057,7 @@ begin(vulkan_t *v, const gfx3d_state_t *st)
     clip.bottom = st->clip_bottom;
     if (rect_empty(&clip))
         return PATH_NOTHING;
-    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || (st->textures > 1))
+    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || (st->textures > 1) || st->combine)
         return PATH_CPU;
 
     /* a draw that reads what it writes, or writes colour and depth to the same bytes, only works pixel by pixel */

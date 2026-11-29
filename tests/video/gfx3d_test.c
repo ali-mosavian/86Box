@@ -18,6 +18,7 @@
 #include <string.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
+#include "gfx3d_internal.h"
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -219,6 +220,123 @@ test_renderer_falls_back_to_software(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* The texture functions as the pipeline had them before the combiner, for the presets to match. */
+static uint32_t
+mul8(uint32_t a, uint32_t b)
+{
+    return (a * b + 127) / 255;
+}
+
+static uint32_t
+function_alpha(gfx3d_tex_func_t fn, uint32_t ta, uint32_t da, int has_alpha)
+{
+    switch (fn) {
+        case GFX3D_TEX_REPLACE:
+            return ta;
+        case GFX3D_TEX_DECAL:
+        case GFX3D_TEX_DECAL_ALPHA:
+            return da;
+        case GFX3D_TEX_MODULATE:
+            return has_alpha ? ta : da;
+        default:
+            return mul8(ta, da);
+    }
+}
+
+static uint32_t
+texture_function(gfx3d_tex_func_t fn, uint32_t tex, uint32_t diffuse, int has_alpha)
+{
+    const uint32_t ta  = tex >> 24;
+    uint32_t       out = function_alpha(fn, ta, diffuse >> 24, has_alpha) << 24;
+
+    for (unsigned int sh = 0; sh < 24; sh += 8) {
+        const uint32_t tc = (tex >> sh) & 0xff;
+        const uint32_t dc = (diffuse >> sh) & 0xff;
+        uint32_t       c  = mul8(tc, dc);
+
+        if ((fn == GFX3D_TEX_REPLACE) || (fn == GFX3D_TEX_DECAL))
+            c = tc;
+        else if (fn == GFX3D_TEX_DECAL_ALPHA)
+            c = (dc * (255 - ta) + tc * ta + 127) / 255;
+        else if (fn == GFX3D_TEX_ADD)
+            c = (tc + dc > 255) ? 255 : (tc + dc);
+        out |= c << sh;
+    }
+    return out;
+}
+
+/* The combiner a texture function stands for makes what the function did. */
+static void
+test_presets_match_texture_functions(void)
+{
+    gfx3d_state_t    st;
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+    int              wrong = 0;
+
+    memset(&in, 0, sizeof(in));
+    for (int fn = GFX3D_TEX_REPLACE; fn <= GFX3D_TEX_ADD; fn++)
+        for (int has_alpha = 0; has_alpha < 2; has_alpha++) {
+            gfx3d_state_reset(&st);
+            st.textures          = 1;
+            st.texture_function  = (gfx3d_tex_func_t) fn;
+            st.texture[0].format = has_alpha ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
+            gfx3d_combiner_of(&st, &c);
+            /* every texel channel against every iterated one, the alphas apart from them */
+            for (uint32_t t = 0; t < 256; t++)
+                for (uint32_t d = 0; d < 256; d++) {
+                    const uint32_t ta = (t * 37 + d * 11) & 0xff;
+                    const uint32_t da = (t * 13 + d * 29) & 0xff;
+
+                    in.texel[0] = (ta << 24) | (t << 16) | ((255 - t) << 8) | (t ^ 0x5a);
+                    in.iterated = (da << 24) | (d << 16) | (d << 8) | (255 - d);
+                    wrong += gfx3d_combine_pixel(&c, 1, &in) != texture_function((gfx3d_tex_func_t) fn, in.texel[0], in.iterated, has_alpha);
+                }
+        }
+    CHECK(wrong == 0);
+}
+
+/* Voodoo-style units: the shifting product of a negative difference, an inverted output, a factor that flips at odd
+   levels, and stage 1's output feeding stage 0. */
+static void
+test_combine_units(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.product = GFX3D_PRODUCT_SHIFT;
+    /* stage 1 passes its texel on: 0 * 1 + local */
+    c.stage[1].rgb.add   = GFX3D_ADD_LOCAL;
+    c.stage[1].rgb.local = GFX3D_SOURCE_TEXEL;
+    c.stage[1].alpha     = c.stage[1].rgb;
+    /* stage 0 blends towards it by the level of detail fraction, the other way at odd levels */
+    c.stage[0].rgb.other     = GFX3D_SOURCE_NEXT_STAGE;
+    c.stage[0].rgb.local     = GFX3D_SOURCE_TEXEL;
+    c.stage[0].rgb.sub_local = 1;
+    c.stage[0].rgb.factor    = GFX3D_FACTOR_LOD_FRACTION;
+    c.stage[0].rgb.add       = GFX3D_ADD_LOCAL;
+    c.stage[0].alpha         = c.stage[0].rgb;
+    c.stage[0].flip          = GFX3D_FLIP_ODD;
+    /* the colour unit passes the texture on, its alpha inverted */
+    c.color.rgb.other     = GFX3D_SOURCE_TEXTURE;
+    c.color.rgb.one_minus = 1;
+    c.color.alpha         = c.color.rgb;
+    c.color.alpha.invert  = 1;
+
+    in.texel[1]    = 0x40102030;
+    in.texel[0]    = 0xc0f0e0d0;
+    in.fraction[0] = 0x40;
+    /* (16 - 240) * 65 >> 8 = -57 (floor), + 240 = 183 */
+    CHECK(((gfx3d_combine_pixel(&c, 2, &in) >> 16) & 0xff) == 183);
+    /* alpha: (64 - 192) * 65 >> 8 = -33, + 192 = 159, inverted 96 */
+    CHECK((gfx3d_combine_pixel(&c, 2, &in) >> 24) == 96);
+    /* at an odd level the factor is 255 - 64: (16 - 240) * 192 >> 8 = -168, + 240 = 72 */
+    in.level[0] = 1;
+    CHECK(((gfx3d_combine_pixel(&c, 2, &in) >> 16) & 0xff) == 72);
+}
+
 /* Blocks never overlap, and releasing them all gives back the whole square. */
 static void
 test_atlas_packs_and_merges(void)
@@ -267,6 +385,8 @@ main(void)
     test_tiled_buffer();
     test_renderer_falls_back_to_software();
     test_atlas_packs_and_merges();
+    test_presets_match_texture_functions();
+    test_combine_units();
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
