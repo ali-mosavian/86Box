@@ -31,7 +31,7 @@ static const struct {
 } backends[GFX3D_BACKEND_COUNT] = {
     [GFX3D_BACKEND_SOFTWARE] = { "software", &gfx3d_software_ops },
     [GFX3D_BACKEND_OPENGL]   = { "opengl",   NULL                },
-    [GFX3D_BACKEND_VULKAN]   = { "vulkan",   NULL                }
+    [GFX3D_BACKEND_VULKAN]   = { "vulkan",   GFX3D_VULKAN_OPS    }
 };
 
 gfx3d_renderer_t *

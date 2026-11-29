@@ -1,0 +1,1793 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the Vulkan backend.
+ *
+ *          Video memory is authoritative at creation and after each
+ *          synchronize. Draws go to GPU copies of the clip region of
+ *          their colour target and of their depth region, uploaded on
+ *          first use. A synchronize writes back what was drawn and keeps
+ *          the copies; a later draw compares video memory with a snapshot
+ *          and uploads the rows that changed. The fragment shader follows
+ *          gfx3d_shade_span in integer arithmetic.
+ *
+ *          A second colour attachment records which bytes of each pixel
+ *          a draw wrote, so that write-back keeps what the write mask
+ *          left. Without blending the shader rounds its colour to the
+ *          target format, so the copy holds what video memory will; a
+ *          copy that was blended into is dropped at write-back instead,
+ *          and uploaded anew from video memory by its next draw.
+ *
+ *          Approximate: blending is fixed function at 8 bits a channel,
+ *          dithering comes before the blend, and 32-bit depth keeps 24
+ *          bits. Textured draws, and draws that read what they write, go
+ *          to the software rasterizer.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define HAVE_STDARG_H
+#include <86box/86box.h>
+#include "gfx3d_internal.h"
+#include "gfx3d_shader.h"
+#include "gfx3d_vk.h"
+#include "gfx3d_vk_spv.h"
+
+#define VK_MAX_SURFACES     32
+#define VK_MAX_PIPELINES    64
+#define VK_MAX_FRAMEBUFFERS 64
+#define VK_VERTEX_FLOATS    18 /* x y z w, r g b a, specular r g b, fog, s t, texture */
+#define VK_BATCH_FLOATS     (3 * 8192 * VK_VERTEX_FLOATS)
+#define VK_VERTEX_RING      ((VkDeviceSize) 8 << 20)
+#define VK_UNIFORM_RING     ((VkDeviceSize) 1 << 20)
+#define VK_STAGING_RING     ((VkDeviceSize) 32 << 20)
+#define VK_COLOR_FORMAT     VK_FORMAT_R8G8B8A8_UNORM
+#define VK_DEPTH_FORMAT     VK_FORMAT_D32_SFLOAT
+#define VK_TEXTURE_FORMAT   VK_FORMAT_R16G16B16A16_UINT
+
+/* The shaders take the codes of gfx3d.h. */
+#define VK_SAME(a, b) _Static_assert((int) (a) == (int) (b), #a " must equal " #b)
+VK_SAME(SH_FN_REPLACE, GFX3D_TEX_REPLACE);
+VK_SAME(SH_FN_MODULATE, GFX3D_TEX_MODULATE);
+VK_SAME(SH_FN_DECAL, GFX3D_TEX_DECAL);
+VK_SAME(SH_FN_DECAL_ALPHA, GFX3D_TEX_DECAL_ALPHA);
+VK_SAME(SH_FN_ADD, GFX3D_TEX_ADD);
+VK_SAME(SH_MASK_CUT, GFX3D_TEXEL_ALPHA_CUT);
+VK_SAME(SH_MASK_EDGE, GFX3D_TEXEL_ALPHA_EDGE);
+VK_SAME(SH_MASK_MSB, GFX3D_TEXEL_ALPHA_MSB);
+VK_SAME(SH_ALPHA_TEXEL, GFX3D_ALPHA_TEXEL);
+VK_SAME(SH_ALPHA_DIFFUSE, GFX3D_ALPHA_DIFFUSE);
+VK_SAME(SH_FILTER_NEAREST, GFX3D_FILTER_NEAREST);
+VK_SAME(SH_FILTER_DISCARD, GFX3D_FILTER_DISCARD);
+VK_SAME(SH_MIP_NONE, GFX3D_MIP_NONE);
+VK_SAME(SH_MIP_NEAREST, GFX3D_MIP_NEAREST);
+VK_SAME(SH_WRAP_MIRROR, GFX3D_WRAP_MIRROR);
+VK_SAME(SH_WRAP_CLAMP, GFX3D_WRAP_CLAMP);
+VK_SAME(SH_CMP_NEVER, GFX3D_CMP_NEVER);
+VK_SAME(SH_CMP_LESS, GFX3D_CMP_LESS);
+VK_SAME(SH_CMP_EQUAL, GFX3D_CMP_EQUAL);
+VK_SAME(SH_CMP_LESS_EQUAL, GFX3D_CMP_LESS_EQUAL);
+VK_SAME(SH_CMP_GREATER, GFX3D_CMP_GREATER);
+VK_SAME(SH_CMP_NOT_EQUAL, GFX3D_CMP_NOT_EQUAL);
+VK_SAME(SH_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER_EQUAL);
+
+typedef struct rect_t {
+    int left, top, right, bottom; /* right and bottom exclusive */
+} rect_t;
+
+/* Bytes [begin, end) of memory; addresses may lie beyond it. */
+typedef struct span_t {
+    uint64_t begin, end;
+} span_t;
+
+/* A GPU copy of part of a colour target or a depth buffer. */
+typedef struct surface_t {
+    int              in_use;
+    int              is_depth;
+    uint32_t         offset, pitch;
+    unsigned int     bytes;  /* per pixel */
+    gfx3d_format_t   format; /* colour */
+    unsigned int     bits;   /* depth */
+    rect_t           valid;  /* region the copy holds; empty when video memory holds the only copy */
+    int              width, height;
+    int              dirty;      /* drawn since video memory last matched */
+    int              blended;    /* blended into since the upload: the copy holds what memory will not */
+    uint32_t         write_mask; /* every colour write mask drawn with since the upload */
+    unsigned int     used;       /* epoch of the last use */
+    unsigned int     checked;    /* epoch at which video memory matched the snapshot */
+    uint8_t         *snapshot;   /* video memory under valid, row after row, when it last matched */
+    size_t           snapshot_size;
+    gfx3d_vk_image_t image;
+    gfx3d_vk_image_t written; /* colour: r g b a set where byte 0 1 2 3 of the pixel was written */
+} surface_t;
+
+typedef struct framebuffer_t {
+    const surface_t *color;
+    const surface_t *depth; /* NULL: none */
+    VkFramebuffer    framebuffer;
+} framebuffer_t;
+
+/* Fixed-function state a pipeline bakes in. */
+typedef struct pipeline_key_t {
+    uint8_t has_depth, depth_test, depth_func, depth_write;
+    uint8_t blend, src_color, dst_color, src_alpha, dst_alpha;
+    uint8_t color_mask, written_mask;
+} pipeline_key_t;
+
+typedef struct pipeline_t {
+    pipeline_key_t key;
+    VkPipeline     pipeline;
+} pipeline_t;
+
+/* The Draw block of gfx3d_draw.glsl, std140. */
+typedef struct vk_draw_t {
+    int32_t target_bits[4];
+    int32_t dither_bits[4];
+    int32_t fog_color[4];
+    int32_t sampling[4];
+    float   size[2];
+    int32_t target_mix, gouraud, textured, function, alpha_mask, diffuse_texel, mip, derive_lod, fixed_lod;
+    float   lod, lod_bias;
+    int32_t specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    float   depth_scale, depth_unit;
+    int32_t depth_max;
+} vk_draw_t;
+
+/* How the GPU writes the destination's alpha: the alpha blend factors and the shader's alpha. */
+typedef struct alpha_write_t {
+    VkBlendFactor src, dst;
+    int           shader;
+} alpha_write_t;
+
+typedef struct setup_t {
+    surface_t *color;
+    surface_t *depth;
+    rect_t     clip;
+} setup_t;
+
+typedef struct vulkan_t {
+    gfx3d_memory_t mem;
+    gfx3d_vk_t     vk;
+    int            max_size;
+
+    VkRenderPass          pass[2]; /* without and with depth */
+    VkDescriptorSetLayout set_layout;
+    VkPipelineLayout      layout;
+    VkDescriptorPool      descriptors;
+    VkDescriptorSet       set;
+    VkShaderModule        vert, frag;
+    VkSampler             sampler;
+    gfx3d_vk_image_t      no_texture;
+    pipeline_t            pipelines[VK_MAX_PIPELINES];
+    int                   npipelines;
+    framebuffer_t         framebuffers[VK_MAX_FRAMEBUFFERS];
+    int                   nframebuffers;
+
+    VkCommandBuffer      cmd;
+    VkFence              fence;
+    int                  recording;
+    const framebuffer_t *in_pass; /* the render pass begun on it, or NULL */
+
+    gfx3d_vk_buffer_t vertices, uniforms, staging, readback;
+    VkDeviceSize      vertices_used, uniforms_used, staging_used;
+    VkDeviceSize      uniform_align;
+
+    surface_t surfaces[VK_MAX_SURFACES];
+
+    unsigned int  epoch; /* advances whenever video memory may change */
+    int           live;  /* the GPU holds copies of video memory */
+    int           batch; /* batch_state and setup describe the vertices */
+    gfx3d_state_t batch_state;
+    setup_t       setup;
+    float        *batch_vertices;
+    size_t        batch_floats;
+
+    gfx3d_transfers_t transfers;
+} vulkan_t;
+
+/* ---- Rectangles and spans ---- */
+
+static int
+rect_empty(const rect_t *r)
+{
+    return (r->right <= r->left) || (r->bottom <= r->top);
+}
+
+static int
+rect_contains(const rect_t *a, const rect_t *b)
+{
+    return (b->left >= a->left) && (b->top >= a->top) && (b->right <= a->right) && (b->bottom <= a->bottom);
+}
+
+static rect_t
+rect_union(const rect_t *a, const rect_t *b)
+{
+    rect_t u;
+
+    u.left   = (a->left < b->left) ? a->left : b->left;
+    u.top    = (a->top < b->top) ? a->top : b->top;
+    u.right  = (a->right > b->right) ? a->right : b->right;
+    u.bottom = (a->bottom > b->bottom) ? a->bottom : b->bottom;
+    return u;
+}
+
+static int
+span_overlaps(const span_t *a, const span_t *b)
+{
+    return (a->begin < b->end) && (b->begin < a->end);
+}
+
+/* Bytes the rows of a rectangle cover in a buffer of that layout. */
+static span_t
+span_of(uint32_t offset, uint32_t pitch, unsigned int bytes, const rect_t *r)
+{
+    span_t s = { 0, 0 };
+
+    if (rect_empty(r))
+        return s;
+    s.begin = offset + (uint64_t) r->top * pitch + (uint64_t) r->left * bytes;
+    s.end   = offset + (uint64_t) (r->bottom - 1) * pitch + (uint64_t) r->right * bytes;
+    return s;
+}
+
+static span_t
+surface_span(const surface_t *s, const rect_t *r)
+{
+    return span_of(s->offset, s->pitch, s->bytes, r);
+}
+
+static int
+next_pow2(int v)
+{
+    int p = 1;
+
+    while (p < v)
+        p <<= 1;
+    return p;
+}
+
+/* ---- Formats ---- */
+
+/* How a colour target format keeps colour, as gfx3d_unpack_color(gfx3d_pack_color(c)) sees it: red, green, blue
+   and alpha widths, 0 for a channel that reads as 255. */
+static int
+target_layout(gfx3d_format_t format, int bits[4])
+{
+    static const struct {
+        gfx3d_format_t format;
+        int            mix;
+        int            bits[4];
+    } layouts[] = {
+        { GFX3D_FMT_RGB332,   SH_MIX_CHANNELS,  { 3, 3, 2, 0 } },
+        { GFX3D_FMT_ARGB1555, SH_MIX_CHANNELS,  { 5, 5, 5, 1 } },
+        { GFX3D_FMT_XRGB1555, SH_MIX_CHANNELS,  { 5, 5, 5, 0 } },
+        { GFX3D_FMT_RGB565,   SH_MIX_CHANNELS,  { 5, 6, 5, 0 } },
+        { GFX3D_FMT_ARGB4444, SH_MIX_CHANNELS,  { 4, 4, 4, 4 } },
+        { GFX3D_FMT_RGB888,   SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
+        { GFX3D_FMT_XRGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 0 } },
+        { GFX3D_FMT_ARGB8888, SH_MIX_CHANNELS,  { 8, 8, 8, 8 } },
+        { GFX3D_FMT_AI44,     SH_MIX_INTENSITY, { 4, 4, 4, 4 } },
+        { GFX3D_FMT_A8,       SH_MIX_CHANNELS,  { 0, 0, 0, 8 } },
+        { GFX3D_FMT_Y8,       SH_MIX_LUMA,      { 8, 8, 8, 0 } }
+    };
+
+    for (size_t i = 0; i < (sizeof(layouts) / sizeof(layouts[0])); i++)
+        if (layouts[i].format == format) {
+            memcpy(bits, layouts[i].bits, sizeof(layouts[i].bits));
+            return layouts[i].mix;
+        }
+    memset(bits, 0, 4 * sizeof(int)); /* CI8 packs every colour to 0 */
+    return SH_MIX_CHANNELS;
+}
+
+/* Packed bits that channel i (red, green, blue, alpha) of a target ends up in. */
+static uint32_t
+packed_bits(gfx3d_format_t format, int mix, unsigned int i)
+{
+    static const uint32_t channel[4] = { 0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000 };
+    uint32_t              source     = channel[i];
+
+    if ((i < 3) && (mix == SH_MIX_LUMA))
+        source = 0x00ffffff;
+    else if ((i < 3) && (mix == SH_MIX_INTENSITY))
+        source = channel[0];
+    return gfx3d_pack_color(format, source);
+}
+
+/* Depth as the GPU holds it: z * 2^-bits, exact up to 24 bits. */
+static float
+to_depth(uint32_t z, unsigned int bits)
+{
+    return (float) ldexp((double) z, -(int) bits);
+}
+
+static uint32_t
+from_depth(float d, unsigned int bits, uint32_t zmax)
+{
+    const double z = floor(ldexp((double) d, (int) bits) + 0.5);
+
+    return (z <= 0.0) ? 0 : ((z >= (double) zmax) ? zmax : (uint32_t) z);
+}
+
+static uint32_t
+depth_max(unsigned int bits)
+{
+    return (bits >= 32) ? 0xffffffff : ((1u << bits) - 1);
+}
+
+static VkCompareOp
+vk_compare(gfx3d_compare_t func)
+{
+    switch (func) {
+        case GFX3D_CMP_NEVER:
+            return VK_COMPARE_OP_NEVER;
+        case GFX3D_CMP_LESS:
+            return VK_COMPARE_OP_LESS;
+        case GFX3D_CMP_EQUAL:
+            return VK_COMPARE_OP_EQUAL;
+        case GFX3D_CMP_LESS_EQUAL:
+            return VK_COMPARE_OP_LESS_OR_EQUAL;
+        case GFX3D_CMP_GREATER:
+            return VK_COMPARE_OP_GREATER;
+        case GFX3D_CMP_NOT_EQUAL:
+            return VK_COMPARE_OP_NOT_EQUAL;
+        case GFX3D_CMP_GREATER_EQUAL:
+            return VK_COMPARE_OP_GREATER_OR_EQUAL;
+        default:
+            return VK_COMPARE_OP_ALWAYS;
+    }
+}
+
+static VkBlendFactor
+vk_blend_factor(gfx3d_blend_t f)
+{
+    switch (f) {
+        case GFX3D_BLEND_ZERO:
+            return VK_BLEND_FACTOR_ZERO;
+        case GFX3D_BLEND_SRC_COLOR:
+            return VK_BLEND_FACTOR_SRC_COLOR;
+        case GFX3D_BLEND_INV_SRC_COLOR:
+            return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+        case GFX3D_BLEND_SRC_ALPHA:
+            return VK_BLEND_FACTOR_SRC_ALPHA;
+        case GFX3D_BLEND_INV_SRC_ALPHA:
+            return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        case GFX3D_BLEND_DST_ALPHA:
+            return VK_BLEND_FACTOR_DST_ALPHA;
+        case GFX3D_BLEND_INV_DST_ALPHA:
+            return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+        case GFX3D_BLEND_DST_COLOR:
+            return VK_BLEND_FACTOR_DST_COLOR;
+        case GFX3D_BLEND_INV_DST_COLOR:
+            return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+        case GFX3D_BLEND_SRC_ALPHA_SATURATE:
+            return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+        default:
+            return VK_BLEND_FACTOR_ONE;
+    }
+}
+
+static int
+uses_source_alpha(gfx3d_blend_t f)
+{
+    return (f == GFX3D_BLEND_SRC_ALPHA) || (f == GFX3D_BLEND_INV_SRC_ALPHA) || (f == GFX3D_BLEND_SRC_ALPHA_SATURATE);
+}
+
+/* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend
+   still needs. */
+static int
+alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
+{
+    const int needed = st->blend && (uses_source_alpha(st->blend_src) || uses_source_alpha(st->blend_dst));
+
+    w->src    = VK_BLEND_FACTOR_ONE;
+    w->dst    = VK_BLEND_FACTOR_ZERO;
+    w->shader = SH_ALPHA_OUT_KEEP;
+    switch (st->dest_alpha) {
+        case GFX3D_DEST_ALPHA_RESULT:
+            if (st->blend) {
+                w->src = vk_blend_factor(st->blend_src);
+                w->dst = vk_blend_factor(st->blend_dst);
+            }
+            return 1;
+        case GFX3D_DEST_ALPHA_ZERO:
+            w->src = VK_BLEND_FACTOR_ZERO;
+            return 1;
+        case GFX3D_DEST_ALPHA_DST:
+            w->src = VK_BLEND_FACTOR_ZERO;
+            w->dst = VK_BLEND_FACTOR_ONE;
+            return 1;
+        case GFX3D_DEST_ALPHA_ONE:
+            w->shader = SH_ALPHA_OUT_ONE;
+            return !needed;
+        case GFX3D_DEST_ALPHA_INV_SRC:
+            w->shader = SH_ALPHA_OUT_INVERT;
+            return !needed;
+        case GFX3D_DEST_ALPHA_INV_DST:
+            w->shader = SH_ALPHA_OUT_ONE;
+            w->src    = VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+            return !needed;
+        default: /* the alpha going into the blend */
+            return 1;
+    }
+}
+
+/* ---- Commands ---- */
+
+static int
+record(vulkan_t *v)
+{
+    VkCommandBufferBeginInfo info;
+
+    if (v->recording)
+        return 1;
+    memset(&info, 0, sizeof(info));
+    info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (v->vk.BeginCommandBuffer(v->cmd, &info) != VK_SUCCESS)
+        return 0;
+    v->recording = 1;
+    return 1;
+}
+
+static void
+end_pass(vulkan_t *v)
+{
+    if (v->in_pass) {
+        v->vk.CmdEndRenderPass(v->cmd);
+        v->in_pass = NULL;
+    }
+}
+
+/* Runs what was recorded and waits for it; the rings are free afterwards. */
+static void
+submit(vulkan_t *v)
+{
+    VkSubmitInfo info;
+
+    if (!v->recording)
+        return;
+    end_pass(v);
+    v->vk.EndCommandBuffer(v->cmd);
+    memset(&info, 0, sizeof(info));
+    info.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    info.commandBufferCount = 1;
+    info.pCommandBuffers    = &v->cmd;
+    if (v->vk.QueueSubmit(v->vk.queue, 1, &info, v->fence) == VK_SUCCESS) {
+        v->vk.WaitForFences(v->vk.device, 1, &v->fence, VK_TRUE, UINT64_MAX);
+        v->vk.ResetFences(v->vk.device, 1, &v->fence);
+    }
+    v->vk.ResetCommandBuffer(v->cmd, 0);
+    v->recording     = 0;
+    v->vertices_used = 0;
+    v->uniforms_used = 0;
+    v->staging_used  = 0;
+}
+
+static inline VkDeviceSize
+ring_align(VkDeviceSize used, VkDeviceSize align)
+{
+    return (used + align - 1) & ~(align - 1);
+}
+
+static inline int
+ring_fits(const gfx3d_vk_buffer_t *ring, VkDeviceSize used, VkDeviceSize size, VkDeviceSize align)
+{
+    return (ring_align(used, align) + size) <= ring->size;
+}
+
+/* Bytes in a host-visible ring the caller made room in. */
+static inline VkDeviceSize
+ring_take(VkDeviceSize *used, VkDeviceSize size, VkDeviceSize align)
+{
+    const VkDeviceSize at = ring_align(*used, align);
+
+    *used = at + size;
+    return at;
+}
+
+static void
+barrier(vulkan_t *v, VkImage image, VkImageAspectFlags aspect, VkImageLayout from, VkImageLayout to)
+{
+    VkImageMemoryBarrier b;
+
+    memset(&b, 0, sizeof(b));
+    b.sType                       = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    b.srcAccessMask               = VK_ACCESS_MEMORY_WRITE_BIT;
+    b.dstAccessMask               = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    b.oldLayout                   = from;
+    b.newLayout                   = to;
+    b.srcQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+    b.dstQueueFamilyIndex         = VK_QUEUE_FAMILY_IGNORED;
+    b.image                       = image;
+    b.subresourceRange.aspectMask = aspect;
+    b.subresourceRange.levelCount = 1;
+    b.subresourceRange.layerCount = 1;
+    v->vk.CmdPipelineBarrier(v->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL,
+                             1, &b);
+}
+
+static VkImageLayout
+attachment_layout(const surface_t *s)
+{
+    return s->is_depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+}
+
+static VkImageAspectFlags
+surface_aspect(const surface_t *s)
+{
+    return s->is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+}
+
+/* ---- GPU copies of video memory ---- */
+
+/* Calls row(v, s, y, bytes, count, priv) for each row of r with the part of it inside the memory. */
+typedef void (*row_t)(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv);
+
+static void
+for_each_row(vulkan_t *v, surface_t *s, const rect_t *r, row_t row, void *priv)
+{
+    for (int y = r->top; y < r->bottom; y++) {
+        const uint64_t begin = s->offset + (uint64_t) y * s->pitch + (uint64_t) r->left * s->bytes;
+        uint64_t       end   = begin + (uint64_t) (r->right - r->left) * s->bytes;
+
+        if (end > v->mem.size)
+            end = v->mem.size;
+        if (begin < end)
+            row(v, s, y, v->mem.base + begin, (size_t) (end - begin), priv);
+    }
+}
+
+static void
+snap_row(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv)
+{
+    const size_t row_bytes = (size_t) (s->valid.right - s->valid.left) * s->bytes;
+
+    (void) v;
+    (void) priv;
+    memcpy(s->snapshot + (size_t) (y - s->valid.top) * row_bytes, bytes, count);
+}
+
+/* Keeps what video memory holds under the copy, to find what changes behind it. */
+static void
+snap(vulkan_t *v, surface_t *s)
+{
+    const size_t size = (size_t) (s->valid.right - s->valid.left) * s->bytes * (size_t) (s->valid.bottom - s->valid.top);
+
+    if (size > s->snapshot_size) {
+        free(s->snapshot);
+        s->snapshot      = (uint8_t *) malloc(size);
+        s->snapshot_size = s->snapshot ? size : 0;
+    }
+    if (s->snapshot)
+        for_each_row(v, s, &s->valid, snap_row, NULL);
+}
+
+static void
+changed_row(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv)
+{
+    rect_t      *r         = (rect_t *) priv;
+    const size_t row_bytes = (size_t) (s->valid.right - s->valid.left) * s->bytes;
+
+    (void) v;
+    if (!memcmp(s->snapshot + (size_t) (y - s->valid.top) * row_bytes, bytes, count))
+        return;
+    if (rect_empty(r)) {
+        r->top  = y;
+        r->left = s->valid.left;
+    }
+    r->right  = s->valid.right;
+    r->bottom = y + 1;
+}
+
+/* Rows of the copy whose video memory differs from the snapshot; empty when none does. */
+static rect_t
+changed(vulkan_t *v, surface_t *s)
+{
+    rect_t r = { 0, 0, 0, 0 };
+
+    if (s->snapshot)
+        for_each_row(v, s, &s->valid, changed_row, &r);
+    else
+        r = s->valid;
+    return r;
+}
+
+/* Video memory under r as the copy holds it: RGBA8 colour or float depth. */
+static void
+stage_pixels(vulkan_t *v, const surface_t *s, const rect_t *r, uint8_t *out)
+{
+    const uint32_t zmax = depth_max(s->bits);
+
+    for (int y = r->top; y < r->bottom; y++)
+        for (int x = r->left; x < r->right; x++, out += 4) {
+            const uint32_t p = gfx3d_read_mem(&v->mem, s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes, s->bytes);
+            uint32_t       c;
+            float          d;
+
+            if (s->is_depth) {
+                d = to_depth(p & zmax, s->bits);
+                memcpy(out, &d, sizeof(d));
+                continue;
+            }
+            c      = gfx3d_unpack_color(s->format, p, NULL);
+            out[0] = (uint8_t) (c >> 16);
+            out[1] = (uint8_t) (c >> 8);
+            out[2] = (uint8_t) c;
+            out[3] = (uint8_t) (c >> 24);
+        }
+}
+
+static VkBufferImageCopy
+copy_region(const rect_t *r, VkDeviceSize offset, VkImageAspectFlags aspect)
+{
+    VkBufferImageCopy region;
+
+    memset(&region, 0, sizeof(region));
+    region.bufferOffset                = offset;
+    region.imageSubresource.aspectMask = aspect;
+    region.imageSubresource.layerCount = 1;
+    region.imageOffset.x               = r->left;
+    region.imageOffset.y               = r->top;
+    region.imageExtent.width           = (uint32_t) (r->right - r->left);
+    region.imageExtent.height          = (uint32_t) (r->bottom - r->top);
+    region.imageExtent.depth           = 1;
+    return region;
+}
+
+/* Copies video memory under r into the copy. */
+static void
+upload(vulkan_t *v, surface_t *s, const rect_t *r)
+{
+    const VkDeviceSize size = (VkDeviceSize) (r->right - r->left) * (VkDeviceSize) (r->bottom - r->top) * 4;
+    VkDeviceSize       at;
+    VkBufferImageCopy  region;
+
+    if (rect_empty(r) || (size > v->staging.size))
+        return;
+    if (!ring_fits(&v->staging, v->staging_used, size, 16))
+        submit(v);
+    if (!record(v))
+        return;
+    end_pass(v);
+    at = ring_take(&v->staging_used, size, 16);
+    stage_pixels(v, s, r, (uint8_t *) v->staging.mapped + at);
+    region = copy_region(r, at, surface_aspect(s));
+    barrier(v, s->image.image, surface_aspect(s), attachment_layout(s), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    v->vk.CmdCopyBufferToImage(v->cmd, v->staging.buffer, s->image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    barrier(v, s->image.image, surface_aspect(s), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, attachment_layout(s));
+    v->transfers.uploaded += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top) * s->bytes;
+}
+
+static void
+clear_written(vulkan_t *v, surface_t *s)
+{
+    static const VkClearColorValue zero = {
+        { 0.0f, 0.0f, 0.0f, 0.0f }
+    };
+    VkImageSubresourceRange range;
+
+    if (s->is_depth || !record(v))
+        return;
+    end_pass(v);
+    memset(&range, 0, sizeof(range));
+    range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    range.levelCount = 1;
+    range.layerCount = 1;
+    barrier(v, s->written.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    v->vk.CmdClearColorImage(v->cmd, s->written.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+    barrier(v, s->written.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+}
+
+static void
+forget_framebuffers(vulkan_t *v, const surface_t *s)
+{
+    for (int i = 0; i < v->nframebuffers;) {
+        if ((v->framebuffers[i].color == s) || (v->framebuffers[i].depth == s)) {
+            v->vk.DestroyFramebuffer(v->vk.device, v->framebuffers[i].framebuffer, NULL);
+            v->framebuffers[i] = v->framebuffers[--v->nframebuffers];
+        } else
+            i++;
+    }
+}
+
+static void
+free_images(vulkan_t *v, surface_t *s)
+{
+    forget_framebuffers(v, s);
+    gfx3d_vk_image_free(&v->vk, &s->image);
+    gfx3d_vk_image_free(&v->vk, &s->written);
+    s->width  = 0;
+    s->height = 0;
+}
+
+/* Makes the images hold at least r, with what they held lost. */
+static int
+allocate(vulkan_t *v, surface_t *s, const rect_t *r)
+{
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+        | (s->is_depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    int width;
+    int height;
+
+    if (s->image.image && (r->right <= s->width) && (r->bottom <= s->height))
+        return 1;
+    /* power-of-two sizes keep the mapping from pixels to clip coordinates exact */
+    width  = next_pow2((r->right > s->width) ? r->right : s->width);
+    height = next_pow2((r->bottom > s->height) ? r->bottom : s->height);
+    if ((width > v->max_size) || (height > v->max_size))
+        return 0;
+    if (s->image.image) {
+        submit(v); /* the old images may still be read */
+        free_images(v, s);
+    }
+    if (!gfx3d_vk_image(&v->vk, &s->image, s->is_depth ? VK_DEPTH_FORMAT : VK_COLOR_FORMAT, (uint32_t) width, (uint32_t) height, usage,
+                        s->is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT)
+        || (!s->is_depth && !gfx3d_vk_image(&v->vk, &s->written, VK_COLOR_FORMAT, (uint32_t) width, (uint32_t) height, usage, VK_IMAGE_ASPECT_COLOR_BIT))) {
+        free_images(v, s);
+        return 0;
+    }
+    s->width  = width;
+    s->height = height;
+    record(v);
+    end_pass(v);
+    barrier(v, s->image.image, surface_aspect(s), VK_IMAGE_LAYOUT_UNDEFINED, attachment_layout(s));
+    if (!s->is_depth)
+        barrier(v, s->written.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    return 1;
+}
+
+static void
+store_color(vulkan_t *v, surface_t *s, const uint8_t *color, const uint8_t *written)
+{
+    const uint32_t keep_mask = gfx3d_pack_color(s->format, 0xffffffff) & s->write_mask;
+
+    for (int y = s->valid.top; y < s->valid.bottom; y++)
+        for (int x = s->valid.left; x < s->valid.right; x++, color += 4, written += 4) {
+            const uint32_t addr = s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes;
+            const uint32_t argb = ((uint32_t) color[3] << 24) | ((uint32_t) color[0] << 16) | ((uint32_t) color[1] << 8) | color[2];
+            uint32_t       mask = 0;
+
+            for (unsigned int i = 0; i < 4; i++)
+                if (written[i] > 127)
+                    mask |= 0xffu << (8 * i);
+            mask &= keep_mask;
+            if (mask)
+                gfx3d_write_mem(&v->mem, addr, s->bytes, gfx3d_pack_color(s->format, argb), mask);
+        }
+}
+
+static void
+store_depth(vulkan_t *v, surface_t *s, const uint8_t *depth)
+{
+    const uint32_t zmax = depth_max(s->bits);
+
+    for (int y = s->valid.top; y < s->valid.bottom; y++)
+        for (int x = s->valid.left; x < s->valid.right; x++, depth += 4) {
+            float d;
+
+            memcpy(&d, depth, sizeof(d));
+            gfx3d_write_mem(&v->mem, s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes, s->bytes, from_depth(d, s->bits, zmax), zmax);
+        }
+}
+
+/* Bytes a read-back of the copy takes in the read-back buffer: the image, and for colour its written mask. */
+static VkDeviceSize
+readback_size(const surface_t *s)
+{
+    const VkDeviceSize pixels = (VkDeviceSize) (s->valid.right - s->valid.left) * (VkDeviceSize) (s->valid.bottom - s->valid.top);
+
+    return pixels * 4 * (s->is_depth ? 1 : 2);
+}
+
+static int
+reserve_readback(vulkan_t *v, VkDeviceSize size)
+{
+    if (v->readback.size >= size)
+        return 1;
+    gfx3d_vk_buffer_free(&v->vk, &v->readback);
+    return gfx3d_vk_buffer(&v->vk, &v->readback, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1);
+}
+
+static void
+copy_out(vulkan_t *v, surface_t *s, VkImage image, VkImageAspectFlags aspect, VkDeviceSize at)
+{
+    const VkBufferImageCopy region = copy_region(&s->valid, at, aspect);
+    const VkImageLayout     layout = attachment_layout(s);
+
+    barrier(v, image, aspect, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    v->vk.CmdCopyImageToBuffer(v->cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, v->readback.buffer, 1, &region);
+    barrier(v, image, aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout);
+}
+
+static void
+drop(surface_t *s)
+{
+    s->valid.left = s->valid.top = s->valid.right = s->valid.bottom = 0;
+    s->dirty                                                        = 0;
+    s->blended                                                      = 0;
+    s->write_mask                                                   = 0;
+}
+
+/* Whether a write-back over range, or over everything when it is NULL, takes the copy. */
+static int
+selected(const surface_t *s, const span_t *range)
+{
+    const span_t ss = surface_span(s, &s->valid);
+
+    return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
+}
+
+/* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
+   holds on to the copies that match it; the others are dropped. */
+static void
+write_back(vulkan_t *v, const span_t *range, int keep)
+{
+    VkDeviceSize at[VK_MAX_SURFACES];
+    surface_t   *picked[VK_MAX_SURFACES];
+    VkDeviceSize total = 0;
+    int          n     = 0;
+
+    for (int i = 0; i < VK_MAX_SURFACES; i++)
+        if (selected(&v->surfaces[i], range)) {
+            picked[n] = &v->surfaces[i];
+            at[n++]   = total;
+            total += readback_size(&v->surfaces[i]);
+        }
+    if (!n || !reserve_readback(v, total) || !record(v))
+        return;
+    end_pass(v);
+    for (int k = 0; k < n; k++) {
+        copy_out(v, picked[k], picked[k]->image.image, surface_aspect(picked[k]), at[k]);
+        if (!picked[k]->is_depth)
+            copy_out(v, picked[k], picked[k]->written.image, VK_IMAGE_ASPECT_COLOR_BIT, at[k] + readback_size(picked[k]) / 2);
+    }
+    submit(v);
+    for (int k = 0; k < n; k++) {
+        surface_t     *s = picked[k];
+        const uint8_t *p = (const uint8_t *) v->readback.mapped + at[k];
+
+        if (s->is_depth)
+            store_depth(v, s, p);
+        else
+            store_color(v, s, p, p + readback_size(s) / 2);
+        v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
+        s->dirty = 0;
+        v->epoch++; /* video memory changed */
+        if (!keep || s->blended)
+            drop(s);
+        else {
+            clear_written(v, s);
+            s->write_mask = 0;
+            snap(v, s);
+            s->checked = v->epoch;
+        }
+    }
+}
+
+/* True when the span overlaps a GPU copy other than self. */
+static int
+conflicts(const vulkan_t *v, const span_t *span, const surface_t *self)
+{
+    for (int i = 0; i < VK_MAX_SURFACES; i++) {
+        const surface_t *s  = &v->surfaces[i];
+        const span_t     ss = surface_span(s, &s->valid);
+
+        if (s->in_use && (s != self) && !rect_empty(&s->valid) && span_overlaps(&ss, span))
+            return 1;
+    }
+    return 0;
+}
+
+static int
+same_target(const surface_t *a, const surface_t *b)
+{
+    return (a->is_depth == b->is_depth) && (a->offset == b->offset) && (a->pitch == b->pitch)
+        && (a->is_depth ? (a->bits == b->bits) : (a->format == b->format));
+}
+
+static surface_t *
+find(vulkan_t *v, const surface_t *target)
+{
+    for (int i = 0; i < VK_MAX_SURFACES; i++)
+        if (v->surfaces[i].in_use && same_target(&v->surfaces[i], target))
+            return &v->surfaces[i];
+    return NULL;
+}
+
+/* A free slot, freeing the copy least recently used when none is. */
+static surface_t *
+slot(vulkan_t *v)
+{
+    surface_t *oldest = NULL;
+
+    for (int i = 0; i < VK_MAX_SURFACES; i++) {
+        surface_t *s = &v->surfaces[i];
+
+        if (!s->in_use)
+            return s;
+        if (!s->dirty && (!oldest || (s->used < oldest->used)))
+            oldest = s;
+    }
+    if (!oldest)
+        return NULL;
+    submit(v);
+    free_images(v, oldest);
+    free(oldest->snapshot);
+    memset(oldest, 0, sizeof(surface_t));
+    return oldest;
+}
+
+/* Uploads the rows video memory changed since a copy with nothing drawn last matched it. */
+static void
+refresh(vulkan_t *v, surface_t *s)
+{
+    rect_t r;
+
+    if (s->dirty || (s->checked == v->epoch))
+        return;
+    r = changed(v, s);
+    if (!rect_empty(&r)) {
+        upload(v, s, &r);
+        snap(v, s);
+    }
+    s->checked = v->epoch;
+}
+
+/* Finds or makes the GPU copy of a target and makes it cover the clip rectangle. Conflicts are resolved first. */
+static surface_t *
+acquire(vulkan_t *v, const surface_t *target, const rect_t *clip)
+{
+    surface_t *s = find(v, target);
+    rect_t     want;
+
+    if (s && !rect_empty(&s->valid) && rect_contains(&s->valid, clip)) {
+        refresh(v, s);
+        s->used = v->epoch;
+        return s;
+    }
+    want = (s && !rect_empty(&s->valid)) ? rect_union(&s->valid, clip) : *clip;
+    if (s && s->dirty) {
+        const span_t ss = surface_span(s, &s->valid);
+
+        write_back(v, &ss, 0);
+    }
+    if (!s) {
+        s = slot(v);
+        if (!s)
+            return NULL;
+        *s        = *target;
+        s->in_use = 1;
+    }
+    if (!allocate(v, s, &want)) {
+        drop(s);
+        return NULL;
+    }
+    s->valid = want;
+    upload(v, s, &want);
+    clear_written(v, s);
+    snap(v, s);
+    s->checked = v->epoch;
+    s->used    = v->epoch;
+    return s;
+}
+
+/* ---- Pipelines ---- */
+
+static VkRenderPass
+create_pass(vulkan_t *v, int with_depth)
+{
+    VkAttachmentDescription attachments[3];
+    VkAttachmentReference   colors[2];
+    VkAttachmentReference   depth;
+    VkSubpassDescription    subpass;
+    VkRenderPassCreateInfo  info;
+    VkRenderPass            pass = VK_NULL_HANDLE;
+
+    memset(attachments, 0, sizeof(attachments));
+    for (int i = 0; i < 3; i++) {
+        attachments[i].format         = (i == 2) ? VK_DEPTH_FORMAT : VK_COLOR_FORMAT;
+        attachments[i].samples        = VK_SAMPLE_COUNT_1_BIT;
+        attachments[i].loadOp         = VK_ATTACHMENT_LOAD_OP_LOAD;
+        attachments[i].storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
+        attachments[i].stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachments[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachments[i].initialLayout  = (i == 2) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        attachments[i].finalLayout    = attachments[i].initialLayout;
+    }
+    colors[0].attachment = 0;
+    colors[0].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colors[1].attachment = 1;
+    colors[1].layout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    depth.attachment     = 2;
+    depth.layout         = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+    memset(&subpass, 0, sizeof(subpass));
+    subpass.pipelineBindPoint       = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount    = 2;
+    subpass.pColorAttachments       = colors;
+    subpass.pDepthStencilAttachment = with_depth ? &depth : NULL;
+
+    memset(&info, 0, sizeof(info));
+    info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    info.attachmentCount = with_depth ? 3 : 2;
+    info.pAttachments    = attachments;
+    info.subpassCount    = 1;
+    info.pSubpasses      = &subpass;
+    v->vk.CreateRenderPass(v->vk.device, &info, NULL, &pass);
+    return pass;
+}
+
+static pipeline_key_t
+pipeline_key(const gfx3d_state_t *st, int has_depth)
+{
+    pipeline_key_t key;
+    alpha_write_t  alpha;
+    int            bits[4];
+    const int      mix = target_layout(st->color_format, bits);
+
+    memset(&key, 0, sizeof(key));
+    alpha_write_of(st, &alpha);
+    key.has_depth = (uint8_t) has_depth;
+    if (has_depth) {
+        key.depth_test  = (uint8_t) st->depth_test;
+        key.depth_func  = (uint8_t) (st->depth_test ? st->depth_func : GFX3D_CMP_ALWAYS);
+        key.depth_write = (uint8_t) st->depth_write;
+    }
+    key.blend     = (uint8_t) (st->blend || (alpha.src != VK_BLEND_FACTOR_ONE) || (alpha.dst != VK_BLEND_FACTOR_ZERO));
+    key.src_color = (uint8_t) (st->blend ? vk_blend_factor(st->blend_src) : VK_BLEND_FACTOR_ONE);
+    key.dst_color = (uint8_t) (st->blend ? vk_blend_factor(st->blend_dst) : VK_BLEND_FACTOR_ZERO);
+    key.src_alpha = (uint8_t) alpha.src;
+    key.dst_alpha = (uint8_t) alpha.dst;
+    for (unsigned int i = 0; i < 4; i++) {
+        if (bits[i] && (st->color_write_mask & packed_bits(st->color_format, mix, i)))
+            key.color_mask |= (uint8_t) (1u << i);
+        if ((st->color_write_mask >> (8 * i)) & 0xff)
+            key.written_mask |= (uint8_t) (1u << i);
+    }
+    return key;
+}
+
+static VkPipeline
+create_pipeline(vulkan_t *v, const pipeline_key_t *key)
+{
+    static const VkDynamicState            dynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineShaderStageCreateInfo        stages[2];
+    VkVertexInputBindingDescription        binding;
+    VkVertexInputAttributeDescription      attributes[5];
+    VkPipelineVertexInputStateCreateInfo   input;
+    VkPipelineInputAssemblyStateCreateInfo assembly;
+    VkPipelineViewportStateCreateInfo      viewport;
+    VkPipelineRasterizationStateCreateInfo raster;
+    VkPipelineMultisampleStateCreateInfo   multisample;
+    VkPipelineDepthStencilStateCreateInfo  depth;
+    VkPipelineColorBlendAttachmentState    blend[2];
+    VkPipelineColorBlendStateCreateInfo    blending;
+    VkPipelineDynamicStateCreateInfo       dyn;
+    VkGraphicsPipelineCreateInfo           info;
+    VkPipeline                             pipeline   = VK_NULL_HANDLE;
+    static const uint32_t                  offsets[5] = { 0, 16, 32, 48, 56 };
+    static const VkFormat                  formats[5] = { VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT,
+                                                          VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT };
+
+    memset(stages, 0, sizeof(stages));
+    stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = v->vert;
+    stages[0].pName  = "main";
+    stages[1]        = stages[0];
+    stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = v->frag;
+
+    binding.binding   = 0;
+    binding.stride    = VK_VERTEX_FLOATS * sizeof(float);
+    binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+    for (uint32_t i = 0; i < 5; i++) {
+        attributes[i].location = i;
+        attributes[i].binding  = 0;
+        attributes[i].format   = formats[i];
+        attributes[i].offset   = offsets[i];
+    }
+    memset(&input, 0, sizeof(input));
+    input.sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    input.vertexBindingDescriptionCount   = 1;
+    input.pVertexBindingDescriptions      = &binding;
+    input.vertexAttributeDescriptionCount = 5;
+    input.pVertexAttributeDescriptions    = attributes;
+
+    memset(&assembly, 0, sizeof(assembly));
+    assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    memset(&viewport, 0, sizeof(viewport));
+    viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport.viewportCount = 1;
+    viewport.scissorCount  = 1;
+
+    memset(&raster, 0, sizeof(raster));
+    raster.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode    = VK_CULL_MODE_NONE;
+    raster.frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth   = 1.0f;
+
+    memset(&multisample, 0, sizeof(multisample));
+    multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    memset(&depth, 0, sizeof(depth));
+    depth.sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth.depthTestEnable  = key->has_depth;
+    depth.depthWriteEnable = key->depth_write;
+    depth.depthCompareOp   = key->has_depth ? vk_compare((gfx3d_compare_t) key->depth_func) : VK_COMPARE_OP_ALWAYS;
+
+    memset(blend, 0, sizeof(blend));
+    blend[0].blendEnable         = key->blend;
+    blend[0].srcColorBlendFactor = (VkBlendFactor) key->src_color;
+    blend[0].dstColorBlendFactor = (VkBlendFactor) key->dst_color;
+    blend[0].colorBlendOp        = VK_BLEND_OP_ADD;
+    blend[0].srcAlphaBlendFactor = (VkBlendFactor) key->src_alpha;
+    blend[0].dstAlphaBlendFactor = (VkBlendFactor) key->dst_alpha;
+    blend[0].alphaBlendOp        = VK_BLEND_OP_ADD;
+    blend[0].colorWriteMask      = key->color_mask;
+    blend[1].colorWriteMask      = key->written_mask;
+
+    memset(&blending, 0, sizeof(blending));
+    blending.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    blending.attachmentCount = 2;
+    blending.pAttachments    = blend;
+
+    memset(&dyn, 0, sizeof(dyn));
+    dyn.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dyn.dynamicStateCount = 2;
+    dyn.pDynamicStates    = dynamic;
+
+    memset(&info, 0, sizeof(info));
+    info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    info.stageCount          = 2;
+    info.pStages             = stages;
+    info.pVertexInputState   = &input;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState      = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState   = &multisample;
+    info.pDepthStencilState  = &depth;
+    info.pColorBlendState    = &blending;
+    info.pDynamicState       = &dyn;
+    info.layout              = v->layout;
+    info.renderPass          = v->pass[key->has_depth];
+    v->vk.CreateGraphicsPipelines(v->vk.device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline);
+    return pipeline;
+}
+
+static VkPipeline
+pipeline_for(vulkan_t *v, const pipeline_key_t *key)
+{
+    for (int i = 0; i < v->npipelines; i++)
+        if (!memcmp(&v->pipelines[i].key, key, sizeof(pipeline_key_t)))
+            return v->pipelines[i].pipeline;
+    if (v->npipelines == VK_MAX_PIPELINES) {
+        submit(v);
+        for (int i = 0; i < v->npipelines; i++)
+            v->vk.DestroyPipeline(v->vk.device, v->pipelines[i].pipeline, NULL);
+        v->npipelines = 0;
+    }
+    v->pipelines[v->npipelines].key      = *key;
+    v->pipelines[v->npipelines].pipeline = create_pipeline(v, key);
+    return v->pipelines[v->npipelines++].pipeline;
+}
+
+static const framebuffer_t *
+framebuffer_for(vulkan_t *v, const surface_t *color, const surface_t *depth)
+{
+    VkFramebufferCreateInfo info;
+    VkImageView             views[3];
+    framebuffer_t          *fb;
+
+    for (int i = 0; i < v->nframebuffers; i++)
+        if ((v->framebuffers[i].color == color) && (v->framebuffers[i].depth == depth))
+            return &v->framebuffers[i];
+    if (v->nframebuffers == VK_MAX_FRAMEBUFFERS) {
+        submit(v);
+        for (int i = 0; i < v->nframebuffers; i++)
+            v->vk.DestroyFramebuffer(v->vk.device, v->framebuffers[i].framebuffer, NULL);
+        v->nframebuffers = 0;
+    }
+    /* depth and colour copies of one draw have their own sizes; the framebuffer spans what both hold */
+    views[0] = color->image.view;
+    views[1] = color->written.view;
+    views[2] = depth ? depth->image.view : VK_NULL_HANDLE;
+    memset(&info, 0, sizeof(info));
+    info.sType           = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    info.renderPass      = v->pass[depth != NULL];
+    info.attachmentCount = depth ? 3 : 2;
+    info.pAttachments    = views;
+    info.width           = (uint32_t) ((depth && (depth->width < color->width)) ? depth->width : color->width);
+    info.height          = (uint32_t) ((depth && (depth->height < color->height)) ? depth->height : color->height);
+    info.layers          = 1;
+    fb                   = &v->framebuffers[v->nframebuffers];
+    fb->color            = color;
+    fb->depth            = depth;
+    if (v->vk.CreateFramebuffer(v->vk.device, &info, NULL, &fb->framebuffer) != VK_SUCCESS)
+        return NULL;
+    v->nframebuffers++;
+    return fb;
+}
+
+/* ---- Drawing ---- */
+
+static void
+fill_draw(const gfx3d_state_t *st, const setup_t *setup, vk_draw_t *d)
+{
+    alpha_write_t      alpha;
+    unsigned int       rbits = 8, gbits = 8, bbits = 8;
+    const int          reduce = gfx3d_dither_bits(st->color_format, &rbits, &gbits, &bbits);
+    const unsigned int bits   = setup->depth ? setup->depth->bits : 16;
+    const float        scale  = (float) ldexp(1.0, (int) bits);
+
+    memset(d, 0, sizeof(vk_draw_t));
+    d->target_mix       = target_layout(st->color_format, d->target_bits);
+    d->dither_bits[0]   = (int32_t) rbits;
+    d->dither_bits[1]   = (int32_t) gbits;
+    d->dither_bits[2]   = (int32_t) bbits;
+    d->fog_color[0]     = (int32_t) ((st->fog_color >> 16) & 0xff);
+    d->fog_color[1]     = (int32_t) ((st->fog_color >> 8) & 0xff);
+    d->fog_color[2]     = (int32_t) (st->fog_color & 0xff);
+    d->size[0]          = (float) setup->color->width;
+    d->size[1]          = (float) setup->color->height;
+    d->gouraud          = st->gouraud;
+    d->specular         = st->specular;
+    d->fog              = st->fog;
+    d->alpha_test       = st->alpha_test;
+    d->alpha_func       = (int32_t) st->alpha_func;
+    d->alpha_ref        = st->alpha_ref;
+    d->alpha_test_input = (int32_t) st->alpha_test_input;
+    alpha_write_of(st, &alpha);
+    d->alpha_out  = alpha.shader;
+    d->dither     = st->dither && reduce;
+    d->round_half = st->round && reduce;
+    /* without blending the GPU copy keeps exactly what video memory would, so later draws read the same */
+    d->quantize    = !st->blend;
+    d->depth_scale = scale;
+    d->depth_unit  = 1.0f / scale;
+    d->depth_max   = (int32_t) (setup->depth ? depth_max(setup->depth->bits) : 0xffff);
+}
+
+static void
+begin_pass(vulkan_t *v, const framebuffer_t *fb)
+{
+    VkRenderPassBeginInfo info;
+
+    if (v->in_pass == fb)
+        return;
+    end_pass(v);
+    memset(&info, 0, sizeof(info));
+    info.sType                    = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    info.renderPass               = v->pass[fb->depth != NULL];
+    info.framebuffer              = fb->framebuffer;
+    info.renderArea.extent.width  = (uint32_t) fb->color->width;
+    info.renderArea.extent.height = (uint32_t) fb->color->height;
+    if (fb->depth) {
+        if (fb->depth->width < fb->color->width)
+            info.renderArea.extent.width = (uint32_t) fb->depth->width;
+        if (fb->depth->height < fb->color->height)
+            info.renderArea.extent.height = (uint32_t) fb->depth->height;
+    }
+    v->vk.CmdBeginRenderPass(v->cmd, &info, VK_SUBPASS_CONTENTS_INLINE);
+    v->in_pass = fb;
+    v->transfers.targets++;
+}
+
+static void
+flush(vulkan_t *v)
+{
+    const setup_t       *setup = &v->setup;
+    const pipeline_key_t key   = pipeline_key(&v->batch_state, setup->depth != NULL);
+    const VkDeviceSize   bytes = v->batch_floats * sizeof(float);
+    const framebuffer_t *fb;
+    vk_draw_t            draw;
+    VkDeviceSize         vat;
+    VkDeviceSize         uat;
+    uint32_t             dynamic;
+    VkViewport           viewport;
+    VkRect2D             scissor;
+
+    if (!v->batch_floats)
+        return;
+    /* both or neither: a submit between them would let the next batch overwrite these vertices */
+    if (!ring_fits(&v->vertices, v->vertices_used, bytes, 16) || !ring_fits(&v->uniforms, v->uniforms_used, sizeof(vk_draw_t), v->uniform_align))
+        submit(v);
+    vat = ring_take(&v->vertices_used, bytes, 16);
+    uat = ring_take(&v->uniforms_used, sizeof(vk_draw_t), v->uniform_align);
+    fb  = framebuffer_for(v, setup->color, setup->depth);
+    if (!fb || !record(v)) {
+        v->batch_floats = 0;
+        return;
+    }
+    memcpy((uint8_t *) v->vertices.mapped + vat, v->batch_vertices, (size_t) bytes);
+    fill_draw(&v->batch_state, setup, &draw);
+    memcpy((uint8_t *) v->uniforms.mapped + uat, &draw, sizeof(draw));
+    dynamic = (uint32_t) uat;
+
+    begin_pass(v, fb);
+    v->vk.CmdBindPipeline(v->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_for(v, &key));
+    v->vk.CmdBindDescriptorSets(v->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, v->layout, 0, 1, &v->set, 1, &dynamic);
+    v->vk.CmdBindVertexBuffers(v->cmd, 0, 1, &v->vertices.buffer, &vat);
+    memset(&viewport, 0, sizeof(viewport));
+    viewport.width    = (float) setup->color->width;
+    viewport.height   = (float) setup->color->height;
+    viewport.maxDepth = 1.0f;
+    v->vk.CmdSetViewport(v->cmd, 0, 1, &viewport);
+    scissor.offset.x      = setup->clip.left;
+    scissor.offset.y      = setup->clip.top;
+    scissor.extent.width  = (uint32_t) (setup->clip.right - setup->clip.left);
+    scissor.extent.height = (uint32_t) (setup->clip.bottom - setup->clip.top);
+    v->vk.CmdSetScissor(v->cmd, 0, 1, &scissor);
+    v->vk.CmdDraw(v->cmd, (uint32_t) (v->batch_floats / VK_VERTEX_FLOATS), 1, 0, 0);
+    v->transfers.draws++;
+    v->batch_floats = 0;
+}
+
+/* Nothing waits any more: video memory may change behind the copies from here on. */
+static void
+settle(vulkan_t *v)
+{
+    v->live  = 0;
+    v->batch = 0;
+    v->epoch++;
+}
+
+/* keep 0 drops every copy, as when another target overlaps them */
+static void
+synchronize_all(vulkan_t *v, int keep)
+{
+    flush(v);
+    write_back(v, NULL, keep);
+    submit(v);
+    if (!keep)
+        for (int i = 0; i < VK_MAX_SURFACES; i++)
+            if (v->surfaces[i].in_use)
+                drop(&v->surfaces[i]);
+    settle(v);
+}
+
+typedef enum path_t {
+    PATH_GPU,
+    PATH_CPU,
+    PATH_NOTHING
+} path_t;
+
+static surface_t
+color_target(const gfx3d_state_t *st)
+{
+    surface_t t;
+
+    memset(&t, 0, sizeof(t));
+    t.offset = st->color_offset;
+    t.pitch  = st->color_pitch;
+    t.bytes  = gfx3d_bytes_per_pixel(st->color_format);
+    t.format = st->color_format;
+    return t;
+}
+
+static surface_t
+depth_target(const gfx3d_state_t *st)
+{
+    surface_t t;
+
+    memset(&t, 0, sizeof(t));
+    t.is_depth = 1;
+    t.offset   = st->depth_offset;
+    t.pitch    = st->depth_pitch;
+    t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
+    t.bytes    = (st->depth_bits == 16) ? 2 : 4;
+    return t;
+}
+
+/* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
+static path_t
+begin(vulkan_t *v, const gfx3d_state_t *st)
+{
+    const int       uses_depth = st->depth_test || st->depth_write;
+    const surface_t ctarget    = color_target(st);
+    const surface_t dtarget    = depth_target(st);
+    const uint32_t  kept       = gfx3d_pack_color(st->color_format, 0xffffffff);
+    alpha_write_t   alpha;
+    rect_t          clip;
+    span_t          cspan;
+    span_t          dspan = { 0, 0 };
+    setup_t         setup;
+
+    flush(v);
+    v->batch = 0;
+
+    clip.left   = (st->clip_left > 0) ? st->clip_left : 0;
+    clip.top    = (st->clip_top > 0) ? st->clip_top : 0;
+    clip.right  = st->clip_right;
+    clip.bottom = st->clip_bottom;
+    if (rect_empty(&clip))
+        return PATH_NOTHING;
+    if ((clip.right > v->max_size) || (clip.bottom > v->max_size) || !ctarget.bytes || !alpha_write_of(st, &alpha) || st->textured)
+        return PATH_CPU;
+
+    /* a draw that writes colour and depth to the same bytes only works pixel by pixel */
+    cspan = surface_span(&ctarget, &clip);
+    if (uses_depth)
+        dspan = surface_span(&dtarget, &clip);
+    if (span_overlaps(&cspan, &dspan))
+        return PATH_CPU;
+
+    /* GPU copies never overlap one another */
+    {
+        const surface_t *c     = find(v, &ctarget);
+        const surface_t *d     = uses_depth ? find(v, &dtarget) : NULL;
+        const rect_t     cwant = (c && !rect_empty(&c->valid)) ? rect_union(&c->valid, &clip) : clip;
+        const rect_t     dwant = (d && !rect_empty(&d->valid)) ? rect_union(&d->valid, &clip) : clip;
+        const span_t     cw    = surface_span(&ctarget, &cwant);
+        const span_t     dw    = uses_depth ? surface_span(&dtarget, &dwant) : (span_t) { 0, 0 };
+
+        if (conflicts(v, &cw, c) || (uses_depth && conflicts(v, &dw, d)) || span_overlaps(&cw, &dw))
+            synchronize_all(v, 0);
+    }
+
+    memset(&setup, 0, sizeof(setup));
+    setup.clip  = clip;
+    setup.color = acquire(v, &ctarget, &clip);
+    if (uses_depth)
+        setup.depth = acquire(v, &dtarget, &clip);
+    if (!setup.color || (uses_depth && !setup.depth)) {
+        synchronize_all(v, 1);
+        return PATH_CPU;
+    }
+
+    setup.color->dirty = 1;
+    setup.color->write_mask |= st->color_write_mask;
+    setup.color->blended = setup.color->blended || st->blend || ((st->color_write_mask & kept) != kept);
+    if (setup.depth && st->depth_write)
+        setup.depth->dirty = 1;
+    v->live  = 1;
+    v->batch = 1;
+    v->setup = setup;
+    memcpy(&v->batch_state, st, sizeof(gfx3d_state_t));
+    return PATH_GPU;
+}
+
+static void
+append(vulkan_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices, float pixel_center)
+{
+    /* the GPU samples pixel x at x + 0.5 */
+    const float shift = 0.5f - pixel_center;
+    float      *out   = v->batch_vertices + v->batch_floats;
+
+    for (int i = 0; i < 3; i++, out += VK_VERTEX_FLOATS) {
+        const gfx3d_attr_t *a = &vertices[i]->attr;
+        const gfx3d_attr_t *c = st->gouraud ? a : &vertices[0]->attr;
+
+        out[0]  = vertices[i]->x + shift;
+        out[1]  = vertices[i]->y + shift;
+        out[2]  = a->z;
+        out[3]  = st->perspective ? a->w : 1.0f;
+        out[4]  = c->r;
+        out[5]  = c->g;
+        out[6]  = c->b;
+        out[7]  = c->a;
+        out[8]  = c->sr;
+        out[9]  = c->sg;
+        out[10] = c->sb;
+        out[11] = a->fog;
+        out[12] = st->perspective ? (a->s * a->w) : a->s;
+        out[13] = st->perspective ? (a->t * a->w) : a->t;
+        out[14] = out[15] = out[16] = out[17] = 0.0f;
+    }
+    v->batch_floats += 3 * VK_VERTEX_FLOATS;
+}
+
+static void
+vulkan_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+            const gfx3d_vertex_t *v2, float pixel_center)
+{
+    vulkan_t                   *v           = (vulkan_t *) priv;
+    const gfx3d_vertex_t *const vertices[3] = { v0, v1, v2 };
+    const double                area        = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+
+    if ((area == 0.0) || !isfinite(area))
+        return;
+    if (!v->batch || memcmp(st, &v->batch_state, sizeof(gfx3d_state_t))) {
+        switch (begin(v, st)) {
+            case PATH_NOTHING:
+                return;
+            case PATH_CPU:
+                synchronize_all(v, 1);
+                gfx3d_draw_triangle(&v->mem, st, v0, v1, v2, pixel_center);
+                v->epoch++;
+                return;
+            default:
+                break;
+        }
+    }
+    append(v, st, vertices, pixel_center);
+    if (v->batch_floats >= VK_BATCH_FLOATS)
+        flush(v);
+}
+
+static void
+vulkan_synchronize(void *priv)
+{
+    vulkan_t *v = (vulkan_t *) priv;
+
+    if (v->live)
+        synchronize_all(v, 1);
+}
+
+static int
+vulkan_synchronize_range(void *priv, uint32_t offset, uint32_t size)
+{
+    vulkan_t    *v       = (vulkan_t *) priv;
+    const span_t range   = { offset, (uint64_t) offset + size };
+    int          waiting = 0;
+
+    if (!v->live)
+        return 0;
+    flush(v);
+    v->batch = 0; /* the next draw marks its copies dirty again */
+    write_back(v, &range, 1);
+    submit(v);
+    for (int i = 0; i < VK_MAX_SURFACES; i++)
+        waiting = waiting || (v->surfaces[i].in_use && v->surfaces[i].dirty);
+    if (!waiting)
+        settle(v);
+    return waiting;
+}
+
+static void
+vulkan_cpu_written(void *priv, uint32_t offset, uint32_t size)
+{
+    vulkan_t *v = (vulkan_t *) priv;
+
+    (void) offset;
+    (void) size;
+    v->epoch++; /* copies compare video memory with their snapshots before their next draw */
+}
+
+static int
+vulkan_deferred(const void *priv)
+{
+    return ((const vulkan_t *) priv)->live;
+}
+
+static void
+vulkan_transfers(const void *priv, gfx3d_transfers_t *transfers)
+{
+    *transfers = ((const vulkan_t *) priv)->transfers;
+}
+
+/* ---- Creation ---- */
+
+static int
+create_descriptors(vulkan_t *v)
+{
+    VkDescriptorSetLayoutBinding    bindings[2];
+    VkDescriptorSetLayoutCreateInfo layout;
+    VkPipelineLayoutCreateInfo      pipeline;
+    VkDescriptorPoolSize            sizes[2];
+    VkDescriptorPoolCreateInfo      pool;
+    VkDescriptorSetAllocateInfo     alloc;
+    VkSamplerCreateInfo             sampler;
+    VkDescriptorBufferInfo          buffer;
+    VkDescriptorImageInfo           image;
+    VkWriteDescriptorSet            writes[2];
+
+    memset(bindings, 0, sizeof(bindings));
+    bindings[0].binding         = 0;
+    bindings[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    bindings[0].descriptorCount = 1;
+    bindings[0].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[1].binding         = 1;
+    bindings[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[1].descriptorCount = 1;
+    bindings[1].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
+    memset(&layout, 0, sizeof(layout));
+    layout.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    layout.bindingCount = 2;
+    layout.pBindings    = bindings;
+    if (v->vk.CreateDescriptorSetLayout(v->vk.device, &layout, NULL, &v->set_layout) != VK_SUCCESS)
+        return 0;
+
+    memset(&pipeline, 0, sizeof(pipeline));
+    pipeline.sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pipeline.setLayoutCount = 1;
+    pipeline.pSetLayouts    = &v->set_layout;
+    if (v->vk.CreatePipelineLayout(v->vk.device, &pipeline, NULL, &v->layout) != VK_SUCCESS)
+        return 0;
+
+    sizes[0].type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    sizes[0].descriptorCount = 4;
+    sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    sizes[1].descriptorCount = 4;
+    memset(&pool, 0, sizeof(pool));
+    pool.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pool.maxSets       = 4;
+    pool.poolSizeCount = 2;
+    pool.pPoolSizes    = sizes;
+    if (v->vk.CreateDescriptorPool(v->vk.device, &pool, NULL, &v->descriptors) != VK_SUCCESS)
+        return 0;
+
+    memset(&alloc, 0, sizeof(alloc));
+    alloc.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    alloc.descriptorPool     = v->descriptors;
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts        = &v->set_layout;
+    if (v->vk.AllocateDescriptorSets(v->vk.device, &alloc, &v->set) != VK_SUCCESS)
+        return 0;
+
+    memset(&sampler, 0, sizeof(sampler));
+    sampler.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    sampler.magFilter    = VK_FILTER_NEAREST;
+    sampler.minFilter    = VK_FILTER_NEAREST;
+    sampler.mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if (v->vk.CreateSampler(v->vk.device, &sampler, NULL, &v->sampler) != VK_SUCCESS)
+        return 0;
+
+    /* textured draws do not reach the GPU yet: a texel of 0 stands in */
+    if (!gfx3d_vk_image(&v->vk, &v->no_texture, VK_TEXTURE_FORMAT, 1, 1, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)
+        || !record(v))
+        return 0;
+    {
+        static const VkClearColorValue zero = {
+            { 0.0f, 0.0f, 0.0f, 0.0f }
+        };
+        VkImageSubresourceRange range;
+
+        memset(&range, 0, sizeof(range));
+        range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        range.levelCount = 1;
+        range.layerCount = 1;
+        barrier(v, v->no_texture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        v->vk.CmdClearColorImage(v->cmd, v->no_texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+        barrier(v, v->no_texture.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        submit(v);
+    }
+
+    buffer.buffer     = v->uniforms.buffer;
+    buffer.offset     = 0;
+    buffer.range      = sizeof(vk_draw_t);
+    image.sampler     = v->sampler;
+    image.imageView   = v->no_texture.view;
+    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    memset(writes, 0, sizeof(writes));
+    writes[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstSet          = v->set;
+    writes[0].dstBinding      = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    writes[0].pBufferInfo     = &buffer;
+    writes[1]                 = writes[0];
+    writes[1].dstBinding      = 1;
+    writes[1].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pBufferInfo     = NULL;
+    writes[1].pImageInfo      = &image;
+    v->vk.UpdateDescriptorSets(v->vk.device, 2, writes, 0, NULL);
+    return 1;
+}
+
+static int
+create_objects(vulkan_t *v)
+{
+    VkCommandBufferAllocateInfo cmd;
+    VkFenceCreateInfo           fence;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    cmd.commandPool        = v->vk.pool;
+    cmd.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmd.commandBufferCount = 1;
+    memset(&fence, 0, sizeof(fence));
+    fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    if ((v->vk.AllocateCommandBuffers(v->vk.device, &cmd, &v->cmd) != VK_SUCCESS) || (v->vk.CreateFence(v->vk.device, &fence, NULL, &v->fence) != VK_SUCCESS))
+        return 0;
+
+    v->uniform_align = v->vk.limits.minUniformBufferOffsetAlignment ? v->vk.limits.minUniformBufferOffsetAlignment : 256;
+    v->max_size      = (int) v->vk.limits.maxImageDimension2D;
+    if ((int) v->vk.limits.maxFramebufferWidth < v->max_size)
+        v->max_size = (int) v->vk.limits.maxFramebufferWidth;
+    if ((int) v->vk.limits.maxFramebufferHeight < v->max_size)
+        v->max_size = (int) v->vk.limits.maxFramebufferHeight;
+
+    v->batch_vertices = (float *) malloc((VK_BATCH_FLOATS + 3 * VK_VERTEX_FLOATS) * sizeof(float));
+    v->vert           = gfx3d_vk_shader(&v->vk, gfx3d_draw_vert_spv, sizeof(gfx3d_draw_vert_spv));
+    v->frag           = gfx3d_vk_shader(&v->vk, gfx3d_draw_frag_spv, sizeof(gfx3d_draw_frag_spv));
+    v->pass[0]        = create_pass(v, 0);
+    v->pass[1]        = create_pass(v, 1);
+    return v->batch_vertices && v->vert && v->frag && v->pass[0] && v->pass[1]
+        && gfx3d_vk_buffer(&v->vk, &v->vertices, VK_VERTEX_RING, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 1)
+        && gfx3d_vk_buffer(&v->vk, &v->uniforms, VK_UNIFORM_RING, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, 1)
+        && gfx3d_vk_buffer(&v->vk, &v->staging, VK_STAGING_RING, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1) && create_descriptors(v);
+}
+
+static void
+vulkan_close(void *priv)
+{
+    vulkan_t *v = (vulkan_t *) priv;
+
+    /* drawing not yet synchronized is dropped: video memory may already be gone */
+    if (v->vk.device) {
+        v->vk.DeviceWaitIdle(v->vk.device);
+        for (int i = 0; i < VK_MAX_SURFACES; i++) {
+            free_images(v, &v->surfaces[i]);
+            free(v->surfaces[i].snapshot);
+        }
+        for (int i = 0; i < v->npipelines; i++)
+            v->vk.DestroyPipeline(v->vk.device, v->pipelines[i].pipeline, NULL);
+        gfx3d_vk_buffer_free(&v->vk, &v->vertices);
+        gfx3d_vk_buffer_free(&v->vk, &v->uniforms);
+        gfx3d_vk_buffer_free(&v->vk, &v->staging);
+        gfx3d_vk_buffer_free(&v->vk, &v->readback);
+        gfx3d_vk_image_free(&v->vk, &v->no_texture);
+        if (v->sampler)
+            v->vk.DestroySampler(v->vk.device, v->sampler, NULL);
+        if (v->descriptors)
+            v->vk.DestroyDescriptorPool(v->vk.device, v->descriptors, NULL);
+        if (v->layout)
+            v->vk.DestroyPipelineLayout(v->vk.device, v->layout, NULL);
+        if (v->set_layout)
+            v->vk.DestroyDescriptorSetLayout(v->vk.device, v->set_layout, NULL);
+        for (int i = 0; i < 2; i++)
+            if (v->pass[i])
+                v->vk.DestroyRenderPass(v->vk.device, v->pass[i], NULL);
+        if (v->vert)
+            v->vk.DestroyShaderModule(v->vk.device, v->vert, NULL);
+        if (v->frag)
+            v->vk.DestroyShaderModule(v->vk.device, v->frag, NULL);
+        if (v->fence)
+            v->vk.DestroyFence(v->vk.device, v->fence, NULL);
+    }
+    gfx3d_vk_close(&v->vk);
+    free(v->batch_vertices);
+    free(v);
+}
+
+static void *
+vulkan_init(const gfx3d_memory_t *mem)
+{
+    vulkan_t *v = (vulkan_t *) calloc(1, sizeof(vulkan_t));
+
+    if (!v)
+        return NULL;
+    v->mem = *mem;
+    if (!gfx3d_vk_open(&v->vk)) {
+        free(v);
+        return NULL;
+    }
+    if (!create_objects(v)) {
+        vulkan_close(v);
+        return NULL;
+    }
+    return v;
+}
+
+const gfx3d_backend_ops_t gfx3d_vulkan_ops = {
+    .init              = vulkan_init,
+    .close             = vulkan_close,
+    .draw              = vulkan_draw,
+    .synchronize       = vulkan_synchronize,
+    .synchronize_range = vulkan_synchronize_range,
+    .cpu_written       = vulkan_cpu_written,
+    .deferred          = vulkan_deferred,
+    .transfers         = vulkan_transfers
+};
