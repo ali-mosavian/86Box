@@ -155,6 +155,14 @@ typedef struct {
     unsigned column, row;
 } nv4_stretched_image_t;
 
+enum {
+    NV10_PRIMITIVE_LINES = 2,
+    NV10_PRIMITIVE_LINE_STRIP = 4,
+    NV10_PRIMITIVE_TRIANGLES = 5,
+    NV10_PRIMITIVE_TRIANGLE_STRIP = 6,
+    NV10_PRIMITIVE_TRIANGLE_FAN = 7
+};
+
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
@@ -2721,21 +2729,24 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     if (!celsius->primitive)
         return 1;
-    const int line_strip = celsius->primitive == 4;
-    const unsigned count = line_strip ? 2 : 3;
+    const int line_strip = celsius->primitive == NV10_PRIMITIVE_LINE_STRIP;
+    const unsigned count = (line_strip || celsius->primitive == NV10_PRIMITIVE_LINES) ? 2 : 3;
     celsius->assembly[celsius->vertex_count] = *vertex;
     if (celsius->vertex_count < count - 1) {
         celsius->vertex_count++;
         return 1;
     }
-    if (line_strip) {
+    if (count == 2) {
         if (!nv10_graph_draw_primitive(d, subchannel, celsius, count))
             return 0;
-        celsius->assembly[0] = *vertex;
+        if (line_strip)
+            celsius->assembly[0] = *vertex;
+        else
+            celsius->vertex_count = 0;
         return 1;
     }
 
-    const int swap = celsius->primitive == 6 && celsius->odd_triangle;
+    const int swap = celsius->primitive == NV10_PRIMITIVE_TRIANGLE_STRIP && celsius->odd_triangle;
     if (swap) {
         const nv10_celsius_vertex_t first = celsius->assembly[0];
         celsius->assembly[0] = celsius->assembly[1];
@@ -2750,10 +2761,10 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     if (!drawn)
         return 0;
 
-    if (celsius->primitive == 5) {
+    if (celsius->primitive == NV10_PRIMITIVE_TRIANGLES) {
         celsius->vertex_count = 0;
     } else {
-        if (celsius->primitive == 6) {
+        if (celsius->primitive == NV10_PRIMITIVE_TRIANGLE_STRIP) {
             celsius->assembly[0] = celsius->assembly[1];
             celsius->odd_triangle ^= 1;
         }
@@ -3336,7 +3347,8 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x10fc:
         case 0x13fc:
         case 0x17fc:
-            if (data && (data < 4 || data > 7))
+            if (data && data != NV10_PRIMITIVE_LINES &&
+                (data < NV10_PRIMITIVE_LINE_STRIP || data > NV10_PRIMITIVE_TRIANGLE_FAN))
                 return 0;
             celsius->primitive = data;
             celsius->pipe_vertex_state &= ~0x70000000u;
