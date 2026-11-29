@@ -77,8 +77,8 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* Bounds on one list (modeled). A list whose table has no end-of-list
    entry would make the chip walk memory until the guest stops it; here

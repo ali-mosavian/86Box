@@ -48,8 +48,8 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 void
 rage128_3d_reset(rage128_t *dev)

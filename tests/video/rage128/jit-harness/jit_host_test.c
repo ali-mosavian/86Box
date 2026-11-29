@@ -143,10 +143,10 @@ dump_block(const char *path, const void *code, int len)
    header. Types and prototypes only; nothing links against 86Box. */
 #include <86box/86box.h>
 #include <86box/video.h>
-#include <86box/vid_ati_rage128.h>
+#include "../../../../src/video/rage128/vid_ati_rage128.h"
 
-#include <86box/vid_ati_rage128_codegen_arm64.h>
-#include <86box/vid_ati_rage128_codegen_x86_64.h>
+#include "../../../../src/video/rage128/vid_ati_rage128_codegen_arm64.h"
+#include "../../../../src/video/rage128/vid_ati_rage128_codegen_x86_64.h"
 
 /* Host can execute x86-64 emitter output natively. */
 #if defined(__x86_64__) || defined(_M_X64)

@@ -12,7 +12,7 @@
  *          The tool drives the production SPIR-V span-shading kernels
  *          (the twenty variants, each called a kernel here as in the
  *          device's kernel ids), the bytes in
- *          src/include/86box/vid_ati_rage128_gpu_spv.h that the emulator
+ *          src/video/rage128/vid_ati_rage128_gpu_spv.h that the emulator
  *          ships, through the device's row, order, span and triangle
  *          records, and compares their output byte for byte against the
  *          C reference from the JIT harness. The header's 2D
@@ -408,10 +408,10 @@ r128_zfx_fogpos(uint64_t zc)
     return (zc * 255u) >> (R128_ZFX_BITS - 32);
 }
 
-#include <86box/vid_ati_rage128_gpu_spv.h>
+#include "../../../../src/video/rage128/vid_ati_rage128_gpu_spv.h"
 /* the device's own combine-tuple enumeration, so plbench builds exactly
    the boot precompile's job list */
-#include <86box/vid_ati_rage128_gpu_comb.h>
+#include "../../../../src/video/rage128/vid_ati_rage128_gpu_comb.h"
 
 #define N_KERNELS (int) (sizeof(r128_gpu_variants) / sizeof(r128_gpu_variants[0]))
 

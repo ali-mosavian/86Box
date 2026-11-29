@@ -62,8 +62,8 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* Push one byte into the buffer at the write pointer. The buffer is 16
    entries deep and both pointers advance by one per access and wrap

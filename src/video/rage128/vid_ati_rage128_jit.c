@@ -58,8 +58,8 @@
 #include <86box/thread.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_fnv.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_fnv.h"
 
 #if defined(__APPLE__) && (defined(__aarch64__) || defined(_M_ARM64))
 #    include <pthread.h>
@@ -74,12 +74,12 @@
    names, so the code below calls no architecture-specific function. */
 #if R128_JIT_HAVE_BACKEND
 #    if R128_JIT_BACKEND_A64
-#        include <86box/vid_ati_rage128_codegen_arm64.h>
+#        include "vid_ati_rage128_codegen_arm64.h"
 #        define R128_JIT_BLOCK_SIZE            R128_A64_BLOCK_SIZE
 #        define r128_jit_backend_generate      r128_jit_arm64_generate
 #        define r128_jit_backend_texinline_can r128_a64_texinline_can
 #    else
-#        include <86box/vid_ati_rage128_codegen_x86_64.h>
+#        include "vid_ati_rage128_codegen_x86_64.h"
 #        define R128_JIT_BLOCK_SIZE            R128_X64_BLOCK_SIZE
 #        define r128_jit_backend_generate      r128_jit_x64_generate
 #        define r128_jit_backend_texinline_can r128_x64_texinline_can
