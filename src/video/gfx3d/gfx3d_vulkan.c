@@ -100,6 +100,8 @@ VK_SAME(SH_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE);
 VK_SAME(SH_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE);
 VK_SAME(SH_SOURCE_DEPTH, GFX3D_SOURCE_DEPTH);
 VK_SAME(SH_SOURCE_SELECTED, GFX3D_SOURCE_SELECTED);
+VK_SAME(SH_SOURCE_COLOR, GFX3D_SOURCE_COLOR);
+VK_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
 VK_SAME(SH_FACTOR_ZERO, GFX3D_FACTOR_ZERO);
 VK_SAME(SH_FACTOR_LOCAL, GFX3D_FACTOR_LOCAL);
 VK_SAME(SH_FACTOR_OTHER_ALPHA, GFX3D_FACTOR_OTHER_ALPHA);
@@ -107,6 +109,7 @@ VK_SAME(SH_FACTOR_LOCAL_ALPHA, GFX3D_FACTOR_LOCAL_ALPHA);
 VK_SAME(SH_FACTOR_TEXTURE_ALPHA, GFX3D_FACTOR_TEXTURE_ALPHA);
 VK_SAME(SH_FACTOR_TEXTURE, GFX3D_FACTOR_TEXTURE);
 VK_SAME(SH_FACTOR_LOD_FRACTION, GFX3D_FACTOR_LOD_FRACTION);
+VK_SAME(SH_FACTOR_FOG, GFX3D_FACTOR_FOG);
 VK_SAME(SH_ADD_NONE, GFX3D_ADD_NONE);
 VK_SAME(SH_ADD_LOCAL, GFX3D_ADD_LOCAL);
 VK_SAME(SH_ADD_LOCAL_ALPHA, GFX3D_ADD_LOCAL_ALPHA);
@@ -1797,6 +1800,8 @@ fill_draw(const vulkan_t *v, const gfx3d_state_t *st, const setup_t *setup, vk_d
         d->units_alpha[1 + i] = unit_bits(&combiner.stage[i].alpha);
         d->flips[i]           = (int32_t) combiner.stage[i].flip;
     }
+    d->units_rgb[3]     = unit_bits(&combiner.fog.rgb);
+    d->units_alpha[3]   = unit_bits(&combiner.fog.alpha);
     d->colors[0]        = combiner.color0;
     d->colors[1]        = combiner.color1;
     d->specular         = st->specular;

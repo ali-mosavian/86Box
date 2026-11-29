@@ -323,7 +323,9 @@ struct values_t {
     uvec4 texel;    /* the stage's */
     uvec4 next;     /* the output of the stage after it */
     uvec4 texture;  /* stage 0's output */
+    uvec4 color;    /* the colour unit's output */
     uint  fraction; /* the stage's */
+    uint  fog;      /* the pixel's */
     uint  depth;    /* the iterated depth in 16 bits, beyond them when it is */
 };
 
@@ -347,6 +349,10 @@ source(int s, values_t v)
             return uvec4(min(v.depth >> 8u, 255u));
         case SH_SOURCE_SELECTED:
             return ((v.texture.a & 0x80u) != 0u) ? argb(u.colors.x) : v.iterated;
+        case SH_SOURCE_COLOR:
+            return v.color;
+        case SH_SOURCE_FOG_COLOR:
+            return uvec4(uvec3(u.fog_color.xyz), 0u);
         default:
             return uvec4(0u);
     }
@@ -390,6 +396,9 @@ combine(int bits, int alpha_bits, bool flip, values_t v)
             break;
         case SH_FACTOR_LOD_FRACTION:
             f = uvec4(v.fraction);
+            break;
+        case SH_FACTOR_FOG:
+            f = uvec4(v.fog);
             break;
         default:
             f = uvec4(0u);
@@ -480,7 +489,6 @@ main()
     int      level[SH_MAX_TEXTURES];
     uint     fraction[SH_MAX_TEXTURES];
     values_t v;
-    uint     f;
 
     for (int stage = 0; stage < u.textures; stage++) {
         vec3  c  = coord_of(stage);
@@ -507,6 +515,8 @@ main()
     v.iterated = color;
     v.next     = uvec4(0u);
     v.texture  = uvec4(0u);
+    v.color    = uvec4(0u);
+    v.fog      = clamp255(v_specular.a * 255.0);
     v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
     for (int stage = u.textures - 1; stage >= 0; stage--) {
         v.texel    = texel[stage];
@@ -523,8 +533,8 @@ main()
     if (u.specular != 0)
         color.rgb = min(color.rgb + clamp255(vec4(specular, 0.0)).rgb, uvec3(255u));
     if (u.fog != 0) {
-        f         = clamp255(v_specular.a * 255.0);
-        color.rgb = (color.rgb * f + uvec3(u.fog_color.xyz) * (255u - f) + 127u) / 255u;
+        v.color = color;
+        color   = unit(u.units_rgb.w, u.units_alpha.w, false, v);
     }
     if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(color, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
         discard;

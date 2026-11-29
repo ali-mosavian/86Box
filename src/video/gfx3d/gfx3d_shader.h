@@ -52,6 +52,8 @@
 #define SH_SOURCE_TEXTURE       6
 #define SH_SOURCE_DEPTH         7
 #define SH_SOURCE_SELECTED      8
+#define SH_SOURCE_COLOR         9
+#define SH_SOURCE_FOG_COLOR     10
 
 #define SH_FACTOR_ZERO          0
 #define SH_FACTOR_LOCAL         1
@@ -60,6 +62,7 @@
 #define SH_FACTOR_TEXTURE_ALPHA 4
 #define SH_FACTOR_TEXTURE       5
 #define SH_FACTOR_LOD_FRACTION  6
+#define SH_FACTOR_FOG           7
 
 #define SH_ADD_NONE             0
 #define SH_ADD_LOCAL            1

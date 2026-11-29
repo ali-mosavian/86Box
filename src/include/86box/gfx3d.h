@@ -134,7 +134,9 @@ typedef enum gfx3d_source_t {
     GFX3D_SOURCE_NEXT_STAGE, /* a texture stage: the next stage's output, 0 after the last */
     GFX3D_SOURCE_TEXTURE,    /* stage 0's output */
     GFX3D_SOURCE_DEPTH,      /* bits 15-8 of the iterated depth, saturating */
-    GFX3D_SOURCE_SELECTED    /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+    GFX3D_SOURCE_SELECTED,   /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+    GFX3D_SOURCE_COLOR,      /* the fog unit: the colour unit's output */
+    GFX3D_SOURCE_FOG_COLOR   /* the state's fog_color */
 } gfx3d_source_t;
 
 /* What a combine unit scales by. For an alpha, a colour stands for its alpha. */
@@ -145,7 +147,8 @@ typedef enum gfx3d_factor_t {
     GFX3D_FACTOR_LOCAL_ALPHA,   /* the alpha of the unit's alpha local */
     GFX3D_FACTOR_TEXTURE_ALPHA, /* stage 0's output alpha */
     GFX3D_FACTOR_TEXTURE,       /* stage 0's output */
-    GFX3D_FACTOR_LOD_FRACTION   /* a texture stage: the fraction of its level of detail */
+    GFX3D_FACTOR_LOD_FRACTION,  /* a texture stage: the fraction of its level of detail */
+    GFX3D_FACTOR_FOG            /* the pixel's fog, 0 to 255 */
 } gfx3d_factor_t;
 
 typedef enum gfx3d_add_t {
@@ -187,11 +190,12 @@ typedef struct gfx3d_unit_t {
 } gfx3d_unit_t;
 
 /* How the colour of a pixel is made: each texture stage from its texel and the next stage's output, from the last
-   up, then the colour unit. */
+   up, then the colour unit, then with the state's fog the fog unit. */
 typedef struct gfx3d_combiner_t {
     gfx3d_product_t product;
     gfx3d_unit_t    stage[GFX3D_MAX_TEXTURES];
     gfx3d_unit_t    color;
+    gfx3d_unit_t    fog;
     uint32_t        color0; /* ARGB8888 */
     uint32_t        color1;
 } gfx3d_combiner_t;
@@ -325,7 +329,7 @@ typedef struct gfx3d_state_t {
     gfx3d_texel_alpha_mask_t texel_alpha_mask;
     int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
 
-    /* fog factor 1 keeps the colour, 0 gives fog_color */
+    /* the fog unit applies; that of the texture functions gives the colour at a fog of 1, fog_color at 0 */
     int      fog;
     uint32_t fog_color; /* RGB888 */
 

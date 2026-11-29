@@ -260,17 +260,6 @@ depth16(float z)
 }
 
 static uint32_t
-apply_fog(const gfx3d_state_t *st, uint32_t color, float fog)
-{
-    const uint32_t f   = (uint32_t) clamp255(fog * 255.0f);
-    uint32_t       out = color & 0xff000000;
-
-    for (unsigned int sh = 0; sh < 24; sh += 8)
-        out |= ((channel(color, sh) * f + channel(st->fog_color, sh) * (255 - f) + 127) / 255) << sh;
-    return out;
-}
-
-static uint32_t
 apply_specular(uint32_t color, const gfx3d_attr_t *c)
 {
     return (color & 0xff000000) | (min_u32(channel(color, 16) + (uint32_t) clamp255(c->sr), 255) << 16)
@@ -347,8 +336,10 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
             continue;
         memset(&in, 0, sizeof(in));
-        in.iterated = color;
-        in.depth    = depth16(p.z);
+        in.iterated  = color;
+        in.depth     = depth16(p.z);
+        in.fog       = (uint32_t) clamp255(p.fog * 255.0f);
+        in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
             if (!sample_stage(mem, st, stage, &p, dx, dy, &in))
                 break;
@@ -360,7 +351,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         if (st->specular)
             color = apply_specular(color, c);
         if (st->fog)
-            color = apply_fog(st, color, p.fog);
+            color = gfx3d_fog_pixel(&combiner, &in, color);
         if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, color, texel_alpha, diffuse_a), st->alpha_ref))
             continue;
         if (st->depth_write)
