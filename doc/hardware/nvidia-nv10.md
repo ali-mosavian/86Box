@@ -617,6 +617,13 @@ source is converted to RGB565 before evaluation of the ROP.
 `--beta4-notify` and `--gdi-rgb888-to-565` cover those two operations.
 [PGRAPH context objects and notifier methods](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html)
 
+Opening Explorer's Recycle Bin on 71.84 submits class `5Dh`
+TRIMESH_XY at `0400h`. The packed vertex replaces the oldest of
+the last three and draws with the same solid-triangle coverage.
+`--draw-solid-mesh` appends one vertex to a triangle and checks a
+pixel covered by the new triangle.
+[Envytools solid triangle methods](https://envytools.readthedocs.io/en/latest/hw/graph/2d/solid.html#tri)
+
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization
                 -> program PTIMER and service first alarm

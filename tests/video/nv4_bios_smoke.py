@@ -212,6 +212,7 @@ def main():
     probes.add_argument("--line-surface", action="store_true", help="Bind a class 62 surface to an NV10 class 5C line")
     probes.add_argument("--solid-triangle-setup", action="store_true", help="Program an NV10 class 5D triangle object")
     probes.add_argument("--draw-solid-triangle", action="store_true", help="Draw one NV10 class 5D triangle")
+    probes.add_argument("--draw-solid-mesh", action="store_true", help="Continue one NV10 class 5D triangle with a TRIMESH_XY vertex")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
     probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
@@ -356,8 +357,8 @@ def main():
         parser.error("--line-surface requires --nv10")
     if (args.native_ifc or args.ifc_paired or args.ifc_y32) and args.board != "nv10":
         parser.error("native IFC probes require --nv10")
-    if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
-        parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
+    if (args.solid_triangle_setup or args.draw_solid_triangle or args.draw_solid_mesh) and args.board != "nv10":
+        parser.error("solid triangle probes require --nv10")
     if (args.pfb_tile or args.pfb_tile_address or args.pgraph_tile or args.tiled_scanout or args.tiled_blit) and args.board != "nv10":
         parser.error("PFB and PGRAPH tile probes require --nv10")
     if args.agp_cap and args.board != "nv10":
@@ -453,8 +454,10 @@ def main():
                 defines.append("-DTEST_GDI_TILED_DEPTH=1")
             if args.gdi_rgb888_to_565:
                 defines.append("-DTEST_GDI_RGB888_TO_565=1")
-        elif args.draw_solid_triangle:
+        elif args.draw_solid_triangle or args.draw_solid_mesh:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
+            if args.draw_solid_mesh:
+                defines.append("-DTEST_NV10_TRI_MESH=1")
         elif args.pgraph_timing:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_DRAW_RECT=1", "-DTEST_CLEAR_DEPTH=1",
                        "-DTEST_NV10_DEPTH_CLEAR=1", "-DTEST_PGRAPH_TIMING=1"]
@@ -863,6 +866,8 @@ fdd_02_type = none
             print("PASS: NV10 patches a class 5C line's class 62 surface in hardware")
         elif args.solid_triangle_setup:
             print("PASS: NV10 class 5D installs its clip, surface, pixel format and operation in hardware")
+        elif args.draw_solid_mesh:
+            print("PASS: NV10 class 5D continues a solid triangle at TRIMESH_XY")
         elif args.draw_solid_triangle:
             print("PASS: NV10 class 5D draws a solid triangle with integer top-left coverage")
         elif args.celsius_software or args.celsius_software_window:
