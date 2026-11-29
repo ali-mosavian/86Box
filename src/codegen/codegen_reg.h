@@ -341,7 +341,11 @@ typedef struct {
     uint16_t parent_uop;
     /*Pointer to next register version in dead register list*/
     uint16_t next;
+    /*The first uop that reads it (codegen_reg_plan_reads), or REG_READ_NONE*/
+    uint16_t first_read;
 } reg_version_t;
+
+#define REG_READ_NONE 0xffff
 
 extern reg_version_t reg_version[IREG_COUNT][256];
 
@@ -555,5 +559,10 @@ ir_host_reg_t codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg);
 void codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst);
 
 void codegen_reg_mark_as_required(void);
+/*Where each register version is read next, for the choice of which host
+  register to give up; then the uop being compiled, before its registers
+  are allocated*/
+void codegen_reg_plan_reads(const struct ir_data_t *ir);
+void codegen_reg_set_uop(int uop_nr);
 void codegen_reg_process_dead_list(struct ir_data_t *ir);
 #endif

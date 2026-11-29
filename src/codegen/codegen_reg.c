@@ -19,15 +19,19 @@ reg_version_t reg_version[IREG_COUNT][256];
 
 ir_reg_t invalid_ir_reg = { IREG_INVALID };
 
-ir_reg_t       _host_regs[CODEGEN_HOST_REGS];
-static uint8_t _host_reg_dirty[CODEGEN_HOST_REGS];
+ir_reg_t        _host_regs[CODEGEN_HOST_REGS];
+static uint8_t  _host_reg_dirty[CODEGEN_HOST_REGS];
+static uint16_t _host_reg_next_read[CODEGEN_HOST_REGS];
 
-ir_reg_t       host_fp_regs[CODEGEN_HOST_FP_REGS];
-static uint8_t host_fp_reg_dirty[CODEGEN_HOST_FP_REGS];
+ir_reg_t        host_fp_regs[CODEGEN_HOST_FP_REGS];
+static uint8_t  host_fp_reg_dirty[CODEGEN_HOST_FP_REGS];
+static uint16_t host_fp_reg_next_read[CODEGEN_HOST_FP_REGS];
 
 typedef struct host_reg_set_t {
     ir_reg_t       *regs;
     uint8_t        *dirty;
+    /*The uop that next reads what regs[c] holds, REG_READ_NONE if none*/
+    uint16_t       *next_read;
     host_reg_def_t *reg_list;
     uint16_t        locked;
     int             nr_regs;
@@ -39,6 +43,81 @@ typedef struct host_reg_set_t {
 
 static host_reg_set_t host_reg_set;
 static host_reg_set_t host_fp_reg_set;
+
+/*For each uop's source operands, the next uop that reads the same version;
+  the fourth is the version a partial write merges into*/
+static uint16_t         uop_next_read[UOP_NR_MAX][4];
+static const ir_data_t *plan_ir;
+static int              plan_uop;
+
+/*The versions a uop reads: its sources, and the one a partial write merges into*/
+static void
+uop_operands_read(const uop_t *uop, ir_reg_t src[4])
+{
+    src[0] = uop->src_reg_a;
+    src[1] = uop->src_reg_b;
+    src[2] = uop->src_reg_c;
+    src[3] = invalid_ir_reg;
+    if (!ir_reg_is_invalid(uop->dest_reg_a) && !reg_is_native_size(uop->dest_reg_a)) {
+        src[3].reg     = IREG_GET_REG(uop->dest_reg_a.reg) | IREG_SIZE_L;
+        src[3].version = uop->dest_reg_a.version - 1;
+    }
+}
+
+void
+codegen_reg_plan_reads(const ir_data_t *ir)
+{
+    for (int c = 0; c < ir->wr_pos; c++) {
+        const uop_t *uop = &ir->uops[c];
+        ir_reg_t     reg[5];
+
+        uop_operands_read(uop, reg);
+        reg[4] = uop->dest_reg_a;
+        for (int i = 0; i < 5; i++) {
+            if (!ir_reg_is_invalid(reg[i]))
+                reg_version[IREG_GET_REG(reg[i].reg)][reg[i].version].first_read = REG_READ_NONE;
+        }
+    }
+    for (int c = ir->wr_pos - 1; c >= 0; c--) {
+        const uop_t *uop = &ir->uops[c];
+        ir_reg_t     src[4];
+
+        if ((uop->type & UOP_MASK) == UOP_INVALID)
+            continue;
+        uop_operands_read(uop, src);
+        for (int i = 0; i < 4; i++) {
+            if (!ir_reg_is_invalid(src[i]))
+                uop_next_read[c][i] = reg_version[IREG_GET_REG(src[i].reg)][src[i].version].first_read;
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!ir_reg_is_invalid(src[i]))
+                reg_version[IREG_GET_REG(src[i].reg)][src[i].version].first_read = c;
+        }
+    }
+    plan_ir  = ir;
+    plan_uop = 0;
+}
+
+void
+codegen_reg_set_uop(int uop_nr)
+{
+    plan_uop = uop_nr;
+}
+
+/*The next read of ir_reg after the uop being compiled. A read that is not
+  one of its operands counts as one made again at once*/
+static uint16_t
+next_read_after(ir_reg_t ir_reg)
+{
+    ir_reg_t src[4];
+
+    uop_operands_read(&plan_ir->uops[plan_uop], src);
+    for (int i = 0; i < 4; i++) {
+        if (!ir_reg_is_invalid(src[i]) && (IREG_GET_REG(src[i].reg) == IREG_GET_REG(ir_reg.reg)) && (src[i].version == ir_reg.version))
+            return uop_next_read[plan_uop][i];
+    }
+    return plan_uop;
+}
 
 /*Every store to regs[] goes through here to keep slots[] in step*/
 static inline void
@@ -52,6 +131,15 @@ host_reg_assign(host_reg_set_t *reg_set, int c, ir_reg_t ir_reg)
     if (new_reg != IREG_INVALID)
         reg_set->slots[new_reg] |= (1 << c);
     reg_set->regs[c] = ir_reg;
+}
+
+/*regs[c] takes a version just written*/
+static inline void
+host_reg_written(host_reg_set_t *reg_set, int c, ir_reg_t ir_reg)
+{
+    host_reg_assign(reg_set, c, ir_reg);
+    reg_set->dirty[c]     = 1;
+    reg_set->next_read[c] = reg_version[IREG_GET_REG(ir_reg.reg)][ir_reg.version].first_read;
 }
 
 uint64_t dirty_ir_regs[2] = { 0, 0 };
@@ -384,16 +472,18 @@ codegen_reg_reset(void)
 {
     int c;
 
-    host_reg_set.regs        = _host_regs;
-    host_reg_set.dirty       = _host_reg_dirty;
-    host_reg_set.reg_list    = codegen_host_reg_list;
-    host_reg_set.locked      = 0;
-    host_reg_set.nr_regs     = CODEGEN_HOST_REGS;
-    host_fp_reg_set.regs     = host_fp_regs;
-    host_fp_reg_set.dirty    = host_fp_reg_dirty;
-    host_fp_reg_set.reg_list = codegen_host_fp_reg_list;
-    host_fp_reg_set.locked   = 0;
-    host_fp_reg_set.nr_regs  = CODEGEN_HOST_FP_REGS;
+    host_reg_set.regs         = _host_regs;
+    host_reg_set.dirty        = _host_reg_dirty;
+    host_reg_set.next_read    = _host_reg_next_read;
+    host_reg_set.reg_list     = codegen_host_reg_list;
+    host_reg_set.locked       = 0;
+    host_reg_set.nr_regs      = CODEGEN_HOST_REGS;
+    host_fp_reg_set.regs      = host_fp_regs;
+    host_fp_reg_set.dirty     = host_fp_reg_dirty;
+    host_fp_reg_set.next_read = host_fp_reg_next_read;
+    host_fp_reg_set.reg_list  = codegen_host_fp_reg_list;
+    host_fp_reg_set.locked    = 0;
+    host_fp_reg_set.nr_regs   = CODEGEN_HOST_FP_REGS;
 
     dirty_ir_regs[0] = dirty_ir_regs[1] = 0;
 
@@ -442,6 +532,40 @@ get_reg_set(ir_reg_t ir_reg)
         return &host_reg_set;
     else
         return &host_fp_reg_set;
+}
+
+/*The unlocked host register that can hold ir_reg and is cheapest to give
+  up: one whose value nothing reads again and memory has, then one nothing
+  reads again, then the one read furthest ahead. A read not planned
+  (REG_READ_NONE with reads pending) counts as one made at once*/
+static int
+host_reg_victim(const host_reg_set_t *reg_set, ir_reg_t ir_reg)
+{
+    int victim = reg_set->nr_regs;
+    int best   = -1;
+
+    for (int c = 0; c < reg_set->nr_regs; c++) {
+        const ir_reg_t held = reg_set->regs[c];
+        int            score;
+
+        if ((reg_set->locked & (1 << c)) || !host_reg_can_hold(reg_set, c, ir_reg))
+            continue;
+        if (ir_reg_is_invalid(held))
+            return c;
+        if (!ir_get_refcount(held))
+            score = (!reg_set->dirty[c] || ireg_data[IREG_GET_REG(held.reg)].is_volatile) ? 0x30000 : 0x20000;
+        else
+            score = ((reg_set->next_read[c] != REG_READ_NONE) && (reg_set->next_read[c] > plan_uop)) ? (reg_set->next_read[c] - plan_uop) : 0;
+        if (score > best) {
+            best   = score;
+            victim = c;
+        }
+    }
+#ifndef RELEASE_BUILD
+    if (victim == reg_set->nr_regs)
+        fatal("host_reg_victim - out of registers\n");
+#endif
+    return victim;
 }
 
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
@@ -1022,24 +1146,8 @@ codegen_reg_alloc_read_reg(codeblock_t *block, ir_reg_t ir_reg, int *host_reg_id
             if (ir_reg_is_invalid(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
                 break;
         }
-        if (c == reg_set->nr_regs) {
-            /*No unused registers. Search for an unlocked register with no pending reads*/
-            for (c = 0; c < reg_set->nr_regs; c++) {
-                if (!(reg_set->locked & (1 << c)) && IREG_GET_REG(reg_set->regs[c].reg) != IREG_INVALID && !ir_get_refcount(reg_set->regs[c]) && host_reg_can_hold(reg_set, c, ir_reg))
-                    break;
-            }
-        }
-        if (c == reg_set->nr_regs) {
-            /*Search for any unlocked register*/
-            for (c = 0; c < reg_set->nr_regs; c++) {
-                if (!(reg_set->locked & (1 << c)) && host_reg_can_hold(reg_set, c, ir_reg))
-                    break;
-            }
-#ifndef RELEASE_BUILD
-            if (c == reg_set->nr_regs)
-                fatal("codegen_reg_alloc_read_reg - out of registers\n");
-#endif
-        }
+        if (c == reg_set->nr_regs)
+            c = host_reg_victim(reg_set, ir_reg);
         if (reg_set->dirty[c])
             codegen_reg_writeback(reg_set, block, c, 1);
         codegen_reg_load(reg_set, block, c, ir_reg);
@@ -1052,6 +1160,7 @@ codegen_reg_alloc_read_reg(codeblock_t *block, ir_reg_t ir_reg, int *host_reg_id
     if (reg_version[IREG_GET_REG(reg_set->regs[c].reg)][reg_set->regs[c].version].refcount == (uint8_t) -1)
         fatal("codegen_reg_alloc_read_reg - refcount < 0\n");
 #endif
+    reg_set->next_read[c] = next_read_after(ir_reg);
 
     if (host_reg_idx)
         *host_reg_idx = c;
@@ -1081,8 +1190,7 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
                   ir_reg.reg, ir_reg.version);
 #endif
 
-        host_reg_assign(reg_set, c, ir_reg);
-        reg_set->dirty[c] = 1;
+        host_reg_written(reg_set, c, ir_reg);
         return reg_set->reg_list[c].reg | IREG_GET_SIZE(ir_reg.reg);
     }
 
@@ -1109,15 +1217,7 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
         }
 
         if (c == reg_set->nr_regs) {
-            /*No unused registers. Search for an unlocked register*/
-            for (c = 0; c < reg_set->nr_regs; c++) {
-                if (!(reg_set->locked & (1 << c)) && host_reg_can_hold(reg_set, c, ir_reg))
-                    break;
-            }
-#ifndef RELEASE_BUILD
-            if (c == reg_set->nr_regs)
-                fatal("codegen_reg_alloc_write_reg - out of registers\n");
-#endif
+            c = host_reg_victim(reg_set, ir_reg);
             if (reg_set->dirty[c])
                 codegen_reg_writeback(reg_set, block, c, 1);
         }
@@ -1126,8 +1226,7 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     lazy_pending_drop(IREG_GET_REG(ir_reg.reg));
 #endif
-    host_reg_assign(reg_set, c, ir_reg);
-    reg_set->dirty[c] = 1;
+    host_reg_written(reg_set, c, ir_reg);
     return reg_set->reg_list[c].reg | IREG_GET_SIZE(ir_reg.reg);
 }
 
@@ -1184,8 +1283,7 @@ codegen_reg_rename(codeblock_t *block, ir_reg_t src, ir_reg_t dst)
 #ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     lazy_pending_drop(IREG_GET_REG(dst.reg));
 #endif
-    host_reg_assign(reg_set, target, dst);
-    reg_set->dirty[target] = 1;
+    host_reg_written(reg_set, target, dst);
 #if 0
     pclog("renamed reg %i dest=%i.%i\n", target, dst.reg, dst.version);
 #endif
@@ -1330,9 +1428,11 @@ static struct {
     ir_reg_t regs[CODEGEN_HOST_REGS];
     uint8_t  dirty[CODEGEN_HOST_REGS];
     uint16_t slots[IREG_COUNT];
+    uint16_t next_read[CODEGEN_HOST_REGS];
     ir_reg_t fp_regs[CODEGEN_HOST_FP_REGS];
     uint8_t  fp_dirty[CODEGEN_HOST_FP_REGS];
     uint16_t fp_slots[IREG_COUNT];
+    uint16_t fp_next_read[CODEGEN_HOST_FP_REGS];
 #    ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     struct {
         uint32_t imm;
@@ -1352,9 +1452,11 @@ codegen_reg_cold_snapshot(void)
     memcpy(cold_state.regs, host_reg_set.regs, sizeof(cold_state.regs));
     memcpy(cold_state.dirty, host_reg_set.dirty, sizeof(cold_state.dirty));
     memcpy(cold_state.slots, host_reg_set.slots, sizeof(cold_state.slots));
+    memcpy(cold_state.next_read, host_reg_set.next_read, sizeof(cold_state.next_read));
     memcpy(cold_state.fp_regs, host_fp_reg_set.regs, sizeof(cold_state.fp_regs));
     memcpy(cold_state.fp_dirty, host_fp_reg_set.dirty, sizeof(cold_state.fp_dirty));
     memcpy(cold_state.fp_slots, host_fp_reg_set.slots, sizeof(cold_state.fp_slots));
+    memcpy(cold_state.fp_next_read, host_fp_reg_set.next_read, sizeof(cold_state.fp_next_read));
 #    ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK
     memcpy(cold_state.lazy_pending, lazy_pending, sizeof(cold_state.lazy_pending));
     cold_state.nr_lazy_pending      = nr_lazy_pending;
@@ -1372,9 +1474,11 @@ codegen_reg_cold_restore(void)
     memcpy(host_reg_set.regs, cold_state.regs, sizeof(cold_state.regs));
     memcpy(host_reg_set.dirty, cold_state.dirty, sizeof(cold_state.dirty));
     memcpy(host_reg_set.slots, cold_state.slots, sizeof(cold_state.slots));
+    memcpy(host_reg_set.next_read, cold_state.next_read, sizeof(cold_state.next_read));
     memcpy(host_fp_reg_set.regs, cold_state.fp_regs, sizeof(cold_state.fp_regs));
     memcpy(host_fp_reg_set.dirty, cold_state.fp_dirty, sizeof(cold_state.fp_dirty));
     memcpy(host_fp_reg_set.slots, cold_state.fp_slots, sizeof(cold_state.fp_slots));
+    memcpy(host_fp_reg_set.next_read, cold_state.fp_next_read, sizeof(cold_state.fp_next_read));
     host_reg_set.locked    = 0;
     host_fp_reg_set.locked = 0;
 #    ifdef CODEGEN_BACKEND_HAS_LAZY_WRITEBACK

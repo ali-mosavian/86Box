@@ -963,6 +963,7 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
     codegen_cold_exits(ir);
 #endif
+    codegen_reg_plan_reads(ir);
     block_write_data = codeblock_allocator_get_ptr(block->head_mem_block);
     block_pos        = 0;
     codegen_backend_prologue(block);
@@ -975,6 +976,8 @@ codegen_ir_compile(ir_data_t *ir, codeblock_t *block)
 #ifdef CODEGEN_BACKEND_HAS_COLD_REGION
         int at_cold = 0;
 #endif
+
+        codegen_reg_set_uop(c);
 
         //                pclog("uOP %i : %08x\n", c, uop->type);
 
