@@ -43,6 +43,11 @@ reads that size and converts it to 64 KiB units for the POST banner.
 VBE `4F00h` instead calls the fixed-size helper at `0BB2h`, which
 returns 64 blocks of 64 KiB. The hardware-size register at
 BAR0+`10020Ch` reports `02000000h` for the 32 MiB profile.
+PRMDIO at BAR0+`6813C6h`–`6813C9h` and VGA ports `03C6h`–`03C9h`
+share the palette mask, index, and data. The alias probe writes the
+mask through PRMDIO and reads it through the VGA port.
+[Envytools PRMDIO register map](https://github.com/envytools/envytools/blob/f102b823/rnndb/display/nv3_pramdac.xml)
+
 The captured POST writes `0001A009h` to NVPLL and `00007B0Ah`
 to MPLL. With the inherited 13.5 MHz oscillator assumption these
 decode to 120 MHz and 166.05 MHz.

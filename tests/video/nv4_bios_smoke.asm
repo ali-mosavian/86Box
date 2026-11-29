@@ -98,7 +98,9 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_FIFO_RESET
+%ifdef TEST_DAC_ALIAS
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -138,7 +140,16 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
-%ifdef TEST_DDC
+%ifdef TEST_DAC_ALIAS
+    checkpoint '"', 'a'
+    call flat_pci_bars
+    mov byte [fs:esi+0x6813c6], 0x35
+    mov dx, 0x3c6
+    in al, dx
+    cmp al, 0x35
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_DDC
     call test_ddc
 %define TEST_FLAT_PCI 1
 %elifdef TEST_RAMIN

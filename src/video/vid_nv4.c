@@ -3170,7 +3170,8 @@ static uint16_t
 nv4_vga_alias(uint32_t addr)
 {
     if ((addr >= 0x6013b0 && addr <= 0x6013df) ||
-        (addr >= 0x0c03c0 && addr <= 0x0c03cf))
+        (addr >= 0x0c03c0 && addr <= 0x0c03cf) ||
+        (addr >= 0x6813c6 && addr <= 0x6813c9))
         return addr & 0xfff;
     return 0;
 }

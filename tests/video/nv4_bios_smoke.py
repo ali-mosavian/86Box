@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
     '"f': "NV10 discards queued PFIFO methods on a PMC reset",
     '"p': "NV10 fetches vertices from a paged PCI DMA object",
@@ -230,6 +231,7 @@ def main():
     probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
+    probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     boards = parser.add_mutually_exclusive_group()
@@ -455,6 +457,8 @@ def main():
                 defines.append("-DTEST_FIFO_REF=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
+        elif args.dac_alias:
+            defines = ["-DTEST_DAC_ALIAS=1"]
         elif args.ddc:
             defines = ["-DTEST_DDC=1"]
         if args.board != "nv4":
@@ -726,6 +730,8 @@ fdd_02_type = none
             print("PASS: PRAMIN aliases the top of VRAM and RMA matches BAR1 above 16 MiB")
         elif args.ramin:
             print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
+        elif args.dac_alias:
+            print("PASS: the PRMDIO palette mask is visible through the VGA DAC port")
         elif args.ddc:
             print("PASS: BAR0 CRTC byte writes and DDC line readback")
         else:
