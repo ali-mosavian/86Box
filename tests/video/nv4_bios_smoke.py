@@ -301,6 +301,7 @@ def main():
     probes.add_argument("--graph-reset", action="store_true", help="Clear NV10 PGRAPH context on an engine reset")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
+    probes.add_argument("--scanout-hsync", action="store_true", help="Verify Celsius PCRTC START in HSYNC mode")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
     probes.add_argument("--nv10-cursor", action="store_true", help="Check NV10 hardware cursor scanout")
     probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
@@ -416,6 +417,8 @@ def main():
         parser.error("--pbus-pci-latency requires --nv10 or --nv15")
     if args.bar1_aperture and not celsius_board:
         parser.error("--bar1-aperture requires --nv10 or --nv15")
+    if args.scanout_hsync and not celsius_board:
+        parser.error("--scanout-hsync requires --nv10 or --nv15")
     if args.rgb555_scanout and not celsius_board:
         parser.error("--rgb555-scanout requires --nv10 or --nv15")
     if args.nv10_cursor and not celsius_board:
@@ -690,8 +693,10 @@ def main():
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
             defines = ["-DTEST_VBLANK_IRQ=1"]
-        elif args.scanout_start or args.rgb555_scanout or args.tiled_scanout:
+        elif args.scanout_start or args.scanout_hsync or args.rgb555_scanout or args.tiled_scanout:
             defines = ["-DTEST_SCANOUT_START=1"]
+            if args.scanout_hsync:
+                defines.append("-DTEST_SCANOUT_HSYNC=1")
             if args.rgb555_scanout or args.tiled_scanout:
                 defines.append("-DTEST_RGB555_SCANOUT=1")
             if args.tiled_scanout:
@@ -887,7 +892,7 @@ fdd_02_type = none
                                 if args.trace:
                                     shutil.copyfile(frame, args.trace.with_suffix(".png"))
                                 raise SystemExit(f"FAIL: deferred framebuffer pixel is {actual}, expected green")
-                        if "SK" in output and (args.scanout_start or args.rgb555_scanout or args.tiled_scanout):
+                        if "SK" in output and (args.scanout_start or args.scanout_hsync or args.rgb555_scanout or args.tiled_scanout):
                             from PIL import Image
 
                             client.sleep(160)
@@ -1186,6 +1191,8 @@ fdd_02_type = none
             print("PASS: PVIDEO retires the buffer and acknowledges its masked completion interrupt")
         elif args.tiled_scanout:
             print("PASS: PCRTC scanout resolves tiled VRAM through PFB")
+        elif args.scanout_hsync:
+            print("PASS: Celsius HSYNC mode selects PCRTC START for scanout")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.raster_status:

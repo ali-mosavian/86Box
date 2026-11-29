@@ -24,6 +24,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | Probe | Coverage |
 | --- | --- |
 | `--agp-cap`, `--pfifo-reset-ready` | AGP capability and PFIFO DMA-ready state |
+| `--scanout-hsync` | Celsius PCRTC scanout selects the page at the programmed start address |
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
 | `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
@@ -62,6 +63,14 @@ waits when both indices match. Both drivers write `2` to BAR0+
 `40071ch` to advance the Celsius display index. That write lets FIFO
 resume once the indices differ. The probe also verifies that the
 indices wrap and that programming `RT_FORMAT` preserves both banks.
+
+On return from the Windows 98 Direct3D 8 cube, the driver programs
+`2` at BAR0+`600804h` and `168000h` in PCRTC START. Celsius
+uses bit 1 for the HSYNC start-address selection. The scanout probe
+writes distinct colors to VRAM zero and the selected page and checks
+that the selected page appears in the captured frame.
+
+[Nouveau PCRTC definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h)
 
 ## Windows validation
 

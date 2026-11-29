@@ -3012,7 +3012,11 @@ graphics_stage:
     add ebx, 4
     cmp ebx, 640*480
     jb .fill_pages
+%ifdef TEST_SCANOUT_HSYNC
+    mov dword [fs:esi+0x600804], 2
+%else
     mov dword [fs:esi+0x600804], 1
+%endif
     mov dword [fs:esi+0x600800], 0x80000
     ret
 %endif
