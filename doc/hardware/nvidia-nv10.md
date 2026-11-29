@@ -329,6 +329,8 @@ depth write mask on (`035Ch = 1`). The bound zeta pitch is only
 64 bytes. Zeta layout validation and writes are gated by the
 depth-test enable. `--celsius-depth-disabled` checks one triangle
 with those pitches and verifies that the sampled zeta word is preserved.
+Detonator 45.23 then passes the Direct3D 7 hardware T&L probe,
+including the lit green RGB565 interior and black exterior pixel checks.
 
 The 45.23 state restore also visits PIPE address `0000h`. Its first
 16 words hold the eight interleaved vertex offsets and formats
@@ -336,8 +338,18 @@ accessed by methods `0D00h`–`0D3Ch`. Both paths feed the same
 Celsius vertex fetch state. `--celsius-pipe-array` programs one
 attribute through PIPE and checks the triangle drawn from its array.
 
+At Quake III startup, 45.23 binds the class `57h` chroma object's
+notifier DMA through `0180h`. `--chroma-notify` checks the
+resolved DMA instance in the active object on NV10 and NV4.
+At Need for Speed III startup, the driver submits a class `5Eh`
+rectangle to a raw Y32 surface with operation 1. The raw destination
+supports the ROP clear and source-copy paths.
+`--fill-y32-rop` verifies that ROP zero clears one 32-bit pixel
+and preserves its neighbors.
+
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 [Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)
+[Envytools chroma methods](https://envytools.readthedocs.io/en/latest/hw/graph/2d/ctxobj.html)
 [Envytools PIPE access on hardware](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
 [Envytools Celsius transform and lighting](https://github.com/envytools/envytools/blob/f102b823/nvhw/pgraph_celsius_xfrm.c)
 

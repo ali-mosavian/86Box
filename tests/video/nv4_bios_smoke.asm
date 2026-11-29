@@ -154,6 +154,10 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_SETUP
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_OBJECT_NOTIFY
+%if TEST_OBJECT_NOTIFY == 0x57
+%define EXTENDED_CHECKPOINT 1
+%endif
 %endif
 
 %ifdef EXTENDED_CHECKPOINT
@@ -1936,7 +1940,13 @@ graphics_stage:
     mov dword [fs:edi+0x47e0], 0x0001805d
     mov dword [fs:edi+0x47e4], 0x0c00
 %elifdef TEST_DRAW_RECT
+%ifdef TEST_FILL_Y32_ROP
 %ifdef TEST_NV10_DEPTH_CLEAR
+    mov dword [fs:edi+0x47e0], 0x0000805e
+%else
+    mov dword [fs:edi+0x47e0], 0x0100805e
+%endif
+%elifdef TEST_NV10_DEPTH_CLEAR
     mov dword [fs:edi+0x47e0], 0x0001805e
 %else
     mov dword [fs:edi+0x47e0], 0x0101805e
@@ -2139,13 +2149,23 @@ graphics_stage:
 %define RECT_START 0x9030
 %endif
     mov dword [RECT_START + 0], 0x00088300
-%ifdef TEST_FILL_Y32
+%ifdef TEST_FILL_Y32_ROP
+    mov dword [RECT_START + 4], 1
+%elifdef TEST_FILL_Y32
     mov dword [RECT_START + 4], 3
 %else
     mov dword [RECT_START + 4], 1
 %endif
     mov dword [RECT_START + 8], 0x1234
     mov dword [RECT_START + 12], 0x00088400
+%ifdef TEST_FILL_Y32_ROP
+%ifdef TEST_NV10_DEPTH_CLEAR
+    mov dword [RECT_START + 16], 0x00010001
+%else
+    mov dword [RECT_START + 16], 0x00020001
+%endif
+    mov dword [RECT_START + 20], 0x00010001
+%else
     mov dword [RECT_START + 16], 0x00020001
 %ifdef TEST_FILL_Y32
     mov dword [RECT_START + 20], 0x00010001
@@ -2156,6 +2176,7 @@ graphics_stage:
     mov dword [RECT_START + 40], 0x00010001
 %else
     mov dword [RECT_START + 20], 0x00010002
+%endif
 %endif
 %else
     mov dword [0x9030], 0x000c83fc
@@ -2215,6 +2236,8 @@ graphics_stage:
     mov dword [fs:edx+0x28], 0xa5a5a5a5
     mov dword [fs:edx+0x48], 0xa5a5a5a5
     mov dword [fs:edx+0x2c], 0xa5a5a5a5
+%elifdef TEST_FILL_Y32_ROP
+    mov dword [fs:esi+0x400604], 0
 %else
     mov dword [fs:esi+0x400604], 0xcc
 %endif
@@ -2343,6 +2366,15 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a5ffff
     jne fail
 %elifdef TEST_DRAW_RECT
+%ifdef TEST_FILL_Y32_ROP
+    submit_dma RECT_START + 24 - 0x9000
+    cmp dword [fs:edx+0x40], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0
+    jne fail
+    cmp dword [fs:edx+0x48], 0xa5a5a5a5
+    jne fail
+%else
 %ifdef TEST_FILL_Y32
     submit_dma RECT_START + 24 - 0x9000
     cmp dword [fs:edx+0x44], 0x00001234
@@ -2374,6 +2406,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
+%endif
 %endif
 %elifdef TEST_GDI_CLEAR_32
     submit_dma 64
@@ -2762,6 +2795,8 @@ graphics_stage:
     checkpoint '>'
 %elif TEST_OBJECT_NOTIFY == 0x89
     checkpoint '~'
+%elif TEST_OBJECT_NOTIFY == 0x57
+    checkpoint '"', 'C'
 %else
     checkpoint '1'
 %endif
@@ -2787,7 +2822,7 @@ graphics_stage:
 %elifdef TEST_TFC_UPLOAD
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_OBJECT_NOTIFY
-%if TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
+%if TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
 %define PIO_NV10_CONTEXT 1
 %endif
 %endif

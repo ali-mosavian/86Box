@@ -57,6 +57,7 @@ STAGES = {
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"N': "NV10 fetches a vertex array configured through PIPE",
+    '"C': "class 57 binds its notifier DMA object",
     '"j': "NV10 draws and preserves zeta with depth testing disabled",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
@@ -194,6 +195,7 @@ def main():
     probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
     probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
     probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
+    probes.add_argument("--fill-y32-rop", action="store_true", help="Clear one Y32 pixel through ROP zero")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--line-surface", action="store_true", help="Bind a class 62 surface to an NV10 class 5C line")
@@ -212,6 +214,7 @@ def main():
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
+    probes.add_argument("--chroma-notify", action="store_true", help="Run the class 57 notifier DMA regression")
     probes.add_argument("--celsius-xrgb-target", action="store_true", help="Run NV10 drawing into a packed XRGB8888 target")
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
     probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
@@ -410,18 +413,22 @@ def main():
             defines = ["-DTEST_CLIPPED_RECT=1"]
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
-        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.gdi_clear_32:
+        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.fill_y32_rop or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
             if args.board == "nv10" and args.solid_rect:
                 defines.append("-DTEST_NV10_SOLID_RECT=1")
-            if args.draw_rect or args.clear_depth or args.fill_y32:
+            if args.draw_rect or args.clear_depth or args.fill_y32 or args.fill_y32_rop:
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
                 defines.append("-DTEST_CLEAR_DEPTH=1")
                 if args.board == "nv10":
                     defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
-            elif args.fill_y32:
+            elif args.fill_y32 or args.fill_y32_rop:
                 defines.append("-DTEST_FILL_Y32=1")
+                if args.fill_y32_rop:
+                    defines.append("-DTEST_FILL_Y32_ROP=1")
+                    if args.board == "nv10":
+                        defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
             elif args.gdi_clear_32:
                 defines.append("-DTEST_GDI_CLEAR_32=1")
         elif args.setup_2d:
@@ -433,7 +440,7 @@ def main():
             if args.celsius_software:
                 defines.append("-DTEST_CELSIUS_SOFTWARE=1")
         elif (args.pio or args.fifo_reset or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
-              args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
+              args.surface2d_notify or args.chroma_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
               args.swizzled_upload or args.textured_triangle or args.multitex_triangle or
               nv10_class_probe):
@@ -532,6 +539,8 @@ def main():
                 defines.append("-DTEST_SURFACE3D_CLIP=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
+            elif args.chroma_notify:
+                defines.append("-DTEST_OBJECT_NOTIFY=0x57")
             elif args.blit_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
@@ -762,6 +771,8 @@ fdd_02_type = none
             print("PASS: class 5E copies the raw 16-bit clear value to Y16 and preserves its neighbors")
         elif args.fill_y32:
             print("PASS: class 5E writes raw Y32 pixels including the first DWORD of the next pitch row")
+        elif args.fill_y32_rop:
+            print("PASS: class 5E applies ROP zero to one Y32 pixel and preserves its neighbors")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
@@ -834,6 +845,8 @@ fdd_02_type = none
             print("PASS: Celsius class 56 binds DMA and programs an RGB565 render target")
         elif args.scaled_notify:
             print("PASS: class 89 installs its notifier DMA object")
+        elif args.chroma_notify:
+            print("PASS: class 57 installs its notifier DMA object")
         elif args.scaled_operation:
             print("PASS: class 89 records its operation in the active object")
         elif args.scaled_context:

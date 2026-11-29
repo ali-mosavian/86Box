@@ -1086,8 +1086,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const int raw_fill = (context_a & 0xff) == 0x5e &&
-                         (destination_format == 6 || destination_format == 0xd) &&
-                         (operation == 0 || operation == 3);
+                         (destination_format == 6 || destination_format == 0xd);
     const int raw_y32 = raw_fill && destination_format == 0xd;
     const int xrgb_fill = destination_format == 7 && source_format == 0xe;
     if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (source_format != 0xc && !xrgb_fill && !(raw_y32 && source_format == 0xe)) ||
@@ -1099,7 +1098,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int use_pattern = (rop >> 4) != (rop & 0xf);
-    if (xrgb_fill && rop != 0 && rop != 0xcc)
+    if ((raw_y32 || xrgb_fill) && rop != 0 && rop != 0xcc)
         return 0;
 
     if (left < 0)
@@ -2730,7 +2729,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
-                    class_id == 0x54 || class_id == 0x55 || solid_shape ||
+                    class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || solid_shape ||
                     class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
