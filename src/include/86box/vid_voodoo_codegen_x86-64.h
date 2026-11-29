@@ -1124,20 +1124,23 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 
     if (params->fbzMode & FBZ_DEPTH_BIAS) {
-        /*The bias is the signed low half of zaColor, the sum clamps to 0-0xffff like the depth itself*/
-        addbyte(0x0f); /*MOVSX EBX, word params->zaColor[ESI]*/
+        /*The bias is the signed low half of zaColor, the sum clamps to 0-0xffff like the depth itself.
+          The Z path above leaves ECX = 0 and EBX = 0xffff.*/
+        addbyte(0x0f); /*MOVSX EDX, word params->zaColor[ESI]*/
         addbyte(0xbf);
-        addbyte(0x9e);
+        addbyte(0x96);
         addlong(offsetof(voodoo_params_t, zaColor));
-        addbyte(0x31); /*XOR ECX, ECX*/
-        addbyte(0xc9);
-        addbyte(0x01); /*ADD EAX, EBX*/
-        addbyte(0xd8);
+        if (params->fbzMode & FBZ_W_BUFFER) {
+            addbyte(0x31); /*XOR ECX, ECX*/
+            addbyte(0xc9);
+            addbyte(0xbb); /*MOV EBX, 0xffff*/
+            addlong(0xffff);
+        }
+        addbyte(0x01); /*ADD EAX, EDX*/
+        addbyte(0xd0);
         addbyte(0x0f); /*CMOVS EAX, ECX*/
         addbyte(0x48);
         addbyte(0xc1);
-        addbyte(0xbb); /*MOV EBX, 0xffff*/
-        addlong(0xffff);
         addbyte(0x39); /*CMP EAX, EBX*/
         addbyte(0xd8);
         addbyte(0x0f); /*CMOVA EAX, EBX*/
