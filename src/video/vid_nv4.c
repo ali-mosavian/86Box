@@ -174,6 +174,7 @@ typedef struct {
     uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
     uint32_t solid_color, rectangle_position, blit_position[2];
     int16_t solid_x[3], solid_y[3];
+    unsigned solid_next_vertex, solid_vertices;
     uint32_t image_position, image_out_size, image_in_size, image_low;
     uint32_t palette_offset, index_format;
     uint32_t tfc_clip[2], tfc_low;
@@ -1317,12 +1318,18 @@ nv4_graph_solid_triangle_method(nv4_t *d, unsigned subchannel, unsigned method, 
         graph->solid_color = data;
         return 1;
     }
-    if (method < 0x310 || method > 0x318)
+    const int mesh = method >= 0x400 && method < 0x480;
+    if (!mesh && (method < 0x310 || method > 0x318))
         return 0;
-    const unsigned vertex = (method - 0x310) >> 2;
+    const unsigned vertex = mesh ? graph->solid_next_vertex : (method - 0x310) >> 2;
+    if (method == 0x310)
+        graph->solid_vertices = 0;
     graph->solid_x[vertex] = (int16_t) data;
     graph->solid_y[vertex] = (int16_t) (data >> 16);
-    if (vertex != 2)
+    graph->solid_next_vertex = (vertex + 1) % 3;
+    graph->solid_vertices |= 1u << vertex;
+    // A mesh vertex replaces the oldest vertex and reuses the other two.
+    if (mesh ? graph->solid_vertices != 7 : vertex != 2)
         return 1;
 
     int clip[] = { 0, 0, 0x8000, 0x8000 };

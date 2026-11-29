@@ -532,8 +532,8 @@ T&L pixel probe after recovering to 640×480 at 16 bpp.
 The original `IDirectDraw` interface in that clone also succeeds
 at exclusive fullscreen, a 640×480 RGB565 mode set, creation of a
 primary surface with one back buffer, and a blocking page flip.
-NFS III still goes black with the 71.84 driver and DirectX 9.0c.
-It reproduces with its DX5 and DX7 renderers and with both
+NFS III originally went black with the 71.84 driver and DirectX 9.0c.
+It reproduced with its DX5 and DX7 renderers and with both
 640×480 and 800×600 desktop starting modes. The 800×600 run
 switches to 640×480 before the black screen.
 A guest stack sample located the wait in DirectDraw's lock and
@@ -559,6 +559,83 @@ The interrupt handler also reads the NV10 NOTIFY register at
 `400718h` before acknowledgement. Completion clears ARMED at bit
 16 and retains the requested WRITE_AND_AWAKEN type at bit 20.
 `--notify-event` checks both bits immediately after completion.
+With that change, the same ForceWare 71.84 and DX5 game fixture
+with `NoMovies=1` advances beyond the wait and draws the blue edges
+of the menu. DirectDraw alternates PCRTC flip addresses `0h` and
+`01F14000h` at a `600h` stride, and Celsius continuously submits
+textured draws against both buffers. Most sampled texture regions
+contain zero bytes and the menu remains incomplete.
+The same partial menu appears with Modern Patch 1.6.1's DX7
+renderer. Class `39h` reads these textures from local VRAM into
+a PCI staging buffer and retires successfully. The DX5 renderer
+supplies texture pixels through `SetSurfaceDesc` on a system-memory
+surface, brackets `IDirect3DTexture2::Load` with PageLock and
+PageUnlock, and binds the video texture's handle. On 71.84 a
+standalone 8×8 RGB565 probe following that sequence returns success
+from Load and draws `002Ch` where the source holds `07E0h`. Writing
+directly to the video texture through Lock and Unlock draws the
+expected `07E0h`. A direct 256×256 ARGB1555 upload also passes.
+Locking and writing the DirectDraw-allocated system-memory source
+before the same PageLock and Load sequence also draws `07E0h` on
+71.84. This isolates the failing input path to supplying the source
+pointer through SetSurfaceDesc.
+Detonator 45.23 draws `07E0h` through the same Load probe with
+the same DirectDraw DLL. In the game on 71.84, SetSurfaceDesc
+succeeds and Texture2::Load returns DirectDraw's `DDERR_EXCEPTION`
+(`88760037h`). The loader passes nonzero source data for some
+textures. In the standalone 71.84 probe, the driver writes
+`002Ch` and `0041h` through BAR1, and Celsius reads back those
+same texels. The two incorrect words are already present at the
+source pointer that the driver passes into its CPU swizzle routine
+at guest linear address `B0174410h`. At that point the probe's
+application buffer still holds `07E0h`. The subsequent staging
+copy, swizzle, BAR1 write and Celsius fetch propagate the driver's
+input. This narrows the remaining investigation to the source
+address before swizzling. Physical-card behavior for this upload
+sequence remains unverified.
+
+A diagnostic change to the DX5 renderer in a scratch copy fills
+the DirectDraw-owned source surface using Lock and Unlock. The
+rest of the upload and rendering sequence stays the same.
+With the original ForceWare 71.84 binaries, this restores the
+menus, race loading, and keyboard driving in Hometown. The car
+body is missing from the chase camera and some track geometry
+has gaps in this run. The unmodified game fixture remains
+verified on Detonator 45.23, including the car body.
+Selecting `ThrashDriver=dx8` in the unmodified Modern Patch
+1.5.3 build bypasses the DX5 source-buffer path. With 71.84 it
+also loads and drives Hometown, with missing menu and HUD text,
+similar track gaps, and the car shadow visible under the missing
+body. The remaining race defect therefore also occurs outside
+the DX5 renderer. Disabling Celsius alpha testing, depth
+rejection, and face culling independently and together left the
+missing body and terrain gaps visible in a diagnostic run.
+Disabling alpha blending during driving exposes the shadow and
+HUD rectangles as opaque quads, while the body and terrain gaps
+remain. The same game executable, DX8 renderer and Direct3D 8 DLL
+show the Corvette on Detonator 45.23. Its race trace contains draws
+with 256×256 ARGB1555 textures. That texture size and format is absent
+from the sampled 71.84 race draws. On 71.84 the game successfully
+creates and fills 256×256 managed ARGB1555 textures. The allocation
+and rendering results match at 64 and 128 MiB of guest RAM.
+
+```text
+Game texture -> DirectDraw system-memory surface
+                |
+                +-> SetSurfaceDesc -> 71.84 takes unrelated source bytes
+                |
+                +-> Lock / copy rows / Unlock -> Load -> BAR1 -> Celsius
+```
+
+[VEG Modern Patch](https://veg.by/en/projects/nfs3/)
+
+```text
+DirectDraw Lock / Blt -> class 4A Notify + Nop
+                              -> DMA status 8000h to 0h
+                              -> IRQ, retain WRITE_AND_AWAKEN
+                              -> driver acknowledges and releases wait
+                      -> class 56 draws -> PCRTC page flip
+```
 
 A normal PGRAPH method can also complete an armed notifier. The
 engine resolves the notifier's DMA address before admitting the
@@ -591,6 +668,13 @@ an RGB565 surface with an XRGB8888 source value and a ROP. The
 source is converted to RGB565 before evaluation of the ROP.
 `--beta4-notify` and `--gdi-rgb888-to-565` cover those two operations.
 [PGRAPH context objects and notifier methods](https://envytools.readthedocs.io/en/latest/hw/graph/intro.html)
+
+Opening Explorer's Recycle Bin on 71.84 submits class `5Dh`
+TRIMESH_XY at `0400h`. The packed vertex replaces the oldest of
+the last three and draws with the same solid-triangle coverage.
+`--draw-solid-mesh` appends one vertex to a triangle and checks a
+pixel covered by the new triangle.
+[Envytools solid triangle methods](https://envytools.readthedocs.io/en/latest/hw/graph/2d/solid.html#tri)
 
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization
@@ -811,6 +895,22 @@ notification and class `19h` clip writes as redundant barriers.
 Keeping draws queued across those operations cut readbacks from 5,181 to 1,523 at
 1.3 million submitted triangles. The measured window reached
 8.94 host FPS with a 103.1 ms median and 166.2 ms p95.
+Restricting packed scanout synchronization to its visible region
+cut readbacks to 458 at the same triangle count. The timed window
+reached 10.82 host FPS with an 88.1 ms median and 131.0 ms p95.
+Interlaced, split, cursor and overlay paths retain full synchronization.
+
+The experimental GPU copy now keeps the RGB565 blit on the host
+GPU and rounds the destination before the next draw. A complete
+copied target uses one 16-bit readback. Partial writes and
+overlapping surfaces retain the existing synchronization path.
+The one-pixel GL test checks copy rounding with a subsequent blend,
+preservation of an adjacent word and the partial-write fallback.
+The tested window reached 11.16 host FPS, with an 87.0 ms median and
+124.1 ms p95. Its separate control run measured 10.25 FPS and
+140.0 ms p95. At 1.3 million triangles the instrumented time
+spent in readback was 6.93 seconds for the packed copy and
+8.99 seconds for the control. Other host workloads were active.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
@@ -873,3 +973,10 @@ Build an IA-32 Windows GUI executable targeting Pentium II without SSE.
 Use `entry` as the freestanding entry point and link the Win32
 `kernel32`, `user32` and `ddraw` import libraries. Run it on the
 Detonator 3.68 fixture with DirectX 9.0c and a 16-bit desktop.
+
+Build `tests/video/nv10_win98_texture_load.c` the same way to isolate
+the Direct3D 2 upload. It transfers one 8×8 RGB565 texture per
+source allocation path and locks the destination to check its first
+pixel. It writes `C:\UPLOAD.TXT` and requires `07E0h` from both
+paths to pass. On 71.84 the application-owned case returned success
+with a wrong pixel, while the DirectDraw-owned case returned `07E0h`.

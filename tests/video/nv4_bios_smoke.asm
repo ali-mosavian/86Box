@@ -2193,6 +2193,11 @@ graphics_stage:
     mov dword [0x9044], 0x00010001
     mov dword [0x9048], 0x00010004
     mov dword [0x904c], 0x00040001
+%ifdef TEST_NV10_TRI_MESH
+    mov dword [0x9050], 0x00048400
+    mov dword [0x9054], 0x00040004
+    mov word [fs:edx+0xc6], 0xa5a5
+%endif
 %elifdef TEST_CPU_UPLOAD
 %ifdef TEST_NATIVE_IFC
 %define UPLOAD_START 0x9050
@@ -2702,6 +2707,13 @@ graphics_stage:
     jne fail
     cmp dword [fs:edx+0x100], 0xa5a5a5a5
     jne fail
+%ifdef TEST_NV10_TRI_MESH
+    cmp word [fs:edx+0xc6], 0xa5a5
+    jne fail
+    submit_dma 88
+    cmp word [fs:edx+0xc6], 0x1234
+    jne fail
+%endif
 %elifdef TEST_NV10_SOLID_RECT
     submit_dma 72
     cmp dword [fs:esi+0x7147e0], 0x0200804a
