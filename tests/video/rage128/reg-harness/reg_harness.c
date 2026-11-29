@@ -18322,6 +18322,57 @@ run_vip_slave(void)
     close_dev(dev);
 }
 
+/* The Rage 128 Pro PF has a TMDS transmitter and the flat panel
+   registers that drive it; the GL does not (RRG: DEVICE_ID, p. 3-2 /
+   PDF 20; RRG: Revision History, pp. B-1-B-2 / PDF 315-316). ATI's
+   Windows 98 driver writes FP_HORZ_STRETCH 0xfff on the Rage Fury Pro
+   and reads it back. Neither board has a panel connector, so
+   FP_DETECT_SENSE (FP_GEN_CNTL bit 8, xf86-video-r128 r128_reg.h) reads
+   no panel and TMDS_CRC, with the transmitter off, reads 0. The offsets
+   are the xf86-video-r128 ones. */
+static void
+run_fp(void)
+{
+    static const uint32_t fp_rw[] = {
+        0x0250, /* FP_CRTC_H_TOTAL_DISP */
+        0x0254, /* FP_CRTC_V_TOTAL_DISP */
+        0x0288, /* FP_PANEL_CNTL */
+        0x028c, /* FP_HORZ_STRETCH */
+        0x0290, /* FP_VERT_STRETCH */
+        0x02a4, /* TMDS_TRANSMITTER_CNTL */
+        0x02c4, /* FP_H_SYNC_STRT_WID */
+        0x02c8, /* FP_V_SYNC_STRT_WID */
+    };
+    rage128_t *dev;
+    char       what[96];
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    harness_log_tail_reset();
+    for (size_t i = 0; i < sizeof(fp_rw) / sizeof(fp_rw[0]); i++) {
+        snprintf(what, sizeof(what), "fp: %04x resets to 0", fp_rw[i]);
+        check32(what, rd(dev, fp_rw[i]), 0);
+        wr(dev, fp_rw[i], 0x5a5a5a5au ^ fp_rw[i]);
+        snprintf(what, sizeof(what), "fp: %04x keeps a write", fp_rw[i]);
+        check32(what, rd(dev, fp_rw[i]), 0x5a5a5a5au ^ fp_rw[i]);
+    }
+    wr(dev, 0x028c, 0x00000fffu);
+    check32("fp: FP_HORZ_STRETCH keeps the driver's 0xfff", rd(dev, 0x028c), 0x00000fffu);
+    wr(dev, 0x0284, 0xffffffffu);
+    check32("fp: FP_GEN_CNTL keeps all but FP_DETECT_SENSE, no panel attached",
+            rd(dev, 0x0284), 0xfffffeffu);
+    wr(dev, 0x02a0, 0x12345678u);
+    check32("fp: TMDS_CRC is read-only and 0 with the transmitter off", rd(dev, 0x02a0), 0);
+    check32("fp: the Pro decodes its flat panel registers",
+            (uint32_t) log_tail_count("unclaimed register"), 0);
+    close_dev(dev);
+
+    dev = rage128_init(&ati_xpert128_pci_device);
+    wr(dev, 0x028c, 0x00000fffu);
+    check32("fp: the GL has no flat panel registers", rd(dev, 0x028c), 0);
+    close_dev(dev);
+}
+
 /* ------------------------------------------------------------------ */
 /* The AMCGPIO pads, PLL HTOTAL_CNTL slip readback, and genlock mini-frame
    are modeled on one chip with no connected pad peer. The vectors write
@@ -34417,7 +34468,7 @@ static const char *const shard_units[] = {
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
     "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
-    "unclaimed", "vip", "vip-slave"
+    "unclaimed", "vip", "vip-slave", "fp"
 };
 static char *selected_units;
 
@@ -35114,6 +35165,8 @@ main(int argc, char **argv)
         run_vip();
     if (unit_selected("vip-slave"))
         run_vip_slave();
+    if (unit_selected("fp"))
+        run_fp();
     if (unit_selected("amcgpio"))
         run_amcgpio();
     if (unit_selected("maxx"))

@@ -524,6 +524,18 @@ typedef struct rage128_t {
                           card programs each edge on its own, so
                           these are set again at each vsync.    */
     uint32_t dac_ext_cntl;
+    /* Flat panel and TMDS transmitter registers (RAGE128_FEAT_TMDS),
+       held as written: the boards have no panel connector, so nothing
+       is scanned out through them. */
+    uint32_t fp_crtc_h_total_disp;
+    uint32_t fp_crtc_v_total_disp;
+    uint32_t fp_gen_cntl;
+    uint32_t fp_panel_cntl;
+    uint32_t fp_horz_stretch;
+    uint32_t fp_vert_stretch;
+    uint32_t tmds_transmitter_cntl;
+    uint32_t fp_h_sync_strt_wid;
+    uint32_t fp_v_sync_strt_wid;
     /* Last stage, the analog DAC. While dac_const_on is set the composed
        output is replaced by dac_const_color (black for DAC_PDWN, the
        forced color for DAC_FORCE_DATA_EN), which is why the cursor and
