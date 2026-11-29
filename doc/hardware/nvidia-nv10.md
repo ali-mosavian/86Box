@@ -81,9 +81,12 @@ and inclusive limit, with BASE bit 31 enabling the region. A valid
 pitch in 256-byte units is even and factors into 1, 3, 5 or 7 times
 a power of two. STATUS reports enable, shift and factor. The tile
 probe checks masks, the observed `0600h` pitch, and invalid `0300h`.
-Framebuffer storage remains linear pending address translation.
+Detonator 45.23 also initializes separate PGRAPH tile registers at
+`400B00h`–`400B7Ch`. `--pgraph-tile` checks readback, independence
+from PFB, and clearing on a PGRAPH reset. Framebuffer storage remains
+linear pending address translation.
 [ASUS V6600/V6800 hardware specifications](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v6800/E803_V6000.pdf#page=7)
-[Envytools tile-register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/nv10_tile.cc)
+[Envytools tile-register hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/nv10_tile.cc) · [Nouveau PGRAPH tile programming](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c)
 
 ## Technical sources
 
@@ -251,8 +254,10 @@ trap. The following object is the class `5Dh` solid triangle. Its
 `0184h` clip binding first stalled the puller. Classes `5Ch`–`5Eh`
 now share native clip, pattern, ROP, beta, and `0198h` surface
 binding. `--solid-triangle-setup` also checks operation and solid
-color format. Actual class `5Dh` rasterization and the accelerated
-desktop with 45.23 are still unverified.
+color format. The driver retires that setup sequence. The
+`--draw-solid-triangle` probe submits three packed vertices and checks
+integer top-left coverage on an RGB565 surface. The accelerated
+desktop with 45.23 is still unverified.
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose

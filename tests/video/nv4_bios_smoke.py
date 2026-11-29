@@ -41,10 +41,12 @@ STAGES = {
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"T': "NV10 class 5D binds clip and surface, and sets operation and format",
+    '"R': "NV10 class 5D covers pixels with integer top-left triangle rules",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
     '"t': "NV10 PFB tile-region masks and pitch status",
+    '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
     '"f': "NV10 discards queued PFIFO methods on a PMC reset",
@@ -182,6 +184,7 @@ def main():
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--line-surface", action="store_true", help="Bind a class 62 surface to an NV10 class 5C line")
     probes.add_argument("--solid-triangle-setup", action="store_true", help="Program an NV10 class 5D triangle object")
+    probes.add_argument("--draw-solid-triangle", action="store_true", help="Draw one NV10 class 5D triangle")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
     probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
@@ -259,6 +262,7 @@ def main():
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
+    probes.add_argument("--pgraph-tile", action="store_true", help="Check the NV10 PGRAPH tile registers")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
     probes.add_argument("--ptimer-write", action="store_true", help="Set both halves of the PTIMER counter")
@@ -288,10 +292,10 @@ def main():
         parser.error("NV10 class probes require --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
-    if args.solid_triangle_setup and args.board != "nv10":
-        parser.error("--solid-triangle-setup requires --nv10")
-    if args.pfb_tile and args.board != "nv10":
-        parser.error("--pfb-tile requires --nv10")
+    if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
+        parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
+    if (args.pfb_tile or args.pgraph_tile) and args.board != "nv10":
+        parser.error("--pfb-tile and --pgraph-tile require --nv10")
     if args.agp_cap and args.board != "nv10":
         parser.error("--agp-cap requires --nv10")
     if args.bar1_aperture and args.board != "nv10":
@@ -367,6 +371,8 @@ def main():
                 defines.append("-DTEST_NV10_TRI_SETUP=1")
         elif args.clipped_rect:
             defines = ["-DTEST_CLIPPED_RECT=1"]
+        elif args.draw_solid_triangle:
+            defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
         elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
             if args.board == "nv10" and args.solid_rect:
@@ -534,8 +540,10 @@ def main():
             defines = ["-DTEST_BAR1_APERTURE=1"]
         elif args.agp_cap:
             defines = ["-DTEST_AGP_CAP=1"]
-        elif args.pfb_tile:
+        elif args.pfb_tile or args.pgraph_tile:
             defines = ["-DTEST_PFB_TILE=1"]
+            if args.pgraph_tile:
+                defines.append("-DTEST_PGRAPH_TILE=1")
         elif args.dac_width:
             defines = ["-DTEST_DAC_WIDTH=1"]
         elif args.dac_alias:
@@ -706,6 +714,8 @@ fdd_02_type = none
             print("PASS: NV10 patches a class 5C line's class 62 surface in hardware")
         elif args.solid_triangle_setup:
             print("PASS: NV10 class 5D installs its clip, surface, pixel format and operation in hardware")
+        elif args.draw_solid_triangle:
+            print("PASS: NV10 class 5D draws a solid triangle with integer top-left coverage")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:
@@ -864,6 +874,8 @@ fdd_02_type = none
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
+        elif args.pgraph_tile:
+            print("PASS: NV10 PGRAPH tile state is separate from PFB and clears on reset")
         elif args.dac_width:
             print("PASS: NV10 PRAMDAC selects eight-bit VGA palette data")
         elif args.dac_alias:

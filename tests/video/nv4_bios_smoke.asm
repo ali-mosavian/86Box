@@ -132,6 +132,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NV10_LINE_SURFACE
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_NV10_TRI_DRAW
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_RESET
@@ -295,9 +297,17 @@ org 0x7c00
     jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_PFB_TILE
+%ifdef TEST_PGRAPH_TILE
+    checkpoint '"', 'G'
+%else
     checkpoint '"', 't'
+%endif
     call flat_pci_bars
+%ifdef TEST_PGRAPH_TILE
+    lea edi, [esi+0x400b00]
+%else
     lea edi, [esi+0x100240]
+%endif
     mov dword [fs:edi+8], 0x6ff
     mov dword [fs:edi+4], 0x000b3fff
     mov dword [fs:edi], 0x800001ff
@@ -312,6 +322,14 @@ org 0x7c00
     mov dword [fs:edi+8], 0x300
     cmp dword [fs:edi+12], 0
     jne fail
+%ifdef TEST_PGRAPH_TILE
+    cmp dword [fs:esi+0x100240], 0
+    jne fail
+    or dword [fs:esi+0x200], 0x1000
+    and dword [fs:esi+0x200], ~0x1000
+    cmp dword [fs:edi], 0
+    jne fail
+%endif
 %define TEST_FLAT_PCI 1
 %elifdef TEST_DAC_ALIAS
     checkpoint '"', 'a'
@@ -1698,6 +1716,8 @@ graphics_stage:
     checkpoint '6'
 %elifdef TEST_GDI_CLEAR_32
     checkpoint '-'
+%elifdef TEST_NV10_TRI_DRAW
+    checkpoint '"', 'R'
 %else
     checkpoint 'f'
 %endif
@@ -1712,6 +1732,8 @@ graphics_stage:
     mov dword [fs:edi+0x18], 0x9011
     mov dword [fs:edi+0x1c], 0x8001147e
 %ifdef TEST_NV10_SOLID_RECT
+    mov dword [fs:edi+0x4770], 0x62
+%elifdef TEST_NV10_TRI_DRAW
     mov dword [fs:edi+0x4770], 0x62
 %elifdef TEST_NV10_DEPTH_CLEAR
     mov dword [fs:edi+0x4770], 0x62
@@ -1750,6 +1772,9 @@ graphics_stage:
 %else
     mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0000a05f)
 %endif
+%elifdef TEST_NV10_TRI_DRAW
+    mov dword [fs:edi+0x47e0], 0x0001805d
+    mov dword [fs:edi+0x47e4], 0x0c00
 %elifdef TEST_DRAW_RECT
 %ifdef TEST_NV10_DEPTH_CLEAR
     mov dword [fs:edi+0x47e0], 0x0001805e
@@ -1804,6 +1829,13 @@ graphics_stage:
     mov dword [0x901c], 0x00400040
     mov dword [fs:edx+0x80], 0xa5a5a5a5
     mov dword [fs:edx+0x84], 0xa5a5a5a5
+%elifdef TEST_NV10_TRI_DRAW
+    mov dword [0x901c], 0x00400040
+    mov dword [fs:edx+0x48], 0xa5a5a5a5
+    mov dword [fs:edx+0x80], 0xa5a5a5a5
+    mov dword [fs:edx+0x84], 0xa5a5a5a5
+    mov dword [fs:edx+0xc0], 0xa5a5a5a5
+    mov dword [fs:edx+0x100], 0xa5a5a5a5
 %elifdef TEST_NV10_DEPTH_CLEAR
     mov dword [0x901c], 0x00400040
     mov dword [fs:edx+0x80], 0xa5a5a5a5
@@ -1822,6 +1854,15 @@ graphics_stage:
     mov dword [0x903c], 0x1234
     mov dword [0x9040], 0x00010001
     mov dword [0x9044], 0x00020001
+%elifdef TEST_NV10_TRI_DRAW
+    mov dword [0x9030], 0x00048198
+    mov dword [0x9034], 0x900a
+    mov dword [0x9038], 0x00048304
+    mov dword [0x903c], 0x1234
+    mov dword [0x9040], 0x000c8310
+    mov dword [0x9044], 0x00010001
+    mov dword [0x9048], 0x00010004
+    mov dword [0x904c], 0x00040001
 %elifdef TEST_CPU_UPLOAD
 %ifdef TEST_NV10_UPLOAD
 %define UPLOAD_START 0x9038
@@ -2147,6 +2188,22 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0
     jne fail
     cmp dword [fs:edx+0x48], 0
+    jne fail
+%elifdef TEST_NV10_TRI_DRAW
+    submit_dma 80
+    cmp dword [fs:edx+0x40], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0x12341234
+    jne fail
+    cmp dword [fs:edx+0x48], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x80], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x84], 0xa5a51234
+    jne fail
+    cmp dword [fs:edx+0xc0], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x100], 0xa5a5a5a5
     jne fail
 %elifdef TEST_NV10_SOLID_RECT
     submit_dma 72

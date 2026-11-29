@@ -67,6 +67,9 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif
+typedef int (*nv4_solid_span_fn)(void *data, int y, int left, int right);
+int nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4],
+                            nv4_solid_span_fn span, void *data);
 int nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
                          const nv4_triangle_target_t *target, uint32_t indices);
 int nv10_render_primitive(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,

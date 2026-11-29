@@ -49,9 +49,10 @@
 #define NV4_PTIMER_LOW_MASK ((1u << 27) - 1)
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 #define NV10_PFB_TILE_BASE 0x100240u
-#define NV10_PFB_TILE_COUNT 8u
-#define NV10_PFB_TILE_ENABLE 0x80000000u
-#define NV10_PFB_TILE_ADDRESS 0x07ffc000u
+#define NV10_PGRAPH_TILE_BASE 0xb00u
+#define NV10_TILE_COUNT 8u
+#define NV10_TILE_ENABLE 0x80000000u
+#define NV10_TILE_ADDRESS 0x07ffc000u
 #define NV10_PCI_AGP_CAP 0x44u
 #define NV10_PCI_AGP_COMMAND 0x4cu
 #define NV10_PCI_PM_CAP 0x60u
@@ -136,6 +137,10 @@ typedef struct {
 } nv10_celsius_t;
 
 typedef struct {
+    uint32_t base, limit, pitch;
+} nv10_tile_t;
+
+typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     uint32_t current[5], context[5][8];
@@ -145,6 +150,7 @@ typedef struct {
     uint32_t object_clip_min[2], object_clip_max[2];
     uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
     uint32_t solid_color, rectangle_position, blit_position[2];
+    int16_t solid_x[3], solid_y[3];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
     uint32_t tfc_clip[2], tfc_low;
@@ -152,16 +158,13 @@ typedef struct {
     unsigned mono_bit;
     nv4_m2mf_t m2mf;
     nv4_scaled_image_t scaled_image;
+    nv10_tile_t tile[NV10_TILE_COUNT];
     nv4_triangle_state_t triangles[32];
     nv10_celsius_t celsius[32];
     unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
 } nv4_graph_t;
-
-typedef struct {
-    uint32_t base, limit, pitch;
-} nv10_pfb_tile_t;
 
 enum {
     PVIDEO_BASE, PVIDEO_LIMIT, PVIDEO_LUMINANCE, PVIDEO_CHROMINANCE,
@@ -188,7 +191,7 @@ typedef struct {
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t shadow_control, strap, fb_config[2];
-    nv10_pfb_tile_t fb_tile[NV10_PFB_TILE_COUNT];
+    nv10_tile_t fb_tile[NV10_TILE_COUNT];
     nv10_pvideo_t pvideo;
     uint32_t pll[4];
     uint32_t ramdac_general;
@@ -1111,6 +1114,51 @@ nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
     }
 }
 
+static void
+nv4_graph_solid_clip(const nv4_graph_t *graph, unsigned subchannel, int bounds[4])
+{
+    if (graph->context[0][subchannel] & 0x2000) {
+        bounds[0] = MAX(bounds[0], (int16_t) graph->clip_min[0]);
+        bounds[1] = MAX(bounds[1], (int16_t) graph->clip_min[1]);
+        bounds[2] = MIN(bounds[2], (int32_t) (graph->clip_max[0] << 14) >> 14);
+        bounds[3] = MIN(bounds[3], (int32_t) (graph->clip_max[1] << 14) >> 14);
+    }
+}
+
+typedef struct {
+    nv4_t *device;
+    unsigned subchannel;
+} nv4_solid_triangle_t;
+
+static int
+nv4_graph_triangle_span(void *data, int row, int left, int right)
+{
+    const nv4_solid_triangle_t *triangle = data;
+    return nv4_graph_solid_rectangle(triangle->device, triangle->subchannel, left, row, right, row + 1);
+}
+
+static int
+nv4_graph_solid_triangle_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (method == 0x304) {
+        graph->solid_color = data;
+        return 1;
+    }
+    if (method < 0x310 || method > 0x318)
+        return 0;
+    const unsigned vertex = (method - 0x310) >> 2;
+    graph->solid_x[vertex] = (int16_t) data;
+    graph->solid_y[vertex] = (int16_t) (data >> 16);
+    if (vertex != 2)
+        return 1;
+
+    int clip[] = { 0, 0, 0x8000, 0x8000 };
+    nv4_graph_solid_clip(graph, subchannel, clip);
+    nv4_solid_triangle_t triangle = { d, subchannel };
+    return nv4_walk_solid_triangle(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
+}
+
 static int
 nv4_graph_rectangle_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -1125,21 +1173,11 @@ nv4_graph_rectangle_method(nv4_t *d, unsigned subchannel, unsigned method, uint3
         graph->rectangle_position = data;
         return 1;
     }
-    int left = (int16_t) graph->rectangle_position;
-    int top = (int16_t) (graph->rectangle_position >> 16);
-    int right = left + (int) (data & 0xffff);
-    int bottom = top + (int) (data >> 16);
-    if (graph->context[0][subchannel] & 0x2000) {
-        const int clip_left = (int16_t) graph->clip_min[0];
-        const int clip_top = (int16_t) graph->clip_min[1];
-        const int clip_right = (int32_t) (graph->clip_max[0] << 14) >> 14;
-        const int clip_bottom = (int32_t) (graph->clip_max[1] << 14) >> 14;
-        left = left > clip_left ? left : clip_left;
-        top = top > clip_top ? top : clip_top;
-        right = right < clip_right ? right : clip_right;
-        bottom = bottom < clip_bottom ? bottom : clip_bottom;
-    }
-    return nv4_graph_solid_rectangle(d, subchannel, left, top, right, bottom);
+    const int left = (int16_t) graph->rectangle_position;
+    const int top = (int16_t) (graph->rectangle_position >> 16);
+    int bounds[] = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
+    nv4_graph_solid_clip(graph, subchannel, bounds);
+    return nv4_graph_solid_rectangle(d, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
 }
 
 static uint16_t
@@ -2677,6 +2715,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !((class_id == 0x54 || class_id == 0x55) &&
                      nv4_graph_triangle_method(d, channel, subchannel, class_id, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
+                   !(class_id == 0x5d && nv4_graph_solid_triangle_method(d, subchannel, method, data)) &&
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
                    !(celsius && nv10_graph_celsius_method(d, channel, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
@@ -3088,10 +3127,53 @@ nv4_graph_context_register(nv4_t *d, uint32_t addr, uint32_t *mask)
 }
 
 static uint32_t
+nv10_tile_status(const nv10_tile_t *tile)
+{
+    unsigned pitch = tile->pitch >> 8;
+    if (!pitch || (pitch & 1))
+        return 0;
+    unsigned shift = 0;
+    while (!(pitch & 1)) {
+        pitch >>= 1;
+        shift++;
+    }
+    if (pitch > 7)
+        return 0;
+    return (tile->base & NV10_TILE_ENABLE) | (shift << 4) | (pitch >> 1);
+}
+
+
+static uint32_t
+nv10_tile_read(const nv10_tile_t *tiles, unsigned offset)
+{
+    const nv10_tile_t *tile = &tiles[offset >> 4];
+    switch (offset & 15) {
+        case 0: return tile->base;
+        case 4: return tile->limit;
+        case 8: return tile->pitch;
+        default: return nv10_tile_status(tile);
+    }
+}
+
+static void
+nv10_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
+{
+    nv10_tile_t *tile = &tiles[offset >> 4];
+    switch (offset & 15) {
+        case 0: tile->base = value & (NV10_TILE_ENABLE | NV10_TILE_ADDRESS); break;
+        case 4: tile->limit = value & NV10_TILE_ADDRESS; break;
+        case 8: tile->pitch = value & 0xff00u; break;
+    }
+}
+
+static uint32_t
 nv4_graph_read(nv4_t *d, uint32_t addr)
 {
     const nv4_graph_t *graph = &d->graph;
     const int nv10 = d->board->chipset >= 0x10;
+    const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
+    if (nv10 && tile_offset < NV10_TILE_COUNT * 16)
+        return nv10_tile_read(graph->tile, tile_offset);
     uint32_t mask;
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
@@ -3149,6 +3231,11 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_graph_t *graph = &d->graph;
     const int nv10 = d->board->chipset >= 0x10;
+    const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
+    if (nv10 && tile_offset < NV10_TILE_COUNT * 16) {
+        nv10_tile_write(graph->tile, tile_offset, value);
+        return;
+    }
     uint32_t mask;
     uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context) {
@@ -3294,21 +3381,6 @@ nv4_ptimer_fire(void *priv)
     nv4_ptimer_schedule(d);
 }
 
-static uint32_t
-nv10_pfb_tile_status(const nv10_pfb_tile_t *tile)
-{
-    unsigned pitch = tile->pitch >> 8;
-    if (!pitch || (pitch & 1))
-        return 0;
-    unsigned shift = 0;
-    while (!(pitch & 1)) {
-        pitch >>= 1;
-        shift++;
-    }
-    if (pitch > 7)
-        return 0;
-    return (tile->base & NV10_PFB_TILE_ENABLE) | (shift << 4) | (pitch >> 1);
-}
 
 static uint32_t
 nv4_mmio_read(nv4_t *d, uint32_t addr)
@@ -3347,15 +3419,8 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
     if (addr >= 0x680500 && addr < 0x680510)
         return d->pll[(addr - 0x680500) / 4];
     const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_PFB_TILE_COUNT * 16) {
-        const nv10_pfb_tile_t *tile = &d->fb_tile[tile_offset >> 4];
-        switch (tile_offset & 15) {
-            case 0: return tile->base;
-            case 4: return tile->limit;
-            case 8: return tile->pitch;
-            case 12: return nv10_pfb_tile_status(tile);
-        }
-    }
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16)
+        return nv10_tile_read(d->fb_tile, tile_offset);
 
     switch (addr) {
         case 0: return d->board->pmc_boot;
@@ -3456,13 +3521,8 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_PFB_TILE_COUNT * 16) {
-        nv10_pfb_tile_t *tile = &d->fb_tile[tile_offset >> 4];
-        switch (tile_offset & 15) {
-            case 0: tile->base = value & (NV10_PFB_TILE_ENABLE | NV10_PFB_TILE_ADDRESS); break;
-            case 4: tile->limit = value & NV10_PFB_TILE_ADDRESS; break;
-            case 8: tile->pitch = value & 0xff00u; break;
-        }
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16) {
+        nv10_tile_write(d->fb_tile, tile_offset, value);
         return;
     }
     switch (addr) {

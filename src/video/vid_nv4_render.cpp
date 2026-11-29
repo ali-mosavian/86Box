@@ -105,6 +105,26 @@ blend_factor(unsigned value)
 }
 
 extern "C" int
+nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4],
+                        nv4_solid_span_fn span, void *data)
+{
+    Gfx3D::Vertex vertices[3] = {};
+    for (unsigned i = 0; i < 3; i++) {
+        vertices[i].x = x[i];
+        vertices[i].y = y[i];
+    }
+    int completed = 1;
+    Gfx3D::WalkTriangle(vertices[0], vertices[1], vertices[2], clip[1], clip[3], 0.0f,
+                        [&](int row, int left, int right) {
+        left = std::max(left, clip[0]);
+        right = std::min(right, clip[2]);
+        if (completed && left < right)
+            completed = span(data, row, left, right);
+    });
+    return completed;
+}
+
+extern "C" int
 nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
                      const nv4_triangle_target_t *target, uint32_t indices)
 {
