@@ -399,6 +399,23 @@
 #define RAGE128_VIPH_REGR_DIS       (1u << 24)
 #define RAGE128_VIPH_TIMEOUT_MASK   0x013f3f00 /* writable fields */
 
+/* Video capture ports (vid_ati_rage128_cap.c). VID_BUFFER_CONTROL: CAP0
+   and CAP1 buffer water marks [4:0] and [12:8] (reset 1), FULL_BUFFER_EN
+   [16], VID_BUFFER_RESET [20], CAP0_BUFFER_EMPTY [24] and
+   CAP1_BUFFER_EMPTY [28] read-only (RRG: VID_BUFFER_CONTROL, p. 3-222 /
+   PDF 240). The CAP1 registers are the CAP0 ones 0x70 higher. */
+#define RAGE128_VID_BUFFER_CONTROL         0x0900
+#define RAGE128_VID_BUFFER_CONTROL_MASK    0x00111f1f
+#define RAGE128_VID_BUFFER_CONTROL_DEFAULT 0x00000101
+#define RAGE128_CAP_INT_CNTL               0x0908
+#define RAGE128_CAP_INT_STATUS             0x090c
+#define RAGE128_CAP0_FIRST                 0x0920
+#define RAGE128_CAP0_TRIG_CNTL             0x0950
+#define RAGE128_CAP0_XSHARPNESS            0x097c /* VR/GL only, not decoded */
+#define RAGE128_CAP_PORT_SIZE              0x0060 /* 0x0920-0x097c */
+#define RAGE128_CAP_PORT_STRIDE            0x0070
+#define RAGE128_CAP_PORTS                  2
+
 /* CRTC / DAC control group (RRG: CRTC_GEN_CNTL, pp. 3-61-3-63 /
    PDF 79-81; RRG: CRTC_EXT_CNTL, pp. 3-63-3-65 / PDF 81-83; RRG:
    DAC_CNTL, pp. 3-123-3-125 / PDF 141-143; RRG: CRTC_STATUS, p. 3-66 /

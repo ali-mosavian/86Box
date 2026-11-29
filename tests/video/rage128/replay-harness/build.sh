@@ -61,6 +61,7 @@ done
     "$SRC/video/rage128/vid_ati_rage128_i2c.c" \
     "$SRC/video/rage128/vid_ati_rage128_bm.c" \
     "$SRC/video/rage128/vid_ati_rage128_vip.c" \
+    "$SRC/video/rage128/vid_ati_rage128_cap.c" \
     "$SRC/video/rage128/vid_ati_rage128_raster.c" \
     "$SRC/video/rage128/vid_ati_rage128_mem.c" \
     "$SRC/video/rage128/vid_ati_rage128_jit.c" \
