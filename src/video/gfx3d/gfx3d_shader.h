@@ -17,12 +17,6 @@
 #ifndef VIDEO_GFX3D_SHADER_H
 #define VIDEO_GFX3D_SHADER_H
 
-#define SH_FN_REPLACE        0
-#define SH_FN_MODULATE       1
-#define SH_FN_DECAL          3
-#define SH_FN_DECAL_ALPHA    4
-#define SH_FN_ADD            5
-
 #define SH_MASK_OFF          0
 #define SH_MASK_CUT          1
 #define SH_MASK_EDGE         2
@@ -48,6 +42,47 @@
 #define SH_CMP_GREATER       4
 #define SH_CMP_NOT_EQUAL     5
 #define SH_CMP_GREATER_EQUAL 6
+
+#define SH_SOURCE_ZERO          0
+#define SH_SOURCE_ITERATED      1
+#define SH_SOURCE_COLOR0        2
+#define SH_SOURCE_COLOR1        3
+#define SH_SOURCE_TEXEL         4
+#define SH_SOURCE_NEXT_STAGE    5
+#define SH_SOURCE_TEXTURE       6
+#define SH_SOURCE_DEPTH         7
+#define SH_SOURCE_SELECTED      8
+
+#define SH_FACTOR_ZERO          0
+#define SH_FACTOR_LOCAL         1
+#define SH_FACTOR_OTHER_ALPHA   2
+#define SH_FACTOR_LOCAL_ALPHA   3
+#define SH_FACTOR_TEXTURE_ALPHA 4
+#define SH_FACTOR_TEXTURE       5
+#define SH_FACTOR_LOD_FRACTION  6
+
+#define SH_ADD_NONE             0
+#define SH_ADD_LOCAL            1
+#define SH_ADD_LOCAL_ALPHA      2
+
+#define SH_PRODUCT_ROUND        0
+#define SH_PRODUCT_SHIFT        1
+
+#define SH_FLIP_NEVER           0
+#define SH_FLIP_ODD             1
+#define SH_FLIP_EVEN            2
+
+/* A combine of a unit in one int: other, local and factor 4 bits each from bit 0, add 2 bits, then a flag each. */
+#define SH_UNIT_LOCAL      4
+#define SH_UNIT_FACTOR     8
+#define SH_UNIT_ADD        12
+#define SH_UNIT_ZERO_OTHER 14
+#define SH_UNIT_SUB_LOCAL  15
+#define SH_UNIT_ONE_MINUS  16
+#define SH_UNIT_INVERT     17
+
+#define SH_MAX_TEXTURES    2
+#define SH_MAX_PAGES       16 /* the pages of the texture atlas */
 
 /* What the shader makes of its alpha before the blend. */
 #define SH_ALPHA_OUT_KEEP   0

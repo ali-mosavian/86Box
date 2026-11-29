@@ -16,23 +16,24 @@
 #include "gfx3d_shader.h"
 
 layout(std140, set = 0, binding = 0) uniform Draw {
-    ivec4 target_bits; /* r g b a kept by the target format, 0 for a channel that reads as 255 */
-    ivec4 dither_bits; /* r g b */
-    ivec4 fog_color;   /* r g b */
-    ivec4 sampling;    /* wrap s, wrap t, magnification, minification */
-    vec2  size;        /* of the GPU copy, in pixels */
+    ivec4 target_bits;                    /* r g b a kept by the target format, 0 for a channel that reads as 255 */
+    ivec4 dither_bits;                    /* r g b */
+    ivec4 fog_color;                      /* r g b */
+    ivec4 sampling[SH_MAX_TEXTURES];      /* a stage's wrap s, wrap t, magnification, minification */
+    ivec4 stage_mode[SH_MAX_TEXTURES];    /* its mip filter, derive_lod, fixed_lod, weight_bits */
+    vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod and lod_bias */
+    ivec4 units_rgb;                      /* the colour unit's, stage 0's and stage 1's colour combine */
+    ivec4 units_alpha;                    /* their alpha combines */
+    ivec4 flips;                          /* stage 0's and stage 1's */
+    uvec4 colors;                         /* colour 0 and colour 1, ARGB8888 */
+    ivec4 pages;                          /* the page each stage samples */
+    vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;
-    int   textured;
-    int   function;
+    int   textures;
+    int   product;
     int   alpha_mask;
     int   diffuse_texel;
-    int   mip;
-    int   derive_lod;
-    int   fixed_lod;
-    float lod;
-    float lod_bias;
-    int   weight_bits; /* bilinear: 0 lerps twice at 8 bits, else one sum of four with this many fraction bits */
     int   specular;
     int   fog;
     int   alpha_test;
