@@ -179,6 +179,29 @@ rage128_now_ns(void)
 #define R128_TEX_CST_SHIFT 12
 #define R128_TEX_CST_MARKS (0x02000000u >> R128_TEX_CST_SHIFT)
 
+/* A Rage 128 chip: the identity it reports and the optional blocks its
+   die carries. The table is rage128_chips in vid_ati_rage128.c. */
+#define RAGE128_FEAT_TMDS (1u << 0) /* flat panel and TMDS transmitter registers */
+typedef struct rage128_chip_t {
+    uint16_t device_id;   /* PCI DEVICE_ID */
+    uint32_t cfg_ati_rev; /* CONFIG_CNTL.CFG_ATI_REV_ID, in place */
+    uint32_t features;    /* RAGE128_FEAT_* */
+} rage128_chip_t;
+
+/* A board: the chip it carries, its video BIOS and its reference
+   oscillator. device_t.local indexes rage128_boards. */
+typedef struct rage128_board_t {
+    const rage128_chip_t *chip;
+    const char           *rom_path;
+    double                ref_freq_hz;
+} rage128_board_t;
+enum {
+    RAGE128_BOARD_FURY_PRO = 0, /* Rage Fury Pro, AGP */
+    RAGE128_BOARD_XPERT128_PCI, /* Xpert 128, PCI */
+    RAGE128_BOARD_FURY_MAXX     /* Rage Fury MAXX, AGP (vid_ati_rage128_maxx.c) */
+};
+extern const rage128_board_t rage128_boards[];
+
 typedef struct rage128_t {
     svga_t svga;
     rom_t  bios_rom;
@@ -1146,7 +1169,8 @@ typedef struct rage128_t {
     const struct rage128_vip_slave_t *vip_slave[4];
     mutex_t                          *vip_mtx;
 
-    uint16_t pci_device_id;
+    const rage128_chip_t *chip; /* this chip's identity and blocks */
+    uint16_t              pci_device_id;
     uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
                                    straps at reset, then by any write to the
                                    ADAPTER_ID_W alias at 0x4c */
