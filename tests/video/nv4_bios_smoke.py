@@ -54,6 +54,7 @@ STAGES = {
     '"U': "NV10 framebuffer aperture translates tiled reads and writes",
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
     '"k': "class 5F RGB565 uses the source color key when active",
+    '"q': "Celsius positional light applies its position and attenuation",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
     '"W': "NV10 Celsius forwards a driver-handled method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
@@ -255,6 +256,7 @@ def main():
     probes.add_argument("--celsius-array", action="store_true", help="Run an NV10 DMA vertex array triangle")
     probes.add_argument("--celsius-paged-array", action="store_true", help="Fetch NV10 vertex arrays from paged PCI memory")
     probes.add_argument("--celsius-light", action="store_true", help="Run an NV10 projected and directionally lit triangle")
+    probes.add_argument("--celsius-local-light", action="store_true", help="Run an NV10 triangle lit by a positional light")
     probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
     probes.add_argument("--celsius-setup", action="store_true", help="Run the NV10 class 56 render target setup regression")
     probes.add_argument("--scaled-notify", action="store_true", help="Run the NV10 class 89 notifier DMA regression")
@@ -340,7 +342,8 @@ def main():
         args.celsius_pipe_components,
     ))
     celsius_draw_probes = any((
-        args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
+        args.celsius_transform, args.celsius_light, args.celsius_local_light,
+        args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
@@ -550,8 +553,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_LINE_STRIP=1")
                 if args.celsius_combiner:
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
-                if args.celsius_light:
+                if args.celsius_light or args.celsius_local_light:
                     defines.append("-DTEST_CELSIUS_LIGHT=1")
+                if args.celsius_local_light:
+                    defines.append("-DTEST_CELSIUS_LOCAL_LIGHT=1")
                 if args.celsius_array or args.celsius_array_limit or args.celsius_paged_array or args.celsius_pipe_array:
                     defines.append("-DTEST_CELSIUS_ARRAY=1")
                 if args.celsius_pipe_array:
@@ -934,6 +939,8 @@ fdd_02_type = none
             print("PASS: Celsius fetches and projects three vertices from paged PCI memory")
         elif args.celsius_array:
             print("PASS: Celsius fetches a DMA vertex array and projects its triangle")
+        elif args.celsius_local_light:
+            print("PASS: Celsius projects a triangle and applies its positional light and attenuation")
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
         elif args.celsius_transform:

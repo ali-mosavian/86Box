@@ -156,6 +156,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_BLIT_CHROMA
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_CELSIUS_LOCAL_LIGHT
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_SOFTWARE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_PIPE
@@ -3043,7 +3045,9 @@ graphics_stage:
     checkpoint ')'
 %endif
 %elifdef TEST_CELSIUS_SETUP
-%ifdef TEST_CELSIUS_LIGHT
+%ifdef TEST_CELSIUS_LOCAL_LIGHT
+    checkpoint '"', 'q'
+%elifdef TEST_CELSIUS_LIGHT
     checkpoint '$'
 %elifdef TEST_CELSIUS_ARRAY_LIMIT
     checkpoint '.'
@@ -3822,15 +3826,32 @@ graphics_stage:
 %endif
     mov dword [fs:esi+0x824c6c], 0xff00ff00
 %ifdef TEST_CELSIUS_LIGHT
-%define CELSIUS_COLOR 0xf800
     mov dword [fs:esi+0x824314], 1
     mov dword [fs:esi+0x824400], 0x3f800000
-    mov dword [fs:esi+0x8243bc], 1
     mov dword [fs:esi+0x8243b4], 0x3f800000
-    mov dword [fs:esi+0x8244a0], 0x3f800000
     mov dword [fs:esi+0x82480c], 0x3f800000
+%ifdef TEST_CELSIUS_LOCAL_LIGHT
+%define CELSIUS_COLOR 0x7800
+    mov dword [fs:esi+0x8243bc], 2
+    mov dword [fs:esi+0x824414], 0x3f800000
+    mov dword [fs:esi+0x824428], 0x3f800000
+    mov dword [fs:esi+0x82443c], 0x3f800000
+    mov dword [fs:esi+0x8244a8], 0x3f800000
+    mov dword [fs:esi+0x824c38], 0x3f800000
+    mov dword [fs:esi+0x824824], 0x44000000
+    mov dword [fs:esi+0x82485c], 0
+    mov dword [fs:esi+0x824860], 0
+    mov dword [fs:esi+0x824864], 0x43800000
+    mov dword [fs:esi+0x824868], 0x40000000
+    mov dword [fs:esi+0x400f50], 0x6c10
+    mov dword [fs:esi+0x400f54], 0xbf800000
+%else
+%define CELSIUS_COLOR 0xf800
+    mov dword [fs:esi+0x8243bc], 1
+    mov dword [fs:esi+0x8244a0], 0x3f800000
     mov dword [fs:esi+0x82483c], 0x3f800000
     mov dword [fs:esi+0x824c30], 0x3f800000
+%endif
 %elifdef TEST_CELSIUS_COMBINER
 %define CELSIUS_COLOR 0xf800
     mov dword [fs:edi+0x2900], 0x001ff800

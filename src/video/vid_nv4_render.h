@@ -33,6 +33,7 @@ typedef struct {
 
 typedef struct {
     uint32_t ambient[3], diffuse[3], specular[3], half_vector[3], direction[3];
+    uint32_t position[3];
     uint32_t local_range;
 } nv10_celsius_light_t;
 
@@ -51,6 +52,7 @@ typedef struct {
     uint32_t inverse_modelview[2][16], modelview[2][16];
     uint32_t lighting, light_model, color_material, normalize, lights;
     uint32_t scene_ambient[3], material_factor[4], shininess[6];
+    uint32_t light_range_scale;
     uint32_t distant_eye[3];
     nv10_celsius_light_t light[8];
     uint32_t color_mask, shade_model, provoking_vertex;

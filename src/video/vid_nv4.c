@@ -2609,6 +2609,15 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             light->direction[(offset - 0x34) >> 2] = data;
             return 1;
         }
+        if (offset >= 0x5c && offset < 0x68) {
+            light->position[(offset - 0x5c) >> 2] = data;
+            return 1;
+        }
+        if (offset >= 0x68 && offset < 0x74) {
+            // Positional lights use the same vector slot as the distant half vector.
+            light->half_vector[(offset - 0x68) >> 2] = data;
+            return 1;
+        }
         return 0;
     }
     if (method >= 0x3a8 && method <= 0x3b4) {
@@ -2725,7 +2734,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x290:
             celsius->config = data & 0x01111101;
             return 1;
-        case 0x294: raster->light_model = data & 0x10003; return 1;
+        case 0x294: raster->light_model = data & 0x10007; return 1;
         case 0x298: raster->color_material = data & 0xf; return 1;
         case 0x29c: raster->fog_mode = data; return 1;
         case 0x2a0: raster->fog_source = data; return 1;
@@ -3621,6 +3630,14 @@ nv10_graph_pipe_word(nv4_t *d)
         return &celsius->pipe_vertex_state;
     if (address == 0x653c)
         return &celsius->pipe_vertex_components;
+    if (address >= 0x6640 && address < 0x66c0 && (address & 0xf) < 12)
+        return &celsius->raster.light[(address - 0x6640) >> 4].position[(address & 0xf) >> 2];
+    if (address >= 0x6830 && address < 0x6a6c && (address - 0x6830) % 0x50 < 12)
+        return &celsius->raster.light[(address - 0x6830) / 0x50].half_vector[(address & 0xf) >> 2];
+    if (address == 0x6c10)
+        return &celsius->raster.light_range_scale;
+    if (address >= 0x7030 && address <= 0x70a0 && !(address & 0xf))
+        return &celsius->raster.light[(address - 0x7030) >> 4].local_range;
     if (address >= 0x6740 && address < 0x6750)
         return &celsius->eye_position[(address - 0x6740) >> 2];
     if (address >= 0x6780 && address < 0x6790)
