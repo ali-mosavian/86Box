@@ -529,6 +529,13 @@ The Display tab then reports version `4.14.10.7184`, 31.5 MiB
 usable video memory and enabled DirectDraw and Direct3D acceleration.
 A separate 71.84 clone with DirectX 9.0c passes the Direct3D 7 hardware
 T&L pixel probe after recovering to 640×480 at 16 bpp.
+The original `IDirectDraw` interface in that clone also succeeds
+at exclusive fullscreen, a 640×480 RGB565 mode set, creation of a
+primary surface with one back buffer, and a blocking page flip.
+NFS III still goes black with the 71.84 driver and DirectX 9.0c.
+It reproduces with its DX5 and DX7 renderers and with both
+640×480 and 800×600 desktop starting modes. The 800×600 run
+switches to 640×480 before the black screen.
 
 ForceWare's OpenGL startup links the class `72h` BETA4 object's
 notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
