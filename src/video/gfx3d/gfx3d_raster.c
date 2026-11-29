@@ -19,7 +19,10 @@
 #include "gfx3d_internal.h"
 
 /* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
-#define GFX3D_ATTR_FIELDS(X)  X(z) X(w) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(s) X(t)
+#define GFX3D_ATTR_FIELDS(X)                                                                                 \
+    X(z)                                                                                                     \
+    X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
+        X(tex[1].w)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* Attribute plane: value(x, y) = base + dx * x + dy * y, in screen space. */
@@ -224,13 +227,13 @@ combine_texture(gfx3d_tex_func_t fn, uint32_t tex, uint32_t diffuse, int tex_has
     return out;
 }
 
-/* log2 of the texel footprint of one pixel, from the screen-space derivatives of the coordinates. */
+/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates. */
 static float
-texture_lod(const gfx3d_state_t *st, const gfx3d_attr_t *p, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, float s,
-            float t)
+texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
+            const gfx3d_coord_t *dy, float s, float t)
 {
-    const float tw   = (float) (1u << st->texture.log2_width);
-    const float th   = (float) (1u << st->texture.log2_height);
+    const float tw   = (float) (1u << tex->log2_width);
+    const float th   = (float) (1u << tex->log2_height);
     float       dsdx = dx->s;
     float       dtdx = dx->t;
     float       dsdy = dy->s;
@@ -269,20 +272,21 @@ static int
 shade_texture(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
               const gfx3d_attr_t *dy, uint32_t *color, uint32_t *texel_alpha)
 {
-    const gfx3d_texture_t *tex       = &st->texture;
+    const gfx3d_texture_t *tex       = &st->texture[0];
+    const gfx3d_coord_t   *c         = &p->tex[0];
     const gfx3d_memory_t  *tmem      = tex->memory ? tex->memory : mem;
     const int              needs_lod = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
-    float                  s         = p->s;
-    float                  t         = p->t;
+    float                  s         = c->s;
+    float                  t         = c->t;
     float                  lod;
     uint32_t               texel;
     int                    keyed = 0;
 
-    if (st->perspective && (p->w != 0.0f)) {
-        s /= p->w;
-        t /= p->w;
+    if (st->perspective && (c->w != 0.0f)) {
+        s /= c->w;
+        t /= c->w;
     }
-    lod   = needs_lod ? texture_lod(st, p, dx, dy, s, t) : 0.0f;
+    lod   = needs_lod ? texture_lod(st, tex, c, &dx->tex[0], &dy->tex[0], s, t) : 0.0f;
     texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;
@@ -379,7 +383,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
 
         if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
             continue;
-        if (st->textured && !shade_texture(mem, st, &p, dx, dy, &color, &texel_alpha))
+        if (st->textures && !shade_texture(mem, st, &p, dx, dy, &color, &texel_alpha))
             continue;
         if (st->specular)
             color = apply_specular(color, c);
@@ -412,10 +416,11 @@ prepare(const gfx3d_state_t *st, const gfx3d_attr_t *a)
 {
     gfx3d_attr_t out = *a;
 
-    if (st->perspective) {
-        out.s *= a->w;
-        out.t *= a->w;
-    }
+    if (st->perspective)
+        for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+            out.tex[i].s *= a->tex[i].w;
+            out.tex[i].t *= a->tex[i].w;
+        }
     return out;
 }
 

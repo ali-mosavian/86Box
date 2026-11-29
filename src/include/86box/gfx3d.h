@@ -138,7 +138,8 @@ typedef struct gfx3d_memory_t {
 typedef uint32_t (*gfx3d_texel_layout_t)(uint32_t u, uint32_t v, unsigned int log2_width, unsigned int log2_height,
                                          unsigned int bytes_per_texel);
 
-#define GFX3D_MAX_LEVELS 12
+#define GFX3D_MAX_LEVELS   12
+#define GFX3D_MAX_TEXTURES 2
 
 /* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
    2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart. A tile row holds whole
@@ -232,10 +233,10 @@ typedef struct gfx3d_state_t {
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */
     int                      specular;
-    int                      textured;
+    unsigned int             textures;    /* stages that sample, from stage 0; 0: untextured */
     int                      perspective; /* texture coordinates are divided by w per pixel */
     gfx3d_tex_func_t         texture_function;
-    gfx3d_texture_t          texture;
+    gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
     gfx3d_texel_alpha_mask_t texel_alpha_mask;
     int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
 
@@ -257,15 +258,20 @@ typedef struct gfx3d_state_t {
     int round; /* without dither: round to the destination's precision, not truncate */
 } gfx3d_state_t;
 
-/* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1. With perspective, s and t
-   hold s*w and t*w and w is the reciprocal homogeneous w; otherwise s and t are used as they are. s and t are
-   normalized: 1.0 is the texture width or height. */
+/* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
+   homogeneous w; otherwise s and t are used as they are. s and t are normalized: 1.0 is the texture width or
+   height. */
+typedef struct gfx3d_coord_t {
+    float s, t, w;
+} gfx3d_coord_t;
+
+/* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1. */
 typedef struct gfx3d_attr_t {
-    float z, w;
-    float r, g, b, a;
-    float sr, sg, sb;
-    float fog;
-    float s, t;
+    float         z;
+    float         r, g, b, a;
+    float         sr, sg, sb;
+    float         fog;
+    gfx3d_coord_t tex[GFX3D_MAX_TEXTURES];
 } gfx3d_attr_t;
 
 typedef struct gfx3d_vertex_t {
