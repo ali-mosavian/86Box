@@ -22818,6 +22818,111 @@ ov_crop_h_accum(int in_group, uint32_t h_inc)
     return ((s32 >> 5) << 28) | ((s32 & 31) << 15);
 }
 
+/* YUV9, OV0_SCALE_CNTL source format 9: planar 4:1:0, one Cb and one Cr
+   sample per 4 x 4 luma pixels. Chroma steps at a quarter of the luma
+   rate across (OV0_H_INC's P23 field, programmed so) and down (fixed by
+   the format, as 4:2:0 fixes half). So a YUV9 frame composes exactly
+   like a YUV12 frame whose chroma planes are the YUV9 planes doubled in
+   both directions, stepped at half the luma rate. 8 luma rows of 64
+   pixels; the YUV9 planes are 16 x 2, the YUV12 ones 32 x 4. Both
+   accumulators start at the DDX's 1.5-line bias, so output row r reads
+   luma row r. */
+static void
+ov0_yuv9_frame(rage128_t *dev, int yuv9, uint32_t out[8][64])
+{
+    svga_t   *svga = &dev->svga;
+    bitmap_t *bm;
+
+    wr(dev, RAGE128_OV0_VID_BUF0_BASE_ADRS, 0x00500000);
+    wr(dev, RAGE128_OV0_VID_BUF1_BASE_ADRS, yuv9 ? 0x00510001 : 0x00530001);
+    wr(dev, RAGE128_OV0_VID_BUF2_BASE_ADRS, yuv9 ? 0x00520001 : 0x00540001);
+    wr(dev, RAGE128_OV0_H_INC, ((yuv9 ? 0x0400u : 0x0800u) << 16) | 0x1000u);
+    wr(dev, RAGE128_OV0_P23_BLANK_LINES_AT_TOP, (yuv9 ? 1u : 3u) << 16);
+    wr(dev, RAGE128_OV0_P2_X_START_END, yuv9 ? 15 : 31);
+    wr(dev, RAGE128_OV0_P3_X_START_END, yuv9 ? 15 : 31);
+    wr(dev, RAGE128_OV0_SCALE_CNTL,
+       RAGE128_OV0_SCALER_ENABLE
+           | ((yuv9 ? RAGE128_OV0_SCALER_SOURCE_YUV9 : RAGE128_OV0_SCALER_SOURCE_YUV12)
+              << RAGE128_OV0_SCALER_FORMAT_SHIFT));
+    bm = target_alloc(svga, 2048, 8);
+    svga->y_add = svga->x_add = 0;
+    svga->overlay_latch.y = 0;
+    for (int r = 0; r < 8; r++) {
+        svga->displine = r;
+        memset(bm->line[r], 0, 64 * sizeof(uint32_t));
+        rage128_overlay_draw(svga, r);
+        memcpy(out[r], bm->line[r], 64 * sizeof(uint32_t));
+    }
+}
+
+static void
+vectors_ov0_yuv9(rage128_t *dev)
+{
+    svga_t  *svga     = &dev->svga;
+    uint32_t gen_save = rd(dev, RAGE128_CRTC_GEN_CNTL);
+    static uint32_t a[8][64], b[8][64];
+    int      same = 1, varies = 0;
+
+    wr(dev, RAGE128_CRTC_H_TOTAL_DISP, (7u << 16) | 20u);
+    wr(dev, RAGE128_CRTC_PITCH, 8);
+    wr(dev, RAGE128_CRTC_GEN_CNTL,
+       (gen_save & ~((7u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+                     | RAGE128_CRTC_DISP_REQ_EN_B))
+           | (4u << RAGE128_CRTC_PIX_WIDTH_SHIFT)
+           | RAGE128_CRTC_EXT_DISP_EN | RAGE128_CRTC_EN);
+    /* luma 64 x 8 at 0x500000 (PITCH0 128); YUV9 chroma 16 x 2 at
+       0x510000 and 0x520000, YUV12 chroma 32 x 4 at 0x530000 and
+       0x540000 (PITCH1 64) */
+    for (int r = 0; r < 8; r++)
+        for (int x = 0; x < 64; x++)
+            svga->vram[0x500000 + r * 128 + x] = (uint8_t) (0x30 + 2 * x + 5 * r);
+    for (int r = 0; r < 4; r++)
+        for (int x = 0; x < 32; x++) {
+            uint8_t cb = (uint8_t) (0x50 + 9 * (x / 2) + 37 * (r / 2));
+            uint8_t cr = (uint8_t) (0xb0 - 7 * (x / 2) - 29 * (r / 2));
+
+            svga->vram[0x530000 + r * 64 + x] = cb;
+            svga->vram[0x540000 + r * 64 + x] = cr;
+            if (!(r & 1) && !(x & 1)) {
+                svga->vram[0x510000 + (r / 2) * 64 + x / 2] = cb;
+                svga->vram[0x520000 + (r / 2) * 64 + x / 2] = cr;
+            }
+        }
+    ov0_src_stored(dev, 0x500000, 128 * 8);
+    ov0_src_stored(dev, 0x510000, 64 * 2);
+    ov0_src_stored(dev, 0x520000, 64 * 2);
+    ov0_src_stored(dev, 0x530000, 64 * 4);
+    ov0_src_stored(dev, 0x540000, 64 * 4);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH0_VALUE, 128);
+    wr(dev, RAGE128_OV0_VID_BUF_PITCH1_VALUE, 64);
+    wr(dev, RAGE128_OV0_AUTO_FLIP_CNTL, 0);
+    wr(dev, RAGE128_OV0_Y_X_START, 0);
+    wr(dev, RAGE128_OV0_Y_X_END, (7u << 16) | 63u);
+    wr(dev, RAGE128_OV0_STEP_BY, 0x0101);
+    wr(dev, RAGE128_OV0_V_INC, 0x100000);
+    wr(dev, RAGE128_OV0_P1_V_ACCUM_INIT, 0x180000);
+    wr(dev, RAGE128_OV0_P23_V_ACCUM_INIT, 0x180000);
+    wr(dev, RAGE128_OV0_P1_H_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P23_H_ACCUM_INIT, 0);
+    wr(dev, RAGE128_OV0_P1_BLANK_LINES_AT_TOP, 7u << 16);
+    wr(dev, RAGE128_OV0_P1_X_START_END, 63);
+    wr(dev, RAGE128_OV0_COLOUR_CNTL, 0x00101000); /* unity saturation */
+    wr(dev, RAGE128_OV0_KEY_CNTL, 0x11);          /* video everywhere */
+
+    ov0_yuv9_frame(dev, 0, a);
+    ov0_yuv9_frame(dev, 1, b);
+    for (int r = 0; r < 8; r++)
+        for (int x = 0; x < 64; x++) {
+            same   = same && a[r][x] == b[r][x];
+            varies = varies || a[r][x] != a[0][0];
+        }
+    check_true("ov0: control: the YUV12 reference frame has detail", varies);
+    check_true("ov0: YUV9 composes as YUV12 with its chroma doubled", same);
+
+    wr(dev, RAGE128_OV0_SCALE_CNTL, 0);
+    wr(dev, RAGE128_CRTC_GEN_CNTL, gen_save);
+}
+
 /* a planar source's Cr plane is positioned by OV0_P3_X_START_END, not
    P2's. YUV12 with flat Y and Cb and a Cr ramp (0x40 + 4 * x), chroma at
    half the luma step so output i samples chroma index i / 2. Moving P3's
@@ -31259,6 +31364,7 @@ run_lanegap(void)
     vectors_ov0_video_key(dev);
     vectors_ov0_step_clamp(dev);
     vectors_ov0_p3_start(dev);
+    vectors_ov0_yuv9(dev);
     vectors_ov0_vblank_during_lock(dev);
     vectors_ov0_gfx_key_32bpp(dev);
     vectors_ov0_vblank_commit(dev);
