@@ -82,7 +82,7 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include <86box/ui.h>
-#include <86box/vid_ati_rage128.h>
+#include "vid_ati_rage128.h"
 
 /* Backend selection. The per-VM config option is the user-facing
    off / on switch. Verify mode is reachable only through R128_GPU,
@@ -113,8 +113,8 @@ rage128_gpu_mode(void)
 #        include <unistd.h>
 #    endif
 #    include <86box/plat.h>
-#    include <86box/vid_ati_rage128_gpu_spv.h>
-#    include <86box/vid_ati_rage128_gpu_comb.h>
+#    include "vid_ati_rage128_gpu_spv.h"
+#    include "vid_ati_rage128_gpu_comb.h"
 #    ifdef __APPLE__
 #        include <pthread/qos.h>
 #    endif

@@ -50,8 +50,8 @@
 #include <86box/thread.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_fnv.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_fnv.h"
 
 /* clang-format off */
 #define CENSUS_CAP 16384 /* distinct states kept; a draw with a new state

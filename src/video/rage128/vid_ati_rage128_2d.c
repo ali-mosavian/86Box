@@ -53,8 +53,8 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* The blended stretch has a row loop that works on several pixels at a
    time with the host's vector instructions (rage128_2d_stretch_row_v565

@@ -60,7 +60,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <86box/vid_ati_rage128_codegen_rules.h>
+#include "vid_ati_rage128_codegen_rules.h"
 
 /* ------------------------------------------------------------------------
  * Register map of the emitted span function. It is called through
@@ -996,7 +996,7 @@ r128_a64_tst_w_imm(r128_a64_emit_t *e, int rn, uint32_t v)
 
 /* The inline texture stage: its gate (r128_a64_texinline_can) and its
    emitters, which use the base emitters above. */
-#include <86box/vid_ati_rage128_codegen_arm64_tex.h>
+#include "vid_ati_rage128_codegen_arm64_tex.h"
 
 /* Compare-function codes as r3d_cmp(fn, a, b) implements them, one code
    book for the Z test, the stencil test and the alpha test (SDK: Table
@@ -1159,7 +1159,7 @@ r128_jit_arm64_can(const rage128_draw_state_t *ds)
    and frame slots above; untextured SoA blocks, which never make the
    texture call, put the d8-d15 save and the masked-store bounce in that
    call's spill slots. */
-#include <86box/vid_ati_rage128_codegen_arm64_soa.h>
+#include "vid_ati_rage128_codegen_arm64_soa.h"
 
 /* ------------------------------------------------------------------------
  * Generator: emit the span function for ds into code, a buffer of

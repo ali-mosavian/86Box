@@ -50,7 +50,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <86box/vid_ati_rage128_codegen_rules.h>
+#include "vid_ati_rage128_codegen_rules.h"
 
 #define R128_X64_BLOCK_SIZE 16384
 
@@ -1141,17 +1141,17 @@ r128_x64_emit_sten_op(r128_x64_emit_t *e, int rd, int rs, uint32_t op,
 
 /* The SoA loop: a vector loop that runs four pixels at a time ahead of
    the scalar loop. */
-#include <86box/vid_ati_rage128_codegen_x86_64_soa.h>
+#include "vid_ati_rage128_codegen_x86_64_soa.h"
 
 /* The inline texture stage, its gate and its emitters, in a separate
    header as on ARM64. It uses the SoA header's encoder for the 0F 38
    opcode map (r128_x64_sse38_rr) and the frame slots above, so it comes
    after both. */
-#include <86box/vid_ati_rage128_codegen_x86_64_tex.h>
+#include "vid_ati_rage128_codegen_x86_64_tex.h"
 
 /* The textured SoA group body. It fetches texels with the inline
    stage's texel emitter, so it is included after that header. */
-#include <86box/vid_ati_rage128_codegen_x86_64_soa_tex.h>
+#include "vid_ati_rage128_codegen_x86_64_soa_tex.h"
 
 /* Never-pass alpha or Z test (r128_jit_never_pass). */
 static int

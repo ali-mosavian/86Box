@@ -75,8 +75,8 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 #define MAXX_ROM_PATH "roms/video/ati_rage128/FuryMAXX_zerostate.VBI"
 

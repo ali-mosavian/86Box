@@ -49,8 +49,8 @@
 #include <86box/i2c.h>
 #include <86box/vid_ddc.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* The device's routine log lines (mode changes, the speed line, startup
    and close summaries) print only when logging is on. The build flag

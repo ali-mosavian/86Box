@@ -31,20 +31,20 @@ find_program(R128_GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE} $ENV{VULKAN_SDK}/
 
 set(R128_SRC ${PROJECT_SOURCE_DIR}/src)
 set(R128_DEVICE_SOURCES
-    ${R128_SRC}/video/vid_ati_rage128_vga.c
-    ${R128_SRC}/video/vid_ati_rage128_display.c
-    ${R128_SRC}/video/vid_ati_rage128_ov0.c
-    ${R128_SRC}/video/vid_ati_rage128_2d.c
-    ${R128_SRC}/video/vid_ati_rage128_pm4.c
-    ${R128_SRC}/video/vid_ati_rage128_3d.c
-    ${R128_SRC}/video/vid_ati_rage128_mpeg.c
-    ${R128_SRC}/video/vid_ati_rage128_i2c.c
-    ${R128_SRC}/video/vid_ati_rage128_bm.c
-    ${R128_SRC}/video/vid_ati_rage128_raster.c
-    ${R128_SRC}/video/vid_ati_rage128_mem.c
-    ${R128_SRC}/video/vid_ati_rage128_jit.c
-    ${R128_SRC}/video/vid_ati_rage128_synctel.c
-    ${R128_SRC}/video/vid_ati_rage128_census.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_vga.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_display.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_ov0.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_2d.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_pm4.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_3d.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_mpeg.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_i2c.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_bm.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_raster.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_mem.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_jit.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_synctel.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_census.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c
     ${R128_SRC}/mem/i2c_eeprom.c
@@ -104,7 +104,7 @@ add_executable(rage128_replay
     replay-harness/replay.c
     reg-harness/host_stubs.c
     ${R128_DEVICE_SOURCES}
-    ${R128_SRC}/video/vid_ati_rage128_gpu.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_gpu.c
 )
 set_target_properties(rage128_replay PROPERTIES OUTPUT_NAME replay)
 r128_device_harness(rage128_replay)
@@ -155,10 +155,10 @@ endif()
 
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fdivtest.spv
-    COMMAND ${R128_GLSLC} -O --target-env=vulkan1.2 -I ${R128_SRC}/video
+    COMMAND ${R128_GLSLC} -O --target-env=vulkan1.2 -I ${R128_SRC}/video/rage128
             -o ${CMAKE_CURRENT_BINARY_DIR}/fdivtest.spv
             ${CMAKE_CURRENT_SOURCE_DIR}/gpu/fdivtest.comp
-    DEPENDS gpu/fdivtest.comp ${R128_SRC}/video/vid_ati_rage128_gpu_fdiv.glsl
+    DEPENDS gpu/fdivtest.comp ${R128_SRC}/video/rage128/vid_ati_rage128_gpu_fdiv.glsl
     VERBATIM
 )
 add_custom_target(rage128_gpu_spv DEPENDS

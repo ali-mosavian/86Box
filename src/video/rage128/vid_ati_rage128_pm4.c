@@ -77,8 +77,8 @@
 #include <86box/thread.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* Largest type-3 body the header can encode: COUNT [29:16] holds the
    body length minus 1 (SDK: Type 3 CCE Packet, p. F-9 / PDF 299), so

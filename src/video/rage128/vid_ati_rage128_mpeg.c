@@ -81,8 +81,8 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* Coefficient scan orders, indexed by the mode word's alternate-scan flag
    (bit 4): 0 is the zigzag scan, 1 the MPEG-2 alternate scan (ISO/IEC

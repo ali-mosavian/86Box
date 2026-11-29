@@ -47,8 +47,8 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* Guest CPU name and speed for the telemetry header. It lives here
    because the segment macros in cpu.h clash with the GPU file, which

@@ -65,8 +65,7 @@ board model supplies its subsystem id, 1002:2001, the id ATI's Windows
 
 ## Implementation
 
-The device lives in `src/video/vid_ati_rage128*.c` with its headers in
-`src/include/86box/vid_ati_rage128*.h`, one file per functional block:
+The device lives in `src/video/rage128/`, one file per functional block:
 the device shell, the legacy VGA path, the display block, surface
 access, the overlay, the 2D engine, the command processor, the 3D
 engine, the parallel rasterizer, the span recompiler, the GPU backend
