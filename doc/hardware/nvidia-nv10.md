@@ -243,6 +243,27 @@ invalidates the old context. The regression retires a one-word
 pushbuffer and reads back the context before changing the instance.
 [Envytools PFIFO register definitions](https://github.com/envytools/envytools/blob/f102b823/rnndb/fifo/nv4_pfifo.xml)
 
+After that change NVCORE passes the DMA_CTL wait and reaches a
+delay in its PFIFO reset routine. It writes `FFFEFEFFh` to PMC
+ENABLE, clearing both PFIFO and PTIMER bits, then polls TIME_LOW
+before re-enabling them. TIME_LOW now advances through that pulse,
+while PMC bit 16 gates the alarm and its interrupt. A dedicated
+probe checks that the counter continues after the exact write.
+
+```text
+71.84 INF match -> NVMINI and NVCORE initialization
+                -> program PTIMER and service first alarm
+                -> channel 30 Notify and Nop
+                -> poll DMA_CTL.VALID, then wait for CACHE1 idle
+                -> pulse PMC PFIFO/PTIMER enable and wait on TIME_LOW
+                -> resume device setup and initialize the Windows display
+```
+
+NV5 and NV10 can fetch pushbuffers directly from VRAM, in addition
+to PCI and AGP memory. The probe uses a local linear DMA descriptor
+to fetch one method and reads its data from the FIFO cache.
+[Envytools DMA pusher target types](https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html#nv4-style-mode)
+
 ### Driver setup after the desktop
 
 | Guest workload | Observed command sequence |

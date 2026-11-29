@@ -98,11 +98,15 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_FIFO_DMA_CONTEXT
+%ifdef TEST_FIFO_VRAM
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_FIFO_DMA_CONTEXT
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NOTIFY_TIMESTAMP
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PTIMER_ALARM
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PTIMER_PMC_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PTIMER_WRITE
 %define EXTENDED_CHECKPOINT 1
@@ -175,10 +179,26 @@ org 0x7c00
     test dword [fs:esi+0x100], 0x100000
     jnz fail
 %define TEST_FLAT_PCI 1
+%elifdef TEST_PTIMER_PMC_RESET
+    checkpoint '"', 'c'
+    call flat_pci_bars
+    mov dword [fs:esi+0x9200], 1
+    mov dword [fs:esi+0x9210], 1
+    mov dword [fs:esi+0x200], 0xffffffff
+    mov dword [fs:esi+0x200], 0xfffefeff
+    mov edx, [fs:esi+0x9400]
+    mov ecx, 0x20000
+.wait_reset:
+    a32 loop .wait_reset
+    mov eax, [fs:esi+0x9400]
+    sub eax, edx
+    cmp eax, 0x1000
+    jb fail
+%define TEST_FLAT_PCI 1
 %elifdef TEST_PTIMER_WRITE
     checkpoint '"', 'w'
     call flat_pci_bars
-    and dword [fs:esi+0x200], ~0x10000
+    mov dword [fs:esi+0x9200], 0
     mov dword [fs:esi+0x9400], 0x13579bdf
     mov dword [fs:esi+0x9410], 0xf2345678
     cmp dword [fs:esi+0x9400], 0x13579bc0
@@ -502,7 +522,20 @@ test_ramin:
 
 %ifdef TEST_FIFO
 test_fifo:
-%ifdef TEST_FIFO_DMA_CONTEXT
+%ifdef TEST_FIFO_VRAM
+    checkpoint 0x22, 'b'
+    call flat_pci_bars
+    mov dword [fs:edi+0x12000], 0x00040300
+    mov dword [fs:edi+0x12004], 0x6b17edc3
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:ebp], 0x00003002
+    mov dword [fs:ebp+8], 0x00012027
+    mov dword [fs:esi+0x3250], 0
+    submit_dma 8
+    cmp dword [fs:esi+0x3804], 0x6b17edc3
+    jne fail
+%elifdef TEST_FIFO_DMA_CONTEXT
     checkpoint 0x22, 'v'
     call flat_pci_bars
     mov dword [0x9000], 0
@@ -1085,6 +1118,7 @@ graphics_stage:
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
 %ifdef TEST_NOTIFY_TIMESTAMP
+    mov dword [fs:esi+0x9200], 0
     mov dword [fs:esi+0x9400], 0x13579bc0
     mov dword [fs:esi+0x9410], 0x12345678
 %endif

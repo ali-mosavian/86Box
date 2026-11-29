@@ -210,12 +210,17 @@ nv4_vram_writel(nv4_t *d, uint32_t addr, uint32_t value)
 }
 
 static uint32_t
-nv4_ramin_readl(const nv4_t *d, uint32_t offset)
+nv4_vram_readl(const nv4_t *d, uint32_t addr)
 {
-    const uint32_t addr = nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
     const uint8_t *bytes = &d->svga.vram[addr];
     return bytes[0] | ((uint32_t) bytes[1] << 8) |
            ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
+}
+
+static uint32_t
+nv4_ramin_readl(const nv4_t *d, uint32_t offset)
+{
+    return nv4_vram_readl(d, nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4)));
 }
 
 static uint32_t
@@ -223,7 +228,8 @@ nv4_pmc_intr(const nv4_t *d)
 {
     const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
     const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
-    const uint32_t timer = (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
+    const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) &&
+                           (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
     const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
     return fifo | graph | timer | crtc;
 }
@@ -2561,7 +2567,9 @@ nv4_fifo_pump(nv4_t *d)
     const uint32_t limit = nv4_ramin_readl(d, instance + 4);
     const unsigned target = (flags >> 16) & 3;
     const uint32_t adjust = flags >> 20;
-    if ((target != 2 && target != 3) || !(flags & 0x1000)) {
+    const int local = target == 0 && d->board->chipset >= 5;
+    const uint32_t end = local ? d->svga.vram_mask : UINT32_MAX;
+    if ((!local && target < 2) || !(flags & 0x1000)) {
         nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
         return;
     }
@@ -2584,11 +2592,12 @@ nv4_fifo_pump(nv4_t *d)
 
         const uint32_t base = pte & 0xfffff000u;
         const uint32_t displacement = (flags & 0x2000) ? offset : offset & 0xfff;
-        if (base > UINT32_MAX - displacement) {
+        if (base > end || displacement > end - base || end - base - displacement < 3) {
             nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
             return;
         }
-        const uint32_t word = mem_readl_phys(base + displacement);
+        const uint32_t addr = base + displacement;
+        const uint32_t word = local ? nv4_vram_readl(d, addr) : mem_readl_phys(addr);
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
             const uint32_t method = fifo->dma_state & 0xfffdu;
@@ -3012,7 +3021,7 @@ nv4_pll_frequency(uint32_t coefficients)
 static double
 nv4_ptimer_frequency(const nv4_t *d)
 {
-    if (!d->ptimer_div || !(d->pmc_enable & NV4_PTIMER_ENABLE))
+    if (!d->ptimer_div)
         return 0.0;
     return nv4_pll_frequency(d->pll[0]) * d->ptimer_mul / d->ptimer_div;
 }
@@ -3033,7 +3042,7 @@ nv4_ptimer_update(nv4_t *d)
         const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
         const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
         const uint64_t whole_ticks = (uint64_t) accumulated;
-        if (!d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
+        if ((d->pmc_enable & NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
             d->ptimer_intr = 1;
             nv4_update_irq(d);
         }
@@ -3047,7 +3056,7 @@ static void
 nv4_ptimer_schedule(nv4_t *d)
 {
     const double frequency = nv4_ptimer_frequency(d);
-    if (!frequency || d->ptimer_intr) {
+    if (!frequency || !(d->pmc_enable & NV4_PTIMER_ENABLE) || d->ptimer_intr) {
         timer_disable(&d->ptimer_event);
         return;
     }

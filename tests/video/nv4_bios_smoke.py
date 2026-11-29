@@ -31,6 +31,8 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"c': "PTIMER remains readable and advances during the PMC reset pulse",
+    '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
@@ -232,6 +234,7 @@ def main():
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
     probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
     probes.add_argument("--fifo-dma-context", action="store_true", help="Check the fetched PFIFO DMA context")
+    probes.add_argument("--fifo-vram", action="store_true", help="Fetch one PFIFO method from VRAM")
     probes.add_argument("--fifo-post", action="store_true", help="Verify that USER PUT posts DMA work asynchronously")
     probes.add_argument("--fifo-noninc", action="store_true", help="Verify NV10 non-increasing DMA packet submission")
     probes.add_argument("--fifo-ref", action="store_true", help="Verify NV10 FIFO reference marker retirement")
@@ -243,6 +246,7 @@ def main():
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
     probes.add_argument("--ptimer-write", action="store_true", help="Set both halves of the PTIMER counter")
+    probes.add_argument("--ptimer-pmc-reset", action="store_true", help="Keep PTIMER advancing during a PMC reset pulse")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     boards = parser.add_mutually_exclusive_group()
     boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
@@ -268,6 +272,8 @@ def main():
         parser.error("NV10 class probes require --nv10")
     if args.pfb_tile and args.board != "nv10":
         parser.error("--pfb-tile requires --nv10")
+    if args.fifo_vram and args.board == "nv4":
+        parser.error("--fifo-vram requires --nv5 or --nv10")
     if (args.fifo_noninc or args.fifo_ref or args.fifo_reset) and args.board != "nv10":
         parser.error("--fifo-noninc, --fifo-ref and --fifo-reset require --nv10")
     name, device, rom_path, rom_hash = BOARDS[args.board]
@@ -289,6 +295,8 @@ def main():
             defines = ["-DTEST_PTIMER=1"]
         elif args.ptimer_alarm:
             defines = ["-DTEST_PTIMER_ALARM=1"]
+        elif args.ptimer_pmc_reset:
+            defines = ["-DTEST_PTIMER_PMC_RESET=1"]
         elif args.ptimer_write:
             defines = ["-DTEST_PTIMER_WRITE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
@@ -465,7 +473,7 @@ def main():
                 defines.append("-DTEST_SURFACE2D=1")
         elif args.ramfc:
             defines = ["-DTEST_RAMFC=1"]
-        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref or args.fifo_dma_context:
+        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref or args.fifo_dma_context or args.fifo_vram:
             defines = ["-DTEST_FIFO=1"]
             if args.fifo_adjust:
                 defines.append("-DTEST_FIFO_ADJUST=1")
@@ -475,6 +483,8 @@ def main():
                 defines.append("-DTEST_FIFO_REF=1")
             elif args.fifo_dma_context:
                 defines.append("-DTEST_FIFO_DMA_CONTEXT=1")
+            elif args.fifo_vram:
+                defines.append("-DTEST_FIFO_VRAM=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
         elif args.pfb_tile:
@@ -740,6 +750,8 @@ fdd_02_type = none
             print("PASS: PGRAPH requests a context switch and binds the pending RAMIN object")
         elif args.ramfc:
             print("PASS: USER PUT schedules an inactive RAMFC channel and advances GET")
+        elif args.fifo_vram:
+            print("PASS: PFIFO fetches a method from VRAM")
         elif args.fifo_dma_context:
             print("PASS: PFIFO reports a fetched DMA context and invalidates it when the instance changes")
         elif args.fifo_adjust:
@@ -758,6 +770,8 @@ fdd_02_type = none
             print("PASS: PRAMIN aliases the top of VRAM in reverse block order")
         elif args.ptimer_alarm:
             print("PASS: PTIMER latches a masked alarm, asserts PMC when enabled, and acknowledges it")
+        elif args.ptimer_pmc_reset:
+            print("PASS: PTIMER time advances while the PMC alarm is disabled")
         elif args.ptimer_write:
             print("PASS: PTIMER accepts writes to both halves of the time counter")
         elif args.pfb_tile:
