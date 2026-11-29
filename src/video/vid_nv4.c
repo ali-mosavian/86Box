@@ -4031,11 +4031,38 @@ nv4_read_register(nv4_t *d, uint32_t addr)
 }
 
 static void
+nv10_gpu_sync_scanout(nv4_t *d)
+{
+    const svga_t *s = &d->svga;
+    const int matching_map = d->fb_map.active == d->graph_map.active &&
+                             (!d->fb_map.active || (s->remap_scanout && !s->force_old_addr &&
+                              !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile))));
+    if (s->bpp < 15 || !matching_map || s->rowoffset <= 0 || s->dispend <= 0 || s->hdisp <= 0 ||
+        s->interlace || !(s->crtc[0x28] & 3) || (s->split > 0 && s->split < s->dispend) ||
+        s->overlay.ena || d->pvideo.pending || s->hwcursor.ena || s->dac_hwcursor.ena ||
+        (s->adv_flags & FLAG_NO_SHIFT3) || s->hblank_sub || s->scrollcache ||
+        (s->remap_required && !s->remap_scanout && !s->force_old_addr)) {
+        nv10_raster_gpu_flush(d->raster_gpu);
+        return;
+    }
+
+    // The packed SVGA renderer can read one group past the last visible pixel.
+    const unsigned pitch = s->rowoffset << 3;
+    const uint64_t extent = (uint64_t) (s->dispend - 1) * pitch + (s->hdisp + 8) * ((s->bpp + 7) / 8);
+    const uint64_t start = (uint64_t) s->memaddr_latch << 2;
+    if (start + extent > (uint64_t) s->vram_display_mask + 1) {
+        nv10_raster_gpu_flush(d->raster_gpu);
+        return;
+    }
+    nv10_raster_gpu_synchronize(d->raster_gpu, start, extent);
+}
+
+static void
 nv4_vblank(svga_t *s)
 {
     nv4_t *d = s->priv;
     if (d->raster_gpu_defer)
-        nv10_raster_gpu_flush(d->raster_gpu);
+        nv10_gpu_sync_scanout(d);
     if (d->board->chipset >= 0x10)
         nv10_pvideo_latch(d);
     if (s->remap_scanout)
