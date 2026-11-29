@@ -1033,6 +1033,24 @@ polynomial. Light model bit 2 selects direct or reciprocal attenuation.
 The `--celsius-local-light` probe checks a lit RGB565 triangle.
 [Celsius hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc) · [Celsius lighting model](https://github.com/envytools/envytools/blob/f102b823/nvhw/pgraph_celsius_xfrm.c)
 
+The focused rerun completed both selected tests without a PGRAPH
+block. 3DMark2000 v1.1 (build 340) exported 45.6 guest FPS for Helicopter Low
+and 42.5 guest FPS for Adventure Low. The export identifies
+`NVDD32.DLL` version `4.14.10.4523`, AGP, the Pentium II at
+300 MHz, 64 MiB RAM, sound enabled and a 114 Hz mode. The two-test
+selection has no overall score.
+
+Frequent screenshots stalled the emulation thread in PNG compression.
+Capture screenshots outside measured intervals. The OpenGL scanout
+trace counts VRAM color readbacks. Measure displayed frame intervals
+with a presentation counter. Hardware parity remains unverified.
+
+3DMark99 MAX opened its main window on the same Win98 SE and Detonator
+45.23 configuration. Its benchmark results are pending.
+The extracted 3DMark2001 SE executable exited with a C++ runtime
+error. Its complete installer reached the license agreement on
+a clean clone. Its Direct3D tests remain unverified.
+
 ### Bring-up sequence
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
