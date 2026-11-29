@@ -1811,7 +1811,8 @@ vectors_gui_reset_hostdata(rage128_t *dev)
     wr(dev, RAGE128_DP_GUI_MASTER_CNTL, g);
 
     /* Arm a 32x2 mono-expand rect at (2,2), stream half the raster
-       dwords, pulse SOFT_RESET_GUI, then send the terminator. */
+       dwords, pulse SOFT_RESET_GUI, then send the terminator. Row 0 is
+       painted as its dword arrives, before the pulse; row 1 is not. */
     memset(&dev->svga.vram[0x00300000], 0, 64 * 16 * 4);
     wr(dev, RAGE128_DST_Y_X, (2u << 16) | 2u);
     wr(dev, RAGE128_DST_WIDTH_HEIGHT, (32u << 16) | 2u);
@@ -1821,9 +1822,11 @@ vectors_gui_reset_hostdata(rage128_t *dev)
     wr(dev, RAGE128_GEN_RESET_CNTL, 0);
     check32("cce reset: pulse disarms the op", dev->hostdata_active, 0);
     wr(dev, RAGE128_HOST_DATA_LAST, 0xffffffff);
-    check32("cce reset: dead op paints nothing", HD_PX(2, 2), 0);
+    check32("cce reset: the row in before the pulse is painted", HD_PX(2, 2), 0x00aabbcc);
+    check32("cce reset: dead op paints nothing after the pulse", HD_PX(2, 3), 0);
 
     /* Control: the same sequence without the pulse paints both rows. */
+    memset(&dev->svga.vram[0x00300000], 0, 64 * 16 * 4);
     wr(dev, RAGE128_DST_Y_X, (2u << 16) | 2u);
     wr(dev, RAGE128_DST_WIDTH_HEIGHT, (32u << 16) | 2u);
     wr(dev, RAGE128_HOST_DATA0, 0xffffffff);
@@ -27109,6 +27112,103 @@ vectors_hostdata_904(rage128_t *dev)
               "VERIFY MISMATCH", 0);
 }
 
+/* 909: host data streams longer than any buffer, and rows that are
+   painted before HOST_DATA_LAST. The engine takes host data through its
+   FIFO and draws as the dwords arrive; HOST_DATA_LAST only marks the
+   end of the data (SDK: Monochrome Expansion, p. 4-17 / PDF 91). So a
+   stream of any length paints every row, and the rows whose data has
+   arrived are painted with the op still open (the pixels of a row whose
+   data is still arriving are left for later: modeled). Mono:
+   DP_SRC_SOURCE 3, a
+   300-bit row stream (rows do not end on a byte), 120 rows, 1125 dwords.
+   Color: 40 x 40 pixels of 8888, 1600 dwords. 8888 at 0x300000, 512-px
+   pitch, prefill 0x99. */
+static int
+hostdata909_check(rage128_t *dev, int mono, int w, int rows, int lsb)
+{
+    const uint32_t fg = 0x00c08040u, bg = 0x00203040u, pre = 0x99999999u;
+    int            ok = 1;
+#define H909(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 512 + (x)) * 4])
+
+    for (int y = 0; y < 124; y++)
+        for (int x = 0; x < w + 4; x++) {
+            uint32_t want = pre;
+            int      c = x - 2, r = y - 1;
+
+            if (c >= 0 && c < w && r >= 0 && r < rows) {
+                if (mono) {
+                    uint32_t k = (uint32_t) r * (uint32_t) w + (uint32_t) c;
+                    uint32_t v = hostdata904_dw((int) (k / 32));
+                    uint32_t b = (v >> (8 * ((k / 8) % 4))) & 0xffu;
+
+                    want = ((lsb ? b >> (k % 8) : b >> (7 - k % 8)) & 1u) ? fg : bg;
+                } else
+                    want = hostdata904_dw(r * w + c);
+            }
+            ok = ok && H909(x, y) == want;
+        }
+#undef H909
+    return ok;
+}
+
+static void
+hostdata909_start(rage128_t *dev, int mono, int w, int h)
+{
+    flush_sync(dev);
+    memset(&dev->svga.vram[0x00300000], 0x99, 512 * 128 * 4);
+    wr(dev, RAGE128_SC_TOP_LEFT, 0);
+    wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fffu);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL,
+       0x00000003u | (1u << 3) | (15u << 4) | (6u << 8) | ((mono ? 0u : 3u) << 12)
+           | (0xccu << 16) | (3u << 24) | (1u << 28) | (1u << 29) | (1u << 30));
+    wr(dev, RAGE128_DP_CNTL, 0x00000003);
+    wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0x00c08040u);
+    wr(dev, RAGE128_DP_SRC_BKGD_CLR, 0x00203040u);
+    wr(dev, RAGE128_DST_PITCH_OFFSET, (64u << 21) | (0x300000u >> 5));
+    wr(dev, RAGE128_DST_Y_X, (1u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, ((uint32_t) h << 16) | (uint32_t) w);
+}
+
+static void
+vectors_hostdata_909(rage128_t *dev)
+{
+    flush_sync(dev);
+    harness_log_tail_reset();
+    wr(dev, RAGE128_DEFAULT_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+
+    /* mono, 120 rows of 300 bits: 36000 bits, 1125 dwords */
+    hostdata909_start(dev, 1, 300, 120);
+    for (int i = 0; i < 1124; i++)
+        wr(dev, RAGE128_HOST_DATA0 + 4u * (uint32_t) (i & 7), hostdata904_dw(i));
+    flush_sync(dev);
+    /* 1124 dwords hold 119 whole rows, painted as their bits arrived */
+    check_true("2d 909: mono host data painted while the stream runs",
+               hostdata909_check(dev, 1, 300, 119, 0));
+    wr(dev, RAGE128_HOST_DATA_LAST, hostdata904_dw(1124));
+    flush_sync(dev);
+    check_true("2d 909: mono host data stream of 1125 dwords paints all 120 rows",
+               hostdata909_check(dev, 1, 300, 120, 0));
+
+    /* color, 40 x 40 of 8888: 1600 dwords, then 8 more past the rect,
+       which are not drawn anywhere */
+    hostdata909_start(dev, 0, 40, 40);
+    for (int i = 0; i < 1607; i++)
+        wr(dev, RAGE128_HOST_DATA0 + 4u * (uint32_t) (i & 7), hostdata904_dw(i));
+    wr(dev, RAGE128_HOST_DATA_LAST, hostdata904_dw(1607));
+    flush_sync(dev);
+    check_true("2d 909: color host data stream of 1600 dwords paints all 40 rows",
+               hostdata909_check(dev, 0, 40, 40, 0));
+
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL,
+       0x00000003u | (13u << 4) | (6u << 8) | (0xf0u << 16)
+           | (1u << 28) | (1u << 29) | (1u << 30));
+    check_log("2d 909: the 2D oracle saw no queued host-data mismatch",
+              "VERIFY MISMATCH", 0);
+}
+
 /* 905: a register-started Bresenham line with the 8-pixel line brushes
    (SDK: Drawing Lines, p. 4-15 / PDF 89 lists them for patterned
    lines): type 2 is 8x1 mono, frgd and bkgd; 3 is 8x1 mono, frgd and
@@ -30245,6 +30345,7 @@ run_gpu2d_verify(void)
     vectors_brush_reg_908(dev);
     vectors_brush_903(dev);
     vectors_hostdata_904(dev);
+    vectors_hostdata_909(dev);
     vectors_line_brush_905(dev);
     vectors_brush10_24bpp(dev);
     vectors_rmw_24bpp_src_stride(dev);
