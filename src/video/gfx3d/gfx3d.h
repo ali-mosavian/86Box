@@ -164,6 +164,9 @@ struct Texture
     uint64_t        memory_id = 0; /* stable identity for an external texture staged in shared scratch memory */
 };
 
+using FragmentCombiner = uint32_t (*)(const void* state, uint32_t primary, uint32_t secondary,
+                                      uint32_t fog, uint32_t texture0, uint32_t texture1);
+
 struct State
 {
     /* destination */
@@ -196,6 +199,8 @@ struct State
     uint32_t        combine_alpha[2] = {};
     uint32_t        combine_color[2] = {};
     uint32_t        combine_constant = 0;
+    FragmentCombiner fragment_combiner = nullptr;
+    const void*     fragment_combiner_state = nullptr;
 
     /* fog factor 1 keeps the colour, 0 gives fog_color */
     bool     fog       = false;

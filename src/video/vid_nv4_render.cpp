@@ -3,6 +3,7 @@
 #include "gfx3d/gfx3d.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -202,4 +203,379 @@ nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *s
         covered += DrawTriangle({vram, size}, draw, v0, v1, v2, pixel_center);
     }
     return covered;
+}
+
+namespace
+{
+using CombinerColor = std::array<float, 4>;
+using CombinerRegisters = std::array<CombinerColor, 16>;
+
+CombinerColor
+rgba(uint32_t packed)
+{
+    return { float((packed >> 16) & 255) / 255, float((packed >> 8) & 255) / 255,
+             float(packed & 255) / 255, float(packed >> 24) / 255 };
+}
+
+float
+combiner_input(const CombinerRegisters& reg, unsigned field, unsigned channel)
+{
+    const float value = reg[field & 15][field & 16 ? 3 : channel];
+    const float positive = std::max(value, 0.0f);
+    switch (field >> 5) {
+        case 0: return positive;
+        case 1: return 1.0f - positive;
+        case 2: return 2.0f * positive - 1.0f;
+        case 3: return 1.0f - 2.0f * positive;
+        case 4: return positive - 0.5f;
+        case 5: return 0.5f - positive;
+        case 6: return value;
+        default: return -value;
+    }
+}
+
+std::array<CombinerColor, 3>
+combiner_outputs(const CombinerRegisters& reg, uint32_t input, uint32_t output, bool alpha)
+{
+    std::array<CombinerColor, 3> result = {};
+    const unsigned channels = alpha ? 1 : 3;
+    for (unsigned channel = 0; channel < channels; channel++) {
+        const unsigned source = alpha ? 2 : channel;
+        result[0][channel] = combiner_input(reg, (input >> 24) & 255, source) *
+                             combiner_input(reg, (input >> 16) & 255, source);
+        result[1][channel] = combiner_input(reg, (input >> 8) & 255, source) *
+                             combiner_input(reg, input & 255, source);
+    }
+    for (unsigned pair = 0; !alpha && pair < 2; pair++) {
+        if (output & (0x2000 >> pair)) {
+            const float dot = result[pair][0] + result[pair][1] + result[pair][2];
+            result[pair].fill(dot);
+        }
+    }
+    static constexpr float scales[] = { 1, 2, 4, 0.5f };
+    const float scale = scales[(output >> 16) & 3];
+    const float bias = output & 0x8000 ? -0.5f : 0.0f;
+    for (unsigned c = 0; c < channels; c++) {
+        result[2][c] = output & 0x4000 ? result[reg[12][3] >= 0.5f ? 1 : 0][c] :
+                                        result[0][c] + result[1][c];
+        for (CombinerColor& color : result)
+            color[c] = std::clamp((color[c] + bias) * scale, -1.0f, 1.0f);
+    }
+    return result;
+}
+
+uint32_t
+celsius_combine(const void* data, uint32_t primary, uint32_t secondary, uint32_t fog,
+                uint32_t texture0, uint32_t texture1)
+{
+    const auto& state = *static_cast<const nv10_celsius_combiner_t*>(data);
+    CombinerRegisters reg = {};
+    reg[1] = rgba(state.constant[0]);
+    reg[2] = rgba(state.constant[1]);
+    reg[3] = rgba(fog);
+    reg[4] = rgba(primary);
+    reg[5] = rgba(secondary);
+    reg[8] = rgba(texture0);
+    reg[9] = rgba(texture1);
+    reg[12][3] = reg[8][3];
+
+    const unsigned stages = std::min((state.output_color[1] >> 28) & 3, 2u);
+    for (unsigned stage = 0; stage < stages; stage++) {
+        const uint32_t rgb_out = state.output_color[stage];
+        const uint32_t alpha_out = state.output_alpha[stage];
+        const auto color = combiner_outputs(reg, state.input_color[stage], rgb_out, false);
+        const auto alpha = combiner_outputs(reg, state.input_alpha[stage], alpha_out, true);
+        for (unsigned pair = 0; pair < 3; pair++) {
+            static constexpr unsigned destination_shift[] = { 4, 0, 8 };
+            const unsigned color_dest = (rgb_out >> destination_shift[pair]) & 15;
+            const unsigned alpha_dest = (alpha_out >> destination_shift[pair]) & 15;
+            if (color_dest)
+                std::copy_n(color[pair].begin(), 3, reg[color_dest].begin());
+            if (alpha_dest)
+                reg[alpha_dest][3] = alpha[pair][0];
+        }
+    }
+
+    const uint32_t final = state.final[1];
+    for (unsigned c = 0; c < 3; c++) {
+        const float sum = reg[12][c] + reg[5][c];
+        reg[14][c] = final & 0x80 ? std::min(sum, 1.0f) : sum;
+    }
+    for (unsigned c = 0; c < 3; c++)
+        reg[15][c] = combiner_input(reg, (final >> 24) & 255, c) * combiner_input(reg, (final >> 16) & 255, c);
+
+    const auto to_byte = [](float v) { return unsigned(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
+    uint32_t packed = to_byte(combiner_input(reg, (final >> 8) & 255, 2)) << 24;
+    const uint32_t inputs = state.final[0];
+    for (unsigned c = 0; c < 3; c++) {
+        const float a = combiner_input(reg, (inputs >> 24) & 255, c);
+        const float b = combiner_input(reg, (inputs >> 16) & 255, c);
+        const float x = combiner_input(reg, (inputs >> 8) & 255, c);
+        const float d = combiner_input(reg, inputs & 255, c);
+        packed |= to_byte(a * b + (1.0f - a) * x + d) << ((2 - c) * 8);
+    }
+    return packed;
+}
+
+bool
+setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint32_t offset, uint32_t limit)
+{
+    const unsigned format = (texture.format >> 7) & 31;
+    const bool rectangular = format >= 0x10;
+    switch (format) {
+        case 0:
+        case 1:
+        case 0x13: out.format = PixelFormat::Y8; break;
+        case 2:
+        case 0x10: out.format = PixelFormat::ARGB1555; break;
+        case 4: out.format = PixelFormat::ARGB4444; break;
+        case 5:
+        case 0x11: out.format = PixelFormat::RGB565; break;
+        case 6:
+        case 0x12: out.format = PixelFormat::ARGB8888; break;
+        case 7: out.format = PixelFormat::XRGB8888; break;
+        default: return false;
+    }
+    out.log2_width = (texture.format >> 16) & 15;
+    out.log2_height = (texture.format >> 20) & 15;
+    if (out.log2_width > 11 || out.log2_height > 11)
+        return false;
+    out.wrap_s = texture_wrap((texture.format >> 24) & 7);
+    out.wrap_t = texture_wrap((texture.format >> 28) & 7);
+    const unsigned minify = (texture.filter >> 24) & 15;
+    out.min_filter = minify == 2 || minify == 4 || minify == 6 ? Filter::Linear : Filter::Nearest;
+    out.mag_filter = ((texture.filter >> 28) & 15) == 2 ? Filter::Linear : Filter::Nearest;
+    out.mip_filter = minify >= 5 ? MipFilter::Linear : minify >= 3 ? MipFilter::Nearest : MipFilter::None;
+    out.lod_bias = static_cast<int8_t>(texture.filter >> 8) / 16.0f;
+    const unsigned bytes = BytesPerPixel(out.format);
+    if (rectangular) {
+        out.clamp_width = texture.size >> 16;
+        out.clamp_height = texture.size & 0xffff;
+        out.log2_width = out.log2_height = 0;
+        while ((1u << out.log2_width) < out.clamp_width)
+            out.log2_width++;
+        while ((1u << out.log2_height) < out.clamp_height)
+            out.log2_height++;
+        out.level_pitch[0] = texture.pitch / bytes;
+        out.level_offset[0] = offset;
+        return out.clamp_width && out.clamp_height && texture.pitch % bytes == 0 &&
+               out.level_pitch[0] >= out.clamp_width &&
+               uint64_t(out.clamp_height - 1) * texture.pitch + out.clamp_width * bytes <= limit;
+    }
+    out.morton_order = out.compact_morton = true;
+    out.levels = texture.format & 0x8000 ?
+                 std::min(1 + std::max(out.log2_width, out.log2_height), 1 + ((texture.enable >> 14) & 15)) : 1;
+    uint32_t used = 0;
+    for (unsigned level = 0; level < out.levels; level++) {
+        const unsigned width = out.log2_width - std::min(out.log2_width, level);
+        const unsigned height = out.log2_height - std::min(out.log2_height, level);
+        out.level_offset[level] = offset + used;
+        used += (1u << (width + height)) * bytes;
+    }
+    return used <= limit;
+}
+
+BlendFactor
+celsius_blend_factor(unsigned value)
+{
+    if (value <= 1)
+        return value ? BlendFactor::One : BlendFactor::Zero;
+    static constexpr BlendFactor factors[] = {
+        BlendFactor::SrcColor, BlendFactor::InvSrcColor, BlendFactor::SrcAlpha, BlendFactor::InvSrcAlpha,
+        BlendFactor::DstAlpha, BlendFactor::InvDstAlpha, BlendFactor::DstColor, BlendFactor::InvDstColor,
+        BlendFactor::SrcAlphaSaturate,
+    };
+    return value >= 0x300 && value <= 0x308 ? factors[value - 0x300] : BlendFactor::One;
+}
+
+bool
+celsius_vertex_color(const nv10_celsius_raster_t& state, const nv10_celsius_vertex_t& vertex, Attributes& attributes)
+{
+    float input[4];
+    for (unsigned component = 0; component < 4; component++)
+        input[component] = ((vertex.color >> (component * 8)) & 255) / 255.0f;
+    if (!state.lighting || (state.tl_mode & 1)) {
+        attributes.r = input[0] * 255.0f;
+        attributes.g = input[1] * 255.0f;
+        attributes.b = input[2] * 255.0f;
+        attributes.a = input[3] * 255.0f;
+        return true;
+    }
+
+    float normal[3] = {};
+    for (unsigned row = 0; row < 3; row++) {
+        for (unsigned col = 0; col < 3; col++)
+            normal[row] += float_bits(state.inverse_modelview[0][row * 4 + col]) * float_bits(vertex.normal[col]);
+    }
+    if (state.normalize) {
+        const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        if (length > 0 && std::isfinite(length)) {
+            for (float& component : normal)
+                component /= length;
+        }
+    }
+    float rgb[3];
+    for (unsigned component = 0; component < 3; component++) {
+        rgb[component] = float_bits(state.scene_ambient[component]);
+        if (state.color_material & 2)
+            rgb[component] = rgb[component] * input[component] + float_bits(state.material_factor[component]);
+        else if (state.color_material & 1)
+            rgb[component] += input[component];
+    }
+
+    for (unsigned index = 0; index < 8; index++) {
+        const unsigned mode = (state.lights >> (index * 2)) & 3;
+        if (!mode)
+            continue;
+        if (mode != 1)
+            return false;
+        const nv10_celsius_light_t& light = state.light[index];
+        float diffuse = 0;
+        for (unsigned c = 0; c < 3; c++)
+            diffuse += normal[c] * float_bits(light.direction[c]);
+        diffuse = std::max(0.0f, diffuse);
+        for (unsigned c = 0; c < 3; c++) {
+            const float ambient = float_bits(light.ambient[c]);
+            const float reflection = diffuse * float_bits(light.diffuse[c]);
+            rgb[c] += (state.color_material & 2 ? ambient * input[c] : ambient) +
+                      (state.color_material & 4 ? reflection * input[c] : reflection);
+        }
+    }
+
+    for (float& component : rgb)
+        component = std::isfinite(component) ? std::clamp(component, 0.0f, 1.0f) : 0;
+    attributes.r = rgb[0] * 255.0f;
+    attributes.g = rgb[1] * 255.0f;
+    attributes.b = rgb[2] * 255.0f;
+    const float alpha = state.color_material & 4 ? input[3] : float_bits(state.material_factor[3]);
+    attributes.a = std::isfinite(alpha) ? std::clamp(alpha, 0.0f, 1.0f) * 255.0f : 0;
+    return true;
+}
+} // namespace
+
+extern "C" int
+nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+                     const nv4_triangle_target_t *target, const nv10_celsius_vertex_t vertices[3])
+{
+    Gfx3D::State draw;
+    switch (target->color_format) {
+        case 5: draw.color_format = PixelFormat::RGB565; break;
+        case 0xb: draw.color_format = PixelFormat::XRGB8888; break;
+        case 0xc: draw.color_format = PixelFormat::ARGB8888; break;
+        default: return -1;
+    }
+    draw.color_offset = target->color_offset;
+    draw.color_pitch = target->color_pitch;
+    draw.depth_offset = target->depth_offset;
+    draw.depth_pitch = target->depth_pitch;
+    draw.clip_left = target->left;
+    draw.clip_top = target->top;
+    draw.clip_right = target->right;
+    draw.clip_bottom = target->bottom;
+    draw.depth_test = state->depth_enable;
+    draw.depth_write = state->depth_write;
+    draw.depth_func = compare((state->depth_func & 7) + 1);
+    draw.depth_bits = state->depth_bits;
+    draw.alpha_test = state->alpha_enable;
+    draw.alpha_func = compare((state->alpha_func & 7) + 1);
+    draw.alpha_ref = state->alpha_ref;
+    draw.blend = state->blend_enable;
+    if (draw.blend && state->blend_equation != 0x8006)
+        return -1;
+    draw.blend_src = celsius_blend_factor(state->blend_src);
+    draw.blend_dst = celsius_blend_factor(state->blend_dst);
+    draw.dither = state->dither;
+    draw.specular = state->specular;
+    draw.textured = target->texture_bytes[0] != 0;
+    draw.second_textured = target->texture_bytes[1] != 0;
+    if (draw.textured && !setup_celsius_texture(draw.texture, state->texture[0], target->texture_offset[0],
+                                               target->texture_bytes[0]))
+        return -1;
+    if (draw.second_textured && !setup_celsius_texture(draw.second_texture, state->texture[1], target->texture_offset[1],
+                                                      target->texture_bytes[1]))
+        return -1;
+    draw.fog_color = ((state->fog_color & 255) << 16) | (state->fog_color & 0xff00) | ((state->fog_color >> 16) & 255);
+    if (state->combiner.enabled) {
+        draw.fragment_combiner = celsius_combine;
+        draw.fragment_combiner_state = &state->combiner;
+        draw.specular = false;
+    }
+    if (draw.color_format == PixelFormat::RGB565) {
+        draw.color_write_mask = ((state->color_mask & 0x10000) ? 0xf800 : 0) |
+                                ((state->color_mask & 0x100) ? 0x07e0 : 0) |
+                                ((state->color_mask & 1) ? 0x001f : 0);
+    } else {
+        draw.color_write_mask = ((state->color_mask & 0x1000000) ? 0xff000000 : 0) |
+                                ((state->color_mask & 0x10000) ? 0x00ff0000 : 0) |
+                                ((state->color_mask & 0x100) ? 0x0000ff00 : 0) |
+                                ((state->color_mask & 1) ? 0x000000ff : 0);
+    }
+
+    Vertex out[3];
+    for (unsigned i = 0; i < 3; i++) {
+        const nv10_celsius_vertex_t& vertex = vertices[i];
+        float position[4];
+        for (unsigned component = 0; component < 4; component++)
+            position[component] = float_bits(vertex.position[component]);
+        if (!(state->tl_mode & 1)) {
+            float projected[4] = {};
+            for (unsigned row = 0; row < 4; row++) {
+                for (unsigned col = 0; col < 4; col++)
+                    projected[row] += position[col] * float_bits(state->projection[row * 4 + col]);
+            }
+            if (!(projected[3] > 0) || !std::isfinite(projected[3]))
+                return 0;
+            position[3] = 1.0f / projected[3];
+            for (unsigned axis = 0; axis < 3; axis++)
+                position[axis] = projected[axis] * position[3] + float_bits(state->viewport_translate[axis]);
+        }
+        if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2]))
+            return 0;
+
+        out[i].x = position[0];
+        out[i].y = position[1];
+        out[i].attr.z = position[2] / (state->depth_bits == 16 ? 65535.0f : 16777215.0f);
+        out[i].attr.w = position[3];
+        for (unsigned unit = 0; unit < 2; unit++) {
+            float coord[4];
+            for (unsigned c = 0; c < 4; c++)
+                coord[c] = float_bits(vertex.texture[unit][c]);
+            if (state->texture_matrix_enable[unit]) {
+                float mapped[4] = {};
+                for (unsigned row = 0; row < 4; row++) {
+                    for (unsigned col = 0; col < 4; col++)
+                        mapped[row] += coord[col] * float_bits(state->texture_matrix[unit][row * 4 + col]);
+                }
+                std::copy_n(mapped, 4, coord);
+            }
+            if (coord[3] != 0 && coord[3] != 1.0f) {
+                coord[0] /= coord[3];
+                coord[1] /= coord[3];
+            }
+            const Texture& texture = unit ? draw.second_texture : draw.texture;
+            if (!texture.morton_order && texture.clamp_width && texture.clamp_height) {
+                coord[0] /= 1u << texture.log2_width;
+                coord[1] /= 1u << texture.log2_height;
+            }
+            float& s = unit ? out[i].attr.s1 : out[i].attr.s;
+            float& t = unit ? out[i].attr.t1 : out[i].attr.t;
+            s = std::isfinite(coord[0]) ? coord[0] : 0;
+            t = std::isfinite(coord[1]) ? coord[1] : 0;
+        }
+        const nv10_celsius_vertex_t& lit = state->shade_model == 0x1d00 ?
+                                           vertices[state->provoking_vertex ? 0 : 2] : vertex;
+        if (!celsius_vertex_color(*state, lit, out[i].attr))
+            return -1;
+        out[i].attr.sr = lit.secondary & 255;
+        out[i].attr.sg = (lit.secondary >> 8) & 255;
+        out[i].attr.sb = (lit.secondary >> 16) & 255;
+    }
+    if (state->cull_enable) {
+        const float area = (out[1].x - out[0].x) * (out[2].y - out[0].y) -
+                           (out[1].y - out[0].y) * (out[2].x - out[0].x);
+        const bool front = (area < 0) == (state->front_face == 0x0901);
+        if (state->cull_face == 0x0408 || (front ? state->cull_face == 0x0404 : state->cull_face == 0x0405))
+            return 0;
+    }
+    return DrawTriangle({vram, size}, draw, out[0], out[1], out[2], 0.5f);
 }

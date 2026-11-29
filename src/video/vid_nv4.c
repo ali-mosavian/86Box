@@ -53,7 +53,7 @@ typedef struct {
     uint8_t pci_revision;
     uint8_t secondary_ddc;
     uint32_t pmc_boot, pfb_boot, surface_offset_mask;
-    uint8_t has_pfb_cstatus;
+    uint8_t chipset;
 } nv4_board_t;
 
 enum {
@@ -63,9 +63,9 @@ enum {
 };
 
 static const nv4_board_t nv4_boards[] = {
-    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0 },
-    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0 },
-    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 1 }
+    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
+    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
+    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 }
 };
 
 typedef struct {
@@ -73,7 +73,8 @@ typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
-    uint32_t put, get;
+    uint32_t put, get, ref;
+    unsigned channel_mask;
     struct {
         uint32_t method, data;
     } cache[NV4_PFIFO_CACHE_ENTRIES];
@@ -94,9 +95,19 @@ typedef struct {
 } nv4_scaled_image_t;
 
 typedef struct {
+    uint16_t vertex_dma, state_dma;
+    uint32_t viewport_clip[2][8], viewport_clip_mode;
+    uint32_t config;
+    uint32_t vertex_offset[8], vertex_format[8];
+    nv10_celsius_raster_t raster;
+    nv10_celsius_vertex_t vertex, triangle[3];
+    unsigned primitive, vertices, odd_triangle, edge_flag;
+} nv10_celsius_t;
+
+typedef struct {
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
-    uint32_t current[4], context[4][8];
+    uint32_t current[5], context[5][8];
     uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
     uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
@@ -105,11 +116,13 @@ typedef struct {
     uint32_t solid_color, rectangle_position, blit_position[2];
     uint32_t image_position, image_out_size, image_in_size;
     uint32_t palette_offset, index_format;
+    uint32_t tfc_clip[2], tfc_low;
     uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
     unsigned mono_bit;
     nv4_m2mf_t m2mf;
     nv4_scaled_image_t scaled_image;
-    nv4_triangle_state_t triangles[16];
+    nv4_triangle_state_t triangles[32];
+    nv10_celsius_t celsius[32];
     unsigned image_row, image_column;
     uint8_t rop;
     int32_t clip_vertex[2];
@@ -220,7 +233,7 @@ nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
     for (unsigned n = 0; n < search; n++) {
         const unsigned entry = base + ((index + n) & mask) * 8;
         const uint32_t context = nv4_ramin_readl(d, entry + 4);
-        if ((context & 0x80000000u) && ((context >> 24) & 15) == channel &&
+        if ((context & 0x80000000u) && ((context >> 24) & d->fifo.channel_mask) == channel &&
             nv4_ramin_readl(d, entry) == handle)
             return context;
     }
@@ -256,6 +269,63 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned slot, unsigned expect
 
     nv4_graph_write_object(d, subchannel, field);
     return 1;
+}
+
+static int
+nv10_graph_bind_surface2d(nv4_t *d, unsigned subchannel, unsigned class_id, uint32_t instance)
+{
+    const unsigned surface_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    const int swizzled = (class_id == 0x64 || class_id == 0x7b || class_id == 0x89) && surface_class == 0x52;
+    if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
+        return 0;
+
+    uint32_t *context = &d->graph.context[0][subchannel];
+    *context &= ~0x02004000u;
+    if (surface_class != 0x30)
+        *context |= 0x02000000u;
+    if (swizzled)
+        *context |= 0x4000;
+    nv4_graph_write_object(d, subchannel, 0);
+    return 1;
+}
+
+static int
+nv10_graph_bind_image_context(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
+{
+    static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72 };
+    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30 };
+    const unsigned slot = (method - 0x184) >> 2;
+    const unsigned object_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    if (object_class != 0x30 && object_class != classes[slot])
+        return 0;
+
+    uint32_t *context = &d->graph.context[0][subchannel];
+    *context &= ~masks[slot];
+    if (object_class != 0x30)
+        *context |= masks[slot];
+    nv4_graph_write_object(d, subchannel, 0);
+    return 1;
+}
+
+static int
+nv10_graph_image_operation(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
+{
+    const int operation = method == (class_id == 0x66 ? 0x2fc : 0x304);
+    const unsigned shift = operation ? 15 : 20;
+    const uint32_t mask = (operation ? 7u : 3u) << shift;
+    if (data >= (operation ? 6u : 3u))
+        return 0;
+
+    uint32_t *context = &d->graph.context[0][subchannel];
+    *context = (*context & ~mask) | ((data + !operation) << shift);
+    nv4_graph_write_object(d, subchannel, 0);
+    return 1;
+}
+
+static uint32_t
+nv4_graph_surface2d_bound_mask(const nv4_t *d)
+{
+    return d->board->chipset >= 0x10 ? 0x02000000 : 0x01000000;
 }
 
 static int
@@ -419,6 +489,12 @@ nv4_graph_set_object_format(nv4_t *d, unsigned subchannel, uint32_t mask, uint32
 static const uint8_t nv4_context_color_formats[] = { 0, 0xb, 8, 0xd };
 
 static int
+nv4_graph_indexed_class(unsigned class_id)
+{
+    return class_id == 0x60 || class_id == 0x64;
+}
+
+static int
 nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
 {
     static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
@@ -448,12 +524,13 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
         nv4_graph_set_object_format(d, subchannel, 3, data);
         return 1;
     }
-    if (((class_id == 0x60 && method == 0x3e8) || ((class_id == 0x61 || class_id == 0x76) && method == 0x300)) &&
+    if (((nv4_graph_indexed_class(class_id) && method == 0x3e8) ||
+         ((class_id == 0x61 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b) && method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
         return 1;
     }
-    if (class_id == 0x77 && method == 0x300 && data && data < sizeof(scaled_formats)) {
+    if ((class_id == 0x77 || class_id == 0x89) && method == 0x300 && data && data < sizeof(scaled_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) scaled_formats[data] << 8);
         return 1;
     }
@@ -537,7 +614,8 @@ nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_
 }
 
 static int
-nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected, uint32_t instance)
+nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected,
+                       unsigned alignment_mask, uint32_t instance)
 {
     nv4_graph_t *graph = &d->graph;
     const uint32_t offset_mask = d->board->surface_offset_mask;
@@ -547,7 +625,7 @@ nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected, uint32_t i
     const uint32_t base = (nv4_ramin_readl(d, object + 8) & ~0xfffu) | (flags >> 20);
     if (dma_class != 0x30 && dma_class != 0x3d && (!expected || dma_class != expected))
         return 0;
-    if ((base & 31) || ((flags >> 16) & 3))
+    if ((base & alignment_mask) || ((flags >> 16) & 3))
         return 0;
 
     const uint32_t limit = nv4_ramin_readl(d, object + 4);
@@ -562,14 +640,16 @@ nv4_graph_bind_surface(nv4_t *d, unsigned surface, unsigned expected, uint32_t i
 }
 
 static int
-nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
+nv4_graph_surface_method(nv4_t *d, unsigned class_id, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
+    const unsigned alignment_mask = class_id == 0x62 ? 63 : 31;
+    const uint32_t pitch_mask = d->board->chipset >= 0x10 ? 0xfff0 : 0x1ff0;
     switch (method) {
         case 0x184:
-            return nv4_graph_bind_surface(d, 1, 2, data);
+            return nv4_graph_bind_surface(d, 1, 2, alignment_mask, data);
         case 0x188:
-            return nv4_graph_bind_surface(d, 0, 0, data);
+            return nv4_graph_bind_surface(d, 0, 0, alignment_mask, data);
         case 0x300: {
             static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd };
             if (!data || data >= sizeof(formats))
@@ -579,15 +659,16 @@ nv4_graph_surface_method(nv4_t *d, unsigned method, uint32_t data)
             return 1;
         }
         case 0x304:
-            if (!(data & 0xffff) || !(data >> 16) || (data & 0xe01fe01f))
+            if (!(data & 0xffff) || !(data >> 16) ||
+                (data & (class_id == 0x62 ? 0x003f003f : 0xe01fe01f)))
                 return 0;
-            graph->surface_pitch[0] = (data >> 16) & 0x1ff0;
-            graph->surface_pitch[1] = data & 0x1ff0;
+            graph->surface_pitch[0] = (data >> 16) & pitch_mask;
+            graph->surface_pitch[1] = data & pitch_mask;
             graph->context_valid |= 0x300;
             return 1;
         case 0x308:
         case 0x30c:
-            if (data & 31)
+            if (data & alignment_mask)
                 return 0;
             graph->surface_offset[method == 0x308 ? 1 : 0] = data & d->board->surface_offset_mask;
             return 1;
@@ -714,7 +795,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                          (operation == 0 || operation == 3);
     const int raw_y32 = raw_fill && destination_format == 0xd;
     const int xrgb_fill = destination_format == 7 && source_format == 0xe;
-    if (!(context_a & 0x01000000) || (source_format != 0xc && !xrgb_fill && !(raw_y32 && source_format == 0xe)) ||
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (source_format != 0xc && !xrgb_fill && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_fill && !xrgb_fill) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
@@ -863,7 +944,7 @@ nv4_graph_gdi_mono(nv4_t *d, unsigned subchannel, uint32_t data, int opaque)
     const unsigned bit_order = context_b & 3;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
-    if (!(context_a & 0x01000000) || ((context_b >> 8) & 0x3f) != 0xc ||
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || ((context_b >> 8) & 0x3f) != 0xc ||
         (bit_order != 1 && bit_order != 2) || (graph->surface_format & 0xf) != 5 ||
         (graph->context_valid & 0x101) != 0x101 ||
         (operation != 0 && operation != 1 && operation != 3))
@@ -1038,7 +1119,7 @@ static int
 nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
-    const int indexed = class_id == 0x60;
+    const int indexed = nv4_graph_indexed_class(class_id);
     const unsigned geometry = indexed ? 0x3f4 : 0x304;
     if (indexed && method == 0x3ec && data <= 1) {
         graph->index_format = data;
@@ -1068,7 +1149,7 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
     const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
-    if (!(context_a & 0x01000000) || (context_a & 0x1000) ||
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x1000) ||
         format != (indexed ? 0xe : 0xa) || (graph->surface_format & 0xf) != 5 ||
         (graph->context_valid & 0x101) != 0x101 ||
         (operation != 0 && operation != 1 && operation != 3))
@@ -1095,7 +1176,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
-    if (!(context_a & 0x01000000) || (context_a & 0x5000) ||
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x5000) ||
         (operation != 0 && operation != 1 && operation != 3) || (rop >> 4) != (rop & 0xf) ||
         (formats != 0x55 && !(formats == 0x66 && rop == 0xcc)) ||
         (graph->context_valid & 0x303) != 0x303)
@@ -1168,6 +1249,109 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         }
         for (uint32_t page = out >> 12; page <= ((out + bytes - 1) >> 12); page++)
             d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
+    }
+    return 1;
+}
+
+static unsigned
+nv4_swizzled_index(unsigned x, unsigned y, unsigned log_width, unsigned log_height)
+{
+    unsigned pixel = 0;
+    unsigned shift = 0;
+    for (unsigned bit = 0; bit < log_width || bit < log_height; bit++) {
+        if (bit < log_width)
+            pixel |= ((x >> bit) & 1u) << shift++;
+        if (bit < log_height)
+            pixel |= ((y >> bit) & 1u) << shift++;
+    }
+    return pixel;
+}
+
+static int
+nv10_graph_texture_upload(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    switch (method) {
+        case 0x304:
+            graph->image_position = data;
+            return 1;
+        case 0x308:
+            graph->image_in_size = data;
+            graph->image_column = graph->image_row = 0;
+            return 1;
+        case 0x30c:
+        case 0x310:
+            graph->tfc_clip[(method - 0x30c) >> 2] = data;
+            return 1;
+        default:
+            if (method < 0x400)
+                return 0;
+            break;
+    }
+
+    const uint32_t context_a = graph->context[0][subchannel];
+    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const int swizzled = (context_a & 0x4000) != 0;
+    const unsigned surface = swizzled ? 5 : 0;
+    const unsigned surface_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
+    const unsigned source_bytes = format == 0xa ? 2 : format == 0xe ? 4 : 0;
+    const unsigned dest_bytes = surface_format == 1 ? 1 : surface_format == 5 ? 2 : surface_format == 7 ? 4 : 0;
+    const unsigned validity = swizzled ? 0x20 : 0x101;
+    if (!(context_a & 0x02000000) || (graph->context_valid & validity) != validity ||
+        !source_bytes || !dest_bytes || (dest_bytes != 1 && dest_bytes != source_bytes))
+        return 0;
+
+    if (!(method & 4)) {
+        graph->tfc_low = data;
+        return 1;
+    }
+    const unsigned log_width = (graph->surface_swizzle[1] >> 16) & 0xf;
+    const unsigned log_height = (graph->surface_swizzle[1] >> 24) & 0xf;
+    const unsigned pitch = graph->surface_pitch[0];
+    const unsigned width = swizzled ? 1u << log_width : pitch / dest_bytes;
+    const unsigned image_width = graph->image_in_size & 0xffff;
+    const unsigned image_height = graph->image_in_size >> 16;
+    const unsigned pixels = 8 / source_bytes;
+    const uint64_t packet = graph->tfc_low | ((uint64_t) data << 32);
+    const uint32_t base = graph->surface_base[surface];
+    const uint32_t offset = graph->surface_offset[surface];
+    const uint64_t end = (uint64_t) graph->surface_limit[surface] + 1;
+    if (base > d->svga.vram_mask || offset >= end ||
+        (swizzled && (offset + ((uint64_t) width << log_height) * dest_bytes > end ||
+                      base + offset + ((uint64_t) width << log_height) * dest_bytes > (uint64_t) d->svga.vram_mask + 1)))
+        return 0;
+    if (!image_width)
+        return 1;
+
+    const int left = graph->tfc_clip[0] & 0xffff;
+    const int top = graph->tfc_clip[1] & 0xffff;
+    const int right = left + (graph->tfc_clip[0] >> 16);
+    const int bottom = top + (graph->tfc_clip[1] >> 16);
+    for (unsigned i = 0; i < pixels && graph->image_row < image_height; i++) {
+        const int x = (int16_t) graph->image_position + (int) graph->image_column;
+        const int y = (int16_t) (graph->image_position >> 16) + (int) graph->image_row;
+        if (++graph->image_column == image_width) {
+            graph->image_column = 0;
+            graph->image_row++;
+        }
+        if (x < left || x >= right || y < top || y >= bottom || x >= (int) width ||
+            (swizzled && y >= (int) (1u << log_height)))
+            continue;
+
+        const uint64_t texel = offset + (swizzled ?
+                               (uint64_t) nv4_swizzled_index(x, y, log_width, log_height) * dest_bytes :
+                               (uint64_t) y * pitch + x * dest_bytes);
+        if (texel + dest_bytes > end || base + texel + dest_bytes > (uint64_t) d->svga.vram_mask + 1)
+            return 0;
+        const uint32_t address = base + texel;
+        const uint32_t color = packet >> (i * source_bytes * 8);
+        if (dest_bytes == 4) {
+            nv4_vram_writel(d, address, color);
+        } else {
+            nv4_vram_writeb(d, address, color);
+            if (dest_bytes == 2)
+                nv4_vram_writeb(d, address + 1, color >> 8);
+        }
     }
     return 1;
 }
@@ -1258,15 +1442,7 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     for (int y = top; y < bottom; y++) {
         const uint8_t *row = pixels + (y - top) * row_bytes;
         for (int x = left; x < right; x++) {
-            unsigned pixel = 0;
-            unsigned shift = 0;
-            for (unsigned bit = 0; bit < log_width || bit < log_height; bit++) {
-                if (bit < log_width)
-                    pixel |= ((x >> bit) & 1u) << shift++;
-                if (bit < log_height)
-                    pixel |= ((y >> bit) & 1u) << shift++;
-            }
-            const uint32_t address = base + offset + pixel * 2;
+            const uint32_t address = base + offset + nv4_swizzled_index(x, y, log_width, log_height) * 2;
             nv4_vram_writeb(d, address, row[(x - left) * 2]);
             nv4_vram_writeb(d, address + 1, row[(x - left) * 2 + 1]);
         }
@@ -1294,58 +1470,90 @@ nv4_graph_scaled_image(nv4_t *d, unsigned subchannel, unsigned method, uint32_t 
     }
 }
 
+typedef struct {
+    uint32_t color_end, depth_end;
+} nv4_triangle_bounds_t;
+
+static int
+nv4_graph_triangle_target(const nv4_t *d, unsigned color_bytes, unsigned depth_bytes,
+                          nv4_triangle_target_t *target, nv4_triangle_bounds_t *bounds)
+{
+    const nv4_graph_t *graph = &d->graph;
+    if (graph->surface_type != 1 || !(graph->context_valid & 4) || !graph->surface_pitch[2])
+        return -1;
+
+    *target = (nv4_triangle_target_t) {
+        .color_offset = graph->surface_base[2] + graph->surface_offset[2],
+        .color_pitch = graph->surface_pitch[2],
+        .depth_offset = graph->surface_base[3] + graph->surface_offset[3],
+        .depth_pitch = graph->surface_pitch[3],
+        .color_format = (graph->surface_format >> 8) & 15,
+        .left = (int16_t) graph->clip_min[0],
+        .top = (int16_t) graph->clip_min[1],
+        .right = (int32_t) graph->clip_max[0],
+        .bottom = (int32_t) graph->clip_max[1],
+    };
+    if (target->left < 0)
+        target->left = 0;
+    if (target->top < 0)
+        target->top = 0;
+    if (target->right > (int) (target->color_pitch / color_bytes))
+        target->right = target->color_pitch / color_bytes;
+    if (target->right <= target->left || target->bottom <= target->top)
+        return 0;
+
+    const uint32_t memory_size = d->svga.vram_mask + 1;
+    const uint64_t color_end = graph->surface_offset[2] + (uint64_t) (target->bottom - 1) * target->color_pitch +
+                               target->right * color_bytes;
+    if (color_end > (uint64_t) graph->surface_limit[2] + 1 ||
+        graph->surface_base[2] + color_end > memory_size)
+        return -1;
+    bounds->color_end = graph->surface_base[2] + color_end;
+
+    if (depth_bytes) {
+        const uint64_t depth_end = graph->surface_offset[3] + (uint64_t) (target->bottom - 1) * target->depth_pitch +
+                                   target->right * depth_bytes;
+        if (!(graph->context_valid & 8) || target->depth_pitch < target->right * depth_bytes ||
+            depth_end > (uint64_t) graph->surface_limit[3] + 1 ||
+            graph->surface_base[3] + depth_end > memory_size)
+            return -1;
+        bounds->depth_end = graph->surface_base[3] + depth_end;
+    }
+    return 1;
+}
+
+static void
+nv4_graph_dirty_triangle(nv4_t *d, const nv4_triangle_target_t *target, const nv4_triangle_bounds_t *bounds,
+                         int depth_write)
+{
+    const unsigned frame = d->svga.monitor->mon_changeframecount;
+    for (unsigned page = target->color_offset >> 12; page <= ((bounds->color_end - 1) >> 12); page++)
+        d->svga.changedvram[page] = frame;
+    if (depth_write) {
+        for (unsigned page = target->depth_offset >> 12; page <= ((bounds->depth_end - 1) >> 12); page++)
+            d->svga.changedvram[page] = frame;
+    }
+}
+
 static int
 nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsigned class_id, uint32_t indices)
 {
-    nv4_graph_t *graph = &d->graph;
+    const nv4_graph_t *graph = &d->graph;
     const nv4_triangle_state_t *state = &graph->triangles[channel];
-    const uint32_t memory_size = d->svga.vram_mask + 1;
-    if (!(graph->context[0][subchannel] & 0x02000000) || !(graph->context_valid & 4) ||
-        !graph->surface_pitch[2] || graph->surface_type != 1)
+    if (!(graph->context[0][subchannel] & 0x02000000))
         return 0;
+
     const unsigned format = (graph->surface_format >> 8) & 15;
     const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
-    const uint32_t color_offset = graph->surface_offset[2];
-    const uint32_t color_base = graph->surface_base[2];
-    const uint32_t color_limit = graph->surface_limit[2];
-    const uint32_t depth_offset = graph->surface_offset[3];
-    const uint32_t depth_base = graph->surface_base[3];
-    const uint32_t depth_limit = graph->surface_limit[3];
-    nv4_triangle_target_t target = {
-        .color_offset = color_base + color_offset,
-        .color_pitch = graph->surface_pitch[2],
-        .depth_offset = depth_base + depth_offset,
-        .depth_pitch = graph->surface_pitch[3],
-        .color_format = format,
-        .multitexture = class_id == 0x55,
-        .left = (int16_t) graph->clip_min[0],
-        .top = (int16_t) graph->clip_min[1],
-        .right = graph->clip_max[0],
-        .bottom = graph->clip_max[1],
-    };
-    if (target.left < 0)
-        target.left = 0;
-    if (target.top < 0)
-        target.top = 0;
-    if (target.right > (int) (target.color_pitch / pixel_bytes))
-        target.right = target.color_pitch / pixel_bytes;
-    if (target.right <= target.left || target.bottom <= target.top)
-        return 1;
+    const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
+    nv4_triangle_target_t target;
+    nv4_triangle_bounds_t bounds;
+    const int ready = nv4_graph_triangle_target(d, pixel_bytes, depth_bytes, &target, &bounds);
+    if (ready <= 0)
+        return ready == 0;
 
-    const uint64_t color_end = color_offset + (uint64_t) (target.bottom - 1) * target.color_pitch +
-                               target.right * pixel_bytes;
-    if (color_end > (uint64_t) color_limit + 1 || color_base + color_end > memory_size)
-        return 0;
-    const int depth_active = (state->control & 0x01004000) != 0;
-    uint64_t depth_end = 0;
-    if (depth_active) {
-        depth_end = depth_offset + (uint64_t) (target.bottom - 1) * target.depth_pitch +
-                    target.right * pixel_bytes;
-        if (!(graph->context_valid & 8) || target.depth_pitch < target.right * pixel_bytes ||
-            depth_end > (uint64_t) depth_limit + 1 || depth_base + depth_end > memory_size)
-            return 0;
-    }
-
+    const uint32_t memory_size = d->svga.vram_mask + 1;
+    target.multitexture = class_id == 0x55;
     for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
         const nv4_texture_state_t *texture = &state->texture[unit];
         if (!(texture->format & 3))
@@ -1364,15 +1572,8 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsign
     const int pixels = nv4_render_triangles(d->svga.vram, memory_size, state, &target, indices);
     if (pixels < 0)
         return 0;
-    if (pixels) {
-        const unsigned frame = d->svga.monitor->mon_changeframecount;
-        for (unsigned page = target.color_offset >> 12; page <= (color_base + color_end - 1) >> 12; page++)
-            d->svga.changedvram[page] = frame;
-        if (state->control & 0x01000000) {
-            for (unsigned page = target.depth_offset >> 12; page <= (depth_base + depth_end - 1) >> 12; page++)
-                d->svga.changedvram[page] = frame;
-        }
-    }
+    if (pixels)
+        nv4_graph_dirty_triangle(d, &target, &bounds, state->control & 0x01000000);
     return 1;
 }
 
@@ -1437,6 +1638,487 @@ nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
+nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *celsius)
+{
+    const nv4_graph_t *graph = &d->graph;
+    const nv10_celsius_raster_t *raster = &celsius->raster;
+    const unsigned format = (graph->surface_format >> 8) & 15;
+    const unsigned color_bytes = format == 5 ? 2 : 4;
+    const unsigned depth_bytes = (raster->depth_enable || raster->depth_write) ?
+                                 (raster->depth_bits == 16 ? 2 : 4) : 0;
+    nv4_triangle_target_t target;
+    nv4_triangle_bounds_t bounds;
+    const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, &target, &bounds);
+    if (ready <= 0)
+        return ready == 0;
+
+    const uint32_t memory_size = d->svga.vram_mask + 1;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        const nv10_celsius_texture_t *texture = &raster->texture[unit];
+        if (!(texture->enable & 0x40000000))
+            continue;
+        const unsigned slot = (texture->format & 1) ? 0 : 1;
+        const unsigned instance = (graph->context[2][subchannel] >> (slot * 16)) & 0xffff;
+        nv4_dma_t dma;
+        if (!(texture->format & 3) || !nv4_dma_load(d, instance, &dma) || dma.target || !(dma.flags & 0x2000) ||
+            !nv4_dma_span(d, &dma, texture->offset, 0, &target.texture_offset[unit]))
+            return 0;
+        const uint64_t available = (uint64_t) dma.limit + 1 - texture->offset;
+        target.texture_bytes[unit] = memory_size - target.texture_offset[unit];
+        if (target.texture_bytes[unit] > available)
+            target.texture_bytes[unit] = available;
+    }
+
+    const int pixels = nv10_render_triangle(d->svga.vram, memory_size, raster, &target, celsius->triangle);
+    if (pixels < 0)
+        return 0;
+    if (pixels)
+        nv4_graph_dirty_triangle(d, &target, &bounds, raster->depth_write);
+    return 1;
+}
+
+static int
+nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
+                         const nv10_celsius_vertex_t *vertex)
+{
+    if (!celsius->primitive)
+        return 1;
+    celsius->triangle[celsius->vertices] = *vertex;
+    if (celsius->vertices < 2) {
+        celsius->vertices++;
+        return 1;
+    }
+
+    const nv10_celsius_vertex_t first = celsius->triangle[0];
+    const nv10_celsius_vertex_t second = celsius->triangle[1];
+    if (celsius->primitive == 6 && celsius->odd_triangle) {
+        celsius->triangle[0] = second;
+        celsius->triangle[1] = first;
+    }
+    const int drawn = nv10_graph_draw_triangle(d, subchannel, celsius);
+    celsius->triangle[0] = first;
+    celsius->triangle[1] = second;
+    if (!drawn)
+        return 0;
+
+    if (celsius->primitive == 5) {
+        celsius->vertices = 0;
+    } else {
+        if (celsius->primitive == 6) {
+            celsius->triangle[0] = second;
+            celsius->odd_triangle ^= 1;
+        }
+        celsius->triangle[1] = *vertex;
+    }
+    return 1;
+}
+
+static int
+nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius, unsigned component,
+                          unsigned last_component, uint32_t data)
+{
+    celsius->vertex.position[component] = data;
+    if (component != last_component)
+        return 1;
+    if (last_component == 2)
+        celsius->vertex.position[3] = 0x3f800000;
+    return nv10_graph_submit_vertex(d, subchannel, celsius, &celsius->vertex);
+}
+
+static int
+nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
+{
+    *result = 0;
+    for (unsigned i = 0; i < bytes; i++) {
+        uint32_t address;
+        if (!nv4_dma_span(d, dma, offset + i, 0, &address))
+            return 0;
+        const uint32_t value = dma->target ? mem_readb_phys(address) : d->svga.vram[address];
+        *result |= value << (i * 8);
+    }
+    return 1;
+}
+
+static unsigned
+nv10_vertex_color_byte(uint32_t data)
+{
+    float scalar;
+    memcpy(&scalar, &data, sizeof(scalar));
+    return scalar >= 1 ? 255 : scalar > 0 ? (unsigned) (scalar * 255 + 0.5f) : 0;
+}
+
+static int
+nv10_graph_fetch_vertex(nv4_t *d, const nv10_celsius_t *celsius, uint32_t index, nv10_celsius_vertex_t *vertex)
+{
+    nv4_dma_t dma;
+    if (!nv4_dma_load(d, celsius->vertex_dma, &dma))
+        return 0;
+
+    *vertex = celsius->vertex;
+    for (unsigned attr = 0; attr < 8; attr++) {
+        const uint32_t format = celsius->vertex_format[attr];
+        const unsigned fields = (format >> 4) & 7;
+        const unsigned type = format & 7;
+        if (!fields)
+            continue;
+
+        const uint64_t offset = celsius->vertex_offset[attr] + (uint64_t) index * ((format >> 8) & 0xfc);
+        uint32_t value[4] = { 0, 0, 0, 0x3f800000 };
+        if (fields > 4)
+            return 0;
+        if (type == 0 || type == 4) {
+            uint32_t color;
+            if ((attr != 1 && attr != 2) || !nv10_graph_vertex_read(d, &dma, offset, 4, &color))
+                return 0;
+            if (type == 0)
+                color = (color & 0xff00ff00u) | ((color & 255) << 16) | ((color >> 16) & 255);
+            if (attr == 1)
+                vertex->color = color;
+            else
+                vertex->secondary = color;
+            continue;
+        }
+        if (type != 1 && type != 2)
+            return 0;
+        for (unsigned field = 0; field < fields; field++) {
+            const unsigned bytes = type == 1 ? 2 : 4;
+            if (!nv10_graph_vertex_read(d, &dma, offset + field * bytes, bytes, &value[field]))
+                return 0;
+            if (type == 1) {
+                const int16_t integer = value[field];
+                const float normalized = integer == INT16_MIN ? -1.0f : integer / 32767.0f;
+                memcpy(&value[field], &normalized, sizeof(normalized));
+            }
+        }
+        switch (attr) {
+            case 0: memcpy(vertex->position, value, sizeof(vertex->position)); break;
+            case 1:
+            case 2: {
+                uint32_t color = 0;
+                for (unsigned component = 0; component < 4; component++)
+                    color |= nv10_vertex_color_byte(value[component]) << (component * 8);
+                if (attr == 1)
+                    vertex->color = color;
+                else
+                    vertex->secondary = color;
+                break;
+            }
+            case 3:
+            case 4: memcpy(vertex->texture[attr - 3], value, sizeof(value)); break;
+            case 5: memcpy(vertex->normal, value, sizeof(vertex->normal)); break;
+            case 6: vertex->weight = value[0]; break;
+            case 7: vertex->fog = value[0]; break;
+        }
+    }
+    return 1;
+}
+
+static int
+nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_graph_t *graph = &d->graph;
+    nv10_celsius_t *celsius = &graph->celsius[channel];
+    nv10_celsius_raster_t *raster = &celsius->raster;
+
+    if (method >= 0x218 && method < 0x258) {
+        nv10_celsius_texture_t *texture = &raster->texture[(method >> 2) & 1];
+        switch (method & ~4u) {
+            case 0x218: texture->offset = data & ~0x7fu; return 1;
+            case 0x220: texture->format = data; return 1;
+            case 0x228: texture->enable = data; return 1;
+            case 0x230: texture->pitch = data >> 16; return 1;
+            case 0x238: texture->border = data; return 1;
+            case 0x240: texture->size = data; return 1;
+            case 0x248: texture->filter = data; return 1;
+            case 0x250: texture->palette = data; return 1;
+        }
+    }
+    if (method >= 0x260 && method < 0x290) {
+        nv10_celsius_combiner_t *combiner = &raster->combiner;
+        const unsigned stage = (method >> 2) & 1;
+        combiner->enabled = 1;
+        switch (method & ~4u) {
+            case 0x260: combiner->input_alpha[stage] = data; return 1;
+            case 0x268: combiner->input_color[stage] = data; return 1;
+            case 0x270: combiner->constant[stage] = data; return 1;
+            case 0x278: combiner->output_alpha[stage] = data; return 1;
+            case 0x280: combiner->output_color[stage] = data; return 1;
+            case 0x288: combiner->final[stage] = data; return 1;
+        }
+    }
+    if (method >= 0xd00 && method < 0xd40) {
+        const unsigned attr = (method - 0xd00) >> 3;
+        if (method & 4)
+            celsius->vertex_format[attr] = data & 0x0100fc77;
+        else
+            celsius->vertex_offset[attr] = data & 0x0ffffffc;
+        return 1;
+    }
+    if (method >= 0xe00 && method < 0x1000) {
+        nv10_celsius_vertex_t vertex[2];
+        return nv10_graph_fetch_vertex(d, celsius, data & 0xffff, &vertex[0]) &&
+               nv10_graph_fetch_vertex(d, celsius, data >> 16, &vertex[1]) &&
+               nv10_graph_submit_vertex(d, subchannel, celsius, &vertex[0]) &&
+               nv10_graph_submit_vertex(d, subchannel, celsius, &vertex[1]);
+    }
+    if (method >= 0x1100 && method < 0x1200) {
+        nv10_celsius_vertex_t vertex;
+        return nv10_graph_fetch_vertex(d, celsius, data, &vertex) &&
+               nv10_graph_submit_vertex(d, subchannel, celsius, &vertex);
+    }
+    if (method >= 0x1400 && method < 0x1600) {
+        const unsigned first = data & 0xffff;
+        const unsigned count = (data >> 24) + 1;
+        for (unsigned i = 0; i < count; i++) {
+            nv10_celsius_vertex_t vertex;
+            if (!nv10_graph_fetch_vertex(d, celsius, first + i, &vertex) ||
+                !nv10_graph_submit_vertex(d, subchannel, celsius, &vertex))
+                return 0;
+        }
+        return 1;
+    }
+    if (method >= 0x400 && method < 0x500) {
+        const unsigned word = (method & 0x3f) >> 2;
+        const unsigned matrix = (method >> 6) & 1;
+        if (method & 0x80)
+            raster->inverse_modelview[matrix][word] = data;
+        else
+            raster->modelview[matrix][word] = data;
+        return 1;
+    }
+    if (method >= 0x3c0 && method < 0x3e0) {
+        const unsigned index = (method - 0x3c0) >> 2;
+        raster->texgen_mode[index >> 2][index & 3] = data;
+        return 1;
+    }
+    if (method >= 0x600 && method < 0x680) {
+        const unsigned index = (method - 0x600) >> 2;
+        raster->texgen_coeff[index >> 4][index & 15] = data;
+        return 1;
+    }
+    if (method >= 0x680 && method <= 0x688) {
+        raster->fog_coeff[(method - 0x680) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x6a0 && method < 0x6b8) {
+        raster->shininess[(method - 0x6a0) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x6c4 && method <= 0x6cc) {
+        raster->scene_ambient[(method - 0x6c4) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x800 && method < 0xc00) {
+        nv10_celsius_light_t *light = &raster->light[(method - 0x800) >> 7];
+        const unsigned offset = method & 0x7f;
+        if (offset < 0xc) {
+            light->ambient[offset >> 2] = data;
+            return 1;
+        }
+        if (offset < 0x18) {
+            light->diffuse[(offset - 0xc) >> 2] = data;
+            return 1;
+        }
+        if (offset >= 0x34 && offset < 0x40) {
+            light->direction[(offset - 0x34) >> 2] = data;
+            return 1;
+        }
+        return 0;
+    }
+    if (method >= 0x3a8 && method <= 0x3b4) {
+        raster->material_factor[(method - 0x3a8) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x540 && method < 0x5c0) {
+        const unsigned word = (method - 0x540) >> 2;
+        raster->texture_matrix[word >> 4][word & 15] = data;
+        return 1;
+    }
+    if (method >= 0x360 && method <= 0x378) {
+        raster->stencil[(method - 0x360) >> 2] = data;
+        return 1;
+    }
+    if ((method >= 0xc50 && method <= 0xc68) || (method >= 0xc80 && method <= 0xc88)) {
+        const unsigned component = (method & 0xf) >> 2;
+        const unsigned shift = component * 8;
+        uint32_t *color = method < 0xc80 ? &celsius->vertex.color : &celsius->vertex.secondary;
+        *color = (*color & ~(0xffu << shift)) | (nv10_vertex_color_byte(data) << shift);
+        if (method == 0xc68)
+            *color |= 0xff000000u;
+        return 1;
+    }
+    if ((method >= 0xca0 && method <= 0xcac) || (method >= 0xcc8 && method <= 0xcd4)) {
+        const unsigned unit = method >= 0xcc8;
+        const unsigned component = (method - (unit ? 0xcc8 : 0xca0)) >> 2;
+        celsius->vertex.texture[unit][component] = data;
+        return 1;
+    }
+    if ((method >= 0xc90 && method <= 0xc94) || (method >= 0xcb8 && method <= 0xcbc)) {
+        const unsigned unit = method >= 0xcb8;
+        const unsigned component = (method - (unit ? 0xcb8 : 0xc90)) >> 2;
+        celsius->vertex.texture[unit][component] = data;
+        celsius->vertex.texture[unit][2] = 0;
+        celsius->vertex.texture[unit][3] = 0x3f800000;
+        return 1;
+    }
+    if (method >= 0xc30 && method <= 0xc38) {
+        celsius->vertex.normal[(method - 0xc30) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x500 && method < 0x540) {
+        raster->projection[(method - 0x500) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0x6e8 && method < 0x6f8) {
+        raster->viewport_translate[(method - 0x6e8) >> 2] = data;
+        return 1;
+    }
+    if (method >= 0xc00 && method <= 0xc08)
+        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - 0xc00) >> 2, 2, data);
+    if (method >= 0xc18 && method <= 0xc24)
+        return nv10_graph_celsius_vertex(d, subchannel, celsius, (method - 0xc18) >> 2, 3, data);
+    if (method >= 0x2c0 && method < 0x300) {
+        const unsigned index = (method - 0x2c0) >> 2;
+        celsius->viewport_clip[index >> 3][index & 7] = data & 0x0fff0fff;
+        return 1;
+    }
+
+    switch (method) {
+        case 0x110:
+            return data == 0;
+        case 0x184:
+        case 0x188:
+            return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
+        case 0x18c:
+        case 0x190: {
+            const unsigned dma_class = nv4_ramin_readl(d, data << 4) & 0xfff;
+            const unsigned expected = method == 0x18c ? 2 : 3;
+            if (dma_class != 0x30 && dma_class != 0x3d && dma_class != expected)
+                return 0;
+            uint16_t *instance = method == 0x18c ? &celsius->vertex_dma : &celsius->state_dma;
+            *instance = dma_class == 0x30 ? 0 : data;
+            return 1;
+        }
+        case 0x194:
+        case 0x198:
+            return nv4_graph_bind_surface(d, method == 0x194 ? 2 : 3, 0, 63, data);
+        case 0x200:
+        case 0x204: {
+            const unsigned axis = (method - 0x200) >> 2;
+            const int origin = (int16_t) data;
+            graph->clip_min[axis] = origin;
+            graph->clip_max[axis] = origin + (data >> 16);
+            return 1;
+        }
+        case 0x208:
+            if (!nv4_graph_surface3d_method(d, 0x300, data & ~0x30u))
+                return 0;
+            raster->depth_bits = (data & 0x10) ? 16 : 24;
+            return 1;
+        case 0x20c:
+            if (data & 0x003f003f)
+                return 0;
+            graph->surface_pitch[2] = data & 0xffff;
+            graph->surface_pitch[3] = data >> 16;
+            return 1;
+        case 0x210:
+        case 0x214:
+            if (data & 63)
+                return 0;
+            graph->surface_offset[method == 0x210 ? 2 : 3] = data & d->board->surface_offset_mask;
+            return 1;
+        case 0x290:
+            celsius->config = data & 0x01111101;
+            return 1;
+        case 0x294: raster->light_model = data & 0x10003; return 1;
+        case 0x298: raster->color_material = data & 0xf; return 1;
+        case 0x29c: raster->fog_mode = data; return 1;
+        case 0x2a0: raster->fog_source = data; return 1;
+        case 0x2a4: raster->fog_enable = data & 1; return 1;
+        case 0x2a8: raster->fog_color = data; return 1;
+        case 0x2b4:
+            if (data > 1)
+                return 0;
+            celsius->viewport_clip_mode = data;
+            return 1;
+        case 0x300: raster->alpha_enable = data & 1; return 1;
+        case 0x304: raster->blend_enable = data & 1; return 1;
+        case 0x308: raster->cull_enable = data & 1; return 1;
+        case 0x30c: raster->depth_enable = data & 1; return 1;
+        case 0x310: raster->dither = data & 1; return 1;
+        case 0x314: raster->lighting = data & 1; return 1;
+        case 0x318:
+        case 0x31c:
+        case 0x320:
+        case 0x324:
+        case 0x328:
+        case 0x32c:
+        case 0x330:
+        case 0x334:
+        case 0x338: {
+            const unsigned bit = (method - 0x318) >> 2;
+            raster->raster_enables = (raster->raster_enables & ~(1u << bit)) | ((data & 1) << bit);
+            return 1;
+        }
+        case 0x33c: raster->alpha_func = data; return 1;
+        case 0x340: raster->alpha_ref = data & 0xff; return 1;
+        case 0x344: raster->blend_src = data; return 1;
+        case 0x348: raster->blend_dst = data; return 1;
+        case 0x34c: raster->blend_color = data; return 1;
+        case 0x350: raster->blend_equation = data; return 1;
+        case 0x354: raster->depth_func = data; return 1;
+        case 0x358: raster->color_mask = data & 0x01010101; return 1;
+        case 0x35c: raster->depth_write = data & 1; return 1;
+        case 0x37c: raster->shade_model = data; return 1;
+        case 0x380: raster->line_width = data; return 1;
+        case 0x384:
+        case 0x388:
+            raster->polygon_offset[(method - 0x384) >> 2] = data;
+            return 1;
+        case 0x38c:
+        case 0x390:
+            raster->polygon_mode[(method - 0x38c) >> 2] = data;
+            return 1;
+        case 0x394:
+        case 0x398:
+            raster->depth_range[(method - 0x394) >> 2] = data;
+            return 1;
+        case 0x39c: raster->cull_face = data; return 1;
+        case 0x3a0: raster->front_face = data; return 1;
+        case 0x3a4: raster->normalize = data & 1; return 1;
+        case 0x3b8: raster->specular = data & 1; return 1;
+        case 0x3bc: raster->lights = data & 0xffff; return 1;
+        case 0x3e0:
+        case 0x3e4:
+            raster->texture_matrix_enable[(method - 0x3e0) >> 2] = data & 1;
+            return 1;
+        case 0x3e8: raster->tl_mode = data & 7; return 1;
+        case 0x3f4:
+            if (data > 1)
+                return 0;
+            raster->provoking_vertex = data;
+            return 1;
+        case 0xc6c: celsius->vertex.color = data; return 1;
+        case 0xc8c: celsius->vertex.secondary = data; return 1;
+        case 0xce0: celsius->vertex.fog = data; return 1;
+        case 0xce4: celsius->vertex.weight = data; return 1;
+        case 0xcec: celsius->edge_flag = data & 1; return 1;
+        case 0xcf0:
+            return data == 0;
+        case 0xdfc:
+        case 0x10fc:
+        case 0x13fc:
+            if (data && (data < 5 || data > 7))
+                return 0;
+            celsius->primitive = data;
+            celsius->vertices = celsius->odd_triangle = 0;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
 nv4_graph_is_software_method(unsigned class_id, unsigned method)
 {
     // On NV4, the driver's PGRAPH ISR applies these object patches and clip methods.
@@ -1452,6 +2134,7 @@ nv4_graph_is_software_method(unsigned class_id, unsigned method)
         case 0x61:
             return (method >= 0x184 && method <= 0x19c) || method == 0x2fc;
         case 0x60:
+        case 0x64:
             return (method >= 0x188 && method <= 0x1a0) || method == 0x3e0 || method == 0x3e4;
         case 0x76:
             return (method >= 0x184 && method <= 0x198) || method == 0x2f8 || method == 0x2fc;
@@ -1463,6 +2146,14 @@ nv4_graph_is_software_method(unsigned class_id, unsigned method)
 }
 
 static int
+nv4_graph_trap_address(const nv4_t *d, unsigned channel, uint32_t entry)
+{
+    if (d->board->chipset >= 0x10)
+        return (channel << 20) | ((entry & 0xe000) << 3) | (entry & 0x1ffc);
+    return (channel << 24) | (entry & 0xfffc);
+}
+
+static int
 nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
@@ -1470,8 +2161,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         return 0;
 
     const unsigned subchannel = (entry >> 13) & 7;
-    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & 15) != channel) {
-        graph->trap_addr = (channel << 24) | (entry & 0xfffc);
+    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & d->fifo.channel_mask) != channel) {
+        graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
         graph->trap_data = data;
         graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
         graph->access = 0;
@@ -1483,12 +2174,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     const unsigned method = entry & 0x1ffc;
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
-        graph->context[0][subchannel] = nv4_ramin_readl(d, instance) & 0x0303f0ff;
+        const int nv10 = d->board->chipset >= 0x10;
+        graph->context[0][subchannel] = nv4_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
         graph->context[1][subchannel] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
         graph->context[2][subchannel] = nv4_ramin_readl(d, instance + 8);
         graph->context[3][subchannel] = data & 0xffff;
+        if (nv10)
+            graph->context[4][subchannel] = nv4_ramin_readl(d, instance + 12);
     } else {
         const unsigned class_id = graph->context[0][subchannel] & 0xff;
+        const int nv10 = d->board->chipset >= 0x10;
+        const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
+        const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
+        const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
             if (data > 1 || (graph->notify & 0x10000) || !(graph->context[1][subchannel] >> 16))
                 return 0;
@@ -1502,31 +2200,32 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 graph->notify = 0;
             }
         } else if (method == 0x180 &&
-                   (class_id == 0x19 || class_id == 0x38 || class_id == 0x39 ||
-                    class_id == 0x42 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
+                   (class_id == 0x19 || dvd || class_id == 0x39 ||
+                    class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x5e ||
-                    class_id == 0x5f || class_id == 0x60 || class_id == 0x76 || class_id == 0x77)) {
+                    class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
+                    class_id == 0x76 || class_id == 0x7b || scaled || celsius)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
-                   (class_id == 0x39 || class_id == 0x4a || class_id == 0x60 || class_id == 0x77)) {
+                   (class_id == 0x39 || class_id == 0x4a || nv4_graph_indexed_class(class_id) || scaled)) {
             if (!nv4_graph_bind_dma(d, subchannel, 1, 2, data))
                 return 0;
         } else if (class_id == 0x39 && method == 0x188) {
             if (!nv4_graph_bind_dma(d, subchannel, 2, 3, data))
                 return 0;
-        } else if (class_id == 0x38 && (method == 0x184 || method == 0x188)) {
+        } else if (dvd && (method == 0x184 || method == 0x188)) {
             if (!nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
                 return 0;
-        } else if (class_id == 0x38 && method == 0x18c) {
-            if (!nv4_graph_bind_surface(d, 4, 3, data))
+        } else if (dvd && method == 0x18c) {
+            if (!nv4_graph_bind_surface(d, 4, 3, class_id == 0x88 ? 63 : 31, data))
                 return 0;
         } else if (class_id == 0x52 && method == 0x184) {
-            if (!nv4_graph_bind_surface(d, 5, 0, data))
+            if (!nv4_graph_bind_surface(d, 5, 0, 31, data))
                 return 0;
         } else if (class_id == 0x53 && (method == 0x184 || method == 0x188)) {
             const unsigned surface = method == 0x184 ? 2 : 3;
-            if (!nv4_graph_bind_surface(d, surface, 0, data))
+            if (!nv4_graph_bind_surface(d, surface, 0, 31, data))
                 return 0;
         } else if ((class_id == 0x54 || class_id == 0x55) &&
                    (method == 0x184 || method == 0x188 || method == 0x18c)) {
@@ -1536,8 +2235,25 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv4_graph_set_clip(graph, method, data);
         } else if (class_id == 0x43 && method == 0x300) {
             graph->rop = data;
+        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89) && method == 0x108 && !data)) {
+            // PGRAPH reaches SYNC once the preceding methods have completed.
+        } else if (nv10 &&
+                   (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||
+                    ((class_id == 0x5f || class_id == 0x61) && method == 0x19c) ||
+                    (class_id == 0x64 && method == 0x1a0) ||
+                    (class_id == 0x7b && method == 0x184))) {
+            if (!nv10_graph_bind_surface2d(d, subchannel, class_id, data))
+                return 0;
+        } else if (nv10 && (class_id == 0x66 || class_id == 0x89) && method >= 0x184 && method <= 0x194) {
+            if (!nv10_graph_bind_image_context(d, subchannel, method, data))
+                return 0;
+        } else if (nv10 && ((class_id == 0x66 && (method == 0x2f8 || method == 0x2fc)) ||
+                            (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
+                            (class_id == 0x7b && method == 0x2fc))) {
+            if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
+                return 0;
         } else if (nv4_graph_is_software_method(class_id, method)) {
-            graph->trap_addr = (channel << 24) | (entry & 0xfffc);
+            graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
             graph->trap_data = data;
             graph->status = NV4_PGRAPH_PROTECTION_FAULT;
             graph->source = NV4_PGRAPH_ILLEGAL_METHOD;
@@ -1546,17 +2262,19 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             if (d->trace)
                 pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
-                   !(class_id == 0x42 && nv4_graph_surface_method(d, method, data)) &&
+                   !((class_id == 0x42 || class_id == 0x62) && nv4_graph_surface_method(d, class_id, method, data)) &&
                    !(class_id == 0x52 && nv4_graph_swizzled_method(d, method, data)) &&
                    !(class_id == 0x53 && nv4_graph_surface3d_method(d, method, data)) &&
                    !((class_id == 0x54 || class_id == 0x55) &&
                      nv4_graph_triangle_method(d, channel, subchannel, class_id, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
                    !(class_id == 0x5e && nv4_graph_rectangle_method(d, subchannel, method, data)) &&
+                   !(celsius && nv10_graph_celsius_method(d, channel, subchannel, method, data)) &&
                    !(class_id == 0x39 && nv4_graph_m2mf(d, subchannel, method, data)) &&
                    !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
-                   !(class_id == 0x77 && nv4_graph_scaled_image(d, subchannel, method, data)) &&
-                   !((class_id == 0x60 || class_id == 0x61) &&
+                   !(nv10 && class_id == 0x7b && nv10_graph_texture_upload(d, subchannel, method, data)) &&
+                   !(scaled && nv4_graph_scaled_image(d, subchannel, method, data)) &&
+                   !((nv4_graph_indexed_class(class_id) || class_id == 0x61) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace && !d->trace_method_blocked) {
@@ -1568,7 +2286,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         }
     }
     d->trace_method_blocked = 0;
-    for (unsigned field = 0; field < 4; field++)
+    for (unsigned field = 0; field < 5; field++)
         graph->current[field] = graph->context[field][subchannel];
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     return 1;
@@ -1584,8 +2302,13 @@ nv4_fifo_pull(nv4_t *d)
 
     const uint32_t entry = fifo->cache[fifo->get].method;
     const unsigned method = entry & 0x1ffc;
+    if (method == 0x50 && d->board->chipset >= 0x10) {
+        fifo->ref = fifo->cache[fifo->get].data;
+        fifo->get = (fifo->get + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+        return 1;
+    }
     const unsigned subch_shift = ((entry >> 13) & 7) * 4;
-    const unsigned channel = fifo->push1 & 15;
+    const unsigned channel = fifo->push1 & fifo->channel_mask;
     uint32_t context = 0;
     unsigned engine = (fifo->engines >> subch_shift) & 0xf;
     const int has_handle = method == 0 || (method >= 0x180 && method < 0x200);
@@ -1632,7 +2355,7 @@ nv4_fifo_enqueue(nv4_t *d, uint32_t method, uint32_t data)
     fifo->cache[fifo->put].data = data;
     fifo->put = next;
     if (d->trace)
-        pclog("NV4 CACHE1 METHOD ch=%u method=%04x data=%08x\n", fifo->push1 & 15, method, data);
+        pclog("NV4 CACHE1 METHOD ch=%u method=%04x data=%08x\n", fifo->push1 & fifo->channel_mask, method, data);
     return 1;
 }
 
@@ -1640,7 +2363,8 @@ static void
 nv4_fifo_pump(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
-    const unsigned channel = fifo->push1 & 15;
+    const int nv10 = d->board->chipset >= 0x10;
+    const unsigned channel = fifo->push1 & fifo->channel_mask;
     if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
         !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
         (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
@@ -1676,15 +2400,18 @@ nv4_fifo_pump(nv4_t *d)
         const uint32_t word = mem_readl_phys(base + displacement);
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
-            if (!nv4_fifo_enqueue(d, fifo->dma_state & 0xfffc, word))
+            const uint32_t method = fifo->dma_state & 0xfffdu;
+            if (!nv4_fifo_enqueue(d, method, word))
                 return;
-            fifo->dma_state = (fifo->dma_state & 0xe000) |
-                              ((fifo->dma_state + 4) & 0x1ffc) | ((count - 1) << 18);
+            const uint32_t next = (method & 1) ? method : (method & 0xe000) | ((method + 4) & 0x1ffc);
+            fifo->dma_state = next | ((count - 1) << 18);
         } else if ((word & 0xe0000003) == 0x20000000) {
             fifo->dma_get = word & 0x1ffffffc;
             continue;
         } else if ((word & 0xe0030003) == 0) {
             fifo->dma_state = word & 0x1ffcfffcu;
+        } else if (nv10 && (word & 0xe0030003) == 0x40000000) {
+            fifo->dma_state = (word & 0x1ffcfffcu) | 1;
         } else {
             nv4_fifo_fault(fifo, 4, NV4_PFIFO_DMA_ERROR);
             return;
@@ -1709,25 +2436,31 @@ static void
 nv4_fifo_switch(nv4_t *d, unsigned channel)
 {
     nv4_fifo_t *fifo = &d->fifo;
-    const uint32_t old = nv4_ramfc_offset(fifo, fifo->push1 & 15);
+    const int nv10 = d->board->chipset >= 0x10;
+    const unsigned offset = nv10 ? 4 : 0;
+    const uint32_t old = nv4_ramfc_offset(fifo, fifo->push1 & fifo->channel_mask);
     if (fifo->push1 & 0x100) {
         nv4_ramfc_writel(d, old, fifo->dma_put);
         nv4_ramfc_writel(d, old + 4, fifo->dma_get);
-        nv4_ramfc_writel(d, old + 8, fifo->dma_instance);
-        nv4_ramfc_writel(d, old + 0xc, fifo->dma_state);
-        nv4_ramfc_writel(d, old + 0x10, fifo->dma_fetch);
+        if (nv10)
+            nv4_ramfc_writel(d, old + 8, fifo->ref);
+        nv4_ramfc_writel(d, old + 8 + offset, fifo->dma_instance);
+        nv4_ramfc_writel(d, old + 0xc + offset, fifo->dma_state);
+        nv4_ramfc_writel(d, old + 0x10 + offset, fifo->dma_fetch);
     }
-    nv4_ramfc_writel(d, old + 0x14, fifo->engines);
-    nv4_ramfc_writel(d, old + 0x18, fifo->pull1);
+    nv4_ramfc_writel(d, old + 0x14 + offset, fifo->engines);
+    nv4_ramfc_writel(d, old + 0x18 + offset, fifo->pull1);
 
     const uint32_t next = nv4_ramfc_offset(fifo, channel);
     fifo->dma_put = nv4_ramin_readl(d, next) & ~3u;
     fifo->dma_get = nv4_ramin_readl(d, next + 4) & ~3u;
-    fifo->dma_instance = nv4_ramin_readl(d, next + 8) & 0xffff;
-    fifo->dma_state = nv4_ramin_readl(d, next + 0xc);
-    fifo->dma_fetch = nv4_ramin_readl(d, next + 0x10);
-    fifo->engines = nv4_ramin_readl(d, next + 0x14);
-    fifo->pull1 = nv4_ramin_readl(d, next + 0x18);
+    if (nv10)
+        fifo->ref = nv4_ramin_readl(d, next + 8);
+    fifo->dma_instance = nv4_ramin_readl(d, next + 8 + offset) & 0xffff;
+    fifo->dma_state = nv4_ramin_readl(d, next + 0xc + offset);
+    fifo->dma_fetch = nv4_ramin_readl(d, next + 0x10 + offset);
+    fifo->engines = nv4_ramin_readl(d, next + 0x14 + offset);
+    fifo->pull1 = nv4_ramin_readl(d, next + 0x18 + offset);
     const int dma = (fifo->channel_mode >> channel) & 1;
     fifo->push1 = (dma << 8) | channel;
     fifo->dma_push = dma;
@@ -1749,7 +2482,7 @@ nv4_fifo_service(nv4_t *d)
     while (nv4_fifo_pull(d))
         nv4_fifo_pump(d);
 
-    const unsigned active = fifo->push1 & 15;
+    const unsigned active = fifo->push1 & fifo->channel_mask;
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
         fifo->pending &= ~(1u << active);
 
@@ -1760,9 +2493,9 @@ nv4_fifo_service(nv4_t *d)
         if (fifo->push1 & 0x100)
             pending &= ~(1u << active);
         if (pending) {
-            unsigned channel = (active + 1) & 15;
+            unsigned channel = (active + 1) & fifo->channel_mask;
             while (!(pending & (1u << channel)))
-                channel = (channel + 1) & 15;
+                channel = (channel + 1) & fifo->channel_mask;
             nv4_fifo_switch(d, channel);
             nv4_fifo_pump(d);
             while (nv4_fifo_pull(d))
@@ -1789,7 +2522,7 @@ nv4_fifo_pio_free(const nv4_t *d, unsigned channel)
         return 0;
 
     const unsigned mask = NV4_PFIFO_CACHE_ENTRIES - 1;
-    if ((fifo->push1 & 0x10f) == channel)
+    if ((fifo->push1 & (0x100 | fifo->channel_mask)) == channel)
         return ((fifo->get - fifo->put - 1) & mask) * 4;
     if (!(fifo->caches & 1) || fifo->get != fifo->put ||
         ((fifo->push1 & 0x100) && fifo->dma_get != fifo->dma_put))
@@ -1803,7 +2536,7 @@ nv4_fifo_pio_write(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     const unsigned method = entry & 0x1ffc;
     if ((method && method < 0x100) || !nv4_fifo_pio_free(d, channel))
         return;
-    if ((d->fifo.push1 & 0x10f) != channel)
+    if ((d->fifo.push1 & (0x100 | d->fifo.channel_mask)) != channel)
         nv4_fifo_switch(d, channel);
     nv4_fifo_enqueue(d, entry, data);
     nv4_fifo_service(d);
@@ -1838,6 +2571,7 @@ nv4_fifo_read(nv4_t *d, uint32_t addr)
         case 0x3230: return fifo->dma_ctl;
         case 0x3240: return fifo->dma_put;
         case 0x3244: return fifo->dma_get;
+        case 0x3248: return fifo->ref;
         case 0x3250: return fifo->pull0;
         case 0x3254: return fifo->pull1;
         case 0x3258: return fifo->hash;
@@ -1855,21 +2589,25 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x2100: fifo->intr &= ~value; break;
         case 0x2140: fifo->intr_enable = value & 0x11111; break;
         case 0x2210: fifo->ramht = value & 0x030301f0; break;
-        case 0x2214: fifo->ramfc = value & 0x1fe; break;
+        case 0x2214: fifo->ramfc = value & (d->board->chipset >= 0x10 ? 0x1fc : 0x1fe); break;
         case 0x2218: fifo->ramro = value & 0x101fe; break;
         case 0x2500: fifo->caches = value & 1; break;
-        case 0x2504: fifo->channel_mode = value & 0xffff; break;
-        case 0x2508: fifo->pending = value & 0xffff; break;
+        case 0x2504: fifo->channel_mode = value & (UINT32_MAX >> (31 - fifo->channel_mask)); break;
+        case 0x2508: fifo->pending = value & (UINT32_MAX >> (31 - fifo->channel_mask)); break;
         case 0x3200: fifo->push0 = value & 1; break;
-        case 0x3204: fifo->push1 = value & 0x10f; break;
+        case 0x3204: fifo->push1 = value & (0x100 | fifo->channel_mask); break;
         case 0x3210: fifo->put = (value >> 2) & (NV4_PFIFO_CACHE_ENTRIES - 1); break;
         case 0x3220: fifo->dma_push = value & 0x1001; break;
         case 0x3224: fifo->dma_fetch = value & 0xfe0f8; break;
-        case 0x3228: fifo->dma_state = value & 0xfffcfffc; break;
+        case 0x3228: fifo->dma_state = value & (d->board->chipset >= 0x10 ? 0xfffcfffd : 0xfffcfffc); break;
         case 0x322c: fifo->dma_instance = value & 0xffff; break;
         case 0x3230: fifo->dma_ctl = value; break;
         case 0x3240: fifo->dma_put = value & ~3u; break;
         case 0x3244: fifo->dma_get = value & ~3u; break;
+        case 0x3248:
+            if (d->board->chipset >= 0x10)
+                fifo->ref = value;
+            break;
         case 0x3250: fifo->pull0 = (fifo->pull0 & ~1u) | (value & 1); break;
         case 0x3254: fifo->pull1 = value & 1; break;
         case 0x3258: fifo->hash = value & 0x1ffff; fifo->pull0 &= 1; break;
@@ -1880,13 +2618,46 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
     nv4_fifo_service(d);
 }
 
-static uint32_t
-nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
+static uint32_t *
+nv4_graph_context_register(nv4_t *d, uint32_t addr, uint32_t *mask)
 {
-    if (addr >= 0x180 && addr < 0x200)
-        return graph->context[(addr - 0x180) >> 5][(addr >> 2) & 7];
-    if (addr >= 0x160 && addr <= 0x16c)
-        return graph->current[(addr - 0x160) >> 2];
+    nv4_graph_t *graph = &d->graph;
+    const int nv10 = d->board->chipset >= 0x10;
+    const unsigned current = nv10 ? 0x14c : 0x160;
+    const unsigned cache = nv10 ? 0x160 : 0x180;
+    *mask = UINT32_MAX;
+    if (addr == (nv10 ? 0x144 : 0x170)) {
+        *mask = 0x11010103;
+        return &graph->ctx_control;
+    }
+    if (addr == (nv10 ? 0x148 : 0x174)) {
+        *mask = (d->fifo.channel_mask << 24) | 0xe000;
+        return &graph->ctx_user;
+    }
+    if (addr >= current && addr < current + (nv10 ? 20 : 16)) {
+        const unsigned field = (addr - current) >> 2;
+        if (field == 3)
+            *mask = 0xffff;
+        return &graph->current[field];
+    }
+    if (addr >= cache && addr < 0x200) {
+        const unsigned field = (addr - cache) >> 5;
+        if (field == 3)
+            *mask = 0xffff;
+        return &graph->context[field][(addr >> 2) & 7];
+    }
+    return NULL;
+}
+
+static uint32_t
+nv4_graph_read(nv4_t *d, uint32_t addr)
+{
+    const nv4_graph_t *graph = &d->graph;
+    const int nv10 = d->board->chipset >= 0x10;
+    uint32_t mask;
+    const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
+    if (context)
+        return *context;
     if (addr >= 0x640 && addr < 0x658)
         return graph->surface_offset[(addr - 0x640) >> 2];
     if (addr >= 0x658 && addr < 0x670)
@@ -1902,8 +2673,6 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x104: return graph->status;
         case 0x108: return graph->source;
         case 0x140: return graph->intr_enable;
-        case 0x170: return graph->ctx_control;
-        case 0x174: return graph->ctx_user;
         case 0x434: return graph->clip_vertex[0];
         case 0x4b4: return graph->clip_vertex[1];
         case 0x508: return graph->vertex_valid;
@@ -1920,9 +2689,10 @@ nv4_graph_read(const nv4_graph_t *graph, uint32_t addr)
         case 0x6a0: return graph->surface_swizzle[1];
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
-        case 0x70c: return graph->surface_type;
-        case 0x710: return graph->context_valid;
-        case 0x714: return graph->notify;
+        case 0x70c: return nv10 ? 0 : graph->surface_type;
+        case 0x710: return nv10 ? graph->surface_type : graph->context_valid;
+        case 0x714: return nv10 ? graph->context_valid : graph->notify;
+        case 0x718: return nv10 ? graph->notify : 0;
         case 0x720: return graph->access;
         case 0x724: return graph->surface_format;
         case 0x800: return graph->pattern_color[0];
@@ -1940,13 +2710,13 @@ static void
 nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_graph_t *graph = &d->graph;
-    if (addr >= 0x180 && addr < 0x200) {
-        const unsigned field = (addr - 0x180) >> 5;
-        graph->context[field][(addr >> 2) & 7] = field == 3 ? value & 0xffff : value;
-        return;
-    }
-    if (addr >= 0x160 && addr <= 0x16c) {
-        graph->current[(addr - 0x160) >> 2] = addr == 0x16c ? value & 0xffff : value;
+    const int nv10 = d->board->chipset >= 0x10;
+    uint32_t mask;
+    uint32_t *context = nv4_graph_context_register(d, addr, &mask);
+    if (context) {
+        *context = value & mask;
+        if (context == &graph->ctx_control || context == &graph->ctx_user)
+            nv4_fifo_service(d);
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {
@@ -1971,9 +2741,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
                 graph->source = 0;
             }
             break;
-        case 0x140: graph->intr_enable = value & 0x00011311; break;
-        case 0x170: graph->ctx_control = value & 0x11010103; break;
-        case 0x174: graph->ctx_user = value & 0x0f00e000; break;
+        case 0x140: graph->intr_enable = value & (nv10 ? 0x01113711 : 0x00011311); break;
         case 0x434: graph->clip_vertex[0] = value; return;
         case 0x4b4: graph->clip_vertex[1] = value; return;
         case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
@@ -1988,9 +2756,28 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x604: graph->rop = value; return;
         case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
         case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;
-        case 0x70c: graph->surface_type = value & 3; return;
-        case 0x710: graph->context_valid = value & 0x0f731f3f; return;
-        case 0x714: graph->notify = value & 0x110101; break;
+        case 0x70c:
+            if (!nv10)
+                graph->surface_type = value & 3;
+            return;
+        case 0x710:
+            if (nv10)
+                graph->surface_type = value & 3;
+            else
+                graph->context_valid = value & 0x0f731f3f;
+            return;
+        case 0x714:
+            if (nv10) {
+                graph->context_valid = value & 0x0f731f3f;
+                return;
+            }
+            graph->notify = value & 0x110101;
+            break;
+        case 0x718:
+            if (!nv10)
+                return;
+            graph->notify = value & 0x73110101;
+            break;
         case 0x720: graph->access = value & 1; break;
         case 0x724: graph->surface_format = value & 0xffffff; return;
         case 0x800: graph->pattern_color[0] = value; return;
@@ -2038,18 +2825,24 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         return data;
     }
     if (addr >= 0x400000 && addr < 0x401000)
-        return nv4_graph_read(&d->graph, addr - 0x400000);
+        return nv4_graph_read(d, addr - 0x400000);
     if (addr >= 0x2000 && addr < 0x4000)
         return nv4_fifo_read(d, addr);
-    if (addr >= 0x800000 && addr < 0x900000) {
-        const unsigned channel = (addr >> 16) & 15;
+    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16)) {
+        const nv4_fifo_t *fifo = &d->fifo;
+        const unsigned channel = (addr - 0x800000) >> 16;
         const unsigned method = addr & 0x1fff;
         if (method == 0x10)
             return nv4_fifo_pio_free(d, channel);
         if (method == 0x44) {
-            if (channel == (d->fifo.push1 & 15) && (d->fifo.push1 & 0x100))
-                return d->fifo.dma_get;
-            return nv4_ramin_readl(d, nv4_ramfc_offset(&d->fifo, channel) + 4);
+            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
+                return fifo->dma_get;
+            return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 4);
+        }
+        if (method == 0x48 && d->board->chipset >= 0x10) {
+            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
+                return fifo->ref;
+            return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8);
         }
         return 0;
     }
@@ -2074,7 +2867,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
         case 0x100000: return d->board->pfb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
-        case 0x10020c: return d->board->has_pfb_cstatus ? d->board->vram_size : 0;
+        case 0x10020c: return d->board->chipset >= 0x10 ? d->board->vram_size : 0;
         case 0x101000: return d->strap;
         case 0x600100: return d->pcrtc_intr;
         case 0x600140: return d->pcrtc_intr_enable;
@@ -2115,14 +2908,14 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         nv4_fifo_write(d, addr, value);
         return;
     }
-    if (addr >= 0x800000 && addr < 0x900000) {
+    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16)) {
         nv4_fifo_t *fifo = &d->fifo;
-        const unsigned channel = (addr >> 16) & 15;
+        const unsigned channel = (addr - 0x800000) >> 16;
         if (!(fifo->channel_mode & (1u << channel))) {
             nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
         } else if ((addr & 0x1fff) == 0x40) {
             fifo->pending |= 1u << channel;
-            if (channel == (fifo->push1 & 15) && (fifo->push1 & 0x100))
+            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
                 fifo->dma_put = value & ~3u;
             else
                 nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
@@ -2439,6 +3232,7 @@ nv4_init(const device_t *info)
     nv4_t *d = calloc(1, sizeof(*d));
     const nv4_board_t *board = &nv4_boards[info->local];
     d->board = board;
+    d->fifo.channel_mask = board->chipset >= 0x10 ? 31 : 15;
     if (rom_init(&d->rom, board->rom, 0xc0000, board->rom_size, board->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {
         free(d);

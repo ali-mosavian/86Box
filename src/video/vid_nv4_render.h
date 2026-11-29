@@ -24,11 +24,52 @@ typedef struct {
     int left, top, right, bottom;
 } nv4_triangle_target_t;
 
+typedef struct {
+    uint32_t position[4], normal[3];
+    uint32_t color, secondary, texture[2][4], weight, fog;
+} nv10_celsius_vertex_t;
+
+typedef struct {
+    uint32_t ambient[3], diffuse[3], direction[3];
+} nv10_celsius_light_t;
+
+typedef struct {
+    uint32_t offset, format, enable, pitch, border, size, filter, palette;
+} nv10_celsius_texture_t;
+
+typedef struct {
+    uint32_t input_alpha[2], input_color[2], constant[2];
+    uint32_t output_alpha[2], output_color[2], final[2];
+    unsigned enabled;
+} nv10_celsius_combiner_t;
+
+typedef struct {
+    uint32_t projection[16], viewport_translate[4], tl_mode;
+    uint32_t inverse_modelview[2][16], modelview[2][16];
+    uint32_t lighting, light_model, color_material, normalize, lights;
+    uint32_t scene_ambient[3], material_factor[4], shininess[6];
+    nv10_celsius_light_t light[8];
+    uint32_t color_mask, shade_model, provoking_vertex;
+    uint32_t alpha_enable, alpha_func, alpha_ref;
+    uint32_t depth_enable, depth_func, depth_write, depth_bits;
+    uint32_t cull_enable, cull_face, front_face;
+    uint32_t blend_enable, blend_src, blend_dst, blend_color, blend_equation, dither;
+    uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3];
+    uint32_t depth_range[2], raster_enables;
+    uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, specular;
+    uint32_t texgen_mode[2][4], texgen_coeff[2][16];
+    uint32_t texture_matrix_enable[2], texture_matrix[2][16];
+    nv10_celsius_texture_t texture[2];
+    nv10_celsius_combiner_t combiner;
+} nv10_celsius_raster_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 int nv4_render_triangles(uint8_t *vram, uint32_t size, const nv4_triangle_state_t *state,
                          const nv4_triangle_target_t *target, uint32_t indices);
+int nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *state,
+                         const nv4_triangle_target_t *target, const nv10_celsius_vertex_t vertices[3]);
 #ifdef __cplusplus
 }
 #endif

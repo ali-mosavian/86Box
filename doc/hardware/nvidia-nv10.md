@@ -97,7 +97,114 @@ samples at `801ECC36h`. The instruction bytes match NVDISP.DRV at
 file offset `11D6h`. It writes to `ES:[8040h]`, then polls a word at
 `ES:[ESI+15Eh]` for a change from `FFFFh`. Correlate those accesses
 with the FIFO trace before changing command retirement or notifier
-behavior. Accelerated desktop and games remain validation targets.
+behavior.
+
+The boot trace resolves the first wait to USER DMA PUT `906Ch` on
+channel 0. Detonator saves the NV10 DMA instance at RAMFC+`0Ch`.
+The TNT model loaded RAMFC+`08h`, which holds the NV10 reference
+counter, and faulted on instance zero. NV10 now uses 32 USER channels,
+its RAMFC field layout, and per-channel references. It also accepts
+non-increasing DMA packets and retires method `0050h` as a FIFO
+reference marker. [Nouveau NV10 RAMFC layout](https://android.googlesource.com/kernel/common/+/e32795503de02da4e7e74a5e039cc268f6a0ecfb/drivers/gpu/drm/nouveau/core/engine/fifo/nv10.c)
+
+The resumed boot reached a PGRAPH context-switch loop. NV10 control
+and user registers live at `400144h` and `400148h`. The active
+context bank starts at `40014Ch`. The cache starts at `400160h`
+and includes the object trap word. The trap address encodes the
+subchannel at bit 16 and the channel at bit 20. After these changes
+the driver acknowledged the switch and reached accelerated 2D setup.
+
+The 2D setup uses class `62h` for source and destination surfaces
+and class `64h` for indexed uploads. Class `62h` recognizes the
+NV10 DMA bindings and 64-byte surface and pitch alignment. The
+`64h` upload shares the RGB565 palette and upload path used by
+`60h`.
+
+Detonator's first GDI operation clears a 640×480 RGB565 rectangle
+with class `4Ah` method `0404h`. The application object is initialized
+without a surface link. On NV10, PGRAPH must resolve the object handle
+and set bit 25 of CTX_A. The TNT software-patch path leaves that link
+unset because the NV10 ISR expects hardware to set it. The surface
+methods are `0198h` for GDI, `019Ch` for class `5Fh` blits and
+class `61h` bitmap uploads, and `01A0h` for class `64h` indexed bitmap
+uploads. Matching this behavior allows the driver to compose the desktop.
+[Envytools PGRAPH object binding tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd_grobj.cc)
+
+```text
+NVDISP submits USER DMA PUT
+  |
+  v
+PFIFO loads RAMFC, decodes packet and resolves RAMHT handles
+  |
+  v
+PGRAPH requests a context switch if the DMA channel changed
+  |
+  +--> NVIDIA ISR installs current and cached A/B/C/I/T, then resumes FIFO
+  |
+  v
+class 62h programs VRAM DMA, RGB565 format and two pitches
+  |
+  v
+class 4Ah binds surface and clears the screen
+  |
+  v
+class 61h / 64h binds surface and streams bitmap data
+  |
+  v
+class 5Fh blits the prepared desktop pixels to the visible surface
+```
+
+The NV10 ROM probe and the RAMFC, packet, context, surface, fill,
+and upload probes check these stages in isolation. Windows 98 SE
+reaches a 640×480, 16-bit desktop. DirectX 6.1a DxDiag identifies
+GeForce 256, NVDISP.DRV 4.12.01.0368, NVMINI.VXD and a 31.5 MB
+video memory estimate. DirectDraw and Direct3D acceleration are
+enabled in DxDiag.
+
+### Driver setup after the desktop
+
+| Guest workload | Observed command sequence |
+| --- | --- |
+| DxDiag Direct3D test | Detonator creates a PIO channel, binds DVD class `88h`, then issues Notify DMA `0180h`, overlay DMA `0184h`, input DMA `0188h` and output DMA `018Ch`. NV10's output DMA base is aligned to 64 bytes. |
+| NFS III with DX5 renderer | The driver creates DMA channel 1 and binds classes `56h`, `66h` and `89h`. Classes `66h` and `89h` both take pattern at `0188h` and a surface at `0198h`. Class `89h` sets operation through `0304h`. When these methods were trapped as software commands, Detonator attempted to replay them through PFIFO CACHE0 and stalled. |
+| Quake III with the NVIDIA ICD | The driver allocates class `52h` swizzled surfaces, `7Bh` texture uploads and `56h` Celsius on DMA channel 1. It binds the texture upload target at `0184h`, programs point, size and clip origin plus extent at `0304h–0310h`, then commits pairs of DWORDs starting at `0400h`. The ICD uses RGB565 source packing for RGB565 and Y8, including pitched `62h` Y8 uploads with a nonzero clip origin. |
+| Celsius class `56h` setup | The ICD binds Notify, state, texture A/B and color/zeta DMA objects before selecting RT format `0103h` for a linear RGB565 color surface. It programs the eight clip regions, clip mode `02B4h`, config `0290h` and provoking vertex `03F4h`. |
+
+[NVIDIA class 7B method header in Mesa](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/nouveau/headers/nvidia/classes/cl007b.h) · [Dither and context-object method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd_grobj.cc) · [Celsius method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_celsius.cc)
+
+```text
+OpenGL ICD
+  |
+  +--> class 52h sets a swizzled texture destination
+  |       |
+  |       v
+  |    class 7Bh binds the surface and commits upload pairs
+  |
+  +--> class 56h binds texture, color, zeta, state and notifier DMA
+          |
+          v
+       immediate vertex or DMA array
+          -> model-view/projection and viewport
+          -> directional lighting and primitive assembly
+          -> texture sampling and register combiners
+          -> color/zeta surfaces
+```
+
+The class `7Bh` probes verify clip origin and extent, pitched Y8
+destinations and Morton-order texture writes. The class `56h` probes
+verify render-target setup, matrix projection and viewport translation,
+a directional light applied after transforming a normal, DMA vertex
+fetch, and texture sampling through the general and final combiners.
+The guest can fold viewport scale and the model-view-projection product
+into the projection matrix. The inverse model-view matrix handles
+normal transformation separately. The same rasterizer serves the
+legacy and Celsius paths.
+[Mesa NV10 transform state](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_tnl.c)
+
+The game traces show both renderers reaching native texture setup.
+Completing a timedemo, the NFS III intro and race, and the DxDiag
+hardware cube remain acceptance checks.
+[NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
    identity, INT 10h vector, VGA retrace, VBE memory and mode, and VRAM

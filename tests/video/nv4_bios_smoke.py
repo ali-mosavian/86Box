@@ -31,6 +31,20 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    "_": "NV10 class 56 samples and combines a texture",
+    ",": "NV10 class 7B clips a Y8 upload to a pitched surface",
+    "?": "NV10 class 56 fetches and projects a DMA vertex array",
+    "#": "NV10 class 7B uploads a clipped Y8 texture",
+    "$": "NV10 class 56 transforms and lights object-space vertices",
+    "(": "NV10 class 89 hardware operation selection",
+    ")": "NV10 class 7B uploads a clipped RGB565 pair into Morton order",
+    "/": "NV10 class 89 pattern-object context binding",
+    ":": "NV10 Celsius class 56 DMA and render target setup",
+    "~": "NV10 class 89 notifier DMA binding",
+    "<": "NV10 class 66 pattern-object context binding",
+    ">": "NV10 class 7B notifier DMA binding",
+    "]": "NV10 non-increasing DMA packet retains the method address",
+    "[": "NV10 DMA reference method retires without a bound object",
     "^": "upper VRAM alias through RMA and BAR1",
     "&": "class 42 surface offsets and PGRAPH readback",
     "%": "independent secondary DDC bus line state",
@@ -146,6 +160,19 @@ def main():
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
     probes.add_argument("--surface2d-notify", action="store_true", help="Run the class 42 notifier DMA regression")
+    probes.add_argument("--celsius-combiner", action="store_true", help="Run an NV10 textured triangle through its combiner")
+    probes.add_argument("--celsius-array", action="store_true", help="Run an NV10 DMA vertex array triangle")
+    probes.add_argument("--celsius-light", action="store_true", help="Run an NV10 projected and directionally lit triangle")
+    probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
+    probes.add_argument("--celsius-setup", action="store_true", help="Run the NV10 class 56 render target setup regression")
+    probes.add_argument("--scaled-notify", action="store_true", help="Run the NV10 class 89 notifier DMA regression")
+    probes.add_argument("--scaled-operation", action="store_true", help="Run the NV10 class 89 operation regression")
+    probes.add_argument("--scaled-context", action="store_true", help="Run the NV10 class 89 pattern context regression")
+    probes.add_argument("--tfc-linear-y8", action="store_true", help="Run a clipped NV10 class 7B linear Y8 upload")
+    probes.add_argument("--tfc-y8", action="store_true", help="Run an NV10 class 7B Y8 texture upload")
+    probes.add_argument("--tfc-upload", action="store_true", help="Run a clipped NV10 class 7B texture upload")
+    probes.add_argument("--sifc-context", action="store_true", help="Run the NV10 class 66 pattern context regression")
+    probes.add_argument("--tfc-notify", action="store_true", help="Run the NV10 class 7B notifier DMA regression")
     probes.add_argument("--blit-notify", action="store_true", help="Run the class 5F notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
@@ -161,6 +188,8 @@ def main():
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
     probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
     probes.add_argument("--fifo-post", action="store_true", help="Verify that USER PUT posts DMA work asynchronously")
+    probes.add_argument("--fifo-noninc", action="store_true", help="Verify NV10 non-increasing DMA packet submission")
+    probes.add_argument("--fifo-ref", action="store_true", help="Verify NV10 FIFO reference marker retirement")
     probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
@@ -171,6 +200,15 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    nv10_class_probe = any((
+        args.celsius_setup, args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_combiner,
+        args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
+        args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8,
+    ))
+    if nv10_class_probe and args.board != "nv10":
+        parser.error("NV10 class probes require --nv10")
+    if (args.fifo_noninc or args.fifo_ref) and args.board != "nv10":
+        parser.error("--fifo-noninc and --fifo-ref require --nv10")
     name, device, rom_path, rom_hash = BOARDS[args.board]
     vbios = args.vbios.read_bytes()
     if hashlib.sha256(vbios).hexdigest() != rom_hash:
@@ -224,6 +262,8 @@ def main():
             defines = ["-DTEST_CLIPPED_RECT=1"]
         elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
+            if args.board == "nv10" and args.solid_rect:
+                defines.append("-DTEST_NV10_SOLID_RECT=1")
             if args.draw_rect or args.clear_depth or args.fill_y32:
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
@@ -241,9 +281,35 @@ def main():
         elif (args.pio or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
-              args.swizzled_upload or args.textured_triangle or args.multitex_triangle):
+              args.swizzled_upload or args.textured_triangle or args.multitex_triangle or
+              nv10_class_probe):
             defines = ["-DTEST_PIO=1"]
-            if args.dvd_dma:
+            if any((args.celsius_setup, args.celsius_transform, args.celsius_light,
+                    args.celsius_array, args.celsius_combiner)):
+                defines.append("-DTEST_CELSIUS_SETUP=1")
+                if not args.celsius_setup:
+                    defines.append("-DTEST_CELSIUS_TRANSFORM=1")
+                if args.celsius_combiner:
+                    defines.append("-DTEST_CELSIUS_COMBINER=1")
+                if args.celsius_light:
+                    defines.append("-DTEST_CELSIUS_LIGHT=1")
+                if args.celsius_array:
+                    defines.append("-DTEST_CELSIUS_ARRAY=1")
+            elif args.scaled_notify:
+                defines.append("-DTEST_OBJECT_NOTIFY=0x89")
+            elif args.sifc_context or args.scaled_context or args.scaled_operation:
+                defines.append(f"-DTEST_IMAGE_CONTEXT={0x66 if args.sifc_context else 0x89}")
+                if args.scaled_operation:
+                    defines.append("-DTEST_IMAGE_OPERATION=1")
+            elif args.tfc_upload or args.tfc_y8 or args.tfc_linear_y8:
+                defines.append("-DTEST_TFC_UPLOAD=1")
+                if args.tfc_y8 or args.tfc_linear_y8:
+                    defines.append("-DTEST_TFC_Y8=1")
+                if args.tfc_linear_y8:
+                    defines.append("-DTEST_TFC_LINEAR=1")
+            elif args.tfc_notify:
+                defines.append("-DTEST_OBJECT_NOTIFY=0x7b")
+            elif args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
             elif args.surface3d_dma:
                 defines.append("-DTEST_SURFACE3D_DMA=1")
@@ -293,10 +359,14 @@ def main():
                 defines.append("-DTEST_SURFACE2D=1")
         elif args.ramfc:
             defines = ["-DTEST_RAMFC=1"]
-        elif args.fifo or args.fifo_adjust:
+        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref:
             defines = ["-DTEST_FIFO=1"]
             if args.fifo_adjust:
                 defines.append("-DTEST_FIFO_ADJUST=1")
+            elif args.fifo_noninc:
+                defines.append("-DTEST_FIFO_NONINC=1")
+            elif args.fifo_ref:
+                defines.append("-DTEST_FIFO_REF=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
         elif args.ddc:
@@ -439,6 +509,32 @@ fdd_02_type = none
             print("PASS: GDI font DMA and formats execute, while operation setup traps")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
+        elif args.celsius_combiner:
+            print("PASS: Celsius samples a VRAM texture and routes it through a general and final combiner")
+        elif args.celsius_array:
+            print("PASS: Celsius fetches a DMA vertex array and projects its triangle")
+        elif args.celsius_light:
+            print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
+        elif args.celsius_transform:
+            print("PASS: Celsius projects object-space positions and draws into the RGB565 render target")
+        elif args.celsius_setup:
+            print("PASS: Celsius class 56 binds DMA and programs an RGB565 render target")
+        elif args.scaled_notify:
+            print("PASS: class 89 installs its notifier DMA object")
+        elif args.scaled_operation:
+            print("PASS: class 89 records its operation in the active object")
+        elif args.scaled_context:
+            print("PASS: class 89 binds a pattern object and clears the binding for a null object")
+        elif args.tfc_linear_y8:
+            print("PASS: class 7B writes a clipped Y8 span into its pitched surface")
+        elif args.tfc_y8:
+            print("PASS: class 7B extracts byte texels from packed halfwords and writes Morton order")
+        elif args.tfc_upload:
+            print("PASS: class 7B commits a clipped RGB565 pair into Morton order")
+        elif args.sifc_context:
+            print("PASS: class 66 binds a pattern object and clears the binding for a null object")
+        elif args.tfc_notify:
+            print("PASS: class 7B installs its notifier DMA object")
         elif args.dvd_dma:
             print("PASS: class 38 binds its notifier, two inputs and destination surface")
         elif args.surface3d_dma:
@@ -493,6 +589,10 @@ fdd_02_type = none
             print("PASS: USER PUT schedules an inactive RAMFC channel and advances GET")
         elif args.fifo_adjust:
             print("PASS: PFIFO fetches from the DMA object adjustment")
+        elif args.fifo_noninc:
+            print("PASS: NV10 PFIFO queues two parameters at one method address")
+        elif args.fifo_ref:
+            print("PASS: NV10 PFIFO retires a channel reference marker")
         elif args.fifo_post:
             print("PASS: PFIFO reports a software trap after the posted USER DMA PUT")
         elif args.fifo:

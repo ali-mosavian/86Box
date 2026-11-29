@@ -412,7 +412,39 @@ test_ramin:
 
 %ifdef TEST_FIFO
 test_fifo:
-%ifdef TEST_FIFO_ADJUST
+%ifdef TEST_FIFO_NONINC
+    checkpoint ']'
+    call flat_pci_bars
+    mov dword [0x9000], 0x40080300
+    mov dword [0x9004], 0x11223344
+    mov dword [0x9008], 0x55667788
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x3250], 0
+    submit_dma 12
+    cmp dword [fs:esi+0x3800], 0x301
+    jne fail
+    cmp dword [fs:esi+0x3808], 0x301
+    jne fail
+    cmp dword [fs:esi+0x3804], 0x11223344
+    jne fail
+    cmp dword [fs:esi+0x380c], 0x55667788
+    jne fail
+%elifdef TEST_FIFO_REF
+    checkpoint '['
+    call flat_pci_bars
+    mov dword [0x9000], 0x00040050
+    mov dword [0x9004], 0x12345678
+    xor eax, eax
+    call fifo_enable
+    submit_dma 8
+    cmp dword [fs:esi+0x800048], 0x12345678
+    jne fail
+    cmp dword [fs:esi+0x3248], 0x12345678
+    jne fail
+    test dword [fs:esi+0x2100], 1
+    jnz fail
+%elifdef TEST_FIFO_ADJUST
     checkpoint 'q'
     call flat_pci_bars
     mov dword [0x9000], 0xffffffff
@@ -463,6 +495,28 @@ test_ramfc:
     mov [0x9000], eax
     call fifo_enable
     mov dword [fs:esi+0x2214], 0x140
+%ifdef TEST_NV10
+    ; Submit from an inactive channel that only NV10 can address.
+    mov dword [fs:esi+0x2504], 0x80000000
+    mov dword [fs:esi+0x7143e8], 0x12345678
+    mov dword [fs:esi+0x7143ec], 0x1781
+    mov dword [fs:edi+4], 0x1f
+    mov dword [fs:esi+0x9f0040], 4
+    cmp dword [fs:esi+0x7143e0], 4
+    jne fail
+    mov dword [fs:esi+0x2500], 1
+    mov cx, 4096
+.wait_nv10:
+    cmp dword [fs:esi+0x9f0044], 4
+    je .done_nv10
+    loop .wait_nv10
+    jmp fail
+.done_nv10:
+    cmp dword [fs:esi+0x9f0048], 0x12345678
+    jne fail
+    cmp dword [fs:edi+4], 0x11f
+    jne fail
+%else
     mov dword [fs:esi+0x714008], 0x1781
     mov dword [fs:edi+4], 15
     mov dword [fs:edi+0x20], 0
@@ -476,6 +530,7 @@ test_ramfc:
     wait_dma 4
     cmp dword [fs:edi+4], 0x100
     jne fail
+%endif
     ret
 %endif
 
@@ -675,36 +730,74 @@ graphics_stage:
 %endif
 
 %ifdef TEST_GRAPH_CONTEXT
+%ifdef TEST_NV10
+%define GRAPH_CTX_USER 0x400148
+%define GRAPH_CTX_CURRENT_A 0x40014c
+%define GRAPH_CTX_CURRENT_T 0x40015c
+%else
+%define GRAPH_CTX_USER 0x400174
+%define GRAPH_CTX_CURRENT_A 0x400160
+%endif
 graphics_stage:
     checkpoint 'G'
     call flat_pci_bars
     mov dword [0x9000], 0x00042000
     mov dword [0x9004], 0x900a
 %ifdef TEST_SURFACE2D
-    mov dword [0x9008], 0x00102300
-    mov dword [0x900c], 4
-    mov dword [0x9010], 0x05000280
-    mov dword [0x9014], SURFACE_BANK + 0x2000
-    mov dword [0x9018], SURFACE_BANK + 0x4000
+%ifdef TEST_NV10
+%define SURFACE_CLASS 0x62
+%define SURFACE_METHODS 0x9014
+%define SURFACE_PITCH 0x20400280
+    mov dword [0x9008], 0x00082184
+    mov dword [0x900c], 0x9009
+    mov dword [0x9010], 0x9009
+    mov dword [fs:esi+0x7100d8], 0x9009
+    mov dword [fs:esi+0x7100dc], 0x80001493
+    mov dword [fs:esi+0x714930], 0x303d
+    mov dword [fs:esi+0x714934], 0x01ffffff
+    mov dword [fs:esi+0x714938], 3
+%else
+%define SURFACE_CLASS 0x42
+%define SURFACE_METHODS 0x9008
+%define SURFACE_PITCH 0x05000280
+%endif
+    mov dword [SURFACE_METHODS], 0x00102300
+    mov dword [SURFACE_METHODS+4], 4
+    mov dword [SURFACE_METHODS+8], SURFACE_PITCH
+    mov dword [SURFACE_METHODS+12], SURFACE_BANK + 0x2000
+    mov dword [SURFACE_METHODS+16], SURFACE_BANK + 0x4000
+%else
+%define SURFACE_CLASS 0x42
 %endif
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x7100c0], 0x900a
     mov dword [fs:esi+0x7100c4], 0x80011477
-    mov dword [fs:esi+0x714770], 0x42
+    mov dword [fs:esi+0x714770], SURFACE_CLASS
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x71477c], 0x01234567
+%endif
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x0200], 0x1100
-    lea ebx, [esi+0x400174]
+    lea ebx, [esi+GRAPH_CTX_USER]
 %ifdef TEST_SURFACE2D
     mov dword [fs:ebx-4], 0x10010000
     mov [fs:esi+0x400720], eax
-    submit_dma 28
+    submit_dma SURFACE_METHODS+20-0x9000
     cmp word [fs:esi+0x400724], 0x55
     jne fail
-    cmp word [fs:esi+0x400670], 0x0500
+    cmp word [fs:esi+0x400670], SURFACE_PITCH >> 16
     jne fail
     cmp word [fs:esi+0x400674], 0x0280
     jne fail
+%ifdef TEST_NV10
+    test byte [fs:esi+0x400714], 3
+    jz fail
+    cmp dword [fs:esi+0x400684], 0x01ffffff
+    jne fail
+    cmp dword [fs:esi+0x400688], 0x01ffffff
+    jne fail
+%endif
     checkpoint '&'
     cmp dword [fs:esi+0x400644], SURFACE_BANK + 0x2000
     jne fail
@@ -717,14 +810,22 @@ graphics_stage:
     mov dword [fs:ebx], 0x0f000000
     mov [fs:esi+0x400720], eax
     submit_dma 8
-    test word [fs:ebx-0x74], 0x1000
+    test word [fs:esi+0x400100], 0x1000
     jz fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400704], 0x00010000
+    jne fail
+%endif
     mov dword [fs:ebx], 0
     mov dword [fs:ebx-4], 0x10010000
-    mov dword [fs:ebx-0x74], 0x1000
+    mov dword [fs:esi+0x400100], 0x1000
     mov dword [fs:esi+0x400720], 1
-    cmp word [fs:ebx+0x10], 0x42
+    cmp word [fs:esi+GRAPH_CTX_CURRENT_A], 0x42
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+GRAPH_CTX_CURRENT_T], 0x01234567
+    jne fail
+%endif
     cmp word [fs:edi+0x70], 4
     jne fail
 %endif
@@ -1206,6 +1307,26 @@ graphics_stage:
     ret
 %endif
 
+%ifdef TEST_NV10
+%ifdef TEST_CPU_UPLOAD
+%define TEST_NV10_UPLOAD 1
+%elifdef TEST_INDEXED_UPLOAD
+%define TEST_NV10_UPLOAD 1
+%endif
+%endif
+
+%ifdef TEST_NV10
+%ifdef TEST_BLIT
+%define BLIT_LINK 0
+%define BLIT_POSITION 0x9038
+%else
+%define BLIT_POSITION 0x9030
+%endif
+%else
+%define BLIT_LINK 0x01000000
+%define BLIT_POSITION 0x9030
+%endif
+
 %ifdef TEST_DRAW_565
 graphics_stage:
 %ifdef TEST_CPU_UPLOAD
@@ -1259,15 +1380,27 @@ graphics_stage:
     mov dword [fs:edi+0xdc], 0x80001473
     mov dword [fs:edi+0x18], 0x9011
     mov dword [fs:edi+0x1c], 0x8001147e
+%ifdef TEST_NV10_SOLID_RECT
+    mov dword [fs:edi+0x4770], 0x62
+%else
     mov dword [fs:edi+0x4770], 0x42
+%endif
     mov dword [fs:edi+0x4730], 0x303d
     mov dword [fs:edi+0x4734], 0xfff
     mov dword [fs:edi+0x4738], 3
 %ifdef TEST_CPU_UPLOAD
+%ifdef TEST_NV10_UPLOAD
+    mov dword [fs:edi+0x47e0], 0x00008061
+%else
     mov dword [fs:edi+0x47e0], 0x01008061
+%endif
     mov dword [fs:edi+0x47e4], 0x0a00
 %elifdef TEST_INDEXED_UPLOAD
+%ifdef TEST_NV10
+    mov dword [fs:edi+0x47e0], 0x00008064
+%else
     mov dword [fs:edi+0x47e0], 0x01008060
+%endif
     mov dword [fs:edi+0x47e4], 0x0e00
     mov dword [fs:edi+0x47e8], 0x1473
     mov dword [fs:edx+0x100], 0x00ff0000
@@ -1280,9 +1413,9 @@ graphics_stage:
 %endif
 %elifdef TEST_BLIT
 %ifdef TEST_BLIT_Y16
-    mov dword [fs:edi+0x47e0], 0x0101a05f
+    mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0001a05f)
 %else
-    mov dword [fs:edi+0x47e0], 0x0100a05f
+    mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0000a05f)
 %endif
 %elifdef TEST_DRAW_RECT
     mov dword [fs:edi+0x47e0], 0x0101805e
@@ -1290,7 +1423,11 @@ graphics_stage:
     mov dword [fs:edi+0x47e0], 0x0100804a
     mov dword [fs:edi+0x47e4], 0x0e01
 %else
+%ifdef TEST_NV10_SOLID_RECT
+    mov dword [fs:edi+0x47e0], 0x0000804a
+%else
     mov dword [fs:edi+0x47e0], 0x0100804a
+%endif
     mov dword [fs:edi+0x47e4], 0x0c01
 %endif
 
@@ -1326,35 +1463,62 @@ graphics_stage:
 %else
     mov dword [0x9018], 4
 %endif
+%ifdef TEST_NV10_SOLID_RECT
+    mov dword [0x901c], 0x00400040
+    mov dword [fs:edx+0x80], 0xa5a5a5a5
+    mov dword [fs:edx+0x84], 0xa5a5a5a5
+%else
     mov dword [0x901c], 0x00200020
+%endif
     mov dword [0x9020], 0
     mov dword [0x9024], 0
     mov dword [0x9028], 0x00048000
     mov dword [0x902c], 0x9011
-%ifdef TEST_CPU_UPLOAD
-    mov dword [0x9030], 0x000c8304
-    mov dword [0x9034], 0x00010001
-    mov dword [0x9038], 0x00020002
-    mov dword [0x903c], 0x00020002
-    mov dword [0x9040], 0x00088400
-    mov dword [0x9044], 0x23451234
-    mov dword [0x9048], 0x45673456
+%ifdef TEST_NV10_SOLID_RECT
+    mov dword [0x9030], 0x00048198
+    mov dword [0x9034], 0x900a
+    mov dword [0x9038], 0x000c83fc
+    mov dword [0x903c], 0x1234
+    mov dword [0x9040], 0x00010001
+    mov dword [0x9044], 0x00020001
+%elifdef TEST_CPU_UPLOAD
+%ifdef TEST_NV10_UPLOAD
+%define UPLOAD_START 0x9038
+    mov dword [0x9030], 0x0004819c
+    mov dword [0x9034], 0x900a
+%else
+%define UPLOAD_START 0x9030
+%endif
+    mov dword [UPLOAD_START + 0], 0x000c8304
+    mov dword [UPLOAD_START + 4], 0x00010001
+    mov dword [UPLOAD_START + 8], 0x00020002
+    mov dword [UPLOAD_START + 12], 0x00020002
+    mov dword [UPLOAD_START + 16], 0x00088400
+    mov dword [UPLOAD_START + 20], 0x23451234
+    mov dword [UPLOAD_START + 24], 0x45673456
 %elifdef TEST_INDEXED_UPLOAD
-    mov dword [0x9030], 0x001483ec
-    mov dword [0x9038], 0x100
-    mov dword [0x903c], 0x00010001
-    mov dword [0x9048], 0x00048400
+%ifdef TEST_NV10_UPLOAD
+%define UPLOAD_START 0x9038
+    mov dword [0x9030], 0x000481a0
+    mov dword [0x9034], 0x900a
+%else
+%define UPLOAD_START 0x9030
+%endif
+    mov dword [UPLOAD_START + 0], 0x001483ec
+    mov dword [UPLOAD_START + 8], 0x100
+    mov dword [UPLOAD_START + 12], 0x00010001
+    mov dword [UPLOAD_START + 24], 0x00048400
 %ifdef TEST_INDEX4
     checkpoint 'n'
-    mov dword [0x9034], 1
-    mov dword [0x9040], 0x00010008
-    mov dword [0x9044], 0x00010008
-    mov dword [0x904c], 0x10321032
+    mov dword [UPLOAD_START + 4], 1
+    mov dword [UPLOAD_START + 16], 0x00010008
+    mov dword [UPLOAD_START + 20], 0x00010008
+    mov dword [UPLOAD_START + 28], 0x10321032
 %else
-    mov dword [0x9034], 0
-    mov dword [0x9040], 0x00010004
-    mov dword [0x9044], 0x00010004
-    mov dword [0x904c], 0x00010203
+    mov dword [UPLOAD_START + 4], 0
+    mov dword [UPLOAD_START + 16], 0x00010004
+    mov dword [UPLOAD_START + 20], 0x00010004
+    mov dword [UPLOAD_START + 28], 0x00010203
 %endif
 %elifdef TEST_CLIPPED_RECT
     mov dword [0x9030], 0x001485f4
@@ -1385,10 +1549,14 @@ graphics_stage:
     mov dword [0x9050], 0x00048c00
     mov dword [0x9054], 0x80
 %elifdef TEST_BLIT
-    mov dword [0x9030], 0x000c8300
-    mov dword [0x9034], 0
-    mov dword [0x9038], 0x00010001
-    mov dword [0x903c], 0x00020003
+%ifdef TEST_NV10
+    mov dword [0x9030], 0x0004819c
+    mov dword [0x9034], 0x900a
+%endif
+    mov dword [BLIT_POSITION], 0x000c8300
+    mov dword [BLIT_POSITION + 4], 0
+    mov dword [BLIT_POSITION + 8], 0x00010001
+    mov dword [BLIT_POSITION + 12], 0x00020003
 %elifdef TEST_DRAW_RECT
     mov dword [0x9030], 0x00088300
 %ifdef TEST_FILL_Y32
@@ -1437,7 +1605,11 @@ graphics_stage:
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x400144], 0x10010000
+%else
     mov dword [fs:esi+0x400170], 0x10010000
+%endif
     mov [fs:esi+0x400720], eax
 %ifdef TEST_PATTERN_FILL
     mov dword [fs:esi+0x400604], 0xf0
@@ -1467,7 +1639,7 @@ graphics_stage:
     mov dword [fs:esi+0x400604], 0xcc
 %endif
 %ifdef TEST_CPU_UPLOAD
-    submit_dma 76
+    submit_dma UPLOAD_START + 28 - 0x9000
 %ifdef TEST_CPU_UPLOAD_ROP
     cmp dword [fs:edx+0x20], 0x0024a5a5
     jne fail
@@ -1488,7 +1660,7 @@ graphics_stage:
     jne fail
 %endif
 %elifdef TEST_INDEXED_UPLOAD
-    submit_dma 80
+    submit_dma UPLOAD_START + 32 - 0x9000
     cmp dword [fs:edx+0x20], 0xffffa5a5
     jne fail
     cmp dword [fs:edx+0x24], 0x07e0001f
@@ -1539,7 +1711,7 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
 %elifdef TEST_BLIT
-    submit_dma 64
+    submit_dma BLIT_POSITION + 16 - 0x9000
 %ifdef TEST_BLIT_XOR
     cmp dword [fs:edx+0x20], 0x00070005
     jne fail
@@ -1622,6 +1794,18 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0
     jne fail
     cmp dword [fs:edx+0x48], 0
+    jne fail
+%elifdef TEST_NV10_SOLID_RECT
+    submit_dma 72
+    cmp dword [fs:esi+0x7147e0], 0x0200804a
+    jne fail
+    cmp dword [fs:edx+0x40], 0x1234a5a5
+    jne fail
+    cmp dword [fs:edx+0x44], 0xa5a51234
+    jne fail
+    cmp dword [fs:edx+0x80], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x84], 0xa5a5a5a5
     jne fail
 %else
     submit_dma 64
@@ -1758,22 +1942,81 @@ graphics_stage:
     checkpoint '5'
 %elifdef TEST_SWIZZLED_UPLOAD
     checkpoint '8'
+%elifdef TEST_IMAGE_CONTEXT
+%ifdef TEST_IMAGE_OPERATION
+    checkpoint '('
+%elif TEST_IMAGE_CONTEXT == 0x66
+    checkpoint '<'
+%else
+    checkpoint '/'
+%endif
+%elifdef TEST_TFC_UPLOAD
+%ifdef TEST_TFC_LINEAR
+    checkpoint ','
+%elifdef TEST_TFC_Y8
+    checkpoint '#'
+%else
+    checkpoint ')'
+%endif
+%elifdef TEST_CELSIUS_SETUP
+%ifdef TEST_CELSIUS_LIGHT
+    checkpoint '$'
+%elifdef TEST_CELSIUS_ARRAY
+    checkpoint '?'
+%elifdef TEST_CELSIUS_COMBINER
+    checkpoint '_'
+%else
+    checkpoint ':'
+%endif
 %elifdef TEST_OBJECT_NOTIFY
 %if TEST_OBJECT_NOTIFY == 0x42
     checkpoint 'u'
+%elif TEST_OBJECT_NOTIFY == 0x7b
+    checkpoint '>'
+%elif TEST_OBJECT_NOTIFY == 0x89
+    checkpoint '~'
 %else
     checkpoint '1'
 %endif
 %else
     checkpoint 'w'
 %endif
+%ifdef TEST_NV10
+%ifdef TEST_TEXTURED_TRIANGLE
+%define PIO_CHANNEL 31
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_DVD_DMA
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_IMAGE_CONTEXT
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_CELSIUS_SETUP
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_TFC_UPLOAD
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_OBJECT_NOTIFY
+%if TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
+%define PIO_NV10_CONTEXT 1
+%endif
+%endif
+%endif
+%ifndef PIO_CHANNEL
+%define PIO_CHANNEL 2
+%endif
+%define PIO_SUBCHANNEL (0x804000 + (PIO_CHANNEL << 16))
+%define PIO_RAMHT(slot) (0x710000 + (((slot) ^ ((PIO_CHANNEL & 15) << 7) ^ (2 << 7)) << 3))
+%define PIO_CONTEXT_ID (0x80000000 | (PIO_CHANNEL << 24))
+
     call flat_pci_bars
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x2214], 0x140
-    mov dword [fs:esi+0x7119b0], 0x1234
-    mov dword [fs:esi+0x7119b4], 0x8201147c
+    mov dword [fs:esi+PIO_RAMHT(0x336)], 0x1234
+    mov dword [fs:esi+PIO_RAMHT(0x336) + 4], (PIO_CONTEXT_ID | 0x1147c)
 %ifdef TEST_DVD_DMA
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x7147c0], 0x88
+%else
     mov dword [fs:esi+0x7147c0], 0x38
+%endif
     mov dword [fs:esi+0x7119b8], 0x1235
     mov dword [fs:esi+0x7119bc], 0x82001463
     mov dword [fs:esi+0x7119a0], 0x1236
@@ -1810,10 +2053,10 @@ graphics_stage:
     mov dword [fs:esi+0x7147c0], 0x52
 %elifdef TEST_TEXTURED_TRIANGLE
     mov dword [fs:esi+0x7147c0], 0x53
-    mov dword [fs:esi+0x7119b8], 0x1235
-    mov dword [fs:esi+0x7119bc], 0x82001463
-    mov dword [fs:esi+0x7119a0], 0x1236
-    mov dword [fs:esi+0x7119a4], 0x82011464
+    mov dword [fs:esi+PIO_RAMHT(0x337)], 0x1235
+    mov dword [fs:esi+PIO_RAMHT(0x337) + 4], (PIO_CONTEXT_ID | 0x01463)
+    mov dword [fs:esi+PIO_RAMHT(0x334)], 0x1236
+    mov dword [fs:esi+PIO_RAMHT(0x334) + 4], (PIO_CONTEXT_ID | 0x11464)
     mov dword [fs:esi+0x714630], 0x303d
     mov dword [fs:esi+0x714634], 0xffff
     mov dword [fs:esi+0x714638], 3
@@ -1873,6 +2116,38 @@ graphics_stage:
     mov dword [fs:esi+0x714630], 0x303d
     mov dword [fs:esi+0x714634], 0x7fff
     mov dword [fs:esi+0x714638], 0x2003
+%elifdef TEST_TFC_UPLOAD
+%ifdef TEST_TFC_LINEAR
+    mov dword [fs:esi+0x7147c0], 0x62
+%else
+    mov dword [fs:esi+0x7147c0], 0x52
+%endif
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82011464
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0x3fff
+    mov dword [fs:esi+0x714638], 3
+    mov dword [fs:esi+0x714640], 0x7b
+    mov dword [fs:edi+0x100], 0xa5a5a5a5
+    mov dword [fs:edi+0x104], 0xa5a5a5a5
+    mov dword [fs:edi+0x108], 0xa5a5a5a5
+%elifdef TEST_CELSIUS_SETUP
+    mov dword [fs:esi+0x7147c0], 0x56
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x714630], 0x303d
+    mov dword [fs:esi+0x714634], 0x3fff
+    mov dword [fs:esi+0x714638], 0x2003
+%elifdef TEST_IMAGE_CONTEXT
+    mov dword [fs:esi+0x7147c0], TEST_IMAGE_CONTEXT
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001463
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001464
+    mov dword [fs:esi+0x714630], 0x44
+    mov dword [fs:esi+0x714640], 0x30
 %elifdef TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x7147c0], TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x7119b8], 0x1235
@@ -1883,11 +2158,20 @@ graphics_stage:
 %endif
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x2504], 3
+%ifdef PIO_NV10_CONTEXT
+    mov dword [fs:esi+0x3204], PIO_CHANNEL
+%else
     mov dword [fs:esi+0x3204], 15
+%endif
     mov dword [fs:esi+0x3200], 1
     mov dword [fs:esi+0x2500], 1
+%ifdef PIO_NV10_CONTEXT
+    mov dword [fs:esi+0x400144], 0x10010000
+    mov dword [fs:esi+0x400148], PIO_CHANNEL << 24
+%else
     mov dword [fs:esi+0x400170], 0x10010000
-    mov dword [fs:esi+0x400174], 0x02000000
+    mov dword [fs:esi+0x400174], PIO_CHANNEL << 24
+%endif
     mov dword [fs:esi+0x400720], 1
 %ifdef TEST_DVD_DMA
     mov dword [fs:esi+0x3250], 1
@@ -1896,10 +2180,17 @@ graphics_stage:
     mov dword [fs:esi+0x824184], 0x1236
     mov dword [fs:esi+0x824188], 0x1237
     mov dword [fs:esi+0x82418c], 0x1238
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400150], 0x14630000
+    jne fail
+    cmp dword [fs:esi+0x400154], 0x14641465
+    jne fail
+%else
     cmp dword [fs:esi+0x400164], 0x14630000
     jne fail
     cmp dword [fs:esi+0x400168], 0x14641465
     jne fail
+%endif
     cmp dword [fs:esi+0x400668], 0x2000
     jne fail
     cmp dword [fs:esi+0x400694], 0xfff
@@ -1939,40 +2230,40 @@ graphics_stage:
     jne fail
 %elifdef TEST_TEXTURED_TRIANGLE
     mov dword [fs:esi+0x3250], 1
-    mov dword [fs:esi+0x824000], 0x1234
-    mov dword [fs:esi+0x824184], 0x1235
-    mov dword [fs:esi+0x824300], 0x103
-    mov dword [fs:esi+0x824304], 0x00040004
-    mov dword [fs:esi+0x824308], 0x00200020
-    mov dword [fs:esi+0x82430c], 0
-    mov dword [fs:esi+0x824000], 0x1236
-    mov dword [fs:esi+0x824184], 0x1235
-    mov dword [fs:esi+0x82418c], 0x1234
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x000)], 0x1234
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x184)], 0x1235
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x300)], 0x103
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x304)], 0x00040004
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x308)], 0x00200020
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x30c)], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x000)], 0x1236
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x184)], 0x1235
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x18c)], 0x1234
 %ifdef TEST_MULTITEX_TRIANGLE
-    mov dword [fs:esi+0x824308], 0x1000
-    mov dword [fs:esi+0x82430c], 0x1100
-    mov dword [fs:esi+0x824310], 0x111215a1
-    mov dword [fs:esi+0x824314], 0x111115a1
-    mov dword [fs:esi+0x824318], 0x11000000
-    mov dword [fs:esi+0x82431c], 0x11000000
-    mov dword [fs:esi+0x824320], 0x2404050c
-    mov dword [fs:esi+0x824324], 0x2404140c
-    mov dword [fs:esi+0x82432c], 0x24040510
-    mov dword [fs:esi+0x824330], 0x24041810
-    mov dword [fs:esi+0x824338], 0x02000180
-    mov dword [fs:esi+0x82433c], 0x7c182000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x308)], 0x1000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x30c)], 0x1100
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x310)], 0x111215a1
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x314)], 0x111115a1
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x318)], 0x11000000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x31c)], 0x11000000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x320)], 0x2404050c
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x324)], 0x2404140c
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x32c)], 0x24040510
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x330)], 0x24041810
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x338)], 0x02000180
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x33c)], 0x7c182000
     %define VERTEX_STRIDE 40
-    %define DRAW_METHOD 0x824540
+    %define DRAW_METHOD (PIO_SUBCHANNEL + 0x540)
 %else
-    mov dword [fs:esi+0x824300], 0
-    mov dword [fs:esi+0x824304], 0x1000
-    mov dword [fs:esi+0x824308], 0x111215a1
-    mov dword [fs:esi+0x82430c], 0x11000000
-    mov dword [fs:esi+0x824310], 0x02000187
-    mov dword [fs:esi+0x824314], 0x40182000
-    mov dword [fs:esi+0x824318], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x300)], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x304)], 0x1000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x308)], 0x111215a1
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x30c)], 0x11000000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x310)], 0x02000187
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x314)], 0x40182000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x318)], 0
     %define VERTEX_STRIDE 32
-    %define DRAW_METHOD 0x824600
+    %define DRAW_METHOD (PIO_SUBCHANNEL + 0x600)
 %endif
 %assign vertex 0
 %rep 3
@@ -1983,17 +2274,17 @@ graphics_stage:
 %elif vertex == 2
 %assign sy 0x40800000
 %endif
-    mov dword [fs:esi+0x824400+vertex*VERTEX_STRIDE], sx
-    mov dword [fs:esi+0x824404+vertex*VERTEX_STRIDE], sy
-    mov dword [fs:esi+0x824408+vertex*VERTEX_STRIDE], 0
-    mov dword [fs:esi+0x82440c+vertex*VERTEX_STRIDE], 0x3f800000
-    mov dword [fs:esi+0x824410+vertex*VERTEX_STRIDE], 0xffffffff
-    mov dword [fs:esi+0x824414+vertex*VERTEX_STRIDE], 0
-    mov dword [fs:esi+0x824418+vertex*VERTEX_STRIDE], 0x3f000000
-    mov dword [fs:esi+0x82441c+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x400)+vertex*VERTEX_STRIDE], sx
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x404)+vertex*VERTEX_STRIDE], sy
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x408)+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x40c)+vertex*VERTEX_STRIDE], 0x3f800000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x410)+vertex*VERTEX_STRIDE], 0xffffffff
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x414)+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x418)+vertex*VERTEX_STRIDE], 0x3f000000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x41c)+vertex*VERTEX_STRIDE], 0
 %ifdef TEST_MULTITEX_TRIANGLE
-    mov dword [fs:esi+0x824420+vertex*VERTEX_STRIDE], 0x3f000000
-    mov dword [fs:esi+0x824424+vertex*VERTEX_STRIDE], 0
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x420)+vertex*VERTEX_STRIDE], 0x3f000000
+    mov dword [fs:esi+(PIO_SUBCHANNEL + 0x424)+vertex*VERTEX_STRIDE], 0
 %endif
 %assign vertex vertex+1
 %endrep
@@ -2107,11 +2398,186 @@ graphics_stage:
     jne fail
     cmp dword [fs:edi+0x110], 0xa5a5a5a5
     jne fail
+%elifdef TEST_TFC_UPLOAD
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824184], 0x1235
+%ifdef TEST_TFC_LINEAR
+    mov dword [fs:esi+0x824188], 0x1235
+    mov dword [fs:esi+0x824300], 1
+    mov dword [fs:esi+0x824304], 0x00400040
+    mov dword [fs:esi+0x82430c], 0x100
+%else
+%ifdef TEST_TFC_Y8
+    mov dword [fs:esi+0x824300], 0x01020001
+%else
+    mov dword [fs:esi+0x824300], 0x01020004
+%endif
+    mov dword [fs:esi+0x824304], 0x100
+%endif
+    mov dword [fs:esi+0x824000], 0x1236
+    mov dword [fs:esi+0x824184], 0x1234
+    mov dword [fs:esi+0x824300], 1
+    mov dword [fs:esi+0x824304], 0
+    mov dword [fs:esi+0x824308], 0x00010004
+    mov dword [fs:esi+0x82430c], 0x00020001
+    mov dword [fs:esi+0x824310], 0x00010000
+    mov dword [fs:esi+0x824400], 0x22221111
+    cmp dword [fs:edi+0x100], 0xa5a5a5a5
+    jne fail
+    mov dword [fs:esi+0x824404], 0x44443333
+%ifdef TEST_TFC_LINEAR
+    cmp dword [fs:edi+0x100], 0xa53322a5
+    jne fail
+    cmp dword [fs:edi+0x104], 0xa5a5a5a5
+    jne fail
+%elifdef TEST_TFC_Y8
+    cmp dword [fs:edi+0x100], 0xa5a522a5
+    jne fail
+    cmp dword [fs:edi+0x104], 0xa5a5a533
+    jne fail
+%else
+    cmp dword [fs:edi+0x100], 0x2222a5a5
+    jne fail
+    cmp dword [fs:edi+0x104], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edi+0x108], 0xa5a53333
+    jne fail
+%endif
+%elifdef TEST_CELSIUS_SETUP
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824180], 0x1235
+    mov dword [fs:esi+0x824184], 0x1235
+    mov dword [fs:esi+0x824188], 0x1235
+    mov dword [fs:esi+0x82418c], 0x1235
+    mov dword [fs:esi+0x824190], 0x1235
+    mov dword [fs:esi+0x824194], 0x1235
+    mov dword [fs:esi+0x824198], 0x1235
+    mov dword [fs:esi+0x824208], 0x113
+    mov dword [fs:esi+0x82420c], 0x00800040
+    mov dword [fs:esi+0x824210], 0x100
+    mov dword [fs:esi+0x824214], 0x200
+    cmp dword [fs:esi+0x400150], 0x14630000
+    jne fail
+    cmp dword [fs:esi+0x400154], 0x14631463
+    jne fail
+    cmp dword [fs:esi+0x400724], 0x500
+    jne fail
+    cmp dword [fs:esi+0x400678], 0x40
+    jne fail
+    cmp dword [fs:esi+0x40067c], 0x80
+    jne fail
+    cmp dword [fs:esi+0x400648], 0x100
+    jne fail
+    cmp dword [fs:esi+0x40064c], 0x200
+    jne fail
+%ifdef TEST_CELSIUS_TRANSFORM
+    mov dword [fs:edi+0x2100], 0x55555555
+    mov dword [fs:edi+0x2184], 0x55555555
+    mov dword [fs:edi+0x2188], 0x55555555
+    mov word [fs:edi+0x2204], 0x5555
+    mov dword [fs:esi+0x824200], 0x00080000
+    mov dword [fs:esi+0x824204], 0x00080000
+    mov dword [fs:esi+0x824358], 0x00010101
+    mov dword [fs:esi+0x8243e8], 0
+    mov dword [fs:esi+0x824500], 0x40000000
+    mov dword [fs:esi+0x824514], 0x40000000
+    mov dword [fs:esi+0x824528], 0x3f800000
+    mov dword [fs:esi+0x82453c], 0x3f800000
+    mov dword [fs:esi+0x8246e8], 0x40000000
+    mov dword [fs:esi+0x8246ec], 0x40000000
+    mov dword [fs:esi+0x824c6c], 0xff00ff00
+%ifdef TEST_CELSIUS_LIGHT
+%define CELSIUS_COLOR 0xf800
+    mov dword [fs:esi+0x824314], 1
+    mov dword [fs:esi+0x824400], 0x3f800000
+    mov dword [fs:esi+0x8243bc], 1
+    mov dword [fs:esi+0x8243b4], 0x3f800000
+    mov dword [fs:esi+0x8244a0], 0x3f800000
+    mov dword [fs:esi+0x82480c], 0x3f800000
+    mov dword [fs:esi+0x82483c], 0x3f800000
+    mov dword [fs:esi+0x824c30], 0x3f800000
+%elifdef TEST_CELSIUS_COMBINER
+%define CELSIUS_COLOR 0xf800
+    mov dword [fs:edi+0x2900], 0x001ff800
+    mov dword [fs:edi+0x2904], 0xffff07e0
+    mov dword [fs:esi+0x824218], 0x900
+    mov dword [fs:esi+0x824220], 0x11110281
+    mov dword [fs:esi+0x824228], 0x40000000
+    mov dword [fs:esi+0x824248], 0x11000000
+    mov dword [fs:esi+0x824268], 0x08010000
+    mov dword [fs:esi+0x824270], 0xffffffff
+    mov dword [fs:esi+0x824280], 0x000000c0
+    mov dword [fs:esi+0x824284], 0x10000000
+    mov dword [fs:esi+0x824288], 0x0000000c
+    mov dword [fs:esi+0x82428c], 0x00001800
+    mov dword [fs:esi+0x824c90], 0x3e800000
+    mov dword [fs:esi+0x824c94], 0x3e800000
+%else
+%define CELSIUS_COLOR 0x07e0
+%endif
+%ifdef TEST_CELSIUS_ARRAY
+    mov dword [fs:edi+0x2800], 0
+    mov dword [fs:edi+0x2804], 0
+    mov dword [fs:edi+0x2808], 0
+    mov dword [fs:edi+0x280c], 0x40000000
+    mov dword [fs:edi+0x2810], 0
+    mov dword [fs:edi+0x2814], 0
+    mov dword [fs:edi+0x2818], 0
+    mov dword [fs:edi+0x281c], 0x40000000
+    mov dword [fs:edi+0x2820], 0
+    mov dword [fs:esi+0x824d00], 0x800
+    mov dword [fs:esi+0x824d04], 0x0c32
+    mov dword [fs:esi+0x8253fc], 5
+    mov dword [fs:esi+0x825400], 0x02000000
+    mov dword [fs:esi+0x8253fc], 0
+%else
+    mov dword [fs:esi+0x824dfc], 5
+    mov dword [fs:esi+0x824c00], 0
+    mov dword [fs:esi+0x824c04], 0
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x824c00], 0x40000000
+    mov dword [fs:esi+0x824c04], 0
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x824c00], 0
+    mov dword [fs:esi+0x824c04], 0x40000000
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x824dfc], 0
+%endif
+    cmp dword [fs:edi+0x2100], 0x55555555
+    jne fail
+    cmp word [fs:edi+0x2184], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2188], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2204], CELSIUS_COLOR
+    jne fail
+%endif
+%elifdef TEST_IMAGE_CONTEXT
+    mov dword [fs:esi+0x3250], 1
+    mov dword [fs:esi+0x824000], 0x1234
+%ifdef TEST_IMAGE_OPERATION
+    mov dword [fs:esi+0x824304], 1
+    cmp dword [fs:esi+0x7147c0], 0x00008089
+    jne fail
+%else
+    mov dword [fs:esi+0x824188], 0x1235
+    cmp dword [fs:esi+0x7147c0], (0x08000000 | TEST_IMAGE_CONTEXT)
+    jne fail
+    mov dword [fs:esi+0x824188], 0x1236
+    cmp dword [fs:esi+0x7147c0], TEST_IMAGE_CONTEXT
+    jne fail
+%endif
 %elifdef TEST_OBJECT_NOTIFY
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
     mov dword [fs:esi+0x824180], 0x1235
+%ifdef PIO_NV10_CONTEXT
+    cmp dword [fs:esi+0x400150], 0x14630000
+%else
     cmp dword [fs:esi+0x400164], 0x14630000
+%endif
     jne fail
 %else
     cmp word [fs:esi+0x82e010], 20
