@@ -2758,7 +2758,11 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         nv10_raster_batch_flush(d->raster_batch);
         const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
         const int bind = method == 0;
-        const int gpu_safe = bind || gpu_fill || bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
+        // Notify arms a later write. Nop only publishes VRAM when it retires that notification.
+        const int idle_notify = method == 0x104 || (method == 0x100 && !(graph->notify & 0x10000));
+        const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
+        const int gpu_safe = bind || idle_notify || clip_state || gpu_fill || bound_class == 0x42 ||
+                             bound_class == 0x62 || bound_class == 0x5f;
         if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
