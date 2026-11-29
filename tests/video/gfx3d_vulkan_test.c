@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <86box/gfx3d.h>
+#include "gfx3d_vk.h"
 
 #define WIDTH  96
 #define HEIGHT 80
@@ -239,6 +240,34 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+/* A read-back buffer takes cached memory where the device has some: the CPU reads it pixel by pixel. */
+static void
+test_readback_is_cached(void)
+{
+    const VkMemoryPropertyFlags cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    VkPhysicalDeviceFeatures    features;
+    gfx3d_vk_t                  vk;
+    gfx3d_vk_buffer_t           b;
+    int                         has_cached = 0;
+
+    memset(&features, 0, sizeof(features));
+    if (!gfx3d_vk_open(&vk, &features))
+        return;
+    for (uint32_t i = 0; i < vk.memory.memoryTypeCount; i++)
+        has_cached = has_cached || ((vk.memory.memoryTypes[i].propertyFlags & cached) == cached);
+    if (!gfx3d_vk_buffer(&vk, &b, 4096, VK_BUFFER_USAGE_TRANSFER_DST_BIT, GFX3D_VK_READBACK)) {
+        fprintf(stderr, "read-back buffer: not made\n");
+        failures++;
+    } else {
+        if (has_cached && !(b.flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+            fprintf(stderr, "read-back buffer: uncached memory\n");
+            failures++;
+        }
+        gfx3d_vk_buffer_free(&vk, &b);
+    }
+    gfx3d_vk_close(&vk);
+}
+
 int
 main(void)
 {
@@ -251,6 +280,7 @@ main(void)
         gfx3d_renderer_close(gpu);
         return 0;
     }
+    test_readback_is_cached();
 
     for (int f = 0; f < 2; f++) {
         const gfx3d_format_t format = f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;

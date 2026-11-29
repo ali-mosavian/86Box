@@ -161,6 +161,7 @@ if(BUILD_TESTING)
         target_compile_definitions(gfx3d_vulkan_tests PRIVATE USE_GFX3D_VULKAN)
         target_include_directories(gfx3d_vulkan_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_SOURCE_DIR}/src/video/gfx3d
             ${PROJECT_BINARY_DIR}/src/include
             ${GFX3D_VULKAN_INCLUDE_DIR}
         )
