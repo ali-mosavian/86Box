@@ -144,6 +144,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_TILED_BLIT
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_CELSIUS_SOFTWARE
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_RESET
@@ -1472,25 +1474,42 @@ graphics_stage:
 
 %ifdef TEST_GRAPH_SOFTWARE
 graphics_stage:
+%ifdef TEST_CELSIUS_SOFTWARE
+    checkpoint '"', 'W'
+%else
     checkpoint 'S'
+%endif
     call flat_pci_bars
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x710010], 0x9010
     mov dword [fs:esi+0x710014], 0x8001147d
     mov dword [fs:esi+0x7100f8], 0x900d
     mov dword [fs:esi+0x7100fc], 0x8001147a
+%ifdef TEST_CELSIUS_SOFTWARE
+    mov dword [fs:esi+0x7147d0], 0x56
+%else
     mov dword [fs:esi+0x7147d0], 0x5f
+%endif
     mov dword [fs:esi+0x7147a0], 0x19
     mov dword [0x9000], 0x0004a000
     mov dword [0x9004], 0x9010
+%ifdef TEST_CELSIUS_SOFTWARE
+    mov dword [0x9008], 0x0004a72c
+    mov dword [0x900c], 0x3f800000
+%else
     mov dword [0x9008], 0x0004a188
     mov dword [0x900c], 0x900d
+%endif
     mov dword [0x9010], 0x0004a100
     mov dword [0x9014], 0
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x200], 0x1100
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x400144], 0x10010000
+%else
     mov dword [fs:esi+0x400170], 0x10010000
+%endif
     mov [fs:esi+0x400720], eax
     mov [fs:esi+0x400140], eax
     submit_dma 24
@@ -1500,11 +1519,19 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
+%ifdef TEST_CELSIUS_SOFTWARE
+    cmp dword [fs:esi+0x400704], 0x5072c
+    jne fail
+    cmp dword [fs:esi+0x400708], 0x3f800000
+    jne fail
+    cmp dword [fs:esi+0x400158], 0x147d
+%else
     cmp dword [fs:esi+0x400704], 0xa188
     jne fail
     cmp dword [fs:esi+0x400708], 0x147a
     jne fail
     cmp dword [fs:esi+0x40016c], 0x147d
+%endif
     jne fail
     cmp word [fs:edi+0x70], 8
     jne fail

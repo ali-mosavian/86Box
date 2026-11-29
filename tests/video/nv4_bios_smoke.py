@@ -53,6 +53,7 @@ STAGES = {
     '"U': "NV10 framebuffer aperture translates tiled reads and writes",
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
+    '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
@@ -275,6 +276,7 @@ def main():
     probes.add_argument("--tiled-scanout", action="store_true", help="Check NV10 scanout through tiled VRAM")
     probes.add_argument("--tiled-blit", action="store_true", help="Blit across a tiled NV10 memory block boundary")
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
+    probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
     probes.add_argument("--pgraph-tile", action="store_true", help="Check the NV10 PGRAPH tile registers")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
@@ -298,7 +300,7 @@ def main():
         args.celsius_tiled,
     ))
     nv10_class_probe = any((
-        args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
+        args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
@@ -415,8 +417,10 @@ def main():
             defines = [f"-DTEST_2D_SETUP={SETUP_CLASSES[args.setup_2d]}"]
         elif args.gdi_setup:
             defines = ["-DTEST_GDI_SETUP=1"]
-        elif args.graph_software:
+        elif args.graph_software or args.celsius_software:
             defines = ["-DTEST_GRAPH_SOFTWARE=1"]
+            if args.celsius_software:
+                defines.append("-DTEST_CELSIUS_SOFTWARE=1")
         elif (args.pio or args.fifo_reset or args.dvd_dma or args.surface3d_dma or args.surface3d_format or
               args.surface2d_notify or args.textured_dma or args.swizzled_dma or args.blit_notify or
               args.surface3d_geometry or args.surface3d_clip or args.swizzled_format or
@@ -753,6 +757,8 @@ fdd_02_type = none
             print("PASS: NV10 class 5D installs its clip, surface, pixel format and operation in hardware")
         elif args.draw_solid_triangle:
             print("PASS: NV10 class 5D draws a solid triangle with integer top-left coverage")
+        elif args.celsius_software:
+            print("PASS: Celsius reports the transform method and payload, and resumes after the driver acknowledges it")
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:

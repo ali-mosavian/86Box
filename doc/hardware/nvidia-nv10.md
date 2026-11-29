@@ -297,8 +297,21 @@ handle at `019Ch`, and dither, operation and color format at
 `--native-ifc` and `--cpu-upload` check notifier binding and
 the output of a two-row upload, including untouched padding.
 
+When it first creates a class `56h` Direct3D device, 45.23 submits
+`072Ch`–`0734h` with the words `0, 0, 3F800000h`. NVCORE lists
+these methods in its software method tables. On NV10 the interrupt
+handler writes the payloads to PIPE DATA at `400F54h` after selecting
+`6A80h`, `6A84h` and `6A88h` at `400F50h`. That is lighting
+context slot `28h`, which supplies the distant eye vector during
+lighting and can also contribute a fog bias. The driver retires all
+three traps and then sends the fog plane at `068Ch`.
+`--celsius-software` checks the PGRAPH trap address, payload,
+interrupt acknowledgment, and continuation of the FIFO.
+
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 [Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)
+[Envytools PIPE access on hardware](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+[Envytools Celsius transform and lighting](https://github.com/envytools/envytools/blob/f102b823/nvhw/pgraph_celsius_xfrm.c)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose
 INF matches `0100` and `0101`. Neither 77.72 nor 81.98 matches them.

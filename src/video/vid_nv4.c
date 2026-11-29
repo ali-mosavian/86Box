@@ -2635,12 +2635,14 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
-nv4_graph_is_software_method(unsigned class_id, unsigned method)
+nv4_graph_is_software_method(const nv4_t *d, unsigned class_id, unsigned method)
 {
-    // On NV4, the driver's PGRAPH ISR applies these object patches and clip methods.
+    // PGRAPH forwards these methods to the driver's interrupt handler.
     switch (class_id) {
         case 0x53:
             return method == 0x2f8 || method == 0x2fc;
+        case 0x56:
+            return d->board->chipset >= 0x10 && method >= 0x72c && method <= 0x734;
         case 0x4a:
             return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
         case 0x5c:
@@ -2785,7 +2787,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (nv10 && solid_shape && method == 0x198 &&
                    nv10_graph_bind_surface2d(d, subchannel, class_id, data)) {
             // NV10 patches the linear target for these solid shapes.
-        } else if (nv4_graph_is_software_method(class_id, method)) {
+        } else if (nv4_graph_is_software_method(d, class_id, method)) {
             graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
             graph->trap_data = data;
             graph->status = NV4_PGRAPH_PROTECTION_FAULT;
