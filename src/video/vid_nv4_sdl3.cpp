@@ -1,0 +1,170 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "vid_nv4_sdl3.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+extern "C" {
+#include <86box/86box.h>
+#include <86box/gfx3d.h>
+}
+
+namespace
+{
+bool
+translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
+{
+    if (source.levels > GFX3D_MAX_LEVELS || source.memory || source.morton_order ||
+        source.compact_morton || source.color_key || source.texel_offset)
+        return false;
+
+    static_assert(Gfx3D::Texture::MaxLevels == GFX3D_MAX_LEVELS);
+    target.format = static_cast<gfx3d_format_t>(source.format);
+    target.log2_width = source.log2_width;
+    target.log2_height = source.log2_height;
+    target.clamp_width = source.clamp_width;
+    target.clamp_height = source.clamp_height;
+    target.levels = source.levels;
+    std::copy_n(source.level_offset, source.levels, target.level_offset);
+    std::copy_n(source.level_pitch, source.levels, target.level_pitch);
+    target.palette = source.palette;
+    target.wrap_s = static_cast<gfx3d_wrap_t>(source.wrap_s);
+    target.wrap_t = static_cast<gfx3d_wrap_t>(source.wrap_t);
+    target.mag_filter = static_cast<gfx3d_filter_t>(source.mag_filter);
+    target.min_filter = static_cast<gfx3d_filter_t>(source.min_filter);
+    target.mip_filter = static_cast<gfx3d_mip_filter_t>(source.mip_filter);
+    target.fixed_lod = source.fixed_lod;
+    target.lod = source.lod;
+    target.lod_bias = source.lod_bias;
+    target.signed_chroma = source.signed_chroma;
+    return true;
+}
+
+bool
+translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
+{
+    if (source.register_combiner.enabled || source.texture_combiner || source.second_textured ||
+        source.source_color != Gfx3D::SourceColor::Normal)
+        return false;
+
+    gfx3d_state_reset(&target);
+    target.color_buffer.offset = source.color_offset;
+    target.color_buffer.pitch = source.color_pitch;
+    target.color_format = static_cast<gfx3d_format_t>(source.color_format);
+    target.color_write_mask = source.color_write_mask;
+    target.clip_left = source.clip_left;
+    target.clip_top = source.clip_top;
+    target.clip_right = source.clip_right;
+    target.clip_bottom = source.clip_bottom;
+    target.depth_test = source.depth_test;
+    target.depth_write = source.depth_write;
+    target.depth_func = static_cast<gfx3d_compare_t>(source.depth_func);
+    target.depth_buffer.offset = source.depth_offset;
+    target.depth_buffer.pitch = source.depth_pitch;
+    target.depth_bits = source.depth_bits;
+    target.gouraud = source.gouraud;
+    target.specular = source.specular;
+    target.textures = source.textured;
+    target.perspective = source.perspective;
+    target.texture_function = static_cast<gfx3d_tex_func_t>(source.texture_function);
+    target.fog = source.fog;
+    target.fog_color = source.fog_color;
+    target.alpha_test = source.alpha_test;
+    target.alpha_func = static_cast<gfx3d_compare_t>(source.alpha_func);
+    target.alpha_ref = source.alpha_ref;
+    target.blend = source.blend;
+    target.blend_src = static_cast<gfx3d_blend_t>(source.blend_src);
+    target.blend_dst = static_cast<gfx3d_blend_t>(source.blend_dst);
+    target.dither = source.dither;
+    return !source.textured || translate_texture(source.texture, target.texture[0]);
+}
+
+gfx3d_vertex_t
+translate_vertex(const Gfx3D::Vertex& vertex)
+{
+    const auto& attr = vertex.attr;
+    return { vertex.x, vertex.y, { attr.z, attr.r, attr.g, attr.b, attr.a, attr.sr, attr.sg, attr.sb,
+                                  attr.fog, { { attr.s, attr.t, attr.w }, { attr.s1, attr.t1, attr.w } } } };
+}
+
+class HostRenderer final : public Gfx3D::Renderer
+{
+public:
+    explicit HostRenderer(const Gfx3D::Memory& memory)
+        : memory_(memory),
+          gfx_memory_ { memory.base, memory.size },
+          renderer_(gfx3d_renderer_create(&gfx_memory_, gfx3d_backend_named(std::getenv("NV15_GFX3D"))))
+    {}
+
+    ~HostRenderer() override
+    {
+        if (renderer_)
+            gfx3d_renderer_close(renderer_);
+    }
+
+    bool available() const { return renderer_ && gfx3d_renderer_backend(renderer_) != GFX3D_BACKEND_SOFTWARE; }
+
+    void drawTriangle(const Gfx3D::State& state, const Gfx3D::Vertex& a, const Gfx3D::Vertex& b,
+                      const Gfx3D::Vertex& c, float pixel_center) override
+    {
+        gfx3d_state_t translated;
+        if (available() && translate_state(state, translated)) {
+            const auto v0 = translate_vertex(a);
+            const auto v1 = translate_vertex(b);
+            const auto v2 = translate_vertex(c);
+            gfx3d_draw(renderer_, &translated, &v0, &v1, &v2, pixel_center);
+            return;
+        }
+        synchronize();
+        Gfx3D::DrawTriangle(memory_, state, a, b, c, pixel_center);
+        gfx3d_cpu_written(renderer_, 0, memory_.size);
+    }
+
+    void synchronize() override
+    {
+        gfx3d_synchronize(renderer_);
+        log_draw();
+    }
+
+    bool synchronize(uint32_t offset, uint32_t size) override
+    {
+        const bool pending = gfx3d_synchronize_range(renderer_, offset, size);
+        log_draw();
+        return pending;
+    }
+
+    void cpuMemoryWritten(uint32_t offset, uint32_t size) override { gfx3d_cpu_written(renderer_, offset, size); }
+
+    bool fill(const Gfx3D::Fill& fill) override
+    {
+        const gfx3d_fill_t command { { fill.offset, fill.pitch, 0, 0, 0 }, fill.bytes,
+                                     fill.left, fill.top, fill.right, fill.bottom, fill.value };
+        return gfx3d_fill(renderer_, &command);
+    }
+
+    bool deferred() const override { return gfx3d_deferred(renderer_); }
+
+private:
+    void log_draw()
+    {
+        if (!logged_ && available() && gfx3d_transfers(renderer_).draws) {
+            pclog("NV15 SDL3 draw: %s\n", gfx3d_backend_name(gfx3d_renderer_backend(renderer_)));
+            logged_ = true;
+        }
+    }
+
+    Gfx3D::Memory memory_;
+    gfx3d_memory_t gfx_memory_;
+    gfx3d_renderer_t* renderer_;
+    bool logged_ = false;
+};
+} // namespace
+
+std::unique_ptr<Gfx3D::Renderer>
+nv15_create_host_renderer(const Gfx3D::Memory& memory)
+{
+    auto renderer = std::make_unique<HostRenderer>(memory);
+    if (!renderer->available())
+        return {};
+    return renderer;
+}

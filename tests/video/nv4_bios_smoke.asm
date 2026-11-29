@@ -304,6 +304,11 @@ org 0x7c00
 %elifdef TEST_AGP_CAP
     checkpoint '"', 'A'
     call flat_pci_bars
+%ifdef TEST_AGP_TRACE
+    mov byte [fs:edi+0x170], 0xad
+    cmp byte [fs:edi+0x170], 0xad
+    jne fail
+%endif
     test byte [fs:esi+0x1806], 0x10
     jz fail
     cmp byte [fs:esi+0x1834], 0x60
@@ -323,6 +328,35 @@ org 0x7c00
     jc fail
     cmp ecx, 0x1f000114
     jne fail
+%ifdef TEST_AGP_TRACE
+    ; Map one 440BX aperture page and verify the traced write reaches RAM.
+    mov dword [0xa000], 0x0000b001
+    mov dx, 0xcf8
+    mov eax, 0x800000b8
+    out dx, eax
+    mov dx, 0xcfc
+    mov eax, 0x0000a000
+    out dx, eax
+    mov dx, 0xcf8
+    mov eax, 0x80000010
+    out dx, eax
+    mov dx, 0xcfc
+    mov eax, 0xd0000000
+    out dx, eax
+    mov dx, 0xcf8
+    mov eax, 0x80000050
+    out dx, eax
+    mov dx, 0xcfd
+    in al, dx
+    or al, 2
+    out dx, al
+    mov ebx, 0xd0000000
+    mov dword [fs:ebx], 0x12345678
+    cmp dword [0xb000], 0x12345678
+    jne fail
+    cmp dword [fs:ebx], 0x12345678
+    jne fail
+%endif
 %define TEST_FLAT_PCI 1
 %elifdef TEST_PTIMER_ALARM
     checkpoint '"', 'i'
@@ -3159,7 +3193,11 @@ graphics_stage:
 %elifdef TEST_GRAPH_RESET
     checkpoint 0x22, 'g'
 %elifdef TEST_XP_2D_FORMATS
-%ifdef TEST_XP_GDI_LINE32
+%ifdef TEST_NV15_BLIT
+    checkpoint '"', 'O'
+%elifdef TEST_SIFC_STRETCH
+    checkpoint '"', 'S'
+%elifdef TEST_XP_GDI_LINE32
     checkpoint '"', 'o'
 %elifdef TEST_XP_GDI_LINE
     checkpoint '"', 'y'
@@ -3586,7 +3624,62 @@ graphics_stage:
     mov dword [fs:esi+0x7147c4], %2
     mov dword [fs:esi+0x824000], 0x1234
 %endmacro
-%ifndef TEST_XP_GDI_LINE
+%ifdef TEST_NV15_BLIT
+    mov dword [fs:esi+0x400724], 0x55
+    mov dword [fs:esi+0x40053c], 1
+    mov dword [fs:esi+0x400544], 3
+    mov dword [fs:esi+0x400548], 1
+    mov dword [fs:esi+0x7119b8], 0x1235
+    mov dword [fs:esi+0x7119bc], 0x82001464
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001465
+    mov dword [fs:esi+0x714640], 0x19
+    mov dword [fs:esi+0x714650], 0x62
+    mov dword [fs:edi+0x100], 0x55555555
+    mov dword [fs:edi+0x104], 0x55555555
+    mov dword [fs:edi+0x200], 0xccccdddd
+    mov dword [fs:edi+0x204], 0xaaaabbbb
+    XP_2D_OBJECT 0x9f, 0
+    mov dword [fs:esi+0x824188], 0x1235
+    mov dword [fs:esi+0x82419c], 0x1236
+    mov dword [fs:esi+0x8242fc], 3
+    mov dword [fs:esi+0x824108], 0
+    mov dword [fs:esi+0x824300], 0
+    mov dword [fs:esi+0x824304], 0
+    mov dword [fs:esi+0x824308], 0x00010004
+    cmp dword [fs:edi+0x200], 0xccccdddd
+    jne fail
+    cmp dword [fs:edi+0x100], 0xcccc5555
+    jne fail
+    cmp dword [fs:edi+0x104], 0x5555bbbb
+    jne fail
+%elifdef TEST_SIFC_STRETCH
+    mov dword [fs:esi+0x400724], 0x55
+    mov dword [fs:esi+0x400604], 0xcc
+    mov dword [fs:edi+0x100], 0x55555555
+    mov dword [fs:edi+0x104], 0x55555555
+    mov dword [fs:edi+0x140], 0x55555555
+    mov dword [fs:edi+0x144], 0x55555555
+    mov dword [fs:edi+0x180], 0x55555555
+    XP_2D_OBJECT 0x02008066, 0xa00
+    mov dword [fs:esi+0x824304], 0x00010002
+    mov dword [fs:esi+0x824308], 0x200000
+    mov dword [fs:esi+0x82430c], 0x200000
+    mov dword [fs:esi+0x824310], 1
+    mov dword [fs:esi+0x824314], 0x00020002
+    mov dword [fs:esi+0x824318], 0
+    mov dword [fs:esi+0x824400], 0x001ff800
+    cmp dword [fs:edi+0x100], 0xf8005555
+    jne fail
+    cmp dword [fs:edi+0x104], 0x5555001f
+    jne fail
+    cmp dword [fs:edi+0x140], 0xf8005555
+    jne fail
+    cmp dword [fs:edi+0x144], 0x5555001f
+    jne fail
+    cmp dword [fs:edi+0x180], 0x55555555
+    jne fail
+%elifndef TEST_XP_GDI_LINE
     ; Convert XRGB8888 to RGB565 after comparing the enabled RGB565 key.
     mov dword [fs:esi+0x400724], 0x55
     mov dword [fs:esi+0x400604], 0xcc
@@ -4054,6 +4147,27 @@ graphics_stage:
 %elifdef TEST_CELSIUS_SETUP
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
+%ifdef TEST_NV15_FLIP_INDEX
+    checkpoint '"', '5'
+    mov dword [fs:esi+0x400710], 0x21131400
+    mov dword [fs:esi+0x824130], 0
+    mov dword [fs:esi+0x824128], 3
+    cmp dword [fs:esi+0x400710], 0x21131400
+    jne fail
+    mov dword [fs:esi+0x40071c], 2
+    cmp dword [fs:esi+0x400710], 0x30131400
+    jne fail
+    mov dword [fs:esi+0x824120], 1
+    mov dword [fs:esi+0x824124], 2
+    cmp dword [fs:esi+0x400710], 0x31231400
+    jne fail
+    mov dword [fs:esi+0x82412c], 0
+    cmp dword [fs:esi+0x400710], 0x31031400
+    jne fail
+    mov dword [fs:esi+0x82412c], 0
+    cmp dword [fs:esi+0x400710], 0x31131400
+    jne fail
+%endif
     mov dword [fs:esi+0x824180], 0x1235
     mov dword [fs:esi+0x824184], 0x1235
     mov dword [fs:esi+0x824188], 0x1235
@@ -4065,6 +4179,10 @@ graphics_stage:
     mov dword [fs:esi+0x824208], 0x104
 %else
     mov dword [fs:esi+0x824208], 0x103
+%endif
+%ifdef TEST_NV15_FLIP_INDEX
+    cmp dword [fs:esi+0x400710], 0x31131401
+    jne fail
 %endif
     mov dword [fs:esi+0x82420c], 0x00800040
     mov dword [fs:esi+0x824210], 0x100

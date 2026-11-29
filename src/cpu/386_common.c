@@ -1996,12 +1996,64 @@ x86_int(int num)
    (only INT n is) */
 int x86_int_sw_iopl_exempt = 0;
 
+static struct {
+    uint32_t pc, stack;
+    uint16_t code_selector, stack_selector;
+    int valid;
+} video_int10_callers[16];
+static unsigned video_int10_next, video_int10_pending;
+
+static void
+x86_video_int10_call(void)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = getenv("BOX_VIDEO_TRACE") != NULL;
+    if (!enabled)
+        return;
+
+    always_log("INT10 CALL return=%04x:%08x ax=%04x bx=%04x cx=%04x dx=%04x es:di=%04x:%04x vm=%u\n",
+               CS, cpu_state.pc, AX, BX, CX, DX, ES, DI, !!(cpu_state.eflags & VM_FLAG));
+    const unsigned count = sizeof(video_int10_callers) / sizeof(video_int10_callers[0]);
+    const unsigned slot = video_int10_next;
+    if (!video_int10_callers[slot].valid)
+        video_int10_pending++;
+    video_int10_callers[slot].valid = 1;
+    video_int10_callers[slot].pc = cpu_state.pc;
+    video_int10_callers[slot].code_selector = CS;
+    video_int10_callers[slot].stack_selector = SS;
+    video_int10_callers[slot].stack = stack32 ? ESP : SP;
+    video_int10_next = (slot + 1) % count;
+}
+
+void
+x86_video_int10_return(void)
+{
+    if (cpu_state.abrt || !video_int10_pending)
+        return;
+    const unsigned count = sizeof(video_int10_callers) / sizeof(video_int10_callers[0]);
+    for (unsigned i = 1; i <= count; i++) {
+        const unsigned slot = (video_int10_next + count - i) % count;
+        if (!video_int10_callers[slot].valid || video_int10_callers[slot].pc != cpu_state.pc ||
+            video_int10_callers[slot].code_selector != CS || video_int10_callers[slot].stack_selector != SS ||
+            video_int10_callers[slot].stack != (stack32 ? ESP : SP))
+            continue;
+        video_int10_callers[slot].valid = 0;
+        video_int10_pending--;
+        always_log("INT10 RETURN %04x:%08x ax=%04x bx=%04x cx=%04x dx=%04x es:di=%04x:%04x flags=%04x\n",
+                   CS, cpu_state.pc, AX, BX, CX, DX, ES, DI, cpu_state.flags);
+        return;
+    }
+}
+
 void
 x86_int_sw(int num)
 {
     uint32_t addr;
 
     flags_rebuild();
+    if (num == 0x10)
+        x86_video_int10_call();
     cycles -= timing_int;
 
     if (msw & 1)
@@ -2049,6 +2101,8 @@ x86_int_sw_rm(int num)
     uint16_t new_cs;
 
     flags_rebuild();
+    if (num == 0x10)
+        x86_video_int10_call();
     cycles -= timing_int;
 
     addr   = num << 2;

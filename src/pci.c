@@ -37,6 +37,8 @@
 #define PCI_APIC_INTIN_NUM 24
 #define PCI_APIC_INTIN_INVALID 0xff
 
+static int pci_trace_config;
+
 typedef struct pci_card_t {
     uint8_t     bus;
     uint8_t     id;
@@ -778,6 +780,9 @@ pci_reg_write(uint16_t port, uint8_t val)
     }
 
     slot = pci_card_to_slot_mapping[pci_bus_number_to_index_mapping[pci_bus]][pci_card];
+    if (pci_trace_config)
+        always_log("PCI CFG W %02x:%02x.%u off=%02x len=%u byte=%02x\n",
+                   pci_bus, pci_card, pci_func, pci_index | (port & 3), pci_access_len, val);
     if (slot != PCI_CARD_INVALID) {
         if (pci_cards[slot].write)
             pci_cards[slot].write(pci_func, pci_index | (port & 0x03), pci_access_len, val, pci_cards[slot].priv);
@@ -1036,6 +1041,9 @@ pci_reg_read(uint16_t port)
         if (pci_cards[slot].read)
             ret = pci_cards[slot].read(pci_func, pci_index | (port & 0x03), pci_access_len, pci_cards[slot].priv);
     }
+    if (pci_trace_config)
+        always_log("PCI CFG R %02x:%02x.%u off=%02x len=%u byte=%02x\n",
+                   pci_bus, pci_card, pci_func, pci_index | (port & 3), pci_access_len, ret);
     pci_log("PCI: [RB] Mechanism #%i, slot %02X, %s card %02X:%02X, function %02X, index %02X, length %i = %02X\n",
             (port >= 0xc000) ? 2 : 1, slot,
             (slot == PCI_CARD_INVALID) ? "non-existent" : (pci_cards[slot].read ? "used" : "unused"),
@@ -1480,6 +1488,7 @@ pci_init(int flags)
 {
     int c;
 
+    pci_trace_config = getenv("BOX_VIDEO_TRACE") != NULL;
     pci_base = 0xc000;
     pci_size = 0x1000;
 

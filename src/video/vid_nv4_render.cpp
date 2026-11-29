@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vid_nv4_render.h"
+#include "vid_nv4_sdl3.h"
 #include "gfx3d/gfx3d.h"
 
 #include <algorithm>
@@ -799,6 +800,7 @@ struct nv10_raster_gpu {
     std::unique_ptr<Gfx3D::Renderer> renderer;
     Gfx3D::Memory memory;
     std::vector<uint32_t> inverse_blocks;
+    bool sdl3 = false;
     bool unavailable = false;
 
     Gfx3D::Renderer* get(const Gfx3D::Memory& next)
@@ -807,10 +809,12 @@ struct nv10_raster_gpu {
             return nullptr;
         if (renderer && memory.address_blocks != next.address_blocks)
             nv10_raster_gpu_reset(this);
+        if (sdl3 && next.address_blocks)
+            return nullptr;
         if (!renderer) {
             memory = next;
-            renderer = Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);
-            if (renderer->backend() != Gfx3D::Backend::OpenGL) {
+            renderer = sdl3 ? nv15_create_host_renderer(memory) : Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);
+            if (!renderer || (!sdl3 && renderer->backend() != Gfx3D::Backend::OpenGL)) {
                 renderer.reset();
                 unavailable = true;
             } else if (memory.address_blocks) {
@@ -825,9 +829,12 @@ struct nv10_raster_gpu {
 };
 
 extern "C" nv10_raster_gpu_t *
-nv10_raster_gpu_create(void)
+nv10_raster_gpu_create(int sdl3)
 {
-    return new (std::nothrow) nv10_raster_gpu;
+    auto* gpu = new (std::nothrow) nv10_raster_gpu;
+    if (gpu)
+        gpu->sdl3 = sdl3;
+    return gpu;
 }
 
 extern "C" void

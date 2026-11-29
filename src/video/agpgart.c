@@ -43,6 +43,7 @@ agpgart_log(const char *fmt, ...)
 #endif
 
 #define AGPGART_NOWHERE 0xffffffff
+static int agpgart_trace;
 
 /* The table's place or length changed; mapping it again waits for the
    next access on the CPU thread. The pointer is cleared before the
@@ -59,6 +60,8 @@ void
 agpgart_set_aperture(agpgart_t *dev, uint32_t base, uint32_t size, int enable)
 {
     agpgart_log("AGP GART: set_aperture(%08X, %d, %d)\n", base, size, enable);
+    if (agpgart_trace)
+        always_log("AGP APERTURE base=%08x size=%08x enable=%d\n", base, size, enable);
 
     /* Disable old aperture mapping. */
     mem_mapping_disable(&dev->aperture_mapping);
@@ -82,6 +85,8 @@ void
 agpgart_set_gart(agpgart_t *dev, uint32_t base)
 {
     agpgart_log("AGP GART: set_gart(%08X)\n", base);
+    if (agpgart_trace)
+        always_log("AGP GART base=%08x\n", base);
 
     /* Set GART base address. */
     dev->gart_base = base;
@@ -219,6 +224,9 @@ agpgart_bus_ptr(uint32_t addr, uint32_t len)
 
         if ((dev == NULL) || (map != &dev->aperture_mapping))
             continue;
+        /* The handlers record the translated address and data. */
+        if (agpgart_trace)
+            return NULL;
         off   = addr & dev->aperture_mask;
         entry = mem_phys_ptr(dev->gart_base + ((off >> 10) & 0xfffffffc), 4);
         if (entry == NULL)
@@ -262,6 +270,8 @@ agpgart_cpu_entry(const mem_mapping_t *map, uint32_t addr, _Atomic uint32_t **ge
     const uint8_t *p;
     uint32_t       off;
 
+    if (agpgart_trace)
+        return NULL;
     for (int i = 0; i < AGPGART_MAX_INST; i++) {
         agpgart_t *dev = agpgart_inst[i];
 
@@ -290,7 +300,10 @@ agpgart_aperture_readb(uint32_t addr, void *priv)
     agpgart_t *dev = (agpgart_t *) priv;
     uint32_t   ra  = agpgart_translate(addr, dev);
 
-    return (ra == AGPGART_NOWHERE) ? 0xff : mem_readb_phys(ra);
+    const uint8_t val = (ra == AGPGART_NOWHERE) ? 0xff : mem_readb_phys(ra);
+    if (agpgart_trace)
+        always_log("AGP R addr=%08x phys=%08x size=1 value=%02x\n", addr, ra, val);
+    return val;
 }
 
 static uint16_t
@@ -304,7 +317,10 @@ agpgart_aperture_readw(uint32_t addr, void *priv)
     if ((addr & 0xfff) > 0xffe)
         return agpgart_aperture_readb(addr, priv) | (agpgart_aperture_readb(addr + 1, priv) << 8);
     ra = agpgart_translate(addr, dev);
-    return (ra == AGPGART_NOWHERE) ? 0xffff : mem_readw_phys(ra);
+    const uint16_t val = (ra == AGPGART_NOWHERE) ? 0xffff : mem_readw_phys(ra);
+    if (agpgart_trace)
+        always_log("AGP R addr=%08x phys=%08x size=2 value=%04x\n", addr, ra, val);
+    return val;
 }
 
 static uint32_t
@@ -316,7 +332,10 @@ agpgart_aperture_readl(uint32_t addr, void *priv)
     if ((addr & 0xfff) > 0xffc)
         return agpgart_aperture_readw(addr, priv) | ((uint32_t) agpgart_aperture_readw(addr + 2, priv) << 16);
     ra = agpgart_translate(addr, dev);
-    return (ra == AGPGART_NOWHERE) ? 0xffffffff : mem_readl_phys(ra);
+    const uint32_t val = (ra == AGPGART_NOWHERE) ? 0xffffffff : mem_readl_phys(ra);
+    if (agpgart_trace)
+        always_log("AGP R addr=%08x phys=%08x size=4 value=%08x\n", addr, ra, val);
+    return val;
 }
 
 static void
@@ -325,6 +344,8 @@ agpgart_aperture_writeb(uint32_t addr, uint8_t val, void *priv)
     agpgart_t *dev = (agpgart_t *) priv;
     uint32_t   ra  = agpgart_translate(addr, dev);
 
+    if (agpgart_trace)
+        always_log("AGP W addr=%08x phys=%08x size=1 value=%02x\n", addr, ra, val);
     if (ra != AGPGART_NOWHERE)
         mem_writeb_phys(ra, val);
 }
@@ -341,6 +362,8 @@ agpgart_aperture_writew(uint32_t addr, uint16_t val, void *priv)
         return;
     }
     ra = agpgart_translate(addr, dev);
+    if (agpgart_trace)
+        always_log("AGP W addr=%08x phys=%08x size=2 value=%04x\n", addr, ra, val);
     if (ra != AGPGART_NOWHERE)
         mem_writew_phys(ra, val);
 }
@@ -357,6 +380,8 @@ agpgart_aperture_writel(uint32_t addr, uint32_t val, void *priv)
         return;
     }
     ra = agpgart_translate(addr, dev);
+    if (agpgart_trace)
+        always_log("AGP W addr=%08x phys=%08x size=4 value=%08x\n", addr, ra, val);
     if (ra != AGPGART_NOWHERE)
         mem_writel_phys(ra, val);
 }
@@ -366,6 +391,7 @@ agpgart_init(UNUSED(const device_t *info))
 {
     agpgart_t *dev = calloc(1, sizeof(agpgart_t));
 
+    agpgart_trace = getenv("BOX_VIDEO_TRACE") != NULL;
     agpgart_log("AGP GART: init()\n");
 
     /* Create aperture mapping. */
