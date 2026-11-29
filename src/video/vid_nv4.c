@@ -2826,7 +2826,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
 
     const unsigned method = entry & 0x1ffc;
-    if (d->raster_batch &&
+    const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & 0x10000));
+    if (d->raster_batch && !notify_only &&
         (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
          (method >= 0xe00 && method < 0x1600)))
         nv10_graph_flush_raster(d);

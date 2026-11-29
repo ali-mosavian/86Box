@@ -783,6 +783,11 @@ and 168.2 ms p95. At 1.4 million submitted triangles it recorded
 5,360 surface readbacks, 4,202 from the general PGRAPH method
 barrier, and no software raster fallback. OpenGL pixel transfers
 took 19.6 seconds out of 29.7 seconds spent in readback.
+The method trace identified Celsius Nop without a pending
+notification and class `19h` clip writes as redundant barriers.
+Deferring those operations cut readbacks from 5,181 to 1,523 at
+1.3 million submitted triangles. The measured window reached
+8.94 host FPS with a 103.1 ms median and 166.2 ms p95.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
