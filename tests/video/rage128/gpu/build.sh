@@ -64,7 +64,7 @@ VKLINK="-L $VKDIR/lib -l$VKLIB"
 # Homebrew and SDK installs keep the loader outside the default search path.
 [ "$(uname -s)" = Darwin ] && VKLINK="$VKLINK -Wl,-rpath,$VKDIR/lib"
 
-"$GLSLC" -O --target-env=vulkan1.2 -I "$SRC/video" -o fdivtest.spv fdivtest.comp
+"$GLSLC" -O --target-env=vulkan1.2 -I "$SRC/video/rage128" -o fdivtest.spv fdivtest.comp
 # shellcheck disable=SC2086
 "$CC" -O2 -ffp-contract=off -Wall $VKFLAGS -I "$SRC/include" -o gputri$EXE gputri.c $VKLINK -lpthread -lm
 echo "built $(pwd)/gputri$EXE"

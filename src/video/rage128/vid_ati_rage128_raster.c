@@ -69,8 +69,8 @@
 #include <86box/thread.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 #define RB_TRI         0
 #define RB_LINE        1

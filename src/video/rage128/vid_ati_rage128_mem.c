@@ -61,7 +61,7 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
+#include "vid_ati_rage128.h"
 
 /* Grow st->arena to at least `need` bytes. The capacity doubles from
    1 MB, so it stays a power of two and is never smaller than the staged

@@ -65,7 +65,7 @@ probe_cond_signal(pthread_cond_t *c)
 #define pthread_cond_wait   probe_cond_wait
 #define pthread_cond_signal probe_cond_signal
 
-#include "../../../../src/video/vid_ati_rage128_gpu.c"
+#include "../../../../src/video/rage128/vid_ati_rage128_gpu.c"
 
 #undef pthread_cond_wait
 #undef pthread_cond_signal

@@ -79,7 +79,7 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_ati_rage128.h>
+#include "vid_ati_rage128.h"
 
 #define ST_BLKSHIFT 12u
 #define ST_BLKSZ    (1u << ST_BLKSHIFT)

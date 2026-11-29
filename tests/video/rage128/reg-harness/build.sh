@@ -62,20 +62,20 @@ done
     reg_harness.c \
     host_stubs.c \
     gpu_probe.c \
-    "$SRC/video/vid_ati_rage128_vga.c" \
-    "$SRC/video/vid_ati_rage128_display.c" \
-    "$SRC/video/vid_ati_rage128_ov0.c" \
-    "$SRC/video/vid_ati_rage128_2d.c" \
-    "$SRC/video/vid_ati_rage128_pm4.c" \
-    "$SRC/video/vid_ati_rage128_3d.c" \
-    "$SRC/video/vid_ati_rage128_mpeg.c" \
-    "$SRC/video/vid_ati_rage128_i2c.c" \
-    "$SRC/video/vid_ati_rage128_bm.c" \
-    "$SRC/video/vid_ati_rage128_raster.c" \
-    "$SRC/video/vid_ati_rage128_mem.c" \
-    "$SRC/video/vid_ati_rage128_jit.c" \
-    "$SRC/video/vid_ati_rage128_synctel.c" \
-    "$SRC/video/vid_ati_rage128_census.c" \
+    "$SRC/video/rage128/vid_ati_rage128_vga.c" \
+    "$SRC/video/rage128/vid_ati_rage128_display.c" \
+    "$SRC/video/rage128/vid_ati_rage128_ov0.c" \
+    "$SRC/video/rage128/vid_ati_rage128_2d.c" \
+    "$SRC/video/rage128/vid_ati_rage128_pm4.c" \
+    "$SRC/video/rage128/vid_ati_rage128_3d.c" \
+    "$SRC/video/rage128/vid_ati_rage128_mpeg.c" \
+    "$SRC/video/rage128/vid_ati_rage128_i2c.c" \
+    "$SRC/video/rage128/vid_ati_rage128_bm.c" \
+    "$SRC/video/rage128/vid_ati_rage128_raster.c" \
+    "$SRC/video/rage128/vid_ati_rage128_mem.c" \
+    "$SRC/video/rage128/vid_ati_rage128_jit.c" \
+    "$SRC/video/rage128/vid_ati_rage128_synctel.c" \
+    "$SRC/video/rage128/vid_ati_rage128_census.c" \
     "$SRC/device/i2c.c" \
     "$SRC/device/i2c_gpio.c" \
     "$SRC/mem/i2c_eeprom.c" \

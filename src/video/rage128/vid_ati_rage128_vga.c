@@ -39,8 +39,8 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include "cpu.h"
-#include <86box/vid_ati_rage128.h>
-#include <86box/vid_ati_rage128_regs.h>
+#include "vid_ati_rage128.h"
+#include "vid_ati_rage128_regs.h"
 
 /* ------------------------------------------------------------------ */
 /* VGA aperture at A0000. The chip pages the two 32 KB halves of the
