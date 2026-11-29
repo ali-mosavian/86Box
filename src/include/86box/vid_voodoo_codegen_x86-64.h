@@ -86,6 +86,13 @@ static __m128i  bilinear_lookup[256 * 2];
 static __m128i  xmm_00_ff_w[2];
 static uint32_t i_00_ff_w[2] = { 0, 0xff };
 
+/*Registers kept for the whole block: R9 = state->aux_mem, R11 = state->fb_mem, R12D = x, R13D = x_tiled*/
+#define X86_REX(w, r, x, b) (0x40 | ((w) << 3) | (((r) >> 3) << 2) | (((x) >> 3) << 1) | ((b) >> 3))
+#define REG_AUX_MEM         9
+#define REG_FB_MEM          11
+#define REG_X               12
+#define REG_X_TILED         13
+
 /*The tables and constants are addressed from R10, which holds alookup: they are in this translation unit, within a 32-bit displacement*/
 static inline int32_t
 codegen_table_disp(const void *table)
@@ -765,6 +772,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     int depth_jump_pos2  = 0;
     int loop_jump_pos    = 0;
     int alpha_used       = voodoo_codegen_alpha_used(params);
+    int col_x            = params->col_tiled ? REG_X_TILED : REG_X;
+    int aux_x            = params->aux_tiled ? REG_X_TILED : REG_X;
     /*Without the stipple pattern only dithering reads real_y*/
     int dither_row_hoisted = (params->fbzMode & FBZ_RGB_WMASK) && dither && !((params->fbzMode & FBZ_STIPPLE) && (params->fbzMode & FBZ_STIPPLE_PATT));
 #if 0
@@ -870,6 +879,18 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x89);
     addbyte(0xf7);
 #endif
+    addbyte(0x44); /*MOV R12D, state->x*/
+    addbyte(0x8b);
+    addbyte(0xa7);
+    addlong(offsetof(voodoo_state_t, x));
+    addbyte(0x4c); /*MOV R11, state->fb_mem*/
+    addbyte(0x8b);
+    addbyte(0x9f);
+    addlong(offsetof(voodoo_state_t, fb_mem));
+    addbyte(0x4c); /*MOV R9, state->aux_mem*/
+    addbyte(0x8b);
+    addbyte(0x8f);
+    addlong(offsetof(voodoo_state_t, aux_mem));
 
     if (dither_row_hoisted) {
         /*R14 = the dither table row of real_y*/
@@ -907,9 +928,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xe3);
             addbyte(0x03);
 
-            addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-            addbyte(0x87);
-            addlong(offsetof(voodoo_state_t, x));
+            addbyte(0x44); /*MOV EAX, R12D (x)*/
+            addbyte(0x89);
+            addbyte(0xe0);
 
             addbyte(0xf7); /* NOT EAX */
             addbyte(0xd0);
@@ -958,13 +979,15 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x89);
     addbyte(0xfe);
     if (params->col_tiled || params->aux_tiled) {
-        addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, x));
-        addbyte(0x89); /*MOV EBX, EAX*/
-        addbyte(0xc3);
-        addbyte(0x83); /*AND EAX, 63*/
-        addbyte(0xe0);
+        addbyte(0x45); /*MOV R13D, R12D*/
+        addbyte(0x89);
+        addbyte(0xe5);
+        addbyte(0x44); /*MOV EBX, R12D*/
+        addbyte(0x89);
+        addbyte(0xe3);
+        addbyte(0x41); /*AND R13D, 63*/
+        addbyte(0x83);
+        addbyte(0xe5);
         addbyte(63);
         addbyte(0xc1); /*SHR EBX, 6*/
         addbyte(0xeb);
@@ -972,11 +995,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addbyte(0xc1); /*SHL EBX, 11  - tile is 128*32, << 12, div 2 because word index*/
         addbyte(0xe3);
         addbyte(11);
-        addbyte(0x01); /*ADD EAX, EBX*/
-        addbyte(0xd8);
-        addbyte(0x89); /*MOV state->x_tiled[EDI], EAX*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, x_tiled));
+        addbyte(0x41); /*ADD R13D, EBX*/
+        addbyte(0x01);
+        addbyte(0xdd);
     }
     addbyte(0x66); /*PXOR XMM2, XMM2*/
     addbyte(0x0f);
@@ -1106,20 +1127,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addlong(offsetof(voodoo_state_t, new_depth));
 
     if ((params->fbzMode & FBZ_DEPTH_ENABLE) && (depthop != DEPTHOP_ALWAYS) && (depthop != DEPTHOP_NEVER)) {
-        addbyte(0x8b); /*MOV EBX, state->x[EDI]*/
-        addbyte(0x9f);
-        if (params->aux_tiled)
-            addlong(offsetof(voodoo_state_t, x_tiled));
-        else
-            addlong(offsetof(voodoo_state_t, x));
-        addbyte(0x48); /*MOV RCX, aux_mem[RDI]*/
-        addbyte(0x8b);
-        addbyte(0x8f);
-        addlong(offsetof(voodoo_state_t, aux_mem));
-        addbyte(0x0f); /*MOVZX EBX, [ECX+EBX*2]*/
+        addbyte(X86_REX(0, 3, aux_x, REG_AUX_MEM)); /*MOVZX EBX, [R9(aux_mem)+aux_x*2]*/
+        addbyte(0x0f);
         addbyte(0xb7);
         addbyte(0x1c);
-        addbyte(0x59);
+        addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
         if (params->fbzMode & FBZ_DEPTH_SOURCE) {
             addbyte(0x0f); /*MOVZX EAX, zaColor[RSI]*/
             addbyte(0xb7);
@@ -2680,20 +2692,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         int blend_colour = !(src_afunc == AFUNC_AONE && dest_afunc == AFUNC_AZERO);
 
         if (params->fbzMode & FBZ_ALPHA_ENABLE) {
-            addbyte(0x8b); /*MOV EBX, state->x[EDI]*/
-            addbyte(0x9f);
-            if (params->aux_tiled)
-                addlong(offsetof(voodoo_state_t, x_tiled));
-            else
-                addlong(offsetof(voodoo_state_t, x));
-            addbyte(0x48); /*MOV RCX, aux_mem[RDI]*/
-            addbyte(0x8b);
-            addbyte(0x8f);
-            addlong(offsetof(voodoo_state_t, aux_mem));
-            addbyte(0x0f); /*MOVZX EBX, BYTE PTR [ECX+EBX*2]: alpha is the low byte; all 16 bits index past the blend tables*/
+            addbyte(X86_REX(0, 3, aux_x, REG_AUX_MEM)); /*MOVZX EBX, BYTE PTR [R9(aux_mem)+aux_x*2]: alpha is the low byte; all 16 bits index past the blend tables*/
+            addbyte(0x0f);
             addbyte(0xb6);
             addbyte(0x1c);
-            addbyte(0x59);
+            addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
         } else {
             addbyte(0x48); /*MOV RBX, 0xff*/
             addbyte(0xc7);
@@ -2709,25 +2712,15 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0x49); /*MOV R8, rgb565*/
             addbyte(0xb8);
             addquad((uintptr_t) rgb565);
-            addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-            addbyte(0x87);
-            if (params->col_tiled)
-                addlong(offsetof(voodoo_state_t, x_tiled));
-            else
-                addlong(offsetof(voodoo_state_t, x));
-            addbyte(0x48); /*MOV RBP, fb_mem*/
-            addbyte(0x8b);
-            addbyte(0xaf);
-            addlong(offsetof(voodoo_state_t, fb_mem));
             addbyte(0x01); /*ADD EDX, EDX*/
             addbyte(0xd2);
             addbyte(0x01); /*ADD EBX, EBX*/
             addbyte(0xdb);
-            addbyte(0x0f); /*MOVZX EAX, [RBP+RAX*2]*/
+            addbyte(X86_REX(0, 0, col_x, REG_FB_MEM)); /*MOVZX EAX, [R11(fb_mem)+col_x*2]*/
+            addbyte(0x0f);
             addbyte(0xb7);
-            addbyte(0x44);
-            addbyte(0x45);
-            addbyte(0);
+            addbyte(0x04);
+            addbyte(0x40 | ((col_x & 7) << 3) | (REG_FB_MEM & 7));
             addbyte(0x66); /*PUNPCKLBW XMM0, XMM2*/
             addbyte(0x0f);
             addbyte(0x60);
@@ -3286,28 +3279,16 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 
     if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) {
-        addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-        addbyte(0x87);
-        if (params->aux_tiled)
-            addlong(offsetof(voodoo_state_t, x_tiled));
-        else
-            addlong(offsetof(voodoo_state_t, x));
-        addbyte(0x48); /*MOV RSI, aux_mem*/
-        addbyte(0x8b);
-        addbyte(0xb7);
-        addlong(offsetof(voodoo_state_t, aux_mem));
-        addbyte(0x66); /*MOV [ESI+EAX*2], DX*/
+        addbyte(0x66); /*MOV [R9(aux_mem)+aux_x*2], DX*/
+        addbyte(X86_REX(0, 2, aux_x, REG_AUX_MEM));
         addbyte(0x89);
         addbyte(0x14);
-        addbyte(0x46);
+        addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
     }
 
-    addbyte(0x8b); /*MOV EDX, state->x[EDI]*/
-    addbyte(0x97);
-    if (params->col_tiled)
-        addlong(offsetof(voodoo_state_t, x_tiled));
-    else
-        addlong(offsetof(voodoo_state_t, x));
+    addbyte(0x44); /*MOV EDX, R12D (x, for the dither column)*/
+    addbyte(0x89);
+    addbyte(0xe2);
 
     addbyte(0x66); /*MOV EAX, XMM0*/
     addbyte(0x0f);
@@ -3390,12 +3371,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addbyte(0x34);
                 addbyte(0xb2);
             }
-            addbyte(0x8b); /*MOV EDX, state->x[EDI]*/
-            addbyte(0x97);
-            if (params->col_tiled)
-                addlong(offsetof(voodoo_state_t, x_tiled));
-            else
-                addlong(offsetof(voodoo_state_t, x));
             addbyte(0x4c); /*ADD RSI, R8*/
             addbyte(0x01);
             addbyte(0xc6);
@@ -3466,36 +3441,23 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0x09); /*OR EAX, ECX*/
             addbyte(0xc8);
         }
-        addbyte(0x48); /*MOV RSI, fb_mem*/
-        addbyte(0x8b);
-        addbyte(0xb7);
-        addlong(offsetof(voodoo_state_t, fb_mem));
-        addbyte(0x66); /*MOV [ESI+EDX*2], AX*/
+        addbyte(0x66); /*MOV [R11(fb_mem)+col_x*2], AX*/
+        addbyte(X86_REX(0, 0, col_x, REG_FB_MEM));
         addbyte(0x89);
         addbyte(0x04);
-        addbyte(0x56);
+        addbyte(0x40 | ((col_x & 7) << 3) | (REG_FB_MEM & 7));
     }
 
-
     if ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_DEPTH_ENABLE) && !(params->fbzMode & FBZ_ALPHA_ENABLE)) {
-        addbyte(0x8b); /*MOV EDX, state->x[EDI]*/
-        addbyte(0x97);
-        if (params->aux_tiled)
-            addlong(offsetof(voodoo_state_t, x_tiled));
-        else
-            addlong(offsetof(voodoo_state_t, x));
         addbyte(0x66); /*MOV AX, new_depth*/
         addbyte(0x8b);
         addbyte(0x87);
         addlong(offsetof(voodoo_state_t, new_depth));
-        addbyte(0x48); /*MOV RSI, aux_mem*/
-        addbyte(0x8b);
-        addbyte(0xb7);
-        addlong(offsetof(voodoo_state_t, aux_mem));
-        addbyte(0x66); /*MOV [ESI+EDX*2], AX*/
+        addbyte(0x66); /*MOV [R9(aux_mem)+aux_x*2], AX*/
+        addbyte(X86_REX(0, 0, aux_x, REG_AUX_MEM));
         addbyte(0x89);
         addbyte(0x04);
-        addbyte(0x56);
+        addbyte(0x40 | ((aux_x & 7) << 3) | (REG_AUX_MEM & 7));
     }
 
     if (z_skip_pos)
@@ -3651,25 +3613,15 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         }
     }
 
-    addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-    addbyte(0x87);
-    addlong(offsetof(voodoo_state_t, x));
-
-    if (state->xdir > 0) {
-        addbyte(0x83); /*ADD state->x[EDI], 1*/
-        addbyte(0x87);
-        addlong(offsetof(voodoo_state_t, x));
-        addbyte(1);
-    } else {
-        addbyte(0x83); /*SUB state->x[EDI], 1*/
-        addbyte(0xaf);
-        addlong(offsetof(voodoo_state_t, x));
-        addbyte(1);
-    }
-
-    addbyte(0x3b); /*CMP EAX, state->x2[EDI]*/
-    addbyte(0x87);
+    addbyte(0x44); /*CMP R12D, state->x2[EDI]*/
+    addbyte(0x3b);
+    addbyte(0xa7);
     addlong(offsetof(voodoo_state_t, x2));
+    addbyte(0x45); /*LEA R12D, [R12 + xdir]*/
+    addbyte(0x8d);
+    addbyte(0x64);
+    addbyte(0x24);
+    addbyte(state->xdir > 0 ? 1 : 0xff);
     addbyte(0x0f); /*JNZ loop_jump_pos*/
     addbyte(0x85);
     addlong(loop_jump_pos - (block_pos + 4));
