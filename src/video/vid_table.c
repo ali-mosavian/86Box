@@ -182,6 +182,7 @@ video_cards[] = {
     { .device = &nv4_creative_tnt_device, .flags = VIDEO_FLAG_TYPE_NONE },
     { .device = &nv5_asus_v3800_ultra_device, .flags = VIDEO_FLAG_TYPE_NONE },
     { .device = &nv10_asus_v6600_device, .flags = VIDEO_FLAG_TYPE_NONE },
+    { .device = &nv15_asus_v7700_tvr_device, .flags = VIDEO_FLAG_TYPE_NONE },
     { .device = &mach64_gfx3d_ragepro_pci_device,               .flags = VIDEO_FLAG_TYPE_SEC       },
     { .device = &mach32_pci_device,                             .flags = VIDEO_FLAG_TYPE_8514      },
     { .device = &mach64gx_pci_device,                           .flags = VIDEO_FLAG_TYPE_SEC       },

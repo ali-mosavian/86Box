@@ -27,6 +27,7 @@
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 #define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
+#define NV15_ROM "roms/video/nvidia/nv15/asus-v7700-tvr.rom"
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_PRAMIN_BASE 0x700000u
 #define NV4_PRAMIN_SIZE 0x100000u
@@ -105,13 +106,15 @@ typedef struct {
 enum {
     NV4_CT6710,
     NV5_V3800_ULTRA,
-    NV10_V6600
+    NV10_V6600,
+    NV15_V7700_TVR
 };
 
 static const nv4_board_t nv4_boards[] = {
     [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
     [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
-    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x8000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 }
+    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x8000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 },
+    [NV15_V7700_TVR] = { NV15_ROM, 0x10000, 0x2000000, 0x8000000, 0x0150, 0xa3, 1, 0x015000a3, 0x1c, 0x07fffff0, 0x15 }
 };
 
 typedef struct {
@@ -3236,6 +3239,13 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
+nv4_graph_is_celsius(const nv4_t *d, unsigned class_id)
+{
+    return (class_id == 0x56 && d->board->chipset >= 0x10) ||
+           (class_id == 0x96 && d->board->chipset >= 0x15);
+}
+
+static int
 nv4_graph_is_software_method(const nv4_t *d, unsigned class_id, unsigned method)
 {
     // PGRAPH forwards these methods to the driver's interrupt handler.
@@ -3243,7 +3253,8 @@ nv4_graph_is_software_method(const nv4_t *d, unsigned class_id, unsigned method)
         case 0x53:
             return method == 0x2f8 || method == 0x2fc;
         case 0x56:
-            return d->board->chipset >= 0x10 &&
+        case 0x96:
+            return nv4_graph_is_celsius(d, class_id) &&
                    ((method >= 0x72c && method <= 0x734) ||
                     (method >= 0x1638 && method <= 0x1644));
         case 0x4a:
@@ -3304,9 +3315,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
     const int notify_method = method == 0x104 || method == 0x100;
     const unsigned bound_class = graph->context[0][subchannel] & 0xff;
-    const int array_read = bound_class == 0x56 && ((method >= 0xe00 && method < 0x1000) ||
+    const int celsius = nv4_graph_is_celsius(d, bound_class);
+    const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
                          (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
-    if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || bound_class != 0x56 || array_read)) {
+    if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || !celsius || array_read)) {
         if (!complete_notify && !notify_method)
             nv10_graph_flush_raster(d);
         const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
@@ -3314,7 +3326,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
         const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
         // Vertex and state DMA binds only read a descriptor through the RAMIN barrier.
-        const int celsius_dma_bind = bound_class == 0x56 && (method == 0x18c || method == 0x190);
+        const int celsius_dma_bind = celsius && (method == 0x18c || method == 0x190);
         const int gpu_safe = bind || notify_method || clip_state || gpu_fill || array_read || celsius_dma_bind ||
                              bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
         if (!d->raster_gpu_defer || !gpu_safe) {
@@ -3339,7 +3351,6 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
         const int native_ifc = nv10 && (class_id == 0x65 || class_id == 0x8a);
         const int ifc = class_id == 0x61 || native_ifc;
-        const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
             if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(graph->context[1][subchannel] >> 16))
                 return 0;
@@ -3725,7 +3736,8 @@ nv10_fifo_inline_method(const nv4_t *d)
     const nv4_fifo_t *fifo = &d->fifo;
     const unsigned method = fifo->cache[fifo->get].method;
     const unsigned subchannel = (method >> 13) & 7;
-    return (method & 0x1ffc) >= 0x1800 && (d->graph.context[0][subchannel] & 0xff) == 0x56;
+    return (method & 0x1ffc) >= 0x1800 &&
+           nv4_graph_is_celsius(d, d->graph.context[0][subchannel] & 0xff);
 }
 
 static unsigned
@@ -5176,6 +5188,12 @@ nv10_available(void)
     return rom_present(NV10_ROM);
 }
 
+static int
+nv15_available(void)
+{
+    return rom_present(NV15_ROM);
+}
+
 static void
 nv4_speed_changed(void *priv)
 {
@@ -5223,6 +5241,18 @@ const device_t nv10_asus_v6600_device = {
     .init = nv4_init,
     .close = nv4_close,
     .available = nv10_available,
+    .speed_changed = nv4_speed_changed,
+    .force_redraw = nv4_redraw
+};
+
+const device_t nv15_asus_v7700_tvr_device = {
+    .name = "ASUS AGP-V7700/32M TVR (GeForce2 GTS)",
+    .internal_name = "nv15_asus_v7700_tvr",
+    .flags = DEVICE_AGP,
+    .local = NV15_V7700_TVR,
+    .init = nv4_init,
+    .close = nv4_close,
+    .available = nv15_available,
     .speed_changed = nv4_speed_changed,
     .force_redraw = nv4_redraw
 };

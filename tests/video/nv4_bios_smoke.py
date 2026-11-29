@@ -30,6 +30,8 @@ BOARDS = {
            "c8eea9f9d44d0a26583048685df7a3b6bfd85ca224643a38576d9fdd365321a0"),
     "nv10": ("ASUS GeForce 256 SDR", "nv10_asus_v6600", "nv10/asus-v6600-sdram.rom",
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
+    "nv15": ("ASUS GeForce2 GTS 32 MiB", "nv15_asus_v7700_tvr", "nv15/asus-v7700-tvr.rom",
+             "a2bd9eebe3d96e1ced0817f707b30fecf3def03f5989bd0de03f23893da88604"),
 }
 STAGES = {
     '"X': "NV10 PFIFO exposes a valid reset DMA context with the pusher stopped",
@@ -273,6 +275,7 @@ def main():
     probes.add_argument("--celsius-light", action="store_true", help="Run an NV10 projected and directionally lit triangle")
     probes.add_argument("--celsius-local-light", action="store_true", help="Run an NV10 triangle lit by a positional light")
     probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
+    probes.add_argument("--nv15-celsius-class", action="store_true", help="Render an NV15 class 96 projected triangle")
     probes.add_argument("--celsius-setup", action="store_true", help="Run the NV10 class 56 render target setup regression")
     probes.add_argument("--scaled-notify", action="store_true", help="Run the NV10 class 89 notifier DMA regression")
     probes.add_argument("--scaled-operation", action="store_true", help="Run the NV10 class 89 operation regression")
@@ -345,13 +348,17 @@ def main():
     boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
+    boards.add_argument("--nv15", dest="board", action="store_const", const="nv15", help="Use the ASUS AGP-V7700/32M TVR")
     args = parser.parse_args()
-    if (args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565) and args.board != "nv10":
-        parser.error("NV10 GDI probes require --nv10")
-    if args.m2mf_protection and args.board != "nv10":
-        parser.error("--m2mf-protection requires --nv10")
-    if args.pgraph_timing and args.board != "nv10":
-        parser.error("--pgraph-timing requires --nv10")
+    celsius_board = args.board in ("nv10", "nv15")
+    if args.nv15_celsius_class and args.board != "nv15":
+        parser.error("--nv15-celsius-class requires --nv15")
+    if (args.gdi_clear_depth or args.gdi_tiled_depth or args.gdi_rgb888_to_565) and not celsius_board:
+        parser.error("NV10 GDI probes require --nv10 or --nv15")
+    if args.m2mf_protection and not celsius_board:
+        parser.error("--m2mf-protection requires --nv10 or --nv15")
+    if args.pgraph_timing and not celsius_board:
+        parser.error("--pgraph-timing requires --nv10 or --nv15")
     y32_rop_probe = args.fill_y32_rop or args.fill_y32_pattern_rop
     celsius_setup_probes = any((
         args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
@@ -361,7 +368,7 @@ def main():
         args.celsius_pipe_components,
     ))
     celsius_draw_probes = any((
-        args.celsius_transform, args.celsius_light, args.celsius_local_light,
+        args.celsius_transform, args.nv15_celsius_class, args.celsius_light, args.celsius_local_light,
         args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_xrgb1555_texture, args.celsius_dma_texture,
         args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
@@ -376,40 +383,40 @@ def main():
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
         args.xp_2d_formats, args.xp_gdi_line, args.xp_gdi_line32,
     ))
-    if nv10_class_probe and args.board != "nv10":
-        parser.error("NV10 class probes require --nv10")
-    if args.cache_pull_engine and args.board != "nv10":
-        parser.error("--cache-pull-engine requires --nv10")
-    if args.line_surface and args.board != "nv10":
-        parser.error("--line-surface requires --nv10")
-    if (args.native_ifc or args.ifc_paired or args.ifc_y32 or args.ifc_premult) and args.board != "nv10":
-        parser.error("native IFC probes require --nv10")
-    if (args.solid_triangle_setup or args.draw_solid_triangle or args.draw_solid_mesh) and args.board != "nv10":
-        parser.error("solid triangle probes require --nv10")
-    if (args.pfb_tile or args.pfb_tile_address or args.pgraph_tile or args.tiled_scanout or args.tiled_blit) and args.board != "nv10":
-        parser.error("PFB and PGRAPH tile probes require --nv10")
-    if args.agp_cap and args.board != "nv10":
-        parser.error("--agp-cap requires --nv10")
-    if args.pattern_formats and args.board != "nv10":
-        parser.error("--pattern-formats requires --nv10")
-    if args.pfifo_reset_ready and args.board != "nv10":
-        parser.error("--pfifo-reset-ready requires --nv10")
-    if args.pbus_pci_latency and args.board != "nv10":
-        parser.error("--pbus-pci-latency requires --nv10")
-    if args.bar1_aperture and args.board != "nv10":
-        parser.error("--bar1-aperture requires --nv10")
-    if args.rgb555_scanout and args.board != "nv10":
-        parser.error("--rgb555-scanout requires --nv10")
-    if args.nv10_cursor and args.board != "nv10":
-        parser.error("--nv10-cursor requires --nv10")
-    if (args.pvideo or args.pvideo_irq) and args.board != "nv10":
-        parser.error("--pvideo and --pvideo-irq require --nv10")
-    if args.dac_width and args.board != "nv10":
-        parser.error("--dac-width requires --nv10")
+    if nv10_class_probe and not celsius_board:
+        parser.error("NV10 class probes require --nv10 or --nv15")
+    if args.cache_pull_engine and not celsius_board:
+        parser.error("--cache-pull-engine requires --nv10 or --nv15")
+    if args.line_surface and not celsius_board:
+        parser.error("--line-surface requires --nv10 or --nv15")
+    if (args.native_ifc or args.ifc_paired or args.ifc_y32 or args.ifc_premult) and not celsius_board:
+        parser.error("native IFC probes require --nv10 or --nv15")
+    if (args.solid_triangle_setup or args.draw_solid_triangle or args.draw_solid_mesh) and not celsius_board:
+        parser.error("solid triangle probes require --nv10 or --nv15")
+    if (args.pfb_tile or args.pfb_tile_address or args.pgraph_tile or args.tiled_scanout or args.tiled_blit) and not celsius_board:
+        parser.error("PFB and PGRAPH tile probes require --nv10 or --nv15")
+    if args.agp_cap and not celsius_board:
+        parser.error("--agp-cap requires --nv10 or --nv15")
+    if args.pattern_formats and not celsius_board:
+        parser.error("--pattern-formats requires --nv10 or --nv15")
+    if args.pfifo_reset_ready and not celsius_board:
+        parser.error("--pfifo-reset-ready requires --nv10 or --nv15")
+    if args.pbus_pci_latency and not celsius_board:
+        parser.error("--pbus-pci-latency requires --nv10 or --nv15")
+    if args.bar1_aperture and not celsius_board:
+        parser.error("--bar1-aperture requires --nv10 or --nv15")
+    if args.rgb555_scanout and not celsius_board:
+        parser.error("--rgb555-scanout requires --nv10 or --nv15")
+    if args.nv10_cursor and not celsius_board:
+        parser.error("--nv10-cursor requires --nv10 or --nv15")
+    if (args.pvideo or args.pvideo_irq) and not celsius_board:
+        parser.error("--pvideo and --pvideo-irq require --nv10 or --nv15")
+    if args.dac_width and not celsius_board:
+        parser.error("--dac-width requires --nv10 or --nv15")
     if args.fifo_vram and args.board == "nv4":
         parser.error("--fifo-vram requires --nv5 or --nv10")
-    if (args.fifo_noninc or args.fifo_ref or args.fifo_reset or args.fifo_empty_context) and args.board != "nv10":
-        parser.error("--fifo-noninc, --fifo-ref, --fifo-reset and --fifo-empty-context require --nv10")
+    if (args.fifo_noninc or args.fifo_ref or args.fifo_reset or args.fifo_empty_context) and not celsius_board:
+        parser.error("--fifo-noninc, --fifo-ref, --fifo-reset and --fifo-empty-context require --nv10 or --nv15")
     name, device, rom_path, rom_hash = BOARDS[args.board]
     vbios = args.vbios.read_bytes()
     if hashlib.sha256(vbios).hexdigest() != rom_hash:
@@ -502,13 +509,13 @@ def main():
                        "-DTEST_NV10_DEPTH_CLEAR=1", "-DTEST_PGRAPH_TIMING=1"]
         elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or y32_rop_probe or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
-            if args.board == "nv10" and args.solid_rect:
+            if celsius_board and args.solid_rect:
                 defines.append("-DTEST_NV10_SOLID_RECT=1")
             if args.draw_rect or args.clear_depth or args.fill_y32 or y32_rop_probe:
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
                 defines.append("-DTEST_CLEAR_DEPTH=1")
-                if args.board == "nv10":
+                if celsius_board:
                     defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
             elif args.fill_y32 or y32_rop_probe:
                 defines.append("-DTEST_FILL_Y32=1")
@@ -516,7 +523,7 @@ def main():
                     defines.append("-DTEST_FILL_Y32_ROP=1")
                     if args.fill_y32_pattern_rop:
                         defines.append("-DTEST_FILL_Y32_PATTERN_ROP=1")
-                    if args.board == "nv10":
+                    if celsius_board:
                         defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
             elif args.gdi_clear_32:
                 defines.append("-DTEST_GDI_CLEAR_32=1")
@@ -569,6 +576,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_LIGHT_HALF_VECTOR=1")
                 if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
+                if args.nv15_celsius_class:
+                    defines.append("-DTEST_NV15_CELSIUS_CLASS=1")
                 if args.celsius_timing:
                     defines.append("-DTEST_CELSIUS_TIMING=1")
                 if args.celsius_inline or args.celsius_inline_dma or args.celsius_deferred_flip:
@@ -1046,6 +1055,8 @@ fdd_02_type = none
             print("PASS: Celsius projects a triangle and applies its positional light and attenuation")
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
+        elif args.nv15_celsius_class:
+            print("PASS: NV15 class 96 projects and draws an RGB565 triangle")
         elif args.celsius_transform:
             print("PASS: Celsius projects object-space positions and draws into the RGB565 render target")
         elif args.celsius_setup:

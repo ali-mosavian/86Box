@@ -1,16 +1,28 @@
-; Boot-sector probes for NVIDIA RIVA TNT and TNT2.
+; Boot-sector probes for NVIDIA RIVA TNT, GeForce and GeForce2.
 bits 16
 org 0x7c00
 
+%ifdef TEST_NV15
+%define TEST_NV10 1
+%endif
+
 %ifdef TEST_NV10
+%ifdef TEST_NV15
+%define PCI_DEVICE 0x0150
+%define PCI_REVISION 0xa3
+%define PCI_SUBSYSTEM 0x40161043
+%define ROM_PCI_ID 0x015010de
+%define VBE_MEMORY 512
+%else
 %define PCI_DEVICE 0x0100
 %define PCI_REVISION 0x10
 %define PCI_SUBSYSTEM 0x02011043
 %define ROM_PCI_ID 0x010010de
+%define VBE_MEMORY 64 ; The ASUS VBE handler calls the fixed size helper at 0bb2h.
+%endif
 %define PFB_REGISTER 0x10020c
 %define PFB_MASK 0xfff00000
 %define PFB_MEMORY 0x2000000
-%define VBE_MEMORY 64 ; The ASUS VBE handler calls the fixed size helper at 0bb2h.
 %define VRAM_SIZE 0x2000000
 %define SURFACE_BANK 0x1000000
 %elifdef TEST_NV5
@@ -3454,7 +3466,11 @@ graphics_stage:
     mov dword [fs:edi+0x104], 0xa5a5a5a5
     mov dword [fs:edi+0x108], 0xa5a5a5a5
 %elifdef TEST_CELSIUS_SETUP
+%ifdef TEST_NV15_CELSIUS_CLASS
+    mov dword [fs:esi+0x7147c0], 0x96
+%else
     mov dword [fs:esi+0x7147c0], 0x56
+%endif
     mov dword [fs:esi+0x7119b8], 0x1235
     mov dword [fs:esi+0x7119bc], 0x82001463
     mov dword [fs:esi+0x714630], 0x303d
