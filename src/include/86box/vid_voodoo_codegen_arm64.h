@@ -3143,6 +3143,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      *   - Alpha buffer write: store the alpha for later multi-pass use
      * ================================================================== */
 
+    /* The alpha combine runs for the alpha test and alpha blending, and for the alpha mask
+     * test and the alpha planes, which read a_other and the combined alpha (w12). */
+    int alpha_combine = (params->alphaMode & ((1 << 0) | (1 << 4))) || (params->fbzMode & FBZ_ALPHA_MASK)
+        || ((params->fbzMode & (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE)) == (FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE));
+
     /* ----------------------------------------------------------------
      * Alpha select (a_other) and alpha mask test
      * ----------------------------------------------------------------
@@ -3150,10 +3155,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * x86-64 ref: lines 1757-1804
      *
      * a_other -> w14 (EBX in x86)
-     * Only needed if alpha test or alpha blend is enabled.
-     * alphaMode bit 0 = alpha test enable, bit 4 = alpha blend enable.
      * ---------------------------------------------------------------- */
-    if (params->alphaMode & ((1 << 0) | (1 << 4))) {
+    if (alpha_combine) {
         /* a_other (EBX) -> w14 */
         switch (a_sel) {
             case A_SEL_ITER_A:
@@ -3322,7 +3325,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
      * At this point w12 = (cca_zero_other ? 0 : a_other) - (cca_sub_clocal ? a_local : 0)
      * w14 = a_other, w15 = a_local
      * ---------------------------------------------------------------- */
-    if (params->alphaMode & ((1 << 0) | (1 << 4))) {
+    if (alpha_combine) {
         if (!(cca_mselect == 0 && cca_reverse_blend == 0)) {
             /* w4 = cca blend factor */
             switch (cca_mselect) {
@@ -3362,12 +3365,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 
     /* cca_add: add a_local to result */
-    if (cca_add && (params->alphaMode & ((1 << 0) | (1 << 4)))) {
+    if (cca_add && alpha_combine) {
         addlong(ARM64_ADD_REG(12, 12, 15));
     }
 
     /* Clamp alpha result to [0, 0xFF] */
-    if (params->alphaMode & ((1 << 0) | (1 << 4))) {
+    if (alpha_combine) {
         addlong(ARM64_MOVZ_W(10, 0xFF));
         addlong(ARM64_BIC_REG_ASR(12, 12, 12, 31));  /* zero if negative */
         addlong(ARM64_CMP_IMM(12, 0xFF));
