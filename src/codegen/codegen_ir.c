@@ -841,7 +841,7 @@ codegen_version_used_from(const ir_data_t *ir, int reg, int version, int start, 
     if (version < reg_last_version[reg]) {
         const reg_version_t *next = &reg_version[reg][version + 1];
 
-        return (next->parent_uop >= end) && !reg_is_native_size(ir->uops[next->parent_uop].dest_reg_a);
+        return (next->parent_uop >= end) && !reg_write_is_whole(ir->uops[next->parent_uop].dest_reg_a);
     }
     return 0;
 }

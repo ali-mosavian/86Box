@@ -424,6 +424,9 @@ codegen_reg_read_uncounted(int reg)
 }
 
 int reg_is_native_size(ir_reg_t ir_reg);
+/*Whether a write of ir_reg leaves nothing of the old value: one of its native
+  size, or a 32-bit one (an x87 tag's, by IREG_tag()) of a narrower register*/
+int reg_write_is_whole(ir_reg_t ir_reg);
 int ireg_is_byte_accessed(int ireg);
 
 /*The x87 tags the block's code so far has left valid and empty, one bit per
@@ -456,7 +459,7 @@ codegen_reg_write(int reg, int uop_nr)
     ireg.version = last_version + 1;
 
     if (IREG_GET_REG(reg) > IREG_EBX && last_version && !reg_version[IREG_GET_REG(reg)][last_version].refcount && !(reg_version[IREG_GET_REG(reg)][last_version].flags & REG_FLAGS_REQUIRED)) {
-        if (reg_is_native_size(ireg)) /*Non-native size registers have an implicit dependency on the previous version, so don't add to dead list*/
+        if (reg_write_is_whole(ireg)) /*Part writes have an implicit dependency on the previous version, so don't add to dead list*/
             add_to_dead_list(&reg_version[IREG_GET_REG(reg)][last_version], IREG_GET_REG(reg), last_version);
     }
 

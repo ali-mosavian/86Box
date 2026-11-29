@@ -58,7 +58,7 @@ uop_operands_read(const uop_t *uop, ir_reg_t src[4])
     src[1] = uop->src_reg_b;
     src[2] = uop->src_reg_c;
     src[3] = invalid_ir_reg;
-    if (!ir_reg_is_invalid(uop->dest_reg_a) && !reg_is_native_size(uop->dest_reg_a)) {
+    if (!ir_reg_is_invalid(uop->dest_reg_a) && !reg_write_is_whole(uop->dest_reg_a)) {
         src[3].reg     = IREG_GET_REG(uop->dest_reg_a.reg) | IREG_SIZE_L;
         src[3].version = uop->dest_reg_a.version - 1;
     }
@@ -442,6 +442,16 @@ reg_is_native_size(ir_reg_t ir_reg)
     int requested_size = IREG_GET_SIZE(ir_reg.reg);
 
     return native_requested_sizes[native_size][requested_size >> IREG_SIZE_SHIFT];
+}
+
+int
+reg_write_is_whole(ir_reg_t ir_reg)
+{
+    int native_size = ireg_data[IREG_GET_REG(ir_reg.reg)].native_size;
+
+    if (IREG_GET_SIZE(ir_reg.reg) == IREG_SIZE_L)
+        return (native_size == REG_BYTE) || (native_size == REG_WORD) || (native_size == REG_FPU_ST_BYTE) || reg_is_native_size(ir_reg);
+    return reg_is_native_size(ir_reg);
 }
 
 void
@@ -1175,7 +1185,7 @@ codegen_reg_alloc_write_reg(codeblock_t *block, ir_reg_t ir_reg)
     host_reg_set_t *reg_set = get_reg_set(ir_reg);
     int             c;
 
-    if (!reg_is_native_size(ir_reg)) {
+    if (!reg_write_is_whole(ir_reg)) {
         /*Read in parent register so we can do partial accesses to it*/
         ir_reg_t parent_reg;
 
