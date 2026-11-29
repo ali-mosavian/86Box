@@ -1264,6 +1264,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         if (tc_sub_clocal_1) {
             switch (tc_mselect_1) {
                 case TC_MSELECT_ZERO:
+                default:
                     addbyte(0x66); /*PXOR XMM0, XMM0*/
                     addbyte(0x0f);
                     addbyte(0xef);
@@ -1437,6 +1438,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(24);
             switch (tca_mselect_1) {
                 case TCA_MSELECT_ZERO:
+                default:
                     addbyte(0x31); /*XOR EAX, EAX*/
                     addbyte(0xc0);
                     break;
@@ -1589,6 +1591,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
         switch (tc_mselect) {
             case TC_MSELECT_ZERO:
+            default:
                 addbyte(0x66); /*PXOR XMM4, XMM4*/
                 addbyte(0x0f);
                 addbyte(0xef);
@@ -1767,6 +1770,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         }
         switch (tca_mselect) {
             case TCA_MSELECT_ZERO:
+            default:
                 addbyte(0x31); /*XOR EBX, EBX*/
                 addbyte(0xdb);
                 break;
