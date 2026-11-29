@@ -336,6 +336,15 @@ typedef struct rage128_t {
         atomic_uint vblank_seq;
         uint32_t    lock_vblank_seq;
         uint32_t    vblank_during_lock;
+        /* OV0_FLIP, the overlay's signal to the GUI engine, held as
+           flip_low = the signal is low. An unlock goes low when
+           OV0_STALL_GUI_UNTIL_FLIP was set under the lock (stall_armed),
+           and the vertical blank that flips the registers sets it high
+           again; WAIT_UNTIL EVENT_OV0_FLIP stalls the command FIFO while
+           it is low (RRG: WAIT_UNTIL, p. 3-239 / PDF 257). flip_low is
+           atomic because the CCE thread tests it. */
+        int        stall_armed;
+        atomic_int flip_low;
     } ov0;
     uint32_t ov0_reg_load_cntl; /* OV0_REG_LOAD_CNTL (0x0410), the overlay
                                    load lock; the read-only OV0_LOCK_READBACK
