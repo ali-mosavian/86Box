@@ -137,6 +137,7 @@ typedef struct {
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
     uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
+    uint32_t light_position_staging[3];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[3];
@@ -2610,7 +2611,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             return 1;
         }
         if (offset >= 0x5c && offset < 0x68) {
-            light->position[(offset - 0x5c) >> 2] = data;
+            const unsigned component = (offset - 0x5c) >> 2;
+            celsius->light_position_staging[component] = data;
+            if (component == 2)
+                memcpy(light->position, celsius->light_position_staging, sizeof(light->position));
             return 1;
         }
         if (offset >= 0x68 && offset < 0x74) {

@@ -1025,7 +1025,8 @@ The default 3DMark2000 run selects Direct3D hardware T&L with
 The first Helicopter scenes rendered terrain, aircraft and the HUD
 through the host OpenGL backend. Detonator programs positional lights
 with class `56h` at `085Ch–0864h` for position and `0868h–0870h`
-for attenuation, with an `80h` stride per light. Attenuation and the
+for attenuation, with an `80h` stride per light. The Z write commits
+the position vector to PIPE. Attenuation and the
 directional half vector share a PIPE slot. Positional lighting applies
 the model-view transform, the PIPE range test and the distance
 polynomial. Light model bit 2 selects direct or reciprocal attenuation.

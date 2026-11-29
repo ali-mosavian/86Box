@@ -3839,9 +3839,15 @@ graphics_stage:
     mov dword [fs:esi+0x8244a8], 0x3f800000
     mov dword [fs:esi+0x824c38], 0x3f800000
     mov dword [fs:esi+0x824824], 0x44000000
-    mov dword [fs:esi+0x82485c], 0
+    mov dword [fs:esi+0x82485c], 0x3f800000
+    mov dword [fs:esi+0x400f50], 0x6640
+    cmp dword [fs:esi+0x400f54], 0
+    jne fail
     mov dword [fs:esi+0x824860], 0
     mov dword [fs:esi+0x824864], 0x43800000
+    mov dword [fs:esi+0x400f50], 0x6640
+    cmp dword [fs:esi+0x400f54], 0x3f800000
+    jne fail
     mov dword [fs:esi+0x824868], 0x40000000
     mov dword [fs:esi+0x400f50], 0x6c10
     mov dword [fs:esi+0x400f54], 0xbf800000
