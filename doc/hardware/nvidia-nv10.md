@@ -602,6 +602,14 @@ menus, race loading, and keyboard driving in Hometown. The car
 body is missing from the chase camera and some track geometry
 has gaps in this run. The unmodified game fixture remains
 verified on Detonator 45.23, including the car body.
+Selecting `ThrashDriver=dx8` in the unmodified Modern Patch
+1.5.3 build bypasses the DX5 source-buffer path. With 71.84 it
+also loads and drives Hometown, with missing menu and HUD text,
+similar track gaps, and the car shadow visible under the missing
+body. The remaining race defect therefore also occurs outside
+the DX5 renderer. Disabling Celsius alpha testing, depth
+rejection, and face culling independently and together left the
+missing body and terrain gaps visible in a diagnostic run.
 
 ```text
 Game texture -> DirectDraw system-memory surface
