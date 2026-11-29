@@ -754,6 +754,48 @@ nv4_dma_span(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, int write, u
     return object_remaining < page_remaining ? object_remaining : page_remaining;
 }
 
+static uint8_t
+nv4_bus_readb(const nv4_t *d, uint32_t address)
+{
+    const uint8_t value = mem_readb_phys(address);
+    if (d->trace_bus)
+        always_log("NV DMA R addr=%08x size=1 value=%02x\n", address, value);
+    return value;
+}
+
+static uint32_t
+nv4_bus_readl(const nv4_t *d, uint32_t address)
+{
+    const uint32_t value = mem_readl_phys(address);
+    if (d->trace_bus)
+        always_log("NV DMA R addr=%08x size=4 value=%08x\n", address, value);
+    return value;
+}
+
+static void
+nv4_bus_writeb(const nv4_t *d, uint32_t address, uint8_t value)
+{
+    if (d->trace_bus)
+        always_log("NV DMA W addr=%08x size=1 value=%02x\n", address, value);
+    mem_writeb_phys(address, value);
+}
+
+static void
+nv4_bus_read(const nv4_t *d, uint32_t address, uint8_t *dest, unsigned length)
+{
+    const unsigned copied = d->trace_bus ? 0 : mem_read_phys_block(dest, address, length);
+    for (unsigned i = copied; i < length; i++)
+        dest[i] = nv4_bus_readb(d, address + i);
+}
+
+static void
+nv4_bus_write(const nv4_t *d, uint32_t address, const uint8_t *src, unsigned length)
+{
+    const unsigned written = d->trace_bus ? 0 : mem_write_phys_block(src, address, length);
+    for (unsigned i = written; i < length; i++)
+        nv4_bus_writeb(d, address + i, src[i]);
+}
+
 static int
 nv4_graph_read_dma(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
 {
@@ -764,9 +806,7 @@ nv4_graph_read_dma(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, uint8_
             return 0;
         length = MIN(length, size - copied);
         if (dma->target) {
-            unsigned read = mem_read_phys_block(dest + copied, address, length);
-            for (; read < length; read++)
-                dest[copied + read] = mem_readb_phys(address + read);
+            nv4_bus_read(d, address, dest + copied, length);
         } else {
             length = nv4_graph_local_span(d, &address, length);
             memcpy(dest + copied, d->svga.vram + address, length);
@@ -798,7 +838,7 @@ nv4_graph_store_notifier(nv4_t *d, const nv4_notifier_t *notifier, uint16_t comp
     for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
         const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
         if (notifier->target)
-            mem_writeb_phys(notifier->address[i], value);
+            nv4_bus_writeb(d, notifier->address[i], value);
         else
             nv4_graph_writeb(d, notifier->address[i], value);
     }
@@ -865,16 +905,12 @@ nv4_graph_m2mf_copy(nv4_t *d, const nv4_m2mf_t *copy, uint32_t instances)
                 length = nv4_graph_local_span(d, &dst, length);
 
             if (input.target) {
-                unsigned done = mem_read_phys_block(buffer, src, length);
-                for (; done < length; done++)
-                    buffer[done] = mem_readb_phys(src + done);
+                nv4_bus_read(d, src, buffer, length);
             } else {
                 memcpy(buffer, &d->svga.vram[src], length);
             }
             if (output.target) {
-                unsigned done = mem_write_phys_block(buffer, dst, length);
-                for (; done < length; done++)
-                    mem_writeb_phys(dst + done, buffer[done]);
+                nv4_bus_write(d, dst, buffer, length);
             } else {
                 memcpy(&d->svga.vram[dst], buffer, length);
                 d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
@@ -2751,6 +2787,8 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
 static const uint8_t *
 nv10_dma_system_ptr(const nv4_t *d, uint32_t address, unsigned length)
 {
+    if (d->trace_bus)
+        return NULL;
     const uint8_t *memory = agpgart_bus_ptr(address, length);
     const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
     if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
@@ -2788,7 +2826,7 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
                 *result |= (uint32_t) memory[lane] << ((i + lane) * 8);
         } else {
             for (unsigned lane = 0; lane < length; lane++) {
-                const uint32_t value = dma->target ? mem_readb_phys(address + lane) : nv4_graph_readb(d, address + lane);
+                const uint32_t value = dma->target ? nv4_bus_readb(d, address + lane) : nv4_graph_readb(d, address + lane);
                 *result |= value << ((i + lane) * 8);
             }
         }
@@ -3769,10 +3807,10 @@ nv4_fifo_pump(nv4_t *d)
             } else {
                 nv10_graph_flush_raster(d);
                 nv10_raster_gpu_flush(d->raster_gpu);
-                word = mem_readl_phys(addr);
+                word = nv4_bus_readl(d, addr);
             }
         } else {
-            word = mem_readl_phys(addr);
+            word = nv4_bus_readl(d, addr);
         }
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
