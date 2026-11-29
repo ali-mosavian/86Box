@@ -1209,6 +1209,27 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x3270], 16
     jne fail
+    ; Replace the trapped software OBJECT with REF before restarting CACHE1.
+    mov dword [fs:esi+0x3220], 0
+    mov dword [fs:esi+0x3200], 0
+    mov dword [fs:esi+0x3820], 0xe050
+    mov dword [fs:esi+0x3824], 0x186b0050
+    cmp dword [fs:esi+0x3820], 0xe050
+    jne fail
+    cmp dword [fs:esi+0x3824], 0x186b0050
+    jne fail
+    cmp dword [fs:esi+0x3270], 16
+    jne fail
+    mov dword [fs:esi+0x2100], 1
+    mov dword [fs:esi+0x3200], 1
+    mov dword [fs:esi+0x3220], 1
+    mov dword [fs:esi+0x3250], 1
+    cmp dword [fs:esi+0x3248], 0x186b0050
+    jne fail
+    cmp dword [fs:esi+0x3270], 20
+    jne fail
+    cmp dword [fs:esi+0x2100], 0
+    jne fail
     ret
 %endif
 

@@ -106,6 +106,14 @@ texture-acceleration result to distinguish configuration from use.
 | OpenGL initialization and rendering | Quake III 1.30 switched to 640×480 and played the `four` demo. The application reported 1,260 frames in 26.4 guest seconds, or 47.7 FPS. The separate 71.84 run captured PFIFO channel 3, subchannel 1 issuing `0DFCh=5` for a triangle list, pairs of 16-bit indices via `0E00h`, then `0DFCh=0` to end the list. The corresponding screenshot shows the textured Quake scene. | ForceWare 71.89 installs `nvoglnt.dll`. Quake III reports NVIDIA as the vendor and `GeForce2 GTS/AGP/forceSW` as the renderer at 640×480. Quake loaded the map and rendered demo frames. Hardware T&L in the ICD and the final timedemo result remain open. |
 | Gameplay and sustained 3D | NFS III's DX5 renderer loaded a single race at Hometown. The Corvette responded to throttle and the road, cars, HUD and mirror rendered. The menus showed intermittent horizontal corruption. 3DMark2000 rendered Helicopter with D3D hardware T&L selected. | With the inbox driver, 3DMark2000 rendered Helicopter at 1024×768×16, Z16, with hardware T&L selected. On ForceWare 71.89, NFS III reached game setup. The XP log then records repeated class `96h` method `1800h` submissions while the emulated primitive is stopped, with both zero and nonzero data. The raw capture includes `17FCh=5` triangle-list begin commands and `17FCh=0` end commands on the same channel before the first blocked payload. FIFO enqueue order is available in the trace. The Hometown race and final 3DMark scores are pending. |
 
+During the ForceWare 71.89 NFS III menu transition, a software-bound subchannel
+raises a CACHE1 trap. The driver reads the trapped METHOD and DATA at
+`3800h + 2 * GET`, advances GET past the trap, and later stops the pusher
+and rewinds GET. It replaces the trapped entry with PFIFO method `0050h`
+and the current REF value, then restarts the pusher and puller. Both CACHE1
+words are writable. Writing the slot leaves GET where the driver put it
+until the puller can retire the replacement method.
+
 For comparisons, record a separate interval for each workload. Capture the
 display mode set, channel and class binding, DMA object and command submission,
 render target format and pitch, textures and combiner state, and the

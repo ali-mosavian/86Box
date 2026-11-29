@@ -45,7 +45,7 @@ STAGES = {
     '"E': "PFIFO loads the DMA context before fetching pushbuffer data",
     '"P': "PFIFO reports the last active engine during a software object trap",
     '"K': "PFIFO selects the software engine when trapping a method on the bound subchannel",
-    '"M': "PFIFO reports the trapped subchannel's engine after dispatching on another subchannel",
+    '"M': "PFIFO reports the trapped engine and replays a replaced CACHE1 entry",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"I': "NV10 class 65 binds a notifier and uploads packed RGB565 pixels",
@@ -190,7 +190,7 @@ def main():
                         help="Check firmware, PCI/AGP (--agp-cap), DMA (--m2mf-copy), or FIFO (--nv15-flip-index) tracing")
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
-    probes.add_argument("--cache-pull-engine", action="store_true", help="Check the active puller engine during an NV10 software trap")
+    probes.add_argument("--cache-pull-engine", action="store_true", help="Check CACHE1 puller engine state and method replay during software traps")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
@@ -953,7 +953,7 @@ fdd_02_type = none
         elif args.cache_method:
             print("PASS: the software subchannel traps a DMA-object method for the driver")
         elif args.cache_pull_engine:
-            print("PASS: PULL1 follows the trapped subchannel during software binding and method dispatch")
+            print("PASS: CACHE1 reports the trapped engine and replays the driver's replacement method")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.rop:
