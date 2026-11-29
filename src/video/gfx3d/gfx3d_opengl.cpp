@@ -2449,7 +2449,7 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
         uint32_t mask = 0;
         for(unsigned int b = 0; b < 4; b++)
             mask |= written[i + b] ? 0xFFu << (8 * b) : 0u;
-        mask &= s.write_mask & all;
+        mask &= s.write_mask;
         if(!mask)
             return;
         uint8_t*       p    = &rgba[i];
@@ -2474,7 +2474,7 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
             for(uint32_t at = 0; at + s.bytes <= count; at += s.bytes, i += 4)
                 resolve(row, i, [&](uint32_t value, uint32_t mask)
                 {
-                    if(mask != all)
+                    if((mask & all) != all)
                         value = (LoadLE(dest + at, s.bytes) & ~mask) | (value & mask);
                     StoreLE(dest + at, s.bytes, value);
                     return value & all;
@@ -2493,7 +2493,7 @@ bool OpenGLRenderer::readBack(ColorSurface& s)
                 resolve(y, ((size_t)y * w + x) * 4, [&](uint32_t value, uint32_t mask)
                 {
                     WriteMem(mem_, addr, s.bytes, value, mask);
-                    return mask == all ? value & all : ReadMem(mem_, addr, s.bytes);
+                    return (mask & all) == all ? value & all : ReadMem(mem_, addr, s.bytes);
                 });
             }
     }
