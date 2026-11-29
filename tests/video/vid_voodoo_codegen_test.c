@@ -218,6 +218,58 @@ test_untextured_texture_colour_is_black(voodoo_t *voodoo)
     CHECK(drawn >= TRI_PIXELS / 2);
 }
 
+static uint16_t
+aux_pixel(const voodoo_t *voodoo, int x, int y)
+{
+    return ((const uint16_t *) voodoo->fb_mem)[(FB_SIZE / 2 + y * ROW_BYTES) / 2 + x];
+}
+
+/* Draws with both and returns how many colour and aux values the recompiled pipeline got wrong. */
+static int
+recompiled_mismatches(voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    static uint16_t interpreted[2][TRI_HEIGHT][TRI_WIDTH];
+    int             drawn      = 0;
+    int             mismatches = 0;
+
+    draw(voodoo, params, 0);
+    for (int y = 0; y < TRI_HEIGHT; y++)
+        for (int x = 0; x < TRI_WIDTH; x++) {
+            interpreted[0][y][x] = pixel(voodoo, x, y);
+            interpreted[1][y][x] = aux_pixel(voodoo, x, y);
+            drawn += interpreted[0][y][x] != 0xaaaa;
+        }
+    CHECK(drawn >= TRI_PIXELS / 4);
+    draw(voodoo, params, 1);
+    for (int y = 0; y < TRI_HEIGHT; y++)
+        for (int x = 0; x < TRI_WIDTH; x++) {
+            if (pixel(voodoo, x, y) != interpreted[0][y][x] || aux_pixel(voodoo, x, y) != interpreted[1][y][x]) {
+                if (!mismatches)
+                    fprintf(stderr, "pixel %d,%d: recompiled %04x aux %04x, interpreted %04x aux %04x\n", x, y, pixel(voodoo, x, y), aux_pixel(voodoo, x, y), interpreted[0][y][x],
+                            interpreted[1][y][x]);
+                mismatches++;
+            }
+        }
+    return mismatches;
+}
+
+/* The alpha planes keep 8-bit alpha in the aux buffer, where depth values may also be.
+   The interpreter takes the low byte as destination alpha. The recompilers took all 16 bits
+   and indexed their 256-entry blend tables with it: garbage factors, or a crash when the read
+   left mapped memory. */
+static void
+test_dest_alpha_is_low_byte_of_aux(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_COLOR1;
+    params.color1       = 0xff808080;
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_ALPHA_ENABLE;
+    params.alphaMode    = (1 << 4) | (AFUNC_AONE << 8) | (AFUNC_ADST_ALPHA << 12);
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+}
+
 int
 main(void)
 {
@@ -237,6 +289,7 @@ main(void)
     voodoo = voodoo_create();
 
     test_untextured_texture_colour_is_black(voodoo);
+    test_dest_alpha_is_low_byte_of_aux(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

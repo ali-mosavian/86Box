@@ -2694,8 +2694,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0x8b);
             addbyte(0x8f);
             addlong(offsetof(voodoo_state_t, aux_mem));
-            addbyte(0x0f); /*MOVZX EBX, [ECX+EBX*2]*/
-            addbyte(0xb7);
+            addbyte(0x0f); /*MOVZX EBX, BYTE PTR [ECX+EBX*2]: alpha is the low byte; all 16 bits index past the blend tables*/
+            addbyte(0xb6);
             addbyte(0x1c);
             addbyte(0x59);
         } else {
