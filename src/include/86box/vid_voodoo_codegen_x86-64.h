@@ -820,8 +820,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 #endif
     addbyte(0x55); /*PUSH RBP*/
+#if _WIN64
+    /*RDI and RSI are the caller's only on Windows*/
     addbyte(0x57); /*PUSH RDI*/
     addbyte(0x56); /*PUSH RSI*/
+#endif
     addbyte(0x53); /*PUSH RBX*/
     addbyte(0x41); /*PUSH R12*/
     addbyte(0x54);
@@ -3696,8 +3699,10 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x41); /*POP R12*/
     addbyte(0x5c);
     addbyte(0x5b); /*POP RBX*/
+#if _WIN64
     addbyte(0x5e); /*POP RSI*/
     addbyte(0x5f); /*POP RDI*/
+#endif
     addbyte(0x5d); /*POP RBP*/
 
     addbyte(0xC3); /*RET*/
