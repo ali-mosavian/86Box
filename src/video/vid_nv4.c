@@ -46,6 +46,8 @@
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
 #define NV4_NOTIFY_PROTECTION_FAULT 0x4000u
+#define NV4_NOTIFY_ARMED 0x00010000u
+#define NV4_NOTIFY_AWAKEN 0x00100000u
 #define NV10_PGRAPH_BUSY 1u
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_IRQ 0x100000u
@@ -719,11 +721,11 @@ nv4_graph_complete_notify(nv4_t *d, const nv4_notifier_t *notifier)
 {
     nv4_graph_t *graph = &d->graph;
     nv4_graph_store_notifier(d, notifier, 0);
-    if (graph->notify & 0x100000) {
+    if (graph->notify & NV4_NOTIFY_AWAKEN) {
         graph->source |= NV4_PGRAPH_NOTIFICATION;
         graph->intr |= NV4_PGRAPH_NOTIFY;
     }
-    graph->notify = 0;
+    graph->notify &= ~NV4_NOTIFY_ARMED;
 }
 
 static int
@@ -2859,7 +2861,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
 
     const unsigned method = entry & 0x1ffc;
-    const int complete_notify = (graph->notify & 0x10000) && method && method != 0x104 && method != 0x180;
+    const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != 0x104 && method != 0x180;
     nv4_notifier_t notifier;
     if (complete_notify) {
         nv10_graph_flush_raster(d);
@@ -2867,7 +2869,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             !nv4_graph_notifier_address(d, graph->context[1][subchannel] >> 16, 0, &notifier))
             return 0;
     }
-    const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & 0x10000));
+    const int notify_only = method == 0x104 || (method == 0x100 && !(graph->notify & NV4_NOTIFY_ARMED));
     if (d->raster_batch && !complete_notify && !notify_only &&
         (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
          (method >= 0xe00 && method < 0x1600)))
@@ -2891,9 +2893,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int ifc = class_id == 0x61 || native_ifc;
         const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
-            if (data > 1 || (graph->notify & 0x10000) || !(graph->context[1][subchannel] >> 16))
+            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(graph->context[1][subchannel] >> 16))
                 return 0;
-            graph->notify = 0x10000 | (data << 20);
+            graph->notify = (graph->notify & ~NV4_NOTIFY_AWAKEN) |
+                            NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
         } else if (method == 0x100 && class_id) {
             // Nop has no work. It still completes an armed notifier.
         } else if (method == 0x180 &&

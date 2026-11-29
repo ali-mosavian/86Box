@@ -555,6 +555,10 @@ path. In the failing run, PGRAPH found the pending `8000h` status at
 the translated PCI DMA address and completed the notifier. ForceWare
 acknowledged INTR.NOTIFY roughly 46 guest microseconds later. GDI
 notifications still recurred about 10 guest seconds apart.
+The interrupt handler also reads the NV10 NOTIFY register at
+`400718h` before acknowledgement. Completion clears ARMED at bit
+16 and retains the requested WRITE_AND_AWAKEN type at bit 20.
+`--notify-event` checks both bits immediately after completion.
 
 A normal PGRAPH method can also complete an armed notifier. The
 engine resolves the notifier's DMA address before admitting the

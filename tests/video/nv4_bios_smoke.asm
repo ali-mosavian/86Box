@@ -1488,7 +1488,11 @@ graphics_stage:
     jne fail
     cmp word [0xa00e], 0x1234
     jne fail
+%ifdef TEST_NOTIFY_EVENT
+    cmp dword [fs:esi+NOTIFY_REGISTER], 0x100000
+%else
     cmp dword [fs:esi+NOTIFY_REGISTER], 0
+%endif
     jne fail
 %ifdef TEST_NOTIFY_EVENT
     test dword [fs:esi+0x400100], 1
