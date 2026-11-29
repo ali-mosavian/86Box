@@ -45,14 +45,16 @@ Start the guest with `BOX_VIDEO_TRACE=1 NV4_TRACE=errors` and capture
 the emulator log from power-on. The trace records decoded PCI
 configuration reads and writes by byte lane, AGP aperture and GART
 settings and transactions, NVIDIA BAR0, BAR1 and RMA MMIO, decoded
-PFIFO commands, and software INT 10h calls and matching IRET returns. AGP memory uses the logged
+PFIFO commands, NVIDIA bus-master DMA reads and writes, and software
+INT 10h calls and matching IRET returns. AGP memory uses the logged
 handlers while tracing is enabled. Use a separate run for performance
 measurements.
 
 Run the firmware probe with `--video-bus-trace` to check INT 10h and
 RMA logging. Add `--agp-cap` to verify PCI config, both BARs and a translated
 AGP write and read. Add `--nv15-flip-index` instead to verify PFIFO
-command logging. Direct far calls into the option ROM can be
+command logging or `--m2mf-copy` to verify bus-master reads and writes.
+Direct far calls into the option ROM can be
 followed with a debugger using the guest's INT 10h vector.
 
 During Direct3D initialization both Windows drivers submitted class

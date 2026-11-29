@@ -187,7 +187,7 @@ def main():
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Option ROM for the selected board")
     parser.add_argument("--video-bus-trace", action="store_true",
-                        help="Check firmware, PCI/AGP (--agp-cap), or FIFO (--nv15-flip-index) tracing")
+                        help="Check firmware, PCI/AGP (--agp-cap), DMA (--m2mf-copy), or FIFO (--nv15-flip-index) tracing")
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
     probes.add_argument("--cache-pull-engine", action="store_true", help="Check the active puller engine during an NV10 software trap")
@@ -938,6 +938,9 @@ fdd_02_type = none
                                  "NV MMIO R BAR1 off=00000170 size=1 value=ad",
                                  "AGP W addr=d0000000 phys=0000b000 size=4 value=12345678",
                                  "AGP R addr=d0000000 phys=0000b000 size=4 value=12345678"))
+            elif args.m2mf_copy:
+                expected.extend(("NV DMA R addr=00009000 size=4 value=0004c000",
+                                 "NV DMA W addr=0000a020 size=1 value=34"))
             elif args.nv15_flip_index:
                 expected.append("NV PFIFO W ch=2 subch=2 method=0120 value=00000001")
             else:
