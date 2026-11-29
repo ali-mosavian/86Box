@@ -322,6 +322,14 @@ class 56h 072Ch–0734h -> PGRAPH software interrupt
 `--celsius-fog-plane` checks native method writes through the same
 indirect register interface. Fog rasterization still needs validation.
 
+The first 45.23 Direct3D hardware T&L draw submits three vertices
+through `1400h` to a 64×64 RGB565 target with a 512-byte color
+pitch. It disables the depth test (`030Ch = 0`) while leaving the
+depth write mask on (`035Ch = 1`). The bound zeta pitch is only
+64 bytes. Zeta layout validation and writes are gated by the
+depth-test enable. `--celsius-depth-disabled` checks one triangle
+with those pitches and verifies that the sampled zeta word is preserved.
+
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 [Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)
 [Envytools PIPE access on hardware](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)

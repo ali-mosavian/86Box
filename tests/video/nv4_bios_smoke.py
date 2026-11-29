@@ -56,6 +56,7 @@ STAGES = {
     '"W': "NV10 Celsius forwards a driver-handled transform method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
     '"F': "NV10 fog-plane methods and PIPE share transform context",
+    '"j': "NV10 draws and preserves zeta with depth testing disabled",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
     '"g': "NV10 clears PGRAPH context on a PMC reset",
@@ -215,6 +216,7 @@ def main():
     probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
+    probes.add_argument("--celsius-depth-disabled", action="store_true", help="Ignore zeta pitch and write mask when depth testing is disabled")
     probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
     probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
     probes.add_argument("--celsius-light-specular-setup", action="store_true", help="Program a Celsius light's specular color")
@@ -302,7 +304,7 @@ def main():
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
-        args.celsius_tiled,
+        args.celsius_tiled, args.celsius_depth_disabled,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
@@ -464,6 +466,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_INLINE=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
+                if args.celsius_depth_disabled:
+                    defines.append("-DTEST_CELSIUS_DEPTH_DISABLED=1")
                 if args.celsius_passthrough_depth or args.celsius_tiled:
                     defines.append("-DTEST_CELSIUS_PASSTHROUGH_DEPTH=1")
                     if args.celsius_tiled:
@@ -784,6 +788,8 @@ fdd_02_type = none
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
+        elif args.celsius_depth_disabled:
+            print("PASS: Celsius draws color and preserves zeta with depth testing disabled and the depth write mask set")
         elif args.celsius_pipe:
             print("PASS: PIPE writes and reads advance through the Celsius eye vector")
         elif args.celsius_fog_plane:

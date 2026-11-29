@@ -659,7 +659,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.clip_right = target->right;
     draw.clip_bottom = target->bottom;
     draw.depth_test = state->depth_enable;
-    draw.depth_write = state->depth_write;
+    draw.depth_write = draw.depth_test && state->depth_write;
     draw.depth_func = compare((state->depth_func & 7) + 1);
     draw.depth_bits = state->depth_bits;
     draw.alpha_test = state->alpha_enable;

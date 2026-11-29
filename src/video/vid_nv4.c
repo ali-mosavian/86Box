@@ -2016,8 +2016,7 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     const nv10_celsius_raster_t *raster = &celsius->raster;
     const unsigned format = (graph->surface_format >> 8) & 15;
     const unsigned color_bytes = format == 5 ? 2 : 4;
-    const unsigned depth_bytes = (raster->depth_enable || raster->depth_write) ?
-                                 (raster->depth_bits == 16 ? 2 : 4) : 0;
+    const unsigned depth_bytes = raster->depth_enable ? (raster->depth_bits == 16 ? 2 : 4) : 0;
     nv4_triangle_target_t target;
     nv4_triangle_bounds_t bounds;
     const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
@@ -2055,7 +2054,7 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
               pixels, target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);
     }
     if (pixels)
-        nv4_graph_dirty_triangle(d, &target, &bounds, raster->depth_write);
+        nv4_graph_dirty_triangle(d, &target, &bounds, depth_bytes && raster->depth_write);
     return 1;
 }
 

@@ -2726,6 +2726,8 @@ graphics_stage:
     checkpoint '|'
 %elifdef TEST_CELSIUS_DEPTH16
     checkpoint ';'
+%elifdef TEST_CELSIUS_DEPTH_DISABLED
+    checkpoint '"', 'j'
 %elifdef TEST_CELSIUS_EYE_POSITION
     checkpoint 0x5c
 %elifdef TEST_CELSIUS_FOG_PLANE
@@ -3418,8 +3420,17 @@ graphics_stage:
     mov dword [fs:edi+0x2284], 0xa5a5a5a5
     mov dword [fs:esi+0x824200], 0x00200000
     mov dword [fs:esi+0x82420c], 0x00400040
+    mov dword [fs:esi+0x82430c], 1
+    mov dword [fs:esi+0x824354], 0x207
     mov dword [fs:esi+0x82435c], 1
     mov dword [fs:esi+0x8246f0], 0x477fff00
+%elifdef TEST_CELSIUS_DEPTH_DISABLED
+    mov dword [fs:edi+0x2284], 0xa5a5a5a5
+    mov word [fs:edi+0x2504], 0x5555
+    mov dword [fs:esi+0x824200], 0x00400000
+    mov dword [fs:esi+0x82420c], 0x00400200
+    mov dword [fs:esi+0x82430c], 0
+    mov dword [fs:esi+0x82435c], 1
 %endif
     mov dword [fs:esi+0x824c6c], 0xff00ff00
 %ifdef TEST_CELSIUS_LIGHT
@@ -3590,6 +3601,11 @@ graphics_stage:
     cmp word [fs:edi+0x4104], CELSIUS_COLOR
     jne fail
     cmp word [fs:edi+0x2184], 0x5555
+    jne fail
+%elifdef TEST_CELSIUS_DEPTH_DISABLED
+    cmp word [fs:edi+0x2504], CELSIUS_COLOR
+    jne fail
+    cmp dword [fs:edi+0x2284], 0xa5a5a5a5
     jne fail
 %else
     cmp word [fs:edi+0x2184], CELSIUS_COLOR
