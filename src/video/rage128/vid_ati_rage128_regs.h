@@ -330,13 +330,15 @@
 
 /* VIP host port (vid_ati_rage128_vip.c), the master of the VESA Video
    Interface Port bus (GCS: Video Interface Port (VIP), p. 4-10 / PDF 58).
-   The Pro moved the channel data ports from 0x01e4-0x01f0 to
-   0x0c00-0x0c0c (RRG: VIPH_CH0_DATA, p. 3-213 / PDF 231, and the address
-   corrections on p. B-6 / PDF 320), but documents no other VIPH register.
-   The rest of the map is the Radeon's, which kept the Pro's host port:
-   the Pro's video BIOS programs VIPH_CONTROL at 0x0c40, VIPH_TIMEOUT_STAT
-   at 0x0c50 and the register port at 0x0080/0x0084
-   (Rage128progl_zerostate.VBI @c000:9438-9510). The fields come from the
+   The RRG has the channel data ports at 0x0c00-0x0c0c, corrected from
+   the 0x01e4-0x01f0 of its earlier revisions (RRG: VIPH_CH0_DATA,
+   p. 3-213 / PDF 231, and the address corrections on p. B-6 / PDF 320),
+   but documents no other VIPH register. The rest of the map is the
+   Radeon's, which kept the Rage 128's host port: the Pro's video BIOS
+   programs VIPH_CONTROL at 0x0c40, VIPH_TIMEOUT_STAT at 0x0c50 and the
+   register port at 0x0080/0x0084 (Rage128progl_zerostate.VBI
+   @c000:9438-9510), and ATI's Windows 98 display driver clears
+   VIPH_CONTROL at 0x0c40 on the VR/GL as on the Pro. The fields come from the
    later chip's guide, AMD M56 Register Reference, VIP Host Port Registers
    (VIPH_CONTROL to VIPH_TIMEOUT_STAT, every field 0 at reset), and the
    register port's protocol from the open Rage Theater driver
