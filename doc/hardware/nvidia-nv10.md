@@ -341,6 +341,18 @@ attribute through PIPE and checks the triangle drawn from its array.
 At Quake III startup, 45.23 binds the class `57h` chroma object's
 notifier DMA through `0180h`. `--chroma-notify` checks the
 resolved DMA instance in the active object on NV10 and NV4.
+It also initializes native IFC class `8Ah`. The class uses the
+`65h` setup and adds SYNC at `0108h` and paired uploads from
+`0400h`. The low write latches a word and the high write commits
+both in order. `--ifc-paired` checks the notifier and the pixels
+before and after the high write.
+
+Some 45.23 Quake III startup runs stop at a class `39h` transfer.
+The offending command requests 32 rows of 64 bytes and the bound
+source object's limit is `003Fh`. A separate instrumented run
+executes the same command and advances to class `8Ah` setup.
+The cause of the descriptor difference remains open.
+
 At Need for Speed III startup, the driver submits a class `5Eh`
 rectangle to a raw Y32 surface with operation 1, zero source,
 and ROP `CAh`. The pattern selects bits to take from the source

@@ -160,7 +160,7 @@ typedef struct {
     uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
     uint32_t solid_color, rectangle_position, blit_position[2];
     int16_t solid_x[3], solid_y[3];
-    uint32_t image_position, image_out_size, image_in_size;
+    uint32_t image_position, image_out_size, image_in_size, image_low;
     uint32_t palette_offset, index_format;
     uint32_t tfc_clip[2], tfc_low;
     uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
@@ -819,7 +819,8 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
         return 1;
     }
     if (((nv4_graph_indexed_class(class_id) && method == 0x3e8) ||
-         ((class_id == 0x61 || class_id == 0x65 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b) &&
+         ((class_id == 0x61 || class_id == 0x65 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b ||
+           (class_id == 0x8a && d->board->chipset >= 0x10)) &&
           method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
@@ -1494,8 +1495,16 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
 
     if (indexed)
         return nv4_graph_upload_indexed(d, subchannel, context_a, data, rop);
-    nv4_graph_upload_pixel(d, context_a, data, rop);
-    nv4_graph_upload_pixel(d, context_a, data >> 16, rop);
+    const int paired = class_id == 0x8a;
+    if (paired && !(method & 4)) {
+        graph->image_low = data;
+        return 1;
+    }
+    const uint32_t words[] = { graph->image_low, data };
+    for (unsigned i = !paired; i < 2; i++) {
+        nv4_graph_upload_pixel(d, context_a, words[i], rop);
+        nv4_graph_upload_pixel(d, context_a, words[i] >> 16, rop);
+    }
     return 1;
 }
 
@@ -2716,7 +2725,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
         const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
         const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
-        const int native_ifc = nv10 && class_id == 0x65;
+        const int native_ifc = nv10 && (class_id == 0x65 || class_id == 0x8a);
         const int ifc = class_id == 0x61 || native_ifc;
         const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
@@ -2767,7 +2776,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             nv4_graph_set_clip(graph, method, data);
         } else if (class_id == 0x43 && method == 0x300) {
             graph->rop = data;
-        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89) && method == 0x108 && !data)) {
+        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a) && method == 0x108 && !data)) {
             // PGRAPH reaches SYNC once the preceding methods have completed.
         } else if (nv10 &&
                    (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||

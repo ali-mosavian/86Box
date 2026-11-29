@@ -37,6 +37,12 @@ org 0x7c00
 %define SURFACE_BANK 0
 %endif
 
+%ifdef TEST_NATIVE_IFC
+%define IFC_CLASS TEST_NATIVE_IFC
+%else
+%define IFC_CLASS 0x61
+%endif
+
 %ifdef TEST_M2MF_BIND
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_CLIP
@@ -1833,7 +1839,9 @@ graphics_stage:
 %ifdef TEST_DRAW_565
 graphics_stage:
 %ifdef TEST_CPU_UPLOAD
-%ifdef TEST_NATIVE_IFC
+%if IFC_CLASS == 0x8a
+    checkpoint '"', 'H'
+%elifdef TEST_NATIVE_IFC
     checkpoint '"', 'I'
 %elifdef TEST_CPU_UPLOAD_ROP
     checkpoint 'h'
@@ -1903,7 +1911,7 @@ graphics_stage:
     mov dword [fs:edi+0x4738], 3
 %ifdef TEST_CPU_UPLOAD
 %ifdef TEST_NATIVE_IFC
-    mov dword [fs:edi+0x47e0], 0x65
+    mov dword [fs:edi+0x47e0], IFC_CLASS
 %elifdef TEST_NV10_UPLOAD
     mov dword [fs:edi+0x47e0], 0x00008061
 %else
@@ -2250,6 +2258,13 @@ graphics_stage:
     mov dword [fs:esi+0x400604], 0xcc
 %endif
 %ifdef TEST_CPU_UPLOAD
+%if IFC_CLASS == 0x8a
+    submit_dma UPLOAD_START + 24 - 0x9000
+    cmp dword [fs:edx+0x20], 0xa5a5a5a5
+    jne fail
+    cmp dword [fs:edx+0x24], 0xa5a5a5a5
+    jne fail
+%endif
     submit_dma UPLOAD_START + 28 - 0x9000
     cmp dword [fs:esi+0x7147e4], 0x14730a00
     jne fail
