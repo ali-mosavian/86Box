@@ -57,7 +57,9 @@ struct nv10_raster_batch {
             color_writes = mapped_range(surface_range(state, false));
             depth_writes = state.depth_write ? mapped_range(surface_range(state, true)) : Range{};
         }
-        draws.push_back({state, {first, second, third}, combiner});
+        const float top = std::min({first.y, second.y, third.y});
+        const float bottom = std::max({first.y, second.y, third.y});
+        draws.push_back({state, {first, second, third}, combiner, top, bottom});
         if (draws.size() == 512)
             flush();
         return true;
@@ -109,6 +111,7 @@ private:
         State state;
         Vertex vertices[3];
         nv10_celsius_combiner_t combiner;
+        float top, bottom;
     };
     struct Range {
         uint64_t first = 0, end = 0;
@@ -217,6 +220,8 @@ private:
         const int bottom = first.clip_top + height * (band + 1) / bands;
         nv10_raster_work_t covered = {};
         for (const Draw& job : draws) {
+            if (job.top >= bottom || job.bottom <= top)
+                continue;
             State state = job.state;
             state.clip_top = top;
             state.clip_bottom = bottom;
