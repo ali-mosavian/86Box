@@ -2674,10 +2674,60 @@ rage128_hwcursor_draw(svga_t *svga, int displine)
 /* ------------------------------------------------------------------ */
 /* Register file dispatch (display-owned offsets).                     */
 /* ------------------------------------------------------------------ */
+/* The flat panel and TMDS transmitter registers of a chip that has them.
+   Their layouts are documented only in part (xf86-video-r128
+   r128_reg.h), so each holds what was written, except the read-only
+   status the boards determine: no board has a panel connector, so
+   FP_DETECT_SENSE reads no panel, the panel-detect interrupt
+   (GEN_INT_STATUS FP_DETECT_INT, RRG: GEN_INT_STATUS, p. 3-195 /
+   PDF 213) never fires, and TMDS_CRC, the transmitter's output
+   signature, reads 0 (modeled). Returns the register for off, or NULL
+   for an offset that is not one of them. */
+static uint32_t *
+rage128_fp_reg(rage128_t *dev, uint32_t off)
+{
+    if (!(dev->chip->features & RAGE128_FEAT_TMDS))
+        return NULL;
+    switch (off) {
+        case RAGE128_FP_CRTC_H_TOTAL_DISP:
+            return &dev->fp_crtc_h_total_disp;
+        case RAGE128_FP_CRTC_V_TOTAL_DISP:
+            return &dev->fp_crtc_v_total_disp;
+        case RAGE128_FP_GEN_CNTL:
+            return &dev->fp_gen_cntl;
+        case RAGE128_FP_PANEL_CNTL:
+            return &dev->fp_panel_cntl;
+        case RAGE128_FP_HORZ_STRETCH:
+            return &dev->fp_horz_stretch;
+        case RAGE128_FP_VERT_STRETCH:
+            return &dev->fp_vert_stretch;
+        case RAGE128_TMDS_TRANSMITTER_CNTL:
+            return &dev->tmds_transmitter_cntl;
+        case RAGE128_FP_H_SYNC_STRT_WID:
+            return &dev->fp_h_sync_strt_wid;
+        case RAGE128_FP_V_SYNC_STRT_WID:
+            return &dev->fp_v_sync_strt_wid;
+        default:
+            return NULL;
+    }
+}
+
 int
 rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 {
-    svga_t *svga = &dev->svga;
+    svga_t   *svga = &dev->svga;
+    uint32_t *fp   = rage128_fp_reg(dev, off);
+
+    if (fp) {
+        *val = *fp;
+        if (off == RAGE128_FP_GEN_CNTL)
+            *val &= ~RAGE128_FP_DETECT_SENSE;
+        return 1;
+    }
+    if (off == RAGE128_TMDS_CRC && (dev->chip->features & RAGE128_FEAT_TMDS)) {
+        *val = 0;
+        return 1;
+    }
 
     switch (off) {
         case RAGE128_CLOCK_CNTL_INDEX:
@@ -2844,9 +2894,17 @@ rage128_display_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
 int
 rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 {
-    svga_t *svga = &dev->svga;
+    svga_t   *svga = &dev->svga;
+    uint32_t *fp   = rage128_fp_reg(dev, off);
 
 #define MERGE(field) ((field) = ((field) & ~mask) | (val & mask))
+
+    if (fp) {
+        MERGE(*fp);
+        return 1;
+    }
+    if (off == RAGE128_TMDS_CRC && (dev->chip->features & RAGE128_FEAT_TMDS))
+        return 1; /* read-only */
 
     switch (off) {
         case RAGE128_CLOCK_CNTL_INDEX:
@@ -3185,6 +3243,15 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
 void
 rage128_display_reset(rage128_t *dev)
 {
+    dev->fp_crtc_h_total_disp  = 0x00000000;
+    dev->fp_crtc_v_total_disp  = 0x00000000;
+    dev->fp_gen_cntl           = 0x00000000;
+    dev->fp_panel_cntl         = 0x00000000;
+    dev->fp_horz_stretch       = 0x00000000;
+    dev->fp_vert_stretch       = 0x00000000;
+    dev->tmds_transmitter_cntl = 0x00000000;
+    dev->fp_h_sync_strt_wid    = 0x00000000;
+    dev->fp_v_sync_strt_wid    = 0x00000000;
     memset(dev->pll_regs, 0, sizeof(dev->pll_regs));
     dev->pll_regs[RAGE128_PLL_CLK_PIN_CNTL] = RAGE128_PLL_CLK_PIN_CNTL_DEFAULT;
     dev->pll_regs[RAGE128_PLL_PPLL_CNTL]    = 0x0000cc03;
