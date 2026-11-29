@@ -154,6 +154,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_TILED_BLIT
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_BLIT_CHROMA
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_SOFTWARE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_PIPE
@@ -1986,6 +1988,8 @@ graphics_stage:
 %elifdef TEST_BLIT
 %ifdef TEST_TILED_BLIT
     checkpoint '"', 'V'
+%elifdef TEST_BLIT_CHROMA
+    checkpoint '"', 'k'
 %elifdef TEST_BLIT_XOR
     checkpoint 'x'
 %elifdef TEST_BLIT_Y16
@@ -2076,6 +2080,8 @@ graphics_stage:
 %elifdef TEST_BLIT
 %ifdef TEST_TILED_BLIT
     mov dword [fs:edi+0x47e0], 0x0000805f
+%elifdef TEST_BLIT_CHROMA
+    mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0000905f)
 %elifdef TEST_BLIT_Y16
     mov dword [fs:edi+0x47e0], (BLIT_LINK | 0x0001a05f)
 %else
@@ -2335,6 +2341,11 @@ graphics_stage:
     mov dword [fs:esi+0x400b08], 0x600
     mov dword [fs:esi+0x400b04], 0x7fff
     mov dword [fs:esi+0x400b00], 0x80000000
+%elifdef TEST_BLIT_CHROMA
+    mov dword [BLIT_POSITION + 8], 0x00010000
+    mov dword [BLIT_POSITION + 12], 0x00010002
+    mov dword [fs:esi+0x400814], 0xff000001
+    mov dword [fs:esi+0x400830], 0x0b000000
 %else
     mov dword [BLIT_POSITION + 8], 0x00010001
     mov dword [BLIT_POSITION + 12], 0x00020003
@@ -2590,6 +2601,17 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a0a5a5
     jne fail
     cmp dword [fs:edx+0x44], 0xa5a5a5a3
+    jne fail
+%elifdef TEST_BLIT_CHROMA
+    cmp dword [fs:edx+0x20], 0x00020005
+    jne fail
+    mov word [fs:edx], 0
+    mov dword [fs:esi+0x400814], 0
+    mov dword [fs:esi+0x400830], 0
+    mov dword [BLIT_POSITION + 16], 0x00048308
+    mov dword [BLIT_POSITION + 20], 0x00010001
+    submit_dma BLIT_POSITION + 24 - 0x9000
+    cmp word [fs:edx+0x20], 0
     jne fail
 %else
     cmp dword [fs:edx+0x20], 0x00010005

@@ -53,6 +53,7 @@ STAGES = {
     '"t': "NV10 PFB tile-region masks and pitch status",
     '"U': "NV10 framebuffer aperture translates tiled reads and writes",
     '"V': "NV10 PGRAPH blits across tiled memory blocks",
+    '"k': "class 5F RGB565 uses the source color key when active",
     '"Z': "NV10 Celsius draws into PGRAPH-tiled color and depth surfaces",
     '"W': "NV10 Celsius forwards a driver-handled method through the PGRAPH interrupt",
     '"Y': "NV10 PIPE reads and writes the distant eye vector in order",
@@ -191,6 +192,7 @@ def main():
     probes.add_argument("--blit-xor", action="store_true", help="Run an overlapping class 5F XOR blit")
     probes.add_argument("--blit", action="store_true", help="Run an overlapping class 5F RGB565 blit")
     probes.add_argument("--blit-y16", action="store_true", help="Run an overlapping class 5F raw Y16 blit")
+    probes.add_argument("--blit-chroma", action="store_true", help="Check class 5F RGB565 source color keying")
     probes.add_argument("--gdi-pattern-mask", action="store_true", help="Run the GDI E three-input pattern mask")
     probes.add_argument("--gdi-mask", action="store_true", help="Run the class 4A two-color monochrome mask")
     probes.add_argument("--gdi-mono", action="store_true", help="Run a class 4A monochrome bitmap upload")
@@ -428,12 +430,14 @@ def main():
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
             defines = ["-DTEST_PATTERN_FILL=1"]
-        elif args.blit or args.blit_xor or args.blit_y16 or args.tiled_blit:
+        elif args.blit or args.blit_xor or args.blit_y16 or args.blit_chroma or args.tiled_blit:
             defines = ["-DTEST_BLIT=1"]
             if args.blit_xor:
                 defines.append("-DTEST_BLIT_XOR=1")
             elif args.blit_y16:
                 defines.append("-DTEST_BLIT_Y16=1")
+            elif args.blit_chroma:
+                defines.append("-DTEST_BLIT_CHROMA=1")
             elif args.tiled_blit:
                 defines.append("-DTEST_TILED_BLIT=1")
         elif args.gdi_mask or args.gdi_pattern_mask:
@@ -826,6 +830,8 @@ fdd_02_type = none
             print("PASS: class 5F clips a bottom-up overlapping RGB565 blit")
         elif args.blit_y16:
             print("PASS: class 5F copies raw Y16 rows without converting their words")
+        elif args.blit_chroma:
+            print("PASS: class 5F RGB565 skips the active source color key and copies with an inactive key")
         elif args.gdi_pattern_mask:
             print("PASS: class 4A GDI E applies the pattern through ROP B8")
         elif args.gdi_mask:

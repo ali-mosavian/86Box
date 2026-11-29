@@ -1635,6 +1635,24 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
 }
 
 static int
+nv4_blit_color_key(const nv4_graph_t *graph, uint16_t *key)
+{
+    const uint32_t color = graph->chroma;
+    switch ((graph->context_format >> 24) & 0x3f) {
+        case 0x8:
+            // Expand the five-bit green channel when converting A1RGB555 to RGB565.
+            *key = ((color & 0x7fe0) << 1) | ((color >> 4) & 0x20) | (color & 0x1f);
+            return !!(color & 0x8000);
+        case 0xb:
+            *key = color;
+            return !!(color >> 24);
+        default:
+            *key = nv4_rgb888_to_rgb565(color);
+            return !!(color >> 24);
+    }
+}
+
+static int
 nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
@@ -1648,9 +1666,11 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x5000) ||
+    uint16_t key;
+    const int keyed = (context_a & 0x1000) && nv4_blit_color_key(graph, &key);
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x4000) ||
         (operation != 0 && operation != 1 && operation != 3) || (rop >> 4) != (rop & 0xf) ||
-        (formats != 0x55 && !(formats == 0x66 && rop == 0xcc)) ||
+        (formats != 0x55 && !(formats == 0x66 && rop == 0xcc && !keyed)) ||
         (graph->context_valid & 0x303) != 0x303)
         return 0;
 
@@ -1701,7 +1721,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         return 0;
     const int backwards = overlap && address[0] > address[1];
     uint8_t *tiled_row = NULL;
-    if (d->graph_map.active && rop == 0xcc) {
+    if (d->graph_map.active && rop == 0xcc && !keyed) {
         tiled_row = malloc(bytes);
         if (!tiled_row)
             return 0;
@@ -1725,7 +1745,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
                 d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
                 x += length;
             }
-        } else if (rop == 0xcc) {
+        } else if (rop == 0xcc && !keyed) {
             memmove(&pixels[out], &pixels[in], bytes);
         } else {
             for (uint32_t x = 0; x < bytes; x += 2) {
@@ -1733,6 +1753,8 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
                 const uint32_t src = in + shift;
                 const uint32_t dst = out + shift;
                 const uint16_t a = nv4_graph_readb(d, src) | (uint16_t) nv4_graph_readb(d, src + 1) << 8;
+                if (keyed && a == key)
+                    continue;
                 const uint16_t b = nv4_graph_readb(d, dst) | (uint16_t) nv4_graph_readb(d, dst + 1) << 8;
                 const uint16_t color = nv4_rop2(rop, a, b);
                 nv4_graph_writeb(d, dst, color);
