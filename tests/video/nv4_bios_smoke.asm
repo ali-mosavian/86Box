@@ -59,6 +59,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_PVIDEO
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_RASTER_STATUS
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PIO
@@ -496,6 +498,9 @@ org 0x7c00
 %endif
     mov al, 'K'
     out 0xe9, al
+%ifdef TEST_PVIDEO
+    jmp pvideo_flip
+%endif
 stop:
     hlt
     jmp stop
@@ -2169,6 +2174,55 @@ graphics_stage:
     mov dword [fs:esi+0x600800], 0x80000
     ret
 %endif
+%endif
+
+%ifdef TEST_PVIDEO
+graphics_stage:
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dword [fs:edi+0x100000], 0x801080eb ; YUYV white, black
+    mov dword [fs:edi+0x100010], 0xeb801080 ; UYVY black, white
+    mov dword [fs:edi+640*2*30+20*2], 0x0000f800 ; red key, black background
+    xor eax, eax
+    mov dword [fs:esi+0x8900], eax ; BASE
+    mov dword [fs:esi+0x8904], eax
+    mov dword [fs:esi+0x8908], 0x1ffffff ; LIMIT
+    mov dword [fs:esi+0x890c], 0x1ffffff
+    mov dword [fs:esi+0x8910], 0x1000 ; neutral contrast and saturation
+    mov dword [fs:esi+0x8914], 0x1000
+    mov dword [fs:esi+0x8918], 0x1000
+    mov dword [fs:esi+0x891c], 0x1000
+    mov dword [fs:esi+0x8920], 0x100000 ; OFFSET
+    mov dword [fs:esi+0x8924], 0x100010
+    mov dword [fs:esi+0x8928], 0x00010002 ; two input pixels, one line
+    mov dword [fs:esi+0x892c], 0x00010002
+    mov dword [fs:esi+0x8938], 0x80000 ; double horizontally
+    mov dword [fs:esi+0x893c], 0x80000
+    mov dword [fs:esi+0x8940], 0x100000
+    mov dword [fs:esi+0x8944], 0x100000
+    mov dword [fs:esi+0x8948], 0x001e0014 ; (20, 30)
+    mov dword [fs:esi+0x894c], 0x001e001e ; (30, 30)
+    mov dword [fs:esi+0x8950], 0x00010004 ; four output pixels, one line
+    mov dword [fs:esi+0x8954], 0x00010004
+    mov dword [fs:esi+0x8958], 0x00110010 ; red-keyed YUYV
+    mov dword [fs:esi+0x895c], 0x00000010 ; unkeyed UYVY
+    mov dword [fs:esi+0x8b00], 0x00ff0000
+    mov dword [fs:esi+0x8700], 1
+    ret
+
+pvideo_flip:
+    xor ah, ah
+    int 0x16
+    mov dword [fs:esi+0x8700], 0x10
+    xor ah, ah
+    int 0x16
+    mov dword [fs:esi+0x8704], 1
+    jmp stop
 %endif
 
 %ifdef TEST_RASTER_STATUS

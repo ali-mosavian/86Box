@@ -226,6 +226,7 @@ def main():
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
+    probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
@@ -285,6 +286,8 @@ def main():
         parser.error("--bar1-aperture requires --nv10")
     if args.rgb555_scanout and args.board != "nv10":
         parser.error("--rgb555-scanout requires --nv10")
+    if args.pvideo and args.board != "nv10":
+        parser.error("--pvideo requires --nv10")
     if args.dac_width and args.board != "nv10":
         parser.error("--dac-width requires --nv10")
     if args.fifo_vram and args.board == "nv4":
@@ -468,6 +471,8 @@ def main():
             defines = ["-DTEST_SCANOUT_START=1"]
             if args.rgb555_scanout:
                 defines.append("-DTEST_RGB555_SCANOUT=1")
+        elif args.pvideo:
+            defines = ["-DTEST_PVIDEO=1"]
         elif args.raster_status:
             defines = ["-DTEST_RASTER_STATUS=1"]
         elif args.ctx_instance:
@@ -572,6 +577,28 @@ fdd_02_type = none
                             if "SK" in output or ("S!" in output and output[-1] not in '!"'):
                                 break
                         text = client.screen_text()
+                        if "SK" in output and args.pvideo:
+                            from PIL import Image
+
+                            black, white, red = (0, 0, 0), (255, 255, 255), (255, 0, 0)
+                            frame = root / "overlay.png"
+                            points = ((20, 30), (21, 30), (29, 30), (30, 30), (31, 30), (32, 30), (33, 30), (34, 30))
+                            for phase, expected in enumerate((
+                                (white, black, black, black, black, black, black, black),
+                                (red, black, black, black, black, white, white, black),
+                                (red, black, black, black, black, black, black, black),
+                            )):
+                                client.sleep(160)
+                                client.screenshot(frame)
+                                with Image.open(frame) as screenshot:
+                                    rgb = screenshot.convert("RGB")
+                                    actual = tuple(rgb.getpixel(point) for point in points)
+                                if actual != expected:
+                                    if args.trace:
+                                        shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                    raise SystemExit(f"FAIL: overlay phase {phase} has RGB {actual}, expected {expected}")
+                                if phase < 2:
+                                    client.keys(keys=["Space"])
                         if "SK" in output and (args.scanout_start or args.rgb555_scanout):
                             from PIL import Image
 
@@ -752,6 +779,8 @@ fdd_02_type = none
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
         elif args.rgb555_scanout:
             print("PASS: PRAMDAC selects RGB555 in high color")
+        elif args.pvideo:
+            print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.raster_status:

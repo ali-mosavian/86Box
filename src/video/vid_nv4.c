@@ -59,6 +59,15 @@
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_RGB565 0x00001000u
 #define NV10_PRAMDAC_DAC_8BIT 0x00100000u
+#define NV10_PVIDEO_BUFFER 0x8700u
+#define NV10_PVIDEO_STOP 0x8704u
+#define NV10_PVIDEO_BASE 0x8900u
+#define NV10_PVIDEO_COLOR_KEY 0x8b00u
+#define NV10_PVIDEO_BUFFER_MASK 0x11u
+#define NV10_PVIDEO_FORMAT_PLANAR 1u
+#define NV10_PVIDEO_FORMAT_YUYV 0x10000u
+#define NV10_PVIDEO_FORMAT_KEY 0x100000u
+#define NV10_PVIDEO_FORMAT_BT709 0x1000000u
 
 typedef struct {
     const char *rom;
@@ -150,6 +159,19 @@ typedef struct {
     uint32_t base, limit, pitch;
 } nv10_pfb_tile_t;
 
+enum {
+    PVIDEO_BASE, PVIDEO_LIMIT, PVIDEO_LUMINANCE, PVIDEO_CHROMINANCE,
+    PVIDEO_OFFSET, PVIDEO_SIZE_IN, PVIDEO_POINT_IN, PVIDEO_DS_DX,
+    PVIDEO_DT_DY, PVIDEO_POINT_OUT, PVIDEO_SIZE_OUT, PVIDEO_FORMAT,
+    PVIDEO_REG_COUNT
+};
+
+typedef struct {
+    uint32_t buffer[2][PVIDEO_REG_COUNT], active[PVIDEO_REG_COUNT];
+    uint32_t select, stop, key, active_key;
+    int dirty;
+} nv10_pvideo_t;
+
 typedef struct {
     svga_t svga;
     rom_t rom;
@@ -162,6 +184,7 @@ typedef struct {
     uint32_t rma_address, rma_data;
     uint32_t shadow_control, strap, fb_config[2];
     nv10_pfb_tile_t fb_tile[NV10_PFB_TILE_COUNT];
+    nv10_pvideo_t pvideo;
     uint32_t pll[4];
     uint32_t ramdac_general;
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
@@ -187,6 +210,128 @@ static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 static void nv4_ptimer_update(nv4_t *d);
+
+static uint32_t
+nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
+{
+    const unsigned offset = addr - NV10_PVIDEO_BASE;
+    if (offset < PVIDEO_REG_COUNT * 8)
+        return video->buffer[(offset >> 2) & 1][offset >> 3];
+    switch (addr) {
+        case NV10_PVIDEO_BUFFER: return video->select;
+        case NV10_PVIDEO_STOP: return video->stop;
+        case NV10_PVIDEO_COLOR_KEY: return video->key;
+        default: return 0;
+    }
+}
+
+static void
+nv10_pvideo_write(nv10_pvideo_t *video, uint32_t addr, uint32_t value)
+{
+    const unsigned offset = addr - NV10_PVIDEO_BASE;
+    if (offset < PVIDEO_REG_COUNT * 8) {
+        video->buffer[(offset >> 2) & 1][offset >> 3] = value;
+    } else {
+        switch (addr) {
+            case NV10_PVIDEO_BUFFER:
+                video->select = value & NV10_PVIDEO_BUFFER_MASK;
+                break;
+            case NV10_PVIDEO_STOP:
+                video->stop = value & 0x11;
+                if (video->stop & 1)
+                    video->select = 0;
+                break;
+            case NV10_PVIDEO_COLOR_KEY:
+                video->key = value & 0xffffff;
+                break;
+            default:
+                return;
+        }
+    }
+    video->dirty = 1;
+}
+
+static void
+nv10_pvideo_latch(nv4_t *d)
+{
+    nv10_pvideo_t *video = &d->pvideo;
+    svga_t *svga = &d->svga;
+    if (!video->dirty)
+        return;
+    const uint32_t *buffer = video->buffer[(video->select & 1) ? 0 : 1];
+    const uint32_t size = buffer[PVIDEO_SIZE_OUT];
+    if (svga->overlay.ena || video->select)
+        svga->fullchange = svga->monitor->mon_changeframecount;
+    memcpy(video->active, buffer, sizeof(video->active));
+    video->active_key = video->key;
+    svga->overlay.x = buffer[PVIDEO_POINT_OUT] & 0xffff;
+    svga->overlay.y = buffer[PVIDEO_POINT_OUT] >> 16;
+    svga->overlay.cur_xsize = size & 0xffff;
+    svga->overlay.cur_ysize = size >> 16;
+    svga->overlay.ena = video->select && !(video->stop & 1) &&
+                        (size & 0xffff) && (size >> 16);
+    video->dirty = 0;
+}
+
+static uint32_t
+nv10_pvideo_rgb(const uint32_t *buffer, const uint8_t *pair, unsigned x)
+{
+    const unsigned yuyv = !!(buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_YUYV);
+    const uint32_t lum = buffer[PVIDEO_LUMINANCE];
+    const uint32_t chroma = buffer[PVIDEO_CHROMINANCE];
+    const int cb = pair[yuyv] - 128;
+    const int cr = pair[2 + yuyv] - 128;
+    const int cosine = (int16_t) chroma;
+    const int sine = (int16_t) (chroma >> 16);
+    const int u = (cb * cosine - cr * sine) / 4096;
+    const int v = (cr * cosine + cb * sine) / 4096;
+    const int luma = (pair[(x & 1) * 2 + !yuyv] - 16) * (int) (lum & 0xffff) / 4096;
+    const int y = 298 * (luma + (int16_t) (lum >> 16));
+    const int bt709 = buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_BT709;
+    const int r = (y + (bt709 ? 459 : 409) * v + 128) >> 8;
+    const int g = (y - (bt709 ? 55 : 100) * u - (bt709 ? 136 : 208) * v + 128) >> 8;
+    const int b = (y + (bt709 ? 541 : 516) * u + 128) >> 8;
+    return (MAX(0, MIN(r, 255)) << 16) | (MAX(0, MIN(g, 255)) << 8) | MAX(0, MIN(b, 255));
+}
+
+static void
+nv10_pvideo_draw(svga_t *svga, int displine)
+{
+    const nv4_t *d = svga->priv;
+    const uint32_t *buffer = d->pvideo.active;
+    const hwcursor_t *overlay = &svga->overlay_latch;
+    const unsigned width = buffer[PVIDEO_SIZE_IN] & 0xffff;
+    const unsigned height = buffer[PVIDEO_SIZE_IN] >> 16;
+    const unsigned pitch = buffer[PVIDEO_FORMAT] & 0xfffc;
+    bitmap_t *target = svga->monitor->target_buffer;
+    const int line = displine - svga->y_add - overlay->y;
+    if (buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_PLANAR)
+        return;
+    if (width < 2 || !height || pitch < 4 || line < 0 || displine < 0 || displine >= target->h)
+        return;
+
+    // Convert the source point to the same 20 fractional bits as the increments.
+    const uint32_t point = buffer[PVIDEO_POINT_IN];
+    const uint64_t start_x = (uint64_t) (point & 0xffff) << 16;
+    const uint64_t start_y = (uint64_t) (point >> 16) << 17;
+    const uint64_t y = (start_y + (uint64_t) line * buffer[PVIDEO_DT_DY]) >> 20;
+    const uint64_t row = (uint64_t) buffer[PVIDEO_BASE] + buffer[PVIDEO_OFFSET] + MIN(y, height - 1) * pitch;
+    const uint32_t limit = MIN(buffer[PVIDEO_LIMIT], svga->vram_mask);
+    const int start = overlay->x;
+    const int end = MIN(start + overlay->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
+    uint32_t *pixels = target->line[displine];
+    for (int x = MAX(start, -svga->x_add); x < end; x++) {
+        uint32_t *pixel = &pixels[x + svga->x_add];
+        if ((buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_KEY) &&
+            ((*pixel & 0xffffff) != d->pvideo.active_key))
+            continue;
+        const uint64_t s = (start_x + (uint64_t) (x - start) * buffer[PVIDEO_DS_DX]) >> 20;
+        const unsigned sample = MIN(s, MIN(width - 1, pitch / 2 - 1));
+        const uint64_t address = row + (sample & ~1u) * 2;
+        if (address + 3 <= limit)
+            *pixel = nv10_pvideo_rgb(buffer, &svga->vram[address], sample);
+    }
+}
 
 static uint8_t
 nv4_pci_read(int func, int addr, int len, void *priv)
@@ -3102,6 +3247,8 @@ nv10_pfb_tile_status(const nv10_pfb_tile_t *tile)
 static uint32_t
 nv4_mmio_read(nv4_t *d, uint32_t addr)
 {
+    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+        return nv10_pvideo_read(&d->pvideo, addr);
     if (addr >= 0x1800 && addr < (d->board->chipset >= 0x10 ? 0x1900u : 0x1840u) &&
         addr != NV4_ROM_SHADOW_REGISTER) {
         uint32_t data = 0;
@@ -3194,6 +3341,10 @@ nv4_scanout_latch(nv4_t *d)
 static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000) {
+        nv10_pvideo_write(&d->pvideo, addr, value);
+        return;
+    }
     if (d->board->chipset >= 0x10 &&
         (addr == 0x1800 + NV10_PCI_AGP_COMMAND || addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
         for (unsigned i = 0; i < 4; i++)
@@ -3368,6 +3519,8 @@ static void
 nv4_vblank(svga_t *s)
 {
     nv4_t *d = s->priv;
+    if (d->board->chipset >= 0x10)
+        nv10_pvideo_latch(d);
     if ((d->pmc_enable & NV4_PCRTC_ENABLE) && !d->pcrtc_intr) {
         d->pcrtc_intr = 1;
         nv4_update_irq(d);
@@ -3647,7 +3800,15 @@ nv4_init(const device_t *info)
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     if (board->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
-    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
+    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL,
+              board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
+    if (board->chipset >= 0x10) {
+        for (unsigned i = 0; i < 2; i++) {
+            d->pvideo.buffer[i][PVIDEO_LIMIT] = d->svga.vram_mask;
+            d->pvideo.buffer[i][PVIDEO_LUMINANCE] = 0x1000;
+            d->pvideo.buffer[i][PVIDEO_CHROMINANCE] = 0x1000;
+        }
+    }
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
