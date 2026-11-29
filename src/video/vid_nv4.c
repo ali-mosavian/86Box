@@ -42,6 +42,7 @@
 #define NV4_PGRAPH_NOTIFY 1u
 #define NV4_PGRAPH_CONTEXT_SWITCH 0x1000u
 #define NV4_PGRAPH_BUFFER_NOTIFY 0x10000u
+#define NV4_PGRAPH_NOTIFICATION 1u
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
 #define NV4_NOTIFY_PROTECTION_FAULT 0x4000u
@@ -2857,8 +2858,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     return 0;
                 if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16, 0, 0))
                     return 0;
-                if (graph->notify & 0x100000)
+                if (graph->notify & 0x100000) {
+                    graph->source |= NV4_PGRAPH_NOTIFICATION;
                     graph->intr |= NV4_PGRAPH_NOTIFY;
+                }
                 graph->notify = 0;
             }
         } else if (method == 0x180 &&

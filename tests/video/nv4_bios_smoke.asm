@@ -1430,7 +1430,11 @@ graphics_stage:
     mov dword [0x900c], 0x9001
 %ifdef TEST_NOTIFY
     mov dword [0x9010], 0x00046104
+%ifdef TEST_NOTIFY_EVENT
+    mov dword [0x9014], 1
+%else
     mov dword [0x9014], 0
+%endif
     mov dword [0x9018], 0x00046100
     mov dword [0x901c], 0
 %else
@@ -1468,6 +1472,15 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+NOTIFY_REGISTER], 0
     jne fail
+%ifdef TEST_NOTIFY_EVENT
+    test dword [fs:esi+0x400100], 1
+    jz fail
+    cmp dword [fs:esi+0x400108], 1
+    jne fail
+    mov dword [fs:esi+0x400100], 1
+    cmp dword [fs:esi+0x400108], 0
+    jne fail
+%endif
     test dword [fs:esi+0x400100], 1
     jnz fail
 %ifdef TEST_NOTIFY_TIMESTAMP

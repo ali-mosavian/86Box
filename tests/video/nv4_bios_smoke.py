@@ -275,6 +275,7 @@ def main():
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
     probes.add_argument("--notify", action="store_true", help="Run the PGRAPH PCI DMA notifier regression")
+    probes.add_argument("--notify-event", action="store_true", help="Check the source and acknowledgement of a PGRAPH notifier interrupt")
     probes.add_argument("--notify-timestamp", action="store_true", help="Check the timestamp in a PGRAPH notifier")
     probes.add_argument("--clip", action="store_true", help="Run the class 19 clip state regression")
     probes.add_argument("--m2mf-protection", action="store_true", help="Check the NV10 copy notifier after a DMA range fault")
@@ -617,10 +618,12 @@ def main():
             defines = ["-DTEST_CTX_INSTANCE=1"]
         elif args.pattern:
             defines = ["-DTEST_PATTERN=1"]
-        elif args.notify or args.notify_timestamp:
+        elif args.notify or args.notify_timestamp or args.notify_event:
             defines = ["-DTEST_NOTIFY=1"]
             if args.notify_timestamp:
                 defines.append("-DTEST_NOTIFY_TIMESTAMP=1")
+            if args.notify_event:
+                defines.append("-DTEST_NOTIFY_EVENT=1")
         elif args.clip:
             defines = ["-DTEST_CLIP=1"]
         elif args.m2mf_bind or args.m2mf_copy or args.m2mf_context or args.m2mf_protection:
@@ -1001,6 +1004,8 @@ fdd_02_type = none
             print("PASS: class 44 programs formats, shape, select and mono pattern colors")
         elif args.notify_timestamp:
             print("PASS: PGRAPH writes PTIMER TIME_LOW and TIME_HIGH into the notifier")
+        elif args.notify_event:
+            print("PASS: Notify and Nop report a normal notification until the interrupt is acknowledged")
         elif args.notify:
             print("PASS: PGRAPH Notify and Nop complete the adjusted PCI notifier in order")
         elif args.clip:

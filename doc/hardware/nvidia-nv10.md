@@ -536,6 +536,13 @@ NFS III still goes black with the 71.84 driver and DirectX 9.0c.
 It reproduces with its DX5 and DX7 renderers and with both
 640×480 and 800×600 desktop starting modes. The 800×600 run
 switches to 640×480 before the black screen.
+A guest stack sample located the wait in DirectDraw's lock and
+blit callbacks. ForceWare submits a class `4Ah` Notify with value 1
+followed by Nop, then reads PGRAPH INTR and NSOURCE. The interrupt
+must identify a normal notification with NSOURCE bit 0. An
+acknowledgement of INTR.NOTIFY clears that reason.
+`--notify-event` exercises the two methods and the acknowledgement.
+[Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml)
 
 ForceWare's OpenGL startup links the class `72h` BETA4 object's
 notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
