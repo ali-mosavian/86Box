@@ -355,18 +355,19 @@ packed_bits(gfx3d_format_t format, int mix, unsigned int i)
 }
 
 /* Depth as the GPU holds it: z * 2^-bits, exact up to 24 bits. */
-static float
-to_depth(uint32_t z, unsigned int bits)
+static inline float
+to_depth(uint32_t z, float unit)
 {
-    return (float) ldexp((double) z, -(int) bits);
+    return (float) z * unit;
 }
 
-static uint32_t
-from_depth(float d, unsigned int bits, uint32_t zmax)
+/* scale is 2^bits; both ways exact up to 24 bits */
+static inline uint32_t
+from_depth(float d, float scale, uint32_t zmax)
 {
-    const double z = floor(ldexp((double) d, (int) bits) + 0.5);
+    const float z = d * scale + 0.5f;
 
-    return (z <= 0.0) ? 0 : ((z >= (double) zmax) ? zmax : (uint32_t) z);
+    return (z <= 0.0f) ? 0 : ((z >= (float) zmax) ? zmax : (uint32_t) z);
 }
 
 static uint32_t
@@ -583,7 +584,7 @@ surface_aspect(const surface_t *s)
 
 /* Calls run(v, s, x, y, bytes, count, priv) for each run of r's pixels that lie together in memory, with the part of
    it inside the memory. */
-typedef void (*run_t)(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv);
+typedef void (*run_t)(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv);
 
 static void
 for_each_run(vulkan_t *v, surface_t *s, const rect_t *r, run_t run, void *priv)
@@ -612,7 +613,7 @@ snapshot_at(const surface_t *s, int x, int y)
 }
 
 static void
-snap_run(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv)
+snap_run(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
     (void) v;
     (void) priv;
@@ -635,7 +636,7 @@ snap(vulkan_t *v, surface_t *s)
 }
 
 static void
-changed_run(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv)
+changed_run(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
     rect_t *r = (rect_t *) priv;
 
@@ -663,29 +664,59 @@ changed(vulkan_t *v, surface_t *s)
     return r;
 }
 
-/* Video memory under r as the copy holds it: RGBA8 colour or float depth. */
-static void
-stage_pixels(vulkan_t *v, const surface_t *s, const rect_t *r, uint8_t *out)
+/* Pixels of a rectangle as the copy holds them, row after row: RGBA8 colour or float depth, and for colour the
+   written mask after them. */
+typedef struct image_t {
+    rect_t   r;
+    uint8_t *pixels;
+    uint8_t *written;
+} image_t;
+
+static inline size_t
+image_index(const image_t *im, int x, int y)
 {
+    return ((size_t) (y - im->r.top) * (size_t) (im->r.right - im->r.left) + (size_t) (x - im->r.left)) * 4;
+}
+
+static void
+stage_run(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
+{
+    const image_t *im   = (const image_t *) priv;
+    uint8_t       *out  = im->pixels + image_index(im, x, y);
     const uint32_t zmax = depth_max(s->bits);
+    const float    unit = (float) ldexp(1.0, -(int) s->bits);
 
-    for (int y = r->top; y < r->bottom; y++)
-        for (int x = r->left; x < r->right; x++, out += 4) {
-            const uint32_t p = gfx3d_read_mem(&v->mem, gfx3d_address(&s->buffer, x, y, s->bytes), s->bytes);
-            uint32_t       c;
-            float          d;
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, out += 4) {
+        const uint32_t p = gfx3d_load_le(bytes + i, s->bytes);
+        uint32_t       c;
+        float          d;
 
-            if (s->is_depth) {
-                d = to_depth(p & zmax, s->bits);
-                memcpy(out, &d, sizeof(d));
-                continue;
-            }
-            c      = gfx3d_unpack_color(s->format, p, NULL);
-            out[0] = (uint8_t) (c >> 16);
-            out[1] = (uint8_t) (c >> 8);
-            out[2] = (uint8_t) c;
-            out[3] = (uint8_t) (c >> 24);
+        if (s->is_depth) {
+            d = to_depth(p & zmax, unit);
+            memcpy(out, &d, sizeof(d));
+            continue;
         }
+        c      = gfx3d_unpack_color(s->format, p, NULL);
+        out[0] = (uint8_t) (c >> 16);
+        out[1] = (uint8_t) (c >> 8);
+        out[2] = (uint8_t) c;
+        out[3] = (uint8_t) (c >> 24);
+    }
+}
+
+/* Video memory under r as the copy holds it, 0 beyond the memory. */
+static void
+stage_pixels(vulkan_t *v, surface_t *s, const rect_t *r, uint8_t *out)
+{
+    image_t im;
+
+    im.r       = *r;
+    im.pixels  = out;
+    im.written = NULL;
+    if (surface_span(s, r).end > v->mem.size)
+        memset(out, 0, (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * 4);
+    for_each_run(v, s, r, stage_run, &im);
 }
 
 static VkBufferImageCopy
@@ -807,38 +838,56 @@ allocate(vulkan_t *v, surface_t *s, const rect_t *r)
     return 1;
 }
 
+/* The bytes of each pixel the copy wrote, of those its write masks let through. */
 static void
-store_color(vulkan_t *v, surface_t *s, const uint8_t *color, const uint8_t *written)
+store_color_run(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
+    const image_t *im        = (const image_t *) priv;
+    const uint8_t *color     = im->pixels + image_index(im, x, y);
+    const uint8_t *written   = im->written + image_index(im, x, y);
     const uint32_t keep_mask = gfx3d_pack_color(s->format, 0xffffffff) & s->write_mask;
 
-    for (int y = s->valid.top; y < s->valid.bottom; y++)
-        for (int x = s->valid.left; x < s->valid.right; x++, color += 4, written += 4) {
-            const uint32_t addr = gfx3d_address(&s->buffer, x, y, s->bytes);
-            const uint32_t argb = ((uint32_t) color[3] << 24) | ((uint32_t) color[0] << 16) | ((uint32_t) color[1] << 8) | color[2];
-            uint32_t       mask = 0;
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, color += 4, written += 4) {
+        const uint32_t argb = ((uint32_t) color[3] << 24) | ((uint32_t) color[0] << 16) | ((uint32_t) color[1] << 8) | color[2];
+        uint32_t       mask = 0;
 
-            for (unsigned int i = 0; i < 4; i++)
-                if (written[i] > 127)
-                    mask |= 0xffu << (8 * i);
-            mask &= keep_mask;
-            if (mask)
-                gfx3d_write_mem(&v->mem, addr, s->bytes, gfx3d_pack_color(s->format, argb), mask);
-        }
+        for (unsigned int b = 0; b < 4; b++)
+            if (written[b] > 127)
+                mask |= 0xffu << (8 * b);
+        mask &= keep_mask;
+        if (mask)
+            gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~mask) | (gfx3d_pack_color(s->format, argb) & mask));
+    }
 }
 
 static void
-store_depth(vulkan_t *v, surface_t *s, const uint8_t *depth)
+store_depth_run(vulkan_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
-    const uint32_t zmax = depth_max(s->bits);
+    const image_t *im    = (const image_t *) priv;
+    const uint8_t *depth = im->pixels + image_index(im, x, y);
+    const uint32_t zmax  = depth_max(s->bits);
+    const float    scale = (float) ldexp(1.0, (int) s->bits);
 
-    for (int y = s->valid.top; y < s->valid.bottom; y++)
-        for (int x = s->valid.left; x < s->valid.right; x++, depth += 4) {
-            float d;
+    (void) v;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, depth += 4) {
+        float d;
 
-            memcpy(&d, depth, sizeof(d));
-            gfx3d_write_mem(&v->mem, gfx3d_address(&s->buffer, x, y, s->bytes), s->bytes, from_depth(d, s->bits, zmax), zmax);
-        }
+        memcpy(&d, depth, sizeof(d));
+        gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~zmax) | from_depth(d, scale, zmax));
+    }
+}
+
+/* Puts a read-back of the copy, valid and laid out as image_t, into video memory. */
+static void
+store(vulkan_t *v, surface_t *s, uint8_t *pixels)
+{
+    image_t im;
+
+    im.r       = s->valid;
+    im.pixels  = pixels;
+    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * 4;
+    for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
 }
 
 /* Bytes a read-back of the copy takes in the read-back buffer: the image, and for colour its written mask. */
@@ -915,13 +964,9 @@ write_back(vulkan_t *v, const span_t *range, int keep)
     submit(v);
     gfx3d_vk_buffer_invalidate(&v->vk, &v->readback);
     for (int k = 0; k < n; k++) {
-        surface_t     *s = picked[k];
-        const uint8_t *p = (const uint8_t *) v->readback.mapped + at[k];
+        surface_t *s = picked[k];
 
-        if (s->is_depth)
-            store_depth(v, s, p);
-        else
-            store_color(v, s, p, p + readback_size(s) / 2);
+        store(v, s, (uint8_t *) v->readback.mapped + at[k]);
         v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
         s->dirty = 0;
         v->epoch++; /* video memory changed */
