@@ -202,8 +202,9 @@ rage128_pm4_reset(rage128_t *dev)
     dev->pm4_wm_cntl       = 0;
     dev->pm4_wptr_delay    = 0; /* PRE_WRITE_TIMER and PRE_WRITE_LIMIT default 0 (RRG:
                                    PM4_BUFFER_DL_WPTR_DELAY, p. 3-218 / PDF 236) */
-    dev->pm4_micro_cntl     = 0;
-    dev->pm4_microcode_addr = 0;
+    dev->pm4_micro_cntl      = 0;
+    dev->pm4_microcode_addr  = 0;
+    dev->pm4_microcode_raddr = 0;
     dev->pm4_rptr           = 0;
     dev->pm4_wptr           = 0;
     dev->pm4_rptr_addr      = 0;
@@ -2635,12 +2636,20 @@ rage128_pm4_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             *val = dev->pm4_microcode_addr;
             return 1;
         case RAGE128_PM4_MICROCODE_RADDR:
+            *val = dev->pm4_microcode_raddr;
+            return 1;
         case RAGE128_PM4_MICROCODE_DATAH:
+            /* The entry at PM4_MICROCODE_RADDR, high half, then low half;
+               the read address moves on after the low half, as the write
+               address does after a low-half write. The supplement gives
+               the read address but not the reads; this order is modeled
+               on the writes. The drivers load the microcode and have not
+               been observed reading it back. */
+            *val = dev->pm4_microcode[dev->pm4_microcode_raddr][0];
+            return 1;
         case RAGE128_PM4_MICROCODE_DATAL:
-            /* The microcode RAM is not modeled: packets are run by C
-               code, not by the loaded microcode. The drivers load it and
-               have not been observed reading it back. */
-            *val = 0;
+            *val                     = dev->pm4_microcode[dev->pm4_microcode_raddr][1];
+            dev->pm4_microcode_raddr = (dev->pm4_microcode_raddr + 1) & 0xff;
             return 1;
         case RAGE128_PM4_CMDFIFO_ADDR:
             *val = 0;
@@ -2812,9 +2821,13 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             dev->pm4_microcode_addr &= 0xff;
             return 1;
         case RAGE128_PM4_MICROCODE_RADDR:
+            MERGE(dev->pm4_microcode_raddr);
+            dev->pm4_microcode_raddr &= 0xff;
             return 1;
         case RAGE128_PM4_MICROCODE_DATAH:
-            return 1; /* the microcode RAM is not modeled */
+            MERGE(dev->pm4_microcode[dev->pm4_microcode_addr][0]);
+            dev->pm4_microcode[dev->pm4_microcode_addr][0] &= 0x1f;
+            return 1;
         case RAGE128_PM4_MICROCODE_DATAL:
             /* A PM4_MICROCODE_DATAH then PM4_MICROCODE_DATAL write fills
                one 37-bit entry, and the address moves to the next entry
@@ -2824,6 +2837,7 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                increment; the Linux DRM sets the address once and writes
                all 256 entries as high, low pairs (linux r128 DRM
                r128_cce.c r128_cce_load_microcode). */
+            MERGE(dev->pm4_microcode[dev->pm4_microcode_addr][1]);
             dev->pm4_microcode_addr = (dev->pm4_microcode_addr + 1) & 0xff;
             return 1;
         case RAGE128_PM4_CMDFIFO_ADDR:
