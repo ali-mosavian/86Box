@@ -38,6 +38,8 @@ STAGES = {
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
     '"E': "PFIFO loads the DMA context before fetching pushbuffer data",
+    '"P': "PFIFO reports the last active engine during a software object trap",
+    '"K': "PFIFO selects the software engine when trapping a method on the bound subchannel",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"T': "NV10 class 5D binds clip and surface, and sets operation and format",
@@ -159,6 +161,7 @@ def main():
     parser.add_argument("--vbios", type=Path, required=True, help="Creative Graphics Blaster TNT AGP 2.04.6.18 ROM")
     probes = parser.add_mutually_exclusive_group()
     probes.add_argument("--cache-method", action="store_true", help="Run the software subchannel method regression")
+    probes.add_argument("--cache-pull-engine", action="store_true", help="Check the active puller engine during an NV10 software trap")
     probes.add_argument("--cache-error", action="store_true", help="Run the software-object trap regression")
     probes.add_argument("--surface2d", action="store_true", help="Run the class 42 surface format and pitch regression")
     probes.add_argument("--rop", action="store_true", help="Run the class 43 raster-operation regression")
@@ -290,6 +293,8 @@ def main():
     ))
     if nv10_class_probe and args.board != "nv10":
         parser.error("NV10 class probes require --nv10")
+    if args.cache_pull_engine and args.board != "nv10":
+        parser.error("--cache-pull-engine requires --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
@@ -333,6 +338,8 @@ def main():
             defines = ["-DTEST_PTIMER_PMC_RESET=1"]
         elif args.ptimer_write:
             defines = ["-DTEST_PTIMER_WRITE=1"]
+        elif args.cache_pull_engine:
+            defines = ["-DTEST_CACHE_PULL_ENGINE=1"]
         elif args.cache_error or args.cache_method or args.fifo_post:
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
@@ -664,6 +671,8 @@ fdd_02_type = none
             print("PASS: PTIMER advances at the Detonator 3.68 clock ratio")
         elif args.cache_method:
             print("PASS: the software subchannel traps a DMA-object method for the driver")
+        elif args.cache_pull_engine:
+            print("PASS: PULL1 preserves the engine during software binding and selects software on its next method")
         elif args.cache_error:
             print("PASS: software object raises a PFIFO cache error with the trapped method and data")
         elif args.rop:

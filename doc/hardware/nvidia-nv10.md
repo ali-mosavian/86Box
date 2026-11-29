@@ -256,9 +256,18 @@ now share native clip, pattern, ROP, beta, and `0198h` surface
 binding. `--solid-triangle-setup` also checks operation and solid
 color format. The driver retires that setup sequence. The
 `--draw-solid-triangle` probe submits three packed vertices and checks
-integer top-left coverage on an RGB565 surface. The accelerated
-desktop with 45.23 is still unverified.
-[Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc)
+integer top-left coverage on an RGB565 surface.
+
+The 45.23 interrupt handler compares CACHE1 PULL1 at `3254h` with
+the subchannel nibble in ENGINE at `3280h` before servicing a
+software-object trap. PGRAPH submissions update PULL1 to engine 1.
+A software OBJECT bind leaves that value intact so the handler can
+service the bind and change the subchannel to software. A method on
+the resulting software subchannel reports engine 0. The trap leaves
+CACHE1 GET on the current entry until the driver advances it.
+`--cache-pull-engine` checks both transitions. A fresh 45.23 install
+now retires the bind and starts the display object's method sequence.
+[Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose
 INF matches `0100` and `0101`. Neither 77.72 nor 81.98 matches them.

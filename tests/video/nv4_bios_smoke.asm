@@ -55,6 +55,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_CACHE_ERROR
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_CACHE_PULL_ENGINE
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_VBLANK_IRQ
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
@@ -133,6 +135,8 @@ org 0x7c00
 %elifdef TEST_NV10_LINE_SURFACE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NV10_TRI_DRAW
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_CACHE_PULL_ENGINE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
@@ -958,6 +962,56 @@ dd 63, 16 * 16 * 63 - 63
 %endif
 times 510-($-$$) db 0
 dw 0xaa55
+
+%ifdef TEST_CACHE_PULL_ENGINE
+graphics_stage:
+    checkpoint '"', 'P'
+    call flat_pci_bars
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x710010], 0x9010
+    mov dword [fs:esi+0x710014], 0x8001147d
+    mov dword [fs:esi+0x7147d0], 0x43
+    mov dword [fs:esi+0x710190], 0x9020
+    mov dword [fs:esi+0x710194], 0x80000000
+    mov dword [0x9000], 0x0004c000
+    mov dword [0x9004], 0x9010
+    mov dword [0x9008], 0x0004c000
+    mov dword [0x900c], 0x9020
+    mov dword [0x9010], 0x0004c180
+    mov dword [0x9014], 0x9010
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x0200], 0x1100
+    mov dword [fs:esi+0x400144], 0x10010000
+    mov [fs:esi+0x400720], eax
+    submit_dma 16
+    cmp dword [fs:esi+0x2100], 1
+    jne fail
+    cmp dword [fs:esi+0x3250], 0x100
+    jne fail
+    cmp dword [fs:esi+0x3280], 0x01000000
+    jne fail
+    cmp dword [fs:esi+0x3254], 1
+    jne fail
+    cmp dword [fs:esi+0x3270], 4
+    jne fail
+    checkpoint '"', 'K'
+    ; The interrupt handler binds the software subchannel and skips OBJECT.
+    mov dword [fs:esi+0x3280], 0
+    mov dword [fs:esi+0x3270], 8
+    mov dword [fs:esi+0x2100], 1
+    mov dword [fs:esi+0x3250], 1
+    submit_dma 24
+    cmp dword [fs:esi+0x2100], 1
+    jne fail
+    cmp dword [fs:esi+0x3250], 0x100
+    jne fail
+    cmp dword [fs:esi+0x3254], 0
+    jne fail
+    cmp dword [fs:esi+0x3270], 8
+    jne fail
+    ret
+%endif
 
 %ifdef TEST_CACHE_ERROR
 graphics_stage:

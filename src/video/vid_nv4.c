@@ -2770,12 +2770,15 @@ nv4_fifo_pull(nv4_t *d)
         const uint32_t data = has_handle ? context & 0xffff : fifo->cache[fifo->get].data;
         if (engine != 1 || !nv4_graph_method(d, channel, entry, data))
             return 0;
+        fifo->pull1 = engine;
         fifo->engines = (fifo->engines & ~(0xfu << subch_shift)) | (engine << subch_shift);
         fifo->get = (fifo->get + 1) & (NV4_PFIFO_CACHE_ENTRIES - 1);
         return 1;
     }
 
     fifo->pull0 = missing ? 0x10 : 0x100;
+    if (!missing && method)
+        fifo->pull1 = engine;
     fifo->hash = context ? ((context & 0xffff) | 0x10000) : 0;
     fifo->intr |= NV4_PFIFO_CACHE_ERROR;
     if (d->trace)
