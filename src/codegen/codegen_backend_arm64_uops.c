@@ -303,11 +303,6 @@ typedef struct mem_stub_t {
 static mem_stub_t mem_stubs[MEM_STUBS_MAX];
 static int        nr_mem_stubs;
 
-/*The routine's own fast path in the block: X0 = address in, W0 = data out.
-  A page readlookup2[] does not map, or an address not aligned to size, goes
-  to a stub after the block that calls the routine and leaves through the
-  abort exit as the call did. Returns 0 if out of stubs, having emitted
-  nothing*/
 /*X<entry> = lookup[X0 >> 12] through W<page> and X<base>, and a branch to a
   new stub if that is -1 or X0 is not aligned to size. NULL if out of stubs,
   having emitted nothing*/
@@ -1694,12 +1689,11 @@ codegen_MEM_LOAD_REG_EA(codeblock_t *block, uop_t *uop)
     if (uop->is_a16)
         host_arm64_AND_IMM(block, REG_X0, REG_X0, 0xffff);
     if (REG_IS_W(dest_size))
-        host_arm64_call(block, codegen_mem_load_word_ea);
+        codegen_mem_load(block, uop, 2, codegen_mem_load_word_ea);
     else if (REG_IS_L(dest_size))
-        host_arm64_call(block, codegen_mem_load_long_ea);
+        codegen_mem_load(block, uop, 4, codegen_mem_load_long_ea);
     else
         fatal("MEM_LOAD_REG_EA - %02x\n", uop->dest_reg_a_real);
-    codegen_exit_CBNZ(block, uop, REG_X1, codegen_exit_rout);
     if (REG_IS_W(dest_size))
         host_arm64_BFI(block, dest_reg, REG_X0, 0, 16);
     else
