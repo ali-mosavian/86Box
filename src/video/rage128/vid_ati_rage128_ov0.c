@@ -224,6 +224,11 @@ rage128_ov0_vblank(rage128_t *dev)
     if (dev->ov0_reg_load_cntl & RAGE128_OV0_REG_LD_CTL_LOCK)
         return;
     ov0_commit_pending(dev);
+    /* "OV0_FLIP will go low at unlock and then high during VBlank (when
+       the hardware double buffering flips the registers)" (RRG:
+       WAIT_UNTIL, p. 3-239 / PDF 257). */
+    if (atomic_exchange(&dev->ov0.flip_low, 0))
+        rage128_pm4_flip_notify(dev);
 }
 
 /* The unlock: publish every register the lock held in the shadow set,
@@ -331,6 +336,18 @@ rage128_ov0_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                 | RAGE128_OV0_REG_LD_CTL_VBLANK_DURING_LOCK);
         locked = !!(dev->ov0_reg_load_cntl & RAGE128_OV0_REG_LD_CTL_LOCK);
 
+        /* A driver that wants the GUI held behind the overlay update
+           sets OV0_STALL_GUI_UNTIL_FLIP while it holds the lock, and
+           OV0_FLIP goes low at the unlock (RRG: WAIT_UNTIL, p. 3-239 /
+           PDF 257). The guide leaves the bit undefined without the lock;
+           here it then does nothing. */
+        if (locked && (dev->ov0_reg_load_cntl & RAGE128_OV0_REG_LD_CTL_STALL_GUI_UNTIL_FLIP))
+            dev->ov0.stall_armed = 1;
+        if (was_locked && !locked) {
+            atomic_store(&dev->ov0.flip_low, dev->ov0.stall_armed);
+            dev->ov0.stall_armed = 0;
+        }
+
         /* OV0_VBLANK_DURING_LOCK is updated only when OV0_LOCK goes from 1
            to 0, to 1 when a vertical blank happened while the lock was
            held and to 0 otherwise. The rising edge takes the vertical
@@ -391,6 +408,7 @@ rage128_ov0_reset(rage128_t *dev)
        rest. */
     atomic_store_explicit(&dev->ov0.vblank_seq, 0, memory_order_relaxed);
     atomic_store_explicit(&dev->ov0.pending, 0, memory_order_relaxed);
+    atomic_store(&dev->ov0.flip_low, 0);
     dev->ov0.lock_vblank_seq    = 0;
     dev->ov0.vblank_during_lock = 0;
     dev->ov0_reg_load_cntl      = 0;

@@ -2906,12 +2906,17 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                begins; the display publishes the level and counts the
                edges once per scanline. The chip stalls on the AND of all
                set events; here the flip wait above runs first, then this
-               one. The other events, bits 11:4 (bus-master channel idle,
-               EVENT_CMDFIFO, EVENT_OV0_FLIP), are taken as already met.
-               Same exits as the flip stall, and the same flush on entry:
-               the stall holds back commands still in the FIFO, not work
-               the engine has already accepted. */
-            if (rage128_on_cce_thread && (val & mask & 0xe)) {
+               one. EVENT_OV0_FLIP [11] stalls while the overlay's OV0_FLIP
+               is low, which is not an edge: high already means no stall
+               (same page; vid_ati_rage128_ov0.c). The bus-master channel
+               idle events [9:4] are met at once, since a list runs to its
+               end in the write that starts it (vid_ati_rage128_bm.c), and
+               EVENT_CMDFIFO [10] is too, since the queue in front of the
+               engine never holds back a CPU write. Same exits as the flip
+               stall, and the same flush on entry: the stall holds back
+               commands still in the FIFO, not work the engine has
+               already accepted. */
+            if (rage128_on_cce_thread && (val & mask & 0x80e)) {
                 uint32_t ev    = val & mask;
                 unsigned rise0 = atomic_load(&dev->vline_rise_seq);
                 unsigned fall0 = atomic_load(&dev->vline_fall_seq);
@@ -2926,7 +2931,8 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                        && !atomic_load(&dev->cce_abort)
                        && (((ev & 2) && atomic_load(&dev->vline_rise_seq) == rise0)
                            || ((ev & 4) && atomic_load(&dev->vline_fall_seq) == fall0)
-                           || ((ev & 8) && !atomic_load(&dev->vline_in_window))))
+                           || ((ev & 8) && !atomic_load(&dev->vline_in_window))
+                           || ((ev & 0x800) && atomic_load(&dev->ov0.flip_low))))
                     thread_wait_event(dev->cce_flip_event, 1);
                 atomic_store(&dev->cce_flip_stalled, 0);
             }
