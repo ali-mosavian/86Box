@@ -18373,6 +18373,44 @@ run_fp(void)
     close_dev(dev);
 }
 
+/* The video capture ports on a board with no video source. The RRG
+   documents VID_BUFFER_CONTROL (RRG: VID_BUFFER_CONTROL, p. 3-222 /
+   PDF 240): the water marks reset to 1 and the buffers read empty. ATI's
+   Windows 98 driver clears CAP_INT_CNTL (0x0908), acknowledging through
+   CAP_INT_STATUS (0x090c), and stops each port by clearing
+   CAPn_TRIG_CNTL (0x0950, 0x09c0) when its bit 4 reads set. */
+static void
+run_cap(void)
+{
+    rage128_t *dev;
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    harness_log_tail_reset();
+    check32("cap: VID_BUFFER_CONTROL resets with both water marks at 1", rd(dev, 0x0900),
+            0x00000101u);
+    wr(dev, 0x0900, 0xffffffffu);
+    check32("cap: VID_BUFFER_CONTROL keeps its fields, both buffers empty", rd(dev, 0x0900),
+            0x00111f1fu);
+    wr(dev, 0x0908, 0x0000000fu);
+    check32("cap: CAP_INT_CNTL keeps the enables", rd(dev, 0x0908), 0x0000000fu);
+    wr(dev, 0x090c, 0xffffffffu);
+    check32("cap: CAP_INT_STATUS has no event with no video source", rd(dev, 0x090c), 0);
+    check32("cap: no capture interrupt is active",
+            rd(dev, RAGE128_GEN_INT_STATUS) & 0x00000300u, 0);
+    wr(dev, 0x0950, 0x00000011u);
+    check32("cap: CAP0_TRIG_CNTL keeps a write", rd(dev, 0x0950), 0x00000011u);
+    wr(dev, 0x09c0, 0x00000010u);
+    check32("cap: CAP1_TRIG_CNTL keeps a write", rd(dev, 0x09c0), 0x00000010u);
+    wr(dev, 0x0958, 0x12345678u);
+    check32("cap: CAP0_CONFIG keeps a write", rd(dev, 0x0958), 0x12345678u);
+    wr(dev, 0x09b0, 0x00abcd00u);
+    check32("cap: CAP1_VBI_EVEN_OFFSET keeps a write", rd(dev, 0x09b0), 0x00abcd00u);
+    check32("cap: the capture registers are decoded",
+            (uint32_t) log_tail_count("unclaimed register"), 0);
+    close_dev(dev);
+}
+
 /* ------------------------------------------------------------------ */
 /* The AMCGPIO pads, PLL HTOTAL_CNTL slip readback, and genlock mini-frame
    are modeled on one chip with no connected pad peer. The vectors write
@@ -34468,7 +34506,7 @@ static const char *const shard_units[] = {
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
     "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
-    "unclaimed", "vip", "vip-slave", "fp"
+    "unclaimed", "vip", "vip-slave", "fp", "cap"
 };
 static char *selected_units;
 
@@ -35167,6 +35205,8 @@ main(int argc, char **argv)
         run_vip_slave();
     if (unit_selected("fp"))
         run_fp();
+    if (unit_selected("cap"))
+        run_cap();
     if (unit_selected("amcgpio"))
         run_amcgpio();
     if (unit_selected("maxx"))
