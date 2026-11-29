@@ -527,19 +527,21 @@ nv10_graph_bind_surface2d(nv4_t *d, unsigned subchannel, unsigned class_id, uint
 }
 
 static int
-nv10_graph_bind_image_context(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance)
+nv10_graph_bind_2d_context(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance, int solid_shape)
 {
     static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72 };
     static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30 };
     const unsigned slot = (method - 0x184) >> 2;
+    const unsigned expected_class = solid_shape && !slot ? 0x19 : classes[slot];
+    const uint32_t mask = solid_shape && !slot ? 1u << 13 : masks[slot];
     const unsigned object_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
-    if (object_class != 0x30 && object_class != classes[slot])
+    if (object_class != 0x30 && object_class != expected_class)
         return 0;
 
     uint32_t *context = &d->graph.context[0][subchannel];
-    *context &= ~masks[slot];
+    *context &= ~mask;
     if (object_class != 0x30)
-        *context |= masks[slot];
+        *context |= mask;
     nv4_graph_write_object(d, subchannel, 0);
     return 1;
 }
@@ -547,7 +549,7 @@ nv10_graph_bind_image_context(nv4_t *d, unsigned subchannel, unsigned method, ui
 static int
 nv10_graph_image_operation(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
 {
-    const int operation = method == (class_id == 0x66 ? 0x2fc : 0x304);
+    const int operation = method == (class_id == 0x89 ? 0x304 : 0x2fc) && class_id != 0x7b;
     const unsigned shift = operation ? 15 : 20;
     const uint32_t mask = (operation ? 7u : 3u) << shift;
     if (data >= (operation ? 6u : 3u))
@@ -753,7 +755,7 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
         }
         return 0;
     }
-    if ((class_id == 0x4a || class_id == 0x5c || class_id == 0x5e) &&
+    if ((class_id == 0x4a || (class_id >= 0x5c && class_id <= 0x5e)) &&
         method == 0x300 && data && data < sizeof(solid_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
         return 1;
@@ -2529,6 +2531,7 @@ nv4_graph_is_software_method(unsigned class_id, unsigned method)
         case 0x4a:
             return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
         case 0x5c:
+        case 0x5d:
         case 0x5e:
             return (method >= 0x184 && method <= 0x198) || method == 0x2fc;
         case 0x5f:
@@ -2587,6 +2590,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int nv10 = d->board->chipset >= 0x10;
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
         const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
+        const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
         const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
             if (data > 1 || (graph->notify & 0x10000) || !(graph->context[1][subchannel] >> 16))
@@ -2603,7 +2607,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
-                    class_id == 0x54 || class_id == 0x55 || class_id == 0x5e ||
+                    class_id == 0x54 || class_id == 0x55 || solid_shape ||
                     class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
@@ -2645,15 +2649,16 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     (class_id == 0x7b && method == 0x184))) {
             if (!nv10_graph_bind_surface2d(d, subchannel, class_id, data))
                 return 0;
-        } else if (nv10 && (class_id == 0x66 || class_id == 0x89) && method >= 0x184 && method <= 0x194) {
-            if (!nv10_graph_bind_image_context(d, subchannel, method, data))
+        } else if (nv10 && (class_id == 0x66 || class_id == 0x89 || solid_shape) &&
+                   method >= 0x184 && method <= 0x194) {
+            if (!nv10_graph_bind_2d_context(d, subchannel, method, data, solid_shape))
                 return 0;
         } else if (nv10 && ((class_id == 0x66 && (method == 0x2f8 || method == 0x2fc)) ||
                             (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
-                            (class_id == 0x7b && method == 0x2fc))) {
+                            ((class_id == 0x7b || solid_shape) && method == 0x2fc))) {
             if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
                 return 0;
-        } else if (nv10 && (class_id == 0x5c || class_id == 0x5e) && method == 0x198 &&
+        } else if (nv10 && solid_shape && method == 0x198 &&
                    nv10_graph_bind_surface2d(d, subchannel, class_id, data)) {
             // NV10 patches the linear target for these solid shapes.
         } else if (nv4_graph_is_software_method(class_id, method)) {

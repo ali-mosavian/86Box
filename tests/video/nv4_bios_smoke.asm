@@ -1445,26 +1445,49 @@ graphics_stage:
 
 %ifdef TEST_NV10_LINE_SURFACE
 graphics_stage:
+%ifdef TEST_NV10_TRI_SETUP
+    checkpoint '"', 'T'
+%else
     checkpoint '"', 'L'
+%endif
     call flat_pci_bars
     mov dword [fs:esi+0x2210], 0x03020100
     mov dword [fs:esi+0x7100c8], 0x900b
     mov dword [fs:esi+0x7100cc], 0x80011478
     mov dword [fs:esi+0x7100f8], 0x900d
     mov dword [fs:esi+0x7100fc], 0x8001147a
-    mov dword [fs:esi+0x714780], 0x5c
     mov dword [fs:esi+0x7147a0], 0x62
     mov dword [0x9000], 0x0004c000
     mov dword [0x9004], 0x900b
     mov dword [0x9008], 0x0004c198
     mov dword [0x900c], 0x900d
+%ifdef TEST_NV10_TRI_SETUP
+    mov dword [fs:esi+0x714780], 0x5d
+    mov dword [fs:esi+0x710018], 0x9011
+    mov dword [fs:esi+0x71001c], 0x8001147e
+    mov dword [fs:esi+0x7147e0], 0x19
+    mov dword [0x9010], 0x0004c184
+    mov dword [0x9014], 0x9011
+    mov dword [0x9018], 0x0008c2fc
+    mov dword [0x901c], 1
+    mov dword [0x9020], 3
+%else
+    mov dword [fs:esi+0x714780], 0x5c
+%endif
     xor eax, eax
     call fifo_enable
     mov dword [fs:esi+0x0200], 0x1100
     mov dword [fs:esi+0x400144], 0x10010000
     mov [fs:esi+0x400720], eax
+%ifdef TEST_NV10_TRI_SETUP
+    submit_dma 36
+    cmp dword [fs:esi+0x714780], 0x0200a05d
+    jne fail
+    cmp dword [fs:esi+0x714784], 0xe00
+%else
     submit_dma 16
     cmp dword [fs:esi+0x714780], 0x0200005c
+%endif
     jne fail
     test dword [fs:esi+0x400100], 1
     jnz fail

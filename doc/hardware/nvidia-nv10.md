@@ -247,7 +247,12 @@ sending `0198h` to bind its class `62h` surface, then waiting while
 the emulated software trap leaves the surface unbound. The same
 hardware surface patch used by class `5Eh` now handles this binding.
 `--line-surface` checks the CTX_A bit and the absence of a software
-trap. The accelerated desktop with 45.23 is still unverified.
+trap. The following object is the class `5Dh` solid triangle. Its
+`0184h` clip binding first stalled the puller. Classes `5Ch`–`5Eh`
+now share native clip, pattern, ROP, beta, and `0198h` surface
+binding. `--solid-triangle-setup` also checks operation and solid
+color format. Actual class `5Dh` rasterization and the accelerated
+desktop with 45.23 are still unverified.
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose
