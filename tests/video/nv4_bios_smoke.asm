@@ -67,6 +67,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_NV10_CURSOR
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO_IRQ
@@ -610,6 +612,8 @@ org 0x7c00
     out 0xe9, al
 %ifdef TEST_PVIDEO
     jmp pvideo_flip
+%elifdef TEST_NV10_CURSOR
+    jmp cursor_switch
 %endif
 stop:
     hlt
@@ -2831,6 +2835,37 @@ graphics_stage:
 %endif
 %endif
 
+%ifdef TEST_NV10_CURSOR
+graphics_stage:
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dword [fs:edi+640*2*30+20*2], 0x001f001f ; blue background
+    mov dword [fs:edi+0x100000], 0x0000fc00 ; opaque red, transparent
+    mov dword [fs:esi+0x680300], 0x001e0014 ; (20, 30)
+    mov dword [fs:esi+0x600810], 0x02000100 ; 32-line VRAM cursor
+    mov dword [fs:esi+0x60080c], 0x100000
+    mov dx, 0x3d4
+    mov ax, 0x0131
+    out dx, ax                 ; Detonator enables through CRTC 31h
+    ret
+
+cursor_switch:
+    xor ah, ah
+    int 0x16
+    mov dx, 0x3d4
+    mov ax, 0x0031
+    out dx, ax
+    xor ah, ah
+    int 0x16
+    or dword [fs:esi+0x600810], 1 ; ForceWare enables through MMIO
+    jmp stop
+%endif
+
 %ifdef TEST_PVIDEO
 graphics_stage:
     checkpoint '+'
@@ -3869,6 +3904,61 @@ graphics_stage:
     mov dword [fs:esi+0x824d0c], 0x0444
     mov dword [fs:esi+0x824d1c], 0x0822
     mov dword [fs:esi+0x824dfc], 6
+%ifdef TEST_CELSIUS_INLINE_DMA
+    ; Eight packed triangles span the 127 usable CACHE1 entries.
+    ; The last triangle replaces red with green at the same coordinates.
+    mov dword [0x9000], 0x42405800
+    mov ebx, 0x9004
+    mov cx, 8
+.inline_triangle:
+    mov eax, 0xffff0000
+    cmp cx, 1
+    jne .inline_color
+    mov eax, 0xff00ff00
+.inline_color:
+    %assign vertex 0
+    %rep 3
+        mov dword [ebx + vertex*24 + 0], 0
+        mov dword [ebx + vertex*24 + 4], 0
+        mov dword [ebx + vertex*24 + 8], eax
+        %if vertex == 1
+            mov dword [ebx + vertex*24 + 12], 0x40000000
+        %else
+            mov dword [ebx + vertex*24 + 12], 0
+        %endif
+        %if vertex == 2
+            mov dword [ebx + vertex*24 + 16], 0x40000000
+        %else
+            mov dword [ebx + vertex*24 + 16], 0
+        %endif
+        mov dword [ebx + vertex*24 + 20], 0
+        %assign vertex vertex+1
+    %endrep
+    add ebx, 72
+    dec cx
+    jnz .inline_triangle
+    mov dword [ebx], 0x00044dfc
+    mov dword [ebx + 4], 0
+
+    mov dword [fs:esi+0x717810], 0x00023002
+    mov dword [fs:esi+0x717814], 0xfff
+    mov dword [fs:esi+0x717818], 0x9001
+    mov dword [fs:esi+0x2504], (1 << 2)
+    mov dword [fs:esi+0x3204], 0x102
+    mov dword [fs:esi+0x322c], 0x1781
+    mov dword [fs:esi+0x3220], 1
+    mov dword [fs:esi+0x3200], 1
+    mov dword [fs:esi+0x820040], 0x24c
+    mov cx, 0xffff
+.inline_retired:
+    cmp dword [fs:esi+0x3244], 0x24c
+    je .inline_empty
+    loop .inline_retired
+    jmp fail
+.inline_empty:
+    cmp dword [fs:esi+0x3214], 0x10
+    jne fail
+%else
     %assign vertex 0
     %rep 3
         mov dword [fs:esi+0x825800], 0
@@ -3888,6 +3978,7 @@ graphics_stage:
         %assign vertex vertex+1
     %endrep
     mov dword [fs:esi+0x824dfc], 0
+%endif
 %elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
 %ifdef TEST_CELSIUS_TILED
     mov dword [fs:esi+0x100200], 0x08b11110

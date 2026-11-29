@@ -579,6 +579,16 @@ celsius_blend_factor(unsigned value)
     return value >= 0x300 && value <= 0x308 ? factors[value - 0x300] : BlendFactor::One;
 }
 
+std::array<float, 4>
+celsius_transform_position(const uint32_t* matrix, const std::array<float, 4>& position)
+{
+    std::array<float, 4> result = {};
+    for (unsigned row = 0; row < result.size(); row++)
+        for (unsigned col = 0; col < position.size(); col++)
+            result[row] += position[col] * float_bits(matrix[row * 4 + col]);
+    return result;
+}
+
 bool
 celsius_vertex_color(const nv10_celsius_raster_t& state, const nv10_celsius_vertex_t& vertex, Attributes& attributes)
 {
@@ -614,22 +624,54 @@ celsius_vertex_color(const nv10_celsius_raster_t& state, const nv10_celsius_vert
             rgb[component] += input[component];
     }
 
+    float eye[3] = {};
+    if (state.lights & 0xaaaau) {
+        std::array<float, 4> input_position;
+        for (unsigned c = 0; c < input_position.size(); c++)
+            input_position[c] = float_bits(vertex.position[c]);
+        const auto position = celsius_transform_position(state.modelview[0], input_position);
+        if (position[3] != 0)
+            for (unsigned c = 0; c < 3; c++)
+                eye[c] = position[c] / position[3];
+    }
     for (unsigned index = 0; index < 8; index++) {
         const unsigned mode = (state.lights >> (index * 2)) & 3;
         if (!mode)
             continue;
-        if (mode != 1)
+        if (mode == 3)
             return false;
         const nv10_celsius_light_t& light = state.light[index];
+        float direction[3];
+        float attenuation = 1.0f;
+        for (unsigned c = 0; c < 3; c++)
+            direction[c] = float_bits(light.direction[c]);
+        if (mode == 2) {
+            float distance_squared = 0;
+            for (unsigned c = 0; c < 3; c++) {
+                direction[c] = float_bits(light.position[c]) - eye[c];
+                distance_squared += direction[c] * direction[c];
+            }
+            const float distance = std::sqrt(distance_squared);
+            if (!std::isfinite(distance) ||
+                distance * float_bits(state.light_range_scale) + float_bits(light.local_range) < 0.0f)
+                continue;
+            if (distance > 0)
+                for (float& component : direction)
+                    component /= distance;
+            attenuation = float_bits(light.half_vector[0]) + float_bits(light.half_vector[1]) * distance +
+                          float_bits(light.half_vector[2]) * distance_squared;
+            if (!(state.light_model & 4))
+                attenuation = attenuation != 0.0f ? 1.0f / attenuation : 0.0f;
+        }
         float diffuse = 0;
         for (unsigned c = 0; c < 3; c++)
-            diffuse += normal[c] * float_bits(light.direction[c]);
+            diffuse += normal[c] * direction[c];
         diffuse = std::max(0.0f, diffuse);
         for (unsigned c = 0; c < 3; c++) {
             const float ambient = float_bits(light.ambient[c]);
             const float reflection = diffuse * float_bits(light.diffuse[c]);
-            rgb[c] += (state.color_material & 2 ? ambient * input[c] : ambient) +
-                      (state.color_material & 4 ? reflection * input[c] : reflection);
+            rgb[c] += attenuation * ((state.color_material & 2 ? ambient * input[c] : ambient) +
+                                     (state.color_material & 4 ? reflection * input[c] : reflection));
         }
     }
 
@@ -983,14 +1025,8 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         std::array<float, 4> position;
         for (unsigned component = 0; component < 4; component++)
             position[component] = float_bits(vertex.position[component]);
-        if (transform) {
-            std::array<float, 4> projected = {};
-            for (unsigned row = 0; row < 4; row++) {
-                for (unsigned col = 0; col < 4; col++)
-                    projected[row] += position[col] * float_bits(state->projection[row * 4 + col]);
-            }
-            position = projected;
-        }
+        if (transform)
+            position = celsius_transform_position(state->projection, position);
         if (!std::all_of(position.begin(), position.end(), [](float component) { return std::isfinite(component); }))
             return 0;
         visible += !transform || position[3] > 0;

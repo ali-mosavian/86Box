@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "nv3_pgraph.h"
 #include "../gfx3d/gfx3d.h"

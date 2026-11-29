@@ -244,6 +244,7 @@ def main():
     probes.add_argument("--celsius-light-range", action="store_true", help="Program a Celsius light's range")
     probes.add_argument("--celsius-light-half-vector", action="store_true", help="Program a Celsius light's half vector")
     probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
+    probes.add_argument("--celsius-inline-dma", action="store_true", help="Submit a packed inline packet larger than CACHE1")
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
     probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
     probes.add_argument("--celsius-point-size", action="store_true", help="Run NV10 point-size setup before drawing")
@@ -270,6 +271,7 @@ def main():
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
+    probes.add_argument("--nv10-cursor", action="store_true", help="Check NV10 hardware cursor scanout")
     probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
     probes.add_argument("--pvideo-irq", action="store_true", help="Check PVIDEO buffer retirement and masked interrupt")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
@@ -339,7 +341,7 @@ def main():
     ))
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
-        args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
+        args.celsius_combiner, args.celsius_inline, args.celsius_inline_dma, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
@@ -367,6 +369,8 @@ def main():
         parser.error("--bar1-aperture requires --nv10")
     if args.rgb555_scanout and args.board != "nv10":
         parser.error("--rgb555-scanout requires --nv10")
+    if args.nv10_cursor and args.board != "nv10":
+        parser.error("--nv10-cursor requires --nv10")
     if (args.pvideo or args.pvideo_irq) and args.board != "nv10":
         parser.error("--pvideo and --pvideo-irq require --nv10")
     if args.dac_width and args.board != "nv10":
@@ -526,8 +530,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
                 if args.celsius_timing:
                     defines.append("-DTEST_CELSIUS_TIMING=1")
-                if args.celsius_inline:
+                if args.celsius_inline or args.celsius_inline_dma:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
+                if args.celsius_inline_dma:
+                    defines.append("-DTEST_CELSIUS_INLINE_DMA=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
                 if args.celsius_depth_disabled:
@@ -612,6 +618,8 @@ def main():
                 defines.append("-DTEST_RGB555_SCANOUT=1")
             if args.tiled_scanout:
                 defines.append("-DTEST_TILED_SCANOUT=1")
+        elif args.nv10_cursor:
+            defines = ["-DTEST_NV10_CURSOR=1"]
         elif args.pvideo:
             defines = ["-DTEST_PVIDEO=1"]
         elif args.pvideo_irq:
@@ -721,20 +729,37 @@ fdd_02_type = none
                         time.sleep(0.05)
                     with Client(socket, timeout=8) as client:
                         deadline = time.monotonic() + 75
-                        # A blank scratch CMOS stops the Award BIOS during POST.
-                        continued = False
+                        # Award can show its CMOS prompt in a graphics mode.
+                        next_continue_ms = 8000
                         while time.monotonic() < deadline:
                             emu_ms = client.status()["emu_ms"]
                             if emu_ms >= 100000:
                                 break
-                            if not continued and emu_ms >= 26000:
+                            if emu_ms >= next_continue_ms:
                                 client.keys(keys=["F1"])
-                                continued = True
+                                next_continue_ms = emu_ms + 2000
                             client.sleep(500)
                             output += client.debug_out()
                             if "SK" in output or ("S!" in output and output[-1] not in '!"'):
                                 break
                         text = client.screen_text()
+                        if "SK" in output and args.nv10_cursor:
+                            from PIL import Image
+
+                            blue, red = (0, 0, 255), (255, 0, 0)
+                            frame = root / "cursor.png"
+                            for phase, expected in enumerate(((red, blue), (blue, blue), (red, blue))):
+                                client.sleep(160)
+                                client.screenshot(frame)
+                                with Image.open(frame) as screenshot:
+                                    rgb = screenshot.convert("RGB")
+                                    actual = (rgb.getpixel((20, 30)), rgb.getpixel((21, 30)))
+                                if actual != expected:
+                                    if args.trace:
+                                        shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                    raise SystemExit(f"FAIL: cursor phase {phase} has RGB {actual}, expected {expected}")
+                                if phase < 2:
+                                    client.keys(keys=["Space"])
                         if "SK" in output and args.pvideo:
                             from PIL import Image
 
@@ -910,6 +935,8 @@ fdd_02_type = none
             print("PASS: Celsius accepts the light's range and executes the next method")
         elif args.celsius_light_half_vector:
             print("PASS: Celsius accepts the light's half vector and executes the next method")
+        elif args.celsius_inline_dma:
+            print("PASS: Celsius drains an inline DMA packet larger than CACHE1 in order")
         elif args.celsius_inline:
             print("PASS: Celsius draws a triangle from packed inline texture, color and position fields")
         elif args.celsius_raster_control:
@@ -996,6 +1023,8 @@ fdd_02_type = none
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
         elif args.rgb555_scanout:
             print("PASS: PRAMDAC selects RGB555 in high color")
+        elif args.nv10_cursor:
+            print("PASS: NV10 cursor composites through both enable controls and restores the background")
         elif args.pvideo:
             print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
         elif args.pvideo_irq:

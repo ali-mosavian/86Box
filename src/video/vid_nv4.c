@@ -69,6 +69,15 @@
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_RGB565 0x00001000u
 #define NV10_PRAMDAC_DAC_8BIT 0x00100000u
+#define NV10_CURSOR_OFFSET 0x60080cu
+#define NV10_CURSOR_CONFIG 0x600810u
+#define NV10_CURSOR_POSITION 0x680300u
+#define NV10_CURSOR_ENABLE 1u
+#define NV10_CURSOR_VRAM (1u << 8)
+#define NV10_CURSOR_BPP32 (1u << 12)
+#define NV10_CURSOR_WIDTH_64 (1u << 16)
+#define NV10_CURSOR_HEIGHT_64 (4u << 24)
+
 #define NV10_PVIDEO_ENABLE 0x10000000u
 #define NV10_PVIDEO_IRQ 0x10000u
 #define NV10_PVIDEO_INTR 0x8100u
@@ -137,6 +146,7 @@ typedef struct {
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
     uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
+    uint32_t light_position_staging[3];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[3];
@@ -224,6 +234,7 @@ typedef struct {
     uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
+    uint32_t cursor_offset, cursor_config, cursor_position;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -399,6 +410,53 @@ nv10_pvideo_rgb(const uint32_t *buffer, const uint8_t *pair, unsigned x)
     const int g = (y - (bt709 ? 55 : 100) * u - (bt709 ? 136 : 208) * v + 128) >> 8;
     const int b = (y + (bt709 ? 541 : 516) * u + 128) >> 8;
     return (MAX(0, MIN(r, 255)) << 16) | (MAX(0, MIN(g, 255)) << 8) | MAX(0, MIN(b, 255));
+}
+
+static void
+nv10_cursor_update(nv4_t *d)
+{
+    svga_t *svga = &d->svga;
+    hwcursor_t *cursor = &svga->hwcursor;
+    const uint32_t config = d->cursor_config;
+    const int was_enabled = cursor->ena;
+    const int x = d->cursor_position & 0xfff;
+    const int y = (d->cursor_position >> 16) & 0xfff;
+
+    cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
+    cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
+    cursor->yoff = MAX(0, -cursor->y);
+    cursor->cur_xsize = (config & NV10_CURSOR_WIDTH_64) ? 64 : 32;
+    cursor->cur_ysize = (config & NV10_CURSOR_HEIGHT_64) ? 64 : 32;
+    cursor->pitch = cursor->cur_xsize * 2;
+    cursor->addr = d->cursor_offset;
+    cursor->ena = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) &&
+                  (config & NV10_CURSOR_VRAM) && !(config & NV10_CURSOR_BPP32);
+    if (cursor->ena || was_enabled)
+        svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
+static void
+nv10_cursor_draw(svga_t *svga, int displine)
+{
+    const nv4_t *d = svga->priv;
+    const hwcursor_t *cursor = &svga->hwcursor_latch;
+    bitmap_t *target = svga->monitor->target_buffer;
+    const int line = cursor->cur_ysize - svga->hwcursor_on;
+    // The shared cursor hook subtracts the hidden rows from the output line.
+    const int target_y = (displine + cursor->yoff) & 2047;
+    if (target_y >= target->h)
+        return;
+
+    const int start = MAX(cursor->x, MAX(0, -svga->x_add));
+    const int end = MIN(cursor->x + cursor->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
+    const uint32_t row = cursor->addr + line * cursor->pitch;
+    uint32_t *pixels = target->line[target_y];
+    for (int x = start; x < end; x++) {
+        const uint32_t addr = nv4_aperture_address(d, row + (x - cursor->x) * 2);
+        const uint16_t pixel = svga->vram[addr] | ((uint16_t) svga->vram[addr + 1] << 8);
+        if (pixel & 0x8000)
+            pixels[x + svga->x_add] = video_15to32[pixel & 0x7fff];
+    }
 }
 
 static void
@@ -1655,6 +1713,24 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
 }
 
 static int
+nv4_blit_color_key(const nv4_graph_t *graph, uint16_t *key)
+{
+    const uint32_t color = graph->chroma;
+    switch ((graph->context_format >> 24) & 0x3f) {
+        case 0x8:
+            // Expand the five-bit green channel when converting A1RGB555 to RGB565.
+            *key = ((color & 0x7fe0) << 1) | ((color >> 4) & 0x20) | (color & 0x1f);
+            return !!(color & 0x8000);
+        case 0xb:
+            *key = color;
+            return !!(color >> 24);
+        default:
+            *key = nv4_rgb888_to_rgb565(color);
+            return !!(color >> 24);
+    }
+}
+
+static int
 nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_graph_t *graph = &d->graph;
@@ -1668,9 +1744,11 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x5000) ||
+    uint16_t key;
+    const int keyed = (context_a & 0x1000) && nv4_blit_color_key(graph, &key);
+    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x4000) ||
         (operation != 0 && operation != 1 && operation != 3) || (rop >> 4) != (rop & 0xf) ||
-        (formats != 0x55 && !(formats == 0x66 && rop == 0xcc)) ||
+        (formats != 0x55 && !(formats == 0x66 && rop == 0xcc && !keyed)) ||
         (graph->context_valid & 0x303) != 0x303)
         return 0;
 
@@ -1716,7 +1794,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         address[surface] = graph->surface_base[surface] + offset;
         last[surface] = graph->surface_base[surface] + limit;
     }
-    if (d->raster_gpu_defer && rop == 0xcc && formats == 0x55 &&
+    if (d->raster_gpu_defer && rop == 0xcc && formats == 0x55 && !keyed &&
         nv10_raster_gpu_copy(d->raster_gpu, address[1], address[0], graph->surface_pitch[1],
                             graph->surface_pitch[0], lengths[0], lengths[1])) {
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
@@ -1731,7 +1809,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
         return 0;
     const int backwards = overlap && address[0] > address[1];
     uint8_t *tiled_row = NULL;
-    if (d->graph_map.active && rop == 0xcc) {
+    if (d->graph_map.active && rop == 0xcc && !keyed) {
         tiled_row = malloc(bytes);
         if (!tiled_row)
             return 0;
@@ -1755,7 +1833,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
                 d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
                 x += length;
             }
-        } else if (rop == 0xcc) {
+        } else if (rop == 0xcc && !keyed) {
             memmove(&pixels[out], &pixels[in], bytes);
         } else {
             for (uint32_t x = 0; x < bytes; x += 2) {
@@ -1763,6 +1841,8 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
                 const uint32_t src = in + shift;
                 const uint32_t dst = out + shift;
                 const uint16_t a = nv4_graph_readb(d, src) | (uint16_t) nv4_graph_readb(d, src + 1) << 8;
+                if (keyed && a == key)
+                    continue;
                 const uint16_t b = nv4_graph_readb(d, dst) | (uint16_t) nv4_graph_readb(d, dst + 1) << 8;
                 const uint16_t color = nv4_rop2(rop, a, b);
                 nv4_graph_writeb(d, dst, color);
@@ -2306,6 +2386,16 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
     return nv10_graph_submit_vertex(d, subchannel, celsius, &celsius->vertex);
 }
 
+static const uint8_t *
+nv10_dma_system_ptr(const nv4_t *d, uint32_t address, unsigned length)
+{
+    const uint8_t *memory = agpgart_bus_ptr(address, length);
+    const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
+    if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
+        return NULL;
+    return memory;
+}
+
 static int
 nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
 {
@@ -2324,12 +2414,23 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
             return 0;
         if (length > bytes - i)
             length = bytes - i;
-        while (length--) {
-            const uint32_t value = dma->target ? mem_readb_phys(address) : nv4_graph_readb(d, address);
-            *result |= value << (i * 8);
-            i++;
-            address++;
+        const uint8_t *memory = dma->target ? nv10_dma_system_ptr(d, address, length) : NULL;
+        if (d->raster_gpu_defer) {
+            if (!dma->target)
+                nv10_raster_gpu_synchronize(d->raster_gpu, address, length);
+            else if (!memory)
+                nv10_raster_gpu_flush(d->raster_gpu);
         }
+        if (memory) {
+            for (unsigned lane = 0; lane < length; lane++)
+                *result |= (uint32_t) memory[lane] << ((i + lane) * 8);
+        } else {
+            for (unsigned lane = 0; lane < length; lane++) {
+                const uint32_t value = dma->target ? mem_readb_phys(address + lane) : nv4_graph_readb(d, address + lane);
+                *result |= value << ((i + lane) * 8);
+            }
+        }
+        i += length;
     }
     return 1;
 }
@@ -2622,6 +2723,18 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             light->direction[(offset - 0x34) >> 2] = data;
             return 1;
         }
+        if (offset >= 0x5c && offset < 0x68) {
+            const unsigned component = (offset - 0x5c) >> 2;
+            celsius->light_position_staging[component] = data;
+            if (component == 2)
+                memcpy(light->position, celsius->light_position_staging, sizeof(light->position));
+            return 1;
+        }
+        if (offset >= 0x68 && offset < 0x74) {
+            // Positional lights use the same vector slot as the distant half vector.
+            light->half_vector[(offset - 0x68) >> 2] = data;
+            return 1;
+        }
         return 0;
     }
     if (method >= 0x3a8 && method <= 0x3b4) {
@@ -2738,7 +2851,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x290:
             celsius->config = data & 0x01111101;
             return 1;
-        case 0x294: raster->light_model = data & 0x10003; return 1;
+        case 0x294: raster->light_model = data & 0x10007; return 1;
         case 0x298: raster->color_material = data & 0xf; return 1;
         case 0x29c: raster->fog_mode = data; return 1;
         case 0x2a0: raster->fog_source = data; return 1;
@@ -2913,7 +3026,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
     const int notify_method = method == 0x104 || method == 0x100;
     const unsigned bound_class = graph->context[0][subchannel] & 0xff;
-    const int array_read = bound_class == 0x56 && method >= 0xe00 && method < 0x1600;
+    const int array_read = bound_class == 0x56 && ((method >= 0xe00 && method < 0x1000) ||
+                         (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
     if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || bound_class != 0x56 || array_read)) {
         if (!complete_notify && !notify_method)
             nv10_graph_flush_raster(d);
@@ -2921,8 +3035,10 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int bind = method == 0;
         // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
         const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
-        const int gpu_safe = bind || notify_method || clip_state || gpu_fill || bound_class == 0x42 ||
-                             bound_class == 0x62 || bound_class == 0x5f;
+        // Vertex and state DMA binds only read a descriptor through the RAMIN barrier.
+        const int celsius_dma_bind = bound_class == 0x56 && (method == 0x18c || method == 0x190);
+        const int gpu_safe = bind || notify_method || clip_state || gpu_fill || array_read || celsius_dma_bind ||
+                             bound_class == 0x42 || bound_class == 0x62 || bound_class == 0x5f;
         if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
@@ -3198,8 +3314,8 @@ nv4_fifo_pump(nv4_t *d)
             word = nv4_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
-            const uint8_t *data = agpgart_bus_ptr(addr, sizeof(word));
-            if (data && (uintptr_t) data - (uintptr_t) d->svga.vram > d->svga.vram_mask) {
+            const uint8_t *data = nv10_dma_system_ptr(d, addr, sizeof(word));
+            if (data) {
                 word = (uint32_t) data[0] |
                        ((uint32_t) data[1] << 8) |
                        ((uint32_t) data[2] << 16) |
@@ -3295,6 +3411,53 @@ nv4_fifo_reset(nv4_fifo_t *fifo)
     *fifo = reset;
 }
 
+static int
+nv10_fifo_inline_method(const nv4_t *d)
+{
+    const nv4_fifo_t *fifo = &d->fifo;
+    const unsigned method = fifo->cache[fifo->get].method;
+    const unsigned subchannel = (method >> 13) & 7;
+    return (method & 0x1ffc) >= 0x1800 && (d->graph.context[0][subchannel] & 0xff) == 0x56;
+}
+
+static unsigned
+nv10_fifo_inline_budget(const nv4_t *d)
+{
+    const nv4_fifo_t *fifo = &d->fifo;
+    const unsigned count = (fifo->dma_state >> 18) & 0x7ff;
+    if (d->board->chipset < 0x10 || !count || !(fifo->dma_state & 1) ||
+        (fifo->dma_state & 0x1ffc) < 0x1800 || fifo->dma_put <= fifo->dma_get ||
+        (d->graph.notify & NV4_NOTIFY_ARMED) || fifo->get == fifo->put || !nv10_fifo_inline_method(d))
+        return 0;
+
+    // Celsius inline methods only write VRAM. Refill within a verified system RAM span after draining them.
+    nv4_dma_t dma;
+    uint32_t address;
+    if (!nv4_dma_load(d, fifo->dma_instance, &dma) || !dma.target)
+        return 0;
+    const unsigned span = nv4_dma_span(d, &dma, fifo->dma_get, 0, &address);
+    const unsigned length = MIN(span, MIN(count * 4, fifo->dma_put - fifo->dma_get)) & ~3u;
+    return length && nv10_dma_system_ptr(d, address, length) ? length / 4 : 0;
+}
+
+static void
+nv4_fifo_retire_cache(nv4_t *d)
+{
+    nv4_fifo_t *fifo = &d->fifo;
+    nv4_fifo_pump(d);
+    for (;;) {
+        unsigned budget = nv10_fifo_inline_budget(d);
+        if (!nv4_fifo_pull(d))
+            return;
+        while (budget > 1 && fifo->get != fifo->put && nv10_fifo_inline_method(d)) {
+            if (!nv4_fifo_pull(d))
+                break;
+            budget--;
+        }
+        nv4_fifo_pump(d);
+    }
+}
+
 static void
 nv4_fifo_service(nv4_t *d)
 {
@@ -3304,9 +3467,7 @@ nv4_fifo_service(nv4_t *d)
         return;
     }
 
-    nv4_fifo_pump(d);
-    while (nv4_fifo_pull(d))
-        nv4_fifo_pump(d);
+    nv4_fifo_retire_cache(d);
 
     const unsigned active = fifo->push1 & fifo->channel_mask;
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
@@ -3324,9 +3485,7 @@ nv4_fifo_service(nv4_t *d)
                 channel = (channel + 1) & fifo->channel_mask;
             nv10_graph_flush_raster(d);
             nv4_fifo_switch(d, channel);
-            nv4_fifo_pump(d);
-            while (nv4_fifo_pull(d))
-                nv4_fifo_pump(d);
+            nv4_fifo_retire_cache(d);
             if (fifo->dma_get == fifo->dma_put)
                 fifo->pending &= ~(1u << channel);
         }
@@ -3653,6 +3812,14 @@ nv10_graph_pipe_word(nv4_t *d)
         return &celsius->pipe_vertex_state;
     if (address == 0x653c)
         return &celsius->pipe_vertex_components;
+    if (address >= 0x6640 && address < 0x66c0 && (address & 0xf) < 12)
+        return &celsius->raster.light[(address - 0x6640) >> 4].position[(address & 0xf) >> 2];
+    if (address >= 0x6830 && address < 0x6a6c && (address - 0x6830) % 0x50 < 12)
+        return &celsius->raster.light[(address - 0x6830) / 0x50].half_vector[(address & 0xf) >> 2];
+    if (address == 0x6c10)
+        return &celsius->raster.light_range_scale;
+    if (address >= 0x7030 && address <= 0x70a0 && !(address & 0xf))
+        return &celsius->raster.light[(address - 0x7030) >> 4].local_range;
     if (address >= 0x6740 && address < 0x6750)
         return &celsius->eye_position[(address - 0x6740) >> 2];
     if (address >= 0x6780 && address < 0x6790)
@@ -3962,8 +4129,15 @@ nv4_ptimer_fire(void *priv)
 
 
 static uint32_t
-nv4_mmio_read(nv4_t *d, uint32_t addr)
+nv4_mmio_read_value(nv4_t *d, uint32_t addr)
 {
+    if (d->board->chipset >= 0x10) {
+        switch (addr) {
+            case NV10_CURSOR_OFFSET: return d->cursor_offset;
+            case NV10_CURSOR_CONFIG: return d->cursor_config;
+            case NV10_CURSOR_POSITION: return d->cursor_position;
+        }
+    }
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
     if (addr >= 0x1800 && addr < (d->board->chipset >= 0x10 ? 0x1900u : 0x1840u) &&
@@ -4051,12 +4225,29 @@ nv4_scanout_latch(nv4_t *d)
 static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    if (d->board->chipset >= 0x10) {
+        switch (addr) {
+            case NV10_CURSOR_OFFSET:
+                d->cursor_offset = value & d->svga.vram_mask & ~1u;
+                nv10_cursor_update(d);
+                return;
+            case NV10_CURSOR_CONFIG:
+                d->cursor_config = value;
+                nv10_cursor_update(d);
+                return;
+            case NV10_CURSOR_POSITION:
+                d->cursor_position = value & 0x0fff0fff;
+                nv10_cursor_update(d);
+                return;
+        }
+    }
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000) {
         nv10_pvideo_write(d, addr, value);
         return;
     }
     if (d->board->chipset >= 0x10 &&
-        (addr == 0x1800 + NV10_PCI_AGP_COMMAND || addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
+        (addr == 0x1800 + PCI_REG_CACHELINE_SIZE || addr == 0x1800 + NV10_PCI_AGP_COMMAND ||
+         addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
         for (unsigned i = 0; i < 4; i++)
             nv4_pci_write(0, addr - 0x1800 + i, 1, value >> (i * 8), d);
         return;
@@ -4215,6 +4406,21 @@ nv4_vga_alias(uint32_t addr)
     return 0;
 }
 
+static uint32_t
+nv4_mmio_read(nv4_t *d, uint32_t addr, unsigned size)
+{
+    const uint32_t aligned = addr & ~3u;
+    const uint32_t value = nv4_mmio_read_value(d, aligned);
+    if (d->board->chipset >= 0x10 && aligned == 0x400000 + NV10_PGRAPH_PIPE_DATA &&
+        (addr & 3) + size == 4)
+        d->graph.pipe_address += 4;
+    if (d->trace && !(addr & 3) && d->trace_reads < 256) {
+        pclog("NV4 REG READ %08x %08x\n", addr, value);
+        d->trace_reads++;
+    }
+    return value;
+}
+
 static uint8_t
 nv4_read_register(nv4_t *d, uint32_t addr)
 {
@@ -4225,15 +4431,7 @@ nv4_read_register(nv4_t *d, uint32_t addr)
     const uint16_t port = nv4_vga_alias(addr);
     if (port)
         return nv4_in(port, d);
-    const uint32_t value = nv4_mmio_read(d, addr & ~3u);
-    // A dword read reaches this byte handler in increasing address order.
-    if (d->board->chipset >= 0x10 && addr == (0x400000 + NV10_PGRAPH_PIPE_DATA + 3))
-        d->graph.pipe_address += 4;
-    if (d->trace && !(addr & 3) && d->trace_reads < 256) {
-        pclog("NV4 REG READ %08x %08x\n", addr, value);
-        d->trace_reads++;
-    }
-    return value >> ((addr & 3) * 8);
+    return nv4_mmio_read(d, addr, 1) >> ((addr & 3) * 8);
 }
 
 static void
@@ -4387,6 +4585,10 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 nv4_scanout_latch(d);
         } else {
             s->crtc[s->crtcreg] = value;
+            if (d->board->chipset >= 0x10 && s->crtcreg == 0x31) {
+                nv10_cursor_update(d);
+                return;
+            }
             void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio : NULL;
             if (ddc_gpio)
                 i2c_gpio_set(ddc_gpio, !!(value & 0x20), !!(value & 0x10));
@@ -4402,6 +4604,22 @@ nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv4_t *d = priv;
     return nv4_read_register(d, addr - d->bar[0]);
+}
+
+static uint32_t
+nv4_bar0_readl(uint32_t addr, void *priv)
+{
+    nv4_t *d = priv;
+    const uint32_t offset = addr - d->bar[0];
+    // The byte-addressed mirrors and unaligned accesses retain lane semantics.
+    if ((offset & 3) || offset - 0x300000u < d->board->rom_size ||
+        offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv4_vga_alias(offset) || nv4_vga_alias(offset + 3)) {
+        uint32_t value = 0;
+        for (unsigned i = 0; i < 4; i++)
+            value |= (uint32_t) nv4_read_register(d, offset + i) << (8 * i);
+        return value;
+    }
+    return nv4_mmio_read(d, offset, 4);
 }
 
 static void
@@ -4575,7 +4793,8 @@ nv4_init(const device_t *info)
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     if (board->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
-    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out, NULL,
+    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_in, nv4_out,
+              board->chipset >= 0x10 ? nv10_cursor_draw : NULL,
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
     if (board->chipset >= 0x10) {
         nv10_pvideo_reset(d);
@@ -4589,7 +4808,7 @@ nv4_init(const device_t *info)
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
     timer_add(&d->graph_event, nv4_graph_finish_work, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
-    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
+    mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, nv4_bar0_readl, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
     mem_mapping_add(&d->linear, 0, 0, nv4_bar1_readb, NULL, NULL, nv4_bar1_writeb, NULL, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, d);
