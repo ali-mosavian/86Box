@@ -4588,6 +4588,26 @@ graphics_stage:
     cmp word [fs:edi+0x2204], CELSIUS_COLOR
 %endif
     jne fail
+%ifdef TEST_CELSIUS_LINE_STRIP
+    ; The same vertices as a line list draw one pair and leave the third vertex unused.
+    mov word [fs:edi+0x2184], 0x5555
+    mov word [fs:edi+0x2206], 0x5555
+    mov dword [fs:esi+0x8257fc], 2
+    mov dword [fs:esi+0x824c00], 0
+    mov dword [fs:esi+0x824c04], 0
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x824c00], 0x40000000
+    mov dword [fs:esi+0x824c04], 0
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x824c00], 0
+    mov dword [fs:esi+0x824c04], 0x40000000
+    mov dword [fs:esi+0x824c08], 0
+    mov dword [fs:esi+0x8257fc], 0
+    cmp word [fs:edi+0x2184], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2206], 0x5555
+    jne fail
+%endif
 %endif
 %ifdef TEST_CELSIUS_DEPTH16
     cmp dword [fs:edi+0x2284], 0xffffffff

@@ -80,7 +80,7 @@ STAGES = {
     '"h': "NV10 accepts the directional-light half vector",
     '"s': "NV10 accepts directional-light specular color setup",
     '"d': "NV10 preserves depth ordering for pretransformed vertices",
-    '"l': "NV10 draws two connected line-strip segments",
+    '"l': "NV10 assembles standalone lines and connected line strips",
     '"e': "NV10 clips a projected triangle crossing the eye plane",
     "`": "NV10 class 56 draws into a packed XRGB8888 render target",
     "'": "NV10 2D clipping leaves the Celsius render-target clip intact",
@@ -248,7 +248,7 @@ def main():
     probes.add_argument("--chroma-notify", action="store_true", help="Run the class 57 notifier DMA regression")
     probes.add_argument("--celsius-xrgb-target", action="store_true", help="Run NV10 drawing into a packed XRGB8888 target")
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
-    probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
+    probes.add_argument("--celsius-line-strip", action="store_true", help="Draw NV10 line lists and line strips")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
@@ -987,7 +987,7 @@ fdd_02_type = none
         elif args.graph_software:
             print("PASS: PGRAPH traps a software method with its resolved instance and resumes after acknowledgement")
         elif args.celsius_line_strip:
-            print("PASS: Celsius renders both segments of a connected line strip")
+            print("PASS: Celsius renders a connected line strip and independent line pairs")
         elif args.celsius_eye_clip:
             print("PASS: Celsius draws only the visible portion of a projected triangle crossing the eye plane")
         elif args.celsius_xrgb_target:
