@@ -18089,6 +18089,228 @@ run_unclaimed(void)
     close_dev(dev);
 }
 
+/* The VIP host port on a board with nothing on the VIP bus. The video
+   BIOS POST of the Rage Fury Pro programs VIPH_CONTROL to 0x002f0003,
+   reads Rage Theater register 0x280 of device 1 and writes it back
+   (Rage128progl_zerostate.VBI @c000:8d53, @c000:94cf, @c000:9493): on
+   this board both cycles time out. The offsets are the Pro's (VIPH_CONTROL
+   0x0c40, VIPH_TIMEOUT_STAT 0x0c50, VIPH_REG_ADDR 0x0080, VIPH_REG_DATA
+   0x0084), spelled out so the vectors do not depend on the device's
+   names for them. */
+#define VIPV_REG_ADDR     0x0080
+#define VIPV_REG_DATA     0x0084
+#define VIPV_CH_ADDR(n)   (0x0c10 + 4 * (n))
+#define VIPV_CH_SBCNT(n)  (0x0c20 + 4 * (n))
+#define VIPV_CONTROL      0x0c40
+#define VIPV_DV_LAT       0x0c44
+#define VIPV_DMA_CHUNK    0x0c48
+#define VIPV_DV_INT       0x0c4c
+#define VIPV_TIMEOUT_STAT 0x0c50
+#define VIPV_REG_RDY      0x00002000u /* VIPH_CONTROL: 1 = register cycle busy */
+#define VIPV_REG_STAT     0x00000010u /* VIPH_TIMEOUT_STAT: register port timed out */
+#define VIPV_AUTO_STAT    0x00000020u /* VIPH_TIMEOUT_STAT: interrupt poll timed out */
+#define VIPV_REG_MASK     0x00001000u
+#define VIPV_REGR_DIS     0x01000000u
+#define VIPV_GIS_VIPH     0x01000000u /* GEN_INT_STATUS / GEN_INT_CNTL bit 24 */
+
+static void
+run_vip(void)
+{
+    rage128_t *dev;
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    harness_log_tail_reset();
+
+    /* Every field resets to 0 (AMD M56 Register Reference, VIP Host Port
+       Registers: the same host port, at the same offsets). */
+    check32("vip: VIPH_CONTROL resets to 0", rd(dev, VIPV_CONTROL), 0);
+    check32("vip: VIPH_TIMEOUT_STAT resets to 0", rd(dev, VIPV_TIMEOUT_STAT), 0);
+
+    /* Writable fields keep their value; the read-only REG_RDY and the
+       write-1-to-clear status bits do not take a written 1. */
+    wr(dev, VIPV_CONTROL, 0xffffffffu);
+    check32("vip: VIPH_CONTROL keeps CLK_SEL, MAX_WAIT, DMA_MODE, EN, DVn_WID, VIPCLK_DIS",
+            rd(dev, VIPV_CONTROL), 0x2f3f00ffu);
+    wr(dev, VIPV_CONTROL, 0);
+    wr(dev, VIPV_TIMEOUT_STAT, 0xffffffffu);
+    check32("vip: VIPH_TIMEOUT_STAT keeps the masks, INTPIN_EN and REGR_DIS",
+            rd(dev, VIPV_TIMEOUT_STAT), 0x013f3f00u);
+    wr(dev, VIPV_DV_LAT, 0xffffffffu);
+    check32("vip: VIPH_DV_LAT keeps TIME_UNIT and DVn_LAT", rd(dev, VIPV_DV_LAT), 0xffff0fffu);
+    wr(dev, VIPV_DMA_CHUNK, 0xffffffffu);
+    check32("vip: VIPH_DMA_CHUNK keeps CHn_CHUNK and CHn_ABORT", rd(dev, VIPV_DMA_CHUNK),
+            0x000f03ffu);
+    wr(dev, VIPV_DV_INT, 0xffffffffu);
+    check32("vip: VIPH_DV_INT keeps DVn_INT_EN, no slave interrupt", rd(dev, VIPV_DV_INT),
+            0x0000000fu);
+    wr(dev, VIPV_DV_INT, 0);
+    wr(dev, VIPV_REG_ADDR, 0xffffffffu);
+    check32("vip: VIPH_REG_ADDR keeps device, read, FIFO and address", rd(dev, VIPV_REG_ADDR),
+            0x0000ffffu);
+    wr(dev, VIPV_CH_ADDR(2), 0xffffffffu);
+    check32("vip: VIPH_CH2_ADDR keeps command and address", rd(dev, VIPV_CH_ADDR(2)), 0xffu);
+    wr(dev, VIPV_CH_SBCNT(3), 0xffffffffu);
+    check32("vip: VIPH_CH3_SBCNT keeps the byte count", rd(dev, VIPV_CH_SBCNT(3)), 0x000fffffu);
+    wr(dev, VIPV_TIMEOUT_STAT, 0);
+
+    /* The BIOS's read of device 1 register 0x280: with VIPH_REGR_DIS
+       clear the VIPH_REG_DATA read starts the cycle, nobody answers, and
+       after VIPH_MAX_WAIT phases the port gives up with VIPH_REG_STAT
+       set and VIPH_REG_RDY back to ready. */
+    wr(dev, VIPV_CONTROL, 0x002f0003u);
+    wr(dev, VIPV_REG_ADDR, 0x6280u);
+    (void) rd(dev, VIPV_REG_DATA);
+    check32("vip: a read cycle to an empty slot times out",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, VIPV_REG_STAT);
+    check32("vip: the timed-out read leaves the port ready", rd(dev, VIPV_CONTROL) & VIPV_REG_RDY, 0);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REG_STAT);
+    check32("vip: VIPH_REG_AK clears VIPH_REG_STAT", rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, 0);
+
+    /* With VIPH_REGR_DIS set a VIPH_REG_DATA read starts no cycle. */
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS);
+    (void) rd(dev, VIPV_REG_DATA);
+    check32("vip: VIPH_REGR_DIS keeps a data read off the bus",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, 0);
+
+    /* The BIOS's write of 0x48 to the same register times out too; the
+       data register keeps what the host wrote. */
+    wr(dev, VIPV_REG_ADDR, 0x4280u);
+    wr(dev, VIPV_REG_DATA, 0x48u);
+    check32("vip: a write cycle to an empty slot times out",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, VIPV_REG_STAT);
+    check32("vip: VIPH_REG_DATA holds the written data", rd(dev, VIPV_REG_DATA), 0x48u);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS | VIPV_REG_STAT);
+
+    /* A disabled host port runs no cycle. */
+    wr(dev, VIPV_CONTROL, 0x000f0003u);
+    wr(dev, VIPV_REG_DATA, 0x1u);
+    check32("vip: no cycle while VIPH_EN is clear", rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, 0);
+
+    /* VIPH_MAX_WAIT 0 means no time-out: a cycle nobody answers never
+       ends, and VIPH_REG_RDY stays busy until the port is disabled. */
+    wr(dev, VIPV_CONTROL, 0x00200003u);
+    wr(dev, VIPV_REG_ADDR, 0x4000u);
+    wr(dev, VIPV_REG_DATA, 0x1u);
+    check32("vip: with no time-out an unanswered cycle stays busy",
+            rd(dev, VIPV_CONTROL) & VIPV_REG_RDY, VIPV_REG_RDY);
+    check32("vip: an unanswered cycle without time-out sets no status",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT, 0);
+    wr(dev, VIPV_CONTROL, 0x00000003u);
+    check32("vip: clearing VIPH_EN ends the hung cycle", rd(dev, VIPV_CONTROL) & VIPV_REG_RDY, 0);
+
+    /* VIPH_INT, GEN_INT_STATUS bit 24, follows the unmasked time-out
+       status. It has no acknowledge of its own on the Pro (RRG:
+       GEN_INT_STATUS, p. 3-196 / PDF 214): the time-out acknowledge
+       clears it. With VIPH_REG_MASK clear the time-out does not reach it. */
+    wr(dev, VIPV_CONTROL, 0x002f0003u);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS | VIPV_REG_MASK);
+    wr(dev, RAGE128_GEN_INT_CNTL, VIPV_GIS_VIPH);
+    wr(dev, VIPV_REG_DATA, 0x2u);
+    check32("vip: an unmasked time-out raises VIPH_INT",
+            rd(dev, RAGE128_GEN_INT_STATUS) & VIPV_GIS_VIPH, VIPV_GIS_VIPH);
+    check32("vip: an enabled VIPH_INT asserts INTA", (uint32_t) dev->irq_state, 1);
+    wr(dev, RAGE128_GEN_INT_STATUS, VIPV_GIS_VIPH);
+    check32("vip: VIPH_INT has no GEN_INT_STATUS acknowledge",
+            rd(dev, RAGE128_GEN_INT_STATUS) & VIPV_GIS_VIPH, VIPV_GIS_VIPH);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS | VIPV_REG_MASK | VIPV_REG_STAT);
+    check32("vip: VIPH_REG_AK drops VIPH_INT", rd(dev, RAGE128_GEN_INT_STATUS) & VIPV_GIS_VIPH, 0);
+    check32("vip: VIPH_REG_AK drops INTA", (uint32_t) dev->irq_state, 0);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS);
+    wr(dev, VIPV_REG_DATA, 0x3u);
+    check32("vip: a masked time-out leaves VIPH_INT clear",
+            rd(dev, RAGE128_GEN_INT_STATUS) & VIPV_GIS_VIPH, 0);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS | VIPV_REG_STAT);
+    wr(dev, RAGE128_GEN_INT_CNTL, 0);
+
+    /* Interrupt polling of an empty slot times out: VIPH_AUTO_INT_STAT
+       is set while polling of the slot is enabled. */
+    wr(dev, VIPV_DV_INT, 0x2u);
+    check32("vip: polling an empty slot for interrupts times out",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_AUTO_STAT, VIPV_AUTO_STAT);
+    wr(dev, VIPV_DV_INT, 0);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS | VIPV_AUTO_STAT);
+    check32("vip: VIPH_AUTO_INT_AK clears the poll time-out once polling stops",
+            rd(dev, VIPV_TIMEOUT_STAT) & VIPV_AUTO_STAT, 0);
+
+    /* Nothing above reached the unclaimed-register log. */
+    check32("vip: the host port registers are decoded",
+            (uint32_t) log_tail_count("unclaimed register"), 0);
+    close_dev(dev);
+}
+
+/* A slave fitted at a VIP slave address answers its cycles: a read
+   loads the data register with its value and a write reaches it, and
+   neither times out. Polling it for interrupts does not time out. The
+   slave stands in for a Rage Theater and answers every register. */
+static uint32_t vip_slave_regs[0x1000];
+
+static int
+vip_slave_reg_read(UNUSED(void *priv), uint16_t reg, uint32_t *val)
+{
+    *val = vip_slave_regs[reg];
+    return 1;
+}
+
+static int
+vip_slave_reg_write(UNUSED(void *priv), uint16_t reg, uint32_t val)
+{
+    vip_slave_regs[reg] = val;
+    return 1;
+}
+
+static int
+vip_slave_fifo_read(UNUSED(void *priv), UNUSED(uint16_t port), uint32_t *val)
+{
+    *val = 0;
+    return 1;
+}
+
+static int
+vip_slave_fifo_write(UNUSED(void *priv), UNUSED(uint16_t port), UNUSED(uint32_t val))
+{
+    return 1;
+}
+
+static void
+run_vip_slave(void)
+{
+    static const rage128_vip_slave_t slave = {
+        NULL, vip_slave_reg_read, vip_slave_reg_write, vip_slave_fifo_read, vip_slave_fifo_write
+    };
+    rage128_t *dev;
+
+    harness_cfg_memory_mb = 32;
+    dev = rage128_init(&ati_rage128_pro_device);
+    memset(vip_slave_regs, 0, sizeof(vip_slave_regs));
+    vip_slave_regs[0] = 0x4d541002u; /* the Theater's VIP_VIP_VENDOR_DEVICE_ID */
+    rage128_vip_attach(dev, 1, &slave);
+
+    /* The BIOS's Theater probe (@c000:a614): read register 0 of the
+       slave, then the data with VIPH_REGR_DIS set. */
+    wr(dev, VIPV_CONTROL, 0x002f0003u);
+    wr(dev, VIPV_REG_ADDR, 0x6000u);
+    wr(dev, VIPV_TIMEOUT_STAT, 0);
+    (void) rd(dev, VIPV_REG_DATA);
+    wr(dev, VIPV_TIMEOUT_STAT, VIPV_REGR_DIS);
+    check32("vip slave: a read cycle returns the slave's register", rd(dev, VIPV_REG_DATA),
+            0x4d541002u);
+    wr(dev, VIPV_REG_ADDR, 0x4280u);
+    wr(dev, VIPV_REG_DATA, 0x48u);
+    check32("vip slave: a write cycle reaches the slave", vip_slave_regs[0x280], 0x48u);
+    wr(dev, VIPV_DV_INT, 0x2u);
+    check32("vip slave: no time-out for a fitted slave",
+            rd(dev, VIPV_TIMEOUT_STAT) & (VIPV_REG_STAT | VIPV_AUTO_STAT), 0);
+
+    /* The same probe of an empty slot finds no Theater. */
+    wr(dev, VIPV_REG_ADDR, 0xa000u);
+    wr(dev, VIPV_TIMEOUT_STAT, 0);
+    (void) rd(dev, VIPV_REG_DATA);
+    check32("vip slave: the other slots stay empty", rd(dev, VIPV_TIMEOUT_STAT) & VIPV_REG_STAT,
+            VIPV_REG_STAT);
+    close_dev(dev);
+}
+
 /* ------------------------------------------------------------------ */
 /* The AMCGPIO pads, PLL HTOTAL_CNTL slip readback, and genlock mini-frame
    are modeled on one chip with no connected pad peer. The vectors write
@@ -34184,7 +34406,7 @@ static const char *const shard_units[] = {
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
     "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
-    "unclaimed"
+    "unclaimed", "vip", "vip-slave"
 };
 static char *selected_units;
 
@@ -34877,6 +35099,10 @@ main(int argc, char **argv)
         run_monid_mask();
     if (unit_selected("unclaimed"))
         run_unclaimed();
+    if (unit_selected("vip"))
+        run_vip();
+    if (unit_selected("vip-slave"))
+        run_vip_slave();
     if (unit_selected("amcgpio"))
         run_amcgpio();
     if (unit_selected("maxx"))
