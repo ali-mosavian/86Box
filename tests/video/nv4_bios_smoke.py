@@ -223,6 +223,7 @@ def main():
     probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
     probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
+    probes.add_argument("--scaled-swizzled-pitch", action="store_true", help="Copy across the input pitch through native SIFM")
     probes.add_argument("--scaled-swizzled-center", action="store_true", help="Use center-origin sampling for a native RGB565 upload")
     probes.add_argument("--scaled-swizzled-upload", action="store_true", help="Copy two ARGB pixels using the native class 89 surface binding")
     probes.add_argument("--swizzled-upload", action="store_true", help="Run a class 77 upload to a swizzled surface")
@@ -342,7 +343,7 @@ def main():
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
-        args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center,
+        args.celsius_software_window, args.celsius_pipe_vertex_state, args.scaled_swizzled_upload, args.scaled_swizzled_center, args.scaled_swizzled_pitch,
         args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
     if nv10_class_probe and args.board != "nv10":
@@ -580,12 +581,14 @@ def main():
                 defines.append("-DTEST_SWIZZLED_DMA=1")
             elif args.swizzled_format:
                 defines.append("-DTEST_SWIZZLED_FORMAT=1")
-            elif args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center:
+            elif args.swizzled_upload or args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
                 defines.append("-DTEST_SWIZZLED_UPLOAD=1")
-                if args.scaled_swizzled_upload or args.scaled_swizzled_center:
+                if args.scaled_swizzled_upload or args.scaled_swizzled_center or args.scaled_swizzled_pitch:
                     defines.append("-DTEST_SIFM_NATIVE=1")
-                if args.scaled_swizzled_center:
+                if args.scaled_swizzled_center or args.scaled_swizzled_pitch:
                     defines.append("-DTEST_SIFM_CENTER=1")
+                if args.scaled_swizzled_pitch:
+                    defines.append("-DTEST_SIFM_OVERLAP_PITCH=1")
             elif args.surface3d_geometry:
                 defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
             elif args.surface3d_clip:
@@ -956,6 +959,8 @@ fdd_02_type = none
             print("PASS: class 52 binds DMA to the swizzled surface slot")
         elif args.swizzled_format:
             print("PASS: class 52 programs swizzled format, dimensions and offset")
+        elif args.scaled_swizzled_pitch:
+            print("PASS: native SIFM copies two RGB565 words spanning the input pitch")
         elif args.scaled_swizzled_center:
             print("PASS: class 89 copies two RGB565 pixels with center-origin nearest sampling")
         elif args.scaled_swizzled_upload:

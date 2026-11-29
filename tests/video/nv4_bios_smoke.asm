@@ -3483,18 +3483,31 @@ graphics_stage:
     mov dword [fs:esi+0x824314], SIFM_SIZE
     mov dword [fs:esi+0x824318], 0x100000
     mov dword [fs:esi+0x82431c], 0x100000
+%ifdef TEST_SIFM_OVERLAP_PITCH
+    mov dword [fs:esi+0x824400], 0x00010003
+    mov dword [fs:esi+0x824404], 0x00010004
+%elifdef TEST_SIFM_CENTER
     mov dword [fs:esi+0x824400], SIFM_SIZE
-%ifdef TEST_SIFM_CENTER
     mov dword [fs:esi+0x824404], 0x00010014
 %elifdef TEST_NV10
+    mov dword [fs:esi+0x824400], SIFM_SIZE
     mov dword [fs:esi+0x824404], 0x00020014
 %else
+    mov dword [fs:esi+0x824400], SIFM_SIZE
     mov dword [fs:esi+0x824404], 0x0002000c
 %endif
     mov dword [fs:esi+0x824408], 0
+%ifdef TEST_SIFM_OVERLAP_PITCH
+    mov dword [fs:esi+0x82440c], 0x10
+%else
     mov dword [fs:esi+0x82440c], 0
+%endif
 %ifdef TEST_SIFM_CENTER
+%ifdef TEST_SIFM_OVERLAP_PITCH
+    cmp dword [fs:edi+0x100], 0x05060101
+%else
     cmp dword [fs:edi+0x100], 0x01010203
+%endif
     jne fail
     cmp dword [fs:edi+0x108], 0xa5a5a5a5
     jne fail

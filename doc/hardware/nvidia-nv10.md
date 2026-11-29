@@ -645,7 +645,11 @@ ForceWare uses the same class to copy RGB565 textures with center
 origin (`0001h` in the upper half of `0404h`). Corner origin is
 `0002h`. Both preserve the packed texels for integer coordinates,
 unit steps and nearest sampling. `--scaled-swizzled-center` runs
-a two-pixel RGB565 transfer.
+a two-pixel RGB565 transfer. During the Quake III timedemo,
+71.84 uploads 128 RGB565 pixels from X=4 on a 144-pixel surface
+with a 256-byte pitch. The pitch advances between rows, while the
+input extent and DMA descriptor bound the reads.
+`--scaled-swizzled-pitch` checks two texels spanning a row pitch.
 [Envytools SIFM hardware tests](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_sifm.cc)
 
 Hometown enters the race and accepts steering and acceleration.
@@ -661,6 +665,9 @@ clones across the RAMDAC and PFIFO changes. The newer build also
 rendered a controllable Redrock Ridge race with the chase view and HUD.
 After adding VRAM tiling, the 3.68 fixture again reached a controllable
 Hometown race with the track, cars, rear-view mirror and HUD visible.
+Detonator 45.23 also drove the Corvette at Hometown after the
+Celsius PIPE vertex-count fix. That run skipped the intro movies
+with `NoMovies=1`. A separate 45.23 run verified the intro frames.
 
 Quake III 1.30 rendered the `four` timedemo through the NVIDIA
 OpenGL ICD with 45.23 and 71.84. The 45.23 run returned to the

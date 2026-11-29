@@ -1854,8 +1854,8 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     const unsigned rows = bottom - top;
     const unsigned input_width = image->input_size & 0xffff;
     const unsigned input_height = image->input_size >> 16;
-    if (src_x < 0 || src_y < 0 || src_x + row_bytes / bytes > input_width ||
-        src_y + rows > input_height || src_x * bytes + row_bytes > pitch)
+    // The pitch advances the source start between rows; DMA bounds each read.
+    if (src_x < 0 || src_y < 0 || src_x + row_bytes / bytes > input_width || src_y + rows > input_height)
         return 0;
     const uint32_t offset = graph->surface_offset[5];
     const uint32_t base = graph->surface_base[5];
