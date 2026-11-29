@@ -37,6 +37,8 @@
 #define NV4_PFIFO_DMA_PTE 0x10000u
 #define NV4_PFIFO_DMA_CTL_VALID 0x80000000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
+#define NV4_PFIFO_CACHE_BASE 0x3800u
+#define NV4_PFIFO_CACHE_END 0x4000u
 #define NV4_PFIFO_DMA_POST_DELAY (2 * TIMER_USEC)
 #define NV4_PGRAPH_ENABLE 0x1000u
 #define NV4_PGRAPH_NOTIFY 1u
@@ -3853,12 +3855,18 @@ nv4_fifo_pio_write(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     nv4_fifo_service(d);
 }
 
+static unsigned
+nv4_fifo_cache_index(uint32_t addr)
+{
+    return ((addr - NV4_PFIFO_CACHE_BASE) >> 3) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+}
+
 static uint32_t
 nv4_fifo_read(nv4_t *d, uint32_t addr)
 {
     nv4_fifo_t *fifo = &d->fifo;
-    if (addr >= 0x3800 && addr < 0x4000) {
-        const unsigned index = ((addr - 0x3800) >> 3) & (NV4_PFIFO_CACHE_ENTRIES - 1);
+    if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
+        const unsigned index = nv4_fifo_cache_index(addr);
         return addr & 4 ? fifo->cache[index].data : fifo->cache[index].method;
     }
     switch (addr) {
@@ -3898,6 +3906,15 @@ static void
 nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
+        const unsigned index = nv4_fifo_cache_index(addr);
+        // Software can replace a cached method and its data before restarting the puller.
+        if (addr & 4)
+            fifo->cache[index].data = value;
+        else
+            fifo->cache[index].method = value & (d->board->chipset >= 0x10 ? 0xfffd : 0xfffc);
+        return;
+    }
     switch (addr) {
         case 0x2100: fifo->intr &= ~value; break;
         case 0x2140: fifo->intr_enable = value & 0x11111; break;
