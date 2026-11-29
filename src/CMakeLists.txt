@@ -155,6 +155,7 @@ target_link_libraries(86Box
     utils
     vid
     voodoo
+    gfx3d
     plat
     ui
 )

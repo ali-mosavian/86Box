@@ -291,6 +291,16 @@ else()
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
 endif()
 
+# Triangle pipeline shared by the 3D engines, with its host backends
+add_library(gfx3d OBJECT
+    gfx3d/gfx3d_format.c
+    gfx3d/gfx3d_raster.c
+    gfx3d/gfx3d_renderer.c
+    gfx3d/gfx3d_software.c
+    gfx3d/gfx3d_state.c
+    gfx3d/gfx3d_texture.c
+)
+
 # 3Dfx Voodoo
 add_library(voodoo OBJECT
     vid_voodoo.c

@@ -1,0 +1,94 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: what the backends share.
+ *
+ *          A backend is a table of operations over its own state. The
+ *          renderer calls them through gfx3d_backend_ops_t; an operation
+ *          left NULL takes the default the comment beside it names.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_GFX3D_INTERNAL_H
+#define VIDEO_GFX3D_INTERNAL_H
+
+#include <86box/gfx3d.h>
+
+typedef struct gfx3d_backend_ops_t {
+    /* The backend's state over the memory; NULL when the host cannot run it. */
+    void *(*init)(const gfx3d_memory_t *mem);
+    void (*close)(void *priv);
+    void (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                 const gfx3d_vertex_t *v2, float pixel_center);
+    void (*synchronize)(void *priv);
+    int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
+    void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
+    void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
+    int (*fill)(void *priv, const gfx3d_fill_t *fill);                     /* NULL: the caller fills */
+    int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
+    void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
+} gfx3d_backend_ops_t;
+
+extern const gfx3d_backend_ops_t gfx3d_software_ops;
+
+/* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
+extern const uint8_t gfx3d_bayer4[4][4];
+
+/* Little-endian load and store of 1-4 bytes. */
+static inline uint32_t
+gfx3d_load_le(const uint8_t *p, unsigned int bytes)
+{
+    switch (bytes) {
+        case 1:
+            return p[0];
+        case 2:
+            return (uint32_t) p[0] | ((uint32_t) p[1] << 8);
+        case 3:
+            return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16);
+        default:
+            return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+    }
+}
+
+static inline void
+gfx3d_store_le(uint8_t *p, unsigned int bytes, uint32_t v)
+{
+    for (unsigned int i = 0; i < bytes; i++)
+        p[i] = (uint8_t) (v >> (8 * i));
+}
+
+/* Little-endian read of 1-4 bytes at addr; 0 outside the memory. */
+static inline uint32_t
+gfx3d_read_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
+{
+    if ((addr >= mem->size) || ((mem->size - addr) < bytes))
+        return 0;
+    return gfx3d_load_le(mem->base + addr, bytes);
+}
+
+/* Little-endian write of the mask bits of value; dropped outside the memory. */
+static inline void
+gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask)
+{
+    uint8_t *p;
+
+    if ((addr >= mem->size) || ((mem->size - addr) < bytes))
+        return;
+    p = mem->base + addr;
+    gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
+}
+
+/* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
+extern int gfx3d_format_has_alpha(gfx3d_format_t format);
+
+/* Red, green and blue widths a dithered target rounds to; 0 when the format is not dithered. */
+extern int gfx3d_dither_bits(gfx3d_format_t format, unsigned int *r, unsigned int *g, unsigned int *b);
+
+#endif /*VIDEO_GFX3D_INTERNAL_H*/

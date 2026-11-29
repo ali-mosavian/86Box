@@ -1,0 +1,195 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the triangle pipeline: the software rasterizer, texel
+ *          fetch, fills, and the renderer's choice of backend.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <86box/gfx3d.h>
+
+#define CHECK(cond)                                                    \
+    do {                                                               \
+        if (!(cond)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            failures++;                                                \
+        }                                                              \
+    } while (0)
+
+#define WIDTH  32
+#define HEIGHT 32
+#define PITCH  (WIDTH * 2)
+
+static int            failures;
+static uint8_t        vram[PITCH * HEIGHT * 2];
+static gfx3d_memory_t mem = { vram, sizeof(vram) };
+
+static uint16_t
+pixel(int x, int y)
+{
+    return (uint16_t) (vram[y * PITCH + x * 2] | (vram[y * PITCH + x * 2 + 1] << 8));
+}
+
+static void
+state_rgb565(gfx3d_state_t *st)
+{
+    gfx3d_state_reset(st);
+    st->color_pitch  = PITCH;
+    st->clip_right   = WIDTH;
+    st->clip_bottom  = HEIGHT;
+    st->depth_offset = PITCH * HEIGHT;
+    st->depth_pitch  = PITCH;
+}
+
+static gfx3d_vertex_t
+vertex(float x, float y, float z, uint32_t argb)
+{
+    gfx3d_vertex_t v;
+
+    memset(&v, 0, sizeof(v));
+    v.x      = x;
+    v.y      = y;
+    v.attr.z = z;
+    v.attr.w = 1.0f;
+    v.attr.a = (float) (argb >> 24);
+    v.attr.r = (float) ((argb >> 16) & 0xff);
+    v.attr.g = (float) ((argb >> 8) & 0xff);
+    v.attr.b = (float) (argb & 0xff);
+    return v;
+}
+
+/* Two triangles sharing the diagonal of a square: the fill rule draws every pixel of it once. */
+static void
+test_shared_edge_covers_once(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t a = vertex(2.0f, 2.0f, 0.0f, 0xff080808);
+    const gfx3d_vertex_t b = vertex(18.0f, 2.0f, 0.0f, 0xff080808);
+    const gfx3d_vertex_t c = vertex(18.0f, 18.0f, 0.0f, 0xff080808);
+    const gfx3d_vertex_t d = vertex(2.0f, 18.0f, 0.0f, 0xff080808);
+    unsigned int         covered;
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.blend     = 1;
+    st.blend_src = GFX3D_BLEND_ONE;
+    st.blend_dst = GFX3D_BLEND_ONE;
+    covered      = gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) + gfx3d_draw_triangle(&mem, &st, &a, &c, &d, 0.5f);
+    CHECK(covered == 16 * 16);
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++)
+            CHECK(pixel(x, y) == (((x >= 2) && (x < 18) && (y >= 2) && (y < 18)) ? 0x0841 : 0));
+}
+
+/* The nearer of two overlapping triangles stays, whichever is drawn first. */
+static void
+test_depth_keeps_nearer(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t near[3] = { vertex(0, 0, 0.25f, 0xffff0000), vertex(32, 0, 0.25f, 0xffff0000), vertex(0, 32, 0.25f, 0xffff0000) };
+    const gfx3d_vertex_t far[3]  = { vertex(0, 0, 0.75f, 0xff0000ff), vertex(32, 0, 0.75f, 0xff0000ff), vertex(0, 32, 0.75f, 0xff0000ff) };
+
+    state_rgb565(&st);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    for (int order = 0; order < 2; order++) {
+        const gfx3d_vertex_t *first  = order ? far : near;
+        const gfx3d_vertex_t *second = order ? near : far;
+
+        memset(vram, 0xff, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &first[0], &first[1], &first[2], 0.5f);
+        gfx3d_draw_triangle(&mem, &st, &second[0], &second[1], &second[2], 0.5f);
+        CHECK(pixel(4, 4) == 0xf800);
+    }
+}
+
+static void
+test_wrap_modes(void)
+{
+    gfx3d_texture_t tex;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 4; i++)
+        vram[i] = (uint8_t) (0x10 * (i + 1)); /* a 4x1 Y8 texture: 10h 20h 30h 40h */
+    gfx3d_texture_reset(&tex);
+    tex.format     = GFX3D_FMT_Y8;
+    tex.log2_width = 2;
+    tex.wrap_s     = GFX3D_WRAP_CLAMP;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff404040);
+    tex.wrap_s = GFX3D_WRAP_REPEAT;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff202020);
+    tex.wrap_s = GFX3D_WRAP_MIRROR;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
+}
+
+static void
+test_rgb565_round_trip(void)
+{
+    for (uint32_t p = 0; p < 0x10000; p += 0x0101)
+        CHECK(gfx3d_pack_color(GFX3D_FMT_RGB565, gfx3d_unpack_color(GFX3D_FMT_RGB565, p, NULL)) == p);
+}
+
+static void
+test_fill(void)
+{
+    const gfx3d_fill_t fill = { .offset = 0, .pitch = PITCH, .bytes = 2, .left = 3, .top = 1, .right = 5, .bottom = 3, .value = 0x1234 };
+
+    memset(vram, 0, sizeof(vram));
+    gfx3d_fill_memory(&mem, &fill);
+    CHECK((pixel(3, 1) == 0x1234) && (pixel(4, 2) == 0x1234));
+    CHECK((pixel(2, 1) == 0) && (pixel(5, 1) == 0) && (pixel(3, 0) == 0) && (pixel(3, 3) == 0));
+}
+
+/* A backend this build lacks falls back to software, which draws what the software pipeline draws. */
+static void
+test_renderer_falls_back_to_software(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_COUNT);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(1, 1, 0, 0xff00ff00), vertex(30, 4, 0, 0xffff0000), vertex(6, 29, 0, 0xff0000ff) };
+
+    CHECK(renderer && (gfx3d_renderer_backend(renderer) == GFX3D_BACKEND_SOFTWARE));
+    CHECK(gfx3d_backend_named("vulkan") == GFX3D_BACKEND_VULKAN);
+    CHECK(gfx3d_backend_named("bogus") == GFX3D_BACKEND_SOFTWARE);
+    if (!renderer)
+        return;
+    state_rgb565(&st);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(expected, vram, sizeof(vram));
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_synchronize(renderer);
+    CHECK(!gfx3d_deferred(renderer));
+    CHECK(!memcmp(vram, expected, sizeof(vram)));
+    gfx3d_renderer_close(renderer);
+}
+
+int
+main(void)
+{
+    test_shared_edge_covers_once();
+    test_depth_keeps_nearer();
+    test_wrap_modes();
+    test_rgb565_round_trip();
+    test_fill();
+    test_renderer_falls_back_to_software();
+
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    return 0;
+}

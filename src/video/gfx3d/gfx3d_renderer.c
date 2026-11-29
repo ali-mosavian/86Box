@@ -1,0 +1,141 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the renderer, which runs one backend out
+ *          of the table of those built in, and falls back to software
+ *          when the host cannot run the one asked for.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "gfx3d_internal.h"
+
+struct gfx3d_renderer_t {
+    const gfx3d_backend_ops_t *ops;
+    gfx3d_backend_t            backend;
+    void                      *priv;
+};
+
+static const struct {
+    const char                *name;
+    const gfx3d_backend_ops_t *ops; /* NULL: not built */
+} backends[GFX3D_BACKEND_COUNT] = {
+    [GFX3D_BACKEND_SOFTWARE] = { "software", &gfx3d_software_ops },
+    [GFX3D_BACKEND_OPENGL]   = { "opengl",   NULL                },
+    [GFX3D_BACKEND_VULKAN]   = { "vulkan",   NULL                }
+};
+
+gfx3d_renderer_t *
+gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *renderer = (gfx3d_renderer_t *) calloc(1, sizeof(gfx3d_renderer_t));
+
+    if (!renderer)
+        return NULL;
+    if ((backend >= GFX3D_BACKEND_COUNT) || !backends[backend].ops)
+        backend = GFX3D_BACKEND_SOFTWARE;
+    renderer->priv = backends[backend].ops->init(mem);
+    if (!renderer->priv && (backend != GFX3D_BACKEND_SOFTWARE)) {
+        backend        = GFX3D_BACKEND_SOFTWARE;
+        renderer->priv = backends[backend].ops->init(mem);
+    }
+    if (!renderer->priv) {
+        free(renderer);
+        return NULL;
+    }
+    renderer->backend = backend;
+    renderer->ops     = backends[backend].ops;
+    return renderer;
+}
+
+void
+gfx3d_renderer_close(gfx3d_renderer_t *renderer)
+{
+    if (!renderer)
+        return;
+    renderer->ops->close(renderer->priv);
+    free(renderer);
+}
+
+gfx3d_backend_t
+gfx3d_renderer_backend(const gfx3d_renderer_t *renderer)
+{
+    return renderer->backend;
+}
+
+void
+gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           const gfx3d_vertex_t *v2, float pixel_center)
+{
+    renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
+}
+
+void
+gfx3d_synchronize(gfx3d_renderer_t *renderer)
+{
+    renderer->ops->synchronize(renderer->priv);
+}
+
+int
+gfx3d_synchronize_range(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
+{
+    if (renderer->ops->synchronize_range)
+        return renderer->ops->synchronize_range(renderer->priv, offset, size);
+    gfx3d_synchronize(renderer);
+    return gfx3d_deferred(renderer);
+}
+
+void
+gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
+{
+    if (renderer->ops->synchronize_begin)
+        renderer->ops->synchronize_begin(renderer->priv, offset, size);
+}
+
+void
+gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
+{
+    if (renderer->ops->cpu_written)
+        renderer->ops->cpu_written(renderer->priv, offset, size);
+}
+
+int
+gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill)
+{
+    return renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
+}
+
+int
+gfx3d_deferred(const gfx3d_renderer_t *renderer)
+{
+    return renderer->ops->deferred ? renderer->ops->deferred(renderer->priv) : 0;
+}
+
+gfx3d_transfers_t
+gfx3d_transfers(const gfx3d_renderer_t *renderer)
+{
+    gfx3d_transfers_t transfers;
+
+    memset(&transfers, 0, sizeof(transfers));
+    if (renderer->ops->transfers)
+        renderer->ops->transfers(renderer->priv, &transfers);
+    return transfers;
+}
+
+gfx3d_backend_t
+gfx3d_backend_named(const char *setting)
+{
+    for (int i = 0; i < GFX3D_BACKEND_COUNT; i++)
+        if (setting && !strcmp(setting, backends[i].name))
+            return (gfx3d_backend_t) i;
+    return GFX3D_BACKEND_SOFTWARE;
+}
