@@ -370,6 +370,26 @@ The NFS III driver writes mode 8 before saving and restoring the
 vertex registers around PGRAPH context switches.
 `--celsius-pipe-vertex-state` checks the mode and one active
 attribute.
+
+NVCORE 45.23 reconstructs the low byte of each class `56h`
+vertex format immediately before restoring the 16 PIPE words at
+`0000h`. The component counts come from the eight nibbles in
+transform word `653Ch`, with attribute 0 in the low nibble.
+For each attribute the driver preserves the format type and
+puts the count in bits 4–7. Its first NFS III menu uses
+`00002444h` for XYZW, packed primary and secondary colors, and
+two texture coordinates. A zero result clears every count and
+leaves the next `1800h` inline stream without a vertex layout.
+`--celsius-pipe-components` checks one texture attribute's nibble.
+
+```text
+PGRAPH context switch
+  -> NVCORE saves vertex formats and transform word 653Ch
+  -> NVCORE reconstructs the eight component counts
+  -> PIPE restores offsets, formats, and primitive state
+  -> PFIFO resumes the Celsius inline stream
+```
+
 [Envytools Celsius register save and restore tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
 
 At Quake III startup, 45.23 binds the class `57h` chroma object's
@@ -642,6 +662,13 @@ rendered a controllable Redrock Ridge race with the chase view and HUD.
 After adding VRAM tiling, the 3.68 fixture again reached a controllable
 Hometown race with the track, cars, rear-view mirror and HUD visible.
 
+Quake III 1.30 rendered the `four` timedemo through the NVIDIA
+OpenGL ICD with 45.23 and 71.84. The 45.23 run returned to the
+CD-key prompt after the demo. Its saved settings include mode 3
+(640×480), `r_picmip = 1`, multitexture enabled, and default
+color, depth and texture precision. The numerical timedemo
+result for 45.23 and complete 71.84 run are still being checked.
+
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
 triangle strip and Direct3D uses `17FCh` to start a triangle list.
@@ -697,9 +724,11 @@ active. Skipping triangles outside each worker's row band measured
 
 The experimental host OpenGL branch runs two texture units and the
 same Celsius combiner registers and preserves pixels through mapped
-VRAM. With fewer synchronous VRAM readbacks it reached 6.00 host
-FPS in the same 220-presentation window. Its deferred coherency
-paths remain under validation.
+VRAM. Its deferred renderer reached 6.00 host FPS. Restricting blit
+readback to the source and destination reached 7.42 host FPS
+with a 132.9 ms median and 169.1 ms p95, using the same
+220-presentation window under Detonator 3.68. The deferred
+coherency paths remain under validation.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within

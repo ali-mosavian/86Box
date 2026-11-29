@@ -303,6 +303,7 @@ def main():
     probes.add_argument("--celsius-tiled", action="store_true", help="Draw and depth-test into tiled NV10 surfaces")
     probes.add_argument("--celsius-software-window", action="store_true", help="Check the NV10 Celsius software window-method trap")
     probes.add_argument("--celsius-software", action="store_true", help="Check a driver-handled NV10 Celsius method")
+    probes.add_argument("--celsius-pipe-components", action="store_true", help="Read the packed Celsius vertex component counts used for restore")
     probes.add_argument("--celsius-pipe-vertex-state", action="store_true", help="Expose the current Celsius vertex state in PIPE")
     probes.add_argument("--celsius-pipe", action="store_true", help="Check NV10 PIPE access to lighting context")
     probes.add_argument("--celsius-pipe-array", action="store_true", help="Draw from a Celsius vertex array configured through PIPE")
@@ -330,6 +331,7 @@ def main():
         args.celsius_eye_position, args.celsius_light_specular_setup, args.celsius_light_range,
         args.celsius_fog_plane,
         args.celsius_light_half_vector,
+        args.celsius_pipe_components,
     ))
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
@@ -504,6 +506,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_XF_SYNC=1")
                     if args.celsius_eye_position:
                         defines.append("-DTEST_CELSIUS_EYE_POSITION=1")
+                    if args.celsius_pipe_components:
+                        defines.append("-DTEST_CELSIUS_PIPE_COMPONENTS=1")
                     if args.celsius_fog_plane:
                         defines.append("-DTEST_CELSIUS_FOG_PLANE=1")
                     if args.celsius_light_specular_setup:
@@ -874,6 +878,8 @@ fdd_02_type = none
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_depth_disabled:
             print("PASS: Celsius draws color and preserves zeta with depth testing disabled and the depth write mask set")
+        elif args.celsius_pipe_components:
+            print("PASS: PIPE exposes the packed component count for the active texture attribute")
         elif args.celsius_pipe_vertex_state:
             print("PASS: PIPE exposes BEGIN_END and the current last vertex attribute")
         elif args.celsius_pipe:

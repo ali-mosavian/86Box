@@ -3629,6 +3629,11 @@ graphics_stage:
     mov dword [fs:esi+0x82471c], 0
     mov dword [fs:esi+0x824720], 0
     mov dword [fs:esi+0x824724], 0x3f800000
+%elifdef TEST_CELSIUS_PIPE_COMPONENTS
+    mov dword [fs:esi+0x824d1c], 0x2022
+    mov dword [fs:esi+0x400f50], 0x653c
+    cmp dword [fs:esi+0x400f54], 0x2000
+    jne fail
 %elifdef TEST_CELSIUS_FOG_PLANE
     mov dword [fs:esi+0x82468c], 0x3e800000
     mov dword [fs:esi+0x824690], 0x3f000000

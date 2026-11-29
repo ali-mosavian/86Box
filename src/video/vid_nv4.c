@@ -137,7 +137,7 @@ typedef struct {
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
     nv10_celsius_vertex_t vertex, assembly[3];
-    uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state;
+    uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     unsigned vertex_count, odd_triangle;
     unsigned inline_words;
     uint32_t inline_data[32];
@@ -2405,10 +2405,16 @@ nv10_graph_celsius_inline(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
 static void
 nv10_graph_celsius_vertex_layout(nv10_celsius_t *celsius)
 {
-    unsigned last = 7;
-    while (last && !(celsius->vertex_format[last] & 0x70))
-        last--;
+    unsigned last = 0;
+    uint32_t components = 0;
+    for (unsigned attr = 0; attr < 8; ++attr) {
+        const unsigned count = (celsius->vertex_format[attr] >> 4) & 7;
+        if (count)
+            last = attr;
+        components |= count << (attr * 4);
+    }
     celsius->pipe_vertex_state = (celsius->pipe_vertex_state & ~0x1f1fu) | last;
+    celsius->pipe_vertex_components = components;
 }
 
 static int
@@ -3527,6 +3533,8 @@ nv10_graph_pipe_word(nv4_t *d)
         return &celsius->pipe_vertex_control;
     if (address == 0x4c)
         return &celsius->pipe_vertex_state;
+    if (address == 0x653c)
+        return &celsius->pipe_vertex_components;
     if (address >= 0x6740 && address < 0x6750)
         return &celsius->eye_position[(address - 0x6740) >> 2];
     if (address >= 0x6780 && address < 0x6790)
