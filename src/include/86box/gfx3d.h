@@ -391,14 +391,17 @@ typedef enum gfx3d_backend_t {
     GFX3D_BACKEND_SOFTWARE,
     GFX3D_BACKEND_OPENGL,
     GFX3D_BACKEND_VULKAN,
-    GFX3D_BACKEND_COUNT
+    GFX3D_BACKEND_METAL,
+    GFX3D_BACKEND_COUNT,
+    GFX3D_BACKEND_AUTO = GFX3D_BACKEND_COUNT /* Metal on Apple hosts, Vulkan on others, then OpenGL, then software */
 } gfx3d_backend_t;
 
 /* Draws into emulated video memory through one backend. */
 typedef struct gfx3d_renderer_t gfx3d_renderer_t;
 
-/* A renderer over the memory; the software one when the backend is not built or the host cannot run it. The
-   memory must outlive the renderer. */
+/* A renderer over the memory on the backend, or on the first after it in the order of GFX3D_BACKEND_AUTO that the
+   build has and the host runs. A backend that meets a draw it cannot run hands over to software for good. The memory
+   must outlive the renderer. */
 extern gfx3d_renderer_t *gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend);
 extern void              gfx3d_renderer_close(gfx3d_renderer_t *renderer);
 extern gfx3d_backend_t   gfx3d_renderer_backend(const gfx3d_renderer_t *renderer);
@@ -430,8 +433,9 @@ extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
 extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 
-/* The backend a renderer setting names: "software", "opengl" or "vulkan"; software for anything else. */
+/* The backend a renderer setting names: "auto", "metal", "vulkan", "opengl" or "software"; auto for anything else. */
 extern gfx3d_backend_t gfx3d_backend_named(const char *setting);
+extern const char     *gfx3d_backend_name(gfx3d_backend_t backend);
 
 /* Defaults, with the padding zeroed so equal states match byte for byte. */
 extern void gfx3d_state_reset(gfx3d_state_t *state);

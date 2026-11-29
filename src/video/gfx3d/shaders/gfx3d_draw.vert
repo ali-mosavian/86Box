@@ -16,6 +16,7 @@
  */
 #version 450
 
+#define GFX3D_VERTEX
 #include "gfx3d_draw.glsl"
 
 layout(location = 0) in vec3 a_position; /* x, y in pixels, z */
@@ -48,5 +49,5 @@ main()
     v_coord0        = a_coord0;
     v_coord1        = a_coord1;
     v_depth         = a_position.z;
-    gl_Position     = vec4(a_position.xy * (2.0 / u.size) - 1.0, 0.0, 1.0);
+    gl_Position     = vec4(a_position.xy * (2.0 / u.size) - 1.0, 0.0, 1.0) * vec4(1.0, u.y_dir, 1.0, 1.0);
 }

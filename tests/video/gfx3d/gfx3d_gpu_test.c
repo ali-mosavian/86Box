@@ -6,31 +6,43 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Tests of the Vulkan backend of the triangle pipeline: what it
- *          puts into video memory against what the software pipeline
- *          does. Skipped on hosts without a Vulkan device.
+ *          Tests of a host GPU backend of the triangle pipeline, named on
+ *          the command line: what it puts into video memory against what
+ *          the software pipeline does. Skipped on hosts that cannot run
+ *          it.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <86box/gfx3d.h>
-#include "gfx3d_vk.h"
 
-#define WIDTH  96
-#define HEIGHT 80
-#define VRAM   (1 << 20)
-#define DEPTH  (VRAM / 2)
-#define TEXELS (VRAM / 4) /* where textures start */
+#define SKIPPED 77 /* the exit code ctest counts as skipped */
+#define WIDTH   96
+#define HEIGHT  80
+#define VRAM    (1 << 20)
+#define DEPTH   (VRAM / 2)
+#define TEXELS  (VRAM / 4) /* where textures start */
 /* pixels a case may differ in by more than its steps: a texel or a rounding right on a boundary may go the other
    way in single precision */
 #define OUTLIERS 4
 
-static int            failures;
+static int failures;
+
+void
+pclog(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
 static uint8_t        gpu_vram[VRAM];
 static uint8_t        cpu_vram[VRAM];
 static uint8_t        texture_ram[1 << 16]; /* memory of the chip's own that both read */
@@ -184,9 +196,9 @@ differences(const gfx3d_state_t *st, int steps)
 {
     const gfx3d_format_t format  = st->color_format;
     const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
-    const int          bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
-                                   8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
-    int                count   = 0;
+    const int            bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
+                                     8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
+    int                  count   = 0;
 
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++) {
@@ -320,47 +332,58 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
-/* A read-back buffer takes cached memory where the device has some: the CPU reads it pixel by pixel. */
+/* A draw no device runs, its colour and depth in the same bytes, hands the renderer over to software for good, what
+   was drawn before it in video memory. */
 static void
-test_readback_is_cached(void)
+test_refused_draw_goes_to_software(gfx3d_backend_t backend)
 {
-    const VkMemoryPropertyFlags cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-    VkPhysicalDeviceFeatures    features;
-    gfx3d_vk_t                  vk;
-    gfx3d_vk_buffer_t           b;
-    int                         has_cached = 0;
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     overlap;
+    int               diff;
 
-    memset(&features, 0, sizeof(features));
-    if (!gfx3d_vk_open(&vk, &features))
-        return;
-    for (uint32_t i = 0; i < vk.memory.memoryTypeCount; i++)
-        has_cached = has_cached || ((vk.memory.memoryTypes[i].propertyFlags & cached) == cached);
-    if (!gfx3d_vk_buffer(&vk, &b, 4096, VK_BUFFER_USAGE_TRANSFER_DST_BIT, GFX3D_VK_READBACK)) {
-        fprintf(stderr, "read-back buffer: not made\n");
-        failures++;
-    } else {
-        if (has_cached && !(b.flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
-            fprintf(stderr, "read-back buffer: uncached memory\n");
-            failures++;
-        }
-        gfx3d_vk_buffer_free(&vk, &b);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    overlap                     = st;
+    overlap.depth_test          = 1;
+    overlap.depth_write         = 1;
+    overlap.depth_func          = GFX3D_CMP_ALWAYS;
+    overlap.depth_buffer.offset = st.color_buffer.offset;
+    for (int i = 0; i < 2; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+        gfx3d_state_t       *s = i ? &overlap : &st;
+
+        gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
     }
-    gfx3d_vk_close(&vk);
+    gfx3d_synchronize(gpu);
+    if (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_SOFTWARE) {
+        fprintf(stderr, "refused draw: still drawing with %s\n", gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "refused draw: %d pixels differ\n", diff);
+        failures++;
+    }
+    gfx3d_renderer_close(gpu);
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
-    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, GFX3D_BACKEND_VULKAN);
-    gfx3d_state_t     st;
-    gfx3d_state_t     other;
+    const gfx3d_backend_t backend = gfx3d_backend_named((argc > 1) ? argv[1] : NULL);
+    gfx3d_renderer_t     *gpu     = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t         st;
+    gfx3d_state_t         other;
 
-    if (!gpu || (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_VULKAN)) {
-        printf("no Vulkan device: skipped\n");
+    if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
+        printf("%s cannot run here: skipped\n", gfx3d_backend_name(backend));
         gfx3d_renderer_close(gpu);
-        return 0;
+        return SKIPPED;
     }
-    test_readback_is_cached();
 
     for (int f = 0; f < 2; f++) {
         const gfx3d_format_t format = f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
@@ -436,7 +459,7 @@ main(void)
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
-        st.texture_function   = GFX3D_TEX_REPLACE;
+        st.texture_function      = GFX3D_TEX_REPLACE;
         st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
         st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
         st.texture[0].wrap_s     = GFX3D_WRAP_MIRROR;
@@ -459,7 +482,7 @@ main(void)
 
         /* the same texels clamped and repeated */
         reset_memory();
-        other                = st;
+        other                   = st;
         other.texture[0].wrap_s = GFX3D_WRAP_REPEAT;
         other.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
         check(gpu, "texture clamp and repeat", &st, &other, 1);
@@ -476,7 +499,7 @@ main(void)
         texture(&st, GFX3D_FMT_ARGB1555, 6, 7, TEXELS);
         st.texture[0].mip_filter = GFX3D_MIP_NEAREST;
         st.texture[0].lod_bias   = 0.5f;
-        st.texel_alpha_mask   = GFX3D_TEXEL_ALPHA_CUT;
+        st.texel_alpha_mask      = GFX3D_TEXEL_ALPHA_CUT;
         check(gpu, "texture mip nearest alpha mask", &st, NULL, 1);
 
         st.texture[0].mip_filter = GFX3D_MIP_FLOOR;
@@ -503,7 +526,7 @@ main(void)
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, 0);
         st.texture[0].memory    = &texture_mem;
         st.texture[0].memory_id = 1;
-        st.texture_function  = GFX3D_TEX_ADD;
+        st.texture_function     = GFX3D_TEX_ADD;
         check(gpu, "texture memory", &st, NULL, 1);
 
         /* textures that share a batch */
@@ -521,8 +544,8 @@ main(void)
         target(&other, GFX3D_FMT_RGB565);
         other.color_buffer.offset = TEXELS;
         other.color_buffer.pitch  = 64;
-        other.clip_right   = 32;
-        other.clip_bottom  = 32;
+        other.clip_right          = 32;
+        other.clip_bottom         = 32;
         check(gpu, "texture drawn into", &st, &other, 1);
 
         /* stage 0 times stage 1, times the iterated colour */
@@ -581,8 +604,9 @@ main(void)
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
     }
-
     gfx3d_renderer_close(gpu);
+    test_refused_draw_goes_to_software(backend);
+
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

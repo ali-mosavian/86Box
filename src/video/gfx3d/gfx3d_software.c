@@ -33,11 +33,12 @@ software_close(void *priv)
     free(priv);
 }
 
-static void
+static int
 software_draw(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
               const gfx3d_vertex_t *v2, float pixel_center)
 {
     gfx3d_draw_triangle((const gfx3d_memory_t *) priv, state, v0, v1, v2, pixel_center);
+    return 1;
 }
 
 static void

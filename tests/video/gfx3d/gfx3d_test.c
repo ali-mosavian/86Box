@@ -13,6 +13,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,16 @@
 #define PITCH  (WIDTH * 2)
 
 static int            failures;
+
+void
+pclog(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
 static uint8_t        vram[PITCH * HEIGHT * 2];
 static gfx3d_memory_t mem = { vram, sizeof(vram) };
 
@@ -198,16 +209,18 @@ test_fill_stays_in_memory(void)
 }
 
 static void
-test_renderer_falls_back_to_software(void)
+test_renderer_software(void)
 {
     static uint8_t       expected[sizeof(vram)];
-    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_COUNT);
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
     gfx3d_state_t        st;
     const gfx3d_vertex_t v[3] = { vertex(1, 1, 0, 0xff00ff00), vertex(30, 4, 0, 0xffff0000), vertex(6, 29, 0, 0xff0000ff) };
 
     CHECK(renderer && (gfx3d_renderer_backend(renderer) == GFX3D_BACKEND_SOFTWARE));
     CHECK(gfx3d_backend_named("vulkan") == GFX3D_BACKEND_VULKAN);
-    CHECK(gfx3d_backend_named("bogus") == GFX3D_BACKEND_SOFTWARE);
+    CHECK(gfx3d_backend_named("metal") == GFX3D_BACKEND_METAL);
+    CHECK(gfx3d_backend_named("auto") == GFX3D_BACKEND_AUTO);
+    CHECK(gfx3d_backend_named("bogus") == GFX3D_BACKEND_AUTO);
     if (!renderer)
         return;
     state_rgb565(&st);
@@ -538,7 +551,7 @@ main(void)
     test_fill();
     test_fill_stays_in_memory();
     test_tiled_buffer();
-    test_renderer_falls_back_to_software();
+    test_renderer_software();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_fog_preset();

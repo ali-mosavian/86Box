@@ -25,8 +25,9 @@ typedef struct gfx3d_backend_ops_t {
     /* The backend's state over the memory; NULL when the host cannot run it. */
     void *(*init)(const gfx3d_memory_t *mem);
     void (*close)(void *priv);
-    void (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-                 const gfx3d_vertex_t *v2, float pixel_center);
+    /* 0 when the backend cannot draw the triangle */
+    int (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                const gfx3d_vertex_t *v2, float pixel_center);
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
@@ -37,12 +38,18 @@ typedef struct gfx3d_backend_ops_t {
 } gfx3d_backend_ops_t;
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
-/* A backend's operations, or NULL when the build lacks it. */
-#ifdef USE_GFX3D_VULKAN
+/* A host GPU backend's operations, or NULL when the build lacks them. */
+#ifdef USE_GFX3D_GPU
+extern const gfx3d_backend_ops_t gfx3d_opengl_ops;
 extern const gfx3d_backend_ops_t gfx3d_vulkan_ops;
+extern const gfx3d_backend_ops_t gfx3d_metal_ops;
+#    define GFX3D_OPENGL_OPS (&gfx3d_opengl_ops)
 #    define GFX3D_VULKAN_OPS (&gfx3d_vulkan_ops)
+#    define GFX3D_METAL_OPS  (&gfx3d_metal_ops)
 #else
+#    define GFX3D_OPENGL_OPS NULL
 #    define GFX3D_VULKAN_OPS NULL
+#    define GFX3D_METAL_OPS  NULL
 #endif
 
 /* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */

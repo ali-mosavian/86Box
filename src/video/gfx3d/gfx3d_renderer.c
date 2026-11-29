@@ -7,22 +7,29 @@
  *          This file is part of the 86Box distribution.
  *
  *          Triangle pipeline: the renderer, which runs one backend out
- *          of the table of those built in, and falls back to software
- *          when the host cannot run the one asked for.
+ *          of the table of those built in: the one asked for, or the
+ *          first after it in the order of GFX3D_BACKEND_AUTO that the
+ *          host runs. Every draw goes to that one backend; one that
+ *          refuses a draw hands over to software for good.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define HAVE_STDARG_H
+#include <86box/86box.h>
 #include "gfx3d_internal.h"
 
 struct gfx3d_renderer_t {
     const gfx3d_backend_ops_t *ops;
     gfx3d_backend_t            backend;
     void                      *priv;
+    gfx3d_memory_t             mem;
 };
 
 static const struct {
@@ -30,31 +37,57 @@ static const struct {
     const gfx3d_backend_ops_t *ops; /* NULL: not built */
 } backends[GFX3D_BACKEND_COUNT] = {
     [GFX3D_BACKEND_SOFTWARE] = { "software", &gfx3d_software_ops },
-    [GFX3D_BACKEND_OPENGL]   = { "opengl",   NULL                },
-    [GFX3D_BACKEND_VULKAN]   = { "vulkan",   GFX3D_VULKAN_OPS    }
+    [GFX3D_BACKEND_OPENGL]   = { "opengl",   GFX3D_OPENGL_OPS    },
+    [GFX3D_BACKEND_VULKAN]   = { "vulkan",   GFX3D_VULKAN_OPS    },
+    [GFX3D_BACKEND_METAL]    = { "metal",    GFX3D_METAL_OPS     }
 };
+
+/* The order backends are tried in, each when the one before cannot start. */
+static const gfx3d_backend_t order[] = {
+#ifdef __APPLE__
+    GFX3D_BACKEND_METAL,
+#else
+    GFX3D_BACKEND_VULKAN,
+#endif
+    GFX3D_BACKEND_OPENGL,
+    GFX3D_BACKEND_SOFTWARE
+};
+
+/* Opens a backend on the renderer; 0 when it is not built or the host cannot run it. */
+static int
+open_backend(gfx3d_renderer_t *renderer, const gfx3d_memory_t *mem, gfx3d_backend_t backend)
+{
+    if (!backends[backend].ops)
+        return 0;
+    renderer->priv = backends[backend].ops->init(mem);
+    if (!renderer->priv)
+        return 0;
+    renderer->backend = backend;
+    renderer->ops     = backends[backend].ops;
+    pclog("gfx3d: drawing with %s\n", backends[backend].name);
+    return 1;
+}
 
 gfx3d_renderer_t *
 gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend)
 {
     gfx3d_renderer_t *renderer = (gfx3d_renderer_t *) calloc(1, sizeof(gfx3d_renderer_t));
+    size_t            first    = 0;
 
     if (!renderer)
         return NULL;
-    if ((backend >= GFX3D_BACKEND_COUNT) || !backends[backend].ops)
-        backend = GFX3D_BACKEND_SOFTWARE;
-    renderer->priv = backends[backend].ops->init(mem);
-    if (!renderer->priv && (backend != GFX3D_BACKEND_SOFTWARE)) {
-        backend        = GFX3D_BACKEND_SOFTWARE;
-        renderer->priv = backends[backend].ops->init(mem);
-    }
-    if (!renderer->priv) {
-        free(renderer);
-        return NULL;
-    }
-    renderer->backend = backend;
-    renderer->ops     = backends[backend].ops;
-    return renderer;
+    renderer->mem = *mem;
+    if ((backend < GFX3D_BACKEND_COUNT) && open_backend(renderer, mem, backend))
+        return renderer;
+    /* the asked for one's successors in the order, or all of it */
+    for (size_t i = 0; i < (sizeof(order) / sizeof(order[0])); i++)
+        if (order[i] == backend)
+            first = i + 1;
+    for (size_t i = first; i < (sizeof(order) / sizeof(order[0])); i++)
+        if (open_backend(renderer, mem, order[i]))
+            return renderer;
+    free(renderer);
+    return NULL;
 }
 
 void
@@ -76,6 +109,20 @@ void
 gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            const gfx3d_vertex_t *v2, float pixel_center)
 {
+    void *software;
+
+    if (renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
+        return;
+    /* what the backend drew goes to video memory, where software goes on */
+    software = gfx3d_software_ops.init(&renderer->mem);
+    if (!software)
+        return;
+    pclog("gfx3d: %s cannot draw a triangle, software from here on\n", backends[renderer->backend].name);
+    renderer->ops->synchronize(renderer->priv);
+    renderer->ops->close(renderer->priv);
+    renderer->priv    = software;
+    renderer->ops     = &gfx3d_software_ops;
+    renderer->backend = GFX3D_BACKEND_SOFTWARE;
     renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
 }
 
@@ -137,5 +184,11 @@ gfx3d_backend_named(const char *setting)
     for (int i = 0; i < GFX3D_BACKEND_COUNT; i++)
         if (setting && !strcmp(setting, backends[i].name))
             return (gfx3d_backend_t) i;
-    return GFX3D_BACKEND_SOFTWARE;
+    return GFX3D_BACKEND_AUTO;
+}
+
+const char *
+gfx3d_backend_name(gfx3d_backend_t backend)
+{
+    return (backend < GFX3D_BACKEND_COUNT) ? backends[backend].name : "auto";
 }
