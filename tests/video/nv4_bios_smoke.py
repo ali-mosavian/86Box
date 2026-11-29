@@ -37,6 +37,7 @@ STAGES = {
     '"c': "PTIMER remains readable and advances during the PMC reset pulse",
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
+    '"E': "PFIFO loads the DMA context before fetching pushbuffer data",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
     '"i': "PTIMER alarm latches while masked and asserts PMC if unmasked",
     '"w': "PTIMER accepts writes to both halves of the time counter",
@@ -239,6 +240,7 @@ def main():
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
     probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
     probes.add_argument("--fifo-dma-context", action="store_true", help="Check the fetched PFIFO DMA context")
+    probes.add_argument("--fifo-empty-context", action="store_true", help="Load DMA context with an empty pushbuffer")
     probes.add_argument("--fifo-vram", action="store_true", help="Fetch one PFIFO method from VRAM")
     probes.add_argument("--fifo-post", action="store_true", help="Verify that USER PUT posts DMA work asynchronously")
     probes.add_argument("--fifo-noninc", action="store_true", help="Verify NV10 non-increasing DMA packet submission")
@@ -292,8 +294,8 @@ def main():
         parser.error("--dac-width requires --nv10")
     if args.fifo_vram and args.board == "nv4":
         parser.error("--fifo-vram requires --nv5 or --nv10")
-    if (args.fifo_noninc or args.fifo_ref or args.fifo_reset) and args.board != "nv10":
-        parser.error("--fifo-noninc, --fifo-ref and --fifo-reset require --nv10")
+    if (args.fifo_noninc or args.fifo_ref or args.fifo_reset or args.fifo_empty_context) and args.board != "nv10":
+        parser.error("--fifo-noninc, --fifo-ref, --fifo-reset and --fifo-empty-context require --nv10")
     name, device, rom_path, rom_hash = BOARDS[args.board]
     vbios = args.vbios.read_bytes()
     if hashlib.sha256(vbios).hexdigest() != rom_hash:
@@ -495,7 +497,8 @@ def main():
                 defines.append("-DTEST_SURFACE2D=1")
         elif args.ramfc:
             defines = ["-DTEST_RAMFC=1"]
-        elif args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref or args.fifo_dma_context or args.fifo_vram:
+        elif (args.fifo or args.fifo_adjust or args.fifo_noninc or args.fifo_ref or args.fifo_dma_context
+              or args.fifo_empty_context or args.fifo_vram):
             defines = ["-DTEST_FIFO=1"]
             if args.fifo_adjust:
                 defines.append("-DTEST_FIFO_ADJUST=1")
@@ -505,6 +508,8 @@ def main():
                 defines.append("-DTEST_FIFO_REF=1")
             elif args.fifo_dma_context:
                 defines.append("-DTEST_FIFO_DMA_CONTEXT=1")
+            elif args.fifo_empty_context:
+                defines.append("-DTEST_FIFO_EMPTY_CONTEXT=1")
             elif args.fifo_vram:
                 defines.append("-DTEST_FIFO_VRAM=1")
         elif args.ramin:
@@ -809,6 +814,8 @@ fdd_02_type = none
             print("PASS: PFIFO fetches a method from VRAM")
         elif args.fifo_dma_context:
             print("PASS: PFIFO reports a fetched DMA context and invalidates it when the instance changes")
+        elif args.fifo_empty_context:
+            print("PASS: CACHE1 loads the DMA context without fetching pushbuffer words")
         elif args.fifo_adjust:
             print("PASS: PFIFO fetches from the DMA object adjustment")
         elif args.fifo_noninc:

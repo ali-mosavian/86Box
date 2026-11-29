@@ -226,6 +226,17 @@ neighbors. Buffer interrupts and the hardware filter remain open.
 
 ### Driver startup after Detonator 3.68
 
+Detonator 45.23 selects the normally inactive DMA channel 30 in
+CACHE1, installs PCI DMA context `1482h`, clears `DMA_CTL`, and
+enables the pusher with both PUT and GET at zero. Its NVCORE loops
+on bit 31 of `DMA_CTL` and waits on PTIMER between reads. At this
+point the context descriptor is `0002903Dh` with limit `0200h`.
+PFIFO now loads that context before fetching any words. The
+`--fifo-empty-context` probe reproduces the same channel and
+descriptor with no backing pushbuffer page. The driver proceeds
+past the wait into further PFIFO channel setup. Its accelerated
+desktop is still unverified.
+
 ForceWare 71.84 is the newest inspected Windows 9x package whose
 INF matches `0100` and `0101`. Neither 77.72 nor 81.98 matches them.
 The original 71.84 installer finishes and logged boot records

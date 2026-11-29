@@ -2711,9 +2711,11 @@ nv4_fifo_pump(nv4_t *d)
     nv4_fifo_t *fifo = &d->fifo;
     const int nv10 = d->board->chipset >= 0x10;
     const unsigned channel = fifo->push1 & fifo->channel_mask;
+    const int empty = fifo->dma_get == fifo->dma_put;
     if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
         !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
-        (fifo->dma_push & 0x1001) != 1 || fifo->dma_get == fifo->dma_put)
+        (fifo->dma_push & 0x1001) != 1 ||
+        (empty && (!nv10 || (fifo->dma_ctl & NV4_PFIFO_DMA_CTL_VALID))))
         return;
 
     const uint32_t instance = fifo->dma_instance << 4;
@@ -2724,7 +2726,8 @@ nv4_fifo_pump(nv4_t *d)
     const int local = target == 0 && d->board->chipset >= 5;
     const uint32_t end = local ? d->svga.vram_mask : UINT32_MAX;
     if ((!local && target < 2) || !(flags & 0x1000)) {
-        nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
+        if (!empty)
+            nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_ERROR);
         return;
     }
     fifo->dma_ctl = NV4_PFIFO_DMA_CTL_VALID | (flags & 0x33000u) | (adjust & 0xffcu);

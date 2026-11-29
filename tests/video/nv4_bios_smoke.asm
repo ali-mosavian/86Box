@@ -110,6 +110,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_DMA_CONTEXT
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_FIFO_EMPTY_CONTEXT
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NOTIFY_TIMESTAMP
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PTIMER_ALARM
@@ -615,6 +617,25 @@ test_fifo:
     mov dword [fs:esi+0x3250], 0
     submit_dma 8
     cmp dword [fs:esi+0x3804], 0x6b17edc3
+    jne fail
+%elifdef TEST_FIFO_EMPTY_CONTEXT
+    checkpoint 0x22, 'E'
+    call flat_pci_bars
+    mov dword [fs:esi+0x717810], 0x0002903d
+    mov dword [fs:esi+0x717814], 0x200
+    or dword [fs:esi+0x0200], 0x100
+    mov dword [fs:esi+0x2504], 0x40000000
+    mov dword [fs:esi+0x3204], 0x11e
+    mov dword [fs:esi+0x322c], 0x1781
+    mov dword [fs:esi+0x3220], 1
+    mov dword [fs:esi+0x3200], 1
+    cmp dword [fs:esi+0x3230], 0x80021000
+    jne fail
+    cmp dword [fs:esi+0x3234], 0x200
+    jne fail
+    cmp dword [fs:esi+0x3244], 0
+    jne fail
+    cmp dword [fs:esi+0x2100], 0
     jne fail
 %elifdef TEST_FIFO_DMA_CONTEXT
     checkpoint 0x22, 'v'
