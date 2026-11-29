@@ -1,7 +1,8 @@
 /*
  * Keyboard injection as XT (set 1) scancodes. Events wait in a queue and are
  * fed to the guest one per delay of *emulated* time so a fast sender cannot
- * overflow the keyboard controller.
+ * overflow the keyboard controller. Each event keeps the delay it was queued
+ * with: the emulated time between it and the event before it.
  */
 #include <ctype.h>
 #include <stdint.h>
@@ -25,13 +26,14 @@
 typedef struct event_t {
     uint16_t scan;
     uint8_t  down;
+    uint32_t delay_ms;
 } event_t;
 
 static event_t  queue[QUEUE_LEN];
 static unsigned head;
 static unsigned tail;
-static int      delay_ms = 10;
-static uint64_t next_ns;
+static uint32_t delay_ms = 10;
+static uint64_t last_ns;
 
 typedef struct named_t {
     const char *name;
@@ -66,7 +68,7 @@ queue_push(uint16_t scan, int down)
 
     if (nt == head)
         return -1;
-    queue[tail] = (event_t) { scan, (uint8_t) down };
+    queue[tail] = (event_t) { scan, (uint8_t) down, delay_ms };
     tail        = nt;
     return 0;
 }
@@ -169,10 +171,11 @@ hl_keys_named(const char *spec)
     return 0;
 }
 
+/* The delay of the events queued from now on. */
 void
 hl_keys_set_delay(int ms)
 {
-    delay_ms = ms < 1 ? 1 : ms;
+    delay_ms = ms < 1 ? 1 : (uint32_t) ms;
 }
 
 int
@@ -185,9 +188,9 @@ hl_keys_idle(void)
 void
 hl_keys_step(void)
 {
-    if (head == tail || hl_emu_ns() < next_ns)
+    if (head == tail || hl_emu_ns() < last_ns + (uint64_t) queue[head].delay_ms * 1000000ull)
         return;
     keyboard_input(queue[head].down, queue[head].scan);
     head    = (head + 1) % QUEUE_LEN;
-    next_ns = hl_emu_ns() + (uint64_t) delay_ms * 1000000ull;
+    last_ns = hl_emu_ns();
 }

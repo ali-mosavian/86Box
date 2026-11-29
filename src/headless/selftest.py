@@ -81,6 +81,14 @@ class Headless(unittest.TestCase):
                 bat.write_bytes(orig)
                 hl86.dos_put(vm / "c.img", bat, "AUTOEXEC.BAT")
 
+    def test_keys_delay_lasts_one_request(self) -> None:
+        """A keys request's delay_ms held for the requests after it that gave none."""
+        with self.hanging("spin.com") as c:
+            c.keys(keys=["Shift"], delay_ms=1000)
+            t0 = c.status()["emu_ms"]
+            c.keys(keys=["Shift", "Shift"])
+            self.assertLess(c.status()["emu_ms"] - t0, 500)
+
     def test_text_follows_crtc_start_address(self) -> None:
         """screen_text once read video memory from offset 0 and missed a scrolled screen."""
         with self.hanging("crtcstart.com") as c:

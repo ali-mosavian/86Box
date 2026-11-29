@@ -198,8 +198,7 @@ cmd_keys(client_t *c, const cJSON *req)
     const cJSON *keys = cJSON_GetObjectItemCaseSensitive((cJSON *) req, "keys");
     const cJSON *k;
 
-    if (cJSON_GetObjectItemCaseSensitive((cJSON *) req, "delay_ms"))
-        hl_keys_set_delay((int) num_arg(req, "delay_ms", 10));
+    hl_keys_set_delay((int) num_arg(req, "delay_ms", 10));
     if (text && hl_keys_text(text)) {
         reply_error(c->fd, "untypable character or key queue full");
         return -1;
