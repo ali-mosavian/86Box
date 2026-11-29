@@ -96,9 +96,10 @@ int        writelookup[256];
 static int readl_used[2];
 static int writel_used;
 
-/* The lookup tables. */
+/* The lookup tables. readlookup2 and writelookup2 are page-aligned: the
+   recompiler's inline accesses address them with an ADRP alone. */
 page_t *page_lookup[1048576] = { 0 };
-uintptr_t readlookup2[2097152] = { 0 };
+uintptr_t readlookup2[2097152] __attribute__((aligned(4096))) = { 0 };
 /* What a read entry may be used for besides reads, one byte per page.
    READLOOKUP_FETCH: a code fetch may take the entry without a walk, its RAM
    page being the bus page the processor's own walk translated the page to;
@@ -109,7 +110,7 @@ uintptr_t readlookup2[2097152] = { 0 };
    get_phys_noabrt() walk rather than take its RAM address for the bus
    address. Never set together with READLOOKUP_FETCH. */
 uint8_t readlookup_flags[1048576];
-uintptr_t writelookup2[1048576] = { 0 };
+uintptr_t writelookup2[1048576] __attribute__((aligned(4096))) = { 0 };
 
 
 uint32_t mem_logical_addr;
