@@ -332,6 +332,42 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+/* Synchronizing bytes no drawing waits over, as scan-out of another buffer does, leaves the batch to grow. */
+static void
+test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    gfx3d_synchronize(gpu);
+    before = gfx3d_transfers(gpu);
+    for (int i = 0; i < 2; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        if (!i)
+            gfx3d_synchronize_range(gpu, TEXELS, 0x1000);
+    }
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    if ((after.draws - before.draws) != 1) {
+        fprintf(stderr, "unrelated range: %d draws, not 1\n", (int) (after.draws - before.draws));
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "unrelated range: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A draw no device runs, its colour and depth in the same bytes, hands the renderer over to software for good, what
    was drawn before it in video memory. */
 static void
@@ -604,6 +640,7 @@ main(int argc, char **argv)
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
     }
+    test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draw_goes_to_software(backend);
 
