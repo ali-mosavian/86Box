@@ -326,9 +326,31 @@ voodoo_lod_bias(const voodoo_params_t *params, int tmu)
   With trilinear filtering even fractional LOD steps between neighbouring triangles are visible; 8 pixels keep the error below 0.2 mip levels in traces from Unreal and Forsaken.*/
 #define VOODOO_LOD_SPAN_PART_PIXELS 8
 
-/*Sets state->tmu[].lod for the span part that starts at the current state position and ends span_part_offset pixels further in drawing direction.*/
+/*Whether the pixel pipeline samples a TMU: the same selection as the texture fetch in voodoo_half_triangle() and the recompilers.
+  TMU0 alone when it uses only its local colour or there is one TMU, TMU1 alone when TMU0 passes it through, otherwise both.*/
+static inline int
+voodoo_tmu_sampled(const voodoo_t *voodoo, const voodoo_params_t *params, int tmu)
+{
+    int tmu0_only = ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL) || !voodoo->dual_tmus;
+
+    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED))
+        return 0;
+    if (tmu == 0)
+        return tmu0_only || ((params->textureMode[0] & TEXTUREMODE_MASK) != TEXTUREMODE_PASSTHROUGH);
+
+    return !tmu0_only;
+}
+
+/*Whether a sampled TMU needs a base LOD for every span part: not when lod_min equals lod_max, which clamps every LOD to that level.*/
+static int
+voodoo_tmu_needs_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
+{
+    return (params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST) && voodoo_tmu_sampled(voodoo, params, tmu) && (state->lod_min[tmu] != state->lod_max[tmu]);
+}
+
+/*Sets state->tmu[].lod of the TMUs in span_part_lod_tmu[] for the span part that starts at the current state position and ends span_part_offset pixels further in drawing direction.*/
 static void
-voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int triangle_lod_base[2], const int lod_bias[2])
+voodoo_update_span_part_lod(const voodoo_params_t *params, voodoo_state_t *state, int span_part_offset, const int span_part_lod_tmu[2], const int triangle_lod_base[2], const int lod_bias[2])
 {
     for (uint8_t tmu = 0; tmu < 2; tmu++) {
         int64_t part_start_s;
@@ -340,9 +362,7 @@ voodoo_update_span_part_lod(const voodoo_t *voodoo, const voodoo_params_t *param
         int64_t part_middle_w;
         int     part_lod_base;
 
-        if (!(params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST))
-            continue;
-        if (tmu == 1 && !voodoo->dual_tmus)
+        if (!span_part_lod_tmu[tmu])
             continue;
 
         part_start_s     = tmu ? state->tmu1_s : state->tmu0_s;
@@ -883,6 +903,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
     int texels;
     int triangle_lod_base[2];
     int lod_bias[2];
+    int span_part_lod_tmu[2];
     int lod_per_span_part;
 #ifndef NO_CODEGEN
     uint8_t (*voodoo_draw)(voodoo_state_t * state, voodoo_params_t * params, int x, int real_y);
@@ -923,7 +944,9 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
         lod_bias[tmu]          = voodoo_lod_bias(params, tmu);
     }
 
-    lod_per_span_part = (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) && ((params->textureMode[0] & TEXTUREMODE_TPERSP_ST) || (voodoo->dual_tmus && (params->textureMode[1] & TEXTUREMODE_TPERSP_ST)));
+    span_part_lod_tmu[0] = voodoo_tmu_needs_span_part_lod(voodoo, params, state, 0);
+    span_part_lod_tmu[1] = voodoo_tmu_needs_span_part_lod(voodoo, params, state, 1);
+    lod_per_span_part    = span_part_lod_tmu[0] || span_part_lod_tmu[1];
 
     if ((params->fbzMode & 1) && (ystart < params->clipLowY)) {
         int dy = params->clipLowY - ystart;
@@ -1151,7 +1174,7 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                 else
                     x2 = (x - span_part_last_offset > span_end_x) ? (x - span_part_last_offset) : span_end_x;
 
-                voodoo_update_span_part_lod(voodoo, params, state, x2 - x, triangle_lod_base, lod_bias);
+                voodoo_update_span_part_lod(params, state, x2 - x, span_part_lod_tmu, triangle_lod_base, lod_bias);
             } else
                 x2 = span_end_x;
 
