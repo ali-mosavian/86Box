@@ -3009,6 +3009,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addlong(ARM64_AND_BITMASK(4, 4, 0, 0, 23));  /* AND with 0x00FFFFFF */
             addlong(ARM64_FMOV_S_W(0, 4));
         }
+    } else {
+        /* No texture: the colour combine may still read the texture colour, which the interpreter keeps at 0 */
+        addlong(ARM64_MOVI_V2D_ZERO(0));
     }
 
     /* ====================================================================
