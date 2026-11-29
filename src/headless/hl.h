@@ -50,22 +50,50 @@ char *hl_screen_text(int *is_text, int *mode, int *cols, int *rows, int *cx, int
    emulated time after the event before it. */
 typedef enum hl_input_kind_t {
     HL_INPUT_KEY,
+    HL_INPUT_MOUSE,
 } hl_input_kind_t;
 
 typedef struct hl_input_t {
     hl_input_kind_t kind;
     uint32_t        delay_ms;
-    uint16_t        scan; /* key: XT scancode, 0x100 for the E0 prefix */
-    uint8_t         down; /* key: 1 press, 0 release */
+    uint16_t        scan;    /* key: XT scancode, 0x100 for the E0 prefix */
+    uint8_t         down;    /* key: 1 press, 0 release */
+    uint8_t         buttons; /* mouse: the buttons held from this event on, bit 0 left */
+    int16_t         dx;      /* mouse: counts right */
+    int16_t         dy;      /* mouse: counts down */
+    int8_t          dz;      /* mouse: wheel notches away from the user */
+    int8_t          dw;      /* mouse: second wheel notches right */
 } hl_input_t;
 
-int  hl_input_push(const hl_input_t *ev);
-int  hl_input_idle(void);
-void hl_input_step(void);
+int      hl_input_push(const hl_input_t *ev);
+unsigned hl_input_mark(void);
+void     hl_input_unwind(unsigned mark); /* drops what was queued since the mark */
+int      hl_input_idle(void);
+void     hl_input_step(void);
 
 /* hl_keys.c: -1 on an unknown key or character, or a full queue */
 int hl_keys_text(const char *text, uint32_t delay_ms);
 int hl_keys_named(const char *spec, uint32_t delay_ms);
+
+/* hl_mouse.c */
+typedef struct hl_mouse_req_t {
+    int      home;      /* first to the top-left corner */
+    uint8_t  down;      /* then press these buttons */
+    int      dx;        /* move this many counts right */
+    int      dy;        /* and down */
+    int      step;      /* at most this many counts on each axis per event */
+    uint8_t  up;        /* release these buttons */
+    uint8_t  click[16]; /* click these buttons in turn */
+    int      clicks;
+    int      wheel;     /* turn the wheel this many notches away from the user */
+    int      hwheel;    /* and the second wheel this many notches right */
+    uint32_t delay_ms;
+} hl_mouse_req_t;
+
+int      hl_mouse_button(const char *name); /* a button name's bit, or 0 */
+int      hl_mouse_queue(const hl_mouse_req_t *req);
+uint64_t hl_mouse_gap_ns(void);
+void     hl_mouse_deliver(const hl_input_t *ev);
 
 /* hl_prof.c */
 void     hl_prof_start(uint32_t interval_us);

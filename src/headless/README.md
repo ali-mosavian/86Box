@@ -52,6 +52,7 @@ One JSON object per line, one reply per request, `{"ok": true, ...}` or
 | `screen_text` | | `text_mode`, `video_mode`; in text mode also `cols`, `rows`, `cursor_x`, `cursor_y`, `text` (UTF-8 from CP437, one line per row) |
 | `screenshot` | `path` (`.ppm` for PPM, else PNG) | `path`, `width`, `height` |
 | `keys` | `text` (typed, `\n` is Enter), `keys` (names or chains: `Enter`, `Esc`, `F1`, `Del`, `Up`, `Ctrl+Alt+Del`), `delay_ms` (emulated, default 10) | after the last key is delivered |
+| `mouse` | `home` (`true`: first to the top-left corner), `down`, `dx`, `dy` (counts, y down), `step` (counts per report, 1-127, default 2), `up`, `click` (a button or a list, clicked in turn: `left`, `right`, `middle`, `x1`, `x2`), `wheel` (notches away from the user), `hwheel` (notches right), `delay_ms` (emulated, default 10) | after the last event is handed to the mouse; see [Mouse](#mouse) |
 | `wait_text` | `pattern` (POSIX extended regex, line-wise), `timeout` (host seconds, default 30) | `matched`, `text`; error `timeout` otherwise |
 | `sleep` | `ms` (emulated) | after that much emulated time |
 | `pause`, `resume` | | `resume` also ends the core's pauses, waking a guest from ACPI sleep |
@@ -61,6 +62,35 @@ One JSON object per line, one reply per request, `{"ok": true, ...}` or
 | `profile_stop` | `path` | writes `{"interval_us", "samples", "pcs": {"<hex linear pc>": count}}` to `path`; replies with `interval_us`, `samples`, `distinct` |
 | `mem_read` | `addr` (linear), `len` (up to 16 MB), `path` | writes the raw bytes to `path` (paging walked if on; error on an unmapped page) |
 | `quit` | `code` (default 0) | then exits |
+
+### Mouse
+
+`mouse` gives the VM's mouse (`mouse_type` in `86box.cfg`) relative input, in
+this order: `home`, `down`, the move, `up`, `click`, `wheel`, `hwheel`. So
+`{"cmd": "mouse", "dx": 10, "click": "left"}` moves, then clicks, and
+`{"cmd": "mouse", "down": "left", "dx": 50, "up": "left"}` drags.
+
+- Every part becomes events of one report each: a move goes in steps of at most
+  `step` counts on each axis, a click is a press and a release, and each wheel
+  notch is an event of its own. Events follow each other by `delay_ms` of
+  emulated time and by more than one sample period of the mouse (the rate the
+  guest set: 50 ms at 20 Hz), so no two share a report and no press is lost to
+  its release.
+- Moves are counts, as the guest's driver gets them, not pixels. Windows maps
+  counts to pixels 1:1 only up to its acceleration threshold: Windows 98, with
+  no `MouseThreshold1` or `MouseSpeed` set, doubles an axis's move of more than
+  2 counts in one report, hence the default `step`.
+  `home` moves 4096 counts up and left in steps of 127, so the pointer ends in
+  the corner whatever the acceleration; small steps from there land it on a
+  known pixel.
+- The command cannot read where the pointer is; take a screenshot.
+- The wheels and `x1`/`x2` reach the guest only on a mouse that has them, such
+  as the PS/2 mouse with `buttons = 4` (a wheel), 5 (and `x1`, `x2`) or 6 (and
+  `hwheel`), once the guest's driver has switched it to that mode.
+- The reply comes when the last event is handed to the mouse; the guest gets it
+  with the mouse's next report.
+- The windowed build scales moves like the host pointer's unless the window uses
+  raw input.
 
 When the run ends, every connected client gets
 `{"event": "exit", "code": N, "emu_ms": ..., "data": "<unread 0xE9 bytes>"}`.
@@ -98,7 +128,7 @@ with hl86.Client("/tmp/vm.sock") as c:
     c.quit()
 ```
 
-Profile with `c.profile_start(20)` ... `c.profile_stop(path)`; read memory with `c.mem_read(addr, n, path)`.
+Move and click with `c.mouse(dx, dy, click="left")`; profile with `c.profile_start(20)` ... `c.profile_stop(path)`; read memory with `c.mem_read(addr, n, path)`.
 
 Run a DOS program and collect its port 0xE9 output (needs mtools; the program
 is copied to the image root, AUTOEXEC.BAT is swapped for the run and restored):

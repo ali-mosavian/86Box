@@ -20,6 +20,7 @@
 #include <86box/plat_unused.h>
 #include <86box/hdd.h>
 #include <86box/keyboard.h>
+#include <86box/mouse.h>
 #include <86box/nvr.h>
 #include <86box/plat.h>
 #include <86box/runctl.h>
@@ -125,6 +126,9 @@ main(int argc, char **argv)
     }
     pc_init_modules();
     hl_video_init(1);
+    /* No window to map the host pointer from: moves reach the guest as the
+       counts the mouse command gives. */
+    mouse_set_raw(1);
     hl_run_init(runctl_request_stop, 1);
     if (hl_ctl_open(sock))
         return 1;

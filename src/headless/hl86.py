@@ -109,6 +109,31 @@ class Client:
             args["delay_ms"] = delay_ms
         self.call("keys", **args)
 
+    def mouse(
+        self,
+        dx: int = 0,
+        dy: int = 0,
+        *,
+        home: bool = False,
+        down: str | list[str] | None = None,
+        up: str | list[str] | None = None,
+        click: str | list[str] | None = None,
+        wheel: int = 0,
+        hwheel: int = 0,
+        step: int | None = None,
+        delay_ms: int | None = None,
+    ) -> None:
+        """In this order: go ``home`` to the top-left corner, press ``down``, move
+        ``dx``, ``dy`` counts (y down) in steps of at most ``step`` counts, release
+        ``up``, click ``click`` (a list clicks in turn), turn ``wheel`` notches away
+        from the user and ``hwheel`` notches right. Buttons are ``left``, ``right``,
+        ``middle``, ``x1`` and ``x2``."""
+        args: dict[str, Any] = {"dx": dx, "dy": dy, "home": home, "wheel": wheel, "hwheel": hwheel}
+        for key, value in (("down", down), ("up", up), ("click", click), ("step", step), ("delay_ms", delay_ms)):
+            if value is not None:
+                args[key] = value
+        self.call("mouse", **args)
+
     def wait_text(self, pattern: str, timeout: float = 30.0) -> str:
         """Block until the screen matches the POSIX extended regex; returns the screen."""
         return str(self.call("wait_text", pattern=pattern, timeout=timeout)["text"])

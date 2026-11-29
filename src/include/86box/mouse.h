@@ -50,6 +50,14 @@
 #define MOUSE_RELEASE_MIDDLE 0x04 /* Middle button */
 #define MOUSE_RELEASE_THUMB  0x18 /* Thumb buttons (buttons 4 and 5) */
 
+/* The units of mouse_set_z() and mouse_set_w() per wheel notch: what the
+   host platform reports. */
+#if defined(__APPLE__)
+#    define MOUSE_WHEEL_DELTA 1
+#else
+#    define MOUSE_WHEEL_DELTA 120
+#endif
+
 struct serial_backend_s;
 
 #ifdef __cplusplus
@@ -129,6 +137,7 @@ extern int             mouse_get_buttons_ex(void);
 extern int             tablet_get_buttons_ex(void);
 extern int             tablet_take_pressed(void);
 extern void            mouse_set_sample_rate(double new_rate);
+extern double          mouse_get_sample_rate(void);
 extern void            mouse_update_sample_rate(void);
 extern void            mouse_set_buttons(int buttons);
 extern void            mouse_get_abs_coords(double *x_abs, double *y_abs);

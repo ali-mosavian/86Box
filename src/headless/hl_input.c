@@ -1,7 +1,8 @@
 /*
  * Input from the control socket. Events wait in one queue and reach the guest
  * in order, each its own delay of *emulated* time after the event before it,
- * so a fast sender cannot overflow the keyboard controller.
+ * so a fast sender cannot overflow the keyboard controller. A mouse event
+ * also waits until the mouse has reported the one before it (hl_mouse.c).
  */
 #include <stdint.h>
 
@@ -30,6 +31,18 @@ hl_input_push(const hl_input_t *ev)
     return 0;
 }
 
+unsigned
+hl_input_mark(void)
+{
+    return tail;
+}
+
+void
+hl_input_unwind(unsigned mark)
+{
+    tail = mark;
+}
+
 int
 hl_input_idle(void)
 {
@@ -43,14 +56,27 @@ deliver(const hl_input_t *ev)
         case HL_INPUT_KEY:
             keyboard_input(ev->down, ev->scan);
             break;
+        case HL_INPUT_MOUSE:
+            hl_mouse_deliver(ev);
+            break;
     }
+}
+
+static uint64_t
+gap_ns(const hl_input_t *ev)
+{
+    const uint64_t ns = (uint64_t) ev->delay_ms * 1000000ull;
+
+    if (ev->kind == HL_INPUT_MOUSE && hl_mouse_gap_ns() > ns)
+        return hl_mouse_gap_ns();
+    return ns;
 }
 
 /* Called once per emulated frame. */
 void
 hl_input_step(void)
 {
-    if (head == tail || hl_emu_ns() < last_ns + (uint64_t) queue[head].delay_ms * 1000000ull)
+    if (head == tail || hl_emu_ns() < last_ns + gap_ns(&queue[head]))
         return;
     deliver(&queue[head]);
     head    = (head + 1) % QUEUE_LEN;

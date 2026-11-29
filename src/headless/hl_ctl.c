@@ -1,6 +1,6 @@
 /*
  * Control socket: one JSON object per line in, one per line out.
- * Slow commands (keys, wait_text, sleep) hold their client's reply until done;
+ * Slow commands (keys, mouse, wait_text, sleep) hold their client's reply until done;
  * a client has at most one request in flight.
  */
 #include <errno.h>
@@ -30,6 +30,7 @@
 #define MAX_CLIENTS 16
 #define LINE_MAX_LEN (1 << 20)
 #define WAIT_POLL_NS 20000000ull /* re-read the screen at most every 20 ms of host time */
+#define COUNT_MAX    (1 << 24)   /* mouse counts and notches a request may ask for */
 
 typedef enum wait_kind_t {
     WAIT_NONE,
@@ -116,6 +117,15 @@ num_arg(const cJSON *req, const char *key, double def)
     const cJSON *v = cJSON_GetObjectItemCaseSensitive((cJSON *) req, key);
 
     return cJSON_IsNumber(v) ? v->valuedouble : def;
+}
+
+/* A whole number argument, clamped to +-limit. */
+static int
+int_arg(const cJSON *req, const char *key, int def, int limit)
+{
+    const double v = num_arg(req, key, def);
+
+    return v < -limit ? -limit : (v > limit ? limit : (int) v);
 }
 
 /* A request's delay_ms: the emulated time before each input event it queues. */
@@ -228,6 +238,63 @@ cmd_keys(client_t *c, const cJSON *req)
     return 0;
 }
 
+/* A button name or a list of them into list; returns how many, or -1 on an
+   unknown name or more than max. */
+static int
+buttons_arg(const cJSON *req, const char *key, uint8_t *list, int max)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive((cJSON *) req, key);
+    const cJSON *b;
+    int          n = 0;
+
+    if (cJSON_IsString(v))
+        return (list[0] = (uint8_t) hl_mouse_button(v->valuestring)) ? 1 : -1;
+    if (v && !cJSON_IsArray(v))
+        return -1;
+    cJSON_ArrayForEach(b, v)
+    {
+        if (n == max || !cJSON_IsString(b) || !(list[n] = (uint8_t) hl_mouse_button(b->valuestring)))
+            return -1;
+        n++;
+    }
+    return n;
+}
+
+/* Returns 0 if the request queued something to wait for. */
+static int
+cmd_mouse(client_t *c, const cJSON *req)
+{
+    hl_mouse_req_t m = {
+        .home     = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive((cJSON *) req, "home")),
+        .dx       = int_arg(req, "dx", 0, COUNT_MAX),
+        .dy       = int_arg(req, "dy", 0, COUNT_MAX),
+        .step     = int_arg(req, "step", 2, COUNT_MAX),
+        .wheel    = int_arg(req, "wheel", 0, COUNT_MAX),
+        .hwheel   = int_arg(req, "hwheel", 0, COUNT_MAX),
+        .delay_ms = delay_arg(req),
+    };
+    uint8_t   down[8];
+    uint8_t   up[8];
+    const int downs = buttons_arg(req, "down", down, 8);
+    const int ups   = buttons_arg(req, "up", up, 8);
+
+    m.clicks = buttons_arg(req, "click", m.click, (int) sizeof(m.click));
+    if (downs < 0 || ups < 0 || m.clicks < 0) {
+        reply_error(c->fd, "unknown button");
+        return -1;
+    }
+    for (int i = 0; i < downs; i++)
+        m.down |= down[i];
+    for (int i = 0; i < ups; i++)
+        m.up |= up[i];
+    if (hl_mouse_queue(&m)) {
+        reply_error(c->fd, "input queue full");
+        return -1;
+    }
+    c->wait = WAIT_INPUT;
+    return 0;
+}
+
 static int
 cmd_wait_text(client_t *c, const cJSON *req)
 {
@@ -311,6 +378,8 @@ handle_line(client_t *c, const char *line)
         cmd_screenshot(c->fd, req);
     } else if (!strcmp(cmd, "keys")) {
         cmd_keys(c, req);
+    } else if (!strcmp(cmd, "mouse")) {
+        cmd_mouse(c, req);
     } else if (!strcmp(cmd, "wait_text")) {
         cmd_wait_text(c, req);
     } else if (!strcmp(cmd, "sleep")) {

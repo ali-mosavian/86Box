@@ -34,12 +34,6 @@
 #include <86box/plat.h>
 #include <86box/plat_unused.h>
 
-#if defined(__APPLE__)
-#define WHEEL_DELTA 1
-#else
-#define WHEEL_DELTA 120
-#endif
-
 typedef struct mouse_t {
     const device_t *device;
 } mouse_t;
@@ -574,25 +568,25 @@ mouse_subtract_z(int *delta_z, int min, int max, int invert)
 {
     int z = ATOMIC_LOAD(mouse_z);
     int real_z = invert ? -z : z;
-    min *= WHEEL_DELTA;
-    max *= WHEEL_DELTA;
+    min *= MOUSE_WHEEL_DELTA;
+    max *= MOUSE_WHEEL_DELTA;
 
-#if WHEEL_DELTA > 1
-    if ((real_z > -WHEEL_DELTA) && (real_z < WHEEL_DELTA)) {
+#if MOUSE_WHEEL_DELTA > 1
+    if ((real_z > -MOUSE_WHEEL_DELTA) && (real_z < MOUSE_WHEEL_DELTA)) {
         *delta_z = 0;
         return;
     } else
 #endif
     if (real_z > max) {
-        *delta_z = max / WHEEL_DELTA;
+        *delta_z = max / MOUSE_WHEEL_DELTA;
         real_z -= max;
     } else if (real_z < min) {
-        *delta_z = min / WHEEL_DELTA;
+        *delta_z = min / MOUSE_WHEEL_DELTA;
         real_z += ABS(min);
     } else {
-        *delta_z = real_z / WHEEL_DELTA;
-#if WHEEL_DELTA > 1
-        real_z -= ((real_z / WHEEL_DELTA) * WHEEL_DELTA);
+        *delta_z = real_z / MOUSE_WHEEL_DELTA;
+#if MOUSE_WHEEL_DELTA > 1
+        real_z -= ((real_z / MOUSE_WHEEL_DELTA) * MOUSE_WHEEL_DELTA);
 #else
         real_z = 0;
 #endif
@@ -606,25 +600,25 @@ mouse_subtract_w(int *delta_w, int min, int max, int invert)
 {
     int w = ATOMIC_LOAD(mouse_w);
     int real_w = invert ? -w : w;
-    min *= WHEEL_DELTA;
-    max *= WHEEL_DELTA;
+    min *= MOUSE_WHEEL_DELTA;
+    max *= MOUSE_WHEEL_DELTA;
 
-#if WHEEL_DELTA > 1
-    if ((real_w > -WHEEL_DELTA) && (real_w < WHEEL_DELTA)) {
+#if MOUSE_WHEEL_DELTA > 1
+    if ((real_w > -MOUSE_WHEEL_DELTA) && (real_w < MOUSE_WHEEL_DELTA)) {
         *delta_w = 0;
         return;
     } else
 #endif
     if (real_w > max) {
-        *delta_w = max / WHEEL_DELTA;
+        *delta_w = max / MOUSE_WHEEL_DELTA;
         real_w -= max;
     } else if (real_w < min) {
-        *delta_w = min / WHEEL_DELTA;
+        *delta_w = min / MOUSE_WHEEL_DELTA;
         real_w += ABS(min);
     } else {
-        *delta_w = real_w / WHEEL_DELTA;
-#if WHEEL_DELTA > 1
-        real_w -= ((real_w / WHEEL_DELTA) * WHEEL_DELTA);
+        *delta_w = real_w / MOUSE_WHEEL_DELTA;
+#if MOUSE_WHEEL_DELTA > 1
+        real_w -= ((real_w / MOUSE_WHEEL_DELTA) * MOUSE_WHEEL_DELTA);
 #else
         real_w = 0;
 #endif
@@ -684,6 +678,14 @@ tablet_set_sample_rate(double new_rate)
 
     sample_rate_tablet = new_rate;
     timer_on_auto(&tablet_timer, 1000000.0 / sample_rate_tablet);
+}
+
+/* The rate the mouse timer polls the mouse at, or 0 when the main loop
+   polls it once per block instead. */
+double
+mouse_get_sample_rate(void)
+{
+    return mouse_timed ? sample_rate : 0.0;
 }
 
 void

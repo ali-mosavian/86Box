@@ -22,6 +22,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import hl86
@@ -40,6 +41,23 @@ def counts(out: str) -> dict[str, list[int]]:
     for kind, op, n in re.findall(r"^(pit|tsc) (imul|shl)\s+(\d+)$", out, re.MULTILINE):
         found.setdefault(f"{kind} {op}", []).append(int(n))
     return found
+
+
+def sign(value: int, bits: int) -> int:
+    return value - (1 << bits) if value & (1 << (bits - 1)) else value
+
+
+def mouse_report(line: str) -> tuple[int, int, int, int, int]:
+    """Buttons, dx, dy (up), wheel and second wheel of an IntelliMouse Explorer packet."""
+    b0, b1, b2, b3 = (int(x, 16) for x in line.split()[1:])
+    buttons, wheel, hwheel = b0 & 7, 0, 0
+    if b3 & 0x80:
+        wheel = sign(b3 & 0x3F, 6)
+    elif b3 & 0x40:
+        hwheel = sign(b3 & 0x3F, 6)
+    else:
+        buttons |= (b3 & 0x30) >> 1
+    return buttons, sign(b1 | (b0 & 0x10) << 4, 9), sign(b2 | (b0 & 0x20) << 3, 9), wheel, hwheel
 
 
 class Headless(unittest.TestCase):
@@ -88,6 +106,67 @@ class Headless(unittest.TestCase):
             t0 = c.status()["emu_ms"]
             c.keys(keys=["Shift", "Shift"])
             self.assertLess(c.status()["emu_ms"] - t0, 500)
+
+    def test_mouse_reports_moves_buttons_and_wheels(self) -> None:
+        """The mouse command: every event a report of its own, at the 20 Hz the guest set."""
+        with tempfile.TemporaryDirectory() as tmp:
+            vm = Path(tmp) / "mouse"
+            shutil.copytree(Path(args.vms) / "qb-486", vm)
+            cfg = vm / "86box.cfg"
+            text = cfg.read_text().replace("mouse_type = none", "mouse_type = ps2")
+            cfg.write_text(text + "\n[PS/2 Mouse]\nbuttons = 6\n")
+            with self.hanging("ps2mouse.com", vm) as c:
+                out = ""
+                for _ in range(600):
+                    out += c.debug_out()
+                    if "READY\n" in out:
+                        break
+                    c.sleep(100)
+                else:
+                    self.fail(f"ps2mouse.com never got ready: {out!r}")
+                self.assertIn("ID 04\n", out)
+
+                def reports(**kw: Any) -> list[tuple[int, int, int, int, int]]:
+                    c.mouse(**kw)
+                    c.sleep(200)  # the last event reaches the guest at the next report
+                    return [mouse_report(l) for l in c.debug_out().splitlines() if l.startswith("P ")]
+
+                def buttons(**kw: Any) -> list[int]:
+                    return [r[0] for r in reports(**kw)]
+
+                for step, n in ((None, 50), (4, 25)):
+                    with self.subTest("move", step=step):
+                        moved = reports(dx=100, dy=-40, step=step)
+                        self.assertEqual(len(moved), n)
+                        self.assertEqual(sum(r[1] for r in moved), 100)
+                        self.assertEqual(sum(r[2] for r in moved), 40)
+                        self.assertLessEqual(max(max(abs(r[1]), abs(r[2])) for r in moved), 100 // n)
+                with self.subTest("home"):
+                    moved = reports(home=True)
+                    self.assertLessEqual(sum(r[1] for r in moved), -4096)
+                    self.assertGreaterEqual(sum(r[2] for r in moved), 4096)
+                    self.assertLessEqual(max(max(abs(r[1]), abs(r[2])) for r in moved), 127)
+                with self.subTest("clicks"):
+                    self.assertEqual(buttons(click="left"), [1, 0])
+                    self.assertEqual(buttons(click=["left", "left"]), [1, 0, 1, 0])
+                    self.assertEqual(buttons(click="middle"), [4, 0])
+                    self.assertEqual(buttons(click=["x1", "x2"]), [8, 0, 16, 0])
+                with self.subTest("press and release"):
+                    self.assertEqual(buttons(down="right"), [2])
+                    self.assertEqual(buttons(up="right"), [0])
+                with self.subTest("drag"):
+                    dragged = reports(down="left", dx=6, up="left")
+                    self.assertEqual([r[0] for r in dragged], [1, 1, 1, 1, 0])
+                    self.assertEqual([r[1] for r in dragged], [0, 2, 2, 2, 0])
+                with self.subTest("wheels"):
+                    self.assertEqual([r[3] for r in reports(wheel=2)], [-1, -1])
+                    self.assertEqual([r[3] for r in reports(wheel=-1)], [1])
+                    self.assertEqual([r[4] for r in reports(hwheel=1)], [-1])
+                    self.assertEqual([r[4] for r in reports(hwheel=-2)], [1, 1])
+                with self.subTest("unknown button"):
+                    with self.assertRaises(hl86.Error):
+                        c.mouse(dx=4, click="thumb")
+                    self.assertEqual(reports(), [])
 
     def test_text_follows_crtc_start_address(self) -> None:
         """screen_text once read video memory from offset 0 and missed a scrolled screen."""
