@@ -146,7 +146,10 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Gfx3D COMMAND gfx3d_tests)
 
-    if(GFX3D_VULKAN_INCLUDE_DIR)
+    set(gfx3d_tested software)
+    get_target_property(gfx3d_backends gfx3d GFX3D_BACKENDS)
+    if(vulkan IN_LIST gfx3d_backends)
+        list(APPEND gfx3d_tested vulkan)
         add_executable(gfx3d_vulkan_tests
             gfx3d_vulkan_test.c
             ../../src/video/gfx3d/gfx3d_atlas.c
@@ -179,6 +182,9 @@ if(BUILD_TESTING)
             ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation"
             FAIL_REGULAR_EXPRESSION "Validation Error")
     endif()
+    # every backend gfx3d is built with has its tests
+    add_test(NAME Gfx3D.Backends COMMAND ${CMAKE_COMMAND} "-DTESTED=${gfx3d_tested}"
+             "-DBUILT=$<TARGET_PROPERTY:gfx3d,GFX3D_BACKENDS>" -P ${CMAKE_CURRENT_SOURCE_DIR}/gfx3d_backends.cmake)
 
     # The Voodoo LOD test includes the renderer it tests.
     add_executable(voodoo_lod_log2_tests vid_voodoo_lod_log2_test.c)

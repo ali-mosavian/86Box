@@ -191,9 +191,6 @@ endif()
 if(BUILD_BENCHMARKS)
     find_package(benchmark CONFIG REQUIRED)
 endif()
-if(BUILD_TESTING OR BUILD_BENCHMARKS)
-    add_subdirectory(tests)
-endif()
 
 # Optional sound backends, built when the platform provides them.
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|NetBSD|OpenBSD|FreeBSD|DragonFly)$")
@@ -348,3 +345,8 @@ if(TIMING_TESTS)
 endif()
 
 add_subdirectory(src)
+
+# after src: the tests take what the code they test was configured with
+if(BUILD_TESTING OR BUILD_BENCHMARKS)
+    add_subdirectory(tests)
+endif()
