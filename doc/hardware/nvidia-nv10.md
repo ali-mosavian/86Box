@@ -96,6 +96,16 @@ chunks into VRAM banks and swaps adjacent banks in alternating row
 groups. A region change updates address translation while preserving
 the physical contents of VRAM.
 
+Celsius counts covered fragments before depth and alpha rejection,
+with a peak rate of four fragments per NVPLL cycle. Each fragment
+charges an estimated color write, destination read for blending,
+enabled zeta traffic and one texel per active unit against MPLL
+bandwidth. This is a throughput model. Texture cache behavior and
+filter footprints need measurements on hardware. The serial renderer
+and the worker bands produce the same counts. `--celsius-timing`
+observes busy and idle around one triangle, and `NV10.RasterBatch`
+compares both fragment and byte counts.
+
 `--pfb-tile-address` checks bank and row selection, the inclusive
 limit and writes through BAR1. `--pgraph-tile` checks separate state
 and PGRAPH reset. `--tiled-blit` crosses a tile block boundary.

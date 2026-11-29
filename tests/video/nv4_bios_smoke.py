@@ -227,6 +227,7 @@ def main():
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
     probes.add_argument("--celsius-line-strip", action="store_true", help="Run an NV10 connected line strip")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
+    probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
     probes.add_argument("--celsius-depth-disabled", action="store_true", help="Ignore zeta pitch and write mask when depth testing is disabled")
     probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
@@ -322,7 +323,7 @@ def main():
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
-        args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array,
+        args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes, args.celsius_software, args.celsius_pipe,
@@ -491,6 +492,8 @@ def main():
                         defines.append("-DTEST_CELSIUS_LIGHT_HALF_VECTOR=1")
                 if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
+                if args.celsius_timing:
+                    defines.append("-DTEST_CELSIUS_TIMING=1")
                 if args.celsius_inline:
                     defines.append("-DTEST_CELSIUS_INLINE=1")
                 if args.celsius_depth16:
@@ -831,6 +834,8 @@ fdd_02_type = none
             print("PASS: Celsius writes bank-mapped color and depth pixels and preserves occlusion")
         elif args.celsius_passthrough_depth:
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
+        elif args.celsius_timing:
+            print("PASS: one Celsius triangle reports busy until the programmed engine delay expires")
         elif args.celsius_depth16:
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_depth_disabled:

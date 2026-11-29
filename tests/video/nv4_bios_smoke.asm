@@ -3715,6 +3715,11 @@ graphics_stage:
 %endif
     jne fail
 %else
+%ifdef TEST_CELSIUS_TIMING
+    ; Reduce the core PLL so a single 4x4 triangle holds BUSY across the first read.
+    mov dword [fs:esi+0x680500], 0x0004010a
+    mov dword [fs:esi+0x680504], 0x00007b0a
+%endif
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov dword [fs:esi+0x8257fc], 4
 %else
@@ -3738,6 +3743,17 @@ graphics_stage:
 %else
     mov dword [fs:esi+0x824dfc], 0
 %endif
+%endif
+%ifdef TEST_CELSIUS_TIMING
+    test byte [fs:esi+0x400700], 1
+    jz fail
+    mov ecx, 0x10000
+.wait_celsius:
+    test byte [fs:esi+0x400700], 1
+    jz .celsius_idle
+    a32 loop .wait_celsius
+    jmp fail
+.celsius_idle:
 %endif
     cmp dword [fs:edi+0x2100], 0x55555555
     jne fail

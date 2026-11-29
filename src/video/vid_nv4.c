@@ -231,7 +231,17 @@ static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 static void nv4_ptimer_update(nv4_t *d);
-static void nv10_graph_charge_rectangle(nv4_t *d, uint64_t pixels, unsigned bytes_per_pixel);
+static void nv10_graph_charge(nv4_t *d, uint64_t core_cycles, uint64_t bytes);
+static void nv10_graph_charge_raster(nv4_t *d, nv10_raster_work_t work);
+
+static void
+nv10_graph_flush_raster(nv4_t *d)
+{
+    if (d->raster_batch) {
+        nv10_raster_batch_flush(d->raster_batch);
+        nv10_graph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
+    }
+}
 static uint32_t nv4_aperture_address(const nv4_t *d, uint32_t address);
 
 static uint32_t
@@ -1130,7 +1140,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
 
     const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
     if (bytes_per_pixel == 4 && (rop == 0 || rop == 0xcc)) {
-        nv10_graph_charge_rectangle(d, pixels, 4);
+        nv10_graph_charge(d, pixels, 4 * pixels);
         const uint32_t value = rop ? graph->solid_color : 0;
         for (int row = top; row < bottom; row++) {
             uint32_t address = base + offset + row * pitch + left * 4;
@@ -1151,7 +1161,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                    ((rop & (4u << entry)) ? source : 0);
     }
     const int use_destination = truth[0] != truth[1] || truth[2] != truth[3];
-    nv10_graph_charge_rectangle(d, pixels, bytes_per_pixel * (1 + use_destination));
+    nv10_graph_charge(d, pixels, pixels * bytes_per_pixel * (1 + use_destination));
     for (int row = top; row < bottom; row++) {
         uint32_t addr = base + offset + row * pitch + left * bytes_per_pixel;
         for (int col = left; col < right; col++, addr += bytes_per_pixel) {
@@ -2073,10 +2083,12 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
             d->raster_batch = nv10_raster_batch_create();
         batch = d->raster_batch;
     } else {
-        nv10_raster_batch_flush(d->raster_batch);
+        nv10_graph_flush_raster(d);
     }
+    nv10_raster_work_t work = { 0, 0 };
     const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, celsius->assembly,
-                                            count, batch);
+                                            count, batch, &work);
+    nv10_graph_charge_raster(d, work);
     if (pixels < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
@@ -2737,7 +2749,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if (d->raster_batch &&
         (method < 0x200 || (graph->context[0][subchannel] & 0xff) != 0x56 ||
          (method >= 0xe00 && method < 0x1600)))
-        nv10_raster_batch_flush(d->raster_batch);
+        nv10_graph_flush_raster(d);
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
         const int nv10 = d->board->chipset >= 0x10;
@@ -3000,7 +3012,7 @@ nv4_fifo_pump(nv4_t *d)
         const uint32_t addr = base + displacement;
         uint32_t word;
         if (local) {
-            nv10_raster_batch_flush(d->raster_batch);
+            nv10_graph_flush_raster(d);
             word = nv4_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
@@ -3011,7 +3023,7 @@ nv4_fifo_pump(nv4_t *d)
                        ((uint32_t) data[2] << 16) |
                        ((uint32_t) data[3] << 24);
             } else {
-                nv10_raster_batch_flush(d->raster_batch);
+                nv10_graph_flush_raster(d);
                 word = mem_readl_phys(addr);
             }
         } else {
@@ -3127,7 +3139,7 @@ nv4_fifo_service(nv4_t *d)
             unsigned channel = (active + 1) & fifo->channel_mask;
             while (!(pending & (1u << channel)))
                 channel = (channel + 1) & fifo->channel_mask;
-            nv10_raster_batch_flush(d->raster_batch);
+            nv10_graph_flush_raster(d);
             nv4_fifo_switch(d, channel);
             nv4_fifo_pump(d);
             while (nv4_fifo_pull(d))
@@ -3137,7 +3149,7 @@ nv4_fifo_service(nv4_t *d)
         }
     }
     // Publish all writes before guest CPU or scanout can observe VRAM.
-    nv10_raster_batch_flush(d->raster_batch);
+    nv10_graph_flush_raster(d);
     nv4_update_irq(d);
 }
 
@@ -3640,9 +3652,9 @@ nv4_pll_frequency(uint32_t coefficients)
 }
 
 static void
-nv10_graph_charge_rectangle(nv4_t *d, uint64_t pixels, unsigned bytes_per_pixel)
+nv10_graph_charge(nv4_t *d, uint64_t core_cycles, uint64_t bytes)
 {
-    if (d->board->chipset < 0x10 || !pixels)
+    if (d->board->chipset < 0x10 || !core_cycles)
         return;
     const double core = nv4_pll_frequency(d->pll[0]);
     const double memory = nv4_pll_frequency(d->pll[1]) * 16;
@@ -3652,13 +3664,21 @@ nv10_graph_charge_rectangle(nv4_t *d, uint64_t pixels, unsigned bytes_per_pixel)
     // The SDR profile transfers up to 16 bytes per memory clock.
     const double scanout = nv4_pll_frequency(d->pll[2]) * ((d->svga.bpp + 7) / 8);
     const double available = scanout < memory ? memory - scanout : memory;
-    const double core_us = (double) pixels * 1000000.0 / core;
-    const double memory_us = (double) pixels * bytes_per_pixel * 1000000.0 / available;
-    const uint64_t delay = (uint64_t) (MAX(core_us, memory_us) * TIMER_USEC) + 1;
+    const double core_us = (double) core_cycles * 1000000.0 / core;
+    const double memory_us = (double) bytes * 1000000.0 / available;
+    // Each relative timer delay is a signed 32:32 count of guest CPU cycles.
+    const uint64_t delay = (uint64_t) MIN(MAX(core_us, memory_us) * TIMER_USEC, (double) (1ull << 62)) + 1;
     if (timer_is_enabled(&d->graph_event))
         timer_advance_u64(&d->graph_event, delay);
     else
         timer_set_delay_u64(&d->graph_event, delay);
+}
+
+static void
+nv10_graph_charge_raster(nv4_t *d, nv10_raster_work_t work)
+{
+    // NV10 has four pixel pipelines. Color, depth and texture traffic share SDRAM.
+    nv10_graph_charge(d, (work.fragments + 3) / 4, work.bytes);
 }
 
 static double
