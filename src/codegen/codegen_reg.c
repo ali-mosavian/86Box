@@ -349,6 +349,8 @@ static const uint8_t native_requested_sizes[9][8] =
     [REG_FPU_ST_QWORD][IREG_SIZE_Q >> IREG_SIZE_SHIFT]  = 1,
     [REG_DOUBLE][IREG_SIZE_Q >> IREG_SIZE_SHIFT]        = 1,
     [REG_FPU_ST_DOUBLE][IREG_SIZE_Q >> IREG_SIZE_SHIFT] = 1,
+    /*IR code writes a pointer register only whole, through its plain name*/
+    [REG_POINTER][IREG_SIZE_L >> IREG_SIZE_SHIFT]       = 1,
 
 #if defined __ARM_EABI__ || defined _ARM_ || defined _M_ARM || defined __aarch64__ || defined _M_ARM64 || defined __loongarch_lp64
     [REG_POINTER][IREG_SIZE_Q >> IREG_SIZE_SHIFT] = 1
