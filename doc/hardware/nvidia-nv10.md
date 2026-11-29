@@ -565,6 +565,17 @@ of the menu. DirectDraw alternates PCRTC flip addresses `0h` and
 `01F14000h` at a `600h` stride, and Celsius continuously submits
 textured draws against both buffers. Most sampled texture regions
 contain zero bytes and the menu remains incomplete.
+The same partial menu appears with Modern Patch 1.6.1's DX7
+renderer. Class `39h` reads these textures from local VRAM into
+a PCI staging buffer and retires successfully. The DX5 renderer
+supplies texture pixels through `SetSurfaceDesc` on a system-memory
+surface, brackets `IDirect3DTexture2::Load` with PageLock and
+PageUnlock, and binds the video texture's handle. On 71.84 a
+standalone 8×8 RGB565 probe following that sequence returns success
+from Load and draws `002Ch` where the source holds `07E0h`. Writing
+directly to the video texture through Lock and Unlock draws the
+expected `07E0h`. A direct 256×256 ARGB1555 upload also passes.
+[VEG Modern Patch](https://veg.by/en/projects/nfs3/)
 
 ```text
 DirectDraw Lock / Blt -> class 4A Notify + Nop
