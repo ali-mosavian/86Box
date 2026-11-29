@@ -669,12 +669,13 @@ Detonator 45.23 also drove the Corvette at Hometown after the
 Celsius PIPE vertex-count fix. That run skipped the intro movies
 with `NoMovies=1`. A separate 45.23 run verified the intro frames.
 
-Quake III 1.30 rendered the `four` timedemo through the NVIDIA
-OpenGL ICD with 45.23 and 71.84. The 45.23 run returned to the
-CD-key prompt after the demo. Its saved settings include mode 3
-(640×480), `r_picmip = 1`, multitexture enabled, and default
-color, depth and texture precision. The numerical timedemo
-result for 45.23 and complete 71.84 run are still being checked.
+Quake III 1.30 completed the `four` timedemo through the NVIDIA
+OpenGL ICD with 45.23 and 71.84. Both reached the CD-key prompt
+after the demo. The 71.84 run also captured the final scoreboard
+after the SIFM pitch fix. The fixture uses mode 3 (640×480),
+`r_picmip = 1`, multitexture enabled, and default color, depth
+and texture precision. Guest console FPS is recorded below for
+3.68. The 45.23 and 71.84 console logs remained empty.
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
