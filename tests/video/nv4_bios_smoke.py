@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"D': "NV10 exposes eight-bit palette data when PRAMDAC selects it",
     '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
     '"A': "NV10 PCI capability chain and AGP command readback",
     '"c': "PTIMER remains readable and advances during the PMC reset pulse",
@@ -224,6 +225,7 @@ def main():
     probes.add_argument("--graph-reset", action="store_true", help="Clear NV10 PGRAPH context on an engine reset")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
+    probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
     probes.add_argument("--ctx-instance", action="store_true", help="Run the PGRAPH instance register mask regression")
     probes.add_argument("--pattern", action="store_true", help="Run the class 44 pattern state regression")
@@ -244,6 +246,7 @@ def main():
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
+    probes.add_argument("--dac-width", action="store_true", help="Check the NV10 eight-bit DAC palette mode")
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
@@ -280,6 +283,10 @@ def main():
         parser.error("--agp-cap requires --nv10")
     if args.bar1_aperture and args.board != "nv10":
         parser.error("--bar1-aperture requires --nv10")
+    if args.rgb555_scanout and args.board != "nv10":
+        parser.error("--rgb555-scanout requires --nv10")
+    if args.dac_width and args.board != "nv10":
+        parser.error("--dac-width requires --nv10")
     if args.fifo_vram and args.board == "nv4":
         parser.error("--fifo-vram requires --nv5 or --nv10")
     if (args.fifo_noninc or args.fifo_ref or args.fifo_reset) and args.board != "nv10":
@@ -457,8 +464,10 @@ def main():
                 defines.append("-DTEST_OBJECT_NOTIFY=0x5f")
         elif args.vblank_irq:
             defines = ["-DTEST_VBLANK_IRQ=1"]
-        elif args.scanout_start:
+        elif args.scanout_start or args.rgb555_scanout:
             defines = ["-DTEST_SCANOUT_START=1"]
+            if args.rgb555_scanout:
+                defines.append("-DTEST_RGB555_SCANOUT=1")
         elif args.raster_status:
             defines = ["-DTEST_RASTER_STATUS=1"]
         elif args.ctx_instance:
@@ -501,6 +510,8 @@ def main():
             defines = ["-DTEST_AGP_CAP=1"]
         elif args.pfb_tile:
             defines = ["-DTEST_PFB_TILE=1"]
+        elif args.dac_width:
+            defines = ["-DTEST_DAC_WIDTH=1"]
         elif args.dac_alias:
             defines = ["-DTEST_DAC_ALIAS=1"]
         elif args.ddc:
@@ -561,7 +572,7 @@ fdd_02_type = none
                             if "SK" in output or ("S!" in output and output[-1] not in '!"'):
                                 break
                         text = client.screen_text()
-                        if "SK" in output and args.scanout_start:
+                        if "SK" in output and (args.scanout_start or args.rgb555_scanout):
                             from PIL import Image
 
                             client.sleep(160)
@@ -569,10 +580,11 @@ fdd_02_type = none
                             client.screenshot(frame)
                             with Image.open(frame) as screenshot:
                                 actual = screenshot.convert("RGB").getpixel((320, 240))
-                            if actual != (0, 255, 0):
+                            expected = (255, 0, 0) if args.rgb555_scanout else (0, 255, 0)
+                            if actual != expected:
                                 if args.trace:
                                     shutil.copyfile(frame, args.trace.with_suffix(".png"))
-                                raise SystemExit(f"FAIL: PCRTC alternate scanout sampled RGB {actual}")
+                                raise SystemExit(f"FAIL: scanout sampled RGB {actual}, expected {expected}")
                         if "SK" not in output and args.trace:
                             client.screenshot(args.trace.with_suffix(".png").resolve())
                             client.mem_read(0x500, 32, args.trace.with_suffix(".vbe").resolve())
@@ -738,6 +750,8 @@ fdd_02_type = none
             print("PASS: PIO admits commands on an idle channel and returns byte credits when they retire")
         elif args.vblank_irq:
             print("PASS: PCRTC reports masked vblank and clears the interrupt on acknowledgement")
+        elif args.rgb555_scanout:
+            print("PASS: PRAMDAC selects RGB555 in high color")
         elif args.scanout_start:
             print("PASS: PCRTC selects the green page for scanout instead of the red page at VRAM zero")
         elif args.raster_status:
@@ -792,6 +806,8 @@ fdd_02_type = none
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
+        elif args.dac_width:
+            print("PASS: NV10 PRAMDAC selects eight-bit VGA palette data")
         elif args.dac_alias:
             print("PASS: the PRMDIO palette mask is visible through the VGA DAC port")
         elif args.ddc:

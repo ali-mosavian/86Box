@@ -59,6 +59,15 @@ share the palette mask, index, and data. The alias probe writes the
 mask through PRMDIO and reads it through the VGA port.
 [Envytools PRMDIO register map](https://github.com/envytools/envytools/blob/f102b823/rnndb/display/nv3_pramdac.xml)
 
+PRAMDAC GENERAL_CONTROL at `680600h` selects the high-color
+format and palette width. When CRTC pixel format is 2, bit 12
+selects RGB565 and clearing it selects RGB555. Bit 20 enables
+eight-bit DAC components. Detonator 3.68 writes `00101130h` for
+RGB565. ForceWare's recovery path writes `00000110h` over RMA.
+Separate probes check a displayed `7C00h` pixel and a palette
+component whose high bits would be lost in six-bit mode.
+[Nouveau scanout mode programming](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/crtc.c)
+
 The captured POST writes `0001A009h` to NVPLL and `00007B0Ah`
 to MPLL. With the inherited 13.5 MHz oscillator assumption these
 decode to 120 MHz and 166.05 MHz.
@@ -260,6 +269,8 @@ ENABLE, clearing both PFIFO and PTIMER bits, then polls TIME_LOW
 before re-enabling them. TIME_LOW now advances through that pulse,
 while PMC bit 16 gates the alarm and its interrupt. A dedicated
 probe checks that the counter continues after the exact write.
+ForceWare then reproduces the NVDISP display-head fault. This also
+reproduces after exposing the AGP capability and larger BAR1 window.
 
 ```text
 71.84 INF match -> NVMINI and NVCORE initialization

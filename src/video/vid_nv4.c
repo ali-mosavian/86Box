@@ -56,6 +56,9 @@
 #define NV10_PCI_AGP_COMMAND 0x4cu
 #define NV10_PCI_PM_CAP 0x60u
 #define NV10_PCI_PM_CONTROL 0x64u
+#define NV10_PRAMDAC_GENERAL 0x680600u
+#define NV10_PRAMDAC_RGB565 0x00001000u
+#define NV10_PRAMDAC_DAC_8BIT 0x00100000u
 
 typedef struct {
     const char *rom;
@@ -160,6 +163,7 @@ typedef struct {
     uint32_t shadow_control, strap, fb_config[2];
     nv10_pfb_tile_t fb_tile[NV10_PFB_TILE_COUNT];
     uint32_t pll[4];
+    uint32_t ramdac_general;
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
     uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
@@ -3171,6 +3175,7 @@ nv4_mmio_read(nv4_t *d, uint32_t addr)
             const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
             return (line & 0x7ff) | (blank ? 0x10000 : 0);
         }
+        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
         default: return 0;
     }
 }
@@ -3320,6 +3325,13 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             d->pcrtc_config = value & 5;
             nv4_scanout_latch(d);
             break;
+        case NV10_PRAMDAC_GENERAL:
+            if (d->board->chipset >= 0x10) {
+                d->ramdac_general = value & 0x201f1130u;
+                svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                svga_recalctimings(&d->svga);
+            }
+            break;
         default: break;
     }
 }
@@ -3373,10 +3385,12 @@ nv4_recalc(svga_t *s)
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
     if (pixel_format) {
+        const int rgb555 = d->board->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
         s->lowres = 0;
-        s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? 16 : 32;
+        s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16) : 32;
         s->render = pixel_format == 1 ? svga_render_8bpp_highres :
-                    pixel_format == 2 ? svga_render_16bpp_highres : svga_render_32bpp_highres;
+                    pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
+                    svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
     }
     const double frequency = nv4_pll_frequency(d->pll[2]);

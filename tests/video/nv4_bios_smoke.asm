@@ -98,7 +98,9 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_BAR1_APERTURE
+%ifdef TEST_DAC_WIDTH
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_BAR1_APERTURE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_AGP_CAP
 %define EXTENDED_CHECKPOINT 1
@@ -158,7 +160,28 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
-%ifdef TEST_BAR1_APERTURE
+%ifdef TEST_DAC_WIDTH
+    checkpoint '"', 'D'
+    call flat_pci_bars
+    mov dword [fs:esi+0x680600], 0x00100130
+    mov dx, 0x3c8
+    mov al, 1
+    out dx, al
+    inc dx
+    mov al, 0x91
+    out dx, al
+    xor al, al
+    out dx, al
+    out dx, al
+    mov dx, 0x3c7
+    mov al, 1
+    out dx, al
+    mov dx, 0x3c9
+    in al, dx
+    cmp al, 0x91
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_BAR1_APERTURE
     checkpoint '"', 'B'
     mov ax, 0xb102
     mov dx, 0x10de
@@ -2097,6 +2120,23 @@ graphics_stage:
 
 %ifdef TEST_SCANOUT_START
 graphics_stage:
+%ifdef TEST_RGB555_SCANOUT
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dword [fs:esi+0x680600], 0x00100130
+    xor ebx, ebx
+.fill_rgb555:
+    mov dword [fs:edi+ebx], 0x7c007c00
+    add ebx, 4
+    cmp ebx, 640*480*2
+    jb .fill_rgb555
+    ret
+%else
     checkpoint '+'
     mov ax, 0x4f02
     mov bx, 0x0101
@@ -2128,6 +2168,7 @@ graphics_stage:
     mov dword [fs:esi+0x600804], 1
     mov dword [fs:esi+0x600800], 0x80000
     ret
+%endif
 %endif
 
 %ifdef TEST_RASTER_STATUS
