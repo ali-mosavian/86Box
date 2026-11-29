@@ -44,6 +44,7 @@
 #define NV4_PGRAPH_BUFFER_NOTIFY 0x10000u
 #define NV4_PGRAPH_ILLEGAL_METHOD 0x40u
 #define NV4_PGRAPH_PROTECTION_FAULT 0x4000u
+#define NV10_PGRAPH_BUSY 1u
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_IRQ 0x100000u
 #define NV4_PCRTC_ENABLE 0x01000000u
@@ -213,7 +214,7 @@ typedef struct {
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
-    pc_timer_t ptimer_event;
+    pc_timer_t ptimer_event, graph_event;
     int trace, trace_errors;
     unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
@@ -230,6 +231,7 @@ static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 static void nv4_ptimer_update(nv4_t *d);
+static void nv10_graph_charge_rectangle(nv4_t *d, uint64_t pixels, unsigned bytes_per_pixel);
 static uint32_t nv4_aperture_address(const nv4_t *d, uint32_t address);
 
 static uint32_t
@@ -1125,7 +1127,9 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     if (last > graph->surface_limit[0] || last + base > d->svga.vram_mask)
         return 0;
 
+    const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
     if (bytes_per_pixel == 4 && (rop == 0 || rop == 0xcc)) {
+        nv10_graph_charge_rectangle(d, pixels, 4);
         const uint32_t value = rop ? graph->solid_color : 0;
         for (int row = top; row < bottom; row++) {
             uint32_t address = base + offset + row * pitch + left * 4;
@@ -1146,7 +1150,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
                    ((rop & (4u << entry)) ? source : 0);
     }
     const int use_destination = truth[0] != truth[1] || truth[2] != truth[3];
-
+    nv10_graph_charge_rectangle(d, pixels, bytes_per_pixel * (1 + use_destination));
     for (int row = top; row < bottom; row++) {
         uint32_t addr = base + offset + row * pitch + left * bytes_per_pixel;
         for (int col = left; col < right; col++, addr += bytes_per_pixel) {
@@ -2752,6 +2756,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             graph->notify = 0x10000 | (data << 20);
         } else if (method == 0x100 && class_id) {
             if (graph->notify & 0x10000) {
+                if (timer_is_enabled(&d->graph_event))
+                    return 0;
                 if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16, 0))
                     return 0;
                 if (graph->notify & 0x100000)
@@ -2795,7 +2801,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (class_id == 0x43 && method == 0x300) {
             graph->rop = data;
         } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a) && method == 0x108 && !data)) {
-            // PGRAPH reaches SYNC once the preceding methods have completed.
+            if (timer_is_enabled(&d->graph_event))
+                return 0;
         } else if (nv10 &&
                    (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||
                     ((class_id == 0x5f || ifc) && method == 0x19c) ||
@@ -3469,6 +3476,7 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x604: return graph->rop;
         case 0x69c: return graph->surface_swizzle[0];
         case 0x6a0: return graph->surface_swizzle[1];
+        case 0x700: return nv10 && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
         case 0x70c: return nv10 ? 0 : graph->surface_type;
@@ -3603,6 +3611,28 @@ nv4_pll_frequency(uint32_t coefficients)
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
     const unsigned p = (coefficients >> 16) & 7;
     return m ? 13500000.0 * n / (m << p) : 0.0;
+}
+
+static void
+nv10_graph_charge_rectangle(nv4_t *d, uint64_t pixels, unsigned bytes_per_pixel)
+{
+    if (d->board->chipset < 0x10 || !pixels)
+        return;
+    const double core = nv4_pll_frequency(d->pll[0]);
+    const double memory = nv4_pll_frequency(d->pll[1]) * 16;
+    if (!core || !memory)
+        return;
+
+    // The SDR profile transfers up to 16 bytes per memory clock.
+    const double scanout = nv4_pll_frequency(d->pll[2]) * ((d->svga.bpp + 7) / 8);
+    const double available = scanout < memory ? memory - scanout : memory;
+    const double core_us = (double) pixels * 1000000.0 / core;
+    const double memory_us = (double) pixels * bytes_per_pixel * 1000000.0 / available;
+    const uint64_t delay = (uint64_t) (MAX(core_us, memory_us) * TIMER_USEC) + 1;
+    if (timer_is_enabled(&d->graph_event))
+        timer_advance_u64(&d->graph_event, delay);
+    else
+        timer_set_delay_u64(&d->graph_event, delay);
 }
 
 static double
@@ -3822,6 +3852,7 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
                 if (disabled & NV10_PVIDEO_ENABLE)
                     nv10_pvideo_reset(d);
                 if (disabled & NV4_PGRAPH_ENABLE) {
+                    timer_disable(&d->graph_event);
                     memset(&d->graph, 0, sizeof(d->graph));
                     d->graph_map.active = 0;
                     d->trace_method_blocked = 0;
@@ -4249,6 +4280,7 @@ nv4_init(const device_t *info)
     d->svga.vblank_start = nv4_vblank;
     timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_fire, d, 0);
+    timer_add(&d->graph_event, nv4_fifo_dma_start, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
@@ -4266,6 +4298,7 @@ nv4_close(void *priv)
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     timer_disable(&d->fifo.dma_timer);
     timer_disable(&d->ptimer_event);
+    timer_disable(&d->graph_event);
     ddc_close(d->ddc);
     if (d->secondary_ddc_gpio)
         i2c_gpio_close(d->secondary_ddc_gpio);

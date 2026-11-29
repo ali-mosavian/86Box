@@ -144,6 +144,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NV10_TRI_DRAW
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PGRAPH_TIMING
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CACHE_PULL_ENGINE
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_NATIVE_IFC
@@ -1875,7 +1877,11 @@ graphics_stage:
 %elifdef TEST_COLOR_PATTERN
     checkpoint 'a'
 %elifdef TEST_CLEAR_DEPTH
+%ifdef TEST_PGRAPH_TIMING
+    checkpoint '"', 'z'
+%else
     checkpoint '7'
+%endif
 %elifdef TEST_FILL_Y32
     checkpoint '9'
 %elifdef TEST_DRAW_RECT
@@ -2189,6 +2195,12 @@ graphics_stage:
     mov dword [RECT_START + 20], 0x00010002
 %endif
 %endif
+%ifdef TEST_PGRAPH_TIMING
+    mov dword [RECT_START + 16], 0
+    mov dword [RECT_START + 20], 0x00200020
+    mov dword [fs:esi+0x680500], 0x0001a009
+    mov dword [fs:esi+0x680504], 0x00007b0a
+%endif
 %else
     mov dword [0x9030], 0x000c83fc
     mov dword [0x9034], 0x1234
@@ -2389,7 +2401,20 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a5ffff
     jne fail
 %elifdef TEST_DRAW_RECT
-%ifdef TEST_FILL_Y32_ROP
+%ifdef TEST_PGRAPH_TIMING
+    submit_dma RECT_START + 24 - 0x9000
+    test byte [fs:esi+0x400700], 1
+    jz fail
+    mov ecx, 0x10000
+.wait_pgraph:
+    test byte [fs:esi+0x400700], 1
+    jz .pgraph_idle
+    a32 loop .wait_pgraph
+    jmp fail
+.pgraph_idle:
+    cmp dword [fs:edx+0x40], 0x12341234
+    jne fail
+%elifdef TEST_FILL_Y32_ROP
     submit_dma RECT_START + 24 - 0x9000
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail

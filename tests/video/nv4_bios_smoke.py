@@ -59,6 +59,7 @@ STAGES = {
     '"F': "NV10 fog-plane methods and PIPE share transform context",
     '"N': "NV10 fetches a vertex array configured through PIPE",
     '"C': "class 57 binds its notifier DMA object",
+    '"z': "NV10 PGRAPH stays busy while the rectangle is in flight",
     '"j': "NV10 draws and preserves zeta with depth testing disabled",
     '"G': "NV10 PGRAPH tile-region masks, pitch status and reset",
     '"a': "PRMDIO and VGA port I/O share the palette mask",
@@ -196,6 +197,7 @@ def main():
     probes.add_argument("--gdi-clear-32", action="store_true", help="Run a pitched XRGB8888 class 4A clear")
     probes.add_argument("--draw-rect", action="store_true", help="Run a pitched RGB565 class 5E fill")
     probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
+    probes.add_argument("--pgraph-timing", action="store_true", help="Check the NV10 PGRAPH busy interval for a rectangle")
     probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
     probes.add_argument("--fill-y32-rop", action="store_true", help="Clear one Y32 pixel through ROP zero")
     probes.add_argument("--fill-y32-pattern-rop", dest="fill_y32_pattern_rop", action="store_true",
@@ -303,6 +305,8 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    if args.pgraph_timing and args.board != "nv10":
+        parser.error("--pgraph-timing requires --nv10")
     y32_rop_probe = args.fill_y32_rop or args.fill_y32_pattern_rop
     celsius_setup_probes = any((
         args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
@@ -418,6 +422,9 @@ def main():
             defines = ["-DTEST_CLIPPED_RECT=1"]
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
+        elif args.pgraph_timing:
+            defines = ["-DTEST_SOLID_RECT=1", "-DTEST_DRAW_RECT=1", "-DTEST_CLEAR_DEPTH=1",
+                       "-DTEST_NV10_DEPTH_CLEAR=1", "-DTEST_PGRAPH_TIMING=1"]
         elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or y32_rop_probe or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
             if args.board == "nv10" and args.solid_rect:
@@ -778,6 +785,8 @@ fdd_02_type = none
             print("PASS: class 5E fills a non-square RGB565 rectangle and preserves adjacent pixels")
         elif args.clear_depth:
             print("PASS: class 5E copies the raw 16-bit clear value to Y16 and preserves its neighbors")
+        elif args.pgraph_timing:
+            print("PASS: the NV10 rectangle raises PGRAPH busy and the engine returns to idle on its clock")
         elif args.fill_y32:
             print("PASS: class 5E writes raw Y32 pixels including the first DWORD of the next pitch row")
         elif args.fill_y32_rop:

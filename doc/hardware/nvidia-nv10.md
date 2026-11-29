@@ -73,8 +73,15 @@ to MPLL. With the inherited 13.5 MHz oscillator assumption these
 decode to 120 MHz and 166.05 MHz.
 ASUS documents four pixel pipelines and a peak rate of 480 million
 pixels per second. The emulator uses NVPLL for PTIMER and VPLL for
-scanout, and executes PGRAPH raster work synchronously. PGRAPH timing
-and VRAM bandwidth contention remain open. Quake III programs three
+scanout. Rectangle completion uses the greater of the estimated
+core time at one pixel per NVPLL cycle and its read/write traffic
+at 16 bytes per MPLL cycle. The model subtracts the programmed
+scanout demand from the available SDR bandwidth when that leaves
+positive bandwidth. PGRAPH STATUS bit 0 at `400700h` stays set
+until the estimated time elapses. NOP-triggered notifications
+and SYNC wait for that deadline. `--pgraph-timing` checks the
+busy interval and the resulting pixels. Engine timing for other
+commands and the physical VRAM arbiter remain open. Quake III programs three
 PFB tile regions at `100240h`–`10026Ch` for front, back and depth
 surfaces. The eight programmable regions store a 16 KiB-aligned base
 and inclusive limit, with BASE bit 31 enabling the region. A valid
