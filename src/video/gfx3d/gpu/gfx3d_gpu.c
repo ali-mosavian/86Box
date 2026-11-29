@@ -1671,10 +1671,13 @@ gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
 
     if (!v->live)
         return 0;
-    flush(v);
-    v->batch = 0; /* the next draw marks its copies dirty again */
-    write_back(v, &range, 1);
-    submit(v);
+    /* drawing elsewhere goes on batching */
+    if (stale(v, &range, 1)) {
+        flush(v);
+        v->batch = 0; /* the next draw marks its copies dirty again */
+        write_back(v, &range, 1);
+        submit(v);
+    }
     for (int i = 0; i < GPU_MAX_SURFACES; i++)
         waiting = waiting || (v->surfaces[i].in_use && v->surfaces[i].dirty);
     if (!waiting)
