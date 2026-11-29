@@ -22,6 +22,7 @@ layout(std140, set = 0, binding = 0) uniform Draw {
     ivec4 sampling[SH_MAX_TEXTURES];      /* a stage's wrap s, wrap t, magnification, minification */
     ivec4 stage_mode[SH_MAX_TEXTURES];    /* its mip filter, derive_lod, fixed_lod, weight_bits */
     vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod and lod_bias */
+    ivec4 stage_levels[SH_MAX_TEXTURES];  /* the parity of its levels that hold texels */
     ivec4 units_rgb;                      /* the colour unit's, stage 0's and stage 1's colour combine */
     ivec4 units_alpha;                    /* their alpha combines */
     ivec4 flips;                          /* stage 0's and stage 1's */

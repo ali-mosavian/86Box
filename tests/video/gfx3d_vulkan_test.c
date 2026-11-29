@@ -551,6 +551,11 @@ main(void)
         st.combiner.stage[0].flip  = GFX3D_FLIP_ODD;
         check(gpu, "stages trilinear", &st, NULL, 1);
 
+        /* the same with the even levels on stage 0 and the odd ones on stage 1 */
+        st.texture[0].level_parity = GFX3D_PARITY_EVEN;
+        st.texture[1].level_parity = GFX3D_PARITY_ODD;
+        check(gpu, "stages trilinear split", &st, NULL, 1);
+
         /* the colour unit on constant colours, colour 0 where the texture alpha's top bit is set, and the depth as
            an alpha, its outputs inverted */
         reset_memory();

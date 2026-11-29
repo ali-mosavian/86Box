@@ -112,6 +112,9 @@ VK_SAME(SH_ADD_LOCAL, GFX3D_ADD_LOCAL);
 VK_SAME(SH_ADD_LOCAL_ALPHA, GFX3D_ADD_LOCAL_ALPHA);
 VK_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 VK_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
+VK_SAME(SH_PARITY_ANY, GFX3D_PARITY_ANY);
+VK_SAME(SH_PARITY_ODD, GFX3D_PARITY_ODD);
+VK_SAME(SH_PARITY_EVEN, GFX3D_PARITY_EVEN);
 VK_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
 VK_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
 VK_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
@@ -171,6 +174,7 @@ typedef struct vk_draw_t {
     int32_t  sampling[GFX3D_MAX_TEXTURES][4];
     int32_t  stage_mode[GFX3D_MAX_TEXTURES][4];
     float    stage_lod[GFX3D_MAX_TEXTURES][4];
+    int32_t  stage_levels[GFX3D_MAX_TEXTURES][4];
     int32_t  units_rgb[4];
     int32_t  units_alpha[4];
     int32_t  flips[4];
@@ -1754,6 +1758,7 @@ fill_stage(const gfx3d_texture_t *tex, unsigned int i, int32_t page, vk_draw_t *
     d->stage_mode[i][3] = (int32_t) tex->weight_bits;
     d->stage_lod[i][0]  = tex->lod;
     d->stage_lod[i][1]  = tex->lod_bias;
+    d->stage_levels[i][0] = (int32_t) tex->level_parity;
     d->pages[i]         = page;
 }
 
@@ -2041,7 +2046,7 @@ same_sampling(const gfx3d_texture_t *a, const gfx3d_texture_t *b)
 {
     return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
         && (a->mip_filter == b->mip_filter) && (a->fixed_lod == b->fixed_lod) && (a->lod == b->lod) && (a->lod_bias == b->lod_bias)
-        && (a->weight_bits == b->weight_bits);
+        && (a->weight_bits == b->weight_bits) && (a->level_parity == b->level_parity);
 }
 
 /* Whether two states draw alike but for their textures, which they sample alike and combine alike: a texture

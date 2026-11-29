@@ -429,6 +429,40 @@ test_texcache_changes(void)
     free(e.bytes);
 }
 
+/* A texture with only its even or odd levels takes the next level for a level of detail on another. */
+static void
+test_level_parity(void)
+{
+    gfx3d_texture_t tex;
+    uint32_t        at = 0;
+
+    gfx3d_texture_reset(&tex);
+    tex.format      = GFX3D_FMT_RGB565;
+    tex.log2_width  = 3;
+    tex.log2_height = 3;
+    tex.levels      = 4;
+    tex.mip_filter  = GFX3D_MIP_FLOOR;
+    tex.fixed_lod   = 1;
+    memset(vram, 0, sizeof(vram));
+    for (unsigned int level = 0; level < 4; level++) {
+        const uint32_t side = 8u >> level;
+
+        tex.level_offset[level] = at;
+        for (uint32_t i = 0; i < side * side; i++) {
+            vram[at + 2 * i]     = (uint8_t) (level + 1); /* blue 1 to 4 */
+            vram[at + 2 * i + 1] = 0;
+        }
+        at += side * side * 2;
+    }
+    tex.lod = 1.0f;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.0f, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, 2, NULL));
+    tex.level_parity = GFX3D_PARITY_EVEN;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.0f, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, 3, NULL));
+    tex.level_parity = GFX3D_PARITY_ODD;
+    tex.lod          = 0.0f;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.0f, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, 2, NULL));
+}
+
 /* Blocks never overlap, and releasing them all gives back the whole square. */
 static void
 test_atlas_packs_and_merges(void)
@@ -481,6 +515,7 @@ main(void)
     test_combine_units();
     test_texcache_finds_and_orders();
     test_texcache_changes();
+    test_level_parity();
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

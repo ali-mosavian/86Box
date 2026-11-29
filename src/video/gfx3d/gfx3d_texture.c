@@ -289,6 +289,16 @@ last_level(const gfx3d_texture_t *tex)
     return tex->levels ? (tex->levels - 1) : 0;
 }
 
+/* The level that holds texels for a level of detail that selects level: it, or the next one when its parity holds
+   none. */
+static unsigned int
+held_level(const gfx3d_texture_t *tex, unsigned int level)
+{
+    if (((tex->level_parity == GFX3D_PARITY_ODD) && !(level & 1)) || ((tex->level_parity == GFX3D_PARITY_EVEN) && (level & 1)))
+        level++;
+    return (level > last_level(tex)) ? last_level(tex) : level;
+}
+
 /* The map nearest lod, or below it for GFX3D_MIP_FLOOR; lod already holds the texture's own level of detail and
    bias. */
 static unsigned int
@@ -297,9 +307,9 @@ nearest_level(const gfx3d_texture_t *tex, float lod)
     unsigned int level;
 
     if ((tex->mip_filter == GFX3D_MIP_NONE) || (lod <= 0.0f))
-        return 0;
+        return held_level(tex, 0);
     level = (unsigned int) floorf(lod + ((tex->mip_filter == GFX3D_MIP_FLOOR) ? 0.0f : 0.5f));
-    return (level > last_level(tex)) ? last_level(tex) : level;
+    return held_level(tex, (level > last_level(tex)) ? last_level(tex) : level);
 }
 
 uint32_t
@@ -332,15 +342,15 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
     filter = (lod > 0.0f) ? tex->min_filter : tex->mag_filter;
 
     if ((tex->mip_filter == GFX3D_MIP_NONE) || (last_level(tex) == 0) || (lod <= 0.0f))
-        return sample_level(mem, tex, 0, s, t, filter, keyed);
+        return sample_level(mem, tex, held_level(tex, 0), s, t, filter, keyed);
     if ((tex->mip_filter == GFX3D_MIP_NEAREST) || (tex->mip_filter == GFX3D_MIP_FLOOR))
         return sample_level(mem, tex, nearest_level(tex, lod), s, t, filter, keyed);
 
     level = (unsigned int) floorf(lod);
     if (level >= last_level(tex))
-        return sample_level(mem, tex, last_level(tex), s, t, filter, keyed);
-    c0     = sample_level(mem, tex, level, s, t, filter, &k0);
-    c1     = sample_level(mem, tex, level + 1, s, t, filter, &k1);
+        return sample_level(mem, tex, held_level(tex, last_level(tex)), s, t, filter, keyed);
+    c0     = sample_level(mem, tex, held_level(tex, level), s, t, filter, &k0);
+    c1     = sample_level(mem, tex, held_level(tex, level + 1), s, t, filter, &k1);
     *keyed = k0 && k1;
     return lerp_argb(c0, c1, (uint32_t) ((lod - (float) level) * 256.0f));
 }
