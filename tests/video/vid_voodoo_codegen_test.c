@@ -47,6 +47,7 @@
 #define TRI_WIDTH  32
 #define TRI_HEIGHT 16
 #define TRI_PIXELS (TRI_WIDTH * TRI_HEIGHT / 2)
+#define TEXTUREMODE_BILINEAR 6 /*minification and magnification filters*/
 
 static int failures;
 
@@ -330,6 +331,34 @@ test_dither_matches_interpreter(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* Texture combine selects 6 and 7 are reserved; the interpreter takes a zero factor for them.
+   The x86-64 recompiler emitted no factor and blended with what the texel fetch left in the
+   register, part of a host address. */
+static void
+test_reserved_texture_factor_is_zero(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int i = 0; i < TEX_WORDS; i++)
+            voodoo->texture_cache[tmu][0].data[i] = 0x80c06040;
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_TEX | (1 << 2) | FBZCP_TEXTURE_ENABLED; /*cc_aselect: texture alpha*/
+    params.fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    for (int mselect = 6; mselect < 8; mselect++) {
+        params.textureMode[0] = TEXTUREMODE_BILINEAR | (mselect << 23);
+        params.textureMode[1] = TEXTUREMODE_BILINEAR;
+        CHECK(recompiled_mismatches(voodoo, &params) == 0);
+        params.textureMode[0] = TEXTUREMODE_BILINEAR | (mselect << 14);
+        CHECK(recompiled_mismatches(voodoo, &params) == 0);
+        params.textureMode[0] = TEXTUREMODE_BILINEAR | (1 << 12); /*tc_zero_other: only TMU1's combine reaches the output*/
+        params.textureMode[1] = TEXTUREMODE_BILINEAR | (1 << 13) | (mselect << 14) | (1 << 22) | (mselect << 23);
+        CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    }
+    for (int tmu = 0; tmu < 2; tmu++)
+        memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
+}
+
 int
 main(void)
 {
@@ -354,6 +383,7 @@ main(void)
     test_alpha_mask_without_alpha_test_or_blend(voodoo);
     test_colour_factor_aother_is_a_other(voodoo);
     test_dither_matches_interpreter(voodoo);
+    test_reserved_texture_factor_is_zero(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
