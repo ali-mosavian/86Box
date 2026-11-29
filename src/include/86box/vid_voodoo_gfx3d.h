@@ -1,0 +1,45 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          3DFX Voodoo emulation: triangles drawn through the triangle
+ *          pipeline, and so on a host GPU.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_VOODOO_GFX3D_H
+#define VIDEO_VOODOO_GFX3D_H
+
+typedef struct voodoo_gfx3d_t voodoo_gfx3d_t;
+
+/* backend by its gfx3d name; one that fails to open falls back to software. NULL when out of memory. */
+extern voodoo_gfx3d_t *voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend);
+extern void            voodoo_gfx3d_close(voodoo_gfx3d_t *g);
+extern const char     *voodoo_gfx3d_backend(const voodoo_gfx3d_t *g);
+
+/* The renderer it draws through, for what gfx3d.h tells of it. */
+struct gfx3d_renderer_t;
+extern struct gfx3d_renderer_t *voodoo_gfx3d_renderer(voodoo_gfx3d_t *g);
+
+/* Draws the triangle that voodoo_triangle() would. */
+extern void voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
+
+/* Fills as voodoo_fastfill() does. */
+extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params);
+
+/* Puts the pixels drawn to the colour buffer at offset into video memory, as for showing it. */
+extern void voodoo_gfx3d_synchronize_buffer(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
+
+/* Puts every pixel drawn into video memory. */
+extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);
+
+/* Video memory changed other than by drawing. */
+extern void voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
+
+#endif /*VIDEO_VOODOO_GFX3D_H*/

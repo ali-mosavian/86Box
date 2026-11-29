@@ -1,0 +1,375 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of the Voodoo front-end of the triangle pipeline: what it
+ *          draws through the software pipeline against what the Voodoo
+ *          renderer, included as C, draws interpreted.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../src/video/vid_voodoo_render.c"
+#include <86box/vid_voodoo_gfx3d.h>
+
+#define FB_SIZE   (1 << 21)
+#define ROW_BYTES 1024
+#define WIDTH     160
+#define HEIGHT    96
+#define TEX_WORDS (256 * 256 + 256 * 256 + 128 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2)
+/* pixels a case may differ in by more than a step: an edge or a rounding right on a boundary */
+#define OUTLIERS 8
+
+static int      failures;
+static uint8_t *reference;
+
+/* Stubs for what the renderer calls outside this test. */
+rgba8_t rgb565[0x10000];
+int     tris;
+
+uint64_t
+plat_timer_read(void)
+{
+    return 0;
+}
+
+void
+voodoo_use_texture(UNUSED(voodoo_t *voodoo), UNUSED(voodoo_params_t *params), UNUSED(int tmu))
+{
+}
+
+void
+pclog(UNUSED(const char *fmt), ...)
+{
+}
+
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    abort();
+}
+
+static voodoo_t *
+voodoo_create(void)
+{
+    voodoo_t *voodoo = calloc(1, sizeof(voodoo_t));
+
+    voodoo->type             = VOODOO_3;
+    voodoo->dual_tmus        = 1;
+    voodoo->bilinear_enabled = 1;
+    voodoo->render_threads   = 1;
+    voodoo->v_disp           = HEIGHT;
+    voodoo->y_origin_swap    = HEIGHT - 1;
+    voodoo->fb_mem           = calloc(1, FB_SIZE);
+    voodoo->fb_mask          = FB_SIZE - 1;
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int c = 0; c < TEX_CACHE_MAX; c++)
+            voodoo->texture_cache[tmu][c].data = calloc(TEX_WORDS, sizeof(uint32_t));
+    /* a 256 by 256 map 0 and its smaller maps on each TMU, TMU1's with alpha */
+    for (uint32_t i = 0; i < TEX_WORDS; i++) {
+        voodoo->texture_cache[0][0].data[i] = (i * 2654435761u) | 0xff000000;
+        voodoo->texture_cache[1][0].data[i] = i * 40503u + (i << 24);
+    }
+    voodoo->texture_cache[0][0].id = 1;
+    voodoo->texture_cache[1][0].id = 2;
+    return voodoo;
+}
+
+/* A triangle from integer pixel positions, its colour and depth iterated in X and Y. */
+static void
+params_triangle(voodoo_params_t *params)
+{
+    memset(params, 0, sizeof(*params));
+    params->vertexAx      = 10 << 4;
+    params->vertexAy      = 4 << 4;
+    params->vertexBx      = 150 << 4;
+    params->vertexBy      = 40 << 4;
+    params->vertexCx      = 30 << 4;
+    params->vertexCy      = 90 << 4;
+    params->startR        = 0x20 << 12;
+    params->startG        = 0x80 << 12;
+    params->startB        = 0xe0 << 12;
+    params->startA        = 0xff << 12;
+    params->dRdX          = 0x1800;
+    params->dGdY          = -0x1400;
+    params->dBdX          = -0x0c00;
+    params->dBdY          = 0x0400;
+    params->startZ        = 0x3000 << 12;
+    params->dZdX          = 0x40 << 12;
+    params->dZdY          = 0x90 << 12;
+    params->fbzMode       = FBZ_RGB_WMASK | 1;
+    params->clipRight     = WIDTH;
+    params->clipHighY     = HEIGHT;
+    params->row_width     = ROW_BYTES;
+    params->aux_row_width = ROW_BYTES;
+    params->aux_offset    = FB_SIZE / 2;
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params->tmu[tmu].startW = 1LL << 32;
+        for (int lod = 0; lod <= LOD_MAX; lod++) {
+            params->tex_w_mask[tmu][lod] = (256 >> lod) - 1;
+            params->tex_h_mask[tmu][lod] = (256 >> lod) - 1;
+            params->tex_shift[tmu][lod]  = 8 - lod;
+            params->tex_lod[tmu][lod]    = lod;
+        }
+    }
+}
+
+/* TMU0's map 0 for the colour and alpha, with S and T over it at a slant, TMU1's likewise. */
+static void
+params_textured(voodoo_params_t *params)
+{
+    params_triangle(params);
+    params->fbzColorPath   = FBZCP_TEXTURE_ENABLED | CC_LOCALSELECT_TEX | (CC_LOCALSELECT_TEX << 2);
+    params->textureMode[0] = TEXTUREMODE_LOCAL;
+    params->textureMode[1] = TEXTUREMODE_LOCAL;
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params->tmu[tmu].startS = (3LL + tmu) << 32;
+        params->tmu[tmu].dSdX   = 0x18000000LL;
+        params->tmu[tmu].dSdY   = 0x08000000LL >> tmu;
+        params->tmu[tmu].startT = 5LL << 32;
+        params->tmu[tmu].dTdX   = -0x04000000LL;
+        params->tmu[tmu].dTdY   = 0x14000000LL + (tmu << 26);
+    }
+}
+
+/* tc or tca bits of textureMode, at shift 12 or 21: other times local, as Q3 lights its walls */
+#define MODULATE(shift) ((TC_MSELECT_CLOCAL << ((shift) + 2)) | (1u << ((shift) + 5)))
+/* (other - local) * fraction + local, blending TMU1's map into TMU0's by the level of detail fraction */
+#define TRILINEAR(shift) ((1u << ((shift) + 1)) | (TC_MSELECT_LOD_FRAC << ((shift) + 2)) | (1u << ((shift) + 5)) | (1u << ((shift) + 6)))
+
+/* Map 0 to 8 split across the TMUs as voodoo_recalc_tex12() splits them: TMU0 holds the even maps, TMU1 the odd
+   ones, and an entry for a map a TMU lacks holds the next one. Texels depend on the map alone, as the texture cache
+   decodes the same map into both of its entries. */
+static void
+split_maps(voodoo_t *voodoo, voodoo_params_t *params)
+{
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params->tLOD[tmu] = (8 << 8) | LOD_SPLIT | (tmu ? LOD_ODD : 0);
+        for (int lod = 0; lod <= LOD_MAX; lod++) {
+            const int map  = tmu ? (lod | 1) : ((lod + 1) & ~1);
+            const int side = (256 >> map) ? (256 >> map) : 1;
+
+            params->tex_w_mask[tmu][lod] = side - 1;
+            params->tex_h_mask[tmu][lod] = side - 1;
+            params->tex_shift[tmu][lod]  = 8 - map;
+            params->tex_lod[tmu][lod]    = map;
+            for (int i = 0; i < 256 * side; i++)
+                voodoo->texture_cache[tmu][0].data[texture_offset[lod] + i] = ((uint32_t) (map * 977 + i) * 2654435761u) | 0xff000000;
+        }
+    }
+}
+
+static uint16_t
+load16(const uint8_t *fb, uint32_t at)
+{
+    return (uint16_t) (fb[at & (FB_SIZE - 1)] | (fb[(at + 1) & (FB_SIZE - 1)] << 8));
+}
+
+static uint32_t
+address(int tiled, uint32_t offset, int pitch, int x, int y)
+{
+    if (tiled)
+        return offset + (uint32_t) ((y >> 5) * pitch + (y & 31) * 128 + (x >> 6) * 4096 + (x & 63) * 2);
+    return offset + (uint32_t) (y * pitch + x * 2);
+}
+
+/* Pixels whose RGB565 channels or depth differ by more than a step. */
+static int
+differences(const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    const int aux_pitch = params->aux_tiled ? params->aux_row_width : params->row_width;
+    int       count     = 0;
+
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++) {
+            const uint32_t ca = address(params->col_tiled, params->draw_offset, params->row_width, x, y);
+            const uint32_t za = address(params->aux_tiled, params->aux_offset, aux_pitch, x, y);
+            const int      c0 = load16(reference, ca);
+            const int      c1 = load16(voodoo->fb_mem, ca);
+            const int      dr = (c0 >> 11) - (c1 >> 11);
+            const int      dg = ((c0 >> 5) & 0x3f) - ((c1 >> 5) & 0x3f);
+            const int      db = (c0 & 0x1f) - (c1 & 0x1f);
+            const int      dz = load16(reference, za) - load16(voodoo->fb_mem, za);
+
+            count += (dr > 1) || (dr < -1) || (dg > 1) || (dg < -1) || (db > 1) || (db < -1) || (dz > 1) || (dz < -1);
+        }
+    return count;
+}
+
+static void
+check(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params_t *params)
+{
+    voodoo_params_t copy = *params;
+    int             diff;
+
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_triangle(voodoo, &copy, 0);
+    memcpy(reference, voodoo->fb_mem, FB_SIZE);
+
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, 0, FB_SIZE);
+    voodoo_gfx3d_triangle(g, voodoo, params);
+    voodoo_gfx3d_synchronize(g);
+
+    diff = differences(voodoo, params);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "%s: %d pixels differ\n", name, diff);
+        failures++;
+    }
+}
+
+int
+main(void)
+{
+    voodoo_t       *voodoo = voodoo_create();
+    voodoo_gfx3d_t *g      = voodoo_gfx3d_open(voodoo, "software");
+    voodoo_params_t params;
+
+    reference              = malloc(FB_SIZE);
+    voodoo->use_recompiler = 0;
+    voodoo_lod_table_init();
+
+    params_triangle(&params);
+    check(voodoo, g, "iterated", &params);
+
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | (DEPTHOP_LESSTHAN << 5);
+    check(voodoo, g, "depth", &params);
+
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | FBZ_DEPTH_BIAS | (DEPTHOP_LESSTHAN << 5);
+    params.zaColor = 0x0800;
+    check(voodoo, g, "depth bias", &params);
+
+    params_triangle(&params);
+    params.fbzMode |= 1 << 17;
+    check(voodoo, g, "y origin", &params);
+
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | (DEPTHOP_ALWAYS << 5);
+    params.col_tiled     = 1;
+    params.aux_tiled     = 1;
+    params.row_width     = 3 * 4096;
+    params.aux_row_width = 3 * 4096;
+    check(voodoo, g, "tiled", &params);
+
+    params_triangle(&params);
+    params.vertexAx = (10 << 4) | 5;
+    params.vertexAy = (4 << 4) | 11;
+    params.fbzColorPath |= FBZ_PARAM_ADJUST;
+    check(voodoo, g, "parameter adjust", &params);
+
+    params_triangle(&params);
+    params.clipLeft  = 20;
+    params.clipRight = 100;
+    params.clipLowY  = 15;
+    params.clipHighY = 60;
+    check(voodoo, g, "clip", &params);
+
+    params_textured(&params);
+    check(voodoo, g, "texture point", &params);
+
+    params_textured(&params);
+    params.textureMode[0] |= TEXTUREMODE_TCLAMPS | TEXTUREMODE_TCLAMPT | 6;
+    check(voodoo, g, "texture bilinear clamp", &params);
+
+    /* texture times the iterated colour, alpha from colour 1 inverted, blended by it */
+    params_textured(&params);
+    params.fbzColorPath = FBZCP_TEXTURE_ENABLED | CC_LOCALSELECT_TEX | (CC_LOCALSELECT_COLOR1 << 2) | (CC_MSELECT_CLOCAL << 10) | (1 << 13)
+        | (1 << 25);
+    params.color1    = 0x30000000;
+    params.alphaMode = (1 << 4) | (AFUNC_ASRC_ALPHA << 8) | (AFUNC_AOMSRC_ALPHA << 12);
+    check(voodoo, g, "texture modulate alpha blend", &params);
+
+    params_textured(&params);
+    params.textureMode[0] = MODULATE(12) | MODULATE(21) | 6;
+    params.textureMode[1] |= 6;
+    check(voodoo, g, "two tmus modulate", &params);
+
+    params_textured(&params);
+    params.textureMode[0] = 0;
+    check(voodoo, g, "tmu1 passed through", &params);
+
+    /* TMU1's texel alpha less its texel, which TMU0 passes on as other * 255, out of pass-through by its alpha */
+    params.textureMode[0] = 1u << 21;
+    params.textureMode[1] = (1u << 13) | (1u << 19);
+    check(voodoo, g, "tmu1 add local alpha", &params);
+
+    /* the texture weighed by the alpha of colour 1, not by its colour */
+    params_textured(&params);
+    params.fbzColorPath = FBZCP_TEXTURE_ENABLED | CC_LOCALSELECT_TEX | (CC_LOCALSELECT_COLOR1 << 2) | (CC_MSELECT_AOTHER << 10) | (1 << 13);
+    params.color1       = 0x6010c0f0;
+    check(voodoo, g, "weighed by other alpha", &params);
+
+    /* both TMUs with every map, the level of detail about 1.7: between maps, at an odd one, where TMU0's blend flips */
+    params_textured(&params);
+    params.textureMode[0] = TRILINEAR(12) | TRILINEAR(21) | TEXTUREMODE_TRILINEAR | 6;
+    params.textureMode[1] |= 6;
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params.tLOD[tmu]     = 8 << 8; /* lod_min 0, lod_max 8 */
+        params.tmu[tmu].dSdX = 0x330000000LL;
+        params.tmu[tmu].dTdY = 0x200000000LL;
+    }
+    check(voodoo, g, "trilinear", &params);
+
+    /* as 3DMark99 draws: the maps split across the TMUs, the level of detail about 1.7 */
+    split_maps(voodoo, &params);
+    check(voodoo, g, "trilinear split", &params);
+
+    /* 3DMark99's floor: TMU1 passes its texel on with its trilinear flip set, which must not touch it */
+    params_textured(&params);
+    params.fbzColorPath   = 0x0c002401;
+    params.textureMode[0] = 0x4ec76a07;
+    params.textureMode[1] = 0x48241a07;
+    params.tLOD[0]        = 0x00000804;
+    params.tLOD[1]        = 0x00040804;
+    for (int tmu = 0; tmu < 2; tmu++) {
+        params.tmu[tmu].dSdX = 0x330000000LL;
+        params.tmu[tmu].dTdY = 0x200000000LL;
+    }
+    check(voodoo, g, "3dmark99 floor", &params);
+
+    /* fog from W, which runs from 60 to about 240 over the triangle, towards a colour */
+    params_textured(&params);
+    params.fogMode    = FOG_ENABLE | FOG_W;
+    params.fogColor.r = 0x20;
+    params.fogColor.g = 0x80;
+    params.fogColor.b = 0xc0;
+    params.startW     = 60LL << 32;
+    params.dWdX       = 1LL << 32;
+    params.dWdY       = 1LL << 31;
+    check(voodoo, g, "fog w", &params);
+
+    params.fogMode = FOG_ENABLE | FOG_ALPHA | FOG_ADD;
+    params.dAdX    = -0x1000;
+    check(voodoo, g, "fog alpha add", &params);
+
+    params.fogMode = FOG_ENABLE | FOG_Z | FOG_MULT;
+    check(voodoo, g, "fog z mult", &params);
+
+    params.fogMode = FOG_ENABLE | FOG_CONSTANT;
+    check(voodoo, g, "fog constant", &params);
+
+    voodoo_gfx3d_close(g);
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    return 0;
+}

@@ -374,6 +374,7 @@ enum {
 };
 
 enum {
+    FBZ_CLIP         = (1 << 0),
     FBZ_CHROMAKEY    = (1 << 1),
     FBZ_STIPPLE      = (1 << 2),
     FBZ_W_BUFFER     = (1 << 3),
@@ -392,9 +393,10 @@ enum {
     FBZ_DRAW_BACK  = 0x4000,
     FBZ_DRAW_MASK  = 0xc000,
 
-    FBZ_DEPTH_BIAS = (1 << 16),
-    FBZ_ALPHA_ENABLE = (1 << 18), 
-    FBZ_DITHER_SUB = (1 << 19),
+    FBZ_DEPTH_BIAS   = (1 << 16),
+    FBZ_Y_ORIGIN     = (1 << 17),
+    FBZ_ALPHA_ENABLE = (1 << 18),
+    FBZ_DITHER_SUB   = (1 << 19),
 
     FBZ_DEPTH_SOURCE = (1 << 20),
 

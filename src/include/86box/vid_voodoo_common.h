@@ -260,6 +260,7 @@ typedef struct texture_t {
     uint32_t   addr_start[4];
     uint32_t   addr_end[4];
     uint32_t  *data;
+    uint64_t   id; /* new each time data is decoded */
 } texture_t;
 
 typedef struct vert_t {
@@ -726,6 +727,7 @@ typedef struct voodoo_t {
     uint16_t purpleline[256][3];
 
     texture_t texture_cache[2][TEX_CACHE_MAX];
+    uint64_t  texture_ids; /* the last texture_t id given */
     uint8_t   texture_present[2][16384];
     int       texture_last_removed;
 
