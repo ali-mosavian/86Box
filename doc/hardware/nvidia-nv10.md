@@ -190,9 +190,17 @@ notifier. ForceWare then clears PMC enable bit 8 and sets it again.
 The earlier implementation kept the pending `0104h` notifier
 commands across the reset. Their later execution found a cleared
 class `00h` context. NV10 now clears PFIFO state and cancels posted
-DMA when the enable bit is cleared. The regression queues one PIO
-method and checks the cache after the pulse. The relation between
-that stale queue and the display-head allocation remains unverified.
+DMA when the enable bit is cleared. A one-method PIO regression
+checks that the cache is empty after the pulse. The stale command
+disappeared from the ForceWare trace, while the display-head fault
+still reproduced.
+
+ForceWare also toggles PMC bit 12 to reset PGRAPH. Clearing that
+bit resets the PGRAPH registers, current context, and cached
+subchannel contexts. The regression seeds one current and one
+cached context word and checks that both clear. Detonator 3.68
+still boots and draws the expected lit RGB565 triangle through
+the Direct3D 7 hardware T&L HAL with both reset paths enabled.
 [Envytools PMC engine reset semantics](https://envytools.readthedocs.io/en/latest/hw/bus/pmc.html)
 
 ### Driver setup after the desktop

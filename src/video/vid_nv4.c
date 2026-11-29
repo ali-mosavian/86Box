@@ -3121,8 +3121,14 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             nv4_ptimer_update(d);
             const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;
-            if (d->board->chipset >= 0x10 && (disabled & NV4_PFIFO_ENABLE))
-                nv4_fifo_reset(&d->fifo);
+            if (d->board->chipset >= 0x10) {
+                if (disabled & NV4_PFIFO_ENABLE)
+                    nv4_fifo_reset(&d->fifo);
+                if (disabled & NV4_PGRAPH_ENABLE) {
+                    memset(&d->graph, 0, sizeof(d->graph));
+                    d->trace_method_blocked = 0;
+                }
+            }
             nv4_fifo_service(d);
             break;
         }

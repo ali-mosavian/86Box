@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"g': "NV10 clears PGRAPH context on a PMC reset",
     '"f': "NV10 discards queued PFIFO methods on a PMC reset",
     '"p': "NV10 fetches vertices from a paged PCI DMA object",
     '"r': "NV10 accepts the directional-light local range",
@@ -210,6 +211,7 @@ def main():
     probes.add_argument("--blit-notify", action="store_true", help="Run the class 5F notifier DMA regression")
     probes.add_argument("--pio", action="store_true", help="Run the PIO submission and FIFO credits regression")
     probes.add_argument("--fifo-reset", action="store_true", help="Clear the NV10 PFIFO queue on an engine reset")
+    probes.add_argument("--graph-reset", action="store_true", help="Clear NV10 PGRAPH context on an engine reset")
     probes.add_argument("--vblank-irq", action="store_true", help="Run the PCRTC vblank interrupt regression")
     probes.add_argument("--scanout-start", action="store_true", help="Verify that PCRTC START changes the visible framebuffer")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
@@ -248,7 +250,7 @@ def main():
     nv10_class_probe = any((
         args.celsius_setup, celsius_setup_probes, celsius_draw_probes,
         args.scaled_notify, args.scaled_operation, args.scaled_context, args.sifc_context,
-        args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8,
+        args.tfc_notify, args.tfc_upload, args.tfc_y8, args.tfc_linear_y8, args.graph_reset,
     ))
     if nv10_class_probe and args.board != "nv10":
         parser.error("NV10 class probes require --nv10")
@@ -333,6 +335,8 @@ def main():
             defines = ["-DTEST_PIO=1"]
             if args.fifo_reset:
                 defines.append("-DTEST_FIFO_RESET=1")
+            elif args.graph_reset:
+                defines.append("-DTEST_GRAPH_RESET=1")
             elif args.celsius_setup or celsius_setup_probes or celsius_draw_probes:
                 defines.append("-DTEST_CELSIUS_SETUP=1")
                 if celsius_setup_probes:
@@ -680,6 +684,8 @@ fdd_02_type = none
             print("PASS: class 5F binds its PCI notifier DMA object")
         elif args.fifo_reset:
             print("PASS: clearing the PMC PFIFO enable bit discards queued methods")
+        elif args.graph_reset:
+            print("PASS: clearing the PMC PGRAPH enable bit clears the engine context")
         elif args.pio:
             print("PASS: PIO admits commands on an idle channel and returns byte credits when they retire")
         elif args.vblank_irq:

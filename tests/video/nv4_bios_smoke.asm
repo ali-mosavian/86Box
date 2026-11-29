@@ -100,6 +100,8 @@ org 0x7c00
 
 %ifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_GRAPH_RESET
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CELSIUS_SETUP
 %define EXTENDED_CHECKPOINT 1
 %endif
@@ -1967,6 +1969,8 @@ graphics_stage:
 graphics_stage:
 %ifdef TEST_FIFO_RESET
     checkpoint 0x22, 'f'
+%elifdef TEST_GRAPH_RESET
+    checkpoint 0x22, 'g'
 %elifdef TEST_DVD_DMA
     checkpoint 'j'
 %elifdef TEST_SURFACE3D_DMA
@@ -2064,6 +2068,8 @@ graphics_stage:
 %endif
 %ifdef TEST_NV10
 %ifdef TEST_FIFO_RESET
+%define PIO_NV10_CONTEXT 1
+%elifdef TEST_GRAPH_RESET
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_TEXTURED_TRIANGLE
 %define PIO_CHANNEL 31
@@ -2281,6 +2287,19 @@ graphics_stage:
     cmp dword [fs:esi+0x3210], 0
     jne fail
     cmp dword [fs:esi+0x3214], 0x10
+    jne fail
+%elifdef TEST_GRAPH_RESET
+    mov dword [fs:esi+0x40014c], 0x56
+    mov dword [fs:esi+0x400160], 0x19
+    cmp dword [fs:esi+0x40014c], 0x56
+    jne fail
+    cmp dword [fs:esi+0x400160], 0x19
+    jne fail
+    mov dword [fs:esi+0x200], 0x100
+    mov dword [fs:esi+0x200], 0x1100
+    cmp dword [fs:esi+0x40014c], 0
+    jne fail
+    cmp dword [fs:esi+0x400160], 0
     jne fail
 %elifdef TEST_DVD_DMA
     mov dword [fs:esi+0x3250], 1
