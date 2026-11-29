@@ -423,6 +423,10 @@ org 0x7c00
     in al, dx
     cmp al, 0x35
     jne fail
+    mov eax, [fs:esi+0x6813c4]
+    shr eax, 16
+    cmp al, 0x35
+    jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_DDC
     call test_ddc
