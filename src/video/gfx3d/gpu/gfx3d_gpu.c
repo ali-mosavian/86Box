@@ -1610,7 +1610,7 @@ continues_batch(gpu_t *v, const gfx3d_state_t *st)
     for (unsigned int i = 0; i < st->textures; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
-        if (memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
+        if ((tex->memory && !tex->memory_id) || memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
             || (gfx3d_texture_paletted(tex) && memcmp(v->setup.texture[i]->cached.palette, tex->palette, sizeof(v->setup.texture[i]->cached.palette))))
             return join(v, st);
     }

@@ -332,6 +332,40 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+static void
+test_mutable_texture_memory(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t a = { 0 };
+    gfx3d_vertex_t b = { .x = 20 };
+    gfx3d_vertex_t c = { .y = 20 };
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 0, 1, 0);
+    st.texture[0].memory = &texture_mem;
+    st.texture_function  = GFX3D_TEX_DECAL;
+    texture_ram[0] = 0;
+    texture_ram[1] = 0xf8;
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+
+    a.x += 40;
+    b.x += 40;
+    c.x += 40;
+    texture_ram[0] = 0x1f;
+    texture_ram[1] = 0;
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+
+    const uint32_t red  = load(gpu_vram + gfx3d_address(&st.color_buffer, 1, 1, 2), 2);
+    const uint32_t blue = load(gpu_vram + gfx3d_address(&st.color_buffer, 41, 1, 2), 2);
+
+    if (red != 0xf800 || blue != 0x001f) {
+        fprintf(stderr, "mutable texture memory: expected red and blue, got %04x and %04x\n", red, blue);
+        failures++;
+    }
+}
+
 /* Synchronizing bytes no drawing waits over, as scan-out of another buffer does, leaves the batch to grow. */
 static void
 test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
@@ -653,6 +687,7 @@ main(int argc, char **argv)
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
     }
+    test_mutable_texture_memory(gpu);
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draw_goes_to_software(backend);

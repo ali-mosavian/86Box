@@ -19,10 +19,10 @@ morton_texel_address(uint32_t x, uint32_t y, unsigned log_width, unsigned log_he
 }
 
 bool
-translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
+translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target, gfx3d_memory_t& memory)
 {
     const bool morton = source.morton_order || source.compact_morton;
-    if (source.levels > GFX3D_MAX_LEVELS || source.memory || source.color_key || source.texel_offset ||
+    if (source.levels > GFX3D_MAX_LEVELS || source.color_key || source.texel_offset ||
         (morton && !source.compact_morton && source.log2_width != source.log2_height) ||
         (morton && !Gfx3D::BytesPerPixel(source.format)))
         return false;
@@ -47,11 +47,17 @@ translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
     target.lod = source.lod;
     target.lod_bias = source.lod_bias;
     target.signed_chroma = source.signed_chroma;
+    if (source.memory) {
+        const auto& texels = *source.memory;
+        memory = { texels.base, texels.size, texels.address_blocks, texels.address_shift };
+        target.memory = &memory;
+        target.memory_id = source.memory_id;
+    }
     return true;
 }
 
 bool
-translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
+translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_t (&texture_memory)[2])
 {
     if (source.texture_combiner ||
         (source.second_textured && (!source.textured || !source.register_combiner.enabled)) ||
@@ -88,8 +94,8 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
     target.blend_src = static_cast<gfx3d_blend_t>(source.blend_src);
     target.blend_dst = static_cast<gfx3d_blend_t>(source.blend_dst);
     target.dither = source.dither;
-    return (!source.textured || translate_texture(source.texture, target.texture[0])) &&
-           (!source.second_textured || translate_texture(source.second_texture, target.texture[1]));
+    return (!source.textured || translate_texture(source.texture, target.texture[0], texture_memory[0])) &&
+           (!source.second_textured || translate_texture(source.second_texture, target.texture[1], texture_memory[1]));
 }
 
 gfx3d_vertex_t
@@ -121,7 +127,8 @@ public:
                       const Gfx3D::Vertex& c, float pixel_center) override
     {
         gfx3d_state_t translated;
-        if (available() && translate_state(state, translated)) {
+        gfx3d_memory_t texture_memory[2];
+        if (available() && translate_state(state, translated, texture_memory)) {
             const auto v0 = translate_vertex(a);
             const auto v1 = translate_vertex(b);
             const auto v2 = translate_vertex(c);

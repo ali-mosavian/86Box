@@ -359,6 +359,8 @@ def main():
     parser.add_argument("--nv15-tiled-target", action="store_true", help="Use tiled VRAM with --nv15-host-gpu")
     parser.add_argument("--nv15-register-combiner", action="store_true",
                         help="Use the Celsius register combiner with --nv15-host-gpu")
+    parser.add_argument("--nv15-dma-texture", action="store_true",
+                        help="Sample a paged system-memory texture with --nv15-host-gpu")
     boards = parser.add_mutually_exclusive_group()
     boards.add_argument("--nv5", dest="board", action="store_const", const="nv5", help="Use the ASUS AGP-V3800 Ultra Deluxe")
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
@@ -369,6 +371,10 @@ def main():
         parser.error("--nv15-tiled-target requires --nv15-host-gpu")
     if args.nv15_register_combiner and not args.nv15_host_gpu:
         parser.error("--nv15-register-combiner requires --nv15-host-gpu")
+    if args.nv15_dma_texture:
+        if not args.nv15_host_gpu or args.nv15_register_combiner:
+            parser.error("--nv15-dma-texture requires --nv15-host-gpu and sets its own combiner state")
+        args.celsius_dma_texture = True
     celsius_board = args.board in ("nv10", "nv15")
     if (args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_blit or args.nv15_flip_index) and args.board != "nv15":
         parser.error("NV15-specific probes require --nv15")
@@ -605,7 +611,10 @@ def main():
                 if args.nv15_celsius_class or args.nv15_host_gpu or args.nv15_flip_index:
                     defines.append("-DTEST_NV15_CELSIUS_CLASS=1")
                 if args.nv15_host_gpu:
-                    defines.append("-DTEST_NV15_HOST_TILED=1" if args.nv15_tiled_target else "-DTEST_NV15_HOST_TEXTURE=1")
+                    if args.nv15_tiled_target:
+                        defines.append("-DTEST_NV15_HOST_TILED=1")
+                    elif not args.celsius_dma_texture:
+                        defines.append("-DTEST_NV15_HOST_TEXTURE=1")
                     if args.nv15_register_combiner:
                         defines.append("-DTEST_NV15_HOST_COMBINER=1")
                 if args.nv15_flip_index:
@@ -1111,7 +1120,8 @@ fdd_02_type = none
         elif args.celsius_xrgb1555_texture:
             print("PASS: class 56 draws with an opaque X1R5G5B5 texture")
         elif args.celsius_dma_texture:
-            print("PASS: class 56 samples a texture spanning noncontiguous system-memory pages")
+            renderer = f" via SDL3 {args.nv15_host_gpu}" if args.nv15_host_gpu else ""
+            print(f"PASS: Celsius samples a texture spanning noncontiguous system-memory pages{renderer}")
         elif args.celsius_combiner:
             print("PASS: Celsius samples a VRAM texture and routes it through a general and final combiner")
         elif args.celsius_array_limit:

@@ -2693,10 +2693,16 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     nv10_raster_batch_t *batch = NULL;
     nv10_raster_gpu_t *gpu = NULL;
     const int dma_texture = target.texture_dma[0] || target.texture_dma[1];
-    if (!dma_texture && !d->trace && (d->fifo.push1 & 0x100) && (!blocks || !d->graph_map.aliases)) {
-        if (!d->raster_batch)
-            d->raster_batch = nv10_raster_batch_create();
-        batch = d->raster_batch;
+    const int host_dma = d->board->chipset >= 0x15 && d->raster_gpu;
+    if ((!dma_texture || host_dma) && !d->trace && (d->fifo.push1 & 0x100) && (!blocks || !d->graph_map.aliases)) {
+        if (dma_texture) {
+            /* System-memory snapshots are local to nv10_render_primitive. */
+            nv10_graph_flush_raster(d);
+        } else {
+            if (!d->raster_batch)
+                d->raster_batch = nv10_raster_batch_create();
+            batch = d->raster_batch;
+        }
         gpu = d->raster_gpu;
     } else {
         nv10_graph_flush_raster(d);

@@ -73,7 +73,7 @@ extern void gfx3d_texcache_use(gfx3d_texcache_t *cache, gfx3d_cached_t *entry);
 extern void gfx3d_texcache_remove(gfx3d_texcache_t *cache, gfx3d_cached_t *entry);
 
 /* Whether the texels or the palette changed since the entry last took them in, taking them in. Texel memory is
-   compared once per epoch, and not at all when a memory_id names the texels. */
+   compared once per epoch for framebuffer memory and on every draw for external memory without an identity. */
 extern int gfx3d_texcache_changed(gfx3d_cached_t *entry, const gfx3d_memory_t *tmem, const gfx3d_texture_t *texture,
                                   unsigned int epoch);
 
