@@ -551,8 +551,10 @@ Disassembly of the ForceWare DirectDraw lock callback shows it marking
 the notifier status at offset `0Eh` as `8000h`, submitting the channel's
 subchannel 2 Notify and Nop, and waiting on the associated event for up
 to 10 guest seconds. The blit callback also enters the driver's wait
-path. These waits persisted after the interrupt source and trapped
-command matched the expected values.
+path. In the failing run, PGRAPH found the pending `8000h` status at
+the translated PCI DMA address and completed the notifier. ForceWare
+acknowledged INTR.NOTIFY roughly 46 guest microseconds later. GDI
+notifications still recurred about 10 guest seconds apart.
 
 A normal PGRAPH method can also complete an armed notifier. The
 engine resolves the notifier's DMA address before admitting the
