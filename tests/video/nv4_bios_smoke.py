@@ -43,6 +43,7 @@ STAGES = {
     '"M': "PFIFO reports the trapped subchannel's engine after dispatching on another subchannel",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
+    '"I': "NV10 class 65 binds a notifier and uploads packed RGB565 pixels",
     '"T': "NV10 class 5D binds clip and surface, and sets operation and format",
     '"R': "NV10 class 5D covers pixels with integer top-left triangle rules",
     '"n': "PGRAPH notifier copies the PTIMER register representation",
@@ -170,6 +171,7 @@ def main():
     probes.add_argument("--indexed-upload", action="store_true", help="Run a class 60 upload with a VRAM palette")
     probes.add_argument("--cpu-upload-rop", action="store_true", help="Run a class 61 upload using ROP 88")
     probes.add_argument("--cpu-upload", action="store_true", help="Run a pitched RGB565 class 61 upload")
+    probes.add_argument("--native-ifc", action="store_true", help="Run a pitched RGB565 class 65 upload")
     probes.add_argument("--color-pattern", action="store_true", help="Run a packed RGB565 color pattern fill")
     probes.add_argument("--pattern-fill", action="store_true", help="Run a two-color mono pattern fill")
     probes.add_argument("--blit-xor", action="store_true", help="Run an overlapping class 5F XOR blit")
@@ -298,6 +300,8 @@ def main():
         parser.error("--cache-pull-engine requires --nv10")
     if args.line_surface and args.board != "nv10":
         parser.error("--line-surface requires --nv10")
+    if args.native_ifc and args.board != "nv10":
+        parser.error("--native-ifc requires --nv10")
     if (args.solid_triangle_setup or args.draw_solid_triangle) and args.board != "nv10":
         parser.error("--solid-triangle-setup and --draw-solid-triangle require --nv10")
     if (args.pfb_tile or args.pgraph_tile) and args.board != "nv10":
@@ -353,10 +357,12 @@ def main():
             defines = ["-DTEST_INDEXED_UPLOAD=1"]
             if args.indexed_upload_4:
                 defines.append("-DTEST_INDEX4=1")
-        elif args.cpu_upload or args.cpu_upload_rop:
+        elif args.cpu_upload or args.cpu_upload_rop or args.native_ifc:
             defines = ["-DTEST_CPU_UPLOAD=1"]
             if args.cpu_upload_rop:
                 defines.append("-DTEST_CPU_UPLOAD_ROP=1")
+            elif args.native_ifc:
+                defines.append("-DTEST_NATIVE_IFC=1")
         elif args.color_pattern:
             defines = ["-DTEST_COLOR_PATTERN=1"]
         elif args.pattern_fill:
@@ -686,6 +692,8 @@ fdd_02_type = none
             print("PASS: class 61 implements the same source AND destination ROP as GDI")
         elif args.cpu_upload:
             print("PASS: class 61 transfers two packed RGB565 pixels per word and preserves row padding")
+        elif args.native_ifc:
+            print("PASS: class 65 binds a notifier and uses the shared packed RGB565 upload path")
         elif args.color_pattern:
             print("PASS: class 44 latches expanded RGB colors and GDI uses the four RGB565 entries")
         elif args.pattern_fill:

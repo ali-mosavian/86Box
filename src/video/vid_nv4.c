@@ -529,22 +529,28 @@ nv10_graph_bind_surface2d(nv4_t *d, unsigned subchannel, unsigned class_id, uint
     return 1;
 }
 
+enum {
+    NV10_2D_CHROMA,
+    NV10_2D_PATTERN,
+    NV10_2D_ROP,
+    NV10_2D_BETA,
+    NV10_2D_BETA4,
+    NV10_2D_CLIP
+};
+
 static int
-nv10_graph_bind_2d_context(nv4_t *d, unsigned subchannel, unsigned method, uint32_t instance, int solid_shape)
+nv10_graph_bind_2d_context(nv4_t *d, unsigned subchannel, unsigned slot, uint32_t instance)
 {
-    static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72 };
-    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30 };
-    const unsigned slot = (method - 0x184) >> 2;
-    const unsigned expected_class = solid_shape && !slot ? 0x19 : classes[slot];
-    const uint32_t mask = solid_shape && !slot ? 1u << 13 : masks[slot];
+    static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72, 0x19 };
+    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13 };
     const unsigned object_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
-    if (object_class != 0x30 && object_class != expected_class)
+    if (object_class != 0x30 && object_class != classes[slot])
         return 0;
 
     uint32_t *context = &d->graph.context[0][subchannel];
-    *context &= ~mask;
+    *context &= ~masks[slot];
     if (object_class != 0x30)
-        *context |= mask;
+        *context |= masks[slot];
     nv4_graph_write_object(d, subchannel, 0);
     return 1;
 }
@@ -768,7 +774,8 @@ nv4_graph_2d_format(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned m
         return 1;
     }
     if (((nv4_graph_indexed_class(class_id) && method == 0x3e8) ||
-         ((class_id == 0x61 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b) && method == 0x300)) &&
+         ((class_id == 0x61 || class_id == 0x65 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b) &&
+          method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
         return 1;
@@ -2629,6 +2636,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
         const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
         const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
+        const int native_ifc = nv10 && class_id == 0x65;
+        const int ifc = class_id == 0x61 || native_ifc;
         const int celsius = nv10 && class_id == 0x56;
         if (method == 0x104 && class_id) {
             if (data > 1 || (graph->notify & 0x10000) || !(graph->context[1][subchannel] >> 16))
@@ -2647,7 +2656,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
                     class_id == 0x54 || class_id == 0x55 || solid_shape ||
                     class_id == 0x5f || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
-                    class_id == 0x76 || class_id == 0x7b || scaled || celsius)) {
+                    class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
             if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
@@ -2682,16 +2691,25 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             // PGRAPH reaches SYNC once the preceding methods have completed.
         } else if (nv10 &&
                    (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||
-                    ((class_id == 0x5f || class_id == 0x61) && method == 0x19c) ||
+                    ((class_id == 0x5f || ifc) && method == 0x19c) ||
                     (class_id == 0x64 && method == 0x1a0) ||
                     (class_id == 0x7b && method == 0x184))) {
             if (!nv10_graph_bind_surface2d(d, subchannel, class_id, data))
                 return 0;
-        } else if (nv10 && (class_id == 0x66 || class_id == 0x89 || solid_shape) &&
-                   method >= 0x184 && method <= 0x194) {
-            if (!nv10_graph_bind_2d_context(d, subchannel, method, data, solid_shape))
+        } else if (nv10 && method >= 0x184 &&
+                   ((native_ifc && method <= 0x198) ||
+                    ((class_id == 0x66 || class_id == 0x89 || solid_shape) && method <= 0x194))) {
+            static const uint8_t ifc_slots[] = {
+                NV10_2D_CHROMA, NV10_2D_CLIP, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
+            };
+            unsigned slot = (method - 0x184) >> 2;
+            if (native_ifc)
+                slot = ifc_slots[slot];
+            else if (solid_shape && !slot)
+                slot = NV10_2D_CLIP;
+            if (!nv10_graph_bind_2d_context(d, subchannel, slot, data))
                 return 0;
-        } else if (nv10 && ((class_id == 0x66 && (method == 0x2f8 || method == 0x2fc)) ||
+        } else if (nv10 && (((native_ifc || class_id == 0x66) && (method == 0x2f8 || method == 0x2fc)) ||
                             (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
                             ((class_id == 0x7b || solid_shape) && method == 0x2fc))) {
             if (!nv10_graph_image_operation(d, subchannel, class_id, method, data))
@@ -2722,7 +2740,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                    !(class_id == 0x5f && nv4_graph_blit(d, subchannel, method, data)) &&
                    !(nv10 && class_id == 0x7b && nv10_graph_texture_upload(d, subchannel, method, data)) &&
                    !(scaled && nv4_graph_scaled_image(d, subchannel, method, data)) &&
-                   !((nv4_graph_indexed_class(class_id) || class_id == 0x61) &&
+                   !((nv4_graph_indexed_class(class_id) || ifc) &&
                      nv4_graph_cpu_upload(d, subchannel, class_id, method, data)) &&
                    !nv4_graph_2d_format(d, subchannel, class_id, method, data)) {
             if (d->trace_errors && !d->trace_method_blocked) {

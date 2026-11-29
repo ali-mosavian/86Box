@@ -138,6 +138,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_CACHE_PULL_ENGINE
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_NATIVE_IFC
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_RESET
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_RESET
@@ -1753,7 +1755,9 @@ graphics_stage:
 %ifdef TEST_DRAW_565
 graphics_stage:
 %ifdef TEST_CPU_UPLOAD
-%ifdef TEST_CPU_UPLOAD_ROP
+%ifdef TEST_NATIVE_IFC
+    checkpoint '"', 'I'
+%elifdef TEST_CPU_UPLOAD_ROP
     checkpoint 'h'
 %else
     checkpoint 'i'
@@ -1818,12 +1822,16 @@ graphics_stage:
     mov dword [fs:edi+0x4734], 0xfff
     mov dword [fs:edi+0x4738], 3
 %ifdef TEST_CPU_UPLOAD
-%ifdef TEST_NV10_UPLOAD
+%ifdef TEST_NATIVE_IFC
+    mov dword [fs:edi+0x47e0], 0x65
+%elifdef TEST_NV10_UPLOAD
     mov dword [fs:edi+0x47e0], 0x00008061
 %else
     mov dword [fs:edi+0x47e0], 0x01008061
 %endif
+%ifndef TEST_NATIVE_IFC
     mov dword [fs:edi+0x47e4], 0x0a00
+%endif
 %elifdef TEST_INDEXED_UPLOAD
 %ifdef TEST_NV10
     mov dword [fs:edi+0x47e0], 0x00008064
@@ -1938,12 +1946,26 @@ graphics_stage:
     mov dword [0x9048], 0x00010004
     mov dword [0x904c], 0x00040001
 %elifdef TEST_CPU_UPLOAD
-%ifdef TEST_NV10_UPLOAD
-%define UPLOAD_START 0x9038
+%ifdef TEST_NATIVE_IFC
+%define UPLOAD_START 0x9050
+    mov dword [0x9030], 0x00048180
+    mov dword [0x9034], 0x9009
+    mov dword [0x9038], 0x0004819c
+    mov dword [0x903c], 0x900a
+    mov dword [0x9040], 0x000c82f8
+    mov dword [0x9044], 1
+    mov dword [0x9048], 1
+    mov dword [0x904c], 1
+%elifdef TEST_NV10_UPLOAD
+%define UPLOAD_START 0x9040
     mov dword [0x9030], 0x0004819c
     mov dword [0x9034], 0x900a
 %else
-%define UPLOAD_START 0x9030
+%define UPLOAD_START 0x9038
+%endif
+%ifndef TEST_NATIVE_IFC
+    mov dword [UPLOAD_START - 8], 0x00048180
+    mov dword [UPLOAD_START - 4], 0x9009
 %endif
     mov dword [UPLOAD_START + 0], 0x000c8304
     mov dword [UPLOAD_START + 4], 0x00010001
@@ -2103,6 +2125,8 @@ graphics_stage:
 %endif
 %ifdef TEST_CPU_UPLOAD
     submit_dma UPLOAD_START + 28 - 0x9000
+    cmp dword [fs:esi+0x7147e4], 0x14730a00
+    jne fail
 %ifdef TEST_CPU_UPLOAD_ROP
     cmp dword [fs:edx+0x20], 0x0024a5a5
     jne fail

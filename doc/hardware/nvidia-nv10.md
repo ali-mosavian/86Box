@@ -275,7 +275,19 @@ RAMHT software OBJECT or method on a software subchannel
   -> driver binds the software object or executes its method
   -> driver advances CACHE1 GET and re-enables the puller
 ```
+
+A fresh 45.23 boot reaches the 800×600 Windows 98 desktop and accepts
+keyboard input. On the first Direct3D application launch, NVCORE
+creates classes `65h` and `61h` on DMA channel 1 and sends
+`0180h` to install the notifier on both. Class `65h` also has
+native clip and other image contexts at `0184h`–`0198h`, a surface
+handle at `019Ch`, and dither, operation and color format at
+`02F8h`–`0300h`. Both classes share the pitched RGB565 upload path.
+`--native-ifc` and `--cpu-upload` check notifier binding and
+the output of a two-row upload, including untouched padding.
+
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
+[Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)
 
 ForceWare 71.84 is the newest inspected Windows 9x package whose
 INF matches `0100` and `0101`. Neither 77.72 nor 81.98 matches them.
