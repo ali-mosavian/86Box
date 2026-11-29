@@ -16,6 +16,10 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_GRAPH_SOFTWARE
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_GRAPH_CONTEXT
+%define TEST_GRAPH_STAGE 1
+%elifdef TEST_CACHE_ERROR
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_VBLANK_IRQ
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_SCANOUT_START
@@ -63,6 +67,18 @@ org 0x7c00
     mov byte [stage], %1
 %endmacro
 
+%macro wait_dma 1
+    push eax
+    mov eax, %1
+    call wait_dma_get
+    pop eax
+%endmacro
+
+%macro submit_dma 1
+    mov dword [fs:esi+0x800040], %1
+    wait_dma %1
+%endmacro
+
     cli
     xor ax, ax
     mov ss, ax
@@ -98,16 +114,6 @@ org 0x7c00
     int 0x13
     jc fail
     call graphics_stage
-%define OMIT_PARTITION 1
-%define TEST_FLAT_PCI 1
-%define TEST_FIFO_SETUP 1
-%elifdef TEST_GRAPH_CONTEXT
-    call test_graph_context
-%define OMIT_PARTITION 1
-%define TEST_FLAT_PCI 1
-%define TEST_FIFO_SETUP 1
-%elifdef TEST_CACHE_ERROR
-    call test_cache_error
 %define OMIT_PARTITION 1
 %define TEST_FLAT_PCI 1
 %define TEST_FIFO_SETUP 1
@@ -358,9 +364,7 @@ test_fifo:
     xor eax, eax
     call fifo_enable
     mov dword [fs:ebp], 0x02021002
-    mov dword [fs:esi+0x800040], 4
-    cmp dword [fs:esi+0x800044], 4
-    jne fail
+    submit_dma 4
     test dword [fs:esi+0x2100], 0x1000
     jnz fail
 %else
@@ -371,9 +375,7 @@ test_fifo:
     xor eax, eax
     mov dword [0x9008], eax
     call fifo_enable
-    mov dword [fs:esi+0x800040], 12
-    cmp dword [fs:esi+0x800044], 12
-    jne fail
+    submit_dma 12
 
     ; A broken next PTE must signal and keep the first unfetched offset.
     mov dword [fs:ebp+4], 0x00001fff
@@ -384,10 +386,15 @@ test_fifo:
     mov dword [fs:esi+0x800040], 0x1004
     inc eax
     mov [fs:edi+0x20], eax
+    mov cx, 4096
+.wait_fault:
+    test dword [fs:esi+0x2100], 0x00010000
+    jnz .faulted
+    loop .wait_fault
+    jmp fail
+.faulted:
     cmp dword [fs:esi+0x800044], 0x1000
     jne fail
-    test dword [fs:esi+0x2100], 0x00010000
-    jz fail
 %endif
     ret
 %endif
@@ -410,99 +417,25 @@ test_ramfc:
     jne fail
 
     mov dword [fs:esi+0x2500], 1
-    cmp dword [fs:esi+0x800044], 4
-    jne fail
+    wait_dma 4
     cmp dword [fs:edi+4], 0x100
     jne fail
     ret
 %endif
 
-%ifdef TEST_CACHE_ERROR
-test_cache_error:
-%ifndef TEST_CACHE_METHOD
-%define CACHE_METHOD 0xc000
-%define CACHE_HANDLE 0x9020
-%define CACHE_RAMHT 0x710190
-%define CACHE_CONTEXT 0x80000000
-%else
-%define CACHE_METHOD 0xc180
-%define CACHE_HANDLE 0x9005
-%define CACHE_RAMHT 0x7100b8
-%define CACHE_CONTEXT 0x80001466
-%endif
-    checkpoint 'X'
-    call flat_pci_bars
-    mov dword [0x9000], 0x00040000 | CACHE_METHOD
-    mov dword [0x9004], CACHE_HANDLE
-    mov dword [fs:esi+0x2210], 0x03020100
-    mov dword [fs:esi+CACHE_RAMHT], CACHE_HANDLE
-    mov dword [fs:esi+CACHE_RAMHT+4], CACHE_CONTEXT
-    mov dword [fs:esi+0x2140], 1
-    xor eax, eax
-    call fifo_enable
-    mov dword [fs:esi+0x800040], 8
-    test dword [fs:esi+0x2100], 1
-    jz fail
-    test dword [fs:esi+0x100], 0x100
-    jz fail
-    cmp dword [fs:esi+0x3800], CACHE_METHOD
-    jne fail
-    cmp dword [fs:esi+0x3804], CACHE_HANDLE
-    jne fail
-    mov dword [fs:esi+0x2100], 1
-    test dword [fs:esi+0x100], 0x100
-    jnz fail
-    ret
-%endif
-
-%ifdef TEST_GRAPH_CONTEXT
-test_graph_context:
-    checkpoint 'G'
-    call flat_pci_bars
-    mov dword [0x9000], 0x00042000
-    mov dword [0x9004], 0x900a
-%ifdef TEST_SURFACE2D
-    mov dword [0x9008], 0x00082300
-    mov dword [0x900c], 4
-    mov dword [0x9010], 0x05000280
-%endif
-    mov dword [fs:esi+0x2210], 0x03020100
-    mov dword [fs:esi+0x7100c0], 0x900a
-    mov dword [fs:esi+0x7100c4], 0x80011477
-    mov dword [fs:esi+0x714770], 0x42
-    xor eax, eax
-    call fifo_enable
-    mov dword [fs:esi+0x0200], 0x1100
-    lea ebx, [esi+0x400174]
-%ifdef TEST_SURFACE2D
-    mov dword [fs:ebx-4], 0x10010000
-    mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 20
-    cmp word [fs:esi+0x400724], 0x55
-    jne fail
-    cmp word [fs:esi+0x400670], 0x0500
-    jne fail
-    cmp word [fs:esi+0x400674], 0x0280
-    jne fail
-%else
-    mov dword [fs:ebx], 0x0f000000
-    mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 8
-    test word [fs:ebx-0x74], 0x1000
-    jz fail
-    mov dword [fs:ebx], 0
-    mov dword [fs:ebx-4], 0x10010000
-    mov dword [fs:ebx-0x74], 0x1000
-    mov dword [fs:esi+0x400720], 1
-    cmp word [fs:ebx+0x10], 0x42
-    jne fail
-    cmp word [fs:edi+0x70], 4
-    jne fail
-%endif
-    ret
-%endif
-
 %ifdef TEST_FIFO_SETUP
+wait_dma_get:
+    push cx
+    mov cx, 4096
+.wait:
+    cmp dword [fs:esi+0x800044], eax
+    je .done
+    loop .wait
+    jmp fail
+.done:
+    pop cx
+    ret
+
 fifo_enable:
     lea ebp, [esi+0x717810]
     mov dword [fs:ebp], 0x00021002
@@ -615,6 +548,103 @@ dd 63, 16 * 16 * 63 - 63
 %endif
 times 510-($-$$) db 0
 dw 0xaa55
+
+%ifdef TEST_CACHE_ERROR
+graphics_stage:
+%ifndef TEST_CACHE_METHOD
+%define CACHE_METHOD 0xc000
+%define CACHE_HANDLE 0x9020
+%define CACHE_RAMHT 0x710190
+%define CACHE_CONTEXT 0x80000000
+%else
+%define CACHE_METHOD 0xc180
+%define CACHE_HANDLE 0x9005
+%define CACHE_RAMHT 0x7100b8
+%define CACHE_CONTEXT 0x80001466
+%endif
+%ifdef TEST_FIFO_POST
+    checkpoint '@'
+%else
+    checkpoint 'X'
+%endif
+    call flat_pci_bars
+    mov dword [0x9000], 0x00040000 | CACHE_METHOD
+    mov dword [0x9004], CACHE_HANDLE
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+CACHE_RAMHT], CACHE_HANDLE
+    mov dword [fs:esi+CACHE_RAMHT+4], CACHE_CONTEXT
+    mov dword [fs:esi+0x2140], 1
+    xor eax, eax
+    call fifo_enable
+%ifdef TEST_FIFO_POST
+    mov dword [fs:esi+0x800040], 8
+    test dword [fs:esi+0x100], 0x100
+    jnz fail
+    wait_dma 8
+%else
+    submit_dma 8
+%endif
+    test dword [fs:esi+0x2100], 1
+    jz fail
+    test dword [fs:esi+0x100], 0x100
+    jz fail
+    cmp dword [fs:esi+0x3800], CACHE_METHOD
+    jne fail
+    cmp dword [fs:esi+0x3804], CACHE_HANDLE
+    jne fail
+    mov dword [fs:esi+0x2100], 1
+    test dword [fs:esi+0x100], 0x100
+    jnz fail
+    ret
+%endif
+
+%ifdef TEST_GRAPH_CONTEXT
+graphics_stage:
+    checkpoint 'G'
+    call flat_pci_bars
+    mov dword [0x9000], 0x00042000
+    mov dword [0x9004], 0x900a
+%ifdef TEST_SURFACE2D
+    mov dword [0x9008], 0x00082300
+    mov dword [0x900c], 4
+    mov dword [0x9010], 0x05000280
+%endif
+    mov dword [fs:esi+0x2210], 0x03020100
+    mov dword [fs:esi+0x7100c0], 0x900a
+    mov dword [fs:esi+0x7100c4], 0x80011477
+    mov dword [fs:esi+0x714770], 0x42
+    xor eax, eax
+    call fifo_enable
+    mov dword [fs:esi+0x0200], 0x1100
+    lea ebx, [esi+0x400174]
+%ifdef TEST_SURFACE2D
+    mov dword [fs:ebx-4], 0x10010000
+    mov [fs:esi+0x400720], eax
+    submit_dma 20
+    cmp word [fs:esi+0x400724], 0x55
+    jne fail
+    cmp word [fs:esi+0x400670], 0x0500
+    jne fail
+    cmp word [fs:esi+0x400674], 0x0280
+    jne fail
+%else
+    mov dword [fs:ebx], 0x0f000000
+    mov [fs:esi+0x400720], eax
+    submit_dma 8
+    test word [fs:ebx-0x74], 0x1000
+    jz fail
+    mov dword [fs:ebx], 0
+    mov dword [fs:ebx-4], 0x10010000
+    mov dword [fs:ebx-0x74], 0x1000
+    mov dword [fs:esi+0x400720], 1
+    cmp word [fs:ebx+0x10], 0x42
+    jne fail
+    cmp word [fs:edi+0x70], 4
+    jne fail
+%endif
+    ret
+%endif
+
 %ifdef TEST_M2MF_BIND
 graphics_stage:
 %ifdef TEST_M2MF_COPY
@@ -676,7 +706,7 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 24
+    submit_dma 24
     cmp word [fs:edi+0x70], 16
     jne fail
     cmp dword [fs:esi+0x400164], 0x14630000
@@ -686,12 +716,12 @@ graphics_stage:
     cmp dword [fs:esi+0x714788], 0x146b146f
     jne fail
 %ifdef TEST_M2MF_COPY
-    mov dword [fs:esi+0x800040], 56
+    submit_dma 56
     cmp dword [0xa020], 0xa5a5a5a5
     jne fail
     cmp word [0xb06e], 0xffff
     jne fail
-    mov dword [fs:esi+0x800040], 64
+    submit_dma 64
     cmp dword [0xa020], 0xa5a51234
     jne fail
     cmp dword [0xa024], 0xa55678a5
@@ -750,12 +780,12 @@ graphics_stage:
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
 %ifdef TEST_NOTIFY
-    mov dword [fs:esi+0x800040], 24
+    submit_dma 24
     cmp word [0xa05e], 0xffff
     jne fail
     test dword [fs:esi+0x400714], 0x10000
     jz fail
-    mov dword [fs:esi+0x800040], 32
+    submit_dma 32
     cmp word [0xa05e], 0
     jne fail
     cmp word [0xa00e], 0x1234
@@ -765,10 +795,10 @@ graphics_stage:
     test dword [fs:esi+0x400100], 1
     jnz fail
 %else
-    mov dword [fs:esi+0x800040], 24
+    submit_dma 24
     test dword [fs:esi+0x400508], 0x10000000
     jz fail
-    mov dword [fs:esi+0x800040], 32
+    submit_dma 32
     test dword [fs:esi+0x400508], 0x10000000
     jnz fail
     cmp word [fs:edi+0x70], 16
@@ -812,7 +842,7 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 44
+    submit_dma 44
     cmp word [fs:edi+0x70], 36
     jne fail
     cmp word [fs:esi+0x7147b4], 0x0b01
@@ -872,7 +902,7 @@ graphics_stage:
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
     mov [fs:esi+0x400140], eax
-    mov dword [fs:esi+0x800040], 24
+    submit_dma 24
     cmp dword [fs:esi+0x400100], 1
     jne fail
     cmp dword [fs:esi+0x400104], 0x4000
@@ -927,7 +957,7 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 28
+    submit_dma 28
     cmp word [fs:edi+0x70], 16
     jne fail
     cmp dword [fs:esi+0x7147e8], 0x43211473
@@ -936,7 +966,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400164], 0x0c02
     jne fail
-    mov dword [fs:esi+0x800040], 36
+    submit_dma 36
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
     cmp dword [fs:esi+0x400704], 0x82fc
@@ -1025,7 +1055,7 @@ graphics_stage:
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
 %if TEST_2D_SETUP == 0x57
-    mov dword [fs:esi+0x800040], 20
+    submit_dma 20
     cmp dword [fs:esi+0x400164], 0x00000b00
     jne fail
     cmp dword [fs:esi+0x400830], 0x0b000000
@@ -1033,7 +1063,7 @@ graphics_stage:
     cmp dword [fs:esi+0x400814], 0x12345678
     jne fail
 %else
-    mov dword [fs:esi+0x800040], 24
+    submit_dma 24
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
     cmp dword [fs:esi+0x400704], 0xc000 | CLIP_METHOD
@@ -1045,17 +1075,17 @@ graphics_stage:
     cmp dword [fs:esi+0x400164], COLOR_FORMAT
     jne fail
 %if TEST_2D_SETUP == 0x5e
-    mov dword [fs:esi+0x800040], 32
+    submit_dma 32
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
     cmp dword [fs:esi+0x400704], 0xc2fc
     jne fail
 %endif
 %if TEST_2D_SETUP == 0x60
-    mov dword [fs:esi+0x800040], 32
+    submit_dma 32
     cmp word [fs:esi+0x400168], 0x146f
     jne fail
-    mov dword [fs:esi+0x800040], 40
+    submit_dma 40
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
     cmp dword [fs:esi+0x400704], 0xc3e0
@@ -1082,7 +1112,7 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x1100
     mov dword [fs:esi+0x400170], 0x10010000
     mov [fs:esi+0x400720], eax
-    mov dword [fs:esi+0x800040], 16
+    submit_dma 16
     cmp word [fs:edi+0x70], 8
     jne fail
     cmp dword [fs:esi+0x400604], 0xcc
@@ -1351,7 +1381,7 @@ graphics_stage:
     mov dword [fs:esi+0x400604], 0xcc
 %endif
 %ifdef TEST_CPU_UPLOAD
-    mov dword [fs:esi+0x800040], 76
+    submit_dma 76
 %ifdef TEST_CPU_UPLOAD_ROP
     cmp dword [fs:edx+0x20], 0x0024a5a5
     jne fail
@@ -1372,7 +1402,7 @@ graphics_stage:
     jne fail
 %endif
 %elifdef TEST_INDEXED_UPLOAD
-    mov dword [fs:esi+0x800040], 80
+    submit_dma 80
     cmp dword [fs:edx+0x20], 0xffffa5a5
     jne fail
     cmp dword [fs:edx+0x24], 0x07e0001f
@@ -1391,7 +1421,7 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
 %elifdef TEST_CLIPPED_RECT
-    mov dword [fs:esi+0x800040], 72
+    submit_dma 72
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a51234
@@ -1401,7 +1431,7 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %elifdef TEST_GDI_MONO
-    mov dword [fs:esi+0x800040], 84
+    submit_dma 84
     cmp dword [fs:edx+0x20], 0x1234a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a5a5a5
@@ -1411,7 +1441,7 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %elifdef TEST_GDI_MASK
-    mov dword [fs:esi+0x800040], 88
+    submit_dma 88
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
 %ifdef TEST_GDI_PATTERN_MASK
@@ -1423,7 +1453,7 @@ graphics_stage:
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
 %elifdef TEST_BLIT
-    mov dword [fs:esi+0x800040], 64
+    submit_dma 64
 %ifdef TEST_BLIT_XOR
     cmp dword [fs:edx+0x20], 0x00070005
     jne fail
@@ -1444,7 +1474,7 @@ graphics_stage:
     jne fail
 %endif
 %elifdef TEST_PATTERN_FILL
-    mov dword [fs:esi+0x800040], 64
+    submit_dma 64
     cmp dword [fs:edx+0x20], 0x5678a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a51234
@@ -1454,7 +1484,7 @@ graphics_stage:
     cmp dword [fs:edx+0x44], 0xa5a51234
     jne fail
 %elifdef TEST_COLOR_PATTERN
-    mov dword [fs:esi+0x800040], 104
+    submit_dma 104
     cmp dword [fs:esi+0x400924], 0x000000ff
     jne fail
     cmp dword [fs:edx+0x20], 0x001fa5a5
@@ -1467,14 +1497,14 @@ graphics_stage:
     jne fail
 %elifdef TEST_DRAW_RECT
 %ifdef TEST_FILL_Y32
-    mov dword [fs:esi+0x800040], 72
+    submit_dma 72
     cmp dword [fs:edx+0x44], 0x00001234
     jne fail
-    mov dword [fs:esi+0x800040], 92
+    submit_dma 92
     cmp dword [fs:edx+0x20], 0x00002c80
     jne fail
 %else
-    mov dword [fs:esi+0x800040], 72
+    submit_dma 72
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
 %endif
@@ -1494,7 +1524,7 @@ graphics_stage:
     jne fail
 %endif
 %elifdef TEST_GDI_CLEAR_32
-    mov dword [fs:esi+0x800040], 64
+    submit_dma 64
     cmp dword [fs:edx+0x20], 0xa5a5a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0
@@ -1508,7 +1538,7 @@ graphics_stage:
     cmp dword [fs:edx+0x48], 0
     jne fail
 %else
-    mov dword [fs:esi+0x800040], 64
+    submit_dma 64
     cmp dword [fs:edx+0x20], 0x1234a5a5
     jne fail
     cmp dword [fs:edx+0x24], 0xa5a51234

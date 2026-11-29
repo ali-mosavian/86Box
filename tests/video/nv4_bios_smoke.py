@@ -38,6 +38,7 @@ STAGES = {
     "J": "PRAMIN writes visible through BAR1",
     "L": "BAR1 writes visible through PRAMIN",
     "q": "PFIFO fetches from the adjusted DMA object base",
+    "@": "PFIFO software trap follows a posted USER DMA PUT",
     "Q": "PFIFO PCI DMA jump and page-fault handling",
     "Z": "BIOS loads the second sector of the test",
     "p": "class 43 stores the low eight bits of its raster operation",
@@ -149,6 +150,7 @@ def main():
     probes.add_argument("--graph-context", action="store_true", help="Run the PGRAPH context switch and bind regression")
     probes.add_argument("--ramfc", action="store_true", help="Run the inactive DMA channel scheduling regression")
     probes.add_argument("--fifo-adjust", action="store_true", help="Run the DMA descriptor adjustment regression")
+    probes.add_argument("--fifo-post", action="store_true", help="Verify that USER PUT posts DMA work asynchronously")
     probes.add_argument("--fifo", action="store_true", help="Run the PCI DMA pusher regression")
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
@@ -171,10 +173,12 @@ def main():
         defines = []
         if args.ptimer:
             defines = ["-DTEST_PTIMER=1"]
-        elif args.cache_error or args.cache_method:
+        elif args.cache_error or args.cache_method or args.fifo_post:
             defines = ["-DTEST_CACHE_ERROR=1"]
             if args.cache_method:
                 defines.append("-DTEST_CACHE_METHOD=1")
+            elif args.fifo_post:
+                defines.append("-DTEST_FIFO_POST=1")
         elif args.rop:
             defines = ["-DTEST_ROP=1"]
         elif args.indexed_upload or args.indexed_upload_4:
@@ -472,6 +476,8 @@ fdd_02_type = none
             print("PASS: USER PUT schedules an inactive RAMFC channel and advances GET")
         elif args.fifo_adjust:
             print("PASS: PFIFO fetches from the DMA object adjustment")
+        elif args.fifo_post:
+            print("PASS: PFIFO reports a software trap after the posted USER DMA PUT")
         elif args.fifo:
             print("PASS: PFIFO fetches PCI DMA, executes a jump and faults on a missing PTE")
         elif args.ramin:

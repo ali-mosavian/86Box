@@ -35,6 +35,7 @@
 #define NV4_PFIFO_DMA_ERROR 0x1000u
 #define NV4_PFIFO_DMA_PTE 0x10000u
 #define NV4_PFIFO_CACHE_ENTRIES 128u
+#define NV4_PFIFO_DMA_POST_DELAY (2 * TIMER_USEC)
 #define NV4_PGRAPH_ENABLE 0x1000u
 #define NV4_PGRAPH_NOTIFY 1u
 #define NV4_PGRAPH_CONTEXT_SWITCH 0x1000u
@@ -46,6 +47,7 @@
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 
 typedef struct {
+    pc_timer_t dma_timer;
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
@@ -1714,6 +1716,11 @@ static void
 nv4_fifo_service(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    if (timer_is_enabled(&fifo->dma_timer)) {
+        nv4_update_irq(d);
+        return;
+    }
+
     nv4_fifo_pump(d);
     while (nv4_fifo_pull(d))
         nv4_fifo_pump(d);
@@ -1741,6 +1748,12 @@ nv4_fifo_service(nv4_t *d)
         }
     }
     nv4_update_irq(d);
+}
+
+static void
+nv4_fifo_dma_start(void *priv)
+{
+    nv4_fifo_service(priv);
 }
 
 static unsigned
@@ -2088,7 +2101,9 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
                 fifo->dma_put = value & ~3u;
             else
                 nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
-            nv4_fifo_service(d);
+            /* A posted PUT becomes visible to the DMA pusher at its next service event. */
+            if (!timer_is_enabled(&fifo->dma_timer))
+                timer_set_delay_u64(&fifo->dma_timer, NV4_PFIFO_DMA_POST_DELAY);
         }
         return;
     }
@@ -2416,6 +2431,7 @@ nv4_init(const device_t *info)
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     svga_init(info, &d->svga, d, NV4_APERTURE_SIZE, nv4_recalc, nv4_in, nv4_out, NULL, NULL);
     d->svga.vblank_start = nv4_vblank;
+    timer_add(&d->fifo.dma_timer, nv4_fifo_dma_start, d, 0);
     video_inform(VIDEO_FLAG_TYPE_SPECIAL, &nv4_timings);
     mem_mapping_add(&d->mmio, 0, 0, nv4_bar0_readb, NULL, NULL, nv4_bar0_writeb, NULL, nv4_bar0_writel,
                     NULL, MEM_MAPPING_EXTERNAL, d);
@@ -2431,6 +2447,7 @@ nv4_close(void *priv)
 {
     nv4_t *d = priv;
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
+    timer_disable(&d->fifo.dma_timer);
     ddc_close(d->ddc);
     i2c_gpio_close(d->ddc_gpio);
     svga_close(&d->svga);
