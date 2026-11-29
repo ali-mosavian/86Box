@@ -778,6 +778,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     int depth_jump_pos2  = 0;
     int loop_jump_pos    = 0;
     int alpha_used       = voodoo_codegen_alpha_used(params);
+    /*Without the stipple pattern only dithering reads real_y*/
+    int dither_row_hoisted = (params->fbzMode & FBZ_RGB_WMASK) && dither && !((params->fbzMode & FBZ_STIPPLE) && (params->fbzMode & FBZ_STIPPLE_PATT));
 #if 0
     xmm_01_w = (__m128i)0x0001000100010001ull;
     xmm_ff_w = (__m128i)0x00ff00ff00ff00ffull;
@@ -902,6 +904,25 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x49); /*MOV R13, i_00_ff_w*/
     addbyte(0xb8 | (13 & 7));
     addquad((uint64_t) (uintptr_t) &i_00_ff_w);
+
+    if (dither_row_hoisted) {
+        /*R14 = the dither table row of real_y*/
+        addbyte(0x44); /*MOV EAX, R14D*/
+        addbyte(0x89);
+        addbyte(0xf0);
+        addbyte(0x83); /*AND EAX, 1 or 3*/
+        addbyte(0xe0);
+        addbyte(dither2x2 ? 1 : 3);
+        addbyte(0xc1); /*SHL EAX, 1 or 2*/
+        addbyte(0xe0);
+        addbyte(dither2x2 ? 1 : 2);
+        addbyte(0x49); /*MOV R14, dither_rb*/
+        addbyte(0xbe);
+        addquad(dither2x2 ? (uintptr_t) dither_rb2x2 : (uintptr_t) dither_rb);
+        addbyte(0x49); /*ADD R14, RAX*/
+        addbyte(0x01);
+        addbyte(0xc6);
+    }
 
     loop_jump_pos = block_pos;
     if (params->fbzMode & FBZ_STIPPLE) {
@@ -3322,7 +3343,33 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0xc0);
 
     if (params->fbzMode & FBZ_RGB_WMASK) {
-        if (dither) {
+        if (dither_row_hoisted) {
+            addbyte(0x89); /*MOV ESI, EDX*/
+            addbyte(0xd6);
+            addbyte(0x0f); /*MOVZX EBX, AH*/ /*G*/
+            addbyte(0xb6);
+            addbyte(0xdc);
+            addbyte(0x83); /*AND ESI, 1 or 3*/
+            addbyte(0xe6);
+            addbyte(dither2x2 ? 1 : 3);
+            addbyte(0xc1); /*SHL EBX, 2 or 4*/
+            addbyte(0xe3);
+            addbyte(dither2x2 ? 2 : 4);
+            addbyte(0x0f); /*MOVZX ECX, AL*/ /*R*/
+            addbyte(0xb6);
+            addbyte(0xc8);
+            addbyte(0xc1); /*SHR EAX, 14 or 12*/
+            addbyte(0xe8);
+            addbyte(dither2x2 ? 14 : 12);
+            addbyte(0x4c); /*ADD RSI, R14*/
+            addbyte(0x01);
+            addbyte(0xf6);
+            addbyte(0xc1); /*SHL ECX, 2 or 4*/
+            addbyte(0xe1);
+            addbyte(dither2x2 ? 2 : 4);
+            addbyte(0x25); /*AND EAX, 0x3fc or 0xff0*/ /*B*/
+            addlong(dither2x2 ? 0x3fc : 0xff0);
+        } else if (dither) {
             addbyte(0x49); /*MOV R8, dither_rb*/
             addbyte(0xb8);
             addquad(dither2x2 ? (uintptr_t) dither_rb2x2 : (uintptr_t) dither_rb);
@@ -3393,6 +3440,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 addbyte(0x25); /*AND EAX, 0xff0*/ /*B*/
                 addlong(0xff0);
             }
+        }
+        if (dither) {
             addbyte(0x0f); /*MOVZX EBX, dither_g[EBX+ESI]*/
             addbyte(0xb6);
             addbyte(0x9c);
