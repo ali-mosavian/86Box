@@ -2687,6 +2687,9 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 
     if (params->alphaMode & (1 << 4)) {
+        /*Source factor one and destination factor zero leave the colour as it is*/
+        int blend_colour = !(src_afunc == AFUNC_AONE && dest_afunc == AFUNC_AZERO);
+
         if (params->fbzMode & FBZ_ALPHA_ENABLE) {
             addbyte(0x8b); /*MOV EBX, state->x[EDI]*/
             addbyte(0x9f);
@@ -2708,553 +2711,560 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             addbyte(0xc3);
             addlong(0xff);
         }
-        addbyte(0x49); /*MOV R8, rgb565*/
-        addbyte(0xb8);
-        addquad((uintptr_t) rgb565);
-        addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
-        addbyte(0x87);
-        if (params->col_tiled)
-            addlong(offsetof(voodoo_state_t, x_tiled));
-        else
-            addlong(offsetof(voodoo_state_t, x));
-        addbyte(0x48); /*MOV RBP, fb_mem*/
-        addbyte(0x8b);
-        addbyte(0xaf);
-        addlong(offsetof(voodoo_state_t, fb_mem));
-        addbyte(0x01); /*ADD EDX, EDX*/
-        addbyte(0xd2);
-        addbyte(0x01); /*ADD EBX, EBX*/
-        addbyte(0xdb);
-        addbyte(0x0f); /*MOVZX EAX, [RBP+RAX*2]*/
-        addbyte(0xb7);
-        addbyte(0x44);
-        addbyte(0x45);
-        addbyte(0);
-        addbyte(0x66); /*PUNPCKLBW XMM0, XMM2*/
-        addbyte(0x0f);
-        addbyte(0x60);
-        addbyte(0xc2);
-        addbyte(0x66); /*MOVD XMM4, rgb565[EAX*4]*/
-        addbyte(0x41);
-        addbyte(0x0f);
-        addbyte(0x6e);
-        addbyte(0x24);
-        addbyte(0x80);
-        addbyte(0x66); /*PUNPCKLBW XMM4, XMM2*/
-        addbyte(0x0f);
-        addbyte(0x60);
-        addbyte(0xe2);
-        addbyte(0xf3); /*MOV XMM6, XMM4*/
-        addbyte(0x0f);
-        addbyte(0x7e);
-        addbyte(0xf4);
+        if (!blend_colour) {
+            addbyte(0x01); /*ADD EDX, EDX*/
+            addbyte(0xd2);
+            addbyte(0x01); /*ADD EBX, EBX*/
+            addbyte(0xdb);
+        } else {
+            addbyte(0x49); /*MOV R8, rgb565*/
+            addbyte(0xb8);
+            addquad((uintptr_t) rgb565);
+            addbyte(0x8b); /*MOV EAX, state->x[EDI]*/
+            addbyte(0x87);
+            if (params->col_tiled)
+                addlong(offsetof(voodoo_state_t, x_tiled));
+            else
+                addlong(offsetof(voodoo_state_t, x));
+            addbyte(0x48); /*MOV RBP, fb_mem*/
+            addbyte(0x8b);
+            addbyte(0xaf);
+            addlong(offsetof(voodoo_state_t, fb_mem));
+            addbyte(0x01); /*ADD EDX, EDX*/
+            addbyte(0xd2);
+            addbyte(0x01); /*ADD EBX, EBX*/
+            addbyte(0xdb);
+            addbyte(0x0f); /*MOVZX EAX, [RBP+RAX*2]*/
+            addbyte(0xb7);
+            addbyte(0x44);
+            addbyte(0x45);
+            addbyte(0);
+            addbyte(0x66); /*PUNPCKLBW XMM0, XMM2*/
+            addbyte(0x0f);
+            addbyte(0x60);
+            addbyte(0xc2);
+            addbyte(0x66); /*MOVD XMM4, rgb565[EAX*4]*/
+            addbyte(0x41);
+            addbyte(0x0f);
+            addbyte(0x6e);
+            addbyte(0x24);
+            addbyte(0x80);
+            addbyte(0x66); /*PUNPCKLBW XMM4, XMM2*/
+            addbyte(0x0f);
+            addbyte(0x60);
+            addbyte(0xe2);
+            addbyte(0xf3); /*MOV XMM6, XMM4*/
+            addbyte(0x0f);
+            addbyte(0x7e);
+            addbyte(0xf4);
 
-        switch (dest_afunc) {
-            case AFUNC_AZERO:
-                addbyte(0x66); /*PXOR XMM4, XMM4*/
-                addbyte(0x0f);
-                addbyte(0xef);
-                addbyte(0xe4);
-                break;
-            case AFUNC_ASRC_ALPHA:
-                addbyte(0x66); /*PMULLW XMM4, R10(alookup)[EDX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x24);
-                addbyte(0xd2);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_A_COLOR:
-                addbyte(0x66); /*PMULLW XMM4, XMM0*/
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0xe0);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_ADST_ALPHA:
-                addbyte(0x66); /*PMULLW XMM4, R10(alookup)[EBX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x24);
-                addbyte(0xda);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_AONE:
-                break;
-            case AFUNC_AOMSRC_ALPHA:
-                addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EDX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x24);
-                addbyte(0xd3);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_AOM_COLOR:
-                addbyte(0xf3); /*MOVQ XMM5, XMM9(xmm_ff_w)*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe9);
-                addbyte(0x66); /*PSUBW XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0xf9);
-                addbyte(0xe8);
-                addbyte(0x66); /*PMULLW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0xe5);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, alookup[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_AOMDST_ALPHA:
-                addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EBX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x24);
-                addbyte(0xdb);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
-            case AFUNC_ACOLORBEFOREFOG:
-                addbyte(0x66); /*PUNPCKLBW XMM15, XMM2*/
-                addbyte(0x44);
-                addbyte(0x0f);
-                addbyte(0x60);
-                addbyte(0xfa);
-                addbyte(0x66); /*PMULLW XMM4, XMM15(colbfog)*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0xe7);
-                addbyte(0xf3); /*MOVQ XMM5, XMM4*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xec);
-                addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x62);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM4, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xe5);
-                addbyte(0x66); /*PSRLW XMM4, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd4);
-                addbyte(8);
-                break;
+            switch (dest_afunc) {
+                case AFUNC_AZERO:
+                    addbyte(0x66); /*PXOR XMM4, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0xef);
+                    addbyte(0xe4);
+                    break;
+                case AFUNC_ASRC_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM4, R10(alookup)[EDX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x24);
+                    addbyte(0xd2);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_A_COLOR:
+                    addbyte(0x66); /*PMULLW XMM4, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0xe0);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_ADST_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM4, R10(alookup)[EBX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x24);
+                    addbyte(0xda);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_AONE:
+                    break;
+                case AFUNC_AOMSRC_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EDX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x24);
+                    addbyte(0xd3);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_AOM_COLOR:
+                    addbyte(0xf3); /*MOVQ XMM5, XMM9(xmm_ff_w)*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe9);
+                    addbyte(0x66); /*PSUBW XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0xf9);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PMULLW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0xe5);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, alookup[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_AOMDST_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EBX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x24);
+                    addbyte(0xdb);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+                case AFUNC_ACOLORBEFOREFOG:
+                    addbyte(0x66); /*PUNPCKLBW XMM15, XMM2*/
+                    addbyte(0x44);
+                    addbyte(0x0f);
+                    addbyte(0x60);
+                    addbyte(0xfa);
+                    addbyte(0x66); /*PMULLW XMM4, XMM15(colbfog)*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0xe7);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM4*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xec);
+                    addbyte(0x66); /*PADDW XMM4, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x62);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM4, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xe5);
+                    addbyte(0x66); /*PSRLW XMM4, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd4);
+                    addbyte(8);
+                    break;
+            }
+
+            switch (src_afunc) {
+                case AFUNC_AZERO:
+                    addbyte(0x66); /*PXOR XMM0, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0xef);
+                    addbyte(0xc0);
+                    break;
+                case AFUNC_ASRC_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EDX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x04);
+                    addbyte(0xd2);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_A_COLOR:
+                    addbyte(0x66); /*PMULLW XMM0, XMM6*/
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0xc6);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_ADST_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EBX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x04);
+                    addbyte(0xda);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_AONE:
+                    break;
+                case AFUNC_AOMSRC_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EDX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x04);
+                    addbyte(0xd3);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_AOM_COLOR:
+                    addbyte(0xf3); /*MOVQ XMM5, XMM9(xmm_ff_w)*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe9);
+                    addbyte(0x66); /*PSUBW XMM5, XMM6*/
+                    addbyte(0x0f);
+                    addbyte(0xf9);
+                    addbyte(0xee);
+                    addbyte(0x66); /*PMULLW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0xc5);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_AOMDST_ALPHA:
+                    addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EBX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x04);
+                    addbyte(0xdb);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+                case AFUNC_ASATURATE:
+                    addbyte(0x89); /* MOV EAX, EBX */
+                    addbyte(0xd8);
+                    addbyte(0xd1); /* SHR EAX, 1 */
+                    addbyte(0xe8);
+                    addbyte(0x34); /* XOR AL, 0xFF */
+                    addbyte(0xFF);
+                    addbyte(0xd1); /* SHL EAX, 1 */
+                    addbyte(0xe0);
+                    addbyte(0x39); /* CMP EDX, EAX */
+                    addbyte(0xc2);
+                    addbyte(0x0f); /* CMOVB EAX, EDX */
+                    addbyte(0x42);
+                    addbyte(0xc2);
+                    addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EAX*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xd5);
+                    addbyte(0x04);
+                    addbyte(0xc2);
+                    addbyte(0xf3); /*MOVQ XMM5, XMM0*/
+                    addbyte(0x0f);
+                    addbyte(0x7e);
+                    addbyte(0xe8);
+                    addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
+                    addbyte(0x41);
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0x42);
+                    addbyte(8 * 2);
+                    addbyte(0x66); /*PSRLW XMM5, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd5);
+                    addbyte(8);
+                    addbyte(0x66); /*PADDW XMM0, XMM5*/
+                    addbyte(0x0f);
+                    addbyte(0xfd);
+                    addbyte(0xc5);
+                    addbyte(0x66); /*PSRLW XMM0, 8*/
+                    addbyte(0x0f);
+                    addbyte(0x71);
+                    addbyte(0xd0);
+                    addbyte(8);
+                    break;
+            }
+
+            addbyte(0x66); /*PADDW XMM0, XMM4*/
+            addbyte(0x0f);
+            addbyte(0xfd);
+            addbyte(0xc4);
+
+            addbyte(0x66); /*PACKUSWB XMM0, XMM0*/
+            addbyte(0x0f);
+            addbyte(0x67);
+            addbyte(0xc0);
         }
-
-        switch (src_afunc) {
-            case AFUNC_AZERO:
-                addbyte(0x66); /*PXOR XMM0, XMM0*/
-                addbyte(0x0f);
-                addbyte(0xef);
-                addbyte(0xc0);
-                break;
-            case AFUNC_ASRC_ALPHA:
-                addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EDX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x04);
-                addbyte(0xd2);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_A_COLOR:
-                addbyte(0x66); /*PMULLW XMM0, XMM6*/
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0xc6);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_ADST_ALPHA:
-                addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EBX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x04);
-                addbyte(0xda);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_AONE:
-                break;
-            case AFUNC_AOMSRC_ALPHA:
-                addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EDX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x04);
-                addbyte(0xd3);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_AOM_COLOR:
-                addbyte(0xf3); /*MOVQ XMM5, XMM9(xmm_ff_w)*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe9);
-                addbyte(0x66); /*PSUBW XMM5, XMM6*/
-                addbyte(0x0f);
-                addbyte(0xf9);
-                addbyte(0xee);
-                addbyte(0x66); /*PMULLW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0xc5);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_AOMDST_ALPHA:
-                addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EBX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x04);
-                addbyte(0xdb);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, alookup[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-            case AFUNC_ASATURATE:
-                addbyte(0x89); /* MOV EAX, EBX */
-                addbyte(0xd8);
-                addbyte(0xd1); /* SHR EAX, 1 */
-                addbyte(0xe8);
-                addbyte(0x34); /* XOR AL, 0xFF */
-                addbyte(0xFF);
-                addbyte(0xd1); /* SHL EAX, 1 */
-                addbyte(0xe0);
-                addbyte(0x39); /* CMP EDX, EAX */
-                addbyte(0xc2);
-                addbyte(0x0f); /* CMOVB EAX, EDX */
-                addbyte(0x42);
-                addbyte(0xc2);
-                addbyte(0x66); /*PMULLW XMM0, R10(alookup)[EAX*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xd5);
-                addbyte(0x04);
-                addbyte(0xc2);
-                addbyte(0xf3); /*MOVQ XMM5, XMM0*/
-                addbyte(0x0f);
-                addbyte(0x7e);
-                addbyte(0xe8);
-                addbyte(0x66); /*PADDW XMM0, R10(alookup)[1*8]*/
-                addbyte(0x41);
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0x42);
-                addbyte(8 * 2);
-                addbyte(0x66); /*PSRLW XMM5, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd5);
-                addbyte(8);
-                addbyte(0x66); /*PADDW XMM0, XMM5*/
-                addbyte(0x0f);
-                addbyte(0xfd);
-                addbyte(0xc5);
-                addbyte(0x66); /*PSRLW XMM0, 8*/
-                addbyte(0x0f);
-                addbyte(0x71);
-                addbyte(0xd0);
-                addbyte(8);
-                break;
-        }
-
-        addbyte(0x66); /*PADDW XMM0, XMM4*/
-        addbyte(0x0f);
-        addbyte(0xfd);
-        addbyte(0xc4);
-
-        addbyte(0x66); /*PACKUSWB XMM0, XMM0*/
-        addbyte(0x0f);
-        addbyte(0x67);
-        addbyte(0xc0);
 
         addbyte(0x31); /*XOR EAX, EAX */
         addbyte(0xc0);
