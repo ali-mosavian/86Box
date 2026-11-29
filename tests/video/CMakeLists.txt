@@ -172,6 +172,24 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
+    # The Voodoo front-end of gfx3d against the renderer, which it includes.
+    find_package(Threads REQUIRED)
+    add_executable(voodoo_gfx3d_tests vid_voodoo_gfx3d_test.c ../../src/video/vid_voodoo_gfx3d.c ../../src/thread.cpp
+        gfx3d/gfx3d_test_host.c)
+    target_link_libraries(voodoo_gfx3d_tests PRIVATE Threads::Threads gfx3d)
+    target_include_directories(voodoo_gfx3d_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/cpu
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
+        target_compile_options(voodoo_gfx3d_tests PRIVATE "-msse2")
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(voodoo_gfx3d_tests PRIVATE m)
+    endif()
+    add_test(NAME Voodoo.Gfx3D COMMAND voodoo_gfx3d_tests)
+
     # The Voodoo recompiler test includes the renderer and the host's recompiler.
     add_executable(voodoo_codegen_tests vid_voodoo_codegen_test.c)
     target_include_directories(voodoo_codegen_tests PRIVATE

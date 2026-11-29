@@ -1,0 +1,767 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          3DFX Voodoo emulation: triangles drawn through the triangle
+ *          pipeline, and so on a host GPU.
+ *
+ *          The Voodoo iterates each parameter from a start value and its
+ *          X and Y gradients; the start value belongs to the pixel that
+ *          vertex A rounds to. Each vertex here takes the value that
+ *          plane has at its position, so the pipeline, interpolating
+ *          between vertices at pixel centres, draws the same planes.
+ *
+ *          The TMUs that sample become texture stages, TMU1 after TMU0,
+ *          with textures from the decoded texture cache; their combines
+ *          and the colour path become combine units.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <math.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#define HAVE_STDARG_H
+#include <86box/86box.h>
+#include "cpu.h"
+#include <86box/machine.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/timer.h>
+#include <86box/plat.h>
+#include <86box/thread.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include <86box/vid_voodoo_common.h>
+#include <86box/vid_voodoo_regs.h>
+/* shorthands of the renderer that name gfx3d fields */
+#undef alpha_func
+#undef dither
+#include <86box/vid_voodoo_texture.h>
+#include <86box/gfx3d.h>
+#include <86box/vid_voodoo_gfx3d.h>
+
+struct voodoo_gfx3d_t {
+    gfx3d_renderer_t *renderer;
+    gfx3d_memory_t    fb;
+    gfx3d_memory_t    textures[2][TEX_CACHE_MAX]; /* the texture cache entries */
+};
+
+#define COLOR_ONE (1.0 / 4096.0)       /* colour and depth iterators: 12 fraction bits */
+#define STW_ONE   (1.0 / 4294967296.0) /* S, T and W: 32 fraction bits */
+
+/* The parameters a triangle iterates. */
+enum {
+    IT_R,
+    IT_G,
+    IT_B,
+    IT_A,
+    IT_Z,
+    IT_S0,
+    IT_T0,
+    IT_W0,
+    IT_S1,
+    IT_T1,
+    IT_W1,
+    IT_W, /* for fog */
+    IT_COUNT
+};
+
+typedef struct iterator_t {
+    double start, dx, dy; /* at the origin, and per pixel */
+} iterator_t;
+
+typedef struct planes_t {
+    double     x, y; /* the centre of the pixel the start values belong to */
+    iterator_t it[IT_COUNT];
+} planes_t;
+
+static inline int32_t
+vertex_coord(int32_t v)
+{
+    return (int32_t) (int16_t) (v & 0xffff); /* 12.4 */
+}
+
+static iterator_t
+iterator(double start, double dx, double dy, double one)
+{
+    iterator_t it;
+
+    it.start = start * one;
+    it.dx    = dx * one;
+    it.dy    = dy * one;
+    return it;
+}
+
+static void
+planes_of(const voodoo_params_t *params, planes_t *p)
+{
+    const int32_t ax = vertex_coord(params->vertexAx);
+    const int32_t ay = vertex_coord(params->vertexAy);
+
+    p->x         = (double) ((ax + 7) >> 4) + 0.5;
+    p->y         = (double) ((ay + 7) >> 4) + 0.5;
+    p->it[IT_R]  = iterator((int32_t) params->startR, params->dRdX, params->dRdY, COLOR_ONE);
+    p->it[IT_G]  = iterator((int32_t) params->startG, params->dGdX, params->dGdY, COLOR_ONE);
+    p->it[IT_B]  = iterator((int32_t) params->startB, params->dBdX, params->dBdY, COLOR_ONE);
+    p->it[IT_A]  = iterator((int32_t) params->startA, params->dAdX, params->dAdY, COLOR_ONE);
+    p->it[IT_Z]  = iterator((int32_t) params->startZ, params->dZdX, params->dZdY, COLOR_ONE);
+    p->it[IT_S0] = iterator((double) params->tmu[0].startS, (double) params->tmu[0].dSdX, (double) params->tmu[0].dSdY, STW_ONE);
+    p->it[IT_T0] = iterator((double) params->tmu[0].startT, (double) params->tmu[0].dTdX, (double) params->tmu[0].dTdY, STW_ONE);
+    p->it[IT_W0] = iterator((double) params->tmu[0].startW, (double) params->tmu[0].dWdX, (double) params->tmu[0].dWdY, STW_ONE);
+    p->it[IT_S1] = iterator((double) params->tmu[1].startS, (double) params->tmu[1].dSdX, (double) params->tmu[1].dSdY, STW_ONE);
+    p->it[IT_T1] = iterator((double) params->tmu[1].startT, (double) params->tmu[1].dTdX, (double) params->tmu[1].dTdY, STW_ONE);
+    p->it[IT_W1] = iterator((double) params->tmu[1].startW, (double) params->tmu[1].dWdX, (double) params->tmu[1].dWdY, STW_ONE);
+    p->it[IT_W]  = iterator((double) params->startW, (double) params->dWdX, (double) params->dWdY, STW_ONE);
+
+    /* parameter adjust moves the start values from vertex A to that centre */
+    if (params->fbzColorPath & FBZ_PARAM_ADJUST) {
+        const double dx = (double) (8 - (ax & 0xf) + (((ax & 0xf) > 8) ? 16 : 0)) / 16.0;
+        const double dy = (double) (8 - (ay & 0xf) + (((ay & 0xf) > 8) ? 16 : 0)) / 16.0;
+
+        for (int i = 0; i < IT_COUNT; i++)
+            p->it[i].start += dx * p->it[i].dx + dy * p->it[i].dy;
+    }
+}
+
+static double
+value_at(const planes_t *p, int i, double x, double y)
+{
+    return p->it[i].start + (x - p->x) * p->it[i].dx + (y - p->y) * p->it[i].dy;
+}
+
+/* The TMUs that sample, as voodoo_half_triangle() fetches them, in stage order: TMU0 alone when it takes only its
+   texel or is the only one, TMU1 alone when TMU0 passes it on, else TMU0 then TMU1. */
+static unsigned int
+sampled_tmus(const voodoo_t *voodoo, const voodoo_params_t *params, int tmus[GFX3D_MAX_TEXTURES])
+{
+    tmus[0] = 0;
+    tmus[1] = 1;
+    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED))
+        return 0;
+    if (((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL) || !voodoo->dual_tmus)
+        return 1;
+    if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH) {
+        tmus[0] = 1;
+        return 1;
+    }
+    return 2;
+}
+
+static unsigned int
+log2_of(int v)
+{
+    unsigned int n = 0;
+
+    while ((1 << (n + 1)) <= v)
+        n++;
+    return n;
+}
+
+static gfx3d_blend_t
+source_factor(int f)
+{
+    switch (f) {
+        case AFUNC_ASRC_ALPHA:
+            return GFX3D_BLEND_SRC_ALPHA;
+        case AFUNC_A_COLOR:
+            return GFX3D_BLEND_DST_COLOR;
+        case AFUNC_ADST_ALPHA:
+            return GFX3D_BLEND_DST_ALPHA;
+        case AFUNC_AONE:
+            return GFX3D_BLEND_ONE;
+        case AFUNC_AOMSRC_ALPHA:
+            return GFX3D_BLEND_INV_SRC_ALPHA;
+        case AFUNC_AOM_COLOR:
+            return GFX3D_BLEND_INV_DST_COLOR;
+        case AFUNC_AOMDST_ALPHA:
+            return GFX3D_BLEND_INV_DST_ALPHA;
+        case AFUNC_ASATURATE:
+            return GFX3D_BLEND_SRC_ALPHA_SATURATE;
+        default:
+            return GFX3D_BLEND_ZERO;
+    }
+}
+
+static gfx3d_blend_t
+dest_factor(int f)
+{
+    switch (f) {
+        case AFUNC_ASRC_ALPHA:
+            return GFX3D_BLEND_SRC_ALPHA;
+        case AFUNC_A_COLOR:
+        case AFUNC_ACOLORBEFOREFOG:
+            return GFX3D_BLEND_SRC_COLOR;
+        case AFUNC_ADST_ALPHA:
+            return GFX3D_BLEND_DST_ALPHA;
+        case AFUNC_AONE:
+            return GFX3D_BLEND_ONE;
+        case AFUNC_AOMSRC_ALPHA:
+            return GFX3D_BLEND_INV_SRC_ALPHA;
+        case AFUNC_AOM_COLOR:
+            return GFX3D_BLEND_INV_SRC_COLOR;
+        case AFUNC_AOMDST_ALPHA:
+            return GFX3D_BLEND_INV_DST_ALPHA;
+        default:
+            return GFX3D_BLEND_ZERO;
+    }
+}
+
+static int
+y_origin_of(const voodoo_t *voodoo)
+{
+    return (voodoo->type >= VOODOO_BANSHEE) ? voodoo->y_origin_swap : (voodoo->v_disp - 1);
+}
+
+static void
+buffer_of(gfx3d_buffer_t *b, uint32_t offset, int pitch, int tiled)
+{
+    b->offset           = offset;
+    b->pitch            = (uint32_t) pitch;
+    b->layout           = tiled ? GFX3D_LAYOUT_TILES : GFX3D_LAYOUT_ROWS;
+    b->log2_tile_width  = 7; /* 128 bytes by 32 rows */
+    b->log2_tile_height = 5;
+}
+
+/* An operand of a source, or of its alpha on every channel. */
+static gfx3d_operand_t
+operand_of(gfx3d_source_t source, int alpha)
+{
+    const gfx3d_operand_t o = { .source = source, .alpha = (uint8_t) alpha };
+
+    return o;
+}
+
+/* A TMU's texel as it is, 0 * c + texel as TEXTUREMODE_LOCAL has it, so that no factor or flip changes it. */
+static gfx3d_combine_t
+texel_as_is(void)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.d.source = GFX3D_SOURCE_TEXEL;
+    return c;
+}
+
+/* A TMU's tc_mselect or tca_mselect. */
+static gfx3d_operand_t
+tmu_factor(int mselect, gfx3d_source_t other)
+{
+    switch (mselect) {
+        case TC_MSELECT_CLOCAL:
+            return operand_of(GFX3D_SOURCE_TEXEL, 0);
+        case TC_MSELECT_AOTHER:
+            return operand_of(other, 1);
+        case TC_MSELECT_ALOCAL:
+            return operand_of(GFX3D_SOURCE_TEXEL, 1);
+        case TC_MSELECT_LOD_FRAC:
+            return operand_of(GFX3D_SOURCE_LOD_FRACTION, 0);
+        default: /* zero, detail, and the reserved ones */
+            return operand_of(GFX3D_SOURCE_ZERO, 0);
+    }
+}
+
+/* A TMU's colour combine (shift 12 of textureMode) or alpha combine (shift 21). TMU1, the last, takes 0 for its
+   other and never inverts, as voodoo_tmu_fetch_and_blend() draws it. */
+static gfx3d_combine_t
+tmu_combine(uint32_t mode, int shift, int last)
+{
+    const gfx3d_source_t other = last ? GFX3D_SOURCE_ZERO : GFX3D_SOURCE_NEXT_STAGE;
+    gfx3d_combine_t      c;
+
+    /* TMU1 keeps its texel unless it subtracts it */
+    if (last && !((mode >> (shift + 1)) & 1))
+        return texel_as_is();
+    memset(&c, 0, sizeof(c));
+    if (!((mode >> shift) & 1))
+        c.a.source = other;
+    if ((mode >> (shift + 1)) & 1)
+        c.b.source = GFX3D_SOURCE_TEXEL;
+    c.c            = tmu_factor((mode >> (shift + 2)) & 7, other);
+    c.c.complement = !((mode >> (shift + 5)) & 1);
+    if ((mode >> (shift + 6)) & 1)
+        c.d.source = GFX3D_SOURCE_TEXEL;
+    else if ((mode >> (shift + 7)) & 1)
+        c.d = operand_of(GFX3D_SOURCE_TEXEL, 1);
+    c.invert = !last && ((mode >> (shift + 8)) & 1);
+    return c;
+}
+
+/* What rgb_sel and a_sel take. */
+static gfx3d_source_t
+color_other(int select)
+{
+    switch (select) {
+        case CC_LOCALSELECT_ITER_RGB:
+            return GFX3D_SOURCE_ITERATED;
+        case CC_LOCALSELECT_TEX:
+            return GFX3D_SOURCE_TEXTURE;
+        case CC_LOCALSELECT_COLOR1:
+            return GFX3D_SOURCE_COLOR1;
+        default: /* the LFB colour, which only LFB writes have */
+            return GFX3D_SOURCE_ZERO;
+    }
+}
+
+/* The colour unit, from fbzColorPath. */
+static void
+color_unit(uint32_t path, gfx3d_unit_t *u)
+{
+    static const gfx3d_source_t alpha_locals[4]  = { GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_COLOR0, GFX3D_SOURCE_DEPTH, GFX3D_SOURCE_ITERATED };
+    const gfx3d_operand_t       zero             = operand_of(GFX3D_SOURCE_ZERO, 0);
+    const gfx3d_operand_t       local            = operand_of((path & (1 << 7)) ? GFX3D_SOURCE_SELECTED : ((path & (1 << 4)) ? GFX3D_SOURCE_COLOR0 : GFX3D_SOURCE_ITERATED), 0);
+    const gfx3d_operand_t       alpha_other      = operand_of(color_other((path >> 2) & 3), 1);
+    const gfx3d_operand_t       alpha_local      = operand_of(alpha_locals[(path >> 5) & 3], 1);
+    const gfx3d_operand_t       texture_alpha    = operand_of(GFX3D_SOURCE_TEXTURE, 1);
+    const gfx3d_operand_t       rgb_factors[8]   = { zero, local, alpha_other, alpha_local, texture_alpha, operand_of(GFX3D_SOURCE_TEXTURE, 0), zero, zero };
+    const gfx3d_operand_t       alpha_factors[8] = { zero, alpha_local, alpha_other, alpha_local, texture_alpha, zero, zero, zero };
+    const int                   rgb_add          = (path >> 14) & 3;
+
+    memset(u, 0, sizeof(gfx3d_unit_t));
+    if (!((path >> 8) & 1))
+        u->rgb.a.source = color_other(path & 3);
+    if ((path >> 9) & 1)
+        u->rgb.b = local;
+    u->rgb.c            = rgb_factors[(path >> 10) & 7];
+    u->rgb.c.complement = !((path >> 13) & 1);
+    u->rgb.d            = (rgb_add == CC_ADD_CLOCAL) ? local : ((rgb_add == CC_ADD_ALOCAL) ? alpha_local : zero);
+    u->rgb.invert       = (path >> 16) & 1;
+
+    if (!((path >> 17) & 1))
+        u->alpha.a = alpha_other;
+    if ((path >> 18) & 1)
+        u->alpha.b = alpha_local;
+    u->alpha.c            = alpha_factors[(path >> 19) & 7];
+    u->alpha.c.complement = !((path >> 22) & 1);
+    if ((path >> 23) & 3)
+        u->alpha.d = alpha_local;
+    u->alpha.invert = (path >> 25) & 1;
+}
+
+/* The maps a TMU draws from: tLOD's lod_min and lod_max, whole maps. */
+static void
+lod_range(const voodoo_params_t *params, int tmu, int *lod_min, int *lod_max)
+{
+    const int low  = (params->tLOD[tmu] & 0x3f) >> 2;
+    const int high = ((params->tLOD[tmu] >> 6) & 0x3f) >> 2;
+
+    *lod_min = (low > LOD_MAX) ? LOD_MAX : low;
+    *lod_max = (high > LOD_MAX) ? LOD_MAX : ((high < *lod_min) ? *lod_min : high);
+}
+
+/* Map 0's width and height in texels: the cache entry's lod_min holds map tex_lod[lod_min]. */
+static void
+map0_size(const voodoo_params_t *params, int tmu, int lod_min, int *width, int *height)
+{
+    *width  = (params->tex_w_mask[tmu][lod_min] + 1) << params->tex_lod[tmu][lod_min];
+    *height = (params->tex_h_mask[tmu][lod_min] + 1) << params->tex_lod[tmu][lod_min];
+}
+
+/* The texture cache entry of a TMU, from map lod_min up. Entry lod holds map tex_lod[lod]: with the maps split
+   across the TMUs, a TMU holds every other map, and an entry for a map it lacks holds the next one. */
+static void
+texture_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, int tmu, gfx3d_texture_t *tex)
+{
+    const int bias   = (params->tLOD[tmu] >> 12) & 0x3f;
+    const int linear = voodoo->bilinear_enabled && (params->textureMode[tmu] & 6);
+    const int entry  = params->tex_entry[tmu];
+    int       lod_min;
+    int       lod_max;
+    int       last;
+    int       width;
+    int       height;
+    int       held;
+
+    lod_range(params, tmu, &lod_min, &lod_max);
+    held = lod_min;
+    map0_size(params, tmu, lod_min, &width, &height);
+    last = lod_max;
+    for (int lod = lod_min; lod <= lod_max; lod++)
+        if (params->tex_lod[tmu][lod] > last)
+            last = params->tex_lod[tmu][lod];
+    gfx3d_texture_reset(tex);
+    tex->format      = GFX3D_FMT_ARGB8888;
+    tex->log2_width  = (log2_of(width) > (unsigned int) lod_min) ? (log2_of(width) - (unsigned int) lod_min) : 0;
+    tex->log2_height = (log2_of(height) > (unsigned int) lod_min) ? (log2_of(height) - (unsigned int) lod_min) : 0;
+    tex->levels      = (unsigned int) (last - lod_min + 1);
+    for (int map = lod_min; map <= last; map++) {
+        for (int lod = lod_min; lod <= lod_max; lod++)
+            if (params->tex_lod[tmu][lod] == map) {
+                held = lod;
+                break;
+            }
+        /* a map this TMU lacks keeps the one before: it is never sampled */
+        tex->level_offset[map - lod_min] = texture_offset[held] * 4;
+        tex->level_pitch[map - lod_min]  = 256u >> params->tex_lod[tmu][held];
+    }
+    if (params->tLOD[tmu] & LOD_SPLIT)
+        tex->level_parity = (!!(params->tLOD[tmu] & LOD_ODD) != (lod_min & 1)) ? GFX3D_PARITY_ODD : GFX3D_PARITY_EVEN;
+    tex->wrap_s      = (params->textureMode[tmu] & TEXTUREMODE_TCLAMPS) ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
+    tex->wrap_t      = (params->textureMode[tmu] & TEXTUREMODE_TCLAMPT) ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
+    tex->mag_filter  = linear ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    tex->min_filter  = tex->mag_filter;
+    tex->weight_bits = 4;
+    tex->mip_filter  = (lod_max > lod_min) ? GFX3D_MIP_FLOOR : GFX3D_MIP_NONE;
+    tex->lod_bias    = (float) (((bias & 0x20) ? (bias - 0x40) : bias) / 4.0); /* 4.2 signed */
+    tex->memory    = &g->textures[tmu][entry];
+    tex->memory_id = voodoo->texture_cache[tmu][entry].id;
+}
+
+/* Trilinear filtering across the TMUs flips a TMU's blend at odd maps; gfx3d counts from lod_min. */
+static gfx3d_flip_t
+trilinear_flip(const voodoo_params_t *params, int tmu)
+{
+    int lod_min;
+    int lod_max;
+
+    if (!(params->textureMode[tmu] & TEXTUREMODE_TRILINEAR))
+        return GFX3D_FLIP_NEVER;
+    lod_range(params, tmu, &lod_min, &lod_max);
+    return (lod_min & 1) ? GFX3D_FLIP_EVEN : GFX3D_FLIP_ODD;
+}
+
+/* Where the fog of a pixel comes from: an iterator, scaled to 0 to 1 for 0 to 255; IT_COUNT for none. The fog
+   table is not drawn yet. */
+static int
+fog_source(const voodoo_params_t *params, double *scale)
+{
+    if (!(params->fogMode & FOG_ENABLE) || (params->fogMode & FOG_CONSTANT))
+        return IT_COUNT;
+    switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {
+        case FOG_W:
+            *scale = 1.0 / 255.0; /* W's integer part */
+            return IT_W;
+        case FOG_Z:
+            *scale = 1.0 / (256.0 * 255.0); /* bits 15 to 8 of the depth */
+            return IT_Z;
+        case FOG_ALPHA:
+            *scale = 1.0 / 255.0;
+            return IT_A;
+        default:
+            return IT_COUNT;
+    }
+}
+
+/* The fog unit, as APPLY_FOG has it: colour + (fog colour - colour) * (fog + 1) >> 8, with FOG_ADD a fog colour
+   of 0, with FOG_MULT not adding the colour back, with FOG_CONSTANT the fog colour added. */
+static void
+fog_unit(uint32_t mode, gfx3d_unit_t *u)
+{
+    const gfx3d_operand_t one = { .source = GFX3D_SOURCE_ZERO, .complement = 1 };
+
+    memset(u, 0, sizeof(gfx3d_unit_t));
+    u->alpha.a.source = GFX3D_SOURCE_COLOR;
+    u->alpha.c        = one;
+    if (mode & FOG_CONSTANT) {
+        u->rgb.a.source = GFX3D_SOURCE_FOG_COLOR;
+        u->rgb.c        = one;
+        u->rgb.d.source = GFX3D_SOURCE_COLOR;
+        return;
+    }
+    u->rgb.a.source = (mode & FOG_ADD) ? GFX3D_SOURCE_ZERO : GFX3D_SOURCE_FOG_COLOR;
+    u->rgb.c.source = GFX3D_SOURCE_FOG;
+    if (!(mode & FOG_MULT)) {
+        u->rgb.b.source = GFX3D_SOURCE_COLOR;
+        u->rgb.d.source = GFX3D_SOURCE_COLOR;
+    }
+}
+
+/* The texture stages and their units, and the colour unit. */
+static void
+combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, gfx3d_state_t *st)
+{
+    gfx3d_combiner_t *c = &st->combiner;
+    int               tmus[GFX3D_MAX_TEXTURES];
+
+    st->combine  = 1;
+    c->product   = GFX3D_PRODUCT_SHIFT;
+    c->color0    = params->color0;
+    c->color1    = params->color1;
+    st->textures = sampled_tmus(voodoo, params, tmus);
+    color_unit(params->fbzColorPath, &c->color);
+    fog_unit(params->fogMode, &c->fog);
+    for (unsigned int i = 0; i < st->textures; i++) {
+        texture_of(g, voodoo, params, tmus[i], &st->texture[i]);
+        st->perspective = st->perspective || (params->textureMode[tmus[i]] & TEXTUREMODE_TPERSP_ST);
+    }
+    if (st->textures < 2) {
+        /* a TMU that samples alone passes its texel on as it is */
+        c->stage[0].rgb   = texel_as_is();
+        c->stage[0].alpha = texel_as_is();
+        return;
+    }
+    for (int tmu = 0; tmu < 2; tmu++) {
+        c->stage[tmu].rgb   = tmu_combine(params->textureMode[tmu], 12, tmu == 1);
+        c->stage[tmu].alpha = tmu_combine(params->textureMode[tmu], 21, tmu == 1);
+        c->stage[tmu].flip  = trilinear_flip(params, tmu);
+    }
+}
+
+static void
+state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, gfx3d_state_t *st)
+{
+    const uint32_t fbz      = params->fbzMode;
+    const int      y_origin = y_origin_of(voodoo);
+    const int      width    = params->col_tiled ? ((params->row_width >> 12) * 64) : (params->row_width / 2);
+
+    gfx3d_state_reset(st);
+    /* as voodoo_half_triangle() addresses them: a linear aux buffer takes the colour buffer's pitch */
+    buffer_of(&st->color_buffer, params->draw_offset, params->row_width, params->col_tiled);
+    buffer_of(&st->depth_buffer, params->aux_offset, params->aux_tiled ? params->aux_row_width : params->row_width, params->aux_tiled);
+    st->color_format     = GFX3D_FMT_RGB565;
+    st->color_write_mask = (fbz & FBZ_RGB_WMASK) ? 0xffff : 0;
+    if (fbz & FBZ_CLIP) {
+        st->clip_left   = params->clipLeft;
+        st->clip_right  = params->clipRight;
+        st->clip_top    = params->clipLowY;
+        st->clip_bottom = params->clipHighY;
+    } else {
+        st->clip_right  = width;
+        st->clip_bottom = voodoo->v_disp;
+    }
+    if (fbz & FBZ_Y_ORIGIN) {
+        const int top = st->clip_top;
+
+        st->clip_top    = y_origin + 1 - st->clip_bottom;
+        st->clip_bottom = y_origin + 1 - top;
+    }
+
+    st->depth_test  = (fbz & FBZ_DEPTH_ENABLE) != 0;
+    st->depth_write = (fbz & FBZ_DEPTH_WMASK) != 0;
+    st->depth_func  = (gfx3d_compare_t) ((fbz >> 5) & 7);
+    st->depth_bits  = 16;
+    st->dither      = (fbz & FBZ_DITHER) != 0;
+
+    st->gouraud = 1;
+    combiner_of(g, voodoo, params, st);
+
+    st->alpha_test = params->alphaMode & 1;
+    st->alpha_func = (gfx3d_compare_t) ((params->alphaMode >> 1) & 7);
+    st->alpha_ref  = (int) (params->alphaMode >> 24);
+    st->blend      = (params->alphaMode >> 4) & 1;
+    st->blend_src  = source_factor((params->alphaMode >> 8) & 0xf);
+    st->blend_dst  = dest_factor((params->alphaMode >> 12) & 0xf);
+    {
+        double scale;
+
+        st->fog       = (params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT);
+        st->fog_color = ((uint32_t) params->fogColor.r << 16) | ((uint32_t) params->fogColor.g << 8) | params->fogColor.b;
+    }
+}
+
+/* How a stage's coordinates come from its TMU's S, T and W. */
+typedef struct stage_setup_t {
+    int    s;           /* IT_S0 or IT_S1, with T and W after it */
+    int    perspective; /* S and T divide by W */
+    double s_scale;     /* the texels of map 0 that an S of 1 is, over the width of the lowest map */
+    double t_scale;
+} stage_setup_t;
+
+/* What every vertex of a triangle takes the same way. */
+typedef struct vertex_setup_t {
+    planes_t      planes;
+    unsigned int  stages;
+    stage_setup_t stage[GFX3D_MAX_TEXTURES];
+    double        z_bias;
+    int           flip;   /* rows count up from y_origin */
+    double        y_flip; /* y_origin + 1 */
+    int           fog;    /* its iterator, IT_COUNT for none */
+    double        fog_scale;
+} vertex_setup_t;
+
+static void
+vertex_setup_of(const voodoo_t *voodoo, const voodoo_params_t *params, vertex_setup_t *vs)
+{
+    int tmus[GFX3D_MAX_TEXTURES];
+
+    planes_of(params, &vs->planes);
+    vs->stages = sampled_tmus(voodoo, params, tmus);
+    for (unsigned int i = 0; i < vs->stages; i++) {
+        const int      tmu   = tmus[i];
+        stage_setup_t *stage = &vs->stage[i];
+        int            lod_min;
+        int            lod_max;
+        int            width;
+        int            height;
+
+        lod_range(params, tmu, &lod_min, &lod_max);
+        stage->s           = tmu ? IT_S1 : IT_S0;
+        stage->perspective = (params->textureMode[tmu] & TEXTUREMODE_TPERSP_ST) != 0;
+        map0_size(params, tmu, lod_min, &width, &height);
+        stage->s_scale = 1.0 / (double) width;
+        stage->t_scale = 1.0 / (double) height;
+    }
+    vs->z_bias = (params->fbzMode & FBZ_DEPTH_BIAS) ? (double) (int16_t) params->zaColor : 0.0;
+    vs->flip   = (params->fbzMode & FBZ_Y_ORIGIN) != 0;
+    vs->y_flip = (double) y_origin_of(voodoo) + 1.0;
+    vs->fog    = fog_source(params, &vs->fog_scale);
+}
+
+/* A stage's coordinates at x, y: divided by W, which they then carry, or as they are with a W of 1. */
+static void
+coord_of(const planes_t *p, const stage_setup_t *stage, double x, double y, gfx3d_coord_t *c)
+{
+    const double w = stage->perspective ? value_at(p, stage->s + 2, x, y) : 1.0;
+    const double q = (w != 0.0) ? (1.0 / w) : 1.0;
+
+    c->w = (float) w;
+    c->s = (float) (value_at(p, stage->s, x, y) * q * stage->s_scale);
+    c->t = (float) (value_at(p, stage->s + 1, x, y) * q * stage->t_scale);
+}
+
+static void
+vertex_of(const vertex_setup_t *vs, int32_t vx, int32_t vy, gfx3d_vertex_t *v)
+{
+    const planes_t *p = &vs->planes;
+    const double    x = (double) vertex_coord(vx) / 16.0;
+    const double    y = (double) vertex_coord(vy) / 16.0;
+
+    memset(v, 0, sizeof(gfx3d_vertex_t));
+    v->x      = (float) x;
+    v->y      = (float) (vs->flip ? (vs->y_flip - y) : y);
+    v->attr.r = (float) value_at(p, IT_R, x, y);
+    v->attr.g = (float) value_at(p, IT_G, x, y);
+    v->attr.b = (float) value_at(p, IT_B, x, y);
+    v->attr.a = (float) value_at(p, IT_A, x, y);
+    v->attr.z = (float) ((value_at(p, IT_Z, x, y) + vs->z_bias) / 65535.0);
+    if (vs->fog != IT_COUNT)
+        v->attr.fog = (float) (value_at(p, vs->fog, x, y) * vs->fog_scale);
+    for (unsigned int i = 0; i < vs->stages; i++)
+        coord_of(p, &vs->stage[i], x, y, &v->attr.tex[i]);
+}
+
+void
+voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    gfx3d_state_t  st;
+    vertex_setup_t vs;
+    gfx3d_vertex_t v[3];
+
+    state_of(g, voodoo, params, &st);
+    vertex_setup_of(voodoo, params, &vs);
+    vertex_of(&vs, params->vertexAx, params->vertexAy, &v[0]);
+    vertex_of(&vs, params->vertexBx, params->vertexBy, &v[1]);
+    vertex_of(&vs, params->vertexCx, params->vertexCy, &v[2]);
+    gfx3d_draw(g->renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+}
+
+/* Fills a rectangle of 16-bit pixels, through the renderer when it takes the fill. */
+static void
+fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, int bottom, uint32_t value)
+{
+    gfx3d_fill_t f;
+
+    memset(&f, 0, sizeof(f));
+    f.buffer = *b;
+    f.bytes  = 2;
+    f.left   = left;
+    f.top    = top;
+    f.right  = right;
+    f.bottom = bottom;
+    f.value  = value;
+    if (gfx3d_fill(g->renderer, &f))
+        return;
+    gfx3d_synchronize(g->renderer);
+    gfx3d_fill_memory(&g->fb, &f);
+    gfx3d_cpu_written(g->renderer, 0, g->fb.size);
+}
+
+/* As voodoo_fastfill() addresses the buffers: by the layout in force, not the triangle's. */
+void
+voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params)
+{
+    const uint32_t fbz    = params->fbzMode;
+    int            low_y  = params->clipLowY;
+    int            high_y = params->clipHighY;
+    gfx3d_buffer_t b;
+
+    if (fbz & FBZ_Y_ORIGIN) {
+        low_y  = y_origin_of(voodoo) + 1 - params->clipHighY;
+        high_y = y_origin_of(voodoo) + 1 - params->clipLowY;
+    }
+    if (fbz & FBZ_RGB_WMASK) {
+        const uint32_t r  = (params->color1 >> 19) & 0x1f;
+        const uint32_t g6 = (params->color1 >> 10) & 0x3f;
+        const uint32_t b5 = (params->color1 >> 3) & 0x1f;
+
+        buffer_of(&b, params->draw_offset, voodoo->row_width, voodoo->col_tiled);
+        fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, (r << 11) | (g6 << 5) | b5);
+    }
+    if (fbz & FBZ_DEPTH_WMASK) {
+        buffer_of(&b, params->aux_offset, voodoo->aux_row_width, voodoo->aux_tiled);
+        fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, params->zaColor & 0xffff);
+    }
+}
+
+void
+voodoo_gfx3d_synchronize_buffer(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
+{
+    const uint32_t rows = voodoo->col_tiled ? (uint32_t) ((voodoo->v_disp + 31) >> 5) : (uint32_t) voodoo->v_disp;
+
+    gfx3d_synchronize_range(g->renderer, offset, rows * (uint32_t) voodoo->row_width);
+}
+
+voodoo_gfx3d_t *
+voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend)
+{
+    voodoo_gfx3d_t *g = (voodoo_gfx3d_t *) calloc(1, sizeof(voodoo_gfx3d_t));
+
+    if (!g)
+        return NULL;
+    g->fb.base = voodoo->fb_mem;
+    g->fb.size = voodoo->fb_mask + 1;
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int c = 0; c < TEX_CACHE_MAX; c++) {
+            g->textures[tmu][c].base = (uint8_t *) voodoo->texture_cache[tmu][c].data;
+            g->textures[tmu][c].size = voodoo->texture_cache[tmu][c].data ? (texture_offset[LOD_MAX + 2] * 4) : 0;
+        }
+    g->renderer = gfx3d_renderer_create(&g->fb, gfx3d_backend_named(backend));
+    if (!g->renderer) {
+        free(g);
+        return NULL;
+    }
+    return g;
+}
+
+void
+voodoo_gfx3d_close(voodoo_gfx3d_t *g)
+{
+    if (!g)
+        return;
+    gfx3d_renderer_close(g->renderer);
+    free(g);
+}
+
+const char *
+voodoo_gfx3d_backend(const voodoo_gfx3d_t *g)
+{
+    return (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_VULKAN) ? "vulkan" : "software";
+}
+
+struct gfx3d_renderer_t *
+voodoo_gfx3d_renderer(voodoo_gfx3d_t *g)
+{
+    return g->renderer;
+}
+
+void
+voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g)
+{
+    gfx3d_synchronize(g->renderer);
+}
+
+void
+voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
+{
+    gfx3d_cpu_written(g->renderer, offset, size);
+}
