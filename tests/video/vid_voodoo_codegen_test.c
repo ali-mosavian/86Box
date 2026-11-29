@@ -331,6 +331,24 @@ test_dither_matches_interpreter(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
 }
 
+/* With texturing off the interpreter keeps the texture alpha at 0. The x86-64 recompiler still
+   ran the texture fetch and took the alpha from what the S and T computation left in a register. */
+static void
+test_untextured_texture_alpha_is_zero(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzColorPath  = CC_LOCALSELECT_ITER_RGB | (1 << 2); /*cc_aselect: texture alpha*/
+    params.fbzMode       = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    params.tmu[0].startS = -(1LL << 40);
+    params.tmu[1].startS = -(1LL << 40);
+    for (int persp = 0; persp < 2; persp++) {
+        params.textureMode[0] = persp;
+        CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    }
+}
+
 /* Texture combine selects 6 and 7 are reserved; the interpreter takes a zero factor for them.
    The x86-64 recompiler emitted no factor and blended with what the texel fetch left in the
    register, part of a host address. */
@@ -384,6 +402,7 @@ main(void)
     test_colour_factor_aother_is_a_other(voodoo);
     test_dither_matches_interpreter(voodoo);
     test_reserved_texture_factor_is_zero(voodoo);
+    test_untextured_texture_alpha_is_zero(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

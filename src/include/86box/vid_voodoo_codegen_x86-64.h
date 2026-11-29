@@ -1186,7 +1186,14 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
     /*EDI = state, ESI = params*/
 
-    if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
+    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED)) {
+        /*No texture: the colour combine may still read the texture colour and alpha, which the interpreter keeps at 0.
+          state->tex_a is 0 from the triangle setup.*/
+        addbyte(0x66); /*PXOR XMM0, XMM0*/
+        addbyte(0x0f);
+        addbyte(0xef);
+        addbyte(0xc0);
+    } else if ((params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL || !voodoo->dual_tmus) {
         /*TMU0 only sampling local colour or only one TMU, only sample TMU0*/
         block_pos = codegen_texture_fetch(code_block, voodoo, params, state, block_pos, 0);
 
@@ -1881,13 +1888,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addbyte(0x0f);
         addbyte(0x7e);
         addbyte(0xc1);
-    }
-    if (!(params->fbzColorPath & FBZCP_TEXTURE_ENABLED)) {
-        /*No texture: the colour combine may still read the texture colour, which the interpreter keeps at 0*/
-        addbyte(0x66); /*PXOR XMM0, XMM0*/
-        addbyte(0x0f);
-        addbyte(0xef);
-        addbyte(0xc0);
     }
     if (cc_mselect == CC_MSELECT_TEXRGB) {
         addbyte(0xf3); /*MOVD XMM4, XMM0*/
