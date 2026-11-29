@@ -334,6 +334,18 @@ add_library(gfx3d OBJECT
     gfx3d/gfx3d_texture.c
 )
 
+# The Vulkan backend needs the headers only: the loader is opened at run time, so the
+# emulator runs unchanged on hosts without it.
+find_path(GFX3D_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIR})
+if(GFX3D_VULKAN_INCLUDE_DIR)
+    target_sources(gfx3d PRIVATE gfx3d/gfx3d_vk.c gfx3d/gfx3d_vulkan.c)
+    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_VULKAN)
+    target_include_directories(gfx3d PRIVATE ${GFX3D_VULKAN_INCLUDE_DIR})
+    message(STATUS "gfx3d: Vulkan backend enabled (${GFX3D_VULKAN_INCLUDE_DIR})")
+else()
+    message(STATUS "gfx3d: Vulkan headers not found, no Vulkan backend")
+endif()
+
 # 3Dfx Voodoo
 add_library(voodoo OBJECT
     vid_voodoo.c

@@ -142,6 +142,31 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME Gfx3D COMMAND gfx3d_tests)
 
+    if(GFX3D_VULKAN_INCLUDE_DIR)
+        add_executable(gfx3d_vulkan_tests
+            gfx3d_vulkan_test.c
+            ../../src/video/gfx3d/gfx3d_format.c
+            ../../src/video/gfx3d/gfx3d_raster.c
+            ../../src/video/gfx3d/gfx3d_renderer.c
+            ../../src/video/gfx3d/gfx3d_software.c
+            ../../src/video/gfx3d/gfx3d_state.c
+            ../../src/video/gfx3d/gfx3d_texture.c
+            ../../src/video/gfx3d/gfx3d_vk.c
+            ../../src/video/gfx3d/gfx3d_vulkan.c
+            $<IF:$<BOOL:${WIN32}>,../../src/qt/win_dynld.c,../../src/unix/unix_dynld.c>
+        )
+        target_compile_definitions(gfx3d_vulkan_tests PRIVATE USE_GFX3D_VULKAN)
+        target_include_directories(gfx3d_vulkan_tests PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/include
+            ${PROJECT_BINARY_DIR}/src/include
+            ${GFX3D_VULKAN_INCLUDE_DIR}
+        )
+        if(NOT MSVC)
+            target_link_libraries(gfx3d_vulkan_tests PRIVATE m ${CMAKE_DL_LIBS})
+        endif()
+        add_test(NAME Gfx3D.Vulkan COMMAND gfx3d_vulkan_tests)
+    endif()
+
     # The Voodoo LOD test includes the renderer it tests.
     add_executable(voodoo_lod_log2_tests vid_voodoo_lod_log2_test.c)
     target_include_directories(voodoo_lod_log2_tests PRIVATE

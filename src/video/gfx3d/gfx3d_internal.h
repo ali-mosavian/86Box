@@ -37,6 +37,13 @@ typedef struct gfx3d_backend_ops_t {
 } gfx3d_backend_ops_t;
 
 extern const gfx3d_backend_ops_t gfx3d_software_ops;
+/* A backend's operations, or NULL when the build lacks it. */
+#ifdef USE_GFX3D_VULKAN
+extern const gfx3d_backend_ops_t gfx3d_vulkan_ops;
+#    define GFX3D_VULKAN_OPS (&gfx3d_vulkan_ops)
+#else
+#    define GFX3D_VULKAN_OPS NULL
+#endif
 
 /* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
 extern const uint8_t gfx3d_bayer4[4][4];
