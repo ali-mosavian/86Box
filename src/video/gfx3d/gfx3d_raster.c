@@ -331,7 +331,7 @@ static void
 write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
 {
     const unsigned int cbpp  = gfx3d_bytes_per_pixel(st->color_format);
-    const uint32_t     caddr = st->color_offset + (uint32_t) y * st->color_pitch + (uint32_t) x * cbpp;
+    const uint32_t     caddr = gfx3d_address(&st->color_buffer, x, y, cbpp);
     const int          dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
     const uint32_t     src_a = color >> 24;
     uint32_t           dst   = 0;
@@ -369,7 +369,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         attr_step(&p, dx, (float) (xs - x0));
 
     for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
-        const uint32_t      zaddr       = st->depth_offset + (uint32_t) y * st->depth_pitch + (uint32_t) x * zbytes;
+        const uint32_t      zaddr       = gfx3d_address(&st->depth_buffer, x, y, zbytes);
         const float         zc          = (p.z < 0.0f) ? 0.0f : ((p.z > 1.0f) ? 1.0f : p.z);
         const uint32_t      z           = (uint32_t) ((double) zc * zmax);
         const gfx3d_attr_t *c           = st->gouraud ? &p : start;
@@ -549,6 +549,8 @@ void
 gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
 {
     for (int y = fill->top; y < fill->bottom; y++)
-        fill_run(mem, fill->offset + (uint64_t) y * fill->pitch + (uint64_t) fill->left * fill->bytes, fill->bytes, fill->right - fill->left,
-                 fill->value);
+        for (int x = fill->left, n; x < fill->right; x += n) {
+            n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
+            fill_run(mem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);
+        }
 }

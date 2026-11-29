@@ -140,6 +140,43 @@ typedef uint32_t (*gfx3d_texel_layout_t)(uint32_t u, uint32_t v, unsigned int lo
 
 #define GFX3D_MAX_LEVELS 12
 
+/* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
+   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart. A tile row holds whole
+   pixels. */
+typedef struct gfx3d_buffer_t {
+    uint32_t     offset; /* bytes of pixel (0, 0) */
+    uint32_t     pitch;  /* bytes */
+    int          tiled;
+    unsigned int log2_tile_width;
+    unsigned int log2_tile_height;
+} gfx3d_buffer_t;
+
+/* Byte address of pixel (x, y), bytes wide, of a buffer. */
+static inline uint32_t
+gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    const uint32_t in_row = (uint32_t) x * bytes;
+    const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
+
+    if (!b->tiled)
+        return b->offset + (uint32_t) y * b->pitch + in_row;
+    return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
+        + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height)) + (in_row & ((1u << b->log2_tile_width) - 1));
+}
+
+/* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap. */
+static inline int
+gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
+{
+    const uint32_t in_row = (uint32_t) x * bytes;
+    int            n;
+
+    if (!b->tiled)
+        return x_end - x;
+    n = (int) ((((in_row >> b->log2_tile_width) + 1) << b->log2_tile_width) - in_row) / (int) bytes;
+    return (n < (x_end - x)) ? n : (x_end - x);
+}
+
 typedef struct gfx3d_texture_t {
     gfx3d_format_t       format;
     unsigned int         log2_width;
@@ -176,8 +213,7 @@ typedef struct gfx3d_texture_t {
 
 typedef struct gfx3d_state_t {
     /* destination */
-    uint32_t       color_offset;
-    uint32_t       color_pitch; /* bytes */
+    gfx3d_buffer_t color_buffer;
     gfx3d_format_t color_format;
     uint32_t       color_write_mask;        /* in the destination format */
     int            clip_left, clip_top;     /* inclusive */
@@ -187,9 +223,8 @@ typedef struct gfx3d_state_t {
     int             depth_test;
     int             depth_write;
     gfx3d_compare_t depth_func;
-    uint32_t        depth_offset;
-    uint32_t        depth_pitch; /* bytes */
-    unsigned int    depth_bits;  /* 16, 24 (in 32-bit words) or 32 */
+    gfx3d_buffer_t  depth_buffer;
+    unsigned int    depth_bits; /* 16, 24 (in 32-bit words) or 32 */
 
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */
@@ -237,8 +272,7 @@ typedef struct gfx3d_vertex_t {
 
 /* A rectangle of pixels in video memory that all become one value. */
 typedef struct gfx3d_fill_t {
-    uint32_t     offset;                   /* bytes of pixel (0, 0) */
-    uint32_t     pitch;                    /* bytes per row */
+    gfx3d_buffer_t buffer;
     unsigned int bytes;                    /* per pixel */
     int          left, top, right, bottom; /* pixels; right and bottom exclusive */
     uint32_t     value;                    /* the pixel as video memory holds it */

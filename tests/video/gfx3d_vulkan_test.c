@@ -77,12 +77,22 @@ static void
 target(gfx3d_state_t *st, gfx3d_format_t format)
 {
     gfx3d_state_reset(st);
-    st->color_format = format;
-    st->color_pitch  = WIDTH * gfx3d_bytes_per_pixel(format);
-    st->clip_right   = WIDTH;
-    st->clip_bottom  = HEIGHT;
-    st->depth_offset = DEPTH;
-    st->depth_pitch  = WIDTH * 2;
+    st->color_format        = format;
+    st->color_buffer.pitch  = WIDTH * gfx3d_bytes_per_pixel(format);
+    st->clip_right          = WIDTH;
+    st->clip_bottom         = HEIGHT;
+    st->depth_buffer.offset = DEPTH;
+    st->depth_buffer.pitch  = WIDTH * 2;
+}
+
+/* Tiles of 128 bytes by 32 rows, as the Voodoo 3 keeps them. */
+static void
+tile(gfx3d_buffer_t *b, unsigned int bytes)
+{
+    b->tiled            = 1;
+    b->log2_tile_width  = 7;
+    b->log2_tile_height = 5;
+    b->pitch            = ((WIDTH * bytes + 127) / 128) * 128 * 32;
 }
 
 /* A square texture whose levels follow one another from at. */
@@ -119,32 +129,44 @@ load(const uint8_t *p, unsigned int bytes)
    precision. The GPU interpolates in single precision where the software pipeline sets up its planes in double, so
    values right on a step may round the other way. */
 static int
-differences(gfx3d_format_t format, int steps)
+differences(const gfx3d_state_t *st, int steps)
 {
-    const unsigned int bpp     = gfx3d_bytes_per_pixel(format);
+    const gfx3d_format_t format  = st->color_format;
+    const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
     const int          bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
                                    8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
     int                count   = 0;
 
-    for (uint32_t at = 0; at < (uint32_t) (WIDTH * HEIGHT * 2); at += 2) {
-        const int d = (int) load(gpu_vram + DEPTH + at, 2) - (int) load(cpu_vram + DEPTH + at, 2);
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++) {
+            const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, 2);
+            const uint32_t ca  = gfx3d_address(&st->color_buffer, x, y, bpp);
+            const int      d   = (int) load(gpu_vram + za, 2) - (int) load(cpu_vram + za, 2);
+            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + ca, bpp), NULL);
+            const uint32_t c   = gfx3d_unpack_color(format, load(cpu_vram + ca, bpp), NULL);
+            int            off = (d > 1) || (d < -1);
 
-        count += (d > 1) || (d < -1);
-    }
-    for (uint32_t at = 0; at < (uint32_t) (WIDTH * HEIGHT * bpp); at += bpp) {
-        const uint32_t g = gfx3d_unpack_color(format, load(gpu_vram + at, bpp), NULL);
-        const uint32_t c = gfx3d_unpack_color(format, load(cpu_vram + at, bpp), NULL);
+            for (unsigned int i = 0; i < 4; i++) {
+                const int e = (int) (((g >> (8 * i)) & 0xff) >> bits[i]) - (int) (((c >> (8 * i)) & 0xff) >> bits[i]);
 
-        for (unsigned int i = 0; i < 4; i++) {
-            const int d = (int) (((g >> (8 * i)) & 0xff) >> bits[i]) - (int) (((c >> (8 * i)) & 0xff) >> bits[i]);
-
-            if ((d > steps) || (d < -steps)) {
-                count++;
-                break;
+                off = off || (e > steps) || (e < -steps);
             }
+            count += off;
         }
-    }
     return count;
+}
+
+/* Changes the top byte of 16 pixels of row y of a buffer, as the CPU would. */
+static void
+cpu_write(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, int y)
+{
+    for (int x = 66; x < 82; x++) {
+        const uint32_t at = gfx3d_address(b, x, y, bytes) + bytes - 1;
+
+        gpu_vram[at] ^= 0x5a;
+        cpu_vram[at] ^= 0x5a;
+        gfx3d_cpu_written(gpu, at, 1);
+    }
 }
 
 /* Changes the texels a state draws with, as the CPU or the chip would between draws. */
@@ -174,7 +196,7 @@ touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
     gfx3d_cpu_written(gpu, at, 64);
 }
 
-/* Draws the same random triangles both ways over a few synchronizes, the CPU writing between them and the texels
+/* Draws the same random triangles both ways over a few synchronizes, the CPU writing before each and the texels
    changing within them. Draws alternate between st and other. */
 static void
 check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t *other, int steps)
@@ -182,6 +204,10 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
     int diff;
 
     for (int round = 0; round < 3; round++) {
+        /* CPU writes, after the last round's synchronize, which the copies must pick up: past the first tile and
+           band, where draws read */
+        cpu_write(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), 40 + round);
+        cpu_write(gpu, &st->depth_buffer, 2, 40 + round);
         for (int i = 0; i < 24; i++) {
             const gfx3d_vertex_t a = random_vertex();
             const gfx3d_vertex_t b = random_vertex();
@@ -194,12 +220,8 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
             gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
         }
         gfx3d_synchronize(gpu);
-        /* a CPU write between rounds, which the copies must pick up */
-        gpu_vram[round * 64 + 1] ^= 0x5a;
-        cpu_vram[round * 64 + 1] ^= 0x5a;
-        gfx3d_cpu_written(gpu, round * 64 + 1, 1);
     }
-    diff = differences(st->color_format, steps);
+    diff = differences(st, steps);
     if (diff > OUTLIERS) {
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
@@ -289,6 +311,15 @@ main(void)
 
         reset_memory();
         target(&st, format);
+        tile(&st.color_buffer, gfx3d_bytes_per_pixel(format));
+        tile(&st.depth_buffer, 2);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        check(gpu, "tiled", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
         check(gpu, "texture nearest", &st, NULL, 1);
 
@@ -372,8 +403,8 @@ main(void)
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
         target(&other, GFX3D_FMT_RGB565);
-        other.color_offset = TEXELS;
-        other.color_pitch  = 64;
+        other.color_buffer.offset = TEXELS;
+        other.color_buffer.pitch  = 64;
         other.clip_right   = 32;
         other.clip_bottom  = 32;
         check(gpu, "texture drawn into", &st, &other, 1);

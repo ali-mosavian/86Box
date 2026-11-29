@@ -45,11 +45,11 @@ static void
 state_rgb565(gfx3d_state_t *st)
 {
     gfx3d_state_reset(st);
-    st->color_pitch  = PITCH;
-    st->clip_right   = WIDTH;
-    st->clip_bottom  = HEIGHT;
-    st->depth_offset = PITCH * HEIGHT;
-    st->depth_pitch  = PITCH;
+    st->color_buffer.pitch  = PITCH;
+    st->clip_right          = WIDTH;
+    st->clip_bottom         = HEIGHT;
+    st->depth_buffer.offset = PITCH * HEIGHT;
+    st->depth_buffer.pitch  = PITCH;
 }
 
 static gfx3d_vertex_t
@@ -144,7 +144,7 @@ test_rgb565_round_trip(void)
 static void
 test_fill(void)
 {
-    const gfx3d_fill_t fill = { .offset = 0, .pitch = PITCH, .bytes = 2, .left = 3, .top = 1, .right = 5, .bottom = 3, .value = 0x1234 };
+    const gfx3d_fill_t fill = { .buffer = { .pitch = PITCH }, .bytes = 2, .left = 3, .top = 1, .right = 5, .bottom = 3, .value = 0x1234 };
 
     memset(vram, 0, sizeof(vram));
     gfx3d_fill_memory(&mem, &fill);
@@ -153,13 +153,39 @@ test_fill(void)
 }
 
 /* A backend this build lacks falls back to software, which draws what the software pipeline draws. */
+/* Tiles of 128 bytes by 32 rows, two to a band: pixels go to their tiles, and a fill to the pixels in them. */
+static void
+test_tiled_buffer(void)
+{
+    static uint8_t       tiled[3 * 8192];
+    const gfx3d_memory_t tmem  = { tiled, sizeof(tiled) };
+    const gfx3d_buffer_t b     = { .offset = 16, .pitch = 8192, .tiled = 1, .log2_tile_width = 7, .log2_tile_height = 5 };
+    const gfx3d_fill_t   fill  = { .buffer = b, .bytes = 2, .left = 60, .top = 30, .right = 70, .bottom = 34, .value = 0x5a5a };
+    int                  count = 0;
+
+    CHECK(gfx3d_address(&b, 0, 1, 2) == (16 + 128));
+    CHECK(gfx3d_address(&b, 64, 0, 2) == (16 + 4096));
+    CHECK(gfx3d_address(&b, 70, 33, 2) == (16 + 8192 + 128 + 4096 + 12));
+    CHECK(gfx3d_run(&b, 60, 100, 2) == 4);
+    CHECK(gfx3d_run(&b, 64, 70, 2) == 6);
+
+    memset(tiled, 0, sizeof(tiled));
+    gfx3d_fill_memory(&tmem, &fill);
+    for (int y = fill.top; y < fill.bottom; y++)
+        for (int x = fill.left; x < fill.right; x++)
+            CHECK(tiled[gfx3d_address(&b, x, y, 2)] == 0x5a);
+    for (size_t i = 0; i < sizeof(tiled); i++)
+        count += tiled[i] == 0x5a;
+    CHECK(count == (2 * 10 * 4));
+}
+
 /* A fill past the end of the memory writes nothing beyond it. */
 static void
 test_fill_stays_in_memory(void)
 {
     static uint8_t       backing[80];
     const gfx3d_memory_t small = { backing, 64 };
-    const gfx3d_fill_t   fill  = { .offset = 0, .pitch = 16, .bytes = 2, .left = 0, .top = 3, .right = 8, .bottom = 5, .value = 0xabcd };
+    const gfx3d_fill_t   fill  = { .buffer = { .pitch = 16 }, .bytes = 2, .left = 0, .top = 3, .right = 8, .bottom = 5, .value = 0xabcd };
 
     memset(backing, 0, sizeof(backing));
     gfx3d_fill_memory(&small, &fill);
@@ -238,6 +264,7 @@ main(void)
     test_rgb565_round_trip();
     test_fill();
     test_fill_stays_in_memory();
+    test_tiled_buffer();
     test_renderer_falls_back_to_software();
     test_atlas_packs_and_merges();
 

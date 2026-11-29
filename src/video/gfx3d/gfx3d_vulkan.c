@@ -109,7 +109,7 @@ typedef struct span_t {
 typedef struct surface_t {
     int              in_use;
     int              is_depth;
-    uint32_t         offset, pitch;
+    gfx3d_buffer_t   buffer;
     unsigned int     bytes;  /* per pixel */
     gfx3d_format_t   format; /* colour */
     unsigned int     bits;   /* depth */
@@ -272,23 +272,28 @@ span_overlaps(const span_t *a, const span_t *b)
     return (a->begin < b->end) && (b->begin < a->end);
 }
 
-/* Bytes the rows of a rectangle cover in a buffer of that layout. */
+/* Bytes the rows of a rectangle cover in a buffer: for a tiled one, the bands of tiles they cross. */
 static span_t
-span_of(uint32_t offset, uint32_t pitch, unsigned int bytes, const rect_t *r)
+span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
 {
     span_t s = { 0, 0 };
 
     if (rect_empty(r))
         return s;
-    s.begin = offset + (uint64_t) r->top * pitch + (uint64_t) r->left * bytes;
-    s.end   = offset + (uint64_t) (r->bottom - 1) * pitch + (uint64_t) r->right * bytes;
+    if (b->tiled) {
+        s.begin = b->offset + ((uint64_t) r->top >> b->log2_tile_height) * b->pitch;
+        s.end   = b->offset + (((uint64_t) (r->bottom - 1) >> b->log2_tile_height) + 1) * b->pitch;
+        return s;
+    }
+    s.begin = b->offset + (uint64_t) r->top * b->pitch + (uint64_t) r->left * bytes;
+    s.end   = b->offset + (uint64_t) (r->bottom - 1) * b->pitch + (uint64_t) r->right * bytes;
     return s;
 }
 
 static span_t
 surface_span(const surface_t *s, const rect_t *r)
 {
-    return span_of(s->offset, s->pitch, s->bytes, r);
+    return span_of(&s->buffer, s->bytes, r);
 }
 
 static int
@@ -576,31 +581,42 @@ surface_aspect(const surface_t *s)
 
 /* ---- GPU copies of video memory ---- */
 
-/* Calls row(v, s, y, bytes, count, priv) for each row of r with the part of it inside the memory. */
-typedef void (*row_t)(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv);
+/* Calls run(v, s, x, y, bytes, count, priv) for each run of r's pixels that lie together in memory, with the part of
+   it inside the memory. */
+typedef void (*run_t)(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv);
 
 static void
-for_each_row(vulkan_t *v, surface_t *s, const rect_t *r, row_t row, void *priv)
+for_each_run(vulkan_t *v, surface_t *s, const rect_t *r, run_t run, void *priv)
 {
-    for (int y = r->top; y < r->bottom; y++) {
-        const uint64_t begin = s->offset + (uint64_t) y * s->pitch + (uint64_t) r->left * s->bytes;
-        uint64_t       end   = begin + (uint64_t) (r->right - r->left) * s->bytes;
+    for (int y = r->top; y < r->bottom; y++)
+        for (int x = r->left, n; x < r->right; x += n) {
+            const uint64_t begin = gfx3d_address(&s->buffer, x, y, s->bytes);
+            uint64_t       end;
 
-        if (end > v->mem.size)
-            end = v->mem.size;
-        if (begin < end)
-            row(v, s, y, v->mem.base + begin, (size_t) (end - begin), priv);
-    }
+            n   = gfx3d_run(&s->buffer, x, r->right, s->bytes);
+            end = begin + (uint64_t) n * s->bytes;
+            if (end > v->mem.size)
+                end = v->mem.size;
+            if (begin < end)
+                run(v, s, x, y, v->mem.base + begin, (size_t) (end - begin), priv);
+        }
 }
 
-static void
-snap_row(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv)
+/* Where pixel (x, y) of the copy is in its snapshot. */
+static uint8_t *
+snapshot_at(const surface_t *s, int x, int y)
 {
     const size_t row_bytes = (size_t) (s->valid.right - s->valid.left) * s->bytes;
 
+    return s->snapshot + (size_t) (y - s->valid.top) * row_bytes + (size_t) (x - s->valid.left) * s->bytes;
+}
+
+static void
+snap_run(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv)
+{
     (void) v;
     (void) priv;
-    memcpy(s->snapshot + (size_t) (y - s->valid.top) * row_bytes, bytes, count);
+    memcpy(snapshot_at(s, x, y), bytes, count);
 }
 
 /* Keeps what video memory holds under the copy, to find what changes behind it. */
@@ -615,17 +631,16 @@ snap(vulkan_t *v, surface_t *s)
         s->snapshot_size = s->snapshot ? size : 0;
     }
     if (s->snapshot)
-        for_each_row(v, s, &s->valid, snap_row, NULL);
+        for_each_run(v, s, &s->valid, snap_run, NULL);
 }
 
 static void
-changed_row(vulkan_t *v, surface_t *s, int y, const uint8_t *bytes, size_t count, void *priv)
+changed_run(vulkan_t *v, surface_t *s, int x, int y, const uint8_t *bytes, size_t count, void *priv)
 {
-    rect_t      *r         = (rect_t *) priv;
-    const size_t row_bytes = (size_t) (s->valid.right - s->valid.left) * s->bytes;
+    rect_t *r = (rect_t *) priv;
 
     (void) v;
-    if (!memcmp(s->snapshot + (size_t) (y - s->valid.top) * row_bytes, bytes, count))
+    if (!memcmp(snapshot_at(s, x, y), bytes, count))
         return;
     if (rect_empty(r)) {
         r->top  = y;
@@ -642,7 +657,7 @@ changed(vulkan_t *v, surface_t *s)
     rect_t r = { 0, 0, 0, 0 };
 
     if (s->snapshot)
-        for_each_row(v, s, &s->valid, changed_row, &r);
+        for_each_run(v, s, &s->valid, changed_run, &r);
     else
         r = s->valid;
     return r;
@@ -656,7 +671,7 @@ stage_pixels(vulkan_t *v, const surface_t *s, const rect_t *r, uint8_t *out)
 
     for (int y = r->top; y < r->bottom; y++)
         for (int x = r->left; x < r->right; x++, out += 4) {
-            const uint32_t p = gfx3d_read_mem(&v->mem, s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes, s->bytes);
+            const uint32_t p = gfx3d_read_mem(&v->mem, gfx3d_address(&s->buffer, x, y, s->bytes), s->bytes);
             uint32_t       c;
             float          d;
 
@@ -799,7 +814,7 @@ store_color(vulkan_t *v, surface_t *s, const uint8_t *color, const uint8_t *writ
 
     for (int y = s->valid.top; y < s->valid.bottom; y++)
         for (int x = s->valid.left; x < s->valid.right; x++, color += 4, written += 4) {
-            const uint32_t addr = s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes;
+            const uint32_t addr = gfx3d_address(&s->buffer, x, y, s->bytes);
             const uint32_t argb = ((uint32_t) color[3] << 24) | ((uint32_t) color[0] << 16) | ((uint32_t) color[1] << 8) | color[2];
             uint32_t       mask = 0;
 
@@ -822,7 +837,7 @@ store_depth(vulkan_t *v, surface_t *s, const uint8_t *depth)
             float d;
 
             memcpy(&d, depth, sizeof(d));
-            gfx3d_write_mem(&v->mem, s->offset + (uint32_t) y * s->pitch + (uint32_t) x * s->bytes, s->bytes, from_depth(d, s->bits, zmax), zmax);
+            gfx3d_write_mem(&v->mem, gfx3d_address(&s->buffer, x, y, s->bytes), s->bytes, from_depth(d, s->bits, zmax), zmax);
         }
 }
 
@@ -935,9 +950,16 @@ conflicts(const vulkan_t *v, const span_t *span, const surface_t *self)
 }
 
 static int
+same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled)
+        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)));
+}
+
+static int
 same_target(const surface_t *a, const surface_t *b)
 {
-    return (a->is_depth == b->is_depth) && (a->offset == b->offset) && (a->pitch == b->pitch)
+    return (a->is_depth == b->is_depth) && same_buffer(&a->buffer, &b->buffer)
         && (a->is_depth ? (a->bits == b->bits) : (a->format == b->format));
 }
 
@@ -1890,8 +1912,7 @@ color_target(const gfx3d_state_t *st)
     surface_t t;
 
     memset(&t, 0, sizeof(t));
-    t.offset = st->color_offset;
-    t.pitch  = st->color_pitch;
+    t.buffer = st->color_buffer;
     t.bytes  = gfx3d_bytes_per_pixel(st->color_format);
     t.format = st->color_format;
     return t;
@@ -1904,8 +1925,7 @@ depth_target(const gfx3d_state_t *st)
 
     memset(&t, 0, sizeof(t));
     t.is_depth = 1;
-    t.offset   = st->depth_offset;
-    t.pitch    = st->depth_pitch;
+    t.buffer   = st->depth_buffer;
     t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
     t.bytes    = (st->depth_bits == 16) ? 2 : 4;
     return t;
