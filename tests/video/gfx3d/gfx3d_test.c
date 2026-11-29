@@ -235,6 +235,161 @@ test_renderer_software(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A textured, depth-tested, Gouraud-shaded triangle somewhere on the target, from a seeded generator. */
+static void
+random_triangle(uint32_t *seed, gfx3d_vertex_t v[3])
+{
+    for (int i = 0; i < 3; i++) {
+        *seed = *seed * 1103515245u + 12345u;
+        v[i]  = vertex((float) ((*seed >> 8) % (WIDTH * 4)) / 4.0f - 2.0f, (float) ((*seed >> 16) % (HEIGHT * 4)) / 4.0f - 2.0f,
+                       (float) ((*seed >> 4) & 0xff) / 255.0f, 0xff000000 | (*seed * 2654435761u >> 8));
+        v[i].attr.tex[0].s = (float) (*seed & 0xff) / 64.0f;
+        v[i].attr.tex[0].t = (float) ((*seed >> 24) & 0xff) / 64.0f;
+    }
+}
+
+/* A state drawing to the colour buffer with depth, sampling the 4x4 RGB565 texture at offset. */
+static void
+textured_state(gfx3d_state_t *st, uint32_t offset)
+{
+    state_rgb565(st);
+    st->depth_test  = 1;
+    st->depth_write = 1;
+    st->depth_func  = GFX3D_CMP_LESS_EQUAL;
+    st->gouraud     = 1;
+    st->textures    = 1;
+    st->texture[0].log2_width      = 2;
+    st->texture[0].log2_height     = 2;
+    st->texture[0].level_offset[0] = offset;
+    st->texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st->texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st->texture_function           = GFX3D_TEX_MODULATE;
+}
+
+/* Many triangles drawn by four threads leave video memory exactly as drawing them one by one does. */
+static void
+test_batch_matches_serial(void)
+{
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3];
+    uint32_t          seed;
+
+    if (!renderer)
+        return;
+    textured_state(&st, sizeof(vram) - 32); /* texels past both buffers */
+    for (int pass = 0; pass < 2; pass++) {
+        memset(vram, 0, sizeof(vram));
+        for (int i = 0; i < 32; i++)
+            vram[sizeof(vram) - 32 + i] = (uint8_t) (i * 37);
+        gfx3d_renderer_set_threads(renderer, pass ? 4 : 1);
+        seed = 1;
+        for (int i = 0; i < 200; i++) {
+            random_triangle(&seed, v);
+            st.blend     = i & 1;
+            st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+            st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+            gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        if (pass)
+            CHECK(gfx3d_deferred(renderer));
+        gfx3d_synchronize(renderer);
+        CHECK(!gfx3d_deferred(renderer));
+        if (pass)
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
+/* A draw that samples bytes the batch wrote, or writes bytes the batch sampled, waits for the batch to be drawn. */
+static void
+test_batch_flushes_before_overlap(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        writer;
+    gfx3d_state_t        reader;
+    const gfx3d_vertex_t top[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(32, 0, 0, 0xffffffff), vertex(0, 6, 0, 0xffffffff) };
+    const gfx3d_vertex_t bottom[3] = { vertex(0, 16, 0, 0xffffffff), vertex(32, 16, 0, 0xffffffff), vertex(0, 31, 0, 0xffffffff) };
+
+    CHECK(batch != NULL);
+    if (!batch)
+        return;
+    state_rgb565(&writer);
+    textured_state(&reader, 0); /* the same target; the texture is the start of its first row */
+    reader.depth_test  = 0;
+    reader.depth_write = 0;
+
+    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &reader, &bottom[0], &bottom[1], &bottom[2], 0.5f); /* samples what the writer wrote */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f); /* writes what the reader sampled */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &writer, &top[0], &top[1], &top[2], 0.5f); /* neither: joins the batch */
+    CHECK(gfx3d_batch_pending(batch) == 2);
+    gfx3d_batch_flush(batch);
+    CHECK(gfx3d_batch_pending(batch) == 0);
+    gfx3d_batch_close(batch);
+}
+
+/* A draw to another target waits for the batch, whose rows may sit in that target's bytes. */
+static void
+test_batch_flushes_on_target_change(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+
+    if (!batch)
+        return;
+    state_rgb565(&st);
+    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 2);
+    st.color_buffer.pitch = PITCH / 2;
+    gfx3d_batch_draw(batch, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_close(batch);
+}
+
+/* A palette changed between two draws reaches each draw as it was when it was drawn. */
+static void
+test_batch_keeps_palette(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    static uint32_t      palette[256];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t a[3] = { vertex(0, 0, 0, 0xffffffff), vertex(32, 0, 0, 0xffffffff), vertex(0, 16, 0, 0xffffffff) };
+    const gfx3d_vertex_t b[3] = { vertex(0, 16, 0, 0xffffffff), vertex(32, 16, 0, 0xffffffff), vertex(0, 32, 0, 0xffffffff) };
+
+    if (!renderer)
+        return;
+    textured_state(&st, sizeof(vram) - 16);
+    st.depth_test        = 0;
+    st.depth_write       = 0;
+    st.texture[0].format = GFX3D_FMT_CI8;
+    st.texture[0].palette = palette;
+    st.texture_function  = GFX3D_TEX_REPLACE;
+    for (int pass = 0; pass < 2; pass++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_renderer_set_threads(renderer, pass ? 4 : 1);
+        palette[0] = 0xff00ff00;
+        gfx3d_draw(renderer, &st, &a[0], &a[1], &a[2], 0.5f);
+        palette[0] = 0xffff0000;
+        gfx3d_draw(renderer, &st, &b[0], &b[1], &b[2], 0.5f);
+        gfx3d_synchronize(renderer);
+        if (pass)
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        else
+            memcpy(expected, vram, sizeof(vram));
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* The texture functions as the pipeline had them before the combiner, for the presets to match. */
 static uint32_t
 mul8(uint32_t a, uint32_t b)
@@ -552,6 +707,10 @@ main(void)
     test_fill_stays_in_memory();
     test_tiled_buffer();
     test_renderer_software();
+    test_batch_matches_serial();
+    test_batch_flushes_before_overlap();
+    test_batch_flushes_on_target_change();
+    test_batch_keeps_palette();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_fog_preset();

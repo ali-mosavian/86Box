@@ -16,9 +16,12 @@
 
 get_target_property(gfx3d_backends gfx3d GFX3D_BACKENDS)
 
+find_package(Threads REQUIRED)
+
+# the software backend draws with threads, through the emulator's thread API: its portable C++ version here
 function(gfx3d_test target source)
-    add_executable(${target} ${source})
-    target_link_libraries(${target} PRIVATE gfx3d)
+    add_executable(${target} ${source} gfx3d_test_host.c ${PROJECT_SOURCE_DIR}/src/thread.cpp)
+    target_link_libraries(${target} PRIVATE gfx3d Threads::Threads)
     target_include_directories(${target} PRIVATE $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS>)
     if(NOT MSVC)

@@ -38,6 +38,8 @@ typedef struct draw_t {
     planes_t              planes;
     float                 pixel_center;
     unsigned int          covered;
+    unsigned int          row; /* the rows drawn: y % rows == row */
+    unsigned int          rows;
 } draw_t;
 
 const uint8_t gfx3d_bayer4[4][4] = {
@@ -452,7 +454,7 @@ draw_span(void *priv, int y, int x0, int x1)
     const int            cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
     gfx3d_attr_t         start;
 
-    if (cx0 >= cx1)
+    if ((cx0 >= cx1) || (((unsigned int) y % d->rows) != d->row))
         return;
     d->covered += (unsigned int) (cx1 - cx0);
     start = d->planes.base;
@@ -464,6 +466,14 @@ draw_span(void *priv, int y, int x0, int x1)
 unsigned int
 gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                     const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    return gfx3d_draw_triangle_rows(mem, st, v0, v1, v2, pixel_center, 0, 1);
+}
+
+unsigned int
+gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                         const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
+                         unsigned int rows)
 {
     const double ex1  = (double) v1->x - v0->x;
     const double ey1  = (double) v1->y - v0->y;
@@ -501,6 +511,8 @@ gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gf
     d.mem          = mem;
     d.state        = st;
     d.pixel_center = pixel_center;
+    d.row          = row;
+    d.rows         = rows;
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }

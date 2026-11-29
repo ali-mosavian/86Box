@@ -406,6 +406,10 @@ extern gfx3d_renderer_t *gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_
 extern void              gfx3d_renderer_close(gfx3d_renderer_t *renderer);
 extern gfx3d_backend_t   gfx3d_renderer_backend(const gfx3d_renderer_t *renderer);
 
+/* Threads the software backend draws with: 1 draws each triangle as it comes, more batch triangles and draw them
+   on that many threads, each its own rows. The output is the same either way. Host GPU backends ignore it. */
+extern void gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads);
+
 /* As gfx3d_draw_triangle; the pixels may reach video memory only at a synchronize. Draws batch while their
    states match byte for byte, so states start from gfx3d_state_reset. */
 extern void gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
