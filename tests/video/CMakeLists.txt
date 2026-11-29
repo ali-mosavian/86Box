@@ -126,6 +126,7 @@ if(BUILD_TESTING)
 
     add_executable(gfx3d_tests
         gfx3d_test.c
+        ../../src/video/gfx3d/gfx3d_atlas.c
         ../../src/video/gfx3d/gfx3d_format.c
         ../../src/video/gfx3d/gfx3d_raster.c
         ../../src/video/gfx3d/gfx3d_renderer.c
@@ -135,6 +136,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(gfx3d_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_SOURCE_DIR}/src/video/gfx3d
         ${PROJECT_BINARY_DIR}/src/include
     )
     if(NOT MSVC)
@@ -145,6 +147,7 @@ if(BUILD_TESTING)
     if(GFX3D_VULKAN_INCLUDE_DIR)
         add_executable(gfx3d_vulkan_tests
             gfx3d_vulkan_test.c
+            ../../src/video/gfx3d/gfx3d_atlas.c
             ../../src/video/gfx3d/gfx3d_format.c
             ../../src/video/gfx3d/gfx3d_raster.c
             ../../src/video/gfx3d/gfx3d_renderer.c
