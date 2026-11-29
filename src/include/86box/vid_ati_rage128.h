@@ -549,6 +549,9 @@ typedef struct rage128_t {
     /* For each register-file dword, the block whose handler takes a
        write to it, found at the first write (0 until then). */
     atomic_uchar reg_wr_blk[0x4000 >> 2];
+    /* For each register-file dword, set once a read found no block that
+       decodes it (CPU thread only). */
+    uint8_t reg_rd_none[0x4000 >> 2];
 
     /* 2D GUI engine context (vid_ati_rage128_2d.c). Registers hold the
        packed spec encodings; the executors decode on use. */
