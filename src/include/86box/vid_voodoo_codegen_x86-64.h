@@ -3642,25 +3642,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
         addlong(offsetof(voodoo_state_t, w));
     }
 
-    addbyte(0x83); /*ADD state->pixel_count[EDI], 1*/
-    addbyte(0x87);
-    addlong(offsetof(voodoo_state_t, pixel_count));
-    addbyte(1);
-
-    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
-        if ((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH || (params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL) {
-            addbyte(0x83); /*ADD state->texel_count[EDI], 1*/
-            addbyte(0x87);
-            addlong(offsetof(voodoo_state_t, texel_count));
-            addbyte(1);
-        } else {
-            addbyte(0x83); /*ADD state->texel_count[EDI], 2*/
-            addbyte(0x87);
-            addlong(offsetof(voodoo_state_t, texel_count));
-            addbyte(2);
-        }
-    }
-
     addbyte(0x44); /*CMP R12D, state->x2[EDI]*/
     addbyte(0x3b);
     addbyte(0xa7);
@@ -3673,6 +3654,30 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x0f); /*JNZ loop_jump_pos*/
     addbyte(0x85);
     addlong(loop_jump_pos - (block_pos + 4));
+
+    /*R12D went one past x2; state->x still holds the first x*/
+    addbyte(0x44); /*MOV EAX, R12D*/
+    addbyte(0x89);
+    addbyte(0xe0);
+    addbyte(0x2b); /*SUB EAX, state->x[EDI]*/
+    addbyte(0x87);
+    addlong(offsetof(voodoo_state_t, x));
+    if (state->xdir < 0) {
+        addbyte(0xf7); /*NEG EAX*/
+        addbyte(0xd8);
+    }
+    addbyte(0x01); /*ADD state->pixel_count[EDI], EAX*/
+    addbyte(0x87);
+    addlong(offsetof(voodoo_state_t, pixel_count));
+    if (params->fbzColorPath & FBZCP_TEXTURE_ENABLED) {
+        if (!((params->textureMode[0] & TEXTUREMODE_MASK) == TEXTUREMODE_PASSTHROUGH || (params->textureMode[0] & TEXTUREMODE_LOCAL_MASK) == TEXTUREMODE_LOCAL)) {
+            addbyte(0x01); /*ADD EAX, EAX: two texels per pixel*/
+            addbyte(0xc0);
+        }
+        addbyte(0x01); /*ADD state->texel_count[EDI], EAX*/
+        addbyte(0x87);
+        addlong(offsetof(voodoo_state_t, texel_count));
+    }
 
 #if _WIN64
     for (int i = 0; i < (int) (sizeof(voodoo_win64_xmm_saved) / sizeof(voodoo_win64_xmm_saved[0])); i++) {
