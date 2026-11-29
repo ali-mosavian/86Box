@@ -97,6 +97,7 @@ typedef struct {
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
+    int32_t target_clip[4];
     uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
@@ -149,7 +150,7 @@ typedef struct {
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
     int trace;
-    unsigned trace_reads;
+    unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
     nv4_fifo_t fifo;
@@ -1482,7 +1483,7 @@ typedef struct {
 
 static int
 nv4_graph_triangle_target(const nv4_t *d, unsigned color_bytes, unsigned depth_bytes,
-                          nv4_triangle_target_t *target, nv4_triangle_bounds_t *bounds)
+                          const int32_t clip[4], nv4_triangle_target_t *target, nv4_triangle_bounds_t *bounds)
 {
     const nv4_graph_t *graph = &d->graph;
     if (graph->surface_type != 1 || !(graph->context_valid & 4) || !graph->surface_pitch[2])
@@ -1494,10 +1495,10 @@ nv4_graph_triangle_target(const nv4_t *d, unsigned color_bytes, unsigned depth_b
         .depth_offset = graph->surface_base[3] + graph->surface_offset[3],
         .depth_pitch = graph->surface_pitch[3],
         .color_format = (graph->surface_format >> 8) & 15,
-        .left = (int16_t) graph->clip_min[0],
-        .top = (int16_t) graph->clip_min[1],
-        .right = (int32_t) graph->clip_max[0],
-        .bottom = (int32_t) graph->clip_max[1],
+        .left = clip[0],
+        .top = clip[1],
+        .right = clip[2],
+        .bottom = clip[3],
     };
     if (target->left < 0)
         target->left = 0;
@@ -1572,7 +1573,10 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsign
     const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
     nv4_triangle_target_t target;
     nv4_triangle_bounds_t bounds;
-    const int ready = nv4_graph_triangle_target(d, pixel_bytes, depth_bytes, &target, &bounds);
+    const int32_t clip[4] = {
+        (int16_t) graph->clip_min[0], (int16_t) graph->clip_min[1], graph->clip_max[0], graph->clip_max[1],
+    };
+    const int ready = nv4_graph_triangle_target(d, pixel_bytes, depth_bytes, clip, &target, &bounds);
     if (ready <= 0)
         return ready == 0;
 
@@ -1664,7 +1668,7 @@ nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *ce
                                  (raster->depth_bits == 16 ? 2 : 4) : 0;
     nv4_triangle_target_t target;
     nv4_triangle_bounds_t bounds;
-    const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, &target, &bounds);
+    const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
     if (ready <= 0) {
         if (ready < 0 && d->trace && !d->trace_method_blocked)
             pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
@@ -1691,6 +1695,11 @@ nv10_graph_draw_triangle(nv4_t *d, unsigned subchannel, const nv10_celsius_t *ce
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
                   format, raster->texture[0].format, raster->texture[1].format, raster->blend_equation);
         return 0;
+    }
+    if (d->trace && d->trace_celsius_draws < 8) {
+        d->trace_celsius_draws++;
+        pclog("NV10 CELSIUS DRAW pixels=%d color=%08x scanout=%08x clip=%d,%d,%d,%d\n",
+              pixels, target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);
     }
     if (pixels)
         nv4_graph_dirty_triangle(d, &target, &bounds, raster->depth_write);
@@ -2118,8 +2127,8 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x204: {
             const unsigned axis = (method - 0x200) >> 2;
             const int origin = (int16_t) data;
-            graph->clip_min[axis] = origin;
-            graph->clip_max[axis] = origin + (data >> 16);
+            celsius->target_clip[axis] = origin;
+            celsius->target_clip[axis + 2] = origin + (data >> 16);
             return 1;
         }
         case 0x208:

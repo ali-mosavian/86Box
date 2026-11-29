@@ -2001,6 +2001,10 @@ graphics_stage:
     checkpoint ';'
 %elifdef TEST_CELSIUS_EYE_POSITION
     checkpoint 0x5c
+%elifdef TEST_CELSIUS_CLIP
+    checkpoint 0x27
+%elifdef TEST_CELSIUS_XRGB_TARGET
+    checkpoint 0x60
 %else
     checkpoint ':'
 %endif
@@ -2538,7 +2542,11 @@ graphics_stage:
     mov dword [fs:esi+0x824190], 0x1235
     mov dword [fs:esi+0x824194], 0x1235
     mov dword [fs:esi+0x824198], 0x1235
+%ifdef TEST_CELSIUS_XRGB_TARGET
+    mov dword [fs:esi+0x824208], 0x104
+%else
     mov dword [fs:esi+0x824208], 0x103
+%endif
     mov dword [fs:esi+0x82420c], 0x00800040
     mov dword [fs:esi+0x824210], 0x100
     mov dword [fs:esi+0x824214], 0x200
@@ -2546,7 +2554,11 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400154], 0x14631463
     jne fail
+%ifdef TEST_CELSIUS_XRGB_TARGET
+    cmp dword [fs:esi+0x400724], 0x700
+%else
     cmp dword [fs:esi+0x400724], 0x500
+%endif
     jne fail
     cmp dword [fs:esi+0x400678], 0x40
     jne fail
@@ -2585,14 +2597,24 @@ graphics_stage:
     mov word [fs:edi+0x2204], 0x5555
     mov dword [fs:esi+0x824200], 0x00080000
     mov dword [fs:esi+0x824204], 0x00080000
+%ifdef TEST_CELSIUS_CLIP
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82011464
+    mov dword [fs:esi+0x714640], 0x19
+    mov dword [fs:esi+0x824000], 0x1236
+    mov dword [fs:esi+0x824300], 0x00100010
+    mov dword [fs:esi+0x824304], 0x00040004
+    mov dword [fs:esi+0x824000], 0x1234
+%endif
     mov dword [fs:esi+0x824358], 0x00010101
     mov dword [fs:esi+0x8243e8], 0
     mov dword [fs:esi+0x824500], 0x40000000
     mov dword [fs:esi+0x824514], 0x40000000
     mov dword [fs:esi+0x824528], 0x3f800000
     mov dword [fs:esi+0x82453c], 0x3f800000
-    mov dword [fs:esi+0x8246e8], 0x40000000
-    mov dword [fs:esi+0x8246ec], 0x40000000
+    ; The two-pixel viewport offset is stored with the Celsius screen bias.
+    mov dword [fs:esi+0x8246e8], 0xc4ffc000
+    mov dword [fs:esi+0x8246ec], 0xc4ffc000
 %ifdef TEST_CELSIUS_DEPTH16
     mov dword [fs:edi+0x2284], 0xa5a5a5a5
     mov dword [fs:esi+0x824200], 0x00200000
@@ -2691,12 +2713,19 @@ graphics_stage:
 %endif
     cmp dword [fs:edi+0x2100], 0x55555555
     jne fail
+%ifdef TEST_CELSIUS_XRGB_TARGET
+    cmp dword [fs:edi+0x2188], 0x5500ff00
+    jne fail
+    cmp dword [fs:edi+0x2184], 0x55555555
+    jne fail
+%else
     cmp word [fs:edi+0x2184], CELSIUS_COLOR
     jne fail
     cmp word [fs:edi+0x2188], CELSIUS_COLOR
     jne fail
     cmp word [fs:edi+0x2204], CELSIUS_COLOR
     jne fail
+%endif
 %ifdef TEST_CELSIUS_DEPTH16
     cmp dword [fs:edi+0x2284], 0xffffffff
     jne fail

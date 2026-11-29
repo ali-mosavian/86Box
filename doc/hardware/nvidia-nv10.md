@@ -196,10 +196,15 @@ verify render-target setup, matrix projection and viewport translation,
 a directional light applied after transforming a normal, DMA vertex
 fetch, and texture sampling through the general and final combiners.
 The guest can fold viewport scale and the model-view-projection product
-into the projection matrix. The inverse model-view matrix handles
-normal transformation separately. The same rasterizer serves the
-legacy and Celsius paths.
-[Mesa NV10 transform state](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_tnl.c)
+into the projection matrix. In transform mode, Celsius encodes the
+viewport origin with a −2048 bias on X and Y. Detonator programs
+approximately −1727.97 and −1808.03 for the 640×480 mode. Removing
+this bias after projection restores the expected screen origin near
+(320, 240). The inverse model-view matrix handles normal
+transformation separately. The legacy and Celsius paths share the
+rasterizer. The Celsius target clip comes from its own `0200h` and
+`0204h` methods. Class `19h` 2D clip changes leave those bounds intact.
+[Mesa NV10 viewport setup](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_fb.c) · [Mesa NV10 transform state](https://chromium.googlesource.com/chromiumos/third_party/mesa/+/refs/heads/stabilize-13982.70.B-chromeos-amd/src/mesa/drivers/dri/nouveau/nv10_state_tnl.c) · [Envytools clip method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_clip.cc)
 
 The game traces show both renderers reaching native texture setup.
 The Direct3D path uses class `5Eh` with a class `62h` surface to
@@ -207,7 +212,9 @@ clear depth before the NFS III intro. The Dolby and car intro frames
 are visible after the clear retires. The game then uploads ARGB8888
 textures via class `77h` into class `52h` swizzled surfaces. Its
 raster setup includes a Celsius `03F0h` command
-before an inline vertex list.
+before an inline vertex list. The Hometown race switches to Celsius
+target format `0104h`, a packed XRGB8888 surface. The target probe
+checks RGB writes and preservation of the masked upper byte.
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a
@@ -226,8 +233,10 @@ The shared GPU tests also exercise a triangle on channel 31 under
 Clang array-bounds instrumentation. The 16-entry per-channel triangle
 state traps after probe boot. The 32-entry state completes the draw.
 
-Completing a timedemo, a rendered NFS III race, and the DxDiag
-hardware cube remain acceptance checks.
+Quake III renders Q3DM6 through the NVIDIA ICD at 640×480 with the
+fixture's normal texture settings (`r_picmip 1`, detail textures and
+multitexturing enabled). The timedemo result, a rendered NFS III
+race, and the DxDiag hardware cube remain acceptance checks.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR

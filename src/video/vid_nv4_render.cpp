@@ -460,6 +460,7 @@ nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *
     Gfx3D::State draw;
     switch (target->color_format) {
         case 5: draw.color_format = PixelFormat::RGB565; break;
+        case 7:
         case 0xb: draw.color_format = PixelFormat::XRGB8888; break;
         case 0xc: draw.color_format = PixelFormat::ARGB8888; break;
         default: return -1;
@@ -528,6 +529,9 @@ nv10_render_triangle(uint8_t *vram, uint32_t size, const nv10_celsius_raster_t *
             position[3] = 1.0f / projected[3];
             for (unsigned axis = 0; axis < 3; axis++)
                 position[axis] = projected[axis] * position[3] + float_bits(state->viewport_translate[axis]);
+            // Celsius uses a screen origin biased by 2048 on both axes.
+            position[0] += 2048.0f;
+            position[1] += 2048.0f;
         }
         if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2]))
             return 0;
