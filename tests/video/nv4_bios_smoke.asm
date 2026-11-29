@@ -4488,6 +4488,17 @@ graphics_stage:
     mov dword [fs:esi+0x8253fc], 0
 %endif
 %elifdef TEST_CELSIUS_INLINE
+%ifdef TEST_NV15_HOST_TEXTURE
+    ; Texel (2, 0) is at index 4 in compact 4x2 Morton order.
+    mov dword [fs:edi+0x2900], 0x001f001f
+    mov dword [fs:edi+0x2904], 0x001f001f
+    mov dword [fs:edi+0x2908], 0x001fffff
+    mov dword [fs:edi+0x290c], 0x001f001f
+    mov dword [fs:esi+0x824218], 0x900
+    mov dword [fs:esi+0x824220], 0x11120281
+    mov dword [fs:esi+0x824228], 0x40000000
+    mov dword [fs:esi+0x824248], 0x11000000
+%endif
     mov dword [fs:esi+0x824d04], 0x1832
     mov dword [fs:esi+0x824d0c], 0x0444
     mov dword [fs:esi+0x824d1c], 0x0822
@@ -4514,8 +4525,13 @@ graphics_stage:
 .inline_color:
     %assign vertex 0
     %rep 3
+%ifdef TEST_NV15_HOST_TEXTURE
+        mov dword [ebx + vertex*24 + 0], 0x3f200000
+        mov dword [ebx + vertex*24 + 4], 0x3e800000
+%else
         mov dword [ebx + vertex*24 + 0], 0
         mov dword [ebx + vertex*24 + 4], 0
+%endif
         mov dword [ebx + vertex*24 + 8], eax
         %if vertex == 1
             mov dword [ebx + vertex*24 + 12], 0x40000000
