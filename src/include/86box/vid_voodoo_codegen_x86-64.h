@@ -86,6 +86,17 @@ static __m128i  bilinear_lookup[256 * 2];
 static __m128i  xmm_00_ff_w[2];
 static uint32_t i_00_ff_w[2] = { 0, 0xff };
 
+/*The tables and constants are addressed from R10, which holds alookup: they are in this translation unit, within a 32-bit displacement*/
+static inline int32_t
+codegen_table_disp(const void *table)
+{
+    intptr_t disp = (intptr_t) table - (intptr_t) alookup;
+
+    if (disp != (int32_t) disp)
+        fatal("Voodoo recompiler: table out of reach of R10\n");
+    return (int32_t) disp;
+}
+
 static inline int
 codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int block_pos, int tmu)
 {
@@ -185,11 +196,12 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
         addbyte(8);
         addbyte(0x25); /*AND EAX, 0xff*/
         addlong(0xff);
-        addbyte(0x41); /*MOVZX EAX, R9(logtable)[RAX]*/
+        addbyte(0x41); /*MOVZX EAX, logtable[R10+RAX]*/
         addbyte(0x0f);
         addbyte(0xb6);
-        addbyte(0x04);
-        addbyte(0x01);
+        addbyte(0x84);
+        addbyte(0x02);
+        addlong(codegen_table_disp(logtable));
         addbyte(0x09); /*OR EAX, EDX*/
         addbyte(0xd0);
         addbyte(0x03); /*ADD EAX, state->lod*/
@@ -571,10 +583,6 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
                 addbyte(0x03);
             }
 
-            addbyte(0x49); /*MOV R8, bilinear_lookup*/
-            addbyte(0xb8);
-            addquad((uintptr_t) bilinear_lookup);
-
             addbyte(0x66); /*PUNPCKLBW XMM0, XMM2*/
             addbyte(0x0f);
             addbyte(0x60);
@@ -584,19 +592,20 @@ codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *pa
             addbyte(0x60);
             addbyte(0xca);
 
-            addbyte(0x4c); /*ADD RSI, R8*/
-            addbyte(0x01);
-            addbyte(0xc6);
-
-            addbyte(0x66); /*PMULLW XMM0, bilinear_lookup[ESI]*/
+            addbyte(0x66); /*PMULLW XMM0, bilinear_lookup[R10+RSI]*/
+            addbyte(0x41);
             addbyte(0x0f);
             addbyte(0xd5);
-            addbyte(0x06);
-            addbyte(0x66); /*PMULLW XMM1, bilinear_lookup[ESI]+0x10*/
+            addbyte(0x84);
+            addbyte(0x32);
+            addlong(codegen_table_disp(bilinear_lookup));
+            addbyte(0x66); /*PMULLW XMM1, bilinear_lookup[R10+RSI]+0x10*/
+            addbyte(0x41);
             addbyte(0x0f);
             addbyte(0xd5);
-            addbyte(0x4e);
-            addbyte(0x10);
+            addbyte(0x8c);
+            addbyte(0x32);
+            addlong(codegen_table_disp(bilinear_lookup) + 0x10);
             addbyte(0x66); /*PADDW XMM0, XMM1*/
             addbyte(0x0f);
             addbyte(0xfd);
@@ -815,38 +824,33 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     }
 #endif
 
-    addbyte(0x49); /*MOV R15, xmm_01_w*/
-    addbyte(0xbf);
-    addquad((uint64_t) (uintptr_t) &xmm_01_w);
-    addbyte(0x66); /*MOVDQA XMM8, [R15]*/
+    addbyte(0x49); /*MOV R10, alookup*/
+    addbyte(0xb8 | (10 & 7));
+    addquad((uint64_t) (uintptr_t) &alookup);
+    addbyte(0x66); /*MOVDQA XMM8, xmm_01_w[R10]*/
     addbyte(0x45);
     addbyte(0x0f);
     addbyte(0x6f);
-    addbyte(0x07 | (0 << 3));
-    addbyte(0x49); /*MOV R15, xmm_ff_w*/
-    addbyte(0xbf);
-    addquad((uint64_t) (uintptr_t) &xmm_ff_w);
-    addbyte(0x66); /*MOVDQA XMM9, [R15]*/
+    addbyte(0x82 | (0 << 3));
+    addlong(codegen_table_disp(&xmm_01_w));
+    addbyte(0x66); /*MOVDQA XMM9, xmm_ff_w[R10]*/
     addbyte(0x45);
     addbyte(0x0f);
     addbyte(0x6f);
-    addbyte(0x07 | (1 << 3));
-    addbyte(0x49); /*MOV R15, xmm_ff_b*/
-    addbyte(0xbf);
-    addquad((uint64_t) (uintptr_t) &xmm_ff_b);
-    addbyte(0x66); /*MOVDQA XMM10, [R15]*/
+    addbyte(0x82 | (1 << 3));
+    addlong(codegen_table_disp(&xmm_ff_w));
+    addbyte(0x66); /*MOVDQA XMM10, xmm_ff_b[R10]*/
     addbyte(0x45);
     addbyte(0x0f);
     addbyte(0x6f);
-    addbyte(0x07 | (2 << 3));
-    addbyte(0x49); /*MOV R15, minus_254*/
-    addbyte(0xbf);
-    addquad((uint64_t) (uintptr_t) &minus_254);
-    addbyte(0x66); /*MOVDQA XMM11, [R15]*/
+    addbyte(0x82 | (2 << 3));
+    addlong(codegen_table_disp(&xmm_ff_b));
+    addbyte(0x66); /*MOVDQA XMM11, minus_254[R10]*/
     addbyte(0x45);
     addbyte(0x0f);
     addbyte(0x6f);
-    addbyte(0x07 | (3 << 3));
+    addbyte(0x82 | (3 << 3));
+    addlong(codegen_table_disp(&minus_254));
 
 #if _WIN64
     addbyte(0x48); /*MOV RDI, RCX (voodoo_state)*/
@@ -866,22 +870,6 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
     addbyte(0x89);
     addbyte(0xf7);
 #endif
-
-    addbyte(0x49); /*MOV R9, logtable*/
-    addbyte(0xb8 | (9 & 7));
-    addquad((uint64_t) (uintptr_t) &logtable);
-    addbyte(0x49); /*MOV R10, alookup*/
-    addbyte(0xb8 | (10 & 7));
-    addquad((uint64_t) (uintptr_t) &alookup);
-    addbyte(0x49); /*MOV R11, aminuslookup*/
-    addbyte(0xb8 | (11 & 7));
-    addquad((uint64_t) (uintptr_t) &aminuslookup);
-    addbyte(0x49); /*MOV R12, xmm_00_ff_w*/
-    addbyte(0xb8 | (12 & 7));
-    addquad((uint64_t) (uintptr_t) &xmm_00_ff_w);
-    addbyte(0x49); /*MOV R13, i_00_ff_w*/
-    addbyte(0xb8 | (13 & 7));
-    addquad((uint64_t) (uintptr_t) &i_00_ff_w);
 
     if (dither_row_hoisted) {
         /*R14 = the dither table row of real_y*/
@@ -1335,12 +1323,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     break;
             }
             if (params->textureMode[1] & TEXTUREMODE_TRILINEAR) {
-                addbyte(0x66); /*PXOR XMM0, R12(xmm_00_ff_w)[EBX]*/
+                addbyte(0x66); /*PXOR XMM0, xmm_00_ff_w[R10+RBX]*/
                 addbyte(0x41);
                 addbyte(0x0f);
                 addbyte(0xef);
-                addbyte(0x04);
-                addbyte(0x1c);
+                addbyte(0x84);
+                addbyte(0x1a);
+                addlong(codegen_table_disp(xmm_00_ff_w));
             } else if (!tc_reverse_blend_1) {
                 addbyte(0x66); /*PXOR XMM0, XMM9(xmm_ff_w)*/
                 addbyte(0x41);
@@ -1484,11 +1473,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     break;
             }
             if (params->textureMode[1] & TEXTUREMODE_TRILINEAR) {
-                addbyte(0x41); /*XOR EAX, R13(i_00_ff_w)[ECX*4]*/
+                addbyte(0x41); /*XOR EAX, i_00_ff_w[R10+RCX*4]*/
                 addbyte(0x33);
-                addbyte(0x44);
-                addbyte(0x8d);
-                addbyte(0);
+                addbyte(0x84);
+                addbyte(0x8a);
+                addlong(codegen_table_disp(i_00_ff_w));
             } else if (!tca_reverse_blend_1) {
                 addbyte(0x35); /*XOR EAX, 0xff*/
                 addlong(0xff);
@@ -1663,12 +1652,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 break;
         }
         if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
-            addbyte(0x66); /*PXOR XMM4, R12(xmm_00_ff_w)[EBX]*/
+            addbyte(0x66); /*PXOR XMM4, xmm_00_ff_w[R10+RBX]*/
             addbyte(0x41);
             addbyte(0x0f);
             addbyte(0xef);
-            addbyte(0x24);
-            addbyte(0x1c);
+            addbyte(0xa4);
+            addbyte(0x1a);
+            addlong(codegen_table_disp(xmm_00_ff_w));
         } else if (!tc_reverse_blend) {
             addbyte(0x66); /*PXOR XMM4, XMM9(xmm_ff_w)*/
             addbyte(0x41);
@@ -1831,11 +1821,11 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 break;
         }
         if (params->textureMode[0] & TEXTUREMODE_TRILINEAR) {
-            addbyte(0x41); /*XOR EBX, R13(i_00_ff_w)[ECX*4]*/
+            addbyte(0x41); /*XOR EBX, i_00_ff_w[R10+RCX*4]*/
             addbyte(0x33);
-            addbyte(0x5c);
-            addbyte(0x8d);
-            addbyte(0);
+            addbyte(0x9c);
+            addbyte(0x8a);
+            addlong(codegen_table_disp(i_00_ff_w));
         } else if (!tca_reverse_blend) {
             addbyte(0x81); /*XOR EBX, 0xFF*/
             addbyte(0xf3);
@@ -2861,12 +2851,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 case AFUNC_AONE:
                     break;
                 case AFUNC_AOMSRC_ALPHA:
-                    addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EDX*8]*/
+                    addbyte(0x66); /*PMULLW XMM4, aminuslookup[R10+RDX*8]*/
                     addbyte(0x41);
                     addbyte(0x0f);
                     addbyte(0xd5);
-                    addbyte(0x24);
-                    addbyte(0xd3);
+                    addbyte(0xa4);
+                    addbyte(0xd2);
+                    addlong(codegen_table_disp(aminuslookup));
                     addbyte(0xf3); /*MOVQ XMM5, XMM4*/
                     addbyte(0x0f);
                     addbyte(0x7e);
@@ -2932,12 +2923,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(8);
                     break;
                 case AFUNC_AOMDST_ALPHA:
-                    addbyte(0x66); /*PMULLW XMM4, R11(aminuslookup)[EBX*8]*/
+                    addbyte(0x66); /*PMULLW XMM4, aminuslookup[R10+RBX*8]*/
                     addbyte(0x41);
                     addbyte(0x0f);
                     addbyte(0xd5);
-                    addbyte(0x24);
-                    addbyte(0xdb);
+                    addbyte(0xa4);
+                    addbyte(0xda);
+                    addlong(codegen_table_disp(aminuslookup));
                     addbyte(0xf3); /*MOVQ XMM5, XMM4*/
                     addbyte(0x0f);
                     addbyte(0x7e);
@@ -3105,12 +3097,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 case AFUNC_AONE:
                     break;
                 case AFUNC_AOMSRC_ALPHA:
-                    addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EDX*8]*/
+                    addbyte(0x66); /*PMULLW XMM0, aminuslookup[R10+RDX*8]*/
                     addbyte(0x41);
                     addbyte(0x0f);
                     addbyte(0xd5);
-                    addbyte(0x04);
-                    addbyte(0xd3);
+                    addbyte(0x84);
+                    addbyte(0xd2);
+                    addlong(codegen_table_disp(aminuslookup));
                     addbyte(0xf3); /*MOVQ XMM5, XMM0*/
                     addbyte(0x0f);
                     addbyte(0x7e);
@@ -3176,12 +3169,13 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(8);
                     break;
                 case AFUNC_AOMDST_ALPHA:
-                    addbyte(0x66); /*PMULLW XMM0, R11(aminuslookup)[EBX*8]*/
+                    addbyte(0x66); /*PMULLW XMM0, aminuslookup[R10+RBX*8]*/
                     addbyte(0x41);
                     addbyte(0x0f);
                     addbyte(0xd5);
-                    addbyte(0x04);
-                    addbyte(0xdb);
+                    addbyte(0x84);
+                    addbyte(0xda);
+                    addlong(codegen_table_disp(aminuslookup));
                     addbyte(0xf3); /*MOVQ XMM5, XMM0*/
                     addbyte(0x0f);
                     addbyte(0x7e);
