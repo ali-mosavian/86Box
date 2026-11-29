@@ -1181,6 +1181,12 @@ typedef struct rage128_t {
     const struct rage128_vip_slave_t *vip_slave[4];
     mutex_t                          *vip_mtx;
 
+    /* Video capture ports (vid_ati_rage128_cap.c): VID_BUFFER_CONTROL,
+       CAP_INT_CNTL and each port's 24 registers, held as written. */
+    uint32_t vid_buffer_control;
+    uint32_t cap_int_cntl;
+    uint32_t cap_port[2][24];
+
     const rage128_chip_t *chip; /* this chip's identity and blocks */
     uint16_t              pci_device_id;
     uint16_t pci_subsys_vendor; /* ADAPTER_ID (PCI config 0x2c): set from the ROM
@@ -2507,6 +2513,11 @@ extern void rage128_vip_reset(rage128_t *dev);
 extern void rage128_vip_attach(rage128_t *dev, int slot, const rage128_vip_slave_t *slave);
 extern int  rage128_vip_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
 extern int  rage128_vip_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
+
+/* vid_ati_rage128_cap.c: video capture ports. */
+extern void rage128_cap_reset(rage128_t *dev);
+extern int  rage128_cap_reg_read(rage128_t *dev, uint32_t off, uint32_t *val);
+extern int  rage128_cap_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask);
 
 /* vid_ati_rage128_i2c.c: hardware-assisted I2C master. */
 extern void rage128_i2c_init(rage128_t *dev);

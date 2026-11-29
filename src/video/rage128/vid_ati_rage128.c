@@ -1301,6 +1301,9 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         /* VIP host port (vid_ati_rage128_vip.c). */
         if (rage128_vip_reg_read(dev, off, &v))
             return v;
+        /* Video capture ports (vid_ati_rage128_cap.c). */
+        if (rage128_cap_reg_read(dev, off, &v))
+            return v;
     }
 
     /* Read-only copy of PCI configuration space (RRG: Description of
@@ -1364,6 +1367,7 @@ enum {
     RAGE128_WBLK_I2C,         /* hardware-assisted I2C master */
     RAGE128_WBLK_BM,          /* descriptor-list bus master */
     RAGE128_WBLK_VIP,         /* VIP host port */
+    RAGE128_WBLK_CAP,         /* video capture ports */
     RAGE128_WBLK_NONE         /* no block claims the offset */
 };
 
@@ -1391,6 +1395,8 @@ rage128_wblk_write(rage128_t *dev, int blk, uint32_t off, uint32_t val, uint32_t
             return rage128_bm_reg_write(dev, off, val, mask);
         case RAGE128_WBLK_VIP:
             return rage128_vip_reg_write(dev, off, val, mask);
+        case RAGE128_WBLK_CAP:
+            return rage128_cap_reg_write(dev, off, val, mask);
         default:
             return 0;
     }
@@ -2743,6 +2749,7 @@ rage128_reset(void *priv)
     rage128_i2c_reset(dev);
     rage128_bm_reset(dev);
     rage128_vip_reset(dev);
+    rage128_cap_reset(dev);
 
     rage128_vga_decode_update(dev);
 }

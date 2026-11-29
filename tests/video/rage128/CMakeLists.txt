@@ -41,6 +41,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/rage128/vid_ati_rage128_i2c.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_bm.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_vip.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_cap.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_raster.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_mem.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_jit.c
