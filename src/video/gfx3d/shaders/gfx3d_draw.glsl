@@ -1,0 +1,53 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: what the draw shaders share, the draw's
+ *          parameters as draw_t in gfx3d_gpu.c lays them out.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include "gfx3d_shader.h"
+#include "gfx3d_layout.glsl"
+
+GFX3D_UNIFORMS uniform Draw {
+    ivec4 target_bits;                    /* r g b a kept by the target format, 0 for a channel that reads as 255 */
+    ivec4 dither_bits;                    /* r g b */
+    ivec4 fog_color;                      /* r g b */
+    ivec4 sampling[SH_MAX_TEXTURES];      /* a stage's wrap s, wrap t, magnification, minification */
+    ivec4 stage_mode[SH_MAX_TEXTURES];    /* its mip filter, derive_lod, fixed_lod, weight_bits */
+    vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod and lod_bias */
+    ivec4 stage_levels[SH_MAX_TEXTURES];  /* the parity of its levels that hold texels */
+    ivec4 units_rgb;                      /* the colour unit's, stage 0's, stage 1's and the fog unit's colour combine */
+    ivec4 units_alpha;                    /* their alpha combines */
+    ivec4 flips;                          /* stage 0's and stage 1's */
+    uvec4 colors;                         /* colour 0 and colour 1, ARGB8888 */
+    vec2  size;                           /* of the GPU copy, in pixels */
+    int   target_mix;
+    int   gouraud;
+    int   textures;
+    int   product;
+    int   alpha_mask;
+    int   diffuse_texel;
+    int   specular;
+    int   fog;
+    int   alpha_test;
+    int   alpha_func;
+    int   alpha_ref;
+    int   alpha_test_input;
+    int   alpha_out;
+    int   dither;
+    int   round_half;
+    int   quantize;
+    float depth_scale; /* 2^depth_bits */
+    float depth_unit;  /* 2^-depth_bits */
+    int   depth_max;
+    float y_dir; /* -1 where clip space y runs up from the last row */
+}
+u;

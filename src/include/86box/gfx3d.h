@@ -1,0 +1,501 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline shared by the 3D engines of the emulated
+ *          video chips.
+ *
+ *          A chip translates its register state into a gfx3d_state_t and
+ *          draws triangles through a gfx3d_renderer_t, which runs on the
+ *          host CPU or on a host GPU backend. The software pipeline
+ *          (gfx3d_draw_triangle, gfx3d_shade_span) draws synchronously
+ *          into emulated video memory, bounds checked, and is the
+ *          reference the GPU backends follow.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_GFX3D_H
+#define VIDEO_GFX3D_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum gfx3d_format_t {
+    GFX3D_FMT_RGB332,
+    GFX3D_FMT_ARGB1555,
+    GFX3D_FMT_XRGB1555,
+    GFX3D_FMT_RGB565,
+    GFX3D_FMT_ARGB4444,
+    GFX3D_FMT_RGB888, /* packed, 3 bytes */
+    GFX3D_FMT_ARGB8888,
+    GFX3D_FMT_XRGB8888,
+    GFX3D_FMT_CI4, /* palette index, low nibble first */
+    GFX3D_FMT_CI8,
+    GFX3D_FMT_AI44, /* alpha in the high nibble, intensity in the low */
+    GFX3D_FMT_A8,
+    GFX3D_FMT_Y8,      /* intensity */
+    GFX3D_FMT_YUYV,    /* 4:2:2, bytes Y0 U Y1 V; converts to RGB by ITU-R BT.601 */
+    GFX3D_FMT_UYVY,    /* 4:2:2, bytes U Y0 V Y1 */
+    GFX3D_FMT_AYUV8888 /* A Y U V from the top byte */
+} gfx3d_format_t;
+
+typedef enum gfx3d_compare_t {
+    GFX3D_CMP_NEVER,
+    GFX3D_CMP_LESS,
+    GFX3D_CMP_EQUAL,
+    GFX3D_CMP_LESS_EQUAL,
+    GFX3D_CMP_GREATER,
+    GFX3D_CMP_NOT_EQUAL,
+    GFX3D_CMP_GREATER_EQUAL,
+    GFX3D_CMP_ALWAYS
+} gfx3d_compare_t;
+
+typedef enum gfx3d_blend_t {
+    GFX3D_BLEND_ZERO,
+    GFX3D_BLEND_ONE,
+    GFX3D_BLEND_SRC_COLOR,
+    GFX3D_BLEND_INV_SRC_COLOR,
+    GFX3D_BLEND_SRC_ALPHA,
+    GFX3D_BLEND_INV_SRC_ALPHA,
+    GFX3D_BLEND_DST_ALPHA,
+    GFX3D_BLEND_INV_DST_ALPHA,
+    GFX3D_BLEND_DST_COLOR,
+    GFX3D_BLEND_INV_DST_COLOR,
+    GFX3D_BLEND_SRC_ALPHA_SATURATE
+} gfx3d_blend_t;
+
+/* What a pixel writes to the destination's alpha. */
+typedef enum gfx3d_dest_alpha_t {
+    GFX3D_DEST_ALPHA_RESULT, /* the pixel's own alpha, blended when blending */
+    GFX3D_DEST_ALPHA_ZERO,
+    GFX3D_DEST_ALPHA_ONE,
+    GFX3D_DEST_ALPHA_SRC, /* the alpha going into the blend */
+    GFX3D_DEST_ALPHA_INV_SRC,
+    GFX3D_DEST_ALPHA_DST, /* the destination keeps its alpha */
+    GFX3D_DEST_ALPHA_INV_DST
+} gfx3d_dest_alpha_t;
+
+/* How the texel combines with the interpolated (diffuse) colour. */
+typedef enum gfx3d_tex_func_t {
+    GFX3D_TEX_REPLACE,        /* texel colour and alpha */
+    GFX3D_TEX_MODULATE,       /* texel * diffuse; alpha from the texel when it has alpha, else diffuse */
+    GFX3D_TEX_MODULATE_ALPHA, /* texel * diffuse, alpha texel alpha * diffuse alpha */
+    GFX3D_TEX_DECAL,          /* texel colour, diffuse alpha */
+    GFX3D_TEX_DECAL_ALPHA,    /* diffuse blended towards the texel by texel alpha, diffuse alpha */
+    GFX3D_TEX_ADD             /* texel + diffuse, alpha texel alpha * diffuse alpha */
+} gfx3d_tex_func_t;
+
+/* What the low alpha bit of the texel nearest the sample makes of the texel's alpha. */
+typedef enum gfx3d_texel_alpha_mask_t {
+    GFX3D_TEXEL_ALPHA_OFF,  /* the alpha as it is */
+    GFX3D_TEXEL_ALPHA_CUT,  /* 0 draws no pixel, 1 takes the diffuse alpha */
+    GFX3D_TEXEL_ALPHA_EDGE, /* 0 takes the diffuse alpha, 1 is opaque */
+    GFX3D_TEXEL_ALPHA_MSB   /* by its top bit: 0 gives alpha 0, 1 the diffuse alpha */
+} gfx3d_texel_alpha_mask_t;
+
+/* The alpha the alpha test compares. */
+typedef enum gfx3d_alpha_input_t {
+    GFX3D_ALPHA_FRAGMENT, /* the shaded fragment's */
+    GFX3D_ALPHA_TEXEL,    /* the texel's, after its mask; FFh untextured */
+    GFX3D_ALPHA_DIFFUSE   /* the interpolated alpha */
+} gfx3d_alpha_input_t;
+
+typedef enum gfx3d_filter_t {
+    GFX3D_FILTER_NEAREST,
+    GFX3D_FILTER_LINEAR,
+    GFX3D_FILTER_DISCARD /* no texel: the pixel is not drawn */
+} gfx3d_filter_t;
+
+typedef enum gfx3d_mip_filter_t {
+    GFX3D_MIP_NONE,
+    GFX3D_MIP_NEAREST,
+    GFX3D_MIP_LINEAR,
+    GFX3D_MIP_FLOOR /* the level below the level of detail */
+} gfx3d_mip_filter_t;
+
+#define GFX3D_MAX_TEXTURES 2
+
+/* An input of a combine unit. */
+typedef enum gfx3d_source_t {
+    GFX3D_SOURCE_ZERO,
+    GFX3D_SOURCE_ITERATED, /* the interpolated colour */
+    GFX3D_SOURCE_COLOR0,
+    GFX3D_SOURCE_COLOR1,
+    GFX3D_SOURCE_TEXEL,      /* a texture stage's texel */
+    GFX3D_SOURCE_NEXT_STAGE, /* a texture stage: the next stage's output, 0 after the last */
+    GFX3D_SOURCE_TEXTURE,    /* stage 0's output */
+    GFX3D_SOURCE_DEPTH,      /* bits 15-8 of the iterated depth, saturating */
+    GFX3D_SOURCE_SELECTED,   /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+    GFX3D_SOURCE_COLOR,      /* the fog unit: the colour unit's output */
+    GFX3D_SOURCE_FOG_COLOR   /* the state's fog_color */
+} gfx3d_source_t;
+
+/* What a combine unit scales by. For an alpha, a colour stands for its alpha. */
+typedef enum gfx3d_factor_t {
+    GFX3D_FACTOR_ZERO,
+    GFX3D_FACTOR_LOCAL,
+    GFX3D_FACTOR_OTHER_ALPHA,   /* the alpha of the unit's alpha other, for its colour too */
+    GFX3D_FACTOR_LOCAL_ALPHA,   /* the alpha of the unit's alpha local */
+    GFX3D_FACTOR_TEXTURE_ALPHA, /* stage 0's output alpha */
+    GFX3D_FACTOR_TEXTURE,       /* stage 0's output */
+    GFX3D_FACTOR_LOD_FRACTION,  /* a texture stage: the fraction of its level of detail */
+    GFX3D_FACTOR_FOG            /* the pixel's fog, 0 to 255 */
+} gfx3d_factor_t;
+
+typedef enum gfx3d_add_t {
+    GFX3D_ADD_NONE,
+    GFX3D_ADD_LOCAL,
+    GFX3D_ADD_LOCAL_ALPHA /* the alpha of the unit's alpha local */
+} gfx3d_add_t;
+
+/* How a combine unit scales a value x by a factor f of 0 to 255. */
+typedef enum gfx3d_product_t {
+    GFX3D_PRODUCT_ROUND, /* x * f / 255, rounded down from half */
+    GFX3D_PRODUCT_SHIFT  /* x * (f + 1) >> 8 */
+} gfx3d_product_t;
+
+/* At which levels of detail a texture stage's one_minus flips, as for trilinear filtering across two stages. */
+typedef enum gfx3d_flip_t {
+    GFX3D_FLIP_NEVER,
+    GFX3D_FLIP_ODD,
+    GFX3D_FLIP_EVEN
+} gfx3d_flip_t;
+
+/* The colour or alpha of a combine unit:
+   invert(clamp(((zero_other ? 0 : other) - (sub_local ? local : 0)) * (one_minus ? 255 - factor : factor) + add)) */
+typedef struct gfx3d_combine_t {
+    gfx3d_source_t other;
+    gfx3d_source_t local;
+    gfx3d_factor_t factor;
+    gfx3d_add_t    add;
+    int            zero_other;
+    int            sub_local;
+    int            one_minus;
+    int            invert;
+} gfx3d_combine_t;
+
+typedef struct gfx3d_unit_t {
+    gfx3d_combine_t rgb;
+    gfx3d_combine_t alpha;
+    gfx3d_flip_t    flip;
+} gfx3d_unit_t;
+
+/* How the colour of a pixel is made: each texture stage from its texel and the next stage's output, from the last
+   up, then the colour unit, then with the state's fog the fog unit. */
+typedef struct gfx3d_combiner_t {
+    gfx3d_product_t product;
+    gfx3d_unit_t    stage[GFX3D_MAX_TEXTURES];
+    gfx3d_unit_t    color;
+    gfx3d_unit_t    fog;
+    uint32_t        color0; /* ARGB8888 */
+    uint32_t        color1;
+} gfx3d_combiner_t;
+
+/* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo
+   TMU with the odd or the even maps of a texture split across two does. */
+typedef enum gfx3d_parity_t {
+    GFX3D_PARITY_ANY,
+    GFX3D_PARITY_ODD,
+    GFX3D_PARITY_EVEN
+} gfx3d_parity_t;
+
+typedef enum gfx3d_wrap_t {
+    GFX3D_WRAP_REPEAT,
+    GFX3D_WRAP_MIRROR,
+    GFX3D_WRAP_CLAMP
+} gfx3d_wrap_t;
+
+/* Emulated video memory. Reads outside it return 0, writes outside it are dropped. */
+typedef struct gfx3d_memory_t {
+    uint8_t *base;
+    uint32_t size;
+} gfx3d_memory_t;
+
+/* Byte offset of texel (u, v) from the start of a level stored other than row by row. The level holds
+   2^log2_width x 2^log2_height texels of bytes_per_texel bytes and spans that many bytes. */
+typedef uint32_t (*gfx3d_texel_layout_t)(uint32_t u, uint32_t v, unsigned int log2_width, unsigned int log2_height,
+                                         unsigned int bytes_per_texel);
+
+#define GFX3D_MAX_LEVELS 12
+
+/* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
+   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart. A tile row holds whole
+   pixels. */
+typedef struct gfx3d_buffer_t {
+    uint32_t     offset; /* bytes of pixel (0, 0) */
+    uint32_t     pitch;  /* bytes */
+    int          tiled;
+    unsigned int log2_tile_width;
+    unsigned int log2_tile_height;
+} gfx3d_buffer_t;
+
+/* Byte address of pixel (x, y), bytes wide, of a buffer. */
+static inline uint32_t
+gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    const uint32_t in_row = (uint32_t) x * bytes;
+    const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
+
+    if (!b->tiled)
+        return b->offset + (uint32_t) y * b->pitch + in_row;
+    return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
+        + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height)) + (in_row & ((1u << b->log2_tile_width) - 1));
+}
+
+/* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap. */
+static inline int
+gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
+{
+    const uint32_t in_row = (uint32_t) x * bytes;
+    int            n;
+
+    if (!b->tiled)
+        return x_end - x;
+    n = (int) ((((in_row >> b->log2_tile_width) + 1) << b->log2_tile_width) - in_row) / (int) bytes;
+    return (n < (x_end - x)) ? n : (x_end - x);
+}
+
+typedef struct gfx3d_texture_t {
+    gfx3d_format_t       format;
+    unsigned int         log2_width;
+    unsigned int         log2_height;
+    uint32_t             clamp_width; /* texels GFX3D_WRAP_CLAMP keeps to on the base level; 0: the map size */
+    uint32_t             clamp_height;
+    unsigned int         levels;
+    uint32_t             level_offset[GFX3D_MAX_LEVELS];
+    uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
+    gfx3d_texel_layout_t layout;                        /* NULL: rows level_pitch apart; whole-byte texels only */
+    const uint32_t      *palette;                       /* 256 ARGB8888 entries for CI4 and CI8 */
+    /* a CI8 texel's palette index: index_base | ((byte >> index_shift) & index_mask) */
+    uint8_t            index_shift;
+    uint8_t            index_mask;
+    uint8_t            index_base;
+    gfx3d_wrap_t       wrap_s;
+    gfx3d_wrap_t       wrap_t;
+    gfx3d_filter_t     mag_filter;
+    gfx3d_filter_t     min_filter;
+    gfx3d_mip_filter_t mip_filter;
+    gfx3d_parity_t     level_parity;
+    int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
+    float              lod;
+    float              lod_bias;
+    /* bilinear weights: 0 lerps twice with 8-bit weights; n weighs the four texels in one sum, with n fraction bits
+       an axis */
+    unsigned int       weight_bits;
+    int                signed_chroma; /* YUV: U and V are two's complement */
+    int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */
+    /* a texel is discarded when key_func(value & key_mask, key & key_mask) holds; value is the palette index of
+       CI4 and CI8 texels, else their RGB888 */
+    gfx3d_compare_t       key_func;
+    uint32_t              key;
+    uint32_t              key_mask;
+    const gfx3d_memory_t *memory;    /* texel memory; NULL: the memory drawn to */
+    uint64_t              memory_id; /* identity of the texels in external memory, for a backend that keeps copies */
+} gfx3d_texture_t;
+
+typedef struct gfx3d_state_t {
+    /* destination */
+    gfx3d_buffer_t color_buffer;
+    gfx3d_format_t color_format;
+    uint32_t       color_write_mask;        /* in the destination format */
+    int            clip_left, clip_top;     /* inclusive */
+    int            clip_right, clip_bottom; /* exclusive */
+
+    /* depth buffer: unsigned fixed point of depth_bits bits */
+    int             depth_test;
+    int             depth_write;
+    gfx3d_compare_t depth_func;
+    gfx3d_buffer_t  depth_buffer;
+    unsigned int    depth_bits; /* 16, 24 (in 32-bit words) or 32 */
+
+    /* colour */
+    int                      gouraud; /* 0: the colour of the first vertex for every pixel */
+    int                      specular;
+    unsigned int             textures;    /* stages that sample, from stage 0; 0: untextured */
+    int                      perspective; /* texture coordinates are divided by w per pixel */
+    gfx3d_tex_func_t         texture_function;
+    gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
+    int                      combine; /* the combiner makes the colour, not texture_function */
+    gfx3d_combiner_t         combiner;
+    gfx3d_texel_alpha_mask_t texel_alpha_mask;
+    int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
+
+    /* the fog unit applies; that of the texture functions gives the colour at a fog of 1, fog_color at 0 */
+    int      fog;
+    uint32_t fog_color; /* RGB888 */
+
+    int                 alpha_test;
+    gfx3d_compare_t     alpha_func;
+    uint8_t             alpha_ref;
+    gfx3d_alpha_input_t alpha_test_input;
+
+    int                blend;
+    gfx3d_blend_t      blend_src;
+    gfx3d_blend_t      blend_dst;
+    gfx3d_dest_alpha_t dest_alpha;
+
+    int dither;
+    int round; /* without dither: round to the destination's precision, not truncate */
+} gfx3d_state_t;
+
+/* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
+   homogeneous w; otherwise s and t are used as they are. s and t are normalized: 1.0 is the texture width or
+   height. */
+typedef struct gfx3d_coord_t {
+    float s, t, w;
+} gfx3d_coord_t;
+
+/* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1. */
+typedef struct gfx3d_attr_t {
+    float         z;
+    float         r, g, b, a;
+    float         sr, sg, sb;
+    float         fog;
+    gfx3d_coord_t tex[GFX3D_MAX_TEXTURES];
+} gfx3d_attr_t;
+
+typedef struct gfx3d_vertex_t {
+    float        x, y; /* screen position in pixels */
+    gfx3d_attr_t attr;
+} gfx3d_vertex_t;
+
+/* A rectangle of pixels in video memory that all become one value. */
+typedef struct gfx3d_fill_t {
+    gfx3d_buffer_t buffer;
+    unsigned int bytes;                    /* per pixel */
+    int          left, top, right, bottom; /* pixels; right and bottom exclusive */
+    uint32_t     value;                    /* the pixel as video memory holds it */
+} gfx3d_fill_t;
+
+/* Work a host GPU costs: bytes copied between it and video memory, draw targets it switched to, state set in
+   its driver, draws, and textures it took from emulated memory. */
+typedef struct gfx3d_transfers_t {
+    uint64_t uploaded;
+    uint64_t read_back;
+    uint64_t targets; /* each one starts a new render pass */
+    uint64_t state;
+    uint64_t draws;
+    uint64_t texture_uploads;
+} gfx3d_transfers_t;
+
+typedef enum gfx3d_backend_t {
+    GFX3D_BACKEND_SOFTWARE,
+    GFX3D_BACKEND_OPENGL,
+    GFX3D_BACKEND_VULKAN,
+    GFX3D_BACKEND_METAL,
+    GFX3D_BACKEND_COUNT,
+    GFX3D_BACKEND_AUTO = GFX3D_BACKEND_COUNT /* Metal on Apple hosts, Vulkan on others, then OpenGL, then software */
+} gfx3d_backend_t;
+
+/* Draws into emulated video memory through one backend. */
+typedef struct gfx3d_renderer_t gfx3d_renderer_t;
+
+/* A renderer over the memory on the backend, or on the first after it in the order of GFX3D_BACKEND_AUTO that the
+   build has and the host runs. A backend that meets a draw it cannot run hands over to software for good. The memory
+   must outlive the renderer. */
+extern gfx3d_renderer_t *gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend);
+extern void              gfx3d_renderer_close(gfx3d_renderer_t *renderer);
+extern gfx3d_backend_t   gfx3d_renderer_backend(const gfx3d_renderer_t *renderer);
+
+/* As gfx3d_draw_triangle; the pixels may reach video memory only at a synchronize. Draws batch while their
+   states match byte for byte, so states start from gfx3d_state_reset. */
+extern void gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
+
+/* Puts everything drawn so far into video memory. Call before anything but the renderer accesses it. */
+extern void gfx3d_synchronize(gfx3d_renderer_t *renderer);
+
+/* Puts what was drawn over [offset, offset + size) into video memory, for a reader of only those bytes such as
+   scan-out; returns non-zero while other drawing still waits outside video memory. */
+extern int gfx3d_synchronize_range(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
+
+/* Starts gfx3d_synchronize_range without waiting for a host GPU, which works on it until the next one. */
+extern void gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
+
+/* The CPU wrote [offset, offset + size) after synchronizing it. */
+extern void gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
+
+/* Fills video memory without putting unrelated drawing into it; returns 0 when the caller must synchronize and
+   write the bytes itself. */
+extern int gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill);
+
+/* Non-zero while drawing waits outside video memory. */
+extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
+
+extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
+
+/* The backend a renderer setting names: "auto", "metal", "vulkan", "opengl" or "software"; auto for anything else. */
+extern gfx3d_backend_t gfx3d_backend_named(const char *setting);
+extern const char     *gfx3d_backend_name(gfx3d_backend_t backend);
+
+/* Defaults, with the padding zeroed so equal states match byte for byte. */
+extern void gfx3d_state_reset(gfx3d_state_t *state);
+extern void gfx3d_texture_reset(gfx3d_texture_t *texture);
+
+/* The software pipeline. */
+
+/* Shades and writes pixels x0 <= x < x1 of row y. start holds the attributes at the centre of pixel x0, dx their
+   per-pixel increments and dy their per-row increments (used only for the texture level of detail). */
+extern void gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *state, int y, int x0, int x1,
+                             const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
+
+/* Rasterizes a triangle with the top-left fill rule. pixel_center is the offset of a pixel's sample point from
+   its integer coordinate: 0.5 for OpenGL style coordinates, 0 when integer coordinates are pixel centres.
+   Returns the pixels covered inside the clip rectangle, before depth and alpha tests. */
+extern unsigned int gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
+                                        const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
+                                        float pixel_center);
+
+/* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
+   rows clip_top <= y < clip_bottom are visited; x0 <= x < x1 is not clipped. */
+typedef void (*gfx3d_span_t)(void *priv, int y, int x0, int x1);
+
+extern void gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
+                                int clip_top, int clip_bottom, float pixel_center, gfx3d_span_t span, void *priv);
+
+/* Writes a fill into memory; its rows must lie inside it. */
+extern void gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill);
+
+/* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
+extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
+
+/* ARGB8888 to the format, without dithering; bits beyond the format are zero. */
+extern uint32_t gfx3d_pack_color(gfx3d_format_t format, uint32_t argb);
+
+/* A pixel of the format as ARGB8888. Formats without alpha read as opaque; YUV reads as 0, its texels need
+   gfx3d_fetch_texel. */
+extern uint32_t gfx3d_unpack_color(gfx3d_format_t format, uint32_t pixel, const uint32_t *palette);
+
+extern int gfx3d_compare(gfx3d_compare_t func, uint32_t value, uint32_t reference);
+
+/* Texel of the level as ARGB8888, with wrapping applied; keyed, when not NULL, is set when the texel matched
+   the colour key, which makes the result 0. */
+extern uint32_t gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, unsigned int level,
+                                  int u, int v, int *keyed);
+
+/* Filtered sample as ARGB8888 at normalized s and t; lod is log2 of texels per pixel at the base level. */
+extern uint32_t gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
+                                     float lod, int *keyed);
+
+/* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
+/* The level a texture samples at from a level of detail derived from its coordinates, and the fraction of a
+   level, 0 to 255, its level of detail lies beyond it; within its levels. */
+extern void gfx3d_texture_detail(const gfx3d_texture_t *texture, float lod, unsigned int *level, unsigned int *fraction);
+
+extern uint32_t gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
+                                    float lod);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /*VIDEO_GFX3D_H*/

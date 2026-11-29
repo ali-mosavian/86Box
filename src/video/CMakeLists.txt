@@ -300,6 +300,7 @@ else()
     message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
 endif()
 
+# Shared C and C++ rasterizers
 add_subdirectory(gfx3d)
 add_subdirectory(mach64)
 

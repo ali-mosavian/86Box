@@ -6,36 +6,50 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script.
+#          CMake build script for the triangle pipeline: the pipeline and
+#          its software backend here, the host GPU backends in gpu/, and
+#          the shaders they run in shaders/.
+#
+# Authors: Ali Mosavian
+#
+#          Copyright 2026 Ali Mosavian.
 #
 
-# Triangle pipeline shared by the 3D engines: a CPU rasterizer, and an
-# OpenGL one where the host has a context backend (gfx3d_gl_*.cpp).
 add_library(gfx3d OBJECT
-    gfx3d_raster.cpp
-    gfx3d_register_combiner.cpp
-    gfx3d_renderer.cpp
-    gfx3d_texture.cpp
-    gfx3d_opengl.cpp
+    gfx3d_combine.c
+    gfx3d_format.c
+    gfx3d_raster.c
+    gfx3d_renderer.c
+    gfx3d_software.c
+    gfx3d_state.c
+    gfx3d_texture.c
+    gpu/gfx3d_atlas.c
+    gpu/gfx3d_texcache.c
 )
+target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders)
+# the backends built in, for what tests them
+set_property(TARGET gfx3d PROPERTY GFX3D_BACKENDS software)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set_source_files_properties(gfx3d_register_combiner.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-endif()
-
-if(APPLE)
-    find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)
-    target_sources(gfx3d PRIVATE gfx3d_gl_cgl.cpp)
-    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_OPENGL)
-    target_link_libraries(86Box ${GFX3D_OPENGL_FRAMEWORK})
-elseif(HEADLESS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_package(OpenGL QUIET COMPONENTS EGL OpenGL)
-    if(TARGET OpenGL::EGL AND TARGET OpenGL::OpenGL)
-        target_sources(gfx3d PRIVATE gfx3d_gl_egl.cpp)
-        target_compile_definitions(gfx3d PRIVATE USE_GFX3D_OPENGL)
-        target_link_libraries(gfx3d PRIVATE OpenGL::EGL)
-        target_link_libraries(86Box OpenGL::EGL)
+# The host GPU backends draw through SDL3: Vulkan and Metal on SDL_gpu, OpenGL in a context SDL makes.
+find_package(SDL3 CONFIG QUIET)
+if(TARGET SDL3::SDL3)
+    target_sources(gfx3d PRIVATE
+        gpu/gfx3d_gl.c
+        gpu/gfx3d_gpu.c
+        gpu/gfx3d_queue.c
+        gpu/gfx3d_sdl.c
+        gpu/gfx3d_sdl_gpu.c
+    )
+    target_compile_definitions(gfx3d PRIVATE USE_GFX3D_GPU)
+    target_link_libraries(gfx3d PRIVATE SDL3::SDL3)
+    if(APPLE)
+        set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS metal opengl)
+    else()
+        set_property(TARGET gfx3d APPEND PROPERTY GFX3D_BACKENDS vulkan opengl)
     endif()
+    message(STATUS "gfx3d: host GPU backends on SDL3 ${SDL3_VERSION}")
+else()
+    message(STATUS "gfx3d: SDL3 not found, software backend only")
 endif()
 
-target_link_libraries(86Box gfx3d)
+include(gfx3d_cpp.cmake)

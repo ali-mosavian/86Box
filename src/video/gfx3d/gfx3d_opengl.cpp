@@ -38,7 +38,7 @@ extern "C" {
 #include <86box/86box.h>
 }
 
-#include "gfx3d_internal.h"
+#include "gfx3d_cpp_internal.h"
 
 #ifdef ENABLE_GFX3D_LOG
 int gfx3d_do_log = ENABLE_GFX3D_LOG;

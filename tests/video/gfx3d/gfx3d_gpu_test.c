@@ -1,0 +1,652 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Tests of a host GPU backend of the triangle pipeline, named on
+ *          the command line: what it puts into video memory against what
+ *          the software pipeline does. Skipped on hosts that cannot run
+ *          it.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <86box/gfx3d.h>
+
+#define SKIPPED 77 /* the exit code ctest counts as skipped */
+#define WIDTH   96
+#define HEIGHT  80
+#define VRAM    (1 << 20)
+#define DEPTH   (VRAM / 2)
+#define TEXELS  (VRAM / 4) /* where textures start */
+/* pixels a case may differ in by more than its steps: a texel or a rounding right on a boundary may go the other
+   way in single precision */
+#define OUTLIERS 4
+
+static int failures;
+
+void
+pclog(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
+static uint8_t        gpu_vram[VRAM];
+static uint8_t        cpu_vram[VRAM];
+static uint8_t        texture_ram[1 << 16]; /* memory of the chip's own that both read */
+static uint32_t       palette[256];
+static gfx3d_memory_t gpu_mem     = { gpu_vram, VRAM };
+static gfx3d_memory_t cpu_mem     = { cpu_vram, VRAM };
+static gfx3d_memory_t texture_mem = { texture_ram, sizeof(texture_ram) };
+static uint32_t       rng         = 12345;
+
+static uint32_t
+next(void)
+{
+    rng = rng * 1103515245 + 12345;
+    return rng >> 8;
+}
+
+static float
+coord(int range)
+{
+    return (float) (next() % (uint32_t) (range * 16)) / 16.0f - 4.0f;
+}
+
+static gfx3d_vertex_t
+random_vertex(void)
+{
+    gfx3d_vertex_t v;
+
+    memset(&v, 0, sizeof(v));
+    v.x        = coord(WIDTH + 8);
+    v.y        = coord(HEIGHT + 8);
+    v.attr.z   = (float) (next() % 1000) / 1000.0f;
+    v.attr.r   = (float) (next() % 256);
+    v.attr.g   = (float) (next() % 256);
+    v.attr.b   = (float) (next() % 256);
+    v.attr.a   = (float) (next() % 256);
+    v.attr.fog = (float) (next() % 1000) / 1000.0f;
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+        v.attr.tex[i].w = 0.5f + (float) (next() % 1000) / 666.0f;
+        v.attr.tex[i].s = (float) (next() % 3000) / 1000.0f - 1.0f;
+        v.attr.tex[i].t = (float) (next() % 3000) / 1000.0f - 1.0f;
+    }
+    return v;
+}
+
+static void
+target(gfx3d_state_t *st, gfx3d_format_t format)
+{
+    gfx3d_state_reset(st);
+    st->color_format        = format;
+    st->color_buffer.pitch  = WIDTH * gfx3d_bytes_per_pixel(format);
+    st->clip_right          = WIDTH;
+    st->clip_bottom         = HEIGHT;
+    st->depth_buffer.offset = DEPTH;
+    st->depth_buffer.pitch  = WIDTH * 2;
+}
+
+/* Tiles of 128 bytes by 32 rows, as the Voodoo 3 keeps them. */
+static void
+tile(gfx3d_buffer_t *b, unsigned int bytes)
+{
+    b->tiled            = 1;
+    b->log2_tile_width  = 7;
+    b->log2_tile_height = 5;
+    b->pitch            = ((WIDTH * bytes + 127) / 128) * 128 * 32;
+}
+
+/* A square texture whose levels follow one another from at. */
+static void
+texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels, uint32_t at)
+{
+    gfx3d_texture_t *tex = &st->texture[0];
+
+    st->textures     = 1;
+    tex->format      = format;
+    tex->log2_width  = log2_size;
+    tex->log2_height = log2_size;
+    tex->levels      = levels;
+    tex->palette     = palette;
+    for (unsigned int level = 0; level < levels; level++) {
+        const uint32_t side = 1u << ((log2_size > level) ? (log2_size - level) : 0);
+
+        tex->level_offset[level] = at;
+        at += side * side * gfx3d_bytes_per_pixel(format);
+    }
+}
+
+/* Stage 1 on a texture of its own, after stage 0's. */
+static void
+second_texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels)
+{
+    gfx3d_state_t two = *st;
+
+    texture(&two, format, log2_size, levels, TEXELS + 0x8000);
+    st->texture[1] = two.texture[0];
+    st->textures   = 2;
+}
+
+static gfx3d_combine_t
+combine_of(gfx3d_source_t other, gfx3d_source_t local, gfx3d_factor_t factor, int sub_local, gfx3d_add_t add)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.other     = other;
+    c.local     = local;
+    c.factor    = factor;
+    c.sub_local = sub_local;
+    c.add       = add;
+    return c;
+}
+
+/* A source as it is. */
+static gfx3d_combine_t
+pass(gfx3d_source_t s)
+{
+    gfx3d_combine_t c = combine_of(s, GFX3D_SOURCE_ZERO, GFX3D_FACTOR_ZERO, 0, GFX3D_ADD_NONE);
+
+    c.one_minus = 1;
+    return c;
+}
+
+/* Combine units with the Voodoo's product: stage 1 passes its texel to stage 0. */
+static void
+voodoo_units(gfx3d_state_t *st)
+{
+    st->combine                 = 1;
+    st->combiner.product        = GFX3D_PRODUCT_SHIFT;
+    st->combiner.stage[1].rgb   = pass(GFX3D_SOURCE_TEXEL);
+    st->combiner.stage[1].alpha = pass(GFX3D_SOURCE_TEXEL);
+    st->combiner.stage[0].rgb   = pass(GFX3D_SOURCE_TEXEL);
+    st->combiner.stage[0].alpha = pass(GFX3D_SOURCE_TEXEL);
+    st->combiner.color.rgb      = pass(GFX3D_SOURCE_TEXTURE);
+    st->combiner.color.alpha    = pass(GFX3D_SOURCE_ITERATED);
+}
+
+static uint32_t
+load(const uint8_t *p, unsigned int bytes)
+{
+    uint32_t v = 0;
+
+    for (unsigned int i = 0; i < bytes; i++)
+        v |= (uint32_t) p[i] << (8 * i);
+    return v;
+}
+
+/* Pixels whose depth differs by more than 1, or whose colour differs by more than steps in a channel at the format's
+   precision. The GPU interpolates in single precision where the software pipeline sets up its planes in double, so
+   values right on a step may round the other way. */
+static int
+differences(const gfx3d_state_t *st, int steps)
+{
+    const gfx3d_format_t format  = st->color_format;
+    const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
+    const int            bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
+                                     8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
+    int                  count   = 0;
+
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++) {
+            const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, 2);
+            const uint32_t ca  = gfx3d_address(&st->color_buffer, x, y, bpp);
+            const int      d   = (int) load(gpu_vram + za, 2) - (int) load(cpu_vram + za, 2);
+            const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + ca, bpp), NULL);
+            const uint32_t c   = gfx3d_unpack_color(format, load(cpu_vram + ca, bpp), NULL);
+            int            off = (d > 1) || (d < -1);
+
+            for (unsigned int i = 0; i < 4; i++) {
+                const int e = (int) (((g >> (8 * i)) & 0xff) >> bits[i]) - (int) (((c >> (8 * i)) & 0xff) >> bits[i]);
+
+                off = off || (e > steps) || (e < -steps);
+            }
+            count += off;
+        }
+    return count;
+}
+
+/* Changes the top byte of 16 pixels of row y of a buffer, as the CPU would. */
+static void
+cpu_write(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, int y)
+{
+    for (int x = 66; x < 82; x++) {
+        const uint32_t at = gfx3d_address(b, x, y, bytes) + bytes - 1;
+
+        gpu_vram[at] ^= 0x5a;
+        cpu_vram[at] ^= 0x5a;
+        gfx3d_cpu_written(gpu, at, 1);
+    }
+}
+
+/* Fills a rectangle of both memories, the GPU's through the renderer when it takes the fill. */
+static void
+fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, const int rect[4], uint32_t value)
+{
+    gfx3d_fill_t f;
+
+    memset(&f, 0, sizeof(f));
+    f.buffer = *b;
+    f.bytes  = bytes;
+    f.left   = rect[0];
+    f.top    = rect[1];
+    f.right  = rect[2];
+    f.bottom = rect[3];
+    f.value  = value;
+    gfx3d_fill_memory(&cpu_mem, &f);
+    if (!gfx3d_fill(gpu, &f)) {
+        gfx3d_synchronize(gpu);
+        gfx3d_fill_memory(&gpu_mem, &f);
+        gfx3d_cpu_written(gpu, 0, VRAM);
+    }
+}
+
+/* Changes the texels a state draws with, as the CPU or the chip would between draws. */
+static void
+touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
+{
+    gfx3d_texture_t *tex = &st->texture[0];
+    const uint32_t   at  = tex->level_offset[0] + 64 * (uint32_t) round;
+
+    if (!st->textures)
+        return;
+    if (tex->format == GFX3D_FMT_CI8) {
+        for (int i = 0; i < 64; i++)
+            palette[(round * 64 + i) & 0xff] ^= 0x00ff00ff;
+        return;
+    }
+    if (tex->memory) {
+        for (uint32_t i = 0; i < 64; i++)
+            texture_ram[at + i] ^= 0x5a;
+        tex->memory_id++;
+        return;
+    }
+    for (uint32_t i = 0; i < 64; i++) {
+        gpu_vram[at + i] ^= 0x5a;
+        cpu_vram[at + i] ^= 0x5a;
+    }
+    gfx3d_cpu_written(gpu, at, 64);
+}
+
+/* Draws the same random triangles both ways over a few synchronizes, the CPU writing before each, and fills and
+   texel changes within them. Draws alternate between st and other. */
+static void
+check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t *other, int steps)
+{
+    int diff;
+
+    for (int round = 0; round < 3; round++) {
+        /* CPU writes, after the last round's synchronize, which the copies must pick up: past the first tile and
+           band, where draws read */
+        cpu_write(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), 40 + round);
+        cpu_write(gpu, &st->depth_buffer, 2, 40 + round);
+        for (int i = 0; i < 24; i++) {
+            const gfx3d_vertex_t a = random_vertex();
+            const gfx3d_vertex_t b = random_vertex();
+            const gfx3d_vertex_t c = random_vertex();
+            gfx3d_state_t       *s = (other && (i & 1)) ? other : st;
+
+            static const int color_fill[4] = { 8, 4, 40, 30 };
+            static const int depth_fill[4] = { 20, 10, 90, 70 };
+
+            if (i == 6)
+                fill_both(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), color_fill,
+                          gfx3d_pack_color(st->color_format, 0x80c08040u + (uint32_t) round));
+            if (i == 12)
+                touch(gpu, st, round);
+            if (i == 18)
+                fill_both(gpu, &st->depth_buffer, 2, depth_fill, 0x4000u + (uint32_t) round * 0x1000u);
+            gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
+            gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
+        }
+        gfx3d_synchronize(gpu);
+    }
+    diff = differences(st, steps);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "%s: %d pixels differ\n", name, diff);
+        failures++;
+    }
+}
+
+static void
+reset_memory(void)
+{
+    for (size_t i = 0; i < VRAM; i++)
+        gpu_vram[i] = cpu_vram[i] = (uint8_t) (i * 7 + (i >> 9));
+    for (size_t i = 0; i < sizeof(texture_ram); i++)
+        texture_ram[i] = (uint8_t) (i * 13 + (i >> 7));
+    for (int i = 0; i < 256; i++)
+        palette[i] = 0x01000193u * (uint32_t) i;
+}
+
+/* Synchronizing bytes no drawing waits over, as scan-out of another buffer does, leaves the batch to grow. */
+static void
+test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    gfx3d_synchronize(gpu);
+    before = gfx3d_transfers(gpu);
+    for (int i = 0; i < 2; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        if (!i)
+            gfx3d_synchronize_range(gpu, TEXELS, 0x1000);
+    }
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    if ((after.draws - before.draws) != 1) {
+        fprintf(stderr, "unrelated range: %d draws, not 1\n", (int) (after.draws - before.draws));
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "unrelated range: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
+/* A draw no device runs, its colour and depth in the same bytes, hands the renderer over to software for good, what
+   was drawn before it in video memory. */
+static void
+test_refused_draw_goes_to_software(gfx3d_backend_t backend)
+{
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_state_t     overlap;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    overlap                     = st;
+    overlap.depth_test          = 1;
+    overlap.depth_write         = 1;
+    overlap.depth_func          = GFX3D_CMP_ALWAYS;
+    overlap.depth_buffer.offset = st.color_buffer.offset;
+    for (int i = 0; i < 2; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+        gfx3d_state_t       *s = i ? &overlap : &st;
+
+        gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    if (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_SOFTWARE) {
+        fprintf(stderr, "refused draw: still drawing with %s\n", gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "refused draw: %d pixels differ\n", diff);
+        failures++;
+    }
+    gfx3d_renderer_close(gpu);
+}
+
+int
+main(int argc, char **argv)
+{
+    const gfx3d_backend_t backend = gfx3d_backend_named((argc > 1) ? argv[1] : NULL);
+    gfx3d_renderer_t     *gpu     = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t         st;
+    gfx3d_state_t         other;
+
+    if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
+        printf("%s cannot run here: skipped\n", gfx3d_backend_name(backend));
+        gfx3d_renderer_close(gpu);
+        return SKIPPED;
+    }
+
+    for (int f = 0; f < 2; f++) {
+        const gfx3d_format_t format = f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
+
+        reset_memory();
+        target(&st, format);
+        st.gouraud = 0;
+        check(gpu, "flat", &st, NULL, 0);
+
+        reset_memory();
+        target(&st, format);
+        check(gpu, "gouraud", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        check(gpu, "depth", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.dither = 1;
+        check(gpu, "dither", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.fog       = 1;
+        st.fog_color = 0x204080;
+        check(gpu, "fog", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.alpha_test = 1;
+        st.alpha_func = GFX3D_CMP_GREATER;
+        st.alpha_ref  = 0x80;
+        check(gpu, "alpha test", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.color_write_mask = f ? 0x00ff00ff : 0x07e0;
+        check(gpu, "write mask", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.clip_left   = 10;
+        st.clip_top    = 7;
+        st.clip_right  = 70;
+        st.clip_bottom = 50;
+        check(gpu, "clip", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        st.blend     = 1;
+        st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+        check(gpu, "blend", &st, NULL, 2);
+
+        reset_memory();
+        target(&st, format);
+        tile(&st.color_buffer, gfx3d_bytes_per_pixel(format));
+        tile(&st.depth_buffer, 2);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        check(gpu, "tiled", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        check(gpu, "texture nearest", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
+        st.texture_function      = GFX3D_TEX_REPLACE;
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].wrap_s     = GFX3D_WRAP_MIRROR;
+        st.texture[0].wrap_t     = GFX3D_WRAP_MIRROR;
+        check(gpu, "texture bilinear mirror", &st, NULL, 1);
+
+        st.texture[0].weight_bits = 4;
+        check(gpu, "texture bilinear four-tap", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
+        st.texture[0].mag_filter   = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter   = GFX3D_FILTER_LINEAR;
+        st.texture[0].wrap_s       = GFX3D_WRAP_CLAMP;
+        st.texture[0].wrap_t       = GFX3D_WRAP_CLAMP;
+        st.texture[0].clamp_width  = 20;
+        st.texture[0].clamp_height = 12;
+        check(gpu, "texture clamp", &st, NULL, 1);
+
+        /* the same texels clamped and repeated */
+        reset_memory();
+        other                   = st;
+        other.texture[0].wrap_s = GFX3D_WRAP_REPEAT;
+        other.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
+        check(gpu, "texture clamp and repeat", &st, &other, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+        check(gpu, "texture trilinear", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB1555, 6, 7, TEXELS);
+        st.texture[0].mip_filter = GFX3D_MIP_NEAREST;
+        st.texture[0].lod_bias   = 0.5f;
+        st.texel_alpha_mask      = GFX3D_TEXEL_ALPHA_CUT;
+        check(gpu, "texture mip nearest alpha mask", &st, NULL, 1);
+
+        st.texture[0].mip_filter = GFX3D_MIP_FLOOR;
+        check(gpu, "texture mip floor alpha mask", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].key_func   = GFX3D_CMP_EQUAL;
+        st.texture[0].key        = 0x40;
+        st.texture[0].key_mask   = 0xc0;
+        check(gpu, "texture key", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_CI8, 5, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_DECAL_ALPHA;
+        check(gpu, "texture palette", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, 0);
+        st.texture[0].memory    = &texture_mem;
+        st.texture[0].memory_id = 1;
+        st.texture_function     = GFX3D_TEX_ADD;
+        check(gpu, "texture memory", &st, NULL, 1);
+
+        /* textures that share a batch */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        other = st;
+        texture(&other, GFX3D_FMT_ARGB4444, 4, 1, TEXELS + 0x4000);
+        check(gpu, "texture switch", &st, &other, 1);
+
+        /* a texture that other draws into */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        target(&other, GFX3D_FMT_RGB565);
+        other.color_buffer.offset = TEXELS;
+        other.color_buffer.pitch  = 64;
+        other.clip_right          = 32;
+        other.clip_bottom         = 32;
+        check(gpu, "texture drawn into", &st, &other, 1);
+
+        /* stage 0 times stage 1, times the iterated colour */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        voodoo_units(&st);
+        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_TEXEL, GFX3D_FACTOR_LOCAL, 0, GFX3D_ADD_NONE);
+        st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
+        st.combiner.color.rgb      = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, GFX3D_FACTOR_LOCAL, 0, GFX3D_ADD_NONE);
+        check(gpu, "stages modulate", &st, NULL, 1);
+
+        /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
+        second_texture(&st, GFX3D_FMT_RGB565, 6, 7);
+        voodoo_units(&st);
+        for (int i = 0; i < 2; i++) {
+            st.texture[i].min_filter = GFX3D_FILTER_LINEAR;
+            st.texture[i].mip_filter = GFX3D_MIP_FLOOR;
+        }
+        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_TEXEL, GFX3D_FACTOR_LOD_FRACTION, 1, GFX3D_ADD_LOCAL);
+        st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
+        st.combiner.stage[0].flip  = GFX3D_FLIP_ODD;
+        check(gpu, "stages trilinear", &st, NULL, 1);
+
+        /* the same with the even levels on stage 0 and the odd ones on stage 1 */
+        st.texture[0].level_parity = GFX3D_PARITY_EVEN;
+        st.texture[1].level_parity = GFX3D_PARITY_ODD;
+        check(gpu, "stages trilinear split", &st, NULL, 1);
+
+        /* the colour unit on constant colours, colour 0 where the texture alpha's top bit is set, and the depth as
+           an alpha, its outputs inverted */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
+        voodoo_units(&st);
+        st.combiner.color0             = 0x80402010;
+        st.combiner.color1             = 0x40c08020;
+        st.combiner.color.rgb          = combine_of(GFX3D_SOURCE_COLOR1, GFX3D_SOURCE_SELECTED, GFX3D_FACTOR_LOCAL_ALPHA, 1, GFX3D_ADD_LOCAL);
+        st.combiner.color.rgb.invert   = 1;
+        st.combiner.color.alpha        = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_DEPTH, GFX3D_FACTOR_OTHER_ALPHA, 0, GFX3D_ADD_LOCAL_ALPHA);
+        st.combiner.color.alpha.invert = 1;
+        check(gpu, "combiner sources", &st, NULL, 1);
+
+        /* fog as the Voodoo has it: colour + (fog colour - colour) * (fog + 1) >> 8 */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        voodoo_units(&st);
+        st.fog                = 1;
+        st.fog_color          = 0x2080c0;
+        st.combiner.fog.rgb   = combine_of(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_FACTOR_FOG, 1, GFX3D_ADD_LOCAL);
+        st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
+        check(gpu, "combiner fog", &st, NULL, 1);
+    }
+    test_unrelated_range_keeps_batch(gpu);
+    gfx3d_renderer_close(gpu);
+    test_refused_draw_goes_to_software(backend);
+
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    return 0;
+}

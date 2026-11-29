@@ -1,0 +1,77 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: what the host GPU backend asks of a
+ *          graphics API. A device keeps images, and takes uploads,
+ *          downloads, clears and draws in the order they come; the GPU
+ *          runs them by the next finish, which a download waits for.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef VIDEO_GFX3D_DEVICE_H
+#define VIDEO_GFX3D_DEVICE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <86box/gfx3d.h>
+
+#define GFX3D_DEVICE_MAX_SIZE 8192 /* image width and height every device takes */
+#define GFX3D_VERTEX_FLOATS   25   /* x y z, r g b a, specular r g b, fog, each stage's s t w, each stage's texture */
+
+typedef enum gfx3d_image_kind_t {
+    GFX3D_IMAGE_COLOR, /* RGBA, 8 bits a channel; drawn into */
+    GFX3D_IMAGE_DEPTH, /* 32-bit float; drawn into */
+    GFX3D_IMAGE_TEXELS /* RGBA, 16-bit unsigned a channel; sampled */
+} gfx3d_image_kind_t;
+
+typedef struct gfx3d_rect_t {
+    int left, top, right, bottom; /* right and bottom exclusive */
+} gfx3d_rect_t;
+
+/* Fixed-function state of a draw: a gfx3d_compare_t, gfx3d_blend_t factors, and write masks of bit 0 to 3 for red,
+   green, blue and alpha. */
+typedef struct gfx3d_pipeline_t {
+    uint8_t depth_test, depth_func, depth_write;
+    uint8_t blend, src_color, dst_color, src_alpha, dst_alpha;
+    uint8_t color_mask, written_mask;
+} gfx3d_pipeline_t;
+
+/* Triangles into a colour image, the image recording what they wrote, and a depth image or NULL, all one size. */
+typedef struct gfx3d_batch_t {
+    void            *color, *written, *depth;
+    gfx3d_rect_t     clip;
+    gfx3d_pipeline_t pipeline;
+    const void      *uniforms; /* the Draw block of gfx3d_draw.glsl */
+    size_t           uniform_bytes;
+    void            *texture[GFX3D_MAX_TEXTURES]; /* the texel image each stage samples, or NULL */
+    const float     *vertices;
+    unsigned int     vertex_count;
+} gfx3d_batch_t;
+
+typedef struct gfx3d_device_t {
+    int y_up; /* clip space y runs from the last row of an image up to its first */
+    /* The device on a driver it names, or NULL when the host cannot run it. */
+    void *(*open)(const char *driver);
+    void (*close)(void *dev);
+    void *(*image)(void *dev, gfx3d_image_kind_t kind, int width, int height);
+    void (*release)(void *dev, void *image);
+    /* Pixels row after row, 4 bytes each, 8 for texels, float for depth. Upload takes them at once. */
+    void (*upload)(void *dev, void *image, const gfx3d_rect_t *r, const void *pixels);
+    void (*download)(void *dev, void *image, const gfx3d_rect_t *r, void *pixels);
+    /* Red, green, blue and alpha from 0 to 1, or depth. */
+    void (*clear)(void *dev, void *image, const gfx3d_rect_t *r, const float value[4]);
+    void (*draw)(void *dev, const gfx3d_batch_t *batch);
+    void (*finish)(void *dev);
+} gfx3d_device_t;
+
+extern const gfx3d_device_t gfx3d_sdl_gpu_device; /* Vulkan and Metal, by the driver SDL_gpu opens */
+extern const gfx3d_device_t gfx3d_gl_device;      /* OpenGL, in a context SDL makes */
+
+#endif /*VIDEO_GFX3D_DEVICE_H*/

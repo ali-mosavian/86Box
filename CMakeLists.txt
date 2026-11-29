@@ -193,9 +193,6 @@ endif()
 if(BUILD_BENCHMARKS)
     find_package(benchmark CONFIG REQUIRED)
 endif()
-if(BUILD_TESTING OR BUILD_BENCHMARKS)
-    add_subdirectory(tests)
-endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "NetBSD")
     option(AUDIO4 "Use audio(4) as sound backend" ON)
@@ -325,3 +322,8 @@ endif()
 set(CMAKE_TOP_LEVEL_PROCESSED TRUE)
 
 add_subdirectory(src)
+
+# after src: the tests take what the code they test was configured with
+if(BUILD_TESTING OR BUILD_BENCHMARKS)
+    add_subdirectory(tests)
+endif()

@@ -1,0 +1,559 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the draw fragment shader, gfx3d_shade_span
+ *          per fragment in integer arithmetic: the texture stages, the
+ *          combine units of gfx3d_combine.c, then the rest of the pixel.
+ *          The depth test, depth write and blend that follow are fixed
+ *          function.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#version 450
+
+#include "gfx3d_draw.glsl"
+
+layout(location = 0) noperspective in vec4 v_color;
+layout(location = 1) noperspective in vec4 v_specular;
+layout(location = 2) noperspective in vec3 v_coord0;
+layout(location = 3) noperspective in vec3 v_coord1;
+layout(location = 4) noperspective in float v_depth;
+layout(location = 5) flat in vec4 v_flat_color;
+layout(location = 6) flat in vec4 v_flat_specular;
+/* a stage's texture: level 0 at x, y of its page; log2 width, log2 height and levels in z, a nibble each */
+layout(location = 7) flat in ivec4 v_texture0;
+layout(location = 8) flat in ivec4 v_texture1;
+
+/* every level stacked, r g b a with 256 in alpha for a keyed texel */
+GFX3D_SAMPLER(0) uniform usampler2D u_stage0; /* the page each stage samples */
+GFX3D_SAMPLER(1) uniform usampler2D u_stage1;
+
+layout(location = 0) out vec4 o_color;
+layout(location = 1) out vec4 o_written;
+
+const uint kBayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+
+/* v, bits wide, replicated over 8 bits as gfx3d_unpack_color expands it */
+uint
+expand(uint v, int bits)
+{
+    uint r = 0u;
+    for (int s = 8 - bits; s > -bits; s -= bits)
+        r |= (s >= 0) ? (v << uint(s)) : (v >> uint(-s));
+    return r & 255u;
+}
+
+/* gfx3d_unpack_color(gfx3d_pack_color(c)) for the target format */
+uvec4
+quantize(uvec4 c)
+{
+    uvec4 q;
+
+    if (u.target_mix == SH_MIX_LUMA)
+        c.rgb = uvec3((c.r * 77u + c.g * 151u + c.b * 28u) >> 8u);
+    else if (u.target_mix == SH_MIX_INTENSITY)
+        c.gb = c.rr;
+    for (int i = 0; i < 4; i++)
+        q[i] = (u.target_bits[i] == 0) ? 255u : expand(c[i] >> uint(8 - u.target_bits[i]), u.target_bits[i]);
+    return q;
+}
+
+uint
+clamp255(float v)
+{
+    return (v <= 0.0) ? 0u : ((v >= 255.0) ? 255u : uint(v));
+}
+
+uvec4
+clamp255(vec4 v)
+{
+    return uvec4(clamp255(v.r), clamp255(v.g), clamp255(v.b), clamp255(v.a));
+}
+
+uvec4
+lerp8(uvec4 a, uvec4 b, uint f)
+{
+    return (a * (256u - f) + b * f) >> 8u;
+}
+
+uvec4
+argb(uint c)
+{
+    return uvec4((c >> 16u) & 255u, (c >> 8u) & 255u, c & 255u, c >> 24u);
+}
+
+bool
+compare(int func, uint value, uint reference)
+{
+    switch (func) {
+        case SH_CMP_NEVER:
+            return false;
+        case SH_CMP_LESS:
+            return value < reference;
+        case SH_CMP_EQUAL:
+            return value == reference;
+        case SH_CMP_LESS_EQUAL:
+            return value <= reference;
+        case SH_CMP_GREATER:
+            return value > reference;
+        case SH_CMP_NOT_EQUAL:
+            return value != reference;
+        case SH_CMP_GREATER_EQUAL:
+            return value >= reference;
+        default:
+            return true;
+    }
+}
+
+/* ---- Texture stages ---- */
+
+ivec4
+texture_of(int stage)
+{
+    return (stage == 0) ? v_texture0 : v_texture1;
+}
+
+vec3
+coord_of(int stage)
+{
+    return (stage == 0) ? v_coord0 : v_coord1;
+}
+
+int
+wrap_coord(int c, int n, int mode)
+{
+    int m;
+
+    if (mode == SH_WRAP_CLAMP)
+        return clamp(c, 0, n - 1);
+    if (mode == SH_WRAP_MIRROR) {
+        m = c & (2 * n - 1);
+        return (m >= n) ? (2 * n - 1 - m) : m;
+    }
+    return c & (n - 1);
+}
+
+ivec2
+log2_size(int stage)
+{
+    return ivec2(texture_of(stage).z & 15, (texture_of(stage).z >> 4) & 15);
+}
+
+int
+levels(int stage)
+{
+    return (texture_of(stage).z >> 8) & 15;
+}
+
+ivec2
+level_size(int stage, int level)
+{
+    return ivec2(1) << max(log2_size(stage) - ivec2(level), ivec2(0));
+}
+
+/* the levels are stacked below level 0 */
+int
+level_row(int stage, int level)
+{
+    int row = 0;
+    for (int k = 0; k < level; k++)
+        row += 1 << max(log2_size(stage).y - k, 0);
+    return row;
+}
+
+uvec4
+fetch(int stage, int level, ivec2 size, int s, int t, out bool keyed)
+{
+    ivec2 at    = texture_of(stage).xy + ivec2(wrap_coord(s, size.x, u.sampling[stage].x), level_row(stage, level) + wrap_coord(t, size.y, u.sampling[stage].y));
+    uvec4 texel = (stage == 0) ? texelFetch(u_stage0, at, 0) : texelFetch(u_stage1, at, 0);
+
+    keyed = texel.a > 255u;
+    return keyed ? uvec4(0u) : texel;
+}
+
+uvec4
+sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
+{
+    int   bits = u.stage_mode[stage].w;
+    ivec2 size;
+    vec2  f;
+    vec2  g;
+    ivec2 i;
+    uvec2 w;
+    bool  k00, k10, k01, k11;
+    uvec4 t00, t10, t01, t11;
+
+    if (mode == SH_FILTER_DISCARD) {
+        keyed = true;
+        return uvec4(0u);
+    }
+    size = level_size(stage, level);
+    f    = st * vec2(size);
+    if (mode == SH_FILTER_NEAREST)
+        return fetch(stage, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
+
+    g     = f - 0.5;
+    i     = ivec2(floor(g));
+    t00   = fetch(stage, level, size, i.x, i.y, k00);
+    t10   = fetch(stage, level, size, i.x + 1, i.y, k10);
+    t01   = fetch(stage, level, size, i.x, i.y + 1, k01);
+    t11   = fetch(stage, level, size, i.x + 1, i.y + 1, k11);
+    keyed = k00 && k10 && k01 && k11;
+    if (bits != 0) {
+        uint one = 1u << uint(bits);
+
+        w = uvec2((g - vec2(i)) * float(one));
+        return (t00 * ((one - w.x) * (one - w.y)) + t10 * (w.x * (one - w.y)) + t01 * ((one - w.x) * w.y) + t11 * (w.x * w.y))
+            >> uvec4(2u * uint(bits));
+    }
+    w = uvec2((g - vec2(i)) * 256.0);
+    return lerp8(lerp8(t00, t10, w.x), lerp8(t01, t11, w.x), w.y);
+}
+
+/* the level that holds texels for a level of detail that selects level */
+int
+held_level(int stage, int level)
+{
+    int parity = u.stage_levels[stage].x;
+
+    if (((parity == SH_PARITY_ODD) && ((level & 1) == 0)) || ((parity == SH_PARITY_EVEN) && ((level & 1) != 0)))
+        level++;
+    return min(level, max(levels(stage) - 1, 0));
+}
+
+float
+full_lod(int stage, float derived)
+{
+    return ((u.stage_mode[stage].z != 0) ? u.stage_lod[stage].x : derived) + u.stage_lod[stage].y;
+}
+
+/* the level nearest lod, or below it for SH_MIP_FLOOR */
+int
+nearest_level(int stage, float lod)
+{
+    int mip = u.stage_mode[stage].x;
+
+    if ((mip == SH_MIP_NONE) || (lod <= 0.0))
+        return held_level(stage, 0);
+    return held_level(stage, min(int(floor(min(lod, 64.0) + ((mip == SH_MIP_FLOOR) ? 0.0 : 0.5))), max(levels(stage) - 1, 0)));
+}
+
+uvec4
+sample_texture(int stage, vec2 st, float derived, out bool keyed)
+{
+    float lod  = full_lod(stage, derived);
+    int   mode = (lod > 0.0) ? u.sampling[stage].w : u.sampling[stage].z;
+    int   mip  = u.stage_mode[stage].x;
+    int   last = max(levels(stage) - 1, 0);
+    int   level;
+    bool  k0, k1;
+    uvec4 c0, c1;
+
+    if ((mip == SH_MIP_NONE) || (last == 0) || (lod <= 0.0))
+        return sample_level(stage, held_level(stage, 0), st, mode, keyed);
+    if ((mip == SH_MIP_NEAREST) || (mip == SH_MIP_FLOOR))
+        return sample_level(stage, nearest_level(stage, lod), st, mode, keyed);
+
+    level = int(floor(min(lod, 64.0)));
+    if (level >= last)
+        return sample_level(stage, held_level(stage, last), st, mode, keyed);
+    c0    = sample_level(stage, held_level(stage, level), st, mode, k0);
+    c1    = sample_level(stage, held_level(stage, level + 1), st, mode, k1);
+    keyed = k0 && k1;
+    return lerp8(c0, c1, uint((lod - float(level)) * 256.0));
+}
+
+uvec4
+nearest_texel(int stage, vec2 st, float derived)
+{
+    bool keyed;
+
+    return sample_level(stage, nearest_level(stage, full_lod(stage, derived)), st, SH_FILTER_NEAREST, keyed);
+}
+
+/* the level a stage samples and the fraction of a level its level of detail lies beyond it, as
+   gfx3d_texture_detail has them */
+void
+detail(int stage, float derived, out int level, out uint fraction)
+{
+    float lod  = full_lod(stage, derived);
+    float last = float(max(levels(stage) - 1, 0));
+
+    if ((u.stage_mode[stage].x == SH_MIP_NONE) || !(lod > 0.0))
+        lod = 0.0;
+    else if (lod > last)
+        lod = last;
+    level    = int(floor(lod));
+    fraction = uint((lod - floor(lod)) * 256.0);
+}
+
+/* dx and dy are the screen-space derivatives of the stage's coordinates. */
+float
+texture_lod(int stage, vec2 st, vec3 dx, vec3 dy)
+{
+    vec2  ddx = dx.xy;
+    vec2  ddy = dy.xy;
+    float w   = coord_of(stage).z;
+    vec2  size;
+    float rho2;
+
+    if (w != 0.0) {
+        float iw = 1.0 / w;
+
+        ddx = (dx.xy - st * dx.z) * iw;
+        ddy = (dy.xy - st * dy.z) * iw;
+    }
+    size = vec2(ivec2(1) << log2_size(stage));
+    ddx *= size;
+    ddy *= size;
+    rho2 = max(dot(ddx, ddx), dot(ddy, ddy));
+    return (rho2 > 0.0) ? (0.5 * log2(rho2)) : -16.0;
+}
+
+/* ---- Combine units ---- */
+
+struct values_t {
+    uvec4 iterated;
+    uvec4 texel;    /* the stage's */
+    uvec4 next;     /* the output of the stage after it */
+    uvec4 texture;  /* stage 0's output */
+    uvec4 color;    /* the colour unit's output */
+    uint  fraction; /* the stage's */
+    uint  fog;      /* the pixel's */
+    uint  depth;    /* the iterated depth in 16 bits, beyond them when it is */
+};
+
+uvec4
+source(int s, values_t v)
+{
+    switch (s) {
+        case SH_SOURCE_ITERATED:
+            return v.iterated;
+        case SH_SOURCE_COLOR0:
+            return argb(u.colors.x);
+        case SH_SOURCE_COLOR1:
+            return argb(u.colors.y);
+        case SH_SOURCE_TEXEL:
+            return v.texel;
+        case SH_SOURCE_NEXT_STAGE:
+            return v.next;
+        case SH_SOURCE_TEXTURE:
+            return v.texture;
+        case SH_SOURCE_DEPTH:
+            return uvec4(min(v.depth >> 8u, 255u));
+        case SH_SOURCE_SELECTED:
+            return ((v.texture.a & 0x80u) != 0u) ? argb(u.colors.x) : v.iterated;
+        case SH_SOURCE_COLOR:
+            return v.color;
+        case SH_SOURCE_FOG_COLOR:
+            return uvec4(uvec3(u.fog_color.xyz), 0u);
+        default:
+            return uvec4(0u);
+    }
+}
+
+/* a / b rounded down for b above 0: integer division rounds toward 0, a step too high where it leaves a remainder
+   below 0 */
+ivec4
+floor_div(ivec4 a, int b)
+{
+    ivec4 q = a / b;
+
+    return q - ivec4(lessThan(a - q * b, ivec4(0)));
+}
+
+/* A combine on every channel; alpha_bits is the unit's alpha combine, whose inputs the alpha factors read. */
+ivec4
+combine(int bits, int alpha_bits, bool flip, values_t v)
+{
+    uvec4 local    = source((bits >> SH_UNIT_LOCAL) & 15, v);
+    uint  alocal   = source((alpha_bits >> SH_UNIT_LOCAL) & 15, v).a;
+    int   factor   = (bits >> SH_UNIT_FACTOR) & 15;
+    int   add      = (bits >> SH_UNIT_ADD) & 3;
+    ivec4 x        = ((bits >> SH_UNIT_ZERO_OTHER) & 1) != 0 ? ivec4(0) : ivec4(source(bits & 15, v));
+    uvec4 f;
+
+    if (((bits >> SH_UNIT_SUB_LOCAL) & 1) != 0)
+        x -= ivec4(local);
+    switch (factor) {
+        case SH_FACTOR_LOCAL:
+            f = local;
+            break;
+        case SH_FACTOR_OTHER_ALPHA:
+            f = uvec4(source(alpha_bits & 15, v).a);
+            break;
+        case SH_FACTOR_LOCAL_ALPHA:
+            f = uvec4(alocal);
+            break;
+        case SH_FACTOR_TEXTURE_ALPHA:
+            f = uvec4(v.texture.a);
+            break;
+        case SH_FACTOR_TEXTURE:
+            f = v.texture;
+            break;
+        case SH_FACTOR_LOD_FRACTION:
+            f = uvec4(v.fraction);
+            break;
+        case SH_FACTOR_FOG:
+            f = uvec4(v.fog);
+            break;
+        default:
+            f = uvec4(0u);
+            break;
+    }
+    if ((((bits >> SH_UNIT_ONE_MINUS) & 1) != 0) != flip)
+        f = uvec4(255u) - f;
+    if (u.product == SH_PRODUCT_SHIFT)
+        x = floor_div(x * (ivec4(f) + 1), 256);
+    else
+        x = floor_div(x * ivec4(f) + 127, 255);
+    if (add == SH_ADD_LOCAL)
+        x += ivec4(local);
+    else if (add == SH_ADD_LOCAL_ALPHA)
+        x += ivec4(alocal);
+    x = clamp(x, ivec4(0), ivec4(255));
+    return (((bits >> SH_UNIT_INVERT) & 1) != 0) ? (x ^ ivec4(255)) : x;
+}
+
+uvec4
+unit(int rgb_bits, int alpha_bits, bool flip, values_t v)
+{
+    return uvec4(ivec4(combine(rgb_bits, alpha_bits, flip, v).rgb, combine(alpha_bits, alpha_bits, flip, v).a));
+}
+
+bool
+flipped(int flip, int level)
+{
+    return ((flip == SH_FLIP_ODD) && ((level & 1) != 0)) || ((flip == SH_FLIP_EVEN) && ((level & 1) == 0));
+}
+
+/* ---- The rest of the pixel ---- */
+
+uvec4
+add_step_fraction(uvec4 c, uint d)
+{
+    c.rgb = min(c.rgb + ((d * (uvec3(256u) >> uvec3(u.dither_bits.xyz))) >> 4u), uvec3(255u));
+    return c;
+}
+
+uvec4
+dither(uvec4 c)
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    return add_step_fraction(c, kBayer[(p.y & 3) * 4 + (p.x & 3)]);
+}
+
+/* (z clamped) * (2^bits - 1) rounded down as gfx3d_shade_span does, in units of 2^-bits so the value is exact */
+float
+depth(float z)
+{
+    float zc = clamp(z, 0.0, 1.0);
+    float x;
+    float i;
+    uint  q;
+
+    if (zc >= 1.0)
+        q = uint(u.depth_max);
+    else {
+        x = zc * u.depth_scale;
+        i = floor(x);
+        q = uint(i) - (((x - i) < zc) ? 1u : 0u);
+    }
+    return float(q) * u.depth_unit;
+}
+
+uint
+tested_alpha(uvec4 color, uint texel_alpha, uint diffuse_alpha)
+{
+    if (u.alpha_test_input == SH_ALPHA_TEXEL)
+        return texel_alpha;
+    if (u.alpha_test_input == SH_ALPHA_DIFFUSE)
+        return diffuse_alpha;
+    return color.a;
+}
+
+void
+main()
+{
+    /* derivatives before any fragment leaves */
+    vec3     dx[SH_MAX_TEXTURES] = vec3[SH_MAX_TEXTURES](dFdx(v_coord0), dFdx(v_coord1));
+    vec3     dy[SH_MAX_TEXTURES] = vec3[SH_MAX_TEXTURES](dFdy(v_coord0), dFdy(v_coord1));
+    uvec4    color               = clamp255((u.gouraud != 0) ? v_color : v_flat_color);
+    vec3     specular            = (u.gouraud != 0) ? v_specular.rgb : v_flat_specular.rgb;
+    uint     diffuse_alpha       = color.a;
+    uint     texel_alpha         = 255u;
+    uvec4    texel[SH_MAX_TEXTURES];
+    int      level[SH_MAX_TEXTURES];
+    uint     fraction[SH_MAX_TEXTURES];
+    values_t v;
+
+    for (int stage = 0; stage < u.textures; stage++) {
+        vec3  c  = coord_of(stage);
+        vec2  st = (c.z != 0.0) ? (c.xy / c.z) : c.xy;
+        float lod;
+        bool  keyed;
+        bool  set;
+
+        lod          = (u.stage_mode[stage].y != 0) ? texture_lod(stage, st, dx[stage], dy[stage]) : 0.0;
+        texel[stage] = sample_texture(stage, st, lod, keyed);
+        if (keyed)
+            discard;
+        if ((stage == 0) && (u.alpha_mask != SH_MASK_OFF)) {
+            set = (nearest_texel(stage, st, lod).a & ((u.alpha_mask == SH_MASK_MSB) ? 0x80u : 1u)) != 0u;
+            if ((u.alpha_mask == SH_MASK_CUT) && !set)
+                discard;
+            texel[0].a = ((u.alpha_mask == SH_MASK_EDGE) && set) ? 255u : (((u.alpha_mask == SH_MASK_MSB) && !set) ? 0u : color.a);
+        }
+        if ((stage == 0) && (u.diffuse_texel != 0))
+            texel[0].rgb = color.rgb;
+        detail(stage, lod, level[stage], fraction[stage]);
+    }
+
+    v.iterated = color;
+    v.next     = uvec4(0u);
+    v.texture  = uvec4(0u);
+    v.color    = uvec4(0u);
+    v.fog      = clamp255(v_specular.a * 255.0);
+    v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
+    for (int stage = u.textures - 1; stage >= 0; stage--) {
+        v.texel    = texel[stage];
+        v.fraction = fraction[stage];
+        v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
+    }
+    v.texture  = v.next;
+    v.texel    = uvec4(0u);
+    v.fraction = 0u;
+    color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
+    if (u.textures > 0)
+        texel_alpha = texel[0].a;
+
+    if (u.specular != 0)
+        color.rgb = min(color.rgb + clamp255(vec4(specular, 0.0)).rgb, uvec3(255u));
+    if (u.fog != 0) {
+        v.color = color;
+        color   = unit(u.units_rgb.w, u.units_alpha.w, false, v);
+    }
+    if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(color, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
+        discard;
+    if (u.alpha_out == SH_ALPHA_OUT_ONE)
+        color.a = 255u;
+    else if (u.alpha_out == SH_ALPHA_OUT_INVERT)
+        color.a = 255u - color.a;
+    if (u.dither != 0)
+        color = dither(color);
+    else if (u.round_half != 0)
+        color = add_step_fraction(color, 8u);
+    if (u.quantize != 0)
+        color = quantize(color);
+
+    o_color      = vec4(color) / 255.0;
+    o_written    = vec4(1.0);
+    gl_FragDepth = depth(v_depth);
+}

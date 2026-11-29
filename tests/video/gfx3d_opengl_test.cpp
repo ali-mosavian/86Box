@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-#include "../../src/video/gfx3d/gfx3d_internal.h"
+#include "../../src/video/gfx3d/gfx3d_cpp_internal.h"
 
 using namespace Gfx3D;
 

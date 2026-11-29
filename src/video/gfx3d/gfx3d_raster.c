@@ -1,0 +1,524 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          Triangle pipeline: the software rasterizer, span shading
+ *          (the per-pixel pipeline) and fills.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+#include "gfx3d_internal.h"
+
+/* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
+#define GFX3D_ATTR_FIELDS(X)                                                                                 \
+    X(z)                                                                                                     \
+    X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
+        X(tex[1].w)
+#define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
+
+/* Attribute plane: value(x, y) = base + dx * x + dy * y, in screen space. */
+typedef struct planes_t {
+    gfx3d_attr_t base;
+    gfx3d_attr_t dx;
+    gfx3d_attr_t dy;
+} planes_t;
+
+typedef struct draw_t {
+    const gfx3d_memory_t *mem;
+    const gfx3d_state_t  *state;
+    planes_t              planes;
+    float                 pixel_center;
+    unsigned int          covered;
+} draw_t;
+
+const uint8_t gfx3d_bayer4[4][4] = {
+    { 0,  8,  2,  10 },
+    { 12, 4,  14, 6  },
+    { 3,  11, 1,  9  },
+    { 15, 7,  13, 5  }
+};
+
+static inline int
+clamp255(float v)
+{
+    return (v <= 0.0f) ? 0 : ((v >= 255.0f) ? 255 : (int) v);
+}
+
+static inline uint32_t
+min_u32(uint32_t a, uint32_t b)
+{
+    return (a < b) ? a : b;
+}
+
+static inline uint32_t
+channel(uint32_t argb, unsigned int shift)
+{
+    return (argb >> shift) & 0xff;
+}
+
+static inline uint32_t
+mul8(uint32_t a, uint32_t b)
+{
+    return (a * b + 127) / 255;
+}
+
+static inline void
+attr_step(gfx3d_attr_t *a, const gfx3d_attr_t *d, float n)
+{
+#define STEP(f) a->f += d->f * n;
+    GFX3D_ATTR_FIELDS(STEP)
+#undef STEP
+}
+
+/* Blend factor for one channel; src and dst are ARGB8888. */
+static uint32_t
+blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t dst, unsigned int shift)
+{
+    const uint32_t sa = src >> 24;
+    const uint32_t da = dst >> 24;
+
+    switch (f) {
+        case GFX3D_BLEND_ZERO:
+            return 0;
+        case GFX3D_BLEND_SRC_COLOR:
+            return channel(src, shift);
+        case GFX3D_BLEND_INV_SRC_COLOR:
+            return 255 - channel(src, shift);
+        case GFX3D_BLEND_SRC_ALPHA:
+            return sa;
+        case GFX3D_BLEND_INV_SRC_ALPHA:
+            return 255 - sa;
+        case GFX3D_BLEND_DST_ALPHA:
+            return da;
+        case GFX3D_BLEND_INV_DST_ALPHA:
+            return 255 - da;
+        case GFX3D_BLEND_DST_COLOR:
+            return channel(dst, shift);
+        case GFX3D_BLEND_INV_DST_COLOR:
+            return 255 - channel(dst, shift);
+        case GFX3D_BLEND_SRC_ALPHA_SATURATE:
+            return (shift == 24) ? 255 : min_u32(sa, 255 - da);
+        default:
+            return 255;
+    }
+}
+
+static uint32_t
+blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8)
+        out |= min_u32(mul8(channel(src, sh), blend_factor(st->blend_src, src, dst, sh))
+                           + mul8(channel(dst, sh), blend_factor(st->blend_dst, src, dst, sh)),
+                       255)
+            << sh;
+    return out;
+}
+
+static uint32_t
+dest_alpha(gfx3d_dest_alpha_t mode, uint32_t src, uint32_t dst)
+{
+    switch (mode) {
+        case GFX3D_DEST_ALPHA_ZERO:
+            return 0;
+        case GFX3D_DEST_ALPHA_ONE:
+            return 0xff;
+        case GFX3D_DEST_ALPHA_INV_SRC:
+            return 0xff - src;
+        case GFX3D_DEST_ALPHA_DST:
+            return dst;
+        case GFX3D_DEST_ALPHA_INV_DST:
+            return 0xff - dst;
+        default:
+            return src;
+    }
+}
+
+/* d/16 of a 15/16-bit destination's step added to each colour channel, saturating. */
+static uint32_t
+add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return argb;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const uint32_t     c  = min_u32(channel(argb, sh) + ((d * (256u >> bits[i])) >> 4), 255);
+
+        argb = (argb & ~(0xffu << sh)) | (c << sh);
+    }
+    return argb;
+}
+
+/* The texel's alpha under the mask the nearest texel's low alpha bit makes; 0 when no pixel is drawn. */
+static int
+mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffuse, uint32_t *texel)
+{
+    const int set = ((nearest >> 24) & ((mask == GFX3D_TEXEL_ALPHA_MSB) ? 0x80 : 1)) != 0;
+    uint32_t  a   = diffuse >> 24;
+
+    if ((mask == GFX3D_TEXEL_ALPHA_CUT) && !set)
+        return 0;
+    if ((mask == GFX3D_TEXEL_ALPHA_EDGE) && set)
+        a = 0xff;
+    else if ((mask == GFX3D_TEXEL_ALPHA_MSB) && !set)
+        a = 0;
+    *texel = (*texel & 0xffffff) | (a << 24);
+    return 1;
+}
+
+/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates. */
+static float
+texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
+            const gfx3d_coord_t *dy, float s, float t)
+{
+    const float tw   = (float) (1u << tex->log2_width);
+    const float th   = (float) (1u << tex->log2_height);
+    float       dsdx = dx->s;
+    float       dtdx = dx->t;
+    float       dsdy = dy->s;
+    float       dtdy = dy->t;
+    float       rho_x;
+    float       rho_y;
+
+    if (st->perspective && (p->w != 0.0f)) {
+        const float iw = 1.0f / p->w;
+
+        dsdx = (dx->s - s * dx->w) * iw;
+        dtdx = (dx->t - t * dx->w) * iw;
+        dsdy = (dy->s - s * dy->w) * iw;
+        dtdy = (dy->t - t * dy->w) * iw;
+    }
+    dsdx *= tw;
+    dsdy *= tw;
+    dtdx *= th;
+    dtdy *= th;
+    rho_x = dsdx * dsdx + dtdx * dtdx;
+    rho_y = dsdy * dsdy + dtdy * dtdy;
+    if (rho_y > rho_x)
+        rho_x = rho_y;
+    return (rho_x > 0.0f) ? (0.5f * log2f(rho_x)) : -16.0f;
+}
+
+static inline uint32_t
+attr_color(const gfx3d_attr_t *c)
+{
+    return ((uint32_t) clamp255(c->a) << 24) | ((uint32_t) clamp255(c->r) << 16) | ((uint32_t) clamp255(c->g) << 8)
+        | (uint32_t) clamp255(c->b);
+}
+
+/* Stage i's texel, and the level and fraction of detail it sampled at; 0 when the texel draws no pixel. Stage 0's
+   texel takes the state's alpha mask and diffuse texel. */
+static int
+sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+             const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+{
+    const gfx3d_texture_t *tex       = &st->texture[i];
+    const gfx3d_coord_t   *c         = &p->tex[i];
+    const gfx3d_memory_t  *tmem      = tex->memory ? tex->memory : mem;
+    const int              needs_lod = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    float                  s         = c->s;
+    float                  t         = c->t;
+    float                  lod;
+    uint32_t               texel;
+    int                    keyed = 0;
+
+    if (st->perspective && (c->w != 0.0f)) {
+        s /= c->w;
+        t /= c->w;
+    }
+    lod   = needs_lod ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
+    texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
+    if (keyed)
+        return 0;
+    if ((i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF)
+        && !mask_texel_alpha(st->texel_alpha_mask, gfx3d_nearest_texel(tmem, tex, s, t, lod), in->iterated, &texel))
+        return 0;
+    if ((i == 0) && st->diffuse_texel)
+        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
+    in->texel[i] = texel;
+    gfx3d_texture_detail(tex, lod, &in->level[i], &in->fraction[i]);
+    return 1;
+}
+
+/* The iterated depth in 16 bits, as far beyond them as it lies. */
+static uint32_t
+depth16(float z)
+{
+    return (z <= 0.0f) ? 0 : ((z >= 256.0f) ? 0xffffff : (uint32_t) ((double) z * 65535.0));
+}
+
+static uint32_t
+apply_specular(uint32_t color, const gfx3d_attr_t *c)
+{
+    return (color & 0xff000000) | (min_u32(channel(color, 16) + (uint32_t) clamp255(c->sr), 255) << 16)
+        | (min_u32(channel(color, 8) + (uint32_t) clamp255(c->sg), 255) << 8) | min_u32(channel(color, 0) + (uint32_t) clamp255(c->sb), 255);
+}
+
+static uint32_t
+alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha, uint32_t diffuse_alpha)
+{
+    switch (input) {
+        case GFX3D_ALPHA_TEXEL:
+            return texel_alpha;
+        case GFX3D_ALPHA_DIFFUSE:
+            return diffuse_alpha;
+        default:
+            return color >> 24;
+    }
+}
+
+static void
+write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
+{
+    const unsigned int cbpp  = gfx3d_bytes_per_pixel(st->color_format);
+    const uint32_t     caddr = gfx3d_address(&st->color_buffer, x, y, cbpp);
+    const int          dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
+    const uint32_t     src_a = color >> 24;
+    uint32_t           dst   = 0;
+
+    if (cbpp == 0)
+        return;
+    if (st->blend || dest)
+        dst = gfx3d_unpack_color(st->color_format, gfx3d_read_mem(mem, caddr, cbpp), NULL);
+    if (st->blend)
+        color = blend(st, color, dst);
+    if (dest)
+        color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
+    if (st->dither)
+        color = add_step_fraction(st->color_format, color, gfx3d_bayer4[y & 3][x & 3]);
+    else if (st->round)
+        color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
+    gfx3d_write_mem(mem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
+}
+
+void
+gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                 const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    const unsigned int zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const uint32_t     zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    const int          xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int          xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    gfx3d_combiner_t   combiner;
+    gfx3d_attr_t       p;
+
+    if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
+        return;
+    gfx3d_combiner_of(st, &combiner);
+
+    p = *start;
+    if (xs != x0)
+        attr_step(&p, dx, (float) (xs - x0));
+
+    for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
+        const uint32_t      zaddr       = gfx3d_address(&st->depth_buffer, x, y, zbytes);
+        const float         zc          = (p.z < 0.0f) ? 0.0f : ((p.z > 1.0f) ? 1.0f : p.z);
+        const uint32_t      z           = (uint32_t) ((double) zc * zmax);
+        const gfx3d_attr_t *c           = st->gouraud ? &p : start;
+        uint32_t            color       = attr_color(c);
+        const uint32_t      diffuse_a   = color >> 24;
+        uint32_t            texel_alpha = 0xff;
+        gfx3d_inputs_t      in;
+        unsigned int        stage;
+
+        if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
+            continue;
+        memset(&in, 0, sizeof(in));
+        in.iterated  = color;
+        in.depth     = depth16(p.z);
+        in.fog       = (uint32_t) clamp255(p.fog * 255.0f);
+        in.fog_color = st->fog_color;
+        for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
+            if (!sample_stage(mem, st, stage, &p, dx, dy, &in))
+                break;
+        if (stage < st->textures)
+            continue;
+        if (st->textures)
+            texel_alpha = in.texel[0] >> 24;
+        color = gfx3d_combine_pixel(&combiner, stage, &in);
+        if (st->specular)
+            color = apply_specular(color, c);
+        if (st->fog)
+            color = gfx3d_fog_pixel(&combiner, &in, color);
+        if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, color, texel_alpha, diffuse_a), st->alpha_ref))
+            continue;
+        if (st->depth_write)
+            gfx3d_write_mem(mem, zaddr, zbytes, z, zmax);
+        write_color(mem, st, x, y, color);
+    }
+}
+
+static void
+setup_plane(float a0, float a1, float a2, double x0, double y0, double ex1, double ey1, double ex2, double ey2,
+            double inv_area, float *base, float *dx, float *dy)
+{
+    const double d1  = (double) a1 - a0;
+    const double d2  = (double) a2 - a0;
+    const double ddx = (d1 * ey2 - d2 * ey1) * inv_area;
+    const double ddy = (d2 * ex1 - d1 * ex2) * inv_area;
+
+    *dx   = (float) ddx;
+    *dy   = (float) ddy;
+    *base = (float) ((double) a0 - ddx * x0 - ddy * y0);
+}
+
+static gfx3d_attr_t
+prepare(const gfx3d_state_t *st, const gfx3d_attr_t *a)
+{
+    gfx3d_attr_t out = *a;
+
+    if (st->perspective)
+        for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+            out.tex[i].s *= a->tex[i].w;
+            out.tex[i].t *= a->tex[i].w;
+        }
+    return out;
+}
+
+void
+gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, int clip_top,
+                    int clip_bottom, float pixel_center, gfx3d_span_t span, void *priv)
+{
+    const gfx3d_vertex_t *v[3] = { v0, v1, v2 };
+    const gfx3d_vertex_t *tmp;
+    const double          c = pixel_center;
+    double                ytop;
+    double                ymid;
+    double                ybot;
+    int                   y_first;
+    int                   y_last;
+
+    /* sort by y for edge walking */
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2 - i; j++)
+            if (v[j + 1]->y < v[j]->y) {
+                tmp      = v[j];
+                v[j]     = v[j + 1];
+                v[j + 1] = tmp;
+            }
+    ytop = v[0]->y;
+    ymid = v[1]->y;
+    ybot = v[2]->y;
+    if (!(ybot > ytop) || !isfinite(ytop) || !isfinite(ybot))
+        return;
+
+    y_first = (int) ceil(ytop - c);
+    y_last  = (int) ceil(ybot - c) - 1;
+    if (y_first < clip_top)
+        y_first = clip_top;
+    if (y_last > (clip_bottom - 1))
+        y_last = clip_bottom - 1;
+
+    for (int y = y_first; y <= y_last; y++) {
+        const double sy = y + c;
+        double       xl;
+        double       xs;
+        int          x0;
+        int          x1;
+
+        if ((sy < ytop) || (sy >= ybot))
+            continue;
+        /* long edge v0-v2, short edge v0-v1 above ymid, v1-v2 below */
+        xl = v[0]->x + (v[2]->x - v[0]->x) * (sy - ytop) / (ybot - ytop);
+        if (sy < ymid)
+            xs = v[0]->x + (v[1]->x - v[0]->x) * (sy - ytop) / (ymid - ytop);
+        else
+            xs = v[1]->x + (v[2]->x - v[1]->x) * (sy - ymid) / (ybot - ymid);
+        x0 = (int) ceil(((xl < xs) ? xl : xs) - c);
+        x1 = (int) ceil(((xl < xs) ? xs : xl) - c);
+        if (x0 < x1)
+            span(priv, y, x0, x1);
+    }
+}
+
+static void
+draw_span(void *priv, int y, int x0, int x1)
+{
+    draw_t              *d   = (draw_t *) priv;
+    const gfx3d_state_t *st  = d->state;
+    const int            cx0 = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int            cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
+    gfx3d_attr_t         start;
+
+    if (cx0 >= cx1)
+        return;
+    d->covered += (unsigned int) (cx1 - cx0);
+    start = d->planes.base;
+    attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center);
+    attr_step(&start, &d->planes.dy, (float) y + d->pixel_center);
+    gfx3d_shade_span(d->mem, st, y, x0, x1, &start, &d->planes.dx, &d->planes.dy);
+}
+
+unsigned int
+gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                    const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    const double ex1  = (double) v1->x - v0->x;
+    const double ey1  = (double) v1->y - v0->y;
+    const double ex2  = (double) v2->x - v0->x;
+    const double ey2  = (double) v2->y - v0->y;
+    const double area = ex1 * ey2 - ex2 * ey1;
+    gfx3d_attr_t a0;
+    gfx3d_attr_t a1;
+    gfx3d_attr_t a2;
+    draw_t       d;
+    double       inv_area;
+
+    if ((area == 0.0) || !isfinite(area))
+        return 0;
+    inv_area = 1.0 / area;
+
+    a0 = prepare(st, &v0->attr);
+    a1 = prepare(st, &v1->attr);
+    a2 = prepare(st, &v2->attr);
+    memset(&d, 0, sizeof(d));
+#define PLANE(f) setup_plane(a0.f, a1.f, a2.f, v0->x, v0->y, ex1, ey1, ex2, ey2, inv_area, &d.planes.base.f, &d.planes.dx.f, &d.planes.dy.f);
+    GFX3D_ATTR_FIELDS(PLANE)
+#undef PLANE
+
+    if (!st->gouraud) {
+        /* flat shading takes the colour of the first vertex */
+#define FLAT(f)             \
+    d.planes.base.f = a0.f; \
+    d.planes.dx.f   = 0.0f; \
+    d.planes.dy.f   = 0.0f;
+        GFX3D_COLOR_FIELDS(FLAT)
+#undef FLAT
+    }
+
+    d.mem          = mem;
+    d.state        = st;
+    d.pixel_center = pixel_center;
+    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
+    return d.covered;
+}
+
+/* Stores count pixels from at on, those inside the memory. */
+static void
+fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
+{
+    for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes)
+        gfx3d_store_le(mem->base + at, bytes, value);
+}
+
+void
+gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
+{
+    for (int y = fill->top; y < fill->bottom; y++)
+        for (int x = fill->left, n; x < fill->right; x += n) {
+            n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
+            fill_run(mem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);
+        }
+}

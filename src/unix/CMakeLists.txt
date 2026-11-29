@@ -66,7 +66,6 @@ if(SDL2)
     endif()
 else()
     find_package(SDL3 REQUIRED)
-    include_directories(${SDL3_INCLUDE_DIRS})
     target_link_libraries(86Box SDL3::Headers)
     if(STATIC_BUILD AND TARGET SDL3::SDL3-static)
         target_link_libraries(86Box SDL3::SDL3-static)
@@ -131,6 +130,13 @@ target_include_directories(osd_backend PRIVATE ${OSD_DIR}/imgui)
 target_link_libraries(86Box osd_backend)
 
 target_include_directories(ui PRIVATE ${OSD_DIR} ${OSD_DIR}/imgui)
+
+# SDL3's package names its headers by target only
+if(NOT SDL2)
+    foreach(target plat ui osd_backend)
+        target_link_libraries(${target} SDL3::Headers)
+    endforeach()
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(plat PRIVATE linux_cdrom_ioctl.c)

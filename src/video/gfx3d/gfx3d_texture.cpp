@@ -20,7 +20,7 @@
 
 #include <math.h>
 
-#include "gfx3d_internal.h"
+#include "gfx3d_cpp_internal.h"
 
 namespace Gfx3D
 {

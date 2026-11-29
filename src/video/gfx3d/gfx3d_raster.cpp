@@ -25,7 +25,7 @@
 #include <cmath>
 #include <vector>
 
-#include "gfx3d_internal.h"
+#include "gfx3d_cpp_internal.h"
 
 namespace Gfx3D
 {
