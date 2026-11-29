@@ -4546,7 +4546,10 @@ graphics_stage:
 .inline_color:
     %assign vertex 0
     %rep 3
-%ifdef TEST_NV15_HOST_TEXTURE
+%ifdef TEST_CELSIUS_DMA_TEXTURE
+        mov dword [ebx + vertex*24 + 0], 0x3f400000
+        mov dword [ebx + vertex*24 + 4], 0x3f400000
+%elifdef TEST_NV15_HOST_TEXTURE
         mov dword [ebx + vertex*24 + 0], 0x3f200000
         mov dword [ebx + vertex*24 + 4], 0x3e800000
 %else
