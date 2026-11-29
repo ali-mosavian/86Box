@@ -618,6 +618,25 @@ with 256×256 ARGB1555 textures. That texture size and format is absent
 from the sampled 71.84 race draws. On 71.84 the game successfully
 creates and fills 256×256 managed ARGB1555 textures. The allocation
 and rendering results match at 64 and 128 MiB of guest RAM.
+The DX8 renderer reports successful SetTexture and DrawPrimitive
+calls for the vehicle. Direct3D 8 queues a `DRAWPRIMITIVE2` packet
+after computing zero clip flags for the in-bounds vertices in a
+standalone probe. For the affected draws, the 71.84 command stream
+sets the car's texture format and offset before moving to the next
+texture without a Celsius Begin or vertex submission for the car.
+
+The standalone probe uses one dynamic vertex buffer and one
+managed 256×256 ARGB1555 texture. Both drivers draw a single green
+triangle. A 311-triangle draw returns success on both drivers, and
+its last pixel is green on 45.23 and remains red on 71.84. On 71.84
+the draw succeeds at 24 triangles and disappears at 31. Splitting
+the large draw into groups of up to 16 triangles restores both test
+pixels. `DrawPrimitiveUP`, an untextured draw, and disabling alpha
+blending each reproduce the loss with one large draw. The CPU
+interpreter, SoftFloat and a Pentium II diagnostic build that hides
+MMX also reproduce the loss. The same capability change leaves the
+missing body and terrain in the game.
+[Microsoft Direct3D 8 driver command reference](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms896878%28v%3Dmsdn.10%29)
 
 ```text
 Game texture -> DirectDraw system-memory surface
@@ -911,6 +930,11 @@ The tested window reached 11.16 host FPS, with an 87.0 ms median and
 140.0 ms p95. At 1.3 million triangles the instrumented time
 spent in readback was 6.93 seconds for the packed copy and
 8.99 seconds for the control. Other host workloads were active.
+A separate FIFO batching and packed-copy experiment reached
+13.68 host FPS with a 70.2 ms median and 98.9 ms p95. A diagnostic
+run suppressing host raster draws measured 14.42 host FPS while
+still processing guest CPU and FIFO work. These measurements
+use the same Normal timedemo window under concurrent host workloads.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
