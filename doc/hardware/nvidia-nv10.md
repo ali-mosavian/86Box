@@ -556,6 +556,11 @@ SURF_LIMIT starts at `400684h` and reads with its low four bits
 set. Ignoring those writes left a valid surface with a zero limit.
 The `--surface2d` probe checks aligned base writes and inclusive
 limit readback. [Envytools PGRAPH surface registers](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+After the fix, an x86 probe compiled for the fixture's Pentium II
+created a fullscreen Direct3D 2 HAL device, drew a green triangle
+on a red RGB565 back buffer, locked both buffers, and flipped.
+The back buffer read `07E0h` inside the triangle and `F800h` outside.
+The new front buffer also read `F800h` outside the triangle.
 
 ForceWare's OpenGL startup links the class `72h` BETA4 object's
 notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
