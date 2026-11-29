@@ -141,8 +141,8 @@ typedef enum gfx3d_source_t {
 typedef enum gfx3d_factor_t {
     GFX3D_FACTOR_ZERO,
     GFX3D_FACTOR_LOCAL,
-    GFX3D_FACTOR_OTHER_ALPHA,
-    GFX3D_FACTOR_LOCAL_ALPHA,
+    GFX3D_FACTOR_OTHER_ALPHA,   /* the alpha of the unit's alpha other, for its colour too */
+    GFX3D_FACTOR_LOCAL_ALPHA,   /* the alpha of the unit's alpha local */
     GFX3D_FACTOR_TEXTURE_ALPHA, /* stage 0's output alpha */
     GFX3D_FACTOR_TEXTURE,       /* stage 0's output */
     GFX3D_FACTOR_LOD_FRACTION   /* a texture stage: the fraction of its level of detail */
@@ -151,7 +151,7 @@ typedef enum gfx3d_factor_t {
 typedef enum gfx3d_add_t {
     GFX3D_ADD_NONE,
     GFX3D_ADD_LOCAL,
-    GFX3D_ADD_LOCAL_ALPHA
+    GFX3D_ADD_LOCAL_ALPHA /* the alpha of the unit's alpha local */
 } gfx3d_add_t;
 
 /* How a combine unit scales a value x by a factor f of 0 to 255. */
