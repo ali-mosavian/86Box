@@ -532,8 +532,8 @@ T&L pixel probe after recovering to 640×480 at 16 bpp.
 The original `IDirectDraw` interface in that clone also succeeds
 at exclusive fullscreen, a 640×480 RGB565 mode set, creation of a
 primary surface with one back buffer, and a blocking page flip.
-NFS III still goes black with the 71.84 driver and DirectX 9.0c.
-It reproduces with its DX5 and DX7 renderers and with both
+NFS III originally went black with the 71.84 driver and DirectX 9.0c.
+It reproduced with its DX5 and DX7 renderers and with both
 640×480 and 800×600 desktop starting modes. The 800×600 run
 switches to 640×480 before the black screen.
 A guest stack sample located the wait in DirectDraw's lock and
@@ -559,6 +559,20 @@ The interrupt handler also reads the NV10 NOTIFY register at
 `400718h` before acknowledgement. Completion clears ARMED at bit
 16 and retains the requested WRITE_AND_AWAKEN type at bit 20.
 `--notify-event` checks both bits immediately after completion.
+With that change, the same ForceWare 71.84 and DX5 game fixture
+with `NoMovies=1` advances beyond the wait and draws the blue edges
+of the menu. DirectDraw alternates PCRTC flip addresses `0h` and
+`01F14000h` at a `600h` stride, and Celsius continuously submits
+textured draws against both buffers. Most sampled texture regions
+contain zero bytes and the menu remains incomplete.
+
+```text
+DirectDraw Lock / Blt -> class 4A Notify + Nop
+                              -> DMA status 8000h to 0h
+                              -> IRQ, retain WRITE_AND_AWAKEN
+                              -> driver acknowledges and releases wait
+                      -> class 56 draws -> PCRTC page flip
+```
 
 A normal PGRAPH method can also complete an armed notifier. The
 engine resolves the notifier's DMA address before admitting the
@@ -811,6 +825,10 @@ notification and class `19h` clip writes as redundant barriers.
 Keeping draws queued across those operations cut readbacks from 5,181 to 1,523 at
 1.3 million submitted triangles. The measured window reached
 8.94 host FPS with a 103.1 ms median and 166.2 ms p95.
+Restricting packed scanout synchronization to its visible region
+cut readbacks to 458 at the same triangle count. The timed window
+reached 10.82 host FPS with an 88.1 ms median and 131.0 ms p95.
+Interlaced, split, cursor and overlay paths retain full synchronization.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
