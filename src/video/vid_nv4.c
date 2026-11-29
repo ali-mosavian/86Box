@@ -52,10 +52,14 @@
 #define NV10_PFB_TILE_COUNT 8u
 #define NV10_PFB_TILE_ENABLE 0x80000000u
 #define NV10_PFB_TILE_ADDRESS 0x07ffc000u
+#define NV10_PCI_AGP_CAP 0x44u
+#define NV10_PCI_AGP_COMMAND 0x4cu
+#define NV10_PCI_PM_CAP 0x60u
+#define NV10_PCI_PM_CONTROL 0x64u
 
 typedef struct {
     const char *rom;
-    unsigned rom_size, vram_size;
+    unsigned rom_size, vram_size, bar1_size;
     uint16_t pci_device;
     uint8_t pci_revision;
     uint8_t secondary_ddc;
@@ -70,9 +74,9 @@ enum {
 };
 
 static const nv4_board_t nv4_boards[] = {
-    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
-    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
-    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 }
+    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
+    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
+    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x8000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 }
 };
 
 typedef struct {
@@ -177,6 +181,7 @@ static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w
 
 static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_out(uint16_t port, uint8_t value, void *priv);
+static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 static void nv4_ptimer_update(nv4_t *d);
 
 static uint8_t
@@ -3093,7 +3098,8 @@ nv10_pfb_tile_status(const nv10_pfb_tile_t *tile)
 static uint32_t
 nv4_mmio_read(nv4_t *d, uint32_t addr)
 {
-    if (addr >= 0x1800 && addr < 0x1840) {
+    if (addr >= 0x1800 && addr < (d->board->chipset >= 0x10 ? 0x1900u : 0x1840u) &&
+        addr != NV4_ROM_SHADOW_REGISTER) {
         uint32_t data = 0;
         for (unsigned i = 0; i < 4; i++)
             data |= (uint32_t) nv4_pci_read(0, addr - 0x1800 + i, 1, d) << (i * 8);
@@ -3183,6 +3189,12 @@ nv4_scanout_latch(nv4_t *d)
 static void
 nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
+    if (d->board->chipset >= 0x10 &&
+        (addr == 0x1800 + NV10_PCI_AGP_COMMAND || addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
+        for (unsigned i = 0; i < 4; i++)
+            nv4_pci_write(0, addr - 0x1800 + i, 1, value >> (i * 8), d);
+        return;
+    }
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
         nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
         return;
@@ -3509,13 +3521,14 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
 static void
 nv4_update_mappings(nv4_t *d)
 {
-    const int memory = d->pci[4] & PCI_COMMAND_MEM;
+    const int powered = !d->pci[NV10_PCI_PM_CONTROL];
+    const int memory = powered && (d->pci[4] & PCI_COMMAND_MEM);
     if (memory)
         mem_mapping_enable(&d->svga.mapping);
     else
         mem_mapping_disable(&d->svga.mapping);
     mem_mapping_t *maps[] = { &d->mmio, &d->linear };
-    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->board->vram_size };
+    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->board->bar1_size };
     for (unsigned i = 0; i < 2; i++) {
         if (memory && d->bar[i])
             mem_mapping_set_addr(maps[i], d->bar[i], sizes[i]);
@@ -3532,7 +3545,7 @@ nv4_update_mappings(nv4_t *d)
         mem_mapping_disable(&d->rom.mapping);
 
     io_removehandler(0x3b0, 0x30, nv4_in, NULL, NULL, nv4_out, NULL, NULL, d);
-    if (d->pci[4] & PCI_COMMAND_IO)
+    if (powered && (d->pci[4] & PCI_COMMAND_IO))
         io_sethandler(0x3b0, 0x30, nv4_in, NULL, NULL, nv4_out, NULL, NULL, d);
 }
 
@@ -3542,15 +3555,25 @@ nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv)
     nv4_t *d = priv;
     if (func)
         return;
+    if (d->board->chipset >= 0x10 && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
+        static const uint8_t mask[] = { 0x17, 1, 0, 0xff };
+        d->pci[addr] = value & mask[addr - NV10_PCI_AGP_COMMAND];
+        return;
+    }
     switch (addr) {
         case 0x04: value &= 0x07; break;
         case 0x13: d->bar[0] = (uint32_t) value << 24; break;
         case 0x17:
-            value &= (uint8_t) (~(d->board->vram_size - 1u) >> 24);
+            value &= (uint8_t) (~(d->board->bar1_size - 1u) >> 24);
             d->bar[1] = (uint32_t) value << 24;
             break;
         case 0x30: value &= 1; break;
         case 0x31: value &= (uint8_t) (~(d->board->rom_size - 1u) >> 8); break;
+        case NV10_PCI_PM_CONTROL:
+            if (d->board->chipset < 0x10 || ((value & 3) != 0 && (value & 3) != 3))
+                return;
+            value &= 3;
+            break;
         case 0x0c:
         case 0x0d:
         case 0x32:
@@ -3593,6 +3616,18 @@ nv4_init(const device_t *info)
     d->pci[0x30] = 1;
     d->pci[0x32] = 0x0c;
     d->pci[0x3d] = PCI_INTA;
+    if (board->chipset >= 0x10) {
+        d->pci[0x06] = 0xb0;
+        d->pci[0x07] = 0x02;
+        d->pci[0x34] = NV10_PCI_PM_CAP;
+        d->pci[NV10_PCI_PM_CAP] = 0x01;
+        d->pci[NV10_PCI_PM_CAP + 1] = NV10_PCI_AGP_CAP;
+        d->pci[NV10_PCI_PM_CAP + 2] = 0x01;
+        d->pci[NV10_PCI_AGP_CAP] = 0x02;
+        d->pci[NV10_PCI_AGP_CAP + 2] = 0x20;
+        d->pci[NV10_PCI_AGP_CAP + 4] = 0x17;
+        d->pci[NV10_PCI_AGP_CAP + 7] = 0x1f;
+    }
 
     d->ddc_gpio = i2c_gpio_init("ddc_nv4");
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));

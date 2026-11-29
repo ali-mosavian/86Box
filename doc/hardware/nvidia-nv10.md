@@ -20,9 +20,20 @@ respectively. DDR and Quadro are separate board profiles.
 
 The archive catalog labels the update 2.10.02.04. Its included README
 and the ROM banner both identify it as **2.10.01.04** for SDRAM.
-The first profile uses provisional revision `10h`, `PMC_BOOT_0=01000010h`
-and `PFB_BOOT_0=1Ch`. Verify these values and PCI aperture sizes against
-hardware before treating them as board measurements.
+The profile uses revision `10h`, `PMC_BOOT_0=01000010h` and
+`PFB_BOOT_0=1Ch`. The revision agrees with NV10 captures. The straps
+and reset values await measurement on an AGP-V6600 SDRAM.
+
+PCI BAR0 exposes 16 MiB of registers. BAR1 advertises a 128 MiB
+prefetchable window backed by 32 MiB of SDRAM. The emulator aliases
+the extra space onto VRAM. The PCI capability list starts at `60h`
+with Power Management 1.0, then links to AGP 2.0 at `44h`. AGP_STATUS
+advertises 1× through 4×, Fast Writes and 32 queued requests. PCI
+config and PBUS share AGP_COMMAND at `4Ch` and `184Ch`. The focused
+probes check PCI BAR sizing and both views of the AGP registers.
+[Captured NV10 SDR PCI configuration](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/0312.1/1256.html)
+[ASUS AGP-V6600 specifications](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v6800/E803_V6000.pdf#page=7)
+[Envytools PCI configuration map](https://envytools.readthedocs.io/en/latest/hw/bus/pci.html)
 
 ```text
 System PCI scan -> ASUS option ROM -> CRTC RMA reads and writes

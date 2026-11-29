@@ -31,6 +31,8 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
+    '"A': "NV10 PCI capability chain and AGP command readback",
     '"c': "PTIMER remains readable and advances during the PMC reset pulse",
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
@@ -242,6 +244,8 @@ def main():
     probes.add_argument("--ramin", action="store_true", help="Run the PRAMIN and VRAM alias regression")
     probes.add_argument("--ddc", action="store_true", help="Run the BAR0 and DDC byte-port regression")
     probes.add_argument("--dac-alias", action="store_true", help="Check the PRMDIO VGA palette alias")
+    probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
+    probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
     probes.add_argument("--ptimer", action="store_true", help="Run just the Detonator PTIMER regression")
     probes.add_argument("--ptimer-alarm", action="store_true", help="Test a PTIMER alarm and its IRQ mask")
@@ -272,6 +276,10 @@ def main():
         parser.error("NV10 class probes require --nv10")
     if args.pfb_tile and args.board != "nv10":
         parser.error("--pfb-tile requires --nv10")
+    if args.agp_cap and args.board != "nv10":
+        parser.error("--agp-cap requires --nv10")
+    if args.bar1_aperture and args.board != "nv10":
+        parser.error("--bar1-aperture requires --nv10")
     if args.fifo_vram and args.board == "nv4":
         parser.error("--fifo-vram requires --nv5 or --nv10")
     if (args.fifo_noninc or args.fifo_ref or args.fifo_reset) and args.board != "nv10":
@@ -487,6 +495,10 @@ def main():
                 defines.append("-DTEST_FIFO_VRAM=1")
         elif args.ramin:
             defines = ["-DTEST_RAMIN=1"]
+        elif args.bar1_aperture:
+            defines = ["-DTEST_BAR1_APERTURE=1"]
+        elif args.agp_cap:
+            defines = ["-DTEST_AGP_CAP=1"]
         elif args.pfb_tile:
             defines = ["-DTEST_PFB_TILE=1"]
         elif args.dac_alias:
@@ -774,6 +786,10 @@ fdd_02_type = none
             print("PASS: PTIMER time advances while the PMC alarm is disabled")
         elif args.ptimer_write:
             print("PASS: PTIMER accepts writes to both halves of the time counter")
+        elif args.bar1_aperture:
+            print("PASS: NV10 BAR1 advertises a 128 MiB prefetchable aperture")
+        elif args.agp_cap:
+            print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
         elif args.dac_alias:

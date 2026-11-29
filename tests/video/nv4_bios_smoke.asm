@@ -98,7 +98,11 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%ifdef TEST_FIFO_VRAM
+%ifdef TEST_BAR1_APERTURE
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_AGP_CAP
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_FIFO_VRAM
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_DMA_CONTEXT
 %define EXTENDED_CHECKPOINT 1
@@ -154,7 +158,56 @@ org 0x7c00
     mov al, 'S'
     out 0xe9, al
 
-%ifdef TEST_PTIMER_ALARM
+%ifdef TEST_BAR1_APERTURE
+    checkpoint '"', 'B'
+    mov ax, 0xb102
+    mov dx, 0x10de
+    mov cx, PCI_DEVICE
+    xor si, si
+    int 0x1a
+    jc fail
+    mov di, 0x14
+    mov ax, 0xb10a
+    int 0x1a
+    jc fail
+    push ecx
+    mov ecx, 0xffffffff
+    mov ax, 0xb10d
+    int 0x1a
+    jc fail
+    mov ax, 0xb10a
+    int 0x1a
+    jc fail
+    cmp ecx, 0xf8000008
+    jne fail
+    pop ecx
+    mov ax, 0xb10d
+    int 0x1a
+    jc fail
+%elifdef TEST_AGP_CAP
+    checkpoint '"', 'A'
+    call flat_pci_bars
+    test byte [fs:esi+0x1806], 0x10
+    jz fail
+    cmp byte [fs:esi+0x1834], 0x60
+    jne fail
+    cmp dword [fs:esi+0x1860], 0x00014401
+    jne fail
+    cmp dword [fs:esi+0x1844], 0x00200002
+    jne fail
+    cmp dword [fs:esi+0x1848], 0x1f000017
+    jne fail
+    mov dword [fs:esi+0x184c], 0x1f000314
+    cmp dword [fs:esi+0x184c], 0x1f000114
+    jne fail
+    mov ax, 0xb10a
+    mov di, 0x4c
+    int 0x1a
+    jc fail
+    cmp ecx, 0x1f000114
+    jne fail
+%define TEST_FLAT_PCI 1
+%elifdef TEST_PTIMER_ALARM
     checkpoint '"', 'i'
     call flat_pci_bars
     mov dword [fs:esi+0x9140], 0
