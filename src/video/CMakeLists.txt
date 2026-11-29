@@ -272,6 +272,8 @@ if(NOT MSVC)
         vid_ati_rage128_gpu.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
+    # Keep Celsius combiner rounding the same in its vector and scalar paths.
+    set_source_files_properties(vid_nv4_render.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs

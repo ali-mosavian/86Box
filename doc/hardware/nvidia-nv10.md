@@ -466,6 +466,16 @@ multitexturing enabled). Quake III 1.30 reports NVIDIA Corporation and
 640×480 blits gives 4.59 host FPS, median 197.4 ms and p95 352.9 ms
 between presentations. The run used synchronous software rasterization
 with the other test guests paused.
+
+The Celsius software combiner now evaluates RGB in parallel on hosts
+with SSE2 or AArch64 and retains a scalar path for other hosts. A
+comparison against the original evaluator matched 250,000 randomized
+inputs in both paths with FMA contraction disabled.
+In the same 400-presentation window of `four`, the prototype went from
+4.07 to 4.42 host FPS and p95 fell from 428.1 to 369.0 ms. A shorter
+reverse-order comparison went from 3.71 to 4.00 FPS. Its matching window
+in the first run was effectively flat, so the gain varies with the scene
+and host load.
 [NVIDIA GeForce 256 and TNT combiner reference](https://developer.download.nvidia.com/assets/gamedev/docs/combiners.pdf)
 
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
