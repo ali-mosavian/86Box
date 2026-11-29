@@ -194,8 +194,13 @@
    GUI_IDLE_INT when the engine goes from busy to idle; I2C_INT when an
    I2C transfer ends without an acknowledge (vid_ati_rage128_i2c.c);
    BUSMASTER_EOL_INT when the descriptor-list bus master reaches the end
-   of a list (vid_ati_rage128_bm.c). The flat panel, MPP and VIP sources
-   belong to blocks the device does not have, so their bits read 0. */
+   of a list (vid_ati_rage128_bm.c); VIPH_INT while the VIP host port
+   has an unmasked status bit set (vid_ati_rage128_vip.c). VIPH_INT is a
+   summary of the host port's own status: the Pro gives it no
+   acknowledge here (RRG: GEN_INT_STATUS, p. 3-196 / PDF 214); the
+   VIPH_TIMEOUT_STAT acknowledges clear it. The flat panel and MPP
+   sources belong to blocks the device does not have, so their bits read
+   0. */
 #define RAGE128_GEN_INT_CNTL    0x0040
 #define RAGE128_GEN_INT_STATUS  0x0044
 #define RAGE128_GIC_VBLANK_EN   (1u << 0)  /* CRTC_VBLANK_INT_EN */
@@ -212,10 +217,12 @@
 #define RAGE128_GIS_I2C         (1u << 17) /* I2C_INT (R) / I2C_INT_AK (W1C) */
 #define RAGE128_GIC_BUSMASTER_EOL_EN (1u << 16) /* BUSMASTER_EOL_INT_EN */
 #define RAGE128_GIS_BUSMASTER_EOL    (1u << 16) /* BUSMASTER_EOL_INT (R) / _AK (W1C) */
+#define RAGE128_GIC_VIPH_EN     (1u << 24) /* VIPH_INT_EN */
+#define RAGE128_GIS_VIPH        (1u << 24) /* VIPH_INT (R), no acknowledge */
 #define RAGE128_GIC_SUPPORTED   (RAGE128_GIC_VBLANK_EN | RAGE128_GIC_VLINE_EN \
                                  | RAGE128_GIC_VSYNC_EN | RAGE128_GIC_SNAPSHOT_EN \
                                  | RAGE128_GIC_BUSMASTER_EOL_EN | RAGE128_GIC_I2C_EN \
-                                 | RAGE128_GIC_GUI_IDLE_EN) /* modeled sources */
+                                 | RAGE128_GIC_GUI_IDLE_EN | RAGE128_GIC_VIPH_EN) /* modeled sources */
 #define RAGE128_GIS_ACK_MASK    (RAGE128_GIS_VBLANK | RAGE128_GIS_VLINE \
                                  | RAGE128_GIS_VSYNC | RAGE128_GIS_SNAPSHOT \
                                  | RAGE128_GIS_BUSMASTER_EOL | RAGE128_GIS_I2C \
@@ -320,6 +327,74 @@
 #define RAGE128_I2C_EN            (1u << 17)
 #define RAGE128_I2C_CNTL_1_MASK   0xff03070f /* counts, I2C_SEL, I2C_EN, I2C_TIME_LIMIT */
 #define RAGE128_I2C_BUF_SIZE      16
+
+/* VIP host port (vid_ati_rage128_vip.c), the master of the VESA Video
+   Interface Port bus (GCS: Video Interface Port (VIP), p. 4-10 / PDF 58).
+   The Pro moved the channel data ports from 0x01e4-0x01f0 to
+   0x0c00-0x0c0c (RRG: VIPH_CH0_DATA, p. 3-213 / PDF 231, and the address
+   corrections on p. B-6 / PDF 320), but documents no other VIPH register.
+   The rest of the map is the Radeon's, which kept the Pro's host port:
+   the Pro's video BIOS programs VIPH_CONTROL at 0x0c40, VIPH_TIMEOUT_STAT
+   at 0x0c50 and the register port at 0x0080/0x0084
+   (Rage128progl_zerostate.VBI @c000:9438-9510). The fields come from the
+   later chip's guide, AMD M56 Register Reference, VIP Host Port Registers
+   (VIPH_CONTROL to VIPH_TIMEOUT_STAT, every field 0 at reset), and the
+   register port's protocol from the open Rage Theater driver
+   (xf86-video-ati radeon_vip.c). VIPH_DMA_CHUNK is the M56 name of the
+   register the X driver calls VIPH_BM_CHUNK. */
+#define RAGE128_VIPH_REG_ADDR       0x0080
+#define RAGE128_VIPH_REG_DATA       0x0084
+#define RAGE128_VIPH_CH0_DATA       0x0c00 /* to CH3 at 0x0c0c */
+#define RAGE128_VIPH_CH0_ADDR       0x0c10 /* to CH3 at 0x0c1c */
+#define RAGE128_VIPH_CH0_SBCNT      0x0c20 /* to CH3 at 0x0c2c */
+#define RAGE128_VIPH_CH0_ABCNT      0x0c30 /* to CH3 at 0x0c3c */
+#define RAGE128_VIPH_CONTROL        0x0c40
+#define RAGE128_VIPH_DV_LAT         0x0c44
+#define RAGE128_VIPH_DMA_CHUNK      0x0c48
+#define RAGE128_VIPH_DV_INT         0x0c4c
+#define RAGE128_VIPH_TIMEOUT_STAT   0x0c50
+/* VIPH_REG_ADDR: slave [15:14], read [13], FIFO port [12], address [11:0]
+   (radeon_vip.c: "((device & 0x3)<<14) | (fifo << 12) | (addr)", with
+   0x2000 added for a read). */
+#define RAGE128_VIPH_ADDR_MASK      0x0000ffff
+#define RAGE128_VIPH_ADDR_SLAVE(v)  (((v) >> 14) & 3)
+#define RAGE128_VIPH_ADDR_READ      (1u << 13)
+#define RAGE128_VIPH_ADDR_FIFO      (1u << 12)
+#define RAGE128_VIPH_ADDR_REG(v)    ((v) & 0x0fff)
+/* VIPH_CHn_ADDR: FIFO address [3:0], FIFO access [4], read [5], slave
+   [7:6]; VIPH_CHn_SBCNT and VIPH_CHn_ABCNT: byte count [19:0]. */
+#define RAGE128_VIPH_CH_ADDR_MASK   0x000000ff
+#define RAGE128_VIPH_CH_CNT_MASK    0x000fffff
+/* VIPH_CONTROL. */
+#define RAGE128_VIPH_CLK_SEL        0x000000ff
+#define RAGE128_VIPH_REG_RDY        (1u << 13) /* (R) 1 = register cycle busy */
+#define RAGE128_VIPH_MAX_WAIT(v)    (((v) >> 16) & 0xf) /* 0 = no time-out */
+#define RAGE128_VIPH_DMA_MODE       (1u << 20)
+#define RAGE128_VIPH_EN             (1u << 21)
+#define RAGE128_VIPH_DV_WID         0x0f000000 /* DV0_WID to DV3_WID */
+#define RAGE128_VIPH_PWR_DOWN       (1u << 28) /* (R) PCICLK wake / (W1C) */
+#define RAGE128_VIPH_VIPCLK_DIS     (1u << 29)
+#define RAGE128_VIPH_CONTROL_MASK   0x2f3f00ff /* writable fields */
+#define RAGE128_VIPH_DV_LAT_MASK    0xffff0fff /* TIME_UNIT, DV0_LAT to DV3_LAT */
+#define RAGE128_VIPH_DMA_CHUNK_MASK 0x000f03ff /* CHn_CHUNK, CHn_ABORT */
+/* VIPH_DV_INT: polling enables [3:0], slave interrupts [7:4] (R) with
+   their write-1-to-clear acknowledges. */
+#define RAGE128_VIPH_DV_INT_EN      0x0000000f
+#define RAGE128_VIPH_DV_INT_STAT    0x000000f0
+/* VIPH_TIMEOUT_STAT: status [5:0] (R) with write-1-to-clear acknowledges
+   in the same bits, their interrupt masks [13:8] (0 = disabled), the
+   slave interrupt masks [19:16], INTPIN_EN [20], INTPIN_INT [21] (R) and
+   REGR_DIS [24]. */
+#define RAGE128_VIPH_FIFO_STAT(n)   (1u << (n))
+#define RAGE128_VIPH_REG_STAT       (1u << 4)
+#define RAGE128_VIPH_AUTO_INT_STAT  (1u << 5)
+#define RAGE128_VIPH_STAT_BITS      0x0000003f
+#define RAGE128_VIPH_STAT_MASK_SHIFT 8
+#define RAGE128_VIPH_DV_INT_MASK_SHIFT 16
+#define RAGE128_VIPH_INTPIN_EN      (1u << 20)
+#define RAGE128_VIPH_INTPIN_INT     (1u << 21)
+#define RAGE128_VIPH_REGR_DIS       (1u << 24)
+#define RAGE128_VIPH_TIMEOUT_MASK   0x013f3f00 /* writable fields */
 
 /* CRTC / DAC control group (RRG: CRTC_GEN_CNTL, pp. 3-61-3-63 /
    PDF 79-81; RRG: CRTC_EXT_CNTL, pp. 3-63-3-65 / PDF 81-83; RRG:
