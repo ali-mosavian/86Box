@@ -136,6 +136,34 @@ test_range_sync_retains_unrelated_depth(Renderer &gpu, Canvas &gl)
 }
 
 void
+test_full_depth_stencil_fill_avoids_readback(Renderer &gpu, Canvas &gl)
+{
+    constexpr uint32_t value = 0xabffffff;
+    Canvas cpu;
+    State st = Target();
+    st.clip_right = st.clip_bottom = 1;
+    st.depth_write = true;
+    st.depth_bits = 24;
+    st.depth_offset = 0x20000;
+    st.depth_pitch = kPitch;
+    DrawBoth(gpu, cpu, st, 90, 0.5f);
+
+    const Fill fill{ st.depth_offset, st.depth_pitch, 4, 0, 0, 1, 1, value };
+    const Transfers before = gpu.transfers();
+    assert(gpu.fill(fill));
+    FillMemory(cpu.mem, fill);
+    assert(gpu.synchronize(st.depth_offset, 4));
+    assert(gpu.transfers().read_back == before.read_back);
+    assert(ReadMem(gl.mem, st.depth_offset, 4) == value);
+
+    st.depth_test = true;
+    st.depth_func = Compare::Less;
+    DrawBoth(gpu, cpu, st, 150, 0.75f);
+    gpu.synchronize();
+    assert(gl.vram == cpu.vram);
+}
+
+void
 test_copy_rounds_blended_rgb565_before_the_next_draw(Renderer &gpu, Canvas &gl)
 {
     constexpr uint32_t destination = 0x10000;
@@ -440,6 +468,43 @@ test_mapped_vram_texture_refresh()
     assert(gl.vram == cpu.vram);
 }
 
+void
+test_mapped_depth_readback()
+{
+    constexpr unsigned shift = 12;
+    constexpr uint32_t boundary = 0x2000;
+    constexpr uint32_t stencil = 0xab000000;
+    for (uint32_t offset : { boundary - 4, boundary - 2 }) {
+        Canvas gl, cpu;
+        std::vector<uint32_t> blocks(gl.mem.size >> shift);
+        for (unsigned block = 0; block < blocks.size(); ++block)
+            blocks[block] = block << shift;
+        std::swap(blocks[1], blocks[2]);
+        for (Canvas *canvas : { &gl, &cpu }) {
+            canvas->mem.address_blocks = blocks.data();
+            canvas->mem.address_shift = shift;
+            WriteMem(canvas->mem, offset, 4, stencil, ~0u);
+            WriteMem(canvas->mem, offset + 4, 4, stencil, ~0u);
+        }
+
+        auto gpu = OpenGL(gl);
+        if (!gpu)
+            return;
+        State st = Target();
+        st.clip_right = 2;
+        st.clip_bottom = 1;
+        st.depth_write = true;
+        st.depth_bits = 24;
+        st.depth_offset = offset;
+        st.depth_pitch = kPitch;
+        DrawBoth(*gpu, cpu, st, 90, 0.5f);
+        gpu->synchronize();
+        assert(ReadMem(gl.mem, offset, 4) == (stencil | 0x7fffff));
+        assert(ReadMem(gl.mem, offset + 4, 4) == (stencil | 0x7fffff));
+        assert(gl.vram == cpu.vram);
+    }
+}
+
 } // namespace
 
 int
@@ -453,6 +518,7 @@ main(void)
         { "fill_over_drawing_reads_nothing_back", test_fill_over_drawing_reads_nothing_back },
         { "fill_of_memory_no_copy_holds", test_fill_of_memory_no_copy_holds },
         { "range_sync_retains_unrelated_depth", test_range_sync_retains_unrelated_depth },
+        { "full_depth_stencil_fill_avoids_readback", test_full_depth_stencil_fill_avoids_readback },
         { "copy_rounds_blended_rgb565_before_the_next_draw", test_copy_rounds_blended_rgb565_before_the_next_draw },
         { "cpu_write_invalidates_overlapping_vram_texture", test_cpu_write_invalidates_overlapping_vram_texture },
         { "batches_keep_their_draw_target", test_batches_keep_their_draw_target },
@@ -476,6 +542,8 @@ main(void)
     }
     test_mapped_vram_texture_refresh();
     printf("mapped_vram_texture_refresh: ok\n");
+    test_mapped_depth_readback();
+    printf("mapped_depth_readback: ok\n");
     printf("all checks passed\n");
     return 0;
 }

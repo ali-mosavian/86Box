@@ -1788,7 +1788,7 @@ bool OpenGLRenderer::fill(const Fill& f)
         }
     if(!color)
         for(auto& s : depths_)
-            if(FillRect(*s, f, r) && s->bits == 8 * s->bytes &&
+            if(FillRect(*s, f, r) && (r == s->valid || s->bits == 8 * s->bytes) &&
                FromDepth(ToDepth(f.value & s->max(), s->bits), std::ldexp(1.0, (int)s->bits), s->max()) == (f.value & s->max()))
             {
                 depth = s.get();
@@ -1809,14 +1809,19 @@ bool OpenGLRenderer::fill(const Fill& f)
         return false;
     flush();
     batch_ = false; /* the next draw binds its targets again */
-    if(color)
-        refresh(*color); /* memory may have changed under a kept copy */
-    else
-        refresh(*depth);
+    const bool replaces_copy = r == target->valid;
+    if(!replaces_copy)
+    {
+        if(color)
+            refresh(*color); /* memory may have changed under a kept copy */
+        else
+            refresh(*depth);
+    }
     gl_.Enable(GL_SCISSOR_TEST);
     gl_.Scissor(r.left, r.top, r.width(), r.height());
     if(color)
     {
+        static const GLfloat kZero[4]    = {};
         static const GLfloat kWritten[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         const uint32_t       argb        = UnpackColor(color->format, f.value);
         const GLfloat        rgba[4]     = { (GLfloat)((argb >> 16) & 0xFFu) / 255.0f,
@@ -1826,8 +1831,10 @@ bool OpenGLRenderer::fill(const Fill& f)
         bindScratch(color->color, 0);
         gl_.ClearBufferfv(GL_COLOR, 0, rgba);
         bindScratch(color->written, 0);
-        gl_.ClearBufferfv(GL_COLOR, 0, kWritten);
-        color->write_mask |= bytes_mask;
+        gl_.ClearBufferfv(GL_COLOR, 0, replaces_copy ? kZero : kWritten);
+        color->write_mask = replaces_copy ? 0 : color->write_mask | bytes_mask;
+        if(replaces_copy)
+            color->copy_safe = true;
         color->packed_copy = false;
     }
     else
@@ -1837,7 +1844,14 @@ bool OpenGLRenderer::fill(const Fill& f)
         gl_.DepthMask(GL_TRUE);
         gl_.ClearBufferfv(GL_DEPTH, 0, &d);
     }
-    target->dirty = true;
+    target->dirty = !replaces_copy;
+    if(replaces_copy)
+    {
+        // The exact new bytes are already known, including any packed stencil.
+        FillMemory(mem_, f);
+        Snap(mem_, *target);
+        target->checked = ++epoch_;
+    }
     target->used  = epoch_;
     return true;
 }
@@ -2469,20 +2483,45 @@ bool OpenGLRenderer::readBack(DepthSurface& s)
     const double   depth_scale = std::ldexp(1.0, (int)s.bits);
     const double   depth_unit  = 1.0 / depth_scale;
     bool           exact       = true;
+    const auto resolve = [&](uint32_t old, float d)
+    {
+        /* Unchanged values are left alone: above 24 bits the GPU copy is rounded. */
+        if(d == (float)((old & zmax) * depth_unit))
+            return old;
+        const uint32_t z = FromDepth(d, depth_scale, zmax);
+        exact = exact && (float)(z * depth_unit) == d;
+        return (old & ~zmax) | z;
+    };
+
+    // Resolve each mapped span once if no pixel can straddle a span boundary.
+    if(!((s.offset | s.pitch) & (s.bytes - 1)) &&
+       (!mem_.address_blocks || (1u << mem_.address_shift) >= s.bytes))
+    {
+        ForEachRow(mem_, s, r, [&](int y, uint8_t* dest, uint32_t offset, uint32_t count)
+        {
+            const float* row = depth.data() + (size_t)(y - r.top) * w + offset / s.bytes;
+            for(uint32_t at = 0; at + s.bytes <= count; at += s.bytes)
+            {
+                const uint32_t old = LoadLE(dest + at, s.bytes);
+                const uint32_t value = resolve(old, *row++);
+                if(value != old)
+                    StoreLE(dest + at, s.bytes, value);
+            }
+            return true;
+        });
+        return exact;
+    }
+
     for(int y = 0; y < h; y++)
         for(int x = 0; x < w; x++)
         {
             uint32_t addr;
             if(!PixelAddress(mem_, s.offset, s.pitch, s.bytes, r.left + x, r.top + y, addr))
                 continue;
-            /* unchanged values are left alone: above 24 bits the GPU copy is rounded */
-            const float    d   = depth[(size_t)y * w + x];
             const uint32_t old = ReadMem(mem_, addr, s.bytes);
-            if(d == (float)((old & zmax) * depth_unit))
-                continue;
-            const uint32_t z = FromDepth(d, depth_scale, zmax);
-            WriteMem(mem_, addr, s.bytes, (old & ~zmax) | z, 0xFFFFFFFFu);
-            exact = exact && (float)(z * depth_unit) == d;
+            const uint32_t value = resolve(old, depth[(size_t)y * w + x]);
+            if(value != old)
+                WriteMem(mem_, addr, s.bytes, value, 0xFFFFFFFFu);
         }
     return exact;
 }
