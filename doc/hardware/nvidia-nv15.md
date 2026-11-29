@@ -31,15 +31,15 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
 | `--sifc-stretch` | Class `66h` stretches a packed RGB565 upload and clips the destination |
 | `--nv15-host-gpu vulkan` or `opengl` | SDL3 draws a class `96h` DMA triangle that samples a rectangular Morton texture, and the guest checks the resulting pixels |
+| `--nv15-host-gpu vulkan --nv15-tiled-target` | SDL3 writes a PGRAPH-tiled render target and the guest checks its physical locations through BAR1. The same probe accepts `opengl`. |
 
 The host renderer integrates SDL3 Gfx3D from `a60a0b659d` on
 `infra`. NV15 uses automatic backend selection. Set `NV15_GFX3D`
 to `vulkan`, `metal`, `opengl` or `software` to record a specific
-test configuration. The bridge handles compact Morton textures in linear
-VRAM through the SDL3 texture upload. It uses the reference rasterizer for
-register combiners, tiled VRAM, and other state it cannot translate yet.
-Confirm the backend used for a draw before
-recording accelerated benchmark results.
+test configuration. The bridge uploads compact Morton textures and renders
+to non-aliasing PGRAPH tile maps. It uses the reference rasterizer for
+register combiners and other state it cannot translate yet. Confirm the
+backend used for a draw before recording accelerated benchmark results.
 
 ## Driver traces
 

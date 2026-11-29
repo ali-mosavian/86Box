@@ -510,7 +510,7 @@ static void
 fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
 {
     for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes)
-        gfx3d_store_le(mem->base + at, bytes, value);
+        gfx3d_write_mem(mem, (uint32_t) at, bytes, value, UINT32_MAX);
 }
 
 void

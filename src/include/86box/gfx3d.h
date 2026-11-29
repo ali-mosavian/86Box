@@ -214,10 +214,14 @@ typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_CLAMP
 } gfx3d_wrap_t;
 
-/* Emulated video memory. Reads outside it return 0, writes outside it are dropped. */
+/* Emulated video memory. Reads outside it return 0, writes outside it are dropped.
+   A map, when present, gives the physical byte base of each logical block. For
+   GPU rendering it is a permutation of the blocks and stays fixed for the renderer's lifetime. */
 typedef struct gfx3d_memory_t {
-    uint8_t *base;
-    uint32_t size;
+    uint8_t        *base;
+    uint32_t        size;
+    const uint32_t *address_blocks;
+    unsigned int    address_shift;
 } gfx3d_memory_t;
 
 /* Byte offset of texel (u, v) from the start of a level stored other than row by row. The level holds

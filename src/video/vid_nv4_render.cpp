@@ -809,8 +809,6 @@ struct nv10_raster_gpu {
             return nullptr;
         if (renderer && memory.address_blocks != next.address_blocks)
             nv10_raster_gpu_reset(this);
-        if (sdl3 && next.address_blocks)
-            return nullptr;
         if (!renderer) {
             memory = next;
             renderer = sdl3 ? nv15_create_host_renderer(memory) : Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);

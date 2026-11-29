@@ -78,13 +78,39 @@ gfx3d_store_le(uint8_t *p, unsigned int bytes, uint32_t v)
         p[i] = (uint8_t) (v >> (8 * i));
 }
 
+static inline uint8_t *
+gfx3d_memory_ptr(const gfx3d_memory_t *mem, uint32_t addr)
+{
+    if (mem->address_blocks) {
+        const uint32_t mask = (1u << mem->address_shift) - 1;
+        addr = mem->address_blocks[addr >> mem->address_shift] | (addr & mask);
+    }
+    return mem->base + addr;
+}
+
+static inline uint32_t
+gfx3d_memory_run(const gfx3d_memory_t *mem, uint32_t addr, uint32_t bytes)
+{
+    if (mem->address_blocks) {
+        const uint32_t block = 1u << mem->address_shift;
+        const uint32_t length = block - (addr & (block - 1));
+        return length < bytes ? length : bytes;
+    }
+    return bytes;
+}
+
 /* Little-endian read of 1-4 bytes at addr; 0 outside the memory. */
 static inline uint32_t
 gfx3d_read_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
 {
     if ((addr >= mem->size) || ((mem->size - addr) < bytes))
         return 0;
-    return gfx3d_load_le(mem->base + addr, bytes);
+    if (gfx3d_memory_run(mem, addr, bytes) == bytes)
+        return gfx3d_load_le(gfx3d_memory_ptr(mem, addr), bytes);
+    uint32_t value = 0;
+    for (unsigned int i = 0; i < bytes; i++)
+        value |= (uint32_t) *gfx3d_memory_ptr(mem, addr + i) << (8 * i);
+    return value;
 }
 
 /* Little-endian write of the mask bits of value; dropped outside the memory. */
@@ -95,8 +121,14 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
 
     if ((addr >= mem->size) || ((mem->size - addr) < bytes))
         return;
-    p = mem->base + addr;
-    gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
+    value = mask == UINT32_MAX ? value : (gfx3d_read_mem(mem, addr, bytes) & ~mask) | (value & mask);
+    p = gfx3d_memory_ptr(mem, addr);
+    if (gfx3d_memory_run(mem, addr, bytes) == bytes) {
+        gfx3d_store_le(p, bytes, value);
+        return;
+    }
+    for (unsigned int i = 0; i < bytes; i++)
+        *gfx3d_memory_ptr(mem, addr + i) = (uint8_t) (value >> (8 * i));
 }
 
 /* What a pixel's combine units read. */

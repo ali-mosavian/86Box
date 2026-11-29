@@ -452,8 +452,11 @@ for_each_run(gpu_t *v, surface_t *s, const rect_t *r, run_t run, void *priv)
             end = begin + (uint64_t) n * s->bytes;
             if (end > v->mem.size)
                 end = v->mem.size;
-            if (begin < end)
-                run(v, s, x, y, v->mem.base + begin, (size_t) (end - begin), priv);
+            for (uint64_t addr = begin; addr < end;) {
+                const uint32_t count = gfx3d_memory_run(&v->mem, addr, end - addr);
+                run(v, s, x + (addr - begin) / s->bytes, y, gfx3d_memory_ptr(&v->mem, addr), count, priv);
+                addr += count;
+            }
         }
 }
 
@@ -1063,7 +1066,7 @@ decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int 
     const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : (uint32_t) w;
     const uint64_t row   = tex->level_offset[level] + (uint64_t) v * pitch * 4;
 
-    if (plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
+    if (!tmem->address_blocks && plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
         const uint8_t *in = tmem->base + row;
 
         for (int u = 0; u < w; u++, in += 4, out += 4) {
@@ -1446,6 +1449,13 @@ take_textures(gpu_t *v, const gfx3d_state_t *st, texture_t **textures)
     return i == st->textures;
 }
 
+static int
+mapped_pixels_aligned(const gfx3d_memory_t *mem, const surface_t *target)
+{
+    return !mem->address_blocks || (!(target->buffer.offset % target->bytes) &&
+           !(target->buffer.pitch % target->bytes) && !((1u << mem->address_shift) % target->bytes));
+}
+
 /* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
 static path_t
 begin(gpu_t *v, const gfx3d_state_t *st)
@@ -1471,6 +1481,8 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     clip.bottom = (st->clip_bottom < GFX3D_DEVICE_MAX_SIZE) ? st->clip_bottom : GFX3D_DEVICE_MAX_SIZE;
     if (rect_empty(&clip) || !ctarget.bytes)
         return PATH_NOTHING;
+    if (!mapped_pixels_aligned(&v->mem, &ctarget) || (uses_depth && !mapped_pixels_aligned(&v->mem, &dtarget)))
+        return PATH_REFUSED;
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES))
