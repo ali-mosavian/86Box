@@ -3015,6 +3015,7 @@ rage128_chip_close(rage128_t *dev)
     free(dev->z_stage.shadow);
     free(dev->c_stage.arena);
     free(dev->c_stage.shadow);
+    free(dev->hostdata_buf);
     free(dev->s2d_dst.arena); /* 2D window scratch (op-transient) */
     free(dev->s2d_dst.shadow);
     free(dev->s2d_src.arena);

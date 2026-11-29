@@ -7257,53 +7257,78 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
     rage128_2d_vq_end(dev);
 }
 
-/* Paint the host data streamed for an op started by register writes.
-   The op latched the destination rect, the source and the source
-   datatype; the data buffer holds the dwords the driver wrote to
-   HOST_DATA0 through HOST_DATA7 and HOST_DATA_LAST (RRG: HOST_DATA0,
-   pp. 3-151-3-153 / PDF 169-171). Source 3 is "loaded thru hostdata
-   (linear trajectory)" (RRG: DP_MIX, p. 3-171 / PDF 189): mono data is
-   then one bit stream, w bits per row and rows back to back with no
-   padding, as the 0x19 packet path reads it. The X driver always pads
-   the blit width to a multiple of 32 and cuts the extra pixels with the
-   scissor (xf86-video-r128 r128_accel.c, XAA version,
-   R128SubsequentScanlineCPUToScreenColorExpandFill), so each of its
-   rows ends on a dword and the stream gives the same bits as rows
-   padded to a dword boundary. Source 4 adds "byte-aligned" to the same
-   text; the code pads each of its mono rows to a dword boundary, which
-   is modeled, not documented. The mono and color executors do the
-   drawing. */
-static void
-rage128_2d_hostdata_paint(rage128_t *dev)
+/* Bit k of a mono bit stream: byte k / 8 in memory order, and within the
+   byte from the MSB on, or from the LSB with DP_BYTE_PIX_ORDER set. */
+static inline int
+rage128_2d_bit_get(const uint8_t *b, uint32_t k, int lsb)
 {
-    int      w    = dev->hostdata_w;
-    int      h    = dev->hostdata_h;
-    uint32_t have = dev->hostdata_ndw; /* dwords streamed */
+    return (b[k >> 3] >> (lsb ? (k & 7) : 7 - (k & 7))) & 1;
+}
 
-    if (w <= 0 || h <= 0 || have == 0)
-        return;
+static inline void
+rage128_2d_bit_put(uint8_t *b, uint32_t k, int lsb, int v)
+{
+    uint8_t m = (uint8_t) (1u << (lsb ? (k & 7) : 7 - (k & 7)));
 
-    if (dev->hostdata_srcdt == 3) {
-        /* Color pixels in the destination format, rows back to back with
-           a dword pad at the end (the X driver streams one scanline per
-           op on this path). */
-        rage128_2d_host_color_rect(dev, dev->hostdata_x, dev->hostdata_y, w, h,
-                                   (const uint8_t *) dev->hostdata_buf, have * 4, NULL, NULL, 0);
-    } else {
-        /* Mono: bitpitch is w for the source-3 stream and the width
-           padded to a dword otherwise. If fewer dwords arrived than the
-           whole op needs, only the rows whose bits all arrived are
-           painted. */
-        uint32_t bitpitch = (dev->hostdata_src == 3) ? (uint32_t) w
-                                                     : (((uint32_t) w + 31) & ~31u);
+    b[k >> 3] = v ? (uint8_t) (b[k >> 3] | m) : (uint8_t) (b[k >> 3] & ~m);
+}
 
-        if ((uint64_t) have * 32 < (uint64_t) bitpitch * (uint32_t) h)
-            h = (int) (((uint64_t) have * 32) / bitpitch);
-        if (h > 0)
-            rage128_2d_mono_rect(dev, dev->hostdata_x, dev->hostdata_y, w, h,
-                                 (const uint8_t *) dev->hostdata_buf, bitpitch,
-                                 NULL, NULL, 0);
+/* Paint the rows of a register-started host-data op whose data is in.
+   The op latched the destination rect, the source and the source
+   datatype; the data arrives through HOST_DATA0 to HOST_DATA7 and
+   HOST_DATA_LAST (RRG: HOST_DATA0, pp. 3-151-3-153 / PDF 169-171) and
+   the engine draws it as it comes, through its FIFO. Source 3 is
+   "loaded thru hostdata (linear trajectory)" (RRG: DP_MIX, p. 3-171 /
+   PDF 189): mono data is then one bit stream, w bits per row and rows
+   back to back with no padding, as the 0x19 packet path reads it. The X
+   driver always pads the blit width to a multiple of 32 and cuts the
+   extra pixels with the scissor (xf86-video-r128 r128_accel.c, XAA
+   version, R128SubsequentScanlineCPUToScreenColorExpandFill), so each
+   of its rows ends on a dword and the stream gives the same bits as
+   rows padded to a dword boundary. Source 4 adds "byte-aligned" to the
+   same text; its mono rows are padded to a dword boundary, which is
+   modeled, not documented. Color pixels are in the destination format,
+   rows of exactly w * bpp bytes back to back, as in the packet. A row
+   is drawn once all of it is in (the pixels of a row still arriving
+   wait: modeled); at the end of the data, last set, a color row that
+   came in short is drawn as far as its pixels go, and a short mono row
+   is not drawn. The mono and color executors do the drawing. */
+static void
+rage128_2d_hostdata_paint(rage128_t *dev, int last)
+{
+    int      rows = dev->hostdata_rowbits ? (int) (dev->hostdata_nbits / dev->hostdata_rowbits) : 0;
+    uint32_t done;
+
+    if (rows > dev->hostdata_h - dev->hostdata_row)
+        rows = dev->hostdata_h - dev->hostdata_row;
+    if (rows > 0) {
+        int y = dev->hostdata_y + dev->hostdata_row;
+
+        if (dev->hostdata_srcdt == 3)
+            rage128_2d_host_color_rect(dev, dev->hostdata_x, y, dev->hostdata_w, rows,
+                                       dev->hostdata_buf, (uint32_t) rows * dev->hostdata_rowbits / 8,
+                                       NULL, NULL, 0);
+        else
+            rage128_2d_mono_rect(dev, dev->hostdata_x, y, dev->hostdata_w, rows,
+                                 dev->hostdata_buf, dev->hostdata_rowbits, NULL, NULL, 0);
+        dev->hostdata_row += rows;
     }
+    done = (uint32_t) rows * dev->hostdata_rowbits;
+    if (last && dev->hostdata_srcdt == 3 && dev->hostdata_row < dev->hostdata_h
+        && dev->hostdata_nbits > done)
+        rage128_2d_host_color_rect(dev, dev->hostdata_x, dev->hostdata_y + dev->hostdata_row,
+                                   dev->hostdata_w, 1, dev->hostdata_buf + done / 8,
+                                   (dev->hostdata_nbits - done) / 8, NULL, NULL, 0);
+    /* Drop the bits drawn; the rest starts the next row. */
+    if (!done)
+        return;
+    dev->hostdata_nbits -= done;
+    if (!(done & 7))
+        memmove(dev->hostdata_buf, dev->hostdata_buf + done / 8, (dev->hostdata_nbits + 7) / 8);
+    else
+        for (uint32_t k = 0; k < dev->hostdata_nbits; k++)
+            rage128_2d_bit_put(dev->hostdata_buf, k, dev->hostdata_lsb,
+                               rage128_2d_bit_get(dev->hostdata_buf, done + k, dev->hostdata_lsb));
 }
 
 /* What a finished draw leaves in the destination position. DST_X_TILE
@@ -7527,20 +7552,34 @@ rage128_2d_eng_rect_clocks(const rage128_t *dev, int w, int h, int from_mem)
         / 16.0;
 }
 
-/* One dword written to HOST_DATA0-7 or HOST_DATA_LAST. It is added to
-   the waiting op's buffer; the HOST_DATA_LAST write ends the data, so
-   the op is painted and closed. Writes with no op waiting are
-   ignored. */
+/* One dword written to HOST_DATA0-7 or HOST_DATA_LAST. It joins the
+   waiting op's data, the rows it completes are painted, and the
+   HOST_DATA_LAST write ends the data, so the op is closed. Data past the
+   op's last row, and writes with no op waiting, are ignored. */
 static void
 rage128_2d_hostdata_word(rage128_t *dev, uint32_t off, uint32_t val)
 {
+    int last = (off == RAGE128_HOST_DATA_LAST);
+
     if (!dev->hostdata_active)
         return;
-    if (dev->hostdata_ndw < (uint32_t) (sizeof(dev->hostdata_buf) / sizeof(dev->hostdata_buf[0])))
-        dev->hostdata_buf[dev->hostdata_ndw++] = val;
-    if (off == RAGE128_HOST_DATA_LAST) {
-        rage128_2d_hostdata_paint(dev);
-        dev->hostdata_ndw    = 0;
+    if (dev->hostdata_row < dev->hostdata_h
+        && dev->hostdata_nbits + 32 <= dev->hostdata_cap * 8) {
+        uint8_t b[4] = { (uint8_t) val, (uint8_t) (val >> 8), (uint8_t) (val >> 16),
+                         (uint8_t) (val >> 24) };
+
+        if (!(dev->hostdata_nbits & 7))
+            memcpy(dev->hostdata_buf + dev->hostdata_nbits / 8, b, 4);
+        else
+            for (uint32_t k = 0; k < 32; k++)
+                rage128_2d_bit_put(dev->hostdata_buf, dev->hostdata_nbits + k, dev->hostdata_lsb,
+                                   rage128_2d_bit_get(b, k, dev->hostdata_lsb));
+        dev->hostdata_nbits += 32;
+    }
+    if (last || dev->hostdata_nbits >= dev->hostdata_rowbits)
+        rage128_2d_hostdata_paint(dev, last);
+    if (last) {
+        dev->hostdata_nbits  = 0;
         dev->hostdata_active = 0;
         rage128_2d_dst_traj_advance(dev, dev->hostdata_w, dev->hostdata_h);
         rage128_2d_eng_op(dev, rage128_2d_eng_rect_clocks(dev, dev->hostdata_w,
@@ -7626,6 +7665,9 @@ rage128_2d_gui_op_run(rage128_t *dev, int w, int h)
            latched; the data dwords then arrive through HOST_DATA0-7 and
            HOST_DATA_LAST (rage128_2d_reg_write) and are painted on the
            HOST_DATA_LAST write. */
+        uint32_t bpp = (uint32_t) rage128_2d_bpp(rage128_dp_dst_dt(dev));
+        uint32_t cap;
+
         dev->hostdata_active = 1;
         dev->hostdata_x      = dev->gui_dst_x;
         dev->hostdata_y      = dev->gui_dst_y;
@@ -7633,7 +7675,26 @@ rage128_2d_gui_op_run(rage128_t *dev, int w, int h)
         dev->hostdata_h      = h;
         dev->hostdata_src    = src;
         dev->hostdata_srcdt  = (uint32_t) rage128_dp_src_dt(dev);
-        dev->hostdata_ndw    = 0;
+        dev->hostdata_lsb    = rage128_dp_lsb_first(dev);
+        dev->hostdata_row    = 0;
+        dev->hostdata_nbits  = 0;
+        /* bits per row: color w * bpp bytes; mono w bits for the
+           source-3 stream, the width padded to a dword for source 4 */
+        if (w <= 0)
+            dev->hostdata_rowbits = 0;
+        else if (dev->hostdata_srcdt == 3)
+            dev->hostdata_rowbits = (uint32_t) w * bpp * 8;
+        else if (src == 3)
+            dev->hostdata_rowbits = (uint32_t) w;
+        else
+            dev->hostdata_rowbits = ((uint32_t) w + 31) & ~31u;
+        /* room for one row and the dword that completes it */
+        cap = dev->hostdata_rowbits / 8 + 8;
+        if (cap > dev->hostdata_cap) {
+            free(dev->hostdata_buf);
+            dev->hostdata_buf = malloc(cap);
+            dev->hostdata_cap = dev->hostdata_buf ? cap : 0;
+        }
         return 0;
     } else {
         /* A register-started op uses what the brush registers hold
