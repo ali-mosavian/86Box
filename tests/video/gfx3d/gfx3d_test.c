@@ -242,9 +242,9 @@ static void
 random_triangle(uint32_t *seed, gfx3d_vertex_t v[3])
 {
     for (int i = 0; i < 3; i++) {
-        *seed = *seed * 1103515245u + 12345u;
-        v[i]  = vertex((float) ((*seed >> 8) % (WIDTH * 4)) / 4.0f - 2.0f, (float) ((*seed >> 16) % (HEIGHT * 4)) / 4.0f - 2.0f,
-                       (float) ((*seed >> 4) & 0xff) / 255.0f, 0xff000000 | (*seed * 2654435761u >> 8));
+        *seed              = *seed * 1103515245u + 12345u;
+        v[i]               = vertex((float) ((*seed >> 8) % (WIDTH * 4)) / 4.0f - 2.0f, (float) ((*seed >> 16) % (HEIGHT * 4)) / 4.0f - 2.0f,
+                                    (float) ((*seed >> 4) & 0xff) / 255.0f, 0xff000000 | (*seed * 2654435761u >> 8));
         v[i].attr.tex[0].s = (float) (*seed & 0xff) / 64.0f;
         v[i].attr.tex[0].t = (float) ((*seed >> 24) & 0xff) / 64.0f;
     }
@@ -255,11 +255,11 @@ static void
 textured_state(gfx3d_state_t *st, uint32_t offset)
 {
     state_rgb565(st);
-    st->depth_test  = 1;
-    st->depth_write = 1;
-    st->depth_func  = GFX3D_CMP_LESS_EQUAL;
-    st->gouraud     = 1;
-    st->textures    = 1;
+    st->depth_test                 = 1;
+    st->depth_write                = 1;
+    st->depth_func                 = GFX3D_CMP_LESS_EQUAL;
+    st->gouraud                    = 1;
+    st->textures                   = 1;
     st->texture[0].log2_width      = 2;
     st->texture[0].log2_height     = 2;
     st->texture[0].level_offset[0] = offset;
@@ -371,11 +371,11 @@ test_batch_keeps_palette(void)
     if (!renderer)
         return;
     textured_state(&st, sizeof(vram) - 16);
-    st.depth_test        = 0;
-    st.depth_write       = 0;
-    st.texture[0].format = GFX3D_FMT_CI8;
+    st.depth_test         = 0;
+    st.depth_write        = 0;
+    st.texture[0].format  = GFX3D_FMT_CI8;
     st.texture[0].palette = palette;
-    st.texture_function  = GFX3D_TEX_REPLACE;
+    st.texture_function   = GFX3D_TEX_REPLACE;
     for (int pass = 0; pass < 2; pass++) {
         memset(vram, 0, sizeof(vram));
         gfx3d_renderer_set_threads(renderer, pass ? 4 : 1);
@@ -538,13 +538,13 @@ test_jit_host_matches_interpreter(void)
 {
     static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
                                               GFX3D_FMT_ARGB4444, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
-    static uint8_t       jvram[64 * 64 * 4 * 2];
-    static uint8_t       start[sizeof(jvram)];
-    static uint8_t       expected[sizeof(jvram)];
-    const gfx3d_memory_t jmem = { jvram, sizeof(jvram) };
-    gfx3d_jit_t         *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
-    uint32_t             seed = 99;
-    int                  compiled = 0;
+    static uint8_t              jvram[64 * 64 * 4 * 2];
+    static uint8_t              start[sizeof(jvram)];
+    static uint8_t              expected[sizeof(jvram)];
+    const gfx3d_memory_t        jmem     = { jvram, sizeof(jvram) };
+    gfx3d_jit_t                *jit      = gfx3d_jit_create(gfx3d_jit_host_compile);
+    uint32_t                    seed     = 99;
+    int                         compiled = 0;
 
     if (!gfx3d_jit_host_compile)
         return; /* no compiler on this host */
@@ -560,27 +560,27 @@ test_jit_host_matches_interpreter(void)
         unsigned int     bpp;
 
         gfx3d_state_reset(&st);
-        st.color_format          = formats[next_random(&seed) % 6];
-        bpp                      = gfx3d_bytes_per_pixel(st.color_format);
-        st.color_buffer.pitch    = 64 * bpp;
-        st.color_buffer.offset   = (next_random(&seed) % 8 == 0) ? (sizeof(jvram) - 30 * 64 * bpp) : 0; /* rows past the end */
-        st.color_write_mask      = (next_random(&seed) % 3) ? 0xffffffff : next_random(&seed);
-        st.clip_left             = (int) (next_random(&seed) % 8) - 2;
-        st.clip_top              = (int) (next_random(&seed) % 8);
-        st.clip_right            = 64 - (int) (next_random(&seed) % 8);
-        st.clip_bottom           = 64 - (int) (next_random(&seed) % 8);
-        st.gouraud               = next_random(&seed) & 1;
-        st.depth_test            = next_random(&seed) & 1;
-        st.depth_write           = next_random(&seed) & 1;
-        st.depth_func            = (gfx3d_compare_t) (next_random(&seed) % 8);
-        st.depth_bits            = (next_random(&seed) % 3 == 0) ? 16 : ((next_random(&seed) & 1) ? 24 : 32);
-        st.depth_buffer.pitch    = 64 * 4;
-        st.depth_buffer.offset   = sizeof(jvram) / 2;
+        st.color_format        = formats[next_random(&seed) % 6];
+        bpp                    = gfx3d_bytes_per_pixel(st.color_format);
+        st.color_buffer.pitch  = 64 * bpp;
+        st.color_buffer.offset = (next_random(&seed) % 8 == 0) ? (sizeof(jvram) - 30 * 64 * bpp) : 0; /* rows past the end */
+        st.color_write_mask    = (next_random(&seed) % 3) ? 0xffffffff : next_random(&seed);
+        st.clip_left           = (int) (next_random(&seed) % 8) - 2;
+        st.clip_top            = (int) (next_random(&seed) % 8);
+        st.clip_right          = 64 - (int) (next_random(&seed) % 8);
+        st.clip_bottom         = 64 - (int) (next_random(&seed) % 8);
+        st.gouraud             = next_random(&seed) & 1;
+        st.depth_test          = next_random(&seed) & 1;
+        st.depth_write         = next_random(&seed) & 1;
+        st.depth_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
+        st.depth_bits          = (next_random(&seed) % 3 == 0) ? 16 : ((next_random(&seed) & 1) ? 24 : 32);
+        st.depth_buffer.pitch  = 64 * 4;
+        st.depth_buffer.offset = sizeof(jvram) / 2;
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
             const float y = (float) (next_random(&seed) % 80) - 8.0f;
 
-            v[k] = vertex(x, y, 0, 0);
+            v[k]        = vertex(x, y, 0, 0);
             v[k].attr.z = (next_random(&seed) % 16 == 0) ? NAN : ((float) (next_random(&seed) % 1200) / 1000.0f - 0.1f);
             v[k].attr.r = (float) (next_random(&seed) % 320) - 30.0f;
             v[k].attr.g = (float) (next_random(&seed) % 320) - 30.0f;
