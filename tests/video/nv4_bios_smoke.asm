@@ -726,6 +726,13 @@ test_fifo:
     submit_dma 8
     cmp dword [fs:esi+0x3804], 0x6b17edc3
     jne fail
+    mov eax, [fs:esi+0x323c]
+    and eax, 0xfffff001
+    cmp eax, 0x00012001
+    jne fail
+    mov dword [fs:esi+0x323c], 0
+    cmp dword [fs:esi+0x323c], 0
+    jne fail
 %elifdef TEST_FIFO_EMPTY_CONTEXT
     checkpoint 0x22, 'E'
     call flat_pci_bars

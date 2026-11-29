@@ -567,7 +567,12 @@ source is converted to RGB565 before evaluation of the ROP.
 
 NV5 and NV10 can fetch pushbuffers directly from VRAM, in addition
 to PCI and AGP memory. The probe uses a local linear DMA descriptor
-to fetch one method and reads its data from the FIFO cache.
+to fetch one method and reads its data from the FIFO cache. The
+pusher exposes the fetched page-table entry at CACHE1.DMA_TLB_PTE
+(`323Ch`), which the ForceWare resource manager reads and clears
+while saving or resetting FIFO state. The probe checks that entry
+and its software clear. Local pushbuffer reads wait for raster
+writes when their physical VRAM ranges overlap.
 [Envytools DMA pusher target types](https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html#nv4-style-mode)
 
 ### Driver setup after the desktop

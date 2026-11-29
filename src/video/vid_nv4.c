@@ -108,7 +108,7 @@ typedef struct {
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
-    uint32_t dma_limit;
+    uint32_t dma_limit, dma_tlb_pte;
     uint32_t put, get, ref;
     unsigned channel_mask;
     struct {
@@ -3078,6 +3078,7 @@ nv4_fifo_pump(nv4_t *d)
         const uint32_t offset = get + adjust;
         const uint32_t entry = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
         const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv4_ramin_readl(d, entry) : 0;
+        fifo->dma_tlb_pte = pte;
         if (!(pte & 1)) {
             nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_PTE);
             return;
@@ -3092,7 +3093,10 @@ nv4_fifo_pump(nv4_t *d)
         const uint32_t addr = base + displacement;
         uint32_t word;
         if (local) {
-            nv10_graph_flush_raster(d);
+            if (d->raster_batch) {
+                nv10_raster_batch_flush_for_read(d->raster_batch, addr, sizeof(word));
+                nv10_graph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
+            }
             word = nv4_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
@@ -3296,6 +3300,7 @@ nv4_fifo_read(nv4_t *d, uint32_t addr)
         case 0x322c: return fifo->dma_instance;
         case 0x3230: return fifo->dma_ctl;
         case 0x3234: return fifo->dma_limit;
+        case 0x323c: return fifo->dma_tlb_pte;
         case 0x3240: return fifo->dma_put;
         case 0x3244: return fifo->dma_get;
         case 0x3248: return fifo->ref;
@@ -3334,6 +3339,7 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
             break;
         case 0x3230: fifo->dma_ctl = value; break;
         case 0x3234: fifo->dma_limit = value; break;
+        case 0x323c: fifo->dma_tlb_pte = value; break;
         case 0x3240: fifo->dma_put = value & ~3u; break;
         case 0x3244: fifo->dma_get = value & ~3u; break;
         case 0x3248:
