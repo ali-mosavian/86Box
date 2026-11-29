@@ -3529,6 +3529,29 @@ vectors_wait_until_vline(rage128_t *dev)
     check_true("pm4 vline: leaving releases EVENT_FE_CRTC_VLINE",
                vline_wait_landed(dev, 0x00cc00ccu));
 
+    /* EVENT_OV0_FLIP [11]: an overlay update locked with
+       OV0_STALL_GUI_UNTIL_FLIP drops OV0_FLIP at the unlock; it rises at
+       the vertical blank that flips the overlay registers, and the stall
+       holds only while it is low (RRG: WAIT_UNTIL, p. 3-239 / PDF 257). */
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL,
+       RAGE128_OV0_REG_LD_CTL_LOCK | RAGE128_OV0_REG_LD_CTL_STALL_GUI_UNTIL_FLIP);
+    wr(dev, RAGE128_OV0_Y_X_START, 0x00100010u);
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    wr_at = vline_wait_arm(dev, 0x800, 0x00dd00ddu);
+    check_true("pm4 vline: EVENT_OV0_FLIP parks the executor after a stalling unlock",
+               vline_wait_parked(dev, wr_at));
+    rage128_ov0_vblank(dev);
+    check_true("pm4 vline: the overlay flip at vertical blank releases EVENT_OV0_FLIP",
+               vline_wait_landed(dev, 0x00dd00ddu));
+    /* the same update without OV0_STALL_GUI_UNTIL_FLIP leaves OV0_FLIP
+       high, so there is no stall */
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, RAGE128_OV0_REG_LD_CTL_LOCK);
+    wr(dev, RAGE128_OV0_Y_X_START, 0x00200020u);
+    wr(dev, RAGE128_OV0_REG_LOAD_CNTL, 0);
+    vline_wait_arm(dev, 0x800, 0x00ee00eeu);
+    check_true("pm4 vline: EVENT_OV0_FLIP does not stall with OV0_FLIP high",
+               vline_wait_landed(dev, 0x00ee00eeu));
+
     drain_sync(dev);
     check_true("pm4 vline: no stray bus-master", harness_sysmem_stray == 0);
     vline_wait_raster(dev, 0);
