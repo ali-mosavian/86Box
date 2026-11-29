@@ -1063,16 +1063,18 @@ nv4_graph_texture_context(nv4_t *d, unsigned subchannel, unsigned method, uint32
     return 1;
 }
 
-static uint16_t
-nv4_graph_pattern_pixel(const nv4_graph_t *graph, unsigned x, unsigned y)
+static uint32_t
+nv4_graph_pattern_pixel(const nv4_graph_t *graph, unsigned x, unsigned y, unsigned bytes)
 {
     unsigned bit = ((y & 7) << 3) | (x & 7);
     if ((graph->pattern_config & 3) == 1)
         bit = x & 63;
     else if ((graph->pattern_config & 3) == 2)
         bit = y & 63;
-    if (graph->pattern_config & 0x10)
-        return nv4_rgb888_to_rgb565(graph->color_pattern[bit]);
+    if (graph->pattern_config & 0x10) {
+        const uint32_t color = graph->color_pattern[bit];
+        return bytes == 2 ? nv4_rgb888_to_rgb565(color) : color;
+    }
     return graph->pattern_color[(graph->pattern_bitmap[bit >> 5] >> (bit & 31)) & 1];
 }
 
@@ -1098,7 +1100,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 0;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int use_pattern = (rop >> 4) != (rop & 0xf);
-    if ((raw_y32 || xrgb_fill) && rop != 0 && rop != 0xcc)
+    if (xrgb_fill && rop != 0 && rop != 0xcc)
         return 0;
 
     if (left < 0)
@@ -1117,7 +1119,7 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     if (last > graph->surface_limit[0] || last + base > d->svga.vram_mask)
         return 0;
 
-    if (bytes_per_pixel == 4) {
+    if (bytes_per_pixel == 4 && (rop == 0 || rop == 0xcc)) {
         const uint32_t value = rop ? graph->solid_color : 0;
         for (int row = top; row < bottom; row++) {
             uint32_t address = base + offset + row * pitch + left * 4;
@@ -1129,8 +1131,8 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
         return 1;
     }
 
-    const uint16_t source = graph->solid_color;
-    uint16_t truth[4];
+    const uint32_t source = graph->solid_color;
+    uint32_t truth[4];
     for (unsigned i = 0; i < 4; i++) {
         // ROP index order is pattern, source, destination.
         const unsigned entry = (i / 2) * 4 + (i % 2);
@@ -1140,18 +1142,21 @@ nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int 
     const int use_destination = truth[0] != truth[1] || truth[2] != truth[3];
 
     for (int row = top; row < bottom; row++) {
-        uint32_t addr = base + offset + row * pitch + left * 2;
-        for (int col = left; col < right; col++, addr += 2) {
-            const uint16_t old = use_destination ?
-                                 nv4_graph_readb(d, addr) | (uint16_t) nv4_graph_readb(d, addr + 1) << 8 : 0;
-            uint16_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
+        uint32_t addr = base + offset + row * pitch + left * bytes_per_pixel;
+        for (int col = left; col < right; col++, addr += bytes_per_pixel) {
+            uint32_t old = 0;
+            if (use_destination) {
+                for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
+                    old |= (uint32_t) nv4_graph_readb(d, addr + lane) << (lane * 8);
+            }
+            uint32_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
             if (use_pattern) {
-                const uint16_t pattern = nv4_graph_pattern_pixel(graph, col, row);
-                const uint16_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
+                const uint32_t pattern = nv4_graph_pattern_pixel(graph, col, row, bytes_per_pixel);
+                const uint32_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
                 value ^= (value ^ high) & pattern;
             }
-            nv4_graph_writeb(d, addr, value);
-            nv4_graph_writeb(d, addr + 1, value >> 8);
+            for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
+                nv4_graph_writeb(d, addr + lane, value >> (lane * 8));
         }
     }
     return 1;
@@ -1258,7 +1263,7 @@ nv4_graph_write_565_pixel(nv4_t *d, int x, int y, uint16_t source, unsigned rop)
         const uint16_t dst = nv4_graph_readb(d, address) | (uint16_t) nv4_graph_readb(d, address + 1) << 8;
         value = nv4_rop2(rop, source, dst);
         if ((rop >> 4) != (rop & 0xf)) {
-            const uint16_t pattern = nv4_graph_pattern_pixel(graph, x, y);
+            const uint16_t pattern = nv4_graph_pattern_pixel(graph, x, y, 2);
             value ^= (value ^ nv4_rop2(rop >> 4, source, dst)) & pattern;
         }
     }

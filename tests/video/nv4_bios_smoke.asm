@@ -2157,6 +2157,9 @@ graphics_stage:
     mov dword [RECT_START + 4], 1
 %endif
     mov dword [RECT_START + 8], 0x1234
+%ifdef TEST_FILL_Y32_PATTERN_ROP
+    mov dword [RECT_START + 8], 0
+%endif
     mov dword [RECT_START + 12], 0x00088400
 %ifdef TEST_FILL_Y32_ROP
 %ifdef TEST_NV10_DEPTH_CLEAR
@@ -2237,7 +2240,12 @@ graphics_stage:
     mov dword [fs:edx+0x48], 0xa5a5a5a5
     mov dword [fs:edx+0x2c], 0xa5a5a5a5
 %elifdef TEST_FILL_Y32_ROP
+%ifdef TEST_FILL_Y32_PATTERN_ROP
+    mov dword [fs:esi+0x400604], 0xca
+    mov dword [fs:esi+0x400800], 0x00ff00ff
+%else
     mov dword [fs:esi+0x400604], 0
+%endif
 %else
     mov dword [fs:esi+0x400604], 0xcc
 %endif
@@ -2370,7 +2378,11 @@ graphics_stage:
     submit_dma RECT_START + 24 - 0x9000
     cmp dword [fs:edx+0x40], 0xa5a5a5a5
     jne fail
+%ifdef TEST_FILL_Y32_PATTERN_ROP
+    cmp dword [fs:edx+0x44], 0xa500a500
+%else
     cmp dword [fs:edx+0x44], 0
+%endif
     jne fail
     cmp dword [fs:edx+0x48], 0xa5a5a5a5
     jne fail

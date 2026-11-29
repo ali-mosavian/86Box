@@ -342,10 +342,12 @@ At Quake III startup, 45.23 binds the class `57h` chroma object's
 notifier DMA through `0180h`. `--chroma-notify` checks the
 resolved DMA instance in the active object on NV10 and NV4.
 At Need for Speed III startup, the driver submits a class `5Eh`
-rectangle to a raw Y32 surface with operation 1. The raw destination
-supports the ROP clear and source-copy paths.
-`--fill-y32-rop` verifies that ROP zero clears one 32-bit pixel
-and preserves its neighbors.
+rectangle to a raw Y32 surface with operation 1, zero source,
+and ROP `CAh`. The pattern selects bits to take from the source
+and preserves destination bits elsewhere. Both paths use the same
+ROP3 evaluator for 16- and 32-bit rectangles.
+`--fill-y32-rop` and `--fill-y32-pattern-rop` check one pixel
+and its neighbors for the unmasked and patterned clear.
 
 [Envytools class 5C method tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_solid.cc) · [Envytools PFIFO puller](https://envytools.readthedocs.io/en/latest/hw/fifo/puller.html)
 [Envytools IFC class hardware tests](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_class_ifc.cc)

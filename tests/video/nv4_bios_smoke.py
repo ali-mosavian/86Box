@@ -196,6 +196,8 @@ def main():
     probes.add_argument("--clear-depth", action="store_true", help="Run an NV4 class 5E clear into a Y16 surface")
     probes.add_argument("--fill-y32", action="store_true", help="Run a class 5E raw fill into a Y32 surface")
     probes.add_argument("--fill-y32-rop", action="store_true", help="Clear one Y32 pixel through ROP zero")
+    probes.add_argument("--fill-y32-pattern-rop", dest="fill_y32_pattern_rop", action="store_true",
+                        help="Clear selected bits of one Y32 pixel through ROP CA")
     probes.add_argument("--2d-setup", dest="setup_2d", choices=SETUP_CLASSES, help="Run the class setup regression")
     probes.add_argument("--gdi-setup", action="store_true", help="Run the class 4A GDI setup regression")
     probes.add_argument("--line-surface", action="store_true", help="Bind a class 62 surface to an NV10 class 5C line")
@@ -299,6 +301,7 @@ def main():
     boards.add_argument("--nv10", dest="board", action="store_const", const="nv10", help="Use the ASUS AGP-V6600 SDRAM")
     parser.set_defaults(board="nv4")
     args = parser.parse_args()
+    y32_rop_probe = args.fill_y32_rop or args.fill_y32_pattern_rop
     celsius_setup_probes = any((
         args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
         args.celsius_eye_position, args.celsius_light_specular_setup, args.celsius_light_range,
@@ -413,20 +416,22 @@ def main():
             defines = ["-DTEST_CLIPPED_RECT=1"]
         elif args.draw_solid_triangle:
             defines = ["-DTEST_SOLID_RECT=1", "-DTEST_NV10_TRI_DRAW=1"]
-        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or args.fill_y32_rop or args.gdi_clear_32:
+        elif args.solid_rect or args.draw_rect or args.clear_depth or args.fill_y32 or y32_rop_probe or args.gdi_clear_32:
             defines = ["-DTEST_SOLID_RECT=1"]
             if args.board == "nv10" and args.solid_rect:
                 defines.append("-DTEST_NV10_SOLID_RECT=1")
-            if args.draw_rect or args.clear_depth or args.fill_y32 or args.fill_y32_rop:
+            if args.draw_rect or args.clear_depth or args.fill_y32 or y32_rop_probe:
                 defines.append("-DTEST_DRAW_RECT=1")
             if args.clear_depth:
                 defines.append("-DTEST_CLEAR_DEPTH=1")
                 if args.board == "nv10":
                     defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
-            elif args.fill_y32 or args.fill_y32_rop:
+            elif args.fill_y32 or y32_rop_probe:
                 defines.append("-DTEST_FILL_Y32=1")
-                if args.fill_y32_rop:
+                if y32_rop_probe:
                     defines.append("-DTEST_FILL_Y32_ROP=1")
+                    if args.fill_y32_pattern_rop:
+                        defines.append("-DTEST_FILL_Y32_PATTERN_ROP=1")
                     if args.board == "nv10":
                         defines.append("-DTEST_NV10_DEPTH_CLEAR=1")
             elif args.gdi_clear_32:
@@ -773,6 +778,8 @@ fdd_02_type = none
             print("PASS: class 5E writes raw Y32 pixels including the first DWORD of the next pitch row")
         elif args.fill_y32_rop:
             print("PASS: class 5E applies ROP zero to one Y32 pixel and preserves its neighbors")
+        elif args.fill_y32_pattern_rop:
+            print("PASS: class 5E clears only the patterned bits of a Y32 pixel")
         elif args.setup_2d == "chroma":
             print("PASS: NV4 class 57 programs its color format and key")
         elif args.setup_2d:
