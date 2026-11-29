@@ -2044,6 +2044,18 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             light->diffuse[(offset - 0xc) >> 2] = data;
             return 1;
         }
+        if (offset < 0x24) {
+            light->specular[(offset - 0x18) >> 2] = data;
+            return 1;
+        }
+        if (offset == 0x24) {
+            light->local_range = data;
+            return 1;
+        }
+        if (offset >= 0x28 && offset < 0x34) {
+            light->half_vector[(offset - 0x28) >> 2] = data;
+            return 1;
+        }
         if (offset >= 0x34 && offset < 0x40) {
             light->direction[(offset - 0x34) >> 2] = data;
             return 1;

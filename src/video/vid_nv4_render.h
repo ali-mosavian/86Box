@@ -30,7 +30,8 @@ typedef struct {
 } nv10_celsius_vertex_t;
 
 typedef struct {
-    uint32_t ambient[3], diffuse[3], direction[3];
+    uint32_t ambient[3], diffuse[3], specular[3], half_vector[3], direction[3];
+    uint32_t local_range;
 } nv10_celsius_light_t;
 
 typedef struct {

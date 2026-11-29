@@ -98,9 +98,15 @@ org 0x7c00
 %define TEST_DRAW_565 1
 %endif
 
-%macro checkpoint 1
-    mov byte [stage], %1
-%endmacro
+%ifdef TEST_CELSIUS_SETUP
+    %macro checkpoint 1-2 0
+        mov word [stage], (%1) | ((%2) << 8)
+    %endmacro
+%else
+    %macro checkpoint 1
+        mov byte [stage], %1
+    %endmacro
+%endif
 
 %macro wait_dma 1
     push eax
@@ -666,11 +672,24 @@ rma_write:
 fail:
     mov al, '!'
     out 0xe9, al
+%ifdef TEST_CELSIUS_SETUP
+    mov ax, [stage]
+    out 0xe9, al
+    test ah, ah
+    jz stop
+    mov al, ah
+    out 0xe9, al
+%else
     mov al, [stage]
     out 0xe9, al
+%endif
     jmp stop
 
+%ifdef TEST_CELSIUS_SETUP
+stage: dw '?'
+%else
 stage: db '?'
+%endif
 %ifndef OMIT_PARTITION
 times 446-($-$$) db 0
 ; One active partition so the system BIOS treats the image as bootable media.
@@ -2006,11 +2025,17 @@ graphics_stage:
 %elifdef TEST_CELSIUS_XRGB_TARGET
     checkpoint 0x60
 %elifdef TEST_CELSIUS_EYE_CLIP
-    checkpoint 0x25
+    checkpoint 0x22, 'e'
 %elifdef TEST_CELSIUS_LINE_STRIP
-    checkpoint 0x40
+    checkpoint 0x22, 'l'
 %elifdef TEST_CELSIUS_PASSTHROUGH_DEPTH
-    checkpoint 0x26
+    checkpoint 0x22, 'd'
+%elifdef TEST_CELSIUS_LIGHT_SPECULAR_SETUP
+    checkpoint 0x22, 's'
+%elifdef TEST_CELSIUS_LIGHT_RANGE
+    checkpoint 0x22, 'r'
+%elifdef TEST_CELSIUS_LIGHT_HALF_VECTOR
+    checkpoint 0x22, 'h'
 %else
     checkpoint ':'
 %endif
@@ -2587,6 +2612,12 @@ graphics_stage:
     mov dword [fs:esi+0x82471c], 0
     mov dword [fs:esi+0x824720], 0
     mov dword [fs:esi+0x824724], 0x3f800000
+%elifdef TEST_CELSIUS_LIGHT_SPECULAR_SETUP
+    mov dword [fs:esi+0x824818], 0
+%elifdef TEST_CELSIUS_LIGHT_RANGE
+    mov dword [fs:esi+0x824824], 0x7149f2ca
+%elifdef TEST_CELSIUS_LIGHT_HALF_VECTOR
+    mov dword [fs:esi+0x824830], 0x3f800000
 %else
     mov dword [fs:esi+0x824d04], 0x0c32
     mov dword [fs:esi+0x824cf0], 0

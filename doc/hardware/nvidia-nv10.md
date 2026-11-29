@@ -46,7 +46,12 @@ BAR0+`10020Ch` reports `02000000h` for the 32 MiB profile.
 The captured POST writes `0001A009h` to NVPLL and `00007B0Ah`
 to MPLL. With the inherited 13.5 MHz oscillator assumption these
 decode to 120 MHz and 166.05 MHz.
-Verify RMA aliasing, refresh, tiling and clock timing separately.
+ASUS documents four pixel pipelines and a peak rate of 480 million
+pixels per second. The emulator uses NVPLL for PTIMER and VPLL for
+scanout, and executes PGRAPH raster work synchronously. PGRAPH timing
+and VRAM bandwidth contention remain open. Verify RMA aliasing,
+refresh and tiling separately.
+[ASUS V6600/V6800 hardware specifications](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v6800/E803_V6000.pdf#page=7)
 
 ## Technical sources
 
@@ -169,9 +174,10 @@ successful loading of NVMINI, NVCORE and NVDISP. It enumerates
 `10DE:0100` with ASUS subsystem `1043:0201` and briefly reaches
 Explorer. On the DirectX 6.1a fixture, Windows then raises exception
 `0E` at selector:offset `0337:00006E5B`, including on a restart
-without launching DxDiag. No rejected PGRAPH method accompanies
-the failure. NVIDIA lists DirectX 5 as the minimum for Windows 98.
-The DirectX 9.0c runtime remains a separate compatibility check.
+without launching DxDiag. A separate clone with DirectX 9.0c installed
+before ForceWare reproduces the same exception after reboot. No
+rejected PGRAPH method accompanies either failure. NVIDIA lists
+DirectX 5 as the minimum for Windows 98.
 [ForceWare 71.84 system requirements](https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf#page=33)
 
 ### Driver setup after the desktop
@@ -208,6 +214,14 @@ destinations and Morton-order texture writes. The class `56h` probes
 verify render-target setup, matrix projection and viewport translation,
 a directional light applied after transforming a normal, DMA vertex
 fetch, and texture sampling through the general and final combiners.
+The Direct3D 7 hardware T&L test on Detonator 3.68 with DirectX 9.0c
+opens the T&L HAL, uploads directional-light state and submits
+untransformed vertices using `1400h`. The setup writes specular RGB
+at `0818h–0820h`, range at `0824h`, and the half vector at
+`0828h–0830h`. The range is `7149F2CAh` and this driver submits NaN
+half-vector words for its zero-specular directional light. Individual
+method probes confirm command retirement. A visible result from the
+Direct3D 7 application remains open.
 The guest can fold viewport scale and the model-view-projection product
 into the projection matrix. In transform mode, Celsius encodes the
 viewport origin with a −2048 bias on X and Y. Detonator programs
@@ -244,7 +258,8 @@ normalized Z in bypass mode (`03E8h` bit 0). Dividing that Z by the
 depth buffer's maximum again collapses different depths to the
 same stored value. The two-triangle probe verifies that a farther
 triangle fails the depth test and the near Z16 value stays `3FFFh`.
-The in-game comparison after this fix is pending.
+After the fix, the same Hometown camera sequence and chase view
+verify that the Corvette's body occludes its far-side wheels.
 
 Both drivers use Celsius inline vertices. After programming the
 formats at `0D04h + 8 × attribute`, OpenGL uses `0DFCh` to start a

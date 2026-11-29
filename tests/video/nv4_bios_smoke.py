@@ -31,9 +31,12 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
-    "&": "NV10 preserves depth ordering for pretransformed vertices",
-    "@": "NV10 draws two connected line-strip segments",
-    "%": "NV10 clips a projected triangle crossing the eye plane",
+    '"r': "NV10 accepts the directional-light local range",
+    '"h': "NV10 accepts the directional-light half vector",
+    '"s': "NV10 accepts directional-light specular color setup",
+    '"d': "NV10 preserves depth ordering for pretransformed vertices",
+    '"l': "NV10 draws two connected line-strip segments",
+    '"e': "NV10 clips a projected triangle crossing the eye plane",
     "`": "NV10 class 56 draws into a packed XRGB8888 render target",
     "'": "NV10 2D clipping leaves the Celsius render-target clip intact",
     ";": "NV10 class 56 selects Z16 for an RGB565 target",
@@ -179,6 +182,9 @@ def main():
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
     probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
     probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
+    probes.add_argument("--celsius-light-specular-setup", action="store_true", help="Program a Celsius light's specular color")
+    probes.add_argument("--celsius-light-range", action="store_true", help="Program a Celsius light's range")
+    probes.add_argument("--celsius-light-half-vector", action="store_true", help="Program a Celsius light's half vector")
     probes.add_argument("--celsius-inline", action="store_true", help="Run an NV10 packed inline vertex triangle")
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
     probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
@@ -227,7 +233,8 @@ def main():
     args = parser.parse_args()
     celsius_setup_probes = any((
         args.celsius_validate, args.celsius_point_size, args.celsius_raster_control, args.celsius_transform_sync,
-        args.celsius_eye_position,
+        args.celsius_eye_position, args.celsius_light_specular_setup, args.celsius_light_range,
+        args.celsius_light_half_vector,
     ))
     celsius_draw_probes = any((
         args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit,
@@ -332,6 +339,12 @@ def main():
                         defines.append("-DTEST_CELSIUS_XF_SYNC=1")
                     if args.celsius_eye_position:
                         defines.append("-DTEST_CELSIUS_EYE_POSITION=1")
+                    if args.celsius_light_specular_setup:
+                        defines.append("-DTEST_CELSIUS_LIGHT_SPECULAR_SETUP=1")
+                    if args.celsius_light_range:
+                        defines.append("-DTEST_CELSIUS_LIGHT_RANGE=1")
+                    if args.celsius_light_half_vector:
+                        defines.append("-DTEST_CELSIUS_LIGHT_HALF_VECTOR=1")
                 if celsius_draw_probes:
                     defines.append("-DTEST_CELSIUS_TRANSFORM=1")
                 if args.celsius_inline:
@@ -485,7 +498,7 @@ fdd_02_type = none
                                 continued = True
                             client.sleep(500)
                             output += client.debug_out()
-                            if "SK" in output or ("S!" in output and output[-1] != "!"):
+                            if "SK" in output or ("S!" in output and output[-1] not in '!"'):
                                 break
                         text = client.screen_text()
                         if "SK" in output and args.scanout_start:
@@ -515,7 +528,8 @@ fdd_02_type = none
                             emulator.terminate()
 
         if "SK" not in output:
-            stage = output.split("S!", 1)[-1][:1] if "S!" in output else ""
+            stage = output.split("S!", 1)[-1] if "S!" in output else ""
+            stage = stage[:2] if stage.startswith('"') else stage[:1]
             print(text, file=sys.stderr)
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
         if args.ptimer:
@@ -584,6 +598,12 @@ fdd_02_type = none
             print("PASS: Celsius writes Z16 depth for RGB565 with 16-bit color and depth pitches")
         elif args.celsius_eye_position:
             print("PASS: Celsius installs the lighting eye position and executes the next method")
+        elif args.celsius_light_specular_setup:
+            print("PASS: Celsius accepts the light's specular color and executes the next method")
+        elif args.celsius_light_range:
+            print("PASS: Celsius accepts the light's range and executes the next method")
+        elif args.celsius_light_half_vector:
+            print("PASS: Celsius accepts the light's half vector and executes the next method")
         elif args.celsius_inline:
             print("PASS: Celsius draws a triangle from packed inline texture, color and position fields")
         elif args.celsius_raster_control:
