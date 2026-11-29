@@ -1235,6 +1235,12 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400688], 0x01ffffff
     jne fail
+    mov dword [fs:esi+0x400658], 0x1003
+    cmp dword [fs:esi+0x400658], 0x1000
+    jne fail
+    mov dword [fs:esi+0x400684], 0x2000
+    cmp dword [fs:esi+0x400684], 0x200f
+    jne fail
 %endif
     checkpoint '&'
     cmp dword [fs:esi+0x400644], SURFACE_BANK + 0x2000

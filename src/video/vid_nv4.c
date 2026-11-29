@@ -3652,9 +3652,17 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         graph->vertex_valid |= 8;
         return;
     }
+    if (addr >= 0x658 && addr < 0x670) {
+        graph->surface_base[(addr - 0x658) >> 2] = value & d->board->surface_offset_mask;
+        return;
+    }
     if (addr >= 0x670 && addr < 0x684) {
         graph->surface_pitch[(addr - 0x670) >> 2] = value & 0x1ff0;
         graph->vertex_valid |= 4;
+        return;
+    }
+    if (addr >= 0x684 && addr < 0x69c) {
+        graph->surface_limit[(addr - 0x684) >> 2] = (value & (d->board->surface_offset_mask | 0x80000000u)) | 0xf;
         return;
     }
     if (addr >= 0x900 && addr < 0xa00) {

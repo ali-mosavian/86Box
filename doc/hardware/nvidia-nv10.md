@@ -547,6 +547,16 @@ Nop completion must expose the Nop's channel, subchannel, and
 payload. `--notify-event` checks the source, command, and acknowledgement.
 [Envytools PGRAPH interrupt sources](https://github.com/envytools/envytools/blob/f102b823/rnndb/graph/nv4_pgraph.xml) · [Envytools PGRAPH method dispatch](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_mthd.cc)
 
+The fullscreen Direct3D 2 probe also reproduced a GDI stall at
+`0404h` on class `4Ah` after creating a hardware device and viewport.
+ForceWare's NVCORE context restore at file offset `28938Fh`
+writes all six PGRAPH surface offsets, bases and limits before
+restoring pitches and CTX_VALID. SURF_BASE starts at `400658h`.
+SURF_LIMIT starts at `400684h` and reads with its low four bits
+set. Ignoring those writes left a valid surface with a zero limit.
+The `--surface2d` probe checks aligned base writes and inclusive
+limit readback. [Envytools PGRAPH surface registers](https://github.com/envytools/envytools/blob/f102b823/hwtest/pgraph_state.cc)
+
 ForceWare's OpenGL startup links the class `72h` BETA4 object's
 notifier at `0180h`. Its 2D cleanup also uses class `4Ah` to fill
 an RGB565 surface with an XRGB8888 source value and a ROP. The
@@ -763,6 +773,11 @@ readback to the source and destination reached 7.42 host FPS
 with a 132.9 ms median and 169.1 ms p95, using the same
 220-presentation window under Detonator 3.68. The deferred
 coherency paths remain under validation.
+An instrumented run reached 7.64 host FPS with a 126.5 ms median
+and 168.2 ms p95. At 1.4 million submitted triangles it recorded
+5,360 surface readbacks, 4,202 from the general PGRAPH method
+barrier, and no software raster fallback. OpenGL pixel transfers
+took 19.6 seconds out of 29.7 seconds spent in readback.
 
 Each PFIFO service batches compatible Celsius triangles. The workers
 rasterize separate row ranges and preserve primitive order within
