@@ -6,6 +6,7 @@
  *   0x0501  Exit port: writing a byte ends the run with that exit status.
  *   0x0502  Profile window: 1 restarts the counts, 0 stops counting.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

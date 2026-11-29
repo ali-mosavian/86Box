@@ -6,6 +6,7 @@
  * so a sample is the start of that block (cpu_exec_start_pc); with the
  * interpreter it is the exact instruction.
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
