@@ -36,6 +36,7 @@
 
 #define SH_MIP_NONE          0
 #define SH_MIP_NEAREST       1
+#define SH_MIP_FLOOR         3
 
 #define SH_WRAP_MIRROR       1
 #define SH_WRAP_CLAMP        2

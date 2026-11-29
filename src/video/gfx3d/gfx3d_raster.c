@@ -178,55 +178,6 @@ mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffu
     return 1;
 }
 
-static uint32_t
-combine_texture(gfx3d_tex_func_t fn, uint32_t tex, uint32_t diffuse, int tex_has_alpha)
-{
-    const uint32_t ta = tex >> 24;
-    const uint32_t da = diffuse >> 24;
-    uint32_t       out;
-    uint32_t       a;
-
-    switch (fn) {
-        case GFX3D_TEX_REPLACE:
-            a = ta;
-            break;
-        case GFX3D_TEX_DECAL:
-        case GFX3D_TEX_DECAL_ALPHA:
-            a = da;
-            break;
-        case GFX3D_TEX_MODULATE:
-            a = tex_has_alpha ? ta : da;
-            break;
-        default:
-            a = mul8(ta, da);
-            break;
-    }
-    out = a << 24;
-    for (unsigned int sh = 0; sh < 24; sh += 8) {
-        const uint32_t tc = channel(tex, sh);
-        const uint32_t dc = channel(diffuse, sh);
-        uint32_t       c;
-
-        switch (fn) {
-            case GFX3D_TEX_REPLACE:
-            case GFX3D_TEX_DECAL:
-                c = tc;
-                break;
-            case GFX3D_TEX_DECAL_ALPHA:
-                c = (dc * (255 - ta) + tc * ta + 127) / 255;
-                break;
-            case GFX3D_TEX_ADD:
-                c = min_u32(tc + dc, 255);
-                break;
-            default:
-                c = mul8(tc, dc);
-                break;
-        }
-        out |= c << sh;
-    }
-    return out;
-}
-
 /* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates. */
 static float
 texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
@@ -267,13 +218,14 @@ attr_color(const gfx3d_attr_t *c)
         | (uint32_t) clamp255(c->b);
 }
 
-/* The textured colour, or 0 when the texel draws no pixel. */
+/* Stage i's texel, and the level and fraction of detail it sampled at; 0 when the texel draws no pixel. Stage 0's
+   texel takes the state's alpha mask and diffuse texel. */
 static int
-shade_texture(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_attr_t *p, const gfx3d_attr_t *dx,
-              const gfx3d_attr_t *dy, uint32_t *color, uint32_t *texel_alpha)
+sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+             const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
 {
-    const gfx3d_texture_t *tex       = &st->texture[0];
-    const gfx3d_coord_t   *c         = &p->tex[0];
+    const gfx3d_texture_t *tex       = &st->texture[i];
+    const gfx3d_coord_t   *c         = &p->tex[i];
     const gfx3d_memory_t  *tmem      = tex->memory ? tex->memory : mem;
     const int              needs_lod = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
     float                  s         = c->s;
@@ -286,18 +238,25 @@ shade_texture(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_at
         s /= c->w;
         t /= c->w;
     }
-    lod   = needs_lod ? texture_lod(st, tex, c, &dx->tex[0], &dy->tex[0], s, t) : 0.0f;
+    lod   = needs_lod ? texture_lod(st, tex, c, &dx->tex[i], &dy->tex[i], s, t) : 0.0f;
     texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;
-    if ((st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF)
-        && !mask_texel_alpha(st->texel_alpha_mask, gfx3d_nearest_texel(tmem, tex, s, t, lod), *color, &texel))
+    if ((i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF)
+        && !mask_texel_alpha(st->texel_alpha_mask, gfx3d_nearest_texel(tmem, tex, s, t, lod), in->iterated, &texel))
         return 0;
-    if (st->diffuse_texel)
-        texel = (texel & 0xff000000) | (*color & 0xffffff);
-    *texel_alpha = texel >> 24;
-    *color       = combine_texture(st->texture_function, texel, *color, gfx3d_format_has_alpha(tex->format));
+    if ((i == 0) && st->diffuse_texel)
+        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
+    in->texel[i] = texel;
+    gfx3d_texture_detail(tex, lod, &in->level[i], &in->fraction[i]);
     return 1;
+}
+
+/* The iterated depth in 16 bits, as far beyond them as it lies. */
+static uint32_t
+depth16(float z)
+{
+    return (z <= 0.0f) ? 0 : ((z >= 256.0f) ? 0xffffff : (uint32_t) ((double) z * 65535.0));
 }
 
 static uint32_t
@@ -363,10 +322,12 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
     const uint32_t     zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
     const int          xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int          xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    gfx3d_combiner_t   combiner;
     gfx3d_attr_t       p;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
         return;
+    gfx3d_combiner_of(st, &combiner);
 
     p = *start;
     if (xs != x0)
@@ -380,11 +341,22 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         uint32_t            color       = attr_color(c);
         const uint32_t      diffuse_a   = color >> 24;
         uint32_t            texel_alpha = 0xff;
+        gfx3d_inputs_t      in;
+        unsigned int        stage;
 
         if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
             continue;
-        if (st->textures && !shade_texture(mem, st, &p, dx, dy, &color, &texel_alpha))
+        memset(&in, 0, sizeof(in));
+        in.iterated = color;
+        in.depth    = depth16(p.z);
+        for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
+            if (!sample_stage(mem, st, stage, &p, dx, dy, &in))
+                break;
+        if (stage < st->textures)
             continue;
+        if (st->textures)
+            texel_alpha = in.texel[0] >> 24;
+        color = gfx3d_combine_pixel(&combiner, stage, &in);
         if (st->specular)
             color = apply_specular(color, c);
         if (st->fog)

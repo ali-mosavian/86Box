@@ -118,8 +118,83 @@ typedef enum gfx3d_filter_t {
 typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_NONE,
     GFX3D_MIP_NEAREST,
-    GFX3D_MIP_LINEAR
+    GFX3D_MIP_LINEAR,
+    GFX3D_MIP_FLOOR /* the level below the level of detail */
 } gfx3d_mip_filter_t;
+
+#define GFX3D_MAX_TEXTURES 2
+
+/* An input of a combine unit. */
+typedef enum gfx3d_source_t {
+    GFX3D_SOURCE_ZERO,
+    GFX3D_SOURCE_ITERATED, /* the interpolated colour */
+    GFX3D_SOURCE_COLOR0,
+    GFX3D_SOURCE_COLOR1,
+    GFX3D_SOURCE_TEXEL,      /* a texture stage's texel */
+    GFX3D_SOURCE_NEXT_STAGE, /* a texture stage: the next stage's output, 0 after the last */
+    GFX3D_SOURCE_TEXTURE,    /* stage 0's output */
+    GFX3D_SOURCE_DEPTH,      /* bits 15-8 of the iterated depth, saturating */
+    GFX3D_SOURCE_SELECTED    /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+} gfx3d_source_t;
+
+/* What a combine unit scales by. For an alpha, a colour stands for its alpha. */
+typedef enum gfx3d_factor_t {
+    GFX3D_FACTOR_ZERO,
+    GFX3D_FACTOR_LOCAL,
+    GFX3D_FACTOR_OTHER_ALPHA,
+    GFX3D_FACTOR_LOCAL_ALPHA,
+    GFX3D_FACTOR_TEXTURE_ALPHA, /* stage 0's output alpha */
+    GFX3D_FACTOR_TEXTURE,       /* stage 0's output */
+    GFX3D_FACTOR_LOD_FRACTION   /* a texture stage: the fraction of its level of detail */
+} gfx3d_factor_t;
+
+typedef enum gfx3d_add_t {
+    GFX3D_ADD_NONE,
+    GFX3D_ADD_LOCAL,
+    GFX3D_ADD_LOCAL_ALPHA
+} gfx3d_add_t;
+
+/* How a combine unit scales a value x by a factor f of 0 to 255. */
+typedef enum gfx3d_product_t {
+    GFX3D_PRODUCT_ROUND, /* x * f / 255, rounded down from half */
+    GFX3D_PRODUCT_SHIFT  /* x * (f + 1) >> 8 */
+} gfx3d_product_t;
+
+/* At which levels of detail a texture stage's one_minus flips, as for trilinear filtering across two stages. */
+typedef enum gfx3d_flip_t {
+    GFX3D_FLIP_NEVER,
+    GFX3D_FLIP_ODD,
+    GFX3D_FLIP_EVEN
+} gfx3d_flip_t;
+
+/* The colour or alpha of a combine unit:
+   invert(clamp(((zero_other ? 0 : other) - (sub_local ? local : 0)) * (one_minus ? 255 - factor : factor) + add)) */
+typedef struct gfx3d_combine_t {
+    gfx3d_source_t other;
+    gfx3d_source_t local;
+    gfx3d_factor_t factor;
+    gfx3d_add_t    add;
+    int            zero_other;
+    int            sub_local;
+    int            one_minus;
+    int            invert;
+} gfx3d_combine_t;
+
+typedef struct gfx3d_unit_t {
+    gfx3d_combine_t rgb;
+    gfx3d_combine_t alpha;
+    gfx3d_flip_t    flip;
+} gfx3d_unit_t;
+
+/* How the colour of a pixel is made: each texture stage from its texel and the next stage's output, from the last
+   up, then the colour unit. */
+typedef struct gfx3d_combiner_t {
+    gfx3d_product_t product;
+    gfx3d_unit_t    stage[GFX3D_MAX_TEXTURES];
+    gfx3d_unit_t    color;
+    uint32_t        color0; /* ARGB8888 */
+    uint32_t        color1;
+} gfx3d_combiner_t;
 
 typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_REPEAT,
@@ -138,8 +213,7 @@ typedef struct gfx3d_memory_t {
 typedef uint32_t (*gfx3d_texel_layout_t)(uint32_t u, uint32_t v, unsigned int log2_width, unsigned int log2_height,
                                          unsigned int bytes_per_texel);
 
-#define GFX3D_MAX_LEVELS   12
-#define GFX3D_MAX_TEXTURES 2
+#define GFX3D_MAX_LEVELS 12
 
 /* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
    2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart. A tile row holds whole
@@ -237,6 +311,8 @@ typedef struct gfx3d_state_t {
     int                      perspective; /* texture coordinates are divided by w per pixel */
     gfx3d_tex_func_t         texture_function;
     gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
+    int                      combine; /* the combiner makes the colour, not texture_function */
+    gfx3d_combiner_t         combiner;
     gfx3d_texel_alpha_mask_t texel_alpha_mask;
     int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
 
@@ -394,6 +470,10 @@ extern uint32_t gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_text
                                      float lod, int *keyed);
 
 /* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
+/* The level a texture samples at from a level of detail derived from its coordinates, and the fraction of a
+   level, 0 to 255, its level of detail lies beyond it; within its levels. */
+extern void gfx3d_texture_detail(const gfx3d_texture_t *texture, float lod, unsigned int *level, unsigned int *fraction);
+
 extern uint32_t gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                     float lod);
 

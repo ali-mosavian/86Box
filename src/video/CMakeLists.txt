@@ -327,6 +327,7 @@ endif()
 # Triangle pipeline shared by the 3D engines, with its host backends
 add_library(gfx3d OBJECT
     gfx3d/gfx3d_atlas.c
+    gfx3d/gfx3d_combine.c
     gfx3d/gfx3d_format.c
     gfx3d/gfx3d_raster.c
     gfx3d/gfx3d_renderer.c

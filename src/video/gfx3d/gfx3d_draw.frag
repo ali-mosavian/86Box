@@ -215,8 +215,8 @@ sample_texture(vec2 st, float derived_lod, out bool keyed)
 
     if ((u.mip == SH_MIP_NONE) || (last == 0) || (lod <= 0.0))
         return sample_level(0, st, mode, keyed);
-    if (u.mip == SH_MIP_NEAREST)
-        return sample_level(min(int(floor(min(lod, 64.0) + 0.5)), last), st, mode, keyed);
+    if ((u.mip == SH_MIP_NEAREST) || (u.mip == SH_MIP_FLOOR))
+        return sample_level(min(int(floor(min(lod, 64.0) + ((u.mip == SH_MIP_FLOOR) ? 0.0 : 0.5))), last), st, mode, keyed);
 
     level = int(floor(min(lod, 64.0)));
     if (level >= last)
@@ -231,7 +231,7 @@ uvec4
 nearest_texel(vec2 st, float derived_lod)
 {
     float lod   = ((u.fixed_lod != 0) ? u.lod : derived_lod) + u.lod_bias;
-    int   level = ((u.mip == SH_MIP_NONE) || (lod <= 0.0)) ? 0 : min(int(floor(min(lod, 64.0) + 0.5)), max(levels() - 1, 0));
+    int   level = ((u.mip == SH_MIP_NONE) || (lod <= 0.0)) ? 0 : min(int(floor(min(lod, 64.0) + ((u.mip == SH_MIP_FLOOR) ? 0.0 : 0.5))), max(levels() - 1, 0));
     bool  keyed;
 
     return sample_level(level, st, SH_FILTER_NEAREST, keyed);
