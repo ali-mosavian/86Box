@@ -595,6 +595,19 @@ main(int argc, char **argv)
         st.combiner.color.rgb      = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, GFX3D_FACTOR_LOCAL, 0, GFX3D_ADD_NONE);
         check(gpu, "stages modulate", &st, NULL, 1);
 
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        st.register_combiner.enabled = 1;
+        st.register_combiner.input_color[0] = 0x08200000;
+        st.register_combiner.input_color[1] = 0x0c090000;
+        st.register_combiner.output_color[0] = 0x000000c0;
+        st.register_combiner.output_color[1] = 0x200000c0;
+        st.register_combiner.final[0] = 0x0000000c;
+        st.register_combiner.final[1] = 0x00001900;
+        check(gpu, "Celsius register combiner", &st, NULL, 1);
+
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
         reset_memory();
         target(&st, format);

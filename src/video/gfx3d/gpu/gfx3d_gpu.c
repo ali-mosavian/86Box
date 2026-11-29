@@ -160,9 +160,11 @@ typedef struct draw_t {
     int32_t  units_alpha[4];
     int32_t  flips[4];
     uint32_t colors[4];
+    uint32_t rc_inputs[4], rc_outputs[4], rc_constants[4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    int32_t  register_combiner;
     float    depth_scale, depth_unit;
     int32_t  depth_max;
     float    y_dir;
@@ -1268,6 +1270,18 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->units_alpha[3]   = unit_bits(&combiner.fog.alpha);
     d->colors[0]        = combiner.color0;
     d->colors[1]        = combiner.color1;
+    d->register_combiner = st->register_combiner.enabled != 0;
+    if (d->register_combiner) {
+        const gfx3d_register_combiner_t *rc = &st->register_combiner;
+        for (int i = 0; i < 2; i++) {
+            d->rc_inputs[i]        = rc->input_color[i];
+            d->rc_inputs[i + 2]    = rc->input_alpha[i];
+            d->rc_outputs[i]       = rc->output_color[i];
+            d->rc_outputs[i + 2]   = rc->output_alpha[i];
+            d->rc_constants[i]     = rc->constant[i];
+            d->rc_constants[i + 2] = rc->final[i];
+        }
+    }
     d->specular         = st->specular;
     d->fog              = st->fog;
     d->alpha_test       = st->alpha_test;

@@ -168,3 +168,10 @@ EvaluateRegisterCombiner(const gfx3d_register_combiner_t& state, uint32_t primar
 }
 
 } // namespace Gfx3D
+
+extern "C" uint32_t
+gfx3d_evaluate_register_combiner(const gfx3d_register_combiner_t *state, uint32_t primary, uint32_t secondary,
+                                 uint32_t fog, uint32_t texture0, uint32_t texture1)
+{
+    return Gfx3D::EvaluateRegisterCombiner(*state, primary, secondary, fog, texture0, texture1);
+}

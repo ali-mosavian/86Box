@@ -200,6 +200,13 @@ typedef struct gfx3d_combiner_t {
     uint32_t        color1;
 } gfx3d_combiner_t;
 
+/* Two general stages and one final stage in the Celsius register encoding. */
+typedef struct gfx3d_register_combiner_t {
+    uint32_t     input_alpha[2], input_color[2], constant[2];
+    uint32_t     output_alpha[2], output_color[2], final[2];
+    unsigned int enabled;
+} gfx3d_register_combiner_t;
+
 /* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo
    TMU with the odd or the even maps of a texture split across two does. */
 typedef enum gfx3d_parity_t {
@@ -330,6 +337,7 @@ typedef struct gfx3d_state_t {
     gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
     int                      combine; /* the combiner makes the colour, not texture_function */
     gfx3d_combiner_t         combiner;
+    gfx3d_register_combiner_t register_combiner;
     gfx3d_texel_alpha_mask_t texel_alpha_mask;
     int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
 

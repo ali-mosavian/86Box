@@ -6,6 +6,8 @@
 #include <cstring>
 #include <memory>
 
+extern "C" void pclog(const char *, ...) {}
+
 static uint32_t float_word(float value)
 {
     uint32_t word;

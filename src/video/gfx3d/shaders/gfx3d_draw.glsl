@@ -28,6 +28,9 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 units_alpha;                    /* their alpha combines */
     ivec4 flips;                          /* stage 0's and stage 1's */
     uvec4 colors;                         /* colour 0 and colour 1, ARGB8888 */
+    uvec4 rc_inputs;                       /* Celsius general RGB and alpha inputs */
+    uvec4 rc_outputs;                      /* Celsius general RGB and alpha outputs */
+    uvec4 rc_constants;                    /* Celsius constants and final combiner inputs */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;
@@ -45,6 +48,7 @@ GFX3D_UNIFORMS uniform Draw {
     int   dither;
     int   round_half;
     int   quantize;
+    int   register_combiner;
     float depth_scale; /* 2^depth_bits */
     float depth_unit;  /* 2^-depth_bits */
     int   depth_max;

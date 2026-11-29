@@ -32,14 +32,18 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--sifc-stretch` | Class `66h` stretches a packed RGB565 upload and clips the destination |
 | `--nv15-host-gpu vulkan` or `opengl` | SDL3 draws a class `96h` DMA triangle that samples a rectangular Morton texture, and the guest checks the resulting pixels |
 | `--nv15-host-gpu vulkan --nv15-tiled-target` | SDL3 writes a PGRAPH-tiled render target and the guest checks its physical locations through BAR1. The same probe accepts `opengl`. |
+| `--nv15-host-gpu vulkan --nv15-register-combiner` | A Celsius general stage writes the primary color to spare0. The final stage inverts it, and the guest checks the magenta result. This probe supports both backends and can also use a tiled target. |
 
 The host renderer integrates SDL3 Gfx3D from `a60a0b659d` on
 `infra`. NV15 uses automatic backend selection. Set `NV15_GFX3D`
 to `vulkan`, `metal`, `opengl` or `software` to record a specific
 test configuration. The bridge uploads compact Morton textures and renders
-to non-aliasing PGRAPH tile maps. It uses the reference rasterizer for
-register combiners and other state it cannot translate yet. Confirm the
-backend used for a draw before recording accelerated benchmark results.
+to non-aliasing PGRAPH tile maps. SDL3 runs the two Celsius general
+combiner stages and final combiner with up to two textures. The host
+shader shares its combiner implementation with the C++ OpenGL backend.
+Draws that use AGP textures or other unsupported state use the reference
+rasterizer. Confirm the backend used for a draw before recording
+accelerated benchmark results.
 
 ## Driver traces
 

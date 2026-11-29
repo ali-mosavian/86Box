@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "gfx3d_internal.h"
+#include "gfx3d_register_combiner.h"
 
 /* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
 #define GFX3D_ATTR_FIELDS(X)                                                                                 \
@@ -347,7 +348,14 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
             continue;
         if (st->textures)
             texel_alpha = in.texel[0] >> 24;
-        color = gfx3d_combine_pixel(&combiner, stage, &in);
+        if (st->register_combiner.enabled) {
+            const uint32_t secondary = apply_specular(0, c);
+            const uint32_t fog = (in.fog << 24) | (st->fog_color & 0xffffff);
+            color = gfx3d_evaluate_register_combiner(&st->register_combiner, color, secondary,
+                                                     fog, in.texel[0], in.texel[1]);
+        } else {
+            color = gfx3d_combine_pixel(&combiner, stage, &in);
+        }
         if (st->specular)
             color = apply_specular(color, c);
         if (st->fog)

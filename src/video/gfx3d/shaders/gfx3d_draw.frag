@@ -19,6 +19,7 @@
 #version 450
 
 #include "gfx3d_draw.glsl"
+#include "gfx3d_register_combiner.glsl"
 
 layout(location = 0) noperspective in vec4 v_color;
 layout(location = 1) noperspective in vec4 v_specular;
@@ -522,15 +523,24 @@ main()
     v.color    = uvec4(0u);
     v.fog      = clamp255(v_specular.a * 255.0);
     v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
-    for (int stage = u.textures - 1; stage >= 0; stage--) {
-        v.texel    = texel[stage];
-        v.fraction = fraction[stage];
-        v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
+    if (u.register_combiner != 0) {
+        uvec4 tex0 = (u.textures > 0) ? texel[0] : uvec4(0u);
+        uvec4 tex1 = (u.textures > 1) ? texel[1] : uvec4(0u);
+        uvec4 fog = uvec4(uvec3(u.fog_color.rgb), v.fog);
+
+        color = RegisterCombine(color, clamp255(vec4(specular, 0.0)).rgb, fog, tex0, tex1,
+                                u.rc_inputs, u.rc_outputs, u.rc_constants);
+    } else {
+        for (int stage = u.textures - 1; stage >= 0; stage--) {
+            v.texel    = texel[stage];
+            v.fraction = fraction[stage];
+            v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
+        }
+        v.texture  = v.next;
+        v.texel    = uvec4(0u);
+        v.fraction = 0u;
+        color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
     }
-    v.texture  = v.next;
-    v.texel    = uvec4(0u);
-    v.fraction = 0u;
-    color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
     if (u.textures > 0)
         texel_alpha = texel[0].a;
 

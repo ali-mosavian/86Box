@@ -53,7 +53,8 @@ translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target)
 bool
 translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
 {
-    if (source.register_combiner.enabled || source.texture_combiner || source.second_textured ||
+    if (source.texture_combiner ||
+        (source.second_textured && (!source.textured || !source.register_combiner.enabled)) ||
         source.source_color != Gfx3D::SourceColor::Normal)
         return false;
 
@@ -74,9 +75,10 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
     target.depth_bits = source.depth_bits;
     target.gouraud = source.gouraud;
     target.specular = source.specular;
-    target.textures = source.textured;
+    target.textures = source.second_textured ? 2 : source.textured;
     target.perspective = source.perspective;
     target.texture_function = static_cast<gfx3d_tex_func_t>(source.texture_function);
+    target.register_combiner = source.register_combiner;
     target.fog = source.fog;
     target.fog_color = source.fog_color;
     target.alpha_test = source.alpha_test;
@@ -86,7 +88,8 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target)
     target.blend_src = static_cast<gfx3d_blend_t>(source.blend_src);
     target.blend_dst = static_cast<gfx3d_blend_t>(source.blend_dst);
     target.dither = source.dither;
-    return !source.textured || translate_texture(source.texture, target.texture[0]);
+    return (!source.textured || translate_texture(source.texture, target.texture[0])) &&
+           (!source.second_textured || translate_texture(source.second_texture, target.texture[1]));
 }
 
 gfx3d_vertex_t
