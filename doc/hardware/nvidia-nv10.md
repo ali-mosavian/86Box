@@ -625,18 +625,33 @@ standalone probe. For the affected draws, the 71.84 command stream
 sets the car's texture format and offset before moving to the next
 texture without a Celsius Begin or vertex submission for the car.
 
-The standalone probe uses one dynamic vertex buffer and one
-managed 256×256 ARGB1555 texture. Both drivers draw a single green
-triangle. A 311-triangle draw returns success on both drivers, and
-its last pixel is green on 45.23 and remains red on 71.84. On 71.84
-the draw succeeds at 24 triangles and disappears at 31. Splitting
-the large draw into groups of up to 16 triangles restores both test
-pixels. `DrawPrimitiveUP`, an untextured draw, and disabling alpha
-blending each reproduce the loss with one large draw. The CPU
-interpreter, SoftFloat and a Pentium II diagnostic build that hides
-MMX also reproduce the loss. The same capability change leaves the
-missing body and terrain in the game.
-[Microsoft Direct3D 8 driver command reference](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms896878%28v%3Dmsdn.10%29)
+The first probe uses a dynamic vertex buffer and a 256×256 managed
+ARGB1555 texture. Both drivers draw a single green triangle. The
+311-triangle call returns success, but its last pixel is green on
+45.23 and red on 71.84. On the Pentium II fixture, 71.84 renders 24
+triangles and loses the entire 25-triangle draw at 20-, 28- and
+36-byte strides. Splitting the larger draw into groups of up to 16
+restores the two test pixels. `DrawPrimitiveUP`, removing the texture
+and disabling alpha blending reproduce the loss independently. So do
+the interpreter, SoftFloat and a diagnostic build that hides MMX.
+
+The runtime flush passes both native `DRAWPRIMITIVE2` commands to
+`NVDD32.DLL`. The one-triangle command uses byte offset `0h`. The
+311-triangle command uses offset `54h` and count `137h`. The driver
+parses both and returns success. For the large draw, the internal
+driver function at `B0163AA0h` returns early because the workspace at
+`B03E8E68h` is null. Its initializer uses the same capability flag
+as its SSE routines, which contain `MOVUPS`, `MULPS` and `RSQRTSS`.
+The stock Pentium II fixture lacks SSE. The hardware result with an
+SSE-capable CPU remains to be verified.
+[Microsoft Direct3D driver command reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2drawprimitive2) · [86Box CPU support](https://86box.readthedocs.io/en/stable/usage/faq.html)
+
+```text
+DrawPrimitive -> D3D8 clip and queue -> DrawPrimitives2 callback
+  -> NVDD32 command dispatch
+       +-> small draw -> class 56h Begin and vertex writes
+       +-> large draw -> SSE-gated workspace absent -> no geometry
+```
 
 ```text
 Game texture -> DirectDraw system-memory surface
@@ -884,8 +899,7 @@ With tiled VRAM, a 220-presentation window of the same timedemo
 measured 3.71 host FPS and 430.7 ms p95 on the serial renderer.
 A prototype measured 6.91 host FPS and 245.8 ms p95. The
 per-device implementation, with the AGP and VRAM read barriers,
-measured 5.00 host FPS, median 182.2 ms and p95 297.9 ms. The
-30 host FPS target remains open.
+measured 5.00 host FPS, median 182.2 ms and p95 297.9 ms.
 
 A later software build with the PGRAPH clock model and contiguous
 2D fills measured 3.01 host FPS during a run with multiple guests
@@ -945,6 +959,27 @@ PFIFO flushes before returning to the CPU. `NV10.RasterBatch`
 compares tiled color and depth byte for byte with serial draws
 and exercises a read barrier through the physical tile mapping.
 
+### Performance parity with hardware
+
+Compare the accelerated backend on a modern host GPU with a physical
+AOpen AX6BC, Pentium II 300, 64 MiB SDRAM and an ASUS AGP-V6600 SDR at
+120 MHz core and 166 MHz memory. Match the Win98 SE build, NVIDIA
+driver, Quake III executable and demo, display and texture settings,
+sound, and sync settings. Run `four` at 640×480 on both machines and
+record the full timedemo's frame count and elapsed wall time. On the
+emulator, also record guest elapsed time and p50 and p95 host times
+between presentations. Keep the software path as a correctness
+control. Hardware parity remains unverified until a matched
+physical run is available.
+
+HardWare.fr measured 60.9 FPS at 640×480×16 on a Celeron 300A and
+Guillemot GeForce 256 SDR at 120/166 MHz. Their review used Detonator
+3.47, a different motherboard and `demo1`. That run provides period
+context for the hardware's capacity.
+[HardWare.fr benchmark](https://www.hardware.fr/articles/41-8/performances-opengl-quake-iii.html) · [Test configuration](https://www.hardware.fr/articles/41-5/config-test-compatibilite-stabilite.html)
+
+### Bring-up sequence
+
 1. **Firmware.** Use the original ROM and AX6BC. Check PCI and PCIR
    identity, INT 10h vector, VGA retrace, VBE memory and mode, and VRAM
    readback. Compare the ROM's first unsupported I/O with disassembly.
@@ -967,7 +1002,8 @@ and exercises a read barrier through the physical tile mapping.
 6. **Regression and timing.** Reduce every fixed issue to the smallest
    failing register, method, pixel or guest sequence. Require a failure
    before and a pass after the fix. Keep NV4 and NV5 smoke tests green.
-   Record guest FPS, host elapsed time and frame-time percentiles.
+   Compare accelerated host FPS with a physical system running the
+   matched settings. Record guest FPS and host frame-time percentiles.
 
 ```text
 PCI match -> mini-VDD / resource manager -> INT 10h and mode set
@@ -1004,3 +1040,9 @@ source allocation path and locks the destination to check its first
 pixel. It writes `C:\UPLOAD.TXT` and requires `07E0h` from both
 paths to pass. On 71.84 the application-owned case returned success
 with a wrong pixel, while the DirectDraw-owned case returned `07E0h`.
+
+Build `tests/video/nv10_win98_draw_batch.c` with `-ld3d8` in place of
+`-lddraw`. It writes `C:\DRAWS.TXT` and checks one green pixel from
+each of two nonindexed draws, at 24 and 25 triangles. Both are green
+on Detonator 45.23. On ForceWare 71.84 with the Pentium II, the first
+is green and the second stays red.
