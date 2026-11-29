@@ -2004,6 +2004,8 @@ graphics_stage:
     checkpoint '$'
 %elifdef TEST_CELSIUS_ARRAY_LIMIT
     checkpoint '.'
+%elifdef TEST_CELSIUS_PAGED_ARRAY
+    checkpoint 0x22, 'p'
 %elifdef TEST_CELSIUS_ARRAY
     checkpoint '?'
 %elifdef TEST_CELSIUS_COMBINER
@@ -2700,16 +2702,28 @@ graphics_stage:
 %define CELSIUS_COLOR 0x07e0
 %endif
 %ifdef TEST_CELSIUS_ARRAY
-    mov dword [fs:edi+0x2800], 0
-    mov dword [fs:edi+0x2804], 0
-    mov dword [fs:edi+0x2808], 0
-    mov dword [fs:edi+0x280c], 0x40000000
-    mov dword [fs:edi+0x2810], 0
-    mov dword [fs:edi+0x2814], 0
-    mov dword [fs:edi+0x2818], 0
-    mov dword [fs:edi+0x281c], 0x40000000
-    mov dword [fs:edi+0x2820], 0
+%ifdef TEST_CELSIUS_PAGED_ARRAY
+    mov dword [fs:esi+0x7119a0], 0x1236
+    mov dword [fs:esi+0x7119a4], 0x82001464
+    mov dword [fs:esi+0x714640], 0x10021002
+    mov dword [fs:esi+0x714644], 0xeff
+    mov dword [fs:esi+0x714648], 0x20267
+    mov dword [fs:esi+0x82418c], 0x1236
+    mov ebx, 0x20200
+    mov dword [fs:esi+0x824d00], 0x200
+%else
+    lea ebx, [edi+0x2800]
     mov dword [fs:esi+0x824d00], 0x800
+%endif
+    mov dword [fs:ebx+0x00], 0
+    mov dword [fs:ebx+0x04], 0
+    mov dword [fs:ebx+0x08], 0
+    mov dword [fs:ebx+0x0c], 0x40000000
+    mov dword [fs:ebx+0x10], 0
+    mov dword [fs:ebx+0x14], 0
+    mov dword [fs:ebx+0x18], 0
+    mov dword [fs:ebx+0x1c], 0x40000000
+    mov dword [fs:ebx+0x20], 0
     mov dword [fs:esi+0x824d04], 0x0c32
     mov dword [fs:esi+0x8253fc], 5
 %ifdef TEST_CELSIUS_ARRAY_LIMIT

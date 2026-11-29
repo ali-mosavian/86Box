@@ -31,6 +31,7 @@ BOARDS = {
              "d00325f81beaf022e7e3e201db8198b7ef7916add9a3680bf8bb79cadd22164e"),
 }
 STAGES = {
+    '"p': "NV10 fetches vertices from a paged PCI DMA object",
     '"r': "NV10 accepts the directional-light local range",
     '"h': "NV10 accepts the directional-light half vector",
     '"s': "NV10 accepts directional-light specular color setup",
@@ -193,6 +194,7 @@ def main():
     probes.add_argument("--celsius-combiner", action="store_true", help="Run an NV10 textured triangle through its combiner")
     probes.add_argument("--celsius-array-limit", action="store_true", help="Reject a batch crossing its vertex DMA limit")
     probes.add_argument("--celsius-array", action="store_true", help="Run an NV10 DMA vertex array triangle")
+    probes.add_argument("--celsius-paged-array", action="store_true", help="Fetch NV10 vertex arrays from paged PCI memory")
     probes.add_argument("--celsius-light", action="store_true", help="Run an NV10 projected and directionally lit triangle")
     probes.add_argument("--celsius-transform", action="store_true", help="Run an immediate-mode NV10 projected triangle")
     probes.add_argument("--celsius-setup", action="store_true", help="Run the NV10 class 56 render target setup regression")
@@ -237,7 +239,7 @@ def main():
         args.celsius_light_half_vector,
     ))
     celsius_draw_probes = any((
-        args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit,
+        args.celsius_transform, args.celsius_light, args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_inline, args.celsius_depth16, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
     ))
@@ -365,8 +367,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
                 if args.celsius_light:
                     defines.append("-DTEST_CELSIUS_LIGHT=1")
-                if args.celsius_array or args.celsius_array_limit:
+                if args.celsius_array or args.celsius_array_limit or args.celsius_paged_array:
                     defines.append("-DTEST_CELSIUS_ARRAY=1")
+                if args.celsius_paged_array:
+                    defines.append("-DTEST_CELSIUS_PAGED_ARRAY=1")
                 if args.celsius_array_limit:
                     defines.append("-DTEST_CELSIUS_ARRAY_LIMIT=1")
             elif args.scaled_notify:
@@ -618,6 +622,8 @@ fdd_02_type = none
             print("PASS: Celsius samples a VRAM texture and routes it through a general and final combiner")
         elif args.celsius_array_limit:
             print("PASS: Celsius rejects a batch crossing the vertex DMA limit without drawing its first triangle")
+        elif args.celsius_paged_array:
+            print("PASS: Celsius fetches and projects three vertices from paged PCI memory")
         elif args.celsius_array:
             print("PASS: Celsius fetches a DMA vertex array and projects its triangle")
         elif args.celsius_light:

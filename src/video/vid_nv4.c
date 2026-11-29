@@ -1768,6 +1768,13 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
 static int
 nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
 {
+    if (dma->target && !(dma->flags & 0x2000)) {
+        // Vertex offsets in paged PCI objects already include the initial page offset.
+        const unsigned adjust = dma->flags >> 20;
+        if (offset < adjust)
+            return 0;
+        offset -= adjust;
+    }
     *result = 0;
     for (unsigned i = 0; i < bytes;) {
         uint32_t address;

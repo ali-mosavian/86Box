@@ -175,8 +175,13 @@ successful loading of NVMINI, NVCORE and NVDISP. It enumerates
 Explorer. On the DirectX 6.1a fixture, Windows then raises exception
 `0E` at selector:offset `0337:00006E5B`, including on a restart
 without launching DxDiag. A separate clone with DirectX 9.0c installed
-before ForceWare reproduces the same exception after reboot. No
-rejected PGRAPH method accompanies either failure. NVIDIA lists
+before ForceWare reproduces the same exception after reboot.
+The faulting instruction is in NVDISP.DRV segment 3 at offset
+`6E5Bh` (file offset `1053Bh`). It reads through ESI and faults
+on unmapped linear address `00700499h`. Earlier in the same trace,
+channel 30 binds class `19h` and its notifier, then a later
+`0104h` submission stalls with class `00h`. The relation between
+the context loss and the page fault is unverified. NVIDIA lists
 DirectX 5 as the minimum for Windows 98.
 [ForceWare 71.84 system requirements](https://download.nvidia.com/Windows/71.84/NVWinRel70Notes_7184.pdf#page=33)
 
@@ -220,8 +225,17 @@ untransformed vertices using `1400h`. The setup writes specular RGB
 at `0818h–0820h`, range at `0824h`, and the half vector at
 `0828h–0830h`. The range is `7149F2CAh` and this driver submits NaN
 half-vector words for its zero-specular directional light. Individual
-method probes confirm command retirement. A visible result from the
-Direct3D 7 application remains open.
+method probes confirm command retirement.
+
+The driver supplies a paged PCI vertex DMA object with flags
+`10021002h` and a vertex offset of `0200h` in the page. That offset
+already includes the initial `0100h` page displacement. Applying
+it a second time fetched zeroes at page offset `0300h`. Celsius
+rebases paged PCI vertex offsets before resolving the DMA span and
+checking its limit. The paged-array regression checks three projected
+vertices and the resulting pixels. The Direct3D 7 test now draws 496
+covered pixels and verifies a lit green RGB565 interior and a black
+pixel outside the triangle.
 The guest can fold viewport scale and the model-view-projection product
 into the projection matrix. In transform mode, Celsius encodes the
 viewport origin with a −2048 bias on X and Y. Detonator programs
@@ -334,3 +348,9 @@ RMA framebuffer size checkpoint. The NV4 and NV5 probes also passed.
 Set `NV4_TRACE=errors` to capture unsupported PGRAPH methods without
 logging every command. Set `NV4_TRACE=1` for full MMIO and FIFO tracing
 during a reduced reproduction.
+
+The Windows hardware T&L probe is `tests/video/nv10_win98_tnl.c`.
+Build an IA-32 Windows GUI executable targeting Pentium II without SSE.
+Use `entry` as the freestanding entry point and link the Win32
+`kernel32`, `user32` and `ddraw` import libraries. Run it on the
+Detonator 3.68 fixture with DirectX 9.0c and a 16-bit desktop.
