@@ -561,6 +561,10 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         a64_lsr(a, 0, 3, 0, 24); /* the alpha before blending */
         a64_ldst_reg(a, 1, layout.bytes * 8, 2, R_MEM, R_COLOR, 0);
         a64jit_unpack(a, &layout, 2);
+        if (st->dest_zero_extend && (gfx3d_zero_extend_mask(st->color_format) != 0xffffffff)) {
+            a64_mov_imm(a, 5, gfx3d_zero_extend_mask(st->color_format));
+            a64_and(a, 0, 2, 2, 5);
+        }
     }
     if (st->blend)
         a64jit_blend(a, st);

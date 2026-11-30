@@ -38,8 +38,9 @@
  *          same bytes, is refused, and the renderer moves to software.
  *
  *          Approximate: blending is fixed function at 8 bits a channel,
- *          dithering comes before the blend, and 32-bit depth keeps 24
- *          bits.
+ *          so a wrapped blend clamps and the destination widens as the
+ *          copy holds it; dithering comes before the blend, and 32-bit
+ *          depth keeps 24 bits.
  *
  * Authors: Ali Mosavian
  *

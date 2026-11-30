@@ -204,3 +204,21 @@ gfx3d_compare(gfx3d_compare_t func, uint32_t value, uint32_t reference)
             return 1;
     }
 }
+
+uint32_t
+gfx3d_zero_extend_mask(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB332:
+            return 0xffe0e0c0;
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_XRGB1555:
+            return 0xfff8f8f8;
+        case GFX3D_FMT_RGB565:
+            return 0xfff8fcf8;
+        case GFX3D_FMT_ARGB4444:
+            return 0xf0f0f0f0;
+        default:
+            return 0xffffffff;
+    }
+}

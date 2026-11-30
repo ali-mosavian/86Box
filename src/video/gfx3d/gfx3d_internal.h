@@ -165,6 +165,10 @@ gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
     return (level > gfx3d_last_level(tex)) ? gfx3d_last_level(tex) : level;
 }
 
+/* The bits of an ARGB8888 a format's channels widen to that hold the channels' own bits: masking a widened colour
+   with it widens each channel with zero low bits instead of its high bits. */
+extern uint32_t gfx3d_zero_extend_mask(gfx3d_format_t format);
+
 /* Whether a level is stored in tiles. */
 static inline int
 gfx3d_level_tiled(const gfx3d_texture_t *tex, unsigned int level)
