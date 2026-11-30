@@ -16,12 +16,15 @@
  *          compares the two. States the compiler does not cover are
  *          refused and stay on the interpreter.
  *
- *          Covered: untextured rows without fog, flat or Gouraud, with
- *          specular, alpha test, depth test and write (16, 24 or 32
- *          bits), blending with every factor, every destination alpha,
- *          dither and rounding, into RGB565, ARGB1555, XRGB1555,
- *          ARGB4444, XRGB8888 or ARGB8888 under any write mask, buffers
- *          stored row by row.
+ *          Covered: rows flat or Gouraud, with up to GFX3D_MAX_TEXTURES
+ *          texture stages, every combiner, specular, fog, alpha test,
+ *          depth test and write (16, 24 or 32 bits), blending with every
+ *          factor, every destination alpha, dither and rounding, into
+ *          RGB565, ARGB1555, XRGB1555, ARGB4444, XRGB8888 or ARGB8888
+ *          under any write mask, buffers stored row by row. A stage's
+ *          texel, level and fraction come from gfx3d_sample_stage, the
+ *          interpreter's own, called from the span; the units that
+ *          combine them are compiled.
  *
  *          The interpolated attributes are four vectors of the 15 floats
  *          of gfx3d_attr_t: z r g b, a sr sg sb, fog s0 t0 w0, s1 t1 w1.
@@ -38,13 +41,13 @@
  *
  *          Registers in the loop: rbx video memory, r12 x, r13 the end,
  *          r14 the colour address, r15 the depth address, rbp this row's
- *          dither adds, esi the depth to write, r9 the rounding adds,
- *          r10 a flat colour; xmm0-xmm1 the attribute vectors in use,
- *          xmm4-xmm7, xmm9 and xmm11 scratch, xmm8 zero, xmm10 255.0 in
- *          each lane, xmm12 the dword 255 in each lane, xmm13-xmm15 the
- *          words 255, 127 and 0x8081. Both the System V and the Win64
- *          conventions are generated; on Win64 xmm6-xmm15, rsi and rdi
- *          are callee-saved and kept.
+ *          dither adds, esi the depth to write; xmm0-xmm3 the attribute
+ *          vectors in use, xmm4-xmm7, xmm9 and xmm11 scratch, xmm8 zero,
+ *          xmm10 255.0 in each lane, xmm12 the dword 255 in each lane,
+ *          xmm13-xmm15 the words 255, 127 and 0x8081. The stage calls
+ *          clobber esi and the xmm registers; they are put back after.
+ *          Both the System V and the Win64 conventions are generated;
+ *          on Win64 xmm6-xmm15, rsi and rdi are callee-saved and kept.
  *
  *          Based on the ATI Rage 128's x86-64 span JIT
  *          (src/video/rage128/vid_ati_rage128_codegen_x86_64.h),
@@ -66,44 +69,47 @@
 _Static_assert(sizeof(gfx3d_attr_t) == 15 * sizeof(float), "gfx3d_attr_t is 15 floats");
 _Static_assert(offsetof(gfx3d_attr_t, a) == 16, "a starts the second vector");
 _Static_assert(offsetof(gfx3d_attr_t, fog) == 32, "fog starts the third vector");
+_Static_assert(sizeof(gfx3d_attr_t) <= INPUTS - ATTR, "the attributes fit ATTR");
+_Static_assert(sizeof(gfx3d_inputs_t) <= FLIP - INPUTS, "the inputs fit INPUTS");
+_Static_assert(V_STAGE + 4 * GFX3D_MAX_TEXTURES <= ATTR, "the values fit before ATTR");
 
 static const int pushed[] = { X64_RBX, X64_RBP, X64_R12, X64_R13, X64_R14, X64_R15, X64_RSI, X64_RDI };
+
+#if WIN64_ABI
+static const int arg_regs[] = { X64_RCX, X64_RDX, X64_R8, X64_R9 };
+#else
+static const int arg_regs[] = { X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9 };
+#endif
+#define ARG_REGS ((int) (sizeof(arg_regs) / sizeof(arg_regs[0])))
 
 /* Where argument i arrives: a register, or the stack above the return address. */
 static void
 load_incoming(x64_t *a, int dst, int i)
 {
-#if WIN64_ABI
-    static const int regs[] = { X64_RCX, X64_RDX, X64_R8, X64_R9 };
-#else
-    static const int regs[] = { X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9 };
-#endif
-    const int nregs = (int) (sizeof(regs) / sizeof(regs[0]));
-
-    if (i < nregs)
-        x64_mov_rr(a, 1, dst, regs[i]);
+    if (i < ARG_REGS)
+        x64_mov_rr(a, 1, dst, arg_regs[i]);
     else
-        x64_load(a, 64, dst, frame(FRAME + 8 * PUSHED + 8 + (WIN64_ABI ? 32 : 0) + 8 * (i - nregs)));
+        x64_load(a, 64, dst, frame(FRAME + 8 * PUSHED + 8 + (WIN64_ABI ? 32 : 0) + 8 * (i - ARG_REGS)));
+}
+
+/* rax as argument i of a call the span makes. */
+static void
+emit_outgoing(x64_t *a, int i)
+{
+    if (i < ARG_REGS)
+        x64_mov_rr(a, 1, arg_regs[i], X64_RAX);
+    else
+        x64_store(a, 64, frame((WIN64_ABI ? 32 : 0) + 8 * (i - ARG_REGS)), X64_RAX);
 }
 
 /* The arguments back where gfx3d_shade_span takes them, from the frame. */
 static void
 load_outgoing(x64_t *a)
 {
-#if WIN64_ABI
-    static const int regs[] = { X64_RCX, X64_RDX, X64_R8, X64_R9 };
-#else
-    static const int regs[] = { X64_RDI, X64_RSI, X64_RDX, X64_RCX, X64_R8, X64_R9 };
-#endif
-    const int nregs = (int) (sizeof(regs) / sizeof(regs[0]));
-
-    for (int i = 0; i < ARG_COUNT; i++)
-        if (i < nregs)
-            x64_load(a, 64, regs[i], frame(SLOT(i)));
-        else {
-            x64_load(a, 64, X64_RAX, frame(SLOT(i)));
-            x64_store(a, 64, frame((WIN64_ABI ? 32 : 0) + 8 * (i - nregs)), X64_RAX);
-        }
+    for (int i = 0; i < ARG_COUNT; i++) {
+        x64_load(a, 64, X64_RAX, frame(SLOT(i)));
+        emit_outgoing(a, i);
+    }
 }
 
 /* What this compiler covers; see the top of the file. */
@@ -112,7 +118,7 @@ covered(const gfx3d_state_t *st, layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
-    if (st->textures)
+    if (st->textures > GFX3D_MAX_TEXTURES)
         return 0;
     if (!x64jit_layout_of(st->color_format, layout) || st->color_buffer.tiled || (st->color_buffer.pitch > 0x7fffffff))
         return 0;
@@ -213,6 +219,125 @@ emit_fog_value(x64_t *a)
     x64_store(a, 32, frame(V_FOG), X64_RCX);
 }
 
+/* The constants the loop keeps in xmm8 and xmm10-xmm15. Uses r11. */
+static void
+emit_constants(x64_t *a)
+{
+    x64_pop_rr(a, X64_PXOR, X_ZERO, X_ZERO);
+    x64_broadcast32(a, X_F255, 0x437f0000, X64_R11); /* 255.0f */
+    x64_broadcast32(a, X_D255, 0xff, X64_R11);
+    x64_broadcast32(a, X_W255, 0x00ff00ff, X64_R11);
+    x64_broadcast32(a, X_W127, 0x007f007f, X64_R11);
+    x64_broadcast32(a, X_W8081, 0x80818081, X64_R11);
+}
+
+/* gfx3d_sample_stage(mem, st, i, ATTR, dx, dy, INPUTS); eax its result. */
+static void
+emit_stage_call(x64_t *a, unsigned int i)
+{
+    x64_load(a, 64, X64_RAX, frame(SLOT(ARG_MEM)));
+    emit_outgoing(a, 0);
+    x64_load(a, 64, X64_RAX, frame(SLOT(ARG_STATE)));
+    emit_outgoing(a, 1);
+    x64_mov_ri32(a, X64_RAX, i);
+    emit_outgoing(a, 2);
+    x64_lea(a, X64_RAX, frame(ATTR));
+    emit_outgoing(a, 3);
+    x64_load(a, 64, X64_RAX, frame(SLOT(ARG_DX)));
+    emit_outgoing(a, 4);
+    x64_load(a, 64, X64_RAX, frame(SLOT(ARG_DY)));
+    emit_outgoing(a, 5);
+    x64_lea(a, X64_RAX, frame(INPUTS));
+    emit_outgoing(a, 6);
+    x64_mov_ri64(a, X64_RAX, (uint64_t) (uintptr_t) gfx3d_sample_stage);
+    x64_call_reg(a, X64_RAX);
+}
+
+/* Each stage's texel, level and fraction into INPUTS, sampled as gfx3d_shade_span samples them at the attributes in
+   xmm0 on, vectors of them, then what the calls clobber put back; jumps to 'skip' when a texel draws no pixel. eax
+   holds the iterated colour, esi the depth to write where depth is set. */
+static void
+emit_sample_stages(x64_t *a, unsigned int stages, int vectors, int depth, size_t *skip)
+{
+    size_t failed[GFX3D_MAX_TEXTURES];
+
+    x64_store(a, 32, frame(IN_ITERATED), X64_RAX);
+    if (depth)
+        x64_store(a, 32, frame(V_Z), X64_RSI);
+    for (int v = 0; v < vectors; v++)
+        x64_movups_store(a, frame(ATTR + 16 * v), X_P0 + v);
+    for (unsigned int i = 0; i < stages; i++) {
+        emit_stage_call(a, i);
+        if ((i + 1) < stages) {
+            x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RAX);
+            failed[i] = x64_jcc(a, X64_CC_E);
+        }
+    }
+    for (unsigned int i = 0; (i + 1) < stages; i++)
+        x64_patch(a, failed[i], a->pos);
+
+    emit_constants(a);
+    for (int v = 0; v < vectors; v++)
+        x64_movaps_load(a, X_P0 + v, frame(ATTR + 16 * v));
+    if (depth)
+        x64_load(a, 32, X64_RSI, frame(V_Z));
+    x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RAX);
+    *skip = x64_jcc(a, X64_CC_E);
+}
+
+/* The stages' units, from the last up, each output at V_STAGE, or at its texel where the unit passes that; the
+   frame offset of stage 0's output, V_NONE untextured. Uses what x64jit_unit does. */
+static int32_t
+emit_stage_units(x64_t *a, const gfx3d_combiner_t *c, unsigned int stages)
+{
+    int32_t next = V_NONE;
+
+    for (int i = (int) stages - 1; i >= 0; i--) {
+        const gfx3d_unit_t        *u      = &c->stage[i];
+        const x64jit_unit_values_t values = {
+            .texel    = IN_TEXEL(i),
+            .fraction = IN_FRACTION(i),
+            .level    = IN_LEVEL(i),
+            .next     = next,
+            .texture  = V_NONE,
+            .color    = V_NONE
+        };
+
+        if (x64jit_unit_passes(u, GFX3D_SOURCE_TEXEL) && (u->flip == GFX3D_FLIP_NEVER)) {
+            next = IN_TEXEL(i);
+            continue;
+        }
+        x64jit_unit(a, c, u, &values);
+        next = V_STAGE + 4 * i;
+        x64_store(a, 32, frame(next), X64_RAX);
+    }
+    return next;
+}
+
+/* What the fog unit reads beyond the pixel's values: the lit colour unit's output. */
+static const x64jit_unit_values_t fog_values = {
+    .texel    = V_NONE,
+    .fraction = V_NONE,
+    .level    = V_NONE,
+    .next     = V_NONE,
+    .texture  = V_NONE,
+    .color    = V_COLOR
+};
+
+/* The units a pixel of the state runs: its stages', the colour unit and, with fog, the fog unit; their count. */
+static unsigned int
+pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c, const gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2])
+{
+    unsigned int n = 0;
+
+    for (unsigned int i = 0; i < st->textures; i++)
+        units[n++] = &c->stage[i];
+    units[n++] = &c->color;
+    if (st->fog)
+        units[n++] = &c->fog;
+    return n;
+}
+
 /* The attribute block at src (a pointer register) copied into the frame at dst as four vectors, the 16th float 0. */
 static void
 emit_copy_attributes(x64_t *a, int src, int32_t dst)
@@ -228,41 +353,45 @@ emit_copy_attributes(x64_t *a, int src, int32_t dst)
 static gfx3d_span_fn
 compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
 {
-    const int                  depth  = st->depth_test || st->depth_write;
-    const int                  reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
-    const unsigned int         zbytes = (st->depth_bits == 16) ? 2 : 4;
-    const uint32_t             zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    layout_t                   layout;
-    gfx3d_combiner_t           comb;
-    const x64jit_unit_values_t color_values = { 0 };
-    const x64jit_unit_values_t fog_values   = { 1 };
-    int                        color_unit;
-    int                        reads_depth;
-    int                        reads_fog;
-    x64_t                      asm_ = { code, cap, 0, 0 };
-    x64_t                     *a    = &asm_;
-    size_t                     exits[3];
-    size_t                     fallback[4];
-    size_t                     skips[2];
-    size_t                     nexit = 0;
-    size_t                     nfall = 0;
-    size_t                     nskip = 0;
-    size_t                     no_step;
-    size_t                     loop;
-    size_t                     done;
-    size_t                     epilogue;
-    double                     zmax_double = (double) zmax;
-    uint64_t                   zmax_bits;
+    const int           depth  = st->depth_test || st->depth_write;
+    const int           reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
+    const unsigned int  zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const uint32_t      zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    layout_t            layout;
+    gfx3d_combiner_t    comb;
+    const gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2];
+    unsigned int        nunits;
+    int                 color_unit;
+    int                 reads_depth = 0;
+    int                 reads_fog   = 0;
+    int                 vectors;
+    x64_t               asm_ = { code, cap, 0, 0 };
+    x64_t              *a    = &asm_;
+    size_t              exits[3];
+    size_t              fallback[4];
+    size_t              skips[3];
+    size_t              nexit = 0;
+    size_t              nfall = 0;
+    size_t              nskip = 0;
+    size_t              no_step;
+    size_t              loop;
+    size_t              done;
+    size_t              epilogue;
+    double              zmax_double = (double) zmax;
+    uint64_t            zmax_bits;
 
     *used = 0;
     if (!covered(st, &layout))
         return NULL;
     gfx3d_combiner_of(st, &comb);
-    color_unit  = !x64jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
-    reads_depth = (color_unit && x64jit_unit_reads(&comb.color, GFX3D_SOURCE_DEPTH))
-        || (st->fog && x64jit_unit_reads(&comb.fog, GFX3D_SOURCE_DEPTH));
-    reads_fog = (color_unit && x64jit_unit_weighs(&comb.color, GFX3D_FACTOR_FOG))
-        || (st->fog && x64jit_unit_weighs(&comb.fog, GFX3D_FACTOR_FOG));
+    color_unit = !x64jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
+    nunits     = pixel_units(st, &comb, units);
+    for (unsigned int i = 0; i < nunits; i++) {
+        reads_depth |= x64jit_unit_reads(units[i], GFX3D_SOURCE_DEPTH);
+        reads_fog |= x64jit_unit_weighs(units[i], GFX3D_FACTOR_FOG);
+    }
+    /* the attribute vectors a pixel reads: z r g b and a sr sg sb, fog s0 t0 w0 for fog or a stage, s1 t1 w1 */
+    vectors = (st->textures > 1) ? 4 : ((st->textures || reads_fog) ? 3 : 2);
 
     /* prologue: callee-saved registers, the frame, the arguments kept */
     for (int i = 0; i < PUSHED; i++)
@@ -327,12 +456,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
 
     /* constants */
-    x64_pop_rr(a, X64_PXOR, X_ZERO, X_ZERO);
-    x64_broadcast32(a, X_F255, 0x437f0000, X64_RAX); /* 255.0f */
-    x64_broadcast32(a, X_D255, 0xff, X64_RAX);
-    x64_broadcast32(a, X_W255, 0x00ff00ff, X64_RAX);
-    x64_broadcast32(a, X_W127, 0x007f007f, X64_RAX);
-    x64_broadcast32(a, X_W8081, 0x80818081, X64_RAX);
+    emit_constants(a);
     if (color_unit || st->fog) {
         static const struct {
             int32_t  at;
@@ -361,22 +485,18 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     emit_copy_attributes(a, X64_RAX, START);
     x64_load(a, 64, X64_RAX, frame(SLOT(ARG_DX)));
     emit_copy_attributes(a, X64_RAX, STEP);
-    x64_movaps_load(a, X_P0, frame(START));
-    x64_movaps_load(a, X_P1, frame(START + 16));
-    if (reads_fog)
-        x64_movaps_load(a, X_P2, frame(START + 32));
+    for (int v = 0; v < vectors; v++)
+        x64_movaps_load(a, X_P0 + v, frame(START + 16 * v));
 
     /* flat: the colour of start and its specular adds, once */
     if (!st->gouraud) {
         x64jit_color(a, X_P0, X_P1);
-        x64_mov_rr(a, 0, X64_R10, X64_RAX);
+        x64_store(a, 32, frame(V_FLAT), X64_RAX);
         if (st->specular) {
             x64jit_specular_adds(a, X_P1);
             x64_store(a, 32, frame(V_SPEC), X64_RCX);
         }
     }
-    if (st->round && !st->dither)
-        x64_mov_ri32(a, X64_R9, x64jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
 
     /* the attributes stepped to xs, as attr_step(&p, dx, (float) (xs - x0)) does: d * n, then added */
     x64_mov_rr(a, 0, X64_RAX, X64_R12);
@@ -384,7 +504,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     no_step = x64_jcc(a, X64_CC_E);
     x64_cvtsi2ss(a, 4, X64_RAX);
     x64_pshufd(a, 4, 4, 0);
-    for (int v = 0; v < (reads_fog ? 3 : 2); v++) {
+    for (int v = 0; v < vectors; v++) {
         x64_movaps_load(a, 5, frame(STEP + 16 * v));
         x64_mulps(a, 5, 4);
         x64_sse_rr(a, X64_PS, 0, 0x58, v, 5); /* addps */
@@ -420,18 +540,33 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         }
     }
 
-    /* the iterated colour, the values the units read, the colour unit, specular, the fog unit */
+    /* the iterated colour, the stages' texels, the values the units read, the units, specular, the fog unit */
     if (st->gouraud)
         x64jit_color(a, X_P0, X_P1);
     else
-        x64_mov_rr(a, 0, X64_RAX, X64_R10);
+        x64_load(a, 32, X64_RAX, frame(V_FLAT));
     x64_store(a, 32, frame(V_ITER), X64_RAX);
+    if (st->textures)
+        emit_sample_stages(a, st->textures, vectors, depth, &skips[nskip++]);
     if (reads_depth)
         emit_depth_source(a);
     if (reads_fog)
         emit_fog_value(a);
-    if (color_unit)
+    if (color_unit) {
+        /* only the colour unit reads the stages' outputs */
+        const int32_t              stage0       = emit_stage_units(a, &comb, st->textures);
+        const x64jit_unit_values_t color_values = {
+            .texel    = V_NONE,
+            .fraction = V_NONE,
+            .level    = V_NONE,
+            .next     = stage0,
+            .texture  = stage0,
+            .color    = V_NONE
+        };
+
         x64jit_unit(a, &comb, &comb.color, &color_values);
+    } else if (st->textures)
+        x64_load(a, 32, X64_RAX, frame(V_ITER)); /* the calls took eax */
     if (st->specular) {
         if (st->gouraud)
             x64jit_specular_adds(a, X_P1);
@@ -445,14 +580,16 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
 
     if (st->alpha_test) {
-        /* untextured: the texel's alpha is 255; the diffuse alpha is the iterated colour's */
-        if (st->alpha_test_input == GFX3D_ALPHA_TEXEL) {
+        /* the texel's alpha is stage 0's, 255 untextured; the diffuse alpha is the iterated colour's */
+        if ((st->alpha_test_input == GFX3D_ALPHA_TEXEL) && !st->textures) {
             if (!gfx3d_compare(st->alpha_func, 0xff, st->alpha_ref))
                 skips[nskip++] = x64_jmp(a);
         } else {
             x64_mov_rr(a, 0, X64_RDI, X64_RAX);
             if (st->alpha_test_input == GFX3D_ALPHA_DIFFUSE)
                 x64_load(a, 32, X64_RAX, frame(V_ITER));
+            else if (st->alpha_test_input == GFX3D_ALPHA_TEXEL)
+                x64_load(a, 32, X64_RAX, frame(IN_TEXEL(0)));
             x64_shr(a, 0, X64_RAX, 24);
             x64_mov_ri32(a, X64_RCX, st->alpha_ref);
             nskip += (size_t) emit_compare_fail(a, st->alpha_func, &skips[nskip]);
@@ -482,7 +619,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             x64jit_add_steps(a);
         }
     } else if (st->round && x64jit_step_adds(st->color_format, 8)) {
-        x64_movd_to_xmm(a, 0, 6, X64_R9);
+        x64_mov_ri32(a, X64_R11, x64jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
+        x64_movd_to_xmm(a, 0, 6, X64_R11);
         x64jit_add_steps(a);
     }
     x64jit_pack(a, &layout);
@@ -497,8 +635,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_addps_mem(a, X_P0, frame(STEP));
     if (st->gouraud)
         x64_addps_mem(a, X_P1, frame(STEP + 16));
-    if (reads_fog)
-        x64_addps_mem(a, X_P2, frame(STEP + 32));
+    for (int v = 2; v < vectors; v++)
+        x64_addps_mem(a, X_P0 + v, frame(STEP + 16 * v));
     x64_alu_ri(a, X64_ADD, 0, X64_R12, 1);
     x64_patch(a, x64_jmp(a), loop);
 

@@ -150,6 +150,11 @@ typedef struct gfx3d_inputs_t {
     uint32_t     fog_color;                    /* RGB888 */
 } gfx3d_inputs_t;
 
+/* Stage i's texel at the attributes p, and the level and fraction of detail it sampled at, into in; 0 when the
+   texel draws no pixel. Stage 0's texel takes the state's alpha mask and diffuse texel, from in's iterated colour. */
+extern int gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+                              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in);
+
 /* The combiner a state draws with: its own, or the one its texture function stands for. */
 extern void gfx3d_combiner_of(const gfx3d_state_t *st, gfx3d_combiner_t *c);
 

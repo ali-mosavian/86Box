@@ -59,6 +59,7 @@ typedef enum x64_cc_t {
     X64_CC_BE = 0x6,
     X64_CC_A  = 0x7,
     X64_CC_S  = 0x8,
+    X64_CC_NS = 0x9,
     X64_CC_L  = 0xc, /* less, signed */
     X64_CC_GE = 0xd,
     X64_CC_LE = 0xe,
