@@ -457,7 +457,9 @@ original surface.
 The Win98 benchmark also returns to the desktop with double buffering
 and hardware T&L at 1024×768×16 on both the stock DX9.0c fixture and
 the DX7.0 fixture without the Pentium III plug-in. Triple buffering
-with software T&L reproduces the exit on the stock fixture. Single
+with software T&L reproduces the exit on the stock fixture. The
+stock DX9.0c run also exits at 640×480 with 32-bit color and
+textures, a 24-bit Z-buffer, triple buffering, and hardware T&L. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
