@@ -5011,7 +5011,8 @@ graphics_stage:
     %assign from_coord 0
     %assign to_coord 0x40000000
     %assign reciprocal_w 0x3f800000
-    %rep 5
+    %assign vertex_z 0
+    %rep 7
         %if fog_pass == 1
             mov dword [fs:esi+0x82429c], 0x0801
             mov dword [fs:esi+0x824684], 0xbeb504f3
@@ -5036,20 +5037,43 @@ graphics_stage:
         %elif fog_pass == 4
             ; Doubling the distance squares the visibility factor.
             %assign reciprocal_w 0x3e800000
+        %elif fog_pass == 5
+            ; In transformed mode, z=1/4 and a plane with Z=2 give distance 1/2.
+            mov dword [fs:esi+0x8243e8], 0
+            mov dword [fs:esi+0x82429c], 0x2601
+            mov dword [fs:esi+0x824680], 0x40000000
+            mov dword [fs:esi+0x824684], 0xbf800000
+            mov dword [fs:esi+0x824688], 0
+            mov dword [fs:esi+0x824400], 0x3f800000
+            mov dword [fs:esi+0x824414], 0x3f800000
+            mov dword [fs:esi+0x824428], 0x3f800000
+            mov dword [fs:esi+0x82443c], 0x3f800000
+            mov dword [fs:esi+0x82468c], 0
+            mov dword [fs:esi+0x824690], 0
+            mov dword [fs:esi+0x824694], 0x40000000
+            mov dword [fs:esi+0x824698], 0
+            %assign from_coord 0
+            %assign to_coord 0x40000000
+            %assign reciprocal_w 0x3f800000
+            %assign vertex_z 0x3e800000
+        %elif fog_pass == 6
+            ; Absolute planar distance gives the same result with the plane reversed.
+            mov dword [fs:esi+0x8242a0], 3
+            mov dword [fs:esi+0x824694], 0xc0000000
         %endif
         mov word [fs:edi+0x2184], 0x5555
         mov dword [fs:esi+0x824dfc], 5
         mov dword [fs:esi+0x824c18], from_coord
         mov dword [fs:esi+0x824c1c], from_coord
-        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c20], vertex_z
         mov dword [fs:esi+0x824c24], reciprocal_w
         mov dword [fs:esi+0x824c18], to_coord
         mov dword [fs:esi+0x824c1c], from_coord
-        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c20], vertex_z
         mov dword [fs:esi+0x824c24], reciprocal_w
         mov dword [fs:esi+0x824c18], from_coord
         mov dword [fs:esi+0x824c1c], to_coord
-        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c20], vertex_z
         mov dword [fs:esi+0x824c24], reciprocal_w
         mov dword [fs:esi+0x824dfc], 0
         %if fog_pass == 2
