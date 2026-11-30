@@ -76,7 +76,9 @@ enum {
 #define SPOT      (TAPS + 16)       /* a bilinear sample's first texel u and v, and fractions towards the next */
 #define C_TEXEL   (SPOT + 16)       /* floats: the bound of a texel coordinate, its negation, 0.5 */
 #define ROWS      (C_TEXEL + 16)    /* a tiled colour buffer's row of tiles, then a tiled depth buffer's */
-#define XMM_SAVE  (ROWS + 16)       /* Win64: xmm6-xmm15 */
+#define DYV       (ROWS + 16)       /* dy's attributes, 4 vectors, for a level of detail */
+#define PLAN      (DYV + 64)        /* a sample's levels, whether the second is sampled, its level of detail */
+#define XMM_SAVE  (PLAN + 16)       /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
 /* 16-byte aligned at a call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
@@ -157,9 +159,19 @@ extern void x64jit_unit(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t 
 extern int x64jit_compare_fail(x64_t *a, gfx3d_compare_t func, size_t *fail);
 
 /* gfx3d_jit_x86_64_texture.c: the stages sampled in the span, as gfx3d_sample_stage samples them */
-extern int  x64jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
-extern void x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, uint64_t tables[GFX3D_MAX_TEXTURES]);
-extern void x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
-extern int  x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, uint64_t table, size_t *skip);
+/* Where the compiler placed a stage's tables before the span: its level table, and its decode table or 0 */
+typedef struct x64jit_stage_tables_t {
+    uint64_t levels;
+    uint64_t decode;
+} x64jit_stage_tables_t;
+
+/* The jumps a stage sampled in the span may take for a texel that draws no pixel */
+#define X64JIT_SAMPLE_SKIPS 4
+
+extern int    x64jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
+extern void   x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
+extern void   x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
+extern size_t x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_stage_tables_t *tables,
+                            size_t *skips);
 
 #endif /*VIDEO_GFX3D_JIT_X86_64_H*/

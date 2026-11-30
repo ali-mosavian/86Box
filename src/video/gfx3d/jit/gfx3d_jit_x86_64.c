@@ -397,37 +397,37 @@ emit_copy_attributes(x64_t *a, int src, int32_t dst)
 static gfx3d_span_fn
 compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
 {
-    const int           depth  = st->depth_test || st->depth_write;
-    const int           reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
-    const unsigned int  zbytes = (st->depth_bits == 16) ? 2 : 4;
-    const uint32_t      zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    layout_t            layout;
-    gfx3d_combiner_t    comb;
-    uint64_t            tables[GFX3D_MAX_TEXTURES];
-    unsigned int        called[GFX3D_MAX_TEXTURES];
-    unsigned int        ncalled = 0;
-    int                 sampled = 0;
-    size_t              entry;
-    const gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2];
-    unsigned int        nunits;
-    int                 color_unit;
-    int                 reads_depth = 0;
-    int                 reads_fog   = 0;
-    int                 vectors;
-    x64_t               asm_ = { code, cap, 0, 0 };
-    x64_t              *a    = &asm_;
-    size_t              exits[3];
-    size_t              fallback[4];
-    size_t              skips[GFX3D_MAX_TEXTURES + 3];
-    size_t              nexit = 0;
-    size_t              nfall = 0;
-    size_t              nskip = 0;
-    size_t              no_step;
-    size_t              loop;
-    size_t              done;
-    size_t              epilogue;
-    double              zmax_double = (double) zmax;
-    uint64_t            zmax_bits;
+    const int             depth  = st->depth_test || st->depth_write;
+    const int             reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
+    const unsigned int    zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    layout_t              layout;
+    gfx3d_combiner_t      comb;
+    x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES];
+    unsigned int          called[GFX3D_MAX_TEXTURES];
+    unsigned int          ncalled = 0;
+    int                   sampled = 0;
+    size_t                entry;
+    const gfx3d_unit_t   *units[GFX3D_MAX_TEXTURES + 2];
+    unsigned int          nunits;
+    int                   color_unit;
+    int                   reads_depth = 0;
+    int                   reads_fog   = 0;
+    int                   vectors;
+    x64_t                 asm_ = { code, cap, 0, 0 };
+    x64_t                *a    = &asm_;
+    size_t                exits[3];
+    size_t                fallback[4];
+    size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 3];
+    size_t                nexit = 0;
+    size_t                nfall = 0;
+    size_t                nskip = 0;
+    size_t                no_step;
+    size_t                loop;
+    size_t                done;
+    size_t                epilogue;
+    double                zmax_double = (double) zmax;
+    uint64_t              zmax_bits;
 
     *used = 0;
     if (!covered(st, &layout))
@@ -547,6 +547,10 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     emit_copy_attributes(a, X64_RAX, START);
     x64_load(a, 64, X64_RAX, frame(SLOT(ARG_DX)));
     emit_copy_attributes(a, X64_RAX, STEP);
+    if (sampled) {
+        x64_load(a, 64, X64_RAX, frame(SLOT(ARG_DY)));
+        emit_copy_attributes(a, X64_RAX, DYV);
+    }
     for (int v = 0; v < vectors; v++)
         x64_movaps_load(a, X_P0 + v, frame(START + 16 * v));
 
@@ -614,7 +618,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_store(a, 32, frame(V_ITER), X64_RAX);
     for (unsigned int i = 0; i < st->textures; i++)
         if (x64jit_stage_inline(st, i))
-            nskip += (size_t) x64jit_sample(a, st, i, tables[i], &skips[nskip]);
+            nskip += x64jit_sample(a, st, i, &tables[i], &skips[nskip]);
     if (ncalled)
         emit_sample_stages(a, called, ncalled, vectors, depth, &skips[nskip++]);
     if (reads_depth)
