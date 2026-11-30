@@ -71,6 +71,21 @@ software_draw(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, 
     return 1;
 }
 
+static int
+software_draw_line(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                   int last_pixel, float pixel_center)
+{
+    software_t            *sw       = (software_t *) priv;
+    const gfx3d_compiled_t compiled = { sw->jit ? gfx3d_jit_span(sw->jit, state) : NULL,
+                                        sw->jit_mode == GFX3D_JIT_VERIFY };
+
+    if (sw->batch)
+        gfx3d_batch_draw_line(sw->batch, state, compiled.fn, v0, v1, last_pixel, pixel_center);
+    else
+        gfx3d_draw_line_rows(&sw->mem, state, v0, v1, last_pixel, pixel_center, 0, 1, &compiled);
+    return 1;
+}
+
 static void
 software_synchronize(void *priv)
 {
@@ -121,6 +136,7 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .init              = software_init,
     .close             = software_close,
     .draw              = software_draw,
+    .draw_line         = software_draw_line,
     .synchronize       = software_synchronize,
     .synchronize_range = software_synchronize_range,
     .deferred          = software_deferred,

@@ -123,19 +123,16 @@ gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t mode)
         renderer->ops->set_jit(renderer->priv, mode);
 }
 
-void
-gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
-           const gfx3d_vertex_t *v2, float pixel_center)
+/* Hands the renderer over to software for good, for a primitive its backend cannot draw; 0 when software cannot
+   start. What the backend drew goes to video memory, where software goes on. */
+static int
+to_software(gfx3d_renderer_t *renderer, const char *primitive)
 {
-    void *software;
+    void *software = gfx3d_software_ops.init(&renderer->mem);
 
-    if (renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
-        return;
-    /* what the backend drew goes to video memory, where software goes on */
-    software = gfx3d_software_ops.init(&renderer->mem);
     if (!software)
-        return;
-    pclog("gfx3d: %s cannot draw a triangle, software from here on\n", backends[renderer->backend].name);
+        return 0;
+    pclog("gfx3d: %s cannot draw a %s, software from here on\n", backends[renderer->backend].name, primitive);
     renderer->ops->synchronize(renderer->priv);
     renderer->ops->close(renderer->priv);
     renderer->priv    = software;
@@ -143,7 +140,24 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     renderer->backend = GFX3D_BACKEND_SOFTWARE;
     renderer->ops->set_threads(renderer->priv, renderer->threads);
     renderer->ops->set_jit(renderer->priv, renderer->jit);
-    renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
+    return 1;
+}
+
+void
+gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           const gfx3d_vertex_t *v2, float pixel_center)
+{
+    if (!renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center) && to_software(renderer, "triangle"))
+        renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
+}
+
+void
+gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+           int last_pixel, float pixel_center)
+{
+    if ((!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
+        && to_software(renderer, "line"))
+        renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center);
 }
 
 void

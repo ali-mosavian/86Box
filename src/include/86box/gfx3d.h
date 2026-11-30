@@ -508,6 +508,10 @@ extern void gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t 
 extern void gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                        const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
 
+/* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
+extern void gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                       const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+
 /* Puts everything drawn so far into video memory. Call before anything but the renderer accesses it. */
 extern void gfx3d_synchronize(gfx3d_renderer_t *renderer);
 
@@ -551,6 +555,14 @@ extern void gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *sta
 extern unsigned int gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
                                         const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                         float pixel_center);
+
+/* Rasterizes a line from v0 to v1, a pixel a step along its major axis, x unless it runs further in y: the major
+   pixels from the one that holds v0 to the one that holds v1, or one short of it without last_pixel, and on each
+   the minor pixel that holds the line at the major pixel's centre, the lesser on a tie. Its attributes go along
+   the major axis, from v0's at the first pixel to v1's at the pixel that holds v1. pixel_center as for
+   gfx3d_draw_triangle. Returns the pixels drawn inside the clip rectangle, before depth and alpha tests. */
+extern unsigned int gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
 
 /* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
    rows clip_top <= y < clip_bottom are visited; x0 <= x < x1 is not clipped. */
