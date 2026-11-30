@@ -29878,6 +29878,63 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         tbl[(cross & 0x01ffffffu) >> 12] = 0;
     }
 
+    /* L21 -- two draws of L7's texture with no flush between them, and
+       between them a store of new texels through the linear aperture:
+       the second samples the new texels, magenta, on a host GPU as well,
+       where the lane still holds the first draw when the store comes.
+       The first draws rows 0-7 and the second rows 8-15, every pixel at
+       texel (1, 1). A fresh renderer, which no leg above has moved to
+       software and no leg below uses, a scissor on the 64x16 surface, so that a host GPU holds
+       the first draw, and the executor held off, so that its
+       out-of-work flush does not come between the draws (tk_hold). */
+    {
+        static rage128_raster_state_t rs;
+        r3d_vtx_t                     v[3];
+
+        flush_sync(dev);
+        rage128_gfx3d_close(dev);
+        rage128_gfx3d_init(dev);
+        prep_surfaces(dev);
+        wr(dev, 0x16f0, (15u << 16) | 63u);
+        for (int i = 0; i < 64; i++)
+            *(uint16_t *) &dev->svga.vram[GL_TEX + i * 2] = 0x07e0;
+        wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (1u << 7));
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+        atomic_store(&rage128_harness_idle_hook, tk_idle_hook);
+        tk_hold(dev);
+        for (int d = 0; d < 2; d++) {
+            memset(v, 0, sizeof(v));
+            for (int k = 0; k < 3; k++) {
+                v[k].y       = 8.0f * (float) d;
+                v[k].z       = 0.25f;
+                v[k].rhw     = 1.0f;
+                v[k].diffuse = 0xffffffffu;
+                v[k].s       = 0.1875f;
+                v[k].t       = 0.1875f;
+            }
+            v[1].x = 16.0f;
+            v[2].y += 8.0f;
+            rage128_raster_state_capture(dev, &rs);
+            rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+            if (!d)
+                for (uint32_t i = 0; i < 64; i++)
+                    rage128_lfb_writew(dev->lfb_base + GL_TEX + i * 2, 0xf81f, dev);
+        }
+        tk_end();
+        atomic_store(&rage128_harness_idle_hook, NULL);
+        flush_sync(dev);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a draw after a texture store samples the new texels", threads);
+        check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (10 * 64 + 2) * 4], 0xfff800f8u);
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0);
+        wr(dev, 0x16f0, 0x1fff1fff);
+    }
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
