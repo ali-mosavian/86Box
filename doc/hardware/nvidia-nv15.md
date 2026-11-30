@@ -348,6 +348,21 @@ and rear-view mirror. This isolates the remaining gray geometry to
 the fog setting in the diagnostic hardware vertex path.
 [VEG Modern Patch versions and renderer options](https://veg.by/en/projects/nfs3/)
 
+With fog enabled, Win98 ForceWare 71.84 programs mode `0800h`
+(exponential), fog coordinate source `2`, and passthrough T&L modes
+`1` and `3`. All three coefficient words contain the same signed
+slope, such as `B9470C70h`. The vertex fog attribute is zero, and the
+submitted fourth position component is reciprocal W. Celsius uses
+the reciprocal of that component to recover the fog distance. The
+emulator previously applied the explicit vertex-fog coefficients,
+which produced a negative visibility factor across the track. The
+`--celsius-fog` probe covers the W-fog blend at two different
+distances. With the fix and `FogSupport=1`, the diagnostic hardware
+vertex path renders the textured cars, terrain, trees, and road
+during the Hometown flyover.
+[Celsius transform pipeline measurements](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_celsius_xfrm.c)
+· [NVIDIA fog programming guide](https://developer.download.nvidia.com/assets/gamedev/docs/Fog2.pdf)
+
 During Windows 98 DirectX 7.0 startup, ForceWare 66.94 uses class
 `61h` to copy an ARGB source word into a raw Y32 surface. The
 setup capture ends at channel 1, subchannel 7, method `0400h`
