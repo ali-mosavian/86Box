@@ -87,6 +87,17 @@ uses bit 1 for the HSYNC start-address selection. The scanout probe
 writes distinct colors to VRAM zero and the selected page and checks
 that the selected page appears in the captured frame.
 
+In the NFS III menu trace, Detonator 45.23 alternates PCRTC START
+between `00000000h` and `000B4000h` in HSYNC mode. One write
+arrived 1,407 guest CPU cycles after vertical sync began on line 481,
+while the display remained blank until line 515. The old SVGA latch
+had already selected the previous buffer for the next frame. In
+Celsius HSYNC mode the display address now latches before the first
+active line, and the deferred renderer synchronizes that selected
+buffer. Run `--celsius-deferred-flip --celsius-hsync-flip` to write
+the back-buffer address after vertical sync starts. The probe changed
+from black to green. The existing non-HSYNC flip probe still passes.
+
 [Nouveau PCRTC definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h)
 
 ## Windows driver control flow
@@ -181,9 +192,19 @@ exercise three API interfaces through that installed runtime.
 The Windows 98 ForceWare package used for the second-driver run is
 `71.84_win9x_english.exe`, SHA-256
 `c0657392fdd4ee41504e35e89f926e3bf174d25662809b7353b135efce588b94`.
-Its INF reports `7.1.8.4`. Microsoft identifies DirectX 8.1 on XP SP1
-and DirectX 9.0c on XP SP2. Record the June 2010 side-by-side libraries
-separately from the OS runtime version.
+Its INF reports `7.1.8.4`. The stock XP package that matches
+`PCI\VEN_10DE&DEV_0150` is 71.89. The 72.14 release notes list
+GeForce2 GTS in the Release 70 family. The English and international
+72.14 XP Media Center downloads both omit `DEV_0150` from
+`nv4_disp.inf` and `nv4disp2.inf`. Release 75 drops GeForce2 GTS
+from its supported product table for XP and Windows 98/Me.
+[NVIDIA 72.14 package](https://www.nvidia.com/en-us/drivers/winxpmce-7214/)
+· [NVIDIA 72.14 release notes](https://download.nvidia.com/Windows/72.14/72.14_ForceWare_Release_70_Notes.pdf)
+· [NVIDIA Release 75 support table](https://http.download.nvidia.com/Windows/77.72/77.72_ForceWare_Release_Notes.pdf)
+
+Microsoft identifies DirectX 8.1 on XP SP1 and DirectX 9.0c on XP SP2.
+Record the June 2010 side-by-side libraries separately from the OS
+runtime version.
 [Microsoft's XP runtime versions](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2005/ms05-050)
 · [Microsoft's June 2010 redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 
@@ -265,6 +286,14 @@ source. With the application's buffer passed to `SetSurfaceDesc`,
 equivalent mismatch to the input pointer of the driver's CPU swizzle
 routine. Physical-card behavior for this upload remains unverified.
 
+On an ASUS P5A with a K6-2 500, DX7.0 and ForceWare 71.84,
+NFS III reaches Vulkan and returns to the desktop. The guest CPU
+records an illegal instruction at `B0174A5Dh`. The loaded driver
+bytes at `B0174A5Bh` decode as Intel `PREFETCHT0`
+(`0F 18 48 00`). The K6-2 implements AMD's `0F 0D` prefetch
+opcode. This alternate CPU has its own driver failure during NFS
+startup. [AMD 3DNow! instruction reference](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/programmer-references/21928.pdf)
+
 The menus also lose their textures with the DX6 and DX7 renderers.
 Selecting the Modern Patch's DX8 renderer restores the menu artwork
 and loads Hometown. The menu and HUD text, car body, and some terrain
@@ -317,7 +346,11 @@ intervening `EMMS` before the timer in `RLMFC.DLL` executes
 `FILD QWORD PTR [ESP+8]` at `005E1A4Bh` and sets the stack-fault
 flag. In a separate diagnostic run, clearing the x87 tag and status
 words at the NVIDIA clear routine's entry still returned the guest
-to the desktop before it displayed a scene.
+to the desktop before it displayed a scene. Omitting the optional
+Pentium III DLL in a cloned DX7.0 guest also left the benchmark exit.
+A breakpoint in that clone confirmed an empty x87 stack and status
+`0120h` before the driver's clear. The plug-in's stack fault and
+the later benchmark exit are reproducible independently.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
