@@ -46,7 +46,8 @@ combiner stages and final combiner with up to two textures. The host
 shader shares its combiner implementation with the C++ OpenGL backend.
 The bridge snapshots system-memory texture pages at draw time. The
 backend refreshes cached texels when those snapshots change. Draws with
-unsupported state, including stencil operations, use the reference rasterizer. Confirm the backend used for a draw before recording
+unsupported state, including stencil operations, use the reference
+rasterizer. Confirm the backend used for a draw before recording
 accelerated benchmark results.
 
 ## Driver traces
@@ -113,8 +114,8 @@ texture-acceleration result to distinguish configuration from use.
 | 2D drawing | Detonator uses class `66h` method `0304h` for a packed RGB565 stretched CPU upload. The class binds a destination surface and clip, and the stretch test checks pixel placement and clipping. | The inbox driver binds class `9Fh` with a clip and a surface for VRAM-to-VRAM blits. DirectDraw produced the alternating rectangles and the windowed and fullscreen bouncing box. |
 | DirectDraw flips | Both traces program the class `96h` indices with `0120h`, `0124h`, and `0128h` and increment with `012Ch`. With both indices equal, `0130h` holds the FIFO until the driver writes `2` to BAR0+`40071Ch`. | The inbox driver issues the same sequence. The flip regression queues a second method behind `0130h` and checks that the register write releases it. |
 | Direct3D and mode return | DxDiag rendered the 7, 8 and 9 hardware cubes. On the Direct3D 8 return, Detonator writes the framebuffer tile at BAR0+`100240h` with base `168000h` and pitch `0800h`, selects horizontal-sync start-address mode at BAR0+`600804h`, and writes `168000h` at BAR0+`600800h`. The patched capture returns to 800×600. | The inbox driver rendered all three cubes on 9.0c. Its error log records one class `96h` method `1800h` with a zero payload outside a primitive. The sequence recovered and DxDiag completed. With 71.89, DxDiag reports DirectDraw and Direct3D enabled. The individual cube results are pending. |
-| OpenGL initialization and rendering | Quake III 1.30 switched to 640×480 and played the `four` demo. The application reported 1,260 frames in 26.4 guest seconds, or 47.7 FPS. The separate 71.84 run captured PFIFO channel 3, subchannel 1 issuing `0DFCh=5` for a triangle list, pairs of 16-bit indices via `0E00h`, then `0DFCh=0` to end the list. The corresponding screenshot shows the textured Quake scene. | ForceWare 71.89 installs `nvoglnt.dll`. Quake III reports NVIDIA as the vendor and `GeForce2 GTS/AGP/forceSW` as the renderer at 640×480. Quake loaded the map and rendered demo frames. Hardware T&L in the ICD and the final timedemo result remain open. |
-| Gameplay and sustained 3D | NFS III's DX5 renderer loaded a single race at Hometown. The Corvette responded to throttle and the road, cars, HUD and mirror rendered. The menus showed intermittent horizontal corruption. 3DMark2000 rendered Helicopter with D3D hardware T&L selected. | With the inbox driver, 3DMark2000 rendered Helicopter at 1024×768×16, Z16, with hardware T&L selected. On ForceWare 71.89, NFS III loaded Hometown after the CACHE1 fixes. The game rendered the cockpit, terrain, and HUD. The Corvette reached 51 KPH at 59.64 seconds of race time with no inline-vertex errors in the emulator log. Race completion and final 3DMark scores are pending. |
+| OpenGL initialization and rendering | Quake III 1.30 switched to 640×480 and played the `four` demo. The application reported 1,260 frames in 26.4 guest seconds, or 47.7 FPS. The separate 71.84 run captured PFIFO channel 3, subchannel 1 issuing `0DFCh=5` for a triangle list, pairs of 16-bit indices via `0E00h`, then `0DFCh=0` to end the list. On the SDL3 Vulkan run, 71.84 reported `GeForce2 GTS/AGP` and completed 1,260 frames in 19.9 guest seconds, or 63.4 FPS at 640×480. The 45.23 result came from an earlier emulator build. | ForceWare 71.89 installs `nvoglnt.dll`. Quake III reports NVIDIA as the vendor and `GeForce2 GTS/AGP/forceSW` as the renderer at 640×480. Quake loaded the map and rendered demo frames. Hardware T&L in the ICD and the final timedemo result remain open. |
+| Gameplay and sustained 3D | NFS III's DX5 renderer loaded a single race at Hometown. The Corvette responded to throttle and the road, cars, HUD and mirror rendered. The menus showed intermittent horizontal corruption. 3DMark2000 rendered the three Helicopter detail levels and proceeded into Adventure with D3D hardware T&L selected and Vulkan draws confirmed. | Both the inbox driver and ForceWare 71.89 rendered Helicopter at 1024×768×16, Z16, with hardware T&L selected. The 71.89 run confirmed Vulkan draws. On ForceWare 71.89, NFS III loaded Hometown after the CACHE1 fixes. The game rendered the cockpit, terrain, and HUD. The Corvette reached 51 KPH at 59.64 seconds of race time with no inline-vertex errors in the emulator log. Race completion and final 3DMark scores are pending. |
 
 During the ForceWare 71.89 NFS III menu transition, a software-bound subchannel
 raises a CACHE1 trap. The driver reads the trapped METHOD and DATA at
@@ -154,12 +155,12 @@ exercise three API interfaces through that installed runtime.
 | Guest and driver | Installed DirectX | Evidence in this pass |
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, Quake score, NFS III race, 3DMark Helicopter |
-| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III also rendered the map and demo frames. Its gameplay trace records indexed submission. DxDiag rendered the hardware Direct3D 7 cube. The later hardware interfaces and final benchmark results are pending. |
+| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. DxDiag rendered the hardware Direct3D 7 cube. The later hardware interfaces and final 3DMark results are pending. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful and the software Direct3D cube rendered. |
-| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 cube rendered. The full Direct3D verdict is pending. |
+| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, OpenGL ICD and demo frames via `forceSW`, Hometown gameplay |
-| Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. |
+| Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. It reported all DirectDraw tests successful and rendered the hardware Direct3D 7 cube. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. Quake III reached pixel format selection. |
 | Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
 
@@ -183,8 +184,11 @@ double-buffered RGBA pixel format at 16 and 32 bpp, with and without a
 stencil buffer. All four contexts named NVIDIA's `forceSW` renderer.
 None reported the Windows generic pixel-format flag. The corresponding
 trace contains the driver's channel-30 notification and NOP commands
-and no Celsius triangle submission from the probe. Quake's application
-options and requested pixel depth alone did not change that ICD behavior.
+and no Celsius triangle submission from the probe. One-shot breakpoints in the 71.89 ICD show that it
+initializes a hardware context and DMA channel. A later 1 MiB allocation
+returns failure. The ICD releases the context and selects its software
+renderer. This identifies the failed allocation in the ICD. The underlying
+board or guest configuration dependency is still being investigated.
 
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
