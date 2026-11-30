@@ -613,6 +613,11 @@ combiner in the measured hardware encoding. The same firmware probe
 changes the selected combiner words through methods, restores them
 through MMIO, and verifies the sampled result and host GPU
 submission.
+
+The isolated 640×480×16 Fill Rate title screen on ForceWare 71.84
+still omits the changing status values after restoring the combiner
+words. The background and fixed labels render. Both captures use
+single buffering and hardware T&L.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
