@@ -212,4 +212,9 @@ void     nv10_pfb_update_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
 
+/* vid_nv_ramht.c */
+uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
+uint32_t nv_ramin_readl(const nv_t *d, uint32_t offset);
+uint32_t nv_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle);
+
 #endif

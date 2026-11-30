@@ -394,23 +394,6 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
 }
 
 static uint32_t
-nv4_ramin_address(const nv_t *d, uint32_t offset)
-{
-    // Instance blocks run down from the end of VRAM. Bytes within a block stay in order.
-    return offset ^ (d->svga.vram_mask & ~15u);
-}
-
-static uint32_t
-nv4_ramin_readl(const nv_t *d, uint32_t offset)
-{
-    const uint32_t address = nv4_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
-    if (d->raster_batch)
-        nv10_raster_batch_flush_for_read(d->raster_batch, address, 4);
-    nv10_raster_gpu_flush_read(d->raster_gpu, address, 4);
-    return nv_pfb_vram_readl(d, address);
-}
-
-static uint32_t
 nv4_pmc_intr(const nv_t *d)
 {
     const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
@@ -482,27 +465,6 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
     }
 }
 
-static uint32_t
-nv4_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle)
-{
-    const uint32_t ramht = d->fifo.ramht;
-    const unsigned bits = 9 + ((ramht >> 16) & 3);
-    const unsigned mask = (1u << bits) - 1;
-    const unsigned base = (ramht & 0x1f0) << 8;
-    const unsigned search = 16u << ((ramht >> 24) & 3);
-    unsigned index = channel << (bits - 4);
-    for (uint32_t chunk = handle; chunk; chunk >>= bits)
-        index ^= chunk & mask;
-    for (unsigned n = 0; n < search; n++) {
-        const unsigned entry = base + ((index + n) & mask) * 8;
-        const uint32_t context = nv4_ramin_readl(d, entry + 4);
-        if ((context & 0x80000000u) && ((context >> 24) & d->fifo.channel_mask) == channel &&
-            nv4_ramin_readl(d, entry) == handle)
-            return context;
-    }
-    return 0;
-}
-
 static unsigned
 nv4_graph_subchannel(const nv_graph_t *graph)
 {
@@ -524,13 +486,13 @@ nv4_graph_write_object(nv_t *d, unsigned subchannel, unsigned field)
     const uint32_t *context = nv4_graph_object(d, subchannel);
     const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
     d->graph.context[subchannel][field] = context[field];
-    nv_pfb_vram_writel(d, nv4_ramin_address(d, address), context[field]);
+    nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
 }
 
 static int
 nv4_graph_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
-    const unsigned dma_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
         return 0;
     if (dma_class == 0x30)
@@ -552,7 +514,7 @@ nv4_graph_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expecte
 static int
 nv10_graph_bind_surface2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance)
 {
-    const unsigned surface_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     const int swizzled = (class_id == 0x64 || class_id == 0x7b || class_id == 0x89) && surface_class == 0x52;
     if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
         return 0;
@@ -572,7 +534,7 @@ nv10_graph_bind_2d_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t
 {
     static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72, 0x19 };
     static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13 };
-    const unsigned object_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
+    const unsigned object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
     if (object_class != 0x30 && object_class != classes[slot])
         return 0;
 
@@ -610,8 +572,8 @@ static int
 nv4_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
 {
     dma->object = instance << 4;
-    dma->flags = nv4_ramin_readl(d, dma->object);
-    dma->limit = nv4_ramin_readl(d, dma->object + 4);
+    dma->flags = nv_ramin_readl(d, dma->object);
+    dma->limit = nv_ramin_readl(d, dma->object + 4);
     dma->target = (dma->flags >> 16) & 3;
     return instance && (dma->flags & 0x1000) && dma->target != 1 &&
            (!dma->target || (d->pci[4] & PCI_COMMAND_L_BM));
@@ -626,7 +588,7 @@ nv4_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uin
 
     const int linear = dma->flags & 0x2000;
     const uint32_t pte_address = dma->object + 8 + (linear ? 0 : (adjusted >> 12) * 4);
-    const uint32_t pte = pte_address < NV4_PRAMIN_SIZE ? nv4_ramin_readl(d, pte_address) : 0;
+    const uint32_t pte = pte_address < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, pte_address) : 0;
     const uint64_t physical = (pte & ~0xfffu) + (linear ? adjusted : adjusted & 0xfff);
     if (!(pte & 1) || (write && !(pte & 2)) ||
         physical > (dma->target ? UINT32_MAX : d->svga.vram_mask))
@@ -1060,15 +1022,15 @@ nv4_graph_bind_surface(nv_t *d, unsigned surface, unsigned expected,
     nv_graph_t *graph = &d->graph;
     const uint32_t offset_mask = d->board->surface_offset_mask;
     const unsigned object = instance << 4;
-    const uint32_t flags = nv4_ramin_readl(d, object);
+    const uint32_t flags = nv_ramin_readl(d, object);
     const unsigned dma_class = flags & 0xfff;
-    const uint32_t base = (nv4_ramin_readl(d, object + 8) & ~0xfffu) | (flags >> 20);
+    const uint32_t base = (nv_ramin_readl(d, object + 8) & ~0xfffu) | (flags >> 20);
     if (dma_class != 0x30 && dma_class != 0x3d && (!expected || dma_class != expected))
         return 0;
     if ((base & alignment_mask) || ((flags >> 16) & 3))
         return 0;
 
-    const uint32_t limit = nv4_ramin_readl(d, object + 4);
+    const uint32_t limit = nv_ramin_readl(d, object + 4);
     graph->surface_base[surface] = base & offset_mask;
     graph->surface_limit[surface] = (limit & offset_mask) | 0xf;
     graph->context_valid &= ~(1u << surface);
@@ -1190,11 +1152,11 @@ static int
 nv4_graph_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance)
 {
     const unsigned object = instance << 4;
-    const uint32_t flags = nv4_ramin_readl(d, object);
+    const uint32_t flags = nv_ramin_readl(d, object);
     const unsigned class_id = flags & 0xfff;
     if (method != 0x18c) {
         if (class_id != 0x30 &&
-            ((flags & 0x0ff00000) || (nv4_ramin_readl(d, object + 4) & 0xff) != 0xff))
+            ((flags & 0x0ff00000) || (nv_ramin_readl(d, object + 4) & 0xff) != 0xff))
             return 0;
         return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
     }
@@ -3215,7 +3177,7 @@ nv10_graph_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsign
             return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
         case 0x18c:
         case 0x190: {
-            const unsigned dma_class = nv4_ramin_readl(d, data << 4) & 0xfff;
+            const unsigned dma_class = nv_ramin_readl(d, data << 4) & 0xfff;
             const unsigned expected = method == 0x18c ? 2 : 3;
             if (dma_class != 0x30 && dma_class != 0x3d && dma_class != expected)
                 return 0;
@@ -3521,12 +3483,12 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const uint32_t instance = (data & 0xffff) << 4;
         uint32_t *context = graph->context[subchannel];
         const int nv10 = d->board->chipset >= 0x10;
-        context[0] = nv4_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
-        context[1] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
-        context[2] = nv4_ramin_readl(d, instance + 8);
+        context[0] = nv_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
+        context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
+        context[2] = nv_ramin_readl(d, instance + 8);
         context[3] = data & 0xffff;
         if (nv10)
-            context[4] = nv4_ramin_readl(d, instance + 12);
+            context[4] = nv_ramin_readl(d, instance + 12);
     } else {
         const unsigned class_id = nv4_graph_object(d, subchannel)[0] & 0xff;
         const int nv10 = d->board->chipset >= 0x10;
@@ -3723,7 +3685,7 @@ nv4_fifo_pull(nv_t *d)
     unsigned engine = bound_engine;
     const int has_handle = method == 0 || (method >= 0x180 && method < 0x200);
     if (has_handle)
-        context = nv4_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
+        context = nv_ramht_lookup(d, channel, fifo->cache[fifo->get].data);
     if (method == 0 && context)
         engine = (context >> 16) & 3;
 
@@ -3794,8 +3756,8 @@ nv4_fifo_pump(nv_t *d)
         return;
 
     const uint32_t instance = fifo->dma_instance << 4;
-    const uint32_t flags = nv4_ramin_readl(d, instance);
-    const uint32_t limit = nv4_ramin_readl(d, instance + 4);
+    const uint32_t flags = nv_ramin_readl(d, instance);
+    const uint32_t limit = nv_ramin_readl(d, instance + 4);
     const unsigned target = (flags >> 16) & 3;
     const uint32_t adjust = flags >> 20;
     const int local = target == 0 && d->board->chipset >= 5;
@@ -3816,7 +3778,7 @@ nv4_fifo_pump(nv_t *d)
 
         const uint32_t offset = get + adjust;
         const uint32_t entry = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
-        const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv4_ramin_readl(d, entry) : 0;
+        const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, entry) : 0;
         fifo->dma_tlb_pte = pte;
         if (!(pte & 1)) {
             nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_PTE);
@@ -3885,7 +3847,7 @@ nv4_ramfc_offset(const nv_fifo_t *fifo, unsigned channel)
 static void
 nv4_ramfc_writel(nv_t *d, uint32_t offset, uint32_t value)
 {
-    nv_pfb_vram_writel(d, nv4_ramin_address(d, offset), value);
+    nv_pfb_vram_writel(d, nv_ramin_address(d, offset), value);
 }
 
 static void
@@ -3908,16 +3870,16 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
     nv4_ramfc_writel(d, old + 0x18 + offset, fifo->pull1);
 
     const uint32_t next = nv4_ramfc_offset(fifo, channel);
-    fifo->dma_put = nv4_ramin_readl(d, next) & ~3u;
-    fifo->dma_get = nv4_ramin_readl(d, next + 4) & ~3u;
+    fifo->dma_put = nv_ramin_readl(d, next) & ~3u;
+    fifo->dma_get = nv_ramin_readl(d, next + 4) & ~3u;
     if (nv10)
-        fifo->ref = nv4_ramin_readl(d, next + 8);
-    fifo->dma_instance = nv4_ramin_readl(d, next + 8 + offset) & 0xffff;
+        fifo->ref = nv_ramin_readl(d, next + 8);
+    fifo->dma_instance = nv_ramin_readl(d, next + 8 + offset) & 0xffff;
     fifo->dma_ctl &= ~NV4_PFIFO_DMA_CTL_VALID;
-    fifo->dma_state = nv4_ramin_readl(d, next + 0xc + offset);
-    fifo->dma_fetch = nv4_ramin_readl(d, next + 0x10 + offset);
-    fifo->engines = nv4_ramin_readl(d, next + 0x14 + offset);
-    fifo->pull1 = nv4_ramin_readl(d, next + 0x18 + offset);
+    fifo->dma_state = nv_ramin_readl(d, next + 0xc + offset);
+    fifo->dma_fetch = nv_ramin_readl(d, next + 0x10 + offset);
+    fifo->engines = nv_ramin_readl(d, next + 0x14 + offset);
+    fifo->pull1 = nv_ramin_readl(d, next + 0x18 + offset);
     const int dma = (fifo->channel_mode >> channel) & 1;
     fifo->push1 = (dma << 8) | channel;
     fifo->dma_push = dma;
@@ -4236,12 +4198,12 @@ nv_pfifo_user_read(const nv_t *d, uint32_t addr)
     if (method == 0x44) {
         if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
             return fifo->dma_get;
-        return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 4);
+        return nv_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 4);
     }
     if (method == 0x48 && d->board->chipset >= 0x10) {
         if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
             return fifo->ref;
-        return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8);
+        return nv_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8);
     }
     return 0;
 }
@@ -4971,7 +4933,7 @@ nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
     else if (addr >= 0x1000 && addr < 0x2000)
         nv_pbus_write(d, addr, value);
     else if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
-        nv_pfb_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+        nv_pfb_vram_writel(d, nv_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
     else if (addr >= 0x400000 && addr < 0x401010)
         nv4_graph_write(d, addr - 0x400000, value);
     else if (addr >= 0x2000 && addr < 0x4000)
@@ -5023,7 +4985,7 @@ nv4_read_register(nv_t *d, uint32_t addr)
     if (addr >= 0x300000 && addr < 0x300000 + d->board->rom_size)
         return d->rom.rom[addr - 0x300000];
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
-        return d->svga.vram[nv4_ramin_address(d, addr - NV4_PRAMIN_BASE)];
+        return d->svga.vram[nv_ramin_address(d, addr - NV4_PRAMIN_BASE)];
     const uint16_t port = nv4_vga_alias(addr);
     if (port)
         return nv4_in(port, d);
@@ -5237,7 +5199,7 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
         always_log("NV MMIO W BAR0 off=%08x size=1 value=%02x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, 1, value);
     if (offset >= NV4_PRAMIN_BASE && offset < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
-        nv_pfb_vram_writeb(d, nv4_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
+        nv_pfb_vram_writeb(d, nv_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
     }
     const uint16_t port = nv4_vga_alias(offset);

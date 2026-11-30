@@ -13,6 +13,7 @@
 add_library(nvidia OBJECT
     vid_nv_device.c
     vid_nv_pfb.c
+    vid_nv_ramht.c
     vid_nv_trace.c
 )
 
