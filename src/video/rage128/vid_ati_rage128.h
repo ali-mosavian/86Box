@@ -131,22 +131,8 @@ rage128_now_ns(void)
 #endif
 }
 
-/* Texture staging entry tables (rage128_t tex_stage): cached levels
-   across draws, and per-batch levels. */
-#define R128_TEX_CACHE_ENTS 1024u
+/* Entries of the texture staging table (rage128_t tex_stage). */
 #define R128_TEX_BATCH_ENTS 256u
-/* Store marks for the levels the CPU lanes keep for a batch
-   (rage128_t tex_stage keep_pg): one per 64 KB of the low 32 MB of card
-   memory, which is all of local memory. */
-#define R128_TEX_KEEP_SHIFT 16
-#define R128_TEX_KEEP_MARKS (0x02000000u >> R128_TEX_KEEP_SHIFT)
-/* Store marks for the levels cached with a GPU backend (rage128_t
-   tex_stage cst_pg): one per 4 KB page of the same 32 MB. They are finer
-   than the marks above because a cached level lasts across batches: with
-   64 KB marks a guest that streams stores into one texture would end
-   every cached level in the same 64 KB at each of their lookups. */
-#define R128_TEX_CST_SHIFT 12
-#define R128_TEX_CST_MARKS (0x02000000u >> R128_TEX_CST_SHIFT)
 
 /* A Rage 128 chip: the identity it reports and the optional blocks its
    die carries. The table is rage128_chips in vid_ati_rage128.c. */
@@ -1132,152 +1118,23 @@ typedef struct rage128_t {
                                   (vid_ati_rage128_synctel.c); hot paths guard on
                                   this pointer before calling in */
 
-    /* Staging for texture levels the workers do not read straight from
-       VRAM. The 3D texel sampler runs on the raster workers, and the AGP
-       bus read path (dma_bm_read) is not thread-safe, so a level that
-       lies in the AGP half of card space (r128_card_is_agp) is copied
-       into this arena on the submit thread when the draw state is
-       captured, and workers read the copy. A tiled level is copied here
-       too, untiled, so every lane samples it as a linear image. The arena
-       is reset only in rage128_raster_flush, after all workers are joined,
-       so its base pointer never moves while a batch is in flight. The
-       serial lanes, whose draws are finished when they return, also reset
-       it at capture: the CPU lanes whenever no level is kept for the
-       batch (see keep_lo below). */
+    /* Staging for texture levels in AGP memory. The lane draws on threads
+       that may not use the bus, and the AGP bus read path (dma_bm_read)
+       is not thread-safe, so a level that lies in the AGP half of card
+       space (r128_card_is_agp) is copied into this arena on the submit
+       thread when the draw state is captured, detiled when the transform
+       covers its tile mode, and the lane reads the copy. When the lane
+       holds draws back (rage128_gfx3d_defers) the arena is reset only in
+       rage128_raster_flush, after the draws have landed, so its base
+       never moves while a batch is in flight; otherwise every capture
+       starts it empty. Submit thread only: a flush on another thread runs
+       while the executor is idle. */
     struct rage128_tex_stage {
         uint8_t *arena; /* byte arena, allocated on first use         */
         uint32_t cap;   /* allocated bytes                            */
         uint32_t used;  /* bytes handed out; reset with the arena      */
         uint32_t gen;   /* batch number; incremented at each reset    */
-        /* Cache generation for the GPU backend's reuse of staged levels
-           across draws. A staged copy of a tiled level in local VRAM stays
-           valid while tgen is unchanged and no store has landed in its own
-           source bytes; tgen changes when the arena is reset, which drops
-           every cached level at once. Copies from AGP memory are never
-           reused: the guest writes AGP memory without the device seeing
-           it. */
-        uint32_t tgen;
-        /* Card-address range [src_lo, src_hi) covering every live cached
-           level's source and the source of a cacheable copy in progress
-           (equal = none). Written under the lock below; atomic so the CPU
-           store check can read them without the lock first. A stale value
-           there gives an order the lock could also have produced (the
-           store counted before the copy was published). */
-        atomic_uint src_lo;
-        atomic_uint src_hi;
-        /* Source range of the cacheable level being copied into the arena
-           (equal = none), and whether a store has landed in it since the
-           copy began: such a copy may hold bytes from before the store,
-           so it is never cached. Under the lock. */
-        uint32_t cp_lo, cp_hi;
-        int      cp_hit;
-        /* One bit per 4 KB page of the low 32 MB of card memory (local
-           VRAM): set for every page a live cached level's source or the
-           copy in progress lies in. It may also hold pages of levels
-           dropped since it was last rebuilt, never fewer. A store inside
-           the combined source range whose pages are all clear is decided
-           here without the lock, so a guest that streams stores into the
-           bytes of a dropped level, or between cached levels, does not
-           walk the entry table per store. Written under the lock; read
-           without it, as the range is. pg_tgen is the cache generation
-           the bits belong to: the first copy after an arena reset clears
-           them. */
-        atomic_ullong pg_live[128];
-        uint32_t      pg_tgen;
-        /* reset counters by site (per-draw capture / raster flush), the
-           flushes r3d_stage_reserve forces when the arena is full (a
-           subset of n_rec_flush), arena growths, and the highest fill */
-        uint64_t n_rec_draw;
-        uint64_t n_rec_flush;
-        uint64_t n_rec_wrap;
-        uint64_t n_grow;
-        uint64_t n_hit;  /* cross-draw cache hits                      */
-        uint64_t n_kill; /* stores that invalidated a cached level     */
-        /* CPU aperture stores that fell inside the combined source range,
-           and how many of those the page bits decided without the lock.
-           Atomic: the CPU thread and the command thread both reach the
-           CPU store barrier. */
-        atomic_ullong n_cpu_in;
-        atomic_ullong n_cpu_pgskip;
-        uint64_t n_full; /* cacheable stagings the full table could not
-                            record                                     */
-        uint64_t n_wrap_kept; /* wraps that kept the live cached levels */
-        uint32_t lap;         /* passes through the arena: one per wrap */
-        uint32_t peak_used;
-        /* Levels kept for a batch by the serial CPU lanes (one render
-           thread, no GPU backend). A tiled level that lies wholly in
-           installed local memory is detiled once and its per-batch entry
-           (pde, marked keep) serves every later draw until the batch
-           ends, so a frame that binds one texture on many draws copies it
-           once. [keep_lo, keep_hi) is the card range covering the source
-           bytes of every kept level (equal = none); keep_redo makes the
-           next capture drop them all, because the draw captured last
-           renders into that range after its own levels were staged. Both
-           belong to the submit thread. The kept levels end at every
-           raster flush that recycles the arena, which precedes each 2D
-           operation and motion-compensation launch, and at the first
-           capture after a store into local memory from outside the 3D
-           engine. Such a store is reported by r128_tex_keep_note: after
-           storing its bytes the writer sets the mark of each 64 KB piece
-           it touched (keep_pg), or keep_all when its address is not known
-           here, and then keep_any. The capture looks at the marks under
-           the kept range only when keep_any is set, and clears a level's
-           marks before it copies the level; a mark it finds set there
-           ends every kept level with source bytes in that piece, since
-           one mark stands for all of them. The release stores order the
-           bytes before their mark and the mark before keep_any, so a
-           capture that finds keep_any clear has either copied the bytes
-           already or will find the flag set next time; no writer waits
-           and none reads the kept range.
-           The parallel CPU lane uses the same marks for its per-batch
-           entries of levels in local memory, which serve a whole batch
-           there. Its capture is likewise the only reader. Draws queued
-           in the batch still read the arena, so a store ends the entry
-           table (pde_count to zero, gen moved on) and the arena keeps
-           allocating upward until the next recycling flush. keep_redo
-           belongs to the serial lanes: in the parallel lane the
-           enqueue-path flush that orders a draw behind a render into
-           its texture ends the table. Its levels the marks cannot
-           watch (any byte in AGP memory) are read again and compared
-           when a later draw binds them. */
-        uint32_t     keep_lo, keep_hi;
-        int          keep_redo;
-        atomic_uchar keep_any;
-        atomic_uchar keep_all;
-        atomic_uchar keep_pg[R128_TEX_KEEP_MARKS];
-        /* Store marks for the cached levels (ent, GPU backend attached).
-           The check a store makes before its bytes (r128_texcache_dirty)
-           has to come first, because the same call waits for the queued
-           GPU work that still reads the old bytes; but the submit thread
-           can copy and cache a level between that check and the bytes,
-           and the copy then holds the old bytes with nothing left to end
-           it. So every writer also reports after its bytes
-           (r128_tex_cache_note): it sets the mark of each 4 KB page it
-           stored into, indexed through vram_mask as the host-newer map
-           is, or cst_all when its address is not known here. The submit
-           thread returns a cached level only while the marks under its
-           source and cst_all are clear. Before it copies a level it
-           takes the level's marks with an exchange; a mark it finds set
-           ends every cached level with source bytes in that page, since
-           one mark stands for all of them, and cst_all found set ends
-           every cached level. A writer stores its bytes and then its
-           mark, so a copy made after the exchange that took a mark holds
-           that store's bytes, and a store whose mark is set later is
-           seen by the next lookup. No writer waits or takes the lock. */
-        atomic_uchar cst_all;
-        atomic_uchar cst_pg[R128_TEX_CST_MARKS];
-        /* Staged levels. A cached entry (ent, the GPU backend's levels in
-           local memory) serves later draws until a store lands in its
-           source bytes or the arena is reset; a per-batch entry (pde: AGP
-           levels, and every level without the GPU backend) serves only the
-           batch whose gen it carries, or, when it is marked keep, every
-           draw until the kept levels are dropped. A dead cached entry
-           keeps its slot until the table fills, when the table is
-           compacted; idx is an open-addressed index of the cached entries
-           by key, slot + 1 per bucket, 0 = empty, so a lookup does not
-           scan the table. */
-        uint32_t ent_count;
-        uint32_t ent_dead;
+        /* The levels staged for the batch whose gen they carry. */
         uint32_t pde_count;
         struct rage128_tex_ent {
             uint32_t vm_base;   /* texture offset register value as
@@ -1288,31 +1145,8 @@ typedef struct rage128_t {
                                    shapes of equal byte length lay the
                                    arena out differently)                 */
             uint32_t arena_off; /* byte offset into arena                 */
-            uint32_t gen;       /* gen (per-batch entry) or tgen (cached
-                                   entry) when it was staged              */
-            uint32_t src_lo;    /* card bytes [src_lo, src_hi) the level
-                                   was copied from (a cached entry, and a
-                                   kept per-batch entry)                  */
-            uint32_t src_hi;
-            uint32_t dead;      /* 1 = a store landed in the source bytes
-                                   of this cached entry                   */
-            uint32_t used_lap;  /* lap (below) in which a draw last used
-                                   this cached entry                      */
-            uint32_t keep;      /* 1 = a per-batch entry the CPU lanes
-                                   keep across draws, watched by the
-                                   store marks (keep_lo)                  */
-        } ent[R128_TEX_CACHE_ENTS];
-        struct rage128_tex_ent pde[R128_TEX_BATCH_ENTS];
-        uint16_t               idx[2 * R128_TEX_CACHE_ENTS];
-        /* Orders tgen, src_lo, src_hi, cp_lo, cp_hi, cp_hit, n_kill and
-           the cached entry table between the CPU store check and the
-           staging thread. The table is written only by the staging
-           thread, and only under the lock, because a store on the CPU
-           thread walks it. A store reaches the walk only when its pages
-           hold a cached level, so a spin lock still costs less than a
-           mutex. All other tex_stage fields are used by the submit thread
-           only. */
-        atomic_int lock;
+            uint32_t gen;       /* gen when it was staged                 */
+        } pde[R128_TEX_BATCH_ENTS];
     } tex_stage;
 
     /* Per-draw cache of decoded vertices for the indexed vertex walk over
@@ -2427,269 +2261,6 @@ extern void rage128_synctel_frame(rage128_t *dev);
    only: the option is read through the device context. */
 extern int rage128_gpu_mode(void);
 
-/* A store into card bytes [lo, lo+len) may have changed bytes that a
-   staged level cached across draws was copied from, so every cached level
-   whose source bytes it overlaps is dropped, and the others stay. A store
-   outside the combined source range is decided with one compare and no
-   lock; per-batch staging is not affected. Callers: the CPU store
-   barrier, the 2D per-operation surface map, the queued 2D operations,
-   and the 3D render-target setup (render to texture: the batch flush
-   brings VRAM up to date, not the cached copy). */
-static inline void
-r128_texcache_lock(struct rage128_tex_stage *ts)
-{
-    while (atomic_exchange_explicit(&ts->lock, 1, memory_order_acquire))
-        ;
-}
-
-static inline void
-r128_texcache_unlock(struct rage128_tex_stage *ts)
-{
-    atomic_store_explicit(&ts->lock, 0, memory_order_release);
-}
-
-/* Page bits of r128_tex_stage pg_live: the bytes they cover, and the bit
-   mask of word w for pages [p0, p1]. */
-#define R128_TEXCACHE_PG_BYTES 0x02000000u
-
-static inline uint64_t
-r128_texcache_pg_mask(uint32_t w, uint32_t p0, uint32_t p1)
-{
-    uint64_t m = ~0ull;
-
-    if (w == p0 >> 6)
-        m &= ~0ull << (p0 & 63u);
-    if (w == p1 >> 6)
-        m &= ~0ull >> (63u - (p1 & 63u));
-    return m;
-}
-
-/* Does [lo, hi) touch a page whose bit is set? A range past the map
-   answers yes, so the caller decides under the lock. Lock-free. */
-static inline int
-r128_texcache_pg_any(struct rage128_tex_stage *ts, uint32_t lo, uint64_t hi)
-{
-    uint32_t p0, p1;
-
-    if (hi > R128_TEXCACHE_PG_BYTES)
-        return 1;
-    p0 = lo >> 12;
-    p1 = (uint32_t) ((hi - 1u) >> 12);
-    for (uint32_t w = p0 >> 6; w <= p1 >> 6; w++)
-        if (atomic_load_explicit(&ts->pg_live[w], memory_order_relaxed)
-            & r128_texcache_pg_mask(w, p0, p1))
-            return 1;
-    return 0;
-}
-
-/* Set the bits of the pages of [lo, hi), clipped to the map. Under the
-   lock. */
-static inline void
-r128_texcache_pg_set(struct rage128_tex_stage *ts, uint32_t lo, uint64_t hi)
-{
-    uint32_t p0, p1;
-
-    if (hi > R128_TEXCACHE_PG_BYTES)
-        hi = R128_TEXCACHE_PG_BYTES;
-    if (lo >= hi)
-        return;
-    p0 = lo >> 12;
-    p1 = (uint32_t) ((hi - 1u) >> 12);
-    for (uint32_t w = p0 >> 6; w <= p1 >> 6; w++)
-        atomic_store_explicit(&ts->pg_live[w],
-                              atomic_load_explicit(&ts->pg_live[w], memory_order_relaxed)
-                                  | r128_texcache_pg_mask(w, p0, p1),
-                              memory_order_relaxed);
-}
-
-static inline void
-r128_texcache_pg_clear(struct rage128_tex_stage *ts)
-{
-    for (uint32_t w = 0; w < 128; w++)
-        atomic_store_explicit(&ts->pg_live[w], 0, memory_order_relaxed);
-}
-
-/* Empty both entry tables and the index: the arena's bytes are being
-   reused. Under the lock. The index is cleared only when it can hold
-   anything, so a lane without cached levels pays nothing per draw. */
-static inline void
-r128_texcache_reset_locked(struct rage128_tex_stage *ts)
-{
-    if (ts->ent_count)
-        memset(ts->idx, 0, sizeof(ts->idx));
-    ts->ent_count = 0;
-    ts->ent_dead  = 0;
-    ts->pde_count = 0;
-    ts->keep_lo   = 0; /* the kept levels were per-batch entries */
-    ts->keep_hi   = 0;
-}
-
-/* Is a store into [lo, lo+len) outside the combined source range, so it
-   cannot touch a cached level? Every guest aperture store asks this, and
-   taking the lock costs two atomic read-modify-writes, so a miss is
-   decided without it. A possible hit is tested again under the lock, and
-   that test decides. */
-static inline int
-r128_texcache_miss(struct rage128_tex_stage *ts, uint32_t lo, uint32_t len)
-{
-    uint32_t slo = atomic_load_explicit(&ts->src_lo, memory_order_relaxed);
-    uint32_t shi = atomic_load_explicit(&ts->src_hi, memory_order_relaxed);
-
-    return shi == slo || lo >= shi || (uint64_t) lo + len <= slo;
-}
-
-/* Returns 0 for a store outside the combined source range, 1 for one
-   inside it whose pages hold no cached level (decided without the lock),
-   2 for one that took the lock and walked the entry table. */
-static inline int
-r128_texcache_dirty(rage128_t *dev, uint32_t lo, uint32_t len)
-{
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-
-    if (r128_texcache_miss(ts, lo, len))
-        return 0;
-    if (!r128_texcache_pg_any(ts, lo, (uint64_t) lo + len))
-        return 1;
-    r128_texcache_lock(ts);
-    if (ts->src_hi != ts->src_lo && lo < ts->src_hi
-        && (uint64_t) lo + len > ts->src_lo) {
-        uint64_t hi   = (uint64_t) lo + len;
-        uint32_t nlo  = 0;
-        uint32_t nhi  = 0;
-        int      hits = 0;
-
-        /* A copy in progress that the store overlaps is not cached. Its
-           range stays in the combined range until the copy ends, so later
-           stores into it are still seen. */
-        if (ts->cp_hi != ts->cp_lo) {
-            if (lo < ts->cp_hi && hi > ts->cp_lo) {
-                ts->cp_hit = 1;
-                hits       = 1;
-            }
-            nlo = ts->cp_lo;
-            nhi = ts->cp_hi;
-        }
-        /* Drop the live cached levels whose source the store overlaps,
-           and shrink the combined range to the ones left. */
-        for (uint32_t i = 0; i < ts->ent_count; i++) {
-            if (ts->ent[i].dead || ts->ent[i].gen != ts->tgen)
-                continue;
-            if (lo < ts->ent[i].src_hi && hi > ts->ent[i].src_lo) {
-                ts->ent[i].dead = 1;
-                ts->ent_dead++;
-                hits = 1;
-                continue;
-            }
-            if (nlo == nhi) {
-                nlo = ts->ent[i].src_lo;
-                nhi = ts->ent[i].src_hi;
-            } else {
-                if (ts->ent[i].src_lo < nlo)
-                    nlo = ts->ent[i].src_lo;
-                if (ts->ent[i].src_hi > nhi)
-                    nhi = ts->ent[i].src_hi;
-            }
-        }
-        ts->src_lo = nlo;
-        ts->src_hi = nhi;
-        if (hits) {
-            /* Rebuild the page bits from what is left, so later stores
-               into the dropped levels' pages are decided without the
-               lock again. */
-            r128_texcache_pg_clear(ts);
-            if (ts->cp_hi != ts->cp_lo)
-                r128_texcache_pg_set(ts, ts->cp_lo, ts->cp_hi);
-            for (uint32_t i = 0; i < ts->ent_count; i++)
-                if (!ts->ent[i].dead && ts->ent[i].gen == ts->tgen)
-                    r128_texcache_pg_set(ts, ts->ent[i].src_lo, ts->ent[i].src_hi);
-            ts->n_kill++;
-        }
-    }
-    r128_texcache_unlock(ts);
-    return 2;
-}
-
-/* The CPU store barrier's form: the same check, counted for the close
-   line. */
-static inline void
-r128_texcache_dirty_cpu(rage128_t *dev, uint32_t lo, uint32_t len)
-{
-    int r = r128_texcache_dirty(dev, lo, len);
-
-    if (r) {
-        atomic_fetch_add_explicit(&dev->tex_stage.n_cpu_in, 1, memory_order_relaxed);
-        if (r == 1)
-            atomic_fetch_add_explicit(&dev->tex_stage.n_cpu_pgskip, 1,
-                                      memory_order_relaxed);
-    }
-}
-
-/* Local bytes [lo, lo+len) of svga.vram have been stored to by something
-   other than the 3D engine: tell the CPU lanes, which may hold a
-   texture level copied from those bytes (rage128_t tex_stage keep_lo).
-   Called after the store, from any thread. The marks are 64 KB pieces
-   walked by length through vram_mask.
-   Setting them costs a few byte stores and is done in every lane; only
-   the CPU lanes read them. */
-static inline void
-r128_tex_keep_note(rage128_t *dev, uint32_t lo, uint32_t len)
-{
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-    uint32_t                  m  = dev->vram_mask;
-
-    if (!len)
-        return;
-    if (len > m)
-        atomic_store_explicit(&ts->keep_all, 1, memory_order_release);
-    else {
-        for (uint32_t o = 0; o < len; o += 1u << R128_TEX_KEEP_SHIFT)
-            atomic_store_explicit(&ts->keep_pg[((lo + o) & m) >> R128_TEX_KEEP_SHIFT], 1,
-                                  memory_order_release);
-        atomic_store_explicit(&ts->keep_pg[((lo + len - 1u) & m) >> R128_TEX_KEEP_SHIFT], 1,
-                              memory_order_release);
-    }
-    atomic_store_explicit(&ts->keep_any, 1, memory_order_release);
-}
-
-/* The same for a store whose resolved address is not known to the device
-   (the svga core's planar and banked paths), and for a reset. */
-static inline void
-r128_tex_keep_note_all(rage128_t *dev)
-{
-    atomic_store_explicit(&dev->tex_stage.keep_all, 1, memory_order_release);
-    atomic_store_explicit(&dev->tex_stage.keep_any, 1, memory_order_release);
-}
-
-/* The same report for the levels cached with a GPU backend (rage128_t
-   tex_stage cst_pg): one mark per 4 KB page stored into. Called after
-   the store, from any thread; the release store orders the bytes before
-   the mark. The mark is stored without looking at it first: a writer
-   that read it set and skipped the store could have its bytes still
-   unseen by a copy whose exchange then clears that mark. Nearly every
-   store lies in one page and costs one mark. */
-static inline void
-r128_tex_cache_note(rage128_t *dev, uint32_t lo, uint32_t len)
-{
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-    uint32_t                  m  = dev->vram_mask;
-    uint32_t                  p0 = (lo & m) >> R128_TEX_CST_SHIFT;
-    uint32_t                  p1 = ((lo + len - 1u) & m) >> R128_TEX_CST_SHIFT;
-
-    if (!len)
-        return;
-    if (len > m) {
-        atomic_store_explicit(&ts->cst_all, 1, memory_order_release);
-        return;
-    }
-    atomic_store_explicit(&ts->cst_pg[p0], 1, memory_order_release);
-    if (p1 == p0 && len <= 1u << R128_TEX_CST_SHIFT)
-        return;
-    for (uint32_t o = 1u << R128_TEX_CST_SHIFT; o < len; o += 1u << R128_TEX_CST_SHIFT)
-        atomic_store_explicit(&ts->cst_pg[((lo + o) & m) >> R128_TEX_CST_SHIFT], 1,
-                              memory_order_release);
-    atomic_store_explicit(&ts->cst_pg[p1], 1, memory_order_release);
-}
-
 /* The CPU side reads or writes video memory [addr, addr + len) next:
    what the gfx3d lane drew over it on a host GPU goes into video memory
    first (rage128_gfx3d_cpu_reads). */
@@ -2701,15 +2272,13 @@ rage128_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
 }
 
 /* Local bytes [lo, lo+len) of svga.vram have been stored to by something
-   other than the gfx3d lane; called after the store, from any thread.
-   The CPU lanes drop the texture levels they kept from those bytes
-   (r128_tex_keep_note), and the lane on a host GPU takes them in
-   (rage128_gfx3d_cpu_written). len wraps through vram_mask, as the
-   changedvram walks do; a store that wraps tells the lane all of VRAM. */
+   other than the gfx3d lane; called after the store, from any thread. The
+   lane on a host GPU takes them in (rage128_gfx3d_cpu_written). len wraps
+   through vram_mask, as the changedvram walks do; a store that wraps
+   tells the lane all of VRAM. */
 static inline void
 rage128_vram_written(rage128_t *dev, uint32_t lo, uint32_t len)
 {
-    r128_tex_keep_note(dev, lo, len);
     if (!dev->gfx3d_gpu)
         return;
     if ((uint64_t) lo + len > (uint64_t) dev->vram_size)
@@ -2718,25 +2287,11 @@ rage128_vram_written(rage128_t *dev, uint32_t lo, uint32_t len)
         rage128_gfx3d_cpu_written(dev, lo, len);
 }
 
-/* rage128_vram_written for a store of up to 4 bytes inside one 4 KB
-   page, with lo already reduced through vram_mask. */
-static inline __attribute__((always_inline)) void
-rage128_vram_written_page(rage128_t *dev, uint32_t lo)
-{
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-
-    atomic_store_explicit(&ts->keep_pg[lo >> R128_TEX_KEEP_SHIFT], 1, memory_order_release);
-    atomic_store_explicit(&ts->keep_any, 1, memory_order_release);
-    if (dev->gfx3d_gpu)
-        rage128_gfx3d_cpu_written(dev, lo, 4);
-}
-
 /* Every byte: for a store whose resolved address is not known to the
    device (the svga core's planar and banked paths). */
 static inline void
 rage128_vram_written_all(rage128_t *dev)
 {
-    r128_tex_keep_note_all(dev);
     if (dev->gfx3d_gpu)
         rage128_gfx3d_cpu_written(dev, 0, (uint32_t) dev->vram_size);
 }

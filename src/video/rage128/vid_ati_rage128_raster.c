@@ -73,15 +73,9 @@ rage128_raster_flush(rage128_t *dev)
        lane holds no draw past this point, so none reads a staged texel
        through an offset into the arena. */
     if (dev->tex_stage.used) {
-        r128_texcache_lock(&dev->tex_stage);
-        dev->tex_stage.n_rec_flush++;
-        dev->tex_stage.used = 0;
-        r128_texcache_reset_locked(&dev->tex_stage);
+        dev->tex_stage.used      = 0;
+        dev->tex_stage.pde_count = 0;
         dev->tex_stage.gen++;
-        dev->tex_stage.tgen++;
-        dev->tex_stage.src_lo = 0;
-        dev->tex_stage.src_hi = 0;
-        r128_texcache_unlock(&dev->tex_stage);
     }
 
     /* Write a staged Z or color buffer that lives in AGP memory back to
