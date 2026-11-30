@@ -186,7 +186,7 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. Quake III completed 1,260 frames in 19.9 guest seconds, or **63.3 FPS**, through `GeForce2 GTS/AGP` at 640×480 with sound disabled. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. Quake III completed all 1,260 frames in 899.5 guest seconds, or **1.4 FPS**, through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format and sound disabled. |
-| Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on Klamath completed 3DMark2000 with **2,361 3DMarks**, at 1024×768×16, 16-bit textures and depth, and triple buffering. |
+| Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on a 300 MHz Klamath completed 3DMark2000 with **2,361 3DMarks** at 1024×768×16. A separate 450 MHz Deschutes run completed all 20 selected tests and scored **4,034 3DMarks** at 640×480×16. Both used 16-bit textures and depth and triple buffering. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. On Deschutes with SDL3 Vulkan, Quake III 1.30 selected `GeForce2 GTS/AGP` and completed the `four` timedemo at **84.1 FPS at 640×480** (1,260 frames in 15.0 guest seconds). |
 | Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
@@ -339,7 +339,14 @@ VEG Modern Patch 1.6.1 also requests device flags `24h` through
 its DX8 renderer. The stock 1.6.1 menus omit their labels on
 71.84, and Hometown draws the sky, wires, lights, and some
 untextured geometry. The Corvette body, terrain textures, and
-HUD text are missing.
+HUD text are missing. Changing the same single device creation flag
+to hardware vertex processing restores menu labels and the race HUD.
+With the supplied `FogSupport=1` in `DRIVERS/DX8/THRASH.INI`,
+the Corvette and terrain still appear gray. A cloned guest with
+`FogSupport=0` renders the textured Corvette, road, terrain, HUD,
+and rear-view mirror. This isolates the remaining gray geometry to
+the fog setting in the diagnostic hardware vertex path.
+[VEG Modern Patch versions and renderer options](https://veg.by/en/projects/nfs3/)
 
 During Windows 98 DirectX 7.0 startup, ForceWare 66.94 uses class
 `61h` to copy an ARGB source word into a raw Y32 surface. The
