@@ -73,8 +73,16 @@ extern void gfx3d_texcache_use(gfx3d_texcache_t *cache, gfx3d_cached_t *entry);
 /* Takes an entry out; the backend frees it. */
 extern void gfx3d_texcache_remove(gfx3d_texcache_t *cache, gfx3d_cached_t *entry);
 
-/* Whether the texels or the palette changed since the entry last took them in, taking them in. Texel memory is
-   compared once per epoch, and not at all when a memory_id names the texels. */
+/* Whether a texture's texels lie in memory of the chip's own with no memory_id to name them: memory that changes
+   without a synchronize or a CPU write telling, read anew by every draw. */
+static inline int
+gfx3d_texels_unnamed(const gfx3d_texture_t *texture)
+{
+    return texture->memory && !texture->memory_id;
+}
+
+/* Whether the texels or the palette changed since the entry last took them in, taking them in. Video memory is
+   compared once per epoch, unnamed texels on every call, and named ones never. */
 extern int gfx3d_texcache_changed(gfx3d_cached_t *entry, const gfx3d_memory_t *tmem, const gfx3d_texture_t *texture,
                                   unsigned int epoch);
 

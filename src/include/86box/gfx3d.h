@@ -354,7 +354,9 @@ typedef struct gfx3d_texture_t {
     gfx3d_texel_key_t     key[GFX3D_TEXEL_KEYS];
     int                   key_nearest;
     const gfx3d_memory_t *memory;    /* texel memory; NULL: the memory drawn to */
-    uint64_t              memory_id; /* identity of the texels in external memory, for a backend that keeps copies */
+    /* identity of the texels in memory of their own, for a backend that keeps copies; 0: none, read anew by every
+       draw */
+    uint64_t memory_id;
     /* a level's texel memory in place of memory, for a chain split between memories; NULL: memory. A texture with
        one is sampled by the interpreter. */
     const gfx3d_memory_t *level_memory[GFX3D_MAX_LEVELS];
