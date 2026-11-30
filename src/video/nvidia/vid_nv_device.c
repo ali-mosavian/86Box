@@ -34,7 +34,6 @@ static void nv4_update_irq(nv_t *d);
 static int nv4_blit_color_key(const nv_graph_t *graph, uint16_t *key);
 static void nv4_fifo_reset(nv_fifo_t *fifo);
 static void nv4_fifo_service(nv_t *d);
-static uint32_t nv4_aperture_address(const nv_t *d, uint32_t address);
 static nv10_celsius_t *nv10_graph_current_celsius(nv_t *d);
 static void nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work);
@@ -74,14 +73,6 @@ nv10_graph_flush_raster(nv_t *d)
         nv10_raster_batch_flush(d->raster_batch);
         nv10_graph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
     }
-}
-
-static uint32_t
-nv10_map_address(const nv10_tile_map_t *map, uint32_t addr)
-{
-    if (!map->active)
-        return addr;
-    return map->blocks[addr / NV10_TILE_BLOCK] | (addr & (NV10_TILE_BLOCK - 1));
 }
 
 static uint32_t
@@ -273,7 +264,7 @@ nv10_cursor_draw(svga_t *svga, int displine)
     const unsigned bytes = cursor->pitch / cursor->cur_xsize;
     uint32_t *pixels = target->line[target_y];
     for (int x = start; x < end; x++) {
-        const uint32_t addr = nv4_aperture_address(d, row + (x - cursor->x) * bytes);
+        const uint32_t addr = nv_pfb_aperture_address(d, row + (x - cursor->x) * bytes);
         uint32_t *screen = &pixels[x + svga->x_add];
         if (bytes == 4) {
             const uint8_t *argb = &svga->vram[addr];
@@ -353,7 +344,7 @@ nv10_pvideo_draw(svga_t *svga, int displine)
         const unsigned sample = MIN(s, MIN(width - 1, pitch / 2 - 1));
         const uint64_t address = row + (sample & ~1u) * 2;
         if (address + 3 <= limit)
-            *pixel = nv10_pvideo_rgb(buffer, &svga->vram[nv4_aperture_address(d, address)], sample);
+            *pixel = nv10_pvideo_rgb(buffer, &svga->vram[nv_pfb_aperture_address(d, address)], sample);
     }
 }
 
@@ -409,50 +400,6 @@ nv4_ramin_address(const nv_t *d, uint32_t offset)
     return offset ^ (d->svga.vram_mask & ~15u);
 }
 
-static void
-nv4_vram_writeb(nv_t *d, uint32_t addr, uint8_t value)
-{
-    d->svga.vram[addr] = value;
-    d->svga.changedvram[addr >> 12] = d->svga.monitor->mon_changeframecount;
-}
-
-static void
-nv4_vram_writel(nv_t *d, uint32_t addr, uint32_t value)
-{
-    for (unsigned lane = 0; lane < 4; lane++)
-        nv4_vram_writeb(d, (addr + lane) & d->svga.vram_mask, value >> (lane * 8));
-}
-
-static uint32_t
-nv4_vram_readl(const nv_t *d, uint32_t addr)
-{
-    const uint8_t *bytes = &d->svga.vram[addr];
-    return bytes[0] | ((uint32_t) bytes[1] << 8) |
-           ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
-}
-
-static unsigned
-nv4_graph_local_span(const nv_t *d, uint32_t *address, unsigned length)
-{
-    if (!d->graph_map.active)
-        return length;
-    const unsigned contiguous = NV10_TILE_BLOCK - (*address & (NV10_TILE_BLOCK - 1));
-    *address = nv10_map_address(&d->graph_map, *address);
-    return MIN(length, contiguous);
-}
-
-static uint8_t
-nv4_graph_readb(const nv_t *d, uint32_t address)
-{
-    return d->svga.vram[nv10_map_address(&d->graph_map, address)];
-}
-
-static void
-nv4_graph_writeb(nv_t *d, uint32_t address, uint8_t value)
-{
-    nv4_vram_writeb(d, nv10_map_address(&d->graph_map, address), value);
-}
-
 static uint32_t
 nv4_ramin_readl(const nv_t *d, uint32_t offset)
 {
@@ -460,7 +407,7 @@ nv4_ramin_readl(const nv_t *d, uint32_t offset)
     if (d->raster_batch)
         nv10_raster_batch_flush_for_read(d->raster_batch, address, 4);
     nv10_raster_gpu_flush_read(d->raster_gpu, address, 4);
-    return nv4_vram_readl(d, address);
+    return nv_pfb_vram_readl(d, address);
 }
 
 static uint32_t
@@ -577,7 +524,7 @@ nv4_graph_write_object(nv_t *d, unsigned subchannel, unsigned field)
     const uint32_t *context = nv4_graph_object(d, subchannel);
     const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
     d->graph.context[subchannel][field] = context[field];
-    nv4_vram_writel(d, nv4_ramin_address(d, address), context[field]);
+    nv_pfb_vram_writel(d, nv4_ramin_address(d, address), context[field]);
 }
 
 static int
@@ -785,7 +732,7 @@ nv4_graph_read_dma(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t 
         if (dma->target) {
             nv4_bus_read(d, address, dest + copied, length);
         } else {
-            length = nv4_graph_local_span(d, &address, length);
+            length = nv_pfb_graph_span(d, &address, length);
             memcpy(dest + copied, d->svga.vram + address, length);
         }
         copied += length;
@@ -817,7 +764,7 @@ nv4_graph_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t comple
         if (notifier->target)
             nv4_bus_writeb(d, notifier->address[i], value);
         else
-            nv4_graph_writeb(d, notifier->address[i], value);
+            nv_pfb_graph_writeb(d, notifier->address[i], value);
     }
     nv_trace_checkpoint(d->inputs);
 }
@@ -878,9 +825,9 @@ nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
             if (length > copy->width - copied)
                 length = copy->width - copied;
             if (!input.target)
-                length = nv4_graph_local_span(d, &src, length);
+                length = nv_pfb_graph_span(d, &src, length);
             if (!output.target)
-                length = nv4_graph_local_span(d, &dst, length);
+                length = nv_pfb_graph_span(d, &dst, length);
 
             if (input.target) {
                 nv4_bus_read(d, src, buffer, length);
@@ -1292,7 +1239,7 @@ nv4_graph_copy_solid_rows(nv_t *d, uint32_t start, unsigned pitch, unsigned row_
         const uint32_t first = start + row * pitch;
         for (unsigned written = 0; written < row_bytes;) {
             uint32_t address = first + written;
-            const unsigned span = nv4_graph_local_span(d, &address, row_bytes - written);
+            const unsigned span = nv_pfb_graph_span(d, &address, row_bytes - written);
             const unsigned count = uniform ? span : MIN(span, sizeof(pattern));
             uint8_t *dest = d->svga.vram + address;
             if (uniform)
@@ -1392,7 +1339,7 @@ nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int r
             uint32_t old = 0;
             if (use_destination) {
                 for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
-                    old |= (uint32_t) nv4_graph_readb(d, addr + lane) << (lane * 8);
+                    old |= (uint32_t) nv_pfb_graph_readb(d, addr + lane) << (lane * 8);
             }
             uint32_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
             if (use_pattern) {
@@ -1401,7 +1348,7 @@ nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int r
                 value ^= (value ^ high) & pattern;
             }
             for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
-                nv4_graph_writeb(d, addr + lane, value >> (lane * 8));
+                nv_pfb_graph_writeb(d, addr + lane, value >> (lane * 8));
         }
     }
     return 1;
@@ -1589,7 +1536,7 @@ nv4_graph_read_pixel(nv_t *d, uint32_t address, unsigned bytes)
 {
     uint32_t value = 0;
     for (unsigned lane = 0; lane < bytes; lane++)
-        value |= (uint32_t) nv4_graph_readb(d, address + lane) << (lane * 8);
+        value |= (uint32_t) nv_pfb_graph_readb(d, address + lane) << (lane * 8);
     return value;
 }
 
@@ -1597,7 +1544,7 @@ static void
 nv4_graph_write_pixel(nv_t *d, uint32_t address, unsigned bytes, uint32_t value)
 {
     for (unsigned lane = 0; lane < bytes; lane++)
-        nv4_graph_writeb(d, address + lane, value >> (lane * 8));
+        nv_pfb_graph_writeb(d, address + lane, value >> (lane * 8));
 }
 
 static uint32_t
@@ -2117,13 +2064,13 @@ nv4_graph_blit(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
         if (tiled_row) {
             for (unsigned x = 0; x < bytes;) {
                 uint32_t src = in + x;
-                const unsigned length = nv4_graph_local_span(d, &src, bytes - x);
+                const unsigned length = nv_pfb_graph_span(d, &src, bytes - x);
                 memcpy(tiled_row + x, pixels + src, length);
                 x += length;
             }
             for (unsigned x = 0; x < bytes;) {
                 uint32_t dst = out + x;
-                const unsigned length = nv4_graph_local_span(d, &dst, bytes - x);
+                const unsigned length = nv_pfb_graph_span(d, &dst, bytes - x);
                 memcpy(pixels + dst, tiled_row + x, length);
                 d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
                 x += length;
@@ -2233,7 +2180,7 @@ nv10_graph_texture_upload(nv_t *d, unsigned subchannel, unsigned method, uint32_
         const uint32_t address = base + texel;
         const uint32_t color = packet >> (i * source_bytes * 8);
         for (unsigned lane = 0; lane < dest_bytes; lane++)
-            nv4_graph_writeb(d, address + lane, color >> (lane * 8));
+            nv_pfb_graph_writeb(d, address + lane, color >> (lane * 8));
     }
     return 1;
 }
@@ -2838,7 +2785,7 @@ nv10_graph_vertex_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset,
         }
         for (unsigned lane = 0; lane < length; lane++) {
             const uint32_t value = memory ? memory[lane] :
-                                   dma->target ? nv4_bus_readb(d, address + lane) : nv4_graph_readb(d, address + lane);
+                                   dma->target ? nv4_bus_readb(d, address + lane) : nv_pfb_graph_readb(d, address + lane);
             const unsigned byte = i + lane;
             result[byte >> field_shift] |= value << ((byte & (field_bytes - 1)) * 8);
         }
@@ -3890,7 +3837,7 @@ nv4_fifo_pump(nv_t *d)
                 nv10_graph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
             }
             nv10_raster_gpu_flush_read(d->raster_gpu, addr, sizeof(word));
-            word = nv4_vram_readl(d, addr);
+            word = nv_pfb_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
             const uint8_t *data = nv4_dma_system_ptr(d, addr, sizeof(word));
@@ -3938,7 +3885,7 @@ nv4_ramfc_offset(const nv_fifo_t *fifo, unsigned channel)
 static void
 nv4_ramfc_writel(nv_t *d, uint32_t offset, uint32_t value)
 {
-    nv4_vram_writel(d, nv4_ramin_address(d, offset), value);
+    nv_pfb_vram_writel(d, nv4_ramin_address(d, offset), value);
 }
 
 static void
@@ -4393,180 +4340,6 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
     return nv10_graph_saved_word(graph, addr, mask);
 }
 
-static uint32_t
-nv10_tile_status(const nv10_tile_t *tile)
-{
-    unsigned pitch = tile->pitch >> 8;
-    if (!pitch || (pitch & 1))
-        return 0;
-    unsigned shift = 0;
-    while (!(pitch & 1)) {
-        pitch >>= 1;
-        shift++;
-    }
-    if (pitch > 7)
-        return 0;
-    return (tile->base & NV10_TILE_ENABLE) | (shift << 4) | (pitch >> 1);
-}
-
-static uint32_t
-nv10_tile_read(const nv10_tile_t *tiles, unsigned offset)
-{
-    const nv10_tile_t *tile = &tiles[offset >> 4];
-    switch (offset & 15) {
-        case 0: return tile->base;
-        case 4: return tile->limit;
-        case 8: return tile->pitch;
-        default: return nv10_tile_status(tile);
-    }
-}
-
-static int
-nv10_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
-{
-    nv10_tile_t *tile = &tiles[offset >> 4];
-    uint32_t *field;
-    switch (offset & 15) {
-        case 0: field = &tile->base; value &= NV10_TILE_ENABLE | NV10_TILE_ADDRESS; break;
-        case 4: field = &tile->limit; value &= NV10_TILE_ADDRESS; break;
-        case 8: field = &tile->pitch; value &= 0xff00u; break;
-        default: return 0;
-    }
-    if (value == *field)
-        return 0;
-    *field = value;
-    return 1;
-}
-
-static void
-nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *map)
-{
-    map->active = 0;
-    // CFG0 selects the partition width and the number of column bits.
-    const unsigned config = d->fb_config[0];
-    const unsigned partition = (config >> 4) & 3;
-    const unsigned partition_bits = partition == 2 ? 0 : partition + 1;
-    const unsigned bank_shift = 2 + partition_bits + MIN((config >> 24) & 15, 9);
-    if (partition == 3 || bank_shift < 8)
-        return;
-
-    const unsigned row_bits = bank_shift - 8;
-    const uint32_t vram_mask = d->svga.vram_mask;
-    for (unsigned i = NV10_TILE_COUNT; i > 0; i--) {
-        const nv10_tile_t *tile = &tiles[i - 1];
-        const uint32_t status = nv10_tile_status(tile);
-        const uint32_t base = tile->base & NV10_TILE_ADDRESS;
-        if (!(status & NV10_TILE_ENABLE) || base > tile->limit || base > vram_mask)
-            continue;
-        if (!map->active) {
-            for (uint32_t addr = 0; addr <= vram_mask; addr += NV10_TILE_BLOCK)
-                map->blocks[addr / NV10_TILE_BLOCK] = addr;
-            map->active = 1;
-        }
-
-        const uint32_t limit = MIN(tile->limit | 0x3fff, vram_mask);
-        const unsigned pitch_shift = ((status >> 4) & 7) + 8;
-        // NV10 arranges each bank as 256-byte rows and swaps adjacent
-        // banks on alternating groups of rows.
-        for (uint32_t addr = base; addr <= limit; addr += NV10_TILE_BLOCK) {
-            const uint32_t offset = addr - base;
-            const uint32_t row = (offset / tile->pitch) >> row_bits;
-            const uint32_t column = (offset % tile->pitch) >> 8;
-            const uint32_t bank = (row * (tile->pitch >> 8) + column) ^ (row & 1);
-            const uint32_t bank_row = (offset >> pitch_shift) & ((1u << row_bits) - 1);
-            map->blocks[addr / NV10_TILE_BLOCK] = (base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask;
-        }
-    }
-}
-
-static uint32_t
-nv4_aperture_address(const nv_t *d, uint32_t address)
-{
-    return nv10_map_address(&d->fb_map, address & d->svga.vram_mask);
-}
-
-static void
-nv10_update_fb_map(nv_t *d)
-{
-    const int was_active = d->fb_map.active;
-    nv10_update_tile_map(d, d->fb_tile, &d->fb_map);
-    if (was_active != d->fb_map.active)
-        svga_recalctimings(&d->svga);
-    if (was_active || d->fb_map.active)
-        d->svga.fullchange = d->svga.monitor->mon_changeframecount;
-}
-
-static void
-nv10_update_graph_map(nv_t *d)
-{
-    nv10_raster_gpu_reset(d->raster_gpu);
-    nv10_tile_map_t *map = &d->graph_map;
-    nv10_update_tile_map(d, d->graph.tile, map);
-    if (!map->active)
-        return;
-
-    // Separate raster bands can run in parallel only when no blocks alias.
-    const uint32_t size = d->svga.vram_mask + 1;
-    uint8_t *seen = calloc(size / NV10_TILE_BLOCK, 1);
-    map->aliases = 1;
-    if (!seen)
-        return;
-    map->aliases = 0;
-    for (uint32_t block = 0; block < size / NV10_TILE_BLOCK; ++block) {
-        const uint32_t mapped = map->blocks[block] / NV10_TILE_BLOCK;
-        if (seen[mapped]) {
-            map->aliases = 1;
-            break;
-        }
-        seen[mapped] = 1;
-    }
-    free(seen);
-}
-
-static uint32_t
-nv_pfb_read(const nv_t *d, uint32_t addr)
-{
-    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16)
-        return nv10_tile_read(d->fb_tile, tile_offset);
-    switch (addr) {
-        case 0x100000: return d->board->pfb_boot;
-        case 0x100200: return d->fb_config[0];
-        case 0x100204: return d->fb_config[1];
-        case 0x10020c: return d->board->chipset >= 0x10 ? d->board->vram_size : 0;
-        case NV10_PFB_REFCTRL: return d->fb_refctrl;
-        default: return 0;
-    }
-}
-
-static void
-nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16) {
-        if (nv10_tile_write(d->fb_tile, tile_offset, value))
-            nv10_update_fb_map(d);
-        return;
-    }
-    switch (addr) {
-        case 0x100200:
-            if (d->fb_config[0] != value) {
-                d->fb_config[0] = value;
-                if (d->board->chipset >= 0x10) {
-                    nv10_update_fb_map(d);
-                    nv10_update_graph_map(d);
-                }
-            }
-            break;
-        case 0x100204: d->fb_config[1] = value; break;
-        case NV10_PFB_REFCTRL:
-            if (d->board->chipset >= 0x10)
-                d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
-            break;
-        default: break;
-    }
-}
-
 static nv10_celsius_t *
 nv10_graph_current_celsius(nv_t *d)
 {
@@ -4629,7 +4402,7 @@ nv4_graph_read(nv_t *d, uint32_t addr)
         return copy->pitch[0] | (copy->pitch[1] << 16);
     const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
     if (nv10 && tile_offset < NV10_TILE_COUNT * 16)
-        return nv10_tile_read(graph->tile, tile_offset);
+        return nv10_pfb_tile_read(graph->tile, tile_offset);
     uint32_t mask;
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
@@ -4724,8 +4497,8 @@ nv4_graph_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
     if (nv10 && tile_offset < NV10_TILE_COUNT * 16) {
-        if (nv10_tile_write(graph->tile, tile_offset, value))
-            nv10_update_graph_map(d);
+        if (nv10_pfb_tile_write(graph->tile, tile_offset, value))
+            nv10_pfb_update_graph_map(d);
         return;
     }
     uint32_t mask;
@@ -5198,7 +4971,7 @@ nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
     else if (addr >= 0x1000 && addr < 0x2000)
         nv_pbus_write(d, addr, value);
     else if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
-        nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+        nv_pfb_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
     else if (addr >= 0x400000 && addr < 0x401010)
         nv4_graph_write(d, addr - 0x400000, value);
     else if (addr >= 0x2000 && addr < 0x4000)
@@ -5301,7 +5074,7 @@ nv4_vblank(svga_t *s)
 static uint32_t
 nv10_scanout_address(svga_t *s, uint32_t address)
 {
-    return nv4_aperture_address(s->priv, address);
+    return nv_pfb_aperture_address(s->priv, address);
 }
 
 static void
@@ -5344,7 +5117,7 @@ nv4_in(uint16_t port, void *priv)
         if (window == 5) {
             const uint32_t address = (d->rma_address & ~3u) + lane;
             const uint8_t value = address < NV4_APERTURE_SIZE ? nv4_read_register(d, address) :
-                                  s->vram[nv4_aperture_address(d, address - NV4_APERTURE_SIZE)];
+                                  s->vram[nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE)];
             if (d->trace_bus)
                 always_log("NV MMIO R RMA off=%08x size=1 value=%02x\n", address, value);
             return value;
@@ -5390,7 +5163,7 @@ nv4_out(uint16_t port, uint8_t value, void *priv)
                 if (address < NV4_APERTURE_SIZE)
                     nv4_mmio_write(d, address, d->rma_data);
                 else
-                    nv4_vram_writel(d, nv4_aperture_address(d, address - NV4_APERTURE_SIZE), d->rma_data);
+                    nv_pfb_vram_writel(d, nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE), d->rma_data);
             }
         }
         return;
@@ -5464,7 +5237,7 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
         always_log("NV MMIO W BAR0 off=%08x size=1 value=%02x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, 1, value);
     if (offset >= NV4_PRAMIN_BASE && offset < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
-        nv4_vram_writeb(d, nv4_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
+        nv_pfb_vram_writeb(d, nv4_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
     }
     const uint16_t port = nv4_vga_alias(offset);
@@ -5490,7 +5263,7 @@ nv4_bar1_readb(uint32_t addr, void *priv)
 {
     nv_t *d = priv;
     const uint32_t bar_offset = addr - d->bar[1];
-    const uint32_t offset = nv4_aperture_address(d, bar_offset);
+    const uint32_t offset = nv_pfb_aperture_address(d, bar_offset);
     nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
     const uint8_t value = d->svga.vram[offset];
     if (d->trace_bus)
@@ -5504,12 +5277,12 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
 {
     nv_t *d = priv;
     const uint32_t bar_offset = addr - d->bar[1];
-    const uint32_t offset = nv4_aperture_address(d, bar_offset);
+    const uint32_t offset = nv_pfb_aperture_address(d, bar_offset);
     if (d->trace_bus)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 1, bar_offset, 1, value);
     nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
-    nv4_vram_writeb(d, offset, value);
+    nv_pfb_vram_writeb(d, offset, value);
     if (d->raster_gpu_defer)
         nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
 }

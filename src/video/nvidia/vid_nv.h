@@ -198,4 +198,18 @@ typedef struct {
     uint32_t color_end, depth_end;
 } nv_triangle_bounds_t;
 
+/* vid_nv_pfb.c */
+void     nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value);
+void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t nv_pfb_vram_readl(const nv_t *d, uint32_t addr);
+unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
+uint8_t  nv_pfb_graph_readb(const nv_t *d, uint32_t address);
+void     nv_pfb_graph_writeb(nv_t *d, uint32_t address, uint8_t value);
+uint32_t nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset);
+int      nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value);
+uint32_t nv_pfb_aperture_address(const nv_t *d, uint32_t address);
+void     nv10_pfb_update_graph_map(nv_t *d);
+uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
+void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
+
 #endif
