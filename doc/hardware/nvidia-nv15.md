@@ -329,6 +329,18 @@ multithreaded). On the same emulator build, the unmodified DX8
 renderer still omits its menu labels.
 [Envytools IFC methods and formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
 
+During Windows 98 DirectX 7.0 startup, ForceWare 66.94 uses class
+`61h` to copy an ARGB source word into a raw Y32 surface. The
+setup capture ends at channel 1, subchannel 7, method `0400h`
+with operation 3, source format `0Dh` and PGRAPH surface format
+`DDh`. Before this path was implemented, Windows Setup stayed at
+Updating System Settings. Celsius now shares the raw Y32 copy
+validation with class `65h`, and the same guest image proceeds to
+the taskbar. The firmware regression checks that all four bytes
+of a source word reach VRAM and leave the next pixel intact.
+[Envytools IFC format validation](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_ifc.cc)
+· [Envytools 2D surface formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ctxobj.xml)
+
 The Win98 71.84 3DMark2000 application exits before the first scene.
 A separate Direct3D 7 probe on the same machine and driver successfully
 enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
