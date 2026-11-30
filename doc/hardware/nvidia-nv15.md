@@ -516,6 +516,15 @@ field was zero and the draw tried to validate a four-byte surface
 against the two-byte pitch. The draw now derives the depth precision
 from the restored color format. `--celsius-depth16` sets the MMIO
 surface registers directly and checks the guest-visible depth write.
+Once the depth validation passed, the same packed draw reached the
+rasterizer with blending enabled and an invalid equation of zero.
+The ForceWare context restore includes `BUNDLE_BLEND` at BAR0+
+`400E80h` and its color at `400E84h`. The driver was reading and
+restoring zero because these registers had no emulated state.
+The Celsius methods, MMIO registers, and renderer now share the
+hardware blend word. The array regression reads the enabled additive
+word set by methods, restores opposite blend factors through MMIO,
+and verifies that the restored factors produce the expected pixel.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)

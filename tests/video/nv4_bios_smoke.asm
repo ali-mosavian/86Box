@@ -4601,6 +4601,16 @@ graphics_stage:
 %define CELSIUS_COLOR 0x07e0
 %endif
 %ifdef TEST_CELSIUS_ARRAY
+    ; Save the additive blend state and restore the opposite factors via MMIO.
+    mov dword [fs:esi+0x824304], 1
+    mov dword [fs:esi+0x824344], 0
+    mov dword [fs:esi+0x824348], 1
+    mov dword [fs:esi+0x824350], 0x8006
+    cmp dword [fs:esi+0x400e80], 0x10a
+    jne fail
+    mov dword [fs:esi+0x400e80], 0x1a
+    cmp dword [fs:esi+0x400e80], 0x1a
+    jne fail
 %ifdef TEST_CELSIUS_PAGED_ARRAY
     mov dword [fs:esi+0x7119a0], 0x1236
     mov dword [fs:esi+0x7119a4], 0x82001464

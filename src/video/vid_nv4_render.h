@@ -49,6 +49,7 @@ typedef struct {
 } nv10_celsius_texture_t;
 
 enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5 };
+enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3 };
 
 typedef struct {
     uint32_t projection[16], viewport_translate[4], tl_mode;
@@ -62,7 +63,7 @@ typedef struct {
     uint32_t alpha_enable, alpha_func, alpha_ref;
     uint32_t depth_enable, depth_func, depth_write;
     uint32_t cull_enable, cull_face, front_face;
-    uint32_t blend_enable, blend_src, blend_dst, blend_color, blend_equation, dither;
+    uint32_t blend, blend_color, dither;
     uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
     uint32_t depth_range[2], raster_enables;
     uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, point_size, specular;
