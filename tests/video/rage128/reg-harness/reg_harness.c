@@ -31983,8 +31983,10 @@ static void
 vectors_tex_ai88(rage128_t *dev)
 {
     static const uint16_t texels[] = { 0x80c4u, 0x3f11u };
+    lane_mark_t           all;
 
     x64l_context(dev);
+    all = lane_mark(dev);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (13u << 16) | (1u << 7));
     for (int aen = 1; aen >= 0; aen--) {
         wr(dev, RAGE128_SCALE_3D_CNTL, aen ? 1u << 30 : 0u);
@@ -32006,6 +32008,8 @@ vectors_tex_ai88(rage128_t *dev)
                     px, want);
         }
     }
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("3d: the gfx3d lane drew every datatype 13 draw", !raster_drew(dev, all));
     wr(dev, RAGE128_SCALE_3D_CNTL, 0u);
 }
 
@@ -32314,6 +32318,21 @@ alpha_blended(uint32_t src, uint32_t dst)
     return out;
 }
 
+/* alpha_blended as the gfx3d lane rounds it: each weighed term on its own (gfx3d's mul8), the sum clamped. */
+static uint32_t
+alpha_blended_terms(uint32_t src, uint32_t dst)
+{
+    uint32_t a = src >> 24, out = 0;
+
+    for (int shift = 0; shift < 32; shift += 8) {
+        uint32_t sc = (src >> shift) & 255, dc = (dst >> shift) & 255;
+        uint32_t c = (sc * a + 127) / 255 + (dc * (255 - a) + 127) / 255;
+
+        out |= ((c > 255) ? 255 : c) << shift;
+    }
+    return out;
+}
+
 static void
 alpha_fill(rage128_t *dev, uint32_t dt, uint32_t s3tc, uint32_t raw)
 {
@@ -32367,8 +32386,10 @@ vectors_texture_alpha(rage128_t *dev)
     int jv = rage128_jit_verify_mode(dev);
     int gv = harness_gpu_verify_stats(dev, &gs0, &gb0);
     char what[128];
+    lane_mark_t     all;
 
     x64l_context(dev);
+    all = lane_mark(dev);
     wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x22222222u);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
     wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x00184041u);
@@ -32412,7 +32433,10 @@ vectors_texture_alpha(rage128_t *dev)
                         wr(dev, RAGE128_TEX_CNTL_C, tex);
                         wr(dev, RAGE128_MISC_3D_STATE_CNTL,
                            mode == 1 ? (4u << 24) | 128u : (mode == 2 ? 0x00540000u : 0));
-                        uint32_t got = border_draw(dev, st, 0.25f, 0.25f, 0, &h);
+                        lane_mark_t drawn = lane_mark(dev);
+                        uint32_t    got   = border_draw(dev, st, 0.25f, 0.25f, 0, &h);
+                        if ((mode == 2) && !raster_drew(dev, drawn))
+                            expected = alpha_blended_terms(want, 0x11223344u); /* gfx3d's rules round each term */
                         snprintf(what, sizeof(what), "texture-alpha dt=%u s3tc=%u st=%d aen=%d filter=%d mode=%d",
                                  dt, s3tc, st, aen, linear, mode);
                         check32(what, got, expected);
@@ -32452,6 +32476,8 @@ vectors_texture_alpha(rage128_t *dev)
                    tests[0], tests[1], blends[0], blends[1], g_pass - pass0, g_fail - fail0);
         }
     }
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("texture-alpha: the gfx3d lane drew every draw", !raster_drew(dev, all));
     rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
     if (jv)
         printf("texture-alpha JIT: rows=%llu mismatch_rows=%llu\n",
@@ -32473,6 +32499,7 @@ run_texture_alpha(int verbose)
     harness_cfg_memory_mb = 32;
     rage128_t *dev = rage128_init(&ati_rage128_pro_device);
     vectors_texture_alpha(dev);
+    vectors_tex_ai88(dev);
     close_dev(dev);
     harness_log_quiet = quiet;
 }
@@ -35593,6 +35620,32 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
     }
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+
+    /* L15 -- datatypes the lane maps itself: 5, bytes B G R, its texel
+       (1, 1) at byte 27; and 10, opaque white whatever memory holds, which
+       a modulate leaves the vertex color */
+    for (int dt = 5; dt <= 10; dt += 5) {
+        prep_surfaces(dev);
+        memset(&dev->svga.vram[GL_TEX], 0, 64 * 4);
+        dev->svga.vram[GL_TEX + 27] = 0x10;
+        dev->svga.vram[GL_TEX + 28] = 0x20;
+        dev->svga.vram[GL_TEX + 29] = 0x30;
+        wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, ((uint32_t) dt << 16) | (1u << 7));
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+        tris = rage128_harness_gfx3d_triangles(dev);
+        gl_tri(dev, (dt == 5) ? 0xffffffffu : 0xc0804020u);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): datatype %d samples %s", threads, dt,
+                 (dt == 5) ? "B G R bytes" : "opaque white");
+        check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], (dt == 5) ? 0xff302010u : 0xc0804020u);
+        if (lane) {
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew datatype %d", threads, dt);
+            check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+        }
+    }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);

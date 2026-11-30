@@ -88,6 +88,9 @@ typedef struct rage128_gfx3d_t {
     uint32_t dirty_lo;
     uint32_t dirty_hi;
     uint64_t triangles; /* drawn, for the log at close */
+    /* the one texel of datatype 10, which the Rage 128 reads as opaque white whatever memory holds */
+    uint8_t        white[4];
+    gfx3d_memory_t white_memory;
 } rage128_gfx3d_t;
 
 /* The compare codes of the Z and alpha tests (SDK: Table 6-23, p. 6-55 /
@@ -169,7 +172,13 @@ buffer_of(uint32_t offset, uint32_t pitch, int tiled)
 static int
 texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
 {
+    static const gfx3d_format_t s3tc[4] = { GFX3D_FMT_DXT1, GFX3D_FMT_DXT1, GFX3D_FMT_DXT3, GFX3D_FMT_DXT5 };
+
+    tex->opaque = h->aone; /* TEX_MAP_AEN clear: the texels' own alpha reads FFh */
     switch (h->dt) {
+        case 0: /* S3TC by class; class 0, VQ, is read as DXT1 (r3d_texel) */
+            tex->format = s3tc[h->s3tc & 3];
+            return 1;
         case 1: /* CI4: one index a byte, in its low nibble */
             tex->format     = GFX3D_FMT_CI8;
             tex->index_mask = 0x0f;
@@ -178,13 +187,16 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
             tex->format = GFX3D_FMT_CI8;
             return 1;
         case 3:
-            tex->format = h->aone ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_ARGB1555;
+            tex->format = GFX3D_FMT_ARGB1555;
             return 1;
         case 4:
             tex->format = GFX3D_FMT_RGB565;
             return 1;
+        case 5: /* bytes B G R */
+            tex->format = GFX3D_FMT_RGB888;
+            return 1;
         case 6:
-            tex->format = h->aone ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_ARGB8888;
+            tex->format = GFX3D_FMT_ARGB8888;
             return 1;
         case 7:
             tex->format = GFX3D_FMT_RGB332;
@@ -192,19 +204,27 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
         case 8:
             tex->format = GFX3D_FMT_Y8;
             return 1;
-        case 11: /* VYUY: bytes Y0 U Y1 V */
-            tex->format = GFX3D_FMT_YUYV;
+        case 9: /* the intensity in all four channels */
+            tex->format = GFX3D_FMT_I8;
+            return 1;
+        case 11: /* VYUY: bytes Y0 U Y1 V, each texel its own pair's chroma */
+            tex->format      = GFX3D_FMT_YUYV;
+            tex->pair_chroma = 1;
             return 1;
         case 12: /* YVYU: bytes U Y0 V Y1 */
-            tex->format = GFX3D_FMT_UYVY;
+            tex->format      = GFX3D_FMT_UYVY;
+            tex->pair_chroma = 1;
+            return 1;
+        case 13: /* alpha in the high byte, intensity in the low */
+            tex->format = GFX3D_FMT_AI88;
             return 1;
         case 14:
             tex->format = GFX3D_FMT_AYUV8888;
-            return !h->aone;
+            return 1;
         case 15:
             tex->format = GFX3D_FMT_ARGB4444;
-            return !h->aone;
-        default:
+            return 1;
+        default: /* 10, which r3d_texel reads as opaque white (texture_of) */
             return 0;
     }
 }
@@ -229,8 +249,12 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     const int                 agp        = r128_card_is_agp(offset[h->top]);
 
     gfx3d_texture_reset(tex);
-    if (!texel_format_of(h, tex))
-        return 0;
+    if (!texel_format_of(h, tex)) {
+        /* datatype 10: one opaque white texel the wraps repeat */
+        tex->format = GFX3D_FMT_ARGB8888;
+        tex->memory = &g->white_memory;
+        return 1;
+    }
     tex->log2_width       = h->tsp & 0xf; /* TEX_PITCH, the largest map's width (r3d_level_dims) */
     tex->log2_height      = (h->tsp >> 8) & 0xf;
     tex->levels           = mipmapped ? (unsigned int) h->top + 1 : 1;
@@ -238,7 +262,7 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     tex->log2_tile_height = 4;
     for (unsigned int i = 0; i < tex->levels; i++) {
         const int      slot = h->top - (int) i;
-        const uint32_t row  = (1u << ((tex->log2_width > i) ? (tex->log2_width - i) : 0)) * gfx3d_bytes_per_pixel(tex->format);
+        const uint32_t row  = r3d_level_pitch_b(h->dt, 1u << ((tex->log2_width > i) ? (tex->log2_width - i) : 0));
 
         if (r128_card_is_agp(offset[slot]) != agp)
             return 0;
@@ -259,11 +283,20 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     tex->wrap_t       = wrap_of[h->clamp_t & 3];
     tex->border_color = h->border;
     /* PRIM_MIN_BLEND_FCN: 0 and 1 the largest map, 2 and 3 the nearest
-       map, 4 and 5 the two nearest blended, odd codes bilinear (SDK:
-       Table 6-4, p. 6-40 / PDF 152; r3d_tex_sample) */
-    tex->min_filter = (h->minb & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    tex->mag_filter = h->mag ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-    tex->mip_filter = !mipmapped ? GFX3D_MIP_NONE : ((h->minb >= 4) ? GFX3D_MIP_LINEAR : GFX3D_MIP_NEAREST);
+       map, 4 and 5 the two nearest blended, 3 and 5 bilinear in the maps
+       and 6 and 7 as 2 (SDK: Table 6-4, p. 6-40 / PDF 152); the largest
+       map's filter the low bit's, and without a level of detail bilinear
+       unless both filters are nearest (r3d_tex_sample) */
+    if (!(st ? rs->d.need_lod2 : rs->d.need_lod)) {
+        tex->min_filter = ((h->minb == 0) && !h->mag) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+        tex->mag_filter = tex->min_filter;
+    } else if (!mipmapped)
+        tex->min_filter = (h->minb & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    else
+        tex->min_filter = ((h->minb == 3) || (h->minb == 5)) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    if (st ? rs->d.need_lod2 : rs->d.need_lod)
+        tex->mag_filter = h->mag ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    tex->mip_filter = !mipmapped ? GFX3D_MIP_NONE : (((h->minb == 4) || (h->minb == 5)) ? GFX3D_MIP_LINEAR : GFX3D_MIP_NEAREST);
     tex->lod_bias   = rs->d.lod_bias;
     return 1;
 }
@@ -753,6 +786,9 @@ rage128_gfx3d_init(rage128_t *dev)
         return;
     g->vram.base = dev->svga.vram;
     g->vram.size = (uint32_t) dev->vram_size;
+    memset(g->white, 0xff, sizeof(g->white));
+    g->white_memory.base = g->white;
+    g->white_memory.size = sizeof(g->white);
     g->renderer  = gfx3d_renderer_create(&g->vram, GFX3D_BACKEND_SOFTWARE);
     if (!g->renderer) {
         free(g);
