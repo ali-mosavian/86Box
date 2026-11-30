@@ -29,11 +29,12 @@
  *          Points are drawn as the two triangles the Rage 128 makes of
  *          them; a stage without perspective correction takes w = 1; the
  *          cylindrical wraps move vertex coordinates as the Rage 128's
- *          setup does; and a destination the 3D engine does not draw
- *          draws nothing.
+ *          setup does; a destination the 3D engine does not draw draws
+ *          nothing; and the chroma keys compare the primary stage's
+ *          nearest texel.
  *
- *          Not covered yet, so drawn by the Rage 128's lanes: lines,
- *          chroma keys, and color or Z buffers staged from AGP memory.
+ *          Not covered yet, so drawn by the Rage 128's lanes: lines, and
+ *          color or Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -510,6 +511,31 @@ combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
     c->fog.alpha = combine(operand(GFX3D_SOURCE_COLOR, 0, 0), zero, one, zero, 0, 0);
 }
 
+/* The chroma keys, on the primary stage's nearest texel before
+   filtering, the border included (r3d_tex_level): CLR_CMP_FCN_3D 2
+   discards a texel that differs from CLR_CMP_CLR_3D under its mask, 3
+   one that matches, and 1 every texel, as 3 with a key and mask of 0;
+   TEX_CHROMA_KEY_EN discards one that matches. The keys and masks are
+   in the ARGB8888 the compare sees (r3d_ck_to_argb), which holds a CI
+   texel's index and an alpha texel's stored alpha under TEX_MAP_AEN, as
+   gfx3d's keys compare them. A discarded pixel was Z and stencil tested
+   but updates neither (rage128_texstage_run). */
+static void
+keys_of(const rage128_draw_state_t *ds, gfx3d_texture_t *tex)
+{
+    tex->key_nearest = 1;
+    if (ds->ck3d_on) {
+        tex->key[0].func = (ds->ckfn == 3) ? GFX3D_CMP_EQUAL : GFX3D_CMP_NOT_EQUAL;
+        tex->key[0].key  = ds->ck3d_clr;
+        tex->key[0].mask = ds->ck3d_msk;
+    }
+    if (ds->ckc_on) {
+        tex->key[1].func = GFX3D_CMP_EQUAL;
+        tex->key[1].key  = ds->ckc_clr;
+        tex->key[1].mask = ds->ckc_msk;
+    }
+}
+
 /* The pipeline stages of the primary and the secondary texture stage:
    with both on, the primary feeds the secondary, and the pipeline chains
    its stages from the last, so the primary is stage 1. */
@@ -551,8 +577,7 @@ supported(const rage128_raster_state_t *rs)
     if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
         return 0;
 #endif
-    return !ds->need_ck                                                   /* chroma keys */
-        && !rs->c_staged && !((ds->z_en || ds->sten_on) && rs->z_staged); /* surfaces in AGP memory */
+    return !rs->c_staged && !((ds->z_en || ds->sten_on) && rs->z_staged); /* surfaces in AGP memory */
 }
 
 /* Texture stage st divides by its W: the primary under PRIM_TEX_CNTL_C's
@@ -617,6 +642,8 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
         texture_order(ds, &p, &s);
         if ((ds->tex_en && !texture_of(g, dev, rs, 0, &st->texture[p])) || (ds->sec_en && !texture_of(g, dev, rs, 1, &st->texture[s])))
             return 0;
+        if (ds->tex_en) /* a secondary stage alone is never keyed */
+            keys_of(ds, &st->texture[p]);
         combiner_of(rs, p, s, &st->combiner);
         st->combine     = 1;
         st->perspective = stage_perspective(ds, 0) || (ds->sec_en && stage_perspective(ds, 1));
