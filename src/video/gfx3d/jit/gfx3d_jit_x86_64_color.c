@@ -41,25 +41,23 @@ x64jit_layout_of(gfx3d_format_t format, layout_t *l)
     return 1;
 }
 
-/* Each float lane of v clamped as clamp255 does: 0 when v <= 0, 255 when v >= 255, else (int) v, NaN and the
-   unrepresentable taking the conversion's INT_MIN as in C. Uses t1 and t2. */
+/* Each float lane of v clamped as clamp255 does: (int) v for 0 < v < 255, 255 from 255 up, 0 for the rest and NaN.
+   Uses t1 and t2. */
 void
 x64jit_clamp255(x64_t *a, int v, int t1, int t2)
 {
     x64_movaps(a, t1, v);
-    x64_cmpps(a, X64_CMP_LE, t1, X_ZERO); /* v <= 0, ordered */
-    x64_movaps(a, t2, X_F255);
-    x64_cmpps(a, X64_CMP_LE, t2, v); /* 255 <= v, ordered */
+    x64_cmpps(a, X64_CMP_LT, t1, X_F255); /* v < 255, ordered */
+    x64_movaps(a, t2, X_ZERO);
+    x64_cmpps(a, X64_CMP_LT, t2, v); /* 0 < v, ordered */
     x64_cvttps2dq(a, v, v);
-    x64_pop_rr(a, X64_PANDN, t1, v); /* ~(v <= 0) & int */
-    x64_movaps(a, v, t2);
-    x64_pop_rr(a, X64_PANDN, v, t1); /* ~(v >= 255) & that */
-    x64_pop_rr(a, X64_PAND, t2, X_D255);
-    x64_pop_rr(a, X64_POR, v, t2);
+    x64_pop_rr(a, X64_PAND, v, t1);
+    x64_pop_rr(a, X64_PANDN, t1, X_D255); /* 255 where not below it */
+    x64_pop_rr(a, X64_POR, v, t1);
+    x64_pop_rr(a, X64_PAND, v, t2);
 }
 
-/* eax = the ARGB8888 of clamped lanes b g r a, as attr_color builds it with 32-bit shifts: a lane holding INT_MIN
-   adds nothing, except b's, whose top bit lands in bit 31. Uses t and ecx. */
+/* eax = the ARGB8888 of clamped lanes b g r a. Uses t. */
 static void
 emit_pack_argb(x64_t *a, int v, int t)
 {
@@ -67,9 +65,6 @@ emit_pack_argb(x64_t *a, int v, int t)
     x64_pop_rr(a, X64_PACKSSDW, t, t);
     x64_pop_rr(a, X64_PACKUSWB, t, t);
     x64_movd_from_xmm(a, X64_RAX, t);
-    x64_movd_from_xmm(a, X64_RCX, v);
-    x64_alu_ri(a, X64_AND, 0, X64_RCX, (int32_t) 0x80000000u);
-    x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RCX);
 }
 
 /* eax = the iterated colour of the attribute vectors p0 (z r g b) and p1 (a sr sg sb). Uses xmm4-xmm7, ecx. */
@@ -84,21 +79,14 @@ x64jit_color(x64_t *a, int p0, int p1)
     emit_pack_argb(a, 4, 5);
 }
 
-/* eax += the specular colour of p1 (a sr sg sb) per channel, saturating, as apply_specular: a NaN or unrepresentable
-   specular channel, whose clamp gives INT_MIN, saturates. Uses xmm4-xmm7, ecx. */
+/* eax += the specular colour of p1 (a sr sg sb) per channel, saturating, as apply_specular. Uses xmm4-xmm7, ecx. */
 void
 x64jit_specular(x64_t *a, int p1)
 {
     x64_movaps(a, 4, p1);
     x64_shufps(a, 4, 4, LANES(3, 2, 1, 0)); /* sb sg sr a */
     x64jit_clamp255(a, 4, 6, 7);
-    x64_pop_rr(a, X64_PCMPEQD, 6, 6);
-    x64_sse_shift(a, 0x72, 6, 6, 31); /* INT_MIN in each lane */
-    x64_pop_rr(a, X64_PCMPEQD, 6, 4);
-    x64_movaps(a, 7, 6);
-    x64_pop_rr(a, X64_PANDN, 6, 4); /* the lanes that are not INT_MIN */
-    x64_pop_rr(a, X64_PAND, 7, X_D255);
-    x64_pop_rr(a, X64_POR, 6, 7);
+    x64_movaps(a, 6, 4);
     x64_pop_rr(a, X64_PACKSSDW, 6, 6);
     x64_pop_rr(a, X64_PACKUSWB, 6, 6);
     x64_movd_from_xmm(a, X64_RCX, 6);

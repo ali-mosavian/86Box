@@ -50,10 +50,12 @@ const uint8_t gfx3d_bayer4[4][4] = {
     { 15, 7,  13, 5  }
 };
 
+/* 0 to 255, truncated; NaN is 0. A float out of int's range or NaN must not reach the conversion, whose result C
+   leaves undefined and hosts disagree on. */
 static inline int
 clamp255(float v)
 {
-    return (v <= 0.0f) ? 0 : ((v >= 255.0f) ? 255 : (int) v);
+    return (v > 0.0f) ? ((v < 255.0f) ? (int) v : 255) : 0;
 }
 
 static inline uint32_t
@@ -259,7 +261,7 @@ sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i,
 static uint32_t
 depth16(float z)
 {
-    return (z <= 0.0f) ? 0 : ((z >= 256.0f) ? 0xffffff : (uint32_t) ((double) z * 65535.0));
+    return (z > 0.0f) ? ((z < 256.0f) ? (uint32_t) ((double) z * 65535.0) : 0xffffff) : 0;
 }
 
 static uint32_t
@@ -327,7 +329,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
 
     for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
         const uint32_t      zaddr       = gfx3d_address(&st->depth_buffer, x, y, zbytes);
-        const float         zc          = (p.z < 0.0f) ? 0.0f : ((p.z > 1.0f) ? 1.0f : p.z);
+        const float         zc          = (p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f; /* NaN is 0 */
         const uint32_t      z           = (uint32_t) ((double) zc * zmax);
         const gfx3d_attr_t *c           = st->gouraud ? &p : start;
         uint32_t            color       = attr_color(c);
@@ -417,8 +419,9 @@ gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gf
     if (!(ybot > ytop) || !isfinite(ytop) || !isfinite(ybot))
         return;
 
-    y_first = (int) ceil(ytop - c);
-    y_last  = (int) ceil(ybot - c) - 1;
+    /* in int's range before converting, as for the edges below */
+    y_first = (int) ceil(((ytop < -1e9) ? -1e9 : ((ytop > 1e9) ? 1e9 : ytop)) - c);
+    y_last  = (int) ceil(((ybot < -1e9) ? -1e9 : ((ybot > 1e9) ? 1e9 : ybot)) - c) - 1;
     if (y_first < clip_top)
         y_first = clip_top;
     if (y_last > (clip_bottom - 1))
@@ -439,6 +442,11 @@ gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gf
             xs = v[0]->x + (v[1]->x - v[0]->x) * (sy - ytop) / (ymid - ytop);
         else
             xs = v[1]->x + (v[2]->x - v[1]->x) * (sy - ymid) / (ybot - ymid);
+        /* the converted edges in int's range: C leaves converting NaN or a larger value undefined */
+        if (!isfinite(xl) || !isfinite(xs))
+            continue;
+        xl = (xl < -1e9) ? -1e9 : ((xl > 1e9) ? 1e9 : xl);
+        xs = (xs < -1e9) ? -1e9 : ((xs > 1e9) ? 1e9 : xs);
         x0 = (int) ceil(((xl < xs) ? xl : xs) - c);
         x1 = (int) ceil(((xl < xs) ? xs : xl) - c);
         if (x0 < x1)
