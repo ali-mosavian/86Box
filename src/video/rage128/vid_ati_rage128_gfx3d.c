@@ -26,9 +26,14 @@
  *          from the last, so with both stages on the primary is its
  *          stage 1. The texture lighting pass becomes its color unit.
  *
- *          Not covered yet, so drawn by the Rage 128's lanes: S3TC and the
- *          24 bpp, 8:8 and RGB8 grey texel formats, chroma keys,
- *          cylindrical wrap, stages that disagree about perspective,
+ *          Points are drawn as the two triangles the Rage 128 makes of
+ *          them; a stage without perspective correction takes w = 1; the
+ *          cylindrical wraps move vertex coordinates as the Rage 128's
+ *          setup does; and a destination the 3D engine does not draw
+ *          draws nothing.
+ *
+ *          Not covered yet, so drawn by the Rage 128's lanes: lines, S3TC
+ *          and the 24 bpp, 8:8 and RGB8 grey texel formats, chroma keys,
  *          stencil, the polygon stipple, table fog, blend functions other
  *          than the clamped add, 32-bit Z (depth in [31:8]), and color or
  *          Z buffers staged from AGP memory.
@@ -72,6 +77,7 @@ typedef struct rage128_gfx3d_t {
     rage128_raster_state_t key;
     int                    key_valid;
     int                    covered;
+    int                    drawless; /* covered, and draws nothing: a destination the 3D engine does not draw */
     gfx3d_state_t          state;
     /* color bytes drawn and not yet marked changed for the display */
     uint32_t dirty_lo;
@@ -503,16 +509,21 @@ supported(const rage128_raster_state_t *rs)
 {
     const rage128_draw_state_t *ds = &rs->d;
 
-    return ds->draw_ok
-        && !ds->need_ck                                                /* chroma keys */
-        && !ds->sec_persp_diff                                         /* stages that disagree about perspective */
-        && !(ds->wrap_s0 || ds->wrap_t0 || ds->wrap_s1 || ds->wrap_t1) /* cylindrical wrap */
-        && !ds->sten_on                                                /* stencil */
-        && !ds->stip_en                                                /* the polygon stipple */
-        && !(ds->fog_en && ds->fog_table_en)                           /* table fog */
-        && !(ds->alpha_en && ds->bfcn)                                 /* blending other than the clamped add */
-        && !(ds->z_en && ds->zshift)                                   /* 32-bit Z, depth in [31:8] */
-        && !rs->c_staged && !(ds->z_en && rs->z_staged);               /* surfaces in AGP memory */
+    return !ds->need_ck                                  /* chroma keys */
+        && !ds->sten_on                                  /* stencil */
+        && !ds->stip_en                                  /* the polygon stipple */
+        && !(ds->fog_en && ds->fog_table_en)             /* table fog */
+        && !(ds->alpha_en && ds->bfcn)                   /* blending other than the clamped add */
+        && !(ds->z_en && ds->zshift)                     /* 32-bit Z, depth in [31:8] */
+        && !rs->c_staged && !(ds->z_en && rs->z_staged); /* surfaces in AGP memory */
+}
+
+/* Texture stage st divides by its W: the primary under PRIM_TEX_CNTL_C's
+   perspective enable, the secondary under its own (sec_persp_diff). */
+static int
+stage_perspective(const rage128_draw_state_t *ds, int st)
+{
+    return st ? (ds->do_persp ^ ds->sec_persp_diff) : ds->do_persp;
 }
 
 /* The pipeline's state for a captured one; 0 when it does not cover it. */
@@ -523,6 +534,9 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     int                         p;
     int                         s;
 
+    g->drawless = !ds->draw_ok;
+    if (g->drawless)
+        return 1; /* r3d_setup draws nothing of it */
     if (!supported(rs))
         return 0;
     gfx3d_state_reset(st);
@@ -551,7 +565,7 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
             return 0;
         combiner_of(rs, p, s, &st->combiner);
         st->combine     = 1;
-        st->perspective = ds->do_persp;
+        st->perspective = stage_perspective(ds, 0) || (ds->sec_en && stage_perspective(ds, 1));
     }
 
     st->specular = ds->spec_en;
@@ -588,16 +602,19 @@ state_of(const rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t 
    SEC_SRC_SEL_ST picks it, and the stage's W, rhw2 under SEC_SRC_SEL_W
    (r3d_draw_state_derive). The pipeline multiplies by w what it divides
    by w, so coordinates the Rage 128 takes as already multiplied by W
-   (SETUP_CNTL TEXTURE_ST_FORMAT set) are divided here. */
+   (SETUP_CNTL TEXTURE_ST_FORMAT set) are divided here. A stage without
+   perspective correction takes w = 1 at every vertex, so it interpolates
+   its coordinates as they are while the other stage divides. */
 static void
 coord_of(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int st, gfx3d_coord_t *c)
 {
     const int second = st && ds->sec_sel && !ds->sec_first;
+    const int persp  = stage_perspective(ds, st);
 
-    c->w = (st && ds->sel_w) ? v->rhw2 : v->rhw;
+    c->w = !persp ? 1.0f : ((st && ds->sel_w) ? v->rhw2 : v->rhw);
     c->s = second ? v->s2 : v->s;
     c->t = second ? v->t2 : v->t;
-    if (ds->do_persp && !ds->premult && (c->w != 0.0f)) {
+    if (persp && !ds->premult && (c->w != 0.0f)) {
         c->s /= c->w;
         c->t /= c->w;
     }
@@ -636,6 +653,34 @@ vertex_of(const rage128_raster_state_t *rs, const r3d_vtx_t *v, uint32_t diffuse
             coord_of(ds, v, 0, &out->attr.tex[p]);
         if (ds->sec_en)
             coord_of(ds, v, 1, &out->attr.tex[s]);
+    }
+}
+
+/* The cylindrical wraps of a triangle's coordinates, set 1's enables on
+   the primary stage and set 2's on the secondary (r3d_draw_state_derive),
+   where the vertices hold raw coordinates: one period is 1.0 on each. */
+static void
+cylinder_wrap(const rage128_draw_state_t *ds, gfx3d_vertex_t v[3])
+{
+    const int enables[2][2] = {
+        { ds->wrap_s0, ds->wrap_t0 },
+        { ds->wrap_s1, ds->wrap_t1 }
+    };
+    int p;
+    int s;
+
+    texture_order(ds, &p, &s);
+    for (int st = 0; st < 2; st++) {
+        const int i = st ? s : p;
+
+        if (!(st ? ds->sec_en : ds->tex_en))
+            continue;
+        if (enables[st][0])
+            r3d_cyl_wrap(v[0].attr.tex[i].s, v[1].attr.tex[i].s, v[2].attr.tex[i].s, 1.0f, 1.0f, 1.0f, &v[0].attr.tex[i].s,
+                         &v[1].attr.tex[i].s, &v[2].attr.tex[i].s);
+        if (enables[st][1])
+            r3d_cyl_wrap(v[0].attr.tex[i].t, v[1].attr.tex[i].t, v[2].attr.tex[i].t, 1.0f, 1.0f, 1.0f, &v[0].attr.tex[i].t,
+                         &v[1].attr.tex[i].t, &v[2].attr.tex[i].t);
     }
 }
 
@@ -739,6 +784,9 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     const r3d_vtx_t            *vv[3] = { a, b, c };
     gfx3d_vertex_t              v[3];
 
+    g->triangles++;
+    if (g->drawless)
+        return;
     for (int i = 0; i < 3; i++) {
         uint32_t diffuse = vv[i]->diffuse;
 
@@ -748,11 +796,12 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
             diffuse = vv[ds->flat_src]->diffuse;
         vertex_of(rs, vv[i], diffuse, &v[i]);
     }
+    if (ds->premult && (ds->tex_en || ds->sec_en))
+        cylinder_wrap(ds, v);
     /* the arena moves only after a flush, which synchronizes the lane */
     g->arena.base = dev->tex_stage.arena;
     g->arena.size = dev->tex_stage.cap;
     gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
-    g->triangles++;
     add_drawn(g, st, v);
     /* The raster batch is empty (rage128_raster_submit_tri drew it
        first), so the engine reads busy just while the lane holds draws. */

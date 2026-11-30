@@ -994,7 +994,20 @@ rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
         return;
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, v, NULL, NULL);
-    rage128_gfx3d_synchronize(dev); /* the gfx3d lane draws no points */
+
+    /* The gfx3d lane draws a point as the two triangles the model makes of
+       it (r3d_point_tris), after the batch. */
+    if (rage128_gfx3d_covers(dev, rs)) {
+        r3d_vtx_t q[6];
+
+        if (rb && rb->cmd_count != 0)
+            rb_flush(dev, 0); /* from the enqueue path: keep the staged levels */
+        r3d_point_tris(v, q);
+        rage128_gfx3d_tri(dev, rs, &q[0], &q[1], &q[2]);
+        rage128_gfx3d_tri(dev, rs, &q[3], &q[4], &q[5]);
+        return;
+    }
+    rage128_gfx3d_synchronize(dev);
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_point(dev, rs, 0, 0, v, rage128_jit_get_block(dev, &rs->d));
