@@ -47,6 +47,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/rage128/vid_ati_rage128_jit.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_synctel.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_census.c
+    ${R128_SRC}/video/rage128/vid_ati_rage128_gfx3d.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c
     ${R128_SRC}/mem/i2c_eeprom.c
@@ -55,8 +56,9 @@ set(R128_DEVICE_SOURCES
 )
 
 # Settings the register and replay harnesses share: host stubs in place of
-# 86Box, the harness's own version header ahead of the generated one, and
-# the device log compiled in.
+# 86Box, the harness's own version header ahead of the generated one, the
+# device log compiled in, and the triangle pipeline linked as the emulator
+# links it.
 function(r128_device_harness target)
     target_include_directories(${target} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/reg-harness/include
@@ -71,7 +73,7 @@ function(r128_device_harness target)
         target_compile_definitions(${target} PRIVATE R128_GPU_HAVE_VULKAN)
         target_include_directories(${target} PRIVATE ${R128_VULKAN_INCLUDE_DIR})
     endif()
-    target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_libraries(${target} PRIVATE gfx3d Threads::Threads ${CMAKE_DL_LIBS})
     if(NOT WIN32 AND NOT APPLE)
         target_link_libraries(${target} PRIVATE m)
     endif()

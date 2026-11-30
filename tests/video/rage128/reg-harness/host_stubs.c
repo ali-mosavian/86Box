@@ -211,6 +211,9 @@ int harness_log_quiet = 1;
    Oldest text is dropped, never the newest: the assertion always follows the
    write that produced the line. */
 char   harness_log_tail[8192];
+/* Rows the triangle pipeline's verify mode logged as compiled differently
+   from its interpreter (it logs the first few of them). */
+unsigned int harness_gfx3d_mismatches;
 size_t harness_log_tail_len;
 
 void
@@ -230,6 +233,8 @@ pclog_ex(const char *fmt, va_list ap)
     va_copy(ap2, ap);
     n = vsnprintf(line, sizeof(line), fmt, ap2);
     va_end(ap2);
+    if ((n > 0) && !strncmp(line, "gfx3d: compiled row", 19))
+        harness_gfx3d_mismatches++;
     if (n > 0) {
         size_t len = (size_t) n < sizeof(line) - 1 ? (size_t) n : sizeof(line) - 1;
 

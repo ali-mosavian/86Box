@@ -28,6 +28,7 @@ add_library(rage128 OBJECT
     vid_ati_rage128_jit.c
     vid_ati_rage128_synctel.c
     vid_ati_rage128_census.c
+    vid_ati_rage128_gfx3d.c
     vid_ati_rage128_gpu.c
     vid_ati_rage128_maxx.c
 )

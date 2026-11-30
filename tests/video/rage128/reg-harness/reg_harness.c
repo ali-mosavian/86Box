@@ -76,6 +76,8 @@ extern void  harness_log_tail_reset(void);
 extern int   harness_io_count(uint16_t port);
 extern int   harness_root_fopen_count(void);
 extern void (*harness_bm_write_hook)(uint32_t addr, uint32_t len);
+extern unsigned int harness_gfx3d_mismatches;
+extern uint64_t     rage128_harness_gfx3d_triangles(rage128_t *dev);
 
 static int g_fail;
 static int g_pass;
@@ -109,6 +111,18 @@ static void
 check_log(const char *what, const char *needle, int want)
 {
     check_true(what, (strstr(harness_log_tail, needle) != NULL) == want);
+}
+
+/* Triangles the gfx3d lane drew since its count was before. Its pixels
+   follow the triangle pipeline's rules, which differ from the raster
+   lanes' in places: it truncates depth to the buffer's bits, which the
+   raster lanes round, and it dithers no alpha. Its compiled rows are
+   checked against its interpreter by its own verify mode, which
+   R128_JIT=verify selects. */
+static uint64_t
+gfx3d_drew(rage128_t *dev, uint64_t before)
+{
+    return rage128_harness_gfx3d_triangles(dev) - before;
 }
 
 static uint32_t
@@ -8649,6 +8663,9 @@ tl_draw_tex(rage128_t *dev)
 static void
 vectors_tiled_3d(rage128_t *dev)
 {
+    uint64_t lane0 = rage128_harness_gfx3d_triangles(dev); /* the legs' lane */
+    uint32_t z25;
+
     flush_sync(dev);
 
     /* Transform anchors, hand-computed for a 256 B pitch:
@@ -8735,15 +8752,16 @@ vectors_tiled_3d(rage128_t *dev)
     tl_draw_z(dev, 0.0f, 2.0f, 0xff11aa33, 0.25f);
     tl_draw_z(dev, 0.0f, 2.0f, 0xff5566ee, 0.30f);
     flush_sync(dev);
+    z25 = gfx3d_drew(dev, lane0) ? 0x3fff : 0x4000; /* 0.25 * 65535, truncated or rounded */
     check32("3d tiled: tiled Z (2,1) cell transformed",
-            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(4, 1, 128)], 0x4000);
+            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(4, 1, 128)], z25);
     check32("3d tiled: linear Z (2,1) stays seeded",
             *(uint16_t *) &dev->svga.vram[HZ_Z + 128 + 4], 0x8000);
     /* The x half of the Z transform: column 1 (x=40 -> byte 80), on row 0
        where the leg's triangle still spans the full width. No linear twin
        here -- byte 80 is inside row 1's own tiled column-0 range. */
     check32("3d tiled: tiled Z (40,0) crosses the tile column",
-            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(80, 0, 128)], 0x4000);
+            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(80, 0, 128)], z25);
     check32("3d tiled: Z test reads the tiled cell",
             *(uint32_t *) &dev->svga.vram[HZ_A + (1 * 64 + 2) * 4], 0xff11aa33);
 
@@ -8819,7 +8837,10 @@ vectors_tiled_3d(rage128_t *dev)
         uint64_t vr, vt, vs, vm;
 
         rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
-        check_true("gpu: verify compared tiled rows", vt > 0);
+        if (gfx3d_drew(dev, lane0))
+            printf("SKIP gpu: verify compared tiled rows (the gfx3d lane drew the tiled targets)\n");
+        else
+            check_true("gpu: verify compared tiled rows", vt > 0);
         check_true("gpu: verify rows all match", vm == 0);
     }
 }
@@ -17773,8 +17794,12 @@ run_cpu_walk_hold(void)
 {
     rage128_t *dev;
 
+    /* the raster lanes' batch, which the gfx3d lane would take the
+       untextured triangles from */
+    setenv("R128_GFX3D", "0", 1);
     harness_cfg_render_threads = 2;
     dev                        = rage128_init(&ati_rage128_pro_device);
+    unsetenv("R128_GFX3D");
     vectors_cpu_walk_hold(dev);
     close_dev(dev);
     harness_cfg_render_threads = 1;
@@ -32406,6 +32431,7 @@ vectors_dither_init(rage128_t *dev)
     };
     uint64_t jr0, jr1, jt, js, jm0, jm1;
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
+    uint64_t lane0 = rage128_harness_gfx3d_triangles(dev);
     int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
@@ -32452,7 +32478,8 @@ vectors_dither_init(rage128_t *dev)
     if (jv) {
         printf("dither-init JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        check_true("dither-init legs reach compiled rows", jr1 > jr0);
+        if (gfx3d_drew(dev, lane0) < sizeof(legs) / sizeof(legs[0]))
+            check_true("dither-init legs reach compiled rows", jr1 > jr0);
         check_true("dither-init JIT matches", jm1 == jm0);
     }
     if (harness_gpu_verify_stats(dev, &gs1, &gb1)) {
@@ -32709,13 +32736,15 @@ run_sec_only(int verbose)
    added before the cut, and the 1555 alpha bit is not dithered. Pixel
    (0, 0) has threshold 0 and pixel (3, 0) threshold 10, the first and
    last entries of row 0 of the standard matrix (the dither-init unit
-   uses the same pair). A PLANE_3D_MASK_C below 0xffff keeps the
+   uses the same pair). The raster lanes dither the 4444 alpha too, the
+   gfx3d lane only the colors. A PLANE_3D_MASK_C below 0xffff keeps the
    masked-off bits of the old cell. The expected cells are built from
    those field widths here, not copied from the renderer. Under
-   R128_JIT=verify and R128_GPU=verify every leg must reach the compiled
-   rows and the GPU segments and match the interpreter. */
+   R128_JIT=verify and R128_GPU=verify every leg the raster lanes draw
+   must reach the compiled rows and the GPU segments and match the
+   interpreter. */
 static uint32_t
-dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay)
+dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay, int alpha_dither)
 {
     uint32_t ch[4] = { argb >> 24, (argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff };
     uint32_t add   = dt == 15 ? bay : bay >> 1;
@@ -32723,7 +32752,8 @@ dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay)
     uint32_t cell  = dt == 15 ? 0 : (ch[0] >> 7) << 15;
 
     for (int c = dt == 15 ? 0 : 1; c < 4; c++) {
-        uint32_t v = ch[c] + add > 255 ? 255 : ch[c] + add;
+        uint32_t a = (c || alpha_dither) ? add : 0;
+        uint32_t v = ch[c] + a > 255 ? 255 : ch[c] + a;
 
         cell |= (v >> (8 - bits)) << ((3 - c) * bits);
     }
@@ -32776,6 +32806,8 @@ vectors_dst_1555_4444(rage128_t *dev)
     };
     uint64_t jr0, jr1, jt, js, jm0, jm1;
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
+    uint64_t lane0  = rage128_harness_gfx3d_triangles(dev);
+    unsigned raster = 0; /* legs the raster lanes drew */
     int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
@@ -32784,13 +32816,17 @@ vectors_dst_1555_4444(rage128_t *dev)
     rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
     for (unsigned l = 0; l < sizeof(legs) / sizeof(legs[0]); l++) {
         static const uint32_t px[2] = { 0, 3 }, bay[2] = { 0, 10 };
+        uint64_t              leg0 = rage128_harness_gfx3d_triangles(dev);
+        int                   lane;
 
         wr(dev, 0x16c4, legs[l].dt);
         wr(dev, RAGE128_MISC_3D_STATE_CNTL, legs[l].misc);
         wr(dev, RAGE128_PLANE_3D_MASK_C, legs[l].pmask);
         dfmt_draw(dev, legs[l].tex, legs[l].argb);
+        lane = gfx3d_drew(dev, leg0) != 0;
+        raster += !lane;
         for (int k = 0; k < 2; k++) {
-            uint32_t want = dfmt_cell(legs[l].dt, legs[l].argb, legs[l].dith ? bay[k] : 0);
+            uint32_t want = dfmt_cell(legs[l].dt, legs[l].argb, legs[l].dith ? bay[k] : 0, !lane);
 
             want = (want & legs[l].pmask) | (0x1234 & ~legs[l].pmask & 0xffff);
             printf("dst-1555-4444 %s: (%u,0)=%04x want %04x\n", legs[l].name, px[k],
@@ -32800,7 +32836,9 @@ vectors_dst_1555_4444(rage128_t *dev)
         }
     }
     check_true("dst-1555-4444: threshold 10 moves the dithered 1555 cell",
-               dfmt_cell(3, 0x87878787u, 10) != dfmt_cell(3, 0x87878787u, 0));
+               dfmt_cell(3, 0x87878787u, 10, 1) != dfmt_cell(3, 0x87878787u, 0, 1));
+    printf("dst-1555-4444: legs drawn by the gfx3d lane=%llu, by the raster lanes=%u\n",
+           (unsigned long long) gfx3d_drew(dev, lane0), raster);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
@@ -32809,7 +32847,8 @@ vectors_dst_1555_4444(rage128_t *dev)
     if (jv) {
         printf("dst-1555-4444 JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        check_true("dst-1555-4444 legs reach compiled rows", jr1 > jr0);
+        if (raster)
+            check_true("dst-1555-4444 legs reach compiled rows", jr1 > jr0);
         check_true("dst-1555-4444 JIT matches", jm1 == jm0);
     }
     if (harness_gpu_verify_stats(dev, &gs1, &gb1)) {
@@ -33283,8 +33322,10 @@ run_inline_pace(void)
     /* Verify mode forces a serial raster; the interpreter run owns the
        two-worker enqueue and self-aliasing inline checks. */
     rage128_raster_close(dev);
+    rage128_gfx3d_close(dev);
     dev->render_threads = 2;
     rage128_raster_init(dev);
+    rage128_gfx3d_init(dev);
     if (jitmode && !strcmp(jitmode, "verify")) {
         printf("SKIP pace: two-worker rows (JIT verify forces serial)\n");
     } else {
@@ -35006,6 +35047,209 @@ run_gpu_cap_wake(void)
 #undef CS_LEN
 #undef CS_A
 
+/* ------------------------------------------------------------------ */
+/* The gfx3d lane draws the untextured triangles it covers, in order   */
+/* with the raster lanes, and marks the rows it draws changed for the  */
+/* display. A raster-lane triangle here is one blended with            */
+/* ALPHA_COMB_FCN 1, the add without clamp, which the lane does not    */
+/* cover; with ONE and ZERO factors it draws its source color as is.   */
+/* ------------------------------------------------------------------ */
+#define GL_COLOR     0x00300000u /* 64-pixel ARGB8888 color surface */
+#define GL_PIX       (GL_COLOR + (2 * 64 + 2) * 4)
+#define GL_Z_PIX     (0x00340000u + (2 * 64 + 2) * 2)
+#define GL_GREEN     0xff00ff00u
+#define GL_RED       0xffff0000u
+#define GL_TEX_CNTL  0x00000727u /* type-0 headers: TEX_CNTL_C */
+#define GL_MISC      0x00000728u /* MISC_3D_STATE_CNTL_REG */
+#define GL_UNCLAMPED 0x00011000u /* ALPHA_COMB_FCN 1, SRC ONE, DST ZERO */
+
+/* One triangle, on the gfx3d lane or on the raster lanes, with Z off. */
+static int
+gl_add_tri(uint32_t *ring, int n, int gfx3d, uint32_t argb)
+{
+    ring[n++] = GL_TEX_CNTL;
+    ring[n++] = gfx3d ? 0 : (1u << 9); /* ALPHA_EN */
+    ring[n++] = GL_MISC;
+    ring[n++] = gfx3d ? 0 : GL_UNCLAMPED;
+    return ring_add_tri(ring, n, argb);
+}
+
+/* Run n ring dwords from the start of the ring and drain the engine. */
+static void
+gl_run(rage128_t *dev, int n)
+{
+    wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
+    wr(dev, RAGE128_PM4_BUFFER_OFFSET, RING_CARD_ADDR);
+    wr(dev, RAGE128_PM4_BUFFER_DL_RPTR, 0);
+    wr(dev, RAGE128_PM4_BUFFER_DL_WPTR, 0);
+    wr(dev, RAGE128_PM4_BUFFER_CNTL, 0x8000000a);
+    wr(dev, RAGE128_PM4_BUFFER_DL_WPTR, (uint32_t) n);
+    drain_sync(dev);
+}
+
+static void
+vectors_gfx3d_lane(rage128_t *dev, int threads)
+{
+    int       lane = dev->gpu_mode_cfg == R128_GPU_OFF; /* the GPU lane takes these draws when on */
+    uint32_t *tbl;
+    uint32_t *ring;
+    char      name[96];
+    uint64_t  tris;
+    int       n;
+
+    harness_ram_alloc();
+    tbl                  = (uint32_t *) (ram + GART_TABLE_PHYS);
+    ring                 = (uint32_t *) (ram + RING_PHYS);
+    harness_sysmem_stray = 0;
+    memset(ram + GART_TABLE_PHYS, 0, 0x2000);
+    tbl[RING_CARD_ADDR >> 12] = RING_PHYS;
+    pci_wr8(0x04, 0x07);
+    wr(dev, RAGE128_BUS_CNTL, rd(dev, RAGE128_BUS_CNTL) & ~RAGE128_BUS_CNTL_BUS_MASTER_DIS);
+    gart_table_on(dev, GART_TABLE_PHYS);
+    wr(dev, RAGE128_AGP_BASE, 0);
+
+    /* the context of vectors_cce_ring */
+    wr(dev, 0x16e8, 0x1fff1fff);
+    wr(dev, 0x16ec, 0x00000000);
+    wr(dev, 0x16f0, 0x1fff1fff);
+    wr(dev, 0x16c0, 0x00000003);
+    wr(dev, 0x16cc, 0xffffffff);
+    wr(dev, 0x1660, 0x00000000);
+    wr(dev, 0x16c4, 0x00000006);
+    wr(dev, 0x1c94, 0x00000008);
+    wr(dev, 0x1c98, 0x00000010);
+    wr(dev, 0x1ca0, 0x00000000);
+    wr(dev, 0x1d44, 0xffffffff);
+    wr(dev, RAGE128_PM4_VC_FPU_SETUP,
+       RAGE128_FPU_BACKFACE_SOLID | RAGE128_FPU_FRONTFACE_SOLID | RAGE128_FPU_COLOR_GOURAUD);
+    wr(dev, 0x1bc4, 0x00000020);
+    wr(dev, 0x1bcc, 0x00000000);
+    wr(dev, 0x1a00, 0x00000000);
+    dev->svga.monitor->mon_changeframecount = 2;
+
+    /* L1 -- the lane draws an untextured triangle with Z, and marks the
+       rows it drew changed */
+    prep_surfaces(dev);
+    dev->svga.changedvram[GL_PIX >> 12] = 0;
+
+    tris      = rage128_harness_gfx3d_triangles(dev);
+    n         = 0;
+    ring[n++] = 0x00000720; /* DST_PITCH_OFFSET_C, Z_OFFSET_C */
+    ring[n++] = 0x01018000;
+    ring[n++] = 0x00000724;
+    ring[n++] = 0x00340000;
+    ring[n++] = GL_TEX_CNTL;
+    ring[n++] = 0x00000003; /* Z_EN | Z_WR */
+    n         = ring_add_tri(ring, n, GL_GREEN);
+    gl_run(dev, n);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): untextured triangle drawn", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): nearer depth written", threads);
+    check_true(name, *(uint16_t *) &dev->svga.vram[GL_Z_PIX] < 0x8000);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew it", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): drawn rows marked changed", threads);
+    check_true(name, dev->svga.changedvram[GL_PIX >> 12] != 0);
+
+    /* L2 -- a lane draw after a raster-lane draw lands over it */
+    prep_surfaces(dev);
+    tris = rage128_harness_gfx3d_triangles(dev);
+    n    = gl_add_tri(ring, 0, 0, GL_RED);
+    n    = gl_add_tri(ring, n, 1, GL_GREEN);
+    gl_run(dev, n);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): draws after the raster lanes", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
+
+    /* L3 -- a raster-lane draw after a lane draw lands over it */
+    prep_surfaces(dev);
+    n = gl_add_tri(ring, 0, 1, GL_GREEN);
+    n = gl_add_tri(ring, n, 0, GL_RED);
+    gl_run(dev, n);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the raster lanes draw after it", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_RED);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew one of each pair", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 2);
+    }
+
+    /* L4 -- a lane draw the pipeline cannot batch, its Z rows sharing
+       bytes with its color rows from row 8 on, still lands after the
+       raster-lane draw queued before it */
+    prep_surfaces(dev);
+    n         = gl_add_tri(ring, 0, 0, GL_RED);
+    ring[n++] = 0x00000724; /* Z_OFFSET_C */
+    ring[n++] = GL_COLOR + 8 * 64 * 4;
+    ring[n++] = 0x00000726; /* Z_STEN_CNTL_C: ALWAYS */
+    ring[n++] = 0x00000070;
+    ring[n++] = GL_TEX_CNTL;
+    ring[n++] = 0x00000003; /* Z_EN | Z_WR */
+    ring[n++] = GL_MISC;
+    ring[n++] = 0;
+    n         = ring_add_tri(ring, n, GL_GREEN);
+    ring[n++] = 0x00000724;
+    ring[n++] = 0x00340000;
+    ring[n++] = 0x00000726;
+    ring[n++] = 0x00000010;
+    gl_run(dev, n);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): an unbatched draw lands after the raster lanes", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
+    check_true("gfx3d lane: no stray bus-master access", harness_sysmem_stray == 0);
+
+    /* L5 -- the soft reset's abandon cannot drop what the lane holds: it
+       is drawn, so no pixel lands after the engine reads idle (verify
+       draws with one thread, holding nothing) */
+    if (lane && (threads > 1) && (rage128_jit_mode_asked(dev) != R128_JIT_MODE_VERIFY)) {
+        static rage128_raster_state_t rs;
+        r3d_vtx_t                     v[3];
+
+        prep_surfaces(dev);
+        memset(v, 0, sizeof(v));
+        for (int k = 0; k < 3; k++) {
+            v[k].z       = 0.25f;
+            v[k].rhw     = 1.0f;
+            v[k].diffuse = GL_GREEN;
+        }
+        v[1].x = 16.0f;
+        v[2].y = 16.0f;
+        rage128_raster_state_capture(dev, &rs);
+        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+        check32("gfx3d lane: the engine reads busy while the lane holds a draw",
+                (uint32_t) atomic_load(&dev->cce_batch_pending), 1);
+        rage128_raster_abandon(dev);
+        check32("gfx3d lane: an abandon draws what the lane held", *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
+        check32("gfx3d lane: the engine reads idle after the abandon",
+                (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
+    }
+
+    wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
+    wr(dev, RAGE128_PCI_GART_PAGE, 1);
+}
+#undef GL_COLOR
+#undef GL_PIX
+#undef GL_Z_PIX
+#undef GL_GREEN
+#undef GL_RED
+#undef GL_TEX_CNTL
+#undef GL_MISC
+#undef GL_UNCLAMPED
+
+/* Serial and with two render threads, where the lane batches. */
+static void
+run_gfx3d_lane(void)
+{
+    for (int threads = 1; threads <= 2; threads++) {
+        rage128_t *dev;
+
+        harness_cfg_render_threads = threads;
+        dev                        = rage128_init(&ati_rage128_pro_device);
+        vectors_gfx3d_lane(dev, threads);
+        close_dev(dev);
+    }
+    harness_cfg_render_threads = 1;
+}
+
 static const char *const shard_units[] = {
     "gpu-tuple-reload", "inline-pace", "agp-oracle",
     "agp-16mb", "pci-xpert128", "pci-variant", "monid-mask", "amcgpio",
@@ -35015,7 +35259,7 @@ static const char *const shard_units[] = {
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "gpu-carry", "gpu-r2d", "tex-keep",
     "tex-batch", "tex-cache-store", "gpu-stage-modes", "gpu-cap-wake", "lfb-marks",
-    "unclaimed", "vip", "vip-slave", "fp", "cap", "microcode"
+    "unclaimed", "vip", "vip-slave", "fp", "cap", "microcode", "gfx3d-lane"
 };
 static char *selected_units;
 
@@ -35772,9 +36016,16 @@ main(int argc, char **argv)
         run_gpu_cap_wake();
     if (unit_selected("lfb-marks"))
         run_lfb_marks();
+    if (unit_selected("gfx3d-lane"))
+        run_gfx3d_lane();
     if (getenv("R128_LANEGAP"))
         if (unit_selected("lanegap-expectedfail"))
             run_lanegap_expectedfail();
+
+    /* the gfx3d lane's own verify mode, which R128_JIT=verify selects:
+       no compiled row it checked drew differently from its interpreter */
+    if (getenv("R128_JIT") && !strcmp(getenv("R128_JIT"), "verify"))
+        check32("gfx3d: no compiled row differs from the interpreter", harness_gfx3d_mismatches, 0);
 
     /* every unit has run: no device file was opened in a filesystem root */
     check32("harness: files opened in a filesystem root",

@@ -70,6 +70,7 @@ Run the CMake commands at the repository root.
 |---|---|
 | `R128_JIT` | `0` selects the interpreter, `1` enables the JIT, and `verify` compares JIT rows with the interpreter. |
 | `R128_GPU` | `0` disables the GPU lane; `verify` compares accepted GPU work with the interpreter. |
+| `R128_GFX3D` | `0` turns the triangle pipeline lane off, leaving every primitive to the raster lanes. The units that test the raster lanes' own batching set it for their devices. |
 | `R128_GPU_REQUIRE` | `1` makes a failed GPU start-up check a failed row instead of skipping the `R128_GPU=verify` lane (exit code 77). Set it on hosts known to have a working GPU, where a skip would hide a start-up defect. |
 | `R128_GPU_2D` | `verify` compares the queued GPU 2D operations with the CPU path; the dedicated 2D verification runner sets it while its device initializes. |
 | `R128_GROUPS` | Selects complete device-owning units with a comma-separated list. |
