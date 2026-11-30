@@ -34,9 +34,8 @@
  *
  *          Not covered yet, so drawn by the Rage 128's lanes: lines, S3TC
  *          and the 24 bpp, 8:8 and RGB8 grey texel formats, chroma keys,
- *          stencil, the polygon stipple, table fog, blend functions other
- *          than the clamped add, 32-bit Z (depth in [31:8]), and color or
- *          Z buffers staged from AGP memory.
+ *          stencil, the polygon stipple, table fog, 32-bit Z (depth in
+ *          [31:8]), and color or Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -68,6 +67,12 @@
 #include <86box/vid_svga.h>
 #include <86box/gfx3d.h>
 #include "vid_ati_rage128.h"
+
+#ifdef REG_HARNESS
+/* Set, the lane refuses a blend that wraps, for the vectors that need a
+   draw on the raster lanes beside the lane's. */
+int rage128_harness_gfx3d_refuses_wrap;
+#endif
 
 typedef struct rage128_gfx3d_t {
     gfx3d_renderer_t *renderer;
@@ -108,7 +113,9 @@ static const gfx3d_blend_t blend_factor_of[16] = {
 static void
 blend_of(const rage128_draw_state_t *ds, gfx3d_state_t *st)
 {
-    st->blend = 1;
+    st->blend      = 1;
+    st->blend_op   = (ds->bfcn & 2) ? GFX3D_BLEND_OP_SUBTRACT : GFX3D_BLEND_OP_ADD; /* ALPHA_COMB_FCN */
+    st->blend_wrap = ds->bfcn & 1;
     if ((ds->bsrc == BLEND_BOTH_SRC_ALPHA) || (ds->bsrc == BLEND_BOTH_INV_SRC_ALPHA)) {
         const int inv = ds->bsrc == BLEND_BOTH_INV_SRC_ALPHA;
 
@@ -509,11 +516,14 @@ supported(const rage128_raster_state_t *rs)
 {
     const rage128_draw_state_t *ds = &rs->d;
 
+#ifdef REG_HARNESS
+    if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
+        return 0;
+#endif
     return !ds->need_ck                                  /* chroma keys */
         && !ds->sten_on                                  /* stencil */
         && !ds->stip_en                                  /* the polygon stipple */
         && !(ds->fog_en && ds->fog_table_en)             /* table fog */
-        && !(ds->alpha_en && ds->bfcn)                   /* blending other than the clamped add */
         && !(ds->z_en && ds->zshift)                     /* 32-bit Z, depth in [31:8] */
         && !rs->c_staged && !(ds->z_en && rs->z_staged); /* surfaces in AGP memory */
 }
@@ -543,6 +553,7 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     st->color_format     = color_format_of(ds->dst_dt);
     st->color_buffer     = buffer_of(rs->dst_offset & dev->vram_mask, rs->dst_pitch * (uint32_t) ds->bpp, ds->c_tiled);
     st->color_write_mask = (ds->bpp == 2) ? (ds->wmask & 0xffff) : ds->wmask; /* PLANE_3D_MASK_C, in pixel format */
+    st->dest_zero_extend = 1;                                                 /* a plain shift, as the texels (r3d_dst_read) */
     st->clip_left        = ds->sx0;
     st->clip_top         = ds->sy0;
     st->clip_right       = ds->sx1 + 1;

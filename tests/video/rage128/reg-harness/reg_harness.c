@@ -78,6 +78,7 @@ extern int   harness_root_fopen_count(void);
 extern void (*harness_bm_write_hook)(uint32_t addr, uint32_t len);
 extern unsigned int harness_gfx3d_mismatches;
 extern uint64_t     rage128_harness_gfx3d_triangles(rage128_t *dev);
+extern int          rage128_harness_gfx3d_refuses_wrap;
 
 static int g_fail;
 static int g_pass;
@@ -35573,6 +35574,27 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     }
     wr(dev, 0x16c4, 0x00000006);
 
+    /* L14 -- ALPHA_COMB_FCN 3, a subtraction that wraps, ONE/ONE: green
+       (ff, 0, ff, 0) less a destination of (80, 80, 80, 80) is (7f, 80, 7f,
+       80) modulo 256 */
+    prep_surfaces(dev);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000200);                /* ALPHA_EN */
+    wr(dev, RAGE128_MISC_3D_STATE_CNTL, (3u << 12) | (1u << 16) | (1u << 20)); /* ALPHA_COMB_FCN 3, ONE, ONE */
+    for (int i = 0; i < 64 * 16; i++)
+        *(uint32_t *) &dev->svga.vram[GL_COLOR + i * 4] = 0x80808080u;
+    rage128_harness_gfx3d_refuses_wrap = 0;
+    tris                               = rage128_harness_gfx3d_triangles(dev);
+    gl_tri(dev, GL_GREEN);
+    rage128_harness_gfx3d_refuses_wrap = 1;
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): a wrapping subtraction blends modulo 256", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0x7f807f80u);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the wrapping blend", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
@@ -35595,7 +35617,9 @@ run_gfx3d_lane(void)
 
         harness_cfg_render_threads = threads;
         dev                        = rage128_init(&ati_rage128_pro_device);
+        rage128_harness_gfx3d_refuses_wrap = 1; /* GL_UNCLAMPED draws on the raster lanes */
         vectors_gfx3d_lane(dev, threads);
+        rage128_harness_gfx3d_refuses_wrap = 0;
         close_dev(dev);
     }
     harness_cfg_render_threads = 1;
