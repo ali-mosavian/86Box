@@ -265,6 +265,16 @@ gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
     return (n < (x_end - x)) ? n : (x_end - x);
 }
 
+#define GFX3D_MAX_CLIP_RECTS 4
+
+/* A rectangle of pixels, right and bottom exclusive, that clips a draw: with any including rectangle a pixel is
+   drawn only inside one of them, and never inside an excluding one. */
+typedef struct gfx3d_clip_rect_t {
+    int left, top;
+    int right, bottom;
+    int exclude;
+} gfx3d_clip_rect_t;
+
 typedef struct gfx3d_texture_t {
     gfx3d_format_t       format;
     unsigned int         log2_width;
@@ -309,8 +319,10 @@ typedef struct gfx3d_state_t {
     gfx3d_buffer_t color_buffer;
     gfx3d_format_t color_format;
     uint32_t       color_write_mask;        /* in the destination format */
-    int            clip_left, clip_top;     /* inclusive */
-    int            clip_right, clip_bottom; /* exclusive */
+    int               clip_left, clip_top;     /* inclusive */
+    int               clip_right, clip_bottom; /* exclusive */
+    unsigned int      clip_rects;              /* those of clip_rect that clip */
+    gfx3d_clip_rect_t clip_rect[GFX3D_MAX_CLIP_RECTS];
 
     /* depth buffer: unsigned fixed point of depth_bits bits */
     int             depth_test;

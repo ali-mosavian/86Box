@@ -122,6 +122,7 @@ GPU_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
 GPU_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
 GPU_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
 GPU_SAME(SH_MAX_TEXTURES, GFX3D_MAX_TEXTURES);
+GPU_SAME(SH_MAX_CLIP_RECTS, GFX3D_MAX_CLIP_RECTS);
 
 typedef gfx3d_rect_t rect_t;
 
@@ -162,6 +163,8 @@ typedef struct draw_t {
     int32_t  flips[4];
     uint32_t colors[4];
     uint32_t borders[4];
+    int32_t  clip_rects[GFX3D_MAX_CLIP_RECTS][4];
+    int32_t  clip_mode[4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
@@ -1230,6 +1233,21 @@ fill_stage(const gfx3d_texture_t *tex, unsigned int i, draw_t *d)
 }
 
 static void
+fill_clip_rects(const gfx3d_state_t *st, draw_t *d)
+{
+    for (unsigned int i = 0; (i < st->clip_rects) && (i < GFX3D_MAX_CLIP_RECTS); i++) {
+        const gfx3d_clip_rect_t *r = &st->clip_rect[i];
+
+        d->clip_rects[i][0] = r->left;
+        d->clip_rects[i][1] = r->top;
+        d->clip_rects[i][2] = r->right;
+        d->clip_rects[i][3] = r->bottom;
+        d->clip_mode[0] |= 1 << i;
+        d->clip_mode[1] |= (r->exclude != 0) << i;
+    }
+}
+
+static void
 fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t *d)
 {
     gfx3d_combiner_t   combiner;
@@ -1268,6 +1286,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->units_alpha[3]   = unit_bits(&combiner.fog.alpha);
     d->colors[0]        = combiner.color0;
     d->colors[1]        = combiner.color1;
+    fill_clip_rects(st, d);
     d->specular         = st->specular;
     d->fog              = st->fog;
     d->alpha_test       = st->alpha_test;
