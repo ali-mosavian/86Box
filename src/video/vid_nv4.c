@@ -3115,6 +3115,28 @@ nv10_celsius_texture_word(nv10_celsius_texture_t *texture, unsigned word, uint32
     return (uint32_t *) ((char *) texture + registers[word].offset);
 }
 
+static uint32_t *
+nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask)
+{
+    const unsigned stage = word & 1;
+
+    *mask = 0xffffffffu;
+    switch (word >> 1) {
+        case 0: return &combiner->input_alpha[stage];
+        case 1: return &combiner->input_color[stage];
+        case 2: return &combiner->constant[stage];
+        case 3:
+            *mask = 0x0003cfff;
+            return &combiner->output_alpha[stage];
+        case 4:
+            *mask = stage ? 0x3803ffff : 0x0003ffff;
+            return &combiner->output_color[stage];
+        default:
+            *mask = stage ? 0x3f3f3fe0 : 0x3f3f3f3f;
+            return &combiner->final[stage];
+    }
+}
+
 static int
 nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -3138,16 +3160,11 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
     }
     if (method >= 0x260 && method < 0x290) {
         gfx3d_register_combiner_t *combiner = &raster->combiner;
-        const unsigned stage = (method >> 2) & 1;
+        uint32_t mask;
+        uint32_t *reg = nv10_celsius_combiner_word(combiner, (method - 0x260) >> 2, &mask);
+        *reg = data & mask;
         combiner->enabled = 1;
-        switch (method & ~4u) {
-            case 0x260: combiner->input_alpha[stage] = data; return 1;
-            case 0x268: combiner->input_color[stage] = data; return 1;
-            case 0x270: combiner->constant[stage] = data; return 1;
-            case 0x278: combiner->output_alpha[stage] = data; return 1;
-            case 0x280: combiner->output_color[stage] = data; return 1;
-            case 0x288: combiner->final[stage] = data; return 1;
-        }
+        return 1;
     }
     if (method >= 0xd00 && method < 0xd40) {
         const unsigned attr = (method - 0xd00) >> 3;
@@ -4545,6 +4562,9 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         return *context;
     if (nv10 && addr >= 0xe00 && addr < 0xe40)
         return *nv10_graph_texture_register(d, addr, &mask);
+    if (nv10 && addr >= 0xe40 && addr < 0xe70)
+        return *nv10_celsius_combiner_word(&nv10_graph_current_celsius(d)->raster.combiner,
+                                         (addr - 0xe40) >> 2, &mask);
     if (addr >= 0x640 && addr < 0x658)
         return graph->surface_offset[(addr - 0x640) >> 2];
     if (addr >= 0x658 && addr < 0x670)
@@ -4642,6 +4662,14 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
     if (nv10 && addr >= 0xe00 && addr < 0xe40) {
         uint32_t *reg = nv10_graph_texture_register(d, addr, &mask);
         *reg = value & mask;
+        return;
+    }
+    if (nv10 && addr >= 0xe40 && addr < 0xe70) {
+        gfx3d_register_combiner_t *combiner = &nv10_graph_current_celsius(d)->raster.combiner;
+        uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - 0xe40) >> 2, &mask);
+        *reg = value & mask;
+        if (*reg)
+            combiner->enabled = 1;
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {
