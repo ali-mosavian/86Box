@@ -376,8 +376,30 @@ During `SetSurfaceDesc`, NVIDIA's refresh routine compares the
 old private base with the correct new DirectDraw address and takes
 the rebuild branch for both application-owned buffers. The API returns
 success with the new address still in the DirectDraw descriptor.
-Trace the rebuild's allocation update and any later replacement of
-that state before `Blt`.
+
+DirectDraw reaches the refresh through NVIDIA's `CreateSurfaceEx`
+handler, which calls `B012BC80h` at `B012C718h` for a surface handle
+it already holds. The rebuild at `B012BB60h` passes the new
+DirectDraw address to the allocation update at `B00FEE50h`. That
+routine stores the new address record at allocation offset `70h`
+and stores it at `6Ch` only when `6Ch` is empty. The copier setup
+at `B0266A50h` takes its source from `6Ch`. One ForceWare 71.84
+run logged both fields and every driver store to `6Ch`.
+
+```text
+CreateSurface   update   6Ch = 70h = record A (00510010h)
+SetSurfaceDesc  update   6Ch = A, 70h = record B (00404008h)
+PageLock                 no store to 6Ch
+Texture2::Load  Blt      copier source = 6Ch = A -> 003Ch
+Release         commit   returns early, B00FF6C6h clears 6Ch
+```
+
+Only the commit at `B00FF850h` copies `70h` into `6Ch`. It returns
+early unless the pending byte at `4Bh` or bits 1:0 at `4Ch` are set.
+Both were clear at the copy, and the commit ran only during release.
+The page-aligned case follows the same path with `00C60000h` in
+`70h`. The branches that keep record A test only these allocation
+fields and the address from `SetSurfaceDesc`.
 A disposable guest control redirects the rows of the 8×8 probe to
 the pointer from the blit callback. Both application-owned sources
 then return `07E0h`, matching the DirectDraw-owned control. This
@@ -603,9 +625,15 @@ The retained-primary probe records the `1Ch` writer at `B00E7D77h`.
 The windowed primary starts at zero and the driver's registration
 routine assigns it slot 1. The same object carries slot 1 into the
 fullscreen move. The driver registers the two added fullscreen
-surfaces in slots 2 and 3. The registration code writes a slot
-from its software surface table. Any hardware dependency would
-have to precede the choice of which surface and slot to register.
+surfaces in slots 2 and 3. The slot is the DirectDraw surface
+handle. The `CreateSurfaceEx` handler passes field `64h` of the
+surface's `DDRAWI_DDRAWSURFACE_MORE`, the Win9x `dwSurfaceHandle`,
+to the registration call at `B012C747h`. The move at `B00E7C70h`
+clears the old group's cached primary only for handle 0. The release
+at `B00E7B70h` clears `[primary+18h]` through that cached pointer
+without checking the primary's current group. DirectDraw assigned
+handle 1 to the windowed primary, so no emulated device response
+selects this path.
 
 A disposable guest control allows an old group to clear a surface
 link only if the link still points to that group. ForceWare 71.84
@@ -807,17 +835,32 @@ sequence, then repeat performance runs with tracing disabled.
 
 | Configuration | Remaining gap |
 | --- | --- |
-| Win98 SE, ForceWare 66.94 and 71.84, stock NFS III DX5 renderer | Menu artwork is missing. The NV15 probe returns the wrong destination pixel on 71.84 when the 8×8 RGB565 source comes from `SetSurfaceDesc`. A physical GeForce2 GTS comparison remains open. |
-| Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. A standalone D3D7 flip-chain probe passes in both modes after releasing the windowed primary. Retaining it on a separate DirectDraw object reproduces the crash in the triple-buffered case. The full single-buffer run scored 4,472 with zero logged PGRAPH rejections. |
+| Win98 SE, ForceWare 66.94 and 71.84, stock NFS III DX5 renderer | Menu artwork is missing. After `SetSurfaceDesc`, the 71.84 blit source stays on the original DirectDraw allocation, and the 8×8 probe returns `003Ch`. A physical GeForce2 GTS comparison remains open. |
+| Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. A retained windowed primary keeps DirectDraw surface handle 1, and the old surface group later clears its owner link. The full single-buffer run scored 4,472 with zero logged PGRAPH rejections. |
 | XP RTM or SP1, DirectX 8.1 | This pairing still needs a matching guest image and run. |
 
-For emulator-side diagnosis, keep ForceWare 71.84 and the DirectX
-runtime fixed. Compare the released- and retained-primary probes
-and the DirectDraw- and application-owned texture probes. Trace the
-first different driver decision back to its input, then correlate
-any hardware-dependent input with PCI/AGP, BAR0 and RMA, DMA,
-interrupt, and INT 10h traces. Test one candidate hardware response
-at a time and rerun the unmodified failing and passing cases.
+Both 71.84 failures follow guest driver state transitions selected by
+DirectDraw runtime inputs, the `SetSurfaceDesc` address and the
+`CreateSurfaceEx` surface handle. The branches that select each
+failing state test driver memory, not device registers, DMA, or
+interrupt state. A physical card running the same driver and runtime
+should take the same branches.
+
+Forum reports from physical cards describe the same driver
+generation. On a Win98 GeForce2, downgrading from 71.84 to 29.42
+made NFS III Direct3D work. On a TNT2 Ultra with 71.84, 3DMark99
+and 3DMark2000 returned to the desktop without running tests. A
+Win98 GeForce FX run reports a crash to the desktop at the
+3DMark2000 default benchmark with 71.84 and a clean run with 77.72
+and 81.98. A GeForce2 Ti completed 3DMark2000 on 81.98. None of
+these reports gives the buffering mode or the menu symptom in detail.
+The Vogons quotes come from search excerpts because the site
+refused direct requests.
+[Unreal with D3D](https://www.vogons.org/viewtopic.php?t=47394)
+· [Bizarre problems with old Nvidia cards](https://www.vogons.org/viewtopic.php?t=28336)
+· [GeForce FX driver testing on an Intel 440EX](https://www.vogons.org/viewtopic.php?t=83315)
+· [Best driver for GeForce 2 GTS/PRO](https://forums.tomshardware.com/threads/best-driver-for-geforce-2-gts-pro.852078/)
+· [3DMark99/2000 results](https://www.voodooalert.de/board/forum/index.php?thread%2F21332-3dmark-99-2000-alle-grafikkarten-alle-plattformen%2F=)
 
 A matched physical-card run with the V7700 32 MiB profile and
 ForceWare 71.84 can establish whether the stock driver reproduces
