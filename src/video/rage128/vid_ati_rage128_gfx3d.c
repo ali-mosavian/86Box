@@ -24,16 +24,17 @@
  *          The texture stages' combines become units of the pipeline's
  *          combiner, primary stage first; the pipeline chains its stages
  *          from the last, so with both stages on the primary is its
- *          stage 1.
+ *          stage 1. The texture lighting pass becomes its color unit.
  *
  *          Not covered yet, so drawn by the Rage 128's lanes: S3TC and the
  *          24 bpp, 8:8 and RGB8 grey texel formats, combine functions
  *          other than disable, copy, copy input, modulate and add and
- *          operands other than plain colors, texture lighting, chroma
- *          keys, cylindrical wrap, stages that disagree about
- *          perspective, stencil, the polygon stipple, table fog, blend
- *          functions other than the clamped add, 32-bit Z (depth in
- *          [31:8]), and color or Z buffers staged from AGP memory.
+ *          operands other than plain colors (in the texture stages and
+ *          the lighting pass alike), chroma keys, cylindrical wrap,
+ *          stages that disagree about perspective, stencil, the polygon
+ *          stipple, table fog, blend functions other than the clamped
+ *          add, 32-bit Z (depth in [31:8]), and color or Z buffers staged
+ *          from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -314,13 +315,13 @@ function_of(uint32_t code, gfx3d_source_t factor, gfx3d_source_t input, gfx3d_co
     }
 }
 
-/* A texture stage's combine as a unit of the pipeline's combiner;
-   previous is the color the stage takes in (the iterated color, or the
-   primary stage's result), and first marks the primary stage. 0 for a
-   combine with an operand that is not a plain color: an inverse or an
-   alpha on every channel (r3d_tex_combine). */
+/* A combine of the Rage 128 as a unit of the pipeline's combiner: texel
+   is what the combine reads as the texture color, previous the color it
+   takes in (the iterated color, or the result before it), and first marks
+   the primary stage. 0 for a combine with an operand that is not a plain
+   color: an inverse or an alpha on every channel (r3d_tex_combine). */
 static int
-unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_unit_t *u)
+unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t texel, gfx3d_source_t previous, int first, gfx3d_unit_t *u)
 {
     gfx3d_source_t factor;
     gfx3d_source_t input;
@@ -343,7 +344,7 @@ unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_uni
             factor = previous;
             break;
         default:
-            factor = GFX3D_SOURCE_TEXEL;
+            factor = texel;
             break;
     }
     switch (cd->ifac) {
@@ -362,7 +363,7 @@ unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_uni
             break;
     }
     if (cd->comb == 0)
-        u->rgb = combine_pass(GFX3D_SOURCE_TEXEL);
+        u->rgb = combine_pass(texel);
     else if (!function_of(cd->comb, factor, input, &u->rgb))
         return 0;
 
@@ -373,7 +374,7 @@ unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_uni
     input = (cd->ifaca == 1) ? GFX3D_SOURCE_COLOR0 : ((cd->ifaca == 2) ? GFX3D_SOURCE_ITERATED : previous);
     switch (cd->comba) {
         case 0:
-            u->alpha = combine_pass(first ? GFX3D_SOURCE_TEXEL : previous);
+            u->alpha = combine_pass(first ? texel : previous);
             return 1;
         case 4:
         case 5:
@@ -381,14 +382,16 @@ unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_uni
         case 14:
             return 0;
         default:
-            return function_of(((cd->comba >= 8) && (cd->comba != 14)) ? 3 : cd->comba, GFX3D_SOURCE_TEXEL, input, &u->alpha);
+            return function_of(((cd->comba >= 8) && (cd->comba != 14)) ? 3 : cd->comba, texel, input, &u->alpha);
     }
 }
 
 /* The combiner of the texture stages on: the primary's unit, then the
    secondary's on the primary's result, as pipeline stages p and s
-   (texture_order); then the color unit takes the result, and the fog
-   unit blends it to the fog color by the fog factor. */
+   (texture_order); then the color unit takes the result, as the texture
+   lighting pass when it is on, its texel the stages' result and its
+   input the iterated color (r3d_draw_state_derive); and the fog unit
+   blends that to the fog color by the fog factor. */
 static int
 combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
 {
@@ -397,12 +400,19 @@ combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
     memset(c, 0, sizeof(*c));
     c->product = GFX3D_PRODUCT_ROUND;
     c->color0  = rs->t3d.constant_color; /* CONSTANT_COLOR_C */
-    if (ds->tex_en && !unit_of(&ds->comb[0], GFX3D_SOURCE_ITERATED, 1, &c->stage[p]))
+    if (ds->tex_en && !unit_of(&ds->comb[0], GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ITERATED, 1, &c->stage[p]))
         return 0;
-    if (ds->sec_en && !unit_of(&ds->comb[1], ds->tex_en ? GFX3D_SOURCE_NEXT_STAGE : GFX3D_SOURCE_ITERATED, 0, &c->stage[s]))
+    if (ds->sec_en
+        && !unit_of(&ds->comb[1], GFX3D_SOURCE_TEXEL, ds->tex_en ? GFX3D_SOURCE_NEXT_STAGE : GFX3D_SOURCE_ITERATED, 0,
+                    &c->stage[s]))
         return 0;
-    c->color.rgb         = combine_pass(GFX3D_SOURCE_TEXTURE);
-    c->color.alpha       = combine_pass(GFX3D_SOURCE_TEXTURE);
+    if (ds->light_on) {
+        if (!unit_of(&ds->lcomb, GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE, 0, &c->color))
+            return 0;
+    } else {
+        c->color.rgb   = combine_pass(GFX3D_SOURCE_TEXTURE);
+        c->color.alpha = combine_pass(GFX3D_SOURCE_TEXTURE);
+    }
     c->fog.rgb           = combine_pass(GFX3D_SOURCE_COLOR);
     c->fog.rgb.local     = GFX3D_SOURCE_FOG_COLOR;
     c->fog.rgb.sub_local = 1;
@@ -451,7 +461,6 @@ supported(const rage128_raster_state_t *rs)
     const rage128_draw_state_t *ds = &rs->d;
 
     return ds->draw_ok
-        && !ds->light_on                                               /* texture lighting */
         && !ds->need_ck                                                /* chroma keys */
         && !ds->sec_persp_diff                                         /* stages that disagree about perspective */
         && !(ds->wrap_s0 || ds->wrap_t0 || ds->wrap_s1 || ds->wrap_t1) /* cylindrical wrap */
