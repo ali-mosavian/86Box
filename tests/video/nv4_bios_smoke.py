@@ -195,6 +195,8 @@ def main():
     parser.add_argument("--emulator", type=Path, required=True)
     parser.add_argument("--roms", type=Path, required=True, help="86Box ROM set with the AOpen AX6BC system ROM")
     parser.add_argument("--vbios", type=Path, required=True, help="Option ROM for the selected board")
+    parser.add_argument("--replay", action="store_true",
+                        help="Record the run with NV_TRACE_RECORD, then replay it and require every digest to match")
     parser.add_argument("--video-bus-trace", action="store_true",
                         help="Check firmware, PCI/AGP (--agp-cap), DMA (--m2mf-copy), or FIFO (--nv15-flip-index) tracing")
     probes = parser.add_mutually_exclusive_group()
@@ -891,6 +893,9 @@ fdd_02_type = none
                 environment = dict(os.environ, NV15_GFX3D=args.nv15_host_gpu)
             if args.video_bus_trace:
                 environment = dict(environment or os.environ, BOX_VIDEO_TRACE="1")
+            recording = root / "recording"
+            if args.replay:
+                environment = dict(environment or os.environ, NV_TRACE_RECORD=str(recording))
             with subprocess.Popen(command, stdout=log, stderr=log, env=environment) as emulator:
                 output = ""
                 text = []
@@ -1015,7 +1020,14 @@ fdd_02_type = none
             stage = stage[:2] if stage.startswith('"') else stage[:1]
             print(text, file=sys.stderr)
             raise SystemExit(f"FAIL: {STAGES.get(stage, 'system ROM did not boot the probe')}, guest output {output!r}")
-        if args.nv15_host_gpu:
+        if args.replay:
+            replay = subprocess.run([sys.executable, str(Path(__file__).with_name("nv_trace_replay.py")),
+                                     "--emulator", str(args.emulator), "--roms", str(roms),
+                                     "--config", str(root / "86box.cfg"), "--recording", str(recording)],
+                                    capture_output=True, text=True)
+            if replay.returncode:
+                raise SystemExit(f"FAIL: the recorded run does not replay identically\n{replay.stdout}{replay.stderr}")
+        if args.nv15_host_gpu and not args.replay:
             expected = f"NV15 SDL3 draw: {args.nv15_host_gpu}"
             if expected not in log_path.read_text(errors="replace"):
                 raise SystemExit(f"FAIL: no NV15 draw reached the SDL3 {args.nv15_host_gpu} backend")

@@ -132,6 +132,7 @@ add_library(vid OBJECT
     vid_ati_mach64_idct.c
     vid_nv3.c
     vid_nv4.c
+    vid_nv_trace.c
     vid_nv4_render.cpp
     vid_nv4_sdl3.cpp
     vid_ati_rage128.c
