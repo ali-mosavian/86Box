@@ -35,6 +35,8 @@ BOARDS = {
 }
 STAGES = {
     '"X': "NV10 PFIFO exposes a valid reset DMA context with the pusher stopped",
+    '"0': "NV10 PFB refresh control",
+    '"1': "NV10 flat-panel controls through BAR0 and RMA",
     '"D': "NV10 exposes eight-bit palette data when PRAMDAC selects it",
     '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
     '"A': "NV10 PCI capability chain and AGP command readback",
@@ -141,17 +143,17 @@ STAGES = {
     "t": "GDI pattern fill selects two mono pattern colors by screen position",
     "x": "class 5F applies ROP 66 to a clipped overlapping blit",
     "j": "class 38 notifier, source and destination DMA bindings",
-    "s": "class 53 color and depth DMA bindings",
-    "z": "class 53 pitched and swizzled surface format",
+    "s": "3D surface color and depth DMA bindings",
+    "z": "3D surface pitched and swizzled format",
     "3": "class 54 texture DMA and 3D surface bindings",
     "2": "class 52 swizzled surface DMA binding",
-    "4": "class 53 clip, pitch and offset",
+    "4": "3D surface clip, pitch and offset",
     "5": "class 52 swizzled format and offset",
     "6": "class 5E pitched RGB565 rectangle",
     "7": "class 5E Y16 depth surface clear",
     "8": "SIFM DMA upload to a swizzled surface",
     "9": "class 5E raw Y32 fill",
-    "0": "class 53 driver-assisted clipping",
+    "0": "3D surface driver-assisted clipping",
     "c": "class 54 textured triangle writes RGB565 pixels",
     "K": "class 55 combines two textures into an RGB565 triangle",
     "o": "class 5F copies raw Y16 surface rows",
@@ -240,14 +242,14 @@ def main():
     probes.add_argument("--draw-solid-mesh", action="store_true", help="Continue one NV10 class 5D triangle with a TRIMESH_XY vertex")
     probes.add_argument("--graph-software", action="store_true", help="Run the PGRAPH software-method trap regression")
     probes.add_argument("--dvd-dma", action="store_true", help="Run the class 38 DMA setup regression")
-    probes.add_argument("--surface3d-dma", action="store_true", help="Run the class 53 color and depth DMA regression")
-    probes.add_argument("--surface3d-format", action="store_true", help="Run the class 53 surface format regression")
+    probes.add_argument("--surface3d-dma", action="store_true", help="Check 3D surface color and depth DMA bindings")
+    probes.add_argument("--surface3d-format", action="store_true", help="Check 3D surface format")
     probes.add_argument("--textured-dma", action="store_true", help="Run the class 54 texture DMA and surface binding regression")
     probes.add_argument("--textured-triangle", action="store_true", help="Draw one indexed class 54 triangle")
     probes.add_argument("--multitex-triangle", action="store_true", help="Draw one indexed class 55 triangle with two textures")
     probes.add_argument("--swizzled-dma", action="store_true", help="Run the class 52 swizzled surface DMA regression")
-    probes.add_argument("--surface3d-geometry", action="store_true", help="Run the class 53 clip, pitch and offset regression")
-    probes.add_argument("--surface3d-clip", action="store_true", help="Run the class 53 driver-assisted clipping regression")
+    probes.add_argument("--surface3d-geometry", action="store_true", help="Check 3D surface clip, pitch and offset")
+    probes.add_argument("--surface3d-clip", action="store_true", help="Check 3D surface driver-assisted clipping")
     probes.add_argument("--swizzled-format", action="store_true", help="Run the class 52 format and offset regression")
     probes.add_argument("--scaled-swizzled-pitch", action="store_true", help="Copy across the input pitch through native SIFM")
     probes.add_argument("--scaled-swizzled-center", action="store_true", help="Use center-origin sampling for a native RGB565 upload")
@@ -344,6 +346,7 @@ def main():
     probes.add_argument("--dac-width", action="store_true", help="Check the NV10 eight-bit DAC palette mode")
     probes.add_argument("--agp-cap", action="store_true", help="Check the NV10 PCI AGP capability")
     probes.add_argument("--pfifo-reset-ready", action="store_true", help="Check the reset DMA context with the pusher stopped")
+    probes.add_argument("--board-controls", action="store_true", help="Check NV10 PFB refresh and flat-panel controls")
     probes.add_argument("--pbus-pci-latency", action="store_true", help="Check the NV10 PBUS PCI latency timer alias")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
@@ -440,6 +443,8 @@ def main():
         parser.error("--pattern-formats requires --nv10 or --nv15")
     if args.pfifo_reset_ready and not celsius_board:
         parser.error("--pfifo-reset-ready requires --nv10 or --nv15")
+    if args.board_controls and not celsius_board:
+        parser.error("--board-controls requires --nv10 or --nv15")
     if args.pbus_pci_latency and not celsius_board:
         parser.error("--pbus-pci-latency requires --nv10 or --nv15")
     if args.bar1_aperture and not celsius_board:
@@ -706,10 +711,11 @@ def main():
                 defines.append("-DTEST_OBJECT_NOTIFY=0x7b")
             elif args.dvd_dma:
                 defines.append("-DTEST_DVD_DMA=1")
-            elif args.surface3d_dma:
-                defines.append("-DTEST_SURFACE3D_DMA=1")
-            elif args.surface3d_format:
-                defines.append("-DTEST_SURFACE3D_FORMAT=1")
+            elif args.surface3d_dma or args.surface3d_format or args.surface3d_geometry or args.surface3d_clip:
+                defines.append("-DTEST_SURFACE3D_PROBE=1")
+                for kind in ("dma", "format", "geometry", "clip"):
+                    if getattr(args, f"surface3d_{kind}"):
+                        defines.append(f"-DTEST_SURFACE3D_{kind.upper()}=1")
             elif args.textured_dma:
                 defines.append("-DTEST_TEXTURED_DMA=1")
             elif args.textured_triangle or args.multitex_triangle:
@@ -731,10 +737,6 @@ def main():
                     defines.append("-DTEST_SIFM_CENTER=1")
                 if args.scaled_swizzled_pitch:
                     defines.append("-DTEST_SIFM_OVERLAP_PITCH=1")
-            elif args.surface3d_geometry:
-                defines.append("-DTEST_SURFACE3D_GEOMETRY=1")
-            elif args.surface3d_clip:
-                defines.append("-DTEST_SURFACE3D_CLIP=1")
             elif args.surface2d_notify:
                 defines.append("-DTEST_OBJECT_NOTIFY=0x42")
             elif args.chroma_notify or args.beta4_notify:
@@ -814,6 +816,8 @@ def main():
                 defines.append("-DTEST_AGP_TRACE=1")
         elif args.pfifo_reset_ready:
             defines = ["-DTEST_PFIFO_RESET_READY=1"]
+        elif args.board_controls:
+            defines = ["-DTEST_BOARD_CONTROLS=1"]
         elif args.pbus_pci_latency:
             defines = ["-DTEST_PBUS_PCI_LATENCY=1"]
         elif args.pfb_tile_address:
@@ -993,6 +997,9 @@ fdd_02_type = none
                                  "NV DMA W addr=0000a020 size=1 value=34"))
             elif args.nv15_flip_index:
                 expected.append("NV PFIFO W ch=2 subch=2 method=0120 value=00000001")
+            elif args.vblank_irq:
+                expected.extend(("NV IRQ INTA level=1 pending=01000000",
+                                 "NV IRQ INTA level=0 pending=00000000"))
             else:
                 expected.extend(("INT10 CALL ", "INT10 RETURN ", "NV MMIO R RMA ", "NV MMIO W RMA "))
             for event in expected:
@@ -1215,9 +1222,9 @@ fdd_02_type = none
         elif args.dvd_dma:
             print("PASS: class 38 binds its notifier, two inputs and destination surface")
         elif args.surface3d_dma:
-            print("PASS: class 53 binds distinct color and depth DMA surfaces")
+            print("PASS: 3D surface binds distinct color and depth DMA objects")
         elif args.surface3d_format:
-            print("PASS: class 53 programs color format, surface mode and swizzle dimensions")
+            print("PASS: 3D surface programs color format, surface mode and swizzle dimensions")
         elif args.textured_dma:
             print("PASS: class 54 binds texture DMA objects and sets and clears its surface link")
         elif args.textured_triangle:
@@ -1239,9 +1246,11 @@ fdd_02_type = none
         elif args.swizzled_upload:
             print("PASS: class 77 copies padded PCI DMA rows into rectangular Morton order in VRAM")
         elif args.surface3d_geometry:
-            print("PASS: class 53 programs the clip and separate color and depth pitches and offsets")
+            surface_class = "93" if args.board in ("nv10", "nv15") else "53"
+            print(f"PASS: class {surface_class} programs the format, clip and separate color and depth pitches and offsets")
         elif args.surface3d_clip:
-            print("PASS: class 53 traps both driver-assisted clipping methods in order")
+            surface_class = "93" if args.board in ("nv10", "nv15") else "53"
+            print(f"PASS: class {surface_class} traps both driver-assisted clipping methods in order")
         elif args.surface2d_notify:
             print("PASS: class 42 binds its PCI notifier DMA object")
         elif args.blit_notify:
@@ -1331,7 +1340,9 @@ fdd_02_type = none
         elif args.agp_cap:
             print("PASS: NV10 advertises AGP 2.0 and shares AGP_COMMAND through PCI and PBUS")
         elif args.pfifo_reset_ready:
-            print("PASS: NV10 exposes a valid DMA context after reset and after switching to PIO")
+            print("PASS: NV10 masks FIFO timing fields and exposes a valid DMA context after reset")
+        elif args.board_controls:
+            print("PASS: NV10 retains refresh and flat-panel control fields across BAR0 and RMA")
         elif args.pbus_pci_latency:
             print("PASS: NV10 PCI config reads the latency timer written through PBUS")
         elif args.pfb_tile:

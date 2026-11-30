@@ -61,6 +61,8 @@
 #define NV4_PCRTC_ENABLE 0x01000000u
 #define NV4_PTIMER_LOW_MASK ((1u << 27) - 1)
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
+#define NV10_PFB_REFCTRL 0x100210u
+#define NV10_PFB_AUTO_REFRESH 0x80000000u
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV10_PGRAPH_TILE_BASE 0xb00u
 #define NV10_PGRAPH_CELSIUS_DMA  0xf4cu
@@ -77,6 +79,10 @@
 #define NV10_PRAMDAC_GENERAL 0x680600u
 #define NV10_PRAMDAC_RGB565 0x00001000u
 #define NV10_PRAMDAC_DAC_8BIT 0x00100000u
+#define NV10_PRAMDAC_FP_TG_CONTROL 0x680848u
+#define NV10_PRAMDAC_FP_TG_CONTROL_MASK 0x31100333u
+#define NV10_PRAMDAC_FP_DEBUG_0 0x680880u
+#define NV10_PRAMDAC_FP_DEBUG_0_MASK 0x11101191u
 #define NV10_CURSOR_OFFSET 0x60080cu
 #define NV10_CURSOR_CONFIG 0x600810u
 #define NV10_CURSOR_POSITION 0x680300u
@@ -127,6 +133,7 @@ static const nv4_board_t nv4_boards[] = {
 typedef struct {
     pc_timer_t dma_timer;
     uint32_t intr, intr_enable, ramht, ramfc, ramro;
+    uint32_t wait_retry, dma_timeslice, pio_timeslice, timeslice;
     uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
     uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
     uint32_t dma_limit, dma_tlb_pte;
@@ -258,12 +265,12 @@ typedef struct {
     uint8_t slot, irq;
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
-    uint32_t shadow_control, strap, fb_config[2];
+    uint32_t shadow_control, strap, fb_config[2], fb_refctrl;
     nv10_tile_t fb_tile[NV10_TILE_COUNT];
     nv10_tile_map_t fb_map, graph_map;
     nv10_pvideo_t pvideo;
     uint32_t pll[4];
-    uint32_t ramdac_general;
+    uint32_t ramdac_general, fp_tg_control, fp_debug_0;
     uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
     uint32_t ptimer_intr, ptimer_intr_enable;
     uint32_t pcrtc_intr, pcrtc_intr_enable;
@@ -274,6 +281,7 @@ typedef struct {
     double ptimer_fraction;
     pc_timer_t ptimer_event, graph_event;
     int trace, trace_errors, trace_bus;
+    int trace_irq_level;
     unsigned trace_reads, trace_celsius_draws;
     int trace_method_blocked;
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
@@ -618,7 +626,12 @@ nv4_pmc_intr(const nv4_t *d)
 static void
 nv4_update_irq(nv4_t *d)
 {
-    const int asserted = (d->pmc_intr_enable & 1) && nv4_pmc_intr(d);
+    const uint32_t pending = nv4_pmc_intr(d);
+    const int asserted = (d->pmc_intr_enable & 1) && pending;
+    if (d->trace_bus && d->trace_irq_level != asserted) {
+        always_log("NV IRQ INTA level=%d pending=%08x\n", asserted, pending);
+        d->trace_irq_level = asserted;
+    }
     if (asserted)
         pci_set_irq(d->slot, PCI_INTA, &d->irq);
     else
@@ -1246,7 +1259,7 @@ nv4_graph_surface_method(nv4_t *d, unsigned class_id, unsigned method, uint32_t 
 }
 
 static int
-nv4_graph_surface3d_method(nv4_t *d, unsigned method, uint32_t data)
+nv4_graph_surface3d_method(nv4_t *d, unsigned method, uint32_t data, int native)
 {
     nv4_graph_t *graph = &d->graph;
     switch (method) {
@@ -1271,16 +1284,16 @@ nv4_graph_surface3d_method(nv4_t *d, unsigned method, uint32_t data)
             graph->vertex_valid &= ~0x50000000u;
             return 1;
         case 0x308:
-            if (!(data & 0xffff) || !(data >> 16) || (data & 0xe01fe01f))
+            if (!(data & 0xffff) || !(data >> 16) || (data & (native ? 0x003f003f : 0xe01fe01f)))
                 return 0;
-            graph->surface_pitch[2] = data & 0x1ff0;
-            graph->surface_pitch[3] = (data >> 16) & 0x1ff0;
+            graph->surface_pitch[2] = data & 0xffff;
+            graph->surface_pitch[3] = data >> 16;
             graph->vertex_valid |= 4;
             graph->context_valid |= 0xc00;
             return 1;
         case 0x30c:
         case 0x310:
-            if (data & 31)
+            if (data & (native ? 63 : 31))
                 return 0;
             graph->surface_offset[method == 0x30c ? 2 : 3] = data & d->board->surface_offset_mask;
             graph->vertex_valid |= 8;
@@ -3369,7 +3382,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             return 1;
         }
         case 0x208:
-            return !(data & 0xf0) && nv4_graph_surface3d_method(d, 0x300, data);
+            return !(data & 0xf0) && nv4_graph_surface3d_method(d, 0x300, data, 0);
         case 0x20c:
             if (data & 0x003f003f)
                 return 0;
@@ -3566,6 +3579,8 @@ nv4_graph_is_software_method(const nv4_t *d, unsigned class_id, unsigned method)
     switch (class_id) {
         case 0x53:
             return method == 0x2f8 || method == 0x2fc;
+        case 0x93:
+            return d->board->chipset >= 0x10 && (method == 0x2f8 || method == 0x2fc);
         case 0x56:
         case 0x96:
             return nv4_graph_is_celsius(d, class_id) &&
@@ -3662,6 +3677,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     } else {
         const unsigned class_id = nv4_graph_object(d, subchannel)[0] & 0xff;
         const int nv10 = d->board->chipset >= 0x10;
+        const int native_surface3d = nv10 && class_id == 0x93;
+        const int surface3d = class_id == 0x53 || native_surface3d;
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
         const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
         const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
@@ -3681,7 +3698,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 return 0;
         } else if (method == 0x180 &&
                    (class_id == 0x19 || dvd || class_id == 0x39 ||
-                    class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || class_id == 0x53 ||
+                    class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || surface3d ||
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
                     blit || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
@@ -3703,9 +3720,9 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (class_id == 0x52 && method == 0x184) {
             if (!nv4_graph_bind_surface(d, 5, 0, 31, data))
                 return 0;
-        } else if (class_id == 0x53 && (method == 0x184 || method == 0x188)) {
+        } else if (surface3d && (method == 0x184 || method == 0x188)) {
             const unsigned surface = method == 0x184 ? 2 : 3;
-            if (!nv4_graph_bind_surface(d, surface, 0, 31, data))
+            if (!nv4_graph_bind_surface(d, surface, 0, native_surface3d ? 63 : 31, data))
                 return 0;
         } else if ((class_id == 0x54 || class_id == 0x55) &&
                    (method == 0x184 || method == 0x188 || method == 0x18c)) {
@@ -3763,7 +3780,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         } else if (!(class_id == 0x44 && nv4_graph_pattern_method(d, subchannel, method, data)) &&
                    !((class_id == 0x42 || class_id == 0x62) && nv4_graph_surface_method(d, class_id, method, data)) &&
                    !(class_id == 0x52 && nv4_graph_swizzled_method(d, method, data)) &&
-                   !(class_id == 0x53 && nv4_graph_surface3d_method(d, method, data)) &&
+                   !(surface3d && nv4_graph_surface3d_method(d, method, data, native_surface3d)) &&
                    !((class_id == 0x54 || class_id == 0x55) &&
                      nv4_graph_triangle_method(d, channel, subchannel, class_id, method, data)) &&
                    !(class_id == 0x4a && nv4_graph_gdi_draw(d, subchannel, method, data)) &&
@@ -4227,11 +4244,17 @@ static uint32_t
 nv4_fifo_read(nv4_t *d, uint32_t addr)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    const int nv10 = d->board->chipset >= 0x10;
     if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
         const unsigned index = nv4_fifo_cache_index(addr);
         return addr & 4 ? fifo->cache[index].data : fifo->cache[index].method;
     }
     switch (addr) {
+        case 0x2040: return fifo->wait_retry;
+        case 0x2044: return fifo->dma_timeslice;
+        case 0x2048: return fifo->pio_timeslice;
+        case 0x204c: return fifo->timeslice;
+        case 0x2080: return nv10 && (fifo->intr & NV4_PFIFO_CACHE_ERROR) ? 0x10 : 0;
         case 0x2100: return fifo->intr;
         case 0x2140: return fifo->intr_enable;
         case 0x2210: return fifo->ramht;
@@ -4271,6 +4294,7 @@ static void
 nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    const int nv10 = d->board->chipset >= 0x10;
     if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
         const unsigned index = nv4_fifo_cache_index(addr);
         // Software can replace a cached method and its data before restarting the puller.
@@ -4281,6 +4305,23 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
+        // Retain the timing fields until the emulated scheduler models the retry and slice clocks.
+        case 0x2040:
+            if (nv10)
+                fifo->wait_retry = value & 0x3ff;
+            return;
+        case 0x2044:
+            if (nv10)
+                fifo->dma_timeslice = value & 0x0101ffff;
+            return;
+        case 0x2048:
+            if (nv10)
+                fifo->pio_timeslice = value & 0x0101ffff;
+            return;
+        case 0x204c:
+            if (nv10)
+                fifo->timeslice = value & 0x3ffff;
+            return;
         case 0x2100: fifo->intr &= ~value; break;
         case 0x2140: fifo->intr_enable = value & 0x11111; break;
         case 0x2210: fifo->ramht = value & 0x030301f0; break;
@@ -4682,7 +4723,7 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x670 && addr < 0x684) {
-        graph->surface_pitch[(addr - 0x670) >> 2] = value & 0x1ff0;
+        graph->surface_pitch[(addr - 0x670) >> 2] = value & (nv10 ? 0xfff0 : 0x1ff0);
         graph->vertex_valid |= 4;
         return;
     }
@@ -4969,6 +5010,7 @@ nv4_mmio_read_value(nv4_t *d, uint32_t addr)
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
         case 0x10020c: return d->board->chipset >= 0x10 ? d->board->vram_size : 0;
+        case NV10_PFB_REFCTRL: return d->fb_refctrl;
         case 0x101000: return d->strap;
         case 0x600100: return d->pcrtc_intr;
         case 0x600140: return d->pcrtc_intr_enable;
@@ -4980,6 +5022,8 @@ nv4_mmio_read_value(nv4_t *d, uint32_t addr)
             return (line & 0x7ff) | (blank ? 0x10000 : 0);
         }
         case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
+        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
+        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
         default: return 0;
     }
 }
@@ -5140,6 +5184,10 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             }
             break;
         case 0x100204: d->fb_config[1] = value; break;
+        case NV10_PFB_REFCTRL:
+            if (d->board->chipset >= 0x10)
+                d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
+            break;
         case 0x101000: d->strap = value; break;
         case 0x600100:
             d->pcrtc_intr &= ~value;
@@ -5166,6 +5214,14 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
                 svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 svga_recalctimings(&d->svga);
             }
+            break;
+        case NV10_PRAMDAC_FP_TG_CONTROL:
+            if (d->board->chipset >= 0x10)
+                d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
+            break;
+        case NV10_PRAMDAC_FP_DEBUG_0:
+            if (d->board->chipset >= 0x10)
+                d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
             break;
         default: break;
     }
