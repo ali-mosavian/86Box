@@ -169,6 +169,7 @@ exercise three API interfaces through that installed runtime.
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, the Quake III `four` timedemo, NFS III Hometown gameplay, and **2,762 3DMarks** in 3DMark2000 1.1. The benchmark used 1024×768×16, 16-bit textures and depth, triple buffering, and Direct3D hardware T&L. It completed all 20 selected benchmark tests. |
 | Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. A logged normal boot loaded `NVMINI`, `NVCORE` and `NVDISP.DRV` and reached the desktop. DxDiag reports `4.14.10.7184` with all three acceleration flags enabled and reports success for DirectDraw and hardware Direct3D 7, 8 and 9. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. |
+| Windows 98 SE, ForceWare 71.84 | DirectX 7.0 (`4.07.00.0716`) | On a copy of the DX7.0 fixture, the first reboot after the stock installer stopped after NVMINI and NVCORE initialized. Booting Safe Mode once and then choosing the logged normal boot reached the 800×600×16 desktop. DxDiag reports `4.14.10.7184`, enabled DirectDraw, Direct3D and AGP, and successful DirectDraw, software Direct3D, and hardware Direct3D tests. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
@@ -264,6 +265,17 @@ source. With the application's buffer passed to `SetSurfaceDesc`,
 equivalent mismatch to the input pointer of the driver's CPU swizzle
 routine. Physical-card behavior for this upload remains unverified.
 
+The menus also lose their textures with the DX6 and DX7 renderers.
+Selecting the Modern Patch's DX8 renderer restores the menu artwork
+and loads Hometown. The menu and HUD text, car body, and some terrain
+are missing. The existing `nv10_win98_draw_batch.c` probe reproduces
+the 24-to-25-triangle boundary on NV15. Detonator 45.23 draws green
+pixels for both calls. ForceWare 71.84 draws the 24-triangle batch
+and returns success for the 25-triangle batch, whose sample stays
+red. The NV10 investigation found an absent SSE-gated workspace
+in the same ForceWare binary on Pentium II.
+[VEG Modern Patch](https://veg.by/en/projects/nfs3/)
+
 The Win98 71.84 3DMark2000 application exits before the first scene.
 A separate Direct3D 7 probe on the same machine and driver successfully
 enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
@@ -285,7 +297,18 @@ four pretransformed XY pairs. The X coordinates are zero, zero,
 1024 and 1024. The Y coordinates are all `FFC00000h` (NaN). The
 GART returns those words from the submitted buffer. The channel
 ends the primitive and continues with surface and flip commands.
-The guest-side origin of the Y coordinates remains unverified.
+A CPU write trace and a guest breakpoint locate the pushbuffer
+store in `NVDD32.DLL` at `B0292B10h`. The CPU copies all four
+NaN words from a stack array supplied by the driver's clear routine
+at `B026AE0Ch`. The routine enters with six occupied x87 registers
+and receives the valid rectangle `(0, 0, 1024, 768)`. Only the first
+two of its four `FILD` instructions have room to push. The status
+sets C1 and retains the invalid-operation and stack-fault flags,
+and the remaining conversions return the masked indefinite value.
+The exit also reproduces with CPU interpretation and SoftFloat
+enabled. The earlier source of the six occupied registers is under
+investigation.
+[Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
 the Vulkan path counted covered pixels in a projected triangle.
