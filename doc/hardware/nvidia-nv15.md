@@ -461,6 +461,14 @@ with software T&L reproduces the exit on the stock fixture. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
+The two full single-buffer runs report a class `96h` method
+`0E00h` rejection with data `00010000h` later in the benchmark.
+The same method and index pair complete in a standalone Direct3D 7
+hardware T&L probe. The probe creates and optimizes a vertex buffer,
+issues `DrawIndexedPrimitiveVB`, and calls `Flip`. Both default
+video-memory and explicit system-memory buffers return success in
+the 1024×768×16 triple-buffer and 640×480×16 double-buffer cases.
+The benchmark-specific difference remains under investigation.
 A physical i440BX/RIVA TNT2 system running Win98 SE
 also reports a 3DMark2000 failure with ForceWare 71.84. Comparison
 against a physical GeForce2 GTS with these settings remains open.
