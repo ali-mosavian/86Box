@@ -113,22 +113,6 @@ load_outgoing(x64_t *a)
     }
 }
 
-/* What this compiler covers; see the top of the file. */
-static int
-covered(const gfx3d_state_t *st, layout_t *layout)
-{
-    const int depth = st->depth_test || st->depth_write;
-
-    if (st->textures > GFX3D_MAX_TEXTURES)
-        return 0;
-    if (!x64jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff))
-        return 0;
-    if (depth
-        && ((st->depth_buffer.pitch > 0x7fffffff) || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
-        return 0;
-    return 1;
-}
-
 /* dst += the offset within a tiled buffer's row of tiles of the byte at x in rdx (64 bits), as gfx3d_address. Uses
    rdx and r11. */
 static void
@@ -347,7 +331,7 @@ emit_stage_units(x64_t *a, const gfx3d_combiner_t *c, unsigned int stages)
             .color    = V_NONE
         };
 
-        if (x64jit_unit_passes(u, GFX3D_SOURCE_TEXEL) && (u->flip == GFX3D_FLIP_NEVER)) {
+        if (gfx3d_jit_unit_passes(u, GFX3D_SOURCE_TEXEL) && (u->flip == GFX3D_FLIP_NEVER)) {
             next = IN_TEXEL(i);
             continue;
         }
@@ -368,20 +352,6 @@ static const x64jit_unit_values_t fog_values = {
     .color    = V_COLOR
 };
 
-/* The units a pixel of the state runs: its stages', the colour unit and, with fog, the fog unit; their count. */
-static unsigned int
-pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c, const gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2])
-{
-    unsigned int n = 0;
-
-    for (unsigned int i = 0; i < st->textures; i++)
-        units[n++] = &c->stage[i];
-    units[n++] = &c->color;
-    if (st->fog)
-        units[n++] = &c->fog;
-    return n;
-}
-
 /* The attribute block at src (a pointer register) copied into the frame at dst as four vectors, the 16th float 0. */
 static void
 emit_copy_attributes(x64_t *a, int src, int32_t dst)
@@ -401,14 +371,14 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     const int             reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
     const unsigned int    zbytes = (st->depth_bits == 16) ? 2 : 4;
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    layout_t              layout;
+    gfx3d_jit_layout_t    layout;
     gfx3d_combiner_t      comb;
     x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES];
     unsigned int          called[GFX3D_MAX_TEXTURES];
     unsigned int          ncalled = 0;
     int                   sampled = 0;
     size_t                entry;
-    const gfx3d_unit_t   *units[GFX3D_MAX_TEXTURES + 2];
+    const gfx3d_unit_t   *units[GFX3D_JIT_UNITS];
     unsigned int          nunits;
     int                   color_unit;
     int                   reads_depth = 0;
@@ -430,20 +400,20 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     uint64_t              zmax_bits;
 
     *used = 0;
-    if (!covered(st, &layout))
+    if (!gfx3d_jit_covered(st, &layout))
         return NULL;
     gfx3d_combiner_of(st, &comb);
-    color_unit = !x64jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
-    nunits     = pixel_units(st, &comb, units);
+    color_unit = !gfx3d_jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
+    nunits     = gfx3d_jit_pixel_units(st, &comb, units);
     for (unsigned int i = 0; i < nunits; i++) {
-        reads_depth |= x64jit_unit_reads(units[i], GFX3D_SOURCE_DEPTH);
-        reads_fog |= x64jit_unit_weighs(units[i], GFX3D_FACTOR_FOG);
+        reads_depth |= gfx3d_jit_unit_reads(units[i], GFX3D_SOURCE_DEPTH);
+        reads_fog |= gfx3d_jit_unit_weighs(units[i], GFX3D_FACTOR_FOG);
     }
     /* the attribute vectors a pixel reads: z r g b and a sr sg sb, fog s0 t0 w0 for fog or a stage, s1 t1 w1 */
     vectors = (st->textures > 1) ? 4 : ((st->textures || reads_fog) ? 3 : 2);
     /* the stages sampled in the span, and those gfx3d_sample_stage samples */
     for (unsigned int i = 0; i < st->textures; i++) {
-        if (x64jit_stage_inline(st, i))
+        if (gfx3d_jit_stage_inline(st, i))
             sampled = 1;
         else
             called[ncalled++] = i;
@@ -506,7 +476,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     /* this row's dither adds, the four of (y & 3, x & 3) */
     if (st->dither) {
         for (int i = 0; i < 16; i++) {
-            x64_mov_ri32(a, X64_RCX, x64jit_step_adds(st->color_format, gfx3d_bayer4[i >> 2][i & 3]));
+            x64_mov_ri32(a, X64_RCX, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 2][i & 3]));
             x64_store(a, 32, frame(DITHER + 4 * i), X64_RCX);
         }
         x64_mov_rr(a, 0, X64_RCX, X64_RAX);
@@ -617,7 +587,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64_load(a, 32, X64_RAX, frame(V_FLAT));
     x64_store(a, 32, frame(V_ITER), X64_RAX);
     for (unsigned int i = 0; i < st->textures; i++)
-        if (x64jit_stage_inline(st, i))
+        if (gfx3d_jit_stage_inline(st, i))
             nskip += x64jit_sample(a, st, i, &tables[i], &skips[nskip]);
     if (ncalled)
         emit_sample_stages(a, called, ncalled, vectors, depth, &skips[nskip++]);
@@ -685,14 +655,14 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         x64jit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {
-        if (x64jit_step_adds(st->color_format, 15)) {
+        if (gfx3d_jit_step_adds(st->color_format, 15)) {
             x64_mov_rr(a, 0, X64_RCX, X64_R12);
             x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
             x64_movd_load(a, 6, x64_at_index(X64_RBP, X64_RCX, 2, 0));
             x64jit_add_steps(a);
         }
-    } else if (st->round && x64jit_step_adds(st->color_format, 8)) {
-        x64_mov_ri32(a, X64_R11, x64jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
+    } else if (st->round && gfx3d_jit_step_adds(st->color_format, 8)) {
+        x64_mov_ri32(a, X64_R11, gfx3d_jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
         x64_movd_to_xmm(a, 0, 6, X64_R11);
         x64jit_add_steps(a);
     }

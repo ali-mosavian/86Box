@@ -67,53 +67,6 @@ enum {
     ENTRY_SIZE    = 32
 };
 
-/* How a stage's texels decode in the span. */
-typedef enum decode_t {
-    DECODE_NONE,    /* not in the span */
-    DECODE_PALETTE, /* a palette index, through the state's palette */
-    DECODE_TABLE,   /* one byte, through the compiler's table */
-    DECODE_RGB888,  /* three bytes, opaque */
-    DECODE_LAYOUT   /* as x64jit_unpack */
-} decode_t;
-
-static int
-indexed(gfx3d_format_t format)
-{
-    return (format == GFX3D_FMT_CI4) || (format == GFX3D_FMT_CI8);
-}
-
-/* How the texture's texels decode in the span; layout for DECODE_LAYOUT. */
-static decode_t
-decode_of(const gfx3d_texture_t *tex, layout_t *layout)
-{
-    if (indexed(tex->format))
-        return tex->palette ? DECODE_PALETTE : DECODE_TABLE;
-    if (gfx3d_bytes_per_pixel(tex->format) == 1)
-        return DECODE_TABLE;
-    if (tex->format == GFX3D_FMT_RGB888)
-        return DECODE_RGB888;
-    return x64jit_layout_of(tex->format, layout) ? DECODE_LAYOUT : DECODE_NONE;
-}
-
-/* The filter weighs bilinear taps in pmaddwd's signed words. */
-static int
-weighs_in_words(const gfx3d_texture_t *tex, gfx3d_filter_t filter)
-{
-    return (filter != GFX3D_FILTER_LINEAR) || (tex->weight_bits < 8);
-}
-
-/* Stage i is sampled in the span: its texels lie in rows, its format decodes, and a bilinear weighing fits signed
-   words. */
-int
-x64jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
-{
-    const gfx3d_texture_t *tex = &st->texture[i];
-    layout_t               layout;
-
-    return !tex->layout && (decode_of(tex, &layout) != DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
-        && weighs_in_words(tex, tex->mag_filter);
-}
-
 static void
 emit_float(x64_t *a, float f)
 {
@@ -128,16 +81,16 @@ emit_float(x64_t *a, float f)
 void
 x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES])
 {
-    layout_t layout;
+    gfx3d_jit_layout_t layout;
 
     for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
         tables[i].decode = 0;
         tables[i].levels = 0;
-        if ((i >= st->textures) || !x64jit_stage_inline(st, i))
+        if ((i >= st->textures) || !gfx3d_jit_stage_inline(st, i))
             continue;
-        if (decode_of(tex, &layout) == DECODE_TABLE) {
+        if (gfx3d_jit_decode_of(tex, &layout) == GFX3D_JIT_DECODE_TABLE) {
             tables[i].decode = (uint64_t) (uintptr_t) (a->code + a->pos);
             for (uint32_t raw = 0; raw < 256; raw++)
                 x64_u32(a, gfx3d_decode_texel(tex, raw));
@@ -178,7 +131,7 @@ x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st)
     for (unsigned int i = 0; i < st->textures; i++) {
         const int32_t texture = (int32_t) (offsetof(gfx3d_state_t, texture) + i * sizeof(gfx3d_texture_t));
 
-        if (!x64jit_stage_inline(st, i))
+        if (!gfx3d_jit_stage_inline(st, i))
             continue;
         x64_load(a, 64, X64_RAX, frame(SLOT(ARG_STATE)));
         x64_load(a, 64, X64_RCX, x64_at(X64_RAX, texture + (int32_t) offsetof(gfx3d_texture_t, memory)));
@@ -450,7 +403,7 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
     int    fails;
 
     x64_mov_rr(a, 0, X64_R10, X64_RAX);
-    if (indexed(tex->format))
+    if (gfx3d_jit_indexed(tex->format))
         x64_mov_rr(a, 0, X64_RAX, X64_RDX);
     else
         x64_alu_ri(a, X64_AND, 0, X64_RAX, 0xffffff);
@@ -472,15 +425,15 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
 static void
 emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_table)
 {
-    const int          ci4   = tex->format == GFX3D_FMT_CI4;
-    const unsigned int bpp   = gfx3d_bytes_per_pixel(tex->format);
-    const unsigned int bytes = ci4 ? 1 : bpp;
-    const uint32_t     mask  = gfx3d_texel_mask(tex);
-    layout_t           layout;
-    const decode_t     decode = decode_of(tex, &layout);
-    size_t             outside[2];
-    size_t             read;
-    size_t             even;
+    const int                ci4   = tex->format == GFX3D_FMT_CI4;
+    const unsigned int       bpp   = gfx3d_bytes_per_pixel(tex->format);
+    const unsigned int       bytes = ci4 ? 1 : bpp;
+    const uint32_t           mask  = gfx3d_texel_mask(tex);
+    gfx3d_jit_layout_t       layout;
+    const gfx3d_jit_decode_t decode = gfx3d_jit_decode_of(tex, &layout);
+    size_t                   outside[2];
+    size_t                   read;
+    size_t                   even;
 
     emit_wrap(a, X64_RAX, ENTRY_WRAP_S, tex->wrap_s);
     emit_wrap(a, X64_RCX, ENTRY_WRAP_T, tex->wrap_t);
@@ -524,15 +477,15 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
 
     /* eax = the texel as ARGB8888 */
     switch (decode) {
-        case DECODE_PALETTE:
+        case GFX3D_JIT_DECODE_PALETTE:
             x64_load(a, 64, X64_R11, frame(PALETTE + 8 * i));
             x64_load(a, 32, X64_RAX, x64_at_index(X64_R11, X64_RDX, 2, 0));
             break;
-        case DECODE_TABLE:
+        case GFX3D_JIT_DECODE_TABLE:
             x64_mov_ri64(a, X64_R11, decode_table);
             x64_load(a, 32, X64_RAX, x64_at_index(X64_R11, X64_RDX, 2, 0));
             break;
-        case DECODE_RGB888:
+        case GFX3D_JIT_DECODE_RGB888:
             x64_mov_rr(a, 0, X64_RAX, X64_RDX);
             x64_alu_ri(a, X64_OR, 0, X64_RAX, (int32_t) 0xff000000u);
             break;
@@ -541,7 +494,7 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
             x64jit_unpack(a, &layout, X64_RAX);
             break;
     }
-    if ((decode != DECODE_TABLE) && (mask != 0xffffffff))
+    if ((decode != GFX3D_JIT_DECODE_TABLE) && (mask != 0xffffffff))
         x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) mask);
     if (tex->key_func != GFX3D_CMP_NEVER)
         emit_key(a, tex);

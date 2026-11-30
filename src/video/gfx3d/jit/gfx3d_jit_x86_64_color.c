@@ -23,23 +23,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "jit/gfx3d_jit_x86_64.h"
-int
-x64jit_layout_of(gfx3d_format_t format, layout_t *l)
-{
-    static const layout_t table[] = {
-        [GFX3D_FMT_RGB565]   = { 2, { { 0, 0 }, { 5, 11 }, { 6, 5 }, { 5, 0 } }  },
-        [GFX3D_FMT_ARGB1555] = { 2, { { 1, 15 }, { 5, 10 }, { 5, 5 }, { 5, 0 } } },
-        [GFX3D_FMT_XRGB1555] = { 2, { { 0, 0 }, { 5, 10 }, { 5, 5 }, { 5, 0 } }  },
-        [GFX3D_FMT_ARGB4444] = { 2, { { 4, 12 }, { 4, 8 }, { 4, 4 }, { 4, 0 } }  },
-        [GFX3D_FMT_XRGB8888] = { 4, { { 0, 0 }, { 8, 16 }, { 8, 8 }, { 8, 0 } }  },
-        [GFX3D_FMT_ARGB8888] = { 4, { { 8, 24 }, { 8, 16 }, { 8, 8 }, { 8, 0 } } },
-    };
-
-    if (((size_t) format >= (sizeof(table) / sizeof(table[0]))) || !table[format].bytes)
-        return 0;
-    *l = table[format];
-    return 1;
-}
 
 /* Each float lane of v clamped as clamp255 does: (int) v for 0 < v < 255, 255 from 255 up, 0 for the rest and NaN.
    Uses t1 and t2. */
@@ -104,7 +87,7 @@ x64jit_add_specular(x64_t *a)
 
 /* dst (a general register) = the ARGB8888 of the raw pixel in it, as gfx3d_unpack_color. Uses ecx, r11 and r8. */
 void
-x64jit_unpack(x64_t *a, const layout_t *l, int dst)
+x64jit_unpack(x64_t *a, const gfx3d_jit_layout_t *l, int dst)
 {
     static const unsigned int at8888[4] = { 24, 16, 8, 0 };
 
@@ -138,7 +121,7 @@ x64jit_unpack(x64_t *a, const layout_t *l, int dst)
 
 /* eax = the pixel of ARGB8888 eax packed into the layout, as gfx3d_pack_color. Uses ecx and edx. */
 void
-x64jit_pack(x64_t *a, const layout_t *l)
+x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l)
 {
     static const unsigned int at8888[4] = { 24, 16, 8, 0 };
 
@@ -268,20 +251,6 @@ x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode)
     x64_shl(a, 0, X64_RCX, 24);
     x64_alu_ri(a, X64_AND, 0, X64_RAX, 0xffffff);
     x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RCX);
-}
-
-/* The adds of add_step_fraction for a step fraction d, as one dword of bytes b g r 0; 0 for a target it leaves. */
-uint32_t
-x64jit_step_adds(gfx3d_format_t format, uint32_t d)
-{
-    unsigned int bits[3];
-    uint32_t     adds = 0;
-
-    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
-        return 0;
-    for (unsigned int i = 0; i < 3; i++)
-        adds |= ((d * (256u >> bits[i])) >> 4) << (16 - 8 * i);
-    return adds;
 }
 
 /* eax += the bytes of xmm6 per channel, saturating: add_step_fraction's adds. Uses xmm7. */

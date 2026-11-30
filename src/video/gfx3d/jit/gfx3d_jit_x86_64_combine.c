@@ -45,47 +45,6 @@
 #include <string.h>
 #include "jit/gfx3d_jit_x86_64.h"
 
-/* the sources a combine part reads: its own, and the alpha part's its factor or add may take */
-static int
-combine_reads(const gfx3d_unit_t *u, const gfx3d_combine_t *c, gfx3d_source_t s)
-{
-    if ((c->local == s) || (!c->zero_other && (c->other == s)))
-        return 1;
-    if ((c->factor == GFX3D_FACTOR_OTHER_ALPHA) && (u->alpha.other == s))
-        return 1;
-    if (((c->factor == GFX3D_FACTOR_LOCAL_ALPHA) || (c->add == GFX3D_ADD_LOCAL_ALPHA)) && (u->alpha.local == s))
-        return 1;
-    return 0;
-}
-
-/* The unit reads the source. */
-int
-x64jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s)
-{
-    return combine_reads(u, &u->rgb, s) || combine_reads(u, &u->alpha, s);
-}
-
-/* The unit weighs by the factor. */
-int
-x64jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f)
-{
-    return (u->rgb.factor == f) || (u->alpha.factor == f);
-}
-
-static int
-combine_passes(const gfx3d_combine_t *c, gfx3d_source_t s)
-{
-    return (c->other == s) && !c->zero_other && !c->sub_local && (c->factor == GFX3D_FACTOR_ZERO) && c->one_minus
-        && (c->add == GFX3D_ADD_NONE) && !c->invert;
-}
-
-/* The unit gives the source as it is, colour and alpha. */
-int
-x64jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s)
-{
-    return combine_passes(&u->rgb, s) && combine_passes(&u->alpha, s);
-}
-
 /* The frame offset of the source's ARGB8888, V_NONE where it is 0 in the unit; COLOR0, COLOR1 and SELECTED have
    none. */
 static int32_t
