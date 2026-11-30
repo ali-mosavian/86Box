@@ -25,6 +25,9 @@
 #include "gfx3d_internal.h"
 #include "gfx3d_texcache.h"
 #include "jit/gfx3d_jit.h"
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+#    include "jit/gfx3d_jit_rules.h"
+#endif
 
 #define CHECK(cond)                                                    \
     do {                                                               \
@@ -1058,10 +1061,38 @@ compiled_texture_state(gfx3d_state_t *st)
     st->texture[0].log2_height = 3;
 }
 
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+/* A span samples a texture with levels stored in tiles itself, but for one of 4-bit texels: each level's entry
+   gives its bands of tiles, a level in rows bands of one row. */
+static void
+test_jit_tiled_levels_inline(void)
+{
+    gfx3d_state_t st;
+    uint32_t      rows;
+    uint32_t      step;
+
+    compiled_texture_state(&st);
+    st.texture[0].levels           = 2;
+    st.texture[0].tiled_levels     = 1;
+    st.texture[0].log2_tile_width  = 4;
+    st.texture[0].log2_tile_height = 2;
+    CHECK(gfx3d_jit_stage_inline(&st, 0));
+    gfx3d_jit_level_tiles(&st.texture[0], 0, &rows, &step);
+    CHECK((rows == 3) && (step == 64));
+    gfx3d_jit_level_tiles(&st.texture[0], 1, &rows, &step);
+    CHECK((rows == 0) && (step == 16));
+    st.texture[0].format  = GFX3D_FMT_CI4;
+    st.texture[0].palette = compiled_palette;
+    CHECK(!gfx3d_jit_stage_inline(&st, 0));
+    st.texture[0].tiled_levels = 0;
+    CHECK(gfx3d_jit_stage_inline(&st, 0));
+}
+#endif
+
 /* The host's compiler samples every texture format as the interpreter does: nearest and bilinear, with 8-bit or
    4-bit weights, under every wrap; from the memory drawn to, or from a texture's own memory that ends at the
    texture's last byte or within its last texel; with zero extension and a key on the index or the colour, without
-   a palette. */
+   a palette; and from a level stored in tiles. */
 static void
 test_jit_texture_formats(void)
 {
@@ -1084,7 +1115,7 @@ test_jit_texture_formats(void)
     for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_AYUV8888; format++)
         for (int filter = 0; filter < 3; filter++)
             for (int wrap = GFX3D_WRAP_REPEAT; wrap <= GFX3D_WRAP_BORDER; wrap++)
-                for (int variant = 0; variant < 4; variant++) {
+                for (int variant = 0; variant < 5; variant++) {
                     gfx3d_state_t    st;
                     gfx3d_texture_t *tex = &st.texture[0];
                     gfx3d_memory_t   own = { compiled_texels, 0 };
@@ -1113,6 +1144,11 @@ test_jit_texture_formats(void)
                         tex->zero_extend = 1;
                         tex->key_func    = ((format == GFX3D_FMT_CI4) || (format == GFX3D_FMT_CI8)) ? GFX3D_CMP_LESS : GFX3D_CMP_EQUAL;
                         tex->key         = (tex->key_func == GFX3D_CMP_LESS) ? 8 : gfx3d_fetch_texel(&compiled_mem, tex, 0, 3, 3, NULL);
+                    }
+                    if (variant == 4) { /* in tiles of 4 bytes by 2 rows: the 4-bit texels' rows hold one */
+                        tex->tiled_levels     = 1;
+                        tex->log2_tile_width  = 2;
+                        tex->log2_tile_height = 1;
                     }
                     if (compiled_draw_matches(jit, &st, v) != 1) {
                         fprintf(stderr, "compiled texture differs: format %d filter %d wrap %d variant %d\n", format,
@@ -1941,6 +1977,9 @@ main(void)
     test_jit_verify();
     test_compiled_rows();
     test_jit_host_matches_interpreter();
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    test_jit_tiled_levels_inline();
+#endif
     test_jit_texture_formats();
     test_jit_bilinear_whole_fraction();
     test_jit_blends();

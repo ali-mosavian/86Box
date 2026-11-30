@@ -24,10 +24,11 @@
  *
  *          A level is sampled through its entry in a table of every
  *          level of the stage the compiler places before the span's
- *          code: the size, wrap extents, pitch and offset of the level
- *          that holds the texels of each level of detail's level, so a
- *          level known at compile time and one planned per pixel take
- *          the same code. A coordinate floors with SSE2 alone: truncated,
+ *          code: the size, wrap extents, pitch, offset and tiles of the
+ *          level that holds the texels of each level of detail's level,
+ *          so a level known at compile time and one planned per pixel
+ *          take the same code, in tiles or in rows
+ *          (gfx3d_jit_level_tiles). A coordinate floors with SSE2 alone: truncated,
  *          and one less where the truncation lies above it. A one-byte
  *          texel without a palette decodes through 256 words the
  *          compiler fills with gfx3d_decode_texel, also placed before the
@@ -58,13 +59,15 @@ _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are 
 
 /* An entry of a stage's level table: the level that holds the texels of a level of detail's level. */
 enum {
-    ENTRY_SCALE_S = 0,  /* float: texels across it */
-    ENTRY_SCALE_T = 4,  /* float: texels down it */
-    ENTRY_WRAP_S  = 8,  /* texels wrapping keeps to across */
-    ENTRY_WRAP_T  = 12, /* and down */
-    ENTRY_PITCH   = 16, /* texels its rows lie apart */
-    ENTRY_OFFSET  = 20, /* bytes of its first texel */
-    ENTRY_SIZE    = 32
+    ENTRY_SCALE_S   = 0,  /* float: texels across it */
+    ENTRY_SCALE_T   = 4,  /* float: texels down it */
+    ENTRY_WRAP_S    = 8,  /* texels wrapping keeps to across */
+    ENTRY_WRAP_T    = 12, /* and down */
+    ENTRY_PITCH     = 16, /* texels its rows lie apart */
+    ENTRY_OFFSET    = 20, /* bytes of its first texel */
+    ENTRY_TILE_ROWS = 24, /* rows of a band of its tiles, less one */
+    ENTRY_TILE_STEP = 28, /* bytes a tile lies from the one before it across the band */
+    ENTRY_SIZE      = 32
 };
 
 static void
@@ -98,15 +101,18 @@ x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tab
         tables[i].levels = (uint64_t) (uintptr_t) (a->code + a->pos);
         for (unsigned int level = 0; level <= gfx3d_last_level(tex); level++) {
             const unsigned int held = gfx3d_held_level(tex, level);
+            uint32_t           rows;
+            uint32_t           step;
 
+            gfx3d_jit_level_tiles(tex, held, &rows, &step);
             emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_width, held)));
             emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_height, held)));
             x64_u32(a, gfx3d_wrap_size(tex->log2_width, tex->clamp_width, held, tex->wrap_s));
             x64_u32(a, gfx3d_wrap_size(tex->log2_height, tex->clamp_height, held, tex->wrap_t));
             x64_u32(a, gfx3d_level_pitch(tex, held));
             x64_u32(a, tex->level_offset[held]);
-            x64_u32(a, 0);
-            x64_u32(a, 0);
+            x64_u32(a, rows);
+            x64_u32(a, step);
         }
     }
 }
@@ -437,6 +443,32 @@ emit_border(x64_t *a, int reg, int32_t field, gfx3d_wrap_t mode, size_t jumps[2]
 /* eax = the texel (eax, ecx) of stage i's level whose entry is in rdi, wrapped, read, decoded and keyed as
    fetch_wrapped does, 0 when keyed, the border colour outside the map under the border wrap. Uses rcx, rdx, r8,
    r10 and r11. */
+/* edx = the address of texel (eax, ecx) of bpp bytes in a level of a texture with levels stored in tiles, as
+   gfx3d_address finds it in a buffer of the level's bands of tiles; a level in rows reads as bands of one row
+   (gfx3d_jit_level_tiles). Uses eax and ecx. */
+static void
+emit_tiled_address(x64_t *a, const gfx3d_texture_t *tex, unsigned int bpp)
+{
+    x64_mov_rr(a, 0, X64_RDX, X64_RCX);
+    x64_alu_rm(a, X64_AND, 0, X64_RDX, x64_at(X64_RDI, ENTRY_TILE_ROWS)); /* the row in its band */
+    x64_alu_rr(a, X64_XOR, 0, X64_RCX, X64_RDX);                          /* the band's first row */
+    x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
+    if (bpp > 1) {
+        x64_imul_rri(a, 0, X64_RCX, X64_RCX, (int32_t) bpp);
+        x64_imul_rri(a, 0, X64_RAX, X64_RAX, (int32_t) bpp); /* the byte across the level */
+    }
+    x64_shl(a, 0, X64_RDX, (uint8_t) tex->log2_tile_width);
+    x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RDX);
+    x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+    x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << tex->log2_tile_width) - 1)); /* the byte across its tile */
+    x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RDX);
+    x64_shr(a, 0, X64_RAX, (uint8_t) tex->log2_tile_width); /* the tile across the band */
+    x64_imul_rm(a, 0, X64_RAX, x64_at(X64_RDI, ENTRY_TILE_STEP));
+    x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+    x64_alu_rr(a, X64_ADD, 0, X64_RDX, X64_RCX);
+    x64_alu_rm(a, X64_ADD, 0, X64_RDX, x64_at(X64_RDI, ENTRY_OFFSET));
+}
+
 static void
 emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_table)
 {
@@ -458,15 +490,19 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     emit_border(a, X64_RAX, ENTRY_WRAP_S, tex->wrap_s, border, &borders);
     emit_border(a, X64_RCX, ENTRY_WRAP_T, tex->wrap_t, border, &borders);
 
-    /* ecx = the texel's index in the level, edx its address */
-    x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
-    x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RAX);
-    x64_mov_rr(a, 0, X64_RDX, X64_RCX);
-    if (ci4)
-        x64_shr(a, 0, X64_RDX, 1);
-    else if (bpp > 1)
-        x64_imul_rri(a, 0, X64_RDX, X64_RDX, (int32_t) bpp);
-    x64_alu_rm(a, X64_ADD, 0, X64_RDX, x64_at(X64_RDI, ENTRY_OFFSET));
+    /* edx = the texel's address; in rows, ecx its index in the level */
+    if (tex->tiled_levels)
+        emit_tiled_address(a, tex, bpp);
+    else {
+        x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
+        x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RAX);
+        x64_mov_rr(a, 0, X64_RDX, X64_RCX);
+        if (ci4)
+            x64_shr(a, 0, X64_RDX, 1);
+        else if (bpp > 1)
+            x64_imul_rri(a, 0, X64_RDX, X64_RDX, (int32_t) bpp);
+        x64_alu_rm(a, X64_ADD, 0, X64_RDX, x64_at(X64_RDI, ENTRY_OFFSET));
+    }
 
     /* edx = the raw texel, 0 outside the memory */
     x64_load(a, 32, X64_R11, frame(TEXMEM + 16 * i + 8));

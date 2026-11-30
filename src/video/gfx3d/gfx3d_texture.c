@@ -74,12 +74,6 @@ texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
     return (uint32_t) v * gfx3d_level_pitch(tex, level) + (uint32_t) u;
 }
 
-static int
-level_tiled(const gfx3d_texture_t *tex, unsigned int level)
-{
-    return (tex->tiled_levels >> level) & 1;
-}
-
 /* A level stored in tiles, as the buffer of rows of row_bytes it is. */
 static gfx3d_buffer_t
 tiled_level(const gfx3d_texture_t *tex, unsigned int level, uint32_t row_bytes)
@@ -106,7 +100,7 @@ ci4_row_bytes(const gfx3d_texture_t *tex, unsigned int level)
 static uint32_t
 texel_address(const gfx3d_texture_t *tex, unsigned int level, int u, int v, unsigned int bpp)
 {
-    if (level_tiled(tex, level)) {
+    if (gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, gfx3d_level_pitch(tex, level) * bpp);
 
         return gfx3d_address(&b, u, v, bpp);
@@ -125,7 +119,7 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     uint32_t     index;
     uint32_t     raw;
 
-    if ((tex->format == GFX3D_FMT_CI4) && level_tiled(tex, level)) {
+    if ((tex->format == GFX3D_FMT_CI4) && gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, ci4_row_bytes(tex, level));
 
         raw = gfx3d_read_mem(mem, gfx3d_address(&b, u >> 1, v, 1), 1);
@@ -225,7 +219,7 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     uint64_t       last;
 
     *begin = tex->level_offset[level];
-    if (level_tiled(tex, level)) {
+    if (gfx3d_level_tiled(tex, level)) {
         const uint64_t row   = ci4 ? ci4_row_bytes(tex, level) : (pitch * bpp);
         const uint64_t bands = (h + (1u << tex->log2_tile_height) - 1) >> tex->log2_tile_height;
 
