@@ -23,7 +23,11 @@
  *          whose rows could lie in the bytes of the batch's rows. Bytes
  *          are tracked as one range for the colour buffer, one for the
  *          depth buffer and one for the textures, each a whole number of
- *          the rows a draw can reach.
+ *          the rows a draw can reach. Only the clip bounds a draw, not
+ *          its rows, so a draw whose columns pass the end of a row writes
+ *          the bytes of a later row, which another worker draws: it is
+ *          drawn at once, after the batch, as is a draw whose own
+ *          buffers share bytes.
  *
  *          Based on the ATI Rage 128's parallel rasterizer
  *          (src/video/vid_ati_rage128_raster.c),
@@ -132,6 +136,16 @@ rows_range(const gfx3d_buffer_t *b, int y0, int y1)
     r.lo = b->offset + (uint64_t) (uint32_t) y0 * b->pitch;
     r.hi = b->offset + ((uint64_t) (uint32_t) y1 + 1) * b->pitch;
     return r;
+}
+
+/* Whether columns x0 to x1 of a buffer's rows, pixels of bytes each, reach past the bytes of their row: before its
+   start, or past its end into the next row, or the next row of tiles. */
+static int
+passes_row(const gfx3d_buffer_t *b, int x0, int x1, unsigned int bytes)
+{
+    const uint32_t row = b->tiled ? (b->pitch >> b->log2_tile_height) : b->pitch;
+
+    return (x0 < 0) || (((uint64_t) (uint32_t) x1 + 1) * bytes > row);
 }
 
 /* The bytes a texture's levels span, or nothing when its texels are in other memory. */
@@ -266,10 +280,15 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
                  const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
     const int     uses_depth = st->depth_test || st->depth_write;
+    const float   xmin       = fminf(v0->x, fminf(v1->x, v2->x));
+    const float   xmax       = fmaxf(v0->x, fmaxf(v1->x, v2->x));
     const float   ymin       = fminf(v0->y, fminf(v1->y, v2->y));
     const float   ymax       = fmaxf(v0->y, fmaxf(v1->y, v2->y));
+    int           x0;
+    int           x1;
     int           y0;
     int           y1;
+    int           past;
     range_t       color;
     range_t       depth   = { 0, 0 };
     range_t       sampled = { 0, 0 };
@@ -284,6 +303,12 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
     color = rows_range(&st->color_buffer, y0, y1);
     if (uses_depth)
         depth = rows_range(&st->depth_buffer, y0, y1);
+    /* every column, the same way; NaN reaches the whole clip */
+    x0   = (xmin - 1.0f > (float) st->clip_left) ? (int) floorf(xmin) - 1 : st->clip_left;
+    x1   = (xmax + 1.0f < (float) (st->clip_right - 1)) ? (int) ceilf(xmax) + 1 : (st->clip_right - 1);
+    past = (x0 <= x1)
+        && (passes_row(&st->color_buffer, x0, x1, gfx3d_bytes_per_pixel(st->color_format))
+            || (uses_depth && passes_row(&st->depth_buffer, x0, x1, (st->depth_bits == 16) ? 2 : 4)));
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
         const range_t t = texture_range(&b->mem, &st->texture[i]);
 
@@ -298,8 +323,9 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
             || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled) || (b->draw_count == BATCH_MAX_DRAWS)))
         gfx3d_batch_flush(b);
 
-    /* a draw whose own buffers share bytes would have two workers write them: drawn on the caller's thread */
-    if (overlap(&color, &depth) || overlap(&sampled, &color) || overlap(&sampled, &depth)
+    /* a draw past its rows, or whose own buffers share bytes, would have two workers write the same bytes: drawn on
+       the caller's thread */
+    if (past || overlap(&color, &depth) || overlap(&sampled, &color) || overlap(&sampled, &depth)
         || !intern_state(b, st, fn, &index)) {
         const gfx3d_compiled_t compiled = { fn, 0 };
 
