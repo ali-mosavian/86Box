@@ -3464,6 +3464,12 @@ nv15_graph_flip_method(nv4_graph_t *graph, unsigned class_id, unsigned method, u
         case 0x130:
             // PFIFO retries the method after the driver advances the display index.
             return !data && ((graph->surface_type >> base) & 7) != ((graph->surface_type >> (base + 4)) & 7);
+        case 0x134:
+            // FLIP_HEAD_INCR_READ selects the NV15's single display head.
+            if (data)
+                return 0;
+            nv15_graph_flip_bump(graph, base, base + 4);
+            return 1;
         default: return 0;
     }
     if (data > 7)
@@ -3587,7 +3593,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
                             NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
         } else if (method == 0x100 && class_id) {
             // Nop has no work. It still completes an armed notifier.
-        } else if ((nv15_blit || (celsius && class_id == 0x96)) && method >= 0x120 && method <= 0x130) {
+        } else if (((nv15_blit || (celsius && class_id == 0x96)) && method >= 0x120 && method <= 0x130) ||
+                   (nv15_blit && method == 0x134)) {
             if (!nv15_graph_flip_method(graph, class_id, method, data))
                 return 0;
         } else if (method == 0x180 &&

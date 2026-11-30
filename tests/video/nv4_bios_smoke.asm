@@ -3718,6 +3718,18 @@ graphics_stage:
     mov dword [fs:edi+0x200], 0xccccdddd
     mov dword [fs:edi+0x204], 0xaaaabbbb
     XP_2D_OBJECT 0x9f, 0
+    ; The window-system swap advances the 2D write and display indices.
+    mov dword [fs:esi+0x400710], 0x21121100
+    mov dword [fs:esi+0x82412c], 0
+    cmp dword [fs:esi+0x400710], 0x21121000
+    jne fail
+    mov dword [fs:esi+0x824134], 0
+    cmp dword [fs:esi+0x400710], 0x21120000
+    jne fail
+    mov dword [fs:esi+0x824134], 0
+    cmp dword [fs:esi+0x400710], 0x21121000
+    jne fail
+    mov dword [fs:esi+0x824130], 0
     mov dword [fs:esi+0x824188], 0x1235
     mov dword [fs:esi+0x82419c], 0x1236
     mov dword [fs:esi+0x8242fc], 3
