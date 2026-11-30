@@ -63,7 +63,6 @@ Run the CMake commands at the repository root.
 | `R128_GROUPS` | Selects complete device-owning units with a comma-separated list. |
 | `R128_LANEGAP` | When set, adds the expected-failure polyline scissor-clamp vector. The modeled device does not implement that documented clamp. |
 | `R128_X64LEGS` | When set, runs only the exceptional-coordinate device, honoring the caller's JIT mode. |
-| `R128_GPU_SYNC_TELEMETRY` | Selects the device's synchronization telemetry output. The telemetry runner redirects its own device to the null sink while testing counters. |
 
 Pixel reads from `svga.vram` follow explicit drains, flushes, and a read
 of all of video memory (`rage128_vram_reads`), so what the gfx3d lane drew
@@ -131,7 +130,7 @@ including optional modes enabled by the environment.
 
 Units include `inline-pace`, `agp-oracle`, `agp-16mb`, `pci-xpert128`,
 `pci-variant`, `monid-mask`, `amcgpio`, `maxx`, `vga-decode`, `lanegap`,
-`lanegap-16mb`, `2d-ops`, `x64legs`, `synctel`, `yuv-border`,
+`lanegap-16mb`, `2d-ops`, `x64legs`, `yuv-border`,
 `texture-alpha`, `dither-init`, `sec-persp`, `sec-only`, `dst-1555-4444`,
 `zoff-tfog`, `stipple-fast`, `gfx3d-lane`, and the optional
 `lanegap-expectedfail`.

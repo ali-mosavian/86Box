@@ -1678,13 +1678,11 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
 }
 
 /* Capture the engine state a draw is submitted under, for the lane.
-   Besides the register snapshot it stages what must be staged, decodes
-   the draw state, and works out the card byte ranges each enabled
-   texture stage can sample. */
+   Besides the register snapshot it stages what must be staged and
+   decodes the draw state. */
 void
 rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
 {
-    uint32_t        tc;
     r3d_surf_plan_t zp, cp;
 
     /* A draw the lane draws at submit is finished before the next
@@ -1740,65 +1738,6 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
                                      &rs->c_detiled);
 
     r3d_draw_state_derive(rs); /* per-draw register decode                */
-
-    /* The bytes each enabled stage can sample, for the GPU-offload
-       telemetry (synctel). A mip-filtered stage can reach every slot from
-       top down to 0, and the levels need not be next to each other, so
-       tex_lo / tex_hi is one interval over all of them. This uses the
-       decoded state, so it runs after r3d_draw_state_derive. */
-    tc = rs->t3d.tex_cntl;
-    for (int st = 0; st < 2; st++) {
-        int en = st ? (tc & R3D_TC_SEC_EN) : (tc & R3D_TC_TEX_EN);
-
-        /* Copy input on both the color and the alpha function passes the
-           input through, so the stage's texel reaches no pixel and its
-           bytes are not a dependency. The Windows 98 Direct3D driver draws
-           untextured primitives this way, with the stage left at offset 0,
-           which is often under the render target. A chroma key still
-           discards on the texel, so with one the range is kept. */
-        if (en && rs->d.comb[st].comb == 2 && rs->d.comb[st].comba == 2
-            && !rs->d.ck3d_on && !rs->d.ckc_on)
-            en = 0;
-
-        rs->tex_lo[st] = rs->tex_hi[st] = 0;
-        if (en) {
-            const r3d_stage_hdr_t *h    = &rs->d.sh[st];
-            uint32_t               tsp  = R3D_TSP_HALF(rs, st);
-            uint32_t               cntl = st ? rs->t3d.sec_tex_cntl
-                                             : rs->t3d.prim_tex_cntl;
-            int                    top  = h->top;
-            int                    low;
-            uint32_t               lo = 0xffffffffu, hi = 0;
-
-            if (top < 0)
-                top = 0;
-            if (top > 10)
-                top = 10;
-            low = ((st ? rs->d.need_lod2 : rs->d.need_lod) && !h->mipdis
-                   && h->minb >= 2)
-                ? 0
-                : top;
-            for (int s = low; s <= top; s++) {
-                uint32_t raw = st ? rs->t3d.sec_tex_offset[s]
-                                  : rs->t3d.prim_tex_offset[s];
-                uint32_t lw, lh, base, end;
-
-                r3d_level_dims(tsp, s, &lw, &lh);
-                base = raw & R3D_OFFSET_MASK;
-                end  = base + r3d_tex_level_len(cntl, raw, lw, lh);
-                if (end < base)
-                    end = 0xffffffffu; /* wrapped: claim up to the top of the space */
-                if (base < lo)
-                    lo = base;
-                if (end > hi)
-                    hi = end;
-            }
-            if (hi > lo) {
-                rs->tex_lo[st] = lo;
-                rs->tex_hi[st] = hi;
-            }
-        }
-    }
 }
 
 /* Face culling by PM4_VC_FPU_SETUP, for every vertex walk (CCE 3D

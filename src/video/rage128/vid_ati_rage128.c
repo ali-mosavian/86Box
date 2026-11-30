@@ -155,8 +155,7 @@ static void    rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv);
 
 /* A word or dword that straddles a tile column goes byte by byte through
    the byte handlers, so each byte is translated on its own and reports
-   its own address to synctel, the lane's synchronization and
-   changedvram. */
+   its own address to the lane's synchronization and changedvram. */
 static uint32_t
 rage128_lfb_read_split(uint32_t addr, uint32_t len, void *priv)
 {
@@ -184,8 +183,6 @@ rage128_lfb_readb(uint32_t addr, void *priv)
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
     }
-    if (dev->synctel)
-        rage128_synctel_cpu_read(dev, addr, 1);
     rage128_vram_reads(dev, addr, 1);
     cycles -= dev->svga.monitor->mon_video_timing_read_b;
     return dev->svga.vram[addr];
@@ -234,8 +231,6 @@ rage128_lfb_read_n(uint32_t addr, void *priv, uint32_t len)
         addr = xa;
     } else
         addr = off;
-    if (dev->synctel)
-        rage128_synctel_cpu_read(dev, addr, len);
     rage128_vram_reads(dev, addr, len);
     cycles -= rage128_lfb_read_timing(dev, len);
     if (len == 2)
@@ -266,8 +261,6 @@ rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
     }
-    if (dev->synctel)
-        rage128_synctel_cpu_write(dev, addr, 1);
     rage128_vram_reads(dev, addr, 1);
     cycles -= svga->monitor->mon_video_timing_write_b;
     svga->vram[addr]              = val;
@@ -276,8 +269,7 @@ rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 }
 
 /* The word and dword store in every case: the SURFACE windows and split
-   stores, sync telemetry, a store that crosses a page, and the lane on a
-   host GPU. rage128_lfb_write_n below takes the common case
+   stores, a store that crosses a page, and the lane on a host GPU. rage128_lfb_write_n below takes the common case
    itself and calls this for the rest. */
 static inline __attribute__((always_inline)) void
 rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
@@ -296,8 +288,6 @@ rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
         addr = xa;
     } else
         addr = off;
-    if (dev->synctel)
-        rage128_synctel_cpu_write(dev, addr, len);
     rage128_vram_reads(dev, addr, len);
     cycles -= rage128_lfb_write_timing(dev, len);
     if (len == 2)
@@ -333,9 +323,8 @@ rage128_lfb_write_full_l(uint32_t addr, uint32_t val, void *priv)
     rage128_lfb_write_full(addr, val, priv, 4);
 }
 
-/* The common word or dword store: no profiler, no SURFACE window, no sync
-   telemetry, inside one 4 KB page, and with the gfx3d lane not on a host
-   GPU. A game that redraws the screen through the aperture makes tens of
+/* The common word or dword store: no profiler, no SURFACE window, inside
+   one 4 KB page, and with the gfx3d lane not on a host GPU. A game that redraws the screen through the aperture makes tens of
    millions of these per emulated second, so this path does only what the
    store owes in that case, in the same order as the full path: the bus
    time, the bytes and changedvram. Every test before
@@ -348,7 +337,7 @@ rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
     svga_t    *svga = &dev->svga;
     uint32_t   off  = (addr - dev->lfb_base) & dev->vram_mask;
 
-    if (dev->surf_xlate_on || dev->synctel || ((off & 0xfffu) > 0x1000u - len) || dev->gfx3d_gpu) {
+    if (dev->surf_xlate_on || ((off & 0xfffu) > 0x1000u - len) || dev->gfx3d_gpu) {
         if (len == 2)
             rage128_lfb_write_full_w(addr, val, priv);
         else
@@ -845,8 +834,6 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                     return v;
                 }
                 a &= dev->vram_mask;
-                if (dev->synctel)
-                    rage128_synctel_cpu_read(dev, a, 4);
                 rage128_vram_reads(dev, a, 4);
                 return *(uint32_t *) &dev->svga.vram[a];
             }
@@ -1297,8 +1284,6 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                 }
                 a &= dev->vram_mask;
                 uint32_t *p = (uint32_t *) &dev->svga.vram[a];
-                if (dev->synctel)
-                    rage128_synctel_cpu_write(dev, a, 4);
                 rage128_vram_reads(dev, a, 4);
                 *p                             = (*p & ~mask) | (val & mask);
                 dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
@@ -2743,8 +2728,6 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
 #endif
     rage128_gfx3d_init(dev); /* after the recompiler option, which it follows */
 
-    rage128_synctel_init(dev);
-
     /* The CCE executor thread is created last. Its first loop iteration
        finds an empty FIFO and flushes, which takes this mutex and reads
        tex_stage. */
@@ -2810,7 +2793,6 @@ rage128_chip_close(rage128_t *dev)
                     (unsigned long long) (dev->pace_wall_ms_tot / 1000));
     rage128_pm4_thread_close(dev);             /* stop the executor (no more submits) */
     rage128_gfx3d_close(dev);                  /* then the pipeline */
-    rage128_synctel_close(dev);                /* all taps quiet -> dump the summary */
     thread_close_mutex(dev->raster_flush_mtx); /* no flusher left */
     dev->raster_flush_mtx = NULL;
     thread_destroy_event(dev->raster_flush_free);
