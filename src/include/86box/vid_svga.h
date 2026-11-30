@@ -238,6 +238,11 @@ typedef struct svga_t {
     /*Called at the start of vertical sync*/
     void (*vsync_callback)(struct svga_t *svga);
 
+    /* Cards can defer the display address latch until the first active line. */
+    uint8_t display_start_at_frame;
+    uint8_t display_start_pending;
+    void (*display_start_latched)(struct svga_t *svga);
+
     /* The VGA vertical retrace interrupt (CRTC 11 bits 4 and 5, Input Status 0
        bit 7). A card that wires it up sets this, and it is called when the
        interrupt may have changed. */

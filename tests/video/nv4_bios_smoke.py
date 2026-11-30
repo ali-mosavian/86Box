@@ -365,6 +365,8 @@ def main():
     probes.add_argument("--ptimer-pmc-reset", action="store_true", help="Keep PTIMER advancing during a PMC reset pulse")
     parser.add_argument("--trace", type=Path, help="Keep the emulator console log")
     parser.add_argument("--nv15-tiled-target", action="store_true", help="Use tiled VRAM with --nv15-host-gpu")
+    parser.add_argument("--celsius-hsync-flip", action="store_true",
+                        help="Write PCRTC START after retrace begins in the deferred flip probe")
     parser.add_argument("--nv15-register-combiner", action="store_true",
                         help="Use the Celsius register combiner with --nv15-host-gpu")
     parser.add_argument("--nv15-dma-texture", action="store_true",
@@ -377,6 +379,8 @@ def main():
     args = parser.parse_args()
     if args.nv15_tiled_target and not args.nv15_host_gpu:
         parser.error("--nv15-tiled-target requires --nv15-host-gpu")
+    if args.celsius_hsync_flip and not args.celsius_deferred_flip:
+        parser.error("--celsius-hsync-flip requires --celsius-deferred-flip")
     if args.nv15_register_combiner and not args.nv15_host_gpu:
         parser.error("--nv15-register-combiner requires --nv15-host-gpu")
     if args.nv15_dma_texture:
@@ -638,6 +642,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_INLINE_DMA=1")
                 if args.celsius_deferred_flip:
                     defines.append("-DTEST_CELSIUS_DEFERRED_FLIP=1")
+                    if args.celsius_hsync_flip:
+                        defines.append("-DTEST_CELSIUS_HSYNC_FLIP=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
                 if args.celsius_depth24 or args.celsius_stencil:
@@ -1139,7 +1145,8 @@ fdd_02_type = none
         elif args.celsius_light_half_vector:
             print("PASS: Celsius accepts the light's half vector and executes the next method")
         elif args.celsius_deferred_flip:
-            print("PASS: scanout presents the deferred back buffer selected between vblank and vsync")
+            when = "after vsync begins" if args.celsius_hsync_flip else "between vblank and vsync"
+            print(f"PASS: scanout presents the deferred back buffer selected {when}")
         elif args.celsius_inline_dma:
             print("PASS: Celsius drains an inline DMA packet larger than CACHE1 in order")
         elif args.celsius_inline:
