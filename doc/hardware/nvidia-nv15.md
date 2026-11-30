@@ -396,6 +396,16 @@ the later benchmark exit are reproducible independently. A Win32
 debug-event logger in that clone records the final process exit
 `FFFFFFFFh` after loading the D3D plug-in. It reports no unhandled
 exception or debug string before the exit.
+
+An interpreter capture records a general-protection fault in
+`NVDD32.DLL` at `B0196990h`, about 0.67 guest seconds after the
+first clear in the no-plug-in run. A breakpoint confirms that the
+driver passes a non-null `NvObSurf` object to the helper at
+`B0196970h`. Three earlier calls read a nonzero pointer from the
+object's field at offset `18h`. The failing call reads zero from
+that field and attempts a load through `[EAX+24h]`. Its caller is
+`B013094Eh`. The trace identifies the faulting driver access. The
+surface initialization that leaves the pointer zero remains open.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
