@@ -484,6 +484,8 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         a64_fcvtzu_d(a, 0, R_Z, 4);
         if (st->depth_test) {
             a64_ldst_reg(a, 1, zbytes * 8, 1, R_MEM, R_DEPTH, 0);
+            if (st->depth_shift)
+                a64_lsr(a, 0, 1, 1, st->depth_shift);
             if (zmax != 0xffffffff) {
                 a64_mov_imm(a, 5, zmax);
                 a64_and(a, 0, 1, 1, 5);
@@ -553,8 +555,11 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         }
     }
 
-    if (st->depth_write)
-        a64jit_masked_store(a, zbytes, R_DEPTH, R_Z, zmax);
+    if (st->depth_write) {
+        if (st->depth_shift)
+            a64_lsl(a, 0, R_Z, R_Z, st->depth_shift);
+        a64jit_masked_store(a, zbytes, R_DEPTH, R_Z, zmax << st->depth_shift);
+    }
 
     /* write_color */
     if (reads) {

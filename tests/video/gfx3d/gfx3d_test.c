@@ -1002,6 +1002,7 @@ test_jit_host_matches_interpreter(void)
         st.depth_write         = next_random(&seed) & 1;
         st.depth_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
         st.depth_bits          = (next_random(&seed) % 3 == 0) ? 16 : ((next_random(&seed) & 1) ? 24 : 32);
+        st.depth_shift         = ((st.depth_bits == 24) && (next_random(&seed) % 4 == 0)) ? 8 : 0;
         st.depth_buffer.pitch  = 64 * 4;
         st.depth_buffer.offset = (next_random(&seed) % 16 == 0) ? st.color_buffer.offset : COMPILED_BUFFER;
         st.specular            = next_random(&seed) & 1;
@@ -1264,6 +1265,100 @@ test_jit_combine_operands(void)
     gfx3d_jit_close(jit);
 }
 
+/* The stencil on pixel (1, 1) of 32-bit depth cells: each operation on the stencil test failing, the depth test
+   failing and both passing, masked compares and writes, the stencil above a 24-bit depth or below one in [31:8], an
+   alpha-test discard leaving the stencil as it is, and the stencil with the depth test off. The pixel's depth is
+   0x7fffff; a stored depth of 0x900000 is behind it, 0x100000 in front. */
+static void
+test_stencil(void)
+{
+    static const struct {
+        uint32_t           cell;
+        int                low; /* the stencil in [7:0] below a depth in [31:8] */
+        int                depth_test;
+        gfx3d_compare_t    sfunc;
+        uint8_t            ref, mask, wmask;
+        gfx3d_stencil_op_t fail, zfail, pass;
+        int                alpha_never;
+        uint32_t           want;
+        int                drawn;
+    } cases[] = {
+        /* both pass: up by one, the depth written beside it */
+        { 0x05900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_INCR_SAT,  0, 0x067fffff, 1 },
+        /* the depth test fails: the reference, nothing drawn */
+        { 0x05100000, 0, 1, GFX3D_CMP_ALWAYS, 0x42, 0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_REPLACE, GFX3D_STENCIL_KEEP,      0, 0x42100000, 0 },
+        /* the stencil test fails: 5 inverted is fa, of which the write mask takes the low nibble */
+        { 0x05900000, 0, 1, GFX3D_CMP_EQUAL,  7,    0xff, 0x0f, GFX3D_STENCIL_INVERT, GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_KEEP,      0, 0x0a900000, 0 },
+        /* down by one from 0, wrapping */
+        { 0x00900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_DECR_WRAP, 0, 0xff7fffff, 1 },
+        /* down by one from 0, held */
+        { 0x00900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_DECR_SAT,  0, 0x007fffff, 1 },
+        /* up by one from 255, wrapping and held */
+        { 0xff900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_INCR_WRAP, 0, 0x007fffff, 1 },
+        { 0xff900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_INCR_SAT,  0, 0xff7fffff, 1 },
+        /* compared through the mask: 13 and 23 agree in the low nibble */
+        { 0x23900000, 0, 1, GFX3D_CMP_EQUAL,  0x13, 0x0f, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_ZERO,      0, 0x007fffff, 1 },
+        /* the stencil in [7:0] below a depth in [31:8] */
+        { 0x90000005, 1, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_INCR_WRAP, 0, 0x7fffff06, 1 },
+        /* a pixel the alpha test discards leaves the stencil */
+        { 0x05900000, 0, 1, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_ZERO,   GFX3D_STENCIL_ZERO,    GFX3D_STENCIL_ZERO,      1, 0x05900000, 0 },
+        /* the depth test off: the pass operation, the depth left as it is */
+        { 0x05100000, 0, 0, GFX3D_CMP_ALWAYS, 0,    0xff, 0xff, GFX3D_STENCIL_KEEP,   GFX3D_STENCIL_KEEP,    GFX3D_STENCIL_INCR_SAT,  0, 0x06100000, 1 },
+    };
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff00ff00), vertex(8, 0, 0.5f, 0xff00ff00), vertex(0, 8, 0.5f, 0xff00ff00) };
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        gfx3d_state_t  st;
+        const uint32_t at = PITCH * HEIGHT + (1 * WIDTH + 1) * 4;
+
+        state_rgb565(&st);
+        st.gouraud            = 0;
+        st.depth_test         = cases[i].depth_test;
+        st.depth_write        = cases[i].depth_test;
+        st.depth_func         = GFX3D_CMP_LESS;
+        st.depth_bits         = 24;
+        st.depth_shift        = cases[i].low ? 8 : 0;
+        st.depth_buffer.pitch = WIDTH * 4;
+        st.stencil_test       = 1;
+        st.stencil_shift      = cases[i].low ? 0 : 24;
+        st.stencil_func       = cases[i].sfunc;
+        st.stencil_ref        = cases[i].ref;
+        st.stencil_mask       = cases[i].mask;
+        st.stencil_write_mask = cases[i].wmask;
+        st.stencil_fail       = cases[i].fail;
+        st.stencil_depth_fail = cases[i].zfail;
+        st.stencil_pass       = cases[i].pass;
+        st.alpha_test         = cases[i].alpha_never;
+        st.alpha_func         = GFX3D_CMP_NEVER;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_store_le(vram + at, 4, cases[i].cell);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 4) == cases[i].want);
+        CHECK((gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) != 0) == cases[i].drawn);
+    }
+
+    /* without the stencil, a depth in [31:8] is tested and written as itself, the byte below it kept */
+    {
+        gfx3d_state_t  st;
+        const uint32_t at = PITCH * HEIGHT + (1 * WIDTH + 1) * 4;
+
+        state_rgb565(&st);
+        st.depth_test         = 1;
+        st.depth_write        = 1;
+        st.depth_func         = GFX3D_CMP_LESS;
+        st.depth_bits         = 24;
+        st.depth_shift        = 8;
+        st.depth_buffer.pitch = WIDTH * 4;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_store_le(vram + at, 4, 0x9000005a);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 4) == 0x7fffff5a);
+        gfx3d_store_le(vram + at, 4, 0x1000005a);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + at, 4) == 0x1000005a);
+    }
+}
+
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
    difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
    destination widened with zero low bits. */
@@ -1324,6 +1419,46 @@ test_blend_ops(void)
     gfx3d_store_le(vram + (1 * WIDTH + 1) * 2, 2, 0xffff);
     gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
     CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
+}
+
+/* The host's compiler tests and writes a 24-bit depth in [31:8] of its words as the interpreter does, under every
+   depth function, over the random words compiled_init leaves, their low bytes kept. */
+static void
+test_jit_depth_shift(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.7f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.45f, 0xff802010);
+    for (int func = GFX3D_CMP_NEVER; func <= GFX3D_CMP_ALWAYS; func++) {
+        gfx3d_state_t st;
+
+        gfx3d_state_reset(&st);
+        st.color_format        = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch  = 64 * 4;
+        st.clip_right          = 64;
+        st.clip_bottom         = 64;
+        st.depth_test          = 1;
+        st.depth_write         = 1;
+        st.depth_func          = (gfx3d_compare_t) func;
+        st.depth_bits          = 24;
+        st.depth_shift         = 8;
+        st.depth_buffer.offset = COMPILED_BUFFER;
+        st.depth_buffer.pitch  = 64 * 4;
+        if (compiled_draw_matches(jit, &st, v) != 1) {
+            fprintf(stderr, "compiled depth in [31:8] differs: function %d\n", func);
+            failures++;
+        }
+    }
+    gfx3d_jit_close(jit);
 }
 
 /* The host's compiler blends four pixels at a time as the interpreter blends each: every pair of blend factors, each
@@ -2337,6 +2472,7 @@ main(void)
     test_jit_texture_formats();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
+    test_jit_depth_shift();
     test_jit_blends();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
@@ -2347,6 +2483,7 @@ main(void)
     test_fog_preset();
     test_combine_units();
     test_blend_ops();
+    test_stencil();
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();

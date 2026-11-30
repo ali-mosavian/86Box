@@ -59,7 +59,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
-    if (st->textures > GFX3D_MAX_TEXTURES)
+    if ((st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test) /* the stencil stays on the interpreter */
         return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff))
         return 0;
@@ -124,7 +124,7 @@ gfx3d_jit_soa(const gfx3d_state_t *st)
 
     if (st->textures || st->fog || st->color_buffer.tiled)
         return 0;
-    if ((st->depth_test || st->depth_write) && (st->depth_buffer.tiled || (st->depth_bits > 24)))
+    if ((st->depth_test || st->depth_write) && (st->depth_buffer.tiled || (st->depth_bits > 24) || st->depth_shift))
         return 0;
     gfx3d_combiner_of(st, &c);
     return gfx3d_jit_unit_passes(&c.color, GFX3D_SOURCE_ITERATED);

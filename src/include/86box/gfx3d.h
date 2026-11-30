@@ -91,6 +91,18 @@ typedef enum gfx3d_blend_op_t {
     GFX3D_BLEND_OP_MAX
 } gfx3d_blend_op_t;
 
+/* What a pixel does to its stencil value. */
+typedef enum gfx3d_stencil_op_t {
+    GFX3D_STENCIL_KEEP,
+    GFX3D_STENCIL_ZERO,
+    GFX3D_STENCIL_REPLACE,  /* the reference */
+    GFX3D_STENCIL_INCR_SAT, /* up by one, held at 255 */
+    GFX3D_STENCIL_DECR_SAT, /* down by one, held at 0 */
+    GFX3D_STENCIL_INVERT,
+    GFX3D_STENCIL_INCR_WRAP, /* up by one, modulo 256 */
+    GFX3D_STENCIL_DECR_WRAP
+} gfx3d_stencil_op_t;
+
 /* What a pixel writes to the destination's alpha. */
 typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_RESULT, /* the pixel's own alpha, blended when blending */
@@ -346,7 +358,22 @@ typedef struct gfx3d_state_t {
     int             depth_write;
     gfx3d_compare_t depth_func;
     gfx3d_buffer_t  depth_buffer;
-    unsigned int    depth_bits; /* 16, 24 (in 32-bit words) or 32 */
+    unsigned int    depth_bits;  /* 16, 24 (in 32-bit words) or 32 */
+    unsigned int    depth_shift; /* the depth's lowest bit in its word: 0, or 8 for 24 bits in [31:8] */
+
+    /* the stencil byte in the depth buffer's 32-bit words, at stencil_shift: with the test on, the depth test waits;
+       a pixel the alpha test or a texel key discards leaves the stencil as it is, and every other pixel takes the
+       operation for its results, its stencil written through stencil_write_mask, and is then drawn only if both
+       passed. The test is stencil_func(stencil_ref & stencil_mask, stored & stencil_mask). */
+    int                stencil_test;
+    unsigned int       stencil_shift;
+    gfx3d_compare_t    stencil_func;
+    uint8_t            stencil_ref;
+    uint8_t            stencil_mask;
+    uint8_t            stencil_write_mask;
+    gfx3d_stencil_op_t stencil_fail;       /* the stencil test failed */
+    gfx3d_stencil_op_t stencil_depth_fail; /* it passed and the depth test failed */
+    gfx3d_stencil_op_t stencil_pass;       /* both passed, or the depth test is off */
 
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */
