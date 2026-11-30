@@ -243,7 +243,7 @@ October package completed successfully. SHA-256 values for
 `ddraw.dll`, `d3dim700.dll`, `d3d8.dll`, `d3d9.dll`,
 `d3dx9_31.dll`, `nvdd32.dll`, and `nvdisp.drv` matched the
 original fixture. DxDiag reported all DirectDraw tests successful
-and rendered the Direct3D 8 and 9 hardware cubes after the reinstall.
+and rendered the Direct3D 7, 8, and 9 hardware cubes after the reinstall.
 [Microsoft's Win9x support cutoff](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 · [Archived October 2006 redistributable](https://legacyupdate.net/download-center/download/7104/directx-end-user-runtimes-2)
 
@@ -333,6 +333,14 @@ this `Texture2::Load` by calling the DirectDraw surface's `Blt`
 with `DDBLT_WAIT`. The blit returns success for both ownership
 cases, including the page-aligned application buffer. The bad
 sample is already present when DirectDraw locks the destination.
+On entry to NVIDIA's Win98 blit callback at `B0131580h`, the
+source descriptor carries the correct 16-byte pitch, the expected
+RGB565 data, and the original pointer for both client buffers.
+The global surface flags are `00000102h` for client buffers and
+`00000002h` for a DirectDraw-owned buffer. A guest read watchpoint
+sees the driver's CPU copy read the DirectDraw-owned buffer at
+`B01B623Ah`. The client buffers reach the callback with valid
+data and yield the wrong result.
 The unmodified DX5 renderer still opens with missing menu artwork
 after the staged PGRAPH context and Z16 restore fixes.
 
