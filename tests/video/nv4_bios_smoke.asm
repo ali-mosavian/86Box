@@ -4339,6 +4339,9 @@ graphics_stage:
     mov word [fs:edi+0x2206], 0x5555
     mov dword [fs:esi+0x824380], 0x108
 %endif
+%ifdef TEST_CELSIUS_LINE_LOOP
+    mov dword [fs:esi+0x824380], 8
+%endif
     mov dword [fs:esi+0x824200], 0x00080000
     mov dword [fs:esi+0x824204], 0x00080000
 %ifdef TEST_CELSIUS_CLIP
@@ -4746,6 +4749,8 @@ graphics_stage:
 %endif
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov dword [fs:esi+0x8257fc], 4
+%elifdef TEST_CELSIUS_LINE_LOOP
+    mov dword [fs:esi+0x8257fc], 3
 %else
     mov dword [fs:esi+0x824dfc], 5
 %endif
@@ -4767,6 +4772,10 @@ graphics_stage:
     mov dword [fs:esi+0x824c08], 0
 %endif
 %ifdef TEST_CELSIUS_LINE_STRIP
+    mov dword [fs:esi+0x8257fc], 0
+%elifdef TEST_CELSIUS_LINE_LOOP
+    cmp word [fs:edi+0x2204], 0x5555
+    jne fail
     mov dword [fs:esi+0x8257fc], 0
 %else
     mov dword [fs:esi+0x824dfc], 0

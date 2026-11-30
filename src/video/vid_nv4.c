@@ -157,6 +157,7 @@ typedef struct {
 
 enum {
     NV10_PRIMITIVE_LINES = 2,
+    NV10_PRIMITIVE_LINE_LOOP = 3,
     NV10_PRIMITIVE_LINE_STRIP = 4,
     NV10_PRIMITIVE_TRIANGLES = 5,
     NV10_PRIMITIVE_TRIANGLE_STRIP = 6,
@@ -2753,6 +2754,20 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     if (!celsius->primitive)
         return 1;
+    if (celsius->primitive == NV10_PRIMITIVE_LINE_LOOP) {
+        if (!celsius->vertex_count) {
+            /* Keep the first vertex for the edge emitted by END. */
+            celsius->assembly[2] = *vertex;
+            celsius->vertex_count = 1;
+        } else {
+            celsius->assembly[1] = *vertex;
+            if (!nv10_graph_draw_primitive(d, subchannel, celsius, 2))
+                return 0;
+            celsius->vertex_count = 2;
+        }
+        celsius->assembly[0] = *vertex;
+        return 1;
+    }
     const int line_strip = celsius->primitive == NV10_PRIMITIVE_LINE_STRIP;
     const unsigned count = (line_strip || celsius->primitive == NV10_PRIMITIVE_LINES) ? 2 : 3;
     celsius->assembly[celsius->vertex_count] = *vertex;
@@ -3359,9 +3374,13 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x10fc:
         case 0x13fc:
         case 0x17fc:
-            if (data && data != NV10_PRIMITIVE_LINES &&
-                (data < NV10_PRIMITIVE_LINE_STRIP || data > NV10_PRIMITIVE_TRIANGLE_FAN))
+            if (data && (data < NV10_PRIMITIVE_LINES || data > NV10_PRIMITIVE_TRIANGLE_FAN))
                 return 0;
+            if (!data && celsius->primitive == NV10_PRIMITIVE_LINE_LOOP && celsius->vertex_count == 2) {
+                celsius->assembly[1] = celsius->assembly[2];
+                if (!nv10_graph_draw_primitive(d, subchannel, celsius, 2))
+                    return 0;
+            }
             celsius->primitive = data;
             celsius->pipe_vertex_state &= ~0x70000000u;
             celsius->vertex_count = celsius->odd_triangle = celsius->inline_words = 0;
