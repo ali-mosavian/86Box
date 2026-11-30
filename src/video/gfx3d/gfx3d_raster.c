@@ -13,9 +13,11 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "gfx3d_coverage.h"
 #include "gfx3d_internal.h"
 #include "gfx3d_register_combiner.h"
 
@@ -395,60 +397,18 @@ prepare(const gfx3d_state_t *st, const gfx3d_attr_t *a)
     return out;
 }
 
+static inline gfx3d_coverage_point_t
+coverage_point(const gfx3d_vertex_t *vertex)
+{
+    return (gfx3d_coverage_point_t) { vertex->x, vertex->y };
+}
+
 void
 gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, int clip_top,
                     int clip_bottom, float pixel_center, gfx3d_span_t span, void *priv)
 {
-    const gfx3d_vertex_t *v[3] = { v0, v1, v2 };
-    const gfx3d_vertex_t *tmp;
-    const double          c = pixel_center;
-    double                ytop;
-    double                ymid;
-    double                ybot;
-    int                   y_first;
-    int                   y_last;
-
-    /* sort by y for edge walking */
-    for (int i = 0; i < 2; i++)
-        for (int j = 0; j < 2 - i; j++)
-            if (v[j + 1]->y < v[j]->y) {
-                tmp      = v[j];
-                v[j]     = v[j + 1];
-                v[j + 1] = tmp;
-            }
-    ytop = v[0]->y;
-    ymid = v[1]->y;
-    ybot = v[2]->y;
-    if (!(ybot > ytop) || !isfinite(ytop) || !isfinite(ybot))
-        return;
-
-    y_first = (int) ceil(ytop - c);
-    y_last  = (int) ceil(ybot - c) - 1;
-    if (y_first < clip_top)
-        y_first = clip_top;
-    if (y_last > (clip_bottom - 1))
-        y_last = clip_bottom - 1;
-
-    for (int y = y_first; y <= y_last; y++) {
-        const double sy = y + c;
-        double       xl;
-        double       xs;
-        int          x0;
-        int          x1;
-
-        if ((sy < ytop) || (sy >= ybot))
-            continue;
-        /* long edge v0-v2, short edge v0-v1 above ymid, v1-v2 below */
-        xl = v[0]->x + (v[2]->x - v[0]->x) * (sy - ytop) / (ybot - ytop);
-        if (sy < ymid)
-            xs = v[0]->x + (v[1]->x - v[0]->x) * (sy - ytop) / (ymid - ytop);
-        else
-            xs = v[1]->x + (v[2]->x - v[1]->x) * (sy - ymid) / (ybot - ymid);
-        x0 = (int) ceil(((xl < xs) ? xl : xs) - c);
-        x1 = (int) ceil(((xl < xs) ? xs : xl) - c);
-        if (x0 < x1)
-            span(priv, y, x0, x1);
-    }
+    gfx3d_walk_clipped_triangle(coverage_point(v0), coverage_point(v1), coverage_point(v2),
+                               INT_MIN, clip_top, INT_MAX, clip_bottom, pixel_center, span, priv);
 }
 
 static void
@@ -456,13 +416,9 @@ draw_span(void *priv, int y, int x0, int x1)
 {
     draw_t              *d   = (draw_t *) priv;
     const gfx3d_state_t *st  = d->state;
-    const int            cx0 = (x0 > st->clip_left) ? x0 : st->clip_left;
-    const int            cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
     gfx3d_attr_t         start;
 
-    if (cx0 >= cx1)
-        return;
-    d->covered += (unsigned int) (cx1 - cx0);
+    d->covered += (unsigned int) x1 - (unsigned int) x0;
     start = d->planes.base;
     attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center);
     attr_step(&start, &d->planes.dy, (float) y + d->pixel_center);
@@ -509,7 +465,9 @@ gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gf
     d.mem          = mem;
     d.state        = st;
     d.pixel_center = pixel_center;
-    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
+    gfx3d_walk_clipped_triangle(coverage_point(v0), coverage_point(v1), coverage_point(v2),
+                               st->clip_left, st->clip_top, st->clip_right, st->clip_bottom,
+                               pixel_center, draw_span, &d);
     return d.covered;
 }
 

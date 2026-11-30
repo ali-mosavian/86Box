@@ -417,11 +417,9 @@ nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4
         vertices[i].y = y[i];
     }
     int completed = 1;
-    Gfx3D::WalkTriangle(vertices[0], vertices[1], vertices[2], clip[1], clip[3], 0.0f,
+    Gfx3D::WalkTriangle(vertices[0], vertices[1], vertices[2], clip[0], clip[1], clip[2], clip[3], 0.0f,
                         [&](int row, int left, int right) {
-        left = std::max(left, clip[0]);
-        right = std::min(right, clip[2]);
-        if (completed && left < right)
+        if (completed)
             completed = span(data, row, left, right);
     });
     return completed;
@@ -1006,10 +1004,10 @@ draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsiu
             renderer->drawTriangle(draw, first, second, third, 0.5f);
             if (work) {
                 unsigned covered = 0;
-                Gfx3D::WalkTriangle(first, second, third, draw.clip_top, draw.clip_bottom, 0.5f,
+                Gfx3D::WalkTriangle(first, second, third, draw.clip_left, draw.clip_top,
+                                    draw.clip_right, draw.clip_bottom, 0.5f,
                                     [&](int, int left, int right) {
-                                        covered += std::max(0, std::min(right, draw.clip_right) -
-                                                               std::max(left, draw.clip_left));
+                                        covered += right - left;
                                     });
                 account_raster_work(draw, covered, *work);
             }

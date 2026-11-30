@@ -106,6 +106,32 @@ test_shared_edge_covers_once(void)
             CHECK(pixel(x, y) == (((x >= 2) && (x < 18) && (y >= 2) && (y < 18)) ? 0x0841 : 0));
 }
 
+static void
+test_large_triangle_coverage_is_clipped(void)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t a = vertex(-1.0e10f, -1.0e10f, 0.0f, 0xff00ff00);
+    gfx3d_vertex_t b = vertex(1.0e10f, -1.0e10f, 0.0f, 0xff00ff00);
+    gfx3d_vertex_t c = vertex(0.0f, 1.0e10f, 0.0f, 0xff00ff00);
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.clip_left = 2;
+    st.clip_top = 3;
+    st.clip_right = 6;
+    st.clip_bottom = 7;
+
+    CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 16);
+    CHECK(pixel(2, 3) == 0x07e0);
+    CHECK(pixel(5, 6) == 0x07e0);
+    CHECK(pixel(1, 3) == 0);
+    CHECK(pixel(2, 7) == 0);
+
+    a.y = b.y = 1.0e10f;
+    c.y = 2.0e10f;
+    CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 0);
+}
+
 /* The nearer of two overlapping triangles stays, whichever is drawn first. */
 static void
 test_depth_keeps_nearer(void)
@@ -545,6 +571,7 @@ int
 main(void)
 {
     test_shared_edge_covers_once();
+    test_large_triangle_coverage_is_clipped();
     test_depth_keeps_nearer();
     test_wrap_modes();
     test_rgb565_round_trip();
