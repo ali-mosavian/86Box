@@ -481,6 +481,151 @@ test_buffer_memory(void)
         gfx3d_renderer_close(renderer);
 }
 
+/* Clears the RGB565 target and draws a white line from (x0, y0) to (x1, y1) on it; returns the pixels drawn. */
+static unsigned int
+line_on_clear(const gfx3d_state_t *st, float x0, float y0, float x1, float y1, int last_pixel)
+{
+    const gfx3d_vertex_t a = vertex(x0, y0, 0, 0xffffffff);
+    const gfx3d_vertex_t b = vertex(x1, y1, 0, 0xffffffff);
+
+    memset(vram, 0, PITCH * HEIGHT);
+    return gfx3d_draw_line(&mem, st, &a, &b, last_pixel, 0.5f);
+}
+
+static int
+lit_pixels(void)
+{
+    int n = 0;
+
+    for (int y = 0; y < HEIGHT; y++)
+        for (int x = 0; x < WIDTH; x++)
+            n += pixel(x, y) != 0;
+    return n;
+}
+
+/* A line takes a pixel a step along its major axis, x unless it runs further in y: from the one that holds its
+   start to the one that holds its end, or one short of it, and on each the one that holds the line at the step's
+   centre, the lesser on a tie; reversed it takes the same pixels; a point takes the pixel that holds it. */
+static void
+test_line_walk(void)
+{
+    gfx3d_state_t st;
+    int           ok;
+
+    state_rgb565(&st);
+    CHECK((line_on_clear(&st, 0, 0, 10, 10, 1) == 11) && (lit_pixels() == 11));
+    for (int p = 0; p <= 10; p++)
+        CHECK(pixel(p, p));
+    CHECK((line_on_clear(&st, 0, 0, 10, 10, 0) == 10) && pixel(9, 9) && !pixel(10, 10));
+    CHECK((line_on_clear(&st, 10, 10, 0, 0, 1) == 11) && (lit_pixels() == 11));
+    for (int p = 0; p <= 10; p++)
+        CHECK(pixel(p, p));
+    CHECK((line_on_clear(&st, 10, 10, 0, 0, 0) == 10) && pixel(1, 1) && !pixel(0, 0));
+
+    /* at x = p + 0.5 the line is at y = p + 1, between rows p and p + 1 */
+    CHECK((line_on_clear(&st, 0, 0.5f, 10, 10.5f, 1) == 11) && (lit_pixels() == 11));
+    for (int p = 0; p <= 10; p++)
+        CHECK(pixel(p, p));
+
+    /* shallow: a pixel a column, at y = (p + 0.5) / 4 */
+    CHECK((line_on_clear(&st, 0, 0, 16, 4, 1) == 17) && (lit_pixels() == 17));
+    ok = 1;
+    for (int p = 0; p <= 16; p++)
+        ok = ok && pixel(p, (int) ceil((p + 0.5) / 4.0) - 1);
+    CHECK(ok);
+
+    /* steep: a pixel a row, at x = (p + 0.5) / 4 */
+    CHECK((line_on_clear(&st, 0, 0, 4, 16, 1) == 17) && (lit_pixels() == 17));
+    ok = 1;
+    for (int p = 0; p <= 16; p++)
+        ok = ok && pixel((int) ceil((p + 0.5) / 4.0) - 1, p);
+    CHECK(ok);
+
+    /* a point */
+    CHECK((line_on_clear(&st, 5.2f, 6.7f, 5.2f, 6.7f, 1) == 1) && pixel(5, 6));
+    CHECK(line_on_clear(&st, 5.2f, 6.7f, 5.2f, 6.7f, 0) == 0);
+
+    /* inside the clip rectangle */
+    st.clip_left   = 4;
+    st.clip_right  = 8;
+    st.clip_top    = 2;
+    st.clip_bottom = 7;
+    CHECK((line_on_clear(&st, 0, 0, 10, 10, 1) == 3) && (lit_pixels() == 3) && pixel(4, 4) && pixel(6, 6));
+}
+
+/* A line's attributes go along its major axis, from its start's at its first pixel to its end's at the pixel that
+   holds its end: in x, in y, and from right to left. */
+static void
+test_line_attributes(void)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t a;
+    gfx3d_vertex_t b;
+    int            ok = 1;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 1;
+    memset(vram, 0, sizeof(vram));
+    a = vertex(2, 3.5f, 0, 0xff000000);
+    b = vertex(12, 3.5f, 0, 0xff0a0a0a);
+    CHECK(gfx3d_draw_line(&mem, &st, &a, &b, 1, 0.5f) == 11);
+    for (int k = 0; k <= 10; k++)
+        ok = ok && (gfx3d_load_le(vram + (3 * WIDTH + 2 + k) * 4, 4) == (0xff000000u | (uint32_t) k * 0x010101u));
+    CHECK(ok);
+
+    a = vertex(5.5f, 20, 0, 0xff000000);
+    b = vertex(5.5f, 30, 0, 0xff0a0a0a);
+    CHECK(gfx3d_draw_line(&mem, &st, &b, &a, 0, 0.5f) == 10);
+    ok = 1;
+    for (int k = 0; k < 10; k++)
+        ok = ok && (gfx3d_load_le(vram + ((30 - k) * WIDTH + 5) * 4, 4) == (0xff000000u | (uint32_t) (10 - k) * 0x010101u));
+    CHECK(ok && !gfx3d_load_le(vram + (20 * WIDTH + 5) * 4, 4));
+}
+
+/* Lines drawn by a renderer, compiled, and by four threads leave memory as the interpreter draws them one by one. */
+static void
+test_line_renderer(void)
+{
+    static uint8_t    expected[sizeof(vram)];
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3];
+    uint32_t          seed;
+
+    if (!renderer)
+        return;
+    textured_state(&st, sizeof(vram) - 32);
+    for (int pass = 0; pass < 3; pass++) {
+        memset(vram, 0, PITCH * HEIGHT);
+        memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT); /* the depth far */
+        for (int i = 0; i < 32; i++)
+            vram[sizeof(vram) - 32 + i] = (uint8_t) (i * 37);
+        gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+        gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+        seed = 7;
+        for (int i = 0; i < 300; i++) {
+            random_triangle(&seed, v);
+            st.blend     = i & 1;
+            st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+            st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+            if (!pass)
+                gfx3d_draw_line(&mem, &st, &v[0], &v[1], i & 2, 0.5f);
+            else
+                gfx3d_line(renderer, &st, &v[0], &v[1], i & 2, 0.5f);
+        }
+        gfx3d_synchronize(renderer);
+        if (pass)
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        else {
+            memcpy(expected, vram, sizeof(vram));
+            CHECK(lit_pixels() > 200);
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* A draw that samples bytes the batch wrote, or writes bytes the batch sampled, waits for the batch to be drawn. */
 static void
 test_batch_flushes_before_overlap(void)
@@ -2756,6 +2901,9 @@ main(void)
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_buffer_memory();
+    test_line_walk();
+    test_line_attributes();
+    test_line_renderer();
     test_batch_flushes_on_target_change();
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();

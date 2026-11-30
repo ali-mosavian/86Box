@@ -720,6 +720,209 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     return d.covered;
 }
 
+/* Line coordinates are held within +-2^30 pixels. */
+#define LINE_LIMIT (1 << 30)
+
+/* A line's walk (gfx3d_draw_line): its major axis; where it starts on the major and the minor axis, and how far
+   it runs on each, the major run not negative; the pixel centre; its first major pixel and the step towards its
+   last, the major pixels from one to the other, and the lowest and highest it draws. */
+typedef struct line_t {
+    int     ymajor;
+    double  ma;
+    double  na;
+    double  d_maj;
+    double  d_min;
+    double  center;
+    int64_t m0;
+    int     mstep;
+    int64_t len;
+    int64_t p_lo;
+    int64_t p_hi;
+} line_t;
+
+/* Holds a pixel within +-LINE_LIMIT; NaN is pixel 0. */
+static int64_t
+line_held(double p)
+{
+    if (p >= (double) LINE_LIMIT)
+        return LINE_LIMIT;
+    if (p > -(double) LINE_LIMIT)
+        return (int64_t) p;
+    return (p < 0.0) ? -LINE_LIMIT : 0;
+}
+
+/* The pixel that holds coordinate u: the one whose half-open span, from half a pixel before its centre, holds u. */
+static int64_t
+line_pixel(double u, double center)
+{
+    return line_held(floor(u + 0.5 - center));
+}
+
+/* The minor pixel of major pixel p: the one that holds the line at p's centre, the lesser on a tie. The line lies
+   n / d_maj past the lower edge of minor pixel 0, so it is the greatest q with q * d_maj < n; the products are
+   exact for coordinates on a binary grid. */
+static int64_t
+line_minor(const line_t *ln, int64_t p)
+{
+    const double n = (ln->na + 0.5 - ln->center) * ln->d_maj + ((double) p + ln->center - ln->ma) * ln->d_min;
+    double       q = floor(n / ln->d_maj);
+
+    if (!(q > -(double) LINE_LIMIT) || (q >= (double) LINE_LIMIT))
+        return line_held(q);
+    while (q * ln->d_maj >= n)
+        q -= 1.0;
+    while ((q + 1.0) * ln->d_maj < n)
+        q += 1.0;
+    return (int64_t) q;
+}
+
+/* 0 when the line draws nothing: an end that is not finite, or one pixel without its last. */
+static int
+line_setup(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, line_t *ln)
+{
+    const double dx = (double) v1->x - v0->x;
+    const double dy = (double) v1->y - v0->y;
+    int64_t      m1;
+
+    if (!isfinite(dx) || !isfinite(dy))
+        return 0;
+    ln->ymajor = fabs(dy) > fabs(dx);
+    ln->center = pixel_center;
+    ln->ma     = ln->ymajor ? v0->y : v0->x;
+    ln->na     = ln->ymajor ? v0->x : v0->y;
+    ln->d_maj  = ln->ymajor ? dy : dx;
+    ln->d_min  = ln->ymajor ? dx : dy;
+    ln->m0     = line_pixel(ln->ma, ln->center);
+    m1         = line_pixel(ln->ymajor ? v1->y : v1->x, ln->center);
+    if (ln->d_maj < 0.0) {
+        ln->d_maj = -ln->d_maj;
+        ln->d_min = -ln->d_min;
+    } else if (ln->d_maj == 0.0)
+        ln->d_maj = 1.0; /* a point, d_min 0 too */
+    ln->mstep = (m1 >= ln->m0) ? 1 : -1;
+    ln->len   = (m1 >= ln->m0) ? (m1 - ln->m0) : (ln->m0 - m1);
+    if (!last_pixel) {
+        if (m1 == ln->m0)
+            return 0;
+        m1 -= ln->mstep;
+    }
+    ln->p_lo = (ln->m0 < m1) ? ln->m0 : m1;
+    ln->p_hi = (ln->m0 < m1) ? m1 : ln->m0;
+    return 1;
+}
+
+int
+gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, int *x0,
+                  int *y0, int *x1, int *y1)
+{
+    line_t  ln;
+    int64_t n_lo;
+    int64_t n_hi;
+
+    if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
+        return 0;
+    n_lo = line_minor(&ln, ln.p_lo);
+    n_hi = line_minor(&ln, ln.p_hi);
+    if (n_lo > n_hi) {
+        const int64_t t = n_lo;
+
+        n_lo = n_hi;
+        n_hi = t;
+    }
+    *x0 = (int) (ln.ymajor ? n_lo : ln.p_lo);
+    *x1 = (int) (ln.ymajor ? n_hi : ln.p_hi);
+    *y0 = (int) (ln.ymajor ? ln.p_lo : n_lo);
+    *y1 = (int) (ln.ymajor ? ln.p_hi : n_hi);
+    return 1;
+}
+
+/* Draws pixels x0 <= x < x1 of row y of a line, inside the clip rows. */
+static void
+line_span(draw_t *d, int64_t y, int64_t x0, int64_t x1)
+{
+    if ((y >= d->state->clip_top) && (y < d->state->clip_bottom))
+        draw_span(d, (int) y, (int) x0, (int) x1);
+}
+
+unsigned int
+gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                int last_pixel, float pixel_center)
+{
+    return gfx3d_draw_line_rows(mem, st, v0, v1, last_pixel, pixel_center, 0, 1, NULL);
+}
+
+unsigned int
+gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                     const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row, unsigned int rows,
+                     const gfx3d_compiled_t *compiled)
+{
+    line_t        ln;
+    draw_t        d;
+    gfx3d_attr_t  a0;
+    gfx3d_attr_t  a1;
+    gfx3d_attr_t *along;
+    double        step;
+    double        first;
+    int64_t       lo;
+    int64_t       hi;
+
+    if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
+        return 0;
+    a0 = prepare(st, &v0->attr);
+    a1 = prepare(st, &v1->attr);
+    memset(&d, 0, sizeof(d));
+
+    /* along the major axis, from a0 at the centre of pixel m0 to a1 len pixels on; flat across it */
+    along = ln.ymajor ? &d.planes.dy : &d.planes.dx;
+    step  = ln.len ? ((double) ln.mstep / (double) ln.len) : 0.0;
+    first = (double) ln.m0 + pixel_center;
+#define LINE_PLANE(f)                                          \
+    along->f        = (float) (((double) a1.f - a0.f) * step); \
+    d.planes.base.f = (float) ((double) a0.f - ((double) a1.f - a0.f) * step * first);
+    GFX3D_ATTR_FIELDS(LINE_PLANE)
+#undef LINE_PLANE
+    if (!st->gouraud) {
+        /* flat shading takes the colour of the first vertex */
+#define FLAT(f)             \
+    d.planes.base.f = a0.f; \
+    d.planes.dx.f   = 0.0f; \
+    d.planes.dy.f   = 0.0f;
+        GFX3D_COLOR_FIELDS(FLAT)
+#undef FLAT
+    }
+
+    d.mem          = mem;
+    d.state        = st;
+    d.pixel_center = pixel_center;
+    d.row          = row;
+    d.rows         = rows;
+    if (compiled)
+        d.compiled = *compiled;
+    /* the major pixels inside the clip, then a pixel a row, or the run of a row */
+    lo = ln.p_lo;
+    hi = ln.p_hi;
+    if (ln.ymajor) {
+        lo = (lo > st->clip_top) ? lo : st->clip_top;
+        hi = (hi < (st->clip_bottom - 1)) ? hi : (st->clip_bottom - 1);
+    } else {
+        lo = (lo > st->clip_left) ? lo : st->clip_left;
+        hi = (hi < (st->clip_right - 1)) ? hi : (st->clip_right - 1);
+    }
+    for (int64_t p = lo, end; p <= hi; p = end + 1) {
+        const int64_t q = line_minor(&ln, p);
+
+        end = p;
+        if (ln.ymajor) {
+            line_span(&d, p, q, q + 1);
+            continue;
+        }
+        while ((end < hi) && (line_minor(&ln, end + 1) == q))
+            end++;
+        line_span(&d, q, p, end + 1);
+    }
+    return d.covered;
+}
+
 /* Stores count pixels from at on, those inside the memory. */
 static void
 fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)

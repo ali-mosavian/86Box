@@ -371,11 +371,11 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
 }
 
 /* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
-   one with its colour and depth in the same bytes, one keyed on the nearest texel, and one to a buffer outside video
-   memory. */
+   one with its colour and depth in the same bytes, one keyed on the nearest texel, one to a buffer outside video
+   memory, and a line. */
 static void
 refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
-                              const gfx3d_state_t *refused)
+                              const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
     int               diff;
@@ -386,6 +386,11 @@ refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const g
         const gfx3d_vertex_t c = random_vertex();
         const gfx3d_state_t *s = i ? refused : st;
 
+        if (i && line) {
+            gfx3d_line(gpu, s, &a, &b, 1, 0.5f);
+            gfx3d_draw_line(&cpu_mem, s, &a, &b, 1, 0.5f);
+            continue;
+        }
         gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
         gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
     }
@@ -415,7 +420,7 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     refused.depth_write         = 1;
     refused.depth_func          = GFX3D_CMP_ALWAYS;
     refused.depth_buffer.offset = st.color_buffer.offset;
-    refused_draw_goes_to_software(backend, "refused overlap", &st, &refused);
+    refused_draw_goes_to_software(backend, "refused overlap", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -427,13 +432,17 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     st.texture[0].key[0].mask      = 0xc0;
     refused                        = st;
     refused.texture[0].key_nearest = 1;
-    refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused);
+    refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused                     = st;
     refused.color_buffer.memory = &other_mem;
-    refused_draw_goes_to_software(backend, "refused other memory", &st, &refused);
+    refused_draw_goes_to_software(backend, "refused other memory", &st, &refused, 0);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused_draw_goes_to_software(backend, "line", &st, &st, 1);
 }
 
 /* A fill outside video memory is the caller's to write. */

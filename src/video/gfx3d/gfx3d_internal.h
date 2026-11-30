@@ -28,6 +28,9 @@ typedef struct gfx3d_backend_ops_t {
     /* 0 when the backend cannot draw the triangle */
     int (*draw)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 const gfx3d_vertex_t *v2, float pixel_center);
+    /* NULL, or 0: the backend cannot draw the line */
+    int (*draw_line)(void *priv, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                     int last_pixel, float pixel_center);
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
@@ -76,6 +79,15 @@ extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gf
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
                                              unsigned int rows, const gfx3d_compiled_t *compiled);
 
+/* As gfx3d_draw_line, drawing only the rows y with y % rows == row, as gfx3d_draw_triangle_rows. */
+extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                                         const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
+                                         unsigned int rows, const gfx3d_compiled_t *compiled);
+
+/* The columns x0 to x1 and rows y0 to y1 of the pixels a line draws, unclipped; 0 when it draws none. */
+extern int gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
+                             int *x0, int *y0, int *x1, int *y1);
+
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
    other buffers) waits for the batch first. */
@@ -88,6 +100,8 @@ extern void           gfx3d_batch_close(gfx3d_batch_t *batch);
 extern void           gfx3d_batch_draw(gfx3d_batch_t *batch, const gfx3d_state_t *st, gfx3d_span_fn fn,
                                        const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
                                        float pixel_center);
+extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_state_t *st, gfx3d_span_fn fn,
+                                            const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
