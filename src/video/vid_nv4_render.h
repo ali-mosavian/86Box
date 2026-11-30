@@ -45,7 +45,7 @@ typedef struct {
 } nv10_celsius_light_t;
 
 typedef struct {
-    uint32_t offset, format, enable, pitch, border, size, filter, palette;
+    uint32_t offset, palette, format, control_a, control_b, control_c, size, filter;
 } nv10_celsius_texture_t;
 
 enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5 };
