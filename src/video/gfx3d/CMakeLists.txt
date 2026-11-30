@@ -30,6 +30,13 @@ add_library(gfx3d OBJECT
 )
 target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders)
 
+# Every float operation rounds, no multiply fused into an add, so a draw is the same on arm64 (fused in hardware)
+# and x86-64, and a compiled span matches the interpreter. MSVC does not contract by default and does not accept
+# the flag.
+if(NOT MSVC)
+    target_compile_options(gfx3d PRIVATE -ffp-contract=off)
+endif()
+
 # the span compiler for the host, where there is one; elsewhere every row runs on the interpreter
 if(ARCH STREQUAL "x86_64")
     target_sources(gfx3d PRIVATE jit/gfx3d_jit_x86_64.c jit/gfx3d_jit_x86_64_color.c jit/gfx3d_jit_x86_64_combine.c
