@@ -611,10 +611,27 @@ next_random(uint32_t *seed)
     return *seed >> 8;
 }
 
+/* A random combine part: every source, factor and add, each flag. */
+static gfx3d_combine_t
+random_combine(uint32_t *seed)
+{
+    gfx3d_combine_t c;
+
+    c.other      = (gfx3d_source_t) (next_random(seed) % 11);
+    c.local      = (gfx3d_source_t) (next_random(seed) % 11);
+    c.factor     = (gfx3d_factor_t) (next_random(seed) % 8);
+    c.add        = (gfx3d_add_t) (next_random(seed) % 3);
+    c.zero_other = (next_random(seed) % 4) == 0;
+    c.sub_local  = next_random(seed) & 1;
+    c.one_minus  = next_random(seed) & 1;
+    c.invert     = (next_random(seed) % 4) == 0;
+    return c;
+}
+
 /* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
    untextured states and triangles, with colours and depths out of range, NaN, partial write masks, rows that leave
    video memory and depth in the colour's bytes, through specular, alpha test, every blend factor, every destination
-   alpha, dither and rounding. */
+   alpha, dither, rounding, fog and random combiners. */
 static void
 test_jit_host_matches_interpreter(void)
 {
@@ -669,19 +686,32 @@ test_jit_host_matches_interpreter(void)
         st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
         st.dither              = (next_random(&seed) % 3) == 0;
         st.round               = next_random(&seed) & 1;
+        st.fog                 = next_random(&seed) & 1;
+        st.fog_color           = next_random(&seed);
+        st.combine             = next_random(&seed) & 1;
+        if (st.combine) {
+            st.combiner.product     = (gfx3d_product_t) (next_random(&seed) & 1);
+            st.combiner.color.rgb   = random_combine(&seed);
+            st.combiner.color.alpha = (next_random(&seed) & 1) ? st.combiner.color.rgb : random_combine(&seed);
+            st.combiner.fog.rgb     = random_combine(&seed);
+            st.combiner.fog.alpha   = random_combine(&seed);
+            st.combiner.color0      = next_random(&seed) * 2654435761u;
+            st.combiner.color1      = next_random(&seed) * 40503u;
+        }
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
             const float y = (float) (next_random(&seed) % 80) - 8.0f;
 
-            v[k]         = vertex(x, y, 0, 0);
-            v[k].attr.z  = (next_random(&seed) % 16 == 0) ? NAN : ((float) (next_random(&seed) % 1200) / 1000.0f - 0.1f);
-            v[k].attr.r  = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.g  = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.b  = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
-            v[k].attr.a  = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.sr = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.sg = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
-            v[k].attr.sb = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k]          = vertex(x, y, 0, 0);
+            v[k].attr.z   = (next_random(&seed) % 16 == 0) ? NAN : ((float) (next_random(&seed) % 1200) / 1000.0f - 0.1f);
+            v[k].attr.r   = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.g   = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.b   = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
+            v[k].attr.a   = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.sr  = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.sg  = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
+            v[k].attr.sb  = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.fog = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 1400) / 1000.0f - 0.2f);
         }
         memcpy(jvram, start, sizeof(jvram));
         gfx3d_draw_triangle(&jmem, &st, &v[0], &v[1], &v[2], 0.5f);
@@ -698,10 +728,10 @@ test_jit_host_matches_interpreter(void)
         if (memcmp(jvram, expected, sizeof(jvram))) {
             fprintf(stderr,
                     "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u specular %d "
-                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d\n",
+                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d fog %d combine %d/%d\n",
                     iter, st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits,
                     st.specular, st.alpha_test, st.alpha_func, st.alpha_test_input, st.blend, st.blend_src,
-                    st.blend_dst, st.dest_alpha, st.dither, st.round);
+                    st.blend_dst, st.dest_alpha, st.dither, st.round, st.fog, st.combine, st.combiner.product);
             failures++;
             break;
         }

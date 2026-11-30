@@ -489,6 +489,12 @@ x64_minss(x64_t *a, int dst, int src) /* dst = (dst < src) ? dst : src; src when
 }
 
 static inline void
+x64_ucomiss(x64_t *a, int x, int y) /* flags of x - y; unordered sets ZF, PF and CF */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x2e, x, y);
+}
+
+static inline void
 x64_cmpps(x64_t *a, x64_cmp_t predicate, int dst, int src) /* each lane all ones where dst <predicate> src */
 {
     x64_sse_rri(a, X64_PS, 0xc2, dst, src, (uint8_t) predicate);
@@ -577,11 +583,33 @@ x64_movd_load(x64_t *a, int xmm, x64_mem_t m)
 #define X64_PXOR      0xef
 #define X64_PSUBW     0xf9
 #define X64_PADDW     0xfd
+#define X64_PMADDWD   0xf5 /* each dword: the sum of its two signed word products */
+#define X64_PSUBD     0xfa
+#define X64_PADDD     0xfe
 
 static inline void
 x64_pop_rr(x64_t *a, uint8_t opcode, int dst, int src)
 {
     x64_sse_rr(a, X64_PD, 0, opcode, dst, src);
+}
+
+static inline void
+x64_cvtdq2ps(x64_t *a, int dst, int src)
+{
+    x64_sse_rr(a, X64_PS, 0, 0x5b, dst, src);
+}
+
+static inline void
+x64_divps(x64_t *a, int dst, int src)
+{
+    x64_sse_rr(a, X64_PS, 0, 0x5e, dst, src);
+}
+
+/* integer lanes: dst op= the 16-byte aligned memory */
+static inline void
+x64_pop_rm(x64_t *a, uint8_t opcode, int dst, x64_mem_t m)
+{
+    x64_sse_rm(a, X64_PD, 0, opcode, dst, m);
 }
 
 static inline void
