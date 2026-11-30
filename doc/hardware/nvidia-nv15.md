@@ -476,8 +476,17 @@ Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
 20 tests at 1024×768×16 with single buffering and hardware T&L,
 scoring **3,524 3DMarks**. It reports the same two index rejections. A separate Adventure-only run completes all
 three selected Adventure tests without reproducing the rejection.
-The benchmark-specific state that triggers the rejection remains
-under investigation.
+An isolated Fill Rate run reproduces the rejection. The captured
+triangle-list state has vertex offset `00892200h`, vertex format
+`01001842h`, and vertex DMA instance zero. The driver also reads and
+writes BAR0+`400F4Ch` during Celsius context switches. That register
+exposes the vertex DMA instance in its low half and the state DMA
+instance in its high half. The emulator now reads and restores both
+instances in the active Celsius channel. The `--celsius-array` probe
+round-trips different low and high values and draws using the restored
+vertex DMA. The Fill Rate retest is pending.
+[Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
+· [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 A physical i440BX/RIVA TNT2 system running Win98 SE
 also reports a 3DMark2000 failure with ForceWare 71.84. Comparison
 against a physical GeForce2 GTS with these settings remains open.

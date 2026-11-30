@@ -61,6 +61,7 @@
 #define NV4_PTIMER_MASK ((1ULL << 56) - 1)
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV10_PGRAPH_TILE_BASE 0xb00u
+#define NV10_PGRAPH_CELSIUS_DMA  0xf4cu
 #define NV10_PGRAPH_PIPE_ADDRESS 0xf50u
 #define NV10_PGRAPH_PIPE_DATA 0xf54u
 #define NV10_TILE_COUNT 8u
@@ -4400,13 +4401,18 @@ nv10_update_graph_map(nv4_t *d)
     free(seen);
 }
 
+static nv10_celsius_t *
+nv10_graph_current_celsius(nv4_t *d)
+{
+    const unsigned channel = (d->graph.ctx_user >> 24) & d->fifo.channel_mask;
+    return &d->graph.celsius[channel];
+}
+
 static uint32_t *
 nv10_graph_pipe_word(nv4_t *d)
 {
-    nv4_graph_t *graph = &d->graph;
-    const unsigned channel = (graph->ctx_user >> 24) & d->fifo.channel_mask;
-    nv10_celsius_t *celsius = &graph->celsius[channel];
-    const unsigned address = graph->pipe_address;
+    nv10_celsius_t *celsius = nv10_graph_current_celsius(d);
+    const unsigned address = d->graph.pipe_address;
     if (address < 0x40) {
         const unsigned attribute = address >> 3;
         return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
@@ -4505,6 +4511,12 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x1004: return copy->offset[1];
         case 0x1008: return copy->width;
         case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
+        case NV10_PGRAPH_CELSIUS_DMA: {
+            if (!nv10)
+                return 0;
+            const nv10_celsius_t *state = nv10_graph_current_celsius(d);
+            return state->vertex_dma | ((uint32_t) state->state_dma << 16);
+        }
         case NV10_PGRAPH_PIPE_ADDRESS: return nv10 ? graph->pipe_address : 0;
         case NV10_PGRAPH_PIPE_DATA: {
             const uint32_t *word = nv10 ? nv10_graph_pipe_word(d) : NULL;
@@ -4631,6 +4643,13 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
             copy->rows = value & 0xffff;
             copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
             return;
+        case NV10_PGRAPH_CELSIUS_DMA:
+            if (nv10) {
+                nv10_celsius_t *state = nv10_graph_current_celsius(d);
+                state->vertex_dma = value & 0xffff;
+                state->state_dma = value >> 16;
+            }
+            return;
         case NV10_PGRAPH_PIPE_ADDRESS:
             if (nv10)
                 graph->pipe_address = value & ~3u;
@@ -4640,10 +4659,8 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
                 uint32_t *word = nv10_graph_pipe_word(d);
                 if (word)
                     *word = value;
-                if (graph->pipe_address < 0x40 && (graph->pipe_address & 4)) {
-                    const unsigned channel = (graph->ctx_user >> 24) & d->fifo.channel_mask;
-                    nv10_graph_celsius_vertex_layout(&graph->celsius[channel]);
-                }
+                if (graph->pipe_address < 0x40 && (graph->pipe_address & 4))
+                    nv10_graph_celsius_vertex_layout(nv10_graph_current_celsius(d));
                 graph->pipe_address += 4;
             }
             return;

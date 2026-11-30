@@ -4293,6 +4293,20 @@ graphics_stage:
     mov dword [fs:esi+0x824188], 0x1235
     mov dword [fs:esi+0x82418c], 0x1235
     mov dword [fs:esi+0x824190], 0x1235
+%ifdef TEST_CELSIUS_ARRAY
+    ; The driver saves both Celsius DMA instances before restoring a context.
+    mov eax, [fs:esi+0x400f4c]
+    cmp eax, 0x14631463
+    jne fail
+    mov dword [fs:esi+0x400f4c], 0
+    cmp dword [fs:esi+0x400f4c], 0
+    jne fail
+    ; Restore a distinct state instance and draw using the saved vertex instance.
+    or eax, 0x20000000
+    mov [fs:esi+0x400f4c], eax
+    cmp dword [fs:esi+0x400f4c], 0x34631463
+    jne fail
+%endif
     mov dword [fs:esi+0x824194], 0x1235
     mov dword [fs:esi+0x824198], 0x1235
 %ifdef TEST_CELSIUS_XRGB_TARGET
