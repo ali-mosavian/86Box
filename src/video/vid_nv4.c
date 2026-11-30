@@ -2766,7 +2766,7 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     if (pixels < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
-                  format, raster->texture[0].format, raster->texture[1].format, raster->blend_equation);
+                  format, raster->texture[0].format, raster->texture[1].format, raster->blend);
         return 0;
     }
     if (d->trace && d->trace_celsius_draws++ < 8) {
@@ -3079,6 +3079,18 @@ nv10_graph_celsius_vertex_layout(nv10_celsius_t *celsius)
     celsius->pipe_vertex_components = components;
 }
 
+static unsigned
+nv10_celsius_blend_factor(uint32_t value)
+{
+    if (value <= 1)
+        return value;
+    if (value >= 0x300 && value <= 0x308)
+        return value - 0x300 + 2;
+    if (value >= 0x8001 && value <= 0x8004)
+        return value - 0x8001 + 12;
+    return 1;
+}
+
 static int
 nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -3346,7 +3358,10 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             celsius->viewport_clip_mode = data;
             return 1;
         case 0x300: raster->alpha_enable = data & 1; return 1;
-        case 0x304: raster->blend_enable = data & 1; return 1;
+        case 0x304:
+            raster->blend = (raster->blend & ~NV10_CELSIUS_BLEND_ENABLE) |
+                            ((data & 1) ? NV10_CELSIUS_BLEND_ENABLE : 0);
+            return 1;
         case 0x308: raster->cull_enable = data & 1; return 1;
         case 0x30c: raster->depth_enable = data & 1; return 1;
         case 0x310: raster->dither = data & 1; return 1;
@@ -3366,10 +3381,19 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         }
         case 0x33c: raster->alpha_func = data; return 1;
         case 0x340: raster->alpha_ref = data & 0xff; return 1;
-        case 0x344: raster->blend_src = data; return 1;
-        case 0x348: raster->blend_dst = data; return 1;
+        case 0x344:
+        case 0x348: {
+            const unsigned shift = method - 0x340;
+            raster->blend = (raster->blend & ~(15u << shift)) | (nv10_celsius_blend_factor(data) << shift);
+            return 1;
+        }
         case 0x34c: raster->blend_color = data; return 1;
-        case 0x350: raster->blend_equation = data; return 1;
+        case 0x350: {
+            static const uint8_t equations[] = { NV10_CELSIUS_BLEND_ADD, 3, 4, 7, 0, 1 };
+            const unsigned index = data - 0x8006;
+            raster->blend = (raster->blend & ~7u) | (index < sizeof(equations) ? equations[index] : 7);
+            return 1;
+        }
         case 0x354: raster->depth_func = data; return 1;
         case 0x358: raster->color_mask = data & 0x01010101; return 1;
         case 0x35c: raster->depth_write = data & 1; return 1;
@@ -4538,6 +4562,8 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x810: return graph->pattern_config;
         case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
+        case 0xe80: return nv10 ? nv10_graph_current_celsius(d)->raster.blend : 0;
+        case 0xe84: return nv10 ? nv10_graph_current_celsius(d)->raster.blend_color : 0;
         case 0x1000: return copy->offset[0];
         case 0x1004: return copy->offset[1];
         case 0x1008: return copy->width;
@@ -4675,6 +4701,14 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x810: graph->pattern_config = value & 0x13; return;
         case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
+        case 0xe80:
+            if (nv10)
+                nv10_graph_current_celsius(d)->raster.blend = value & (d->board->chipset >= 0x15 ? 0x1ffff : 0xfff);
+            return;
+        case 0xe84:
+            if (nv10)
+                nv10_graph_current_celsius(d)->raster.blend_color = value;
+            return;
         case 0x1000: copy->offset[0] = value; return;
         case 0x1004: copy->offset[1] = value; return;
         case 0x1008: copy->width = value & 0x3fffff; return;

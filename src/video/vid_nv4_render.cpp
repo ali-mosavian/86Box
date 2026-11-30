@@ -603,7 +603,7 @@ celsius_blend_factor(unsigned value)
         BlendFactor::DstAlpha, BlendFactor::InvDstAlpha, BlendFactor::DstColor, BlendFactor::InvDstColor,
         BlendFactor::SrcAlphaSaturate,
     };
-    return value >= 0x300 && value <= 0x308 ? factors[value - 0x300] : BlendFactor::One;
+    return value >= 2 && value <= 10 ? factors[value - 2] : BlendFactor::One;
 }
 
 std::array<float, 4>
@@ -1073,11 +1073,11 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.alpha_test = state->alpha_enable;
     draw.alpha_func = compare((state->alpha_func & 7) + 1);
     draw.alpha_ref = state->alpha_ref;
-    draw.blend = state->blend_enable;
-    if (draw.blend && state->blend_equation != 0x8006)
+    draw.blend = (state->blend & NV10_CELSIUS_BLEND_ENABLE) != 0;
+    if (draw.blend && (state->blend & 7) != NV10_CELSIUS_BLEND_ADD)
         return -1;
-    draw.blend_src = celsius_blend_factor(state->blend_src);
-    draw.blend_dst = celsius_blend_factor(state->blend_dst);
+    draw.blend_src = celsius_blend_factor((state->blend >> 4) & 15);
+    draw.blend_dst = celsius_blend_factor((state->blend >> 8) & 15);
     draw.dither = state->dither;
     draw.specular = state->specular;
     draw.textured = target->texture_bytes[0] != 0;
