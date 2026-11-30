@@ -29,6 +29,9 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--celsius-stencil` | The stencil mask and operations are checked for stencil failure, depth failure and a fragment that passes both tests. |
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
+| `--celsius-fog` | The probe checks linear and exponential vertex fog and reads back the final combiner's fog blend before and after fog is disabled. |
+| `--celsius-line-loop` | The last edge uses the first vertex and appears when the driver ends the loop. |
+| `--celsius-points` | A single transformed vertex covers a 3×3 square at the programmed point size and leaves neighboring pixels untouched. |
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
 | `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
 | `--sifc-stretch` | Class `66h` stretches a packed RGB565 upload and clips the destination |
@@ -156,11 +159,11 @@ exercise three API interfaces through that installed runtime.
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, Quake score, NFS III race, 3DMark Helicopter |
 | Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. DxDiag rendered the hardware Direct3D 7 cube. The later hardware interfaces and final 3DMark results are pending. |
-| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful and the software Direct3D cube rendered. |
+| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, OpenGL ICD and demo frames via `forceSW`, Hometown gameplay |
-| Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. It reported all DirectDraw tests successful and rendered the hardware Direct3D 7 cube. |
+| Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. Quake III reached pixel format selection. |
 | Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
 
@@ -186,9 +189,18 @@ None reported the Windows generic pixel-format flag. The corresponding
 trace contains the driver's channel-30 notification and NOP commands
 and no Celsius triangle submission from the probe. One-shot breakpoints in the 71.89 ICD show that it
 initializes a hardware context and DMA channel. A later 1 MiB allocation
-returns failure. The ICD releases the context and selects its software
-renderer. This identifies the failed allocation in the ICD. The underlying
-board or guest configuration dependency is still being investigated.
+requires a 2 MiB backing allocation from the AGP heap. NVIDIA's memory
+allocation call for class `3Eh` returns status `5`, including on retry.
+The ICD releases the context and selects its software renderer. The same
+pixel-format results were reproduced on the AOpen AX6BC and ASUS P3B-F.
+On the AX6BC, the trace shows a 64 MiB aperture at `E8000000h` and a GART
+base of `00045000h`. XP initialized all 16,384 GART entries. At the end
+of the failed allocation, the aperture enable bit remained clear and the
+table still held the driver's default entries. A guest debugger recorded
+`VideoPortGetAgpServices` and `VpQueryAgpInterface` returning success.
+The NVIDIA miniport received the `80272000h` memory-allocation I/O
+control during the probe. The instrumented probe did not enter the
+video port or AGP440 buffer reserve and commit callbacks.
 
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
