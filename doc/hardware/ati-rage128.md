@@ -13,8 +13,8 @@ on:
 The three boards share one option table: memory size (default 32 MB),
 render threads (1, 2, 3 or 4, default 2; a saved value above 4 is migrated
 to 4 in the configuration and logged), the span recompiler (on by default,
-offered only on arm64 and x86-64 hosts) and the GPU raster backend (off by
-default, offered only on builds with the Vulkan headers). A Rage Fury Pro
+offered only on arm64 and x86-64 hosts) and the GPU renderer (off by
+default). A Rage Fury Pro
 or Xpert 128 added as a second video card is strapped as "not the system
 VGA controller": it decodes no legacy VGA I/O or memory and the driver
 reaches it through its PCI apertures only. The MAXX's first chip always
@@ -68,10 +68,10 @@ board model supplies its subsystem id, 1002:2001, the id ATI's Windows
 The device lives in `src/video/rage128/`, one file per functional block:
 the device shell, the legacy VGA path, the display block, surface
 access, the overlay, the 2D engine, the command processor, the 3D
-engine, the parallel rasterizer, the span recompiler, the GPU backend
-and its four compute kernels, the MPEG block, the multimedia I2C
-master, the descriptor-list bus master and the MAXX pairing, plus
-two diagnostic files (a draw-state census and fence telemetry). Register
+engine, primitive submission, the translation of 3D draws onto the
+shared gfx3d triangle pipeline, the MPEG block, the multimedia I2C
+master, the descriptor-list bus master and the MAXX pairing, plus a
+diagnostic file (fence telemetry). Register
 behavior follows the RAGE 128 PRO Register Reference Guide, the RAGE 128
 Software Development Guide, the RAGE 128 VR / RAGE 128 GL Graphics
 Controller Specifications (the chip specification, for the board straps
@@ -151,8 +151,8 @@ bus master disable bit, and goes one of two ways, as the driver set it
 up: through the chipset's AGP aperture, or through the chip's own PCI
 GART, an 8192-entry table of 4 KB pages at the page-table base register
 that the PCI board's drivers use and that the Windows drivers also use
-for the command buffers. The 3D raster workers run on threads that may
-not touch the bus, so a color, depth or texture surface in system
+for the command buffers. The 3D draws run on threads that may not touch
+the bus, so a color, depth or texture surface in system
 memory, and any tiled 2D window, is copied into a host-side staging
 arena on the submitting thread and written back after the work.
 
@@ -217,27 +217,23 @@ stored but the delay is not modeled, since the fetch happens at the
 write itself.
 
 `vid_ati_rage128_3d.c` is the 3D engine: the CCE 3D state registers and
-the 3D type-3 packets, the register latch, the vertex walks of the draw
-packets (inline vertices and indexed vertex buffers read over the bus),
-triangle, line and point setup with exact integer edge functions, and
-the per-pixel pipeline: two texture stages (4 and 8 bpp palette, ARGB
-1555, RGB 565, ARGB 8888, ARGB 4444, 24-bit RGB, RGB 332, 8-bit gray,
-packed YUV 422, AYUV 444 and S3TC texels; the 16-bit pseudocolor type
-has no decoder and samples as opaque white), mipmapping with a per-pixel
-level of detail, the texture combine and lighting pass, specular, vertex
-and table fog, the alpha test, 16-, 24- and 32-bit depth with stencil,
-alpha blending, dithering, polygon stipple, chroma key, scissors and
-plane masks, into ARGB 1555, RGB 565, ARGB 4444 and ARGB 8888 targets.
-Setup driven by CPU writes of the vertex registers is not modeled, since
-every driver seen submits 3D work through packets. Every submitted
-primitive carries a snapshot of the engine state it was submitted under,
-and a flat decode of every register field the rasterizer consumes is
-derived from that snapshot; identical decodes compare equal, so the
-decode is both the batch's state key and the recompiler's block key.
-`vid_ati_rage128_raster.c` spreads the pixel work over the render
-threads: every worker walks the whole batch in submission order and
-draws only the rows it owns, so the output is bit-exact with the serial
-path.
+the 3D type-3 packets, the register latch and the vertex walks of the
+draw packets (inline vertices and indexed vertex buffers read over the
+bus). Every submitted primitive carries a snapshot of the engine state
+it was submitted under, and a flat decode of every register field the
+3D pipeline uses is derived from that snapshot. Setup driven by CPU
+writes of the vertex registers is not modeled, since every driver seen
+submits 3D work through packets. `vid_ati_rage128_raster.c` submits each
+primitive, and `vid_ati_rage128_gfx3d.c` translates the decoded state
+onto gfx3d, the triangle pipeline the emulator's 3D cards share: two
+texture stages (4 and 8 bpp palette, ARGB 1555, RGB 565, ARGB 8888,
+ARGB 4444, 24-bit RGB, RGB 332, 8-bit gray, packed YUV 422, AYUV 444
+and S3TC texels; the 16-bit pseudocolor type has no decoder and samples
+as opaque white), mipmapping with a per-pixel level of detail, the
+texture combine and lighting pass, specular, vertex and table fog, the
+alpha test, 16-, 24- and 32-bit depth with stencil, alpha blending,
+dithering, polygon stipple, chroma key, scissors and plane masks, into
+ARGB 1555, RGB 565, ARGB 4444 and ARGB 8888 targets.
 
 `vid_ati_rage128_mpeg.c` is the MPEG-2 macroblock assist, the IDCT and
 motion-compensation back end that ATI's DVD player uses. One type-3
@@ -299,84 +295,18 @@ connector is whole; the two rasters are not phase-locked, so the new
 chip starts at its own frame boundary. In the emulator Windows 98
 re-POSTs chip B from chip A's image.
 
-## Render lanes
+## 3D rendering
 
-The 3D pixel pipeline has three implementations, kept independent and
-bit-exact against one another.
-
-The interpreter is the reference: the C pixel loop in
-`vid_ati_rage128_3d.c`, run serially or on the parallel rasterizer. It
-handles every state the device models and is the lane the other two are
-checked against; whatever they refuse comes back to it.
-
-The span recompiler (`vid_ati_rage128_jit.c` with the emitters in
-`vid_ati_rage128_codegen_arm64*.h` and
-`vid_ati_rage128_codegen_x86_64*.h`) compiles one host function per 3D
-draw state. The function rasterizes one pixel row of a primitive and
-must write exactly the bytes the interpreter writes for that row. There
-are arm64 and x86-64 emitters, each with a scalar loop and a vector
-loop, and texture sampling either emitted inline or reached through a
-helper call; the x86-64 emitters need SSE4.1 and the recompiler turns
-itself off on a host without it. Blocks live in a cache of 2048
-entries keyed by the decoded draw state. The compile gate refuses a
-destination outside the four direct-color formats, a depth buffer that
-is neither 16-bit with the full depth range nor 32-bit and, on arm64, a
-32-bit depth layout whose write mask the instruction set cannot encode;
-a refused state is remembered and its rows run on the interpreter. A
-draw that reads a tiled texture level the device has not staged untiled
-runs on the interpreter without reaching the cache. On any other host the file builds as a stub and
-every row runs on the interpreter.
-
-The GPU raster backend (`vid_ati_rage128_gpu.c` and the four compute
-kernels beside it) is optional and off by default. Triangle setup still
-runs on the CPU; for a draw state the kernels support, the per-row span
-seeds are captured into host-visible buffers instead of rasterized, many
-draws collect into a segment, and each segment is one dispatch per run
-of consecutive draws that share a kernel variant and a texture-combine
-tuple. One workgroup owns one framebuffer row and walks its spans in
-submission order, so overlapping draws land in draw order. The span
-shading kernel has twenty variants (untextured, one or two texture
-stages, with and without a level-of-detail computation, destination
-blending and a live depth cell), and folded pipelines pin the combine
-tuple of a run as constants; a separate pre-pass kernel computes the
-depth of every pixel with software binary64 arithmetic so the depth
-matches the interpreter's rounded double addition bit for bit; a
-read-modify-write kernel runs queued 2D operations under any ROP3 and
-write mask; an overlay kernel composes the OV0 source window. Video
-memory is imported into Vulkan without a copy. States a kernel does not
-support are handed back to the CPU rasterizer, which must then run in
-program order, so the backend forces the render thread count to one.
-
-The backend needs Vulkan 1.2 and a physical device; it ranks the devices
-it finds (discrete, integrated, virtual, other) and logs each one with
-the choice. The library is opened at run time, so a build carries no
-Vulkan link and a host without it only gets a log line: on Windows
-`vulkan-1.dll`, on Linux `libvulkan.so.1`, on macOS MoltenVK, opened
-directly as the driver when a copy is bundled in the application's
-Frameworks folder or installed under Homebrew or `/usr/local`, with the
-Vulkan loader as the fallback. The per-machine option turns the backend
-on, and the Vulkan bring-up is put off until the guest first writes an
-acceleration register, since creating the device while the host window
-is still being set up has held up the application's event handling on
-some hosts. The first run on a given driver compiles the twenty unfolded
-pipelines behind a progress dialog, "Preparing Rage 128 graphics
-acceleration (first run only)", and then the folded pipelines in the
-background on a pool of compile threads with "Compiling Shaders" and a
-count in the status bar; a pipeline a title needs that is not yet built
-runs on the unfolded kernel until its folded one is ready. The Vulkan
-pipeline cache and the learned list of pipelines are saved in the 86Box
-global configuration directory as `r128gpu.plcache` and
-`r128gpu.tuples`, so later runs start quickly; the pipeline cache is
-used only when its vendor, device and cache id match the driver's, and
-the list only when its header carries the current format version. With
-no Vulkan library, no usable device, or a failure bring-up cannot
-recover from, the backend logs why and turns itself off and the CPU
-lanes carry on, still on the one render thread the GPU request set.
-Some steps are optional: without the device-local VRAM mirror the
-kernels address the host import instead.
-If instance entry-point resolution fails, the backend looks up
-vkDestroyInstance directly, destroys the instance when that lookup
-succeeds and clears the instance handle.
+gfx3d draws on its software renderer by default: an interpreter, with
+a span compiler on arm64 and x86-64 hosts (the recompiler option), and
+with more than one render thread the draws are batched and spread over
+the threads. The GPU renderer option draws on gfx3d's first host GPU
+backend that starts, and on the software renderer where none does. A
+draw state the GPU backend cannot draw moves the device to the
+software renderer for the rest of the session. On a GPU, video memory
+the 3D engine drew is brought back before the CPU, the 2D engine, the
+scanout or a bus master reads it, and video memory written elsewhere is
+sent to the GPU before the next draw reads it.
 
 ## Environment switches
 
@@ -387,45 +317,28 @@ Logging:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `RAGE128_LOG` | `1`, `0` | Turns the device's routine log lines on or off for the session: mode changes, the emulation speed window line, startup and close summaries, and the lines the profiling switches below produce. Off by default; a build configured with `ENABLE_RAGE128_LOG` defaults to on. Failures (no Vulkan, a stuck fence, a verify mismatch, an unhandled packet) are logged either way. |
+| `RAGE128_LOG` | `1`, `0` | Turns the device's routine log lines on or off for the session: mode changes, the emulation speed window line, startup and close summaries, and the lines the profiling switches below produce. Off by default; a build configured with `ENABLE_RAGE128_LOG` defaults to on. Failures (no GPU backend, a stuck fence, a verify mismatch, an unhandled packet) are logged either way. |
 
-Lane selection:
+Renderer selection:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `R128_JIT` | `0`, `1`, `verify` | Overrides the recompiler option. `verify` draws every row with the compiled block, rolls its writes back, draws it again with the interpreter and compares the bytes, keeping the interpreter's; it forces one render thread and disables the GPU backend. |
-| `R128_GPU` | `0`, `1`, `verify` | Overrides the GPU raster option; any value other than `0` and `verify` means on. `verify` replays each flushed segment through the interpreter, compares the bytes and keeps the interpreter's result. |
+| `R128_JIT` | `0`, `1`, `verify` | Overrides the recompiler option. `verify` draws every row both compiled and on the interpreter, compares the bytes and keeps the interpreter's, on one thread. |
+| `R128_GPU` | `0`, other | Overrides the GPU renderer option; any value other than `0` means on. |
 
 Verify modes:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `R128_GPU_2D` | `verify` | Every queued GPU fill is waited for and checked byte by byte against its color, and the queue paths resolved on the CPU compare their GPU result with the CPU walk. Slow. |
 | `R128_CONV_VERIFY` | set to anything | Each scanout line the conversion worker produced is converted again on the render thread and compared; a difference is logged. |
-
-Performance tuning:
-
-| Variable | Values | Effect |
-| --- | --- | --- |
-| `R128_GPU_DEFER` | `0` | Creates the Vulkan device during device init instead of at the guest's first write to an acceleration register. |
-| `R128_GPU_ASYNC` | `0` | Turns off asynchronous present. On by default; off in verify mode. |
-| `R128_GPU_FOLD` | `0` | Turns off the folded pipelines: every draw runs the unfolded kernel with its selectors read at run time, and the boot precompile is skipped. |
-| `R128_GPU_PRECOMP` | `0`, `1`, `list`, `2`, `full` | Boot precompile policy: `0` skips it, `1` or `list` (the default) builds the learned list, `2` or `full` builds every seeded tuple for every kernel, which on a cold cache has taken hours with some drivers. Anything else means the default. |
-| `R128_GPU_PRECOMP_THREADS` | integer | Number of compile threads, taken verbatim and clamped to 1 to 16. The default is the processor count minus two, bounded by free memory and by six. |
-| `R128_GPU_DEVICE` | index | Forces the physical device at that index in enumeration order; an index out of range is logged and ignored. |
-| `R128_GPU_LOADER` | nonzero | On macOS, uses the Vulkan loader instead of opening MoltenVK directly, to diagnose or work around a problem with the direct open. |
 
 Profiling and telemetry:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `R128_JIT_PROF` | nonzero integer | Logs the first 32 draw states the compile gate refuses, with their fields, and counts the rows and pixels drawn through compiled blocks. |
-| `R128_GPU_PROF` | nonzero | Collects the backend's timing profile (wall time and the capture, sort, record, wait and drain phases) and logs it at close. Also on whenever telemetry is on. |
-| `R128_GPU_TELEMETRY` | nonzero | Writes every line the backend logs to `r128-gpu-telemetry.log` in the machine's folder as well, flushed per line, starting with the 86Box version, the host platform and the guest CPU and including the Vulkan device choice, so a report needs no log launch and a hang still leaves everything up to its last line. |
-| `R128_GPU_SYNC_TELEMETRY` | nonzero; a value containing `/` is the CSV path | Counts, on the CPU renderer paths, how often a segment-batched GPU backend would have to wait, by class, with one CSV row per vertical blank that counted anything (`r128_synctel.csv` in the working directory by default) and a summary at close. With the GPU backend also on it turns off asynchronous present, present snapshots and the GPU 2D queue, so that run does not behave like a normal one. |
+| `R128_GPU_SYNC_TELEMETRY` | nonzero; a value containing `/` is the CSV path | Counts how often a segment-batched GPU backend would have to wait, by class, with one CSV row per vertical blank that counted anything (`r128_synctel.csv` in the working directory by default) and a summary at close. |
 | `R128_MMIO_PROF` | nonzero | Times register reads and writes into the register fields of the emulation speed window's log line. |
 | `R128_SLICE_PROF` | nonzero | Times scanout rendering, the SVGA poll and the ring pump into the matching fields of the emulation speed window's log line. |
-| `R128_STATE_CENSUS` | nonzero; a value containing `/` is the output path | Records up to 16384 distinct 3D draw states the guest uses (states past that are only counted), how many primitives used it and which lane would take it (the recompiler's verdict and the GPU kernel id), and writes one line per state at close, to `r128_census.txt` in the machine's folder by default; a relative path is taken from the machine's folder too. |
 | `R128_MAXX_LOG` | nonzero | On the MAXX, logs the pad writes, connector switches, raster-lock changes and the BIOS scratch register of both chips. |
 
 Capture and dumps:
@@ -468,29 +381,22 @@ Known limits:
   that is not a bug report for the emulator. It needs the MAXX release of
   ATI's Windows 98 driver (4.12.7942) to drive both chips; the generic
   Rage 128 drivers run one chip.
-- The recompiler needs an arm64 host, or an x86-64 host with SSE4.1; the
-  GPU backend needs a build with the Vulkan headers and a host with a
-  Vulkan 1.2 device.
+- The recompiler needs an arm64 or x86-64 host; the GPU renderer needs a
+  build with SDL3 and a host where one of gfx3d's GPU backends (Vulkan
+  or Metal through SDL_gpu, or OpenGL 4.1) starts.
 
 ## Verification
 
-With `BUILD_TESTING=ON` and GCC or Clang, `tests/README.md` describes up
-to six CTest rows (GpuKernels needs the Vulkan loader and glslc, and
-ReplaySynth needs Python 3):
-`Rage128.Registers.Stock`, `Rage128.Registers.JitVerify` and
-`Rage128.Registers.GpuVerify` run the host-side register harness, which
-instantiates the device on the host and checks register readback, reset
-state and 2D and 3D output against the documentation and the open-source
-drivers, in the interpreter lane and with each fast lane verified
-against it (the GPU lane also compares the 2D and overlay kernels'
-output with the CPU path); `Rage128.JitHost` compiles a fuzzed matrix
-of draw states with the host's span emitter and compares every pixel
-with a C copy of the interpreter's loop; `Rage128.GpuKernels` runs the
-production span-shading and depth pre-pass kernels on the host's Vulkan
-device against the same reference, with fault injection on every span
-variant; `Rage128.ReplaySynth` replays synthetic command
-streams, generated without a guest, through the device sources and
-checks their pixels. An
+With `BUILD_TESTING=ON` and GCC or Clang, `tests/README.md` describes
+four CTest rows (ReplaySynth needs Python 3): `Rage128.Registers.Stock`,
+`Rage128.Registers.JitVerify` and `Rage128.Registers.Gpu` run the
+host-side register harness, which instantiates the device on the host and
+checks register readback, reset state and 2D and 3D output against the
+documentation and the open-source drivers, on gfx3d's interpreter, with
+its span compiler verified against the interpreter, and on a host GPU;
+`Rage128.ReplaySynth` replays synthetic command streams, generated
+without a guest, through the device sources and checks their pixels. An
+An
 emulator-run test proves that the device is consistent with the
-documentation, the drivers and its own other lanes; it does not
+documentation and the drivers; it does not
 establish what real silicon does.

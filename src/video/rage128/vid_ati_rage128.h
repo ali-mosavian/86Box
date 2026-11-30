@@ -16,8 +16,9 @@
  *          Terms used below: the "CPU thread" is 86Box's emulation
  *          thread, which runs the guest's register accesses; the "CCE
  *          thread" runs the command processor (vid_ati_rage128_pm4.c).
- *          3D drawing has three renderers, called "lanes": the C
- *          interpreter, the span JIT and the optional GPU backend.
+ *          3D drawing goes through the triangle pipeline lane
+ *          (vid_ati_rage128_gfx3d.c), which hands it to gfx3d's
+ *          software renderer or a host GPU backend.
  *
  *          Relevant literature:
  *
@@ -56,7 +57,7 @@
 #include <86box/timer.h>
 #include <86box/vid_svga.h>
 
-/* The emulator's rasterizer worker option supports counts from 1 to 4. */
+/* The emulator's render thread option supports counts from 1 to 4. */
 #define RAGE128_MAX_RENDER_THREADS 4
 
 extern int rage128_do_log;
@@ -772,7 +773,7 @@ typedef struct rage128_t {
                                      advances it and CPU reset paths store it.
                                      Atomic accesses cover idle retirement
                                      passes that can follow a drain.              */
-    uint32_t cce_retire_hold;     /* While the parallel rasterizer holds a deferred
+    uint32_t cce_retire_hold;     /* While the 3D lane holds a deferred
                                      batch, the retire pointer published is this
                                      value, the position before the packet that
                                      queued the oldest draw not yet drawn, so the
@@ -785,7 +786,7 @@ typedef struct rage128_t {
                                      atomic because a drain permits idle
                                      retirement passes during CPU reset stores.   */
     uint32_t cce_scratch_pend[6]; /* GUI_SCRATCH_REG0-5 values written by the
-                                     command stream behind a deferred raster
+                                     command stream behind a deferred 3D
                                      batch; they become readable when the batch
                                      is flushed, as the chip's in-order write
                                      lands after the draw. Bit n of the mask
@@ -814,15 +815,15 @@ typedef struct rage128_t {
     atomic_int cce_hung;          /* an indirect-buffer chain was found to never
                                      end: the engine reads busy and the executor
                                      stays parked until the next engine reset */
-    atomic_int cce_batch_pending; /* parallel rasterizer: primitives queued but
-                                 not yet drawn and joined. Keeps PM4_STAT busy
-                                 in the gap after a packet ends (cce_executing
-                                 is 0) and before the flush, so a status poll
-                                 does not read idle while workers still owe
-                                 pixels (render_threads > 1).               */
+    atomic_int cce_batch_pending; /* the 3D lane holds primitives not yet in
+                                 memory. Keeps PM4_STAT busy in the gap
+                                 after a packet ends (cce_executing is 0)
+                                 and before the flush, so a status poll
+                                 does not read idle while the lane still
+                                 owes pixels (rage128_gfx3d_deferred).      */
     atomic_int cce_batch_flushing; /* a flush has taken the pending batch and
-                                 has not finished: set before the workers
-                                 run, cleared once the staged surfaces are
+                                 has not finished: set before the lane's
+                                 draws land, cleared once the staged surfaces are
                                  written back to the guest and the scratch
                                  fences are visible. Keeps the status
                                  registers busy after cce_batch_pending
@@ -991,7 +992,7 @@ typedef struct rage128_t {
                                       (datatype 2), stored as ARGB8888 with
                                       alpha 0xff. It sits in t3d so each draw
                                       copies it with the rest of the texture
-                                      state, and a raster worker never reads
+                                      state, and a deferred draw never reads
                                       it while the next upload changes it. */
         uint8_t fog_table[256];    /* 8-bit fog factors (255 = no fog), used
                                       while FOG_TABLE_EN (bit 14 of
@@ -1104,8 +1105,7 @@ typedef struct rage128_t {
     int      vram_size;    /* bytes */
     uint32_t vram_mask;
 
-    int   render_threads; /* emulator rasterizer worker option (1-4) */
-    void *raster;         /* opaque tile/worker context (raster.c)      */
+    int   render_threads; /* emulator render thread option (1-4) */
     void *gfx3d;          /* the triangle pipeline lane, NULL = none
                              (vid_ati_rage128_gfx3d.c)                  */
     int   gfx3d_gpu;      /* the lane draws on a host GPU: the CPU side
@@ -1128,12 +1128,9 @@ typedef struct rage128_t {
     atomic_int raster_flush_waiters;
     event_t   *raster_flush_free;
     int      jit_enabled;      /* "recompiler" config option (per-VM cfg)    */
-    void    *jit;              /* opaque span-JIT context (vid_ati_rage128_jit.c) */
     void    *synctel;          /* GPU-offload flush-point telemetry, NULL = off
                                   (vid_ati_rage128_synctel.c); hot paths guard on
                                   this pointer before calling in */
-    void      *census;           /* 3D draw-state census, NULL = off
-                                    (vid_ati_rage128_census.c); same guard */
 
     /* Staging for texture levels the workers do not read straight from
        VRAM. The 3D texel sampler runs on the raster workers, and the AGP
@@ -1496,25 +1493,11 @@ rage128_hdbl_xor(uint32_t *line, int shift, int x, uint32_t mask)
    page (line 3 starts at 0xC0) shows MOD is meant. The guide requires
    the pitch to be a multiple of 64 bytes (RRG: CRTC_PITCH, p. 3-74 /
    PDF 92) and the packed offsets are 32-byte aligned; the transform
-   itself needs neither. It is split into an x part (offset within one
-   tile row) and a y part (the row's base: tile row plus line within the
-   tile) for loops that compute the y part once per row. */
-static inline uint32_t
-r128_tile_x(uint32_t xb)
-{
-    return ((xb >> 6) << 10) + (xb & 63u);
-}
-
-static inline uint32_t
-r128_tile_y(uint32_t y, uint32_t pitch_b)
-{
-    return 16u * pitch_b * (y >> 4) + ((y & 15u) << 6);
-}
-
+   itself needs neither. */
 static inline uint32_t
 r128_tile_off(uint32_t xb, uint32_t y, uint32_t pitch_b)
 {
-    return r128_tile_y(y, pitch_b) + r128_tile_x(xb);
+    return 16u * pitch_b * (y >> 4) + ((y & 15u) << 6) + ((xb >> 6) << 10) + (xb & 63u);
 }
 
 /* Tile-row bounds. The rows of a tiled surface are spread across whole
@@ -1704,8 +1687,8 @@ extern void r128_surf_release(r128_surf_t *s);
 
 /* One decoded vertex: the FTLVERTEX fields that VC_FORMAT can select
    (SDK: FTLVERTEX, p. F-51 / PDF 341), with absent fields given their
-   defaults. Shared by the 3D assembler (vid_ati_rage128_3d.c) and the
-   parallel rasterizer (vid_ati_rage128_raster.c). */
+   defaults. Shared by the 3D assembler (vid_ati_rage128_3d.c), the
+   primitive submission (vid_ati_rage128_raster.c) and the lane. */
 typedef struct r3d_vtx_t {
     float    x, y, z, rhw;
     uint32_t diffuse; /* ARGB */
@@ -1716,15 +1699,14 @@ typedef struct r3d_vtx_t {
 } r3d_vtx_t;
 
 /* PRIM_TEXTURE_COMBINE_CNTL_C / SEC_TEX_COMBINE_CNTL_C fields, decoded once
-   per draw for r3d_tex_combine (the bit layout is given where they are
-   decoded). */
+   per draw (the bit layout is given where they are decoded, in
+   r3d_comb_crack). */
 typedef struct r3d_comb_desc_t {
     uint32_t comb, fmsb, cfac, ifac;
     uint32_t comba, afac, ifaca;
 } r3d_comb_desc_t;
 
-/* Immutable per-stage sampler constants; the mutable mip-slot cache stays
-   in the per-worker triangle descriptor. */
+/* Per-stage sampler constants, decoded once per draw. */
 typedef struct r3d_stage_hdr_t {
     uint32_t tsp;              /* TEX_SIZE_PITCH_C halfword for this stage */
     uint32_t clamp_s, clamp_t; /* named around the cpu.h cs/ds macros */
@@ -1739,11 +1721,11 @@ typedef struct r3d_stage_hdr_t {
     int      mipdis, top;
 } r3d_stage_hdr_t;
 
-/* Flat per-draw state: every decoded register field the rasterizer uses,
-   computed once per draw; it is also the key the span JIT compiles a
-   block for. It must depend only on the captured registers (no pointers,
-   no device state, padding zeroed with memset), so copying it and
-   comparing it with memcmp to drop duplicate states stays valid. What
+/* Flat per-draw state: every decoded register field the lane translates,
+   computed once per draw. It must depend only on the captured registers
+   (no pointers, no device state, padding zeroed with memset), so
+   comparing captures with memcmp, as the lane does to reuse a
+   translation (state_of), stays valid. What
    each field means, and where that comes from, is given where it is
    computed (r3d_draw_state_derive in vid_ati_rage128_3d.c). */
 typedef struct rage128_draw_state_t {
@@ -1757,12 +1739,10 @@ typedef struct rage128_draw_state_t {
                          with clear bits left alone (RRG:
                          DP_DATATYPE, p. 3-169 / PDF 187): a
                          polygon stipple that drops fragments
-                         on clear bits; interpreter only     */
+                         on clear bits                       */
     int c_tiled;      /* dst tile bit: tiled addressing of the
                          color target, when it was not staged
-                         untiled; the JIT and GPU lanes reach
-                         it through the tile-column row walk
-                         (rage128_3d_jit_row)                */
+                         untiled                             */
     int aux_on;
     /* aux scissors, enabled rectangles only (disabled ones stay zero so
        equal states compare equal): enable and mode bits as in
@@ -1771,7 +1751,6 @@ typedef struct rage128_draw_state_t {
     int32_t  aux_x0[3], aux_x1[3], aux_y0[3], aux_y1[3];
     int      sx0, sy0, sx1, sy1; /* scissor, inclusive */
     /* subpixel format / window offset */
-    int   sub;
     float subf;
     int   rnd; /* FPU_ROUND_EN, PM4_VC_FPU_SETUP bit 15:
                   round, not truncate, float to int */
@@ -1781,12 +1760,10 @@ typedef struct rage128_draw_state_t {
     int      z_en, z_wr;
     uint32_t zfn;
     int      zbpp;
-    uint32_t zmax;
     int      zshift;
     uint32_t zrowpx;
     int      z_tiled; /* Z_PITCH_C bit 16: tiled Z addressing,
-                         when Z was not staged untiled; same
-                         row walk as c_tiled                */
+                         when Z was not staged untiled      */
     int      sten_on;
     uint32_t sfn, sfail_op, zpass_op, zfail_op;
     uint32_t sref, svmask, swmask;
@@ -1798,10 +1775,6 @@ typedef struct rage128_draw_state_t {
     int flat_src; /* provoking vertex index 0/1/2 */
     /* texture stages */
     int tex_en, sec_en;
-    int tex_tiled; /* some level an enabled stage can sample
-                      has a nonzero tile mode (bits 31:30 of
-                      its texture offset register) and was
-                      not staged untiled; interpreter only */
     int   premult, do_persp;
     int   sec_persp_diff; /* the secondary stage's perspective enable
                              (SEC_TEX_CNTL_C SEC_TEX_PERSPECTIVE_DIS,
@@ -1814,7 +1787,6 @@ typedef struct rage128_draw_state_t {
                              not rhw; 0 when the stage is off       */
     int   need_lod, need_lod2;
     float lod_bias;
-    float texw0, texh0, texw1, texh1;
     int   sec_sel;                    /* stage 1 samples the second set's
                                          interpolants: SEC_SRC_SEL_ST
                                          (SEC_TEX_CNTL_C bit 0), or
@@ -1830,30 +1802,18 @@ typedef struct rage128_draw_state_t {
     r3d_stage_hdr_t sh[2];
     r3d_comb_desc_t comb[2];
     /* chroma keys, permuted into converted-texel space */
-    int      need_ck, ck3d_on, ckc_on;
+    int      ck3d_on, ckc_on;
     uint32_t ckfn;
     uint32_t ck3d_clr, ck3d_msk, ckc_clr, ckc_msk;
-    /* combine constant color, decoded ARGB */
-    float cc[4];
     /* specular / fog */
     int   spec_en;
     int   fog_en, fog_table_en;
-    float fogr, fogg, fogb;
     /* alpha test */
     int      atest_en;
     uint32_t atest_fn, atest_ref;
     /* alpha blend */
     int      alpha_en;
     uint32_t bsrc, bdst, bfcn;
-    /* Placed at the end on purpose: compiled helper-call blocks embed
-       field offsets, so a field added in the middle would change every
-       dump of their call shapes. */
-    uint8_t soa_selftex; /* a stage's sample range overlaps the
-                            destination or Z rows inside the
-                            scissor. The vector (SoA) loop reads
-                            all texels before it stores, so such
-                            draws use the scalar block, which
-                            keeps the interpreter's pixel order */
     /* Texture lighting (TEX_CNTL_C TEX_LIGHT_FN [17:14], ALPHA_LIGHT_FN
        [20:18]; Registers for CCE 3D Packets, TEX_CNTL_C), plus bit 6,
        which the supplement lists as reserved and the model reads as the
@@ -1865,15 +1825,13 @@ typedef struct rage128_draw_state_t {
     uint8_t         light_on;
 } rage128_draw_state_t;
 
-/* Per-draw copy of the rasterizer state. A worker draws a triangle with
-   the engine state as it was when the triangle was submitted, not the
-   engine's current state, because the state changes between draws within
-   a batch. This holds exactly the register state the rasterizer reads
-   (the whole 3D context plus the 2D datapath fields it uses). VRAM and
-   textures are not copied; a draw that reads what an earlier draw of the
-   same batch wrote (render to texture) is handled by flushing the batch
-   first, not by copying the surface. */
-#define R3D_TEX_RNG_MAX 11 /* one piece per mip slot at most */
+/* Per-draw copy of the 3D engine state. The lane translates a primitive
+   from the engine state as it was when the primitive was submitted, not
+   the engine's current state. This holds exactly the register state the
+   lane reads (the whole 3D context plus the 2D datapath fields it uses).
+   VRAM and textures are not copied; a draw that reads what an earlier
+   draw of the same batch wrote (render to texture) is ordered by
+   gfx3d's batch, not by copying the surface. */
 
 typedef struct rage128_raster_state_t {
     struct rage128_t3d_ctx t3d;
@@ -1892,25 +1850,17 @@ typedef struct rage128_raster_state_t {
        selects the stipple (all zero otherwise, so equal states still
        compare equal). Row = dst y & 31, bit 31 = leftmost pixel. */
     uint32_t stipple[32];
-    /* Computed at capture for the parallel rasterizer's render-to-texture
-       check: dst bytes per pixel, and the VRAM byte range each enabled
-       texture stage samples (tex_lo == tex_hi marks a disabled stage). */
+    /* Computed at capture: dst bytes per pixel, and for the GPU-offload
+       telemetry the VRAM byte range each enabled texture stage samples
+       (tex_lo == tex_hi marks a disabled stage). */
     uint32_t dst_bpp;
     uint32_t tex_lo[2];
     uint32_t tex_hi[2];
-    /* The same bytes as separate pieces (adjacent mip levels merged,
-       sorted by lo). A driver may put one level of a chain past another
-       surface, and a single overall range would then mark that whole
-       surface as sampled. Unused entries stay zero so equal states
-       compare equal. */
-    uint32_t tex_rng_lo[2][R3D_TEX_RNG_MAX];
-    uint32_t tex_rng_hi[2][R3D_TEX_RNG_MAX];
-    uint32_t tex_nrng[2];
     /* Byte offset of each mip slot in the texture staging arena
        (R128_TEX_STAGE_NONE = the slot is read from svga.vram &
-       vram_mask). Plain integers, so the copy and memcmp in
-       rb_intern_state stay valid; workers add them to
-       dev->tex_stage.arena, which does not move during a batch. */
+       vram_mask). Plain integers, so the memcmp in state_of stays
+       valid; the lane reads them in dev->tex_stage.arena, which does not
+       move during a batch. */
     uint32_t prim_stage_off[11];
     uint32_t sec_stage_off[11];
     /* 1 = this draw's Z buffer is staged in dev->z_stage.arena (index
@@ -1940,165 +1890,6 @@ typedef struct rage128_raster_state_t {
     rage128_draw_state_t d;
 } rage128_raster_state_t;
 
-/* Does texture stage st sample any byte of [lo, hi)? Tests the pieces,
-   not the union: the gap between two scattered levels is never fetched. */
-static inline int
-r3d_tex_rng_hit(const rage128_raster_state_t *rs, int st, uint32_t lo, uint32_t hi)
-{
-    if (hi <= lo)
-        return 0;
-    for (uint32_t i = 0; i < rs->tex_nrng[st]; i++)
-        if (rs->tex_rng_lo[st][i] < hi && rs->tex_rng_hi[st][i] > lo)
-            return 1;
-    return 0;
-}
-
-/* Highest pixel column a primitive can cover, clipped to the scissor;
-   negative when none. b and c are null for a line (b alone) or a point
-   (neither). A triangle covers a pixel whose center (x + 0.5) lies
-   inside it, so the largest is floor(max x - 0.5) on the snapped
-   coordinates; the snap can move a vertex by up to one subpixel, which
-   is added as slack. A line or point walk is bounded more loosely, one
-   column past the ceiling of its vertex. WINDOW_XY_OFFSET shifts the
-   columns as it shifts the rows. The parallel rasterizer and the GPU
-   backend both use it to tell a draw whose columns pass its surface's
-   pitch, so the two lanes draw the same line there. */
-static inline int
-r128_prim_xmax(const rage128_raster_state_t *rs, const r3d_vtx_t *a,
-               const r3d_vtx_t *b, const r3d_vtx_t *c)
-{
-    const r3d_vtx_t *v[3] = { a, b, c };
-    float            wof  = rs->d.sub ? (float) rs->d.woxi / (float) rs->d.sub
-                                      : 0.0f;
-    float            snap = rs->d.sub ? 1.0f / (float) rs->d.sub : 1.0f;
-    int              xm   = -1;
-
-    for (int k = 0; k < 3; k++) {
-        float fx;
-        int   x;
-
-        if (!v[k])
-            continue;
-        fx = v[k]->x + wof;
-        if (!(fx >= -65536.0f && fx <= 65536.0f)) {
-            xm = 0x3fff;
-            break;
-        }
-        if (c)
-            fx += snap - 0.5f;
-        x = (int) fx;
-        if ((float) x > fx)
-            x--; /* floor: the cast truncates toward zero */
-        if (!c)
-            x += 2; /* at least the ceiling plus one column */
-        if (x > xm)
-            xm = x;
-    }
-    if (xm > rs->d.sx1)
-        xm = rs->d.sx1;
-    return xm;
-}
-
-/* Raise hi, the end of a primitive's row band (rows up to ylast) on one
-   surface, when its columns reach past the row: nothing clips a draw to
-   its target's width, only the scissor does, and pixel x of a row then
-   lands on the bytes of a later row. On a linear surface the last byte
-   is row ylast at column xmax. On a tiled one each 64-byte tile column
-   past the row is a full tile row (16 lines) further on, so the bound
-   is the last line of ylast's tile row plus the tile-column offset of
-   xmax's last byte; the tile transform grows with both, so no earlier
-   pixel lies past it. The result is truncated to 32 bits, as the
-   callers' row bands are. Returns 1 when the columns pass the pitch,
-   whether or not hi moved. */
-static inline int
-r128_prim_past_pitch(uint32_t base, uint32_t stride, int tiled, int ylast,
-                     int xmax, uint32_t bpp, uint32_t *hi)
-{
-    uint64_t xbe, last;
-    uint32_t h;
-
-    if (xmax < 0 || ylast < 0)
-        return 0;
-    xbe = (uint64_t) (uint32_t) (xmax + 1) * bpp;
-    if (xbe <= stride)
-        return 0;
-    if (tiled)
-        last = 16ull * stride * ((uint32_t) ylast >> 4) + 15u * 64u
-            + r128_tile_x((uint32_t) (xbe - 1));
-    else
-        last = (uint64_t) (uint32_t) ylast * stride + xbe - 1;
-    h = (uint32_t) ((uint64_t) base + last + 1);
-    if (h > *hi)
-        *hi = h;
-    return 1;
-}
-
-/* Sampler state for one stage, resolved per triangle; every field is
-   constant across the triangle's pixels. Slots are filled in on first
-   use, so a small triangle does not pay for levels it never samples
-   (JIT blocks that sample inline fill them all first; see
-   r128_jit_tri_t.texctx). It lives on the stack of rage128_3d_tri, so
-   each worker has its own; the staging arena base it holds stays valid
-   until the flush, which joins the workers. */
-typedef struct r3d_stage_desc_t {
-    uint32_t tsp;
-    /* named to avoid the cpu.h cs/ds macros, like r3d_stage_hdr_t */
-    uint32_t        clamp_s, clamp_t, dt, s3tc;
-    uint32_t        amask; /* ORed into fetched texels: 0xff000000 when aone */
-    uint32_t        border;
-    uint32_t        minb, mag;
-    int             mipdis, top;
-    const uint32_t *pal;
-    uint16_t        slot_valid; /* bit per resolved slot below */
-    /* Bit per slot: the level's offset bits [31:30] select a tile mode,
-       the transform is defined for its format and pitch, and the level
-       was not staged untiled, so it is sampled from VRAM through the
-       transform. Kept out of the slot struct because the JIT emitters
-       build sizeof(r3d_slot_desc_t) into their code as the slot[] stride
-       in several places (texture and SoA headers, both architectures);
-       draws with tiled texture levels are not compiled anyway. */
-    uint16_t slot_tiled;
-    struct r3d_slot_desc_t {
-        uint32_t       lw, lh;
-        const uint8_t *texbase;
-        uint32_t       base, mask;
-    } slot[11];
-} r3d_stage_desc_t;
-
-/* Per-triangle texture-stage context: everything the per-pixel texture
-   block consumes that is not in rs->d. Built once per triangle in
-   rage128_3d_tri (always; the fields are cheap). sd0 and sd1 are the
-   sampler descriptors that fill their slots on first use, so the struct
-   is changing stack state private to one worker. Compiled spans get the
-   same pointer through r128_jit_tri_t.texctx: blocks that call helpers
-   pass it back to rage128_texstage_run, and blocks that sample inline
-   read its fields (and the slots filled beforehand) directly by
-   offsetof. */
-typedef struct r3d_texctx_t {
-    rage128_t                    *dev;
-    const rage128_raster_state_t *rs;
-    float                         sta, stb, stc, tta, ttb, ttc; /* first ST set, multiplied by rhw
-                                                                   when the draw does it (premult) */
-    float s2a, s2b, s2c, t2a, t2b, t2c;                         /* second ST set (S2_T2)          */
-    float arhw, brhw, crhw;                                     /* vertex rhw                     */
-    float dSdx, dSdy, dTdx, dTdy;                               /* first-set screen gradients     */
-    float dWdx, dWdy;
-    float dS2dx, dS2dy, dT2dx, dT2dy; /* second-set gradients, used with
-                                         SEC_SRC_SEL_ST                 */
-    r3d_stage_desc_t sd0, sd1;
-    /* The secondary stage's W per vertex (rhw2 under SEC_SRC_SEL_W,
-       else rhw) and its screen gradients. They sit after the sampler
-       descriptors so that every field offset the compiled spans bake
-       in for the other members stays where it is. */
-    float a2rhw, b2rhw, c2rhw;
-    float dW2dx, dW2dy;
-    /* The GPU span capture's partition context for this walk, set once
-       per triangle by rage128_gpu_capture_begin; the capture reads its
-       records' destination from it on every span. Last, like the fields
-       above, so no offset a compiled span bakes in moves. */
-    void *cap;
-} r3d_texctx_t;
-
 /* Defined in vid_ati_rage128_3d.c (uses the texture-addressing helpers).
    Non-const dev: capture writes the staging arena, always on the
    submit thread. */
@@ -2109,7 +1900,6 @@ extern int rage128_pm4_bus_read_block(rage128_t *dev, uint32_t vm, uint8_t *dst,
    the command-stream capture, so a replay serves the same read. */
 extern void rage128_cap_bus_block(rage128_t *dev, uint32_t bus_addr, const uint8_t *src,
                                   uint32_t len);
-extern int rage128_raster_nthreads(rage128_t *dev);
 /* Command-stream scratch writes held behind a deferred batch
    (vid_ati_rage128_pm4.c): hold one, apply them once the batch has been
    drawn, or drop them with an abandoned batch. */
@@ -2138,205 +1928,14 @@ extern _Atomic(void (*)(rage128_t *dev, struct rage128_span_stage *st)) rage128_
 extern atomic_int rage128_harness_take_nomem;
 #endif
 
-/* ---- Depth plane, fixed point ----
-   Interpolated depth is modeled as an exact fixed-point plane: normalized
-   depth (0.0 near, 1.0 far) times 2^39 in a signed 64-bit integer. The
-   chip's depth iterator precision is not documented. Fixed point is
-   modeled because a pixel's value is then the closed form
-   start + k * step in every renderer: the interpreter, the span JITs and
-   the GPU kernels step or multiply as suits them and get the same bits.
-   One unit is 2^-15 of a 24-bit depth step, so the rounding of the
-   per-pixel gradient, accumulated over a 2048-pixel row, moves a value by
-   at most 2^-5 of a step.
-
-   The triangle setup forms the plane in double and converts it once.
-   The seed is clamped to +-2^60 and each gradient to +-2^47 (256 full
-   depth ranges per pixel), so a seed plus 2^11 steps in x and in y stays
-   under 2^62. Only a sliver whose depth crosses more than 256 ranges per
-   pixel meets the gradient clamp; its value is then modeled, not the
-   exact plane. A NaN converts to 0. */
-#define R128_ZFX_BITS     39
-#define R128_ZFX_ONE      (1ll << R128_ZFX_BITS)
-#define R128_ZFX_SEED_LIM (1ll << 60)
-#define R128_ZFX_GRAD_LIM (1ll << 47)
-
-/* v * 2^39 rounded to nearest, halves away from zero, clamped to
-   [-lim, lim]. Written without libm so every file that includes this
-   header gets the same conversion. */
-static inline int64_t
-r128_zfx(double v, int64_t lim)
-{
-    double  s = v * (double) R128_ZFX_ONE;
-    int64_t t;
-    double  f;
-
-    if (!(s == s))
-        return 0;
-    if (s >= (double) lim)
-        return lim;
-    if (s <= -(double) lim)
-        return -lim;
-    t = (int64_t) s; /* truncates toward zero; |s| < 2^63 */
-    f = s - (double) t;
-    if (f >= 0.5)
-        t++;
-    else if (f <= -0.5)
-        t--;
-    return t;
-}
-
-/* A plane value clamped to [0, 1.0]. */
-static inline uint64_t
-r128_zfx_clamp(int64_t z)
-{
-    return (z < 0) ? 0 : ((z > R128_ZFX_ONE) ? (uint64_t) R128_ZFX_ONE : (uint64_t) z);
-}
-
-/* Depth cell value of a clamped plane value: z * zmax rounded to nearest.
-   zc * zmax is below 2^63 for zmax up to 2^24 - 1, and zc = 1.0 gives
-   exactly zmax, so a far pixel matches a buffer cleared to the far
-   value. */
-static inline uint32_t
-r128_zfx_quant(uint64_t zc, uint32_t zmax)
-{
-    return (uint32_t) ((zc * zmax + (1ull << (R128_ZFX_BITS - 1))) >> R128_ZFX_BITS);
-}
-
-/* Table-fog position of a clamped plane value: z * 255 with 32 fraction
-   bits, so the entry index is the high word (0..255) and the blend
-   fraction the low word. */
-static inline uint64_t
-r128_zfx_fogpos(uint64_t zc)
-{
-    return (zc * 255u) >> (R128_ZFX_BITS - 32);
-}
-
-/* ---- Span JIT (vid_ati_rage128_jit.c; per-architecture backends in
-   vid_ati_rage128_codegen_<arch>.h, ARM64 and x86-64) ----
-   A compiled block rasterizes whole scanlines for one
-   rage128_draw_state_t: every value that follows from the state is built
-   into the code as an immediate, so only per-triangle values pass
-   through this struct. Winding is normalized: for a clockwise triangle
-   the C setup negates the edge seeds, edge steps and invs (exactly: an
-   int64 negate, and a float sign flip does not change how e * invs
-   rounds), so compiled code always keeps a pixel when the sign bits of
-   e0, e1 and e2 are all clear. */
-typedef struct r128_jit_tri_t {
-    uint8_t *vram; /* dev->svga.vram                              */
-    uint8_t *zptr; /* staged Z arena base, NULL = Z in local VRAM */
-    uint8_t *cptr; /* staged color arena base, NULL = local VRAM  */
-    uint32_t vram_mask;
-    uint32_t z_base, z_lim;
-    uint32_t c_base, c_lim;
-    int32_t  x0, x1;                 /* inclusive column walk range                 */
-    int64_t  e0dxi, e1dxi, e2dxi;    /* winding-normalized edge x-steps      */
-    float    invs;                   /* winding-normalized barycentric scale        */
-    int64_t  dzx;                    /* depth plane x-gradient, fixed point (r128_zfx) */
-    float    vca[4], vcb[4], vcc[4]; /* vertex RGBA, flat fold applied    */
-    /* Per-triangle texture-stage context, an r3d_texctx_t (defined above)
-       held as a plain pointer: blocks that call helpers pass it back to
-       rage128_texstage_run for each textured pixel, and blocks that sample
-       inline read its fields by offset. */
-    void          *texctx;
-    float          fog[4];                 /* vertex fog factors fga/fgb/fgc, [3] unused  */
-    float          spa[4], spb[4], spc[4]; /* vertex specular RGB, [3] unused   */
-    const uint8_t *fog_table;              /* -> rs->t3d.fog_table[256], table-fog only */
-    /* 1 for each edge whose row seed carries the fill-rule bias, else 0.
-       The bias decides coverage only: after winding normalization a
-       biased edge value is one less than the true one, so compiled code
-       adds these back before it converts an edge value to a weight. */
-    int64_t e0b, e1b, e2b;
-    /* Plane seeds of the winding-normalized edge values and of the
-       fixed-point depth: the value at pixel (0, 0) and the per-row step.
-       Any pixel's value is seed + y * row step + x * column step in
-       wrapping 64-bit arithmetic, the same integers the row walk reaches
-       by adding the steps, because wrapping addition and multiplication
-       agree modulo 2^64 whatever the order. The edge seeds carry the
-       fill-rule bias as the walk's row values do. The GPU lane's span
-       capture records these once per triangle; compiled blocks do not
-       read them. */
-    int64_t e0o, e1o, e2o;
-    int64_t e0dyi, e1dyi, e2dyi;
-    int64_t zo, dzy;
-} r128_jit_tri_t;
-
-/* The interpreter's per-pixel texture-stage block (both stages, chroma
-   keys, combine), extracted so compiled spans call the interpreter's own
-   code -- bit-exact by construction. Takes the r3d_texctx_t built per
-   triangle, the barycentric weights, and col (in: iterated vertex color,
-   out: combined color). Returns 0 when a chroma key discards the pixel.
-   (vid_ati_rage128_3d.c) */
-extern int rage128_texstage_run(void *tc, float w0, float w1, float w2, float *col);
-
-/* Rasterize one owned row. e0/e1/e2 are the winding-normalized row seeds,
-   zline the depth plane value (r128_zfx) at the row's first column,
-   drow/zrow the row base VRAM addresses.
-   Returns (rx1 << 32) | rx0 -- the written-pixel column range for dirty
-   marking; rx0 == 0xffffffff means the row wrote nothing. */
-typedef uint64_t (*r128_jit_span_fn)(const r128_jit_tri_t *tri,
-                                     int64_t e0, int64_t e1, int64_t e2,
-                                     int64_t zline, uint32_t drow, uint32_t zrow,
-                                     int32_t py);
-
-/* Which span-JIT emitter this build has, if any. Shared with
-   vid_ati_rage128.c so the "recompiler" config option is offered on
-   exactly the hosts that can act on it. */
-#if defined(__aarch64__) || defined(_M_ARM64)
-#    define R128_JIT_HAVE_BACKEND 1
-#    define R128_JIT_BACKEND_A64  1
-#elif defined(__x86_64__) || defined(_M_X64)
-#    define R128_JIT_HAVE_BACKEND 1
-#    define R128_JIT_BACKEND_A64  0
+/* Whether gfx3d compiles spans on this host (its CMakeLists.txt builds a
+   span compiler for x86-64 and arm64), so the "recompiler" option is
+   offered on exactly the hosts that can act on it. */
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__x86_64__) || defined(_M_X64)
+#    define R128_HAVE_RECOMPILER 1
 #else
-#    define R128_JIT_HAVE_BACKEND 0
+#    define R128_HAVE_RECOMPILER 0
 #endif
-
-/* The recompiler's mode as asked for: the per-VM "recompiler" option,
-   which the R128_JIT environment variable (0, 1 or "verify") overrides
-   for development. rage128_jit_init may still turn it off on a host its
-   emitters do not run on. */
-#define R128_JIT_MODE_OFF    0
-#define R128_JIT_MODE_ON     1
-#define R128_JIT_MODE_VERIFY 2
-
-extern int  rage128_jit_mode_asked(const rage128_t *dev);
-extern void rage128_jit_init(rage128_t *dev);
-extern void rage128_jit_close(rage128_t *dev);
-/* Find or compile the block for ds. SUBMIT-THREAD ONLY (single-threaded
-   cache by construction: workers only ever execute already-published
-   blocks). NULL = state not JITable (or JIT off) -> interpreter. */
-extern r128_jit_span_fn rage128_jit_get_block(rage128_t *dev, const rage128_draw_state_t *dstate);
-/* 1 = a block compiled for ds samples its textures INLINE (no
-   rage128_texstage_run call), so the caller must pre-resolve every mip
-   slot the block can touch before running it. Pure function of ds --
-   exactly the predicate the generator used at compile time. */
-extern int rage128_jit_tex_inline(const rage128_draw_state_t *dstate);
-extern int rage128_jit_verify_mode(rage128_t *dev);
-/* Span-shape statistics (R128_JIT_PROF=1): row and pixel counts added
-   once per triangle by the raster loop and printed at close, to size
-   what compiling whole triangles instead of rows would gain. */
-extern void rage128_jit_stat_rows(rage128_t *dev, int count_tri,
-                                  uint64_t rows, uint64_t px, uint64_t empty);
-/* Verify harness (R128_JIT=verify): pre saves the row, runs the JIT,
-   snapshots its writes and restores the row (returns 0 if the row was
-   skipped); the interpreter then rasterizes as usual and post compares
-   its memory against the JIT snapshot, logging any divergence. Tiled
-   rows (c_tld/z_tld) save/compare through the same 64Bx16 transform the
-   render path uses and drive the JIT through rage128_3d_jit_row. */
-extern int  rage128_jit_verify_pre(rage128_t *dev, r128_jit_tri_t *tri,
-                                   const rage128_draw_state_t *dstate, r128_jit_span_fn fn,
-                                   int64_t e0, int64_t e1, int64_t e2, int64_t zline,
-                                   uint32_t drow, uint32_t zrow, int32_t py,
-                                   int c_tld, int z_tld);
-extern void rage128_jit_verify_post(rage128_t *dev, const r128_jit_tri_t *tri,
-                                    const rage128_draw_state_t *dstate,
-                                    int32_t py, int32_t rx0, int32_t rx1);
-/* Read-only verify counters (harness assertions; zeros when not in
-   verify mode). tiled counts rows verified through the tile transform --
-   the coverage proof that tiled rows are compared, not skipped. */
-extern void rage128_jit_verify_stats(rage128_t *dev, uint64_t *rows,
-                                     uint64_t *tiled, uint64_t *skipped,
-                                     uint64_t *mismatch_rows);
 
 /* Legacy VGA passthrough (vid_ati_rage128_vga.c). */
 extern uint8_t rage128_vga_in(uint16_t addr, void *priv);
@@ -2737,76 +2336,6 @@ extern void rage128_3d_reset(rage128_t *dev);
 extern void rage128_z_stage_writeback(rage128_t *dev);
 extern void rage128_c_stage_writeback(rage128_t *dev);
 
-/* Rasterizer (vid_ati_rage128_3d.c). thr_id and thr_mask select the
-   scanlines a call owns; see r128_row_owned (thr_mask 0 owns every row,
-   the serial path). Called by the parallel raster workers and by the
-   serial submit. */
-/* Scanline ownership. thr_mask > 0: a power-of-two worker count n, and
-   row y belongs to worker (y & thr_mask) with thr_mask = n - 1.
-   thr_mask == 0: serial, every row is owned. thr_mask < 0: a worker
-   count n = -thr_mask that is not a power of two, and row y belongs to
-   worker y mod n. thr_mask >= R128_ROW_BAND: rows go out in bands of
-   2^((thr_mask >> 8) & 0xff) rows, band b to worker b mod
-   (thr_mask & 0xff), so a primitive a few rows tall belongs to one or
-   two workers and the others can skip it whole (the GPU span capture's
-   partitions). Any map that gives each row exactly one owner is
-   correct, because the per-row values step on every row whoever owns
-   it. */
-#define R128_ROW_BAND 0x10000
-static inline int
-r128_row_owned(int32_t y, int thr_id, int thr_mask)
-{
-    if (thr_mask > 0) {
-        if (thr_mask >= R128_ROW_BAND)
-            return (uint32_t) (y >> ((thr_mask >> 8) & 0xff)) % (uint32_t) (thr_mask & 0xff)
-                == (uint32_t) thr_id;
-        return (y & thr_mask) == thr_id;
-    }
-    if (thr_mask == 0)
-        return 1;
-    return (uint32_t) y % (uint32_t) -thr_mask == (uint32_t) thr_id;
-}
-/* jfn: the span-JIT block looked up for rs->d at submit time (NULL =
-   interpret). The submitter looks it up, never a worker, so the block
-   cache is used by one thread only (see rage128_jit_get_block). */
-/* Run one JIT row over a color or Z surface that may be tiled: the row
-   is walked in 64-byte tile-column pieces, each with its base moved so
-   the block's own base + x * bpp lands on the tiled byte; a fully linear
-   row is a single jfn call. Restores jt->x0 / x1. Returns the block's
-   packed written-column range. Exported for the JIT verify mode, which
-   must run the JIT through the same walk it checks. */
-extern uint64_t rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn,
-                                   int64_t e0, int64_t e1, int64_t e2,
-                                   int64_t zline, uint32_t drow, uint32_t zrow,
-                                   int32_t py, int c_tld, int z_tld,
-                                   uint32_t bpp, uint32_t zbpp);
-/* Fill the two stages' sampler descriptors for a draw and resolve every
-   mip slot a sampler can reach (0 to top), exactly as the per-triangle
-   setup does for the GPU span capture. The slot values depend on the
-   draw's state alone, so the GPU backend resolves them once per draw. */
-extern void     rage128_3d_slot_descs(rage128_t *dev, const rage128_raster_state_t *rs,
-                                      r3d_stage_desc_t *sd0, r3d_stage_desc_t *sd1);
-extern void     rage128_3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
-                               int thr_id, int thr_mask,
-                               const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c,
-                               r128_jit_span_fn jfn);
-extern void     rage128_3d_line(rage128_t *dev, const rage128_raster_state_t *rs,
-                                int thr_id, int thr_mask,
-                                const r3d_vtx_t *a, const r3d_vtx_t *b,
-                                r128_jit_span_fn jfn);
-extern void     rage128_3d_point(rage128_t *dev, const rage128_raster_state_t *rs,
-                                 int thr_id, int thr_mask, const r3d_vtx_t *v,
-                                 r128_jit_span_fn jfn);
-/* Lines are a Bresenham walk through the triangle rasterizer's per-pixel
-   pipeline (rage128_3d_line: one pixel per step along the major axis,
-   the last pixel drawn unless SU_POLY_LINE, SETUP_CNTL bit 18, marks a
-   line that is not the last of a polyline; Registers for CCE 3D Packets,
-   SETUP_CNTL). Every lane, the GPU capture included, runs the walk
-   through the same span callback a triangle uses. A point is drawn as a
-   unit square split into two triangles: v holds the two vertex triples,
-   drawn in order. The interpreter and the GPU submit path both use this
-   function, so both draw the same triangles. */
-extern void r3d_point_tris(const r3d_vtx_t *p, r3d_vtx_t v[6]);
 /* Row bytes of a level lw texels wide of datatype dt, for the formats the tile transform covers; 0 for the others. */
 extern uint32_t r3d_level_pitch_b(uint32_t dt, uint32_t lw);
 /* Cylindrical wrap of one coordinate over a triangle's vertices: raw coordinates u, and each vertex's stored
@@ -2821,15 +2350,12 @@ extern void rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len);
    format: snapped, then moved by the window offset. */
 extern void rage128_3d_position(const rage128_draw_state_t *state, const r3d_vtx_t *v, int32_t *x, int32_t *y);
 
-/* Parallel rasterizer (vid_ati_rage128_raster.c). The 3D assembler submits
-   primitives with the state captured at submit; long-lived workers draw
-   interleaved, non-overlapping sets of scanlines, with the same result as
-   the serial path bit for bit. rage128_raster_flush finishes the batch
-   and joins the workers, and must run before anything depends on the
-   drawn pixels (present, a 2D operation on the surface, a change of
-   render target, an engine drain). */
-extern void rage128_raster_init(rage128_t *dev);
-extern void rage128_raster_close(rage128_t *dev);
+/* Primitive submission (vid_ati_rage128_raster.c). The 3D assembler
+   submits primitives with the state captured at submit, and the lane
+   below draws them. rage128_raster_flush puts what the lane holds into
+   memory and must run before anything depends on the drawn pixels
+   (present, a 2D operation on the surface, a change of render target,
+   an engine drain). */
 extern void rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
                                       const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
 extern void rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
@@ -2838,23 +2364,23 @@ extern void rage128_raster_submit_point(rage128_t *dev, const rage128_raster_sta
                                         const r3d_vtx_t *v);
 extern void rage128_raster_flush(rage128_t *dev);
 
-/* The triangle pipeline lane (vid_ati_rage128_gfx3d.c). It draws the
-   triangles, lines and points whose state it covers; the raster lanes
-   above draw the rest.
-   With more than one render thread its draws can wait outside VRAM until
-   rage128_gfx3d_synchronize, which rage128_raster_flush runs, and which a
-   primitive drawn by another lane must run first. rage128_gfx3d_deferred
-   also holds while a draw into a staged color or Z target waits for the
-   flush's write-back. */
+/* The triangle pipeline lane (vid_ati_rage128_gfx3d.c), which draws every
+   triangle, line and point. With more than one render thread, or on a
+   host GPU, its draws can wait outside VRAM until
+   rage128_gfx3d_synchronize, which rage128_raster_flush runs.
+   rage128_gfx3d_deferred holds while a draw waits there or while a draw
+   into a staged color or Z target waits for the flush's write-back;
+   rage128_gfx3d_defers holds when the lane's draws can wait at all, so
+   the capture keeps what they read until the flush. */
 extern void rage128_gfx3d_init(rage128_t *dev);
 extern void rage128_gfx3d_close(rage128_t *dev);
-extern int  rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs);
 extern void rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
                               const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
 extern void rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs,
                                const r3d_vtx_t *a, const r3d_vtx_t *b);
 extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p);
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
+extern int  rage128_gfx3d_defers(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
 /* The CPU, the scanout, the 2D engine or a bus master reads [offset,
    offset + size) of video memory next, or writes it: what the lane drew
@@ -2863,8 +2389,6 @@ extern void rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t si
 /* Video memory [offset, offset + size) changed other than by the lane;
    called after the store. Any thread. */
 extern void rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size);
-/* The lane is on; it reads texture levels in local memory in place. */
-extern int rage128_gfx3d_active(const rage128_t *dev);
 
 /* GPU-offload flush-point telemetry (vid_ati_rage128_synctel.c).
    Counters enabled by R128_GPU_SYNC_TELEMETRY on the CPU renderer's
@@ -2896,20 +2420,6 @@ extern void rage128_synctel_present(rage128_t *dev);
 /* Per-vblank CSV row, then the counters are cleared. CPU thread (vsync
    callback). */
 extern void rage128_synctel_frame(rage128_t *dev);
-
-/* 3D draw-state census (vid_ati_rage128_census.c): every distinct
-   rage128_draw_state_t a guest programs, with how often it was used and
-   which lanes accept it, one line per state at close. Logging only, and
-   off unless R128_STATE_CENSUS=<path> is set. rage128_census_draw
-   expects the caller to have checked dev->census != NULL; b and c are
-   NULL for a point, c is NULL for a line. */
-extern void rage128_census_init(rage128_t *dev);
-extern void rage128_census_close(rage128_t *dev);
-extern void rage128_census_draw(rage128_t *dev, const rage128_raster_state_t *rs,
-                                const r3d_vtx_t *b, const r3d_vtx_t *c);
-/* Which lane would take a state, for the census, with no side effects:
-   0 = refused, 1 = scalar block, 2 = SoA block. */
-extern int rage128_jit_census_verdict(const rage128_draw_state_t *dstate);
 
 /* GPU mode: the "gpu_raster" device option, which the R128_GPU
    environment variable overrides (0 = off, any other value = on), draws

@@ -9,14 +9,13 @@
  *          ATI Rage 128 Pro -- 3D draws through the triangle pipeline.
  *
  *          The triangle pipeline (gfx3d) draws every triangle, line
- *          and point whose captured state it covers; the Rage 128's own
- *          lanes in vid_ati_rage128_raster.c draw the rest. A captured
- *          state is translated into a gfx3d_state_t once, and each
- *          vertex is placed where the Rage 128 places it
+ *          and point the 3D engine submits (vid_ati_rage128_raster.c).
+ *          A captured state is translated into a gfx3d_state_t once,
+ *          and each vertex is placed where the Rage 128 places it
  *          (rage128_3d_position), in pixels, with pixel centres at half
  *          pixels and the top-left fill rule. Pixels follow the
- *          pipeline's rules, which round and interpolate a little
- *          differently from the Rage 128's own lanes.
+ *          pipeline's rounding and interpolation; the chip's are not
+ *          documented.
  *
  *          Textures are sampled where the Rage 128 keeps them: levels in
  *          local memory in place, tiled or not, and levels in AGP memory
@@ -26,31 +25,25 @@
  *          from the last, so with both stages on the primary is its
  *          stage 1. The texture lighting pass becomes its color unit.
  *
- *          Points are drawn as the two triangles the Rage 128 makes of
- *          them, and lines as gfx3d's, whose rule is the Rage 128's: a
+ *          Points are drawn as two triangles, and lines as gfx3d's: a
  *          pixel a step along the major axis, the minor pixel that holds
  *          the line at the step's centre, the lesser on a tie, and the
  *          attributes along the major axis from end to end; a stage
- *          without perspective correction takes w = 1; the
- *          cylindrical wraps move vertex coordinates as the Rage 128's
- *          setup does; a destination the 3D engine does not draw draws
- *          nothing; and the chroma keys compare the primary stage's
- *          nearest texel.
+ *          without perspective correction takes w = 1; the cylindrical
+ *          wraps move vertex coordinates; a destination the 3D engine
+ *          does not draw draws nothing; and the chroma keys compare the
+ *          primary stage's nearest texel.
  *
  *          Color and Z targets in AGP memory are drawn where the capture
  *          staged them, in dev->c_stage and dev->z_stage, which the flush
  *          writes back after the lane's draws.
  *
- *          The R128_GFX3D environment variable set to 0 turns the lane
- *          off for development, leaving every primitive to the Rage
- *          128's lanes.
- *
  *          The pipeline draws on its software backend with the
- *          emulator's render threads. With more than one it batches, and
- *          the batch reaches video memory at rage128_gfx3d_synchronize,
- *          which every barrier runs (rage128_raster_flush), as does a
- *          primitive that goes to another lane, so the guest sees its
- *          draws in order.
+ *          emulator's render threads, or on a host GPU in GPU mode. With
+ *          more than one thread, or on a GPU, it batches, and the batch
+ *          reaches video memory at rage128_gfx3d_synchronize, which
+ *          every barrier runs (rage128_raster_flush), so the guest sees
+ *          its draws in order.
  *
  * Authors: Ali Mosavian
  *
@@ -72,12 +65,6 @@
 #include <86box/gfx3d.h>
 #include "vid_ati_rage128.h"
 
-#ifdef REG_HARNESS
-/* Set, the lane refuses a blend that wraps, for the vectors that need a
-   draw on the raster lanes beside the lane's. */
-int rage128_harness_gfx3d_refuses_wrap;
-#endif
-
 typedef struct rage128_gfx3d_t {
     gfx3d_renderer_t *renderer;
     gfx3d_memory_t    vram;
@@ -87,7 +74,6 @@ typedef struct rage128_gfx3d_t {
     /* the captured state translated last, and what it became */
     rage128_raster_state_t key;
     int                    key_valid;
-    int                    covered;
     int                    drawless; /* covered, and draws nothing: a destination the 3D engine does not draw */
     gfx3d_state_t          state;
     /* color bytes drawn and not yet marked changed for the display */
@@ -97,6 +83,10 @@ typedef struct rage128_gfx3d_t {
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
     int staged;
+    /* Whether the renderer can hold draws back: on a host GPU, or on more
+       than one thread, which the software backend does not use in verify
+       mode. */
+    int batches;
     /* On a host GPU: the lock the CCE thread draws under and the CPU
        thread synchronizes under, and the bytes the renderer may hold
        outside video memory, [guard_begin, guard_end) while live. NULL
@@ -183,9 +173,8 @@ buffer_of(uint32_t offset, uint32_t pitch, int tiled)
 }
 
 /* The texel format of a texture datatype (CCE 3D supplement,
-   PRIM_TEX_CNTL_C; r3d_texel), with TEX_MAP_AEN clear taking an alpha
-   channel as opaque (r3d_stage_hdr_init); 0 for one the pipeline does
-   not decode as the Rage 128 does. */
+   PRIM_TEX_CNTL_C), with TEX_MAP_AEN clear taking an alpha channel as
+   opaque (r3d_stage_hdr_init); 0 for one with no decoder. */
 static int
 texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
 {
@@ -193,7 +182,9 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
 
     tex->opaque = h->aone; /* TEX_MAP_AEN clear: the texels' own alpha reads FFh */
     switch (h->dt) {
-        case 0: /* S3TC by class; class 0, VQ, is read as DXT1 (r3d_texel) */
+        case 0: /* S3TC by class (R3D_S3TC_CLASS); class 0 is the documented 2 bpp
+                   VQ, whose codebook no driver seen here uses and no document
+                   gives, read as DXT1 */
             tex->format = s3tc[h->s3tc & 3];
             return 1;
         case 1: /* CI4: one index a byte, in its low nibble */
@@ -241,7 +232,8 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
         case 15:
             tex->format = GFX3D_FMT_ARGB4444;
             return 1;
-        default: /* 10, which r3d_texel reads as opaque white (texture_of) */
+        default: /* 10, "16 bpp a:pseudocolor (8:8)", whose bytes no document
+                    explains: opaque white (texture_of) */
             return 0;
     }
 }
@@ -306,7 +298,7 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
        map, 4 and 5 the two nearest blended, 3 and 5 bilinear in the maps
        and 6 and 7 as 2 (SDK: Table 6-4, p. 6-40 / PDF 152); the largest
        map's filter the low bit's, and without a level of detail bilinear
-       unless both filters are nearest (r3d_tex_sample) */
+       unless both filters are nearest */
     if (!(st ? rs->d.need_lod2 : rs->d.need_lod)) {
         tex->min_filter = ((h->minb == 0) && !h->mag) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
         tex->mag_filter = tex->min_filter;
@@ -349,7 +341,7 @@ combine(gfx3d_operand_t a, gfx3d_operand_t b, gfx3d_operand_t c, gfx3d_operand_t
     return k;
 }
 
-/* The operands of one combine of the Rage 128 (r3d_tex_combine): the factor (Ct or Af) and the input (Cf or Ai);
+/* The operands of one combine of the Rage 128 (r3d_comb_crack): the factor (Ct or Af) and the input (Cf or Ai);
    the texel it reads as the texture color, and the color it takes in. */
 typedef struct operands_t {
     gfx3d_operand_t factor;
@@ -437,7 +429,7 @@ alpha_function(uint32_t code, int first, const operands_t *o)
 
 /* A combine of the Rage 128 as a unit of the pipeline's combiner: texel is what the combine reads as the texture
    color, previous the color it takes in (the iterated color, or the result before it), and first marks the
-   primary stage (r3d_tex_combine). COLOR_FACTOR, INPUT_FACTOR and INPUT_FACTOR_ALPHA read undefined codes as the
+   primary stage. COLOR_FACTOR, INPUT_FACTOR and INPUT_FACTOR_ALPHA read undefined codes as the
    texel, the iterated color and the previous alpha. */
 static gfx3d_unit_t
 unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t texel, gfx3d_source_t previous, int first)
@@ -532,14 +524,15 @@ combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
 }
 
 /* The chroma keys, on the primary stage's nearest texel before
-   filtering, the border included (r3d_tex_level): CLR_CMP_FCN_3D 2
+   filtering, the border included (CCE 3D supplement,
+   MISC_3D_STATE_CNTL_REG and TEX_CNTL_C): CLR_CMP_FCN_3D 2
    discards a texel that differs from CLR_CMP_CLR_3D under its mask, 3
    one that matches, and 1 every texel, as 3 with a key and mask of 0;
    TEX_CHROMA_KEY_EN discards one that matches. The keys and masks are
    in the ARGB8888 the compare sees (r3d_ck_to_argb), which holds a CI
    texel's index and an alpha texel's stored alpha under TEX_MAP_AEN, as
    gfx3d's keys compare them. A discarded pixel was Z and stencil tested
-   but updates neither (rage128_texstage_run). */
+   but updates neither; the documents do not say. */
 static void
 keys_of(const rage128_draw_state_t *ds, gfx3d_texture_t *tex)
 {
@@ -594,8 +587,8 @@ stage_perspective(const rage128_draw_state_t *ds, int st)
     return st ? (ds->do_persp ^ ds->sec_persp_diff) : ds->do_persp;
 }
 
-/* The pipeline's state for a captured one; 0 when it does not cover it. */
-static int
+/* The pipeline's state for a captured one. */
+static void
 translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t *st)
 {
     const rage128_draw_state_t *ds = &rs->d;
@@ -604,11 +597,7 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
 
     g->drawless = !ds->draw_ok;
     if (g->drawless)
-        return 1; /* r3d_setup draws nothing of it */
-#ifdef REG_HARNESS
-    if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
-        return 0; /* the lane-ordering legs' wrapping draws stay on the raster lanes */
-#endif
+        return; /* the Rage 128 draws nothing of it */
     gfx3d_state_reset(st);
     st->color_format     = color_format_of(ds->dst_dt);
     /* a target in AGP memory is drawn in its staging arena, which holds it
@@ -618,7 +607,7 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     if (rs->c_staged)
         st->color_buffer.memory = &g->color_arena;
     st->color_write_mask = (ds->bpp == 2) ? (ds->wmask & 0xffff) : ds->wmask; /* PLANE_3D_MASK_C, in pixel format */
-    st->dest_zero_extend = 1;                                                 /* a plain shift, as the texels (r3d_dst_read) */
+    st->dest_zero_extend = 1;                                                 /* a plain shift, as the texels (r3d_argb1555_to_argb) */
     st->clip_left        = ds->sx0;
     st->clip_top         = ds->sy0;
     st->clip_right       = ds->sx1 + 1;
@@ -641,7 +630,11 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
         st->depth_write = ds->z_wr;
         st->depth_func  = compare_of[ds->zfn & 7];
     }
-    if (ds->sten_on) { /* STEN_REF_MSK_C and Z_STEN_CNTL_C; the operation codes are gfx3d's */
+    /* STEN_REF_MSK_C and Z_STEN_CNTL_C. The operation codes are gfx3d's:
+       0-5 the SDK's (SDK: Table 6-26, p. 6-57 / PDF 169), increment and
+       decrement held at 255 and 0, and 6 and 7 wrapping, which Mesa r128's
+       register header marks as guesses (R128_STENCIL_S_FAIL_INC_WRAP). */
+    if (ds->sten_on) {
         st->stencil_test       = 1;
         st->stencil_shift      = (unsigned int) ds->sshift;
         st->stencil_func       = compare_of[ds->sfn & 7];
@@ -687,22 +680,24 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     }
     if (ds->alpha_en)
         blend_of(ds, st);
+    /* gfx3d's ordered dither stands in for both SCALE_3D_CNTL SCALE_DITHER
+       settings, error diffusion and table (SDK: Setting 3D Render States,
+       p. 6-53 / PDF 165): the chip's table is not documented, and another
+       matrix moves only the noise pattern, not the average color. */
     st->dither = ds->dither;
-    return 1;
 }
 
-/* The pipeline's state for a captured one, or NULL when it does not cover
-   it. A packet's triangles share one capture, so the translation runs
-   once a packet at most. */
+/* The pipeline's state for a captured one. A packet's triangles share one
+   capture, so the translation runs once a packet at most. */
 static const gfx3d_state_t *
 state_of(const rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t *rs)
 {
     if (!g->key_valid || memcmp(&g->key, rs, sizeof(*rs))) {
         g->key       = *rs;
         g->key_valid = 1;
-        g->covered   = translate(g, dev, &g->key, &g->state);
+        translate(g, dev, &g->key, &g->state);
     }
-    return g->covered ? &g->state : NULL;
+    return &g->state;
 }
 
 /* Texture stage st's coordinates of a vertex: the second set when
@@ -894,6 +889,21 @@ add_drawn(rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3]
     g->dirty_hi = ((uint32_t) hi > g->dirty_hi) ? (uint32_t) hi : g->dirty_hi;
 }
 
+/* The span compiler's mode: the per-VM "recompiler" option, which the
+   R128_JIT environment variable (0, 1 or "verify") overrides. */
+static gfx3d_jit_mode_t
+jit_mode(const rage128_t *dev)
+{
+    const char *env = getenv("R128_JIT");
+
+    if (env && env[0]) {
+        if (!strcmp(env, "verify"))
+            return GFX3D_JIT_VERIFY;
+        return atoi(env) ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+    }
+    return dev->jit_enabled ? GFX3D_JIT_ON : GFX3D_JIT_OFF;
+}
+
 int
 rage128_gpu_mode(void)
 {
@@ -907,32 +917,27 @@ rage128_gpu_mode(void)
 void
 rage128_gfx3d_init(rage128_t *dev)
 {
-    static const gfx3d_jit_mode_t jit_of[3] = { GFX3D_JIT_OFF, GFX3D_JIT_ON, GFX3D_JIT_VERIFY };
-    const char                   *env       = getenv("R128_GFX3D");
-    rage128_gfx3d_t              *g;
+    rage128_gfx3d_t       *g   = (rage128_gfx3d_t *) calloc(1, sizeof(rage128_gfx3d_t));
+    const gfx3d_jit_mode_t jit = jit_mode(dev);
 
     dev->gfx3d = NULL;
-    if (env && !strcmp(env, "0"))
-        return;
-    g = (rage128_gfx3d_t *) calloc(1, sizeof(rage128_gfx3d_t));
     if (!g)
-        return;
+        fatal("RAGE128: out of memory for the 3D engine\n");
     g->vram.base = dev->svga.vram;
     g->vram.size = (uint32_t) dev->vram_size;
     memset(g->white, 0xff, sizeof(g->white));
     g->white_memory.base = g->white;
     g->white_memory.size = sizeof(g->white);
     g->renderer          = gfx3d_renderer_create(&g->vram, rage128_gpu_mode() ? GFX3D_BACKEND_AUTO : GFX3D_BACKEND_SOFTWARE);
-    if (!g->renderer) {
-        free(g);
-        return;
-    }
+    if (!g->renderer)
+        fatal("RAGE128: out of memory for the 3D engine\n");
     gfx3d_renderer_set_threads(g->renderer, dev->render_threads);
-    gfx3d_renderer_set_jit(g->renderer, jit_of[rage128_jit_mode_asked(dev)]);
+    gfx3d_renderer_set_jit(g->renderer, jit);
     if (gfx3d_renderer_backend(g->renderer) != GFX3D_BACKEND_SOFTWARE) {
         g->lock        = thread_create_mutex();
         dev->gfx3d_gpu = 1;
     }
+    g->batches = (g->lock != NULL) || ((dev->render_threads > 1) && (jit != GFX3D_JIT_VERIFY));
     dev->gfx3d = g;
 }
 
@@ -951,14 +956,6 @@ rage128_gfx3d_close(rage128_t *dev)
     free(g);
     dev->gfx3d     = NULL;
     dev->gfx3d_gpu = 0;
-}
-
-int
-rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs)
-{
-    rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
-
-    return g && state_of(dev, g, rs);
 }
 
 /* The pipeline's vertices of a primitive's: their shading, and the
@@ -1047,7 +1044,32 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
         draw_tri(dev, g, rs, st, a, b, c);
 }
 
-/* A point is the two triangles the Rage 128 makes of it (r3d_point_tris). */
+/* A point is drawn as a one-pixel square made of two triangles, with its
+   attributes copied to all four corners, so every gradient is zero. Mesa
+   r128 also draws its points and lines as triangles (the note above
+   r128RasterPrimitive in r128_tris.c). The chip's point footprint and
+   size are not documented. */
+static void
+point_tris(const r3d_vtx_t *p, r3d_vtx_t v[6])
+{
+    r3d_vtx_t p0 = *p, p1 = *p, p2 = *p, p3 = *p;
+
+    p0.x -= 0.5f;
+    p0.y -= 0.5f;
+    p1.x += 0.5f;
+    p1.y -= 0.5f;
+    p2.x += 0.5f;
+    p2.y += 0.5f;
+    p3.x -= 0.5f;
+    p3.y += 0.5f;
+    v[0] = p0;
+    v[1] = p1;
+    v[2] = p2;
+    v[3] = p0;
+    v[4] = p2;
+    v[5] = p3;
+}
+
 void
 rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p)
 {
@@ -1058,15 +1080,20 @@ rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_
     g->draws++;
     if (g->drawless)
         return;
-    r3d_point_tris(p, q);
+    point_tris(p, q);
     draw_tri(dev, g, rs, st, &q[0], &q[1], &q[2]);
     draw_tri(dev, g, rs, st, &q[3], &q[4], &q[5]);
 }
 
-/* A line takes its end as the third vertex, as the Rage 128's stand-in
-   frame does (rage128_3d_line), and draws nothing when its ends are one
-   point. SETUP_CNTL SU_POLY_LINE (bit 18) marks a line that is not the
-   last of a polyline, whose last pixel the next one draws. */
+/* A line takes its end as the third vertex, so a flat-shading choice of
+   the last vertex lands on its end. SETUP_CNTL SU_POLY_LINE (bit 18)
+   marks a line that is not the last of a polyline (CCE 3D supplement,
+   SETUP_CNTL), and the setup engine writes the matching DP_CNTL
+   POLY_LINE bit (RRG: DP_CNTL, p. 3-166 / PDF 184). The model leaves out
+   the last pixel of such a line so the shared vertex is drawn once, by
+   the next segment; the guide does not spell this out. A line whose ends
+   are one point draws nothing; what the chip draws for it is not
+   documented. */
 void
 rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *a, const r3d_vtx_t *b)
 {
@@ -1095,9 +1122,11 @@ rage128_gfx3d_deferred(const rage128_t *dev)
 }
 
 int
-rage128_gfx3d_active(const rage128_t *dev)
+rage128_gfx3d_defers(const rage128_t *dev)
 {
-    return dev->gfx3d != NULL;
+    const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
+
+    return g && g->batches;
 }
 
 void

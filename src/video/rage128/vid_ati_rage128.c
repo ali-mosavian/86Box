@@ -2723,8 +2723,6 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
             dev->render_threads = 1;
         }
     }
-    rage128_raster_init(dev);
-
     {
         const char *mp = getenv("R128_MMIO_PROF");
 
@@ -2740,21 +2738,19 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
                 dev->mmio_prof ? "on" : "off",
                 dev->slice_prof ? "on" : "off");
 
-    /* Span recompiler: a per-machine option, offered only on hosts with a
-       code emitter. Elsewhere jit_enabled stays 0 and rage128_jit_init
-       leaves the recompiler off. */
-#if R128_JIT_HAVE_BACKEND
+    /* Span compiler: a per-machine option, offered only on hosts where
+       the triangle pipeline compiles spans. Elsewhere jit_enabled stays
+       0. */
+#if R128_HAVE_RECOMPILER
     dev->jit_enabled = device_get_config_int("recompiler");
 #endif
-    rage128_jit_init(dev);
     rage128_gfx3d_init(dev); /* after the recompiler option, which it follows */
 
     rage128_synctel_init(dev);
-    rage128_census_init(dev);
 
     /* The CCE executor thread is created last. Its first loop iteration
        finds an empty FIFO and flushes, which takes this mutex and reads
-       dev->raster and tex_stage. */
+       tex_stage. */
     dev->raster_flush_mtx  = thread_create_mutex();
     dev->raster_flush_free = thread_create_event();
 
@@ -2816,11 +2812,8 @@ rage128_chip_close(rage128_t *dev)
                                           / dev->pace_wall_ms_tot % 10),
                     (unsigned long long) (dev->pace_wall_ms_tot / 1000));
     rage128_pm4_thread_close(dev);             /* stop the executor (no more submits) */
-    rage128_raster_close(dev);                 /* then join the raster workers */
-    rage128_gfx3d_close(dev);                  /* and the pipeline's */
-    rage128_jit_close(dev);                    /* all executors stopped -> free the code */
+    rage128_gfx3d_close(dev);                  /* then the pipeline */
     rage128_synctel_close(dev);                /* all taps quiet -> dump the summary */
-    rage128_census_close(dev);                 /* same: every state seen, write the file */
     thread_close_mutex(dev->raster_flush_mtx); /* no flusher left */
     dev->raster_flush_mtx = NULL;
     thread_destroy_event(dev->raster_flush_free);
@@ -2899,7 +2892,7 @@ rage128_force_redraw(void *priv)
 
 /* clang-format off */
 const device_config_t rage128_config[] = {
-#if R128_JIT_HAVE_BACKEND
+#if R128_HAVE_RECOMPILER
     {
         .name           = "recompiler",
         .description    = "Dynamic recompiler",
