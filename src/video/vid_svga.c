@@ -1598,6 +1598,20 @@ svga_latch_panning(svga_t *svga)
     }
 }
 
+static void
+svga_latch_display_start(svga_t *svga)
+{
+    uint32_t address = svga->memaddr_latch + svga->hblank_sub;
+    if (svga->interlace && svga->oddeven)
+        address += svga->rowoffset << 1;
+    if (!(svga->adv_flags & FLAG_NO_SHIFT3))
+        address <<= 2;
+    svga->memaddr = svga->memaddr_backup = address;
+
+    if (svga->display_start_latched)
+        svga->display_start_latched(svga);
+}
+
 void
 svga_poll(void *priv)
 {
@@ -1880,17 +1894,12 @@ svga_poll(void *priv)
             svga->monitor->mon_changeframecount = svga->interlace ? 3 : 2;
             svga->vslines                       = 0;
 
-            if (svga->interlace && svga->oddeven)
-                svga->memaddr = svga->memaddr_backup = svga->memaddr_latch + (svga->rowoffset << 1) + svga->hblank_sub;
-            else
-                svga->memaddr = svga->memaddr_backup = svga->memaddr_latch + svga->hblank_sub;
+            svga->display_start_pending = svga->display_start_at_frame;
+            if (!svga->display_start_pending)
+                svga_latch_display_start(svga);
 
-            svga->cursoraddr     = ((svga->crtc[0xe] << 8) | svga->crtc[0xf]) + ((svga->crtc[0xb] & 0x60) >> 5) + svga->ca_adj;
-            if (!(svga->adv_flags & FLAG_NO_SHIFT3)) {
-                svga->memaddr     = (svga->memaddr << 2);
-                svga->memaddr_backup = (svga->memaddr_backup << 2);
-            }
-            svga->cursoraddr     = (svga->cursoraddr << 2);
+            svga->cursoraddr = (((svga->crtc[0xe] << 8) | svga->crtc[0xf]) +
+                                ((svga->crtc[0xb] & 0x60) >> 5) + svga->ca_adj) << 2;
 
             if (svga->vsync_callback)
                 svga->vsync_callback(svga);
@@ -1903,6 +1912,9 @@ svga_poll(void *priv)
         if (svga->vc == lines_num) {
 #endif
         if (svga->vc == svga->vtotal) {
+            if (svga->display_start_pending || svga->display_start_at_frame)
+                svga_latch_display_start(svga);
+            svga->display_start_pending = 0;
             svga->vc       = 0;
             svga->scanline       = (svga->crtc[0x8] & 0x1f);
             svga->dispon   = 1;

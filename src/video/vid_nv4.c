@@ -5000,6 +5000,7 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x600804:
             // Celsius moves the HSYNC start-address selection from bit 2 to bit 1.
             d->pcrtc_config = value & (d->board->chipset >= 0x10 ? 3u : 5u);
+            d->svga.display_start_at_frame = d->board->chipset >= 0x10 && (d->pcrtc_config & 2);
             nv4_scanout_latch(d);
             break;
         case NV10_PRAMDAC_GENERAL:
@@ -5052,9 +5053,9 @@ nv4_read_register(nv4_t *d, uint32_t addr)
 }
 
 static void
-nv10_gpu_sync_scanout(nv4_t *d)
+nv10_gpu_sync_scanout(svga_t *s)
 {
-    const svga_t *s = &d->svga;
+    nv4_t *d = s->priv;
     const int matching_map = d->fb_map.active == d->graph_map.active &&
                              (!d->fb_map.active || (s->remap_scanout && !s->force_old_addr &&
                               !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile))));
@@ -5076,15 +5077,6 @@ nv10_gpu_sync_scanout(nv4_t *d)
         return;
     }
     nv10_raster_gpu_synchronize(d->raster_gpu, start, extent);
-}
-
-static void
-nv10_vsync(svga_t *s)
-{
-    nv4_t *d = s->priv;
-    // SVGA has latched the address for the next frame. The driver can change
-    // PCRTC START after the vblank interrupt and before this latch.
-    nv10_gpu_sync_scanout(d);
 }
 
 static void
@@ -5452,7 +5444,7 @@ nv4_init(const device_t *info)
             d->raster_gpu = nv10_raster_gpu_create(sdl3);
             d->raster_gpu_defer = d->raster_gpu && (sdl3 || getenv("NV10_OPENGL_DEFER"));
             if (d->raster_gpu_defer)
-                d->svga.vsync_callback = nv10_vsync;
+                d->svga.display_start_latched = nv10_gpu_sync_scanout;
         }
     }
     d->svga.vblank_start = nv4_vblank;

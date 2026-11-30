@@ -4612,7 +4612,11 @@ graphics_stage:
 %ifdef TEST_CELSIUS_INLINE_DMA
 %ifdef TEST_CELSIUS_DEFERRED_FLIP
     mov dword [fs:esi+0x200], 0x01001100
+%ifdef TEST_CELSIUS_HSYNC_FLIP
+    mov dword [fs:esi+0x600804], 2
+%else
     mov dword [fs:esi+0x600804], 1
+%endif
     mov dword [fs:esi+0x714638], 0x100003
     mov dword [fs:esi+0x824194], 0x1235
     mov dword [fs:esi+0x824210], 0
@@ -4682,8 +4686,8 @@ graphics_stage:
 %ifdef TEST_CELSIUS_DEFERRED_FLIP
     mov al, 'K'
     out 0xe9, al
-    ; Switch the pending address after vblank starts, then restore it after
-    ; vsync has latched the back page. Scanout sees the back page every frame.
+    ; On each frame, select the back page on the side of vsync where this
+    ; mode latches the address. Restore the front page on the other side.
     mov dx, 0x3da
 .flip:
     mov dword [fs:esi+0x600100], 1
@@ -4692,14 +4696,22 @@ graphics_stage:
     test byte [fs:esi+0x600100], 1
     a32 loopz .wait_blank
     jz fail
+%ifdef TEST_CELSIUS_HSYNC_FLIP
+    mov dword [fs:esi+0x600800], 0
+%else
     mov dword [fs:esi+0x600800], 0x100000
+%endif
     mov ecx, 0x200000
 .wait_vsync:
     in al, dx
     test al, 8
     a32 loopz .wait_vsync
     jz fail
+%ifdef TEST_CELSIUS_HSYNC_FLIP
+    mov dword [fs:esi+0x600800], 0x100000
+%else
     mov dword [fs:esi+0x600800], 0
+%endif
     jmp .flip
 %endif
 %else
