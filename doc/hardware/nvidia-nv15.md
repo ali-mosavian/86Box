@@ -531,6 +531,10 @@ After every flip it sets the back buffer as the render target, clears
 color and Z16, and draws an optimized vertex buffer. All 16 indexed
 draws and all 12 flips return success across the two modes. The
 probe reaches SDL3 Vulkan with validation enabled.
+A second probe attaches separate Z16 surfaces to the front and back
+buffers and alternates them as render targets after each flip. It
+also completes all 12 flips and clears and all 16 indexed draws
+across the double- and triple-buffer modes.
 The stock DirectX 9.0c run completes all 20 tests despite two
 reported rejections. The separate DirectX 7.0 run omits the optional
 Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
@@ -617,7 +621,9 @@ submission.
 The isolated 640×480×16 Fill Rate title screen on ForceWare 71.84
 still omits the changing status values after restoring the combiner
 words. The background and fixed labels render. Both captures use
-single buffering and hardware T&L.
+single buffering and hardware T&L. The combiner-restore build
+finishes both Fill Rate tests, saves a native project, and logs no
+PGRAPH rejection.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
