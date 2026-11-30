@@ -4752,6 +4752,42 @@ graphics_stage:
     mov dword [fs:esi+0x680500], 0x0004010a
     mov dword [fs:esi+0x680504], 0x00007b0a
 %endif
+%ifdef TEST_CELSIUS_POLYGONS
+    %macro polygon_vertex 2
+        mov dword [fs:esi+0x824c00], %1
+        mov dword [fs:esi+0x824c04], %2
+        mov dword [fs:esi+0x824c08], 0
+    %endmacro
+    %assign polygon_mode 8
+    %rep 3
+        mov word [fs:edi+0x2184], 0x5555
+        mov word [fs:edi+0x2188], 0x5555
+        mov word [fs:edi+0x2204], 0x5555
+        mov word [fs:edi+0x2244], 0x5555
+        mov word [fs:edi+0x224a], 0x5555
+        mov dword [fs:esi+0x824dfc], polygon_mode
+        polygon_vertex 0, 0
+        polygon_vertex 0x40000000, 0
+        %if polygon_mode == 9
+            polygon_vertex 0, 0x3f800000
+            polygon_vertex 0x40000000, 0x3f800000
+            polygon_vertex 0, 0x40000000
+            polygon_vertex 0x40000000, 0x40000000
+        %else
+            polygon_vertex 0x40000000, 0x40000000
+            polygon_vertex 0, 0x40000000
+        %endif
+        mov dword [fs:esi+0x824dfc], 0
+        cmp word [fs:edi+0x2184], CELSIUS_COLOR
+        jne fail
+        cmp word [fs:edi+0x2244], CELSIUS_COLOR
+        jne fail
+        cmp word [fs:edi+0x224a], CELSIUS_COLOR
+        jne fail
+        %assign polygon_mode polygon_mode + 1
+    %endrep
+    %unmacro polygon_vertex 2
+%else
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov dword [fs:esi+0x8257fc], 4
 %elifdef TEST_CELSIUS_LINE_LOOP
@@ -4793,6 +4829,7 @@ graphics_stage:
     mov dword [fs:esi+0x8257fc], 0
 %else
     mov dword [fs:esi+0x824dfc], 0
+%endif
 %endif
 %endif
 %ifdef TEST_CELSIUS_TIMING
