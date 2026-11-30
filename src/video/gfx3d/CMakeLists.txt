@@ -20,6 +20,7 @@ add_library(gfx3d OBJECT
     gfx3d_blit.c
     gfx3d_combine.c
     gfx3d_format.c
+    gfx3d_memory.c
     gfx3d_raster.c
     gfx3d_register_combiner.c
     gfx3d_renderer.c

@@ -327,10 +327,21 @@ typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_BORDER /* a texel outside the map is the texture's border_color */
 } gfx3d_wrap_t;
 
-/* Emulated video memory. Reads outside it return 0, writes outside it are dropped. */
+/* Telling of bytes written into a memory, at base + offset, after they were written. */
+typedef void (*gfx3d_written_t)(void *priv, uint32_t offset, uint32_t size);
+
+/* Emulated memory: byte a at base + a, or in a paged memory at base + pages[a >> page_shift] + (a % 2^page_shift),
+   as a chip's tile regions remap video memory or a DMA object's page table maps system memory. Reads at a beyond
+   size return 0, writes there are dropped. Every page holds whole pixels of each buffer drawn into it. A memory is
+   paged or not for good; its pages change only while nothing draws, after a synchronize. */
 typedef struct gfx3d_memory_t {
-    uint8_t *base;
-    uint32_t size;
+    uint8_t        *base;
+    uint32_t        size;
+    const uint32_t *pages; /* byte offsets of the pages from base; NULL: not paged */
+    unsigned int    page_shift;
+    /* told of the bytes drawing writes, as for memory the CPU runs code from; NULL: nothing told */
+    gfx3d_written_t written;
+    void           *written_priv;
 } gfx3d_memory_t;
 
 /* Byte offset of texel (u, v) from the start of a level stored other than row by row. The level holds

@@ -64,6 +64,15 @@ extern const gfx3d_backend_ops_t gfx3d_metal_ops;
 typedef void (*gfx3d_span_fn)(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
                               const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
 
+/* What a compiled span's mem points at: the memory, and how far the row's colour and depth bytes lie from where an
+   unpaged memory has them, page minus address, each run inside a page of each buffer; 0 unpaged. */
+typedef struct gfx3d_span_memory_t {
+    gfx3d_memory_t mem; /* first */
+    int64_t        color_delta;
+    int64_t        depth_delta;
+    gfx3d_span_fn  paged; /* in a paged memory, the compiled span run a page at a time */
+} gfx3d_span_memory_t;
+
 /* The span compiled for a state (jit/gfx3d_jit.h), and whether to check it against the interpreter. */
 typedef struct gfx3d_compiled_t {
     gfx3d_span_fn fn; /* NULL: the interpreter */
@@ -156,12 +165,46 @@ gfx3d_store_le(uint8_t *p, unsigned int bytes, uint32_t v)
         p[i] = (uint8_t) (v >> (8 * i));
 }
 
+/* Where byte addr of a memory lies from its base. */
+static inline uint32_t
+gfx3d_memory_at(const gfx3d_memory_t *mem, uint32_t addr)
+{
+    if (!mem->pages)
+        return addr;
+    return mem->pages[addr >> mem->page_shift] + (addr & ((1u << mem->page_shift) - 1));
+}
+
+static inline uint8_t *
+gfx3d_memory_ptr(const gfx3d_memory_t *mem, uint32_t addr)
+{
+    return mem->base + gfx3d_memory_at(mem, addr);
+}
+
+/* Bytes from addr on, at most size, that lie together: to the end of its page. */
+static inline uint32_t
+gfx3d_memory_run(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size)
+{
+    uint32_t left;
+
+    if (!mem->pages)
+        return size;
+    left = (1u << mem->page_shift) - (addr & ((1u << mem->page_shift) - 1));
+    return (left < size) ? left : size;
+}
+
+/* gfx3d_read_mem and gfx3d_write_mem of a paged memory, inside it. */
+extern uint32_t gfx3d_read_paged(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes);
+extern void     gfx3d_write_paged(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value,
+                                  uint32_t mask);
+
 /* Little-endian read of 1-4 bytes at addr; 0 outside the memory. */
 static inline uint32_t
 gfx3d_read_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
 {
     if ((addr >= mem->size) || ((mem->size - addr) < bytes))
         return 0;
+    if (mem->pages)
+        return gfx3d_read_paged(mem, addr, bytes);
     return gfx3d_load_le(mem->base + addr, bytes);
 }
 
@@ -173,9 +216,20 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
 
     if ((addr >= mem->size) || ((mem->size - addr) < bytes))
         return;
+    if (mem->pages) {
+        gfx3d_write_paged(mem, addr, bytes, value, mask);
+        return;
+    }
     p = mem->base + addr;
     gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
+
+/* Tells the memory's written of bytes [addr, addr + size) inside it, page by page. */
+extern void gfx3d_memory_written(const gfx3d_memory_t *mem, uint32_t addr, uint32_t size);
+
+/* Tells a buffer's memory of pixels x0 <= x < x1 of row y written, bytes wide; nothing when it tells no one. */
+extern void gfx3d_row_written(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int y, int x0, int x1,
+                              unsigned int bytes);
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */
 static inline const gfx3d_memory_t *

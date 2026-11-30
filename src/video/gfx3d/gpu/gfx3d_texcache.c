@@ -157,6 +157,27 @@ gfx3d_texcache_remove(gfx3d_texcache_t *cache, gfx3d_cached_t *e)
     e->size  = 0;
 }
 
+/* Takes count bytes of memory from at into to, a page at a time; 1 when they differ from what to held, or fresh. */
+static int
+take_span(uint8_t *to, const gfx3d_memory_t *tmem, uint32_t at, size_t count, int fresh)
+{
+    int differs = 0;
+
+    while (count) {
+        const uint32_t n    = gfx3d_memory_run(tmem, at, (uint32_t) count);
+        const uint8_t *from = gfx3d_memory_ptr(tmem, at);
+
+        if (fresh || memcmp(to, from, n)) {
+            memcpy(to, from, n);
+            differs = 1;
+        }
+        to += n;
+        at += n;
+        count -= n;
+    }
+    return differs;
+}
+
 /* Takes in the texel memory inside the memory that the texture reads, the rest reading 0; 1 when it changed. */
 static int
 take_texels(gfx3d_cached_t *e, const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex)
@@ -188,10 +209,7 @@ take_texels(gfx3d_cached_t *e, const gfx3d_memory_t *tmem, const gfx3d_texture_t
 
         if (!count)
             continue;
-        if (fresh || memcmp(e->bytes + at, tmem->base + spans[i].begin, count)) {
-            memcpy(e->bytes + at, tmem->base + spans[i].begin, count);
-            differs = 1;
-        }
+        differs |= take_span(e->bytes + at, tmem, (uint32_t) spans[i].begin, count, fresh);
         at += count;
     }
     return differs;

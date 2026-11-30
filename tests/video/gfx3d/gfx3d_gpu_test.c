@@ -428,6 +428,85 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+/* Video memory of 256-byte pages in a scrambled order. */
+#define PAGE_LOG2 8
+static uint32_t pages[VRAM >> PAGE_LOG2];
+
+/* Puts both memories' bytes back in the order of their addresses. */
+static void
+unpage(void)
+{
+    static uint8_t scratch[VRAM];
+
+    for (int k = 0; k < 2; k++) {
+        uint8_t *ram = k ? cpu_vram : gpu_vram;
+
+        for (uint32_t a = 0; a < VRAM; a++)
+            scratch[a] = ram[pages[a >> PAGE_LOG2] + (a & ((1u << PAGE_LOG2) - 1))];
+        memcpy(ram, scratch, VRAM);
+    }
+}
+
+/* A paged video memory: textured, depth-tested draws and a fill land where its pages put them, as software draws
+   them, and the renderer stays on its backend. */
+static void
+test_paged_memory(gfx3d_backend_t backend)
+{
+    gfx3d_memory_t    gpu_paged = gpu_mem;
+    gfx3d_memory_t    cpu_paged = cpu_mem;
+    gfx3d_renderer_t *gpu;
+    gfx3d_state_t     st;
+    gfx3d_fill_t      fill;
+    int               diff;
+
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
+    gpu_paged.pages = cpu_paged.pages = pages;
+    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
+    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    memset(&fill, 0, sizeof(fill));
+    fill.buffer = st.color_buffer;
+    fill.bytes  = 2;
+    fill.left   = 9;
+    fill.top    = 5;
+    fill.right  = 71;
+    fill.bottom = 33;
+    fill.value  = 0x8410;
+    for (int i = 0; i < 48; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        if ((i == 24) && !gfx3d_fill(gpu, &fill)) {
+            gfx3d_synchronize(gpu);
+            gfx3d_fill_memory(&gpu_paged, &fill);
+            gfx3d_cpu_written(gpu, 0, VRAM);
+        }
+        if (i == 24)
+            gfx3d_fill_memory(&cpu_paged, &fill);
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_paged, &st, &a, &b, &c, 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    if (gfx3d_renderer_backend(gpu) != backend) {
+        fprintf(stderr, "paged memory: now drawing with %s\n", gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    gfx3d_renderer_close(gpu);
+    unpage();
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "paged memory: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A 24-bit depth in bits 31:8 of its word, under a byte the draws keep: one pixel's depth passes and is written
    above the byte, another's fails and leaves the word. */
 static void
@@ -1095,6 +1174,7 @@ main(int argc, char **argv)
     test_fill_other_memory(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_go_to_software(backend);
+    test_paged_memory(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

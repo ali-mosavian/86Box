@@ -208,9 +208,9 @@ row_bytes(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int y, int xs, int
         if ((addr >= mem->size) || ((mem->size - addr) < bytes))
             continue;
         if (restore)
-            memcpy(mem->base + addr, save, bytes);
+            memcpy(gfx3d_memory_ptr(mem, addr), save, bytes);
         else
-            memcpy(save, mem->base + addr, bytes);
+            memcpy(save, gfx3d_memory_ptr(mem, addr), bytes);
     }
 }
 
