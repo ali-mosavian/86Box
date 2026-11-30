@@ -236,6 +236,17 @@ this single synthetic test. A second run with the upload alignment
 fix completed both the 16 MB and 32 MB tests and saved a native
 project. Vulkan validation reported no errors in that run.
 
+Microsoft dropped Win9x support in the December 2006 redistributable.
+The Windows 98 SE 9.0c fixture already contains the October 2006
+`D3DX9_31.DLL` version `9.15.779.0`. Reapplying the archived
+October package completed successfully. SHA-256 values for
+`ddraw.dll`, `d3dim700.dll`, `d3d8.dll`, `d3d9.dll`,
+`d3dx9_31.dll`, `nvdd32.dll`, and `nvdisp.drv` matched the
+original fixture. DxDiag reported all DirectDraw tests successful
+and rendered the Direct3D 8 and 9 hardware cubes after the reinstall.
+[Microsoft's Win9x support cutoff](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
+· [Archived October 2006 redistributable](https://legacyupdate.net/download-center/download/7104/directx-end-user-runtimes-2)
+
 On the XP Pentium II fixture the full June 2010 redistributable logged an
 illegal instruction (`0xc000001d`) during XACT registration. A graphics-only
 run with the original Microsoft setup engine and the June 2010 x86 D3DX9
@@ -317,6 +328,11 @@ application's original pointer and the expected `07E0h` sample for
 both a static buffer and a page-aligned buffer. The subsequent
 `Load` still produces `003Ch`. Physical-card behavior for this
 upload remains unverified.
+On NV15, a guest breakpoint shows that `D3DIM.DLL` implements
+this `Texture2::Load` by calling the DirectDraw surface's `Blt`
+with `DDBLT_WAIT`. The blit returns success for both ownership
+cases, including the page-aligned application buffer. The bad
+sample is already present when DirectDraw locks the destination.
 The unmodified DX5 renderer still opens with missing menu artwork
 after the staged PGRAPH context and Z16 restore fixes.
 
@@ -486,7 +502,8 @@ textures, a 24-bit Z-buffer, triple buffering, and hardware T&L.
 A stock 1024×768×16 triple-buffer run also returns to the desktop
 after the PGRAPH context, staged DMA, and upload-alignment fixes.
 The alignment retest logged no Vulkan validation error or PGRAPH
-rejection before the exit. Single
+rejection before the exit. The same exit reproduces with title
+screens disabled on the later texture-state restore build. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
