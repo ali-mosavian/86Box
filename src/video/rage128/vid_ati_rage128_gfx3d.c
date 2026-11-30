@@ -27,14 +27,11 @@
  *          stage 1. The texture lighting pass becomes its color unit.
  *
  *          Not covered yet, so drawn by the Rage 128's lanes: S3TC and the
- *          24 bpp, 8:8 and RGB8 grey texel formats, combine functions
- *          other than disable, copy, copy input, modulate and add and
- *          operands other than plain colors (in the texture stages and
- *          the lighting pass alike), chroma keys, cylindrical wrap,
- *          stages that disagree about perspective, stencil, the polygon
- *          stipple, table fog, blend functions other than the clamped
- *          add, 32-bit Z (depth in [31:8]), and color or Z buffers staged
- *          from AGP memory.
+ *          24 bpp, 8:8 and RGB8 grey texel formats, chroma keys,
+ *          cylindrical wrap, stages that disagree about perspective,
+ *          stencil, the polygon stipple, table fog, blend functions other
+ *          than the clamped add, 32-bit Z (depth in [31:8]), and color or
+ *          Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -258,132 +255,183 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     return 1;
 }
 
-static gfx3d_combine_t
-combine_pass(gfx3d_source_t s)
+/* An operand: a source as it is or its alpha on every channel, either complemented. */
+static gfx3d_operand_t
+operand(gfx3d_source_t s, int alpha, int complement)
 {
-    gfx3d_combine_t c;
+    gfx3d_operand_t o;
 
-    memset(&c, 0, sizeof(c));
-    c.other     = s;
-    c.one_minus = 1; /* by 255 */
-    return c;
+    memset(&o, 0, sizeof(o));
+    o.source     = s;
+    o.alpha      = (uint8_t) alpha;
+    o.complement = (uint8_t) complement;
+    return o;
 }
 
+/* (a - b) * c + d, shifted left by scale, less 128 with signed_add (gfx3d_combine_t). */
 static gfx3d_combine_t
-combine_modulate(gfx3d_source_t a, gfx3d_source_t b)
+combine(gfx3d_operand_t a, gfx3d_operand_t b, gfx3d_operand_t c, gfx3d_operand_t d, unsigned int scale, int signed_add)
 {
-    gfx3d_combine_t c;
+    gfx3d_combine_t k;
 
-    memset(&c, 0, sizeof(c));
-    c.other  = a;
-    c.local  = b;
-    c.factor = GFX3D_FACTOR_LOCAL;
-    return c;
+    memset(&k, 0, sizeof(k));
+    k.a          = a;
+    k.b          = b;
+    k.c          = c;
+    k.d          = d;
+    k.scale      = scale;
+    k.signed_add = signed_add;
+    return k;
 }
 
+/* The operands of one combine of the Rage 128 (r3d_tex_combine): the factor (Ct or Af) and the input (Cf or Ai);
+   the texel it reads as the texture color, and the color it takes in. */
+typedef struct operands_t {
+    gfx3d_operand_t factor;
+    gfx3d_operand_t input;
+    gfx3d_source_t  texel;
+    gfx3d_source_t  previous;
+} operands_t;
+
+/* A color combine function, COMB_FCN with bit 8 as fmsb (SDK: Table 6-7). */
 static gfx3d_combine_t
-combine_add(gfx3d_source_t a, gfx3d_source_t b)
+color_function(uint32_t code, int fmsb, const operands_t *o)
 {
-    gfx3d_combine_t c = combine_pass(a);
+    const gfx3d_operand_t zero = operand(GFX3D_SOURCE_ZERO, 0, 0);
+    const gfx3d_operand_t one  = operand(GFX3D_SOURCE_ZERO, 0, 1);
+    const gfx3d_operand_t ct   = o->factor;
+    const gfx3d_operand_t cf   = o->input;
 
-    c.local = b;
-    c.add   = GFX3D_ADD_LOCAL;
-    return c;
-}
-
-/* A color or alpha combine function of the Rage 128 on two operands, 0
-   for one outside disable (code 0, taken as the texel apart), copy,
-   copy input, modulate and add (r3d_tex_combine). */
-static int
-function_of(uint32_t code, gfx3d_source_t factor, gfx3d_source_t input, gfx3d_combine_t *c)
-{
     switch (code) {
-        case 1:
-            *c = combine_pass(factor);
-            return 1;
-        case 2:
-            *c = combine_pass(input);
-            return 1;
-        case 3:
-            *c = combine_modulate(factor, input);
-            return 1;
-        case 6:
-            *c = combine_add(factor, input);
-            return 1;
-        default:
-            return 0;
+        case 0: /* disable: the texture color; with bit 8, Ct - Cf */
+            return fmsb ? combine(ct, cf, one, zero, 0, 0) : combine(operand(o->texel, 0, 0), zero, one, zero, 0, 0);
+        case 1: /* copy */
+            return combine(ct, zero, one, zero, 0, 0);
+        case 2: /* copy input */
+            return combine(cf, zero, one, zero, 0, 0);
+        case 4: /* modulate * 2; with bit 8, Cf * (1 - Ctex) + Ct * Ctex */
+            return fmsb ? combine(ct, cf, operand(o->texel, 0, 0), cf, 0, 0) : combine(ct, zero, cf, zero, 1, 0);
+        case 5: /* modulate * 4; with bit 8, Ct + Cf * (1 - Ctex) */
+            return fmsb ? combine(cf, zero, operand(o->texel, 0, 1), ct, 0, 0) : combine(ct, zero, cf, zero, 2, 0);
+        case 6: /* add; with bit 8, Ct + Cf * Ctex */
+            return fmsb ? combine(cf, zero, operand(o->texel, 0, 0), ct, 0, 0) : combine(ct, zero, one, cf, 0, 0);
+        case 7: /* add signed */
+            return combine(ct, zero, one, cf, 0, 1);
+        case 8: /* blend by the interpolated alpha */
+            return combine(ct, cf, operand(GFX3D_SOURCE_ITERATED, 1, 0), cf, 0, 0);
+        case 9: /* blend by the texel alpha */
+            return combine(ct, cf, operand(o->texel, 1, 0), cf, 0, 0);
+        case 10: /* blend by the constant alpha */
+            return combine(ct, cf, operand(GFX3D_SOURCE_COLOR0, 1, 0), cf, 0, 0);
+        case 11: /* blend premultiplied: Ct + Cf * (1 - At) */
+            return combine(cf, zero, operand(o->texel, 1, 1), ct, 0, 0);
+        case 12: /* blend by the previous alpha */
+            return combine(ct, cf, operand(o->previous, 1, 0), cf, 0, 0);
+        case 13: /* blend premultiplied inverse: Ct + Cf * At */
+            return combine(cf, zero, operand(o->texel, 1, 0), ct, 0, 0);
+        case 14: /* add signed * 2 */
+            return combine(ct, zero, one, cf, 1, 1);
+        case 15: /* blend by the constant color */
+            return combine(ct, cf, operand(GFX3D_SOURCE_COLOR0, 0, 0), cf, 0, 0);
+        default: /* 3, modulate */
+            return combine(ct, zero, cf, zero, 0, 0);
     }
 }
 
-/* A combine of the Rage 128 as a unit of the pipeline's combiner: texel
-   is what the combine reads as the texture color, previous the color it
-   takes in (the iterated color, or the result before it), and first marks
-   the primary stage. 0 for a combine with an operand that is not a plain
-   color: an inverse or an alpha on every channel (r3d_tex_combine). */
-static int
-unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t texel, gfx3d_source_t previous, int first, gfx3d_unit_t *u)
+/* An alpha combine function, COMB_FCN_ALPHA (SDK: Table 6-10); the reserved codes modulate, and disable gives the
+   texel alpha on the first stage and the incoming alpha after it. */
+static gfx3d_combine_t
+alpha_function(uint32_t code, int first, const operands_t *o)
 {
-    gfx3d_source_t factor;
-    gfx3d_source_t input;
+    const gfx3d_operand_t zero = operand(GFX3D_SOURCE_ZERO, 0, 0);
+    const gfx3d_operand_t one  = operand(GFX3D_SOURCE_ZERO, 0, 1);
+    const gfx3d_operand_t af   = o->factor;
+    const gfx3d_operand_t ai   = o->input;
 
-    memset(u, 0, sizeof(*u));
-    if (cd->fmsb)
-        return 0;
+    switch (code) {
+        case 0:
+            return combine(operand(first ? o->texel : o->previous, 0, 0), zero, one, zero, 0, 0);
+        case 1:
+            return combine(af, zero, one, zero, 0, 0);
+        case 2:
+            return combine(ai, zero, one, zero, 0, 0);
+        case 4:
+            return combine(ai, zero, af, zero, 1, 0);
+        case 5:
+            return combine(ai, zero, af, zero, 2, 0);
+        case 6:
+            return combine(af, zero, one, ai, 0, 0);
+        case 7:
+            return combine(af, zero, one, ai, 0, 1);
+        case 14:
+            return combine(af, zero, one, ai, 1, 1);
+        default:
+            return combine(ai, zero, af, zero, 0, 0);
+    }
+}
 
-    /* COLOR_FACTOR and INPUT_FACTOR; undefined codes read as 4 */
+/* A combine of the Rage 128 as a unit of the pipeline's combiner: texel is what the combine reads as the texture
+   color, previous the color it takes in (the iterated color, or the result before it), and first marks the
+   primary stage (r3d_tex_combine). COLOR_FACTOR, INPUT_FACTOR and INPUT_FACTOR_ALPHA read undefined codes as the
+   texel, the iterated color and the previous alpha. */
+static gfx3d_unit_t
+unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t texel, gfx3d_source_t previous, int first)
+{
+    gfx3d_unit_t u;
+    operands_t   o;
+
+    memset(&u, 0, sizeof(u));
+    o.texel    = texel;
+    o.previous = previous;
     switch (cd->cfac) {
         case 0:
-            factor = GFX3D_SOURCE_COLOR0;
+            o.factor = operand(GFX3D_SOURCE_COLOR0, 0, 0);
             break;
         case 1:
+            o.factor = operand(GFX3D_SOURCE_COLOR0, 0, 1);
+            break;
         case 5:
+            o.factor = operand(texel, 0, 1);
+            break;
         case 6:
+            o.factor = operand(texel, 1, 0);
+            break;
         case 7:
-            return 0;
+            o.factor = operand(texel, 1, 1);
+            break;
         case 8:
-            factor = previous;
+            o.factor = operand(previous, 0, 0);
             break;
         default:
-            factor = texel;
+            o.factor = operand(texel, 0, 0);
             break;
     }
     switch (cd->ifac) {
         case 2:
-            input = GFX3D_SOURCE_COLOR0;
+            o.input = operand(GFX3D_SOURCE_COLOR0, 0, 0);
             break;
         case 3:
+            o.input = operand(GFX3D_SOURCE_COLOR0, 1, 0);
+            break;
         case 5:
-        case 9:
-            return 0;
+            o.input = operand(GFX3D_SOURCE_ITERATED, 1, 0);
+            break;
         case 8:
-            input = previous;
+            o.input = operand(previous, 0, 0);
+            break;
+        case 9:
+            o.input = operand(previous, 1, 0);
             break;
         default:
-            input = GFX3D_SOURCE_ITERATED;
+            o.input = operand(GFX3D_SOURCE_ITERATED, 0, 0);
             break;
     }
-    if (cd->comb == 0)
-        u->rgb = combine_pass(texel);
-    else if (!function_of(cd->comb, factor, input, &u->rgb))
-        return 0;
+    u.rgb = color_function(cd->comb, cd->fmsb, &o);
 
-    /* ALPHA_FACTOR, INPUT_FACTOR_ALPHA and COMB_FCN_ALPHA, whose
-       reserved codes read as modulate */
-    if (cd->afac == 7)
-        return 0;
-    input = (cd->ifaca == 1) ? GFX3D_SOURCE_COLOR0 : ((cd->ifaca == 2) ? GFX3D_SOURCE_ITERATED : previous);
-    switch (cd->comba) {
-        case 0:
-            u->alpha = combine_pass(first ? texel : previous);
-            return 1;
-        case 4:
-        case 5:
-        case 7:
-        case 14:
-            return 0;
-        default:
-            return function_of(((cd->comba >= 8) && (cd->comba != 14)) ? 3 : cd->comba, texel, input, &u->alpha);
-    }
+    o.factor = operand(texel, 0, cd->afac == 7);
+    o.input  = operand((cd->ifaca == 1) ? GFX3D_SOURCE_COLOR0 : ((cd->ifaca == 2) ? GFX3D_SOURCE_ITERATED : previous), 0, 0);
+    u.alpha  = alpha_function(cd->comba, first, &o);
+    return u;
 }
 
 /* The combiner of the texture stages on: the primary's unit, then the
@@ -392,35 +440,30 @@ unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t texel, gfx3d_source_t previous
    lighting pass when it is on, its texel the stages' result and its
    input the iterated color (r3d_draw_state_derive); and the fog unit
    blends that to the fog color by the fog factor. */
-static int
+static void
 combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
 {
-    const rage128_draw_state_t *ds = &rs->d;
+    const rage128_draw_state_t *ds   = &rs->d;
+    const gfx3d_operand_t       zero = operand(GFX3D_SOURCE_ZERO, 0, 0);
+    const gfx3d_operand_t       one  = operand(GFX3D_SOURCE_ZERO, 0, 1);
 
     memset(c, 0, sizeof(*c));
     c->product = GFX3D_PRODUCT_ROUND;
     c->color0  = rs->t3d.constant_color; /* CONSTANT_COLOR_C */
-    if (ds->tex_en && !unit_of(&ds->comb[0], GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ITERATED, 1, &c->stage[p]))
-        return 0;
-    if (ds->sec_en
-        && !unit_of(&ds->comb[1], GFX3D_SOURCE_TEXEL, ds->tex_en ? GFX3D_SOURCE_NEXT_STAGE : GFX3D_SOURCE_ITERATED, 0,
-                    &c->stage[s]))
-        return 0;
-    if (ds->light_on) {
-        if (!unit_of(&ds->lcomb, GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE, 0, &c->color))
-            return 0;
-    } else {
-        c->color.rgb   = combine_pass(GFX3D_SOURCE_TEXTURE);
-        c->color.alpha = combine_pass(GFX3D_SOURCE_TEXTURE);
+    if (ds->tex_en)
+        c->stage[p] = unit_of(&ds->comb[0], GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ITERATED, 1);
+    if (ds->sec_en)
+        c->stage[s] = unit_of(&ds->comb[1], GFX3D_SOURCE_TEXEL, ds->tex_en ? GFX3D_SOURCE_NEXT_STAGE : GFX3D_SOURCE_ITERATED, 0);
+    if (ds->light_on)
+        c->color = unit_of(&ds->lcomb, GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE, 0);
+    else {
+        c->color.rgb   = combine(operand(GFX3D_SOURCE_TEXTURE, 0, 0), zero, one, zero, 0, 0);
+        c->color.alpha = c->color.rgb;
     }
-    c->fog.rgb           = combine_pass(GFX3D_SOURCE_COLOR);
-    c->fog.rgb.local     = GFX3D_SOURCE_FOG_COLOR;
-    c->fog.rgb.sub_local = 1;
-    c->fog.rgb.factor    = GFX3D_FACTOR_FOG;
-    c->fog.rgb.one_minus = 0;
-    c->fog.rgb.add       = GFX3D_ADD_LOCAL;
-    c->fog.alpha         = combine_pass(GFX3D_SOURCE_COLOR);
-    return 1;
+    /* fog color + (color - fog color) * fog */
+    c->fog.rgb   = combine(operand(GFX3D_SOURCE_COLOR, 0, 0), operand(GFX3D_SOURCE_FOG_COLOR, 0, 0), operand(GFX3D_SOURCE_FOG, 0, 0),
+                           operand(GFX3D_SOURCE_FOG_COLOR, 0, 0), 0, 0);
+    c->fog.alpha = combine(operand(GFX3D_SOURCE_COLOR, 0, 0), zero, one, zero, 0, 0);
 }
 
 /* The pipeline stages of the primary and the secondary texture stage:
@@ -504,10 +547,9 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     st->textures = (ds->tex_en != 0) + (ds->sec_en != 0);
     if (st->textures) {
         texture_order(ds, &p, &s);
-        if ((ds->tex_en && !texture_of(g, dev, rs, 0, &st->texture[p]))
-            || (ds->sec_en && !texture_of(g, dev, rs, 1, &st->texture[s]))
-            || !combiner_of(rs, p, s, &st->combiner))
+        if ((ds->tex_en && !texture_of(g, dev, rs, 0, &st->texture[p])) || (ds->sec_en && !texture_of(g, dev, rs, 1, &st->texture[s])))
             return 0;
+        combiner_of(rs, p, s, &st->combiner);
         st->combine     = 1;
         st->perspective = ds->do_persp;
     }
