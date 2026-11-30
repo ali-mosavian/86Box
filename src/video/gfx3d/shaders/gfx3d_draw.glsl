@@ -31,6 +31,8 @@ GFX3D_UNIFORMS uniform Draw {
     uvec4 borders;                        /* stage 0's and stage 1's border colour, ARGB8888 */
     ivec4 clip_rects[SH_MAX_CLIP_RECTS];  /* left, top, right, bottom */
     ivec4 clip_mode;                      /* the clip rectangles that clip, and those of them that exclude, a bit each */
+    uvec4 rc_stages[SH_RC_STAGES];        /* a general stage's colour inputs, alpha inputs, colour and alpha outputs */
+    uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum, constant 0 and 1 */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;
@@ -48,6 +50,9 @@ GFX3D_UNIFORMS uniform Draw {
     int   dither;
     int   round_half;
     int   quantize;
+    int   register_combine;
+    int   rc_stage_count;
+    int   rc_precision;
     float depth_scale; /* 2^depth_bits */
     float depth_unit;  /* 2^-depth_bits */
     int   depth_max;

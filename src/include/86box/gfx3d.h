@@ -222,6 +222,96 @@ typedef struct gfx3d_combiner_t {
     uint32_t        color1;
 } gfx3d_combiner_t;
 
+/* Register combiners, as NVIDIA's NV10 has them: general stages that compute products of registers into registers,
+   then a final stage that makes the colour. Values are integers in 255ths of 1, so 8-bit channels are their own
+   values. */
+
+#define GFX3D_RC_STAGES 2
+
+/* A register of the combiners. A stage writes no constant, fog or zero register; the final stage's two read only in
+   it, their alphas 0. */
+typedef enum gfx3d_rc_register_t {
+    GFX3D_RC_ZERO,
+    GFX3D_RC_CONSTANT0, /* the combiner's constant[0] */
+    GFX3D_RC_CONSTANT1,
+    GFX3D_RC_FOG,       /* the state's fog_color, the pixel's fog in alpha */
+    GFX3D_RC_PRIMARY,   /* the interpolated colour */
+    GFX3D_RC_SECONDARY, /* the interpolated specular colour, alpha 0 */
+    GFX3D_RC_TEXTURE0,  /* stage 0's texel, 0 untextured */
+    GFX3D_RC_TEXTURE1,
+    GFX3D_RC_SPARE0,                /* 0 at first, but for its alpha, which is texture 0's */
+    GFX3D_RC_SPARE1,                /* 0 at first */
+    GFX3D_RC_SPARE0_PLUS_SECONDARY, /* the final stage's: clamped to 1 with clamp_sum */
+    GFX3D_RC_E_TIMES_F,             /* the final stage's */
+    GFX3D_RC_REGISTERS
+} gfx3d_rc_register_t;
+
+/* What an input makes of the value x it reads. */
+typedef enum gfx3d_rc_mapping_t {
+    GFX3D_RC_UNSIGNED_IDENTITY, /* max(x, 0) */
+    GFX3D_RC_UNSIGNED_INVERT,   /* 1 - max(x, 0) */
+    GFX3D_RC_EXPAND_NORMAL,     /* 2 max(x, 0) - 1 */
+    GFX3D_RC_EXPAND_NEGATE,     /* 1 - 2 max(x, 0) */
+    GFX3D_RC_HALF_BIAS_NORMAL,  /* max(x, 0) - 128/255 */
+    GFX3D_RC_HALF_BIAS_NEGATE,  /* 128/255 - max(x, 0) */
+    GFX3D_RC_SIGNED_IDENTITY,   /* x */
+    GFX3D_RC_SIGNED_NEGATE      /* -x */
+} gfx3d_rc_mapping_t;
+
+/* An input: a register's colour or its alpha on every channel; in an alpha, the alpha or the blue, which alpha
+   names here too. */
+typedef struct gfx3d_rc_input_t {
+    gfx3d_rc_register_t reg;
+    uint8_t             alpha;   /* the alpha in a colour; the alpha, not the blue, in an alpha */
+    uint8_t             mapping; /* gfx3d_rc_mapping_t */
+} gfx3d_rc_input_t;
+
+typedef enum gfx3d_rc_scale_t {
+    GFX3D_RC_SCALE_ONE,
+    GFX3D_RC_SCALE_TWO,
+    GFX3D_RC_SCALE_FOUR,
+    GFX3D_RC_SCALE_HALF /* rounded down */
+} gfx3d_rc_scale_t;
+
+/* The colour or alpha half of a general stage: products a * b and c * d, or with ab_dot and cd_dot (colour only)
+   their dot products on every channel, and their sum, or with mux c * d where spare 0's alpha is 128/255 or more and
+   a * b where not. Each is rounded to 255ths, less 128/255 with bias, scaled, held to the precision's range, and
+   written to its register; ZERO writes none. The stage reads every register before it writes any. */
+typedef struct gfx3d_rc_half_t {
+    gfx3d_rc_input_t    a, b, c, d;
+    gfx3d_rc_register_t ab_out, cd_out, sum_out;
+    uint8_t             ab_dot, cd_dot, mux;
+    uint8_t             scale; /* gfx3d_rc_scale_t */
+    uint8_t             bias;
+} gfx3d_rc_half_t;
+
+typedef struct gfx3d_rc_stage_t {
+    gfx3d_rc_half_t rgb;
+    gfx3d_rc_half_t alpha;
+} gfx3d_rc_stage_t;
+
+/* The final stage: SPARE0_PLUS_SECONDARY and E_TIMES_F from the stages' registers, then a colour of
+   a * b + (1 - a) * c + d, rounded to 255ths before d, and an alpha of g's, both held to 0 to 1. */
+typedef struct gfx3d_rc_final_t {
+    gfx3d_rc_input_t a, b, c, d, e, f, g;
+    uint8_t          clamp_sum;
+} gfx3d_rc_final_t;
+
+/* The range a general stage holds its outputs to: NV10's -1 to 1, or 0 to 1, as the 8-bit combiner of NV4's
+   multitexture triangles (class 55h) whose stage is a * b + c * d into one register. */
+typedef enum gfx3d_rc_precision_t {
+    GFX3D_RC_SIGNED,
+    GFX3D_RC_UNSIGNED
+} gfx3d_rc_precision_t;
+
+typedef struct gfx3d_register_combiner_t {
+    gfx3d_rc_precision_t precision;
+    unsigned int         stages; /* the general stages that run, from stage 0 */
+    gfx3d_rc_stage_t     stage[GFX3D_RC_STAGES];
+    gfx3d_rc_final_t     final;
+    uint32_t             constant[2]; /* ARGB8888 */
+} gfx3d_register_combiner_t;
+
 /* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo
    TMU with the odd or the even maps of a texture split across two does. */
 typedef enum gfx3d_parity_t {
@@ -403,6 +493,9 @@ typedef struct gfx3d_state_t {
     gfx3d_texture_t          texture[GFX3D_MAX_TEXTURES];
     int                      combine; /* the combiner makes the colour, not texture_function */
     gfx3d_combiner_t         combiner;
+    /* the register combiner makes the colour, not the combiner or texture_function; specular and fog follow it */
+    int                       register_combine;
+    gfx3d_register_combiner_t register_combiner;
     gfx3d_texel_alpha_mask_t texel_alpha_mask;
     int                      diffuse_texel; /* the diffuse colour stands in for the texel's; its alpha stays */
 

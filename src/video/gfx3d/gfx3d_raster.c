@@ -291,6 +291,17 @@ apply_specular(uint32_t color, const gfx3d_attr_t *c)
         | (min_u32(channel(color, 8) + (uint32_t) clamp255(c->sg), 255) << 8) | min_u32(channel(color, 0) + (uint32_t) clamp255(c->sb), 255);
 }
 
+/* The colour a pixel's inputs make: through the register combiner, or through the combiner's first stages texture
+   stages and its colour unit. */
+static uint32_t
+combine_inputs(const gfx3d_state_t *st, const gfx3d_combiner_t *combiner, unsigned int stages, const gfx3d_inputs_t *in,
+               const gfx3d_attr_t *c)
+{
+    if (st->register_combine)
+        return gfx3d_register_combine_pixel(&st->register_combiner, in, apply_specular(0, c));
+    return gfx3d_combine_pixel(combiner, stages, in);
+}
+
 static uint32_t
 alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha, uint32_t diffuse_alpha)
 {
@@ -425,7 +436,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
             continue;
         if (st->textures)
             texel_alpha = in.texel[0] >> 24;
-        color = gfx3d_combine_pixel(&combiner, stage, &in);
+        color = combine_inputs(st, &combiner, stage, &in, c);
         if (st->specular)
             color = apply_specular(color, c);
         if (st->fog)

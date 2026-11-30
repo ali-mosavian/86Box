@@ -118,6 +118,33 @@ GPU_SAME(SH_FLIP_NEVER, GFX3D_FLIP_NEVER);
 GPU_SAME(SH_FLIP_ODD, GFX3D_FLIP_ODD);
 GPU_SAME(SH_FLIP_EVEN, GFX3D_FLIP_EVEN);
 GPU_SAME(SH_MAX_TEXTURES, GFX3D_MAX_TEXTURES);
+GPU_SAME(SH_RC_ZERO, GFX3D_RC_ZERO);
+GPU_SAME(SH_RC_CONSTANT0, GFX3D_RC_CONSTANT0);
+GPU_SAME(SH_RC_CONSTANT1, GFX3D_RC_CONSTANT1);
+GPU_SAME(SH_RC_FOG, GFX3D_RC_FOG);
+GPU_SAME(SH_RC_PRIMARY, GFX3D_RC_PRIMARY);
+GPU_SAME(SH_RC_SECONDARY, GFX3D_RC_SECONDARY);
+GPU_SAME(SH_RC_TEXTURE0, GFX3D_RC_TEXTURE0);
+GPU_SAME(SH_RC_TEXTURE1, GFX3D_RC_TEXTURE1);
+GPU_SAME(SH_RC_SPARE0, GFX3D_RC_SPARE0);
+GPU_SAME(SH_RC_SPARE1, GFX3D_RC_SPARE1);
+GPU_SAME(SH_RC_SPARE0_PLUS_SECONDARY, GFX3D_RC_SPARE0_PLUS_SECONDARY);
+GPU_SAME(SH_RC_E_TIMES_F, GFX3D_RC_E_TIMES_F);
+GPU_SAME(SH_RC_REGISTERS, GFX3D_RC_REGISTERS);
+GPU_SAME(SH_RC_UNSIGNED_IDENTITY, GFX3D_RC_UNSIGNED_IDENTITY);
+GPU_SAME(SH_RC_UNSIGNED_INVERT, GFX3D_RC_UNSIGNED_INVERT);
+GPU_SAME(SH_RC_EXPAND_NORMAL, GFX3D_RC_EXPAND_NORMAL);
+GPU_SAME(SH_RC_EXPAND_NEGATE, GFX3D_RC_EXPAND_NEGATE);
+GPU_SAME(SH_RC_HALF_BIAS_NORMAL, GFX3D_RC_HALF_BIAS_NORMAL);
+GPU_SAME(SH_RC_HALF_BIAS_NEGATE, GFX3D_RC_HALF_BIAS_NEGATE);
+GPU_SAME(SH_RC_SIGNED_IDENTITY, GFX3D_RC_SIGNED_IDENTITY);
+GPU_SAME(SH_RC_SIGNED_NEGATE, GFX3D_RC_SIGNED_NEGATE);
+GPU_SAME(SH_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE);
+GPU_SAME(SH_RC_SCALE_TWO, GFX3D_RC_SCALE_TWO);
+GPU_SAME(SH_RC_SCALE_FOUR, GFX3D_RC_SCALE_FOUR);
+GPU_SAME(SH_RC_SCALE_HALF, GFX3D_RC_SCALE_HALF);
+GPU_SAME(SH_RC_UNSIGNED, GFX3D_RC_UNSIGNED);
+GPU_SAME(SH_RC_STAGES, GFX3D_RC_STAGES);
 GPU_SAME(SH_MAX_CLIP_RECTS, GFX3D_MAX_CLIP_RECTS);
 
 typedef gfx3d_rect_t rect_t;
@@ -162,9 +189,12 @@ typedef struct draw_t {
     uint32_t borders[4];
     int32_t  clip_rects[GFX3D_MAX_CLIP_RECTS][4];
     int32_t  clip_mode[4];
+    uint32_t rc_stages[GFX3D_RC_STAGES][4];
+    uint32_t rc_final[4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    int32_t  register_combine, rc_stage_count, rc_precision;
     float    depth_scale, depth_unit;
     int32_t  depth_max;
     float    y_dir;
@@ -1261,6 +1291,51 @@ fill_clip_rects(const gfx3d_state_t *st, draw_t *d)
     }
 }
 
+/* A register combiner input as SH_RC_INPUT_* lay it out. */
+static uint32_t
+rc_input_bits(const gfx3d_rc_input_t *in)
+{
+    return ((uint32_t) in->reg & 15) | ((uint32_t) (in->alpha != 0) << SH_RC_INPUT_ALPHA)
+        | (((uint32_t) in->mapping & 7) << SH_RC_INPUT_MAPPING);
+}
+
+/* Four inputs, 8 bits each from bit 0. */
+static uint32_t
+rc_inputs_bits(const gfx3d_rc_input_t *a, const gfx3d_rc_input_t *b, const gfx3d_rc_input_t *c, const gfx3d_rc_input_t *d)
+{
+    return rc_input_bits(a) | (rc_input_bits(b) << 8) | (rc_input_bits(c) << 16) | (d ? (rc_input_bits(d) << 24) : 0);
+}
+
+/* A half's outputs as SH_RC_OUT_* and the bits after them lay them out. */
+static uint32_t
+rc_outputs_bits(const gfx3d_rc_half_t *h)
+{
+    return ((uint32_t) h->ab_out & 15) | (((uint32_t) h->cd_out & 15) << SH_RC_OUT_CD) | (((uint32_t) h->sum_out & 15) << SH_RC_OUT_SUM)
+        | ((uint32_t) (h->ab_dot != 0) << SH_RC_AB_DOT) | ((uint32_t) (h->cd_dot != 0) << SH_RC_CD_DOT)
+        | ((uint32_t) (h->mux != 0) << SH_RC_MUX) | (((uint32_t) h->scale & 3) << SH_RC_SCALE) | ((uint32_t) (h->bias != 0) << SH_RC_BIAS);
+}
+
+static void
+fill_register_combiner(const gfx3d_register_combiner_t *rc, draw_t *d)
+{
+    const gfx3d_rc_final_t *f = &rc->final;
+
+    for (int i = 0; i < GFX3D_RC_STAGES; i++) {
+        const gfx3d_rc_stage_t *s = &rc->stage[i];
+
+        d->rc_stages[i][0] = rc_inputs_bits(&s->rgb.a, &s->rgb.b, &s->rgb.c, &s->rgb.d);
+        d->rc_stages[i][1] = rc_inputs_bits(&s->alpha.a, &s->alpha.b, &s->alpha.c, &s->alpha.d);
+        d->rc_stages[i][2] = rc_outputs_bits(&s->rgb);
+        d->rc_stages[i][3] = rc_outputs_bits(&s->alpha);
+    }
+    d->rc_final[0]    = rc_inputs_bits(&f->a, &f->b, &f->c, &f->d);
+    d->rc_final[1]    = rc_inputs_bits(&f->e, &f->f, &f->g, NULL) | ((uint32_t) (f->clamp_sum != 0) << SH_RC_CLAMP_SUM);
+    d->rc_final[2]    = rc->constant[0];
+    d->rc_final[3]    = rc->constant[1];
+    d->rc_stage_count = (int32_t) ((rc->stages < GFX3D_RC_STAGES) ? rc->stages : GFX3D_RC_STAGES);
+    d->rc_precision   = (int32_t) rc->precision;
+}
+
 static void
 fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t *d)
 {
@@ -1301,6 +1376,9 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->colors[0]        = combiner.color0;
     d->colors[1]        = combiner.color1;
     fill_clip_rects(st, d);
+    d->register_combine = st->register_combine;
+    if (st->register_combine)
+        fill_register_combiner(&st->register_combiner, d);
     d->specular         = st->specular;
     d->fog              = st->fog;
     d->alpha_test       = st->alpha_test;

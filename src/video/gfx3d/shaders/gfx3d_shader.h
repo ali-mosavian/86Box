@@ -78,6 +78,52 @@
 #define SH_UNIT_SCALE         25
 #define SH_UNIT_SIGNED_ADD    27
 
+/* The register combiner (gfx3d_rc_* of gfx3d.h). An input in 8 bits: its register in 4, its alpha bit, then its
+   mapping in 3; a half's four from bit 0, 8 bits each. A half's outputs in one int: its ab, cd and sum registers, 4
+   bits each, then ab_dot, cd_dot, mux, the 2-bit scale and bias. */
+#define SH_RC_ZERO                  0
+#define SH_RC_CONSTANT0             1
+#define SH_RC_CONSTANT1             2
+#define SH_RC_FOG                   3
+#define SH_RC_PRIMARY               4
+#define SH_RC_SECONDARY             5
+#define SH_RC_TEXTURE0              6
+#define SH_RC_TEXTURE1              7
+#define SH_RC_SPARE0                8
+#define SH_RC_SPARE1                9
+#define SH_RC_SPARE0_PLUS_SECONDARY 10
+#define SH_RC_E_TIMES_F             11
+#define SH_RC_REGISTERS             12
+
+#define SH_RC_UNSIGNED_IDENTITY     0
+#define SH_RC_UNSIGNED_INVERT       1
+#define SH_RC_EXPAND_NORMAL         2
+#define SH_RC_EXPAND_NEGATE         3
+#define SH_RC_HALF_BIAS_NORMAL      4
+#define SH_RC_HALF_BIAS_NEGATE      5
+#define SH_RC_SIGNED_IDENTITY       6
+#define SH_RC_SIGNED_NEGATE         7
+
+#define SH_RC_SCALE_ONE             0
+#define SH_RC_SCALE_TWO             1
+#define SH_RC_SCALE_FOUR            2
+#define SH_RC_SCALE_HALF            3
+
+#define SH_RC_UNSIGNED              1 /* the precision that holds a stage's outputs to 0 to 1 */
+
+#define SH_RC_INPUT_ALPHA           4
+#define SH_RC_INPUT_MAPPING         5
+#define SH_RC_OUT_CD                4
+#define SH_RC_OUT_SUM               8
+#define SH_RC_AB_DOT                12
+#define SH_RC_CD_DOT                13
+#define SH_RC_MUX                   14
+#define SH_RC_SCALE                 15
+#define SH_RC_BIAS                  17
+#define SH_RC_CLAMP_SUM             24 /* in the final stage's e, f and g */
+
+#define SH_RC_STAGES                2
+
 #define SH_MAX_TEXTURES    2
 #define SH_MAX_CLIP_RECTS  4
 #define SH_MAX_PAGES       16 /* the pages of the texture atlas */

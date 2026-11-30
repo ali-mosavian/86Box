@@ -1485,6 +1485,25 @@ test_jit_level_memory(void)
     gfx3d_jit_close(jit);
 }
 
+/* The host's compiler leaves a state with a register combiner to the interpreter. */
+static void
+test_jit_register_combiner(void)
+{
+    gfx3d_jit_t  *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t st;
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    textured_state(&st, 0);
+    CHECK(gfx3d_jit_span(jit, &st) != NULL);
+    st.register_combine = 1;
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
+    gfx3d_jit_close(jit);
+}
+
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
    compile: the second key, a key on an opaque texture's stored alpha, and a key on the nearest texel. Each keys
    the ARGB1555 texels whose alpha is 0. */
@@ -1585,6 +1604,276 @@ test_jit_combine_operands(void)
                         }
                     }
     gfx3d_jit_close(jit);
+}
+
+/* A register combiner input. */
+static gfx3d_rc_input_t
+rc_in(gfx3d_rc_register_t reg, int alpha, gfx3d_rc_mapping_t mapping)
+{
+    gfx3d_rc_input_t in;
+
+    memset(&in, 0, sizeof(in));
+    in.reg     = reg;
+    in.alpha   = (uint8_t) alpha;
+    in.mapping = (uint8_t) mapping;
+    return in;
+}
+
+/* A register combiner of no stages whose final stage gives d's colour and g's alpha. */
+static void
+rc_reset(gfx3d_register_combiner_t *rc, gfx3d_rc_input_t d, gfx3d_rc_input_t g)
+{
+    memset(rc, 0, sizeof(*rc));
+    rc->final.d = d;
+    rc->final.g = g;
+}
+
+static gfx3d_inputs_t
+rc_inputs(uint32_t primary, uint32_t texel0, uint32_t texel1)
+{
+    gfx3d_inputs_t in;
+
+    memset(&in, 0, sizeof(in));
+    in.iterated = primary;
+    in.texel[0] = texel0;
+    in.texel[1] = texel1;
+    return in;
+}
+
+/* The register combiner as NV10 has it, in 255ths: a dot product of expanded inputs, a mux on spare 0's alpha
+   between a negated constant and a texel, a biased and doubled blue as an alpha, the final stage's lerp with E * F,
+   and spare 0 plus the specular colour clamped or not. */
+static void
+test_register_combiner(void)
+{
+    const gfx3d_rc_input_t    one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    gfx3d_register_combiner_t rc;
+    gfx3d_inputs_t            in;
+
+    /* (255, 1, -255) . (255, 255, 1) = 65025: 1 on every channel */
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_PRIMARY, 1, 0));
+    rc.stages              = 1;
+    rc.stage[0].rgb.a      = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_EXPAND_NORMAL);
+    rc.stage[0].rgb.b      = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_EXPAND_NORMAL);
+    rc.stage[0].rgb.ab_dot = 1;
+    rc.stage[0].rgb.ab_out = GFX3D_RC_SPARE0;
+    in                     = rc_inputs(0x80ffff80, 0x00ff8000, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x80ffffff);
+    /* (-255, 1, 255) . (255, 255, 1) = -64770: held to 0 at the end */
+    in = rc_inputs(0x80ffff80, 0x000080ff, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x80000000);
+
+    /* the sum muxed by spare 0's alpha, texture 0's at first: texel 1 from 128 up, the negated constant below */
+    rc_reset(&rc, rc_in(GFX3D_RC_SPARE1, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_SPARE1, 1, 0));
+    rc.stages               = 1;
+    rc.constant[0]          = 0x10203040;
+    rc.stage[0].rgb.a       = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_SIGNED_NEGATE);
+    rc.stage[0].rgb.b       = one;
+    rc.stage[0].rgb.c       = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].rgb.d       = one;
+    rc.stage[0].rgb.mux     = 1;
+    rc.stage[0].rgb.sum_out = GFX3D_RC_SPARE1;
+    rc.stage[0].alpha       = rc.stage[0].rgb;
+    rc.stage[0].alpha.a     = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].alpha.mux   = 0;
+    in                      = rc_inputs(0, 0x80000000, 0x40aabbcc);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0xffaabbcc); /* alpha: 0x40 plus texel 1's blue, held */
+    in = rc_inputs(0, 0x7f000000, 0x40aabbcc);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0xff000000);
+
+    /* an alpha of the primary colour's blue less 128, doubled: 144 from 200, and from 50 -156 held to 0 */
+    rc_reset(&rc, rc_in(GFX3D_RC_ZERO, 0, 0), rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_SIGNED_IDENTITY));
+    rc.stages                = 1;
+    rc.stage[0].alpha.a      = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].alpha.b      = one;
+    rc.stage[0].alpha.bias   = 1;
+    rc.stage[0].alpha.scale  = GFX3D_RC_SCALE_TWO;
+    rc.stage[0].alpha.ab_out = GFX3D_RC_SPARE0;
+    in                       = rc_inputs(0xff0000c8, 0, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x90000000);
+    in = rc_inputs(0xff000032, 0, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x00000000);
+    /* halved: (50 - 128) / 2 rounds down to -39, and 39 negated */
+    rc.stage[0].alpha.scale = GFX3D_RC_SCALE_HALF;
+    rc.final.g              = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_SIGNED_NEGATE);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0) == 0x27000000);
+
+    /* constant 0's alpha 64 lerps texel 0 (200, 100, 0) and the primary colour (0, 100, 200), plus the specular
+       colour (10, 20, 30) times constant 1 (255, 128, 0): 50 + 10, 100 + 10, 150 + 0 */
+    rc_reset(&rc, rc_in(GFX3D_RC_E_TIMES_F, 0, 0), rc_in(GFX3D_RC_PRIMARY, 1, 0));
+    rc.constant[0] = 0x40000000;
+    rc.constant[1] = 0x00ff8000;
+    rc.final.a     = rc_in(GFX3D_RC_CONSTANT0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.b     = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.c     = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.e     = rc_in(GFX3D_RC_SECONDARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.f     = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    in             = rc_inputs(0x800064c8, 0x00c86400, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a141e) == 0x803c6e96);
+
+    /* spare 0 (250) plus the specular colour (10) weighs 128 against 255: 260 gives 126, clamped to 255 128 */
+    rc_reset(&rc, rc_in(GFX3D_RC_ZERO, 0, 0), rc_in(GFX3D_RC_ZERO, 0, 0));
+    rc.stages              = 1;
+    rc.constant[0]         = 0xfafafa;
+    rc.constant[1]         = 0x808080;
+    rc.stage[0].rgb.a      = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.stage[0].rgb.b      = one;
+    rc.stage[0].rgb.ab_out = GFX3D_RC_SPARE0;
+    rc.final.a             = rc_in(GFX3D_RC_SPARE0_PLUS_SECONDARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.b             = rc_in(GFX3D_RC_CONSTANT1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc.final.c             = one;
+    in                     = rc_inputs(0, 0, 0);
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x007e7e7e);
+    rc.final.clamp_sum = 1;
+    CHECK(gfx3d_register_combine_pixel(&rc, &in, 0x0a0a0a) == 0x00808080);
+}
+
+/* NV4's multitexture combiner, as NV4 class 55h has it: two stages of a * b + c * d over 8-bit sources, each
+   operand a source, its alpha or not and inverted or not, the sum rounded once, less 128 or not, scaled by 1, 2 or
+   4 and held to 0-255, into the source the next stage reads as the previous output. */
+typedef struct nv4_operand_t {
+    unsigned int source; /* 0 zero, 1 zero, 2 constant, 3 primary, 4 previous output, 5 texel 0, 6 texel 1 */
+    int          alpha;
+    int          invert;
+} nv4_operand_t;
+
+typedef struct nv4_equation_t {
+    nv4_operand_t operand[4];
+    int           bias; /* 0 or -128 */
+    int           scale;
+} nv4_equation_t;
+
+static uint32_t
+nv4_combine(const nv4_equation_t color[2], const nv4_equation_t alpha[2], uint32_t constant, uint32_t primary,
+            uint32_t texel0, uint32_t texel1)
+{
+    uint32_t sources[7] = { 0, 0, constant, primary, primary, texel0, texel1 };
+
+    for (int s = 0; s < 2; s++) {
+        uint32_t out = 0;
+
+        for (int ch = 3; ch >= 0; ch--) {
+            const nv4_equation_t *e = (ch == 3) ? &alpha[s] : &color[s];
+            int                   x[4];
+            int                   sum;
+
+            for (int i = 0; i < 4; i++) {
+                const uint32_t v = sources[e->operand[i].source] ^ (e->operand[i].invert ? 0xffffffffu : 0);
+
+                x[i] = (int) (((ch == 3) || e->operand[i].alpha) ? (v >> 24) : ((v >> (16 - 8 * ch)) & 0xff));
+            }
+            sum = (x[0] * x[1] + x[2] * x[3] + 127) / 255;
+            sum = (sum + e->bias) * e->scale;
+            sum = (sum < 0) ? 0 : ((sum > 255) ? 255 : sum);
+            out |= (uint32_t) sum << ((ch == 3) ? 24 : (16 - 8 * ch));
+        }
+        sources[4] = out;
+    }
+    return sources[4];
+}
+
+/* The register an NV4 source is in at a stage. */
+static gfx3d_rc_register_t
+nv4_register(unsigned int source, int stage)
+{
+    static const gfx3d_rc_register_t reg[7] = { GFX3D_RC_ZERO, GFX3D_RC_ZERO, GFX3D_RC_CONSTANT0, GFX3D_RC_PRIMARY,
+                                                GFX3D_RC_SPARE0, GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1 };
+
+    return ((source == 4) && !stage) ? GFX3D_RC_PRIMARY : reg[source];
+}
+
+static gfx3d_rc_half_t
+nv4_half(const nv4_equation_t *e, int stage, int alpha)
+{
+    gfx3d_rc_input_t *in[4];
+    gfx3d_rc_half_t   h;
+
+    memset(&h, 0, sizeof(h));
+    in[0] = &h.a;
+    in[1] = &h.b;
+    in[2] = &h.c;
+    in[3] = &h.d;
+    for (int i = 0; i < 4; i++)
+        *in[i] = rc_in(nv4_register(e->operand[i].source, stage), alpha || e->operand[i].alpha,
+                       e->operand[i].invert ? GFX3D_RC_UNSIGNED_INVERT : GFX3D_RC_UNSIGNED_IDENTITY);
+    h.sum_out = GFX3D_RC_SPARE0;
+    h.bias    = e->bias != 0;
+    h.scale   = (uint8_t) ((e->scale == 4) ? GFX3D_RC_SCALE_FOUR : ((e->scale == 2) ? GFX3D_RC_SCALE_TWO : GFX3D_RC_SCALE_ONE));
+    return h;
+}
+
+/* NV4 class 55h's combiner is a configuration of the register combiner at its own precision: 2000 random
+   equations and inputs come out as NV4's formula has them. */
+static void
+test_register_combiner_nv4(void)
+{
+    static const int          scales[3] = { 1, 2, 4 };
+    uint32_t                  seed      = 55;
+    gfx3d_register_combiner_t rc;
+    nv4_equation_t            color[2];
+    nv4_equation_t            alpha[2];
+    gfx3d_inputs_t            in;
+    uint32_t                  constant;
+
+    for (int n = 0; n < 2000; n++) {
+        for (int s = 0; s < 2; s++)
+            for (int k = 0; k < 2; k++) {
+                nv4_equation_t *e = k ? &alpha[s] : &color[s];
+
+                for (int i = 0; i < 4; i++) {
+                    e->operand[i].source = next_random(&seed) % 7;
+                    e->operand[i].alpha  = next_random(&seed) & 1;
+                    e->operand[i].invert = next_random(&seed) & 1;
+                }
+                e->bias  = (next_random(&seed) & 1) ? -128 : 0;
+                e->scale = scales[next_random(&seed) % 3];
+            }
+        constant = next_random(&seed) * 0x101u;
+        in       = rc_inputs(next_random(&seed) * 0x101u, next_random(&seed) * 0x101u, next_random(&seed) * 0x101u);
+        rc_reset(&rc, rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY), rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY));
+        rc.precision   = GFX3D_RC_UNSIGNED;
+        rc.stages      = 2;
+        rc.constant[0] = constant;
+        for (int s = 0; s < 2; s++) {
+            rc.stage[s].rgb   = nv4_half(&color[s], s, 0);
+            rc.stage[s].alpha = nv4_half(&alpha[s], s, 1);
+        }
+        if (gfx3d_register_combine_pixel(&rc, &in, 0) != nv4_combine(color, alpha, constant, in.iterated, in.texel[0], in.texel[1])) {
+            CHECK(!"the register combiner differs from NV4's combiner");
+            break;
+        }
+    }
+}
+
+/* A draw with the register combiner: texel 0 times the primary colour, through gfx3d_draw_triangle. */
+static void
+test_register_combiner_draws(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t a = vertex(0, 0, 0.0f, 0xff804020);
+    const gfx3d_vertex_t b = vertex(8, 0, 0.0f, 0xff804020);
+    const gfx3d_vertex_t c = vertex(0, 8, 0.0f, 0xff804020);
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.textures           = 1;
+    small_texture(&st.texture[0], PITCH * HEIGHT);
+    st.texture[0].format = GFX3D_FMT_ARGB8888;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + PITCH * HEIGHT + i * 4, 4, 0xff40ff80);
+    st.register_combine = 1;
+    rc_reset(&st.register_combiner, rc_in(GFX3D_RC_SPARE0, 0, 0), rc_in(GFX3D_RC_TEXTURE0, 1, 0));
+    st.register_combiner.stages              = 1;
+    st.register_combiner.stage[0].rgb.a      = rc_in(GFX3D_RC_TEXTURE0, 0, 0);
+    st.register_combiner.stage[0].rgb.b      = rc_in(GFX3D_RC_PRIMARY, 0, 0);
+    st.register_combiner.stage[0].rgb.ab_out = GFX3D_RC_SPARE0;
+    CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 28);
+    /* 0x40 * 0x80, 0xff * 0x40, 0x80 * 0x20 in 255ths */
+    CHECK(gfx3d_load_le(vram + WIDTH * 4 + 4, 4) == 0xff204010);
 }
 
 /* The stencil on pixel (1, 1) of 32-bit depth cells: each operation on the stencil test failing, the depth test
@@ -3003,6 +3292,7 @@ main(void)
     test_jit_texel_keys();
     test_jit_buffer_memory();
     test_jit_level_memory();
+    test_jit_register_combiner();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
     test_jit_depth_shift();
@@ -3016,6 +3306,9 @@ main(void)
     test_fog_preset();
     test_combine_units();
     test_blend_ops();
+    test_register_combiner();
+    test_register_combiner_nv4();
+    test_register_combiner_draws();
     test_stencil();
     test_stipple_and_table_fog();
     test_combine_operands();

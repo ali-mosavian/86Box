@@ -324,6 +324,10 @@ extern void gfx3d_combiner_of(const gfx3d_state_t *st, gfx3d_combiner_t *c);
 /* A pixel's colour from its inputs, through the first stages texture stages and the colour unit. */
 extern uint32_t gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
 
+/* A pixel's colour from its inputs and its specular colour (RGB888) through the register combiner. */
+extern uint32_t gfx3d_register_combine_pixel(const gfx3d_register_combiner_t *rc, const gfx3d_inputs_t *in,
+                                             uint32_t secondary);
+
 /* A pixel's colour through the fog unit. */
 extern uint32_t gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t color);
 

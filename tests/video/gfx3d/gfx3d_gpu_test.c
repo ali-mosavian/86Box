@@ -166,6 +166,100 @@ pass(gfx3d_source_t s)
     return c;
 }
 
+/* A register combiner input. */
+static gfx3d_rc_input_t
+rc_in(gfx3d_rc_register_t reg, int alpha, gfx3d_rc_mapping_t mapping)
+{
+    gfx3d_rc_input_t in;
+
+    memset(&in, 0, sizeof(in));
+    in.reg     = reg;
+    in.alpha   = (uint8_t) alpha;
+    in.mapping = (uint8_t) mapping;
+    return in;
+}
+
+/* Register combiners as NV10 programs them: the dot product of the expanded texels into spare 0 and the primary
+   colour times a half-biased alpha into spare 1, doubled; then spare 1 muxed against the negated constant on spare
+   0's alpha, and a halved, biased alpha; then fog lerped over spare 1 times the primary colour, plus spare 0 and the
+   specular colour. */
+static void
+nv10_combiners(gfx3d_state_t *st)
+{
+    gfx3d_register_combiner_t *rc  = &st->register_combiner;
+    const gfx3d_rc_input_t     one = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+
+    st->register_combine = 1;
+    memset(rc, 0, sizeof(*rc));
+    rc->stages                 = 2;
+    rc->constant[0]            = 0x60a04020;
+    rc->constant[1]            = 0x20406080;
+    rc->stage[0].rgb.a         = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_EXPAND_NORMAL);
+    rc->stage[0].rgb.b         = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_EXPAND_NORMAL);
+    rc->stage[0].rgb.ab_dot    = 1;
+    rc->stage[0].rgb.c         = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.d         = rc_in(GFX3D_RC_CONSTANT1, 1, GFX3D_RC_HALF_BIAS_NEGATE);
+    rc->stage[0].rgb.ab_out    = GFX3D_RC_SPARE0;
+    rc->stage[0].rgb.cd_out    = GFX3D_RC_SPARE1;
+    rc->stage[0].rgb.scale     = GFX3D_RC_SCALE_TWO;
+    rc->stage[0].alpha.a       = rc_in(GFX3D_RC_TEXTURE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].alpha.b       = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_INVERT);
+    rc->stage[0].alpha.sum_out = GFX3D_RC_SPARE0;
+    rc->stage[1].rgb.a         = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_SIGNED_NEGATE);
+    rc->stage[1].rgb.b         = one;
+    rc->stage[1].rgb.c         = rc_in(GFX3D_RC_SPARE1, 0, GFX3D_RC_SIGNED_IDENTITY);
+    rc->stage[1].rgb.d         = one;
+    rc->stage[1].rgb.mux       = 1;
+    rc->stage[1].rgb.sum_out   = GFX3D_RC_SPARE1;
+    rc->stage[1].alpha.a       = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_EXPAND_NEGATE);
+    rc->stage[1].alpha.b       = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].alpha.bias    = 1;
+    rc->stage[1].alpha.scale   = GFX3D_RC_SCALE_HALF;
+    rc->stage[1].alpha.ab_out  = GFX3D_RC_SPARE1;
+    rc->final.a                = rc_in(GFX3D_RC_FOG, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.b                = rc_in(GFX3D_RC_E_TIMES_F, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.c                = rc_in(GFX3D_RC_FOG, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.d                = rc_in(GFX3D_RC_SPARE0_PLUS_SECONDARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.e                = rc_in(GFX3D_RC_SPARE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.f                = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.g                = rc_in(GFX3D_RC_SPARE1, 1, GFX3D_RC_SIGNED_IDENTITY);
+}
+
+/* NV4 class 55h's combiner on the register combiner: texel 0 times the primary colour plus the constant times
+   texel 1's alpha inverted; then that less a half, doubled, plus texel 1 times the primary alpha. */
+static void
+nv4_combiners(gfx3d_state_t *st)
+{
+    gfx3d_register_combiner_t *rc = &st->register_combiner;
+
+    st->register_combine = 1;
+    memset(rc, 0, sizeof(*rc));
+    rc->precision              = GFX3D_RC_UNSIGNED;
+    rc->stages                 = 2;
+    rc->constant[0]            = 0x80c04020;
+    rc->stage[0].rgb.a         = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.b         = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.c         = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[0].rgb.d         = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_INVERT);
+    rc->stage[0].rgb.sum_out   = GFX3D_RC_SPARE0;
+    rc->stage[0].alpha         = rc->stage[0].rgb;
+    rc->stage[0].alpha.a.alpha = 1;
+    rc->stage[0].alpha.b.alpha = 1;
+    rc->stage[0].alpha.c.alpha = 1;
+    rc->stage[1].rgb.a         = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.b         = rc_in(GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_INVERT);
+    rc->stage[1].rgb.c         = rc_in(GFX3D_RC_TEXTURE1, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.d         = rc_in(GFX3D_RC_PRIMARY, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->stage[1].rgb.sum_out   = GFX3D_RC_SPARE0;
+    rc->stage[1].rgb.bias      = 1;
+    rc->stage[1].rgb.scale     = GFX3D_RC_SCALE_TWO;
+    rc->stage[1].alpha         = rc->stage[1].rgb;
+    rc->stage[1].alpha.a.alpha = 1;
+    rc->stage[1].alpha.c.alpha = 1;
+    rc->final.d                = rc_in(GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+    rc->final.g                = rc_in(GFX3D_RC_SPARE0, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+}
+
 /* Combine units with the Voodoo's product: stage 1 passes its texel to stage 0. */
 static void
 voodoo_units(gfx3d_state_t *st)
@@ -851,6 +945,22 @@ main(int argc, char **argv)
         st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
         st.combiner.color.rgb      = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ZERO);
         check(gpu, "stages modulate", &st, NULL, 1);
+
+        /* register combiners, NV10's and NV4's, on two textures and the specular colour and fog */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        nv10_combiners(&st);
+        st.fog_color = 0x2080c0;
+        check(gpu, "register combiner", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
+        second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
+        nv4_combiners(&st);
+        check(gpu, "register combiner as NV4's", &st, NULL, 1);
 
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
         reset_memory();
