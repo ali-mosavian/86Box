@@ -117,6 +117,25 @@ from black to green. The existing non-HSYNC flip probe still passes.
 
 [Nouveau PCRTC definitions](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/nvreg.h)
 
+### Guest driver analysis
+
+The ForceWare 71.84 findings below used this method.
+
+1. Disassemble a memory dump of the loaded `NVDD32.DLL` at
+   `B00B0000h`. The file's code section is encrypted.
+2. Run the guest on the GDB-stub build with the interpreter. Attach
+   GDB with Python hardware breakpoints that log registers and object
+   fields, then continue.
+3. Read virtual-method targets from the live object's vtable.
+4. For card inputs, link a `vid_nv4.c` overlay that logs card
+   accesses with the guest EIP and device writes to system memory.
+   Breakpoints record the log's line count at each window boundary.
+5. Test a hypothesis with a disposable control in the guest debugger,
+   not in the emulator.
+
+Killing GDB leaves its breakpoints in the stub. Remove them with
+`maint packet z1,ADDRESS,1` before attaching again.
+
 ## Windows driver control flow
 
 Use the NV3 bring-up workflow and start each driver/runtime combination from a
