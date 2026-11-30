@@ -518,6 +518,29 @@ tested_alpha(uvec4 color, uint texel_alpha, uint diffuse_alpha)
     return color.a;
 }
 
+/* whether the clip rectangles keep pixel p out */
+bool
+clipped_out(ivec2 p)
+{
+    bool including = false;
+    bool inside    = false;
+
+    for (int i = 0; i < SH_MAX_CLIP_RECTS; i++) {
+        bool within = all(greaterThanEqual(p, u.clip_rects[i].xy)) && all(lessThan(p, u.clip_rects[i].zw));
+
+        if ((u.clip_mode.x & (1 << i)) == 0)
+            continue;
+        if ((u.clip_mode.y & (1 << i)) != 0) {
+            if (within)
+                return true;
+        } else {
+            including = true;
+            inside    = inside || within;
+        }
+    }
+    return including && !inside;
+}
+
 void
 main()
 {
@@ -533,6 +556,8 @@ main()
     uint     fraction[SH_MAX_TEXTURES];
     values_t v;
 
+    if (clipped_out(ivec2(gl_FragCoord.xy)))
+        discard;
     for (int stage = 0; stage < u.textures; stage++) {
         vec3  c  = coord_of(stage);
         vec2  st = (c.z != 0.0) ? (c.xy / c.z) : c.xy;

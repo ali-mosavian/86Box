@@ -473,6 +473,24 @@ main(int argc, char **argv)
 
         reset_memory();
         target(&st, format);
+        st.clip_rects           = 3;
+        st.clip_rect[0].left    = 6;
+        st.clip_rect[0].top     = 4;
+        st.clip_rect[0].right   = 50;
+        st.clip_rect[0].bottom  = 40;
+        st.clip_rect[1].left    = 30;
+        st.clip_rect[1].top     = 20;
+        st.clip_rect[1].right   = 90;
+        st.clip_rect[1].bottom  = 60;
+        st.clip_rect[2].left    = 20;
+        st.clip_rect[2].top     = 10;
+        st.clip_rect[2].right   = 40;
+        st.clip_rect[2].bottom  = 30;
+        st.clip_rect[2].exclude = 1;
+        check(gpu, "clip rectangles", &st, NULL, 1);
+
+        reset_memory();
+        target(&st, format);
         st.blend     = 1;
         st.blend_src = GFX3D_BLEND_SRC_ALPHA;
         st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;

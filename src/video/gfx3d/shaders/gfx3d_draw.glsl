@@ -29,6 +29,8 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 flips;                          /* stage 0's and stage 1's */
     uvec4 colors;                         /* colour 0 and colour 1, ARGB8888 */
     uvec4 borders;                        /* stage 0's and stage 1's border colour, ARGB8888 */
+    ivec4 clip_rects[SH_MAX_CLIP_RECTS];  /* left, top, right, bottom */
+    ivec4 clip_mode;                      /* the clip rectangles that clip, and those of them that exclude, a bit each */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;

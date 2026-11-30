@@ -900,6 +900,14 @@ test_jit_host_matches_interpreter(void)
         st.clip_top            = (int) (next_random(&seed) % 8);
         st.clip_right          = 64 - (int) (next_random(&seed) % 8);
         st.clip_bottom         = 64 - (int) (next_random(&seed) % 8);
+        st.clip_rects          = (next_random(&seed) % 4) ? 0 : (1 + next_random(&seed) % GFX3D_MAX_CLIP_RECTS);
+        for (unsigned int i = 0; i < st.clip_rects; i++) {
+            st.clip_rect[i].left    = (int) (next_random(&seed) % 64) - 4;
+            st.clip_rect[i].top     = (int) (next_random(&seed) % 64) - 4;
+            st.clip_rect[i].right   = st.clip_rect[i].left + (int) (next_random(&seed) % 40);
+            st.clip_rect[i].bottom  = st.clip_rect[i].top + (int) (next_random(&seed) % 40);
+            st.clip_rect[i].exclude = (next_random(&seed) % 3) == 0;
+        }
         st.gouraud             = next_random(&seed) & 1;
         st.depth_test          = next_random(&seed) & 1;
         st.depth_write         = next_random(&seed) & 1;
@@ -1473,6 +1481,71 @@ test_far_texture_coordinates(void)
     }
 }
 
+/* Whether the clip rectangles of a state let pixel (x, y) through, pixel by pixel as gfx3d.h defines them. */
+static int
+clip_rects_pass(const gfx3d_state_t *st, int x, int y)
+{
+    int including = 0;
+    int inside    = 0;
+
+    for (unsigned int i = 0; i < st->clip_rects; i++) {
+        const gfx3d_clip_rect_t *r  = &st->clip_rect[i];
+        const int                in = (x >= r->left) && (x < r->right) && (y >= r->top) && (y < r->bottom);
+
+        if (r->exclude && in)
+            return 0;
+        if (!r->exclude) {
+            including = 1;
+            inside |= in;
+        }
+    }
+    return !including || inside;
+}
+
+/* Clip rectangles keep a draw inside the including ones and out of the excluding ones, within the clip: drawn one
+   triangle at a time, by four threads and by the host's compiler alike. */
+static void
+test_clip_rects(void)
+{
+    static uint8_t                 expected[sizeof(vram)];
+    gfx3d_renderer_t              *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t                  st;
+    const gfx3d_vertex_t           v[3]    = { vertex(-4, -4, 0, 0xff8040c0), vertex(80, -4, 0, 0xff8040c0), vertex(-4, 80, 0, 0xff8040c0) };
+    static const gfx3d_clip_rect_t rects[] = {
+        { 2,  3,  20, 25, 0 }, /* including */
+        { 10, 10, 30, 14, 0 }, /* including, overlapping the first */
+        { 5,  5,  9,  30, 1 }, /* excluding, across the first */
+        { 12, 11, 14, 13, 1 }  /* excluding, inside both */
+    };
+
+    state_rgb565(&st);
+    st.clip_left  = 1;
+    st.clip_right = 28;
+    memcpy(st.clip_rect, rects, sizeof(rects));
+    for (st.clip_rects = 0; st.clip_rects <= GFX3D_MAX_CLIP_RECTS; st.clip_rects++) {
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++) {
+                const int drawn = (x >= st.clip_left) && (x < st.clip_right) && clip_rects_pass(&st, x, y);
+
+                CHECK((gfx3d_load_le(vram + y * PITCH + x * 2, 2) != 0) == drawn);
+            }
+        memcpy(expected, vram, sizeof(vram));
+        if (!renderer)
+            continue;
+        for (int pass = 0; pass < 2; pass++) {
+            memset(vram, 0, sizeof(vram));
+            gfx3d_renderer_set_threads(renderer, 4);
+            gfx3d_renderer_set_jit(renderer, pass ? GFX3D_JIT_ON : GFX3D_JIT_OFF);
+            gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+        }
+    }
+    gfx3d_renderer_close(renderer);
+}
+
 /* Under the border wrap a texel outside the map is the border colour, which no key discards: nearest, and in a
    bilinear sum with the texels inside; each axis wraps by its own mode. */
 static void
@@ -1777,6 +1850,7 @@ main(void)
     test_combine_units();
     test_far_texture_coordinates();
     test_texture_border();
+    test_clip_rects();
     test_texture_plan();
     test_level_of_detail_is_exact();
     test_footprint_lod();
