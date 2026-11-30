@@ -162,7 +162,10 @@ enum {
     NV10_PRIMITIVE_LINE_STRIP = 4,
     NV10_PRIMITIVE_TRIANGLES = 5,
     NV10_PRIMITIVE_TRIANGLE_STRIP = 6,
-    NV10_PRIMITIVE_TRIANGLE_FAN = 7
+    NV10_PRIMITIVE_TRIANGLE_FAN = 7,
+    NV10_PRIMITIVE_QUADS = 8,
+    NV10_PRIMITIVE_QUAD_STRIP = 9,
+    NV10_PRIMITIVE_POLYGON = 10
 };
 
 typedef struct {
@@ -173,7 +176,7 @@ typedef struct {
     uint32_t light_position_staging[3];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
-    nv10_celsius_vertex_t vertex, assembly[3];
+    nv10_celsius_vertex_t vertex, assembly[4];
     uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
     unsigned vertex_count, odd_triangle;
     unsigned inline_words, inline_vertex_words;
@@ -2676,7 +2679,8 @@ nv4_graph_triangle_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
 }
 
 static int
-nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *celsius, unsigned count)
+nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *celsius,
+                          const nv10_celsius_vertex_t *vertices, unsigned count)
 {
     const nv4_graph_t *graph = &d->graph;
     const nv10_celsius_raster_t *raster = &celsius->raster;
@@ -2731,7 +2735,7 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
             nv10_raster_gpu_memory_changed(d->raster_gpu, memory_size);
     }
     nv10_raster_work_t work = { 0, 0 };
-    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, celsius->assembly,
+    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, vertices,
                                             count, batch, gpu, &work);
     nv10_graph_charge_raster(d, work);
     if (pixels < 0) {
@@ -2750,6 +2754,32 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
 }
 
 static int
+nv10_graph_submit_quad(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
+                       const nv10_celsius_vertex_t *vertex)
+{
+    nv10_celsius_vertex_t *quad = celsius->assembly;
+    quad[celsius->vertex_count] = *vertex;
+    if (celsius->vertex_count < 3) {
+        celsius->vertex_count++;
+        return 1;
+    }
+
+    const int strip = celsius->primitive == NV10_PRIMITIVE_QUAD_STRIP;
+    const nv10_celsius_vertex_t first[3] = { quad[0], quad[1], quad[strip ? 3 : 2] };
+    const nv10_celsius_vertex_t second[3] = { quad[0], first[2], quad[strip ? 2 : 3] };
+    if (!nv10_graph_draw_primitive(d, subchannel, celsius, first, 3) ||
+        !nv10_graph_draw_primitive(d, subchannel, celsius, second, 3))
+        return 0;
+
+    if (strip) {
+        quad[0] = quad[2];
+        quad[1] = quad[3];
+    }
+    celsius->vertex_count = strip ? 2 : 0;
+    return 1;
+}
+
+static int
 nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
                          const nv10_celsius_vertex_t *vertex)
 {
@@ -2757,7 +2787,7 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         return 1;
     if (celsius->primitive == NV10_PRIMITIVE_POINTS) {
         celsius->assembly[0] = *vertex;
-        return nv10_graph_draw_primitive(d, subchannel, celsius, 1);
+        return nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 1);
     }
     if (celsius->primitive == NV10_PRIMITIVE_LINE_LOOP) {
         if (!celsius->vertex_count) {
@@ -2766,13 +2796,15 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
             celsius->vertex_count = 1;
         } else {
             celsius->assembly[1] = *vertex;
-            if (!nv10_graph_draw_primitive(d, subchannel, celsius, 2))
+            if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 2))
                 return 0;
             celsius->vertex_count = 2;
         }
         celsius->assembly[0] = *vertex;
         return 1;
     }
+    if (celsius->primitive == NV10_PRIMITIVE_QUADS || celsius->primitive == NV10_PRIMITIVE_QUAD_STRIP)
+        return nv10_graph_submit_quad(d, subchannel, celsius, vertex);
     const int line_strip = celsius->primitive == NV10_PRIMITIVE_LINE_STRIP;
     const unsigned count = (line_strip || celsius->primitive == NV10_PRIMITIVE_LINES) ? 2 : 3;
     celsius->assembly[celsius->vertex_count] = *vertex;
@@ -2781,7 +2813,7 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         return 1;
     }
     if (count == 2) {
-        if (!nv10_graph_draw_primitive(d, subchannel, celsius, count))
+        if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, count))
             return 0;
         if (line_strip)
             celsius->assembly[0] = *vertex;
@@ -2796,7 +2828,7 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
         celsius->assembly[0] = celsius->assembly[1];
         celsius->assembly[1] = first;
     }
-    const int drawn = nv10_graph_draw_primitive(d, subchannel, celsius, count);
+    const int drawn = nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, count);
     if (swap) {
         const nv10_celsius_vertex_t first = celsius->assembly[0];
         celsius->assembly[0] = celsius->assembly[1];
@@ -3379,11 +3411,11 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x10fc:
         case 0x13fc:
         case 0x17fc:
-            if (data > NV10_PRIMITIVE_TRIANGLE_FAN)
+            if (data > NV10_PRIMITIVE_POLYGON)
                 return 0;
             if (!data && celsius->primitive == NV10_PRIMITIVE_LINE_LOOP && celsius->vertex_count == 2) {
                 celsius->assembly[1] = celsius->assembly[2];
-                if (!nv10_graph_draw_primitive(d, subchannel, celsius, 2))
+                if (!nv10_graph_draw_primitive(d, subchannel, celsius, celsius->assembly, 2))
                     return 0;
             }
             celsius->primitive = data;

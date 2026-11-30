@@ -261,6 +261,7 @@ def main():
     probes.add_argument("--celsius-eye-clip", action="store_true", help="Keep the visible part of a projected triangle crossing the eye plane")
     probes.add_argument("--celsius-line-strip", action="store_true", help="Draw NV10 line lists and line strips")
     probes.add_argument("--celsius-line-loop", action="store_true", help="Close a Celsius line loop at END")
+    probes.add_argument("--celsius-polygons", action="store_true", help="Draw Celsius quads, quad strips, and polygons")
     probes.add_argument("--celsius-fog", action="store_true", help="Blend Celsius vertex fog into RGB565")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
@@ -407,7 +408,7 @@ def main():
         args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
         args.celsius_depth16, args.celsius_depth24, args.celsius_stencil, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_line_loop,
-        args.celsius_fog, args.celsius_points, args.celsius_passthrough_depth,
+        args.celsius_fog, args.celsius_points, args.celsius_polygons, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
     nv10_class_probe = any((
@@ -659,6 +660,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_LINE_STRIP=1")
                 if args.celsius_line_loop:
                     defines.append("-DTEST_CELSIUS_LINE_LOOP=1")
+                if args.celsius_polygons:
+                    defines.append("-DTEST_CELSIUS_POLYGONS=1")
                 if args.celsius_fog:
                     defines.append("-DTEST_CELSIUS_FOG=1")
                 if args.celsius_points:
@@ -1091,6 +1094,8 @@ fdd_02_type = none
             print("PASS: Celsius renders a connected line strip and independent line pairs")
         elif args.celsius_line_loop:
             print("PASS: Celsius draws the closing edge of a line loop at END")
+        elif args.celsius_polygons:
+            print("PASS: Celsius draws quads, two connected quads in a strip, and a polygon")
         elif args.celsius_fog:
             print("PASS: Celsius blends the programmed vertex fog with the triangle color")
         elif args.celsius_points:
