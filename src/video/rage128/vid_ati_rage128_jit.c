@@ -101,10 +101,7 @@
    executable arena, so large-page allocation rounds the cache size
    rather than each slot. A slot's pages are first written when a block
    is compiled into it. */
-#define R128_JIT_BLOCKS      2048
-#define R128_JIT_MODE_OFF    0
-#define R128_JIT_MODE_ON     1
-#define R128_JIT_MODE_VERIFY 2
+#define R128_JIT_BLOCKS 2048
 
 /* Verify scratch holds one row of color and Z, at up to 4 bytes per
    pixel, for each rasterizing thread. A row wider than this many pixels
@@ -177,19 +174,26 @@ r128_jit_host_sse41(void)
 }
 #endif
 
+int
+rage128_jit_mode_asked(const rage128_t *dev)
+{
+    const char *env = getenv("R128_JIT");
+
+    if (env && env[0]) {
+        if (!strcmp(env, "verify"))
+            return R128_JIT_MODE_VERIFY;
+        return atoi(env) ? R128_JIT_MODE_ON : R128_JIT_MODE_OFF;
+    }
+    return dev->jit_enabled ? R128_JIT_MODE_ON : R128_JIT_MODE_OFF;
+}
+
 void
 rage128_jit_init(rage128_t *dev)
 {
     rage128_jit_t *jit;
-    const char    *env  = getenv("R128_JIT");
-    int            mode = dev->jit_enabled ? R128_JIT_MODE_ON : R128_JIT_MODE_OFF;
+    const char    *env;
+    int            mode = rage128_jit_mode_asked(dev);
 
-    if (env && env[0]) {
-        if (!strcmp(env, "verify"))
-            mode = R128_JIT_MODE_VERIFY;
-        else
-            mode = atoi(env) ? R128_JIT_MODE_ON : R128_JIT_MODE_OFF;
-    }
 #if !R128_JIT_HAVE_BACKEND
     mode = R128_JIT_MODE_OFF;
 #elif !R128_JIT_BACKEND_A64

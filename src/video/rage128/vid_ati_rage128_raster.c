@@ -35,9 +35,10 @@
  *          Every assembled primitive enters through the submit functions
  *          at the end of this file. They count it in COMPOSITE_SHADOW_ID
  *          and apply the supersample scale, then hand it to the GPU
- *          backend, draw it inline or add it to the batch. The pixel work
- *          itself is rage128_3d_tri, rage128_3d_line and rage128_3d_point
- *          in vid_ati_rage128_3d.c.
+ *          backend or the triangle pipeline lane (vid_ati_rage128_gfx3d.c),
+ *          draw it inline or add it to the batch. The pixel work itself is
+ *          rage128_3d_tri, rage128_3d_line and rage128_3d_point in
+ *          vid_ati_rage128_3d.c.
  *
  *          Relevant literature:
  *
@@ -357,12 +358,18 @@ static void
 rb_flush(rage128_t *dev, int recycle_tex)
 {
     rage128_raster_t *rb = (rage128_raster_t *) dev->raster;
+    int               batch;
+    int               gfx3d;
 
     rage128_flush_lock(dev);
 
-    if (rb && rb->nthreads > 1 && rb->cmd_count != 0) {
-        /* This flush takes the pending batch. cce_batch_flushing is set
-           before the workers run and stays set until the end of this
+    batch = rb && rb->nthreads > 1 && rb->cmd_count != 0;
+    gfx3d = rage128_gfx3d_deferred(dev);
+    if (batch || gfx3d) {
+        /* This flush takes the pending batch and the draws the gfx3d
+           lane holds; at most one of them has work, since a primitive
+           for one lane first finishes the other's. cce_batch_flushing is
+           set before they are drawn and stays set until the end of this
            function, so the status registers read busy from the moment
            cce_batch_pending drops below until the staged surfaces and
            the scratch fences are where the guest reads them
@@ -372,15 +379,22 @@ rb_flush(rage128_t *dev, int recycle_tex)
            while a flush is under way can neither clear it nor be hidden
            by its clear. */
         atomic_store(&dev->cce_batch_flushing, 1);
-        rb_run_parallel(rb);
+        if (batch) {
+            rb_run_parallel(rb);
 
-        rb->cmd_count   = 0;
-        rb->state_count = 0;
-        rb->rt_valid    = 0;
-        rb->rt_z_valid  = 0;
-        rb_reset_written(rb);
-        atomic_store(&dev->cce_batch_pending, 0); /* workers have finished */
+            rb->cmd_count   = 0;
+            rb->state_count = 0;
+            rb->rt_valid    = 0;
+            rb->rt_z_valid  = 0;
+            rb_reset_written(rb);
+        }
+        if (gfx3d)
+            rage128_gfx3d_synchronize(dev);
     }
+    /* Everything queued is drawn (the gfx3d lane can also have been
+       synchronized before a primitive another lane drew, leaving the
+       flag set with nothing queued). */
+    atomic_store(&dev->cce_batch_pending, 0);
     /* Recycle the texture staging arena and start a new batch generation.
        No worker is running here (they finished above, or there was no
        batch). With workers this is the only place the arena is reset: a
@@ -466,6 +480,9 @@ rage128_raster_abandon(rage128_t *dev)
 {
     rage128_raster_t *rb = (rage128_raster_t *) dev->raster;
 
+    /* The pipeline cannot drop the draws it holds: they are drawn, so no
+       pixel lands after the engine reads idle. */
+    rage128_gfx3d_synchronize(dev);
     if (!rb)
         return;
     rb->cmd_count   = 0;
@@ -897,6 +914,15 @@ rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, a, b, c);
 
+    /* The gfx3d lane draws what it covers, after the batch. */
+    if (rage128_gfx3d_covers(dev, rs)) {
+        if (rb && rb->cmd_count != 0)
+            rb_flush(dev, 0); /* from the enqueue path: keep the staged levels */
+        rage128_gfx3d_tri(dev, rs, a, b, c);
+        return;
+    }
+    rage128_gfx3d_synchronize(dev);
+
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_tri(dev, rs, 0, 0, a, b, c, rage128_jit_get_block(dev, &rs->d));
         return;
@@ -933,6 +959,7 @@ rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
         return;
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, a, b, NULL);
+    rage128_gfx3d_synchronize(dev); /* the gfx3d lane draws no lines */
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_line(dev, rs, 0, 0, a, b, rage128_jit_get_block(dev, &rs->d));
@@ -967,6 +994,7 @@ rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
         return;
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, v, NULL, NULL);
+    rage128_gfx3d_synchronize(dev); /* the gfx3d lane draws no points */
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_point(dev, rs, 0, 0, v, rage128_jit_get_block(dev, &rs->d));

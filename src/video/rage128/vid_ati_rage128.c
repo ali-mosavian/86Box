@@ -2929,6 +2929,7 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     dev->jit_enabled = device_get_config_int("recompiler");
 #endif
     rage128_jit_init(dev);
+    rage128_gfx3d_init(dev); /* after the recompiler option, which it follows */
 
     rage128_synctel_init(dev);
     rage128_census_init(dev);
@@ -3002,6 +3003,7 @@ rage128_chip_close(rage128_t *dev)
     rage128_pm4_thread_close(dev);             /* stop the executor (no more submits) */
     rage128_conv_close(dev);                   /* join the scanout conversion worker */
     rage128_raster_close(dev);                 /* then join the raster workers */
+    rage128_gfx3d_close(dev);                  /* and the pipeline's */
     rage128_jit_close(dev);                    /* all executors stopped -> free the code */
     rage128_synctel_close(dev);                /* all taps quiet -> dump the summary */
     rage128_census_close(dev);                 /* same: every state seen, write the file */
