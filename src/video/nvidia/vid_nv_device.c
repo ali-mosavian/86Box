@@ -23,8 +23,8 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include "cpu.h"
-#include "gfx3d/gfx3d_morton.h"
-#include "vid_nv4_render.h"
+#include "../gfx3d/gfx3d_morton.h"
+#include "../vid_nv4_render.h"
 #include "vid_nv_trace.h"
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"

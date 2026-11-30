@@ -1,0 +1,18 @@
+#
+# 86Box    A hypervisor and IBM PC system emulator that specializes in
+#          running old operating systems and software designed for IBM
+#          PC systems and compatibles from 1981 through fairly recent
+#          system designs based on the PCI bus.
+#
+#          This file is part of the 86Box distribution.
+#
+#          CMake build script.
+#
+
+# NVIDIA RIVA TNT to GeForce2 (NV4 to NV15)
+add_library(nvidia OBJECT
+    vid_nv_device.c
+    vid_nv_trace.c
+)
+
+target_link_libraries(86Box nvidia)
