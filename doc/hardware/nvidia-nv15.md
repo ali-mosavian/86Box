@@ -308,10 +308,16 @@ two of its four `FILD` instructions have room to push. The status
 sets C1 and retains the invalid-operation and stack-fault flags,
 and the remaining conversions return the masked indefinite value.
 The exit also reproduces with CPU interpretation and SoftFloat
-enabled. In a separate diagnostic run, clearing the x87 tag and
-status words at the clear routine's entry still returned the guest
-to the desktop before it displayed a scene. The origin of the
-occupied registers and the cause of the benchmark exit remain open.
+enabled. An instruction trace locates the first application stack
+fault before the Welcome dialog. The optional 3DMark2000 Pentium III
+plug-in executes `MOVQ MM0,[EBP-28h]` at `010373A2h` while probing
+the Pentium II. It returns with the eight x87 registers marked
+occupied. Windows saves and restores that state. There is no
+intervening `EMMS` before the timer in `RLMFC.DLL` executes
+`FILD QWORD PTR [ESP+8]` at `005E1A4Bh` and sets the stack-fault
+flag. In a separate diagnostic run, clearing the x87 tag and status
+words at the NVIDIA clear routine's entry still returned the guest
+to the desktop before it displayed a scene.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
@@ -323,6 +329,19 @@ rasterizer and Vulkan work accounting now share one coverage routine
 that clamps both axes before integer conversion. The regressions
 draw a large finite triangle into a four-by-four clip rectangle and
 check the rendered pixels and scanline limits.
+
+During the later XP high-polygon test, a host stack sample captured
+a vertex DMA page lookup checking queued GPU writes. The range
+check skips inactive and clean surface slots before computing their
+spans. Eight million unrelated VRAM range checks with a pending
+Vulkan batch took 0.53–0.55 host CPU seconds before this change and
+0.19–0.20 afterward on the test host. That measurement covers the
+lookup only. The GPU regression checks that unrelated reads keep
+one batch and that reading its target returns the rendered pixels.
+Celsius also reads each vertex attribute by DMA page. The firmware
+probe places a vertex across two nonadjacent PCI pages and poisons
+the intervening physical page to check that the second translation
+is used.
 
 The benchmark guests use an AOpen AX6BC. The captured Win98 Quake III
 runs and the Win98 45.23 3DMark result use a 300 MHz Pentium II
