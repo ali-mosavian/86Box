@@ -26757,6 +26757,72 @@ vectors_sec_persp(rage128_t *dev)
     sec_stage_legs(dev, 0x00000030u, "sec-persp");
 }
 
+/* Cylindrical wrap with both stages on and the secondary stage on the
+   first coordinate set (SEC_SRC_SEL_ST clear): PRIM_TEX_WRAP_S and
+   SEC_TEX_WRAP_S (bit 10 of PRIM_ and SEC_TEX_CNTL_C) both wrap that set
+   (r3d_draw_state_derive), and the secondary stage samples it as
+   wrapped. s is 0.875 at vertices 0 and 2 and 0.125 at vertex 1, whose
+   edges both cross more than half the map, so the wrap moves vertex 1 to
+   1.125 (r3d_cyl_wrap). Both stages copy their texel, so the pixel names
+   the column the secondary stage sampled; with neither enable set it is
+   the column of the unwrapped s. */
+static void
+vectors_sec_wrap(rage128_t *dev)
+{
+    /* checked pixel center (44.5, 0.5) on the (0,0)-(64,0)-(0,4) triangle */
+    const float w1 = 44.5f / 64.0f, w2 = 0.5f / 4.0f, w0 = 1.0f - w1 - w2;
+    static const struct {
+        const char *name;
+        uint32_t    prim, sec; /* the wrap enables of the two stages */
+        int         wrapped;
+    } legs[] = {
+        { "no wrap",         0,         0,         0 },
+        { "PRIM_TEX_WRAP_S", 1u << 10,  0,         1 },
+        { "SEC_TEX_WRAP_S",  0,         1u << 10,  1 },
+    };
+    uint32_t *tex;
+    char      what[128];
+
+    x64l_context(dev);
+    tex = (uint32_t *) &dev->svga.vram[X64L_TEX];
+    for (int i = 0; i < 16; i++)
+        tex[i] = sp_px((float) (i & 3) / 4.0f, (float) (i >> 2) / 4.0f);
+    rage128_vram_written(dev, X64L_TEX, 64);
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x22222222u);
+    wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x04185041u);
+    wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), X64L_TEX);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000030u);
+    for (size_t l = 0; l < sizeof(legs) / sizeof(legs[0]); l++) {
+        static rage128_raster_state_t rs;
+        r3d_vtx_t                     v[3];
+        const float                   s = (w0 + w2) * 0.875f + w1 * (legs[l].wrapped ? 1.125f : 0.125f);
+
+        memset(v, 0, sizeof(v));
+        for (int k = 0; k < 3; k++) {
+            v[k].z       = 0.25f;
+            v[k].rhw     = 1.0f;
+            v[k].rhw2    = 1.0f;
+            v[k].diffuse = 0xffffffffu;
+            v[k].s       = 0.875f;
+            v[k].t       = 0.625f; /* the middle of map row 2 */
+        }
+        v[1].x   = 64.0f;
+        v[1].s   = 0.125f;
+        v[2].y   = 4.0f;
+        SPW_PIX = 0x11223344u;
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7) | legs[l].prim);
+        wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7) | legs[l].sec);
+        rage128_raster_state_capture(dev, &rs);
+        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+        flush_sync(dev);
+        snprintf(what, sizeof(what), "sec-wrap %s: the secondary stage on the first set", legs[l].name);
+        check32(what, SPW_PIX, sp_px(s, 0.625f));
+    }
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010u);
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
+    wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7));
+}
+
 static void
 run_sec_persp(int verbose)
 {
@@ -26767,6 +26833,7 @@ run_sec_persp(int verbose)
     harness_cfg_memory_mb = 32;
     rage128_t *dev = rage128_init(&ati_rage128_pro_device);
     vectors_sec_persp(dev);
+    vectors_sec_wrap(dev);
     rage128_close(dev);
     harness_log_quiet = quiet;
 }

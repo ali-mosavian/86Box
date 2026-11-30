@@ -710,7 +710,7 @@ state_of(const rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t 
 static void
 coord_of(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int st, gfx3d_coord_t *c)
 {
-    const int second = st && ds->sec_sel && !ds->sec_first;
+    const int second = st && ds->sec_sel;
     const int persp  = stage_perspective(ds, st);
 
     c->w = !persp ? 1.0f : ((st && ds->sel_w) ? v->rhw2 : v->rhw);
@@ -758,9 +758,9 @@ vertex_of(const rage128_raster_state_t *rs, const r3d_vtx_t *v, uint32_t diffuse
     }
 }
 
-/* The cylindrical wraps of a triangle's coordinates, set 1's enables on
-   the primary stage and set 2's on the secondary (r3d_draw_state_derive),
-   where the vertices hold raw coordinates: one period is 1.0 on each. */
+/* The cylindrical wraps of a triangle's coordinates, each stage with the
+   enables of the set it samples (r3d_draw_state_derive), where the
+   vertices hold raw coordinates: one period is 1.0 on each. */
 static void
 cylinder_wrap(const rage128_draw_state_t *ds, gfx3d_vertex_t v[3])
 {

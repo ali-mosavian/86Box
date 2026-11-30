@@ -1605,35 +1605,20 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     if (!ds->light_on)
         memset(&ds->lcomb, 0, sizeof(ds->lcomb)); /* keeps equal states equal */
     ds->sec_sel = rs->t3d.sec_tex_cntl & 1;       /* SEC_SRC_SEL_ST */
-    /* With SEC_SRC_SEL_ST clear the secondary stage samples the first
-       coordinate set, but under premult its interpolants are the raw
-       coordinates times the stage's own W when the stage divides, and
-       times nothing when it does not. When the stage's W
-       (sel_w) or perspective setting (sec_persp_diff) differs from the
-       primary's, the primary's interpolants of that set are scaled wrong
-       for it, so the setup fills the second set's interpolants from the
-       first set's raw coordinates and the stage samples those. Without
-       premult no stage multiplies, so the primary's interpolants serve
-       both stages. */
-    ds->sec_first = ds->sec_en && !ds->sec_sel && ds->premult
-        && (ds->sec_persp_diff || ds->sel_w);
-    if (ds->sec_first)
-        ds->sec_sel = 1;
     /* Cylindrical wrap enables per coordinate set: PRIM_TEX_WRAP_S and
        SEC_TEX_WRAP_S (bit 10), PRIM_TEX_WRAP_T and SEC_TEX_WRAP_T (bit 13)
        (CCE 3D supplement, PRIM_TEX_CNTL_C and SEC_TEX_CNTL_C). The primary
        stage always samples the first set; the secondary samples the
        second set only when SEC_SRC_SEL_ST is set, and otherwise its
-       enables are ORed into the first set's. What the chip does when the
-       two stages disagree about one set is not documented. Under
-       sec_first the second set's interpolants hold the first set, so
-       they take the first set's enables. */
+       enables are ORed into the first set's, which both stages then
+       sample wrapped. What the chip does when the two stages disagree
+       about one set is not documented. wrap_s0 and wrap_t0 are the
+       primary stage's, wrap_s1 and wrap_t1 the secondary's. */
     {
         uint32_t pc = rs->t3d.prim_tex_cntl;
         uint32_t sc = ds->sec_en ? rs->t3d.sec_tex_cntl : 0;
-        int      s2 = ds->sec_sel && !ds->sec_first;
-        uint32_t c1 = s2 ? pc : (pc | sc);
-        uint32_t c2 = s2 ? sc : ds->sec_first ? (pc | sc) : 0;
+        uint32_t c1 = ds->sec_sel ? pc : (pc | sc);
+        uint32_t c2 = ds->sec_sel ? sc : c1;
 
         ds->wrap_s0 = (c1 >> 10) & 1;
         ds->wrap_t0 = (c1 >> 13) & 1;
