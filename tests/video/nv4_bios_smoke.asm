@@ -4533,11 +4533,17 @@ graphics_stage:
     mov dword [fs:esi+0x7119a0], 0x1236
     mov dword [fs:esi+0x7119a4], 0x82001464
     mov dword [fs:esi+0x714640], 0x10021002
-    mov dword [fs:esi+0x714644], 0xeff
+    mov dword [fs:esi+0x714644], 0x1000
     mov dword [fs:esi+0x714648], 0x20267
+    mov dword [fs:esi+0x71464c], 0x22267
     mov dword [fs:esi+0x82418c], 0x1236
-    mov ebx, 0x20200
-    mov dword [fs:esi+0x824d00], 0x200
+    mov dword [fs:esi+0x824d00], 0xffc
+    ; The first position crosses into a nonadjacent PCI page.
+    mov ebx, 0x20ffc
+    mov dword [fs:ebx], 0
+    mov dword [fs:ebx+4], 0x7fc00000
+    mov dword [fs:ebx+8], 0x7fc00000
+    mov ebx, 0x21ffc
 %else
     lea ebx, [edi+0x2800]
 %ifdef TEST_CELSIUS_PIPE_ARRAY
@@ -4547,8 +4553,8 @@ graphics_stage:
 %else
     mov dword [fs:esi+0x824d00], 0x800
 %endif
-%endif
     mov dword [fs:ebx+0x00], 0
+%endif
     mov dword [fs:ebx+0x04], 0
     mov dword [fs:ebx+0x08], 0
     mov dword [fs:ebx+0x0c], 0x40000000

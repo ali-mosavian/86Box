@@ -1162,7 +1162,7 @@ fdd_02_type = none
         elif args.celsius_array_limit:
             print("PASS: Celsius rejects a batch crossing the vertex DMA limit without drawing its first triangle")
         elif args.celsius_paged_array:
-            print("PASS: Celsius fetches and projects three vertices from paged PCI memory")
+            print("PASS: Celsius fetches a vertex array spanning nonadjacent PCI DMA pages")
         elif args.celsius_array:
             print("PASS: Celsius fetches a DMA vertex array and projects its triangle")
         elif args.celsius_local_light:
