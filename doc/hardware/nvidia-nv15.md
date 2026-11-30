@@ -212,6 +212,17 @@ mapping returned null. XP's MTRR setup returned `C0000001h` at
 IRQL zero with `IA32_MTRRCAP=0508h`. The miniport then cleared
 the service-ready field.
 
+The guest's MTRR range table listed one write-back range for 256 MiB of
+RAM and six write-combined ranges on the GPU's BAR0. The first BAR0
+range was `E0000000h` through `E0100FFFh`. Intel requires variable
+MTRR ranges to have power-of-two sizes and matching alignment, so this
+range alone requires two entries. The existing ranges therefore account
+for all eight variable entries. This explains why the additional
+write-combined mapping at `E8000000h` could fail on Klamath. The
+Deschutes CPU exposes PAT, which XP can use for a page mapping.
+[Intel's variable MTRR range rules](https://www.intel.com/content/dam/support/us/en/documents/processors/pentium4/sb/25366821.pdf)
+· [Deschutes CPUID with PAT on physical hardware](https://lkml.iu.edu/0105.0/0060.html)
+
 In a separate diagnostic boot, temporarily setting that field in the
 guest debugger let the same allocation reach the original video port
 reserve callback. The driver reserved aperture ranges beginning at
