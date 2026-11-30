@@ -332,82 +332,62 @@ the method advances and wraps the 2D display index, preserving the
 Celsius indices.
 [Envytools NV15 BLIT method definitions](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_blit.xml)
 
-For Windows 98 NFS III, matching Direct3D menu submissions use the same
-swizzled A1R5G5B5 texture format and combiner state on 45.23 and 71.84.
-The 45.23 trace includes populated CPU writes to the menu textures.
-The corresponding initial writes are zero on 71.84, and the dark menu
-reproduces with the CPU rasterizer and with SDL3 Vulkan. The 71.84
-trace includes class `39h` memory-to-memory copies before the menu
-uploads. The existing `nv10_win98_texture_load.c` probe also reproduces
-on NV15. Both drivers return `07E0h` with a DirectDraw-owned RGB565
-source. With the application's buffer passed to `SetSurfaceDesc`,
-45.23 returns `07E0h` and 71.84 returns `003Ch`, despite a successful
-`IDirect3DTexture2::Load` on both. The NV10 investigation traced its
-equivalent mismatch to the input pointer of the driver's CPU swizzle
-routine. On ForceWare 71.84, a read-only DirectDraw lock returns the
-application's original pointer and the expected `07E0h` sample for
-both a static buffer and a page-aligned buffer. The subsequent
-`Load` still produces `003Ch`. Physical-card behavior for this
-upload remains unverified.
-On NV15, a guest breakpoint shows that `D3DIM.DLL` implements
-this `Texture2::Load` by calling the DirectDraw surface's `Blt`
-with `DDBLT_WAIT`. The blit returns success for both ownership
-cases, including the page-aligned application buffer. The bad
-sample is already present when DirectDraw locks the destination.
-On entry to NVIDIA's Win98 blit callback at `B0131580h`, the
-source descriptor carries the correct 16-byte pitch, the expected
-RGB565 data, and the original pointer for both client buffers.
-The global surface flags are `00000102h` for client buffers and
-`00000002h` for a DirectDraw-owned buffer. A guest read watchpoint
-sees the driver's CPU copy read the DirectDraw-owned buffer at
-`B01B623Ah`. A second trace at that copy shows the driver still
-reading the original DirectDraw allocation at `00510010h` after
-the callback supplies the application address `00404008h`. The
-old address now contains `003Ch` and `0041h`, which propagate to
-the destination. The application's buffer still contains `07E0h`.
-The input changes within the guest driver before the GPU samples it.
-A second capture traces the source back to the driver's private
-allocation in its row-copy setup at `B0267C4Fh`. The DirectDraw-owned
-and regular application-owned cases use the same private source object
-and base `00510010h`, with zero offsets, even after `SetSurfaceDesc`
-changes the callback address to `00404008h`. The page-aligned case uses
-a different private object but resolves to the same old base.
-During `SetSurfaceDesc`, NVIDIA's refresh routine compares the
-old private base with the correct new DirectDraw address and takes
-the rebuild branch for both application-owned buffers. The API returns
-success with the new address still in the DirectDraw descriptor.
+On Windows 98, the NFS III DX5 menu loses its artwork with ForceWare
+66.94 and 71.84 and renders with Detonator 45.23. Both drivers submit
+the same swizzled A1R5G5B5 textures and combiner state, but the
+initial CPU writes to the 71.84 menu textures are zero. The symptom
+persists with the CPU rasterizer, with SDL3 Vulkan, with AGP texture
+acceleration disabled, and after the PGRAPH context and Z16 restore
+fixes.
 
-DirectDraw reaches the refresh through NVIDIA's `CreateSurfaceEx`
-handler, which calls `B012BC80h` at `B012C718h` for a surface handle
-it already holds. The rebuild at `B012BB60h` passes the new
-DirectDraw address to the allocation update at `B00FEE50h`. That
-routine stores the new address record at allocation offset `70h`
-and stores it at `6Ch` only when `6Ch` is empty. The copier setup
-at `B0266A50h` takes its source from `6Ch`. One ForceWare 71.84
-run logged both fields and every driver store to `6Ch`.
+The [texture load probe](../../tests/video/nv10_win98_texture_load.c)
+reproduces it with an 8×8 RGB565 system-memory texture and
+`IDirect3DTexture2::Load`. Both drivers return `07E0h` when
+DirectDraw owns the source. After `SetSurfaceDesc` substitutes an
+application buffer, 45.23 returns `07E0h` and 71.84 returns `003Ch`,
+also for a page-aligned buffer. `D3DIM.DLL` performs the load as a
+`Blt` with `DDBLT_WAIT`. NVIDIA's blit callback at `B0131580h`
+receives the application address, the 16-byte pitch and the `07E0h`
+data, but its CPU copy reads the original DirectDraw allocation.
+
+The driver keeps two address records per surface allocation. The
+update after `SetSurfaceDesc` fills only the newer one, and the
+blit reads the older one.
 
 ```text
-CreateSurface   update   6Ch = 70h = record A (00510010h)
-SetSurfaceDesc  update   6Ch = A, 70h = record B (00404008h)
-PageLock                 no store to 6Ch
-Texture2::Load  Blt      copier source = 6Ch = A -> 003Ch
-Release         commit   returns early, B00FF6C6h clears 6Ch
+SetSurfaceDesc  CreateSurfaceEx handler      B012C718h
+                refresh: old base != new     B012BC80h
+                rebuild -> allocation update B012BB60h -> B00FEE50h
+                  new record -> 70h, and to 6Ch only if 6Ch is empty
+Texture2::Load  Blt parameters               B01443A0h
+                  source = vtable[2Ch]() ? 70h : 6Ch
+                CPU copy from the source record
+
+                6Ch                       70h
+CreateSurface   record A (00510010h)      record A
+SetSurfaceDesc  record A                  record B (00404008h)
+Blt             copies A -> 003Ch
 ```
 
-Only the commit at `B00FF850h` copies `70h` into `6Ch`. It returns
-early unless the pending byte at `4Bh` or bits 1:0 at `4Ch` are set.
-Both were clear at the copy, and the commit ran only during release.
-The page-aligned case follows the same path with `00C60000h` in
-`70h`. The branches that keep record A test only these allocation
-fields and the address from `SetSurfaceDesc`.
-A disposable guest control redirects the rows of the 8×8 probe to
-the pointer from the blit callback. Both application-owned sources
-then return `07E0h`, matching the DirectDraw-owned control. This
-experiment covers the texture upload reproducer.
-The unmodified DX5 renderer still opens with missing menu artwork
-after the staged PGRAPH context and Z16 restore fixes. The same
-symptom reproduces with DxDiag reporting AGP Texture Acceleration
-disabled and DirectDraw and Direct3D acceleration enabled.
+The texture's allocation class uses vtable `B00B3EA0h`. Its entry at
+`2Ch` is `B00EBB80h`, which is `xor eax,eax` then `ret`, so the source
+is always `6Ch`. Within the allocation class, only the commit at
+`B00FF850h` and its caller at `B00FFD70h` copy `70h` into `6Ch`. They
+act only when byte `4Bh` or bits 1:0 of `4Ch` are set. The descriptor
+builder at `B0102540h` clears both fields and fills `4Bh` from the
+surface's `DDSCAPS3` multisample count through the chip object's
+method at `B0280210h`. That method returns 0 for a count of 0. Both
+fields were clear at each copy, and the commit ran only at release.
+
+A diagnostic build logged the Win32 driver's card accesses and ring-0
+register reads with the guest EIP, and every device write to system
+memory. Nothing was logged during `SetSurfaceDesc`. Between its return
+and the copy, the driver read PFIFO channel 1 `GET` at `810044h`
+before each `PUT` write and polled `REF` at `810048h` through its
+fence query at `B0164F70h`. The device wrote two notifiers in that
+interval. The update ran before any of these reads, and the predicate
+is constant. A disposable guest control that points the copy at the
+callback's address returns `07E0h` for both application buffers.
 
 On an ASUS P5A with a K6-2 500, DX7.0 and ForceWare 71.84,
 NFS III reaches Vulkan and returns to the desktop. The guest CPU
@@ -498,152 +478,62 @@ of a source word reach VRAM and leave the next pixel intact.
 [Envytools IFC format validation](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_ifc.cc)
 · [Envytools 2D surface formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ctxobj.xml)
 
-The Win98 71.84 3DMark2000 application exits before the first scene.
-A separate Direct3D 7 probe on the same machine and driver successfully
-enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
-primary chain and attaches Z16, creates the hardware T&L device, clears
-the target, and flips. Its 640×480×16 double-buffered run also succeeds.
-Detonator 45.23 passes both configurations. The benchmark exits with
-code `FFFFFFFFh` before showing its first scene on 71.84, and
-the exit reproduces on a 128 MiB guest. The before-and-after
-fullscreen probe on the same boot reports free video memory
-`01E98D00h` before the benchmark and zero after it. Both hardware
-HALs disappear from enumeration. Creation of the video-memory
-depth surface returns `88760233h` (`DDERR_NODIRECTDRAWHW`). On the
-next launch, the benchmark reaches its zero-renderer branch.
+On Windows 98, ForceWare 71.84 3DMark2000 returns to the desktop
+with exit code `FFFFFFFFh` before its first scene with double or
+triple buffering. The exit reproduces with DX9.0c and DX7.0 and on a
+128 MiB guest, while single buffering completes. Afterwards, a probe
+on the same boot finds no free video memory and no hardware HAL.
+Detonator 45.23 completes the benchmark with triple buffering.
 
-The failing DX9.0c trace switches PCRTC modes, then channel 1,
-subchannel 6 programs a 1024×768 RGB565 render target. It uses
-`17FCh=6` to begin a triangle strip and eight `1800h` words for
-four pretransformed XY pairs. The X coordinates are zero, zero,
-1024 and 1024. The Y coordinates are all `FFC00000h` (NaN). The
-GART returns those words from the submitted buffer. The channel
-ends the primitive and continues with surface and flip commands.
-DirectX 7.0 produces the same four coordinates. Its trace also records
-all four guest AGP writes before PFIFO reads and decodes them.
-A CPU write trace and a guest breakpoint locate the pushbuffer
-store in `NVDD32.DLL` at `B0292B10h`. The CPU copies all four
-NaN words from a stack array supplied by the driver's clear routine
-at `B026AE0Ch`. The routine enters with six occupied x87 registers
-and receives the valid rectangle `(0, 0, 1024, 768)`. Only the first
-two of its four `FILD` instructions have room to push. The status
-sets C1 and retains the invalid-operation and stack-fault flags,
-and the remaining conversions return the masked indefinite value.
-The exit also reproduces with CPU interpretation and SoftFloat
-enabled. An instruction trace locates the first application stack
-fault before the Welcome dialog. The optional 3DMark2000 Pentium III
-plug-in executes `MOVQ MM0,[EBP-28h]` at `010373A2h` while probing
-the Pentium II. It returns with the eight x87 registers marked
-occupied. Windows saves and restores that state. There is no
-intervening `EMMS` before the timer in `RLMFC.DLL` executes
-`FILD QWORD PTR [ESP+8]` at `005E1A4Bh` and sets the stack-fault
-flag. In a separate diagnostic run, clearing the x87 tag and status
-words at the NVIDIA clear routine's entry still returned the guest
-to the desktop before it displayed a scene. Omitting the optional
-Pentium III DLL in a cloned DX7.0 guest also left the benchmark exit.
-A breakpoint in that clone confirmed an empty x87 stack and status
-`0120h` before the driver's clear. The plug-in's stack fault and
-the later benchmark exit are reproducible independently. A Win32
-debug-event logger in that clone records the final process exit
-`FFFFFFFFh` after loading the D3D plug-in. It reports no unhandled
-exception or debug string before the exit.
+The exit follows a general-protection fault in `NVDD32.DLL` at
+`B0196990h`, called from `B013094Eh` while validating render targets.
+The fullscreen primary's private object has a null surface-group
+pointer at offset `18h`. The preceding `D3DDP2OP_SETRENDERTARGET`
+packets at `B01ACF80h` switch the color handle from 3 to 1 with
+Z-buffer handle 4.
 
-An interpreter capture records a general-protection fault in
-`NVDD32.DLL` at `B0196990h`, about 0.67 guest seconds after the
-first clear in the no-plug-in run. A breakpoint confirms that the
-driver passes a non-null `NvObSurf` object to the helper at
-`B0196970h`. Three earlier calls read a nonzero pointer from the
-object's field at offset `18h`. The failing call reads zero from
-that field and attempts a load through `[EAX+24h]`. Its caller is
-`B013094Eh`. The trace identifies the faulting driver access. The
-surface initialization that leaves the pointer zero remains open.
-A separate breakpoint run sees the failing object, `CA064880h`,
-constructed with a zero pointer at offset `18h` before the benchmark.
-The additional surfaces `CA064B80h`, `CA064E80h`, and `CA05FCC0h`
-report success through the surface initialization call returned at
-`B01036D7h`. The last lookups reproduce the nonzero pointers for
-the two newly initialized color surfaces and the zero field in the
-original surface.
-A later breakpoint capture identifies the original object as the
-fullscreen primary surface. DirectDraw passes caps `0000E238h`
-for that surface and `0000601Ch` and `00006018h` for its two
-attached color surfaces. NVIDIA validates the first attached
-surface during device setup. It then validates the second attached
-surface and the primary in two calls from `B0196C9Dh`. The
-primary fails the link lookup while the Z16 surface is still
-bound. A second capture records both `D3DDP2OP_SETRENDERTARGET`
-packets at `B01ACF80h`. The color handle changes from 3 to 1,
-and both packets carry Z-buffer handle 4. These captures used the
-DX7.0 fixture without the optional
-Pentium III plug-in and the combiner-restore build.
+An earlier lead was ruled out. The optional Pentium III plug-in runs
+MMX code at `010373A2h` without `EMMS`, so a later `FILD` in
+`RLMFC.DLL` overflows the x87 stack and the driver's clear routine at
+`B026AE0Ch` submits NaN coordinates. The exit persists with the
+plug-in omitted and with the x87 state cleared at the clear routine's
+entry.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
-The driver's primary creation path installs the same private object
-for the benchmark's 800×600 windowed primary and its 1024×768
-fullscreen primary. The link at offset `18h` is valid when the
-fullscreen primary is installed and zero when the driver subsequently
-validates it. A write watchpoint records the following guest CPU
-stores in `NVDD32.DLL` while the driver installs the surface group.
+The driver reuses the 800×600 windowed primary's private object for
+the 1024×768 fullscreen primary. The old surface group keeps a cached
+pointer to it and later clears its link.
 
 ```text
-Install reused primary  [primary+18h] -> original group
-  B00E7CC3h             [primary+18h] <- 0
-  B00E7CD2h             [primary+18h] <- new group
-  B00E7BA0h             [primary+18h] <- 0  via old group's +28h
-Select primary
-  B0196990h             dereferences the null group pointer
+windowed primary   CreateSurfaceEx registers DirectDraw handle 1
+                     [primary+1Ch] = 1                   B00E7D77h
+fullscreen primary descriptor 28h bit 2: reuse the cached primary
+                     from the old group's +28h
+group move         [primary+18h] <- new group           B00E7C70h
+                     old +28h cleared only for handle 0
+old group release  references fall to 2                B00E7B70h
+                     [primary+18h] <- 0 through old +28h
+target validation  null group -> fault                  B0196990h
 ```
 
-The last store runs inside the old group's release routine while
-another attached color surface is moved to the new group. A native
-Direct3D 7 control creates, fills, and releases a windowed primary before
-opening the fullscreen flip chain. It completes 12 flips, 12
-render-target switches, 12 color/depth clears after flipping, and
-16 indexed draws across double and triple buffering.
+The handle is `dwSurfaceHandle` at offset `64h` of the surface's
+`DDRAWI_DDRAWSURFACE_MORE`, which the `CreateSurfaceEx` handler
+passes to the registration call at `B012C747h`. The release does not
+check whether the cached primary has moved to another group. The move
+and release branches read driver memory. The reuse decision, through
+descriptor flag `28h` bit 2 and the cached primary, has not been
+traced to its inputs.
 
-A separate control keeps the windowed primary alive on another
-`IDirectDraw7` instance while it opens a triple-buffered fullscreen
-chain on the same window. Detonator 45.23 completes all six flips
-and render-target switches. ForceWare 71.84 stops at the first
-`SetRenderTarget`. The old group clears the link in the same
-surface that validation subsequently reads with a null link.
-On both drivers, holding the windowed primary on the *same*
-DirectDraw instance returns `DDERR_PRIMARYSURFACEALREADYEXISTS`
-when creating the fullscreen primary.
-
-In the failing retained-primary case, the fullscreen creation
-descriptor has bit 2 set in the driver's field at offset `28h`.
-The driver enters its reuse path and takes the cached primary from
-the existing group's `28h` field. During the move, the two groups'
-`20h` fields match, but the primary's `1Ch` field is 1. This skips
-clearing the old group's reverse link. The old group's reference
-count falls from four to two as other surfaces move. At two,
-the release path follows the old reverse link and clears the
-primary's new owner.
-
-The retained-primary probe records the `1Ch` writer at `B00E7D77h`.
-The windowed primary starts at zero and the driver's registration
-routine assigns it slot 1. The same object carries slot 1 into the
-fullscreen move. The driver registers the two added fullscreen
-surfaces in slots 2 and 3. The slot is the DirectDraw surface
-handle. The `CreateSurfaceEx` handler passes field `64h` of the
-surface's `DDRAWI_DDRAWSURFACE_MORE`, the Win9x `dwSurfaceHandle`,
-to the registration call at `B012C747h`. The move at `B00E7C70h`
-clears the old group's cached primary only for handle 0. The release
-at `B00E7B70h` clears `[primary+18h]` through that cached pointer
-without checking the primary's current group. DirectDraw assigned
-handle 1 to the windowed primary, so no emulated device response
-selects this path.
-
-A disposable guest control allows an old group to clear a surface
-link only if the link still points to that group. ForceWare 71.84
-then completes six flips, six render-target switches, and eight
-indexed draws in the retained-primary probe. The same control
-allows 3DMark2000 to submit Vulkan draws and render the first
-Helicopter scene at 1024×768×16, Z16, triple buffering and
-hardware T&L. The control
-changes guest driver execution for diagnosis. The stock 71.84
-run still exits before that scene.
+Native Direct3D 7 probes isolate the sequence. Releasing the windowed
+primary before opening the fullscreen chain completes 12 flips, 12
+render-target switches and 16 indexed draws in both buffering modes.
+Holding it on a separate `IDirectDraw7` faults at the first
+`SetRenderTarget` on 71.84 and completes on 45.23. Holding it on the
+same object returns `DDERR_PRIMARYSURFACEALREADYEXISTS` on both
+drivers. A disposable guest control lets an old group clear only a
+link that still points to it. The retained-primary probe then
+completes, and 3DMark2000 renders the first Helicopter scene at
+1024×768×16, Z16, triple buffering and hardware T&L.
 
 The Win98 benchmark also returns to the desktop with double buffering
 and hardware T&L at 1024×768×16 on both the stock DX9.0c fixture and
@@ -839,12 +729,13 @@ sequence, then repeat performance runs with tracing disabled.
 | Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. A retained windowed primary keeps DirectDraw surface handle 1, and the old surface group later clears its owner link. The full single-buffer run scored 4,472 with zero logged PGRAPH rejections. |
 | XP RTM or SP1, DirectX 8.1 | This pairing still needs a matching guest image and run. |
 
-Both 71.84 failures follow guest driver state transitions selected by
-DirectDraw runtime inputs, the `SetSurfaceDesc` address and the
-`CreateSurfaceEx` surface handle. The branches that select each
-failing state test driver memory, not device registers, DMA, or
-interrupt state. A physical card running the same driver and runtime
-should take the same branches.
+Both failures are guest driver state transitions. For the texture
+upload, the rebuild runs with no logged card access and the source
+predicate is constant, so no device response selects the stale record. For
+3DMark2000, the move and release branches read driver memory, but the
+reuse decision before them is untraced, and the benchmark's own
+sequence can depend on capabilities the driver reports. The emulated
+GPU also completes FIFO work sooner than a physical card.
 
 Forum reports from physical cards describe the same driver
 generation. On a Win98 GeForce2, downgrading from 71.84 to 29.42
