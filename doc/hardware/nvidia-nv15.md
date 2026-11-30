@@ -525,6 +525,13 @@ The Celsius methods, MMIO registers, and renderer now share the
 hardware blend word. The array regression reads the enabled additive
 word set by methods, restores opposite blend factors through MMIO,
 and verifies that the restored factors produce the expected pixel.
+The benchmark uses a register combiner with texture unit 1 enabled
+and unit 0 disabled. This state previously fell back to the CPU
+rasterizer inside the SDL3 adapter. The host path now supplies a
+zero texel for the disabled stage, preserving unit 1 as the
+combiner's second input. The host combiner probe requires GPU
+submission and checks the pixel produced by the sum of both
+texture inputs in a tiled render target.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)

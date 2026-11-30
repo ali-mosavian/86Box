@@ -626,7 +626,7 @@ def main():
                 if args.nv15_host_gpu:
                     if args.nv15_tiled_target:
                         defines.append("-DTEST_NV15_HOST_TILED=1")
-                    elif not args.celsius_dma_texture:
+                    elif not args.celsius_dma_texture and not args.nv15_register_combiner:
                         defines.append("-DTEST_NV15_HOST_TEXTURE=1")
                     if args.nv15_dma_texture:
                         defines.append("-DTEST_NV15_DMA_TEXTURE=1")
@@ -1177,9 +1177,12 @@ fdd_02_type = none
         elif args.celsius_light:
             print("PASS: Celsius projects object-space vertices and lights them with a transformed normal")
         elif args.nv15_host_gpu:
-            operation = "draws into tiled VRAM" if args.nv15_tiled_target else "samples a rectangular Morton texture"
             if args.nv15_register_combiner:
-                operation += " with the Celsius register combiner"
+                operation = "samples only texture unit 1 through the Celsius register combiner"
+            else:
+                operation = "samples a rectangular Morton texture"
+            if args.nv15_tiled_target:
+                operation += " and draws into tiled VRAM"
             print(f"PASS: NV15 class 96 {operation} via SDL3 {args.nv15_host_gpu}")
         elif args.nv15_celsius_class:
             print("PASS: NV15 class 96 projects and draws an RGB565 triangle")
