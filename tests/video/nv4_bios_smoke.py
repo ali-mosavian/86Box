@@ -1019,7 +1019,7 @@ fdd_02_type = none
         elif args.ifc_premult:
             print("PASS: class 8A blends the paired ARGB upload with the destination on the high write")
         elif args.xp_2d_formats:
-            print("PASS: XP IFC chroma and Y8 uploads, RGB565 LUT, Y8 and 32-bit blits, and GDI drawing")
+            print("PASS: Celsius IFC chroma, Y8 and class 61 XRGB uploads, RGB565 LUT, blits, and GDI drawing")
         elif args.xp_gdi_line:
             print("PASS: NV10 GDI draws the clipped line and preserves its exclusive end point")
         elif args.xp_gdi_line32:
