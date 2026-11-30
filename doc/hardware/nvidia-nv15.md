@@ -249,6 +249,16 @@ trace includes class `39h` memory-to-memory copies before the menu
 uploads. The source of the different texture data is still under
 investigation.
 
+On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
+the Vulkan path counted covered pixels in a projected triangle.
+Two debugger samples found the same guest TSC and a scanline bound of
+`7FFFFFFFh`. The triangle walker had converted an out-of-range
+projected coordinate to an integer before clipping. The software
+rasterizer and Vulkan work accounting now share one coverage routine
+that clamps both axes before integer conversion. The regressions
+draw a large finite triangle into a four-by-four clip rectangle and
+check the rendered pixels and scanline limits.
+
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
 Hometown race, a Quake III `four` timedemo result, and a 3DMark2000
