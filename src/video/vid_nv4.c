@@ -1948,7 +1948,9 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
-    const int legacy = format == (indexed ? 0xe : 0xa) && surface_format == 5 &&
+    const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
+                              (d->board->chipset >= 0x10 && class_id == 0x61 && format == 0xe && surface_format == 7);
+    const int legacy = legacy_format &&
                        !(context_a & 0x1000) && (operation == 0 || operation == 1 || operation == 3);
     const int native = d->board->chipset >= 0x10 && (class_id == 0x64 || class_id == 0x65 || class_id == 0x8a);
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;

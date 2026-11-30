@@ -3845,6 +3845,23 @@ graphics_stage:
     cmp dword [fs:edi+0x104], 0x55667788
     jne fail
 
+    ; ForceWare uses the legacy class for an XRGB8888 ROP upload.
+    mov dword [fs:esi+0x400724], 0x77
+    mov dword [fs:esi+0x400604], 0x88
+    mov dword [fs:edi+0x100], 0xf0ff00ff
+    XP_2D_OBJECT 0x02008061, 0
+    mov dword [fs:esi+0x824300], 5
+    mov dword [fs:esi+0x824304], 0
+    mov dword [fs:esi+0x824308], 0x00010001
+    mov dword [fs:esi+0x82430c], 0x00010001
+    mov dword [fs:esi+0x824400], 0xab123456
+    mov eax, [fs:edi+0x100]
+    and eax, 0x00ffffff
+    cmp eax, 0x00120056
+    jne fail
+    cmp dword [fs:edi+0x104], 0x55667788
+    jne fail
+
     ; Exercise raw 32-bit fills and transparent 32-bit and Y8 glyphs.
     XP_2D_OBJECT 0x0201804a, 0xe01
     mov dword [fs:esi+0x400724], 0xdd
