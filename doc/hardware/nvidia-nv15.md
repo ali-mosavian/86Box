@@ -636,6 +636,16 @@ Hometown race, a Quake III `four` timedemo result, and a 3DMark2000
 hardware T&L score. Run with tracing once to establish the driver request
 sequence, then repeat performance runs with tracing disabled.
 
+### Open compatibility checks
+
+| Configuration | Remaining gap |
+| --- | --- |
+| Win98 SE, ForceWare 66.94 and 71.84, stock NFS III DX5 renderer | Menu artwork is missing. The NV15 probe returns the wrong destination pixel on 71.84 when the 8×8 RGB565 source comes from `SetSurfaceDesc`. A physical GeForce2 GTS comparison remains open. |
+| Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. The standalone D3D7 flip-chain probe succeeds. The single-buffer run reached High Polygon without a PGRAPH rejection after restoring the texture bundle, and some dynamic title text was blank. A fresh full run is needed to confirm all 20 tests with the latest state restore fixes. |
+| XP SP3, ForceWare 71.89, June 2010 graphics libraries | The individual 16 MB and 32 MB texture tests completed together after the alignment fix. A full 20-test score on this runtime remains open. The Pentium II fixture uses a separate graphics-library installation because the full package's XACT setup requires SSE. |
+| XP SP3, inbox 5.6.7.3 | Quake III uses Microsoft's GDI Generic software OpenGL. The NVIDIA hardware OpenGL results use Detonator or ForceWare. |
+| XP RTM or SP1, DirectX 8.1 | This pairing still needs a matching guest image and run. |
+
 [NVIDIA Detonator 45.23 for Windows 98](https://www.nvidia.com/en-us/drivers/win9x-4523/)
 · [NVIDIA ForceWare 66.94 for Windows 98](https://www.nvidia.com/en-us/drivers/win9x-6694/)
 · [NVIDIA ForceWare 71.84 for Windows 98](https://www.nvidia.cn/Download/driverResults.aspx/12/1000/)
