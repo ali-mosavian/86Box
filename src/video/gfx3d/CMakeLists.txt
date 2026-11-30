@@ -40,7 +40,7 @@ endif()
 # the span compiler for the host, where there is one; elsewhere every row runs on the interpreter
 if(ARCH STREQUAL "x86_64")
     target_sources(gfx3d PRIVATE jit/gfx3d_jit_rules.c jit/gfx3d_jit_x86_64.c jit/gfx3d_jit_x86_64_color.c
-        jit/gfx3d_jit_x86_64_combine.c jit/gfx3d_jit_x86_64_texture.c)
+        jit/gfx3d_jit_x86_64_combine.c jit/gfx3d_jit_x86_64_soa.c jit/gfx3d_jit_x86_64_texture.c)
     target_compile_definitions(gfx3d PRIVATE GFX3D_JIT_X86_64)
 elseif(ARCH STREQUAL "arm64")
     target_sources(gfx3d PRIVATE jit/gfx3d_jit_rules.c jit/gfx3d_jit_arm64.c jit/gfx3d_jit_arm64_color.c

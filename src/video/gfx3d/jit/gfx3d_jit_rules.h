@@ -68,6 +68,11 @@ extern int gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
 extern int gfx3d_jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f);
 extern int gfx3d_jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
 
+/* Rows of the state are shaded four pixels at a time before the scalar loop takes the rest: untextured, without
+   fog or a colour unit, into buffers stored row by row, a depth of 16 or 24 bits; four depths of those convert in
+   one go. */
+extern int gfx3d_jit_soa(const gfx3d_state_t *st);
+
 /* The format's texels are palette indices. */
 extern int gfx3d_jit_indexed(gfx3d_format_t format);
 
