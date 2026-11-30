@@ -4316,6 +4316,20 @@ graphics_stage:
     cmp dword [fs:esi+0x400168], 0
     jne fail
     mov [fs:esi+0x400168], eax
+    ; Restore the vertex DMA binding through PGRAPH with PFIFO pulling stopped.
+    mov dword [fs:esi+0x3250], 0
+    mov dword [fs:esi+0x400720], 0
+    mov dword [fs:esi+0x400f4c], 0x34630000
+    mov dword [fs:esi+0x400764], 0x2c02018c | (PIO_CHANNEL << 20)
+    mov dword [fs:esi+0x400768], 0x1463
+    cmp dword [fs:esi+0x400f4c], 0x34630000
+    jne fail
+    mov dword [fs:esi+0x400720], 1
+    cmp dword [fs:esi+0x400f4c], 0x34631463
+    jne fail
+    test dword [fs:esi+0x400764], 1 << 26
+    jnz fail
+    mov dword [fs:esi+0x3250], 1
 %endif
     mov dword [fs:esi+0x824194], 0x1235
     mov dword [fs:esi+0x824198], 0x1235

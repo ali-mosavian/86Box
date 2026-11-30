@@ -493,8 +493,18 @@ emulator now uses the active registers for methods on the selected
 subchannel and loads the cache when the method switches subchannels.
 The array probe checks a DMA bind through the restored active object
 with an empty subchannel cache. The Fill Rate retest remains open.
+Both Win98 ForceWare 71.84 during Fill Rate and XP ForceWare 71.89
+during NFS III context restore write `2C16018Ch` to BAR0+`400764h`
+and the resolved vertex DMA instance to `400768h`. The driver clears
+the previous vertex DMA binding, writes `1` to `400720h`, then polls
+the low half of `400F4Ch` until the injected bind takes effect. The
+emulator services the pending PGRAPH method before PFIFO and clears
+its valid bit when the method completes. The array probe verifies
+that the graph executes the staged DMA bind with its FIFO enabled
+and the PFIFO puller stopped.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
+· [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
 A physical i440BX/RIVA TNT2 system running Win98 SE
 also reports a 3DMark2000 failure with ForceWare 71.84. Comparison
 against a physical GeForce2 GTS with these settings remains open.
