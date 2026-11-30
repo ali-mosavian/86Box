@@ -32,10 +32,9 @@
  *          setup does; and a destination the 3D engine does not draw
  *          draws nothing.
  *
- *          Not covered yet, so drawn by the Rage 128's lanes: lines, S3TC
- *          and the 24 bpp, 8:8 and RGB8 grey texel formats, chroma keys,
- *          stencil, the polygon stipple, table fog, 32-bit Z (depth in
- *          [31:8]), and color or Z buffers staged from AGP memory.
+ *          Not covered yet, so drawn by the Rage 128's lanes: lines,
+ *          chroma keys, the polygon stipple, table fog, and color or Z
+ *          buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -553,12 +552,10 @@ supported(const rage128_raster_state_t *rs)
     if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
         return 0;
 #endif
-    return !ds->need_ck                                  /* chroma keys */
-        && !ds->sten_on                                  /* stencil */
-        && !ds->stip_en                                  /* the polygon stipple */
-        && !(ds->fog_en && ds->fog_table_en)             /* table fog */
-        && !(ds->z_en && ds->zshift)                     /* 32-bit Z, depth in [31:8] */
-        && !rs->c_staged && !(ds->z_en && rs->z_staged); /* surfaces in AGP memory */
+    return !ds->need_ck                                                   /* chroma keys */
+        && !ds->stip_en                                                   /* the polygon stipple */
+        && !(ds->fog_en && ds->fog_table_en)                              /* table fog */
+        && !rs->c_staged && !((ds->z_en || ds->sten_on) && rs->z_staged); /* surfaces in AGP memory */
 }
 
 /* Texture stage st divides by its W: the primary under PRIM_TEX_CNTL_C's
@@ -594,12 +591,28 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     if (ds->aux_on)
         clip_rects_of(ds, st);
 
-    if (ds->z_en) {
-        st->depth_test   = 1;
-        st->depth_write  = ds->z_wr;
-        st->depth_func   = compare_of[ds->zfn & 7];
+    /* Z_STEN_CNTL_C's cell: 16 bits of depth, or 24 below the stencil
+       byte, or 24 in [31:8] above it; the stencil reads it with Z off */
+    if (ds->z_en || ds->sten_on) {
         st->depth_buffer = buffer_of(rs->t3d.z_offset & dev->vram_mask, ds->zrowpx * (uint32_t) ds->zbpp, ds->z_tiled);
         st->depth_bits   = (ds->zbpp == 2) ? 16 : 24;
+        st->depth_shift  = (unsigned int) ds->zshift;
+    }
+    if (ds->z_en) {
+        st->depth_test  = 1;
+        st->depth_write = ds->z_wr;
+        st->depth_func  = compare_of[ds->zfn & 7];
+    }
+    if (ds->sten_on) { /* STEN_REF_MSK_C and Z_STEN_CNTL_C; the operation codes are gfx3d's */
+        st->stencil_test       = 1;
+        st->stencil_shift      = (unsigned int) ds->sshift;
+        st->stencil_func       = compare_of[ds->sfn & 7];
+        st->stencil_ref        = (uint8_t) ds->sref;
+        st->stencil_mask       = (uint8_t) ds->svmask;
+        st->stencil_write_mask = (uint8_t) ds->swmask;
+        st->stencil_fail       = (gfx3d_stencil_op_t) (ds->sfail_op & 7);
+        st->stencil_depth_fail = (gfx3d_stencil_op_t) (ds->zfail_op & 7);
+        st->stencil_pass       = (gfx3d_stencil_op_t) (ds->zpass_op & 7);
     }
 
     st->textures = (ds->tex_en != 0) + (ds->sec_en != 0);
