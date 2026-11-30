@@ -339,8 +339,12 @@ RGB565 data, and the original pointer for both client buffers.
 The global surface flags are `00000102h` for client buffers and
 `00000002h` for a DirectDraw-owned buffer. A guest read watchpoint
 sees the driver's CPU copy read the DirectDraw-owned buffer at
-`B01B623Ah`. The client buffers reach the callback with valid
-data and yield the wrong result.
+`B01B623Ah`. A second trace at that copy shows the driver still
+reading the original DirectDraw allocation at `00510010h` after
+the callback supplies the application address `00404008h`. The
+old address now contains `003Ch` and `0041h`, which propagate to
+the destination. The application's buffer still contains `07E0h`.
+The input changes within the guest driver before the GPU samples it.
 The unmodified DX5 renderer still opens with missing menu artwork
 after the staged PGRAPH context and Z16 restore fixes.
 
