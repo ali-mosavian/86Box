@@ -24,11 +24,13 @@
  *
  *          The product is exact: a difference within +-255 by a factor
  *          up to 256 in 32-bit lanes. floor_div by 256 is an arithmetic
- *          shift; floor_div by 255 adds 512 * 255 to the numerator, which
- *          is then positive and below 2^18, divides it as a float, whose
- *          quotient lies 1/255 or more from the next integer unless it
- *          is one, truncates and takes 512 back. The clamp to 0-255 is
- *          the saturating narrowings.
+ *          shift; floor_div by 255 adds 512 * 255 to the numerator n,
+ *          which is then positive and below 2^18, and multiplies 2n + 1
+ *          as a float by 1 / 510: the quotient lies 1/510 or more from an
+ *          integer and the float error below 2^-12, so its truncation
+ *          less 512 is the floor. A c of 255 weighs by one under either
+ *          product, and is left out. The clamp to 0-255 is the saturating
+ *          narrowings.
  *
  *          Based on the ATI Rage 128's arm64 span JIT
  *          (src/include/86box/vid_ati_rage128_codegen_arm64.h),
@@ -150,6 +152,14 @@ zero(const gfx3d_operand_t *o)
     return (o->source == GFX3D_SOURCE_ZERO) && !o->complement;
 }
 
+/* The operand is 255, which weighs by one: floor_div((a - b) * 255 + 127, 255) and floor_div((a - b) * 256, 256) are
+   both a - b. */
+static int
+one(const gfx3d_operand_t *o)
+{
+    return (o->source == GFX3D_SOURCE_ZERO) && o->complement;
+}
+
 /* The unit is a stage whose factors flip at some levels. */
 static int
 flips(const gfx3d_unit_t *u, const a64jit_unit_values_t *v)
@@ -180,24 +190,42 @@ static void
 emit_combine(a64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const a64jit_unit_values_t *v,
              const gfx3d_combine_t *k)
 {
+    /* a source as it is, a word in the frame or a constant: taken whole */
+    if (!k->a.alpha && !k->a.complement && zero(&k->b) && one(&k->c) && !flips(u, v) && zero(&k->d) && !k->signed_add
+        && !k->scale && ((k->a.source == GFX3D_SOURCE_COLOR0) || (k->a.source == GFX3D_SOURCE_COLOR1) || (place_of(v, k->a.source) != V_NONE))) {
+        if (k->a.source == GFX3D_SOURCE_COLOR0)
+            a64_mov_imm(a, 1, c->color0);
+        else if (k->a.source == GFX3D_SOURCE_COLOR1)
+            a64_mov_imm(a, 1, c->color1);
+        else
+            a64_ldr(a, 32, 1, FRAME_AT(place_of(v, k->a.source)));
+        if (k->invert)
+            a64_mvn(a, 0, 1, 1);
+        return;
+    }
+
     emit_operand(a, c, v, &k->a, 0, 4);
     if (!zero(&k->b)) {
         emit_operand(a, c, v, &k->b, 0, 5);
         a64_vop(a, A64_V_SUB4S, 4, 4, 5);
     }
-    emit_operand(a, c, v, &k->c, flips(u, v), 6);
-
-    if (c->product == GFX3D_PRODUCT_SHIFT) {
+    if (one(&k->c) && !flips(u, v))
+        ;
+    else if (c->product == GFX3D_PRODUCT_SHIFT) {
+        emit_operand(a, c, v, &k->c, flips(u, v), 6);
         a64_ldr_v(a, 128, 7, FRAME_AT(C_ONE));
         a64_vop(a, A64_V_ADD4S, 6, 6, 7);
         a64_vop(a, A64_V_MUL4S, 4, 4, 6);
         a64_vshr(a, 1, 0, 4, 4, 8); /* floor_div by 256 */
     } else {
+        emit_operand(a, c, v, &k->c, flips(u, v), 6);
         a64_vop(a, A64_V_MUL4S, 4, 4, 6);
+        a64_vshl(a, 0, 4, 4, 1); /* 2n */
         a64_ldr_v(a, 128, 7, FRAME_AT(C_BIAS));
         a64_vop(a, A64_V_ADD4S, 4, 4, 7);
         a64_vop2(a, A64_V_SCVTF, 4, 4);
-        a64_vop(a, A64_V_FDIV, 4, 4, V_F255);
+        a64_ldr_v(a, 128, 7, FRAME_AT(C_RCP));
+        a64_vop(a, A64_V_FMUL, 4, 4, 7);
         a64_vop2(a, A64_V_FCVTZS, 4, 4);
         a64_ldr_v(a, 128, 7, FRAME_AT(C_512));
         a64_vop(a, A64_V_SUB4S, 4, 4, 7);
