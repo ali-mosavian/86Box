@@ -160,6 +160,23 @@ gfx3d_buffer_memory(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b)
     return b->memory ? b->memory : mem;
 }
 
+/* The memory a texture's level lies in: its own, or mem, the texture's. */
+static inline const gfx3d_memory_t *
+gfx3d_level_memory(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level)
+{
+    return ((level < GFX3D_MAX_LEVELS) && tex->level_memory[level]) ? tex->level_memory[level] : mem;
+}
+
+/* Whether a texture has a level in a memory of its own. */
+static inline int
+gfx3d_texture_split(const gfx3d_texture_t *tex)
+{
+    for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++)
+        if (tex->level_memory[l])
+            return 1;
+    return 0;
+}
+
 /* Whether any key of a texture compares its texels. */
 static inline int
 gfx3d_texture_keyed(const gfx3d_texture_t *tex)

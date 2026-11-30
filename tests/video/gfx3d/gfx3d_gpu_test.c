@@ -371,8 +371,8 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
 }
 
 /* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
-   one with its colour and depth in the same bytes, one keyed on the nearest texel, one to a buffer outside video
-   memory, and a line. */
+   one with its colour and depth in the same bytes, one keyed on the nearest texel, one sampling a level in a memory
+   of its own, one to a buffer outside video memory, and a line. */
 static void
 refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                               const gfx3d_state_t *refused, int line)
@@ -433,6 +433,13 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     refused                        = st;
     refused.texture[0].key_nearest = 1;
     refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused, 0);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    refused                            = st;
+    refused.texture[0].level_memory[0] = &texture_mem;
+    refused_draw_goes_to_software(backend, "refused split chain", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
