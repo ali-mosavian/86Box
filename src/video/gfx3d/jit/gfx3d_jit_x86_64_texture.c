@@ -406,8 +406,9 @@ emit_load(x64_t *a, unsigned int bytes)
         x64_load(a, bytes * 8, X64_RDX, at);
 }
 
-/* A texel the key discards: eax = 0; one it keeps: r9 = 0, as not every texel was keyed. The key compares the
-   index in edx of an indexed format, else eax's colour. Uses ecx and r10. */
+/* A texel the first key discards: eax = 0; one it keeps: r9 = 0, as not every texel was keyed. The key compares the
+   index in edx of an indexed format, else eax's colour, which is the one stored: gfx3d_jit_covered leaves opaque
+   keyed textures to the interpreter. Uses ecx and r10. */
 static void
 emit_key(x64_t *a, const gfx3d_texture_t *tex)
 {
@@ -418,11 +419,9 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
     x64_mov_rr(a, 0, X64_R10, X64_RAX);
     if (gfx3d_jit_indexed(tex->format))
         x64_mov_rr(a, 0, X64_RAX, X64_RDX);
-    else
-        x64_alu_ri(a, X64_AND, 0, X64_RAX, 0xffffff);
-    x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) tex->key_mask);
-    x64_mov_ri32(a, X64_RCX, tex->key & tex->key_mask);
-    fails = x64jit_compare_fail(a, tex->key_func, &kept);
+    x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) tex->key[0].mask);
+    x64_mov_ri32(a, X64_RCX, tex->key[0].key & tex->key[0].mask);
+    fails = x64jit_compare_fail(a, tex->key[0].func, &kept);
     x64_mov_ri32(a, X64_R10, 0);
     if (fails) {
         done = x64_jmp(a);
@@ -558,7 +557,7 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) mask);
     if ((decode != GFX3D_JIT_DECODE_TABLE) && tex->opaque)
         x64_alu_ri(a, X64_OR, 0, X64_RAX, (int32_t) 0xff000000u);
-    if (tex->key_func != GFX3D_CMP_NEVER)
+    if (gfx3d_texture_keyed(tex))
         emit_key(a, tex);
     if (!borders)
         return;
@@ -566,7 +565,7 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     for (int k = 0; k < borders; k++)
         x64_patch(a, border[k], a->pos);
     x64_mov_ri32(a, X64_RAX, tex->border_color);
-    if (tex->key_func != GFX3D_CMP_NEVER)
+    if (gfx3d_texture_keyed(tex))
         x64_mov_ri32(a, X64_R9, 0); /* a texel the key keeps */
     x64_patch(a, done, a->pos);
 }
@@ -873,7 +872,7 @@ size_t
 x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_stage_tables_t *tables, size_t *skips)
 {
     const gfx3d_texture_t *tex  = &st->texture[i];
-    const int              keys = tex->key_func != GFX3D_CMP_NEVER;
+    const int              keys = gfx3d_texture_keyed(tex);
     gfx3d_texture_plan_t   plan;
     size_t                 n = 0;
     size_t                 magnified;

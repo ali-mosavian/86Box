@@ -368,43 +368,63 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
     }
 }
 
-/* A draw no device runs, its colour and depth in the same bytes, hands the renderer over to software for good, what
-   was drawn before it in video memory. */
+/* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
+   one with its colour and depth in the same bytes, and one keyed on the nearest texel. */
 static void
-test_refused_draw_goes_to_software(gfx3d_backend_t backend)
+refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
+                              const gfx3d_state_t *refused)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
-    gfx3d_state_t     st;
-    gfx3d_state_t     overlap;
     int               diff;
 
-    reset_memory();
-    target(&st, GFX3D_FMT_RGB565);
-    overlap                     = st;
-    overlap.depth_test          = 1;
-    overlap.depth_write         = 1;
-    overlap.depth_func          = GFX3D_CMP_ALWAYS;
-    overlap.depth_buffer.offset = st.color_buffer.offset;
     for (int i = 0; i < 2; i++) {
         const gfx3d_vertex_t a = random_vertex();
         const gfx3d_vertex_t b = random_vertex();
         const gfx3d_vertex_t c = random_vertex();
-        gfx3d_state_t       *s = i ? &overlap : &st;
+        const gfx3d_state_t *s = i ? refused : st;
 
         gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
         gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
     }
     gfx3d_synchronize(gpu);
     if (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_SOFTWARE) {
-        fprintf(stderr, "refused draw: still drawing with %s\n", gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        fprintf(stderr, "%s: still drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
         failures++;
     }
-    diff = differences(&st, 1);
+    diff = differences(st, 1);
     if (diff > OUTLIERS) {
-        fprintf(stderr, "refused draw: %d pixels differ\n", diff);
+        fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
     gfx3d_renderer_close(gpu);
+}
+
+static void
+test_refused_draws_go_to_software(gfx3d_backend_t backend)
+{
+    gfx3d_state_t st;
+    gfx3d_state_t refused;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                     = st;
+    refused.depth_test          = 1;
+    refused.depth_write         = 1;
+    refused.depth_func          = GFX3D_CMP_ALWAYS;
+    refused.depth_buffer.offset = st.color_buffer.offset;
+    refused_draw_goes_to_software(backend, "refused overlap", &st, &refused);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].key[0].func      = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key       = 0x40;
+    st.texture[0].key[0].mask      = 0xc0;
+    refused                        = st;
+    refused.texture[0].key_nearest = 1;
+    refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused);
 }
 
 int
@@ -584,9 +604,9 @@ main(int argc, char **argv)
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
         st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
         st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
-        st.texture[0].key_func   = GFX3D_CMP_EQUAL;
-        st.texture[0].key        = 0x40;
-        st.texture[0].key_mask   = 0xc0;
+        st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
+        st.texture[0].key[0].key  = 0x40;
+        st.texture[0].key[0].mask = 0xc0;
         check(gpu, "texture key", &st, NULL, 1);
 
         reset_memory();
@@ -733,10 +753,26 @@ main(int argc, char **argv)
         other                   = st;
         other.texture[0].format = GFX3D_FMT_DXT5;
         check(gpu, "texture blocks", &st, &other, 1);
+
+        /* both keys, the second keying other texels in every other draw */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        st.texture[0].mag_filter    = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter    = GFX3D_FILTER_LINEAR;
+        st.texture[0].key[0].func   = GFX3D_CMP_EQUAL;
+        st.texture[0].key[0].key    = 0x40;
+        st.texture[0].key[0].mask   = 0xc0;
+        st.texture[0].key[1].func   = GFX3D_CMP_EQUAL;
+        st.texture[0].key[1].key    = 0x800000;
+        st.texture[0].key[1].mask   = 0xc00000;
+        other                       = st;
+        other.texture[0].key[1].key = 0x400000;
+        check(gpu, "texture keys", &st, &other, 1);
     }
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);
-    test_refused_draw_goes_to_software(backend);
+    test_refused_draws_go_to_software(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

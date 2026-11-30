@@ -946,9 +946,9 @@ random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint
     tex->lod_bias      = (next_random(seed) & 1) ? 0.0f : ((float) (next_random(seed) % 40) / 10.0f - 2.0f);
     tex->weight_bits   = (next_random(seed) & 1) ? 0 : (1 + next_random(seed) % 8);
     tex->signed_chroma = next_random(seed) & 1;
-    tex->key_func      = (next_random(seed) % 3) ? GFX3D_CMP_NEVER : (gfx3d_compare_t) (next_random(seed) % 8);
-    tex->key           = (next_random(seed) & 1) ? (next_random(seed) % 16) : (next_random(seed) * 2654435761u);
-    tex->key_mask      = (next_random(seed) & 1) ? 0xffffffff : (next_random(seed) * 40503u);
+    tex->key[0].func   = (next_random(seed) % 3) ? GFX3D_CMP_NEVER : (gfx3d_compare_t) (next_random(seed) % 8);
+    tex->key[0].key    = (next_random(seed) & 1) ? (next_random(seed) % 16) : (next_random(seed) * 2654435761u);
+    tex->key[0].mask   = (next_random(seed) & 1) ? 0xffffffff : (next_random(seed) * 40503u);
     return tex->memory ? offset : at;
 }
 
@@ -1189,8 +1189,8 @@ test_jit_texture_formats(void)
                     if (variant == 3) {
                         tex->palette     = NULL;
                         tex->zero_extend = 1;
-                        tex->key_func    = ((format == GFX3D_FMT_CI4) || (format == GFX3D_FMT_CI8)) ? GFX3D_CMP_LESS : GFX3D_CMP_EQUAL;
-                        tex->key         = (tex->key_func == GFX3D_CMP_LESS) ? 8 : gfx3d_fetch_texel(&compiled_mem, tex, 0, 3, 3, NULL);
+                        tex->key[0].func = ((format == GFX3D_FMT_CI4) || (format == GFX3D_FMT_CI8)) ? GFX3D_CMP_LESS : GFX3D_CMP_EQUAL;
+                        tex->key[0].key  = (tex->key[0].func == GFX3D_CMP_LESS) ? 8 : gfx3d_fetch_texel(&compiled_mem, tex, 0, 3, 3, NULL);
                     }
                     if (variant == 4) { /* in tiles of 4 bytes by 2 rows: the 4-bit texels' rows hold one */
                         tex->tiled_levels     = 1;
@@ -1204,6 +1204,50 @@ test_jit_texture_formats(void)
                         failures++;
                     }
                 }
+    gfx3d_jit_close(jit);
+}
+
+/* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
+   compile: the second key, a key on an opaque texture's stored alpha, and a key on the nearest texel. Each keys
+   the ARGB1555 texels whose alpha is 0. */
+static void
+test_jit_texel_keys(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0, 0xffffffff);
+    v[1] = vertex(48, 0, 0, 0xffffffff);
+    v[2] = vertex(0, 48, 0, 0xffffffff);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
+    }
+    for (int variant = 0; variant < 3; variant++) {
+        gfx3d_state_t      st;
+        gfx3d_texture_t   *tex = &st.texture[0];
+        gfx3d_texel_key_t *key = &tex->key[(variant == 0) ? 1 : 0];
+
+        compiled_texture_state(&st);
+        tex->format      = GFX3D_FMT_ARGB1555;
+        tex->mag_filter  = (variant == 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+        tex->min_filter  = tex->mag_filter;
+        tex->opaque      = variant == 1;
+        tex->key_nearest = variant == 2;
+        key->func        = GFX3D_CMP_EQUAL;
+        key->key         = 0;
+        key->mask        = 0xff000000;
+        if (compiled_draw_matches(jit, &st, v) == 0) {
+            fprintf(stderr, "compiled keys differ: variant %d\n", variant);
+            failures++;
+        }
+    }
     gfx3d_jit_close(jit);
 }
 
@@ -2259,9 +2303,102 @@ test_texture_border(void)
     CHECK(gfx3d_sample_texture(&mem, &tex, 1.6f, 7.0f, 0.0f, NULL) == border);
 
     /* a key that discards every texel keeps the border */
-    tex.key_func = GFX3D_CMP_ALWAYS;
+    tex.key[0].func = GFX3D_CMP_ALWAYS;
     CHECK((gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.0f, &keyed) == 0) && keyed);
     CHECK((gfx3d_sample_texture(&mem, &tex, 1.6f, 0.6f, 0.0f, &keyed) == border) && !keyed);
+}
+
+/* The keys compare a texel as it is stored, alpha included and before opaque, and either key matches it. Under
+   key_nearest they compare the texel the nearest filter reads in the first level sampled, the border colour
+   included: a match discards the pixel, and the filter reads every texel as it is. */
+static void
+test_texel_keys(void)
+{
+    const uint32_t  border = 0x80402010;
+    gfx3d_texture_t tex;
+    int             keyed;
+    uint32_t        kept;
+
+    /* ARGB1555: texel (1, 1) red with an alpha of 0, every other one red with an alpha of 1 */
+    small_texture(&tex, 64);
+    tex.format = GFX3D_FMT_ARGB1555;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + 64 + 2 * i, 2, (i == 5) ? 0x7c00 : 0xfc00);
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0x00ff0000;
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0xffff0000) && !keyed);
+    tex.opaque = 1;
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0xffff0000) && !keyed);
+    tex.opaque = 0;
+
+    /* the second key, alone and with the first */
+    tex.key[0].func = GFX3D_CMP_NEVER;
+    tex.key[1].func = GFX3D_CMP_EQUAL;
+    tex.key[1].key  = 0xffff0000;
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0) && keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0x00ff0000) && !keyed);
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 0, 1, &keyed) == 0) && keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == 0) && keyed);
+
+    /* ARGB8888, bilinear, keyed on texel (1, 1) under key_nearest: a texel fetch is never keyed */
+    small_texture(&tex, 128);
+    tex.format     = GFX3D_FMT_ARGB8888;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + 128 + 4 * i, 4, 0xff000000u | (uint32_t) (i * 0x0f0f0f));
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0xff000000u | 5 * 0x0f0f0f;
+    tex.key_nearest = 1;
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == tex.key[0].key) && !keyed);
+
+    /* nearest (1, 1): discarded, though three of the texels the filter reads do not match */
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(keyed);
+
+    /* nearest (0, 1): kept, and texel (1, 1) filtered as it is */
+    kept = gfx3d_sample_texture(&mem, &tex, 0.8f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+    tex.key[0].func = GFX3D_CMP_NEVER;
+    CHECK(kept == gfx3d_sample_texture(&mem, &tex, 0.8f / 4, 1.7f / 4, 0.0f, NULL));
+
+    /* the border colour, by the second key */
+    tex.wrap_s       = GFX3D_WRAP_BORDER;
+    tex.border_color = border;
+    tex.key[1].func  = GFX3D_CMP_EQUAL;
+    tex.key[1].key   = border;
+    gfx3d_sample_texture(&mem, &tex, -0.1f, 0.5f, 0.0f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.1f, 0.5f, 0.0f, &keyed);
+    CHECK(!keyed);
+    tex.wrap_s      = GFX3D_WRAP_REPEAT;
+    tex.key[1].func = GFX3D_CMP_NEVER;
+
+    /* with a 2x2 level 1, at (0.6, 0.6): texel (2, 2) of level 0 and (1, 1) of level 1 are nearest */
+    tex.levels          = 2;
+    tex.level_offset[1] = 192;
+    for (int i = 0; i < 4; i++)
+        gfx3d_store_le(vram + 192 + 4 * i, 4, 0xff100000u | (uint32_t) i);
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+
+    /* trilinear: level 0, the first sampled, alone */
+    tex.mip_filter = GFX3D_MIP_LINEAR;
+    tex.key[0].key = 0xff000000u | 10 * 0x0f0f0f;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.5f, &keyed);
+    CHECK(keyed);
+    tex.key[0].key = 0xff100003u;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.5f, &keyed);
+    CHECK(!keyed);
+
+    /* nearest mipmap: the level sampled */
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.7f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
+    CHECK(!keyed);
 }
 
 /* A plan takes the magnification filter and the base level at or below the base level of detail, the minification
@@ -2521,6 +2658,7 @@ main(void)
     test_jit_tiled_levels_inline();
 #endif
     test_jit_texture_formats();
+    test_jit_texel_keys();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
     test_jit_depth_shift();
@@ -2539,6 +2677,7 @@ main(void)
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
+    test_texel_keys();
     test_texture_formats_more();
     test_texture_blocks();
     test_texture_tiled_levels();

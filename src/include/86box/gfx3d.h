@@ -297,6 +297,15 @@ typedef struct gfx3d_clip_rect_t {
     int exclude;
 } gfx3d_clip_rect_t;
 
+#define GFX3D_TEXEL_KEYS 2
+
+/* A texel key: a texel matches when func(value & mask, key & mask) holds. */
+typedef struct gfx3d_texel_key_t {
+    gfx3d_compare_t func;
+    uint32_t        key;
+    uint32_t        mask;
+} gfx3d_texel_key_t;
+
 typedef struct gfx3d_texture_t {
     gfx3d_format_t       format;
     unsigned int         log2_width;
@@ -319,7 +328,7 @@ typedef struct gfx3d_texture_t {
     uint8_t            index_base;
     gfx3d_wrap_t       wrap_s;
     gfx3d_wrap_t       wrap_t;
-    uint32_t           border_color; /* ARGB8888, never keyed */
+    uint32_t           border_color; /* ARGB8888, keyed only under key_nearest */
     gfx3d_filter_t     mag_filter;
     gfx3d_filter_t     min_filter;
     gfx3d_mip_filter_t mip_filter;
@@ -334,11 +343,13 @@ typedef struct gfx3d_texture_t {
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */
     int                opaque;        /* a texel read from memory has an alpha of FFh; the border keeps its own */
-    /* a texel is discarded when key_func(value & key_mask, key & key_mask) holds; value is the palette index of
-       CI4 and CI8 texels, else their RGB888 */
-    gfx3d_compare_t       key_func;
-    uint32_t              key;
-    uint32_t              key_mask;
+    /* a texel matches the keys when any of them holds for its value: the palette index of CI4 and CI8 texels, else
+       their ARGB8888 as stored, before opaque. A texel the filter reads that matches reads as 0, and the pixel is
+       discarded when every one does. Under key_nearest the keys compare only the texel the nearest filter reads in
+       the first level sampled, the border colour included: a match discards the pixel, and the filter reads every
+       texel as it is. */
+    gfx3d_texel_key_t     key[GFX3D_TEXEL_KEYS];
+    int                   key_nearest;
     const gfx3d_memory_t *memory;    /* texel memory; NULL: the memory drawn to */
     uint64_t              memory_id; /* identity of the texels in external memory, for a backend that keeps copies */
 } gfx3d_texture_t;
@@ -561,7 +572,7 @@ extern uint32_t gfx3d_unpack_color(gfx3d_format_t format, uint32_t pixel, const 
 extern int gfx3d_compare(gfx3d_compare_t func, uint32_t value, uint32_t reference);
 
 /* Texel of the level as ARGB8888, with wrapping applied; keyed, when not NULL, is set when the texel matched
-   the colour key, which makes the result 0. */
+   the keys, which makes the result 0; never under key_nearest. */
 extern uint32_t gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, unsigned int level,
                                   int u, int v, int *keyed);
 
