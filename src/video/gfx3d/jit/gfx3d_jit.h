@@ -13,8 +13,14 @@
  *          interpreter for that row. A compiler writes the code; each
  *          host that has one supplies gfx3d_jit_host_compile.
  *
- * Authors: Ali Mosavian
+ *          Based on the ATI Rage 128's span JIT
+ *          (src/video/rage128/vid_ati_rage128_jit.c),
+ *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
+ * Authors: skiretic,
+ *          Ali Mosavian
+ *
+ *          Copyright 2026 skiretic.
  *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_GFX3D_JIT_H

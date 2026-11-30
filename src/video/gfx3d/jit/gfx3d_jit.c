@@ -22,8 +22,14 @@
  *          (1). arm64 also needs the instruction cache flushed over new
  *          code; x86-64 keeps it coherent.
  *
- * Authors: Ali Mosavian
+ *          Based on the ATI Rage 128's span JIT driver
+ *          (src/video/rage128/vid_ati_rage128_jit.c),
+ *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
+ * Authors: skiretic,
+ *          Ali Mosavian
+ *
+ *          Copyright 2026 skiretic.
  *          Copyright 2026 Ali Mosavian.
  */
 #include <stdarg.h>
