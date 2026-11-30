@@ -154,11 +154,13 @@ exercise three API interfaces through that installed runtime.
 | Guest and driver | Installed DirectX | Evidence in this pass |
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, Quake score, NFS III race, 3DMark Helicopter |
-| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III also rendered the map and demo frames. Its gameplay trace records indexed submission. The DxDiag rendering tests and final benchmark results are pending. |
-| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. |
-| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports DirectDraw, Direct3D and AGP Texture Acceleration enabled on NV15. |
+| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III also rendered the map and demo frames. Its gameplay trace records indexed submission. DxDiag rendered the hardware Direct3D 7 cube. The later hardware interfaces and final benchmark results are pending. |
+| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful and the software Direct3D cube rendered. |
+| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 cube rendered. The full Direct3D verdict is pending. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
-| Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, NVIDIA OpenGL ICD and demo frames, NFS III game setup |
+| Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, OpenGL ICD and demo frames via `forceSW`, Hometown gameplay |
+| Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. |
+| Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. Quake III reached pixel format selection. |
 | Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
 
 The Windows 98 ForceWare package used for the second-driver run is
@@ -169,6 +171,20 @@ and DirectX 9.0c on XP SP2. Record the June 2010 side-by-side libraries
 separately from the OS runtime version.
 [Microsoft's XP runtime versions](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2005/ms05-050)
 · [Microsoft's June 2010 redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
+
+On the XP Pentium II fixture the full June 2010 redistributable logged an
+illegal instruction (`0xc000001d`) during XACT registration. A graphics-only
+run with the original Microsoft setup engine and the June 2010 x86 D3DX9
+and D3DCompiler CABs installed both graphics libraries successfully.
+The guest reported DirectX 9.0c (`4.09.0000.0904`) afterwards.
+
+An independent windowed WGL probe on ForceWare 71.89 requested a
+double-buffered RGBA pixel format at 16 and 32 bpp, with and without a
+stencil buffer. All four contexts named NVIDIA's `forceSW` renderer.
+None reported the Windows generic pixel-format flag. The corresponding
+trace contains the driver's channel-30 notification and NOP commands
+and no Celsius triangle submission from the probe. Quake's application
+options and requested pixel depth alone did not change that ICD behavior.
 
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
