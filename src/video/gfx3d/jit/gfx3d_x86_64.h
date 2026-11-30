@@ -691,6 +691,7 @@ x64_movd_load(x64_t *a, int xmm, x64_mem_t m)
 #define X64_PMULHUW    0xe4
 #define X64_PMINSW     0xea
 #define X64_POR        0xeb
+#define X64_PMAXSW     0xee
 #define X64_PXOR       0xef
 #define X64_PSUBW      0xf9
 #define X64_PADDW      0xfd

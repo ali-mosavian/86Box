@@ -563,7 +563,7 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         a64jit_unpack(a, &layout, 2);
     }
     if (st->blend)
-        a64jit_blend(a, st->blend_src, st->blend_dst);
+        a64jit_blend(a, st);
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         a64jit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {

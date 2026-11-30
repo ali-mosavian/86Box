@@ -73,6 +73,16 @@ typedef enum gfx3d_blend_t {
     GFX3D_BLEND_SRC_ALPHA_SATURATE
 } gfx3d_blend_t;
 
+/* How a blend puts the source weighed by blend_src and the destination weighed by blend_dst together, each channel
+   clamped to 0-255; min and max take the source and the destination unweighed. */
+typedef enum gfx3d_blend_op_t {
+    GFX3D_BLEND_OP_ADD,
+    GFX3D_BLEND_OP_SUBTRACT,         /* source - destination */
+    GFX3D_BLEND_OP_REVERSE_SUBTRACT, /* destination - source */
+    GFX3D_BLEND_OP_MIN,
+    GFX3D_BLEND_OP_MAX
+} gfx3d_blend_op_t;
+
 /* What a pixel writes to the destination's alpha. */
 typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_RESULT, /* the pixel's own alpha, blended when blending */
@@ -352,6 +362,7 @@ typedef struct gfx3d_state_t {
     int                blend;
     gfx3d_blend_t      blend_src;
     gfx3d_blend_t      blend_dst;
+    gfx3d_blend_op_t   blend_op;
     gfx3d_dest_alpha_t dest_alpha;
 
     int dither;

@@ -112,6 +112,20 @@ compare_op(unsigned int func)
     return (func < (sizeof(ops) / sizeof(ops[0]))) ? ops[func] : SDL_GPU_COMPAREOP_ALWAYS;
 }
 
+static SDL_GPUBlendOp
+blend_op(unsigned int op)
+{
+    static const SDL_GPUBlendOp ops[] = {
+        [GFX3D_BLEND_OP_ADD]              = SDL_GPU_BLENDOP_ADD,
+        [GFX3D_BLEND_OP_SUBTRACT]         = SDL_GPU_BLENDOP_SUBTRACT,
+        [GFX3D_BLEND_OP_REVERSE_SUBTRACT] = SDL_GPU_BLENDOP_REVERSE_SUBTRACT,
+        [GFX3D_BLEND_OP_MIN]              = SDL_GPU_BLENDOP_MIN,
+        [GFX3D_BLEND_OP_MAX]              = SDL_GPU_BLENDOP_MAX
+    };
+
+    return ops[op];
+}
+
 static SDL_GPUBlendFactor
 blend_factor(unsigned int f)
 {
@@ -202,10 +216,10 @@ draw_pipeline(sdl_gpu_t *s, const gfx3d_pipeline_t *key, int has_depth)
     colors[0].blend_state.enable_blend            = key->blend;
     colors[0].blend_state.src_color_blendfactor   = blend_factor(key->src_color);
     colors[0].blend_state.dst_color_blendfactor   = blend_factor(key->dst_color);
-    colors[0].blend_state.color_blend_op          = SDL_GPU_BLENDOP_ADD;
+    colors[0].blend_state.color_blend_op          = blend_op(key->color_op);
     colors[0].blend_state.src_alpha_blendfactor   = blend_factor(key->src_alpha);
     colors[0].blend_state.dst_alpha_blendfactor   = blend_factor(key->dst_alpha);
-    colors[0].blend_state.alpha_blend_op          = SDL_GPU_BLENDOP_ADD;
+    colors[0].blend_state.alpha_blend_op          = blend_op(key->alpha_op);
     colors[0].blend_state.color_write_mask        = components(key->color_mask);
     colors[0].blend_state.enable_color_write_mask = true;
     colors[1].format                              = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;

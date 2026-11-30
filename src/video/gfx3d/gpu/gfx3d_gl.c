@@ -40,6 +40,7 @@
     X(void, BindTexture, (GLenum target, GLuint texture)) \
     X(void, BindVertexArray, (GLuint array)) \
     X(void, BlendEquationi, (GLuint buf, GLenum mode)) \
+    X(void, BlendEquationSeparatei, (GLuint buf, GLenum mode_rgb, GLenum mode_alpha)) \
     X(void, BlendFuncSeparatei, (GLuint buf, GLenum src_rgb, GLenum dst_rgb, GLenum src_alpha, GLenum dst_alpha)) \
     X(void, BufferData, (GLenum target, GLsizeiptr size, const void *data, GLenum usage)) \
     X(void, ClearBufferfv, (GLenum buffer, GLint drawbuffer, const GLfloat *value)) \
@@ -309,6 +310,20 @@ compare_func(unsigned int func)
 }
 
 static GLenum
+blend_equation(unsigned int op)
+{
+    static const GLenum equations[] = {
+        [GFX3D_BLEND_OP_ADD]              = GL_FUNC_ADD,
+        [GFX3D_BLEND_OP_SUBTRACT]         = GL_FUNC_SUBTRACT,
+        [GFX3D_BLEND_OP_REVERSE_SUBTRACT] = GL_FUNC_REVERSE_SUBTRACT,
+        [GFX3D_BLEND_OP_MIN]              = GL_MIN,
+        [GFX3D_BLEND_OP_MAX]              = GL_MAX
+    };
+
+    return equations[op];
+}
+
+static GLenum
 blend_factor(unsigned int f)
 {
     static const GLenum factors[] = {
@@ -354,6 +369,7 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
     if (p->blend) {
         g->gl.Enablei(GL_BLEND, 0);
         g->gl.BlendFuncSeparatei(0, blend_factor(p->src_color), blend_factor(p->dst_color), blend_factor(p->src_alpha), blend_factor(p->dst_alpha));
+        g->gl.BlendEquationSeparatei(0, blend_equation(p->color_op), blend_equation(p->alpha_op));
     } else
         g->gl.Disablei(GL_BLEND, 0);
     g->gl.Disablei(GL_BLEND, 1);

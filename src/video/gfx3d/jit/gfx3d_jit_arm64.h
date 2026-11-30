@@ -123,7 +123,7 @@ extern void a64jit_specular_adds(a64_t *a, int p1);
 extern void a64jit_add_specular(a64_t *a);
 extern void a64jit_unpack(a64_t *a, const gfx3d_jit_layout_t *l, int dst);
 extern void a64jit_pack(a64_t *a, const gfx3d_jit_layout_t *l);
-extern void a64jit_blend(a64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst);
+extern void a64jit_blend(a64_t *a, const gfx3d_state_t *st);
 extern void a64jit_dest_alpha(a64_t *a, gfx3d_dest_alpha_t mode);
 extern void a64jit_add_steps(a64_t *a, int adds);
 extern void a64jit_masked_store(a64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);

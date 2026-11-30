@@ -215,20 +215,32 @@ emit_mul8(a64_t *a, int x, int c)
     a64_vshr(a, 0, 0, x, x, 23);
 }
 
-/* w0 = blend of the source w0 and the destination w2, as blend: each channel min(mul8(src, f_src) + mul8(dst,
-   f_dst), 255). Uses w5 and v4-v7, v22 and v23. */
+/* w0 = blend of the source w0 and the destination w2, as blend: each channel mul8(src, f_src) and mul8(dst, f_dst)
+   put together by the operation, or the lesser or greater of src and dst, clamped to 0-255 by the signed
+   narrowings. Uses w5 and v4-v7, v22 and v23. */
 void
-a64jit_blend(a64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
+a64jit_blend(a64_t *a, const gfx3d_state_t *st)
 {
     a64_fmov_from_w(a, 4, 0);
     a64_vop2(a, A64_V_UXTL8, 4, 4);
     a64_fmov_from_w(a, 5, 2);
     a64_vop2(a, A64_V_UXTL8, 5, 5);
-    emit_factor(a, fsrc, 6, 22);
+    if ((st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX)) {
+        a64_vop(a, (st->blend_op == GFX3D_BLEND_OP_MIN) ? A64_V_UMIN8H : A64_V_UMAX8H, 4, 4, 5);
+        a64_vop2(a, A64_V_UQXTN, 4, 4);
+        a64_umov(a, 0, 4, 0);
+        return;
+    }
+    emit_factor(a, st->blend_src, 6, 22);
     emit_mul8(a, 6, 4);
-    emit_factor(a, fdst, 7, 23);
+    emit_factor(a, st->blend_dst, 7, 23);
     emit_mul8(a, 7, 5);
-    a64_vop(a, A64_V_ADD4S, 6, 6, 7);
+    if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
+        a64_vop(a, A64_V_SUB4S, 6, 6, 7);
+    else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT)
+        a64_vop(a, A64_V_SUB4S, 6, 7, 6);
+    else
+        a64_vop(a, A64_V_ADD4S, 6, 6, 7);
     a64_vop2(a, A64_V_SQXTN, 6, 6);
     a64_vop2(a, A64_V_SQXTUN, 6, 6);
     a64_umov(a, 0, 6, 0);

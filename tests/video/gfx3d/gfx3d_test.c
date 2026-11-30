@@ -1257,8 +1257,42 @@ test_jit_combine_operands(void)
     gfx3d_jit_close(jit);
 }
 
-/* The host's compiler blends four pixels at a time as the interpreter blends each: every pair of blend factors and
-   every destination alpha, into every target format, over a destination of all colours and alphas, from a Gouraud
+/* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
+   difference below 0 taken as 0, and the unweighed lesser and greater of the two. */
+static void
+test_blend_ops(void)
+{
+    static const struct {
+        gfx3d_blend_op_t op;
+        uint32_t         want;
+    } ops[] = {
+        { GFX3D_BLEND_OP_ADD,              0xa0c080bf }, /* the source by 0x80, the destination by 0x7f: a 0x40 + 0x60 */
+        { GFX3D_BLEND_OP_SUBTRACT,         0x00400000 }, /* r 0x80 - 0x40, the rest below 0 */
+        { GFX3D_BLEND_OP_REVERSE_SUBTRACT, 0x2000403f }, /* b 0x7f - 0x40 */
+        { GFX3D_BLEND_OP_MIN,              0x80804080 }, /* the source 0x80ff4080 and the destination 0xc080c0ff */
+        { GFX3D_BLEND_OP_MAX,              0xc0ffc0ff }
+    };
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(8, 0, 0, 0x80ff4080), vertex(0, 8, 0, 0x80ff4080) };
+
+    for (size_t i = 0; i < (sizeof(ops) / sizeof(ops[0])); i++) {
+        state_rgb565(&st);
+        st.color_format       = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch = WIDTH * 4;
+        st.gouraud            = 0;
+        st.blend              = 1;
+        st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+        st.blend_op           = ops[i].op;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_store_le(vram + (1 * WIDTH + 1) * 4, 4, 0xc080c0ff);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == ops[i].want);
+    }
+}
+
+/* The host's compiler blends four pixels at a time as the interpreter blends each: every pair of blend factors, each
+   blend operation and every destination alpha, into every target format, over a destination of all colours and alphas, from a Gouraud
    triangle whose colours and alphas vary along its rows. */
 static void
 test_jit_blends(void)
@@ -1293,10 +1327,11 @@ test_jit_blends(void)
                 st.blend_src          = (gfx3d_blend_t) fsrc;
                 st.blend_dst          = (gfx3d_blend_t) fdst;
                 st.dest_alpha         = (gfx3d_dest_alpha_t) dest;
+                st.blend_op           = (gfx3d_blend_op_t) ((fsrc + 2 * fdst) % 5);
                 st.dither             = fsrc & 1;
                 if (compiled_draw_matches(jit, &st, v) != 1) {
-                    fprintf(stderr, "compiled blend differs: format %d factors %d %d dest alpha %d\n", formats[f], fsrc,
-                            fdst, dest);
+                    fprintf(stderr, "compiled blend differs: format %d factors %d %d op %d dest alpha %d\n", formats[f],
+                            fsrc, fdst, st.blend_op, dest);
                     failures++;
                 }
             }
@@ -2180,6 +2215,7 @@ main(void)
     test_presets_match_texture_functions();
     test_fog_preset();
     test_combine_units();
+    test_blend_ops();
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();

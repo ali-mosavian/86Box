@@ -35,11 +35,11 @@ typedef struct gfx3d_rect_t {
     int left, top, right, bottom; /* right and bottom exclusive */
 } gfx3d_rect_t;
 
-/* Fixed-function state of a draw: a gfx3d_compare_t, gfx3d_blend_t factors, and write masks of bit 0 to 3 for red,
-   green, blue and alpha. */
+/* Fixed-function state of a draw: a gfx3d_compare_t, gfx3d_blend_t factors, gfx3d_blend_op_t operations, and write
+   masks of bit 0 to 3 for red, green, blue and alpha. */
 typedef struct gfx3d_pipeline_t {
     uint8_t depth_test, depth_func, depth_write;
-    uint8_t blend, src_color, dst_color, src_alpha, dst_alpha;
+    uint8_t blend, src_color, dst_color, src_alpha, dst_alpha, color_op, alpha_op;
     uint8_t color_mask, written_mask;
 } gfx3d_pipeline_t;
 

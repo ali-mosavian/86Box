@@ -164,10 +164,11 @@ typedef struct draw_t {
     float    y_dir;
 } draw_t;
 
-/* How the GPU writes the destination's alpha: the alpha blend factors and the shader's alpha. */
+/* How the GPU writes the destination's alpha: the alpha blend factors and operation, and the shader's alpha. */
 typedef struct alpha_write_t {
-    gfx3d_blend_t src, dst;
-    int           shader;
+    gfx3d_blend_t    src, dst;
+    gfx3d_blend_op_t op;
+    int              shader;
 } alpha_write_t;
 
 /* An image that decoded textures share. */
@@ -375,12 +376,14 @@ alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
 
     w->src    = GFX3D_BLEND_ONE;
     w->dst    = GFX3D_BLEND_ZERO;
+    w->op     = GFX3D_BLEND_OP_ADD;
     w->shader = SH_ALPHA_OUT_KEEP;
     switch (st->dest_alpha) {
         case GFX3D_DEST_ALPHA_RESULT:
             if (st->blend) {
                 w->src = st->blend_src;
                 w->dst = st->blend_dst;
+                w->op  = st->blend_op;
             }
             return 1;
         case GFX3D_DEST_ALPHA_ZERO:
@@ -1184,8 +1187,10 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
     key.blend     = (uint8_t) (st->blend || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
     key.src_color = (uint8_t) (st->blend ? st->blend_src : GFX3D_BLEND_ONE);
     key.dst_color = (uint8_t) (st->blend ? st->blend_dst : GFX3D_BLEND_ZERO);
+    key.color_op  = (uint8_t) (st->blend ? st->blend_op : GFX3D_BLEND_OP_ADD);
     key.src_alpha = (uint8_t) alpha.src;
     key.dst_alpha = (uint8_t) alpha.dst;
+    key.alpha_op  = (uint8_t) alpha.op;
     for (unsigned int i = 0; i < 4; i++) {
         if (bits[i] && (st->color_write_mask & packed_bits(st->color_format, mix, i)))
             key.color_mask |= (uint8_t) (1u << i);

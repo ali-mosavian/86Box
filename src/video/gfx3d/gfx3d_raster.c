@@ -122,11 +122,32 @@ blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
 {
     uint32_t out = 0;
 
-    for (unsigned int sh = 0; sh < 32; sh += 8)
-        out |= min_u32(mul8(channel(src, sh), blend_factor(st->blend_src, src, dst, sh))
-                           + mul8(channel(dst, sh), blend_factor(st->blend_dst, src, dst, sh)),
-                       255)
-            << sh;
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        const uint32_t s  = channel(src, sh);
+        const uint32_t d  = channel(dst, sh);
+        const uint32_t sf = mul8(s, blend_factor(st->blend_src, src, dst, sh));
+        const uint32_t df = mul8(d, blend_factor(st->blend_dst, src, dst, sh));
+        uint32_t       c;
+
+        switch (st->blend_op) {
+            case GFX3D_BLEND_OP_SUBTRACT:
+                c = (sf > df) ? (sf - df) : 0;
+                break;
+            case GFX3D_BLEND_OP_REVERSE_SUBTRACT:
+                c = (df > sf) ? (df - sf) : 0;
+                break;
+            case GFX3D_BLEND_OP_MIN:
+                c = (s < d) ? s : d;
+                break;
+            case GFX3D_BLEND_OP_MAX:
+                c = (s > d) ? s : d;
+                break;
+            default:
+                c = min_u32(sf + df, 255);
+                break;
+        }
+        out |= c << sh;
+    }
     return out;
 }
 
