@@ -1277,12 +1277,7 @@ rage128_pm4_pump(rage128_t *dev)
 static void
 rage128_pm4_pump_timer(void *priv)
 {
-    rage128_t *dev = (rage128_t *) priv;
-    uint64_t   t0  = dev->slice_prof ? rage128_now_ns() : 0;
-
-    rage128_pm4_pump(dev);
-    if (dev->slice_prof)
-        dev->pump_win_ns += rage128_now_ns() - t0;
+    rage128_pm4_pump((rage128_t *) priv);
 }
 
 /* Re-enable kick: a ring set up while bus mastering was blocked has no

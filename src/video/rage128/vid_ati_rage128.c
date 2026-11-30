@@ -323,13 +323,13 @@ rage128_lfb_write_full_l(uint32_t addr, uint32_t val, void *priv)
     rage128_lfb_write_full(addr, val, priv, 4);
 }
 
-/* The common word or dword store: no profiler, no SURFACE window, inside
-   one 4 KB page, and with the gfx3d lane not on a host GPU. A game that redraws the screen through the aperture makes tens of
-   millions of these per emulated second, so this path does only what the
-   store owes in that case, in the same order as the full path: the bus
-   time, the bytes and changedvram. Every test before
-   the first store only loads, so a store that fails one is made by the
-   full path from the start. */
+/* The common word or dword store: no SURFACE window, inside one 4 KB
+   page, and with the gfx3d lane not on a host GPU. A game that redraws
+   the screen through the aperture makes tens of millions of these per
+   emulated second, so this path does only what the store owes in that
+   case, in the same order as the full path: the bus time, the bytes and
+   changedvram. Every test before the first store only loads, so a store
+   that fails one is made by the full path from the start. */
 static inline __attribute__((always_inline)) void
 rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
 {
@@ -1706,13 +1706,7 @@ rage128_reg_poke(rage128_t *dev, uint32_t off, uint32_t val)
     rage128_reg_write(dev, off, val, 0xffffffffu);
 }
 
-/* --- MMIO BAR2: direct register access, BAR offset = register. ---
-   With R128_MMIO_PROF set, each access's wall time is added to
-   mmr_win_ns (reads) or mmw_win_ns (writes), to measure how much of the
-   emulation thread's time the register file takes. A write's time
-   includes whatever it triggers, such as a ring pump after a write
-   pointer update or an engine drain. The I/O BAR is not timed: drivers
-   are observed to stop using it after initialization. */
+/* --- MMIO BAR2: direct register access, BAR offset = register. --- */
 
 /* BAR2 is 16 KB and holds two identical 8 KB register apertures (RRG:
    Description of Mapped Memory Apertures, p. 2-5 / PDF 15; RRG:
@@ -1727,11 +1721,8 @@ rage128_mmio_readb(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
     uint32_t   off = RAGE128_REG_OFF(dev, addr);
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
     uint8_t    r   = rage128_reg_read32(dev, off) >> ((off & 3) * 8);
 
-    if (dev->mmio_prof)
-        dev->mmr_win_ns += rage128_now_ns() - t0;
     cycles -= dev->svga.monitor->mon_video_timing_read_b;
     return r;
 }
@@ -1741,11 +1732,8 @@ rage128_mmio_readw(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
     uint32_t   off = RAGE128_REG_OFF(dev, addr);
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
     uint16_t   r   = rage128_reg_read32(dev, off) >> ((off & 2) * 8);
 
-    if (dev->mmio_prof)
-        dev->mmr_win_ns += rage128_now_ns() - t0;
     cycles -= dev->svga.monitor->mon_video_timing_read_w;
     return r;
 }
@@ -1754,11 +1742,8 @@ static uint32_t
 rage128_mmio_readl(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
     uint32_t   r   = rage128_reg_read32(dev, RAGE128_REG_OFF(dev, addr));
 
-    if (dev->mmio_prof)
-        dev->mmr_win_ns += rage128_now_ns() - t0;
     cycles -= dev->svga.monitor->mon_video_timing_read_l;
     return r;
 }
@@ -1769,11 +1754,8 @@ rage128_mmio_writeb(uint32_t addr, uint8_t val, void *priv)
     rage128_t *dev = (rage128_t *) priv;
     uint32_t   off = RAGE128_REG_OFF(dev, addr);
     uint32_t   sh  = (off & 3) * 8;
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
 
     rage128_reg_write(dev, off, (uint32_t) val << sh, 0xffu << sh);
-    if (dev->mmio_prof)
-        dev->mmw_win_ns += rage128_now_ns() - t0;
 }
 
 static void
@@ -1782,22 +1764,16 @@ rage128_mmio_writew(uint32_t addr, uint16_t val, void *priv)
     rage128_t *dev = (rage128_t *) priv;
     uint32_t   off = RAGE128_REG_OFF(dev, addr);
     uint32_t   sh  = (off & 2) * 8;
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
 
     rage128_reg_write(dev, off, (uint32_t) val << sh, 0xffffu << sh);
-    if (dev->mmio_prof)
-        dev->mmw_win_ns += rage128_now_ns() - t0;
 }
 
 static void
 rage128_mmio_writel(uint32_t addr, uint32_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint64_t   t0  = dev->mmio_prof ? rage128_now_ns() : 0;
 
     rage128_reg_write(dev, RAGE128_REG_OFF(dev, addr), val, 0xffffffffu);
-    if (dev->mmio_prof)
-        dev->mmw_win_ns += rage128_now_ns() - t0;
 }
 
 /* Byte-swapped view of the register aperture, selected by
@@ -2705,21 +2681,6 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
             dev->render_threads = 1;
         }
     }
-    {
-        const char *mp = getenv("R128_MMIO_PROF");
-
-        dev->mmio_prof = mp && mp[0] && strcmp(mp, "0") != 0;
-    }
-    {
-        const char *sp = getenv("R128_SLICE_PROF");
-
-        dev->slice_prof = sp && sp[0] && strcmp(sp, "0") != 0;
-    }
-    dev->conv_verify = getenv("R128_CONV_VERIFY") != NULL;
-    rage128_log("RAGE128 profiling: mmio-prof %s slice-prof %s\n",
-                dev->mmio_prof ? "on" : "off",
-                dev->slice_prof ? "on" : "off");
-
     /* Span compiler: a per-machine option, offered only on hosts where
        the triangle pipeline compiles spans. Elsewhere jit_enabled stays
        0. */

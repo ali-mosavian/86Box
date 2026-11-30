@@ -49,7 +49,6 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 #include <86box/device.h>
 #include <86box/mem.h>
 #include <86box/rom.h>
@@ -77,59 +76,6 @@ typedef struct rage128_mc_cmd_t {
     int32_t  slot2;        /* -1 = no second reference             */
     uint32_t dst_addr, pred, w, h;
 } rage128_mc_cmd_t;
-
-/* Monotonic nanosecond clock for every profiling timestamp (the GPU
-   backend's prof_now is this function). Some probes stamp an access path
-   that takes under 100 ns several times, so the clock must cost far less
-   than the path it measures. On macOS it reads the raw uptime counter,
-   mach_absolute_time, and scales it to nanoseconds itself with the
-   timebase ratio numer/denom (125/3 for the 24 MHz counter of Apple
-   silicon). clock_gettime_nsec_np on the raw uptime clock returns the
-   same values, but it fetches the timebase and converts on every read;
-   in a profiled Quake 3 run a third of the clock's samples were in that
-   conversion. Measured in a tight loop on an M1 Pro: about 10 ns per
-   read this way, 11 ns through clock_gettime_nsec_np and 21 ns through
-   clock_gettime(CLOCK_MONOTONIC).
-   The timebase is cached in one 64-bit word (numer in the high half,
-   denom in the low half), so a thread reads either 0, and fetches the
-   timebase itself, or both halves at once. Each file that includes this
-   header has its own copy of the cache.
-   The two mach functions are declared here instead of including
-   <mach/mach_time.h>, because its type headers collide with 86Box macros
-   that most device files define before this header (cpu.h `cycles`,
-   plat.h `fallthrough`, thread.h `thread_t`). Both declarations match
-   the macOS SDK's (kern_return_t is int; the struct tag is the SDK's
-   own, left incomplete here, and holds numer then denom as two
-   uint32_t), so a file that also includes the real header still
-   compiles. */
-#ifdef __APPLE__
-struct mach_timebase_info;
-extern uint64_t mach_absolute_time(void);
-extern int      mach_timebase_info(struct mach_timebase_info *info);
-#endif
-
-static inline uint64_t
-rage128_now_ns(void)
-{
-#ifdef __APPLE__
-    static _Atomic uint64_t tb_pack;
-    uint64_t                tb = atomic_load_explicit(&tb_pack, memory_order_relaxed);
-
-    if (__builtin_expect(tb == 0, 0)) {
-        uint32_t info[2] = { 0, 1 }; /* numer, denom */
-
-        mach_timebase_info((struct mach_timebase_info *) (void *) info);
-        tb = ((uint64_t) info[0] << 32) | info[1];
-        atomic_store_explicit(&tb_pack, tb, memory_order_relaxed);
-    }
-    return mach_absolute_time() * (tb >> 32) / (uint32_t) tb;
-#else
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t) ts.tv_sec * 1000000000ull + (uint64_t) ts.tv_nsec;
-#endif
-}
 
 /* Entries of the texture staging table (rage128_t tex_stage). */
 #define R128_TEX_BATCH_ENTS 256u
@@ -879,31 +825,6 @@ typedef struct rage128_t {
        that flip without a WAIT_UNTIL (the Quake III driver does). Summed
        per pace window and cleared with it; CPU thread only. */
     uint64_t flip_stall_ns;
-    /* Wall time the emulation thread spends per pace window outside guest
-       execution in a 3D program. All CPU-thread-only and cleared by the
-       pace window. The slices overlap and are kept cheap: mmr / mmw
-       include whatever the register access sets off (the ring pump behind
-       a WPTR write, an engine wait inside a read); pump_win is the
-       timer-driven pump only; svga_win, the scanline render slice,
-       includes the scanout read fences that rf= also reports.
-       mmr / mmw are timed only with R128_MMIO_PROF (mmio_prof): a guest
-       that spins on a status register reads MMIO millions of times a
-       second, and two clock reads per access cost more than the handler
-       they time. pump / svga / svgap are timed only with R128_SLICE_PROF
-       (slice_prof): svga_poll runs about twice per scanline and the
-       render wrapper once per line, and timing them all the time cost
-       about 0.9% of the emulation thread in a release build running
-       Quake III. All five are printed and nothing else reads them, so
-       they stay 0 when their option is off. */
-    int      mmio_prof;
-    int      slice_prof;
-    uint64_t pump_win_ns;
-    uint64_t mmr_win_ns;
-    uint64_t mmw_win_ns;
-    uint64_t lfbw_win_ns; /* cpu-barrier store path: quiesce+flush */
-    uint64_t svga_win_ns;
-    uint64_t svgap_win_ns; /* whole svga_poll slice; svga_win is its
-                              render sub-slice */
     void (*svga_render_orig)(svga_t *svga);
     /* Extended modes 320 pixels wide are shown with every pixel doubled,
        as a monitor stretches the low dot clock across the screen; this
@@ -921,11 +842,6 @@ typedef struct rage128_t {
     uint32_t lut_r[256];
     uint32_t lut_g[256];
     uint32_t lut_b[256];
-    int      conv_verify;   /* R128_CONV_VERIFY: compare the fast 16 bpp
-                               line with the svga core's own conversion */
-    uint64_t conv_rows_win; /* rows the fast 16 bpp line served, per window */
-    uint64_t conv_mismatch;
-    uint64_t conv_transient;   /* verify: line changed under the compare */
     uint64_t pace_wall_ms_tot; /* wall ms over all windows */
     uint32_t pace_wall_ms_last;
     uint64_t pace_tsc_last;
