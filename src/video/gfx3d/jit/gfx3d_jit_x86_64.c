@@ -384,8 +384,11 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     int                   reads_depth = 0;
     int                   reads_fog   = 0;
     int                   vectors;
-    x64_t                 asm_ = { code, cap, 0, 0 };
-    x64_t                *a    = &asm_;
+    const int             soa = gfx3d_jit_soa(st);
+    size_t                to_scalar[2];
+    size_t                nscalar = 0;
+    x64_t                 asm_    = { code, cap, 0, 0 };
+    x64_t                *a       = &asm_;
     size_t                exits[3];
     size_t                fallback[4];
     size_t                skips[GFX3D_MAX_TEXTURES * X64JIT_SAMPLE_SKIPS + 3];
@@ -473,15 +476,15 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (depth)
         emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, &fallback[nfall++]);
 
-    /* this row's dither adds, the four of (y & 3, x & 3) */
+    /* this row's dither adds, the four of (y & 3, x & 3), twice, so four from any x follow one another */
     if (st->dither) {
-        for (int i = 0; i < 16; i++) {
-            x64_mov_ri32(a, X64_RCX, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 2][i & 3]));
+        for (int i = 0; i < 32; i++) {
+            x64_mov_ri32(a, X64_RCX, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 3][i & 3]));
             x64_store(a, 32, frame(DITHER + 4 * i), X64_RCX);
         }
         x64_mov_rr(a, 0, X64_RCX, X64_RAX);
         x64_alu_ri(a, X64_AND, 0, X64_RCX, 3);
-        x64_shl(a, 0, X64_RCX, 4);
+        x64_shl(a, 0, X64_RCX, 5);
         x64_lea(a, X64_RBP, x64_at_index(X64_RSP, X64_RCX, 0, DITHER));
     }
 
@@ -511,6 +514,9 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     memcpy(&zmax_bits, &zmax_double, 8);
     x64_mov_ri64(a, X64_RAX, zmax_bits);
     x64_store(a, 64, frame(ZMAX), X64_RAX);
+    x64_store(a, 64, frame(ZMAX + 8), X64_RAX);
+    if (soa)
+        x64jit_soa_setup(a, st, &layout, zmax);
 
     /* start and dx as vectors in the frame; the attributes at x0 */
     x64_load(a, 64, X64_RAX, frame(SLOT(ARG_START)));
@@ -547,7 +553,12 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
     x64_patch(a, no_step, a->pos);
 
+    /* four pixels at a time while four are left, then one at a time */
+    if (soa)
+        nscalar = x64jit_soa(a, st, &layout, zbytes, zmax, to_scalar);
     loop = a->pos;
+    for (size_t i = 0; i < nscalar; i++)
+        x64_patch(a, to_scalar[i], loop);
     x64_alu_rr(a, X64_CMP, 0, X64_R12, X64_R13);
     done = x64_jcc(a, X64_CC_GE);
     if (st->color_buffer.tiled)

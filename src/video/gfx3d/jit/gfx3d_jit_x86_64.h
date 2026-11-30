@@ -53,9 +53,9 @@ enum {
 #define SLOT(i)   (OUTGOING + 8 * (i))
 #define START     (SLOT(ARG_COUNT)) /* start's attributes, 4 vectors */
 #define STEP      (START + 64)      /* dx's attributes, 4 vectors */
-#define DITHER    (STEP + 64)       /* the dither adds, 4 rows of 4 dwords */
-#define ONE       (DITHER + 64)     /* 1.0f */
-#define ZMAX      (ONE + 16)        /* the largest depth, a double */
+#define DITHER    (STEP + 64)       /* the dither adds, 4 rows of 4 dwords, each row twice */
+#define ONE       (DITHER + 128)    /* 1.0f */
+#define ZMAX      (ONE + 16)        /* the largest depth, a double, twice */
 #define C_ONE     (ZMAX + 16)       /* the combiner's constants: the dword 1 in each lane */
 #define C_BIAS    (C_ONE + 16)      /* 127 + 512 * 255, see x64jit_unit */
 #define C_512     (C_BIAS + 16)     /* 512 */
@@ -79,7 +79,9 @@ enum {
 #define ROWS      (C_TEXEL + 16)    /* a tiled colour buffer's row of tiles, then a tiled depth buffer's */
 #define DYV       (ROWS + 16)       /* dy's attributes, 4 vectors, for a level of detail */
 #define PLAN      (DYV + 64)        /* a sample's levels, whether the second is sampled, its level of detail */
-#define XMM_SAVE  (PLAN + 16)       /* Win64: xmm6-xmm15 */
+#define GROUP     (PLAN + 16)       /* four pixels' attributes, depths, test masks, colours, destinations and alphas */
+#define SOAC      (GROUP + 208)     /* the vector loop's constants: the depth mask, the rounding adds, the write mask */
+#define XMM_SAVE  (SOAC + 48)       /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
 /* 16-byte aligned at a call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
@@ -154,8 +156,13 @@ typedef struct x64jit_stage_tables_t {
 /* The jumps a stage sampled in the span may take for a texel that draws no pixel */
 #define X64JIT_SAMPLE_SKIPS 4
 
-extern void   x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
-extern void   x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
+extern void x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
+extern void x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
+/* gfx3d_jit_x86_64_soa.c: the vector loop, four pixels at a time, for the states gfx3d_jit_soa admits */
+extern void   x64jit_soa_setup(x64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, uint32_t zmax);
+extern size_t x64jit_soa(x64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsigned int zbytes,
+                         uint32_t zmax, size_t *to_scalar);
+
 extern size_t x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_stage_tables_t *tables,
                             size_t *skips);
 

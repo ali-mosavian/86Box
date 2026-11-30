@@ -124,6 +124,19 @@ gfx3d_jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s)
 }
 
 int
+gfx3d_jit_soa(const gfx3d_state_t *st)
+{
+    gfx3d_combiner_t c;
+
+    if (st->textures || st->fog || st->color_buffer.tiled)
+        return 0;
+    if ((st->depth_test || st->depth_write) && (st->depth_buffer.tiled || (st->depth_bits > 24)))
+        return 0;
+    gfx3d_combiner_of(st, &c);
+    return gfx3d_jit_unit_passes(&c.color, GFX3D_SOURCE_ITERATED);
+}
+
+int
 gfx3d_jit_indexed(gfx3d_format_t format)
 {
     return (format == GFX3D_FMT_CI4) || (format == GFX3D_FMT_CI8);

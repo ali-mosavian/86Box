@@ -1018,6 +1018,85 @@ test_jit_texture_formats(void)
     gfx3d_jit_close(jit);
 }
 
+/* The host's compiler blends four pixels at a time as the interpreter blends each: every pair of blend factors and
+   every destination alpha, into every target format, over a destination of all colours and alphas, from a Gouraud
+   triangle whose colours and alphas vary along its rows. */
+static void
+test_jit_blends(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
+                                              GFX3D_FMT_ARGB4444, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
+    gfx3d_jit_t                *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t              v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff8000);
+    v[1] = vertex(40, 2, 0.6f, 0xf000ff40);
+    v[2] = vertex(3, 30, 0.9f, 0x8040a0ff);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (int fsrc = GFX3D_BLEND_ZERO; fsrc <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fsrc++)
+            for (int fdst = GFX3D_BLEND_ZERO; fdst <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fdst++) {
+                const int      dest = (fsrc + fdst) % 7;
+                gfx3d_state_t  st;
+                const uint32_t bpp = gfx3d_bytes_per_pixel(formats[f]);
+
+                gfx3d_state_reset(&st);
+                st.color_format       = formats[f];
+                st.color_buffer.pitch = 64 * bpp;
+                st.clip_right         = 64;
+                st.clip_bottom        = 64;
+                st.blend              = 1;
+                st.blend_src          = (gfx3d_blend_t) fsrc;
+                st.blend_dst          = (gfx3d_blend_t) fdst;
+                st.dest_alpha         = (gfx3d_dest_alpha_t) dest;
+                st.dither             = fsrc & 1;
+                if (compiled_draw_matches(jit, &st, v) != 1) {
+                    fprintf(stderr, "compiled blend differs: format %d factors %d %d dest alpha %d\n", formats[f], fsrc,
+                            fdst, dest);
+                    failures++;
+                }
+            }
+    gfx3d_jit_close(jit);
+}
+
+/* A row whose 32-bit colours cover its 16-bit depths, each pixel's colour the next pixel's depth, is drawn by the
+   compiled span pixel after pixel, as the interpreter draws it, each depth test reading the colour the pixel before
+   wrote. */
+static void
+test_jit_depth_under_color(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_LESS;
+    st.depth_buffer.pitch = 64 * 4;
+
+    v[0] = vertex(0, 0, 0.1f, 0x80406080);
+    v[1] = vertex(48, 4, 0.5f, 0xff20c010);
+    v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
+    CHECK(compiled_draw_matches(jit, &st, v) == 1);
+    gfx3d_jit_close(jit);
+}
+
 /* A bilinear sample just below a texel's centre lies a whole texel past the one before once rounded, and takes
    none of the next, compiled as interpreted. */
 static void
@@ -1596,6 +1675,8 @@ main(void)
     test_jit_host_matches_interpreter();
     test_jit_texture_formats();
     test_jit_bilinear_whole_fraction();
+    test_jit_blends();
+    test_jit_depth_under_color();
     test_jit_perspective_odd_w();
     test_jit_footprint_edges();
     test_jit_depth_written_before_color();

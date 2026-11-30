@@ -576,6 +576,66 @@ x64_cvttps2dq(x64_t *a, int dst, int src) /* truncating; NaN and out of range gi
 }
 
 static inline void
+x64_cvtps2pd(x64_t *a, int dst, int src) /* the low two floats to two doubles */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x5a, dst, src);
+}
+
+static inline void
+x64_movmskps(x64_t *a, int gpr, int xmm) /* the sign bits of the four floats */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x50, gpr, xmm);
+}
+
+static inline void
+x64_unpcklps(x64_t *a, int dst, int src) /* dst = dst0 src0 dst1 src1 */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x14, dst, src);
+}
+
+static inline void
+x64_movlhps(x64_t *a, int dst, int src) /* the high half of dst = the low half of src */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x16, dst, src);
+}
+
+static inline void
+x64_movhlps(x64_t *a, int dst, int src) /* the low half of dst = the high half of src */
+{
+    x64_sse_rr(a, X64_PS, 0, 0x12, dst, src);
+}
+
+static inline void
+x64_pshufhw(x64_t *a, int dst, int src, uint8_t lanes) /* the high four words; the low four copied */
+{
+    x64_sse_rri(a, X64_SS, 0x70, dst, src, lanes);
+}
+
+static inline void
+x64_movq_load(x64_t *a, int xmm, x64_mem_t m) /* the low half, the high half 0 */
+{
+    x64_sse_rm(a, X64_SS, 0, 0x7e, xmm, m);
+}
+
+static inline void
+x64_movq_store(x64_t *a, x64_mem_t m, int xmm)
+{
+    x64_sse_rm(a, X64_PD, 0, 0xd6, xmm, m);
+}
+
+static inline void
+x64_movdqu_load(x64_t *a, int xmm, x64_mem_t m)
+{
+    x64_sse_rm(a, X64_SS, 0, 0x6f, xmm, m);
+}
+
+static inline void
+x64_movdqu_store(x64_t *a, x64_mem_t m, int xmm)
+{
+    x64_sse_rm(a, X64_SS, 0, 0x7f, xmm, m);
+}
+
+static inline void
 x64_cvtss2sd(x64_t *a, int dst, int src)
 {
     x64_sse_rr(a, X64_SS, 0, 0x5a, dst, src);
@@ -619,24 +679,29 @@ x64_movd_load(x64_t *a, int xmm, x64_mem_t m)
 }
 
 /* integer lanes: dst op= src */
-#define X64_PUNPCKLBW 0x60
-#define X64_PUNPCKLWD 0x61
-#define X64_PACKSSDW  0x6b
-#define X64_PACKUSWB  0x67
-#define X64_PCMPEQD   0x76
-#define X64_PMULLW    0xd5
-#define X64_PAND      0xdb
-#define X64_PADDUSB   0xdc
-#define X64_PANDN     0xdf /* dst = ~dst & src */
-#define X64_PMULHUW   0xe4
-#define X64_PMINSW    0xea
-#define X64_POR       0xeb
-#define X64_PXOR      0xef
-#define X64_PSUBW     0xf9
-#define X64_PADDW     0xfd
-#define X64_PMADDWD   0xf5 /* each dword: the sum of its two signed word products */
-#define X64_PSUBD     0xfa
-#define X64_PADDD     0xfe
+#define X64_PUNPCKLBW  0x60
+#define X64_PUNPCKLWD  0x61
+#define X64_PACKSSDW   0x6b
+#define X64_PACKUSWB   0x67
+#define X64_PCMPEQD    0x76
+#define X64_PMULLW     0xd5
+#define X64_PAND       0xdb
+#define X64_PADDUSB    0xdc
+#define X64_PANDN      0xdf /* dst = ~dst & src */
+#define X64_PMULHUW    0xe4
+#define X64_PMINSW     0xea
+#define X64_POR        0xeb
+#define X64_PXOR       0xef
+#define X64_PSUBW      0xf9
+#define X64_PADDW      0xfd
+#define X64_PMADDWD    0xf5 /* each dword: the sum of its two signed word products */
+#define X64_PSUBD      0xfa
+#define X64_PADDD      0xfe
+#define X64_PUNPCKHBW  0x68
+#define X64_PUNPCKLDQ  0x62
+#define X64_PCMPGTD    0x66 /* each dword all ones where dst > src, signed */
+#define X64_PUNPCKLQDQ 0x6c
+#define X64_CVTTPD2DQ  0xe6 /* two doubles to two dwords, truncating, in the low half */
 
 static inline void
 x64_pop_rr(x64_t *a, uint8_t opcode, int dst, int src)
