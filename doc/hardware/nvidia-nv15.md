@@ -486,11 +486,13 @@ instance in its high half. The emulator now reads and restores both
 instances in the active Celsius channel. The `--celsius-array` probe
 round-trips different low and high values and draws using the restored
 vertex DMA. In a follow-up run, ForceWare read `14E314E0h` from
-`400F4Ch` with channel 1, subchannel 6 selected. The benchmark then
-stalled while processing subchannel 6 method `0CF0h` with the cached
-class and context fields all zero. This command stalled before the
-previously rejected Fill Rate draw, so the application retest remains
-open.
+`400F4Ch` with channel 1, subchannel 6 selected. During the following
+context restore it wrote class `96h` to the active object register
+at BAR0+`40014Ch`. The subchannel cache still contained zero. The
+emulator now uses the active registers for methods on the selected
+subchannel and loads the cache when the method switches subchannels.
+The array probe checks a DMA bind through the restored active object
+with an empty subchannel cache. The Fill Rate retest remains open.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 A physical i440BX/RIVA TNT2 system running Win98 SE
