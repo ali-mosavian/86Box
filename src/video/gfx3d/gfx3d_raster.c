@@ -213,7 +213,7 @@ texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coo
     rho_y = dsdy * dsdy + dtdy * dtdy;
     if (rho_y > rho_x)
         rho_x = rho_y;
-    return (rho_x > 0.0f) ? (0.5f * log2f(rho_x)) : -16.0f;
+    return gfx3d_footprint_lod(rho_x);
 }
 
 static inline uint32_t

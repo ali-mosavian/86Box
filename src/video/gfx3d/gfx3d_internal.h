@@ -177,6 +177,14 @@ gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
     return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
 }
 
+/* The level of detail of a pixel whose footprint covers rho texels squared: half rho's log2, rounded down to 1/256,
+   from its exponent and the thresholds its mantissa reaches, so it is the same on every host; a footprint below the
+   smallest normal float counts as that, infinity as 2^128, 0, below it or NaN as a level of detail of -16. */
+extern float gfx3d_footprint_lod(float rho);
+
+/* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling. */
+extern const uint32_t gfx3d_lod_thresholds[128];
+
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
 
