@@ -2993,6 +2993,8 @@ extern void rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
                               const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
+/* The lane is on; it reads texture levels in local memory in place. */
+extern int rage128_gfx3d_active(const rage128_t *dev);
 
 /* GPU-offload flush-point telemetry (vid_ati_rage128_synctel.c).
    Counters enabled by R128_GPU_SYNC_TELEMETRY on the CPU renderer's
