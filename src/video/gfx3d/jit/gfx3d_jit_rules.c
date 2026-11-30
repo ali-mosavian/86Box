@@ -82,38 +82,32 @@ gfx3d_jit_pixel_units(const gfx3d_state_t *st, const gfx3d_combiner_t *c, const 
     return n;
 }
 
-/* the sources a combine part reads: its own, and the alpha part's its factor or add may take */
 static int
-combine_reads(const gfx3d_unit_t *u, const gfx3d_combine_t *c, gfx3d_source_t s)
+combine_reads(const gfx3d_combine_t *c, gfx3d_source_t s)
 {
-    if ((c->local == s) || (!c->zero_other && (c->other == s)))
-        return 1;
-    if ((c->factor == GFX3D_FACTOR_OTHER_ALPHA) && (u->alpha.other == s))
-        return 1;
-    if (((c->factor == GFX3D_FACTOR_LOCAL_ALPHA) || (c->add == GFX3D_ADD_LOCAL_ALPHA)) && (u->alpha.local == s))
-        return 1;
-    return 0;
+    return (c->a.source == s) || (c->b.source == s) || (c->c.source == s) || (c->d.source == s);
 }
 
 /* The unit reads the source. */
 int
 gfx3d_jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s)
 {
-    return combine_reads(u, &u->rgb, s) || combine_reads(u, &u->alpha, s);
+    return combine_reads(&u->rgb, s) || combine_reads(&u->alpha, s);
 }
 
-/* The unit weighs by the factor. */
-int
-gfx3d_jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f)
+/* The operand is the source as it is, or with complement 255 less it. */
+static int
+operand_is(const gfx3d_operand_t *o, gfx3d_source_t s, int complement)
 {
-    return (u->rgb.factor == f) || (u->alpha.factor == f);
+    return (o->source == s) && !o->alpha && ((o->complement != 0) == (complement != 0));
 }
 
+/* a * 255: a times one, whichever the product */
 static int
 combine_passes(const gfx3d_combine_t *c, gfx3d_source_t s)
 {
-    return (c->other == s) && !c->zero_other && !c->sub_local && (c->factor == GFX3D_FACTOR_ZERO) && c->one_minus
-        && (c->add == GFX3D_ADD_NONE) && !c->invert;
+    return operand_is(&c->a, s, 0) && operand_is(&c->b, GFX3D_SOURCE_ZERO, 0) && operand_is(&c->c, GFX3D_SOURCE_ZERO, 1)
+        && operand_is(&c->d, GFX3D_SOURCE_ZERO, 0) && !c->signed_add && !c->scale && !c->invert;
 }
 
 /* The unit gives the source as it is, colour and alpha. */

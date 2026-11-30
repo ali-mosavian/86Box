@@ -68,59 +68,41 @@ source(gfx3d_source_t s, const values_t *v)
             return v->color;
         case GFX3D_SOURCE_FOG_COLOR:
             return v->in->fog_color;
+        case GFX3D_SOURCE_LOD_FRACTION:
+            return v->fraction * 0x01010101u;
+        case GFX3D_SOURCE_FOG:
+            return v->in->fog * 0x01010101u;
         default:
             return 0;
     }
 }
 
-static uint32_t
-factor(gfx3d_factor_t f, const gfx3d_unit_t *u, const values_t *v, uint32_t local, unsigned int shift)
-{
-    switch (f) {
-        case GFX3D_FACTOR_LOCAL:
-            return channel(local, shift);
-        case GFX3D_FACTOR_OTHER_ALPHA:
-            return channel(source(u->alpha.other, v), 24);
-        case GFX3D_FACTOR_LOCAL_ALPHA:
-            return channel(source(u->alpha.local, v), 24);
-        case GFX3D_FACTOR_TEXTURE_ALPHA:
-            return channel(v->texture, 24);
-        case GFX3D_FACTOR_TEXTURE:
-            return channel(v->texture, shift);
-        case GFX3D_FACTOR_LOD_FRACTION:
-            return v->fraction;
-        case GFX3D_FACTOR_FOG:
-            return v->in->fog;
-        default:
-            return 0;
-    }
-}
-
+/* An operand on the channel at shift, 24 for the alpha; complemented once more where complement says. */
 static int32_t
-scale(gfx3d_product_t product, int32_t x, uint32_t f)
+operand(const gfx3d_operand_t *o, const values_t *v, unsigned int shift, int complement)
+{
+    const uint32_t x = channel(source(o->source, v), o->alpha ? 24 : shift);
+
+    return (int32_t) (((o->complement != 0) != (complement != 0)) ? (x ^ 0xff) : x);
+}
+
+/* x weighed by f, 0 to 255, as the product says. */
+static int32_t
+weigh(gfx3d_product_t product, int32_t x, int32_t f)
 {
     if (product == GFX3D_PRODUCT_SHIFT)
-        return floor_div(x * (int32_t) (f + 1), 256);
-    return floor_div(x * (int32_t) f + 127, 255);
+        return floor_div(x * (f + 1), 256);
+    return floor_div(x * f + 127, 255);
 }
 
-/* One channel of a unit's colour or alpha combine, shift 24 for the alpha. */
+/* One channel of a combine, shift 24 for the alpha; flip complements c once more. */
 static uint32_t
-combine(const gfx3d_unit_t *u, const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift,
-        int flip)
+combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift, int flip)
 {
-    const uint32_t local = source(c->local, v);
-    const int32_t  l     = (int32_t) channel(local, shift);
-    uint32_t       f     = factor(c->factor, u, v, local, shift);
-    int32_t        x     = (c->zero_other ? 0 : (int32_t) channel(source(c->other, v), shift)) - (c->sub_local ? l : 0);
+    int32_t x = weigh(product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
 
-    if (c->one_minus != flip)
-        f = 255 - f;
-    x = scale(product, x, f);
-    if (c->add == GFX3D_ADD_LOCAL)
-        x += l;
-    else if (c->add == GFX3D_ADD_LOCAL_ALPHA)
-        x += (int32_t) channel(source(u->alpha.local, v), 24);
+    x += operand(&c->d, v, shift, 0) - (c->signed_add ? 128 : 0);
+    x *= 1 << c->scale;
     x = (x < 0) ? 0 : ((x > 255) ? 255 : x);
     return (uint32_t) (c->invert ? (x ^ 0xff) : x);
 }
@@ -128,10 +110,10 @@ combine(const gfx3d_unit_t *u, const gfx3d_combine_t *c, gfx3d_product_t product
 static uint32_t
 unit(const gfx3d_unit_t *u, gfx3d_product_t product, const values_t *v, int flip)
 {
-    uint32_t out = combine(u, &u->alpha, product, v, 24, flip) << 24;
+    uint32_t out = combine(&u->alpha, product, v, 24, flip) << 24;
 
     for (unsigned int shift = 0; shift < 24; shift += 8)
-        out |= combine(u, &u->rgb, product, v, shift, flip) << shift;
+        out |= combine(&u->rgb, product, v, shift, flip) << shift;
     return out;
 }
 
@@ -172,23 +154,42 @@ gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t co
     return unit(&c->fog, c->product, &v, 0);
 }
 
-/* A source as it is: scaled by one. */
+/* a * c + d, of plain sources but for c, which weighs. */
+static gfx3d_combine_t
+weighed(gfx3d_source_t a, gfx3d_operand_t c, gfx3d_source_t d)
+{
+    gfx3d_combine_t k;
+
+    memset(&k, 0, sizeof(k));
+    k.a.source = a;
+    k.c        = c;
+    k.d.source = d;
+    return k;
+}
+
+/* An operand of a source as it is. */
+static gfx3d_operand_t
+plain(gfx3d_source_t s)
+{
+    const gfx3d_operand_t o = { .source = s };
+
+    return o;
+}
+
+/* A source as it is: weighed by 255. */
 static gfx3d_combine_t
 pass(gfx3d_source_t s)
 {
-    gfx3d_combine_t c;
+    const gfx3d_operand_t one = { .source = GFX3D_SOURCE_ZERO, .complement = 1 };
 
-    memset(&c, 0, sizeof(c));
-    c.other     = s;
-    c.one_minus = 1;
-    return c;
+    return weighed(s, one, GFX3D_SOURCE_ZERO);
 }
 
 /* The units a texture function stands for, of a texture with alpha or without. */
 static void
 preset(gfx3d_tex_func_t function, int textured, int has_alpha, gfx3d_combiner_t *c)
 {
-    gfx3d_combine_t modulate;
+    const gfx3d_combine_t modulate = weighed(GFX3D_SOURCE_TEXTURE, plain(GFX3D_SOURCE_ITERATED), GFX3D_SOURCE_ZERO);
 
     memset(c, 0, sizeof(gfx3d_combiner_t));
     c->product        = GFX3D_PRODUCT_ROUND;
@@ -197,20 +198,12 @@ preset(gfx3d_tex_func_t function, int textured, int has_alpha, gfx3d_combiner_t 
     c->color.rgb      = pass(GFX3D_SOURCE_ITERATED);
     c->color.alpha    = pass(GFX3D_SOURCE_ITERATED);
     /* fog colour + (colour - fog colour) * fog */
-    c->fog.rgb           = pass(GFX3D_SOURCE_COLOR);
-    c->fog.rgb.local     = GFX3D_SOURCE_FOG_COLOR;
-    c->fog.rgb.sub_local = 1;
-    c->fog.rgb.factor    = GFX3D_FACTOR_FOG;
-    c->fog.rgb.one_minus = 0;
-    c->fog.rgb.add       = GFX3D_ADD_LOCAL;
-    c->fog.alpha         = pass(GFX3D_SOURCE_COLOR);
+    c->fog.rgb          = weighed(GFX3D_SOURCE_COLOR, plain(GFX3D_SOURCE_FOG), GFX3D_SOURCE_FOG_COLOR);
+    c->fog.rgb.b.source = GFX3D_SOURCE_FOG_COLOR;
+    c->fog.alpha        = pass(GFX3D_SOURCE_COLOR);
     if (!textured)
         return;
 
-    memset(&modulate, 0, sizeof(modulate));
-    modulate.other  = GFX3D_SOURCE_TEXTURE;
-    modulate.local  = GFX3D_SOURCE_ITERATED;
-    modulate.factor = GFX3D_FACTOR_LOCAL;
     switch (function) {
         case GFX3D_TEX_REPLACE:
             c->color.rgb   = pass(GFX3D_SOURCE_TEXTURE);
@@ -221,16 +214,14 @@ preset(gfx3d_tex_func_t function, int textured, int has_alpha, gfx3d_combiner_t 
             break;
         case GFX3D_TEX_DECAL_ALPHA:
             /* iterated + (texture - iterated) * texture alpha */
-            c->color.rgb           = modulate;
-            c->color.rgb.factor    = GFX3D_FACTOR_TEXTURE_ALPHA;
-            c->color.rgb.sub_local = 1;
-            c->color.rgb.add       = GFX3D_ADD_LOCAL;
+            c->color.rgb         = weighed(GFX3D_SOURCE_TEXTURE, plain(GFX3D_SOURCE_TEXTURE), GFX3D_SOURCE_ITERATED);
+            c->color.rgb.b       = plain(GFX3D_SOURCE_ITERATED);
+            c->color.rgb.c.alpha = 1;
             break;
         case GFX3D_TEX_ADD:
-            c->color.rgb       = pass(GFX3D_SOURCE_TEXTURE);
-            c->color.rgb.local = GFX3D_SOURCE_ITERATED;
-            c->color.rgb.add   = GFX3D_ADD_LOCAL;
-            c->color.alpha     = modulate;
+            c->color.rgb   = pass(GFX3D_SOURCE_TEXTURE);
+            c->color.rgb.d = plain(GFX3D_SOURCE_ITERATED);
+            c->color.alpha = modulate;
             break;
         case GFX3D_TEX_MODULATE_ALPHA:
             c->color.rgb   = modulate;

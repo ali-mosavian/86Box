@@ -739,19 +739,63 @@ next_random(uint32_t *seed)
     return *seed >> 8;
 }
 
-/* A random combine part: every source, factor and add, each flag. */
+/* An operand of a source as it is. */
+static gfx3d_operand_t
+operand_of(gfx3d_source_t s)
+{
+    gfx3d_operand_t o;
+
+    memset(&o, 0, sizeof(o));
+    o.source = s;
+    return o;
+}
+
+/* 255: the operand that weighs by one. */
+static gfx3d_operand_t
+one(void)
+{
+    gfx3d_operand_t o = operand_of(GFX3D_SOURCE_ZERO);
+
+    o.complement = 1;
+    return o;
+}
+
+/* A source as it is: weighed by 255. */
+static gfx3d_combine_t
+pass_of(gfx3d_source_t s)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.a = operand_of(s);
+    c.c = one();
+    return c;
+}
+
+/* A random operand: every source, as it is or its alpha, complemented or not. */
+static gfx3d_operand_t
+random_operand(uint32_t *seed)
+{
+    gfx3d_operand_t o = operand_of((gfx3d_source_t) (next_random(seed) % (GFX3D_SOURCE_FOG + 1)));
+
+    o.alpha      = (next_random(seed) % 4) == 0;
+    o.complement = next_random(seed) & 1;
+    return o;
+}
+
+/* A random combine part: random operands, some 0, with a signed add, every scale and an inverted output. */
 static gfx3d_combine_t
 random_combine(uint32_t *seed)
 {
     gfx3d_combine_t c;
 
-    c.other      = (gfx3d_source_t) (next_random(seed) % 11);
-    c.local      = (gfx3d_source_t) (next_random(seed) % 11);
-    c.factor     = (gfx3d_factor_t) (next_random(seed) % 8);
-    c.add        = (gfx3d_add_t) (next_random(seed) % 3);
-    c.zero_other = (next_random(seed) % 4) == 0;
-    c.sub_local  = next_random(seed) & 1;
-    c.one_minus  = next_random(seed) & 1;
+    memset(&c, 0, sizeof(c));
+    c.a          = random_operand(seed);
+    c.b          = (next_random(seed) & 1) ? random_operand(seed) : operand_of(GFX3D_SOURCE_ZERO);
+    c.c          = random_operand(seed);
+    c.d          = (next_random(seed) & 1) ? random_operand(seed) : operand_of(GFX3D_SOURCE_ZERO);
+    c.signed_add = (next_random(seed) % 4) == 0;
+    c.scale      = next_random(seed) % 3;
     c.invert     = (next_random(seed) % 4) == 0;
     return c;
 }
@@ -819,22 +863,18 @@ random_unit(uint32_t *seed, gfx3d_source_t first, gfx3d_source_t second)
     gfx3d_unit_t u;
 
     memset(&u, 0, sizeof(u));
-    u.rgb.other     = first;
-    u.rgb.one_minus = 1;
+    u.rgb.a = operand_of(first);
+    u.rgb.c = one();
     switch (next_random(seed) % 4) {
         case 0:
             break;
         case 1:
-            u.rgb.local     = second;
-            u.rgb.factor    = GFX3D_FACTOR_LOCAL;
-            u.rgb.one_minus = 0;
+            u.rgb.c = operand_of(second);
             break;
         case 2:
-            u.rgb.local     = second;
-            u.rgb.sub_local = 1;
-            u.rgb.factor    = GFX3D_FACTOR_LOD_FRACTION;
-            u.rgb.one_minus = 0;
-            u.rgb.add       = GFX3D_ADD_LOCAL;
+            u.rgb.b = operand_of(second);
+            u.rgb.c = operand_of(GFX3D_SOURCE_LOD_FRACTION);
+            u.rgb.d = operand_of(second);
             break;
         default:
             u.rgb = random_combine(seed);
@@ -1156,6 +1196,64 @@ test_jit_texture_formats(void)
                         failures++;
                     }
                 }
+    gfx3d_jit_close(jit);
+}
+
+/* The host's compiler combines as the interpreter does: on both products, every scale with and without the signed
+   add, each operand as it is, complemented, as its alpha and both, in a texture stage and in the colour unit. */
+static void
+test_jit_combine_operands(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0, 0x80c04020);
+    v[1] = vertex(48, 0, 0, 0x30208010);
+    v[2] = vertex(0, 48, 0, 0xf0ff00e0);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = (k == 1) ? 1.0f : 0.0f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.0f : 0.0f;
+    }
+    for (int product = GFX3D_PRODUCT_ROUND; product <= GFX3D_PRODUCT_SHIFT; product++)
+        for (unsigned int scale = 0; scale < 3; scale++)
+            for (int signed_add = 0; signed_add < 2; signed_add++)
+                for (int which = 0; which < 4; which++)
+                    for (int form = 1; form < 4; form++) {
+                        gfx3d_state_t    st;
+                        gfx3d_combine_t  k;
+                        gfx3d_operand_t *o[4] = { &k.a, &k.b, &k.c, &k.d };
+
+                        memset(&k, 0, sizeof(k));
+                        k.a                  = operand_of(GFX3D_SOURCE_TEXEL);
+                        k.b                  = operand_of(GFX3D_SOURCE_ITERATED);
+                        k.c                  = operand_of(GFX3D_SOURCE_ITERATED);
+                        k.d                  = operand_of(GFX3D_SOURCE_TEXEL);
+                        k.scale              = scale;
+                        k.signed_add         = signed_add;
+                        o[which]->alpha      = form & 1;
+                        o[which]->complement = form >> 1;
+                        compiled_texture_state(&st);
+                        st.gouraud                 = 1;
+                        st.combine                 = 1;
+                        st.combiner.product        = (gfx3d_product_t) product;
+                        st.combiner.stage[0].rgb   = k;
+                        st.combiner.stage[0].alpha = k;
+                        k.a.source                 = GFX3D_SOURCE_TEXTURE;
+                        k.d.source                 = (which == 3) ? GFX3D_SOURCE_TEXTURE : GFX3D_SOURCE_ZERO;
+                        st.combiner.color.rgb      = k;
+                        st.combiner.color.alpha    = pass_of(GFX3D_SOURCE_TEXTURE);
+                        if (compiled_draw_matches(jit, &st, v) != 1) {
+                            fprintf(stderr, "compiled combine differs: product %d scale %u signed %d operand %d form %d\n",
+                                    product, scale, signed_add, which, form);
+                            failures++;
+                        }
+                    }
     gfx3d_jit_close(jit);
 }
 
@@ -1485,23 +1583,21 @@ test_combine_units(void)
     memset(&c, 0, sizeof(c));
     memset(&in, 0, sizeof(in));
     c.product = GFX3D_PRODUCT_SHIFT;
-    /* stage 1 passes its texel on: 0 * 1 + local */
-    c.stage[1].rgb.add   = GFX3D_ADD_LOCAL;
-    c.stage[1].rgb.local = GFX3D_SOURCE_TEXEL;
-    c.stage[1].alpha     = c.stage[1].rgb;
+    /* stage 1 passes its texel on: 0 * 0 + texel */
+    c.stage[1].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[1].alpha = c.stage[1].rgb;
     /* stage 0 blends towards it by the level of detail fraction, the other way at odd levels */
-    c.stage[0].rgb.other     = GFX3D_SOURCE_NEXT_STAGE;
-    c.stage[0].rgb.local     = GFX3D_SOURCE_TEXEL;
-    c.stage[0].rgb.sub_local = 1;
-    c.stage[0].rgb.factor    = GFX3D_FACTOR_LOD_FRACTION;
-    c.stage[0].rgb.add       = GFX3D_ADD_LOCAL;
-    c.stage[0].alpha         = c.stage[0].rgb;
-    c.stage[0].flip          = GFX3D_FLIP_ODD;
+    c.stage[0].rgb.a = operand_of(GFX3D_SOURCE_NEXT_STAGE);
+    c.stage[0].rgb.b = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].rgb.c = operand_of(GFX3D_SOURCE_LOD_FRACTION);
+    c.stage[0].rgb.d = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].alpha = c.stage[0].rgb;
+    c.stage[0].flip  = GFX3D_FLIP_ODD;
     /* the colour unit passes the texture on, its alpha inverted */
-    c.color.rgb.other     = GFX3D_SOURCE_TEXTURE;
-    c.color.rgb.one_minus = 1;
-    c.color.alpha         = c.color.rgb;
-    c.color.alpha.invert  = 1;
+    c.color.rgb.a        = operand_of(GFX3D_SOURCE_TEXTURE);
+    c.color.rgb.c        = one();
+    c.color.alpha        = c.color.rgb;
+    c.color.alpha.invert = 1;
 
     in.texel[1]    = 0x40102030;
     in.texel[0]    = 0xc0f0e0d0;
@@ -1514,16 +1610,71 @@ test_combine_units(void)
     in.level[0] = 1;
     CHECK(((gfx3d_combine_pixel(&c, 2, &in) >> 16) & 0xff) == 72);
 
-    /* the colour scales by the alpha unit's local, colour 0, not by its own local's alpha: 0x80 * 0x41 >> 8 */
+    /* the colour weighs by colour 0's alpha on every channel: 0x80 * 0x41 >> 8 */
     memset(&c, 0, sizeof(c));
     c.product           = GFX3D_PRODUCT_SHIFT;
     c.color0            = 0x40000000;
-    c.color.rgb.other   = GFX3D_SOURCE_ITERATED;
-    c.color.rgb.local   = GFX3D_SOURCE_ITERATED;
-    c.color.rgb.factor  = GFX3D_FACTOR_LOCAL_ALPHA;
-    c.color.alpha.local = GFX3D_SOURCE_COLOR0;
+    c.color.rgb.a       = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c       = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.rgb.c.alpha = 1;
     in.iterated         = 0xff808080;
     CHECK(((gfx3d_combine_pixel(&c, 0, &in) >> 16) & 0xff) == 0x20);
+}
+
+/* Direct3D's and OpenGL's combines, on the rounding product: doubled and quadrupled products, a signed add,
+   complemented operands, alphas on every channel, and the fog and level fraction as sources. */
+static void
+test_combine_operands(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+    uint32_t         out;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.product      = GFX3D_PRODUCT_ROUND;
+    in.iterated    = 0x80406080;
+    in.texel[0]    = 0x40c02010;
+    in.fraction[0] = 0x33;
+    in.fog         = 0x99;
+    /* stage 0, MODULATE2X: texel * iterated, doubled; ADDSIGNED on the alpha: texel + iterated - 128 */
+    c.stage[0].rgb              = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_TEXEL), .c = operand_of(GFX3D_SOURCE_ITERATED), .scale = 1 };
+    c.stage[0].alpha            = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_TEXEL), .c = one(), .d = operand_of(GFX3D_SOURCE_ITERATED) };
+    c.stage[0].alpha.signed_add = 1;
+
+    /* stage 0: r 0xc0 * 0x40 / 255 = 48, * 2 = 96; g 0x20 * 0x60 / 255 = 12, 24; b 0x10 * 0x80 / 255 = 8, 16;
+       a 0x40 + 0x80 - 128 = 64 */
+    c.color.rgb   = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_TEXTURE), .c = one() };
+    c.color.alpha = c.color.rgb;
+    CHECK(gfx3d_combine_pixel(&c, 1, &in) == 0x40601810);
+    /* MODULATE4X saturates: 96 * 2 = 192, 48, 32 */
+    c.stage[0].rgb.scale = 2;
+    CHECK((gfx3d_combine_pixel(&c, 1, &in) & 0xffffff) == 0xc03020);
+    c.stage[0].rgb.scale = 1;
+
+    /* the colour unit, ADDSIGNED2X of the complemented texture and the fog: r (255 - 96 + 0x99 - 128) * 2 = 368,
+       255; g (255 - 24 + 153 - 128) * 2 = 512, 255; b (255 - 16 + 153 - 128) * 2 = 528, 255; with the fog 0,
+       r (255 - 96 - 128) * 2 = 62. Its alpha: the level fraction, 0 outside a stage, plus the texture's alpha
+       complemented. */
+    c.color.rgb                = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_TEXTURE), .c = one(), .d = operand_of(GFX3D_SOURCE_FOG) };
+    c.color.rgb.a.complement   = 1;
+    c.color.rgb.signed_add     = 1;
+    c.color.rgb.scale          = 1;
+    c.color.alpha              = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_LOD_FRACTION), .c = one(), .d = operand_of(GFX3D_SOURCE_TEXTURE) };
+    c.color.alpha.d.complement = 1;
+    out                        = gfx3d_combine_pixel(&c, 1, &in);
+    CHECK((out & 0xffffff) == 0xffffff);
+    /* the alpha: fraction 0 in the colour unit, plus 255 - 64 */
+    CHECK((out >> 24) == 191);
+    in.fog = 0;
+    CHECK(((gfx3d_combine_pixel(&c, 1, &in) >> 16) & 0xff) == 62);
+
+    /* an operand's alpha on every channel, complemented: iterated * (255 - texture alpha) */
+    c.color.rgb              = (gfx3d_combine_t) { .a = operand_of(GFX3D_SOURCE_ITERATED), .c = operand_of(GFX3D_SOURCE_TEXTURE) };
+    c.color.rgb.c.alpha      = 1;
+    c.color.rgb.c.complement = 1;
+    /* r 0x40 * 191 / 255 = 47.9 -> 48; g 0x60 * 191 / 255 = 71.9 -> 72; b 0x80 * 191 / 255 = 95.9 -> 96 */
+    CHECK((gfx3d_combine_pixel(&c, 1, &in) & 0xffffff) == 0x304860);
 }
 
 /* A NaN texture coordinate samples texel 0 of its row or column, a far one samples as if beyond the map's edge,
@@ -1982,6 +2133,7 @@ main(void)
 #endif
     test_jit_texture_formats();
     test_jit_bilinear_whole_fraction();
+    test_jit_combine_operands();
     test_jit_blends();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
@@ -1991,6 +2143,7 @@ main(void)
     test_presets_match_texture_functions();
     test_fog_preset();
     test_combine_units();
+    test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
     test_texture_tiled_levels();

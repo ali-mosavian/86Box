@@ -140,27 +140,27 @@ second_texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size,
     st->textures   = 2;
 }
 
+/* (a - b) * c + d, of sources as they are. */
 static gfx3d_combine_t
-combine_of(gfx3d_source_t other, gfx3d_source_t local, gfx3d_factor_t factor, int sub_local, gfx3d_add_t add)
+combine_of(gfx3d_source_t a, gfx3d_source_t b, gfx3d_source_t c, gfx3d_source_t d)
 {
-    gfx3d_combine_t c;
+    gfx3d_combine_t k;
 
-    memset(&c, 0, sizeof(c));
-    c.other     = other;
-    c.local     = local;
-    c.factor    = factor;
-    c.sub_local = sub_local;
-    c.add       = add;
-    return c;
+    memset(&k, 0, sizeof(k));
+    k.a.source = a;
+    k.b.source = b;
+    k.c.source = c;
+    k.d.source = d;
+    return k;
 }
 
-/* A source as it is. */
+/* A source as it is: weighed by 255. */
 static gfx3d_combine_t
 pass(gfx3d_source_t s)
 {
-    gfx3d_combine_t c = combine_of(s, GFX3D_SOURCE_ZERO, GFX3D_FACTOR_ZERO, 0, GFX3D_ADD_NONE);
+    gfx3d_combine_t c = combine_of(s, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ZERO);
 
-    c.one_minus = 1;
+    c.c.complement = 1;
     return c;
 }
 
@@ -628,9 +628,9 @@ main(int argc, char **argv)
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
         second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
         voodoo_units(&st);
-        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_TEXEL, GFX3D_FACTOR_LOCAL, 0, GFX3D_ADD_NONE);
+        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ZERO);
         st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
-        st.combiner.color.rgb      = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, GFX3D_FACTOR_LOCAL, 0, GFX3D_ADD_NONE);
+        st.combiner.color.rgb      = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ZERO);
         check(gpu, "stages modulate", &st, NULL, 1);
 
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
@@ -643,7 +643,7 @@ main(int argc, char **argv)
             st.texture[i].min_filter = GFX3D_FILTER_LINEAR;
             st.texture[i].mip_filter = GFX3D_MIP_FLOOR;
         }
-        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_TEXEL, GFX3D_FACTOR_LOD_FRACTION, 1, GFX3D_ADD_LOCAL);
+        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_LOD_FRACTION, GFX3D_SOURCE_TEXEL);
         st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
         st.combiner.stage[0].flip  = GFX3D_FLIP_ODD;
         check(gpu, "stages trilinear", &st, NULL, 1);
@@ -661,11 +661,35 @@ main(int argc, char **argv)
         voodoo_units(&st);
         st.combiner.color0             = 0x80402010;
         st.combiner.color1             = 0x40c08020;
-        st.combiner.color.rgb          = combine_of(GFX3D_SOURCE_COLOR1, GFX3D_SOURCE_SELECTED, GFX3D_FACTOR_LOCAL_ALPHA, 1, GFX3D_ADD_LOCAL);
+        st.combiner.color.rgb          = combine_of(GFX3D_SOURCE_COLOR1, GFX3D_SOURCE_SELECTED, GFX3D_SOURCE_DEPTH, GFX3D_SOURCE_SELECTED);
+        st.combiner.color.rgb.c.alpha  = 1;
         st.combiner.color.rgb.invert   = 1;
-        st.combiner.color.alpha        = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_DEPTH, GFX3D_FACTOR_OTHER_ALPHA, 0, GFX3D_ADD_LOCAL_ALPHA);
+        st.combiner.color.alpha        = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_DEPTH);
         st.combiner.color.alpha.invert = 1;
         check(gpu, "combiner sources", &st, NULL, 1);
+
+        /* operands complemented and as alphas, a signed add and scales: the texture's complement weighed by the
+           iterated alpha, plus colour 0, less 128, doubled; the iterated alpha less the texture's, plus colour 1,
+           times 4; stage 0's texel weighed by its level's complemented fraction, doubled */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
+        voodoo_units(&st);
+        st.combiner.product                   = GFX3D_PRODUCT_ROUND;
+        st.combiner.color0                    = 0x30a05010;
+        st.combiner.color1                    = 0x10204080;
+        st.combiner.stage[0].rgb              = combine_of(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_LOD_FRACTION, GFX3D_SOURCE_ZERO);
+        st.combiner.stage[0].rgb.c.complement = 1;
+        st.combiner.stage[0].rgb.scale        = 1;
+        st.combiner.color.rgb                 = combine_of(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_COLOR0);
+        st.combiner.color.rgb.a.complement    = 1;
+        st.combiner.color.rgb.c.alpha         = 1;
+        st.combiner.color.rgb.signed_add      = 1;
+        st.combiner.color.rgb.scale           = 1;
+        st.combiner.color.alpha               = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_COLOR1);
+        st.combiner.color.alpha.c.complement  = 1;
+        st.combiner.color.alpha.scale         = 2;
+        check(gpu, "combiner operands", &st, NULL, 1);
 
         /* fog as the Voodoo has it: colour + (fog colour - colour) * (fog + 1) >> 8 */
         reset_memory();
@@ -674,7 +698,7 @@ main(int argc, char **argv)
         voodoo_units(&st);
         st.fog                = 1;
         st.fog_color          = 0x2080c0;
-        st.combiner.fog.rgb   = combine_of(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_FACTOR_FOG, 1, GFX3D_ADD_LOCAL);
+        st.combiner.fog.rgb   = combine_of(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_SOURCE_FOG, GFX3D_SOURCE_COLOR);
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
     }

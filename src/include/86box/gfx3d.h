@@ -130,32 +130,24 @@ typedef enum gfx3d_source_t {
     GFX3D_SOURCE_ITERATED, /* the interpolated colour */
     GFX3D_SOURCE_COLOR0,
     GFX3D_SOURCE_COLOR1,
-    GFX3D_SOURCE_TEXEL,      /* a texture stage's texel */
-    GFX3D_SOURCE_NEXT_STAGE, /* a texture stage: the next stage's output, 0 after the last */
-    GFX3D_SOURCE_TEXTURE,    /* stage 0's output */
-    GFX3D_SOURCE_DEPTH,      /* bits 15-8 of the iterated depth, saturating */
-    GFX3D_SOURCE_SELECTED,   /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
-    GFX3D_SOURCE_COLOR,      /* the fog unit: the colour unit's output */
-    GFX3D_SOURCE_FOG_COLOR   /* the state's fog_color */
+    GFX3D_SOURCE_TEXEL,        /* a texture stage's texel */
+    GFX3D_SOURCE_NEXT_STAGE,   /* a texture stage: the next stage's output, 0 after the last */
+    GFX3D_SOURCE_TEXTURE,      /* stage 0's output */
+    GFX3D_SOURCE_DEPTH,        /* bits 15-8 of the iterated depth, saturating */
+    GFX3D_SOURCE_SELECTED,     /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+    GFX3D_SOURCE_COLOR,        /* the fog unit: the colour unit's output */
+    GFX3D_SOURCE_FOG_COLOR,    /* the state's fog_color */
+    GFX3D_SOURCE_LOD_FRACTION, /* a texture stage: the fraction of its level of detail, on every channel */
+    GFX3D_SOURCE_FOG           /* the pixel's fog, 0 to 255, on every channel */
 } gfx3d_source_t;
 
-/* What a combine unit scales by. For an alpha, a colour stands for its alpha. */
-typedef enum gfx3d_factor_t {
-    GFX3D_FACTOR_ZERO,
-    GFX3D_FACTOR_LOCAL,
-    GFX3D_FACTOR_OTHER_ALPHA,   /* the alpha of the unit's alpha other, for its colour too */
-    GFX3D_FACTOR_LOCAL_ALPHA,   /* the alpha of the unit's alpha local */
-    GFX3D_FACTOR_TEXTURE_ALPHA, /* stage 0's output alpha */
-    GFX3D_FACTOR_TEXTURE,       /* stage 0's output */
-    GFX3D_FACTOR_LOD_FRACTION,  /* a texture stage: the fraction of its level of detail */
-    GFX3D_FACTOR_FOG            /* the pixel's fog, 0 to 255 */
-} gfx3d_factor_t;
-
-typedef enum gfx3d_add_t {
-    GFX3D_ADD_NONE,
-    GFX3D_ADD_LOCAL,
-    GFX3D_ADD_LOCAL_ALPHA /* the alpha of the unit's alpha local */
-} gfx3d_add_t;
+/* An operand of a combine: a source, or its alpha on every channel, or 255 less either. In an alpha combine every
+   operand is its alpha. */
+typedef struct gfx3d_operand_t {
+    gfx3d_source_t source;
+    uint8_t        alpha;
+    uint8_t        complement;
+} gfx3d_operand_t;
 
 /* How a combine unit scales a value x by a factor f of 0 to 255. */
 typedef enum gfx3d_product_t {
@@ -163,24 +155,24 @@ typedef enum gfx3d_product_t {
     GFX3D_PRODUCT_SHIFT  /* x * (f + 1) >> 8 */
 } gfx3d_product_t;
 
-/* At which levels of detail a texture stage's one_minus flips, as for trilinear filtering across two stages. */
+/* At which levels of detail a texture stage's c operands take their complements, as for trilinear filtering across two
+   stages. */
 typedef enum gfx3d_flip_t {
     GFX3D_FLIP_NEVER,
     GFX3D_FLIP_ODD,
     GFX3D_FLIP_EVEN
 } gfx3d_flip_t;
 
-/* The colour or alpha of a combine unit:
-   invert(clamp(((zero_other ? 0 : other) - (sub_local ? local : 0)) * (one_minus ? 255 - factor : factor) + add)) */
+/* The colour or alpha of a combine unit, on each channel:
+   invert(clamp(((a - b) * c + d - (signed_add ? 128 : 0)) << scale)), the product as the combiner's product says. */
 typedef struct gfx3d_combine_t {
-    gfx3d_source_t other;
-    gfx3d_source_t local;
-    gfx3d_factor_t factor;
-    gfx3d_add_t    add;
-    int            zero_other;
-    int            sub_local;
-    int            one_minus;
-    int            invert;
+    gfx3d_operand_t a;
+    gfx3d_operand_t b;
+    gfx3d_operand_t c;
+    gfx3d_operand_t d;
+    int             signed_add;
+    unsigned int    scale; /* 0 to 2 */
+    int             invert;
 } gfx3d_combine_t;
 
 typedef struct gfx3d_unit_t {
