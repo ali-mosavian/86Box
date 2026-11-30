@@ -618,6 +618,45 @@ celsius_transform_position(const uint32_t* matrix, const std::array<float, 4>& p
     return result;
 }
 
+float
+celsius_fog_factor(const nv10_celsius_raster_t& state, const nv10_celsius_vertex_t& vertex,
+                   const std::array<float, 4>& position)
+{
+    if (!state.fog_enable)
+        return 1.0f;
+    float distance = float_bits(vertex.fog);
+    if (state.fog_source && !(state.tl_mode & 1)) {
+        const auto eye = celsius_transform_position(state.modelview[0], position);
+        if (state.fog_source == 1)
+            distance = std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+        else
+            distance = state.fog_source == 3 ? std::abs(eye[2]) : -eye[2];
+    }
+    const float bias = float_bits(state.fog_coeff[0]);
+    const float scaled = distance * float_bits(state.fog_coeff[1]);
+    float factor;
+    switch (state.fog_mode) {
+        case 0x2601:
+            factor = (bias - 1.0f) + scaled;
+            break;
+        case 0x0800:
+        case 0x0802:
+            factor = (bias - 1.5f) + std::exp2(16.0f * scaled);
+            break;
+        case 0x0801:
+        case 0x0803:
+            factor = (bias - 1.5f) + std::exp2(-32.0f * scaled * scaled);
+            break;
+        default:
+            return 1.0f;
+    }
+    if (state.fog_mode == 0x0802 || state.fog_mode == 0x0803)
+        factor = std::abs(factor);
+    if (std::isfinite(factor))
+        return factor;
+    return factor < 0.0f ? 0.0f : 1.0f;
+}
+
 bool
 celsius_vertex_color(const nv10_celsius_raster_t& state, const nv10_celsius_vertex_t& vertex, Attributes& attributes)
 {
@@ -1055,6 +1094,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         }
     }
     draw.fog_color = ((state->fog_color & 255) << 16) | (state->fog_color & 0xff00) | ((state->fog_color >> 16) & 255);
+    draw.fog = state->fog_enable && !state->combiner.enabled;
     if (state->combiner.enabled) {
         draw.register_combiner = state->combiner;
         draw.specular = false;
@@ -1083,6 +1123,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         std::array<float, 4> position;
         for (unsigned component = 0; component < 4; component++)
             position[component] = float_bits(vertex.position[component]);
+        result.attr.fog = celsius_fog_factor(*state, vertex, position);
         if (transform)
             position = celsius_transform_position(state->projection, position);
         if (!std::all_of(position.begin(), position.end(), [](float component) { return std::isfinite(component); }))

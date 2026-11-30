@@ -4495,6 +4495,16 @@ graphics_stage:
 %define CELSIUS_COLOR 0x5555
 %elifdef TEST_NV15_HOST_COMBINER
 %define CELSIUS_COLOR 0xf81f
+%elifdef TEST_CELSIUS_FOG
+    ; All three vertices have factor 1/2 from (2 - distance) - 1.
+%define CELSIUS_COLOR 0x03f0
+    mov dword [fs:esi+0x82429c], 0x2601
+    mov dword [fs:esi+0x8242a0], 0
+    mov dword [fs:esi+0x8242a4], 1
+    mov dword [fs:esi+0x8242a8], 0x00ff0000
+    mov dword [fs:esi+0x824680], 0x40000000
+    mov dword [fs:esi+0x824684], 0xbf800000
+    mov dword [fs:esi+0x824ce0], 0x3f000000
 %else
 %define CELSIUS_COLOR 0x07e0
 %endif
@@ -4859,6 +4869,43 @@ graphics_stage:
     jne fail
     cmp word [fs:edi+0x2206], 0x5555
     jne fail
+%endif
+%ifdef TEST_CELSIUS_FOG
+    ; EXP and EXP2 each produce half fog at the same distance. The
+    ; final combiner should then consume fog alpha without applying it twice.
+    mov dword [fs:esi+0x824680], 0x3fc00000
+    mov dword [fs:esi+0x824684], 0xbe000000
+    mov dword [fs:esi+0x82429c], 0x0800
+    %assign fog_pass 0
+    %rep 3
+        %if fog_pass == 1
+            mov dword [fs:esi+0x82429c], 0x0801
+            mov dword [fs:esi+0x824684], 0xbeb504f3
+            mov dword [fs:esi+0x824288], 0x13040300
+            mov dword [fs:esi+0x82428c], 0x00001400
+        %elif fog_pass == 2
+            mov dword [fs:esi+0x8242a4], 0
+        %endif
+        mov word [fs:edi+0x2184], 0x5555
+        mov dword [fs:esi+0x824dfc], 5
+        mov dword [fs:esi+0x824c00], 0
+        mov dword [fs:esi+0x824c04], 0
+        mov dword [fs:esi+0x824c08], 0
+        mov dword [fs:esi+0x824c00], 0x40000000
+        mov dword [fs:esi+0x824c04], 0
+        mov dword [fs:esi+0x824c08], 0
+        mov dword [fs:esi+0x824c00], 0
+        mov dword [fs:esi+0x824c04], 0x40000000
+        mov dword [fs:esi+0x824c08], 0
+        mov dword [fs:esi+0x824dfc], 0
+        %if fog_pass == 2
+            cmp word [fs:edi+0x2184], 0x07e0
+        %else
+            cmp word [fs:edi+0x2184], CELSIUS_COLOR
+        %endif
+        jne fail
+        %assign fog_pass fog_pass + 1
+    %endrep
 %endif
 %endif
 %ifdef TEST_CELSIUS_DEPTH16
