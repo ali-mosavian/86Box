@@ -54,6 +54,14 @@ gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d)
     return adds;
 }
 
+/* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,
+   of a texture whose texels keep the alpha they store. */
+static int
+keys_compiled(const gfx3d_texture_t *tex)
+{
+    return !gfx3d_texture_keyed(tex) || (!tex->key_nearest && !tex->opaque && (tex->key[1].func == GFX3D_CMP_NEVER));
+}
+
 int
 gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 {
@@ -61,6 +69,9 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 
     if ((st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->stipple || st->fog_from_table) /* on the interpreter */
         return 0;
+    for (unsigned int i = 0; i < st->textures; i++)
+        if (!keys_compiled(&st->texture[i]))
+            return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff))
         return 0;
     if (depth

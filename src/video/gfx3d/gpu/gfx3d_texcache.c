@@ -58,13 +58,16 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
     key[4] = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
     key[5] = gfx3d_level_count(tex) | ((uint64_t) tex->tiled_levels << 16) | ((uint64_t) tex->log2_tile_width << 32)
         | ((uint64_t) tex->log2_tile_height << 40);
-    key[6] = ((uint64_t) tex->key_func << 32) | (tex->key & tex->key_mask);
-    key[7] = ((uint64_t) tex->key_mask << 32) | (uint64_t) gfx3d_texture_paletted(tex);
-    key[8] = (uint64_t) (uintptr_t) tex->layout;
-    key[9] = tex->memory ? tex->memory_id : 0;
+    key[6] = (uint64_t) (uintptr_t) tex->layout;
+    key[7] = tex->memory ? tex->memory_id : 0;
+    key[8] = (uint64_t) gfx3d_texture_paletted(tex);
+    for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
+        key[9 + 2 * k]  = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
+        key[10 + 2 * k] = tex->key[k].mask;
+    }
     for (unsigned int level = 0; level < gfx3d_level_count(tex); level++) {
-        key[10 + 2 * level] = tex->level_offset[level];
-        key[11 + 2 * level] = tex->level_pitch[level];
+        key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];
+        key[GFX3D_KEY_LEVELS + 2 * level + 1] = tex->level_pitch[level];
     }
 }
 

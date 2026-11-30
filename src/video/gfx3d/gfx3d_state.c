@@ -23,8 +23,10 @@ gfx3d_texture_reset(gfx3d_texture_t *texture)
     texture->format     = GFX3D_FMT_RGB565;
     texture->levels     = 1;
     texture->index_mask = 0xff;
-    texture->key_func   = GFX3D_CMP_NEVER;
-    texture->key_mask   = 0xffffffff;
+    for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
+        texture->key[k].func = GFX3D_CMP_NEVER;
+        texture->key[k].mask = 0xffffffff;
+    }
 }
 
 void

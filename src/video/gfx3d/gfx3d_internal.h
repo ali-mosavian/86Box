@@ -139,6 +139,16 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
     gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
 
+/* Whether any key of a texture compares its texels. */
+static inline int
+gfx3d_texture_keyed(const gfx3d_texture_t *tex)
+{
+    for (int k = 0; k < GFX3D_TEXEL_KEYS; k++)
+        if (tex->key[k].func != GFX3D_CMP_NEVER)
+            return 1;
+    return 0;
+}
+
 /* Texel coordinates are held within +-2^30, beyond every level's size. */
 #define GFX3D_TEXEL_LIMIT (1 << 30)
 

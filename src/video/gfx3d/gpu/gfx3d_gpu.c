@@ -1053,7 +1053,7 @@ plain_texels(const gfx3d_texture_t *tex, unsigned int level)
     const uint32_t h = (uint32_t) level_size(tex->log2_height, level);
 
     return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !tex->layout && !((tex->tiled_levels >> level) & 1)
-        && (tex->key_func == GFX3D_CMP_NEVER)
+        && !gfx3d_texture_keyed(tex)
         && ((tex->wrap_s != GFX3D_WRAP_CLAMP) || !tex->clamp_width || ((tex->clamp_width >> level) >= w))
         && ((tex->wrap_t != GFX3D_WRAP_CLAMP) || !tex->clamp_height || ((tex->clamp_height >> level) >= h));
 }
@@ -1326,6 +1326,22 @@ passes_again(gfx3d_compare_t func)
     return (func == GFX3D_CMP_ALWAYS) || (func == GFX3D_CMP_EQUAL) || (func == GFX3D_CMP_LESS_EQUAL) || (func == GFX3D_CMP_GREATER_EQUAL);
 }
 
+/* Whether a texture's keys compare only the nearest texel, which the shaders do not sample. */
+static int
+keyed_nearest(const gfx3d_texture_t *tex)
+{
+    return tex->key_nearest && gfx3d_texture_keyed(tex);
+}
+
+static int
+keys_nearest(const gfx3d_state_t *st)
+{
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (keyed_nearest(&st->texture[i]))
+            return 1;
+    return 0;
+}
+
 /* Whether the destination alpha the blend cannot write can go in a draw of its own over the same pixels: before the
    colour, unless the colour blend reads it; after, when the depth test passes again where the colour's drew. */
 static int
@@ -1503,8 +1519,8 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->depth_shift
-        || st->stipple || st->fog_from_table)
-        return PATH_REFUSED; /* no stencil, stipple or fog table, and depth as the copies' floats hold it */
+        || st->stipple || st->fog_from_table || keys_nearest(st))
+        return PATH_REFUSED; /* no stencil, stipple, fog table or nearest keys, and depth as the copies' floats hold it */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);
@@ -1562,7 +1578,7 @@ same_sampling(const gfx3d_texture_t *a, const gfx3d_texture_t *b)
 {
     return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->border_color == b->border_color) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
         && (a->mip_filter == b->mip_filter) && (a->fixed_lod == b->fixed_lod) && (a->lod == b->lod) && (a->lod_bias == b->lod_bias)
-        && (a->weight_bits == b->weight_bits) && (a->level_parity == b->level_parity);
+        && (a->weight_bits == b->weight_bits) && (a->level_parity == b->level_parity) && (keyed_nearest(a) == keyed_nearest(b));
 }
 
 /* Whether two states draw alike but for their textures, which they sample alike and combine alike: a texture

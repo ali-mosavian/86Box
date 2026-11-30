@@ -355,8 +355,9 @@ emit_load(a64_t *a, unsigned int bytes)
         a64_ldst_reg(a, 1, bytes * 8, 2, 4, 2, 0);
 }
 
-/* A texel the key discards: w0 = 0; one it keeps: w26 = 0, as not every texel was keyed. The key compares the
-   index in w2 of an indexed format, else w0's colour. Uses w1, w4 and w5. */
+/* A texel the first key discards: w0 = 0; one it keeps: w26 = 0, as not every texel was keyed. The key compares the
+   index in w2 of an indexed format, else w0's colour, which is the one stored: gfx3d_jit_covered leaves opaque keyed
+   textures to the interpreter. Uses w1, w4 and w5. */
 static void
 emit_key(a64_t *a, const gfx3d_texture_t *tex)
 {
@@ -367,14 +368,10 @@ emit_key(a64_t *a, const gfx3d_texture_t *tex)
     a64_mov(a, 0, 4, 0);
     if (gfx3d_jit_indexed(tex->format))
         a64_mov(a, 0, 0, 2);
-    else {
-        a64_mov_imm(a, 5, 0xffffff);
-        a64_and(a, 0, 0, 0, 5);
-    }
-    a64_mov_imm(a, 5, tex->key_mask);
+    a64_mov_imm(a, 5, tex->key[0].mask);
     a64_and(a, 0, 0, 0, 5);
-    a64_mov_imm(a, 1, tex->key & tex->key_mask);
-    fails = a64jit_compare_fail(a, tex->key_func, &kept);
+    a64_mov_imm(a, 1, tex->key[0].key & tex->key[0].mask);
+    fails = a64jit_compare_fail(a, tex->key[0].func, &kept);
     a64_mov_imm(a, 4, 0);
     if (fails) {
         done = a64_b(a);
@@ -520,7 +517,7 @@ emit_tap(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         a64_mov_imm(a, 5, 0xff000000u);
         a64_orr(a, 0, 0, 0, 5);
     }
-    if (tex->key_func != GFX3D_CMP_NEVER)
+    if (gfx3d_texture_keyed(tex))
         emit_key(a, tex);
     if (!borders)
         return;
@@ -528,7 +525,7 @@ emit_tap(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     for (int k = 0; k < borders; k++)
         a64_patch(a, border[k], a->pos);
     a64_mov_imm(a, 0, tex->border_color);
-    if (tex->key_func != GFX3D_CMP_NEVER)
+    if (gfx3d_texture_keyed(tex))
         a64_mov_imm(a, R_KEYED, 0); /* a texel the key keeps */
     a64_patch(a, done, a->pos);
 }
@@ -818,7 +815,7 @@ size_t
 a64jit_sample(a64_t *a, const gfx3d_state_t *st, unsigned int i, const a64jit_stage_tables_t *tables, size_t *skips)
 {
     const gfx3d_texture_t *tex  = &st->texture[i];
-    const int              keys = tex->key_func != GFX3D_CMP_NEVER;
+    const int              keys = gfx3d_texture_keyed(tex);
     gfx3d_texture_plan_t   plan;
     size_t                 n = 0;
     size_t                 magnified;

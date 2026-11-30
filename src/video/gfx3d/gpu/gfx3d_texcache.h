@@ -22,7 +22,8 @@
 #include <stdint.h>
 #include <86box/gfx3d.h>
 
-#define GFX3D_KEY_WORDS     (10 + 2 * GFX3D_MAX_LEVELS)
+#define GFX3D_KEY_LEVELS    (9 + 2 * GFX3D_TEXEL_KEYS) /* where the levels' words start */
+#define GFX3D_KEY_WORDS     (GFX3D_KEY_LEVELS + 2 * GFX3D_MAX_LEVELS)
 #define GFX3D_CACHE_BUCKETS 4096 /* a power of two */
 
 /* Bytes [begin, end) of a memory; they may lie beyond it. */
