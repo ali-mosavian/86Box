@@ -2217,7 +2217,7 @@ r3d_line_setup(const rage128_raster_state_t *rs, const r3d_vtx_t *a,
    (RE: ati3draa.dll @b00f14f3); what the chip does with an inconsistent
    triangle is not documented. u are the raw coordinates, p the size of
    one period on each vertex's stored interpolant. */
-static void
+void
 r3d_cyl_wrap(float u0, float u1, float u2, float p0, float p1, float p2,
              float *o0, float *o1, float *o2)
 {

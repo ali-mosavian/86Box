@@ -9475,8 +9475,10 @@ vectors_cyl_wrap(rage128_t *dev)
     static const float t_seam[3] = { 0.9f, 0.9f, 0.1f };
     static const float s_span[3] = { 0.0f, 0.4f, 0.8f };
     static const float mid[3]    = { 0.51f, 0.51f, 0.51f };
+    lane_mark_t        mark;
 
     flush_sync(dev);
+    mark = lane_mark(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
     wr(dev, 0x16e8, 0x1fff1fff);
     wr(dev, 0x16ec, 0x00000000);
@@ -9582,6 +9584,8 @@ vectors_cyl_wrap(rage128_t *dev)
                    CW_PX(8, 2) == 0xff00203bu && CW_PX(32, 2) == 0xff002000u
                        && CW_PX(56, 2) == 0xff002004u);
     }
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("3d: the gfx3d lane drew every wrapped draw", !raster_drew(dev, mark));
 
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, 0x00000000);
@@ -32699,6 +32703,7 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     int jv = rage128_jit_verify_mode(dev);
     char what[128];
     uint32_t *tex;
+    lane_mark_t mark;
 
     for (int l = 0; l < nlegs; l++) {
         int   persp2 = !(legs[l].cntl & 0x00004000u);
@@ -32726,6 +32731,7 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), X64L_TEX);
     wr(dev, RAGE128_TEX_CNTL_C, tex_cntl);
     rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
+    mark = lane_mark(dev);
     for (int l = 0; l < nlegs; l++) {
         uint32_t pcntl = (6u << 16) | (1u << 7) | (legs[l].prim_dis ? 0x00004000u : 0u);
         uint32_t cntl  = (6u << 16) | (1u << 7) | legs[l].cntl;
@@ -32735,6 +32741,10 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
                want_s[l], want_t[l], sp_px(want_s[l], want_t[l]), got);
         snprintf(what, sizeof(what), "%s %s", tag, legs[l].name);
         check32(what, got, sp_px(want_s[l], want_t[l]));
+    }
+    if (rage128_gfx3d_active(dev) && !dev->gpu) { /* the GPU lane draws what it covers first */
+        snprintf(what, sizeof(what), "%s: the gfx3d lane drew every leg", tag);
+        check_true(what, !raster_drew(dev, mark));
     }
     /* The legs only discriminate if the wrong answers name other
        columns: perspective against the raw s (legs 0 and 1), and each
@@ -32757,7 +32767,7 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
     wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7));
     rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
+    if (jv && raster_drew(dev, mark)) {
         printf("%s JIT: rows=%llu mismatch_rows=%llu\n", tag,
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
         snprintf(what, sizeof(what), "%s legs reach compiled rows", tag);
@@ -35517,6 +35527,51 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
         wr(dev, RAGE128_TEX_CNTL_C, 0);
     }
+
+    /* L12 -- a point, drawn by the lane as the two triangles the Rage 128
+       makes of it (r3d_point_tris): the unit square about (2.5, 2.5)
+       covers pixel (2, 2) alone */
+    prep_surfaces(dev);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+    {
+        static rage128_raster_state_t rs;
+        r3d_vtx_t                     p;
+
+        memset(&p, 0, sizeof(p));
+        p.x       = 2.5f;
+        p.y       = 2.5f;
+        p.z       = 0.25f;
+        p.rhw     = 1.0f;
+        p.diffuse = GL_GREEN;
+        tris      = rage128_harness_gfx3d_triangles(dev);
+        rage128_raster_state_capture(dev, &rs);
+        rage128_raster_submit_point(dev, &rs, &p);
+        flush_sync(dev);
+    }
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): a point covers its pixel alone", threads);
+    check_true(name, (*(uint32_t *) &dev->svga.vram[GL_PIX] == GL_GREEN) && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 3) * 4] && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (3 * 64 + 2) * 4]);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the point's two triangles", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 2);
+    }
+
+    /* L13 -- a destination datatype the 3D engine does not draw (2, 8 bpp
+       indexed; draw_ok): the lane takes the triangle and draws nothing */
+    prep_surfaces(dev);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+    wr(dev, 0x16c4, 0x00000002); /* DP_DATATYPE */
+    {
+        lane_mark_t mark = lane_mark(dev);
+
+        gl_tri(dev, GL_GREEN);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): an undrawn destination stays as it was", threads);
+        check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0);
+        if (lane) {
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane took the undrawn triangle", threads);
+            check_true(name, !raster_drew(dev, mark));
+        }
+    }
+    wr(dev, 0x16c4, 0x00000006);
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
