@@ -284,10 +284,11 @@ unsigned int DrawLine(const Memory& mem, const State& state, const Vertex& v0, c
 /**
  * \brief Calls span(y, x0, x1) for every row a triangle covers, with the fill rule of DrawTriangle.
  *
- * Only rows clip_top <= y < clip_bottom are visited; x0 <= x < x1 is not clipped.
+ * Rows and spans are limited to the half-open clip rectangle.
  */
-void WalkTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, int clip_top, int clip_bottom,
-                  float pixel_center, const std::function<void(int y, int x0, int x1)>& span);
+void WalkTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
+                  int clip_left, int clip_top, int clip_right, int clip_bottom, float pixel_center,
+                  const std::function<void(int y, int x0, int x1)>& span);
 
 enum class Backend : uint8_t
 {

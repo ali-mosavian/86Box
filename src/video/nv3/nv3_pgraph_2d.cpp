@@ -381,9 +381,9 @@ Pgraph::drawTriangle(Point a, Point p, Point q, const Bounds &b)
         v[i].x = (float) pts[i].x;
         v[i].y = (float) pts[i].y;
     }
-    Gfx3D::WalkTriangle(v[0], v[1], v[2], b.ymin, b.ymax, 0.0f,
+    Gfx3D::WalkTriangle(v[0], v[1], v[2], b.xmin, b.ymin, b.xmax, b.ymax, 0.0f,
                         [&](int y, int x0, int x1) {
-                            for (int x = std::max(x0, b.xmin); x < std::min(x1, b.xmax); x++)
+                            for (int x = x0; x < x1; x++)
                                 plot(x, y, s, b);
                         });
 }

@@ -25,6 +25,7 @@
 #include <cmath>
 #include <vector>
 
+#include "gfx3d_coverage.h"
 #include "gfx3d_cpp_internal.h"
 
 namespace Gfx3D
@@ -541,42 +542,18 @@ void ShadeSpan(const Memory& mem, const State& st, int y, int x0, int x1, const 
     ShadeSpanPrepared(mem, st, TextureCombiner(st), y, x0, x1, start, dx, dy);
 }
 
-void WalkTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2, int clip_top, int clip_bottom,
-                  float pixel_center, const std::function<void(int y, int x0, int x1)>& span)
+void WalkTriangle(const Vertex& v0, const Vertex& v1, const Vertex& v2,
+                  int clip_left, int clip_top, int clip_right, int clip_bottom, float pixel_center,
+                  const std::function<void(int y, int x0, int x1)>& span)
 {
-    /* sort by y for edge walking */
-    const Vertex* v[3] = { &v0, &v1, &v2 };
-    std::sort(v, v + 3,
-              [](const Vertex* a, const Vertex* b)
-              {
-                  return a->y < b->y;
-              });
-    const double c    = pixel_center;
-    const double ytop = v[0]->y, ymid = v[1]->y, ybot = v[2]->y;
-    if(!(ybot > ytop) || !std::isfinite(ytop) || !std::isfinite(ybot))
-        return;
-
-    int y_first = (int)ceil(ytop - c), y_last = (int)ceil(ybot - c) - 1;
-    y_first = std::max(y_first, clip_top);
-    y_last  = std::min(y_last, clip_bottom - 1);
-
-    for(int y = y_first; y <= y_last; y++)
-    {
-        const double sy = y + c;
-        if(sy < ytop || sy >= ybot)
-            continue;
-        /* long edge v0-v2, short edge v0-v1 above ymid, v1-v2 below */
-        const double xl = v[0]->x + (v[2]->x - v[0]->x) * (sy - ytop) / (ybot - ytop);
-        double       xs;
-        if(sy < ymid)
-            xs = v[0]->x + (v[1]->x - v[0]->x) * (sy - ytop) / (ymid - ytop);
-        else
-            xs = v[1]->x + (v[2]->x - v[1]->x) * (sy - ymid) / (ybot - ymid);
-        const double left = std::min(xl, xs), right = std::max(xl, xs);
-        const int    x0 = (int)ceil(left - c), x1 = (int)ceil(right - c);
-        if(x0 < x1)
-            span(y, x0, x1);
-    }
+    auto* callback = &span;
+    gfx3d_walk_clipped_triangle({ v0.x, v0.y }, { v1.x, v1.y }, { v2.x, v2.y },
+                               clip_left, clip_top, clip_right, clip_bottom, pixel_center,
+                               [](void* context, int y, int x0, int x1)
+                               {
+                                   (**static_cast<decltype(callback)*>(context))(y, x0, x1);
+                               },
+                               &callback);
 }
 
 unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, const Vertex& v1, const Vertex& v2,
@@ -629,13 +606,10 @@ unsigned int DrawTriangle(const Memory& mem, const State& st, const Vertex& v0, 
 
     const TextureCombiner combiner(st);
     unsigned int covered = 0;
-    WalkTriangle(v0, v1, v2, st.clip_top, st.clip_bottom, pixel_center,
+    WalkTriangle(v0, v1, v2, st.clip_left, st.clip_top, st.clip_right, st.clip_bottom, pixel_center,
                  [&](int y, int x0, int x1)
                  {
-                     const int cx0 = std::max(x0, st.clip_left), cx1 = std::min(x1, st.clip_right);
-                     if(cx0 >= cx1)
-                         return;
-                     covered += (unsigned int)(cx1 - cx0);
+                     covered += (unsigned int)x1 - (unsigned int)x0;
                      const Attributes start = Evaluate(pl, (float)(x0 + pixel_center), (float)(y + pixel_center));
                      ShadeSpanPrepared(mem, st, combiner, y, x0, x1, start, pl.dx, pl.dy);
                  });

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../src/video/vid_nv4_render.h"
+#include "../../src/video/gfx3d/gfx3d.h"
 
 #include <array>
 #include <cstdio>
@@ -17,6 +18,18 @@ static uint32_t float_word(float value)
 
 int main()
 {
+    const Gfx3D::Vertex a{ -1.0e10f, -1.0e10f }, b{ 1.0e10f, -1.0e10f }, c{ 0.0f, 1.0e10f };
+    unsigned rows = 0;
+    bool in_clip = true;
+    Gfx3D::WalkTriangle(a, b, c, 2, 3, 6, 7, 0.5f, [&](int y, int x0, int x1) {
+        in_clip &= y >= 3 && y < 7 && x0 == 2 && x1 == 6;
+        rows++;
+    });
+    if (!in_clip || rows != 4) {
+        std::fputs("Celsius coverage exceeded the clip rectangle\n", stderr);
+        return 1;
+    }
+
     std::array<uint8_t, 8192> serial, batched;
     serial.fill(0xff);
     batched = serial;
