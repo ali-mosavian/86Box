@@ -149,6 +149,22 @@ gfx3d_level_log2(unsigned int log2_size, unsigned int level)
     return (log2_size > level) ? (log2_size - level) : 0;
 }
 
+static inline unsigned int
+gfx3d_last_level(const gfx3d_texture_t *tex)
+{
+    return tex->levels ? (tex->levels - 1) : 0;
+}
+
+/* The level that holds texels for a level of detail that selects level: it, or the next one when its parity holds
+   none. */
+static inline unsigned int
+gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
+{
+    if (((tex->level_parity == GFX3D_PARITY_ODD) && !(level & 1)) || ((tex->level_parity == GFX3D_PARITY_EVEN) && (level & 1)))
+        level++;
+    return (level > gfx3d_last_level(tex)) ? gfx3d_last_level(tex) : level;
+}
+
 /* Texels a level's rows lie apart. */
 static inline uint32_t
 gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
@@ -184,6 +200,9 @@ extern float gfx3d_footprint_lod(float rho);
 
 /* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling. */
 extern const uint32_t gfx3d_lod_thresholds[128];
+
+/* The level gfx3d_nearest_texel samples at a level of detail derived from the texture's coordinates. */
+extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
 
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);

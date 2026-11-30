@@ -445,22 +445,6 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     return lerp_argb(lerp_argb(t00.argb, t10.argb, fx), lerp_argb(t01.argb, t11.argb, fx), fy);
 }
 
-static inline unsigned int
-last_level(const gfx3d_texture_t *tex)
-{
-    return tex->levels ? (tex->levels - 1) : 0;
-}
-
-/* The level that holds texels for a level of detail that selects level: it, or the next one when its parity holds
-   none. */
-static unsigned int
-held_level(const gfx3d_texture_t *tex, unsigned int level)
-{
-    if (((tex->level_parity == GFX3D_PARITY_ODD) && !(level & 1)) || ((tex->level_parity == GFX3D_PARITY_EVEN) && (level & 1)))
-        level++;
-    return (level > last_level(tex)) ? last_level(tex) : level;
-}
-
 /* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias. */
 static float
 biased_lod(const gfx3d_texture_t *tex, float lod)
@@ -473,7 +457,7 @@ biased_lod(const gfx3d_texture_t *tex, float lod)
 static float
 bounded_lod(const gfx3d_texture_t *tex, float lod)
 {
-    const float last = (float) last_level(tex);
+    const float last = (float) gfx3d_last_level(tex);
 
     if ((tex->mip_filter == GFX3D_MIP_NONE) || !(lod > 0.0f))
         return 0.0f;
@@ -484,7 +468,7 @@ bounded_lod(const gfx3d_texture_t *tex, float lod)
 static unsigned int
 nearest_level(const gfx3d_texture_t *tex, float lod)
 {
-    return held_level(tex, (unsigned int) floorf(bounded_lod(tex, lod) + ((tex->mip_filter == GFX3D_MIP_FLOOR) ? 0.0f : 0.5f)));
+    return gfx3d_held_level(tex, (unsigned int) floorf(bounded_lod(tex, lod) + ((tex->mip_filter == GFX3D_MIP_FLOOR) ? 0.0f : 0.5f)));
 }
 
 uint32_t
@@ -493,7 +477,7 @@ gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigne
     tap_t tap;
 
     if (level >= tex->levels)
-        level = last_level(tex);
+        level = gfx3d_last_level(tex);
     tap = fetch_wrapped(mem, tex, level, u, v);
     if (keyed)
         *keyed = tap.keyed;
@@ -511,14 +495,14 @@ gfx3d_texture_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *
     plan->levels   = 1;
     plan->fraction = 0;
     if (lod == 0.0f)
-        plan->level[0] = held_level(tex, 0);
+        plan->level[0] = gfx3d_held_level(tex, 0);
     else if ((tex->mip_filter == GFX3D_MIP_NEAREST) || (tex->mip_filter == GFX3D_MIP_FLOOR))
         plan->level[0] = nearest_level(tex, lod);
     else {
         level          = (unsigned int) floorf(lod);
-        plan->level[0] = held_level(tex, level);
-        if (level < last_level(tex)) {
-            plan->level[1] = held_level(tex, level + 1);
+        plan->level[0] = gfx3d_held_level(tex, level);
+        if (level < gfx3d_last_level(tex)) {
+            plan->level[1] = gfx3d_held_level(tex, level + 1);
             plan->levels   = 2;
             plan->fraction = (uint32_t) ((lod - (float) level) * 256.0f);
         }
@@ -559,10 +543,16 @@ gfx3d_texture_detail(const gfx3d_texture_t *tex, float lod, unsigned int *level,
     *fraction = (unsigned int) ((lod - whole) * 256.0f);
 }
 
+unsigned int
+gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod)
+{
+    return nearest_level(tex, biased_lod(tex, lod));
+}
+
 uint32_t
 gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod)
 {
     int keyed = 0;
 
-    return sample_level(mem, tex, nearest_level(tex, biased_lod(tex, lod)), s, t, GFX3D_FILTER_NEAREST, &keyed);
+    return sample_level(mem, tex, gfx3d_nearest_level(tex, lod), s, t, GFX3D_FILTER_NEAREST, &keyed);
 }
