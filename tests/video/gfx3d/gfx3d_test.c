@@ -139,6 +139,41 @@ test_nan_attributes_draw_zero(void)
         }
 }
 
+/* A pixel's attributes step by a multiply, rounded, then an add, never one fused into the other, so a draw is the
+   same on every host: a 32-bit depth stepped 7 pixels on from where its span starts, by values whose fused step
+   rounds otherwise. */
+static void
+test_steps_are_not_fused(void)
+{
+    gfx3d_state_t  st;
+    gfx3d_attr_t   start;
+    gfx3d_attr_t   dx;
+    gfx3d_attr_t   dy;
+    volatile float step;
+    float          z;
+
+    gfx3d_state_reset(&st);
+    st.color_format        = GFX3D_FMT_RGB565;
+    st.color_buffer.pitch  = PITCH;
+    st.depth_write         = 1;
+    st.depth_bits          = 32;
+    st.depth_buffer.offset = PITCH * HEIGHT;
+    st.depth_buffer.pitch  = PITCH * 2;
+    st.clip_left           = 7;
+    st.clip_right          = 8;
+    st.clip_bottom         = 1;
+    memset(&start, 0, sizeof(start));
+    memset(&dx, 0, sizeof(dx));
+    memset(&dy, 0, sizeof(dy));
+    start.z = 0x1.002108p-2f;
+    dx.z    = 0x1.106224p-10f;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_shade_span(&mem, &st, 0, 0, 8, &start, &dx, &dy);
+    step = dx.z * 7.0f;
+    z    = start.z + step;
+    CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + 7 * 4, 4) == (uint32_t) ((double) z * 4294967295.0));
+}
+
 /* Two triangles sharing the diagonal of a square: the fill rule draws every pixel of it once. */
 static void
 test_shared_edge_covers_once(void)
@@ -1429,6 +1464,7 @@ main(void)
 {
     test_shared_edge_covers_once();
     test_nan_attributes_draw_zero();
+    test_steps_are_not_fused();
     test_depth_keeps_nearer();
     test_wrap_modes();
     test_rgb565_round_trip();
