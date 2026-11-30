@@ -212,20 +212,24 @@ emit_footprint_lod(x64_t *a)
     x64_mov_ri32(a, X64_RAX, 0);
     x64_patch(a, normal, a->pos);
 
-    /* edx = the thresholds the mantissa reaches, by halves */
-    x64_mov_ri64(a, X64_R11, (uint64_t) (uintptr_t) gfx3d_lod_thresholds);
-    x64_mov_ri32(a, X64_RDX, 0);
-    for (int32_t step = 64; step; step >>= 1) {
-        x64_lea(a, X64_R10, x64_at(X64_RDX, step));
-        x64_alu_rm(a, X64_CMP, 0, X64_RAX, x64_at_index(X64_R11, X64_R10, 2, 0));
-        x64_cmov(a, X64_CC_AE, 0, X64_RDX, X64_R10);
-    }
+    /* edx = the thresholds the mantissa reaches, from its bucket (GFX3D_LOD_BUCKETS) */
+    x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+    x64_shr(a, 0, X64_RDX, 13);
+    x64_mov_ri64(a, X64_R11, (uint64_t) (uintptr_t) gfx3d_lod_buckets);
+    x64_load(a, 32, X64_R10, x64_at_index(X64_R11, X64_RDX, 2, 0));
+    x64_mov_rr(a, 0, X64_RDX, X64_R10);
+    x64_alu_ri(a, X64_AND, 0, X64_RDX, 0xff);
+    x64_alu_ri(a, X64_AND, 0, X64_R10, (int32_t) 0xffffff00u);
+    x64_shl(a, 0, X64_RAX, 8);
+    x64_lea(a, X64_R11, x64_at(X64_RDX, 1));
+    x64_alu_rr(a, X64_CMP, 0, X64_RAX, X64_R10);
+    x64_cmov(a, X64_CC_AE, 0, X64_RDX, X64_R11);
     x64_shl(a, 0, X64_RCX, 7);
     x64_alu_ri(a, X64_SUB, 0, X64_RCX, 128 * 127);
     x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RDX);
     x64_cvtsi2ss(a, 4, X64_RCX);
-    x64_load_float(a, 5, 256.0f, X64_R11);
-    x64_divss(a, 4, 5);
+    x64_load_float(a, 5, 1.0f / 256.0f, X64_R11);
+    x64_mulss(a, 4, 5); /* exact: a power of two */
     done = x64_jmp(a);
     x64_patch(a, none, a->pos);
     x64_load_float(a, 4, -16.0f, X64_R11);

@@ -19,14 +19,15 @@
 #include "gfx3d_lod.h"
 
 const uint32_t gfx3d_lod_thresholds[128] = { GFX3D_LOD_THRESHOLDS };
+const uint32_t gfx3d_lod_buckets[1024]   = { GFX3D_LOD_BUCKETS };
 
 float
 gfx3d_footprint_lod(float rho)
 {
-    uint32_t     bits;
-    int32_t      exponent;
-    uint32_t     mantissa;
-    unsigned int k = 0;
+    uint32_t bits;
+    int32_t  exponent;
+    uint32_t mantissa;
+    uint32_t entry;
 
     if (!(rho > 0.0f))
         return -16.0f;
@@ -37,10 +38,8 @@ gfx3d_footprint_lod(float rho)
         exponent = 1;
         mantissa = 0;
     }
-    for (unsigned int step = 64; step; step >>= 1)
-        if (mantissa >= gfx3d_lod_thresholds[k + step])
-            k += step;
-    return (float) (128 * (exponent - 127) + (int32_t) k) / 256.0f;
+    entry = gfx3d_lod_buckets[mantissa >> 13];
+    return (float) (128 * (exponent - 127) + (int32_t) (entry & 0xff) + ((mantissa << 8) >= (entry & ~0xffu))) / 256.0f;
 }
 
 typedef struct tap_t {
