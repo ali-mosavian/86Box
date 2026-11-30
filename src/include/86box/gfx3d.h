@@ -496,6 +496,19 @@ extern int gfx3d_compare(gfx3d_compare_t func, uint32_t value, uint32_t referenc
 extern uint32_t gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, unsigned int level,
                                   int u, int v, int *keyed);
 
+/* How a texture samples at a level of detail: with a filter, at one level, or at two blended by a fraction of the
+   second, 0 to 255. */
+typedef struct gfx3d_texture_plan_t {
+    gfx3d_filter_t filter;
+    unsigned int   levels; /* 1 or 2 */
+    unsigned int   level[2];
+    uint32_t       fraction;
+} gfx3d_texture_plan_t;
+
+/* The plan of a sample at a level of detail derived from the texture's coordinates, as gfx3d_sample_texture takes
+   it. */
+extern void gfx3d_texture_plan(const gfx3d_texture_t *texture, float lod, gfx3d_texture_plan_t *plan);
+
 /* Filtered sample as ARGB8888 at normalized s and t; lod is log2 of texels per pixel at the base level. */
 extern uint32_t gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                      float lod, int *keyed);
