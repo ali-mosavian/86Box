@@ -185,7 +185,7 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
 | Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. Quake III completed 1,260 frames in 19.9 guest seconds, or **63.3 FPS**, through `GeForce2 GTS/AGP` at 640×480 with sound disabled. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
-| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. Quake III renders the demo through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format. |
+| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. Quake III completed all 1,260 frames in 899.5 guest seconds, or **1.4 FPS**, through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format and sound disabled. |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on Klamath completed 3DMark2000 with **2,361 3DMarks**, at 1024×768×16, 16-bit textures and depth, and triple buffering. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. On Deschutes with SDL3 Vulkan, Quake III 1.30 selected `GeForce2 GTS/AGP` and completed the `four` timedemo at **84.1 FPS at 640×480** (1,260 frames in 15.0 guest seconds). |
@@ -335,6 +335,12 @@ multithreaded). On the same emulator build, the unmodified DX8
 renderer still omits its menu labels.
 [Envytools IFC methods and formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
 
+VEG Modern Patch 1.6.1 also requests device flags `24h` through
+its DX8 renderer. The stock 1.6.1 menus omit their labels on
+71.84, and Hometown draws the sky, wires, lights, and some
+untextured geometry. The Corvette body, terrain textures, and
+HUD text are missing.
+
 During Windows 98 DirectX 7.0 startup, ForceWare 66.94 uses class
 `61h` to copy an ARGB source word into a raw Y32 surface. The
 setup capture ends at channel 1, subchannel 7, method `0400h`
@@ -411,9 +417,11 @@ surface initialization that leaves the pointer zero remains open.
 The Win98 benchmark also returns to the desktop with double buffering
 and hardware T&L at 1024×768×16 on both the stock DX9.0c fixture and
 the DX7.0 fixture without the Pentium III plug-in. Triple buffering
-with software T&L reproduces the exit on the stock fixture. With single
-buffering and hardware T&L, the no-plug-in fixture renders the first
-Helicopter test. A physical i440BX/RIVA TNT2 system running Win98 SE
+with software T&L reproduces the exit on the stock fixture. Single
+buffering with hardware T&L loads the Helicopter test with the stock
+benchmark and with the Pentium III plug-in omitted. The stock run at
+1024×768×16 renders the helicopter, textured landscape, and HUD.
+A physical i440BX/RIVA TNT2 system running Win98 SE
 also reports a 3DMark2000 failure with ForceWare 71.84. Comparison
 against a physical GeForce2 GTS with these settings remains open.
 [Physical Win98 SE RIVA TNT2 test](https://sandervanderburg.blogspot.com/2025/10/)
