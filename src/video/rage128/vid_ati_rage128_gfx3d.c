@@ -31,10 +31,9 @@
  *          other than disable, copy, copy input, modulate and add and
  *          operands other than plain colors, texture lighting, chroma
  *          keys, cylindrical wrap, stages that disagree about
- *          perspective, tiled textures that could not be staged,
- *          stencil, the polygon stipple, table fog, blend functions
- *          other than the clamped add, 32-bit Z (depth in [31:8]), and
- *          color or Z buffers staged from AGP memory.
+ *          perspective, stencil, the polygon stipple, table fog, blend
+ *          functions other than the clamped add, 32-bit Z (depth in
+ *          [31:8]), and color or Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -454,7 +453,6 @@ supported(const rage128_raster_state_t *rs)
     return ds->draw_ok
         && !ds->light_on                                               /* texture lighting */
         && !ds->need_ck                                                /* chroma keys */
-        && !ds->tex_tiled                                              /* tiled levels sampled through the transform */
         && !ds->sec_persp_diff                                         /* stages that disagree about perspective */
         && !(ds->wrap_s0 || ds->wrap_t0 || ds->wrap_s1 || ds->wrap_t1) /* cylindrical wrap */
         && !ds->sten_on                                                /* stencil */
