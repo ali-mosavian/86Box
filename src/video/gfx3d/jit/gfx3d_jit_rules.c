@@ -167,6 +167,16 @@ gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
     const gfx3d_texture_t *tex = &st->texture[i];
     gfx3d_jit_layout_t     layout;
 
-    return !tex->layout && !tex->tiled_levels && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE)
-        && weighs_in_words(tex, tex->min_filter) && weighs_in_words(tex, tex->mag_filter);
+    return !tex->layout && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4))
+        && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
+        && weighs_in_words(tex, tex->mag_filter);
+}
+
+void
+gfx3d_jit_level_tiles(const gfx3d_texture_t *tex, unsigned int level, uint32_t *rows, uint32_t *step)
+{
+    const unsigned int log2_rows = gfx3d_level_tiled(tex, level) ? tex->log2_tile_height : 0;
+
+    *rows = (1u << log2_rows) - 1;
+    *step = 1u << (tex->log2_tile_width + log2_rows);
 }

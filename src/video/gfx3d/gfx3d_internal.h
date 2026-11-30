@@ -165,6 +165,13 @@ gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
     return (level > gfx3d_last_level(tex)) ? gfx3d_last_level(tex) : level;
 }
 
+/* Whether a level is stored in tiles. */
+static inline int
+gfx3d_level_tiled(const gfx3d_texture_t *tex, unsigned int level)
+{
+    return (tex->tiled_levels >> level) & 1;
+}
+
 /* Texels a level's rows lie apart. */
 static inline uint32_t
 gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)

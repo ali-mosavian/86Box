@@ -17,7 +17,8 @@
  *          floored, wrapped, and the texels read, decoded, keyed,
  *          filtered and masked by the texel alpha mask. A level is
  *          sampled through its entry in a table of the stage's levels
- *          placed before the span's code.
+ *          placed before the span's code, in tiles or in rows
+ *          (gfx3d_jit_level_tiles).
  *
  *          A coordinate floors as texel_floor does with fmax and fmin to
  *          the bounds of a texel coordinate, which keep NaN, and fcvtms,
@@ -45,13 +46,15 @@ _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are 
 
 /* An entry of a stage's level table: the level that holds the texels of a level of detail's level. */
 enum {
-    ENTRY_SCALE_S = 0,  /* float: texels across it */
-    ENTRY_SCALE_T = 4,  /* float: texels down it */
-    ENTRY_WRAP_S  = 8,  /* texels wrapping keeps to across */
-    ENTRY_WRAP_T  = 12, /* and down */
-    ENTRY_PITCH   = 16, /* texels its rows lie apart */
-    ENTRY_OFFSET  = 20, /* bytes of its first texel */
-    ENTRY_SIZE    = 32
+    ENTRY_SCALE_S   = 0,  /* float: texels across it */
+    ENTRY_SCALE_T   = 4,  /* float: texels down it */
+    ENTRY_WRAP_S    = 8,  /* texels wrapping keeps to across */
+    ENTRY_WRAP_T    = 12, /* and down */
+    ENTRY_PITCH     = 16, /* texels its rows lie apart */
+    ENTRY_OFFSET    = 20, /* bytes of its first texel */
+    ENTRY_TILE_ROWS = 24, /* rows of a band of its tiles, less one */
+    ENTRY_TILE_STEP = 28, /* bytes a tile lies from the one before it across the band */
+    ENTRY_SIZE      = 32
 };
 
 #define FMOV_HALF 0x60 /* 0.5 as fmov's immediate */
@@ -99,15 +102,18 @@ a64jit_stage_tables(a64_t *a, const gfx3d_state_t *st, a64jit_stage_tables_t tab
         tables[i].levels = (uint64_t) (uintptr_t) (a->code + a->pos);
         for (unsigned int level = 0; level <= gfx3d_last_level(tex); level++) {
             const unsigned int held = gfx3d_held_level(tex, level);
+            uint32_t           rows;
+            uint32_t           step;
 
+            gfx3d_jit_level_tiles(tex, held, &rows, &step);
             emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_width, held)));
             emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_height, held)));
             a64_word(a, gfx3d_wrap_size(tex->log2_width, tex->clamp_width, held, tex->wrap_s));
             a64_word(a, gfx3d_wrap_size(tex->log2_height, tex->clamp_height, held, tex->wrap_t));
             a64_word(a, gfx3d_level_pitch(tex, held));
             a64_word(a, tex->level_offset[held]);
-            a64_word(a, 0);
-            a64_word(a, 0);
+            a64_word(a, rows);
+            a64_word(a, step);
         }
     }
 }
@@ -391,6 +397,34 @@ emit_border(a64_t *a, int reg, uint32_t field, gfx3d_wrap_t mode, size_t branche
 
 /* w0 = the texel (w0, w1) of stage i's level whose entry is in x27, wrapped, read, decoded and keyed as
    fetch_wrapped does, 0 when keyed, the border colour outside the map under the border wrap. Uses w1, w2, x4-x6. */
+/* w2 = the address of texel (w0, w1) of bpp bytes in a level of a texture with levels stored in tiles, as
+   gfx3d_address finds it in a buffer of the level's bands of tiles; a level in rows reads as bands of one row
+   (gfx3d_jit_level_tiles). Uses w0, w1 and w5. */
+static void
+emit_tiled_address(a64_t *a, const gfx3d_texture_t *tex, unsigned int bpp)
+{
+    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_TILE_ROWS);
+    a64_and(a, 0, 2, 1, 5); /* the row in its band */
+    a64_bic(a, 0, 1, 1, 5); /* the band's first row */
+    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_PITCH);
+    a64_mul(a, 0, 1, 1, 5);
+    if (bpp > 1) {
+        a64_mov_imm(a, 5, bpp);
+        a64_mul(a, 0, 1, 1, 5);
+        a64_mul(a, 0, 0, 0, 5); /* the byte across the level */
+    }
+    a64_lsl(a, 0, 2, 2, tex->log2_tile_width);
+    a64_add(a, 0, 1, 1, 2);
+    a64_mov_imm(a, 5, (1u << tex->log2_tile_width) - 1);
+    a64_and(a, 0, 2, 0, 5); /* the byte across its tile */
+    a64_add(a, 0, 1, 1, 2);
+    a64_lsr(a, 0, 0, 0, tex->log2_tile_width); /* the tile across the band */
+    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_TILE_STEP);
+    a64_madd(a, 0, 2, 0, 5, 1);
+    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_OFFSET);
+    a64_add(a, 0, 2, 2, 5);
+}
+
 static void
 emit_tap(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_table)
 {
@@ -412,18 +446,22 @@ emit_tap(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     emit_border(a, 0, ENTRY_WRAP_S, tex->wrap_s, border, &borders);
     emit_border(a, 1, ENTRY_WRAP_T, tex->wrap_t, border, &borders);
 
-    /* w1 = the texel's index in the level, w2 its address */
-    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_PITCH);
-    a64_madd(a, 0, 1, 1, 5, 0);
-    if (ci4)
-        a64_lsr(a, 0, 2, 1, 1);
-    else if (bpp > 1) {
-        a64_mov_imm(a, 5, bpp);
-        a64_mul(a, 0, 2, 1, 5);
-    } else
-        a64_mov(a, 0, 2, 1);
-    a64_ldr(a, 32, 5, R_ENTRY, ENTRY_OFFSET);
-    a64_add(a, 0, 2, 2, 5);
+    /* w2 = the texel's address; in rows, w1 its index in the level */
+    if (tex->tiled_levels)
+        emit_tiled_address(a, tex, bpp);
+    else {
+        a64_ldr(a, 32, 5, R_ENTRY, ENTRY_PITCH);
+        a64_madd(a, 0, 1, 1, 5, 0);
+        if (ci4)
+            a64_lsr(a, 0, 2, 1, 1);
+        else if (bpp > 1) {
+            a64_mov_imm(a, 5, bpp);
+            a64_mul(a, 0, 2, 1, 5);
+        } else
+            a64_mov(a, 0, 2, 1);
+        a64_ldr(a, 32, 5, R_ENTRY, ENTRY_OFFSET);
+        a64_add(a, 0, 2, 2, 5);
+    }
 
     /* w2 = the raw texel, 0 outside the memory */
     a64_ldr(a, 32, 5, FRAME_AT(TEXMEM + 16 * i + 8));
