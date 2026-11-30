@@ -27,8 +27,9 @@
  *          Textures are decoded on the CPU by gfx3d_fetch_texel into
  *          pages that draws with different textures share, and filtered
  *          in the shader as gfx3d_sample_texture does. A decoded texture
- *          is checked against its texel memory once per epoch, unless
- *          its memory_id names its texels.
+ *          is checked against video memory once per epoch, against
+ *          memory of the chip's own on every draw, unless its memory_id
+ *          names its texels.
  *
  *          Every draw runs on the device. A draw that samples what it
  *          writes goes one triangle at a time, each put into video memory
@@ -1635,7 +1636,7 @@ continues_batch(gpu_t *v, const gfx3d_state_t *st)
     for (unsigned int i = 0; i < st->textures; i++) {
         const gfx3d_texture_t *tex = &st->texture[i];
 
-        if (memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
+        if (gfx3d_texels_unnamed(tex) || memcmp(tex, &v->batch_state.texture[i], sizeof(gfx3d_texture_t))
             || (gfx3d_texture_paletted(tex) && memcmp(v->setup.texture[i]->cached.palette, tex->palette, sizeof(v->setup.texture[i]->cached.palette))))
             return join(v, st);
     }

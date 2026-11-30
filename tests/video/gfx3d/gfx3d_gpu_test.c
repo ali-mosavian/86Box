@@ -334,6 +334,46 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+/* Texels in memory of the chip's own without a memory_id to name them are read anew by every draw: one draw takes
+   them red, the next blue, with no synchronize or CPU write between. */
+static void
+test_texels_without_identity(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t a;
+    gfx3d_vertex_t b;
+    gfx3d_vertex_t c;
+    uint32_t       red;
+    uint32_t       blue;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 0, 1, 0);
+    st.texture[0].memory = &texture_mem;
+    st.texture_function  = GFX3D_TEX_DECAL;
+    memset(&a, 0, sizeof(a));
+    b              = a;
+    c              = a;
+    b.x            = 20;
+    c.y            = 20;
+    texture_ram[0] = 0x00;
+    texture_ram[1] = 0xf8;
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    a.x += 40;
+    b.x += 40;
+    c.x += 40;
+    texture_ram[0] = 0x1f;
+    texture_ram[1] = 0x00;
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    red  = load(gpu_vram + gfx3d_address(&st.color_buffer, 1, 1, 2), 2);
+    blue = load(gpu_vram + gfx3d_address(&st.color_buffer, 41, 1, 2), 2);
+    if ((red != 0xf800) || (blue != 0x001f)) {
+        fprintf(stderr, "texels without identity: %04x and %04x, not red and blue\n", red, blue);
+        failures++;
+    }
+}
+
 /* Synchronizing bytes no drawing waits over, as scan-out of another buffer does, leaves the batch to grow. */
 static void
 test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
@@ -888,6 +928,7 @@ main(int argc, char **argv)
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
+    test_texels_without_identity(gpu);
     test_unrelated_range_keeps_batch(gpu);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);

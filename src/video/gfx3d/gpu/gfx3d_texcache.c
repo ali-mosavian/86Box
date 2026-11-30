@@ -202,7 +202,7 @@ gfx3d_texcache_changed(gfx3d_cached_t *e, const gfx3d_memory_t *tmem, const gfx3
 {
     int changed = 0;
 
-    if ((!e->taken || (e->validated != epoch)) && !(tex->memory && tex->memory_id)) {
+    if (gfx3d_texels_unnamed(tex) || (!tex->memory && (!e->taken || (e->validated != epoch)))) {
         changed      = take_texels(e, tmem, tex);
         e->validated = epoch;
     }
