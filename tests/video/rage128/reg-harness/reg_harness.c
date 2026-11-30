@@ -27496,11 +27496,9 @@ static void
 vectors_tex_keep(rage128_t *dev)
 {
     static rage128_raster_state_t rs, rs2;
-    struct rage128_tex_stage     *ts    = &dev->tex_stage;
     uint32_t                      lin59 = (9u * 64u + 5u) * 4u;
     uint32_t                     *tbl;
     uint32_t                      bad;
-    uint64_t                      wrap0;
     uint32_t                      gen_save;
 
     if (rage128_gfx3d_defers(dev)) {
@@ -27624,14 +27622,12 @@ vectors_tex_keep(rage128_t *dev)
     check32("tex keep: R5: 2D fill shows on the next draw", TK_PIX(5, 0), 0xffc0ffeeu);
     tk_end();
 
-    /* R7: more distinct levels in one batch than the staging arena
-       holds. Two passes over 80 levels of 16 KB; every draw must sample
-       its own level. */
+    /* R7: two passes over 80 levels of 16 KB in local memory; every draw
+       samples its own level. */
     for (uint32_t k = 0; k < TK_NWRAP; k++)
         tk_seed(dev, TK_WRAP + k * 0x4000u, k + 1u);
     tk_begin(dev);
-    wrap0 = ts->n_rec_wrap;
-    bad   = 0;
+    bad = 0;
     for (uint32_t pass = 0; pass < 2; pass++)
         for (uint32_t k = 0; k < TK_NWRAP; k++) {
             tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), (TK_WRAP + k * 0x4000u) | (2u << 30));
@@ -27641,9 +27637,8 @@ vectors_tex_keep(rage128_t *dev)
                 || TK_PIX(37, 2) != (TK_TEXEL(37, 2) | ((k + 1u) << 16)))
                 bad++;
         }
-    printf("tex keep: R7 data: arena cap=%u wraps=%llu wrong draws=%u of %u\n", ts->cap,
-           (unsigned long long) (ts->n_rec_wrap - wrap0), bad, 2u * TK_NWRAP);
-    check32("tex keep: R7: every draw samples its own level across arena wraps", bad, 0);
+    printf("tex keep: R7 data: wrong draws=%u of %u\n", bad, 2u * TK_NWRAP);
+    check32("tex keep: R7: every draw samples its own level", bad, 0);
     tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TK_TEX | (2u << 30));
     tk_end();
 
@@ -27747,6 +27742,34 @@ tb_draw(rage128_t *dev, float y0, float y1)
     return tb_rs.prim_stage_off[0];
 }
 
+/* The 3D state of a leg: a 64x64 ARGB8888 level at raw copied 1:1 onto
+   the 64x64 target at HZ_A, drained. */
+static void
+tb_state(rage128_t *dev, uint32_t raw, uint32_t tex_cntl)
+{
+    wr(dev, 0x16e8, 0x1fff1fff);
+    wr(dev, 0x16ec, 0x00000000);
+    wr(dev, 0x16f0, 0x003f003f);
+    wr(dev, 0x16c0, 0x00000003);
+    wr(dev, 0x16cc, 0xffffffff);
+    wr(dev, 0x1660, 0x00000000);
+    wr(dev, 0x16c4, 0x00000006);
+    wr(dev, RAGE128_PM4_VC_FPU_SETUP,
+       RAGE128_FPU_BACKFACE_SOLID | RAGE128_FPU_FRONTFACE_SOLID | RAGE128_FPU_COLOR_GOURAUD);
+    wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
+    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
+    wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
+    wr(dev, RAGE128_SETUP_CNTL, 0x00000020);
+    wr(dev, RAGE128_WINDOW_XY_OFFSET, 0x00000000);
+    wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000606);
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, 6u << 16);
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), raw);
+    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
+    wr(dev, RAGE128_TEX_CNTL_C, tex_cntl);
+    drain_sync(dev);
+}
+
 static void
 tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cntl)
 {
@@ -27787,27 +27810,7 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
         wr(dev, RAGE128_AGP_BASE, 0);
     }
 
-    wr(dev, 0x16e8, 0x1fff1fff);
-    wr(dev, 0x16ec, 0x00000000);
-    wr(dev, 0x16f0, 0x003f003f);
-    wr(dev, 0x16c0, 0x00000003);
-    wr(dev, 0x16cc, 0xffffffff);
-    wr(dev, 0x1660, 0x00000000);
-    wr(dev, 0x16c4, 0x00000006);
-    wr(dev, RAGE128_PM4_VC_FPU_SETUP,
-       RAGE128_FPU_BACKFACE_SOLID | RAGE128_FPU_FRONTFACE_SOLID | RAGE128_FPU_COLOR_GOURAUD);
-    wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
-    wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
-    wr(dev, RAGE128_SETUP_CNTL, 0x00000020);
-    wr(dev, RAGE128_WINDOW_XY_OFFSET, 0x00000000);
-    wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
-    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000606);
-    wr(dev, RAGE128_PRIM_TEX_CNTL_C, 6u << 16);
-    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), raw);
-    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
-    wr(dev, RAGE128_TEX_CNTL_C, tex_cntl);
-    drain_sync(dev);
+    tb_state(dev, raw, tex_cntl);
     tk_hold(dev);
     flush_sync(dev);
 
@@ -27889,6 +27892,59 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     flush_sync(dev);
 }
 
+/* More levels in AGP memory than the texture staging arena holds, drawn
+   in one batch: 80 linear 64x64 levels of 16 KB, 1.25 MB against an arena
+   that starts at 1 MB, so a capture finds it full and has the flush draw
+   what the batch holds before the arena is used again
+   (r3d_stage_reserve). Level k is one color, k + 1, and draw k covers
+   row k mod 64, so each row ends with the last level drawn into it. */
+#define TB_NWRAP     80u
+#define TB_WRAP_CARD 0x02000000u
+#define TB_WRAP_PHYS 0x00680000u
+
+static void
+tb_wrap(rage128_t *dev)
+{
+    uint32_t *tbl = (uint32_t *) (ram + GART_TABLE_PHYS);
+    uint32_t  bad = 0;
+    char      nm[200];
+
+    flush_sync(dev);
+    for (uint32_t i = 0; i < 16384; i += 4)
+        *(uint32_t *) &dev->svga.vram[HZ_A + i] = HZ_MARK;
+    for (uint32_t k = 0; k < TB_NWRAP; k++)
+        for (uint32_t i = 0; i < 0x4000u; i += 4)
+            *(uint32_t *) (ram + TB_WRAP_PHYS + k * 0x4000u + i) = 0xff000000u | (k + 1u);
+    memset(ram + GART_TABLE_PHYS, 0, 0x2000);
+    for (uint32_t p = 0; p < TB_NWRAP * 4u; p++)
+        tbl[p] = TB_WRAP_PHYS + p * 0x1000u;
+    pci_wr8(0x04, 0x07);
+    wr(dev, RAGE128_BUS_CNTL, rd(dev, RAGE128_BUS_CNTL) & ~RAGE128_BUS_CNTL_BUS_MASTER_DIS);
+    gart_table_on(dev, GART_TABLE_PHYS);
+    wr(dev, RAGE128_AGP_BASE, 0);
+    tb_state(dev, TB_WRAP_CARD, 0x00000010u);
+    tk_hold(dev);
+    flush_sync(dev);
+    for (uint32_t k = 0; k < TB_NWRAP; k++) {
+        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TB_WRAP_CARD + k * 0x4000u);
+        tb_draw(dev, (float) (k % 64u), (float) (k % 64u) + 1.0f);
+    }
+    tk_end();
+    flush_sync(dev);
+    for (uint32_t r = 0; r < 64; r++) {
+        uint32_t last = (r + 64u < TB_NWRAP) ? r + 64u : r;
+
+        if (*(uint32_t *) &dev->svga.vram[HZ_A + (r * 64 + 2) * 4] != (0xff000000u | (last + 1u)))
+            bad++;
+    }
+    printf("tex batch: t%d arena: cap=%u wrong rows=%u\n", dev->render_threads, dev->tex_stage.cap, bad);
+    snprintf(nm, sizeof(nm), "tex batch: t%d: more AGP levels than the arena holds, each draw samples its own", dev->render_threads);
+    check32(nm, bad, 0);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
+    wr(dev, RAGE128_AGP_BASE, 0);
+}
+
 static void
 run_tex_batch_dev(int threads)
 {
@@ -27913,6 +27969,7 @@ run_tex_batch_dev(int threads)
     tb_leg(dev, "AGP linear, AGP image store (chipset aperture)", TB_AGP, TB_AGP_IMAGE,
            0x00000010u);
     tb_leg(dev, "AGP linear, AGP_BASE unarmed (new = all ones)", TB_AGP, TB_AGP_BASE, 0x00000010u);
+    tb_wrap(dev);
     atomic_store(&rage128_harness_idle_hook, NULL);
     rage128_close(dev);
     harness_cfg_render_threads = 1;
@@ -27935,6 +27992,9 @@ run_tex_batch(void)
 #undef TB_PHYS_NEW
 #undef TB_APER
 #undef TB_TEXEL
+#undef TB_NWRAP
+#undef TB_WRAP_CARD
+#undef TB_WRAP_PHYS
 #undef TK_TEX
 #undef TK_WRAP
 #undef TK_NWRAP
@@ -27942,26 +28002,22 @@ run_tex_batch(void)
 #undef TK_PIX
 
 /* ------------------------------------------------------------------ */
-/* Unit lfb-marks: the store marks of a word or dword aperture store.  */
-/* After its bytes, every store into local memory sets changedvram of  */
-/* the page it starts in, and for every page it touches the 64 KB      */
-/* piece mark and then the any-mark of the kept texture levels.       */
-/* The submit thread clears those marks as it copies, so a store that  */
-/* lands after a clear has to set them again even where an earlier     */
-/* store had set them already. Each leg stores once to mark the page,  */
-/* clears the marks on one thread, then stores into the same bytes on  */
-/* the other thread, both ways round. The thread join orders each      */
-/* clear before the next store, so these rows catch a writer that      */
-/* remembers what it marked (a cache that cannot see the clear), not   */
-/* one that reads the mark and skips it in a race with the clear. The  */
-/* common path is a dword or word inside one page; a dword that        */
-/* crosses a page, here also into the next 64 KB piece, and one inside */
-/* a SURFACE window that moves it to another 64 KB piece take the full */
-/* path and must leave the same marks, as must every store while the   */
-/* gfx3d lane draws on a host GPU. Every store also checks which path  */
-/* it took, with sync telemetry and the aperture profile off for the   */
-/* legs, which run with the command executor parked so no other thread */
-/* clears a mark.                                                      */
+/* Unit lfb-marks: the changedvram mark of a word or dword aperture    */
+/* store. After its bytes, every store into local memory sets          */
+/* changedvram of the page it starts in. The display clears the marks  */
+/* as it redraws, so a store that lands after a clear has to set its   */
+/* mark again even where an earlier store had set it already. Each leg */
+/* stores once to mark the page, clears the mark on one thread, then   */
+/* stores into the same bytes on the other thread, both ways round.    */
+/* The thread join orders each clear before the next store, so these   */
+/* rows catch a writer that remembers what it marked, not one that     */
+/* reads the mark and skips it in a race with the clear. The common    */
+/* path is a dword or word inside one page; a dword that crosses a     */
+/* page and one inside a SURFACE window take the full path and must    */
+/* leave the same mark, as must every store while the gfx3d lane draws */
+/* on a host GPU. Every store also checks which path it took, with     */
+/* sync telemetry and the aperture profile off for the legs, which run */
+/* with the command executor parked.                                   */
 /* ------------------------------------------------------------------ */
 #define LM_PAGE 0x00345000u /* card offset of the page the legs store into */
 #define LM_CFC  3u          /* the changedvram value the legs run with  */
@@ -27984,20 +28040,13 @@ lm_store(const lm_job_t *j)
         rage128_lfb_writel(j->ap, j->val, j->dev);
 }
 
-/* Clear the marks of every page [off, off+len) touches with the
-   operations the submit thread takes them with, and their changedvram
-   entries. The callers order it against the stores by a thread join. */
+/* Clear the changedvram entries of every page [off, off+len) touches.
+   The callers order it against the stores by a thread join. */
 static void
 lm_clear(rage128_t *dev, uint32_t off, uint32_t len)
 {
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-
-    atomic_store(&ts->keep_any, 0);
-    atomic_store(&ts->keep_all, 0);
-    for (uint32_t p = off >> 12; p <= (off + len - 1u) >> 12; p++) {
-        (void) atomic_exchange(&ts->keep_pg[p >> (R128_TEX_KEEP_SHIFT - 12)], 0);
+    for (uint32_t p = off >> 12; p <= (off + len - 1u) >> 12; p++)
         dev->svga.changedvram[p] = 0;
-    }
 }
 
 static void *
@@ -28039,10 +28088,9 @@ lm_path(const char *leg, uint32_t before, int full)
 static void
 lm_check(rage128_t *dev, const char *leg, const lm_job_t *j)
 {
-    struct rage128_tex_stage *ts = &dev->tex_stage;
-    const uint8_t            *v  = dev->svga.vram;
-    uint32_t                  m  = dev->vram_mask;
-    char                      name[200];
+    const uint8_t *v = dev->svga.vram;
+    uint32_t       m = dev->vram_mask;
+    char           name[200];
 
     snprintf(name, sizeof(name), "lfb marks: %s: bytes landed", leg);
     if (j->len == 2)
@@ -28053,16 +28101,8 @@ lm_check(rage128_t *dev, const char *leg, const lm_job_t *j)
                     | ((uint32_t) v[(j->off + 2u) & m] << 16)
                     | ((uint32_t) v[(j->off + 3u) & m] << 24),
                 j->val);
-    snprintf(name, sizeof(name), "lfb marks: %s: kept-level any-mark set", leg);
-    check32(name, atomic_load(&ts->keep_any), 1);
-    for (uint32_t p = j->off >> 12; p <= (j->off + j->len - 1u) >> 12; p++) {
-        if (p == j->off >> 12) {
-            snprintf(name, sizeof(name), "lfb marks: %s: page %05x changedvram set", leg, p);
-            check32(name, dev->svga.changedvram[p], LM_CFC);
-        }
-        snprintf(name, sizeof(name), "lfb marks: %s: page %05x kept-level piece mark set", leg, p);
-        check32(name, atomic_load(&ts->keep_pg[p >> (R128_TEX_KEEP_SHIFT - 12)]), 1);
-    }
+    snprintf(name, sizeof(name), "lfb marks: %s: page %05x changedvram set", leg, j->off >> 12);
+    check32(name, dev->svga.changedvram[j->off >> 12], LM_CFC);
 }
 
 /* One case: a first store marks the page, then the clear and the second
@@ -28150,7 +28190,7 @@ run_lfb_marks(void)
             LM_PAGE + 0xffcu, 4, 0);
     lm_case(dev, "word in the last bytes of a page", dev->lfb_base + LM_PAGE + 0xffeu,
             LM_PAGE + 0xffeu, 2, 0);
-    lm_case(dev, "dword crossing into the next page and 64 KB piece",
+    lm_case(dev, "dword crossing into the next page",
             dev->lfb_base + 0x0034fffeu, 0x0034fffeu, 4, 1);
 
     /* An aligned dword of a 5120-byte SURFACE window whose translated
