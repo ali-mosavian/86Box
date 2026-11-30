@@ -2987,7 +2987,8 @@ extern void rage128_raster_submit_point(rage128_t *dev, const rage128_raster_sta
 extern void rage128_raster_flush(rage128_t *dev);
 
 /* The triangle pipeline lane (vid_ati_rage128_gfx3d.c). It draws the
-   triangles whose state it covers; the raster lanes above draw the rest.
+   triangles, lines and points whose state it covers; the raster lanes
+   above draw the rest.
    With more than one render thread its draws can wait outside VRAM until
    rage128_gfx3d_synchronize, which rage128_raster_flush runs, and which a
    primitive drawn by another lane must run first. rage128_gfx3d_deferred
@@ -2998,6 +2999,9 @@ extern void rage128_gfx3d_close(rage128_t *dev);
 extern int  rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs);
 extern void rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
                               const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
+extern void rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs,
+                               const r3d_vtx_t *a, const r3d_vtx_t *b);
+extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p);
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
 /* The lane is on; it reads texture levels in local memory in place. */
