@@ -161,17 +161,14 @@ static range_t
 texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
 {
     const unsigned int levels = tex->levels ? tex->levels : 1;
-    const unsigned int bpt    = gfx3d_bytes_per_pixel(tex->format) ? gfx3d_bytes_per_pixel(tex->format) : 1;
     range_t            r      = { 0, 0 };
 
     if (tex->memory && (tex->memory->base != mem->base))
         return r;
     for (unsigned int l = 0; (l < levels) && (l < GFX3D_MAX_LEVELS); l++) {
-        const uint32_t w     = 1u << ((tex->log2_width > l) ? (tex->log2_width - l) : 0);
-        const uint32_t h     = 1u << ((tex->log2_height > l) ? (tex->log2_height - l) : 0);
-        const uint32_t pitch = (tex->level_pitch[l] && !tex->layout) ? tex->level_pitch[l] : w;
-        const range_t  level = { tex->level_offset[l], (uint64_t) tex->level_offset[l] + (uint64_t) pitch * h * bpt };
+        range_t level;
 
+        gfx3d_level_bytes(tex, l, &level.lo, &level.hi);
         widen(&r, &level);
     }
     return r;

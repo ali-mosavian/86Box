@@ -26,28 +26,13 @@ gfx3d_level_count(const gfx3d_texture_t *tex)
     return (tex->levels > GFX3D_MAX_LEVELS) ? GFX3D_MAX_LEVELS : tex->levels;
 }
 
-static uint64_t
-level_size(unsigned int log2_size, unsigned int level)
-{
-    return (uint64_t) 1 << ((log2_size > level) ? (log2_size - level) : 0);
-}
-
 unsigned int
 gfx3d_texture_spans(const gfx3d_texture_t *tex, gfx3d_range_t *spans)
 {
-    const int          by_rows = !tex->layout || (tex->format == GFX3D_FMT_CI4);
-    const unsigned int n       = gfx3d_level_count(tex);
+    const unsigned int n = gfx3d_level_count(tex);
 
-    for (unsigned int level = 0; level < n; level++) {
-        const uint64_t w     = level_size(tex->log2_width, level);
-        const uint64_t h     = level_size(tex->log2_height, level);
-        const uint64_t pitch = (by_rows && tex->level_pitch[level]) ? tex->level_pitch[level] : w;
-        const uint64_t last  = (h - 1) * pitch + (w - 1); /* highest texel index */
-
-        spans[level].begin = tex->level_offset[level];
-        spans[level].end   = spans[level].begin
-            + ((tex->format == GFX3D_FMT_CI4) ? ((last >> 1) + 1) : ((last + 1) * gfx3d_bytes_per_pixel(tex->format)));
-    }
+    for (unsigned int level = 0; level < n; level++)
+        gfx3d_level_bytes(tex, level, &spans[level].begin, &spans[level].end);
     return n;
 }
 
@@ -70,7 +55,8 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
        wrap leads to */
     key[3] = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);
     key[4] = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
-    key[5] = gfx3d_level_count(tex);
+    key[5] = gfx3d_level_count(tex) | ((uint64_t) tex->tiled_levels << 16) | ((uint64_t) tex->log2_tile_width << 32)
+        | ((uint64_t) tex->log2_tile_height << 40);
     key[6] = ((uint64_t) tex->key_func << 32) | (tex->key & tex->key_mask);
     key[7] = ((uint64_t) tex->key_mask << 32) | (uint64_t) gfx3d_texture_paletted(tex);
     key[8] = (uint64_t) (uintptr_t) tex->layout;

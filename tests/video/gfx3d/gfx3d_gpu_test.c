@@ -550,6 +550,17 @@ main(int argc, char **argv)
         other.texture[0].border_color = 0xff20e060;
         check(gpu, "texture border", &st, &other, 1);
 
+        /* the same bytes with the base level in tiles, and in rows */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 5, 2, TEXELS);
+        st.texture[0].tiled_levels     = 1;
+        st.texture[0].log2_tile_width  = 5;
+        st.texture[0].log2_tile_height = 2;
+        other                          = st;
+        other.texture[0].tiled_levels  = 0;
+        check(gpu, "texture tiled levels", &st, &other, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);
