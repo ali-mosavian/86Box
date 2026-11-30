@@ -31,6 +31,8 @@ endfunction()
 
 gfx3d_test(gfx3d_tests gfx3d_test.c)
 add_test(NAME Gfx3D COMMAND gfx3d_tests)
+gfx3d_test(gfx3d_blit_tests gfx3d_blit_test.c)
+add_test(NAME Gfx3D.Blit COMMAND gfx3d_blit_tests)
 
 # each host GPU backend against software
 set(gfx3d_tested software)

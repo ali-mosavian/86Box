@@ -537,18 +537,12 @@ gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gf
     }
 }
 
-/* A run of pixels x0 <= x < x1 of a row. */
-typedef struct run_t {
-    int x0;
-    int x1;
-} run_t;
-
 /* Takes x0 <= x < x1 out of the runs; returns how many are left. */
 static unsigned int
-cut_run(run_t *runs, unsigned int n, int x0, int x1)
+cut_run(gfx3d_clip_run_t *runs, unsigned int n, int x0, int x1)
 {
-    run_t        kept[2 * GFX3D_MAX_CLIP_RECTS];
-    unsigned int k = 0;
+    gfx3d_clip_run_t kept[2 * GFX3D_MAX_CLIP_RECTS];
+    unsigned int     k = 0;
 
     for (unsigned int i = 0; i < n; i++) {
         if ((x1 <= runs[i].x0) || (x0 >= runs[i].x1)) {
@@ -564,22 +558,23 @@ cut_run(run_t *runs, unsigned int n, int x0, int x1)
             kept[k++].x0 = x1;
         }
     }
-    memcpy(runs, kept, k * sizeof(run_t));
+    memcpy(runs, kept, k * sizeof(gfx3d_clip_run_t));
     return k;
 }
 
-/* The runs of x0 <= x < x1 of row y the state's clip rectangles let through, in order; returns their number. */
-static unsigned int
-clip_runs(const gfx3d_state_t *st, int y, int x0, int x1, run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
+unsigned int
+gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int count, int y, int x0, int x1,
+                gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
 {
-    const unsigned int count     = (st->clip_rects < GFX3D_MAX_CLIP_RECTS) ? st->clip_rects : GFX3D_MAX_CLIP_RECTS;
-    unsigned int       n         = 0;
-    int                including = 0;
+    unsigned int n         = 0;
+    int          including = 0;
 
+    if (count > GFX3D_MAX_CLIP_RECTS)
+        count = GFX3D_MAX_CLIP_RECTS;
     /* the including rectangles' parts of the row, merged */
     for (unsigned int i = 0; i < count; i++) {
-        const gfx3d_clip_rect_t *r = &st->clip_rect[i];
-        run_t                    in;
+        const gfx3d_clip_rect_t *r = &rects[i];
+        gfx3d_clip_run_t         in;
         unsigned int             at;
 
         if (r->exclude)
@@ -591,7 +586,7 @@ clip_runs(const gfx3d_state_t *st, int y, int x0, int x1, run_t runs[2 * GFX3D_M
             continue;
         for (at = 0; (at < n) && (runs[at].x0 <= in.x0); at++)
             ;
-        memmove(&runs[at + 1], &runs[at], (n - at) * sizeof(run_t));
+        memmove(&runs[at + 1], &runs[at], (n - at) * sizeof(gfx3d_clip_run_t));
         runs[at] = in;
         n++;
     }
@@ -606,12 +601,12 @@ clip_runs(const gfx3d_state_t *st, int y, int x0, int x1, run_t runs[2 * GFX3D_M
             continue;
         }
         runs[i - 1].x1 = (runs[i].x1 > runs[i - 1].x1) ? runs[i].x1 : runs[i - 1].x1;
-        memmove(&runs[i], &runs[i + 1], (--n - i) * sizeof(run_t));
+        memmove(&runs[i], &runs[i + 1], (--n - i) * sizeof(gfx3d_clip_run_t));
     }
 
     /* less the excluding rectangles' */
     for (unsigned int i = 0; i < count; i++) {
-        const gfx3d_clip_rect_t *r = &st->clip_rect[i];
+        const gfx3d_clip_rect_t *r = &rects[i];
 
         if (r->exclude && (y >= r->top) && (y < r->bottom))
             n = cut_run(runs, n, r->left, r->right);
@@ -644,7 +639,7 @@ draw_span(void *priv, int y, int x0, int x1)
     const int            cx0 = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int            cx1 = (x1 < st->clip_right) ? x1 : st->clip_right;
     gfx3d_attr_t         start;
-    run_t                runs[2 * GFX3D_MAX_CLIP_RECTS];
+    gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
     unsigned int         n;
 
     if ((cx0 >= cx1) || (((unsigned int) y % d->rows) != d->row))
@@ -657,7 +652,7 @@ draw_span(void *priv, int y, int x0, int x1)
         shade_run(d, y, x0, x1, x0, &start);
         return;
     }
-    n = clip_runs(st, y, cx0, cx1, runs);
+    n = gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, cx0, cx1, runs);
     for (unsigned int i = 0; i < n; i++) {
         d->covered += (unsigned int) (runs[i].x1 - runs[i].x0);
         shade_run(d, y, runs[i].x0, runs[i].x1, x0, &start);

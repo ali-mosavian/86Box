@@ -370,6 +370,63 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A blit the backend does not draw lands in memory after the triangle it holds, which the blit reads and writes
+   over, and before the one drawn after it, which draws over what the blit wrote; the backend keeps drawing. */
+static void
+test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    /* corners on whole pixels, so no pixel centre lies on an edge */
+    static const float corners[6][2] = {
+        { 2,  1  },
+        { 60, 5  },
+        { 7,  50 },
+        { 50, 8  },
+        { 94, 20 },
+        { 64, 78 }
+    };
+    const gfx3d_blit_rect_t copy = { 40, 12, 90, 60, 3, 2 };
+    gfx3d_state_t           st;
+    gfx3d_vertex_t          v[6];
+    gfx3d_blit_t            op;
+    int                     diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.gouraud = 0;
+    for (int i = 0; i < 6; i++) {
+        v[i]   = random_vertex();
+        v[i].x = corners[i][0];
+        v[i].y = corners[i][1];
+    }
+    gfx3d_blit_reset(&op);
+    op.dst.buffer            = st.color_buffer;
+    op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.buffer = st.color_buffer;
+    op.outcome[0].rop        = 0x66; /* S ^ D */
+    op.rects                 = &copy;
+    op.rect_count            = 1;
+
+    gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    if (gfx3d_blit(gpu, &op) != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "blit between draws: not landed\n");
+        failures++;
+    }
+    gfx3d_blit_memory(&cpu_mem, &op);
+    gfx3d_draw(gpu, &st, &v[3], &v[4], &v[5], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &v[3], &v[4], &v[5], 0.5f);
+    gfx3d_synchronize(gpu);
+    if (gfx3d_renderer_backend(gpu) != backend) {
+        fprintf(stderr, "blit between draws: now drawing with %s\n", gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    diff = differences(&st, 0);
+    if (diff) {
+        fprintf(stderr, "blit between draws: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
    one with its colour and depth in the same bytes, one keyed on the nearest texel, one sampling a level in a memory
    of its own, one to a buffer outside video memory, and a line. */
@@ -816,6 +873,7 @@ main(int argc, char **argv)
         check(gpu, "texture keys", &st, &other, 1);
     }
     test_unrelated_range_keeps_batch(gpu);
+    test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_go_to_software(backend);

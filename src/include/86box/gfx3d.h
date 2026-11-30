@@ -462,6 +462,150 @@ typedef struct gfx3d_fill_t {
     uint32_t     value;                    /* the pixel as video memory holds it */
 } gfx3d_fill_t;
 
+/* 2D blits. P (the pattern), S (the source) and D (the destination) are pixels as the destination format stores
+   them, of its bytes per pixel, and the raster operation, the keys and the write mask work on their bits. */
+
+/* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing. */
+typedef struct gfx3d_surface_t {
+    gfx3d_buffer_t buffer; /* memory NULL: the memory drawn to */
+    gfx3d_format_t format;
+    int            wrap; /* addresses wrap modulo the memory's size, a power of two, instead of missing it */
+} gfx3d_surface_t;
+
+typedef enum gfx3d_pattern_kind_t {
+    GFX3D_PATTERN_SOLID, /* the foreground */
+    GFX3D_PATTERN_MONO,
+    GFX3D_PATTERN_COLOR
+} gfx3d_pattern_kind_t;
+
+/* P at (x, y) is the pattern's pixel ((x + origin_x) mod width, (y + origin_y) mod height), width and height
+   2^log2_width and 2^log2_height. A mono row's pixel c is bit c when lsb_first, else bit c ^ 7 (bytes MSB first);
+   a set bit is the foreground, a clear one the background, or no store when transparent. A colour pattern's pixel
+   in row r and column c is pixels[r * 8 + c]. */
+typedef struct gfx3d_pattern_t {
+    gfx3d_pattern_kind_t kind;
+    unsigned int         log2_width; /* mono up to 5, colour up to 3 */
+    unsigned int         log2_height;
+    int                  lsb_first;
+    int                  transparent;
+    int                  origin_x;
+    int                  origin_y;
+    uint32_t             foreground; /* destination format */
+    uint32_t             background;
+    uint32_t             rows[32];   /* mono */
+    uint32_t             pixels[64]; /* colour, destination format */
+} gfx3d_pattern_t;
+
+/* A source's texel along an axis: origin + acc / denominator, acc = phase + i * step modulo 2^32, i the pixel's
+   distance from its rectangle's unclipped left (top) edge, a denominator of 0 taken as 1. A copy is 0, 1, 1. */
+typedef struct gfx3d_step_t {
+    uint32_t phase;
+    uint32_t step;
+    uint32_t denominator;
+} gfx3d_step_t;
+
+typedef enum gfx3d_blit_source_kind_t {
+    GFX3D_BLIT_SRC_NONE, /* S = 0, and the source key never matches */
+    GFX3D_BLIT_SRC_SOLID,
+    GFX3D_BLIT_SRC_SURFACE,
+    GFX3D_BLIT_SRC_MONO,
+    GFX3D_BLIT_SRC_GRADIENT
+} gfx3d_blit_source_kind_t;
+
+/* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
+   texel is the nearest at the steps, and S and K are that texel as the source format stores it. */
+typedef struct gfx3d_blit_source_t {
+    gfx3d_blit_source_kind_t kind;
+    uint32_t                 value;   /* SOLID, destination format */
+    gfx3d_surface_t          surface; /* SURFACE and MONO; host data in memory of the caller's */
+    gfx3d_step_t             x;       /* SURFACE and MONO: the texel column from the rectangle's src_x */
+    gfx3d_step_t             y;       /* and row from its src_y */
+    int                      bounded; /* SURFACE: a texel not wholly inside its memory stores nothing */
+    /* MONO: texel (u, v) is bit k = v * bit_pitch + u from buffer.offset (bit_pitch 0: pitch * 8), or in a tiled
+       buffer bit k = u of row v's bytes through its tiles; byte k / 8 holds it as its bit k % 8 when lsb_first, else
+       7 - k % 8. A set bit is the foreground, a clear one the background, or no store when transparent. */
+    uint32_t bit_pitch;
+    int      lsb_first;
+    int      transparent;
+    uint32_t foreground; /* destination format */
+    uint32_t background;
+    /* GRADIENT: channel c (A R G B) = clamp((start[c] + slope_x[c] * i + slope_y[c] * j) >> 16, 0, 255), the sum in
+       64 bits wrapping, packed to the destination format */
+    int64_t start[4];
+    int32_t slope_x[4];
+    int32_t slope_y[4];
+} gfx3d_blit_source_t;
+
+typedef enum gfx3d_key_mode_t {
+    GFX3D_KEY_OFF,   /* never matches */
+    GFX3D_KEY_EQUAL, /* (v & mask) == (key & mask) */
+    GFX3D_KEY_RANGE  /* every channel of v within those of low and high, as format unpacks them */
+} gfx3d_key_mode_t;
+
+typedef struct gfx3d_color_key_t {
+    gfx3d_key_mode_t mode;
+    gfx3d_format_t   format; /* RANGE */
+    uint32_t         mask;   /* EQUAL */
+    uint32_t         key;
+    uint32_t         low; /* RANGE */
+    uint32_t         high;
+} gfx3d_color_key_t;
+
+typedef enum gfx3d_blit_action_t {
+    GFX3D_BLIT_STORE_ROP, /* rop3(rop, P, S, D) */
+    GFX3D_BLIT_STORE_NOTHING,
+    GFX3D_BLIT_STORE_KEY_XOR /* K ^ xor_value, in place of the raster operation */
+} gfx3d_blit_action_t;
+
+typedef struct gfx3d_blit_outcome_t {
+    gfx3d_blit_action_t action;
+    uint8_t             rop;
+} gfx3d_blit_outcome_t;
+
+typedef enum gfx3d_blit_order_t {
+    GFX3D_BLIT_AS_COPIED, /* each rectangle reads its source as memory held it before the rectangle */
+    GFX3D_BLIT_WALKED     /* pixel by pixel in walk order, each reading what the pixels before it wrote */
+} gfx3d_blit_order_t;
+
+typedef struct gfx3d_blit_rect_t {
+    int left, top, right, bottom; /* destination pixels, unclipped; right and bottom exclusive */
+    int src_x, src_y;             /* the source's texel at the top left */
+} gfx3d_blit_rect_t;
+
+/* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
+   right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
+   through takes P and S, either of which may store nothing, then the outcome of whether the source key matches K
+   and the destination key D, whose result it stores through the write mask, D keeping the bits outside it. */
+typedef struct gfx3d_blit_t {
+    gfx3d_surface_t          dst;
+    uint32_t                 write_mask; /* destination format */
+    int                      clip_left;  /* inclusive */
+    int                      clip_top;
+    int                      clip_right; /* exclusive */
+    int                      clip_bottom;
+    unsigned int             clip_rects; /* those of clip_rect that clip */
+    gfx3d_clip_rect_t        clip_rect[GFX3D_MAX_CLIP_RECTS];
+    gfx3d_pattern_t          pattern;
+    gfx3d_blit_source_t      source;
+    gfx3d_color_key_t        source_key; /* compares K */
+    gfx3d_color_key_t        dest_key;   /* compares D */
+    gfx3d_blit_outcome_t     outcome[4]; /* [source key matched * 2 + destination key matched] */
+    uint32_t                 xor_value;
+    gfx3d_blit_order_t       order;
+    int                      x_reverse; /* the walk order, which reads see under WALKED */
+    int                      y_reverse;
+    const gfx3d_blit_rect_t *rects;
+    unsigned int             rect_count;
+} gfx3d_blit_t;
+
+#define GFX3D_BLIT_HELD   1 /* the pixels reach video memory at a synchronize */
+#define GFX3D_BLIT_LANDED 2 /* the pixels are in memory on return */
+
+/* The operands of a raster operation, as gfx3d_rop_operands names them. */
+#define GFX3D_ROP_P 4
+#define GFX3D_ROP_S 2
+#define GFX3D_ROP_D 1
+
 /* Work a host GPU costs: bytes copied between it and video memory, draw targets it switched to, state set in
    its driver, draws, and textures it took from emulated memory. */
 typedef struct gfx3d_transfers_t {
@@ -532,6 +676,11 @@ extern void gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint3
    write the bytes itself. */
 extern int gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill);
 
+/* Draws a blit after the draws and blits before it and before those after, as memory sees them at a synchronize;
+   returns GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED. A buffer in memory of its own, the blit and what it points to are
+   read at the call. A blit the backend cannot draw is drawn in memory, that blit alone. */
+extern int gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op);
+
 /* Non-zero while drawing waits outside video memory. */
 extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
@@ -544,6 +693,9 @@ extern const char     *gfx3d_backend_name(gfx3d_backend_t backend);
 /* Defaults, with the padding zeroed so equal states match byte for byte. */
 extern void gfx3d_state_reset(gfx3d_state_t *state);
 extern void gfx3d_texture_reset(gfx3d_texture_t *texture);
+/* A copy: write mask all ones, clip unbounded, every outcome GFX3D_BLIT_STORE_ROP 0xCC, steps 0, 1, 1, keys off
+   with masks all ones, an 8x8 pattern, RGB565. */
+extern void gfx3d_blit_reset(gfx3d_blit_t *op);
 
 /* The software pipeline. */
 
@@ -576,6 +728,15 @@ extern void gfx3d_walk_triangle(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *
 
 /* Writes a fill into memory; its rows must lie inside it. */
 extern void gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill);
+
+/* Draws a blit into memory at once. */
+extern void gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op);
+
+/* A raster operation of three operands (a Windows ROP3) on each bit: bit (p << 2 | s << 1 | d) of rop. */
+extern uint32_t gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d);
+
+/* The operands a raster operation's result depends on: GFX3D_ROP_P, GFX3D_ROP_S and GFX3D_ROP_D. */
+extern unsigned int gfx3d_rop_operands(uint8_t rop);
 
 /* Bytes per pixel: 0 for CI4, 2 for a 4:2:2 pixel. */
 extern unsigned int gfx3d_bytes_per_pixel(gfx3d_format_t format);
