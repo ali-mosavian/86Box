@@ -399,6 +399,88 @@ test_batch_matches_serial(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A colour and a depth buffer in memories of their own are drawn there, at once, and leave the memory drawn to as it
+   is: by the interpreter, by a renderer's compiler, and by a renderer of four threads, after the draws before. The
+   draw samples, as its texture, what a draw before it wrote to the memory drawn to. A fill there is filled there. */
+static void
+test_buffer_memory(void)
+{
+    static uint8_t       color_ram[0x800];
+    static uint8_t       depth_ram[0x400];
+    const gfx3d_memory_t color_mem = { color_ram, sizeof(color_ram) };
+    const gfx3d_memory_t depth_mem = { depth_ram, sizeof(depth_ram) };
+    const gfx3d_vertex_t white[3]  = { vertex(0, 0, 0, 0xffffffff), vertex(128, 0, 0, 0xffffffff), vertex(0, 4, 0, 0xffffffff) };
+    const gfx3d_vertex_t v[3]      = { vertex(0, 0, 0.5f, 0xff123456), vertex(16, 0, 0.5f, 0xff123456), vertex(0, 16, 0.5f, 0xff123456) };
+    gfx3d_renderer_t    *renderer  = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t        rows;
+    gfx3d_state_t        st;
+    int                  untouched;
+
+    state_rgb565(&rows); /* rows 0-3 of the memory drawn to white: the texture's texels */
+    gfx3d_state_reset(&st);
+    st.color_format        = GFX3D_FMT_ARGB8888;
+    st.color_buffer.offset = 0x400;
+    st.color_buffer.pitch  = 16 * 4;
+    st.color_buffer.memory = &color_mem;
+    st.clip_right          = 16;
+    st.clip_bottom         = 16;
+    st.depth_test          = 1;
+    st.depth_write         = 1;
+    st.depth_func          = GFX3D_CMP_LESS;
+    st.depth_bits          = 16;
+    st.depth_buffer.offset = 0x200;
+    st.depth_buffer.pitch  = 16 * 2;
+    st.depth_buffer.memory = &depth_mem;
+    st.textures            = 1;
+    st.texture_function    = GFX3D_TEX_MODULATE;
+    small_texture(&st.texture[0], 0);
+    for (int pass = 0; pass < 3; pass++) {
+        memset(color_ram, 0, sizeof(color_ram));
+        memset(depth_ram, 0xff, sizeof(depth_ram));
+        for (size_t i = 0; i < sizeof(vram); i++)
+            vram[i] = (uint8_t) (i * 13);
+        if (!pass) {
+            gfx3d_draw_triangle(&mem, &rows, &white[0], &white[1], &white[2], 0.5f);
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        } else if (renderer) {
+            gfx3d_renderer_set_jit(renderer, GFX3D_JIT_ON);
+            gfx3d_renderer_set_threads(renderer, (pass == 2) ? 4 : 1);
+            gfx3d_draw(renderer, &rows, &white[0], &white[1], &white[2], 0.5f);
+            gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        }
+        CHECK(gfx3d_load_le(color_ram + 0x400 + (2 * 16 + 2) * 4, 4) == 0xff123456);
+        CHECK(gfx3d_load_le(depth_ram + 0x200 + (2 * 16 + 2) * 2, 2) == 0x7fff);
+        untouched = 1;
+        for (size_t i = 0x100; i < sizeof(vram); i++)
+            untouched = untouched && (vram[i] == (uint8_t) (i * 13));
+        CHECK(untouched);
+        if (renderer)
+            gfx3d_synchronize(renderer);
+    }
+
+    /* a fill there is the caller's to write, and fills that memory */
+    {
+        gfx3d_fill_t fill;
+
+        memset(&fill, 0, sizeof(fill));
+        fill.buffer = st.color_buffer;
+        fill.bytes  = 4;
+        fill.right  = 16;
+        fill.bottom = 2;
+        fill.value  = 0x89abcdef;
+        if (renderer)
+            CHECK(!gfx3d_fill(renderer, &fill));
+        gfx3d_fill_memory(&mem, &fill);
+        CHECK(gfx3d_load_le(color_ram + 0x400 + (16 + 15) * 4, 4) == 0x89abcdef);
+        untouched = 1;
+        for (size_t i = 0x100; i < sizeof(vram); i++)
+            untouched = untouched && (vram[i] == (uint8_t) (i * 13));
+        CHECK(untouched);
+    }
+    if (renderer)
+        gfx3d_renderer_close(renderer);
+}
+
 /* A draw that samples bytes the batch wrote, or writes bytes the batch sampled, waits for the batch to be drawn. */
 static void
 test_batch_flushes_before_overlap(void)
@@ -1204,6 +1286,33 @@ test_jit_texture_formats(void)
                         failures++;
                     }
                 }
+    gfx3d_jit_close(jit);
+}
+
+/* The host's compiler leaves a colour or a depth buffer in a memory of its own to the interpreter. */
+static void
+test_jit_buffer_memory(void)
+{
+    static uint8_t       other_ram[64];
+    const gfx3d_memory_t other = { other_ram, sizeof(other_ram) };
+    gfx3d_jit_t         *jit   = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t        st;
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    state_rgb565(&st);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_bits  = 16;
+    CHECK(gfx3d_jit_span(jit, &st) != NULL);
+    st.color_buffer.memory = &other;
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
+    st.color_buffer.memory = NULL;
+    st.depth_buffer.memory = &other;
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
     gfx3d_jit_close(jit);
 }
 
@@ -2646,6 +2755,7 @@ main(void)
     test_renderer_software();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
+    test_buffer_memory();
     test_batch_flushes_on_target_change();
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();
@@ -2659,6 +2769,7 @@ main(void)
 #endif
     test_jit_texture_formats();
     test_jit_texel_keys();
+    test_jit_buffer_memory();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
     test_jit_depth_shift();

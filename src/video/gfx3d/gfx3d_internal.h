@@ -139,6 +139,13 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
     gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
 
+/* The memory a buffer lies in: its own, or the memory drawn to. */
+static inline const gfx3d_memory_t *
+gfx3d_buffer_memory(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b)
+{
+    return b->memory ? b->memory : mem;
+}
+
 /* Whether any key of a texture compares its texels. */
 static inline int
 gfx3d_texture_keyed(const gfx3d_texture_t *tex)

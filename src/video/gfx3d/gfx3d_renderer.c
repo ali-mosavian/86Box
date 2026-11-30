@@ -178,6 +178,8 @@ gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
 int
 gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill)
 {
+    if (fill->buffer.memory)
+        return 0; /* not video memory */
     return renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
 }
 

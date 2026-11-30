@@ -307,16 +307,17 @@ alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha
 static void
 write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
 {
-    const unsigned int cbpp  = gfx3d_bytes_per_pixel(st->color_format);
-    const uint32_t     caddr = gfx3d_address(&st->color_buffer, x, y, cbpp);
-    const int          dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
-    const uint32_t     src_a = color >> 24;
-    uint32_t           dst   = 0;
+    const gfx3d_memory_t *cmem  = gfx3d_buffer_memory(mem, &st->color_buffer);
+    const unsigned int    cbpp  = gfx3d_bytes_per_pixel(st->color_format);
+    const uint32_t        caddr = gfx3d_address(&st->color_buffer, x, y, cbpp);
+    const int             dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
+    const uint32_t        src_a = color >> 24;
+    uint32_t              dst   = 0;
 
     if (cbpp == 0)
         return;
     if (st->blend || dest) {
-        dst = gfx3d_unpack_color(st->color_format, gfx3d_read_mem(mem, caddr, cbpp), NULL);
+        dst = gfx3d_unpack_color(st->color_format, gfx3d_read_mem(cmem, caddr, cbpp), NULL);
         if (st->dest_zero_extend)
             dst &= gfx3d_zero_extend_mask(st->color_format);
     }
@@ -328,7 +329,7 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
         color = add_step_fraction(st->color_format, color, gfx3d_bayer4[y & 3][x & 3]);
     else if (st->round)
         color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
-    gfx3d_write_mem(mem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
+    gfx3d_write_mem(cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
 }
 
 /* The fog of fog_table at a depth zc of 0 to 1. */
@@ -369,13 +370,14 @@ void
 gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    const unsigned int zbytes = (st->depth_bits == 16) ? 2 : 4;
-    const uint32_t     zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    const unsigned int zshift = st->depth_shift;
-    const int          xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
-    const int          xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
-    gfx3d_combiner_t   combiner;
-    gfx3d_attr_t       p;
+    const unsigned int    zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    const unsigned int    zshift = st->depth_shift;
+    const gfx3d_memory_t *zmem   = gfx3d_buffer_memory(mem, &st->depth_buffer);
+    const int             xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int             xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    gfx3d_combiner_t      combiner;
+    gfx3d_attr_t          p;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
         return;
@@ -403,7 +405,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
         if (st->depth_test || st->stencil_test)
-            cell = gfx3d_read_mem(mem, zaddr, zbytes);
+            cell = gfx3d_read_mem(zmem, zaddr, zbytes);
         if (st->depth_test)
             z_pass = gfx3d_compare(st->depth_func, z, (cell >> zshift) & zmax);
         if (st->stencil_test) {
@@ -436,12 +438,12 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
 
             s = (stencil & ~(uint32_t) st->stencil_write_mask) | (s & st->stencil_write_mask);
             if (s != stencil)
-                gfx3d_write_mem(mem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
+                gfx3d_write_mem(zmem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
             if (!s_pass || !z_pass)
                 continue;
         }
         if (st->depth_write)
-            gfx3d_write_mem(mem, zaddr, zbytes, z << zshift, zmax << zshift);
+            gfx3d_write_mem(zmem, zaddr, zbytes, z << zshift, zmax << zshift);
         write_color(mem, st, x, y, color);
     }
 }
@@ -732,6 +734,7 @@ gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
     for (int y = fill->top; y < fill->bottom; y++)
         for (int x = fill->left, n; x < fill->right; x += n) {
             n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
-            fill_run(mem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);
+            fill_run(gfx3d_buffer_memory(mem, &fill->buffer), gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n,
+                     fill->value);
         }
 }
