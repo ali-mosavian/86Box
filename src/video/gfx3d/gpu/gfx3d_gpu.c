@@ -927,10 +927,13 @@ static int
 stale(const gpu_t *v, const span_t *spans, unsigned int n)
 {
     for (int i = 0; i < GPU_MAX_SURFACES; i++) {
-        const surface_t *s  = &v->surfaces[i];
-        const span_t     ss = surface_span(s, &s->valid);
+        const surface_t *s = &v->surfaces[i];
+        span_t           ss;
 
-        if (s->in_use && s->dirty && spans_overlap(spans, n, &ss))
+        if (!s->in_use || !s->dirty)
+            continue;
+        ss = surface_span(s, &s->valid);
+        if (spans_overlap(spans, n, &ss))
             return 1;
     }
     return 0;
@@ -1713,9 +1716,8 @@ gpu_synchronize(void *priv)
 static int
 gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
 {
-    gpu_t       *v       = (gpu_t *) priv;
-    const span_t range   = { offset, (uint64_t) offset + size };
-    int          waiting = 0;
+    gpu_t       *v     = (gpu_t *) priv;
+    const span_t range = { offset, (uint64_t) offset + size };
 
     if (!v->live)
         return 0;
@@ -1727,10 +1729,10 @@ gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
         submit(v);
     }
     for (int i = 0; i < GPU_MAX_SURFACES; i++)
-        waiting = waiting || (v->surfaces[i].in_use && v->surfaces[i].dirty);
-    if (!waiting)
-        settle(v);
-    return waiting;
+        if (v->surfaces[i].in_use && v->surfaces[i].dirty)
+            return 1;
+    settle(v);
+    return 0;
 }
 
 /* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
