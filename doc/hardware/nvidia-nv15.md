@@ -183,9 +183,9 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, ForceWare 71.84 | DirectX 7.0 (`4.07.00.0716`) | On a copy of the DX7.0 fixture, the first reboot after the stock installer stopped after NVMINI and NVCORE initialized. Booting Safe Mode once and then choosing the logged normal boot reached the 800×600×16 desktop. DxDiag reports `4.14.10.7184`, enabled DirectDraw, Direct3D and AGP, and successful DirectDraw, software Direct3D, and hardware Direct3D tests. The NFS III DX5 menu and 3DMark2000 startup failures also reproduce with this runtime. |
 | Windows 98 SE, ForceWare 71.84 | DirectX 8.1 (`4.08.01.0881`) | A Safe Mode boot followed by a logged normal boot reached 800×600×16. DxDiag reports `4.14.10.7184` and enabled DirectDraw, Direct3D, and AGP acceleration. The DirectDraw and hardware Direct3D 7 and 8 tests passed. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
-| Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. |
+| Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. Quake III renders the `four` demo through `GeForce2 GTS/AGP` at 640×480 with sound disabled. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
-| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. The driver exposes Microsoft's GDI Generic software OpenGL. |
+| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. Quake III renders the demo through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format. |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on Klamath completed 3DMark2000 with **2,361 3DMarks**, at 1024×768×16, 16-bit textures and depth, and triple buffering. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. On Deschutes with SDL3 Vulkan, Quake III 1.30 selected `GeForce2 GTS/AGP` and completed the `four` timedemo at **84.1 FPS at 640×480** (1,260 frames in 15.0 guest seconds). |
@@ -200,8 +200,7 @@ GeForce2 GTS in the Release 70 family. The English and international
 72.14 XP Media Center downloads both omit `DEV_0150` from
 `nv4_disp.inf` and `nv4disp2.inf`. Release 75 drops GeForce2 GTS
 from its supported product table for XP and Windows 98/Me.
-The later Windows 9x 81.98 supported-product list includes GeForce2
-MX and Quadro2 Pro but omits GeForce2 GTS.
+The later Windows 9x 81.98 supported-product list omits GeForce2 GTS.
 [NVIDIA 72.14 package](https://www.nvidia.com/en-us/drivers/winxpmce-7214/)
 · [NVIDIA 72.14 release notes](https://download.nvidia.com/Windows/72.14/72.14_ForceWare_Release_70_Notes.pdf)
 · [NVIDIA Release 75 support table](https://http.download.nvidia.com/Windows/77.72/77.72_ForceWare_Release_Notes.pdf)
@@ -209,7 +208,10 @@ MX and Quadro2 Pro but omits GeForce2 GTS.
 
 Microsoft identifies DirectX 8.1 on XP SP1 and DirectX 9.0c on XP SP2.
 Record the June 2010 side-by-side libraries separately from the OS
-runtime version.
+runtime version. The XP SP3 images before and after installing the
+June 2010 graphics libraries had matching SHA-256 values for
+`ddraw.dll`, `d3dim700.dll`, `d3d8.dll`, `d3d9.dll`,
+`nvoglnt.dll`, `nv4_disp.dll`, and `nv4_mini.sys`.
 [Microsoft's XP runtime versions](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2005/ms05-050)
 · [Microsoft's June 2010 redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 
