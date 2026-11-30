@@ -28,7 +28,7 @@
  *          of up to 7 fraction bits are exact in pmaddwd's signed words.
  *
  *          Based on the ATI Rage 128's x86-64 inline texture stage
- *          (src/video/rage128/vid_ati_rage128_codegen_x86_64_tex.h),
+ *          (src/include/86box/vid_ati_rage128_codegen_x86_64_tex.h),
  *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
  * Authors: skiretic,
