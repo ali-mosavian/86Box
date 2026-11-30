@@ -316,11 +316,18 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     done = x64_jcc(a, X64_CC_GE);
 
     if (depth) {
-        /* z = (uint32_t) ((double) clamp(p.z, 0, 1) * zmax), the clamp keeping a NaN as C's does */
-        x64_movaps(a, 4, X_ZERO);
-        x64_maxss(a, 4, X_P0);
+        /* z = (uint32_t) ((double) zc * zmax), zc = (p.z > 0) ? ((p.z < 1) ? p.z : 1) : 0, so NaN is 0 */
         x64_movss_load(a, 5, frame(ONE));
-        x64_minss(a, 5, 4);
+        x64_movaps(a, 4, X_P0);
+        x64_cmpps(a, X64_CMP_LT, 4, 5); /* p.z < 1 */
+        x64_movaps(a, 6, X_P0);
+        x64_pop_rr(a, X64_PAND, 6, 4);
+        x64_pop_rr(a, X64_PANDN, 4, 5); /* 1 where not below it */
+        x64_pop_rr(a, X64_POR, 6, 4);
+        x64_movaps(a, 4, X_ZERO);
+        x64_cmpps(a, X64_CMP_LT, 4, X_P0); /* 0 < p.z */
+        x64_pop_rr(a, X64_PAND, 6, 4);
+        x64_movaps(a, 5, 6);
         x64_cvtss2sd(a, 5, 5);
         x64_sse_rm(a, X64_SD, 0, 0x59, 5, frame(ZMAX)); /* mulsd */
         x64_cvttsd2si64(a, X64_RAX, 5);

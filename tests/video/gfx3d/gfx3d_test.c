@@ -85,6 +85,50 @@ vertex(float x, float y, float z, uint32_t argb)
     return v;
 }
 
+/* NaN attributes draw defined values on every host: a NaN colour channel, depth or fog is taken as 0, and a NaN
+   corner draws nothing. */
+static void
+test_nan_attributes_draw_zero(void)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = WIDTH / 2;
+    st.depth_write        = 1;
+    st.depth_bits         = 32;
+    st.depth_buffer.pitch = WIDTH * 4;
+    for (int i = 0; i < 3; i++) {
+        v[i]        = vertex((i == 1) ? 16.0f : 0.0f, (i == 2) ? 16.0f : 0.0f, NAN, 0);
+        v[i].attr.r = v[i].attr.g = v[i].attr.b = v[i].attr.a = NAN;
+    }
+    memset(vram, 0xaa, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + 2 * WIDTH * 4 + 2 * 4, 4) == 0);                          /* colour of pixel (2, 2) */
+    CHECK(gfx3d_load_le(vram + st.depth_buffer.offset + 2 * WIDTH * 4 + 2 * 4, 4) == 0); /* its depth */
+
+    for (int i = 0; i < 3; i++) {
+        v[i].attr.r = v[i].attr.g = v[i].attr.b = v[i].attr.a = 255.0f;
+        v[i].attr.fog                                         = NAN;
+    }
+    st.depth_write = 0;
+    st.fog         = 1;
+    st.fog_color   = 0x123456;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK((gfx3d_load_le(vram + 2 * WIDTH * 4 + 2 * 4, 4) & 0xffffff) == 0x123456);
+
+    memset(vram, 0xaa, sizeof(vram));
+    v[1].x = NAN;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    for (size_t i = 0; i < sizeof(vram); i++)
+        if (vram[i] != 0xaa) {
+            CHECK(!"a triangle with a NaN corner drew");
+            break;
+        }
+}
+
 /* Two triangles sharing the diagonal of a square: the fill rule draws every pixel of it once. */
 static void
 test_shared_edge_covers_once(void)
@@ -976,6 +1020,7 @@ int
 main(void)
 {
     test_shared_edge_covers_once();
+    test_nan_attributes_draw_zero();
     test_depth_keeps_nearer();
     test_wrap_modes();
     test_rgb565_round_trip();
