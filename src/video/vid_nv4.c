@@ -65,6 +65,8 @@
 #define NV10_PFB_AUTO_REFRESH 0x80000000u
 #define NV10_PFB_TILE_BASE 0x100240u
 #define NV10_PGRAPH_TILE_BASE 0xb00u
+#define NV10_PGRAPH_SAVED_BASE 0x400u
+#define NV10_GRAPH_SAVED_WORDS ((0x780u - NV10_PGRAPH_SAVED_BASE) / 4)
 #define NV10_PGRAPH_CELSIUS_DMA  0xf4cu
 #define NV10_PGRAPH_PIPE_ADDRESS 0xf50u
 #define NV10_PGRAPH_PIPE_DATA 0xf54u
@@ -237,8 +239,9 @@ typedef struct {
     nv10_celsius_t celsius[32];
     unsigned image_row, image_column;
     uint8_t rop;
-    uint32_t beta4;
+    uint32_t beta, beta4, mono_color0;
     int32_t clip_vertex[2];
+    uint32_t saved_words[NV10_GRAPH_SAVED_WORDS];
 } nv4_graph_t;
 
 enum {
@@ -301,6 +304,7 @@ static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv
 static void nv4_ptimer_update(nv4_t *d);
 static void nv10_graph_charge(nv4_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv4_t *d, nv10_raster_work_t work);
+static nv10_celsius_t *nv10_graph_current_celsius(nv4_t *d);
 
 static void
 nv10_graph_flush_raster(nv4_t *d)
@@ -4395,6 +4399,42 @@ nv4_fifo_write(nv4_t *d, uint32_t addr, uint32_t value)
     nv4_fifo_service(d);
 }
 
+/* Context words that only the driver's channel save and restore use. NVIDIA's
+   resource manager reads each one on save and writes it back on restore. */
+static uint32_t *
+nv10_graph_saved_word(nv4_graph_t *graph, uint32_t addr, uint32_t *mask)
+{
+    static const struct {
+        uint16_t first, last;
+        uint32_t mask;
+    } words[] = {
+        { 0x400, 0x430, UINT32_MAX }, // ABS_X_RAM; 434h is the clip vertex
+        { 0x438, 0x4b0, UINT32_MAX }, // ABS_Y_RAM; 4B4h is the clip vertex
+        { 0x4b8, 0x4fc, UINT32_MAX },
+        { 0x500, 0x504, 0x300000ff }, // X_MISC, Y_MISC
+        { 0x510, 0x510, 0x00ffffff }, // MISC24_0
+        { 0x514, 0x514, 0xf113ffff }, // XY_LOGIC_MISC0
+        { 0x518, 0x51c, 0x00111031 }, // XY_LOGIC_MISC1, _2
+        { 0x520, 0x520, 0x7f7f1111 }, // XY_LOGIC_MISC3
+        { 0x524, 0x530, UINT32_MAX }, // CLIPX_0, _1, CLIPY_0, _1
+        { 0x534, 0x538, 0x0003ffff }, // ABS_ICLIP_XMAX, _YMAX
+        { 0x570, 0x574, 0x00ffffff }, // MISC24_1, _2
+        { 0x578, 0x578, 0xdfffffff }, // VALID2
+        { 0x57c, 0x584, UINT32_MAX }, // PASSTHRU_0-2
+        { 0x588, 0x588, 0x0000ffff }, // DIMX_TEXTURE
+        { 0x58c, 0x58c, 0x0001ffff }, // WDIMX_TEXTURE
+        { 0x774, 0x774, 0x0000033f }, // DVD_COLORFMT
+        { 0x778, 0x778, 0x01030000 }, // SCALED_FORMAT
+    };
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (addr >= words[i].first && addr <= words[i].last && !(addr & 3)) {
+            *mask = words[i].mask;
+            return &graph->saved_words[(addr - NV10_PGRAPH_SAVED_BASE) >> 2];
+        }
+    }
+    return NULL;
+}
+
 static uint32_t *
 nv4_graph_context_register(nv4_t *d, uint32_t addr, uint32_t *mask)
 {
@@ -4423,7 +4463,15 @@ nv4_graph_context_register(nv4_t *d, uint32_t addr, uint32_t *mask)
             *mask = 0xffff;
         return &graph->context[(addr >> 2) & 7][field];
     }
-    return NULL;
+    if (!nv10)
+        return NULL;
+    if (addr >= 0x550 && addr < 0x560) {
+        // Celsius 0200h/0204h keep the target clip here: X and Y minimum, then maximum.
+        const unsigned field = (addr - 0x550) >> 2;
+        *mask = field < 2 ? 0xffff : 0x3ffff;
+        return (uint32_t *) &nv10_graph_current_celsius(d)->target_clip[field];
+    }
+    return nv10_graph_saved_word(graph, addr, mask);
 }
 
 static uint32_t
@@ -4647,6 +4695,7 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x434: return graph->clip_vertex[0];
         case 0x4b4: return graph->clip_vertex[1];
         case 0x508: return graph->vertex_valid;
+        case 0x50c: return nv10 ? graph->solid_color : 0;
         case 0x53c: return graph->clip_min[0];
         case 0x540: return graph->clip_min[1];
         case 0x544: return graph->clip_max[0];
@@ -4655,7 +4704,9 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x564: return graph->object_clip_min[1];
         case 0x568: return graph->object_clip_max[0];
         case 0x56c: return graph->object_clip_max[1];
+        case 0x600: return nv10 ? graph->mono_color0 : 0;
         case 0x604: return graph->rop;
+        case 0x608: return nv10 ? graph->beta : 0;
         case 0x60c: return graph->beta4;
         case 0x69c: return graph->surface_swizzle[0];
         case 0x6a0: return graph->surface_swizzle[1];
@@ -4770,6 +4821,12 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x434: graph->clip_vertex[0] = value; return;
         case 0x4b4: graph->clip_vertex[1] = value; return;
         case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
+        case 0x50c:
+            if (nv10) {
+                graph->solid_color = value;
+                graph->vertex_valid |= 1u << 16;
+            }
+            return;
         case 0x53c: graph->clip_min[0] = value & 0xffff; return;
         case 0x540: graph->clip_min[1] = value & 0xffff; return;
         case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
@@ -4778,7 +4835,18 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         case 0x564: graph->object_clip_min[1] = value & 0xffff; return;
         case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
         case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
+        case 0x600:
+            if (nv10) {
+                graph->mono_color0 = value;
+                graph->vertex_valid |= 1u << 17;
+            }
+            return;
         case 0x604: graph->rop = value; return;
+        case 0x608:
+            // BETA_AND keeps the beta factor in bits 30:23; a negative factor stores 0.
+            if (nv10)
+                graph->beta = (value & 0x80000000u) ? 0 : value & 0x7f800000u;
+            return;
         case 0x60c: graph->beta4 = value; return;
         case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
         case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;

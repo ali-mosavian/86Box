@@ -41,6 +41,8 @@ STAGES = {
     '"B': "NV10 BAR1 advertises a 128 MiB prefetchable aperture",
     '"A': "NV10 PCI capability chain and AGP command readback",
     '"u': "NV10 PBUS latency timer write reaches PCI configuration",
+    '"8': "NV10 PGRAPH keeps the Celsius target clip at 400550h-40055Ch",
+    '"9': "NV10 PGRAPH 2D context words read back what the driver restored",
     '"c': "PTIMER remains readable and advances during the PMC reset pulse",
     '"b': "PFIFO fetches a method from VRAM",
     '"v': "PFIFO exposes the fetched pushbuffer DMA context",
@@ -349,6 +351,8 @@ def main():
     probes.add_argument("--pfifo-reset-ready", action="store_true", help="Check the reset DMA context with the pusher stopped")
     probes.add_argument("--board-controls", action="store_true", help="Check NV10 PFB refresh and flat-panel controls")
     probes.add_argument("--pbus-pci-latency", action="store_true", help="Check the NV10 PBUS PCI latency timer alias")
+    probes.add_argument("--graph-saved-words", action="store_true",
+                        help="Restore the PGRAPH words NVIDIA's resource manager saves with each channel")
     probes.add_argument("--bar1-aperture", action="store_true", help="Probe NV10 BAR1 size through PCI config")
     probes.add_argument("--pfb-tile", action="store_true", help="Check NV10 tile control and pitch status")
     probes.add_argument("--pfb-tile-address", action="store_true", help="Check NV10 tile translation through the framebuffer aperture")
@@ -448,6 +452,8 @@ def main():
         parser.error("--board-controls requires --nv10 or --nv15")
     if args.pbus_pci_latency and not celsius_board:
         parser.error("--pbus-pci-latency requires --nv10 or --nv15")
+    if args.graph_saved_words and not celsius_board:
+        parser.error("--graph-saved-words requires --nv10 or --nv15")
     if args.bar1_aperture and not celsius_board:
         parser.error("--bar1-aperture requires --nv10 or --nv15")
     if args.scanout_hsync and not celsius_board:
@@ -825,6 +831,8 @@ def main():
             defines = ["-DTEST_BOARD_CONTROLS=1"]
         elif args.pbus_pci_latency:
             defines = ["-DTEST_PBUS_PCI_LATENCY=1"]
+        elif args.graph_saved_words:
+            defines = ["-DTEST_GRAPH_SAVED_WORDS=1"]
         elif args.pfb_tile_address:
             defines = ["-DTEST_PFB_TILE_ADDRESS=1"]
         elif args.pfb_tile or args.pgraph_tile:
@@ -1367,6 +1375,8 @@ fdd_02_type = none
             print("PASS: NV10 retains refresh and flat-panel control fields across BAR0 and RMA")
         elif args.pbus_pci_latency:
             print("PASS: NV10 PCI config reads the latency timer written through PBUS")
+        elif args.graph_saved_words:
+            print("PASS: NV10 PGRAPH reads back the target clip and 2D context words the driver restores")
         elif args.pfb_tile:
             print("PASS: NV10 PFB tile region masks fields and reports valid pitch status")
         elif args.pfb_tile_address:

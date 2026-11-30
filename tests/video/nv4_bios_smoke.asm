@@ -85,6 +85,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_NV15_CURSOR32
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_GRAPH_SAVED_WORDS
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO_IRQ
@@ -141,6 +143,7 @@ org 0x7c00
 %elifdef TEST_BOARD_CONTROLS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PBUS_PCI_LATENCY
+%elifdef TEST_GRAPH_SAVED_WORDS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_VRAM
 %define EXTENDED_CHECKPOINT 1
@@ -3180,6 +3183,41 @@ cursor_switch:
     int 0x16
     or dword [fs:esi+0x600810], 1 ; ForceWare enables through MMIO
     jmp stop
+%endif
+
+%ifdef TEST_GRAPH_SAVED_WORDS
+; NVIDIA's resource manager reads these PGRAPH words when it saves a channel
+; and writes them back when it restores one.
+%macro restore_word 2
+    mov dword [fs:esi+%1], %2
+    cmp dword [fs:esi+%1], %2
+    jne fail
+%endmacro
+graphics_stage:
+    checkpoint '"', '8'
+    call flat_pci_bars
+    or dword [fs:esi+0x200], 0x1000
+    restore_word 0x400550, 0x00000010 ; target clip X min
+    restore_word 0x400554, 0x00000020 ; Y min
+    restore_word 0x400558, 0x00000290 ; X max
+    restore_word 0x40055c, 0x00000200 ; Y max
+    checkpoint '"', '9'
+    restore_word 0x400400, 0x00000123 ; ABS_X_RAM
+    restore_word 0x4004fc, 0x00000456 ; ABS_Y_RAM
+    restore_word 0x400500, 0x30000012 ; X_MISC
+    restore_word 0x40050c, 0x0000f800 ; SOURCE_COLOR
+    test dword [fs:esi+0x400508], 0x10000
+    jz fail
+    restore_word 0x400514, 0x0001ffff ; XY_LOGIC_MISC0
+    restore_word 0x400524, 0x55555555 ; CLIPX_0
+    restore_word 0x400538, 0x000001df ; ABS_ICLIP_YMAX
+    restore_word 0x400578, 0x00000001 ; VALID2
+    restore_word 0x40058c, 0x00000100 ; WDIMX_TEXTURE
+    restore_word 0x400600, 0x00ffffff ; MONO_COLOR0
+    restore_word 0x400608, 0x7f800000 ; BETA_AND
+    restore_word 0x400774, 0x00000013 ; DVD_COLORFMT
+    restore_word 0x400778, 0x01000000 ; SCALED_FORMAT
+    ret
 %endif
 
 %ifdef TEST_NV15_CURSOR32
