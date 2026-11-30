@@ -1152,7 +1152,7 @@ test_jit_texture_formats(void)
         v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
         v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
     }
-    for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_AI88; format++)
+    for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_DXT5; format++)
         for (int filter = 0; filter < 3; filter++)
             for (int wrap = GFX3D_WRAP_REPEAT; wrap <= GFX3D_WRAP_BORDER; wrap++)
                 for (int variant = 0; variant < 6; variant++) {
@@ -1170,7 +1170,13 @@ test_jit_texture_formats(void)
                     tex->wrap_t       = (gfx3d_wrap_t) wrap;
                     tex->border_color = 0x9a5b3c1d;
                     tex->palette     = compiled_palette;
-                    bytes            = gfx3d_bytes_per_pixel(tex->format) ? (64 * gfx3d_bytes_per_pixel(tex->format)) : 32;
+                    {
+                        uint64_t begin;
+                        uint64_t end;
+
+                        gfx3d_level_bytes(tex, 0, &begin, &end);
+                        bytes = (uint32_t) (end - begin);
+                    }
                     if (variant == 1) /* the memory ends at the texture's last byte */
                         own.size = bytes;
                     else if (variant == 2) /* and within its last texel */
@@ -1926,6 +1932,58 @@ test_texture_formats_more(void)
     }
 }
 
+/* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
+   4-bit alphas and DXT5's alphas with six between and with four and 0 and 255. Texel i of a block is (i & 3, i >> 2),
+   its selector bits 2i. */
+static void
+test_texture_blocks(void)
+{
+    gfx3d_texture_t tex;
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_DXT1;
+    memset(vram, 0, 64);
+    gfx3d_store_le(vram + 0, 2, 0xf800); /* c0 red, above c1 blue: four colours */
+    gfx3d_store_le(vram + 2, 2, 0x001f);
+    gfx3d_store_le(vram + 4, 4, 0x000000e4); /* texels 0-3: selectors 0, 1, 2, 3 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xffff0000);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0xff0000ff);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 2, 0, NULL) == 0xffaa0055); /* (2 * 255 + 0) / 3, (0 + 255) / 3 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xff5500aa);
+    gfx3d_store_le(vram + 0, 2, 0x001f); /* c0 blue, not above c1 red: three colours */
+    gfx3d_store_le(vram + 2, 2, 0xf800);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 2, 0, NULL) == 0xff7f007f); /* (0 + 255) / 2 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0x00000000); /* transparent black */
+    tex.opaque = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL) == 0xff000000);
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_DXT3;
+    memset(vram, 0, 64);
+    vram[0] = 0xc3; /* texel 0 alpha 3, texel 1 alpha c */
+    gfx3d_store_le(vram + 8, 2, 0x07e0);
+    gfx3d_store_le(vram + 10, 2, 0x07e0);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x3300ff00);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0xcc00ff00);
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_DXT5;
+    memset(vram, 0, 64);
+    vram[0] = 200; /* a0 above a1: six alphas between */
+    vram[1] = 100;
+    gfx3d_store_le(vram + 2, 2, 2 | (7 << 3)); /* texel 0 code 2, texel 1 code 7 */
+    gfx3d_store_le(vram + 8, 2, 0xffff);
+    gfx3d_store_le(vram + 10, 2, 0xffff);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xb9ffffff); /* (6 * 200 + 100) / 7 = 185 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0x72ffffff); /* (200 + 6 * 100) / 7 = 114 */
+    vram[0] = 100;                                                     /* a0 not above a1: four between, then 0 and 255 */
+    vram[1] = 200;
+    gfx3d_store_le(vram + 2, 2, 2 | (6 << 3) | (7 << 6));
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x78ffffff); /* (4 * 100 + 200) / 5 = 120 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0x00ffffff);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 2, 0, NULL) == 0xffffffff);
+}
+
 static void
 test_texture_tiled_levels(void)
 {
@@ -2293,6 +2351,7 @@ main(void)
     test_far_texture_coordinates();
     test_texture_border();
     test_texture_formats_more();
+    test_texture_blocks();
     test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();

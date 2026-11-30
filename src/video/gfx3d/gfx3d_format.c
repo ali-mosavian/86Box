@@ -137,6 +137,10 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return argb(0xff, p & 0xff, p & 0xff, p & 0xff);
         case GFX3D_FMT_I8:
             return (p & 0xff) * 0x01010101u;
+        case GFX3D_FMT_DXT1:
+        case GFX3D_FMT_DXT3:
+        case GFX3D_FMT_DXT5:
+            return p; /* decoded from its block as it is fetched */
         case GFX3D_FMT_AI88:
             i = p & 0xff;
             return argb((p >> 8) & 0xff, i, i, i);
@@ -159,6 +163,9 @@ gfx3d_format_has_alpha(gfx3d_format_t format)
         case GFX3D_FMT_AI88:
         case GFX3D_FMT_CI4:
         case GFX3D_FMT_CI8:
+        case GFX3D_FMT_DXT1:
+        case GFX3D_FMT_DXT3:
+        case GFX3D_FMT_DXT5:
             return 1;
         default:
             return 0;
@@ -229,5 +236,19 @@ gfx3d_zero_extend_mask(gfx3d_format_t format)
             return 0xf0f0f0f0;
         default:
             return 0xffffffff;
+    }
+}
+
+unsigned int
+gfx3d_block_bytes(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_DXT1:
+            return 8;
+        case GFX3D_FMT_DXT3:
+        case GFX3D_FMT_DXT5:
+            return 16;
+        default:
+            return 0;
     }
 }

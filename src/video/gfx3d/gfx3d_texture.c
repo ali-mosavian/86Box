@@ -110,13 +110,73 @@ texel_address(const gfx3d_texture_t *tex, unsigned int level, int u, int v, unsi
         + tex->layout((uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level), gfx3d_level_log2(tex->log2_height, level), bpp);
 }
 
-/* Raw texel in the texture's own format; coordinates already wrapped. */
+/* A channel of 5 or 6 bits widened as S3TC widens it, by 255/31 or 255/63, rounding down. */
+static uint32_t
+widen_block(uint32_t c, uint32_t max)
+{
+    return c * 255 / max;
+}
+
+/* Texel (u, v) of a level of S3TC blocks, as ARGB8888. */
+static uint32_t
+block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
+{
+    const unsigned int size   = gfx3d_block_bytes(tex->format);
+    const uint32_t     pitch  = (gfx3d_level_pitch(tex, level) + 3) >> 2; /* blocks a row of them */
+    const uint32_t     block  = tex->level_offset[level] + ((uint32_t) (v >> 2) * pitch + (uint32_t) (u >> 2)) * size;
+    const uint32_t     colors = block + size - 8;
+    const unsigned int i      = ((unsigned int) (v & 3) << 2) | (unsigned int) (u & 3);
+    const uint32_t     c0     = gfx3d_read_mem(mem, colors, 2);
+    const uint32_t     c1     = gfx3d_read_mem(mem, colors + 2, 2);
+    const uint32_t     sel    = (gfx3d_read_mem(mem, colors + 4, 4) >> (2 * i)) & 3;
+    const int          four   = (c0 > c1) || (tex->format != GFX3D_FMT_DXT1);
+    const uint32_t     e0[3]  = { widen_block(c0 >> 11, 31), widen_block((c0 >> 5) & 63, 63), widen_block(c0 & 31, 31) };
+    const uint32_t     e1[3]  = { widen_block(c1 >> 11, 31), widen_block((c1 >> 5) & 63, 63), widen_block(c1 & 31, 31) };
+    uint32_t           a      = 0xff;
+    uint32_t           rgb    = 0;
+
+    if (tex->format == GFX3D_FMT_DXT3)
+        a = ((gfx3d_read_mem(mem, block + (i >> 1), 1) >> (4 * (i & 1))) & 15) * 0x11;
+    else if (tex->format == GFX3D_FMT_DXT5) {
+        const uint32_t a0   = gfx3d_read_mem(mem, block, 1);
+        const uint32_t a1   = gfx3d_read_mem(mem, block + 1, 1);
+        const uint32_t code = (gfx3d_read_mem(mem, block + 2 + (3 * i) / 8, 2) >> ((3 * i) & 7)) & 7;
+
+        if (code < 2)
+            a = code ? a1 : a0;
+        else if (a0 > a1)
+            a = ((8 - code) * a0 + (code - 1) * a1) / 7;
+        else if (code >= 6)
+            a = (code == 6) ? 0 : 255;
+        else
+            a = ((6 - code) * a0 + (code - 1) * a1) / 5;
+    }
+    if ((sel == 3) && !four)
+        return 0; /* transparent black */
+    for (unsigned int k = 0; k < 3; k++) {
+        uint32_t c;
+
+        if (sel < 2)
+            c = sel ? e1[k] : e0[k];
+        else if (!four)
+            c = (e0[k] + e1[k]) >> 1;
+        else
+            c = (sel == 2) ? ((2 * e0[k] + e1[k]) / 3) : ((e0[k] + 2 * e1[k]) / 3);
+        rgb |= c << (16 - 8 * k);
+    }
+    return (a << 24) | rgb;
+}
+
+/* Raw texel in the texture's own format, or a compressed one's ARGB8888; coordinates already wrapped. */
 static uint32_t
 fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
     unsigned int bpp;
     uint32_t     index;
     uint32_t     raw;
+
+    if (gfx3d_block_bytes(tex->format))
+        return block_texel(mem, tex, level, u, v);
 
     if ((tex->format == GFX3D_FMT_CI4) && gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, ci4_row_bytes(tex, level));
@@ -199,6 +259,10 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     uint64_t       last;
 
     *begin = tex->level_offset[level];
+    if (gfx3d_block_bytes(tex->format)) { /* whole rows of whole blocks */
+        *end = *begin + ((h + 3) >> 2) * ((pitch + 3) >> 2) * gfx3d_block_bytes(tex->format);
+        return;
+    }
     if (gfx3d_level_tiled(tex, level)) {
         const uint64_t row   = ci4 ? ci4_row_bytes(tex, level) : (pitch * bpp);
         const uint64_t bands = (h + (1u << tex->log2_tile_height) - 1) >> tex->log2_tile_height;

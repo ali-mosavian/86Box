@@ -47,7 +47,13 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_UYVY,     /* 4:2:2, bytes U Y0 V Y1 */
     GFX3D_FMT_AYUV8888, /* A Y U V from the top byte */
     GFX3D_FMT_I8,       /* intensity in all four channels */
-    GFX3D_FMT_AI88      /* alpha in the high byte, intensity in the low */
+    GFX3D_FMT_AI88,     /* alpha in the high byte, intensity in the low */
+    /* S3TC, 4x4 texels a block, blocks row by row: two RGB565 colours widened by 255/31 and 255/63, and 2-bit
+       selectors of them and two colours between, (2 c0 + c1) / 3 and (c0 + 2 c1) / 3; never stored in tiles */
+    GFX3D_FMT_DXT1, /* 8 bytes; with c0 not above c1, (c0 + c1) / 2 and transparent black for the last two */
+    GFX3D_FMT_DXT3, /* 16 bytes: a 4-bit alpha a texel, then the colours */
+    GFX3D_FMT_DXT5  /* 16 bytes: alphas a0 and a1 and a 3-bit selector a texel of them and those between, then the
+                       colours */
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
