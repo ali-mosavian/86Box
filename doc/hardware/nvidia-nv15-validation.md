@@ -121,8 +121,9 @@ from black to green. The existing non-HSYNC flip probe still passes.
 
 The ForceWare 71.84 findings below used this method.
 
-1. Disassemble a memory dump of the loaded `NVDD32.DLL` at
-   `B00B0000h`. The file's code section is encrypted.
+1. Decrypt `NVDD32.DLL` offline (see the
+   [bring-up guide](nvidia-nv15-bringup.md#5-forceware-7184-driver-bugs))
+   or dump the loaded image at `B00B0000h`, then disassemble it.
 2. Run the guest on the GDB-stub build with the interpreter. Attach
    GDB with Python hardware breakpoints that log registers and object
    fields, then continue.
@@ -679,7 +680,9 @@ and MMIO now share the inputs, constants, outputs, and final
 combiner in the measured hardware encoding. The same firmware probe
 changes the selected combiner words through methods, restores them
 through MMIO, and verifies the sampled result and host GPU
-submission.
+submission. The Win98 and XP traces both contain the two encodings,
+method writes and MMIO saves and restores, even when the application
+uses the same Direct3D interface.
 
 The isolated 640×480×16 Fill Rate run uses single buffering and
 hardware T&L. On the combiner-restore build, Win98 ForceWare 71.84
@@ -790,7 +793,7 @@ same failure with the optional Pentium III plug-in omitted.
 · [Image blit methods](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_blit.xml)
 · [Stretched CPU image methods](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
 
-## Additional observations recovered from the session and traces
+## Additional observations from the traces
 
 The Win98 71.84 and XP 71.89 startup captures show the same PFIFO
 setup writes. The table records the driver and firmware values
@@ -815,8 +818,8 @@ The ASUS TVR exposes VGA and TV outputs. The flat-panel control writes
 therefore target a separate path from the modeled VGA scanout.
 [PFIFO register descriptions](https://github.com/envytools/envytools/blob/master/rnndb/fifo/nv4_pfifo.xml) · [PFB register descriptions](https://github.com/envytools/envytools/blob/master/rnndb/memory/nv10_pfb.xml) · [Nouveau flat-panel control](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/dispnv04/dfp.c) · [ASUS V7700 manual](https://dlcdnet.asus.com/pub/ASUS/vga/agp/v7700ti/E879_V7700.pdf)
 
-The raw inputs are `win98-7184-trace.log` and `xp-7189-trace.log`
-in the NV15 test workspace. Filter for the eight-digit `off=` field
+The inputs are the Win98 71.84 and XP 71.89 startup traces. Filter
+for the eight-digit `off=` field
 and retain the access width and the BAR0 or RMA label. A prior NV10
 observation can guide the probe design. NV15 needs its own physical
 readback before assigning masks or side effects.
@@ -826,7 +829,7 @@ GDI Generic mode to a 32-bit windowed GDI Generic mode. The timedemo
 result in the matrix is from the latter configuration. The Win98
 4,472-point run has a score screenshot. The guest later presented
 a blank 80×400 text-mode capture and the project could not be
-exported from that session. The cause of that display transition
+exported. The cause of that display transition
 remains unverified.
 
 ## Programming reference checks

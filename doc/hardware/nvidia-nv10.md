@@ -1179,10 +1179,8 @@ PTIMER source (`00100000h`). The interrupt path reached
 `VideoPortQueueDpc`. Deferred processing then attempted to
 execute at address zero, producing bugcheck `0x100000D1 (0, 2, 0, 0)`.
 Satisfying both PFIFO waits let installation complete with the
-existing PTIMER behavior. The local captures are
-`logs/windows-xp-nv10-diag.log.gz` for the original failure,
-`logs/windows-xp-nv10-fixed-diag.log.gz` for the reset-only build,
-and `logs/windows-xp-nv10-validated.log` for the validated build.
+existing PTIMER behavior. Traces were captured for the original
+failure, the reset-only build and the validated build.
 
 `--pfifo-reset-ready` covers both VALID checks,
 `--fifo-dma-context` exercises the DMA descriptor path,
