@@ -232,8 +232,8 @@ void
 gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
     const int      ci4   = tex->format == GFX3D_FMT_CI4;
-    const uint64_t w     = (uint64_t) 1 << gfx3d_level_log2(tex->log2_width, level);
-    const uint64_t h     = (uint64_t) 1 << gfx3d_level_log2(tex->log2_height, level);
+    const uint64_t w     = gfx3d_level_size(tex->log2_width, level);
+    const uint64_t h     = gfx3d_level_size(tex->log2_height, level);
     const uint64_t bpp   = ci4 ? 1 : gfx3d_bytes_per_pixel(tex->format);
     const uint64_t pitch = gfx3d_level_pitch(tex, level);
     uint64_t       last;
@@ -396,7 +396,7 @@ texel_fraction(float c, int u, float one)
 static float
 level_texels(const gfx3d_texture_t *tex, float s, unsigned int log2_size, unsigned int level)
 {
-    return s * (float) (1u << gfx3d_level_log2(log2_size, level)) + tex->texel_offset;
+    return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
 }
 
 /* Whether the keys match the texel the nearest filter reads at (s, t) in a level, the border colour included. */

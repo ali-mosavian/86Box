@@ -979,12 +979,6 @@ acquire(gpu_t *v, const surface_t *target, const rect_t *clip, int width, int he
 
 static void flush(gpu_t *v);
 
-static int
-level_size(unsigned int log2_size, unsigned int level)
-{
-    return 1 << ((log2_size > level) ? (log2_size - level) : 0);
-}
-
 /* Rows of the block that every level takes. */
 static int
 texture_rows(const gfx3d_texture_t *tex)
@@ -992,7 +986,7 @@ texture_rows(const gfx3d_texture_t *tex)
     int rows = 0;
 
     for (unsigned int level = 0; level < gfx3d_level_count(tex); level++)
-        rows += level_size(tex->log2_height, level);
+        rows += (int) gfx3d_level_size(tex->log2_height, level);
     return rows;
 }
 
@@ -1154,22 +1148,18 @@ place(gpu_t *v, texture_t *t, int width, int height)
 static int
 plain_texels(const gfx3d_texture_t *tex, unsigned int level)
 {
-    const uint32_t w = (uint32_t) level_size(tex->log2_width, level);
-    const uint32_t h = (uint32_t) level_size(tex->log2_height, level);
-
-    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !((tex->tiled_levels >> level) & 1)
+    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !gfx3d_level_tiled(tex, level)
         && !gfx3d_texture_keyed(tex)
-        && ((tex->wrap_s != GFX3D_WRAP_CLAMP) || !tex->clamp_width || ((tex->clamp_width >> level) >= w))
-        && ((tex->wrap_t != GFX3D_WRAP_CLAMP) || !tex->clamp_height || ((tex->clamp_height >> level) >= h));
+        && (gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s) == gfx3d_level_size(tex->log2_width, level))
+        && (gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t) == gfx3d_level_size(tex->log2_height, level));
 }
 
 /* Row v of a level, as wide as level 0: RGBA, 256 in alpha for a keyed texel, 0 right of the level. */
 static void
 decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int level, int v, int width, uint16_t *out)
 {
-    const int      w     = level_size(tex->log2_width, level);
-    const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : (uint32_t) w;
-    const uint64_t row   = tex->level_offset[level] + (uint64_t) v * pitch * 4;
+    const int      w   = (int) gfx3d_level_size(tex->log2_width, level);
+    const uint64_t row = tex->level_offset[level] + (uint64_t) v * gfx3d_level_pitch(tex, level) * 4;
 
     if (!tmem->pages && plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
         const uint8_t *in = tmem->base + row;
@@ -1204,7 +1194,7 @@ static int
 decode(gpu_t *v, texture_t *t, const gfx3d_texture_t *tex)
 {
     const gfx3d_memory_t *tmem      = texel_memory(v, tex);
-    const int             width     = level_size(tex->log2_width, 0);
+    const int             width     = (int) gfx3d_level_size(tex->log2_width, 0);
     const int             height    = texture_rows(tex);
     const size_t          row_bytes = (size_t) width * GPU_TEXEL_BYTES;
     const int             band      = (int) (GPU_STAGING_BYTES / row_bytes);
@@ -1219,8 +1209,8 @@ decode(gpu_t *v, texture_t *t, const gfx3d_texture_t *tex)
         uint16_t    *out  = (uint16_t *) v->staging;
 
         for (int y = top; y < (top + rows); y++, out += 4 * width) {
-            if ((y - level_top) >= level_size(tex->log2_height, level)) {
-                level_top += level_size(tex->log2_height, level);
+            if ((y - level_top) >= (int) gfx3d_level_size(tex->log2_height, level)) {
+                level_top += (int) gfx3d_level_size(tex->log2_height, level);
                 level++;
             }
             decode_row(tmem, tex, level, y - level_top, width, out);
