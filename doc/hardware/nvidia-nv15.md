@@ -226,6 +226,14 @@ June 2010 graphics libraries had matching SHA-256 values for
 [Microsoft's XP runtime versions](https://learn.microsoft.com/en-us/security-updates/securitybulletins/2005/ms05-050)
 · [Microsoft's June 2010 redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 
+The first June 2010 3DMark2000 run reached the 16 MB Texture Rendering
+Speed test after completing 13 tests. The host logged a segmentation
+fault in `libnvidia-eglcore.so.570.211.01`. An isolated run of the 16 MB
+test at 640×480×16 with triple buffering and hardware T&L rendered
+the tunnel and saved a native result. It submitted draws through SDL3
+Vulkan and logged no PGRAPH rejection. The overall score is N/A for
+this single synthetic test.
+
 On the XP Pentium II fixture the full June 2010 redistributable logged an
 illegal instruction (`0xc000001d`) during XACT registration. A graphics-only
 run with the original Microsoft setup engine and the June 2010 x86 D3DX9
@@ -474,7 +482,9 @@ with software T&L reproduces the exit on the stock fixture. The
 stock DX9.0c run also exits at 640×480 with 32-bit color and
 textures, a 24-bit Z-buffer, triple buffering, and hardware T&L.
 A stock 1024×768×16 triple-buffer run also returns to the desktop
-after the PGRAPH context and staged DMA fixes. Single
+after the PGRAPH context, staged DMA, and upload-alignment fixes.
+The alignment retest logged no Vulkan validation error or PGRAPH
+rejection before the exit. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
@@ -485,6 +495,11 @@ hardware T&L probe. The probe creates and optimizes a vertex buffer,
 issues `DrawIndexedPrimitiveVB`, and calls `Flip`. Both default
 video-memory and explicit system-memory buffers return success in
 the 1024×768×16 triple-buffer and 640×480×16 double-buffer cases.
+A follow-up probe succeeds on six consecutive flips in each mode.
+After every flip it sets the back buffer as the render target, clears
+color and Z16, and draws an optimized vertex buffer. All 16 indexed
+draws and all 12 flips return success across the two modes. The
+probe reaches SDL3 Vulkan with validation enabled.
 The stock DirectX 9.0c run completes all 20 tests despite two
 reported rejections. The separate DirectX 7.0 run omits the optional
 Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
