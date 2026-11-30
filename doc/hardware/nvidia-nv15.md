@@ -270,10 +270,22 @@ enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
 primary chain and attaches Z16, creates the hardware T&L device, clears
 the target, and flips. Its 640×480×16 double-buffered run also succeeds.
 Detonator 45.23 passes both configurations. The benchmark exits with
-code `FFFFFFFFh` before issuing its first Celsius draw on 71.84, and
-the exit reproduces on a 128 MiB guest. After the exit, the next
-launch can reach the benchmark's zero-renderer branch and report
-that it needs a DirectX 7-compatible accelerator.
+code `FFFFFFFFh` before showing its first scene on 71.84, and
+the exit reproduces on a 128 MiB guest. The before-and-after
+fullscreen probe on the same boot reports free video memory
+`01E98D00h` before the benchmark and zero after it. Both hardware
+HALs disappear from enumeration. Creation of the video-memory
+depth surface returns `88760233h` (`DDERR_NODIRECTDRAWHW`). On the
+next launch, the benchmark reaches its zero-renderer branch.
+
+The failing DX9.0c trace switches PCRTC modes, then channel 1,
+subchannel 6 programs a 1024×768 RGB565 render target. It uses
+`17FCh=6` to begin a triangle strip and eight `1800h` words for
+four pretransformed XY pairs. The X coordinates are zero, zero,
+1024 and 1024. The Y coordinates are all `FFC00000h` (NaN). The
+GART returns those words from the submitted buffer. The channel
+ends the primitive and continues with surface and flip commands.
+The guest-side origin of the Y coordinates remains unverified.
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
 the Vulkan path counted covered pixels in a projected triangle.
