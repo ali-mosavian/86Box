@@ -843,8 +843,9 @@ random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint
     tex->index_shift   = (uint8_t) (next_random(seed) % 4);
     tex->index_mask    = (uint8_t) ((next_random(seed) & 1) ? 0xff : next_random(seed));
     tex->index_base    = (uint8_t) ((next_random(seed) & 1) ? 0 : next_random(seed));
-    tex->wrap_s        = (gfx3d_wrap_t) (next_random(seed) % 3);
-    tex->wrap_t        = (gfx3d_wrap_t) (next_random(seed) % 3);
+    tex->wrap_s        = (gfx3d_wrap_t) (next_random(seed) % 4);
+    tex->wrap_t        = (gfx3d_wrap_t) (next_random(seed) % 4);
+    tex->border_color  = next_random(seed) * 2654435761u;
     tex->clamp_width   = (next_random(seed) % 4) ? 0 : (1 + next_random(seed) % 40);
     tex->clamp_height  = (next_random(seed) % 4) ? 0 : (1 + next_random(seed) % 40);
     tex->mag_filter    = (next_random(seed) % 16) ? (gfx3d_filter_t) (next_random(seed) & 1) : GFX3D_FILTER_DISCARD;
@@ -1028,7 +1029,7 @@ test_jit_texture_formats(void)
     }
     for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_AYUV8888; format++)
         for (int filter = 0; filter < 3; filter++)
-            for (int wrap = GFX3D_WRAP_REPEAT; wrap <= GFX3D_WRAP_CLAMP; wrap++)
+            for (int wrap = GFX3D_WRAP_REPEAT; wrap <= GFX3D_WRAP_BORDER; wrap++)
                 for (int variant = 0; variant < 4; variant++) {
                     gfx3d_state_t    st;
                     gfx3d_texture_t *tex = &st.texture[0];
@@ -1040,8 +1041,9 @@ test_jit_texture_formats(void)
                     tex->mag_filter  = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
                     tex->min_filter  = tex->mag_filter;
                     tex->weight_bits = (filter == 2) ? 4 : 0;
-                    tex->wrap_s      = (gfx3d_wrap_t) wrap;
-                    tex->wrap_t      = (gfx3d_wrap_t) wrap;
+                    tex->wrap_s       = (gfx3d_wrap_t) wrap;
+                    tex->wrap_t       = (gfx3d_wrap_t) wrap;
+                    tex->border_color = 0x9a5b3c1d;
                     tex->palette     = compiled_palette;
                     bytes            = gfx3d_bytes_per_pixel(tex->format) ? (64 * gfx3d_bytes_per_pixel(tex->format)) : 32;
                     if (variant == 1) /* the memory ends at the texture's last byte */
@@ -1471,6 +1473,45 @@ test_far_texture_coordinates(void)
     }
 }
 
+/* Under the border wrap a texel outside the map is the border colour, which no key discards: nearest, and in a
+   bilinear sum with the texels inside; each axis wraps by its own mode. */
+static void
+test_texture_border(void)
+{
+    const uint32_t  border = 0x80402010;
+    gfx3d_texture_t tex;
+    int             keyed;
+
+    small_texture(&tex, 64);
+    tex.format       = GFX3D_FMT_ARGB8888;
+    tex.wrap_s       = GFX3D_WRAP_BORDER;
+    tex.wrap_t       = GFX3D_WRAP_BORDER;
+    tex.border_color = border;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + 64 + 4 * i, 4, 0xff000000u | (uint32_t) (i * 0x0f0f0f));
+
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, -1, 0, NULL) == border);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 2, 4, NULL) == border);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 3, 3, NULL) == 0xff000000u + 15 * 0x0f0f0f);
+    CHECK(gfx3d_sample_texture(&mem, &tex, -0.1f, 0.5f, 0.0f, NULL) == border);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.5f, 1.1f, 0.0f, NULL) == border);
+
+    /* halfway between the border and texel (0, 1) */
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.0f, 0.375f, 0.0f, NULL) == 0xbf3e2e26);
+
+    /* t clamps while s takes the border */
+    tex.mag_filter = GFX3D_FILTER_NEAREST;
+    tex.wrap_t     = GFX3D_WRAP_CLAMP;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.6f, 7.0f, 0.0f, NULL) == gfx3d_fetch_texel(&mem, &tex, 0, 2, 3, NULL));
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.6f, 7.0f, 0.0f, NULL) == border);
+
+    /* a key that discards every texel keeps the border */
+    tex.key_func = GFX3D_CMP_ALWAYS;
+    CHECK((gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.0f, &keyed) == 0) && keyed);
+    CHECK((gfx3d_sample_texture(&mem, &tex, 1.6f, 0.6f, 0.0f, &keyed) == border) && !keyed);
+}
+
 /* A plan takes the magnification filter and the base level at or below the base level of detail, the minification
    filter above it, the nearest level or the one below, two levels and the fraction between for linear mipmaps,
    the last level beyond the last, and the next level where a level's parity holds no texels. */
@@ -1735,6 +1776,7 @@ main(void)
     test_fog_preset();
     test_combine_units();
     test_far_texture_coordinates();
+    test_texture_border();
     test_texture_plan();
     test_level_of_detail_is_exact();
     test_footprint_lod();

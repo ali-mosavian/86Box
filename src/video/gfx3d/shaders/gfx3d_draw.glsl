@@ -28,6 +28,7 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 units_alpha;                    /* their alpha combines */
     ivec4 flips;                          /* stage 0's and stage 1's */
     uvec4 colors;                         /* colour 0 and colour 1, ARGB8888 */
+    uvec4 borders;                        /* stage 0's and stage 1's border colour, ARGB8888 */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;

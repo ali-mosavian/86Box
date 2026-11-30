@@ -523,6 +523,15 @@ main(int argc, char **argv)
         other.texture[0].wrap_t = GFX3D_WRAP_REPEAT;
         check(gpu, "texture clamp and repeat", &st, &other, 1);
 
+        /* outside the map the border colour, each draw its own */
+        reset_memory();
+        st.texture[0].wrap_s          = GFX3D_WRAP_BORDER;
+        st.texture[0].wrap_t          = GFX3D_WRAP_BORDER;
+        st.texture[0].border_color    = 0x80c04020;
+        other                         = st;
+        other.texture[0].border_color = 0xff20e060;
+        check(gpu, "texture border", &st, &other, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 6, 7, TEXELS);

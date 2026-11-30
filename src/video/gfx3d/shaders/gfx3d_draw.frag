@@ -127,6 +127,7 @@ coord_of(int stage)
     return (stage == 0) ? v_coord0 : v_coord1;
 }
 
+/* the texel c wraps to, or -1 for the border */
 int
 wrap_coord(int c, int n, int mode)
 {
@@ -134,6 +135,8 @@ wrap_coord(int c, int n, int mode)
 
     if (mode == SH_WRAP_CLAMP)
         return clamp(c, 0, n - 1);
+    if (mode == SH_WRAP_BORDER)
+        return ((c >= 0) && (c < n)) ? c : -1;
     if (mode == SH_WRAP_MIRROR) {
         m = c & (2 * n - 1);
         return (m >= n) ? (2 * n - 1 - m) : m;
@@ -172,9 +175,16 @@ level_row(int stage, int level)
 uvec4
 fetch(int stage, int level, ivec2 size, int s, int t, out bool keyed)
 {
-    ivec2 at    = texture_of(stage).xy + ivec2(wrap_coord(s, size.x, u.sampling[stage].x), level_row(stage, level) + wrap_coord(t, size.y, u.sampling[stage].y));
-    uvec4 texel = (stage == 0) ? texelFetch(u_stage0, at, 0) : texelFetch(u_stage1, at, 0);
+    ivec2 c = ivec2(wrap_coord(s, size.x, u.sampling[stage].x), wrap_coord(t, size.y, u.sampling[stage].y));
+    ivec2 at;
+    uvec4 texel;
 
+    if ((c.x < 0) || (c.y < 0)) {
+        keyed = false;
+        return argb((stage == 0) ? u.borders.x : u.borders.y);
+    }
+    at    = texture_of(stage).xy + ivec2(c.x, level_row(stage, level) + c.y);
+    texel = (stage == 0) ? texelFetch(u_stage0, at, 0) : texelFetch(u_stage1, at, 0);
     keyed = texel.a > 255u;
     return keyed ? uvec4(0u) : texel;
 }

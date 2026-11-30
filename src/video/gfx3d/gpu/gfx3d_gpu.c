@@ -83,6 +83,7 @@ GPU_SAME(SH_MIP_NEAREST, GFX3D_MIP_NEAREST);
 GPU_SAME(SH_MIP_FLOOR, GFX3D_MIP_FLOOR);
 GPU_SAME(SH_WRAP_MIRROR, GFX3D_WRAP_MIRROR);
 GPU_SAME(SH_WRAP_CLAMP, GFX3D_WRAP_CLAMP);
+GPU_SAME(SH_WRAP_BORDER, GFX3D_WRAP_BORDER);
 GPU_SAME(SH_CMP_NEVER, GFX3D_CMP_NEVER);
 GPU_SAME(SH_CMP_LESS, GFX3D_CMP_LESS);
 GPU_SAME(SH_CMP_EQUAL, GFX3D_CMP_EQUAL);
@@ -160,6 +161,7 @@ typedef struct draw_t {
     int32_t  units_alpha[4];
     int32_t  flips[4];
     uint32_t colors[4];
+    uint32_t borders[4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
@@ -1215,6 +1217,7 @@ fill_stage(const gfx3d_texture_t *tex, unsigned int i, draw_t *d)
 {
     d->sampling[i][0]     = (int32_t) tex->wrap_s;
     d->sampling[i][1]     = (int32_t) tex->wrap_t;
+    d->borders[i]         = tex->border_color;
     d->sampling[i][2]     = (int32_t) tex->mag_filter;
     d->sampling[i][3]     = (int32_t) tex->min_filter;
     d->stage_mode[i][0]   = (int32_t) tex->mip_filter;
@@ -1530,7 +1533,7 @@ begin(gpu_t *v, const gfx3d_state_t *st)
 static int
 same_sampling(const gfx3d_texture_t *a, const gfx3d_texture_t *b)
 {
-    return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
+    return (a->wrap_s == b->wrap_s) && (a->wrap_t == b->wrap_t) && (a->border_color == b->border_color) && (a->mag_filter == b->mag_filter) && (a->min_filter == b->min_filter)
         && (a->mip_filter == b->mip_filter) && (a->fixed_lod == b->fixed_lod) && (a->lod == b->lod) && (a->lod_bias == b->lod_bias)
         && (a->weight_bits == b->weight_bits) && (a->level_parity == b->level_parity);
 }
