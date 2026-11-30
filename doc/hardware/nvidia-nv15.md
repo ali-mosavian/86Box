@@ -183,7 +183,7 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, ForceWare 71.84 | DirectX 7.0 (`4.07.00.0716`) | On a copy of the DX7.0 fixture, the first reboot after the stock installer stopped after NVMINI and NVCORE initialized. Booting Safe Mode once and then choosing the logged normal boot reached the 800×600×16 desktop. DxDiag reports `4.14.10.7184`, enabled DirectDraw, Direct3D and AGP, and successful DirectDraw, software Direct3D, and hardware Direct3D tests. The NFS III DX5 menu and 3DMark2000 startup failures also reproduce with this runtime. |
 | Windows 98 SE, ForceWare 71.84 | DirectX 8.1 (`4.08.01.0881`) | A Safe Mode boot followed by a logged normal boot reached 800×600×16. DxDiag reports `4.14.10.7184` and enabled DirectDraw, Direct3D, and AGP acceleration. The DirectDraw and hardware Direct3D 7 and 8 tests passed. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
-| Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. |
+| Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. The driver exposes Microsoft's GDI Generic software OpenGL. |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on Klamath completed 3DMark2000 with **2,361 3DMarks**, at 1024×768×16, 16-bit textures and depth, and triple buffering. |
@@ -200,9 +200,12 @@ GeForce2 GTS in the Release 70 family. The English and international
 72.14 XP Media Center downloads both omit `DEV_0150` from
 `nv4_disp.inf` and `nv4disp2.inf`. Release 75 drops GeForce2 GTS
 from its supported product table for XP and Windows 98/Me.
+The later Windows 9x 81.98 supported-product list includes GeForce2
+MX and Quadro2 Pro but omits GeForce2 GTS.
 [NVIDIA 72.14 package](https://www.nvidia.com/en-us/drivers/winxpmce-7214/)
 · [NVIDIA 72.14 release notes](https://download.nvidia.com/Windows/72.14/72.14_ForceWare_Release_70_Notes.pdf)
 · [NVIDIA Release 75 support table](https://http.download.nvidia.com/Windows/77.72/77.72_ForceWare_Release_Notes.pdf)
+· [NVIDIA 81.98 supported products](https://www.nvidia.com/download/driverResults.aspx/11/en-us/1000/)
 
 Microsoft identifies DirectX 8.1 on XP SP1 and DirectX 9.0c on XP SP2.
 Record the June 2010 side-by-side libraries separately from the OS
@@ -429,6 +432,7 @@ hardware T&L score. Run with tracing once to establish the driver request
 sequence, then repeat performance runs with tracing disabled.
 
 [NVIDIA Detonator 45.23 for Windows 98](https://www.nvidia.com/en-us/drivers/win9x-4523/)
+· [NVIDIA ForceWare 66.94 for Windows 98](https://www.nvidia.com/en-us/drivers/win9x-6694/)
 · [NVIDIA ForceWare 71.84 for Windows 98](https://www.nvidia.cn/Download/driverResults.aspx/12/1000/)
 · [NVIDIA ForceWare 71.89 for Windows XP](https://www.nvidia.com.br/download/driverResults.aspx/1892/br/1000)
 · [Celsius methods](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv10_3d.xml)
