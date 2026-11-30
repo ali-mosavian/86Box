@@ -60,8 +60,6 @@ _Static_assert(sizeof(gfx3d_inputs_t) <= FLIP - INPUTS, "the inputs fit INPUTS")
 _Static_assert(V_STAGE + 4 * GFX3D_MAX_TEXTURES <= ATTR, "the values fit before ATTR");
 _Static_assert(FRAME < 4096, "the frame is one sub");
 
-#define V_STEP0 24 /* the attribute vectors' steps, v24-v27 */
-
 /* x19-x30, in pairs */
 static void
 emit_saves(a64_t *a, int load)
@@ -321,8 +319,11 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     int                   reads_depth = 0;
     int                   reads_fog   = 0;
     int                   vectors;
-    a64_t                 asm_ = { code, cap, 0, 0 };
-    a64_t                *a    = &asm_;
+    const int             soa = gfx3d_jit_soa(st);
+    size_t                to_scalar[2];
+    size_t                nscalar = 0;
+    a64_t                 asm_    = { code, cap, 0, 0 };
+    a64_t                *a       = &asm_;
     size_t                exits[3];
     size_t                fallback[4];
     size_t                skips[GFX3D_MAX_TEXTURES * A64JIT_SAMPLE_SKIPS + 3];
@@ -393,14 +394,14 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (depth)
         emit_row_range(a, &st->depth_buffer, zbytes, R_DEPTH, ROWS + 8, &fallback[nfall++]);
 
-    /* this row's dither adds, the four of (y & 3, x & 3) */
+    /* this row's dither adds, the four of (y & 3, x & 3), twice, so four from any x follow one another */
     if (st->dither) {
-        for (int i = 0; i < 16; i++) {
-            a64_mov_imm(a, 5, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 2][i & 3]));
+        for (int i = 0; i < 32; i++) {
+            a64_mov_imm(a, 5, gfx3d_jit_step_adds(st->color_format, gfx3d_bayer4[i >> 3][i & 3]));
             a64_str(a, 32, 5, FRAME_AT(DITHER + 4 * i));
         }
         a64_ubfx(a, 0, 6, 2, 0, 2);
-        a64_lsl(a, 1, 6, 6, 4);
+        a64_lsl(a, 1, 6, 6, 5);
         a64_add_imm(a, 1, R_DITHER, A64_SP, DITHER);
         a64_add(a, 1, R_DITHER, R_DITHER, 6);
     }
@@ -419,6 +420,9 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     memcpy(&zmax_bits, &zmax_double, 8);
     a64_mov_imm64(a, 5, zmax_bits);
     a64_str(a, 64, 5, FRAME_AT(ZMAX));
+    a64_str(a, 64, 5, FRAME_AT(ZMAX + 8));
+    if (soa)
+        a64jit_soa_setup(a, st, &layout, zmax);
     if (sampled)
         a64jit_stage_setup(a, st);
 
@@ -455,7 +459,12 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
     a64_patch(a, no_step, a->pos);
 
+    /* four pixels at a time while four are left, then one at a time */
+    if (soa)
+        nscalar = a64jit_soa(a, st, &layout, zbytes, to_scalar);
     loop = a->pos;
+    for (size_t i = 0; i < nscalar; i++)
+        a64_patch(a, to_scalar[i], loop);
     a64_cmp(a, 0, R_X, R_END);
     done = a64_bcc(a, A64_GE);
     if (st->color_buffer.tiled)

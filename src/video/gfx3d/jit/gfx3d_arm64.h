@@ -519,27 +519,34 @@ a64_scvtf(a64_t *a, int vd, int wn) /* sd = (float) wn */
 /* ---- Advanced SIMD ---- */
 
 /* Three-register forms on whole vectors: .4s floats, .4s, .8h and .16b integers, and their 64-bit halves. */
-#define A64_V_FADD   0x4e20d400u /* 4s */
-#define A64_V_FSUB   0x4ea0d400u
-#define A64_V_FMUL   0x6e20dc00u
-#define A64_V_FDIV   0x6e20fc00u
-#define A64_V_FMAXNM 0x4e20c400u
-#define A64_V_FMINNM 0x4ea0c400u
-#define A64_V_ADD4S  0x4ea08400u
-#define A64_V_SUB4S  0x6ea08400u
-#define A64_V_MUL4S  0x4ea09c00u
-#define A64_V_ADD8H  0x4e608400u
-#define A64_V_SUB8H  0x6e608400u
-#define A64_V_MUL8H  0x4e609c00u
-#define A64_V_MLA8H  0x4e609400u
-#define A64_V_UMIN8H 0x6e606c00u
-#define A64_V_AND    0x4e201c00u
-#define A64_V_ORR    0x4ea01c00u
-#define A64_V_EOR    0x6e201c00u
-#define A64_V_UQADD8 0x2e200c00u /* 8b */
-#define A64_V_ZIP1_8 0x0e003800u /* 8b */
-#define A64_V_UMULL  0x2e60c000u /* 4h to 4s */
-#define A64_V_UMLAL  0x2e608000u /* 4h to 4s */
+#define A64_V_FADD    0x4e20d400u /* 4s */
+#define A64_V_FSUB    0x4ea0d400u
+#define A64_V_FMUL    0x6e20dc00u
+#define A64_V_FDIV    0x6e20fc00u
+#define A64_V_FMAXNM  0x4e20c400u
+#define A64_V_FMINNM  0x4ea0c400u
+#define A64_V_ADD4S   0x4ea08400u
+#define A64_V_SUB4S   0x6ea08400u
+#define A64_V_MUL4S   0x4ea09c00u
+#define A64_V_ADD8H   0x4e608400u
+#define A64_V_SUB8H   0x6e608400u
+#define A64_V_MUL8H   0x4e609c00u
+#define A64_V_MLA8H   0x4e609400u
+#define A64_V_UMIN8H  0x6e606c00u
+#define A64_V_AND     0x4e201c00u
+#define A64_V_ORR     0x4ea01c00u
+#define A64_V_EOR     0x6e201c00u
+#define A64_V_UQADD8  0x2e200c00u /* 8b */
+#define A64_V_ZIP1_8  0x0e003800u /* 8b */
+#define A64_V_UMULL   0x2e60c000u /* 4h to 4s */
+#define A64_V_UMLAL   0x2e608000u /* 4h to 4s */
+#define A64_V_UMULL2  0x6e60c000u /* the high 4h to 4s */
+#define A64_V_UQADD16 0x6e200c00u /* 16b */
+#define A64_V_CMHI    0x6ea03400u /* 4s, unsigned higher */
+#define A64_V_CMHS    0x6ea03c00u /* 4s, unsigned higher or same */
+#define A64_V_CMEQ    0x6ea08c00u /* 4s */
+#define A64_V_BIT     0x6ea01c00u /* vd = (vd & ~vm) | (vn & vm) */
+#define A64_V_FMUL2D  0x6e60dc00u
 
 static inline void
 a64_vop(a64_t *a, uint32_t op, int vd, int vn, int vm)
@@ -554,14 +561,25 @@ a64_vmov(a64_t *a, int vd, int vn) /* orr vd.16b, vn.16b, vn.16b */
 }
 
 /* Two-register forms. */
-#define A64_V_FCVTZS 0x4ea1b800u /* 4s */
-#define A64_V_SCVTF  0x4e21d800u
-#define A64_V_UXTL8  0x2f08a400u /* 8b to 8h */
-#define A64_V_UXTL16 0x2f10a400u /* 4h to 4s */
-#define A64_V_XTN32  0x0e612800u /* 4s to 4h */
-#define A64_V_XTN16  0x0e212800u /* 8h to 8b */
-#define A64_V_SQXTN  0x0e614800u /* 4s to 4h, signed saturating */
-#define A64_V_SQXTUN 0x2e212800u /* 8h to 8b, signed to unsigned saturating */
+#define A64_V_FCVTZS   0x4ea1b800u /* 4s */
+#define A64_V_SCVTF    0x4e21d800u
+#define A64_V_UXTL8    0x2f08a400u /* 8b to 8h */
+#define A64_V_UXTL16   0x2f10a400u /* 4h to 4s */
+#define A64_V_XTN32    0x0e612800u /* 4s to 4h */
+#define A64_V_XTN16    0x0e212800u /* 8h to 8b */
+#define A64_V_SQXTN    0x0e614800u /* 4s to 4h, signed saturating */
+#define A64_V_SQXTUN   0x2e212800u /* 8h to 8b, signed to unsigned saturating */
+#define A64_V_UQXTN    0x2e214800u /* 8h to 8b, unsigned saturating */
+#define A64_V_UQXTN2   0x6e214800u /* 8h to the high 8b */
+#define A64_V_UXTL8H   0x6f08a400u /* the high 8b to 8h */
+#define A64_V_XTN32H   0x4e612800u /* 4s to the high 4h */
+#define A64_V_NOT      0x6e205800u /* 16b */
+#define A64_V_UMAXV    0x6eb0a800u /* the largest of 4s, in the low lane */
+#define A64_V_FCVTL    0x0e617800u /* the low 2s to 2d */
+#define A64_V_FCVTL2   0x4e617800u /* the high 2s to 2d */
+#define A64_V_FCVTZU2D 0x6ee1b800u
+#define A64_V_XTN64    0x0ea12800u /* 2d to the low 2s */
+#define A64_V_XTN64H   0x4ea12800u /* 2d to the high 2s */
 
 static inline void
 a64_vop2(a64_t *a, uint32_t op, int vd, int vn)
@@ -569,11 +587,18 @@ a64_vop2(a64_t *a, uint32_t op, int vd, int vn)
     a64_word(a, op | ((uint32_t) vn << 5) | (uint32_t) vd);
 }
 
-/* Shifts of each lane by an immediate: of .4s lanes, or .8h with h16. */
+/* Shifts of each lane by an immediate: of .4s lanes, or .8h with h16. A right shift by 0, which has no encoding, is
+   a move. */
 static inline void
 a64_vshr(a64_t *a, int arith, int h16, int vd, int vn, unsigned int s)
 {
     const uint32_t immhb = (h16 ? 32u : 64u) - s;
+
+    if (!s) {
+        if (vd != vn)
+            a64_vop(a, A64_V_ORR, vd, vn, vn);
+        return;
+    }
 
     a64_word(a, (arith ? 0x4f000400u : 0x6f000400u) | (immhb << 16) | ((uint32_t) vn << 5) | (uint32_t) vd);
 }
@@ -609,6 +634,27 @@ static inline void
 a64_ins_w(a64_t *a, int vd, unsigned int lane, int wn) /* vd.s[lane] = wn */
 {
     a64_word(a, 0x4e001c00u | (((lane << 3) | 4u) << 16) | ((uint32_t) wn << 5) | (uint32_t) vd);
+}
+
+/* Of a 64- or 128-bit vector register at [rn + xm]. */
+static inline void
+a64_ldst_v_reg(a64_t *a, int load, unsigned int bits, int vt, int rn, int rm)
+{
+    const uint32_t op = (bits == 64) ? 0xfc206800u : 0x3ca06800u;
+
+    a64_word(a, op | (load ? 0x00400000u : 0) | ((uint32_t) rm << 16) | ((uint32_t) rn << 5) | (uint32_t) vt);
+}
+
+static inline void
+a64_ins_d1(a64_t *a, int vd, int vn) /* vd.d[1] = vn.d[1] */
+{
+    a64_word(a, 0x6e184400u | ((uint32_t) vn << 5) | (uint32_t) vd);
+}
+
+static inline void
+a64_dup_h_lane8(a64_t *a, int vd, int vn, unsigned int lane) /* every .8h lane of vd = vn.h[lane] */
+{
+    a64_word(a, 0x4e020400u | ((lane << 2) << 16) | ((uint32_t) vn << 5) | (uint32_t) vd);
 }
 
 /* Lanes of 16 bits. */
