@@ -36,7 +36,6 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/rage128/vid_ati_rage128_cap.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_raster.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_mem.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_synctel.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_gfx3d.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c

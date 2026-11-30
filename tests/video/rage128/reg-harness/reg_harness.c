@@ -33,13 +33,7 @@
 #include <time.h>
 
 #ifdef _WIN32
-/* mingw has no POSIX setenv or unsetenv; _putenv_s always overwrites,
-   which is what every setenv call site here wants, and an empty value
-   removes the variable from the C runtime's environment. */
-#    include <stdlib.h>
 #    include <windows.h>
-#    define setenv(k, v, ow) _putenv_s((k), (v))
-#    define unsetenv(k)      _putenv_s((k), "")
 #endif
 
 #include "../../../../src/video/rage128/vid_ati_rage128.c"
@@ -9375,9 +9369,7 @@ vectors_cyl_wrap(rage128_t *dev)
    PRIM_TEX_0_OFFSET_C, SEC_TEX_0_OFFSET_C, Z_OFFSET_C). Reserved bits
    written by a guest are not part of the address: the cylindrical-wrap texture and
    a 16-bit Z buffer are addressed with [29:26] set and must sample,
-   test and write exactly as with them clear, and the texture range the
-   draw state resolves (tex_lo/tex_hi, which the GPU telemetry reads)
-   must be the 25:0 address. */
+   test and write exactly as with them clear. */
 #define TEX_RESERVED_Z 0x00340000u
 #define TEX_RESERVED_RSV 0x3c000000u
 
@@ -9386,7 +9378,6 @@ vectors_offset_reserved_bits(rage128_t *dev)
 {
     static const float mid[3] = { 0.51f, 0.51f, 0.51f };
     static const float s_run[3] = { 0.9f, 0.1f, 0.9f };
-    static rage128_raster_state_t rs;
     uint32_t                      want8, want32, want56;
 
     flush_sync(dev);
@@ -9412,11 +9403,6 @@ vectors_offset_reserved_bits(rage128_t *dev)
     cw_draw(dev, s_run, mid, mid, mid, 1.0f, 0);
     check_true("3d: TEX_0_OFFSET reserved bits [29:26] do not move the texture",
                CW_PX(8, 2) == want8 && CW_PX(32, 2) == want32 && CW_PX(56, 2) == want56);
-    rage128_raster_state_capture(dev, &rs);
-    check32("3d: the resolved texture range starts at TEX_0_OFFSET [25:0]",
-            rs.tex_lo[0], CW_TEX);
-    check32("3d: the resolved texture range ends at TEX_0_OFFSET [25:0] + 16 KB",
-            rs.tex_hi[0], CW_TEX + 64u * 64u * 4u);
 
     /* Z_OFFSET_C with [29:26] set: a 16-bit Z buffer at TEX_RESERVED_Z, 64 px
        rows, fn LESS; mid-depth 0x8000 everywhere, the draw at z 0.25
@@ -27383,8 +27369,8 @@ run_inline_pace(void)
 
         hz_tex_one(dev, HZ_A);
         rage128_raster_state_capture(dev, &rs);
-        check_true("pace: texture overlaps the draw's color rows",
-                   rs.tex_lo[0] < HZ_A + 256 && rs.tex_hi[0] > HZ_A);
+        check_true("pace: the texture starts on the draw's color rows",
+                   (rs.t3d.prim_tex_offset[0] & 0x03ffffffu) == HZ_A);
         for (int k = 0; k < 3; k++) {
             pace_submit(dev, &rs, v, k);
             check32("pace: self-aliasing draw is not deferred", atomic_load(&dev->cce_batch_pending), 0);
@@ -28083,8 +28069,8 @@ run_tex_batch(void)
 /* page and one inside a SURFACE window take the full path and must    */
 /* leave the same mark, as must every store while the gfx3d lane draws */
 /* on a host GPU. Every store also checks which path it took, with     */
-/* sync telemetry and the aperture profile off for the legs, which run */
-/* with the command executor parked.                                   */
+/* the aperture profile off for the legs, which run with the command   */
+/* executor parked.                                                    */
 /* ------------------------------------------------------------------ */
 #define LM_PAGE 0x00345000u /* card offset of the page the legs store into */
 #define LM_CFC  3u          /* the changedvram value the legs run with  */
@@ -28231,10 +28217,9 @@ lm_unpark(rage128_t *dev)
 static void
 run_lfb_marks(void)
 {
-    rage128_t *dev     = rage128_init(&ati_rage128_pro_device);
-    int        cfc     = dev->svga.monitor->mon_changeframecount;
-    void      *synctel = dev->synctel;
-    uint32_t   win     = 0, xa = 0, head = 0;
+    rage128_t *dev = rage128_init(&ati_rage128_pro_device);
+    int        cfc = dev->svga.monitor->mon_changeframecount;
+    uint32_t   win = 0, xa = 0, head = 0;
 
     flush_sync(dev);
     if (!lm_park(dev)) {
@@ -28243,9 +28228,6 @@ run_lfb_marks(void)
         rage128_close(dev);
         return;
     }
-    /* sync telemetry (R128_GPU_SYNC_TELEMETRY) sends every store down
-       the full path; the legs run without it */
-    dev->synctel = NULL;
     /* a value no clear leaves, so a row cannot pass on a page that was
        never stored to */
     dev->svga.monitor->mon_changeframecount = LM_CFC;
@@ -28261,9 +28243,9 @@ run_lfb_marks(void)
             dev->lfb_base + 0x0034fffeu, 0x0034fffeu, 4, 1);
 
     /* An aligned dword of a 5120-byte SURFACE window whose translated
-       bytes lie in another 64 KB piece, and so another 4 KB page, than
-       its untranslated offset: the full path translates it, and the
-       marks follow the translated bytes. */
+       bytes lie in another 64 KB, and so another 4 KB page, than its
+       untranslated offset: the full path translates it, and the mark
+       follows the translated bytes. */
     wr(dev, 0x0b04, 0x00300000); /* SURFACE0_LOWER_BOUND */
     wr(dev, 0x0b08, 0x00400000); /* SURFACE0_UPPER_BOUND */
     wr(dev, 0x0b0c, 11);         /* SURFACE0_INFO, PITCHSEL 11 = 5120 B */
@@ -28282,7 +28264,6 @@ run_lfb_marks(void)
     wr(dev, 0x0b0c, 0);
 
     dev->svga.monitor->mon_changeframecount = cfc;
-    dev->synctel                            = synctel;
     lm_unpark(dev);
     rage128_close(dev);
 }
@@ -29005,7 +28986,7 @@ static const char *const shard_units[] = {
     "agp-16mb", "pci-xpert128", "pci-variant", "monid-mask", "amcgpio",
     "maxx", "ddc-edid", "i2c-hw", "bm-vip", "vga-decode", "lanegap", "lanegap-16mb",
     "2d-ops",
-    "x64legs", "synctel", "yuv-border", "texture-alpha", "dither-init",
+    "x64legs", "yuv-border", "texture-alpha", "dither-init",
     "sec-persp", "sec-only", "dst-1555-4444", "zoff-tfog",
     "stipple-fast", "lanegap-expectedfail", "tex-keep",
     "tex-batch", "lfb-marks",
@@ -29068,356 +29049,6 @@ units_init(void)
         p = end + 1;
     }
     return 0;
-}
-
-/* ------------------------------------------------------------------ */
-/* the synctel dirty rows of a draw cover every row the           */
-/* rasterizer writes, WINDOW_XY_OFFSET's Y half included. The color    */
-/* target is 1024 px ARGB8888 at card address 0, so one row is one     */
-/* 4 KB block and the block index is the row number; the 16-bit Z      */
-/* buffer has the same pixel pitch, two rows per block. The vertex Y   */
-/* range is [10, 12]; a +64 window offset puts the drawn rows at 74 to */
-/* 76 and the conservative dirty rows at [72, 79) (floor - 2, ceil +   */
-/* 2). A CPU read of a marked block fences (rd) and clears both maps,  */
-/* which is also how the legs reset the maps.                          */
-/* ------------------------------------------------------------------ */
-#define SYNCTEL_WINDOW_Z    0x00200000u /* 16-bit Z, 1024 px = 2048 B/row            */
-#define SYNCTEL_WINDOW_TEX  0x0004a000u /* 256x256 ARGB8888: [0x4a000, 0x8a000)      */
-#define SYNCTEL_WINDOW_MARK 0x11223344u
-#define SYNCTEL_WINDOW_ROWS 200u        /* color rows seeded and scanned            */
-
-extern int  harness_synctel_marked(rage128_t *dev, int qread, uint32_t addr);
-extern void harness_synctel_counts(rage128_t *dev, uint32_t *cls, uint32_t *split);
-
-static void
-synctel_window_context(rage128_t *dev, uint32_t setup_cntl, uint32_t wxy, uint32_t tex_cntl)
-{
-    wr(dev, 0x16e8, 0x1fff1fff);
-    wr(dev, 0x16ec, 0x00000000);
-    wr(dev, 0x16f0, 0x01ff03ff);
-    wr(dev, 0x16c0, 0x00000003);
-    wr(dev, 0x16cc, 0xffffffff);
-    wr(dev, 0x1660, 0x00000000);
-    wr(dev, 0x16c4, 0x00000006);
-    wr(dev, RAGE128_DST_PITCH_OFFSET_C, (1024u / 8u) << 21);
-    wr(dev, RAGE128_Z_OFFSET_C, SYNCTEL_WINDOW_Z);
-    wr(dev, RAGE128_Z_PITCH_C, 1024u / 8u);
-    wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070);
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
-    wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
-    wr(dev, RAGE128_SETUP_CNTL, setup_cntl);
-    wr(dev, RAGE128_WINDOW_XY_OFFSET, wxy);
-    wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
-    /* stage 0: 256x256 one-level ARGB8888, nearest, no mip, wrap; the
-       combine copies the texel through */
-    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00008888);
-    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
-    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x04185041);
-    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), SYNCTEL_WINDOW_TEX);
-    wr(dev, RAGE128_TEX_CNTL_C, tex_cntl);
-}
-
-/* Seed the scanned color and Z rows, then draw one primitive spanning
-   vertex rows [y0, y1] at x <= 64: kind 0 triangle, 1 line, 2 point.
-   The line and the point sit on pixel centers at x = 2.5 so they land. */
-static void
-synctel_window_prim(rage128_t *dev, int kind, float y0, float y1)
-{
-    static rage128_raster_state_t rs;
-    r3d_vtx_t                     v[3];
-
-    for (uint32_t i = 0; i < SYNCTEL_WINDOW_ROWS * 1024u; i++)
-        *(uint32_t *) &dev->svga.vram[i * 4] = SYNCTEL_WINDOW_MARK;
-    memset(&dev->svga.vram[SYNCTEL_WINDOW_Z], 0, SYNCTEL_WINDOW_ROWS * 2048u);
-    memset(v, 0, sizeof(v));
-    for (int k = 0; k < 3; k++) {
-        v[k].z       = 0.25f;
-        v[k].rhw     = 1.0f;
-        v[k].diffuse = 0xff00ff00u;
-        v[k].s       = 0.25f;
-        v[k].t       = 0.25f;
-    }
-    v[0].x = 0.0f;  v[0].y = y0;
-    v[1].x = 64.0f; v[1].y = y0;
-    v[2].x = 0.0f;  v[2].y = y1;
-    rage128_raster_state_capture(dev, &rs);
-    if (kind == 0) {
-        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
-    } else if (kind == 1) {
-        v[0].x = 2.5f;
-        v[2].x = 2.5f;
-        rage128_raster_submit_line(dev, &rs, &v[0], &v[2]);
-    } else {
-        v[0].x = 2.5f;
-        rage128_raster_submit_point(dev, &rs, &v[0]);
-    }
-    flush_sync(dev);
-}
-
-/* The rows the draw reached in VRAM (first and last changed, -1 if
-   none) against the rows the dirty map holds, printed as the
-   discriminator, and the conservative property: every written row's
-   block is marked. */
-static void
-synctel_window_rows(rage128_t *dev, const char *leg, int zbuf)
-{
-    int wlo = -1, whi = -1, mlo = -1, mhi = -1, covered = 1;
-
-    for (uint32_t r = 0; r < SYNCTEL_WINDOW_ROWS; r++) {
-        uint32_t a   = zbuf ? SYNCTEL_WINDOW_Z + r * 2048u : r * 4096u;
-        int      hit = 0;
-
-        /* any of the 64 pixels the primitives can reach */
-        for (uint32_t x = 0; x < 64 && !hit; x++)
-            hit = zbuf ? *(uint16_t *) &dev->svga.vram[a + x * 2] != 0
-                       : *(uint32_t *) &dev->svga.vram[a + x * 4] != SYNCTEL_WINDOW_MARK;
-        if (hit) {
-            if (wlo < 0) wlo = (int) r;
-            whi = (int) r;
-            if (harness_synctel_marked(dev, 0, a) != 1)
-                covered = 0;
-        }
-        if (harness_synctel_marked(dev, 0, a) == 1) {
-            if (mlo < 0) mlo = (int) r;
-            mhi = (int) r;
-        }
-    }
-    printf("gpu telemetry: %s %s: written rows %d..%d, marked rows %d..%d\n",
-           leg, zbuf ? "z" : "color", wlo, whi, mlo, mhi);
-    check_true(zbuf ? "gpu telemetry: every written Z row is marked"
-                    : "gpu telemetry: every written color row is marked",
-               wlo >= 0 && covered);
-}
-
-/* Fence through the production LFB read path at a marked block, which
-   counts rd and clears both maps. */
-static void
-synctel_window_fence(rage128_t *dev, uint32_t addr, const char *what)
-{
-    mem_mapping_t *lm = &dev->lfb_mapping;
-    uint32_t       c0[5], c1[5], s0, s1;
-
-    harness_synctel_counts(dev, c0, &s0);
-    (void) lm->read_l(dev->lfb_base + addr, dev);
-    harness_synctel_counts(dev, c1, &s1);
-    check_true(what, c1[0] == c0[0] + 1);
-    check_true("gpu telemetry: the fence clears the dirty map",
-               harness_synctel_marked(dev, 0, addr) == 0);
-}
-
-static void
-synctel_window_blocks(rage128_t *dev, const char *what, uint32_t base, uint32_t stride,
-            int lo_row, int hi_row)
-{
-    /* rows [lo_row, hi_row) marked; the row below and the row at
-       hi_row not */
-    check_true(what, harness_synctel_marked(dev, 0, base + (uint32_t) lo_row * stride) == 1
-                         && harness_synctel_marked(dev, 0, base + (uint32_t) (hi_row - 1) * stride) == 1
-                         && harness_synctel_marked(dev, 0, base + (uint32_t) (lo_row - 1) * stride) == 0
-                         && harness_synctel_marked(dev, 0, base + (uint32_t) hi_row * stride) == 0);
-}
-
-static void
-vectors_synctel_window_rows(rage128_t *dev)
-{
-    mem_mapping_t *lm = &dev->lfb_mapping;
-    uint32_t       c0[5], c1[5], s0, s1;
-
-    check_true("gpu telemetry: telemetry attached", dev->synctel != NULL);
-    if (!dev->synctel)
-        return;
-    flush_sync(dev);
-
-    /* two fraction bits, +64 (raw 0x0100): rows [72, 79) */
-    synctel_window_context(dev, 0x00000020, 0x00000100, 0);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    synctel_window_rows(dev, "2bit +64 tri", 0);
-    synctel_window_blocks(dev, "gpu telemetry: 2-bit +64: color rows [72, 79) marked", 0, 4096, 72, 79);
-    check_true("gpu telemetry: 2-bit +64: block 74 marked", harness_synctel_marked(dev, 0, 0x4a000) == 1);
-    synctel_window_fence(dev, 0x4a000, "gpu telemetry: CPU read of row 74 counts one rd fence");
-
-    /* four fraction bits, +64 (raw 0x0400): the same rows */
-    synctel_window_context(dev, 0x00000020 | (1u << 19), 0x00000400, 0);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    synctel_window_rows(dev, "4bit +64 tri", 0);
-    synctel_window_blocks(dev, "gpu telemetry: 4-bit +64: color rows [72, 79) marked", 0, 4096, 72, 79);
-    synctel_window_fence(dev, 0x48000, "gpu telemetry: 4-bit +64: fence");
-
-    /* four fraction bits, raw 0xffff = -0.0625: rows [7, 15) */
-    synctel_window_context(dev, 0x00000020 | (1u << 19), 0x0000ffff, 0);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    synctel_window_rows(dev, "4bit -1/16 tri", 0);
-    synctel_window_blocks(dev, "gpu telemetry: 4-bit -0.0625: color rows [7, 15) marked", 0, 4096, 7, 15);
-    synctel_window_fence(dev, 0x9000, "gpu telemetry: 4-bit -0.0625: fence");
-
-    /* zero offset: rows [8, 15) */
-    synctel_window_context(dev, 0x00000020, 0, 0);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    synctel_window_rows(dev, "zero tri", 0);
-    synctel_window_blocks(dev, "gpu telemetry: zero offset: color rows [8, 15) marked", 0, 4096, 8, 15);
-    synctel_window_fence(dev, 0xa000, "gpu telemetry: zero offset: fence");
-
-    /* line and point under the two-bit +64 offset */
-    synctel_window_context(dev, 0x00000020, 0x00000100, 0);
-    synctel_window_prim(dev, 1, 10.0f, 12.0f);
-    synctel_window_rows(dev, "2bit +64 line", 0);
-    synctel_window_blocks(dev, "gpu telemetry: 2-bit +64 line: color rows [72, 79) marked", 0, 4096, 72, 79);
-    synctel_window_fence(dev, 0x4a000, "gpu telemetry: line: fence");
-    synctel_window_prim(dev, 2, 10.0f, 10.0f);
-    synctel_window_rows(dev, "2bit +64 point", 0);
-    synctel_window_blocks(dev, "gpu telemetry: 2-bit +64 point: color rows [72, 77) marked", 0, 4096, 72, 77);
-    synctel_window_fence(dev, 0x4a000, "gpu telemetry: point: fence");
-
-    /* a far off-surface vertex claims every local row */
-    synctel_window_prim(dev, 0, 10.0f, 1.0e9f);
-    check_true("gpu telemetry: off-surface vertex marks every block",
-               harness_synctel_marked(dev, 0, 0) == 1
-                   && harness_synctel_marked(dev, 0, 0x01000000u) == 1
-                   && harness_synctel_marked(dev, 0, 0x01fff000u) == 1);
-    synctel_window_fence(dev, 0x01000000u, "gpu telemetry: off-surface: fence");
-
-    /* Z writes on: the Z rows [72, 79) are marked too, 2 rows per block */
-    synctel_window_context(dev, 0x00000020, 0x00000100, 0x00000003);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    synctel_window_rows(dev, "2bit +64 z", 0);
-    synctel_window_rows(dev, "2bit +64 z", 1);
-    synctel_window_blocks(dev, "gpu telemetry: Z on: color rows [72, 79) marked", 0, 4096, 72, 79);
-    check_true("gpu telemetry: Z on: Z blocks of rows 72, 74 and 78 marked, 70 and 80 not",
-               harness_synctel_marked(dev, 0, SYNCTEL_WINDOW_Z + 72u * 2048u) == 1
-                   && harness_synctel_marked(dev, 0, SYNCTEL_WINDOW_Z + 74u * 2048u) == 1
-                   && harness_synctel_marked(dev, 0, SYNCTEL_WINDOW_Z + 78u * 2048u) == 1
-                   && harness_synctel_marked(dev, 0, SYNCTEL_WINDOW_Z + 70u * 2048u) == 0
-                   && harness_synctel_marked(dev, 0, SYNCTEL_WINDOW_Z + 80u * 2048u) == 0);
-    synctel_window_fence(dev, SYNCTEL_WINDOW_Z + 74u * 2048u, "gpu telemetry: CPU read of Z row 74 counts one rd fence");
-
-    /* render to texture: an untextured draw dirties rows 72 to 78, then
-       a draw at rows 162 to 164 samples a texture over [0x4a000,
-       0x8a000), which holds row 74: a split, and the texture's blocks
-       enter the queued-read map so a CPU write there counts upl */
-    synctel_window_context(dev, 0x00000020, 0x00000100, 0);
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    harness_synctel_counts(dev, c0, &s0);
-    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
-    synctel_window_prim(dev, 0, 100.0f, 102.0f);
-    harness_synctel_counts(dev, c1, &s1);
-    check_true("gpu telemetry: texture read of a dirtied row splits the segment", s1 == s0 + 1);
-    check_true("gpu telemetry: the texture's blocks enter the queued-read map",
-               harness_synctel_marked(dev, 1, SYNCTEL_WINDOW_TEX) == 1);
-    lm->write_l(dev->lfb_base + SYNCTEL_WINDOW_TEX, 0, dev);
-    harness_synctel_counts(dev, c0, &s0);
-    check_true("gpu telemetry: CPU write into the sampled texture counts one upl fence",
-               c0[2] == c1[2] + 1);
-    wr(dev, RAGE128_TEX_CNTL_C, 0);
-}
-
-/* ------------------------------------------------------------------ */
-/* a present that lands between a draw's render-target validity   */
-/* check and its own publication of validity must not be undone by     */
-/* that publication. Draw B is paused at that point by the draw tap's  */
-/* harness hook and a present runs there; the next draw C on a third   */
-/* target must not count a split, since the present invalidated the    */
-/* target. Textures off; the targets differ in dst_offset (A to B),    */
-/* dst_pitch (B to C) or z_offset. Every leg starts with a present so  */
-/* the preceding leg's target never counts.                             */
-/* ------------------------------------------------------------------ */
-#define SYNCTEL_PRESENT_DPO_A ((1024u / 8u) << 21)                        /* offset 0, 1024 px */
-#define SYNCTEL_PRESENT_DPO_B (((1024u / 8u) << 21) | (0x00100000u >> 5)) /* offset 1 MB      */
-#define SYNCTEL_PRESENT_DPO_C (((512u / 8u) << 21) | (0x00100000u >> 5))  /* 512 px pitch */
-
-extern void (*harness_synctel_draw_hook)(rage128_t *dev);
-
-static void
-synctel_present_present_hook(rage128_t *dev)
-{
-    harness_synctel_draw_hook = NULL; /* one shot */
-    rage128_synctel_present(dev);
-}
-
-static void
-synctel_present_draw(rage128_t *dev, uint32_t dpo, uint32_t zoff, int present_mid)
-{
-    wr(dev, RAGE128_DST_PITCH_OFFSET_C, dpo);
-    wr(dev, RAGE128_Z_OFFSET_C, zoff);
-    if (present_mid)
-        harness_synctel_draw_hook = synctel_present_present_hook;
-    synctel_window_prim(dev, 0, 10.0f, 12.0f);
-    check_true("gpu telemetry: the mid-draw hook ran", harness_synctel_draw_hook == NULL);
-}
-
-static uint32_t
-synctel_present_splits(rage128_t *dev)
-{
-    uint32_t c[5], s;
-
-    harness_synctel_counts(dev, c, &s);
-    return s;
-}
-
-static void
-vectors_synctel_present_race(rage128_t *dev)
-{
-    uint32_t s0;
-
-    if (!dev->synctel)
-        return;
-    synctel_window_context(dev, 0x00000020, 0, 0);
-    flush_sync(dev);
-
-    /* forced schedule: A, B with a present inside, C */
-    rage128_synctel_present(dev);
-    s0 = synctel_present_splits(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_B, SYNCTEL_WINDOW_Z, 1);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_C, SYNCTEL_WINDOW_Z, 0);
-    check32("gpu telemetry: A, B with present inside, C: splits", synctel_present_splits(dev) - s0, 1);
-
-    /* the same with the targets differing in z_offset only */
-    rage128_synctel_present(dev);
-    s0 = synctel_present_splits(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z + 0x100000u, 1);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z + 0x200000u, 0);
-    check32("gpu telemetry: z_offset targets, present inside B: splits", synctel_present_splits(dev) - s0, 1);
-
-    /* controls */
-    rage128_synctel_present(dev);
-    s0 = synctel_present_splits(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    rage128_synctel_present(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_B, SYNCTEL_WINDOW_Z, 0);
-    check32("gpu telemetry: A, present, B: splits", synctel_present_splits(dev) - s0, 0);
-
-    rage128_synctel_present(dev);
-    s0 = synctel_present_splits(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_B, SYNCTEL_WINDOW_Z, 0);
-    check32("gpu telemetry: A, B: splits", synctel_present_splits(dev) - s0, 1);
-
-    rage128_synctel_present(dev);
-    s0 = synctel_present_splits(dev);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    synctel_present_draw(dev, SYNCTEL_PRESENT_DPO_A, SYNCTEL_WINDOW_Z, 0);
-    check32("gpu telemetry: A, A: splits", synctel_present_splits(dev) - s0, 0);
-}
-
-static void
-run_synctel(void)
-{
-    rage128_t  *dev;
-    const char *env = getenv("R128_GPU_SYNC_TELEMETRY");
-    char        prev[256] = "";
-
-    if (env)
-        snprintf(prev, sizeof(prev), "%s", env);
-    harness_cfg_memory_mb = 32;
-    /* a path with '/' names the CSV; the bit bucket keeps the run clean,
-       and where it cannot be opened the device keeps counting anyway */
-    setenv("R128_GPU_SYNC_TELEMETRY", "/dev/null", 1);
-    dev = rage128_init(&ati_rage128_pro_device);
-    setenv("R128_GPU_SYNC_TELEMETRY", prev, 1);
-    vectors_synctel_window_rows(dev);
-    vectors_synctel_present_race(dev);
-    rage128_close(dev);
 }
 
 /* Does a gfx3d host GPU backend start on this host? */
@@ -29518,8 +29149,6 @@ main(int argc, char **argv)
         run_2d_ops();
     if (unit_selected("x64legs"))
         run_x64legs();
-    if (unit_selected("synctel"))
-        run_synctel();
     if (unit_selected("yuv-border"))
         run_yuv_border(argc > 1 && !strcmp(argv[1], "-v"));
     if (unit_selected("texture-alpha"))

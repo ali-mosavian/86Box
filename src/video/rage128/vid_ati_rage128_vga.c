@@ -53,7 +53,7 @@
    a handler only picks the half, adds its bank and takes the svga
    core's linear path -- the split-bank shape of vid_ati_mach64.c. The
    GPU barrier orders the access against the gfx3d lane's pending work
-   on a host GPU; synctel is the optional access record. A store reports
+   on a host GPU. A store reports
    all of VRAM written: the core's linear path still applies the chain
    and plane modes, so the byte it stores is not known here. */
 /* ------------------------------------------------------------------ */
@@ -63,8 +63,6 @@ rage128_aper_read(uint32_t addr, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_read(dev, addr, 1);
     rage128_vram_reads(dev, addr, 1);
     return svga_read_linear(addr, &dev->svga);
 }
@@ -75,8 +73,6 @@ rage128_aper_readw(uint32_t addr, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_read(dev, addr, 2);
     rage128_vram_reads(dev, addr, 2);
     return svga_readw_linear(addr, &dev->svga);
 }
@@ -87,8 +83,6 @@ rage128_aper_readl(uint32_t addr, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_read(dev, addr, 4);
     rage128_vram_reads(dev, addr, 4);
     return svga_readl_linear(addr, &dev->svga);
 }
@@ -99,8 +93,6 @@ rage128_aper_write(uint32_t addr, uint8_t val, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_write(dev, addr, 1);
     rage128_vram_reads(dev, addr, 1);
     svga_write_linear(addr, val, &dev->svga);
     rage128_vram_written_all(dev);
@@ -112,8 +104,6 @@ rage128_aper_writew(uint32_t addr, uint16_t val, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_write(dev, addr, 2);
     rage128_vram_reads(dev, addr, 2);
     svga_writew_linear(addr, val, &dev->svga);
     rage128_vram_written_all(dev);
@@ -125,8 +115,6 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
     rage128_t *dev = (rage128_t *) priv;
 
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
-    if (dev->synctel)
-        rage128_synctel_cpu_write(dev, addr, 4);
     rage128_vram_reads(dev, addr, 4);
     svga_writel_linear(addr, val, &dev->svga);
     rage128_vram_written_all(dev);
@@ -134,10 +122,8 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
 
 /* B0000 / B8000 windows. The svga core resolves these through its
    plane and odd/even logic, so the final VRAM address is not known
-   here and the GPU barrier covers the whole of VRAM instead. synctel is
-   skipped: its record wants the resolved address, which only the core
-   computes, and a store reports all of VRAM written for the same
-   reason. */
+   here and the GPU barrier covers the whole of VRAM instead, and a
+   store reports all of VRAM written. */
 static uint8_t
 rage128_bwin_read(uint32_t addr, void *priv)
 {
