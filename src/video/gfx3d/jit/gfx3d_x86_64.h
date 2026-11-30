@@ -15,8 +15,14 @@
  *          where the CPU measures from, and patches it once the target is
  *          known. Only SSE2 instructions are used.
  *
- * Authors: Ali Mosavian
+ *          Based on the instruction encoders of the ATI Rage 128's x86-64
+ *          span JIT (src/video/rage128/vid_ati_rage128_codegen_x86_64.h),
+ *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
+ * Authors: skiretic,
+ *          Ali Mosavian
+ *
+ *          Copyright 2026 skiretic.
  *          Copyright 2026 Ali Mosavian.
  */
 #ifndef VIDEO_GFX3D_X86_64_H

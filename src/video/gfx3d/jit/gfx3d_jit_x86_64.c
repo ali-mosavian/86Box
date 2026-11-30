@@ -34,8 +34,14 @@
  *          System V and the Win64 conventions are generated; on Win64
  *          xmm6-xmm11, rsi and rdi are callee-saved and kept.
  *
- * Authors: Ali Mosavian
+ *          Based on the ATI Rage 128's x86-64 span JIT
+ *          (src/video/rage128/vid_ati_rage128_codegen_x86_64.h),
+ *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
+ * Authors: skiretic,
+ *          Ali Mosavian
+ *
+ *          Copyright 2026 skiretic.
  *          Copyright 2026 Ali Mosavian.
  */
 #include <stddef.h>
