@@ -447,6 +447,53 @@ test_batch_flushes_on_target_change(void)
     gfx3d_batch_close(batch);
 }
 
+/* Only the clip bounds a draw, not its rows: a draw whose columns pass the end of its colour or depth rows writes
+   bytes of later rows, which other workers draw, so it is drawn at once, after the batch. */
+static void
+test_batch_draws_past_the_row_at_once(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t narrow[3] = { vertex(0, 0, 0, 0xffffffff), vertex(8, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t wide[3]   = { vertex(0, 0, 0, 0xffffffff), vertex(16, 0, 0, 0xffffffff), vertex(0, 8, 0, 0xffffffff) };
+    const gfx3d_vertex_t past[3]   = { vertex(24, 0, 0, 0xffffffff), vertex(48, 0, 0, 0xffffffff), vertex(24, 8, 0, 0xffffffff) };
+
+    if (!batch)
+        return;
+    state_rgb565(&st);
+    st.clip_right = 2 * WIDTH;
+    gfx3d_batch_draw(batch, &st, NULL, &wide[0], &wide[1], &wide[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &past[0], &past[1], &past[2], 0.5f); /* past the colour rows */
+    CHECK(gfx3d_batch_pending(batch) == 0);
+
+    /* depth rows half as wide */
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_ALWAYS;
+    st.depth_buffer.pitch = PITCH / 2;
+    gfx3d_batch_draw(batch, &st, NULL, &narrow[0], &narrow[1], &narrow[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &wide[0], &wide[1], &wide[2], 0.5f); /* past the depth rows */
+    CHECK(gfx3d_batch_pending(batch) == 0);
+    st.depth_test  = 0;
+    st.depth_write = 0;
+    gfx3d_batch_draw(batch, &st, NULL, &wide[0], &wide[1], &wide[2], 0.5f); /* without depth, within its rows */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+
+    /* tiled rows: a tile row of 8 lines holds 32 pixels a line */
+    st.color_buffer.tiled            = 1;
+    st.color_buffer.log2_tile_width  = 4;
+    st.color_buffer.log2_tile_height = 3;
+    st.color_buffer.pitch            = PITCH * 8;
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_draw(batch, &st, NULL, &wide[0], &wide[1], &wide[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &past[0], &past[1], &past[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 0);
+    gfx3d_batch_close(batch);
+}
+
 /* A palette changed between two draws reaches each draw as it was when it was drawn. */
 static void
 test_batch_keeps_palette(void)
@@ -1668,6 +1715,7 @@ main(void)
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_on_target_change();
+    test_batch_draws_past_the_row_at_once();
     test_batch_keeps_palette();
     test_jit_cache();
     test_jit_verify();
