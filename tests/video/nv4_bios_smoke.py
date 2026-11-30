@@ -1019,7 +1019,7 @@ fdd_02_type = none
         elif args.xp_gdi_line32:
             print("PASS: NV10 GDI draws a signed 32-bit line after its fourth coordinate")
         elif args.nv15_blit:
-            print("PASS: NV15 class 9F binds its clip and surface and copies the clipped row")
+            print("PASS: NV15 class 9F wraps both flip indices and copies the clipped row")
         elif args.sifc_stretch:
             print("PASS: class 66 stretches a packed RGB565 row and clips its destination")
         elif args.ifc_y32:
