@@ -33,8 +33,7 @@
  *          draws nothing.
  *
  *          Not covered yet, so drawn by the Rage 128's lanes: lines,
- *          chroma keys, the polygon stipple, table fog, and color or Z
- *          buffers staged from AGP memory.
+ *          chroma keys, and color or Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -553,8 +552,6 @@ supported(const rage128_raster_state_t *rs)
         return 0;
 #endif
     return !ds->need_ck                                                   /* chroma keys */
-        && !ds->stip_en                                                   /* the polygon stipple */
-        && !(ds->fog_en && ds->fog_table_en)                              /* table fog */
         && !rs->c_staged && !((ds->z_en || ds->sten_on) && rs->z_staged); /* surfaces in AGP memory */
 }
 
@@ -629,6 +626,14 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     if (ds->fog_en) {
         st->fog       = 1;
         st->fog_color = rs->t3d.fog_color & 0xffffff; /* FOG_COLOR_C */
+        if (ds->fog_table_en) {                       /* FOG_TABLE_DATA's entries at the depth */
+            st->fog_from_table = 1;
+            memcpy(st->fog_table, rs->t3d.fog_table, sizeof(st->fog_table));
+        }
+    }
+    if (ds->stip_en) { /* BRUSH_DATA0-31 under brush type 9, captured */
+        st->stipple = 1;
+        memcpy(st->stipple_pattern, rs->stipple, sizeof(st->stipple_pattern));
     }
     if (ds->atest_en) {
         st->alpha_test = 1;

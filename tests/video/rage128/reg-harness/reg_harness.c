@@ -8607,7 +8607,10 @@ vectors_hazard_ranges(rage128_t *dev)
 static void
 vectors_poly_stipple(rage128_t *dev)
 {
+    lane_mark_t mark;
+
     flush_sync(dev);
+    mark = lane_mark(dev);
 
     /* Same 64x32 ARGB8888 target the hazard vectors use; no texture,
        no Z. */
@@ -8659,6 +8662,8 @@ vectors_poly_stipple(rage128_t *dev)
                SP_PIX(5, 2) == HZ_MARK && SP_PIX(5, 3) == HZ_MARK);
     check_true("3d: all-set row fully drawn",
                SP_PIX(6, 2) != HZ_MARK && SP_PIX(6, 3) != HZ_MARK);
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("3d: the gfx3d lane drew every stippled draw", !raster_drew(dev, mark));
 
     wr(dev, 0x16c4, 0x00000006);
 }
@@ -33054,6 +33059,7 @@ vectors_zoff_tfog(rage128_t *dev)
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
     int jv = rage128_jit_verify_mode(dev);
     uint32_t *px;
+    lane_mark_t    mark = lane_mark(dev);
 
     harness_gpu_verify_stats(dev, &gs0, &gb0);
     /* The first accelerator register touch attaches the GPU backend,
@@ -33103,7 +33109,9 @@ vectors_zoff_tfog(rage128_t *dev)
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("zoff-tfog: the gfx3d lane drew every draw", !raster_drew(dev, mark));
+    if (jv && raster_drew(dev, mark)) {
         printf("zoff-tfog JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
         check_true("zoff-tfog legs reach compiled rows", jr1 > jr0);
@@ -33212,6 +33220,7 @@ vectors_stipple_fast(rage128_t *dev)
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
     int jv = rage128_jit_verify_mode(dev);
     int bad, zbad = 0, kept = 0;
+    lane_mark_t mark = lane_mark(dev);
 
     harness_gpu_verify_stats(dev, &gs0, &gb0);
     x64l_context(dev);
@@ -33271,8 +33280,10 @@ vectors_stipple_fast(rage128_t *dev)
 
     wr(dev, 0x16c4, 0x00000006);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("stipple-fast: the gfx3d lane drew every draw", !raster_drew(dev, mark));
     rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
+    if (jv && raster_drew(dev, mark)) {
         printf("stipple-fast JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
         check_true("stipple-fast legs reach compiled rows", jr1 > jr0);
