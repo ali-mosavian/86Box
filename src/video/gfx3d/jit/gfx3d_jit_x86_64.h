@@ -70,7 +70,12 @@ enum {
 #define ATTR      (V_ITER + 48)     /* the pixel's attributes as gfx3d_attr_t, for the stage calls */
 #define INPUTS    (ATTR + 64)       /* the pixel's gfx3d_inputs_t, for the stage calls */
 #define FLIP      (INPUTS + 48)     /* where a stage's factors flip, see x64jit_unit */
-#define XMM_SAVE  (FLIP + 16)       /* Win64: xmm6-xmm15 */
+#define TEXMEM    (FLIP + 16)       /* each stage sampled in the span: its texel memory's base, then its size */
+#define PALETTE   (TEXMEM + 32)     /* each stage sampled in the span: its palette */
+#define TAPS      (PALETTE + 16)    /* a bilinear sample's four texels */
+#define SPOT      (TAPS + 16)       /* a bilinear sample's first texel u and v, and fractions towards the next */
+#define C_TEXEL   (SPOT + 16)       /* floats: the bound of a texel coordinate, its negation, 0.5 */
+#define XMM_SAVE  (C_TEXEL + 16)    /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
 /* 16-byte aligned at a call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
@@ -146,5 +151,14 @@ extern int  x64jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
 extern int  x64jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f);
 extern int  x64jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
 extern void x64jit_unit(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x64jit_unit_values_t *v);
+
+/* gfx3d_jit_x86_64.c: the span driver */
+extern int x64jit_compare_fail(x64_t *a, gfx3d_compare_t func, size_t *fail);
+
+/* gfx3d_jit_x86_64_texture.c: the stages sampled in the span, as gfx3d_sample_stage samples them */
+extern int  x64jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
+extern void x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, uint64_t tables[GFX3D_MAX_TEXTURES]);
+extern void x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
+extern int  x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, uint64_t table, size_t *skip);
 
 #endif /*VIDEO_GFX3D_JIT_X86_64_H*/

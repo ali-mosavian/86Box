@@ -60,6 +60,8 @@ typedef enum x64_cc_t {
     X64_CC_A  = 0x7,
     X64_CC_S  = 0x8,
     X64_CC_NS = 0x9,
+    X64_CC_P  = 0xa, /* parity: an unordered compare */
+    X64_CC_NP = 0xb,
     X64_CC_L  = 0xc, /* less, signed */
     X64_CC_GE = 0xd,
     X64_CC_LE = 0xe,
@@ -288,6 +290,22 @@ x64_alu_rm(x64_t *a, x64_alu_t op, int w, int dst, x64_mem_t m) /* dst op= [m] *
 }
 
 static inline void
+x64_cmov(x64_t *a, x64_cc_t cc, int w, int dst, int src) /* dst = src when cc holds */
+{
+    const uint8_t op[] = { 0x0f, (uint8_t) (0x40 | cc) };
+
+    x64_op_reg(a, 0, w, op, 2, dst, src);
+}
+
+static inline void
+x64_imul_rr(x64_t *a, int w, int dst, int src) /* dst *= src */
+{
+    static const uint8_t op[] = { 0x0f, 0xaf };
+
+    x64_op_reg(a, 0, w, op, 2, dst, src);
+}
+
+static inline void
 x64_imul_rri(x64_t *a, int w, int dst, int src, int32_t imm)
 {
     static const uint8_t op[] = { 0x69 };
@@ -460,9 +478,21 @@ x64_addss(x64_t *a, int dst, int src)
 }
 
 static inline void
+x64_subss(x64_t *a, int dst, int src)
+{
+    x64_sse_rr(a, X64_SS, 0, 0x5c, dst, src);
+}
+
+static inline void
 x64_mulss(x64_t *a, int dst, int src)
 {
     x64_sse_rr(a, X64_SS, 0, 0x59, dst, src);
+}
+
+static inline void
+x64_divss(x64_t *a, int dst, int src)
+{
+    x64_sse_rr(a, X64_SS, 0, 0x5e, dst, src);
 }
 
 static inline void
@@ -493,6 +523,12 @@ static inline void
 x64_ucomiss(x64_t *a, int x, int y) /* flags of x - y; unordered sets ZF, PF and CF */
 {
     x64_sse_rr(a, X64_PS, 0, 0x2e, x, y);
+}
+
+static inline void
+x64_ucomiss_mem(x64_t *a, int x, x64_mem_t m) /* as x64_ucomiss, with the float at m */
+{
+    x64_sse_rm(a, X64_PS, 0, 0x2e, x, m);
 }
 
 static inline void
@@ -541,6 +577,12 @@ static inline void
 x64_mulsd(x64_t *a, int dst, int src)
 {
     x64_sse_rr(a, X64_SD, 0, 0x59, dst, src);
+}
+
+static inline void
+x64_cvttss2si(x64_t *a, int gpr, int xmm) /* truncating, to a signed 32-bit integer */
+{
+    x64_sse_rr(a, X64_SS, 0, 0x2c, gpr, xmm);
 }
 
 static inline void

@@ -149,8 +149,8 @@ emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, s
 }
 
 /* A jump taken when compare(func, eax, ecx) fails, as gfx3d_compare; returns 0 when it never fails. */
-static int
-emit_compare_fail(x64_t *a, gfx3d_compare_t func, size_t *fail)
+int
+x64jit_compare_fail(x64_t *a, gfx3d_compare_t func, size_t *fail)
 {
     static const x64_cc_t fails[] = {
         [GFX3D_CMP_LESS]          = X64_CC_AE,
@@ -253,28 +253,29 @@ emit_stage_call(x64_t *a, unsigned int i)
     x64_call_reg(a, X64_RAX);
 }
 
-/* Each stage's texel, level and fraction into INPUTS, sampled as gfx3d_shade_span samples them at the attributes in
-   xmm0 on, vectors of them, then what the calls clobber put back; jumps to 'skip' when a texel draws no pixel. eax
-   holds the iterated colour, esi the depth to write where depth is set. */
+/* The texel, level and fraction of each of the n stages into INPUTS, sampled by gfx3d_sample_stage at the
+   attributes in xmm0 on, vectors of them, then what the calls clobber put back; jumps to 'skip' when a texel draws
+   no pixel. esi holds the depth to write where depth is set. */
 static void
-emit_sample_stages(x64_t *a, unsigned int stages, int vectors, int depth, size_t *skip)
+emit_sample_stages(x64_t *a, const unsigned int *stages, unsigned int n, int vectors, int depth, size_t *skip)
 {
     size_t failed[GFX3D_MAX_TEXTURES];
 
+    x64_load(a, 32, X64_RAX, frame(V_ITER));
     x64_store(a, 32, frame(IN_ITERATED), X64_RAX);
     if (depth)
         x64_store(a, 32, frame(V_Z), X64_RSI);
     for (int v = 0; v < vectors; v++)
         x64_movups_store(a, frame(ATTR + 16 * v), X_P0 + v);
-    for (unsigned int i = 0; i < stages; i++) {
-        emit_stage_call(a, i);
-        if ((i + 1) < stages) {
+    for (unsigned int k = 0; k < n; k++) {
+        emit_stage_call(a, stages[k]);
+        if ((k + 1) < n) {
             x64_alu_rr(a, X64_OR, 0, X64_RAX, X64_RAX);
-            failed[i] = x64_jcc(a, X64_CC_E);
+            failed[k] = x64_jcc(a, X64_CC_E);
         }
     }
-    for (unsigned int i = 0; (i + 1) < stages; i++)
-        x64_patch(a, failed[i], a->pos);
+    for (unsigned int k = 0; (k + 1) < n; k++)
+        x64_patch(a, failed[k], a->pos);
 
     emit_constants(a);
     for (int v = 0; v < vectors; v++)
@@ -359,6 +360,11 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     const uint32_t      zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
     layout_t            layout;
     gfx3d_combiner_t    comb;
+    uint64_t            tables[GFX3D_MAX_TEXTURES];
+    unsigned int        called[GFX3D_MAX_TEXTURES];
+    unsigned int        ncalled = 0;
+    int                 sampled = 0;
+    size_t              entry;
     const gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2];
     unsigned int        nunits;
     int                 color_unit;
@@ -369,7 +375,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_t              *a    = &asm_;
     size_t              exits[3];
     size_t              fallback[4];
-    size_t              skips[3];
+    size_t              skips[GFX3D_MAX_TEXTURES + 3];
     size_t              nexit = 0;
     size_t              nfall = 0;
     size_t              nskip = 0;
@@ -392,6 +398,17 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
     /* the attribute vectors a pixel reads: z r g b and a sr sg sb, fog s0 t0 w0 for fog or a stage, s1 t1 w1 */
     vectors = (st->textures > 1) ? 4 : ((st->textures || reads_fog) ? 3 : 2);
+    /* the stages sampled in the span, and those gfx3d_sample_stage samples */
+    for (unsigned int i = 0; i < st->textures; i++) {
+        if (x64jit_stage_inline(st, i))
+            sampled = 1;
+        else
+            called[ncalled++] = i;
+    }
+
+    /* the decode tables, then the code */
+    x64jit_stage_tables(a, st, tables);
+    entry = a->pos;
 
     /* prologue: callee-saved registers, the frame, the arguments kept */
     for (int i = 0; i < PUSHED; i++)
@@ -476,6 +493,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     }
     x64_mov_ri32(a, X64_RAX, 0x3f800000); /* 1.0f */
     x64_store(a, 32, frame(ONE), X64_RAX);
+    if (sampled)
+        x64jit_stage_setup(a, st);
     memcpy(&zmax_bits, &zmax_double, 8);
     x64_mov_ri64(a, X64_RAX, zmax_bits);
     x64_store(a, 64, frame(ZMAX), X64_RAX);
@@ -536,7 +555,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             x64_load(a, zbytes * 8, X64_RCX, x64_at_index(X64_RBX, X64_R15, 0, 0));
             if (zmax != 0xffffffff)
                 x64_alu_ri(a, X64_AND, 0, X64_RCX, (int32_t) zmax);
-            nskip += (size_t) emit_compare_fail(a, st->depth_func, &skips[nskip]);
+            nskip += (size_t) x64jit_compare_fail(a, st->depth_func, &skips[nskip]);
         }
     }
 
@@ -546,8 +565,11 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     else
         x64_load(a, 32, X64_RAX, frame(V_FLAT));
     x64_store(a, 32, frame(V_ITER), X64_RAX);
-    if (st->textures)
-        emit_sample_stages(a, st->textures, vectors, depth, &skips[nskip++]);
+    for (unsigned int i = 0; i < st->textures; i++)
+        if (x64jit_stage_inline(st, i))
+            nskip += (size_t) x64jit_sample(a, st, i, tables[i], &skips[nskip]);
+    if (ncalled)
+        emit_sample_stages(a, called, ncalled, vectors, depth, &skips[nskip++]);
     if (reads_depth)
         emit_depth_source(a);
     if (reads_fog)
@@ -592,7 +614,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
                 x64_load(a, 32, X64_RAX, frame(IN_TEXEL(0)));
             x64_shr(a, 0, X64_RAX, 24);
             x64_mov_ri32(a, X64_RCX, st->alpha_ref);
-            nskip += (size_t) emit_compare_fail(a, st->alpha_func, &skips[nskip]);
+            nskip += (size_t) x64jit_compare_fail(a, st->alpha_func, &skips[nskip]);
             x64_mov_rr(a, 0, X64_RAX, X64_RDI);
         }
     }
@@ -663,7 +685,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     if (a->overflow)
         return NULL;
     *used = a->pos;
-    return (gfx3d_span_fn) (void *) code;
+    return (gfx3d_span_fn) (void *) (code + entry);
 }
 
 const gfx3d_jit_compile_t gfx3d_jit_host_compile = compile_x86_64;
