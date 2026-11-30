@@ -338,7 +338,7 @@ rage128_lfb_write_full_l(uint32_t addr, uint32_t val, void *priv)
    GPU. A game that redraws the screen through the aperture makes tens of
    millions of these per emulated second, so this path does only what the
    store owes in that case, in the same order as the full path: the bus
-   time, the bytes, changedvram and the store marks. Every test before
+   time, the bytes and changedvram. Every test before
    the first store only loads, so a store that fails one is made by the
    full path from the start. */
 static inline __attribute__((always_inline)) void
@@ -361,7 +361,6 @@ rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
     else
         *(uint32_t *) &svga->vram[off] = val;
     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
-    rage128_vram_written_page(dev, off);
 }
 
 static void
@@ -2439,8 +2438,6 @@ rage128_reset(void *priv)
     /* Quiesce the CCE thread before any block clears the state it
        executes against (no-op before the thread exists). */
     rage128_pm4_drain_wait(dev);
-    /* No texture level staged before the reset serves a draw after it. */
-    r128_tex_keep_note_all(dev);
 
     dev->mm_index = 0;
     memset(dev->bios_scratch, 0, sizeof(dev->bios_scratch));

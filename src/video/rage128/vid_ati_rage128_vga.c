@@ -52,11 +52,10 @@
    the page numbers into the bank_r / bank_w byte offsets used here, so
    a handler only picks the half, adds its bank and takes the svga
    core's linear path -- the split-bank shape of vid_ati_mach64.c. The
-   GPU barrier orders the access against the optional GPU backend's
-   pending work on those bytes; synctel is the optional access record.
-   A store marks every page host-newer for the GPU backend's VRAM
-   mirror: the core's linear path still applies the chain and plane
-   modes, so the byte it stores is not known here. */
+   GPU barrier orders the access against the gfx3d lane's pending work
+   on a host GPU; synctel is the optional access record. A store reports
+   all of VRAM written: the core's linear path still applies the chain
+   and plane modes, so the byte it stores is not known here. */
 /* ------------------------------------------------------------------ */
 static uint8_t
 rage128_aper_read(uint32_t addr, void *priv)
@@ -135,12 +134,10 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
 
 /* B0000 / B8000 windows. The svga core resolves these through its
    plane and odd/even logic, so the final VRAM address is not known
-   here and the GPU barrier covers the whole of VRAM instead. With an
-   idle engine and an empty texture cache that is two compares; a cached
-   texture level that overlaps a text-window store is exactly the case
-   the barrier's invalidate exists for. synctel is skipped: its record
-   wants the resolved address, which only the core computes, and a store
-   marks every page host-newer for the same reason. */
+   here and the GPU barrier covers the whole of VRAM instead. synctel is
+   skipped: its record wants the resolved address, which only the core
+   computes, and a store reports all of VRAM written for the same
+   reason. */
 static uint8_t
 rage128_bwin_read(uint32_t addr, void *priv)
 {
