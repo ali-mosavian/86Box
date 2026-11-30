@@ -417,13 +417,14 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64_mov_rr(a, 0, X64_R9, X64_RAX); /* the depth to write */
     }
 
+    /* depth first: where the buffers share bytes, the colour lands over it, as in the interpreter */
+    if (st->depth_write)
+        emit_masked_store(a, zbytes, X64_R15, X64_R9, zmax);
     if (st->gouraud)
         emit_pixel(a, &pack);
     else
         x64_mov_rr(a, 0, X64_RAX, X64_R10);
     emit_masked_store(a, pack.bytes, X64_R14, X64_RAX, st->color_write_mask);
-    if (st->depth_write)
-        emit_masked_store(a, zbytes, X64_R15, X64_R9, zmax);
 
     /* the next pixel, as attr_step(&p, dx, 1.0f) does */
     if (has_skip)
