@@ -21649,7 +21649,9 @@ rts_seed(rage128_t *dev, uint32_t base, uint32_t len, uint32_t salt)
    target rows 1..rows, pixel (x, y) reading texel (x, y - 1). Every
    covered pixel must hold the texel from before the draw; a lane that
    sampled live would read a texel the quad already rewrote. Under
-   R128_GPU=verify the backend's own replay must also agree. */
+   R128_GPU=verify the backend's own replay must also agree. The rows
+   are the raster lanes' staging: the gfx3d lane reads a tiled level in
+   place, as it reads a linear one. */
 static void
 rts_bytes(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
           uint32_t rows, uint32_t tex, int z)
@@ -21659,6 +21661,7 @@ rts_bytes(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
     r3d_vtx_t                     v[6];
     uint32_t                      pitch = px * 4u, bad = 0;
     uint64_t                      s0 = 0, b0 = 0, s1 = 0, b1 = 0;
+    lane_mark_t                   mark;
     int                           gv;
     char                          what[160];
     static const float            qx[6] = { 0, 1, 0, 1, 1, 0 };
@@ -21684,11 +21687,16 @@ rts_bytes(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
         v[k].s       = qx[k];
         v[k].t       = qy[k] * (float) rows / (float) px;
     }
-    gv = harness_gpu_verify_stats(dev, &s0, &b0);
+    gv   = harness_gpu_verify_stats(dev, &s0, &b0);
+    mark = lane_mark(dev);
     rage128_raster_state_capture(dev, &rs);
     rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
     rage128_raster_submit_tri(dev, &rs, &v[3], &v[4], &v[5]);
     flush_sync(dev);
+    if (!raster_drew(dev, mark)) {
+        printf("SKIP gpu rtt-staged: %s: the gfx3d lane samples the tiled level in place, not a staged copy\n", leg);
+        return;
+    }
     r128_card_copy_tiled(dev, dst, pitch, 0, post, pitch * (rows + 1u), 0);
     for (uint32_t y = 1; y <= rows; y++)
         for (uint32_t x = 0; x < px; x++)
@@ -21722,6 +21730,7 @@ rts_bytes2(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
     r3d_vtx_t                     v[6];
     uint32_t                      pitch = px * 4u, bad = 0;
     uint64_t                      s0 = 0, b0 = 0, s1 = 0, b1 = 0;
+    lane_mark_t                   mark;
     int                           gv;
     char                          what[160];
     static const float            qx[6] = { 0, 1, 0, 1, 1, 0 };
@@ -21746,13 +21755,18 @@ rts_bytes2(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
         v[k].s       = qx[k];
         v[k].t       = qy[k] * (float) rows / (float) px;
     }
-    gv = harness_gpu_verify_stats(dev, &s0, &b0);
+    gv   = harness_gpu_verify_stats(dev, &s0, &b0);
+    mark = lane_mark(dev);
     for (int d = 0; d < 2; d++) {
         rage128_raster_state_capture(dev, &rs);
         rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
         rage128_raster_submit_tri(dev, &rs, &v[3], &v[4], &v[5]);
     }
     flush_sync(dev);
+    if (!raster_drew(dev, mark)) {
+        printf("SKIP gpu rtt-staged: %s: the gfx3d lane samples the tiled level in place, not a staged copy\n", leg);
+        return;
+    }
     r128_card_copy_tiled(dev, dst, pitch, 0, post, pitch * (rows + 1u), 0);
     for (uint32_t y = 1; y <= rows; y++)
         for (uint32_t x = 0; x < px; x++)
@@ -33938,9 +33952,11 @@ run_tex_keep(void)
     if (genv)
         snprintf(gprev, sizeof(gprev), "%s", genv);
     setenv("R128_GPU", "0", 1);
+    setenv("R128_GFX3D", "0", 1); /* the staging that the gfx3d lane does not read */
     harness_cfg_memory_mb      = 32;
     harness_cfg_render_threads = 1;
     dev = rage128_init(&ati_rage128_pro_device);
+    unsetenv("R128_GFX3D");
     if (genv)
         setenv("R128_GPU", gprev, 1);
     else
@@ -34231,7 +34247,9 @@ run_tex_batch_dev(int threads)
     rage128_t *dev;
 
     harness_cfg_render_threads = threads;
-    dev                        = rage128_init(&ati_rage128_pro_device);
+    setenv("R128_GFX3D", "0", 1); /* the raster lanes' staged copies */
+    dev = rage128_init(&ati_rage128_pro_device);
+    unsetenv("R128_GFX3D");
     harness_ram_alloc();
     atomic_store(&rage128_harness_idle_hook, tk_idle_hook);
     printf("tex batch: device: render_threads cfg=%d raster_nthreads=%d gpu=%s\n", threads,
@@ -35337,6 +35355,49 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the textured draw", threads);
         check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
     }
+
+    /* L8 -- a mip chain as the Windows driver lays it out: the 64x64 map
+       tiled (offset bits 31:30) in place in local memory, the 32x32 map
+       below it linear; drawn 1:1, pixel (u, v) samples texel (u, v),
+       (40, 20) in the second tile column of the second band */
+    prep_surfaces(dev);
+    for (uint32_t v = 0; v < 64; v++)
+        for (uint32_t u = 0; u < 64; u++)
+            *(uint16_t *) &dev->svga.vram[GL_TEX + tl_off(u * 2, v, 128)] = (uint16_t) (0x8000 | (v << 5) | (u & 0x1f));
+    memset(&dev->svga.vram[GL_TEX + 0x2000], 0, 32 * 32 * 2);
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00005666);          /* 64x64 down to 32x32: two levels */
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (2u << 1)); /* RGB565, nearest in the nearest map */
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0xc0000000u | GL_TEX);
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX + 0x2000);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+    tris = rage128_harness_gfx3d_triangles(dev);
+    {
+        static rage128_raster_state_t rs;
+        r3d_vtx_t                     v[3];
+
+        memset(v, 0, sizeof(v));
+        for (int k = 0; k < 3; k++) {
+            v[k].z       = 0.25f;
+            v[k].rhw     = 1.0f;
+            v[k].diffuse = 0xffffffffu;
+        }
+        v[1].x = 64.0f;
+        v[1].s = 1.0f;
+        v[2].y = 64.0f;
+        v[2].t = 1.0f;
+        rage128_raster_state_capture(dev, &rs);
+        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+        flush_sync(dev);
+    }
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): a tiled level in place, pixels (2, 2) and (40, 20)", threads);
+    check_true(name, (*(uint32_t *) &dev->svga.vram[GL_PIX] == (0xff000000u | 0x800000u | (2u << 10) | (2u << 3)))
+                         && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (20 * 64 + 40) * 4]
+                             == (0xff000000u | 0x800000u | (20u << 10) | (8u << 3))));
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the tiled chain", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);

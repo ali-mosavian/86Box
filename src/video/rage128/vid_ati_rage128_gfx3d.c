@@ -18,12 +18,13 @@
  *          and interpolate a little differently from the Rage 128's own
  *          lanes.
  *
- *          Textures are sampled where the Rage 128 keeps them: in VRAM,
- *          or in the texture staging arena for the levels the capture
- *          staged (from AGP memory, or detiled). The texture stages'
- *          combines become units of the pipeline's combiner, primary
- *          stage first; the pipeline chains its stages from the last, so
- *          with both stages on the primary is its stage 1.
+ *          Textures are sampled where the Rage 128 keeps them: levels in
+ *          local memory in place, tiled or not, and levels in AGP memory
+ *          from the texture staging arena the capture copied them to.
+ *          The texture stages' combines become units of the pipeline's
+ *          combiner, primary stage first; the pipeline chains its stages
+ *          from the last, so with both stages on the primary is its
+ *          stage 1.
  *
  *          Not covered yet, so drawn by the Rage 128's lanes: S3TC and the
  *          24 bpp, 8:8 and RGB8 grey texel formats, combine functions
@@ -200,9 +201,13 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
 
 /* Texture stage st (0 primary, 1 secondary) as the pipeline samples it;
    0 when it cannot. The levels go from the largest, in offset slot top,
-   down to slot 0, which TEX_0_OFFSET names (R3D_TOPSLOT); each sits in
-   VRAM or, staged, in the arena, and all in the same one. rs is the
-   lane's own copy of the capture, so the palette stays where it points. */
+   down to slot 0, which TEX_0_OFFSET names (R3D_TOPSLOT). A level in
+   local memory is read in place, in 64-byte by 16-line tiles when its
+   offset register selects a tile mode for a row the transform covers
+   (r128_tile_off, r128_tiled_ok); one in AGP memory is read from the
+   arena, linear as the capture staged it. All of a stage's levels must
+   lie in one of the two. rs is the lane's own copy of the capture, so
+   the palette stays where it points. */
 static int
 texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t *rs, int st, gfx3d_texture_t *tex)
 {
@@ -211,22 +216,33 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     const uint32_t           *offset     = st ? rs->t3d.sec_tex_offset : rs->t3d.prim_tex_offset;
     const uint32_t           *staged     = st ? rs->sec_stage_off : rs->prim_stage_off;
     const int                 mipmapped  = !h->mipdis && (h->minb >= 2);
-    const int                 in_arena   = staged[h->top] != R128_TEX_STAGE_NONE;
+    const int                 agp        = r128_card_is_agp(offset[h->top]);
 
     gfx3d_texture_reset(tex);
     if (!texel_format_of(h, tex))
         return 0;
-    tex->log2_width  = h->tsp & 0xf; /* TEX_PITCH, the largest map's width (r3d_level_dims) */
-    tex->log2_height = (h->tsp >> 8) & 0xf;
-    tex->levels      = mipmapped ? (unsigned int) h->top + 1 : 1;
+    tex->log2_width       = h->tsp & 0xf; /* TEX_PITCH, the largest map's width (r3d_level_dims) */
+    tex->log2_height      = (h->tsp >> 8) & 0xf;
+    tex->levels           = mipmapped ? (unsigned int) h->top + 1 : 1;
+    tex->log2_tile_width  = 6;
+    tex->log2_tile_height = 4;
     for (unsigned int i = 0; i < tex->levels; i++) {
-        const int slot = h->top - (int) i;
+        const int      slot = h->top - (int) i;
+        const uint32_t row  = (1u << ((tex->log2_width > i) ? (tex->log2_width - i) : 0)) * gfx3d_bytes_per_pixel(tex->format);
 
-        if ((staged[slot] != R128_TEX_STAGE_NONE) != in_arena)
+        if (r128_card_is_agp(offset[slot]) != agp)
             return 0;
-        tex->level_offset[i] = in_arena ? staged[slot] : (offset[slot] & dev->vram_mask);
+        if (agp) {
+            if (staged[slot] == R128_TEX_STAGE_NONE)
+                return 0;
+            tex->level_offset[i] = staged[slot];
+            continue;
+        }
+        tex->level_offset[i] = offset[slot] & dev->vram_mask;
+        if ((offset[slot] >> 30) && r128_tiled_ok(1u, row))
+            tex->tiled_levels |= 1u << i;
     }
-    tex->memory       = in_arena ? &g->arena : NULL;
+    tex->memory       = agp ? &g->arena : NULL;
     tex->palette      = rs->t3d.tex_palette;
     tex->zero_extend  = 1; /* channels widen by a plain shift (r3d_argb1555_to_argb) */
     tex->wrap_s       = wrap_of[h->clamp_s & 3];
