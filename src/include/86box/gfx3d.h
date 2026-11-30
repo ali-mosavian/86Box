@@ -326,7 +326,8 @@ typedef struct gfx3d_state_t {
     int             depth_write;
     gfx3d_compare_t depth_func;
     gfx3d_buffer_t  depth_buffer;
-    unsigned int    depth_bits; /* 16, 24 (in 32-bit words) or 32 */
+    unsigned int    depth_bits;  /* 16, 24 (in 32-bit words) or 32 */
+    unsigned int    depth_shift; /* low bits occupied by other data */
 
     /* colour */
     int                      gouraud; /* 0: the colour of the first vertex for every pixel */

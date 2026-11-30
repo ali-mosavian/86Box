@@ -334,7 +334,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         gfx3d_inputs_t      in;
         unsigned int        stage;
 
-        if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
+        if (st->depth_test && !gfx3d_compare(st->depth_func, z, (gfx3d_read_mem(mem, zaddr, zbytes) >> st->depth_shift) & zmax))
             continue;
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
@@ -363,7 +363,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, color, texel_alpha, diffuse_a), st->alpha_ref))
             continue;
         if (st->depth_write)
-            gfx3d_write_mem(mem, zaddr, zbytes, z, zmax);
+            gfx3d_write_mem(mem, zaddr, zbytes, z << st->depth_shift, zmax << st->depth_shift);
         write_color(mem, st, x, y, color);
     }
 }

@@ -185,6 +185,7 @@ struct State
     uint32_t     depth_offset = 0;
     uint32_t     depth_pitch  = 0;  /* bytes */
     unsigned int depth_bits   = 16; /* 16, 24 (in 32-bit words) or 32 */
+    unsigned int depth_shift  = 0;  /* low bits occupied by other data */
 
     /* colour */
     bool            gouraud          = true; /* false: the span start colour is used for every pixel */

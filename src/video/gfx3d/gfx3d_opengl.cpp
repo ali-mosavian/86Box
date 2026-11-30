@@ -1006,6 +1006,7 @@ struct ColorSurface : Surface
 struct DepthSurface : Surface
 {
     unsigned int bits   = 16;
+    unsigned int shift  = 0;
     GLuint       buffer = 0;
 
     uint32_t max() const
@@ -1014,7 +1015,7 @@ struct DepthSurface : Surface
     }
     bool sameTarget(const DepthSurface& s) const
     {
-        return offset == s.offset && pitch == s.pitch && bits == s.bits;
+        return offset == s.offset && pitch == s.pitch && bits == s.bits && shift == s.shift;
     }
 };
 
@@ -1034,6 +1035,7 @@ DepthSurface DepthTarget(const State& st)
     target.offset = st.depth_offset;
     target.pitch  = st.depth_pitch;
     target.bits   = std::min(std::max(st.depth_bits, 1u), 32u);
+    target.shift  = st.depth_shift;
     target.bytes  = (st.depth_bits == 16) ? 2u : 4u;
     return target;
 }
@@ -2238,7 +2240,7 @@ void OpenGLRenderer::upload(DepthSurface& s, const Rect& r)
         {
             uint32_t addr;
             if(PixelAddress(mem_, s.offset, s.pitch, s.bytes, r.left + x, r.top + y, addr))
-                depth[(size_t)y * w + x] = (float)((ReadMem(mem_, addr, s.bytes) & zmax) * unit);
+                depth[(size_t)y * w + x] = (float)(((ReadMem(mem_, addr, s.bytes) >> s.shift) & zmax) * unit);
         }
     transfers_.uploaded += (uint64_t)w * h * s.bytes;
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2451,11 +2453,11 @@ bool OpenGLRenderer::readBack(DepthSurface& s)
     const auto resolve = [&](uint32_t old, float d)
     {
         /* Unchanged values are left alone: above 24 bits the GPU copy is rounded. */
-        if(d == (float)((old & zmax) * depth_unit))
+        if(d == (float)(((old >> s.shift) & zmax) * depth_unit))
             return old;
         const uint32_t z = FromDepth(d, depth_scale, zmax);
         exact = exact && (float)(z * depth_unit) == d;
-        return (old & ~zmax) | z;
+        return (old & ~(zmax << s.shift)) | (z << s.shift);
     };
 
     // Resolve each mapped span once if no pixel can straddle a span boundary.

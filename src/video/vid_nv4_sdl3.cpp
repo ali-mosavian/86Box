@@ -79,6 +79,7 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_
     target.depth_buffer.offset = source.depth_offset;
     target.depth_buffer.pitch = source.depth_pitch;
     target.depth_bits = source.depth_bits;
+    target.depth_shift = source.depth_shift;
     target.gouraud = source.gouraud;
     target.specular = source.specular;
     target.textures = source.second_textured ? 2 : source.textured;

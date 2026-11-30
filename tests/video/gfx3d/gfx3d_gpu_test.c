@@ -333,6 +333,44 @@ reset_memory(void)
 }
 
 static void
+test_packed_depth(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t a = { .attr = { .z = 0.5f, .g = 255 } };
+    const gfx3d_vertex_t b = { .x = 10, .attr = a.attr };
+    const gfx3d_vertex_t c = { .y = 10, .attr = a.attr };
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_bits         = 24;
+    st.depth_shift        = 8;
+    st.depth_buffer.pitch = WIDTH * 4;
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_LESS;
+    const uint32_t pass   = gfx3d_address(&st.depth_buffer, 1, 1, 4);
+    const uint32_t fail   = gfx3d_address(&st.depth_buffer, 2, 1, 4);
+    const uint8_t above[] = { 0x7d, 0, 0, 0x90 };
+    const uint8_t below[] = { 0xa5, 0, 0, 0x70 };
+
+    memcpy(cpu_vram + pass, above, sizeof(above));
+    memcpy(gpu_vram + pass, above, sizeof(above));
+    memcpy(cpu_vram + fail, below, sizeof(below));
+    memcpy(gpu_vram + fail, below, sizeof(below));
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+
+    if (load(gpu_vram + pass, 4) != 0x7fffff7d || load(gpu_vram + fail, 4) != 0x700000a5 ||
+        load(cpu_vram + pass, 4) != 0x7fffff7d || load(cpu_vram + fail, 4) != 0x700000a5) {
+        fprintf(stderr, "packed depth: GPU %08x/%08x, software %08x/%08x\n",
+                load(gpu_vram + pass, 4), load(gpu_vram + fail, 4),
+                load(cpu_vram + pass, 4), load(cpu_vram + fail, 4));
+        failures++;
+    }
+}
+
+static void
 test_mutable_texture_memory(gfx3d_renderer_t *gpu)
 {
     gfx3d_state_t  st;
@@ -687,6 +725,7 @@ main(int argc, char **argv)
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
     }
+    test_packed_depth(gpu);
     test_mutable_texture_memory(gpu);
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);

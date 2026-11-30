@@ -134,6 +134,7 @@ typedef struct surface_t {
     unsigned int   bytes;  /* per pixel */
     gfx3d_format_t format; /* colour */
     unsigned int   bits;   /* depth */
+    unsigned int   shift;  /* depth */
     rect_t         valid;  /* region the copy holds; empty when video memory holds the only copy */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
@@ -552,7 +553,7 @@ stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, vo
         float          d;
 
         if (s->is_depth) {
-            d = to_depth(p & zmax, unit);
+            d = to_depth((p >> s->shift) & zmax, unit);
             memcpy(out, &d, sizeof(d));
             continue;
         }
@@ -676,7 +677,9 @@ store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t cou
         float d;
 
         memcpy(&d, depth, sizeof(d));
-        gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~zmax) | from_depth(d, scale, zmax));
+        const uint32_t old = gfx3d_load_le(bytes + i, s->bytes);
+        const uint32_t z   = from_depth(d, scale, zmax);
+        gfx3d_store_le(bytes + i, s->bytes, (old & ~(zmax << s->shift)) | (z << s->shift));
     }
 }
 
@@ -786,7 +789,7 @@ static int
 same_target(const surface_t *a, const surface_t *b)
 {
     return (a->is_depth == b->is_depth) && same_buffer(&a->buffer, &b->buffer)
-        && (a->is_depth ? (a->bits == b->bits) : (a->format == b->format));
+        && (a->is_depth ? (a->bits == b->bits && a->shift == b->shift) : (a->format == b->format));
 }
 
 static surface_t *
@@ -1441,6 +1444,7 @@ depth_target(const gfx3d_state_t *st)
     t.is_depth = 1;
     t.buffer   = st->depth_buffer;
     t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
+    t.shift    = st->depth_shift;
     t.bytes    = (st->depth_bits == 16) ? 2 : 4;
     return t;
 }

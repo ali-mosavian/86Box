@@ -3348,6 +3348,8 @@ graphics_stage:
     checkpoint '}'
 %elifdef TEST_CELSIUS_XF_SYNC
     checkpoint '|'
+%elifdef TEST_CELSIUS_DEPTH24
+    checkpoint '"', 'W'
 %elifdef TEST_CELSIUS_DEPTH16
     checkpoint ';'
 %elifdef TEST_CELSIUS_DEPTH_DISABLED
@@ -4367,6 +4369,15 @@ graphics_stage:
     mov dword [fs:esi+0x824354], 0x207
     mov dword [fs:esi+0x82435c], 1
     mov dword [fs:esi+0x8246f0], 0x477fff00
+%elifdef TEST_CELSIUS_DEPTH24
+    ; First pixel passes LESS on the depth field, its neighbour fails.
+    mov dword [fs:edi+0x218c], 0x55555555
+    mov dword [fs:edi+0x2308], 0x9000007d
+    mov dword [fs:edi+0x230c], 0x700000a5
+    mov dword [fs:esi+0x82430c], 1
+    mov dword [fs:esi+0x824354], 0x201
+    mov dword [fs:esi+0x82435c], 1
+    mov dword [fs:esi+0x8246f0], 0x4afffffe
 %elifdef TEST_CELSIUS_DEPTH_DISABLED
     mov dword [fs:edi+0x2284], 0xa5a5a5a5
     mov word [fs:edi+0x2504], 0x5555
@@ -4754,6 +4765,14 @@ graphics_stage:
     cmp dword [fs:edi+0x2100], 0x55555555
     jne fail
 %ifdef TEST_CELSIUS_XRGB_TARGET
+%ifdef TEST_CELSIUS_DEPTH24
+    cmp dword [fs:edi+0x2308], 0x7fffff7d
+    jne fail
+    cmp dword [fs:edi+0x230c], 0x700000a5
+    jne fail
+    cmp dword [fs:edi+0x218c], 0x55555555
+    jne fail
+%endif
     cmp dword [fs:edi+0x2188], 0x5500ff00
     jne fail
     cmp dword [fs:edi+0x2184], 0x55555555
