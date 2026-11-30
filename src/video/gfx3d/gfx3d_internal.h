@@ -481,6 +481,38 @@ extern uint32_t gfx3d_register_combine_pixel(const gfx3d_register_combiner_t *rc
 /* A pixel's colour through the fog unit. */
 extern uint32_t gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t color);
 
+/* The alpha of a combine whose texel is texel and iterated colour iterated, both ARGB8888; every other source
+   reads 0. */
+extern uint32_t gfx3d_combine_alpha(const gfx3d_combine_t *c, gfx3d_product_t product, uint32_t texel,
+                                    uint32_t iterated);
+
+/* A source colour blended with a destination colour, both ARGB8888, by the factors and operation of the 3D blend
+   unit, each channel wrapping or clamped. */
+extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, int wrap,
+                                  uint32_t src, uint32_t dst);
+
+/* Each byte of a and b weighed, b by f of 256 and a by the rest, rounded down. */
+static inline uint32_t
+gfx3d_lerp_argb(uint32_t a, uint32_t b, uint32_t f)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8)
+        out |= ((((a >> sh) & 0xff) * (256 - f) + ((b >> sh) & 0xff) * f) >> 8) << sh;
+    return out;
+}
+
+/* ITU-R BT.601 as a YUV matrix: Y 16-235, U and V 16-240 about 128. */
+extern const gfx3d_yuv_matrix_t gfx3d_bt601;
+
+/* Y, U and V of 0 to 255 through a matrix to ARGB8888 of alpha a. */
+extern uint32_t gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, uint32_t y, uint32_t u, uint32_t v);
+
+/* Of a 4:2:2 pair of YUYV or UYVY pixels, the even one in 15:0: the luma of pixel odd (0 or 1), and the chroma, U in
+   7:0 and V in 15:8. */
+extern uint32_t gfx3d_pair_luma(gfx3d_format_t format, uint32_t pair, unsigned int odd);
+extern uint32_t gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair);
+
 /* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
 extern int gfx3d_format_has_alpha(gfx3d_format_t format);
 

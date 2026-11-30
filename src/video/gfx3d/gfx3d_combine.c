@@ -154,6 +154,22 @@ gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t co
     return unit(&c->fog, c->product, &v, 0);
 }
 
+uint32_t
+gfx3d_combine_alpha(const gfx3d_combine_t *c, gfx3d_product_t product, uint32_t texel, uint32_t iterated)
+{
+    static const gfx3d_combiner_t none; /* COLOR0 and COLOR1 read 0 */
+    gfx3d_inputs_t                in;
+    values_t                      v;
+
+    memset(&in, 0, sizeof(in));
+    memset(&v, 0, sizeof(v));
+    in.iterated = iterated;
+    v.combiner  = &none;
+    v.in        = &in;
+    v.texel     = texel;
+    return combine(c, product, &v, 24, 0);
+}
+
 /* a * c + d, of plain sources but for c, which weighs. */
 static gfx3d_combine_t
 weighed(gfx3d_source_t a, gfx3d_operand_t c, gfx3d_source_t d)
