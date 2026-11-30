@@ -725,6 +725,14 @@ main(int argc, char **argv)
         other                   = st;
         other.texture[0].opaque = 1;
         check(gpu, "texture opaque alpha and intensity", &st, &other, 2);
+
+        /* S3TC blocks: DXT1 and, in every other draw, DXT5 over the same bytes */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_DXT1, 5, 1, TEXELS);
+        other                   = st;
+        other.texture[0].format = GFX3D_FMT_DXT5;
+        check(gpu, "texture blocks", &st, &other, 1);
     }
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);

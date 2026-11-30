@@ -169,11 +169,14 @@ gfx3d_held_level(const gfx3d_texture_t *tex, unsigned int level)
    with it widens each channel with zero low bits instead of its high bits. */
 extern uint32_t gfx3d_zero_extend_mask(gfx3d_format_t format);
 
-/* Whether a level is stored in tiles. */
+/* The bytes of one 4x4 block of a compressed format; 0 for a format of whole texels. */
+extern unsigned int gfx3d_block_bytes(gfx3d_format_t format);
+
+/* Whether a level is stored in tiles; a compressed one never is. */
 static inline int
 gfx3d_level_tiled(const gfx3d_texture_t *tex, unsigned int level)
 {
-    return (tex->tiled_levels >> level) & 1;
+    return ((tex->tiled_levels >> level) & 1) && !gfx3d_block_bytes(tex->format);
 }
 
 /* Texels a level's rows lie apart. */
