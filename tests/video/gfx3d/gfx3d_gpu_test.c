@@ -46,10 +46,12 @@ pclog(const char *fmt, ...)
 static uint8_t        gpu_vram[VRAM];
 static uint8_t        cpu_vram[VRAM];
 static uint8_t        texture_ram[1 << 16]; /* memory of the chip's own that both read */
+static uint8_t        other_ram[VRAM];      /* and that both draw to */
 static uint32_t       palette[256];
 static gfx3d_memory_t gpu_mem     = { gpu_vram, VRAM };
 static gfx3d_memory_t cpu_mem     = { cpu_vram, VRAM };
 static gfx3d_memory_t texture_mem = { texture_ram, sizeof(texture_ram) };
+static gfx3d_memory_t other_mem   = { other_ram, VRAM };
 static uint32_t       rng         = 12345;
 
 static uint32_t
@@ -369,7 +371,8 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
 }
 
 /* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
-   one with its colour and depth in the same bytes, and one keyed on the nearest texel. */
+   one with its colour and depth in the same bytes, one keyed on the nearest texel, and one to a buffer outside video
+   memory. */
 static void
 refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                               const gfx3d_state_t *refused)
@@ -425,6 +428,32 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     refused                        = st;
     refused.texture[0].key_nearest = 1;
     refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                     = st;
+    refused.color_buffer.memory = &other_mem;
+    refused_draw_goes_to_software(backend, "refused other memory", &st, &refused);
+}
+
+/* A fill outside video memory is the caller's to write. */
+static void
+test_fill_other_memory(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+    gfx3d_fill_t  fill;
+
+    target(&st, GFX3D_FMT_RGB565);
+    memset(&fill, 0, sizeof(fill));
+    fill.buffer        = st.color_buffer;
+    fill.buffer.memory = &other_mem;
+    fill.bytes         = 2;
+    fill.right         = 8;
+    fill.bottom        = 8;
+    if (gfx3d_fill(gpu, &fill)) {
+        fprintf(stderr, "fill other memory: taken\n");
+        failures++;
+    }
 }
 
 int
@@ -771,6 +800,7 @@ main(int argc, char **argv)
         check(gpu, "texture keys", &st, &other, 1);
     }
     test_unrelated_range_keeps_batch(gpu);
+    test_fill_other_memory(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_go_to_software(backend);
 

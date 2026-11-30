@@ -1519,8 +1519,9 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->depth_shift
-        || st->stipple || st->fog_from_table || keys_nearest(st))
-        return PATH_REFUSED; /* no stencil, stipple, fog table or nearest keys, and depth as the copies' floats hold it */
+        || st->stipple || st->fog_from_table || keys_nearest(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory))
+        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys or buffers outside video memory, and depth as
+                                the copies' floats hold it */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);

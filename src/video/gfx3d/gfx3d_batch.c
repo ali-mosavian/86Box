@@ -333,10 +333,10 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
             || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled) || (b->draw_count == BATCH_MAX_DRAWS)))
         gfx3d_batch_flush(b);
 
-    /* a draw past its rows, or whose own buffers share bytes, would have two workers write the same bytes: drawn on
-       the caller's thread */
+    /* a draw past its rows, or whose own buffers share bytes, would have two workers write the same bytes, and the
+       batch keeps no account of other memory: drawn on the caller's thread */
     if (past || overlap(&color, &depth) || overlap(&sampled, &color) || overlap(&sampled, &depth)
-        || !intern_state(b, st, fn, &index)) {
+        || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory) || !intern_state(b, st, fn, &index)) {
         const gfx3d_compiled_t compiled = { fn, 0 };
 
         gfx3d_batch_flush(b);

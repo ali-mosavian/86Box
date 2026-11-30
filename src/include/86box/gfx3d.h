@@ -259,6 +259,9 @@ typedef struct gfx3d_buffer_t {
     int          tiled;
     unsigned int log2_tile_width;
     unsigned int log2_tile_height;
+    /* the memory the buffer lies in; NULL: the memory drawn to. A draw to a buffer in other memory is drawn at once,
+       on the caller's thread, by the interpreter. */
+    const gfx3d_memory_t *memory;
 } gfx3d_buffer_t;
 
 /* Byte address of pixel (x, y), bytes wide, of a buffer. */
