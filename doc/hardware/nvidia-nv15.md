@@ -522,7 +522,10 @@ attached color surfaces. NVIDIA validates the first attached
 surface during device setup. It then validates the second attached
 surface and the primary in two calls from `B0196C9Dh`. The
 primary fails the link lookup while the Z16 surface is still
-bound. This capture used the DX7.0 fixture without the optional
+bound. A second capture records both `D3DDP2OP_SETRENDERTARGET`
+packets at `B01ACF80h`. The color handle changes from 3 to 1,
+and both packets carry Z-buffer handle 4. These captures used the
+DX7.0 fixture without the optional
 Pentium III plug-in and the combiner-restore build.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
@@ -563,6 +566,13 @@ A third probe lets DirectDraw rotate its own buffers after setting
 the render target once at device creation on the back buffer with
 Z16 attached. Its 12 flips, 12 clears and 16 indexed draws also
 return success across the two modes on the combiner-restore build.
+A fourth probe attaches one shared Z16 surface to the primary and
+its attached color surfaces, then explicitly rotates render
+targets. All 12 flips, target switches and clears and all 16
+indexed draws return success across both modes on SDL3 Vulkan.
+The same target rotation also succeeds with Z16 attached only to
+the first back buffer. The probe clears color on the other
+surfaces and clears color and depth on that back buffer.
 The stock DirectX 9.0c run completes all 20 tests despite two
 reported rejections. The separate DirectX 7.0 run omits the optional
 Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
