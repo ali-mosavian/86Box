@@ -4306,6 +4306,16 @@ graphics_stage:
     mov [fs:esi+0x400f4c], eax
     cmp dword [fs:esi+0x400f4c], 0x34631463
     jne fail
+    ; The active object can be restored before its subchannel cache.
+    mov eax, [fs:esi+0x40014c]
+    mov dword [fs:esi+0x400168], 0
+    mov dword [fs:esi+0x400f4c], 0x34630000
+    mov dword [fs:esi+0x82418c], 0x1235
+    cmp dword [fs:esi+0x400f4c], 0x34631463
+    jne fail
+    cmp dword [fs:esi+0x400168], 0
+    jne fail
+    mov [fs:esi+0x400168], eax
 %endif
     mov dword [fs:esi+0x824194], 0x1235
     mov dword [fs:esi+0x824198], 0x1235

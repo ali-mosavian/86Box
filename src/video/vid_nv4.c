@@ -204,7 +204,7 @@ typedef struct {
     nv4_notifier_t deferred_notifier;
     int notify_deferred;
     uint32_t pipe_address;
-    uint32_t current[5], context[5][8];
+    uint32_t current[5], context[8][5];
     uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
     uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
@@ -643,18 +643,33 @@ nv4_ramht_lookup(const nv4_t *d, unsigned channel, uint32_t handle)
     return 0;
 }
 
+static unsigned
+nv4_graph_subchannel(const nv4_graph_t *graph)
+{
+    return (graph->ctx_user >> 13) & 7;
+}
+
+static uint32_t *
+nv4_graph_object(nv4_t *d, unsigned subchannel)
+{
+    nv4_graph_t *graph = &d->graph;
+    if (d->board->chipset >= 0x10 && subchannel == nv4_graph_subchannel(graph))
+        return graph->current;
+    return graph->context[subchannel];
+}
+
 static void
 nv4_graph_write_object(nv4_t *d, unsigned subchannel, unsigned field)
 {
-    const nv4_graph_t *graph = &d->graph;
-    const uint32_t object = ((graph->context[3][subchannel] & 0xffff) << 4) + field * 4;
-    nv4_vram_writel(d, nv4_ramin_address(d, object), graph->context[field][subchannel]);
+    const uint32_t *context = nv4_graph_object(d, subchannel);
+    const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
+    d->graph.context[subchannel][field] = context[field];
+    nv4_vram_writel(d, nv4_ramin_address(d, address), context[field]);
 }
 
 static int
 nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
-    nv4_graph_t *graph = &d->graph;
     const unsigned dma_class = nv4_ramin_readl(d, instance << 4) & 0xfff;
     if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
         return 0;
@@ -662,12 +677,12 @@ nv4_graph_bind_dma(nv4_t *d, unsigned subchannel, unsigned slot, unsigned expect
         instance = 0;
 
     const unsigned field = slot == 0 ? 1 : 2;
-    uint32_t *context = &graph->context[field][subchannel];
+    uint32_t *context = nv4_graph_object(d, subchannel);
     if (slot == 1) {
-        const int m2mf_input = (graph->context[0][subchannel] & 0xff) == 0x39;
-        *context = (m2mf_input ? 0 : *context & 0xffff0000) | instance;
+        const int m2mf_input = (context[0] & 0xff) == 0x39;
+        context[field] = (m2mf_input ? 0 : context[field] & 0xffff0000) | instance;
     } else {
-        *context = (*context & 0xffff) | (instance << 16);
+        context[field] = (context[field] & 0xffff) | (instance << 16);
     }
 
     nv4_graph_write_object(d, subchannel, field);
@@ -682,7 +697,7 @@ nv10_graph_bind_surface2d(nv4_t *d, unsigned subchannel, unsigned class_id, uint
     if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
         return 0;
 
-    uint32_t *context = &d->graph.context[0][subchannel];
+    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
     *context &= ~0x02004000u;
     if (surface_class != 0x30)
         *context |= 0x02000000u;
@@ -710,7 +725,7 @@ nv10_graph_bind_2d_context(nv4_t *d, unsigned subchannel, unsigned slot, uint32_
     if (object_class != 0x30 && object_class != classes[slot])
         return 0;
 
-    uint32_t *context = &d->graph.context[0][subchannel];
+    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
     *context &= ~masks[slot];
     if (object_class != 0x30)
         *context |= masks[slot];
@@ -728,7 +743,7 @@ nv10_graph_image_operation(nv4_t *d, unsigned subchannel, unsigned class_id, uns
     if (data >= (operation ? 6u : 3u))
         return 0;
 
-    uint32_t *context = &d->graph.context[0][subchannel];
+    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
     *context = (*context & ~mask) | ((data + !operation) << shift);
     nv4_graph_write_object(d, subchannel, 0);
     return 1;
@@ -962,10 +977,10 @@ nv4_graph_m2mf_transfer(nv4_t *d, unsigned subchannel, unsigned notify)
     nv4_graph_t *graph = &d->graph;
     if (notify > 1 || graph->m2mf.format != 0x0101)
         return 0;
-    const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, graph->context[2][subchannel]);
+    const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, nv4_graph_object(d, subchannel)[2]);
     if (!copied && d->board->chipset < 0x10)
         return 0;
-    if (!nv4_graph_write_notifier(d, graph->context[1][subchannel] >> 16, 1,
+    if (!nv4_graph_write_notifier(d, nv4_graph_object(d, subchannel)[1] >> 16, 1,
                                   copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT))
         return 0;
     if (notify)
@@ -1013,7 +1028,7 @@ nv4_graph_set_clip(nv4_graph_t *graph, unsigned method, uint32_t data)
 static void
 nv4_graph_set_object_format(nv4_t *d, unsigned subchannel, uint32_t mask, uint32_t value)
 {
-    uint32_t *context = &d->graph.context[1][subchannel];
+    uint32_t *context = &nv4_graph_object(d, subchannel)[1];
     *context = (*context & ~mask) | value;
     nv4_graph_write_object(d, subchannel, 1);
 }
@@ -1147,7 +1162,7 @@ nv4_graph_pattern_method(nv4_t *d, unsigned subchannel, unsigned method, uint32_
             return 1;
         case 0x318:
         case 0x31c: {
-            const uint32_t bit_order = graph->context[1][subchannel] & 3;
+            const uint32_t bit_order = nv4_graph_object(d, subchannel)[1] & 3;
             if (bit_order != 1 && bit_order != 2)
                 return 0;
             if (bit_order == 1) {
@@ -1310,7 +1325,7 @@ nv4_graph_texture_context(nv4_t *d, unsigned subchannel, unsigned method, uint32
     }
     if (class_id != 0x53 && class_id != 0x30)
         return 0;
-    uint32_t *context = &d->graph.context[0][subchannel];
+    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
     *context &= ~0x02000000u;
     if (class_id == 0x53)
         *context |= 0x02000000u;
@@ -1368,9 +1383,9 @@ static int
 nv4_graph_solid_rectangle(nv4_t *d, unsigned subchannel, int left, int top, int right, int bottom)
 {
     nv4_graph_t *graph = &d->graph;
-    const uint32_t context_a = graph->context[0][subchannel];
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned source_format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned source_format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const unsigned class_id = context_a & 0xff;
@@ -1475,9 +1490,10 @@ nv4_graph_object_clip(nv4_graph_t *graph, uint32_t data)
 }
 
 static void
-nv4_graph_solid_clip(const nv4_graph_t *graph, unsigned subchannel, int bounds[4])
+nv4_graph_solid_clip(nv4_t *d, unsigned subchannel, int bounds[4])
 {
-    if (graph->context[0][subchannel] & 0x2000) {
+    const nv4_graph_t *graph = &d->graph;
+    if (nv4_graph_object(d, subchannel)[0] & 0x2000) {
         bounds[0] = MAX(bounds[0], (int16_t) graph->clip_min[0]);
         bounds[1] = MAX(bounds[1], (int16_t) graph->clip_min[1]);
         bounds[2] = MIN(bounds[2], (int32_t) (graph->clip_max[0] << 14) >> 14);
@@ -1493,7 +1509,7 @@ nv10_graph_draw_line(nv4_t *d, unsigned subchannel, int32_t x, int32_t y, int32_
     const int step_x = x < end_x ? 1 : -1;
     const int step_y = y < end_y ? 1 : -1;
     int clip[] = { 0, 0, 0x8000, 0x8000 };
-    nv4_graph_solid_clip(&d->graph, subchannel, clip);
+    nv4_graph_solid_clip(d, subchannel, clip);
     if (!dx && !dy)
         return 1;
     if (!dx || !dy) {
@@ -1590,7 +1606,7 @@ nv4_graph_solid_triangle_method(nv4_t *d, unsigned subchannel, unsigned method, 
         return 1;
 
     int clip[] = { 0, 0, 0x8000, 0x8000 };
-    nv4_graph_solid_clip(graph, subchannel, clip);
+    nv4_graph_solid_clip(d, subchannel, clip);
     nv4_solid_triangle_t triangle = { d, subchannel };
     return nv4_walk_solid_triangle(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
 }
@@ -1612,7 +1628,7 @@ nv4_graph_rectangle_method(nv4_t *d, unsigned subchannel, unsigned method, uint3
     const int left = (int16_t) graph->rectangle_position;
     const int top = (int16_t) (graph->rectangle_position >> 16);
     int bounds[] = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
-    nv4_graph_solid_clip(graph, subchannel, bounds);
+    nv4_graph_solid_clip(d, subchannel, bounds);
     return nv4_graph_solid_rectangle(d, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
 }
 
@@ -1683,8 +1699,8 @@ static int
 nv4_graph_gdi_mono(nv4_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
     nv4_graph_t *graph = &d->graph;
-    const uint32_t context_a = graph->context[0][subchannel];
-    const uint32_t context_b = graph->context[1][subchannel];
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const uint32_t context_b = nv4_graph_object(d, subchannel)[1];
     const unsigned bit_order = context_b & 3;
     const unsigned format = (context_b >> 8) & 0x3f;
     const unsigned surface_format = graph->surface_format & 0xf;
@@ -1887,7 +1903,7 @@ nv4_graph_upload_indexed(nv4_t *d, unsigned subchannel, uint32_t context_a, unsi
 {
     nv4_graph_t *graph = &d->graph;
     nv4_dma_t dma;
-    if (!nv4_dma_load(d, graph->context[2][subchannel] & 0xffff, &dma))
+    if (!nv4_dma_load(d, nv4_graph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
 
     const unsigned bits = graph->index_format ? 4 : 8;
@@ -1944,8 +1960,8 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
                 return 0;
             break;
     }
-    const uint32_t context_a = graph->context[0][subchannel];
-    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
@@ -2008,9 +2024,9 @@ nv10_graph_stretched_image(nv4_t *d, unsigned subchannel, unsigned method, uint3
             break;
     }
 
-    const uint32_t context_a = graph->context[0][subchannel];
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const unsigned bytes = destination == 5 ? 2 : 4;
@@ -2088,7 +2104,7 @@ nv4_graph_blit(nv4_t *d, unsigned subchannel, unsigned method, uint32_t data)
     }
     if (method != 0x308)
         return 0;
-    const uint32_t context_a = graph->context[0][subchannel];
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
@@ -2234,8 +2250,8 @@ nv10_graph_texture_upload(nv4_t *d, unsigned subchannel, unsigned method, uint32
             break;
     }
 
-    const uint32_t context_a = graph->context[0][subchannel];
-    const unsigned format = (graph->context[1][subchannel] >> 8) & 0x3f;
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
     const int swizzled = (context_a & 0x4000) != 0;
     const unsigned surface = swizzled ? 5 : 0;
     const unsigned surface_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
@@ -2329,8 +2345,8 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
 {
     nv4_graph_t *graph = &d->graph;
     const nv4_scaled_image_t *image = &graph->scaled_image;
-    const uint32_t context_a = graph->context[0][subchannel];
-    const uint32_t context_b = graph->context[1][subchannel];
+    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const uint32_t context_b = nv4_graph_object(d, subchannel)[1];
     const unsigned pitch = image->input_format & 0xffff;
     const unsigned source_format = (context_b >> 8) & 0x3f;
     const int native = (context_a & 0xff) == 0x89;
@@ -2412,7 +2428,7 @@ nv4_scaled_upload(nv4_t *d, unsigned subchannel, uint32_t point)
     }
 
     nv4_dma_t dma;
-    if (!nv4_dma_load(d, graph->context[2][subchannel] & 0xffff, &dma))
+    if (!nv4_dma_load(d, nv4_graph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
     const uint64_t image_bytes = (uint64_t) row_bytes * rows;
     if (image_bytes > (uint64_t) d->svga.vram_mask + 1)
@@ -2551,11 +2567,11 @@ nv4_graph_dirty_triangle(nv4_t *d, const nv4_triangle_target_t *target, const nv
 }
 
 static int
-nv4_graph_texture_target(const nv4_t *d, unsigned subchannel, unsigned unit, unsigned binding,
+nv4_graph_texture_target(nv4_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                          uint32_t offset, nv4_triangle_target_t *target)
 {
     const unsigned slot = (binding & 1) ? 0 : 1;
-    const unsigned instance = (d->graph.context[2][subchannel] >> (slot * 16)) & 0xffff;
+    const unsigned instance = (nv4_graph_object(d, subchannel)[2] >> (slot * 16)) & 0xffff;
     nv4_dma_t dma;
     if (!binding || !nv4_dma_load(d, instance, &dma) ||
         !nv4_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
@@ -2589,7 +2605,7 @@ nv4_graph_draw_triangles(nv4_t *d, unsigned channel, unsigned subchannel, unsign
 {
     const nv4_graph_t *graph = &d->graph;
     const nv4_triangle_state_t *state = &graph->triangles[channel];
-    if (!(graph->context[0][subchannel] & 0x02000000))
+    if (!(nv4_graph_object(d, subchannel)[0] & 0x02000000))
         return 0;
 
     const unsigned format = (graph->surface_format >> 8) & 15;
@@ -2712,7 +2728,7 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
         if (!nv4_graph_texture_target(d, subchannel, unit, texture->format & 3, texture->offset, &target)) {
             if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
-                      unit, texture->format, texture->offset, graph->context[2][subchannel]);
+                      unit, texture->format, texture->offset, nv4_graph_object(d, subchannel)[2]);
             return 0;
         }
     }
@@ -3544,11 +3560,11 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if (complete_notify) {
         nv10_graph_flush_raster(d);
         if (timer_is_enabled(&d->graph_event) ||
-            !nv4_graph_notifier_address(d, graph->context[1][subchannel] >> 16, 0, &notifier))
+            !nv4_graph_notifier_address(d, nv4_graph_object(d, subchannel)[1] >> 16, 0, &notifier))
             return 0;
     }
     const int notify_method = method == 0x104 || method == 0x100;
-    const unsigned bound_class = graph->context[0][subchannel] & 0xff;
+    const unsigned bound_class = nv4_graph_object(d, subchannel)[0] & 0xff;
     const int celsius = nv4_graph_is_celsius(d, bound_class);
     const int blit = nv4_graph_is_blit(d, bound_class);
     const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
@@ -3571,15 +3587,16 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
+        uint32_t *context = graph->context[subchannel];
         const int nv10 = d->board->chipset >= 0x10;
-        graph->context[0][subchannel] = nv4_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
-        graph->context[1][subchannel] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
-        graph->context[2][subchannel] = nv4_ramin_readl(d, instance + 8);
-        graph->context[3][subchannel] = data & 0xffff;
+        context[0] = nv4_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
+        context[1] = nv4_ramin_readl(d, instance + 4) & 0xffff3f03;
+        context[2] = nv4_ramin_readl(d, instance + 8);
+        context[3] = data & 0xffff;
         if (nv10)
-            graph->context[4][subchannel] = nv4_ramin_readl(d, instance + 12);
+            context[4] = nv4_ramin_readl(d, instance + 12);
     } else {
-        const unsigned class_id = graph->context[0][subchannel] & 0xff;
+        const unsigned class_id = nv4_graph_object(d, subchannel)[0] & 0xff;
         const int nv10 = d->board->chipset >= 0x10;
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
         const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
@@ -3588,7 +3605,7 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int ifc = class_id == 0x61 || native_ifc;
         const int nv15_blit = blit && class_id == 0x9f;
         if (method == 0x104 && class_id) {
-            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(graph->context[1][subchannel] >> 16))
+            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(nv4_graph_object(d, subchannel)[1] >> 16))
                 return 0;
             graph->notify = (graph->notify & ~NV4_NOTIFY_AWAKEN) |
                             NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
@@ -3701,8 +3718,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
             if (d->trace_errors && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
                       "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
-                      class_id, channel, subchannel, method, data, graph->context[0][subchannel],
-                      graph->context[1][subchannel], graph->context[2][subchannel], graph->surface_format,
+                      class_id, channel, subchannel, method, data, nv4_graph_object(d, subchannel)[0],
+                      nv4_graph_object(d, subchannel)[1], nv4_graph_object(d, subchannel)[2], graph->surface_format,
                       graph->context_valid, graph->surface_type);
                 if (scaled && method == 0x40c) {
                     const nv4_scaled_image_t *image = &graph->scaled_image;
@@ -3723,8 +3740,8 @@ nv4_graph_method(nv4_t *d, unsigned channel, uint32_t entry, uint32_t data)
         }
     }
     d->trace_method_blocked = 0;
-    for (unsigned field = 0; field < 5; field++)
-        graph->current[field] = graph->context[field][subchannel];
+    if (d->board->chipset < 0x10 || !method || subchannel != nv4_graph_subchannel(graph))
+        memcpy(graph->current, graph->context[subchannel], sizeof(graph->current));
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     if (complete_notify && !graph->intr) {
         nv10_graph_flush_raster(d);
@@ -3989,17 +4006,17 @@ nv4_fifo_reset(nv4_fifo_t *fifo)
 }
 
 static int
-nv10_fifo_inline_method(const nv4_t *d)
+nv10_fifo_inline_method(nv4_t *d)
 {
     const nv4_fifo_t *fifo = &d->fifo;
     const unsigned method = fifo->cache[fifo->get].method;
     const unsigned subchannel = (method >> 13) & 7;
     return (method & 0x1ffc) >= 0x1800 &&
-           nv4_graph_is_celsius(d, d->graph.context[0][subchannel] & 0xff);
+           nv4_graph_is_celsius(d, nv4_graph_object(d, subchannel)[0] & 0xff);
 }
 
 static unsigned
-nv10_fifo_inline_budget(const nv4_t *d)
+nv10_fifo_inline_budget(nv4_t *d)
 {
     const nv4_fifo_t *fifo = &d->fifo;
     const unsigned count = (fifo->dma_state >> 18) & 0x7ff;
@@ -4265,7 +4282,7 @@ nv4_graph_context_register(nv4_t *d, uint32_t addr, uint32_t *mask)
         const unsigned field = (addr - cache) >> 5;
         if (field == 3)
             *mask = 0xffff;
-        return &graph->context[field][(addr >> 2) & 7];
+        return &graph->context[(addr >> 2) & 7][field];
     }
     return NULL;
 }
