@@ -139,6 +139,50 @@ gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, ui
     gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
 
+/* Texel coordinates are held within +-2^30, beyond every level's size. */
+#define GFX3D_TEXEL_LIMIT (1 << 30)
+
+/* log2 of a texture's size on an axis at a level: the base size halved per level, down to one texel. */
+static inline unsigned int
+gfx3d_level_log2(unsigned int log2_size, unsigned int level)
+{
+    return (log2_size > level) ? (log2_size - level) : 0;
+}
+
+/* Texels a level's rows lie apart. */
+static inline uint32_t
+gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
+{
+    return tex->level_pitch[level] ? tex->level_pitch[level] : (1u << gfx3d_level_log2(tex->log2_width, level));
+}
+
+/* Texels across a level that wrapping keeps to on an axis: the level's size, or for clamping the extent it
+   holds. */
+static inline unsigned int
+gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level, gfx3d_wrap_t mode)
+{
+    const unsigned int size = 1u << gfx3d_level_log2(log2_size, level);
+    uint32_t           extent;
+
+    if ((mode != GFX3D_WRAP_CLAMP) || !clamp_size)
+        return size;
+    extent = clamp_size >> level;
+    return (extent == 0) ? 1 : ((extent < size) ? extent : size);
+}
+
+/* The stage derives its level of detail from its coordinates; else it samples at a fixed one. */
+static inline int
+gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
+{
+    return !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+}
+
+/* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
+extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
+
+/* A raw texel, a palette index for CI4 and CI8, as ARGB8888; not of a 4:2:2 format, which needs its pair. */
+extern uint32_t gfx3d_decode_texel(const gfx3d_texture_t *tex, uint32_t raw);
+
 /* What a pixel's combine units read. */
 typedef struct gfx3d_inputs_t {
     uint32_t     iterated;                     /* ARGB8888 */

@@ -230,7 +230,7 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     const gfx3d_texture_t *tex       = &st->texture[i];
     const gfx3d_coord_t   *c         = &p->tex[i];
     const gfx3d_memory_t  *tmem      = tex->memory ? tex->memory : mem;
-    const int              needs_lod = !tex->fixed_lod && ((tex->mip_filter != GFX3D_MIP_NONE) || (tex->min_filter != tex->mag_filter));
+    const int              needs_lod = gfx3d_stage_needs_lod(tex);
     float                  s         = c->s;
     float                  t         = c->t;
     float                  lod;
