@@ -31,9 +31,10 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
 | `--celsius-fog` | The probe checks linear and exponential vertex fog and reads back the final combiner's fog blend before and after fog is disabled. |
 | `--celsius-line-loop` | The last edge uses the first vertex and appears when the driver ends the loop. |
+| `--celsius-polygons` | Quad lists, quad strips and polygon fans cover both halves of a quad and preserve the strip's next pair. |
 | `--celsius-points` | A single transformed vertex covers a 3×3 square at the programmed point size and leaves neighboring pixels untouched. |
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
-| `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
+| `--nv15-blit` | Class `9Fh` blits a clipped row and advances and wraps the 2D display-read index while preserving the Celsius indices. |
 | `--sifc-stretch` | Class `66h` stretches a packed RGB565 upload and clips the destination |
 | `--nv15-host-gpu vulkan` or `opengl` | SDL3 draws a class `96h` DMA triangle that samples a rectangular Morton texture, and the guest checks the resulting pixels |
 | `--nv15-host-gpu vulkan --nv15-tiled-target` | SDL3 writes a PGRAPH-tiled render target and the guest checks its physical locations through BAR1. The same probe accepts `opengl`. |
@@ -168,8 +169,8 @@ exercise three API interfaces through that installed runtime.
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, the Quake III `four` timedemo, NFS III Hometown gameplay, and **2,762 3DMarks** in 3DMark2000 1.1. The benchmark used 1024×768×16, 16-bit textures and depth, triple buffering, and Direct3D hardware T&L. It completed all 20 selected benchmark tests. |
 | Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. A logged normal boot loaded `NVMINI`, `NVCORE` and `NVDISP.DRV` and reached the desktop. DxDiag reports `4.14.10.7184` with all three acceleration flags enabled and reports success for DirectDraw and hardware Direct3D 7, 8 and 9. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. |
-| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. |
-| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. |
+| Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
+| Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the ICD selected `forceSW` after a failed write-combined mapping. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
@@ -268,7 +269,11 @@ A separate Direct3D 7 probe on the same machine and driver successfully
 enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
 primary chain and attaches Z16, creates the hardware T&L device, clears
 the target, and flips. Its 640×480×16 double-buffered run also succeeds.
-Detonator 45.23 passes both configurations.
+Detonator 45.23 passes both configurations. The benchmark exits with
+code `FFFFFFFFh` before issuing its first Celsius draw on 71.84, and
+the exit reproduces on a 128 MiB guest. After the exit, the next
+launch can reach the benchmark's zero-renderer branch and report
+that it needs a DirectX 7-compatible accelerator.
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
 the Vulkan path counted covered pixels in a projected triangle.
@@ -279,6 +284,12 @@ rasterizer and Vulkan work accounting now share one coverage routine
 that clamps both axes before integer conversion. The regressions
 draw a large finite triangle into a four-by-four clip rectangle and
 check the rendered pixels and scanline limits.
+
+The benchmark guests use an AOpen AX6BC. The captured Win98 Quake III
+runs and the Win98 45.23 3DMark result use a 300 MHz Pentium II
+Klamath. The XP hardware Quake III runs use a 450 MHz Pentium II
+Deschutes. CPU, guest driver and emulator build all affect the
+reported scores.
 
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
