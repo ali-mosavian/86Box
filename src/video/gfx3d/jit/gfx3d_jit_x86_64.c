@@ -112,7 +112,7 @@ covered(const gfx3d_state_t *st, layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
-    if (st->textures || st->combine || st->fog)
+    if (st->textures)
         return 0;
     if (!x64jit_layout_of(st->color_format, layout) || st->color_buffer.tiled || (st->color_buffer.pitch > 0x7fffffff))
         return 0;
@@ -166,6 +166,53 @@ emit_compare_fail(x64_t *a, gfx3d_compare_t func, size_t *fail)
     return 1;
 }
 
+/* V_DEPTH = the depth as a combiner source: min(depth16(p.z) >> 8, 255) in each channel. Uses r11 and xmm5-xmm7. */
+static void
+emit_depth_source(x64_t *a)
+{
+    size_t zero;
+    size_t far;
+    size_t done[2];
+    size_t small;
+
+    x64_ucomiss(a, X_P0, X_ZERO);
+    zero = x64_jcc(a, X64_CC_BE);         /* p.z <= 0, or NaN */
+    x64_mov_ri32(a, X64_R11, 0x43800000); /* 256.0f */
+    x64_movd_to_xmm(a, 0, 6, X64_R11);
+    x64_ucomiss(a, X_P0, 6);
+    far = x64_jcc(a, X64_CC_AE);
+    x64_cvtss2sd(a, 5, X_P0);
+    x64_load_double(a, 7, 65535.0, X64_R11);
+    x64_mulsd(a, 5, 7);
+    x64_cvttsd2si64(a, X64_R11, 5);
+    done[0] = x64_jmp(a);
+    x64_patch(a, far, a->pos);
+    x64_mov_ri32(a, X64_R11, 0xffffff);
+    done[1] = x64_jmp(a);
+    x64_patch(a, zero, a->pos);
+    x64_mov_ri32(a, X64_R11, 0);
+    x64_patch(a, done[0], a->pos);
+    x64_patch(a, done[1], a->pos);
+    x64_shr(a, 0, X64_R11, 8);
+    x64_alu_ri(a, X64_CMP, 0, X64_R11, 0xff);
+    small = x64_jcc(a, X64_CC_BE);
+    x64_mov_ri32(a, X64_R11, 0xff);
+    x64_patch(a, small, a->pos);
+    x64_imul_rri(a, 0, X64_R11, X64_R11, 0x01010101);
+    x64_store(a, 32, frame(V_DEPTH), X64_R11);
+}
+
+/* V_FOG = clamp255(p.fog * 255.0f). Uses ecx and xmm4, xmm6, xmm7. */
+static void
+emit_fog_value(x64_t *a)
+{
+    x64_movaps(a, 4, X_P2);
+    x64_mulps(a, 4, X_F255);
+    x64jit_clamp255(a, 4, 6, 7);
+    x64_movd_from_xmm(a, X64_RCX, 4);
+    x64_store(a, 32, frame(V_FOG), X64_RCX);
+}
+
 /* The attribute block at src (a pointer register) copied into the frame at dst as four vectors, the 16th float 0. */
 static void
 emit_copy_attributes(x64_t *a, int src, int32_t dst)
@@ -181,29 +228,41 @@ emit_copy_attributes(x64_t *a, int src, int32_t dst)
 static gfx3d_span_fn
 compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
 {
-    const int          depth  = st->depth_test || st->depth_write;
-    const int          reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
-    const unsigned int zbytes = (st->depth_bits == 16) ? 2 : 4;
-    const uint32_t     zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
-    layout_t           layout;
-    x64_t              asm_ = { code, cap, 0, 0 };
-    x64_t             *a    = &asm_;
-    size_t             exits[3];
-    size_t             fallback[4];
-    size_t             skips[2];
-    size_t             nexit = 0;
-    size_t             nfall = 0;
-    size_t             nskip = 0;
-    size_t             no_step;
-    size_t             loop;
-    size_t             done;
-    size_t             epilogue;
-    double             zmax_double = (double) zmax;
-    uint64_t           zmax_bits;
+    const int                  depth  = st->depth_test || st->depth_write;
+    const int                  reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
+    const unsigned int         zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const uint32_t             zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    layout_t                   layout;
+    gfx3d_combiner_t           comb;
+    const x64jit_unit_values_t color_values = { 0 };
+    const x64jit_unit_values_t fog_values   = { 1 };
+    int                        color_unit;
+    int                        reads_depth;
+    int                        reads_fog;
+    x64_t                      asm_ = { code, cap, 0, 0 };
+    x64_t                     *a    = &asm_;
+    size_t                     exits[3];
+    size_t                     fallback[4];
+    size_t                     skips[2];
+    size_t                     nexit = 0;
+    size_t                     nfall = 0;
+    size_t                     nskip = 0;
+    size_t                     no_step;
+    size_t                     loop;
+    size_t                     done;
+    size_t                     epilogue;
+    double                     zmax_double = (double) zmax;
+    uint64_t                   zmax_bits;
 
     *used = 0;
     if (!covered(st, &layout))
         return NULL;
+    gfx3d_combiner_of(st, &comb);
+    color_unit  = !x64jit_unit_passes(&comb.color, GFX3D_SOURCE_ITERATED);
+    reads_depth = (color_unit && x64jit_unit_reads(&comb.color, GFX3D_SOURCE_DEPTH))
+        || (st->fog && x64jit_unit_reads(&comb.fog, GFX3D_SOURCE_DEPTH));
+    reads_fog = (color_unit && x64jit_unit_weighs(&comb.color, GFX3D_FACTOR_FOG))
+        || (st->fog && x64jit_unit_weighs(&comb.fog, GFX3D_FACTOR_FOG));
 
     /* prologue: callee-saved registers, the frame, the arguments kept */
     for (int i = 0; i < PUSHED; i++)
@@ -274,6 +333,23 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_broadcast32(a, X_W255, 0x00ff00ff, X64_RAX);
     x64_broadcast32(a, X_W127, 0x007f007f, X64_RAX);
     x64_broadcast32(a, X_W8081, 0x80818081, X64_RAX);
+    if (color_unit || st->fog) {
+        static const struct {
+            int32_t  at;
+            uint32_t value;
+        } consts[] = {
+            { C_ONE,  1               },
+            { C_BIAS, 127 + 512 * 255 },
+            { C_512,  512             }
+        };
+
+        for (size_t i = 0; i < (sizeof(consts) / sizeof(consts[0])); i++) {
+            x64_broadcast32(a, 4, consts[i].value, X64_RAX);
+            x64_movups_store(a, frame(consts[i].at), 4);
+        }
+        x64_mov_ri32(a, X64_RAX, st->fog_color);
+        x64_store(a, 32, frame(V_FOGC), X64_RAX);
+    }
     x64_mov_ri32(a, X64_RAX, 0x3f800000); /* 1.0f */
     x64_store(a, 32, frame(ONE), X64_RAX);
     memcpy(&zmax_bits, &zmax_double, 8);
@@ -287,13 +363,17 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     emit_copy_attributes(a, X64_RAX, STEP);
     x64_movaps_load(a, X_P0, frame(START));
     x64_movaps_load(a, X_P1, frame(START + 16));
+    if (reads_fog)
+        x64_movaps_load(a, X_P2, frame(START + 32));
 
-    /* flat: the colour of start, lit, once */
+    /* flat: the colour of start and its specular adds, once */
     if (!st->gouraud) {
         x64jit_color(a, X_P0, X_P1);
-        if (st->specular)
-            x64jit_specular(a, X_P1);
         x64_mov_rr(a, 0, X64_R10, X64_RAX);
+        if (st->specular) {
+            x64jit_specular_adds(a, X_P1);
+            x64_store(a, 32, frame(V_SPEC), X64_RCX);
+        }
     }
     if (st->round && !st->dither)
         x64_mov_ri32(a, X64_R9, x64jit_step_adds(st->color_format, 8)); /* half a step: truncation rounds */
@@ -304,7 +384,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     no_step = x64_jcc(a, X64_CC_E);
     x64_cvtsi2ss(a, 4, X64_RAX);
     x64_pshufd(a, 4, 4, 0);
-    for (int v = 0; v < 2; v++) {
+    for (int v = 0; v < (reads_fog ? 3 : 2); v++) {
         x64_movaps_load(a, 5, frame(STEP + 16 * v));
         x64_mulps(a, 5, 4);
         x64_sse_rr(a, X64_PS, 0, 0x58, v, 5); /* addps */
@@ -340,20 +420,39 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         }
     }
 
-    if (st->gouraud) {
+    /* the iterated colour, the values the units read, the colour unit, specular, the fog unit */
+    if (st->gouraud)
         x64jit_color(a, X_P0, X_P1);
-        if (st->specular)
-            x64jit_specular(a, X_P1);
-    } else
+    else
         x64_mov_rr(a, 0, X64_RAX, X64_R10);
+    x64_store(a, 32, frame(V_ITER), X64_RAX);
+    if (reads_depth)
+        emit_depth_source(a);
+    if (reads_fog)
+        emit_fog_value(a);
+    if (color_unit)
+        x64jit_unit(a, &comb, &comb.color, &color_values);
+    if (st->specular) {
+        if (st->gouraud)
+            x64jit_specular_adds(a, X_P1);
+        else
+            x64_load(a, 32, X64_RCX, frame(V_SPEC));
+        x64jit_add_specular(a);
+    }
+    if (st->fog) {
+        x64_store(a, 32, frame(V_COLOR), X64_RAX);
+        x64jit_unit(a, &comb, &comb.fog, &fog_values);
+    }
 
     if (st->alpha_test) {
-        /* untextured: the texel's alpha is 255, the diffuse alpha the colour's */
+        /* untextured: the texel's alpha is 255; the diffuse alpha is the iterated colour's */
         if (st->alpha_test_input == GFX3D_ALPHA_TEXEL) {
             if (!gfx3d_compare(st->alpha_func, 0xff, st->alpha_ref))
                 skips[nskip++] = x64_jmp(a);
         } else {
             x64_mov_rr(a, 0, X64_RDI, X64_RAX);
+            if (st->alpha_test_input == GFX3D_ALPHA_DIFFUSE)
+                x64_load(a, 32, X64_RAX, frame(V_ITER));
             x64_shr(a, 0, X64_RAX, 24);
             x64_mov_ri32(a, X64_RCX, st->alpha_ref);
             nskip += (size_t) emit_compare_fail(a, st->alpha_func, &skips[nskip]);
@@ -398,6 +497,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_addps_mem(a, X_P0, frame(STEP));
     if (st->gouraud)
         x64_addps_mem(a, X_P1, frame(STEP + 16));
+    if (reads_fog)
+        x64_addps_mem(a, X_P2, frame(STEP + 32));
     x64_alu_ri(a, X64_ADD, 0, X64_R12, 1);
     x64_patch(a, x64_jmp(a), loop);
 

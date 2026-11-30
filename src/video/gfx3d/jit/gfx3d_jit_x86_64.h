@@ -54,7 +54,16 @@ enum {
 #define DITHER    (STEP + 64)       /* the dither adds, 4 rows of 4 dwords */
 #define ONE       (DITHER + 64)     /* 1.0f */
 #define ZMAX      (ONE + 16)        /* the largest depth, a double */
-#define XMM_SAVE  (ZMAX + 16)       /* Win64: xmm6-xmm15 */
+#define C_ONE     (ZMAX + 16)       /* the combiner's constants: the dword 1 in each lane */
+#define C_BIAS    (C_ONE + 16)      /* 127 + 512 * 255, see x64jit_unit */
+#define C_512     (C_BIAS + 16)     /* 512 */
+#define V_ITER    (C_512 + 16)      /* the values a pixel's units read, each ARGB8888: the iterated colour */
+#define V_COLOR   (V_ITER + 4)      /* the colour unit's output, lit, for the fog unit */
+#define V_DEPTH   (V_COLOR + 4)     /* the depth as a source: min(depth16 >> 8, 255) in each channel */
+#define V_FOG     (V_DEPTH + 4)     /* the fog, 0 to 255 */
+#define V_SPEC    (V_FOG + 4)       /* a flat colour's specular adds */
+#define V_FOGC    (V_SPEC + 4)      /* the fog colour */
+#define XMM_SAVE  (V_ITER + 32)     /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
 /* 16-byte aligned at the fallback call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
@@ -62,6 +71,7 @@ enum {
 /* registers named for what they hold */
 #define X_P0    0
 #define X_P1    1
+#define X_P2    2
 #define X_ZERO  8
 #define X_T2    9
 #define X_F255  10
@@ -93,7 +103,8 @@ typedef struct layout_t {
 extern int      x64jit_layout_of(gfx3d_format_t format, layout_t *l);
 extern void     x64jit_clamp255(x64_t *a, int v, int t1, int t2);
 extern void     x64jit_color(x64_t *a, int p0, int p1);
-extern void     x64jit_specular(x64_t *a, int p1);
+extern void     x64jit_specular_adds(x64_t *a, int p1);
+extern void     x64jit_add_specular(x64_t *a);
 extern void     x64jit_unpack(x64_t *a, const layout_t *l, int dst);
 extern void     x64jit_pack(x64_t *a, const layout_t *l);
 extern void     x64jit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst);
@@ -101,5 +112,16 @@ extern void     x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode);
 extern uint32_t x64jit_step_adds(gfx3d_format_t format, uint32_t d);
 extern void     x64jit_add_steps(x64_t *a);
 extern void     x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);
+
+/* gfx3d_jit_x86_64_combine.c: the units of the combiner, as gfx3d_combine.c */
+/* What a unit's sources hold beyond the pixel's values, by the unit it is */
+typedef struct x64jit_unit_values_t {
+    int color; /* COLOR is the lit colour unit's output in V_COLOR (the fog unit); else 0 */
+} x64jit_unit_values_t;
+
+extern int  x64jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
+extern int  x64jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f);
+extern int  x64jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
+extern void x64jit_unit(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x64jit_unit_values_t *v);
 
 #endif /*VIDEO_GFX3D_JIT_X86_64_H*/

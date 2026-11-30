@@ -79,18 +79,23 @@ x64jit_color(x64_t *a, int p0, int p1)
     emit_pack_argb(a, 4, 5);
 }
 
-/* eax += the specular colour of p1 (a sr sg sb) per channel, saturating, as apply_specular. Uses xmm4-xmm7, ecx. */
+/* ecx = the specular adds of p1 (a sr sg sb), each channel clamp255'd, alpha's 0. Uses xmm4, xmm6 and xmm7. */
 void
-x64jit_specular(x64_t *a, int p1)
+x64jit_specular_adds(x64_t *a, int p1)
 {
     x64_movaps(a, 4, p1);
     x64_shufps(a, 4, 4, LANES(3, 2, 1, 0)); /* sb sg sr a */
     x64jit_clamp255(a, 4, 6, 7);
-    x64_movaps(a, 6, 4);
-    x64_pop_rr(a, X64_PACKSSDW, 6, 6);
-    x64_pop_rr(a, X64_PACKUSWB, 6, 6);
-    x64_movd_from_xmm(a, X64_RCX, 6);
+    x64_pop_rr(a, X64_PACKSSDW, 4, 4);
+    x64_pop_rr(a, X64_PACKUSWB, 4, 4);
+    x64_movd_from_xmm(a, X64_RCX, 4);
     x64_alu_ri(a, X64_AND, 0, X64_RCX, 0xffffff); /* alpha unchanged */
+}
+
+/* eax += the adds in ecx per channel, saturating, as apply_specular. Uses xmm6 and xmm7. */
+void
+x64jit_add_specular(x64_t *a)
+{
     x64_movd_to_xmm(a, 0, 6, X64_RCX);
     x64_movd_to_xmm(a, 0, 7, X64_RAX);
     x64_pop_rr(a, X64_PADDUSB, 7, 6);
