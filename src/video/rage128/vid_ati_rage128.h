@@ -2990,7 +2990,9 @@ extern void rage128_raster_flush(rage128_t *dev);
    triangles whose state it covers; the raster lanes above draw the rest.
    With more than one render thread its draws can wait outside VRAM until
    rage128_gfx3d_synchronize, which rage128_raster_flush runs, and which a
-   primitive drawn by another lane must run first. */
+   primitive drawn by another lane must run first. rage128_gfx3d_deferred
+   also holds while a draw into a staged color or Z target waits for the
+   flush's write-back. */
 extern void rage128_gfx3d_init(rage128_t *dev);
 extern void rage128_gfx3d_close(rage128_t *dev);
 extern int  rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs);
