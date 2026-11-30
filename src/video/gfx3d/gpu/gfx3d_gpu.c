@@ -1050,7 +1050,8 @@ plain_texels(const gfx3d_texture_t *tex, unsigned int level)
     const uint32_t w = (uint32_t) level_size(tex->log2_width, level);
     const uint32_t h = (uint32_t) level_size(tex->log2_height, level);
 
-    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->layout && !((tex->tiled_levels >> level) & 1) && (tex->key_func == GFX3D_CMP_NEVER)
+    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !tex->layout && !((tex->tiled_levels >> level) & 1)
+        && (tex->key_func == GFX3D_CMP_NEVER)
         && ((tex->wrap_s != GFX3D_WRAP_CLAMP) || !tex->clamp_width || ((tex->clamp_width >> level) >= w))
         && ((tex->wrap_t != GFX3D_WRAP_CLAMP) || !tex->clamp_height || ((tex->clamp_height >> level) >= h));
 }

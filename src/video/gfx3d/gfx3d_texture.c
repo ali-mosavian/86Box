@@ -171,7 +171,8 @@ chroma_422(const gfx3d_texture_t *tex, uint32_t pair)
     return (((pair >> at) & 0xff) | (((pair >> (at + 16)) & 0xff) << 8)) ^ (tex->signed_chroma ? 0x8080 : 0);
 }
 
-/* A 4:2:2 texel: an odd one takes the mean of its pair's chroma and that of the pair holding u_next. */
+/* A 4:2:2 texel: an odd one takes the mean of its pair's chroma and that of the pair holding u_next, or with
+   pair_chroma its own pair's. */
 static uint32_t
 texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int u_next, int v)
 {
@@ -180,7 +181,7 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     uint32_t       uv   = chroma_422(tex, pair);
     uint32_t       next;
 
-    if (u & 1) {
+    if ((u & 1) && !tex->pair_chroma) {
         next = chroma_422(tex, pair_422(mem, tex, level, u_next, v));
         uv   = (((uv & 0xff) + (next & 0xff)) >> 1) | ((((uv >> 8) + (next >> 8)) >> 1) << 8);
     }
@@ -218,12 +219,13 @@ gfx3d_texel_mask(const gfx3d_texture_t *tex)
 uint32_t
 gfx3d_decode_texel(const gfx3d_texture_t *tex, uint32_t raw)
 {
-    uint32_t uv;
+    const uint32_t opaque = tex->opaque ? 0xff000000 : 0;
+    uint32_t       uv;
 
     if (tex->format != GFX3D_FMT_AYUV8888)
-        return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
+        return (gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex)) | opaque;
     uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
-    return yuv_to_argb(raw >> 24, (int) ((raw >> 16) & 0xff), (int) (uv >> 8), (int) (uv & 0xff));
+    return yuv_to_argb(raw >> 24, (int) ((raw >> 16) & 0xff), (int) (uv >> 8), (int) (uv & 0xff)) | opaque;
 }
 
 static uint32_t
