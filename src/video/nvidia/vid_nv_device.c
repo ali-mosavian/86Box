@@ -30,15 +30,10 @@
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 #define NV15_ROM "roms/video/nvidia/nv15/asus-v7700-tvr.rom"
 
-static void nv4_update_irq(nv_t *d);
 static int nv4_blit_color_key(const nv_graph_t *graph, uint16_t *key);
-static void nv4_fifo_reset(nv_fifo_t *fifo);
-static void nv4_fifo_service(nv_t *d);
 static nv10_celsius_t *nv10_graph_current_celsius(nv_t *d);
 static void nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work);
-static void nv4_ptimer_update(nv_t *d);
-static void nv4_ptimer_schedule(nv_t *d);
 static uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
 static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
@@ -102,11 +97,11 @@ nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value)
         switch (addr) {
             case NV10_PVIDEO_INTR:
                 video->intr &= ~value;
-                nv4_update_irq(d);
+                nv_pmc_update_irq(d);
                 return;
             case NV10_PVIDEO_INTR_ENABLE:
                 video->intr_enable = value & NV10_PVIDEO_BUFFER_MASK;
-                nv4_update_irq(d);
+                nv_pmc_update_irq(d);
                 return;
             case NV10_PVIDEO_BUFFER:
                 video->pending = value & NV10_PVIDEO_BUFFER_MASK & ~video->scanning;
@@ -136,7 +131,7 @@ nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value)
     video->dirty = 1;
 }
 
-static void
+void
 nv10_pvideo_reset(nv_t *d)
 {
     nv10_pvideo_t *video = &d->pvideo;
@@ -157,7 +152,7 @@ nv10_pvideo_latch(nv_t *d)
     if (video->scanning) {
         video->intr |= video->scanning;
         video->scanning = 0;
-        nv4_update_irq(d);
+        nv_pmc_update_irq(d);
     }
     if ((video->stop & 0x10) && video->display) {
         video->display = 0;
@@ -391,78 +386,6 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
         d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
-}
-
-static uint32_t
-nv4_pmc_intr(const nv_t *d)
-{
-    const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
-    const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
-    const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) &&
-                           (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
-    const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
-    const uint32_t video = (d->pmc_enable & NV10_PVIDEO_ENABLE) &&
-                           (d->pvideo.intr & d->pvideo.intr_enable) ? NV10_PVIDEO_IRQ : 0;
-    return fifo | graph | timer | crtc | video;
-}
-
-static void
-nv4_update_irq(nv_t *d)
-{
-    const uint32_t pending = nv4_pmc_intr(d);
-    const int asserted = (d->pmc_intr_enable & 1) && pending;
-    if (d->trace_bus && d->trace_irq_level != asserted) {
-        always_log("NV IRQ INTA level=%d pending=%08x\n", asserted, pending);
-        d->trace_irq_level = asserted;
-    }
-    if (asserted)
-        pci_set_irq(d->slot, PCI_INTA, &d->irq);
-    else
-        pci_clear_irq(d->slot, PCI_INTA, &d->irq);
-}
-
-static uint32_t
-nv_pmc_read(const nv_t *d, uint32_t addr)
-{
-    switch (addr) {
-        case 0: return d->board->pmc_boot;
-        case 0x0100: return nv4_pmc_intr(d);
-        case 0x0140: return d->pmc_intr_enable;
-        case 0x0200: return d->pmc_enable;
-        default: return 0;
-    }
-}
-
-static void
-nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    switch (addr) {
-        case 0x0140:
-            d->pmc_intr_enable = value & 3;
-            nv4_update_irq(d);
-            break;
-        case 0x0200: {
-            nv4_ptimer_update(d);
-            const uint32_t disabled = d->pmc_enable & ~value;
-            d->pmc_enable = value;
-            nv4_ptimer_schedule(d);
-            if (d->board->chipset >= 0x10) {
-                if (disabled & NV4_PFIFO_ENABLE)
-                    nv4_fifo_reset(&d->fifo);
-                if (disabled & NV10_PVIDEO_ENABLE)
-                    nv10_pvideo_reset(d);
-                if (disabled & NV4_PGRAPH_ENABLE) {
-                    timer_disable(&d->graph_event);
-                    memset(&d->graph, 0, sizeof(d->graph));
-                    d->graph_map.active = 0;
-                    d->trace_method_blocked = 0;
-                }
-            }
-            nv4_fifo_service(d);
-            break;
-        }
-        default: break;
-    }
 }
 
 static unsigned
@@ -719,7 +642,7 @@ nv4_graph_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifie
 static void
 nv4_graph_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
 {
-    nv4_ptimer_update(d);
+    nv_ptimer_update(d);
     const uint64_t timestamp = d->ptimer_ticks << 5;
     for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
         const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
@@ -3888,8 +3811,8 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
               channel, fifo->dma_get, fifo->dma_put, fifo->dma_instance);
 }
 
-static void
-nv4_fifo_reset(nv_fifo_t *fifo)
+void
+nv_pfifo_reset(nv_fifo_t *fifo)
 {
     timer_disable(&fifo->dma_timer);
     const nv_fifo_t reset = {
@@ -3949,8 +3872,8 @@ nv4_fifo_retire_cache(nv_t *d)
     }
 }
 
-static void
-nv4_fifo_service(nv_t *d)
+void
+nv_pfifo_service(nv_t *d)
 {
     nv_fifo_t *fifo = &d->fifo;
     nv_graph_t *graph = &d->graph;
@@ -3961,11 +3884,11 @@ nv4_fifo_service(nv_t *d)
         // Stage 2 already contains a resolved method and bypasses the PFIFO puller.
         if (nv4_graph_method(d, channel, entry, graph->fifo_stage_data))
             graph->fifo_stage_method &= ~NV10_PGRAPH_FIFO_STAGE_VALID;
-        nv4_update_irq(d);
+        nv_pmc_update_irq(d);
         return;
     }
     if (timer_is_enabled(&fifo->dma_timer)) {
-        nv4_update_irq(d);
+        nv_pmc_update_irq(d);
         return;
     }
 
@@ -3998,13 +3921,13 @@ nv4_fifo_service(nv_t *d)
         nv10_raster_gpu_flush(d->raster_gpu);
         nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
     }
-    nv4_update_irq(d);
+    nv_pmc_update_irq(d);
 }
 
 static void
 nv4_fifo_dma_start(void *priv)
 {
-    nv4_fifo_service(priv);
+    nv_pfifo_service(priv);
 }
 
 static void
@@ -4015,7 +3938,7 @@ nv4_graph_finish_work(void *priv)
         d->graph.notify_deferred = 0;
         nv4_graph_complete_notify(d, &d->graph.deferred_notifier);
     }
-    nv4_fifo_service(d);
+    nv_pfifo_service(d);
 }
 
 static unsigned
@@ -4046,7 +3969,7 @@ nv4_fifo_pio_write(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if ((d->fifo.push1 & (0x100 | d->fifo.channel_mask)) != channel)
         nv4_fifo_switch(d, channel);
     nv4_fifo_enqueue(d, entry, data);
-    nv4_fifo_service(d);
+    nv_pfifo_service(d);
 }
 
 static unsigned
@@ -4184,7 +4107,7 @@ nv4_fifo_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x3280: fifo->engines = value & 0x11111111; break;
         default: return;
     }
-    nv4_fifo_service(d);
+    nv_pfifo_service(d);
 }
 
 static uint32_t
@@ -4468,7 +4391,7 @@ nv4_graph_write(nv_t *d, uint32_t addr, uint32_t value)
     if (context) {
         *context = value & mask;
         if (context == &graph->ctx_control || context == &graph->ctx_user)
-            nv4_fifo_service(d);
+            nv_pfifo_service(d);
         return;
     }
     if (nv10 && addr >= 0xe00 && addr < 0xe40) {
@@ -4632,7 +4555,7 @@ nv4_graph_write(nv_t *d, uint32_t addr, uint32_t value)
             return;
         default: return;
     }
-    nv4_fifo_service(d);
+    nv_pfifo_service(d);
 }
 
 static double
@@ -4661,10 +4584,10 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (addr >= 0x680500 && addr < 0x680510) {
         if (addr == 0x680500)
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
         d->pll[(addr - 0x680500) / 4] = value;
         if (addr == 0x680500)
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
         svga_recalctimings(&d->svga);
         return;
     }
@@ -4734,8 +4657,8 @@ nv4_ptimer_alarm_ticks(const nv_t *d)
     return ((distance - 1) & NV4_PTIMER_LOW_MASK) + 1;
 }
 
-static void
-nv4_ptimer_update(nv_t *d)
+void
+nv_ptimer_update(nv_t *d)
 {
     const uint64_t now = tsc;
     if (now > d->ptimer_tsc) {
@@ -4744,7 +4667,7 @@ nv4_ptimer_update(nv_t *d)
         const uint64_t whole_ticks = (uint64_t) accumulated;
         if ((d->pmc_enable & NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
             d->ptimer_intr = 1;
-            nv4_update_irq(d);
+            nv_pmc_update_irq(d);
         }
         d->ptimer_ticks = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
         d->ptimer_fraction = accumulated - whole_ticks;
@@ -4752,8 +4675,8 @@ nv4_ptimer_update(nv_t *d)
     d->ptimer_tsc = now;
 }
 
-static void
-nv4_ptimer_schedule(nv_t *d)
+void
+nv_ptimer_schedule(nv_t *d)
 {
     const double frequency = nv4_ptimer_frequency(d);
     if (!frequency || !(d->pmc_enable & NV4_PTIMER_ENABLE) || d->ptimer_intr) {
@@ -4770,8 +4693,8 @@ static void
 nv4_ptimer_fire(void *priv)
 {
     nv_t *d = priv;
-    nv4_ptimer_update(d);
-    nv4_ptimer_schedule(d);
+    nv_ptimer_update(d);
+    nv_ptimer_schedule(d);
 }
 
 static uint32_t
@@ -4783,10 +4706,10 @@ nv_ptimer_read(nv_t *d, uint32_t addr)
         case 0x9200: return d->ptimer_div;
         case 0x9210: return d->ptimer_mul;
         case 0x9400:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks << 5);
         case 0x9410:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks >> 27);
         case 0x9420: return d->ptimer_alarm;
         default: return 0;
@@ -4798,39 +4721,39 @@ nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     switch (addr) {
         case 0x9100:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_intr &= ~value;
-            nv4_ptimer_schedule(d);
-            nv4_update_irq(d);
+            nv_ptimer_schedule(d);
+            nv_pmc_update_irq(d);
             break;
         case 0x9140:
             d->ptimer_intr_enable = value & 1;
-            nv4_update_irq(d);
+            nv_pmc_update_irq(d);
             break;
         case 0x9200:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_div = value & 0xffff;
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
             break;
         case 0x9210:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_mul = value & 0xffff;
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
             break;
         case 0x9400:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_ticks = (d->ptimer_ticks & ~(uint64_t) NV4_PTIMER_LOW_MASK) | (value >> 5);
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
             break;
         case 0x9410:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_ticks = (d->ptimer_ticks & NV4_PTIMER_LOW_MASK) | (((uint64_t) value << 27) & NV4_PTIMER_MASK);
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
             break;
         case 0x9420:
-            nv4_ptimer_update(d);
+            nv_ptimer_update(d);
             d->ptimer_alarm = value & ~31u;
-            nv4_ptimer_schedule(d);
+            nv_ptimer_schedule(d);
             break;
         default: break;
     }
@@ -4901,11 +4824,11 @@ nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
     switch (addr) {
         case 0x600100:
             d->pcrtc_intr &= ~value;
-            nv4_update_irq(d);
+            nv_pmc_update_irq(d);
             break;
         case 0x600140:
             d->pcrtc_intr_enable = value & 1;
-            nv4_update_irq(d);
+            nv_pmc_update_irq(d);
             break;
         case 0x600800:
             d->pcrtc_start = value & d->svga.vram_mask & ~3u;
@@ -5029,7 +4952,7 @@ nv4_vblank(svga_t *s)
         s->fullchange = s->monitor->mon_changeframecount;
     if ((d->pmc_enable & NV4_PCRTC_ENABLE) && !d->pcrtc_intr) {
         d->pcrtc_intr = 1;
-        nv4_update_irq(d);
+        nv_pmc_update_irq(d);
     }
 }
 
@@ -5668,8 +5591,8 @@ static void
 nv4_speed_changed(void *priv)
 {
     nv_t *d = priv;
-    nv4_ptimer_update(d);
-    nv4_ptimer_schedule(d);
+    nv_ptimer_update(d);
+    nv_ptimer_schedule(d);
     svga_recalctimings(&d->svga);
 }
 

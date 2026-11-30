@@ -198,6 +198,18 @@ typedef struct {
     uint32_t color_end, depth_end;
 } nv_triangle_bounds_t;
 
+/* vid_nv_device.c */
+void nv10_pvideo_reset(nv_t *d);
+void nv_pfifo_reset(nv_fifo_t *fifo);
+void nv_pfifo_service(nv_t *d);
+void nv_ptimer_update(nv_t *d);
+void nv_ptimer_schedule(nv_t *d);
+
+/* vid_nv_pmc.c */
+void     nv_pmc_update_irq(nv_t *d);
+uint32_t nv_pmc_read(const nv_t *d, uint32_t addr);
+void     nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);
+
 /* vid_nv_pfb.c */
 void     nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value);
 void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
