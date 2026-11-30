@@ -39,6 +39,7 @@ int main()
 
     nv4_triangle_target_t target{};
     target.color_format = 5;
+    target.depth_bits = 16;
     target.color_pitch = target.depth_pitch = 64;
     target.depth_offset = 4096;
     target.right = target.bottom = 32;
@@ -46,7 +47,6 @@ int main()
     raster.tl_mode = 1;
     raster.color_mask = 0x00010101;
     raster.depth_enable = raster.depth_write = 1;
-    raster.depth_bits = 16;
     raster.depth_func = 0x203;
     raster.combiner.enabled = 1;
     raster.combiner.final[0] = 1; // Select the changing constant as final RGB.

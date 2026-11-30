@@ -4335,6 +4335,10 @@ graphics_stage:
     mov dword [fs:esi+0x824198], 0x1235
 %ifdef TEST_CELSIUS_XRGB_TARGET
     mov dword [fs:esi+0x824208], 0x104
+%elifdef TEST_CELSIUS_DEPTH16
+    ; ForceWare restores the surface registers before drawing with Z16.
+    mov dword [fs:esi+0x400710], 1
+    mov dword [fs:esi+0x400724], 0x500
 %else
     mov dword [fs:esi+0x824208], 0x103
 %endif
