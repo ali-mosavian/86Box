@@ -2955,6 +2955,9 @@ extern void     rage128_3d_point(rage128_t *dev, const rage128_raster_state_t *r
    drawn in order. The interpreter and the GPU submit path both use this
    function, so both draw the same triangles. */
 extern void r3d_point_tris(const r3d_vtx_t *p, r3d_vtx_t v[6]);
+/* Cylindrical wrap of one coordinate over a triangle's vertices: raw coordinates u, and each vertex's stored
+   interpolant o moved by its period p where the triangle crosses the seam. */
+extern void r3d_cyl_wrap(float u0, float u1, float u2, float p0, float p1, float p2, float *o0, float *o1, float *o2);
 
 /* Mark the VRAM pages of [addr, addr + len) changed for the display; safe
    from any thread. */
