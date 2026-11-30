@@ -56,17 +56,20 @@ add(gfx3d_queue_t *q, gfx3d_op_kind_t kind, void *image, const gfx3d_rect_t *r)
 int
 gfx3d_queue_upload(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const void *pixels, size_t bytes)
 {
-    gfx3d_op_t *op;
+    /* Vulkan copy offsets must accommodate the largest texel, RGBA16. */
+    const size_t at = (q->npixels + 7) & ~(size_t) 7;
+    gfx3d_op_t  *op;
 
-    if (!grow((void **) &q->pixels, &q->pixels_size, q->npixels, bytes, 1))
+    if (!grow((void **) &q->pixels, &q->pixels_size, at, bytes, 1))
         return 0;
     op = add(q, GFX3D_OP_UPLOAD, image, r);
     if (!op)
         return 0;
-    memcpy(q->pixels + q->npixels, pixels, bytes);
-    op->at    = q->npixels;
+    memset(q->pixels + q->npixels, 0, at - q->npixels);
+    memcpy(q->pixels + at, pixels, bytes);
+    op->at    = at;
     op->bytes = bytes;
-    q->npixels += bytes;
+    q->npixels = at + bytes;
     return 1;
 }
 

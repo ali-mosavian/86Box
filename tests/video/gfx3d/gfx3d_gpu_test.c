@@ -503,6 +503,13 @@ main(int argc, char **argv)
         return SKIPPED;
     }
 
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.clip_right  = WIDTH - 1;
+    st.clip_bottom = HEIGHT - 1;
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    check(gpu, "texture upload after odd-sized target upload", &st, NULL, 1);
+
     for (int f = 0; f < 2; f++) {
         const gfx3d_format_t format = f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
 
