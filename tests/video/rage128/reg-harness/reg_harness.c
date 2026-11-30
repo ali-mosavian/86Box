@@ -2840,6 +2840,40 @@ kick(rage128_t *dev)
    lane's verdict on this device's draws, so it lands as a row. Segments
    are printed, not asserted: a config with no accepted 3D draw is a
    legitimate zero. */
+/* A Rage 128 Pro whose primitives all go to the raster lanes, for the
+   vectors that look into their machinery; the caller's R128_GFX3D is
+   kept. */
+static rage128_t *
+init_without_gfx3d_lane(void)
+{
+    const char *env      = getenv("R128_GFX3D");
+    char        prev[16] = "";
+    rage128_t  *dev;
+
+    if (env)
+        snprintf(prev, sizeof(prev), "%s", env);
+    setenv("R128_GFX3D", "0", 1);
+    dev = rage128_init(&ati_rage128_pro_device);
+    if (env)
+        setenv("R128_GFX3D", prev, 1);
+    else
+        unsetenv("R128_GFX3D");
+    return dev;
+}
+
+/* Run vectors of the raster lanes' texture staging with the gfx3d lane
+   closed: the lane reads texture levels in local memory in place, so
+   while it is on nothing stages them (r3d_stage_level_plan). */
+static void
+without_gfx3d_lane(rage128_t *dev, void (*vectors)(rage128_t *dev))
+{
+    flush_sync(dev);
+    rage128_gfx3d_close(dev);
+    vectors(dev);
+    flush_sync(dev);
+    rage128_gfx3d_init(dev);
+}
+
 static void
 close_dev(rage128_t *dev)
 {
@@ -8843,8 +8877,9 @@ vectors_tiled_3d(rage128_t *dev)
             *(uint32_t *) &dev->svga.vram[HZ_A + (2 * 64 + 37) * 4], 0xff000225);
 
     /* the tiled level detile-stages into the texture arena, so the
-       captured state must not refuse the accelerated lanes. */
-    {
+       captured state must not refuse the accelerated lanes; with the
+       gfx3d lane on, which reads it in place, nothing stages it */
+    if (!rage128_gfx3d_active(dev)) {
         static rage128_raster_state_t trs;
 
         rage128_raster_state_capture(dev, &trs);
@@ -8852,7 +8887,8 @@ vectors_tiled_3d(rage128_t *dev)
                    trs.prim_stage_off[0] != R128_TEX_STAGE_NONE);
         check32("gpu: staged tiled state keeps the fast lanes",
                 (uint32_t) trs.d.tex_tiled, 0);
-    }
+    } else
+        printf("SKIP gpu: tiled texture level detile-staged (the gfx3d lane reads it in place)\n");
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00000000);
@@ -17825,10 +17861,8 @@ run_cpu_walk_hold(void)
 
     /* the raster lanes' batch, which the gfx3d lane would take the
        untextured triangles from */
-    setenv("R128_GFX3D", "0", 1);
     harness_cfg_render_threads = 2;
-    dev                        = rage128_init(&ati_rage128_pro_device);
-    unsetenv("R128_GFX3D");
+    dev                        = init_without_gfx3d_lane();
     vectors_cpu_walk_hold(dev);
     close_dev(dev);
     harness_cfg_render_threads = 1;
@@ -17878,7 +17912,7 @@ run_agp_32mb_threaded(void)
     vectors_gpu_mirror_pieces();
     vectors_gpu_mirror_plan();
     vectors_gpu_mirror_fold_capture(dev);
-    vectors_stage_arena(dev);
+    without_gfx3d_lane(dev, vectors_stage_arena);
     vectors_stage_enqueue_flush(dev);
     vectors_stage_enqueue_flush_restage(dev);
     vectors_stage_inline_fallback(dev);
@@ -31586,9 +31620,9 @@ run_lanegap(void)
     vectors_ov0_end_inclusive(dev);
     vectors_lanegap_jit_dst_dt(dev);
     vectors_lanegap_gpu_pricing(dev);
-    vectors_gpu_rtt_staged(dev);
-    vectors_lanegap_texkey(dev);
-    vectors_lanegap_vga_barrier(dev);
+    without_gfx3d_lane(dev, vectors_gpu_rtt_staged);
+    without_gfx3d_lane(dev, vectors_lanegap_texkey);
+    without_gfx3d_lane(dev, vectors_lanegap_vga_barrier);
     vectors_lanegap_2d_telemetry(dev);
     vectors_lanegap_tiled_untelemetered(dev);
     vectors_lanegap_wmask_routes(dev);
@@ -31631,7 +31665,7 @@ run_lanegap(void)
     vectors_lanegap_ov0_content(dev);
     vectors_ov0_interlace_vdda(dev);
     vectors_subpic(dev);
-    vectors_lanegap_texcache_lost(dev);
+    without_gfx3d_lane(dev, vectors_lanegap_texcache_lost);
     vectors_lanegap_agp_writeback(dev);
     vectors_lanegap_vc_parser(dev);
     vectors_lanegap_backward_wptr(dev);
@@ -31978,9 +32012,7 @@ run_x64legs(void)
     /* the raster lanes' own texel addressing and coordinate conversion,
        which the gfx3d lane would take these textured draws from */
     harness_cfg_memory_mb = 32;
-    setenv("R128_GFX3D", "0", 1);
-    dev = rage128_init(&ati_rage128_pro_device);
-    unsetenv("R128_GFX3D");
+    dev                   = init_without_gfx3d_lane();
     vectors_x64legs(dev);
     vectors_bilinear_weight(dev);
     vectors_tex_neighbors(dev);
@@ -33269,7 +33301,7 @@ run_pci_variant(void)
     vectors_gpu_reprice(dev);
     vectors_gpu_texq(dev);
     vectors_gpu_tiled_fill(dev);
-    vectors_stage_arena(dev);
+    without_gfx3d_lane(dev, vectors_stage_arena);
     close_dev(dev);
 }
 
@@ -33952,11 +33984,9 @@ run_tex_keep(void)
     if (genv)
         snprintf(gprev, sizeof(gprev), "%s", genv);
     setenv("R128_GPU", "0", 1);
-    setenv("R128_GFX3D", "0", 1); /* the staging that the gfx3d lane does not read */
     harness_cfg_memory_mb      = 32;
     harness_cfg_render_threads = 1;
-    dev = rage128_init(&ati_rage128_pro_device);
-    unsetenv("R128_GFX3D");
+    dev                        = init_without_gfx3d_lane(); /* the staging that the gfx3d lane does not read */
     if (genv)
         setenv("R128_GPU", gprev, 1);
     else
@@ -34247,9 +34277,7 @@ run_tex_batch_dev(int threads)
     rage128_t *dev;
 
     harness_cfg_render_threads = threads;
-    setenv("R128_GFX3D", "0", 1); /* the raster lanes' staged copies */
-    dev = rage128_init(&ati_rage128_pro_device);
-    unsetenv("R128_GFX3D");
+    dev                        = init_without_gfx3d_lane(); /* the raster lanes' staged copies */
     harness_ram_alloc();
     atomic_store(&rage128_harness_idle_hook, tk_idle_hook);
     printf("tex batch: device: render_threads cfg=%d raster_nthreads=%d gpu=%s\n", threads,
@@ -34744,7 +34772,7 @@ cs_legs(rage128_t *dev, int real)
 static void
 run_tex_cache_store(void)
 {
-    rage128_t *dev = rage128_init(&ati_rage128_pro_device);
+    rage128_t *dev = init_without_gfx3d_lane(); /* the cache of staged tiled levels */
 
     harness_ram_alloc();
     cs_regs(dev, TL_TEX | (2u << 30), 0x10u); /* a GUI register write starts a deferred backend */
@@ -35452,6 +35480,43 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
     }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
+
+    /* L11 -- capturing a draw that samples L8's tiled level in local
+       memory stages no copy of it, since the lane reads it in place, so
+       the lane's held draws stay held (verify draws at once). The
+       registers are written before the held draw: a register write from
+       the CPU drains the idle engine (rage128_pm4_drain_run). */
+    if (lane && (threads > 1) && (rage128_jit_mode_asked(dev) != R128_JIT_MODE_VERIFY)) {
+        static rage128_raster_state_t rs;
+        static rage128_raster_state_t trs;
+        r3d_vtx_t                     v[3];
+
+        prep_surfaces(dev);
+        memset(v, 0, sizeof(v));
+        for (int k = 0; k < 3; k++) {
+            v[k].z       = 0.25f;
+            v[k].rhw     = 1.0f;
+            v[k].diffuse = GL_GREEN;
+        }
+        v[1].x = 16.0f;
+        v[2].y = 16.0f;
+        rage128_raster_state_capture(dev, &rs);
+        wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00005666);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (2u << 1));
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0xc0000000u | GL_TEX);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX + 0x2000);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+        rage128_raster_state_capture(dev, &trs);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the tiled level in local memory is not staged", threads);
+        check32(name, trs.prim_stage_off[1], R128_TEX_STAGE_NONE);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): capturing it leaves the held draw held", threads);
+        check32(name, (uint32_t) rage128_gfx3d_deferred(dev), 1);
+        flush_sync(dev);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+    }
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);

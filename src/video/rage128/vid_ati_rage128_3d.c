@@ -4221,11 +4221,13 @@ r3d_stage_slots(const rage128_raster_state_t *rs, int st, uint32_t *tsp,
 }
 
 /* One mip level's staging plan. r3d_stage_level_plan returns whether the
-   level is staged at all. A tiled level the transform covers is always
-   staged, detiled, so every lane samples a linear image and the JIT and
-   GPU lanes can keep the draw. A level in AGP memory is staged because
-   the rasterizer cannot read the bus. Any other level is sampled in
-   place in VRAM. */
+   level is staged at all. A level in AGP memory is staged because the
+   rasterizer cannot read the bus. A tiled level the transform covers in
+   local memory is staged, detiled, so every raster lane samples a linear
+   image and the JIT and GPU lanes can keep the draw; but not while the
+   gfx3d lane is on (in_place): it reads the level in place, as the chip
+   does, and the raster lanes sample it through the transform. Any other
+   level is sampled in place in VRAM. */
 typedef struct r3d_stage_lvl_t {
     uint32_t raw, vm, pb, llh, llen;
     int      tcov, is_agp;
@@ -4233,7 +4235,7 @@ typedef struct r3d_stage_lvl_t {
 
 static int
 r3d_stage_level_plan(const rage128_raster_state_t *rs, int st, uint32_t tsp,
-                     uint32_t cntl, int s, r3d_stage_lvl_t *l)
+                     uint32_t cntl, int s, int in_place, r3d_stage_lvl_t *l)
 {
     uint32_t llw;
 
@@ -4245,7 +4247,7 @@ r3d_stage_level_plan(const rage128_raster_state_t *rs, int st, uint32_t tsp,
     l->llen   = r3d_tex_level_len(cntl, l->raw, llw, l->llh);
     l->is_agp = r128_card_is_agp(l->vm)
         || (l->llen && r128_card_is_agp(l->vm + l->llen - 1u));
-    return l->tcov || l->is_agp;
+    return l->is_agp || (l->tcov && !in_place);
 }
 
 /* Stage the mip levels of the enabled stages that r3d_stage_level_plan
@@ -4262,8 +4264,9 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
 {
     uint32_t        total = 0;
     r3d_stage_lvl_t l;
-    int             par   = !dev->gpu && rage128_raster_nthreads(dev) > 1;
-    int             local = 0;
+    int             par      = !dev->gpu && rage128_raster_nthreads(dev) > 1;
+    int             local    = 0;
+    const int       in_place = rage128_gfx3d_active(dev);
 
     for (int st = 0; st < 2; st++) {
         uint32_t *stage = st ? rs->sec_stage_off : rs->prim_stage_off;
@@ -4275,7 +4278,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
         if (!r3d_stage_slots(rs, st, &tsp, &top, &cntl))
             continue;
         for (int s = 0; s <= top; s++)
-            if (r3d_stage_level_plan(rs, st, tsp, cntl, s, &l)) {
+            if (r3d_stage_level_plan(rs, st, tsp, cntl, s, in_place, &l)) {
                 total += (l.llen + 15u) & ~15u; /* r3d_stage_level aligns to 16 */
                 local |= !r128_card_is_agp(l.vm);
                 /* GPU lane: the level's source may still be the target of
@@ -4331,7 +4334,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
             continue;
         tbpp = (((cntl >> 16) & 0xf) == 6) ? 4u : 2u;
         for (int s = 0; s <= top; s++) {
-            if (!r3d_stage_level_plan(rs, st, tsp, cntl, s, &l))
+            if (!r3d_stage_level_plan(rs, st, tsp, cntl, s, in_place, &l))
                 continue;
             /* A detiled staging holds the level's linear image. Only
                levels in local memory may stay cached across draws:

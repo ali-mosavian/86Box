@@ -769,6 +769,12 @@ rage128_gfx3d_deferred(const rage128_t *dev)
     return g && gfx3d_deferred(g->renderer);
 }
 
+int
+rage128_gfx3d_active(const rage128_t *dev)
+{
+    return dev->gfx3d != NULL;
+}
+
 void
 rage128_gfx3d_synchronize(rage128_t *dev)
 {

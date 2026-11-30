@@ -12495,21 +12495,23 @@ gpu_alloc(rage128_t *dev)
 static const char *
 gpu_vram_reseat(rage128_t *dev, r128_gpu_t *g)
 {
-    uint8_t *nv  = NULL;
-    size_t   vsz = (size_t) dev->vram_size * 2;
-    size_t   sz  = (vsz + 16384 + 16383) & ~(size_t) 16383;
+    uint8_t  *nv   = NULL;
+    size_t    vsz  = (size_t) dev->vram_size * 2;
+    size_t    sz   = (vsz + 16384 + 16383) & ~(size_t) 16383;
+    const int lane = rage128_gfx3d_active(dev);
 
     if (r128_aligned_alloc((void **) &nv, 16384, sz))
         return "vram realign failed";
-    /* the gfx3d lane draws into svga.vram: it finishes what it holds in
-       the old block and starts again on the new one */
+    /* the gfx3d lane draws into svga.vram: if it is on, it finishes what
+       it holds in the old block and starts again on the new one */
     rage128_gfx3d_close(dev);
     memcpy(nv, dev->svga.vram, dev->vram_size);
     memset(nv + dev->vram_size, 0, sz - dev->vram_size);
     free(dev->svga.vram);
-    dev->vram_aligned           = nv;
-    dev->svga.vram              = nv;
-    rage128_gfx3d_init(dev);
+    dev->vram_aligned = nv;
+    dev->svga.vram    = nv;
+    if (lane)
+        rage128_gfx3d_init(dev);
     dev->svga.vram_display_mask = (uint32_t) vsz - 1;
     /* changedvram must span the hidden pages the renderer will
        index (+2: the render loop probes two pages ahead); calloc
