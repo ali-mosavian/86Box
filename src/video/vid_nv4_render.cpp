@@ -20,7 +20,9 @@ account_raster_work(const Gfx3D::State& state, unsigned pixels, nv10_raster_work
 {
     const unsigned color = state.color_write_mask ? Gfx3D::BytesPerPixel(state.color_format) : 0;
     const unsigned depth = state.depth_bits == 16 ? 2 : 4;
-    unsigned bytes = color * (1 + state.blend) + depth * (state.depth_test + state.depth_write);
+    const bool depth_read = state.depth_test || state.stencil.enabled;
+    const bool depth_write = state.depth_write || (state.stencil.enabled && state.stencil.write_mask);
+    unsigned bytes = color * (1 + state.blend) + depth * (depth_read + depth_write);
     if (state.textured)
         bytes += Gfx3D::BytesPerPixel(state.texture.format);
     if (state.second_textured)
@@ -56,7 +58,8 @@ struct nv10_raster_batch {
         if (draws.empty()) {
             vram = memory;
             color_writes = mapped_range(surface_range(state, false));
-            depth_writes = state.depth_write ? mapped_range(surface_range(state, true)) : Range{};
+            const bool writes_depth = state.depth_write || (state.stencil.enabled && state.stencil.write_mask);
+            depth_writes = writes_depth ? mapped_range(surface_range(state, true)) : Range{};
         }
         const float top = std::min({first.y, second.y, third.y});
         const float bottom = std::max({first.y, second.y, third.y});
@@ -153,7 +156,7 @@ private:
     static bool parallel_safe(const State& state)
     {
         const Range color = surface_range(state, false);
-        const bool depth_active = state.depth_test || state.depth_write;
+        const bool depth_active = state.depth_test || state.depth_write || state.stencil.enabled;
         const Range depth = surface_range(state, true);
         if (depth_active && color.overlaps(depth))
             return false;
@@ -178,7 +181,8 @@ private:
                first.color_offset == state.color_offset && first.color_pitch == state.color_pitch &&
                first.color_format == state.color_format && first.depth_offset == state.depth_offset &&
                first.depth_pitch == state.depth_pitch && first.depth_bits == state.depth_bits &&
-               first.depth_shift == state.depth_shift &&
+               first.depth_shift == state.depth_shift && first.stencil.enabled == state.stencil.enabled &&
+               first.stencil.write_mask == state.stencil.write_mask &&
                first.depth_test == state.depth_test && first.depth_write == state.depth_write &&
                first.clip_left == state.clip_left && first.clip_right == state.clip_right &&
                first.clip_top == state.clip_top && first.clip_bottom == state.clip_bottom;
@@ -378,6 +382,22 @@ Compare
 compare(unsigned value)
 {
     return value >= 1 && value <= 8 ? static_cast<Compare>(value - 1) : Compare::Always;
+}
+
+Gfx3D::StencilOp
+stencil_op(uint32_t value)
+{
+    using Gfx3D::StencilOp;
+    switch (value) {
+        case 0:      return StencilOp::Zero;
+        case 0x150a: return StencilOp::Invert;
+        case 0x1e01: return StencilOp::Replace;
+        case 0x1e02: return StencilOp::Increment;
+        case 0x1e03: return StencilOp::Decrement;
+        case 0x8507: return StencilOp::IncrementWrap;
+        case 0x8508: return StencilOp::DecrementWrap;
+        default:     return StencilOp::Keep;
+    }
 }
 
 BlendFactor
@@ -992,6 +1012,16 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.depth_func = compare((state->depth_func & 7) + 1);
     draw.depth_bits = state->depth_bits;
     draw.depth_shift = draw.depth_bits == 24 ? 8 : 0;
+    if (draw.depth_bits == 24 && (state->raster_enables & NV10_CELSIUS_STENCIL_ENABLE)) {
+        draw.stencil.enabled = true;
+        draw.stencil.write_mask = state->stencil[0];
+        draw.stencil.func = compare((state->stencil[1] & 7) + 1);
+        draw.stencil.ref = state->stencil[2];
+        draw.stencil.read_mask = state->stencil[3];
+        draw.stencil.fail = stencil_op(state->stencil[4]);
+        draw.stencil.depth_fail = stencil_op(state->stencil[5]);
+        draw.stencil.pass = stencil_op(state->stencil[6]);
+    }
     draw.alpha_test = state->alpha_enable;
     draw.alpha_func = compare((state->alpha_func & 7) + 1);
     draw.alpha_ref = state->alpha_ref;

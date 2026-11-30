@@ -48,6 +48,8 @@ typedef struct {
     uint32_t offset, format, enable, pitch, border, size, filter, palette;
 } nv10_celsius_texture_t;
 
+enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5 };
+
 typedef struct {
     uint32_t projection[16], viewport_translate[4], tl_mode;
     uint32_t inverse_modelview[2][16], modelview[2][16];

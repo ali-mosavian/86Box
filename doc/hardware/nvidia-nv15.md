@@ -27,6 +27,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--cache-pull-engine` | CACHE1 software trap, replacement method, and GET rewind after DMA refill |
 | `--scanout-hsync` | Celsius PCRTC scanout selects the page at the programmed start address |
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
+| `--celsius-stencil` | The stencil mask and operations are checked for stencil failure, depth failure and a fragment that passes both tests. |
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
 | `--nv15-flip-index` | Class `96h` waits for the display index, wraps its flip indices, and preserves them across render-target setup |
 | `--nv15-blit` | Class `9Fh` binds a clip and surface and blits a clipped row |
@@ -45,7 +46,7 @@ combiner stages and final combiner with up to two textures. The host
 shader shares its combiner implementation with the C++ OpenGL backend.
 The bridge snapshots system-memory texture pages at draw time. The
 backend refreshes cached texels when those snapshots change. Draws with
-unsupported state use the reference rasterizer. Confirm the backend used for a draw before recording
+unsupported state, including stencil operations, use the reference rasterizer. Confirm the backend used for a draw before recording
 accelerated benchmark results.
 
 ## Driver traces

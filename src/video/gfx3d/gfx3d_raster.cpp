@@ -359,6 +359,21 @@ struct TextureCombiner
     }
 };
 
+static uint8_t ApplyStencil(StencilOp op, uint8_t previous, uint8_t ref)
+{
+    switch(op)
+    {
+    case StencilOp::Zero:          return 0;
+    case StencilOp::Replace:       return ref;
+    case StencilOp::Increment:     return std::min(previous + 1, 255);
+    case StencilOp::Decrement:     return std::max(previous - 1, 0);
+    case StencilOp::Invert:        return ~previous;
+    case StencilOp::IncrementWrap: return previous + 1;
+    case StencilOp::DecrementWrap: return previous - 1;
+    default:                       return previous;
+    }
+}
+
 void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner& combiner, int y, int x0, int x1,
                        const Attributes& start, const Attributes& dx, const Attributes& dy)
 {
@@ -382,12 +397,11 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
         const uint32_t zaddr = st.depth_offset + (uint32_t)y * st.depth_pitch + (uint32_t)x * zbytes;
         const float    zc    = std::min(std::max(p.z, 0.0f), 1.0f);
         const uint32_t z     = (uint32_t)((double)zc * zmax);
-        if(st.depth_test)
-        {
-            const uint32_t zold = (ReadMem(mem, zaddr, zbytes) >> st.depth_shift) & zmax;
-            if(!CompareValues(st.depth_func, z, zold))
-                continue;
-        }
+        const bool read_depth = st.depth_test || st.stencil.enabled;
+        const uint32_t packed_depth = read_depth ? ReadMem(mem, zaddr, zbytes) : 0;
+        const bool depth_pass = !st.depth_test || CompareValues(st.depth_func, z, (packed_depth >> st.depth_shift) & zmax);
+        if(!depth_pass && !st.stencil.enabled)
+            continue;
 
         const Attributes& c     = st.gouraud ? p : start;
         uint32_t          color = ((uint32_t)Clamp255(c.a) << 24u) | ((uint32_t)Clamp255(c.r) << 16u) |
@@ -429,6 +443,19 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
 
         if(st.alpha_test && !CompareValues(st.alpha_func, color >> 24u, st.alpha_ref))
             continue;
+
+        if(st.stencil.enabled)
+        {
+            const Stencil& stencil = st.stencil;
+            const uint8_t previous = packed_depth;
+            const bool stencil_pass = CompareValues(stencil.func, stencil.ref & stencil.read_mask,
+                                                    previous & stencil.read_mask);
+            const StencilOp op = !stencil_pass ? stencil.fail : (depth_pass ? stencil.pass : stencil.depth_fail);
+            if(stencil.write_mask && op != StencilOp::Keep)
+                WriteMem(mem, zaddr, zbytes, ApplyStencil(op, previous, stencil.ref), stencil.write_mask);
+            if(!stencil_pass || !depth_pass)
+                continue;
+        }
 
         switch(st.source_color)
         {

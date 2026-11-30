@@ -3348,8 +3348,10 @@ graphics_stage:
     checkpoint '}'
 %elifdef TEST_CELSIUS_XF_SYNC
     checkpoint '|'
+%elifdef TEST_CELSIUS_STENCIL
+    checkpoint '"', '2'
 %elifdef TEST_CELSIUS_DEPTH24
-    checkpoint '"', 'W'
+    checkpoint '"', 'Q'
 %elifdef TEST_CELSIUS_DEPTH16
     checkpoint ';'
 %elifdef TEST_CELSIUS_DEPTH_DISABLED
@@ -4378,6 +4380,19 @@ graphics_stage:
     mov dword [fs:esi+0x824354], 0x201
     mov dword [fs:esi+0x82435c], 1
     mov dword [fs:esi+0x8246f0], 0x4afffffe
+%ifdef TEST_CELSIUS_STENCIL
+    mov dword [fs:edi+0x230c], 0x7000005d
+    mov dword [fs:edi+0x2388], 0x9000007c
+    mov dword [fs:edi+0x21c8], 0x55555555
+    mov dword [fs:esi+0x82432c], 1
+    mov dword [fs:esi+0x824360], 0xf0
+    mov dword [fs:esi+0x824364], 0x202
+    mov dword [fs:esi+0x824368], 0x4d
+    mov dword [fs:esi+0x82436c], 0x0f
+    mov dword [fs:esi+0x824370], 0
+    mov dword [fs:esi+0x824374], 0x150a
+    mov dword [fs:esi+0x824378], 0x1e01
+%endif
 %elifdef TEST_CELSIUS_DEPTH_DISABLED
     mov dword [fs:edi+0x2284], 0xa5a5a5a5
     mov word [fs:edi+0x2504], 0x5555
@@ -4766,9 +4781,19 @@ graphics_stage:
     jne fail
 %ifdef TEST_CELSIUS_XRGB_TARGET
 %ifdef TEST_CELSIUS_DEPTH24
+%ifdef TEST_CELSIUS_STENCIL
+    cmp dword [fs:edi+0x2308], 0x7fffff4d
+    jne fail
+    cmp dword [fs:edi+0x230c], 0x700000ad
+    jne fail
+    cmp dword [fs:edi+0x2388], 0x9000000c
+    jne fail
+    cmp dword [fs:edi+0x21c8], 0x55555555
+%else
     cmp dword [fs:edi+0x2308], 0x7fffff7d
     jne fail
     cmp dword [fs:edi+0x230c], 0x700000a5
+%endif
     jne fail
     cmp dword [fs:edi+0x218c], 0x55555555
     jne fail
