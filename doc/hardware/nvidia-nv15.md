@@ -515,7 +515,10 @@ A stock 1024×768×16 triple-buffer run also returns to the desktop
 after the PGRAPH context, staged DMA, and upload-alignment fixes.
 The alignment retest logged no Vulkan validation error or PGRAPH
 rejection before the exit. The same exit reproduces with title
-screens disabled on the later texture-state restore build. Single
+screens disabled on the later texture-state restore build and
+with the stock title settings after register-combiner restoration.
+The latter run used the October 2006 DirectX libraries at
+1024×768×16 with triple buffering and hardware T&L. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
