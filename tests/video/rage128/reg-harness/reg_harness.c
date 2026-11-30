@@ -125,6 +125,33 @@ gfx3d_drew(rage128_t *dev, uint64_t before)
     return rage128_harness_gfx3d_triangles(dev) - before;
 }
 
+/* A mark from which raster_drew tells whether the raster lanes drew any
+   of the primitives submitted since: COMPOSITE_SHADOW_ID counts each one
+   submitted, on any lane, and the gfx3d lane counts those it drew. The
+   raster lanes' compiled rows are checked only on draws they make. */
+typedef struct lane_mark_t {
+    uint32_t submitted;
+    uint64_t gfx3d;
+} lane_mark_t;
+
+static lane_mark_t
+lane_mark(rage128_t *dev)
+{
+    lane_mark_t m;
+
+    m.submitted = dev->t3d.composite_shadow_id & RAGE128_SHADOW_ID_MASK;
+    m.gfx3d     = rage128_harness_gfx3d_triangles(dev);
+    return m;
+}
+
+static int
+raster_drew(rage128_t *dev, lane_mark_t m)
+{
+    uint32_t submitted = ((dev->t3d.composite_shadow_id & RAGE128_SHADOW_ID_MASK) - m.submitted) & RAGE128_SHADOW_ID_MASK;
+
+    return submitted > gfx3d_drew(dev, m.gfx3d);
+}
+
 static uint32_t
 rd(rage128_t *dev, uint32_t off)
 {
@@ -8663,8 +8690,9 @@ tl_draw_tex(rage128_t *dev)
 static void
 vectors_tiled_3d(rage128_t *dev)
 {
-    uint64_t lane0 = rage128_harness_gfx3d_triangles(dev); /* the legs' lane */
-    uint32_t z25;
+    uint64_t    lane0 = rage128_harness_gfx3d_triangles(dev); /* the legs' lane */
+    lane_mark_t mark  = lane_mark(dev);
+    uint32_t    z25;
 
     flush_sync(dev);
 
@@ -8837,9 +8865,7 @@ vectors_tiled_3d(rage128_t *dev)
         uint64_t vr, vt, vs, vm;
 
         rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
-        if (gfx3d_drew(dev, lane0))
-            printf("SKIP gpu: verify compared tiled rows (the gfx3d lane drew the tiled targets)\n");
-        else
+        if (raster_drew(dev, mark))
             check_true("gpu: verify compared tiled rows", vt > 0);
         check_true("gpu: verify rows all match", vm == 0);
     }
@@ -9550,6 +9576,7 @@ vectors_offset_reserved_bits(rage128_t *dev)
     static const float s_run[3] = { 0.9f, 0.1f, 0.9f };
     static rage128_raster_state_t rs;
     uint32_t                      want8, want32, want56;
+    uint64_t                      lane0;
 
     flush_sync(dev);
     /* the cylindrical-wrap context again: texture at CW_TEX, linear, 64x64, COMB copy */
@@ -9589,11 +9616,13 @@ vectors_offset_reserved_bits(rage128_t *dev)
     wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000010);
     wr(dev, RAGE128_Z_OFFSET_C, TEX_RESERVED_RSV | TEX_RESERVED_Z);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000013);
+    lane0 = rage128_harness_gfx3d_triangles(dev);
     cw_draw(dev, s_run, mid, mid, mid, 1.0f, 0);
     check_true("3d: Z_OFFSET reserved bits [29:26]: the draw passes the Z test",
                CW_PX(8, 2) == want8 && CW_PX(32, 2) == want32);
     check32("3d: Z_OFFSET reserved bits [29:26]: Z lands at the 25:0 address",
-            *(uint16_t *) &dev->svga.vram[TEX_RESERVED_Z + (2 * 64 + 8) * 2], 0x4000);
+            *(uint16_t *) &dev->svga.vram[TEX_RESERVED_Z + (2 * 64 + 8) * 2],
+            gfx3d_drew(dev, lane0) ? 0x3fff : 0x4000); /* 0.25 * 65535, truncated or rounded */
 
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_Z_OFFSET_C, 0x00000000);
@@ -31932,8 +31961,12 @@ run_x64legs(void)
 {
     rage128_t *dev;
 
+    /* the raster lanes' own texel addressing and coordinate conversion,
+       which the gfx3d lane would take these textured draws from */
     harness_cfg_memory_mb = 32;
+    setenv("R128_GFX3D", "0", 1);
     dev = rage128_init(&ati_rage128_pro_device);
+    unsetenv("R128_GFX3D");
     vectors_x64legs(dev);
     vectors_bilinear_weight(dev);
     vectors_tex_neighbors(dev);
@@ -31986,8 +32019,10 @@ border_decoded(uint32_t raw)
                            (int) ((raw >> 8) & 255), (int) (raw & 255));
 }
 
+/* A blend of a towards b by weight/256: rounded by the raster lanes,
+   truncated by the gfx3d lane (round 0). */
 static uint32_t
-border_mix(uint32_t a, uint32_t b, uint32_t weight)
+border_mix(uint32_t a, uint32_t b, uint32_t weight, int round)
 {
     uint32_t out = 0;
 
@@ -31995,7 +32030,7 @@ border_mix(uint32_t a, uint32_t b, uint32_t weight)
         uint32_t ca = (a >> shift) & 255;
         uint32_t cb = (b >> shift) & 255;
 
-        out |= ((ca * (256 - weight) + cb * weight + 128) >> 8) << shift;
+        out |= ((ca * (256 - weight) + cb * weight + (round ? 128 : 0)) >> 8) << shift;
     }
     return out;
 }
@@ -32044,6 +32079,7 @@ vectors_yuv_border(rage128_t *dev)
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
     int gv, jv = rage128_jit_verify_mode(dev);
     uint32_t draws = 0;
+    lane_mark_t all = lane_mark(dev);
     char what[128];
 
     x64l_context(dev);
@@ -32059,6 +32095,7 @@ vectors_yuv_border(rage128_t *dev)
 
         for (int st = 0; st < 2; st++) {
             int pass0 = g_pass, fail0 = g_fail;
+            lane_mark_t mark = lane_mark(dev);
             uint32_t white = 0, derived = 0, edge = 0, alpha = 0, chroma = 0;
             uint64_t rows0, rows1, bad0, bad1;
             uint64_t seg0 = 0, seg1 = 0, segbad0 = 0, segbad1 = 0;
@@ -32101,6 +32138,8 @@ vectors_yuv_border(rage128_t *dev)
                             ? (0xff000000u | (0xf800u << 8) | (0x7e0u << 5) | (0x1fu << 3))
                             : ((dt == 11 || dt == 12) ? want | 0xff000000u : want);
                         uint32_t got, half;
+                        uint64_t lane0;
+                        int      round;
 
                         snprintf(what, sizeof(what), "YUV border dt=%u st=%d %s %s color=%u",
                                  dt, st, axes[mode], filters[filter], color);
@@ -32129,10 +32168,12 @@ vectors_yuv_border(rage128_t *dev)
                         if (!filter)
                             continue;
                         border_fill(dev, dt, black_raw);
-                        half = bs && bt ? border_mix(want, border_mix(want, black, 128), 128)
-                                        : border_mix(want, black, 128);
-                        got = border_draw(dev, st, bs ? 0.0f : 0.375f,
-                                          bt ? 0.0f : 0.375f, grad, &h);
+                        lane0 = rage128_harness_gfx3d_triangles(dev);
+                        got   = border_draw(dev, st, bs ? 0.0f : 0.375f,
+                                            bt ? 0.0f : 0.375f, grad, &h);
+                        round = !gfx3d_drew(dev, lane0);
+                        half  = bs && bt ? border_mix(want, border_mix(want, black, 128, round), 128, round)
+                                         : border_mix(want, black, 128, round);
                         draws++;
                         check32(what, got, half);
                         if (mode == 0 && color == 0) edge = got;
@@ -32140,12 +32181,15 @@ vectors_yuv_border(rage128_t *dev)
                             /* At 3/16, the 4x4 map is in range and the
                                2x2 map has a 1/8 border contribution.
                                A half-level LOD blends both maps. */
-                            uint32_t lower = border_mix(want, black, 224);
+                            uint32_t lower;
 
-                            got = border_draw(dev, st, bs ? 0.1875f : 0.375f,
-                                              bt ? 0.1875f : 0.375f, grad, &h);
+                            lane0 = rage128_harness_gfx3d_triangles(dev);
+                            got   = border_draw(dev, st, bs ? 0.1875f : 0.375f,
+                                                bt ? 0.1875f : 0.375f, grad, &h);
+                            round = !gfx3d_drew(dev, lane0);
+                            lower = border_mix(want, black, 224, round);
                             draws++;
-                            check32(what, got, border_mix(black, lower, 128));
+                            check32(what, got, border_mix(black, lower, 128, round));
                         }
                     }
                 }
@@ -32154,7 +32198,8 @@ vectors_yuv_border(rage128_t *dev)
             if (jv) {
                 printf("YUV-border JIT dt=%u st=%d: rows=%llu mismatch_rows=%llu\n", dt, st,
                        (unsigned long long) (rows1 - rows0), (unsigned long long) (bad1 - bad0));
-                check_true("border format/stage reaches JIT verification", rows1 > rows0);
+                if (raster_drew(dev, mark))
+                    check_true("border format/stage reaches JIT verification", rows1 > rows0);
                 check_true("border format/stage JIT matches interpreter", bad1 == bad0);
             }
             if (group_gpu && harness_gpu_verify_stats(dev, &seg1, &segbad1)) {
@@ -32172,7 +32217,8 @@ vectors_yuv_border(rage128_t *dev)
     if (jv) {
         printf("YUV-border JIT: draws=%u rows=%llu mismatch_rows=%llu\n", draws,
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        check_true("YUV border draws reach JIT verification", jr1 > jr0);
+        if (raster_drew(dev, all))
+            check_true("YUV border draws reach JIT verification", jr1 > jr0);
         check_true("YUV border JIT rows match interpreter", jm1 == jm0);
     }
     if (gv && harness_gpu_verify_stats(dev, &gs1, &gb1)) {
@@ -32282,6 +32328,7 @@ vectors_texture_alpha(rage128_t *dev)
 
         for (int st = 0; st < 2; st++) {
             int pass0 = g_pass, fail0 = g_fail;
+            lane_mark_t mark = lane_mark(dev);
             uint32_t copies[2][2] = {{0}}, tests[2] = {0}, blends[2] = {0};
             uint64_t rows0, rows1, bad0, bad1;
             uint64_t seg0 = 0, seg1 = 0, segbad0 = 0, segbad1 = 0;
@@ -32338,7 +32385,8 @@ vectors_texture_alpha(rage128_t *dev)
                 printf("texture-alpha JIT dt=%u s3tc=%u st=%d: rows=%llu mismatch_rows=%llu\n",
                        dt, s3tc, st, (unsigned long long) (rows1 - rows0),
                        (unsigned long long) (bad1 - bad0));
-                check_true("texture-alpha format/stage reaches compiled rows", rows1 > rows0);
+                if (raster_drew(dev, mark))
+                    check_true("texture-alpha format/stage reaches compiled rows", rows1 > rows0);
                 check_true("texture-alpha format/stage JIT matches", bad1 == bad0);
             }
             if (gg && harness_gpu_verify_stats(dev, &seg1, &segbad1)) {
@@ -32431,7 +32479,7 @@ vectors_dither_init(rage128_t *dev)
     };
     uint64_t jr0, jr1, jt, js, jm0, jm1;
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
-    uint64_t lane0 = rage128_harness_gfx3d_triangles(dev);
+    lane_mark_t mark = lane_mark(dev);
     int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
@@ -32478,7 +32526,7 @@ vectors_dither_init(rage128_t *dev)
     if (jv) {
         printf("dither-init JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        if (gfx3d_drew(dev, lane0) < sizeof(legs) / sizeof(legs[0]))
+        if (raster_drew(dev, mark))
             check_true("dither-init legs reach compiled rows", jr1 > jr0);
         check_true("dither-init JIT matches", jm1 == jm0);
     }
@@ -32806,8 +32854,7 @@ vectors_dst_1555_4444(rage128_t *dev)
     };
     uint64_t jr0, jr1, jt, js, jm0, jm1;
     uint64_t gs0 = 0, gs1 = 0, gb0 = 0, gb1 = 0;
-    uint64_t lane0  = rage128_harness_gfx3d_triangles(dev);
-    unsigned raster = 0; /* legs the raster lanes drew */
+    lane_mark_t mark = lane_mark(dev);
     int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
@@ -32824,7 +32871,6 @@ vectors_dst_1555_4444(rage128_t *dev)
         wr(dev, RAGE128_PLANE_3D_MASK_C, legs[l].pmask);
         dfmt_draw(dev, legs[l].tex, legs[l].argb);
         lane = gfx3d_drew(dev, leg0) != 0;
-        raster += !lane;
         for (int k = 0; k < 2; k++) {
             uint32_t want = dfmt_cell(legs[l].dt, legs[l].argb, legs[l].dith ? bay[k] : 0, !lane);
 
@@ -32837,8 +32883,6 @@ vectors_dst_1555_4444(rage128_t *dev)
     }
     check_true("dst-1555-4444: threshold 10 moves the dithered 1555 cell",
                dfmt_cell(3, 0x87878787u, 10, 1) != dfmt_cell(3, 0x87878787u, 0, 1));
-    printf("dst-1555-4444: legs drawn by the gfx3d lane=%llu, by the raster lanes=%u\n",
-           (unsigned long long) gfx3d_drew(dev, lane0), raster);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
@@ -32847,7 +32891,7 @@ vectors_dst_1555_4444(rage128_t *dev)
     if (jv) {
         printf("dst-1555-4444 JIT: rows=%llu mismatch_rows=%llu\n",
                (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        if (raster)
+        if (raster_drew(dev, mark))
             check_true("dst-1555-4444 legs reach compiled rows", jr1 > jr0);
         check_true("dst-1555-4444 JIT matches", jm1 == jm0);
     }
@@ -35062,6 +35106,7 @@ run_gpu_cap_wake(void)
 #define GL_TEX_CNTL  0x00000727u /* type-0 headers: TEX_CNTL_C */
 #define GL_MISC      0x00000728u /* MISC_3D_STATE_CNTL_REG */
 #define GL_UNCLAMPED 0x00011000u /* ALPHA_COMB_FCN 1, SRC ONE, DST ZERO */
+#define GL_TEX       0x00380000u /* a texture */
 
 /* One triangle, on the gfx3d lane or on the raster lanes, with Z off. */
 static int
@@ -35072,6 +35117,29 @@ gl_add_tri(uint32_t *ring, int n, int gfx3d, uint32_t argb)
     ring[n++] = GL_MISC;
     ring[n++] = gfx3d ? 0 : GL_UNCLAMPED;
     return ring_add_tri(ring, n, argb);
+}
+
+/* ring_add_tri's triangle submitted to the raster as a packet walk does,
+   with texture coordinates 0 to 1 along its legs, and drawn. */
+static void
+gl_tri(rage128_t *dev, uint32_t argb)
+{
+    static rage128_raster_state_t rs;
+    r3d_vtx_t                     v[3];
+
+    memset(v, 0, sizeof(v));
+    for (int k = 0; k < 3; k++) {
+        v[k].z       = 0.25f;
+        v[k].rhw     = 1.0f;
+        v[k].diffuse = argb;
+    }
+    v[1].x = 16.0f;
+    v[1].s = 1.0f;
+    v[2].y = 16.0f;
+    v[2].t = 1.0f;
+    rage128_raster_state_capture(dev, &rs);
+    rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+    flush_sync(dev);
 }
 
 /* Run n ring dwords from the start of the ring and drain the engine. */
@@ -35223,6 +35291,54 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
                 (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
     }
 
+    /* L6 -- the auxiliary scissors, bounds inclusive: AUX1 adds x 0..7,
+       AUX2 cuts x 2..3 out of it */
+    prep_surfaces(dev);
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+    wr(dev, RAGE128_AUX1_SC_LEFT, 0);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 4, 7);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 8, 0);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 12, 15);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 16, 2);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 20, 3);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 24, 0);
+    wr(dev, RAGE128_AUX1_SC_LEFT + 28, 15);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0x0000000d); /* AUX1 additive, AUX2 subtractive */
+    tris = rage128_harness_gfx3d_triangles(dev);
+    gl_tri(dev, GL_GREEN);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): aux scissors keep x 0, 1 and 4-7 of row 2", threads);
+    check_true(name, (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 1) * 4] == GL_GREEN)
+                         && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 2) * 4]
+                         && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 3) * 4]
+                         && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 4) * 4] == GL_GREEN)
+                         && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 7) * 4] == GL_GREEN)
+                         && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 8) * 4]);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the aux-scissored draw", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+
+    /* L7 -- an 8x8 RGB565 texture in VRAM modulating a white triangle, the
+       combine Quake III draws with: pixel (2, 2) samples texel (1, 1) */
+    prep_surfaces(dev);
+    for (int i = 0; i < 64; i++)
+        *(uint16_t *) &dev->svga.vram[GL_TEX + i * 2] = (i == 9) ? 0xf81f : 0x07e0;
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);          /* 8x8, one level, in slot 0 */
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (1u << 7)); /* RGB565, mipmaps off, nearest */
+    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);   /* modulate color and alpha */
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+    tris = rage128_harness_gfx3d_triangles(dev);
+    gl_tri(dev, 0xffffffffu);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): a modulated texel", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0xfff800f8u);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the textured draw", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
@@ -35234,6 +35350,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
 #undef GL_TEX_CNTL
 #undef GL_MISC
 #undef GL_UNCLAMPED
+#undef GL_TEX
 
 /* Serial and with two render threads, where the lane batches. */
 static void
