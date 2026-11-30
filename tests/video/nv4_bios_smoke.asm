@@ -4335,6 +4335,11 @@ graphics_stage:
     mov dword [fs:edi+0x2184], 0x55555555
     mov dword [fs:edi+0x2188], 0x55555555
     mov word [fs:edi+0x2204], 0x5555
+%ifdef TEST_CELSIUS_POINTS
+    mov word [fs:edi+0x2142], 0x5555
+    mov word [fs:edi+0x21c6], 0x5555
+    mov dword [fs:esi+0x8243ec], 24
+%endif
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov word [fs:edi+0x2206], 0x5555
     mov dword [fs:esi+0x824380], 0x108
@@ -4751,9 +4756,17 @@ graphics_stage:
     mov dword [fs:esi+0x8257fc], 4
 %elifdef TEST_CELSIUS_LINE_LOOP
     mov dword [fs:esi+0x8257fc], 3
+%elifdef TEST_CELSIUS_POINTS
+    mov dword [fs:esi+0x824dfc], 1
 %else
     mov dword [fs:esi+0x824dfc], 5
 %endif
+%ifdef TEST_CELSIUS_POINTS
+    ; The transform places one sized point at the centre of pixel (2, 2).
+    mov dword [fs:esi+0x824c00], 0x3e800000
+    mov dword [fs:esi+0x824c04], 0x3e800000
+    mov dword [fs:esi+0x824c08], 0
+%else
     mov dword [fs:esi+0x824c00], 0
     mov dword [fs:esi+0x824c04], 0
     mov dword [fs:esi+0x824c08], 0
@@ -4770,6 +4783,7 @@ graphics_stage:
     mov dword [fs:esi+0x824c08], 0xc0000000
 %else
     mov dword [fs:esi+0x824c08], 0
+%endif
 %endif
 %ifdef TEST_CELSIUS_LINE_STRIP
     mov dword [fs:esi+0x8257fc], 0
@@ -4845,6 +4859,17 @@ graphics_stage:
     cmp word [fs:edi+0x2504], CELSIUS_COLOR
     jne fail
     cmp dword [fs:edi+0x2284], 0xa5a5a5a5
+    jne fail
+%elifdef TEST_CELSIUS_POINTS
+    cmp word [fs:edi+0x2142], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2184], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x21c6], CELSIUS_COLOR
+    jne fail
+    cmp word [fs:edi+0x2188], 0x5555
+    jne fail
+    cmp word [fs:edi+0x2204], 0x5555
     jne fail
 %else
     cmp word [fs:edi+0x2184], CELSIUS_COLOR

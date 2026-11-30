@@ -156,6 +156,7 @@ typedef struct {
 } nv4_stretched_image_t;
 
 enum {
+    NV10_PRIMITIVE_POINTS = 1,
     NV10_PRIMITIVE_LINES = 2,
     NV10_PRIMITIVE_LINE_LOOP = 3,
     NV10_PRIMITIVE_LINE_STRIP = 4,
@@ -168,7 +169,7 @@ typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
     int32_t target_clip[4];
-    uint32_t config, point_size, raster_control, transform_latch, eye_position[4];
+    uint32_t config, raster_control, transform_latch, eye_position[4];
     uint32_t light_position_staging[3];
     uint32_t vertex_offset[8], vertex_format[8];
     nv10_celsius_raster_t raster;
@@ -2754,6 +2755,10 @@ nv10_graph_submit_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 {
     if (!celsius->primitive)
         return 1;
+    if (celsius->primitive == NV10_PRIMITIVE_POINTS) {
+        celsius->assembly[0] = *vertex;
+        return nv10_graph_draw_primitive(d, subchannel, celsius, 1);
+    }
     if (celsius->primitive == NV10_PRIMITIVE_LINE_LOOP) {
         if (!celsius->vertex_count) {
             /* Keep the first vertex for the edge emitted by END. */
@@ -3345,7 +3350,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x3ec:
             if (celsius->primitive || data >= 0x200)
                 return 0;
-            celsius->point_size = data;
+            raster->point_size = data;
             return 1;
         case 0x3f0:
             if (data >= 4 || celsius->primitive)
@@ -3374,7 +3379,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         case 0x10fc:
         case 0x13fc:
         case 0x17fc:
-            if (data && (data < NV10_PRIMITIVE_LINES || data > NV10_PRIMITIVE_TRIANGLE_FAN))
+            if (data > NV10_PRIMITIVE_TRIANGLE_FAN)
                 return 0;
             if (!data && celsius->primitive == NV10_PRIMITIVE_LINE_LOOP && celsius->vertex_count == 2) {
                 celsius->assembly[1] = celsius->assembly[2];

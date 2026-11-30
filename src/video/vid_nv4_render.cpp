@@ -988,17 +988,17 @@ nv10_raster_gpu_destroy(nv10_raster_gpu_t *gpu)
 namespace
 {
 unsigned
-draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t& state,
+draw_celsius_triangle(const Memory& memory, const State& draw, const nv10_celsius_raster_t* state,
                       const Vertex& first, const Vertex& second, const Vertex& third, nv10_raster_batch_t *batch,
                       nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
 {
     if (!celsius_vertex_is_finite(first) || !celsius_vertex_is_finite(second) || !celsius_vertex_is_finite(third))
         return 0;
-    if (state.cull_enable) {
+    if (state && state->cull_enable) {
         const float area = (second.x - first.x) * (third.y - first.y) -
                            (second.y - first.y) * (third.x - first.x);
-        const bool front = (area < 0) == (state.front_face == 0x0901);
-        if (state.cull_face == 0x0408 || (front ? state.cull_face == 0x0404 : state.cull_face == 0x0405))
+        const bool front = (area < 0) == (state->front_face == 0x0901);
+        if (state->cull_face == 0x0408 || (front ? state->cull_face == 0x0404 : state->cull_face == 0x0405))
             return 0;
     }
     if (gpu) {
@@ -1185,6 +1185,18 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         return out;
     };
     const Memory memory {vram, size, tiled_blocks, NV10_TILE_BLOCK_SHIFT};
+    if (count == 1) {
+        const Vertex point = window_vertex(input[0]);
+        const float half = std::max(1.0f, state->point_size / 8.0f) * 0.5f;
+        const Vertex top_left {point.x - half, point.y - half, point.attr};
+        const Vertex top_right {point.x + half, point.y - half, point.attr};
+        const Vertex bottom_left {point.x - half, point.y + half, point.attr};
+        const Vertex bottom_right {point.x + half, point.y + half, point.attr};
+        const unsigned pixels = draw_celsius_triangle(memory, draw, nullptr, top_left, top_right, bottom_left,
+                                                      batch, gpu, work);
+        return pixels + draw_celsius_triangle(memory, draw, nullptr, top_right, bottom_right, bottom_left,
+                                             batch, gpu, work);
+    }
     const CelsiusClip clip {{
         viewport[0] + 2048.0f - draw.clip_left, viewport[0] + 2048.0f - draw.clip_right,
         viewport[1] + 2048.0f - draw.clip_top, viewport[1] + 2048.0f - draw.clip_bottom,
@@ -1205,7 +1217,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
         return pixels;
     }
     if (visible == 3) {
-        return draw_celsius_triangle(memory, draw, *state, window_vertex(input[0]),
+        return draw_celsius_triangle(memory, draw, state, window_vertex(input[0]),
                                      window_vertex(input[1]), window_vertex(input[2]), batch, gpu, work);
     }
     CelsiusVertex clipped[7];
@@ -1217,7 +1229,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     unsigned pixels = 0;
     for (unsigned i = 2; i < clipped_count; i++) {
         const Vertex current = window_vertex(clipped[i]);
-        pixels += draw_celsius_triangle(memory, draw, *state, root, previous, current, batch, gpu, work);
+        pixels += draw_celsius_triangle(memory, draw, state, root, previous, current, batch, gpu, work);
         previous = current;
     }
     return pixels;

@@ -279,6 +279,7 @@ def main():
     probes.add_argument("--celsius-raster-control", action="store_true", help="Run NV10 idle raster control setup")
     probes.add_argument("--celsius-transform-sync", action="store_true", help="Run NV10 transform pipeline synchronization")
     probes.add_argument("--celsius-point-size", action="store_true", help="Run NV10 point-size setup before drawing")
+    probes.add_argument("--celsius-points", action="store_true", help="Draw a sized Celsius point")
     probes.add_argument("--celsius-validate", action="store_true", help="Run the NV10 vertex setup and idle validation sequence")
     probes.add_argument("--celsius-combiner", action="store_true", help="Run an NV10 textured triangle through its combiner")
     probes.add_argument("--celsius-xrgb1555-texture", action="store_true", help="Draw a triangle textured with opaque X1R5G5B5")
@@ -406,7 +407,7 @@ def main():
         args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
         args.celsius_depth16, args.celsius_depth24, args.celsius_stencil, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_line_loop,
-        args.celsius_fog, args.celsius_passthrough_depth,
+        args.celsius_fog, args.celsius_points, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
     nv10_class_probe = any((
@@ -660,6 +661,8 @@ def main():
                     defines.append("-DTEST_CELSIUS_LINE_LOOP=1")
                 if args.celsius_fog:
                     defines.append("-DTEST_CELSIUS_FOG=1")
+                if args.celsius_points:
+                    defines.append("-DTEST_CELSIUS_POINTS=1")
                 if args.celsius_combiner or args.celsius_xrgb1555_texture or args.celsius_dma_texture:
                     defines.append("-DTEST_CELSIUS_COMBINER=1")
                 if args.celsius_xrgb1555_texture:
@@ -1090,6 +1093,8 @@ fdd_02_type = none
             print("PASS: Celsius draws the closing edge of a line loop at END")
         elif args.celsius_fog:
             print("PASS: Celsius blends the programmed vertex fog with the triangle color")
+        elif args.celsius_points:
+            print("PASS: Celsius draws a 3-by-3 point and preserves the neighboring pixels")
         elif args.celsius_eye_clip:
             print("PASS: Celsius draws only the visible portion of a projected triangle crossing the eye plane")
         elif args.celsius_xrgb_target:
