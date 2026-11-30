@@ -55,6 +55,16 @@ unsupported state, including stencil operations, use the reference
 rasterizer. Confirm the backend used for a draw before recording
 accelerated benchmark results.
 
+The staging queue aligns upload offsets to the eight-byte texel size
+of the host texture atlas. A regression draws with a fresh RGB565
+target clipped to 95×79 and uploads a texture in the same submission.
+Before aligning the queue, Vulkan validation reported
+`VUID-vkCmdCopyBufferToImage-dstImage-07975` because the preceding
+color upload left the atlas upload on a four-byte boundary. The
+regression checks the rendered pixels against the reference rasterizer
+and passes under the Vulkan validation layer.
+[Vulkan buffer-to-image copy requirements](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdCopyBufferToImage.html)
+
 ## Driver traces
 
 Start the guest with `BOX_VIDEO_TRACE=1 NV4_TRACE=errors` and capture
