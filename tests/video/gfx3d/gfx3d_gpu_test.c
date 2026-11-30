@@ -334,6 +334,56 @@ reset_memory(void)
         palette[i] = 0x01000193u * (uint32_t) i;
 }
 
+/* A 24-bit depth in bits 31:8 of its word, under a byte the draws keep: one pixel's depth passes and is written
+   above the byte, another's fails and leaves the word. */
+static void
+test_depth_above_a_byte(gfx3d_renderer_t *gpu)
+{
+    static const uint8_t above[4] = { 0x7d, 0x00, 0x00, 0x90 };
+    static const uint8_t below[4] = { 0xa5, 0x00, 0x00, 0x70 };
+    gfx3d_state_t        st;
+    gfx3d_vertex_t       a;
+    gfx3d_vertex_t       b;
+    gfx3d_vertex_t       c;
+    uint32_t             pass;
+    uint32_t             fail;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_bits         = 24;
+    st.depth_shift        = 8;
+    st.depth_buffer.pitch = WIDTH * 4;
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_LESS;
+    memset(&a, 0, sizeof(a));
+    a.attr.z = 0.5f;
+    a.attr.g = 255.0f;
+    b        = a;
+    c        = a;
+    b.x      = 10;
+    c.y      = 10;
+    pass     = gfx3d_address(&st.depth_buffer, 1, 1, 4);
+    fail     = gfx3d_address(&st.depth_buffer, 2, 1, 4);
+    memcpy(gpu_vram + pass, above, 4);
+    memcpy(cpu_vram + pass, above, 4);
+    memcpy(gpu_vram + fail, below, 4);
+    memcpy(cpu_vram + fail, below, 4);
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    if ((load(gpu_vram + pass, 4) != 0x7fffff7d) || (load(gpu_vram + fail, 4) != 0x700000a5)
+        || (load(cpu_vram + pass, 4) != 0x7fffff7d) || (load(cpu_vram + fail, 4) != 0x700000a5)) {
+        fprintf(stderr, "depth above a byte: %08x and %08x, software %08x and %08x\n", load(gpu_vram + pass, 4),
+                load(gpu_vram + fail, 4), load(cpu_vram + pass, 4), load(cpu_vram + fail, 4));
+        failures++;
+    }
+    if (gfx3d_renderer_backend(gpu) == GFX3D_BACKEND_SOFTWARE) {
+        fprintf(stderr, "depth above a byte: drawn by software\n");
+        failures++;
+    }
+}
+
 /* Texels in memory of the chip's own without a memory_id to name them are read anew by every draw: one draw takes
    them red, the next blue, with no synchronize or CPU write between. */
 static void
@@ -929,6 +979,7 @@ main(int argc, char **argv)
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
     test_texels_without_identity(gpu);
+    test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);

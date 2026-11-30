@@ -36,9 +36,10 @@
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
- *          same bytes, a stencil, a stipple, a fog table, or a depth not
- *          at the bottom of its word, is refused, and the renderer moves
- *          to software.
+ *          same bytes, a stencil, a stipple or a fog table, is refused,
+ *          and the renderer moves to software. A depth above other bits
+ *          of its word, as 24 bits over a stencil byte, is written back
+ *          into its bits alone.
  *
  *          Approximate: blending is fixed function at 8 bits a channel,
  *          so a wrapped blend clamps and the destination widens as the
@@ -131,6 +132,7 @@ typedef struct surface_t {
     unsigned int   bytes;  /* per pixel */
     gfx3d_format_t format; /* colour */
     unsigned int   bits;   /* depth */
+    unsigned int   shift;  /* depth: its lowest bit in the word */
     rect_t         valid;  /* region the copy holds; empty when video memory holds the only copy */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
@@ -550,7 +552,7 @@ stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, vo
         float          d;
 
         if (s->is_depth) {
-            d = to_depth(p & zmax, unit);
+            d = to_depth((p >> s->shift) & zmax, unit);
             memcpy(out, &d, sizeof(d));
             continue;
         }
@@ -674,7 +676,8 @@ store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t cou
         float d;
 
         memcpy(&d, depth, sizeof(d));
-        gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~zmax) | from_depth(d, scale, zmax));
+        gfx3d_store_le(bytes + i, s->bytes,
+                       (gfx3d_load_le(bytes + i, s->bytes) & ~(zmax << s->shift)) | (from_depth(d, scale, zmax) << s->shift));
     }
 }
 
@@ -784,7 +787,7 @@ static int
 same_target(const surface_t *a, const surface_t *b)
 {
     return (a->is_depth == b->is_depth) && same_buffer(&a->buffer, &b->buffer)
-        && (a->is_depth ? (a->bits == b->bits) : (a->format == b->format));
+        && (a->is_depth ? ((a->bits == b->bits) && (a->shift == b->shift)) : (a->format == b->format));
 }
 
 static surface_t *
@@ -1474,6 +1477,7 @@ depth_target(const gfx3d_state_t *st)
     t.is_depth = 1;
     t.buffer   = st->depth_buffer;
     t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
+    t.shift    = st->depth_shift;
     t.bytes    = (st->depth_bits == 16) ? 2 : 4;
     return t;
 }
@@ -1523,10 +1527,10 @@ begin(gpu_t *v, const gfx3d_state_t *st)
         return PATH_NOTHING;
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
-    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->depth_shift
+    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test
         || st->stipple || st->fog_from_table || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory))
-        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys, split chains or buffers outside video memory,
-                                and depth as the copies' floats hold it */
+        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys, split chains or buffers outside video
+                                memory */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);
