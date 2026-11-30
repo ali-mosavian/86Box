@@ -35,8 +35,9 @@
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
- *          same bytes, a stencil, or a depth not at the bottom of its
- *          word, is refused, and the renderer moves to software.
+ *          same bytes, a stencil, a stipple, a fog table, or a depth not
+ *          at the bottom of its word, is refused, and the renderer moves
+ *          to software.
  *
  *          Approximate: blending is fixed function at 8 bits a channel,
  *          so a wrapped blend clamps and the destination widens as the
@@ -1501,8 +1502,9 @@ begin(gpu_t *v, const gfx3d_state_t *st)
         return PATH_NOTHING;
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
-    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->depth_shift)
-        return PATH_REFUSED; /* no stencil, and depth as the copies' floats hold it */
+    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->depth_shift
+        || st->stipple || st->fog_from_table)
+        return PATH_REFUSED; /* no stencil, stipple or fog table, and depth as the copies' floats hold it */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);

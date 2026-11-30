@@ -331,6 +331,17 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
     gfx3d_write_mem(mem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
 }
 
+/* The fog of fog_table at a depth zc of 0 to 1. */
+static uint32_t
+table_fog(const gfx3d_state_t *st, float zc)
+{
+    const uint32_t q = (uint32_t) ((double) zc * (255.0 * 256.0));
+    const uint32_t i = q >> 8;
+    const uint32_t t = q & 0xff;
+
+    return (st->fog_table[i] * (256 - t) + st->fog_table[(i < 255) ? (i + 1) : 255] * t) >> 8;
+}
+
 static uint32_t
 stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
 {
@@ -389,6 +400,8 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         int                 s_pass  = 1;
         uint32_t            stencil = 0;
 
+        if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
+            continue;
         if (st->depth_test || st->stencil_test)
             cell = gfx3d_read_mem(mem, zaddr, zbytes);
         if (st->depth_test)
@@ -401,7 +414,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
         in.depth     = depth16(p.z);
-        in.fog       = (uint32_t) clamp255(p.fog * 255.0f);
+        in.fog       = st->fog_from_table ? table_fog(st, zc) : (uint32_t) clamp255(p.fog * 255.0f);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
             if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))

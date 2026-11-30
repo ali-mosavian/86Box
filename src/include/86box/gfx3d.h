@@ -390,6 +390,14 @@ typedef struct gfx3d_state_t {
     /* the fog unit applies; that of the texture functions gives the colour at a fog of 1, fog_color at 0 */
     int      fog;
     uint32_t fog_color; /* RGB888 */
+    /* the fog is fog_table's entries at the pixel's depth times 255, between the two entries about it in 256ths
+       rounding down, not the interpolated fog */
+    int     fog_from_table;
+    uint8_t fog_table[256];
+
+    /* a pixel whose bit is clear is dropped before the depth test: row y & 31, bit 31 - (x & 31) */
+    int      stipple;
+    uint32_t stipple_pattern[32];
 
     int                 alpha_test;
     gfx3d_compare_t     alpha_func;

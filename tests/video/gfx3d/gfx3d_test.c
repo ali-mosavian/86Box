@@ -1359,6 +1359,57 @@ test_stencil(void)
     }
 }
 
+/* The stipple drops the pixels whose bits are clear, row y & 31 and bit 31 the leftmost column, before the depth
+   test, so they write no depth; and the fog from the table, at depth 0.25 between entries 63 and 64 three quarters
+   of the way, draws as the interpolated fog of 63 would. */
+static void
+test_stipple_and_table_fog(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(16, 0, 0.25f, 0xff4080c0), vertex(0, 16, 0.25f, 0xff4080c0) };
+    uint8_t              want[PITCH * 4];
+
+    state_rgb565(&st);
+    st.gouraud     = 0;
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_ALWAYS;
+    st.stipple     = 1;
+    for (int r = 0; r < 32; r++)
+        st.stipple_pattern[r] = (r & 1) ? 0x0f0f0f0fu : 0x80000001u; /* even rows: columns 0 and 31 */
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (0 * WIDTH + 0) * 2, 2) != 0); /* row 0, bit 31 */
+    CHECK(gfx3d_load_le(vram + (0 * WIDTH + 1) * 2, 2) == 0);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 4) * 2, 2) != 0); /* row 1: bits 27-24 are columns 4-7 */
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 3) * 2, 2) == 0);
+    CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + (0 * WIDTH + 1) * 2, 2) == 0); /* no depth where dropped */
+    CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + (0 * WIDTH + 0) * 2, 2) != 0);
+
+    /* odd entries 255, even ones 0: at 0.25, (255 * 64 + 0 * 192) >> 8 = 63 */
+    state_rgb565(&st);
+    st.gouraud        = 0;
+    st.fog            = 1;
+    st.fog_color      = 0x204060;
+    st.fog_from_table = 1;
+    for (int i = 0; i < 256; i++)
+        st.fog_table[i] = (i & 1) ? 255 : 0;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(want, vram, sizeof(want));
+    {
+        gfx3d_vertex_t f[3] = { v[0], v[1], v[2] };
+
+        st.fog_from_table = 0;
+        for (int k = 0; k < 3; k++)
+            f[k].attr.fog = 63.0f / 255.0f;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &f[0], &f[1], &f[2], 0.5f);
+        CHECK(!memcmp(vram, want, sizeof(want)));
+        CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) != gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff4080c0)); /* fogged */
+    }
+}
+
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
    difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
    destination widened with zero low bits. */
@@ -2484,6 +2535,7 @@ main(void)
     test_combine_units();
     test_blend_ops();
     test_stencil();
+    test_stipple_and_table_fog();
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
