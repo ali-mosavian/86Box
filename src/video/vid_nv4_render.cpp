@@ -625,10 +625,16 @@ celsius_fog_factor(const nv10_celsius_raster_t& state, const nv10_celsius_vertex
     float distance = float_bits(vertex.fog);
     if (state.fog_source && !(state.tl_mode & 1)) {
         const auto eye = celsius_transform_position(state.modelview[0], position);
-        if (state.fog_source == 1)
+        if (state.fog_source == 1) {
             distance = std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
-        else
-            distance = state.fog_source == 3 ? std::abs(eye[2]) : -eye[2];
+        } else {
+            float projection = 0.0f;
+            for (unsigned component = 0; component < eye.size(); component++)
+                projection += eye[component] * float_bits(state.fog_plane[component]);
+            distance = projection / eye[3];
+            if (state.fog_source == 3)
+                distance = std::abs(distance);
+        }
     }
     // Exponential W fog on pretransformed vertices uses the LT distance
     // coefficient and the reciprocal of the incoming RHW.

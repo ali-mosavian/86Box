@@ -29,7 +29,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--celsius-stencil` | The stencil mask and operations are checked for stencil failure, depth failure and a fragment that passes both tests. |
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
-| `--celsius-fog` | The probe checks linear and exponential vertex fog, the final combiner’s fog blend before and after fog is disabled, and exponential W fog on pretransformed vertices. |
+| `--celsius-fog` | The probe checks linear and exponential vertex fog, the final combiner’s fog blend before and after fog is disabled, exponential W fog on pretransformed vertices, and signed and absolute eye-space fog planes. |
 | `--celsius-line-loop` | The last edge uses the first vertex and appears when the driver ends the loop. |
 | `--celsius-polygons` | Quad lists, quad strips and polygon fans cover both halves of a quad and preserve the strip's next pair. |
 | `--celsius-points` | A single transformed vertex covers a 3×3 square at the programmed point size and leaves neighboring pixels untouched. |
@@ -364,6 +364,15 @@ HUD and rear-view mirror visible. The unmodified 1.6.1 DX7 renderer
 still opens with a dark menu on the same driver.
 [Celsius transform pipeline measurements](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_celsius_xfrm.c)
 · [NVIDIA fog programming guide](https://developer.download.nvidia.com/assets/gamedev/docs/Fog2.pdf)
+
+Celsius's transformed planar fog coordinates use the four
+components of the guest's fog-plane vector. Coordinate source `2`
+keeps the signed eye-space dot product, and source `3` uses its
+absolute value. The firmware probe programs a plane with Z
+coefficient `2` and a vertex at Z `0.25`. It checks the half-fog
+blend with source `2`, then reverses the plane and checks that
+source `3` gives the same blend.
+[Envytools XF context RAM layout](https://envytools.readthedocs.io/en/latest/hw/graph/xf/ctx.html)
 
 During Windows 98 DirectX 7.0 startup, ForceWare 66.94 uses class
 `61h` to copy an ARGB source word into a raw Y32 surface. The
