@@ -19,6 +19,7 @@
 #version 450
 
 #include "gfx3d_draw.glsl"
+#include "gfx3d_lod.h"
 
 layout(location = 0) noperspective in vec4 v_color;
 layout(location = 1) noperspective in vec4 v_specular;
@@ -294,6 +295,34 @@ detail(int stage, float derived, out int level, out uint fraction)
     fraction = uint((lod - floor(lod)) * 256.0);
 }
 
+const uint lod_thresholds[128] = uint[128](GFX3D_LOD_THRESHOLDS);
+
+/* The level of detail of a footprint of rho texels squared, as gfx3d_footprint_lod takes it: half rho's log2,
+   rounded down to 1/256, from its exponent and the thresholds its mantissa reaches; a footprint below the smallest
+   normal float counts as that, and 0, below it or NaN gives -16. */
+float
+footprint_lod(float rho)
+{
+    uint bits;
+    int  exponent;
+    uint mantissa;
+    uint k = 0u;
+
+    if (!(rho > 0.0))
+        return -16.0;
+    bits     = floatBitsToUint(rho);
+    exponent = int(bits >> 23);
+    mantissa = bits & 0x7fffffu;
+    if (exponent == 0) {
+        exponent = 1;
+        mantissa = 0u;
+    }
+    for (uint step = 64u; step != 0u; step >>= 1u)
+        if (mantissa >= lod_thresholds[k + step])
+            k += step;
+    return float(128 * (exponent - 127) + int(k)) / 256.0;
+}
+
 /* dx and dy are the screen-space derivatives of the stage's coordinates. */
 float
 texture_lod(int stage, vec2 st, vec3 dx, vec3 dy)
@@ -314,7 +343,7 @@ texture_lod(int stage, vec2 st, vec3 dx, vec3 dy)
     ddx *= size;
     ddy *= size;
     rho2 = max(dot(ddx, ddx), dot(ddy, ddy));
-    return (rho2 > 0.0) ? (0.5 * log2(rho2)) : -16.0;
+    return footprint_lod(rho2);
 }
 
 /* ---- Combine units ---- */
