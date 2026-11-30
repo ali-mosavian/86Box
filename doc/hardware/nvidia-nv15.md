@@ -503,6 +503,15 @@ report success through the surface initialization call returned at
 `B01036D7h`. The last lookups reproduce the nonzero pointers for
 the two newly initialized color surfaces and the zero field in the
 original surface.
+A later breakpoint capture identifies the original object as the
+fullscreen primary surface. DirectDraw passes caps `0000E238h`
+for that surface and `0000601Ch` and `00006018h` for its two
+attached color surfaces. NVIDIA validates the first attached
+surface during device setup. It then validates the second attached
+surface and the primary in two calls from `B0196C9Dh`. The
+primary fails the link lookup while the Z16 surface is still
+bound. This capture used the DX7.0 fixture without the optional
+Pentium III plug-in and the combiner-restore build.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 The Win98 benchmark also returns to the desktop with double buffering
@@ -624,9 +633,13 @@ submission.
 The isolated 640×480×16 Fill Rate title screen on ForceWare 71.84
 still omits the changing status values after restoring the combiner
 words. The background and fixed labels render. Both captures use
-single buffering and hardware T&L. The combiner-restore build
-finishes both Fill Rate tests, saves a native project, and logs no
-PGRAPH rejection.
+single buffering and hardware T&L. On the combiner-restore build,
+the OpenGL and Vulkan captures are pixel-identical and each run
+finishes both Fill Rate tests without logging a PGRAPH rejection.
+The Vulkan run saves a native project. In the full Vulkan run
+with the texture-state restore build, the Adventure loading
+screen displays the test name, settings, progress and remaining
+time, and the Fill Rate title shows only the fixed labels.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
