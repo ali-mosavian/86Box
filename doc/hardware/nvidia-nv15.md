@@ -29,7 +29,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--celsius-stencil` | The stencil mask and operations are checked for stencil failure, depth failure and a fragment that passes both tests. |
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
-| `--celsius-fog` | The probe checks linear and exponential vertex fog and reads back the final combiner's fog blend before and after fog is disabled. |
+| `--celsius-fog` | The probe checks linear and exponential vertex fog, the final combiner’s fog blend before and after fog is disabled, and exponential W fog on pretransformed vertices. |
 | `--celsius-line-loop` | The last edge uses the first vertex and appears when the driver ends the loop. |
 | `--celsius-polygons` | Quad lists, quad strips and polygon fans cover both halves of a quad and preserve the strip's next pair. |
 | `--celsius-points` | A single transformed vertex covers a 3×3 square at the programmed point size and leaves neighboring pixels untouched. |
@@ -185,7 +185,7 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
 | Windows 98 SE, ForceWare 66.94 (`4.14.10.6694`) | DirectX 7.0 (`4.07.00.0716`) | The stock driver reached the desktop after adding the legacy class `61h` Y32 copy. DxDiag reports DirectDraw, Direct3D and AGP support enabled, successful DirectDraw tests, and successful software and hardware Direct3D cube tests. NFS III's DX5 menu shows the same missing artwork seen with ForceWare 71.84. Quake III completed 1,260 frames in 19.9 guest seconds, or **63.3 FPS**, through `GeForce2 GTS/AGP` at 640×480 with sound disabled. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
-| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. Quake III completed all 1,260 frames in 899.5 guest seconds, or **1.4 FPS**, through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format and sound disabled. |
+| Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror at 22 KPH. The menu showed intermittent bands on this earlier build. With GPU diagnostics enabled, 3DMark2000 completed all 20 selected hardware T&L tests at 1024×768×16, 16-bit textures and depth, and triple buffering, scoring **2,398 3DMarks**. A release build run with the same settings and a Vulkan fallback reached **2,402 3DMarks**. Quake III completed all 1,260 frames in 899.5 guest seconds, or **1.4 FPS**, through Microsoft's GDI Generic software OpenGL in a 320×240 window with a 32-bit pixel format and sound disabled. |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the OpenGL ICD selected `forceSW` after a failed write-combined mapping. The Direct3D hardware T&L run on a 300 MHz Klamath completed 3DMark2000 with **2,361 3DMarks** at 1024×768×16. A separate 450 MHz Deschutes run completed all 20 selected tests and scored **4,034 3DMarks** at 640×480×16. Both used 16-bit textures and depth and triple buffering. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
 | Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. On Deschutes with SDL3 Vulkan, Quake III 1.30 selected `GeForce2 GTS/AGP` and completed the `four` timedemo at **84.1 FPS at 640×480** (1,260 frames in 15.0 guest seconds). |
@@ -419,6 +419,13 @@ object's field at offset `18h`. The failing call reads zero from
 that field and attempts a load through `[EAX+24h]`. Its caller is
 `B013094Eh`. The trace identifies the faulting driver access. The
 surface initialization that leaves the pointer zero remains open.
+A separate breakpoint run sees the failing object, `CA064880h`,
+constructed with a zero pointer at offset `18h` before the benchmark.
+The additional surfaces `CA064B80h`, `CA064E80h`, and `CA05FCC0h`
+report success through the surface initialization call returned at
+`B01036D7h`. The last lookups reproduce the nonzero pointers for
+the two newly initialized color surfaces and the zero field in the
+original surface.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 The Win98 benchmark also returns to the desktop with double buffering
