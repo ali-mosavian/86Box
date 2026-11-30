@@ -54,6 +54,7 @@
 #define NV4_NOTIFY_ARMED 0x00010000u
 #define NV4_NOTIFY_AWAKEN 0x00100000u
 #define NV10_PGRAPH_BUSY 1u
+#define NV10_PGRAPH_FIFO_STAGE_VALID (1u << 26)
 #define NV4_PTIMER_ENABLE 0x10000u
 #define NV4_PTIMER_IRQ 0x100000u
 #define NV4_PCRTC_ENABLE 0x01000000u
@@ -203,6 +204,7 @@ typedef struct {
     uint32_t trap_addr, trap_data, notify, status, source;
     nv4_notifier_t deferred_notifier;
     int notify_deferred;
+    uint32_t fifo_stage_method, fifo_stage_data;
     uint32_t pipe_address;
     uint32_t current[5], context[8][5];
     uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
@@ -4057,6 +4059,17 @@ static void
 nv4_fifo_service(nv4_t *d)
 {
     nv4_fifo_t *fifo = &d->fifo;
+    nv4_graph_t *graph = &d->graph;
+    if (graph->fifo_stage_method & NV10_PGRAPH_FIFO_STAGE_VALID) {
+        const unsigned channel = (graph->fifo_stage_method >> 20) & fifo->channel_mask;
+        const unsigned subchannel = (graph->fifo_stage_method >> 16) & 7;
+        const uint32_t entry = (subchannel << 13) | (graph->fifo_stage_method & 0x1ffc);
+        // Stage 2 already contains a resolved method and bypasses the PFIFO puller.
+        if (nv4_graph_method(d, channel, entry, graph->fifo_stage_data))
+            graph->fifo_stage_method &= ~NV10_PGRAPH_FIFO_STAGE_VALID;
+        nv4_update_irq(d);
+        return;
+    }
     if (timer_is_enabled(&fifo->dma_timer)) {
         nv4_update_irq(d);
         return;
@@ -4517,6 +4530,8 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
         case 0x718: return nv10 ? graph->notify : 0;
         case 0x720: return graph->access;
         case 0x724: return graph->surface_format;
+        case 0x764: return nv10 ? graph->fifo_stage_method : 0;
+        case 0x768: return nv10 ? graph->fifo_stage_data : 0;
         case 0x800: return graph->pattern_color[0];
         case 0x804: return graph->pattern_color[1];
         case 0x808: return graph->pattern_bitmap[0];
@@ -4646,6 +4661,14 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
             break;
         case 0x720: graph->access = value & 1; break;
         case 0x724: graph->surface_format = value & 0xffffff; return;
+        case 0x764:
+            if (nv10)
+                graph->fifo_stage_method = value & 0x3ff71ffc;
+            return;
+        case 0x768:
+            if (nv10)
+                graph->fifo_stage_data = value;
+            return;
         case 0x800: graph->pattern_color[0] = value; return;
         case 0x804: graph->pattern_color[1] = value; return;
         case 0x808: graph->pattern_bitmap[0] = value; return;
