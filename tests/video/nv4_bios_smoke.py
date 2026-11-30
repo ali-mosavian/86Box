@@ -615,6 +615,8 @@ def main():
                         defines.append("-DTEST_NV15_HOST_TILED=1")
                     elif not args.celsius_dma_texture:
                         defines.append("-DTEST_NV15_HOST_TEXTURE=1")
+                    if args.nv15_dma_texture:
+                        defines.append("-DTEST_NV15_DMA_TEXTURE=1")
                     if args.nv15_register_combiner:
                         defines.append("-DTEST_NV15_HOST_COMBINER=1")
                 if args.nv15_flip_index:

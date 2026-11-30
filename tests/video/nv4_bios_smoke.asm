@@ -331,25 +331,8 @@ org 0x7c00
 %ifdef TEST_AGP_TRACE
     ; Map one 440BX aperture page and verify the traced write reaches RAM.
     mov dword [0xa000], 0x0000b001
-    mov dx, 0xcf8
-    mov eax, 0x800000b8
-    out dx, eax
-    mov dx, 0xcfc
-    mov eax, 0x0000a000
-    out dx, eax
-    mov dx, 0xcf8
-    mov eax, 0x80000010
-    out dx, eax
-    mov dx, 0xcfc
-    mov eax, 0xd0000000
-    out dx, eax
-    mov dx, 0xcf8
-    mov eax, 0x80000050
-    out dx, eax
-    mov dx, 0xcfd
-    in al, dx
-    or al, 2
-    out dx, al
+    mov ebx, 0x0000a000
+    call setup_440bx_agp
     mov ebx, 0xd0000000
     mov dword [fs:ebx], 0x12345678
     cmp dword [0xb000], 0x12345678
@@ -710,6 +693,35 @@ stop:
     jmp stop
 
 %ifdef TEST_FLAT_PCI
+%ifdef TEST_AGP_TRACE
+%define TEST_440BX_AGP
+%elifdef TEST_NV15_DMA_TEXTURE
+%define TEST_440BX_AGP
+%endif
+%ifdef TEST_440BX_AGP
+setup_440bx_agp:
+    mov dx, 0xcf8
+    mov eax, 0x800000b8
+    out dx, eax
+    mov dl, 0xfc
+    mov eax, ebx
+    out dx, eax
+    mov dl, 0xf8
+    mov eax, 0x80000010
+    out dx, eax
+    mov dl, 0xfc
+    mov eax, 0xd0000000
+    out dx, eax
+    mov dl, 0xf8
+    mov eax, 0x80000050
+    out dx, eax
+    mov dl, 0xfd
+    in al, dx
+    or al, 2
+    out dx, al
+    ret
+%endif
+
 flat_pci_bars:
     mov ax, 0xb102
     mov dx, 0x10de
@@ -4402,10 +4414,21 @@ graphics_stage:
 %ifdef TEST_CELSIUS_DMA_TEXTURE
     mov dword [fs:esi+0x7119a0], 0x1236
     mov dword [fs:esi+0x7119a4], 0x82001464
-    mov dword [fs:esi+0x714640], 0x00021002
     mov dword [fs:esi+0x714644], 0x1fff
+%ifdef TEST_NV15_DMA_TEXTURE
+    ; The two pages in the AGP aperture map to noncontiguous RAM pages.
+    mov dword [0xb000], 0x8001
+    mov dword [0xb004], 0xa001
+    mov ebx, 0xb000
+    call setup_440bx_agp
+    mov dword [fs:esi+0x714640], 0x00031002
+    mov dword [fs:esi+0x714648], 0xd0000001
+    mov dword [fs:esi+0x71464c], 0xd0001001
+%else
+    mov dword [fs:esi+0x714640], 0x00021002
     mov dword [fs:esi+0x714648], 0x8001
     mov dword [fs:esi+0x71464c], 0xa001
+%endif
     mov dword [fs:esi+0x824184], 0x1236
     xor ebx, ebx
     mov cx, 32

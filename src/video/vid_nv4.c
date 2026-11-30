@@ -792,9 +792,26 @@ nv4_bus_writeb(const nv4_t *d, uint32_t address, uint8_t value)
     mem_writeb_phys(address, value);
 }
 
+static const uint8_t *
+nv4_dma_system_ptr(const nv4_t *d, uint32_t address, unsigned length)
+{
+    if (d->trace_bus)
+        return NULL;
+    const uint8_t *memory = agpgart_bus_ptr(address, length);
+    const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
+    if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
+        return NULL;
+    return memory;
+}
+
 static void
 nv4_bus_read(const nv4_t *d, uint32_t address, uint8_t *dest, unsigned length)
 {
+    const uint8_t *memory = nv4_dma_system_ptr(d, address, length);
+    if (memory) {
+        memcpy(dest, memory, length);
+        return;
+    }
     const unsigned copied = d->trace_bus ? 0 : mem_read_phys_block(dest, address, length);
     for (unsigned i = copied; i < length; i++)
         dest[i] = nv4_bus_readb(d, address + i);
@@ -2791,18 +2808,6 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
     return nv10_graph_submit_vertex(d, subchannel, celsius, &celsius->vertex);
 }
 
-static const uint8_t *
-nv10_dma_system_ptr(const nv4_t *d, uint32_t address, unsigned length)
-{
-    if (d->trace_bus)
-        return NULL;
-    const uint8_t *memory = agpgart_bus_ptr(address, length);
-    const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
-    if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
-        return NULL;
-    return memory;
-}
-
 static int
 nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
 {
@@ -2821,7 +2826,7 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
             return 0;
         if (length > bytes - i)
             length = bytes - i;
-        const uint8_t *memory = dma->target ? nv10_dma_system_ptr(d, address, length) : NULL;
+        const uint8_t *memory = dma->target ? nv4_dma_system_ptr(d, address, length) : NULL;
         if (d->raster_gpu_defer) {
             if (!dma->target)
                 nv10_raster_gpu_synchronize(d->raster_gpu, address, length);
@@ -3819,7 +3824,7 @@ nv4_fifo_pump(nv4_t *d)
             word = nv4_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
-            const uint8_t *data = nv10_dma_system_ptr(d, addr, sizeof(word));
+            const uint8_t *data = nv4_dma_system_ptr(d, addr, sizeof(word));
             if (data) {
                 word = (uint32_t) data[0] |
                        ((uint32_t) data[1] << 8) |
@@ -3945,7 +3950,7 @@ nv10_fifo_inline_budget(const nv4_t *d)
         return 0;
     const unsigned span = nv4_dma_span(d, &dma, fifo->dma_get, 0, &address);
     const unsigned length = MIN(span, MIN(count * 4, fifo->dma_put - fifo->dma_get)) & ~3u;
-    return length && nv10_dma_system_ptr(d, address, length) ? length / 4 : 0;
+    return length && nv4_dma_system_ptr(d, address, length) ? length / 4 : 0;
 }
 
 static void
