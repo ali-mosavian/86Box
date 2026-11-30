@@ -10,7 +10,8 @@
  *          of the table of those built in: the one asked for, or the
  *          first after it in the order of GFX3D_BACKEND_AUTO that the
  *          host runs. Every draw goes to that one backend; one that
- *          refuses a draw hands over to software for good.
+ *          refuses a draw hands over to software for good. A blit it
+ *          refuses is drawn in memory, that blit alone.
  *
  * Authors: Ali Mosavian
  *
@@ -195,6 +196,31 @@ gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill)
     if (fill->buffer.memory)
         return 0; /* not video memory */
     return renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
+}
+
+int
+gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+    int            taken;
+
+    if (!op->rect_count)
+        return GFX3D_BLIT_LANDED;
+    taken = renderer->ops->blit ? renderer->ops->blit(renderer->priv, op) : 0;
+    if (taken)
+        return taken;
+    /* in memory, after what was drawn over the bytes it reads and writes, and before the backend's copies of those
+       are used again */
+    gfx3d_blit_footprint(op, renderer->mem.size, &dst, &src);
+    if (src.size)
+        gfx3d_synchronize_range(renderer, src.offset, src.size);
+    if (dst.size)
+        gfx3d_synchronize_range(renderer, dst.offset, dst.size);
+    gfx3d_blit_memory(&renderer->mem, op);
+    if (dst.size)
+        gfx3d_cpu_written(renderer, dst.offset, dst.size);
+    return GFX3D_BLIT_LANDED;
 }
 
 int

@@ -36,6 +36,9 @@ typedef struct gfx3d_backend_ops_t {
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
     void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
     int (*fill)(void *priv, const gfx3d_fill_t *fill);                     /* NULL: the caller fills */
+    /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot draw the blit, which the renderer draws
+       in memory, that blit alone */
+    int (*blit)(void *priv, const gfx3d_blit_t *op);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
@@ -87,6 +90,27 @@ extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_
 /* The columns x0 to x1 and rows y0 to y1 of the pixels a line draws, unclipped; 0 when it draws none. */
 extern int gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
                              int *x0, int *y0, int *x1, int *y1);
+
+/* A run of pixels x0 <= x < x1 of a row. */
+typedef struct gfx3d_clip_run_t {
+    int x0;
+    int x1;
+} gfx3d_clip_run_t;
+
+/* The runs of x0 <= x < x1 of row y that the first count clip rectangles let through, in order; returns their
+   number. */
+extern unsigned int gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int count, int y, int x0, int x1,
+                                    gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS]);
+
+/* Bytes of memory from offset on. */
+typedef struct gfx3d_extent_t {
+    uint32_t offset;
+    uint32_t size;
+} gfx3d_extent_t;
+
+/* The bytes of the memory drawn to, of size bytes, that a blit writes (dst) and reads of its source (src), within
+   the clip bounds: all of it for a buffer that wraps, none for one in memory of its own. */
+extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, uint32_t size, gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
