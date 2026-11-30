@@ -1375,7 +1375,6 @@ rage128_pm4_gui_reset(rage128_t *dev)
        with SOFT_RESET_GUI (all fields default to zero)" (RRG:
        PM4_VC_DEBUG_CONFIG, p. 3-221 / PDF 239). */
     rage128_raster_abandon(dev);
-    rage128_gpu_abandon(dev); /* the GPU backend's deferred batch */
     dev->hostdata_active     = 0;
     dev->hostdata_nbits      = 0;
     dev->pm4_vc_debug_config = 0;
@@ -1700,11 +1699,6 @@ rage128_cce_get(rage128_t *dev, uint32_t *val)
             rage128_raster_flush(dev);
         rage128_cce_retire_release(dev);
         atomic_store(&dev->cce_starved, 1);
-        /* Waiting for the rest of a packet can last as long as the guest
-           takes to write it; scanout's submit request is answered here
-           rather than after the packet (see rage128_gpu_scan_serve). */
-        if (dev->gpu)
-            rage128_gpu_scan_serve(dev);
         thread_wait_event(dev->cce_wake_event, 1);
         thread_reset_event(dev->cce_wake_event);
     }
@@ -1942,11 +1936,8 @@ rage128_cce_packet(rage128_t *dev, uint32_t hdr)
                 if (rage128_mpeg_packet3(dev, hdr, pl, n))
                     break;
                 if (!rage128_3d_packet3(dev, hdr, pl, n)) {
-                    if (rage128_2d_op_flushes(hdr)) {
+                    if (rage128_2d_op_flushes(hdr))
                         rage128_raster_flush(dev);
-                        if (dev->gpu)
-                            rage128_gpu_flush(dev, RAGE128_PM4_T3_OPCODE(hdr));
-                    }
                     rage128_2d_packet3(dev, hdr, pl, n);
                 }
                 break;
@@ -2024,12 +2015,6 @@ rage128_cce_thread(void *priv)
             thread_reset_event(dev->cce_wake_event);
             continue;
         }
-        /* Between packets: hand over the pending GPU segment if scanout
-           asked for it. Ahead of the out-of-work test, so a request made
-           during the last packet is answered before the executor sleeps,
-           and one whose wake ended a sleep is answered right here. */
-        if (dev->gpu)
-            rage128_gpu_scan_serve(dev);
         if (atomic_load(&dev->cce_fifo_rd) == atomic_load(&dev->cce_fifo_wr)) {
             void (*idle_hook)(rage128_t *dev) = atomic_load(&rage128_harness_idle_hook);
 
@@ -2064,31 +2049,8 @@ rage128_cce_thread(void *priv)
             atomic_store(&dev->cce_work, 0);
             atomic_store(&dev->cce_executing, 0);
             thread_set_event(dev->cce_idle_event);
-            if (dev->ftl_en) {
-                dev->ftl_idle_t0 = rage128_now_ns();
-                if (dev->cce_busy_t0)
-                    dev->cce_busy_ns += dev->ftl_idle_t0 - dev->cce_busy_t0;
-                dev->cce_busy_t0 = 0;
-            }
-            /* Out of work and about to sleep: use the idle time to wait
-               for the GPU to finish the frame scanout is about to read,
-               so the emulation thread's per-line wait does not have to.
-               Clients that flip get this wait at the CRTC_OFFSET write;
-               clients that draw into the displayed buffer have no other
-               point for it. It comes after idle is published, so a status
-               read that sees idle is not held behind a GPU frame, and
-               before the sleep, so new ring work still finds the wake
-               event set. */
-            rage128_scanout_fence_idle(dev);
             thread_wait_event(dev->cce_wake_event, -1);
             thread_reset_event(dev->cce_wake_event);
-            if (dev->ftl_en && dev->ftl_idle_t0) {
-                uint64_t t = rage128_now_ns();
-
-                dev->ftl_idle_ns += t - dev->ftl_idle_t0;
-                dev->ftl_idle_t0 = 0;
-                dev->cce_busy_t0 = t;
-            }
             continue;
         }
         /* The FIFO holds work. It is marked taken before the first dword
@@ -2383,11 +2345,6 @@ chain:;
         uint32_t  count;
         uint32_t *pl = dev->ind_pl;
 
-        /* Between two packets of the buffer, so a long buffer, or a
-           chain that never returns to the ring loop, still answers
-           scanout's request (see rage128_gpu_scan_serve). */
-        if (dev->gpu)
-            rage128_gpu_scan_serve(dev);
         if (spliced) {
             if (!rage128_cce_get_ib(dev, &hdr, off + pos * 4))
                 break;
@@ -2477,11 +2434,8 @@ chain:;
                        surfaces, so any deferred 3D batch is drawn first, or a
                        present blit or clear would land ahead of it. */
                     if (!rage128_3d_packet3(dev, hdr, pl, m)) {
-                        if (rage128_2d_op_flushes(hdr)) {
+                        if (rage128_2d_op_flushes(hdr))
                             rage128_raster_flush(dev);
-                            if (dev->gpu)
-                                rage128_gpu_flush(dev, RAGE128_PM4_T3_OPCODE(hdr));
-                        }
                         rage128_2d_packet3(dev, hdr, pl, m);
                     }
                     break;
@@ -2903,8 +2857,6 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                    before this one, since the stall can last a frame. */
                 rage128_raster_flush(dev);
                 rage128_cce_retire_release(dev);
-                if (dev->gpu)
-                    rage128_gpu_present(dev);
                 thread_reset_event(dev->cce_flip_event);
                 atomic_store(&dev->cce_flip_stalled, 1);
                 while (dev->cce_thread_run && !atomic_load(&dev->cce_drain_req)
@@ -2937,8 +2889,6 @@ rage128_pm4_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
 
                 rage128_raster_flush(dev);
                 rage128_cce_retire_release(dev);
-                if (dev->gpu)
-                    rage128_gpu_present(dev);
                 thread_reset_event(dev->cce_flip_event);
                 atomic_store(&dev->cce_flip_stalled, 1);
                 while (dev->cce_thread_run && !atomic_load(&dev->cce_drain_req)

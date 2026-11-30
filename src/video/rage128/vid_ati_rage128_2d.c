@@ -12,9 +12,7 @@
  *          screen-to-screen and host-data blits, mono expansion, the
  *          scaler, lines, polyscanlines, color compare and the ROP3
  *          stage. It runs from direct register writes and from CCE
- *          type-3 packets (vid_ati_rage128_pm4.c). Where an optional GPU
- *          backend is present, some ops are resolved here and queued to it
- *          instead of walked on the CPU.
+ *          type-3 packets (vid_ati_rage128_pm4.c).
  *
  *          Relevant literature:
  *
@@ -192,9 +190,7 @@ rage128_2d_brush_32x32(const rage128_t *dev)
 /* Brush types 6 to 9 are the 32-pixel-wide mono patterns: 6 and 7 the
    32x1 pattern, 8 and 9 the 32x32 one (RRG: DP_DATATYPE, p. 3-169 /
    PDF 187). A rectangle fill started from the registers hands either
-   one to the mono reader. The GPU queue paths model only the 8x8 tile,
-   so they refuse a mono pointer under any of these types and the CPU
-   walk draws it. */
+   one to the mono reader. */
 static inline int
 rage128_2d_brush_mono32(const rage128_t *dev)
 {
@@ -659,25 +655,6 @@ rage128_2d_src_tiled(rage128_t *dev, int bpp)
                          rage128_2d_src_stride(dev, bpp));
 }
 
-/* Either 2D tile bit set: keep the op off the GPU queue and on the CPU
-   walk. These queue paths address rows linearly; the CPU walk handles
-   tiling through the window layer. The one queue path that handles
-   tiling, the solid fill, sends a tiled destination to
-   rage128_gpu_2d_fill_tiled before it reaches this test. The test is
-   coarser than r128_tiled_ok on purpose: refusing the queue only costs
-   speed. Every caller is a queue-eligibility test under dev->gpu, so a
-   true result is a refusal and is counted here (the counter does
-   nothing without a backend). */
-static int
-rage128_2d_tiled_any(rage128_t *dev)
-{
-    int tiled = ((dev->dst_pitch_reg | dev->src_pitch_reg) >> 16) & 1;
-
-    if (tiled)
-        rage128_gpu_2d_tiled_skip(dev);
-    return tiled;
-}
-
 /* A window follows a tile bit only when it is the latched destination
    or source surface itself (base and pitch both match). The scaler's
    own source windows therefore stay linear unless they are the latched
@@ -755,8 +732,7 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
             return 0;
         if (dev->synctel)
             rage128_synctel_2d_span(dev, 0, dev->vram_size, st == &dev->s2d_dst);
-        if (dev->gpu)
-            rage128_gpu_2d_barrier(dev, 0, dev->vram_size, st == &dev->s2d_dst);
+        rage128_vram_reads(dev, 0, dev->vram_size);
         s->base = dev->svga.vram;
         s->rel  = 0;
         s->mask = dev->vram_mask;
@@ -767,8 +743,8 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
     }
     lo = surf_base + (uint32_t) start;
     if (tiled) {
-        /* The GPU fence and the synctel access record cover the card
-           bytes the tile transform can touch (whole tile rows), not the
+        /* The lane's synchronization and the synctel access record
+           cover the card bytes the tile transform can touch (whole tile rows), not the
            linear copy. The last row comes from the mapped length, not
            from y1: a rect whose right edge runs past the stride spills
            into the next row, which the transform places in a later band
@@ -781,18 +757,15 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
 
         if (dev->synctel)
             rage128_synctel_2d_span(dev, tlo, tlen, st == &dev->s2d_dst);
-        if (dev->gpu)
-            rage128_gpu_2d_barrier(dev, tlo, tlen, st == &dev->s2d_dst);
+        rage128_vram_reads(dev, tlo, tlen);
         return r128_surf_map_tiled(dev, s, st, surf_base, pb, lo, len);
     }
     if (dev->synctel)
         rage128_synctel_2d_span(dev, lo, len, st == &dev->s2d_dst);
-    /* The op's CPU walk is about to touch this window. If the GPU
-       backend has pending work on any of these bytes, the barrier waits
-       for it; work elsewhere is left running. An AGP window never
-       matches, because the GPU backend writes only local VRAM. */
-    if (dev->gpu)
-        rage128_gpu_2d_barrier(dev, lo, len, st == &dev->s2d_dst);
+    /* The op's CPU walk is about to touch this window: what the gfx3d
+       lane drew over it on a host GPU goes into VRAM first. An AGP window
+       never needs it, because the lane draws AGP targets on the CPU. */
+    rage128_vram_reads(dev, lo, len);
     return r128_surf_map(dev, s, st, lo, len);
 }
 
@@ -873,358 +846,14 @@ rage128_aux_sc_accepts_rect(uint32_t cntl, const uint32_t rect[3][4],
     return 1;
 }
 
-/* 1 = pixels inside [x0,x1]x[y0,y1] need their own aux test: aux
-   scissors are enabled and the whole rect does not pass. The queue
-   paths then either split rows into runs (when the stored values do not
-   depend on the destination) or, in the read-modify-write plane, set
-   the rejected pixels to keep the destination (A = 0xff, B = 0). A
-   read-modify-write op must stay one dispatch: if it were split into
-   runs and a later run failed, the CPU re-walk would apply the op twice
-   to the runs already queued. */
-static int
-rage128_2d_aux_seg(rage128_t *dev, int x0, int y0, int x1, int y1)
-{
-    return (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0
-        && !rage128_aux_sc_accepts_rect(dev->aux_sc_cntl, dev->aux_sc_rect,
-                                        x0, y0, x1, y1);
-}
-
-/* Mark scanout-dirty rows for a queued GPU write the CPU never touches. */
-static void
-rage128_2d_queue_mark(rage128_t *dev, uint32_t addr, uint32_t pitch,
-                      uint32_t len, uint32_t rows)
-{
-    r128_surf_t sm = { .base = dev->svga.vram, .rel = 0, .mask = dev->vram_mask, .st = NULL };
-
-    for (uint32_t r = 0; r < rows; r++)
-        rage128_2d_mark_dirty(dev, &sm, addr + r * pitch, len);
-}
-
-/* Self-check for the queue paths whose values are worked out on the CPU
-   (keyed blit, stretch, line, gradient), active under
-   R128_GPU_2D=verify. Before queueing, copy the destination as it was.
-   If the whole op queued, save the GPU result, put the old destination
-   back and let the op's own CPU walk run; rage128_2d_vq_end then
-   compares the two byte for byte at the end of the op. This checks the
-   values worked out at queue time (run extents, key and pattern
-   phases, ROP folding) against the interpreter, not just the copy to
-   the GPU. */
-static int
-rage128_2d_vq_begin(rage128_t *dev, int op, uint32_t addr, uint32_t pitch,
-                    uint32_t rowlen, uint32_t rows)
-{
-    struct rage128_2d_vq *v = &dev->vq2d;
-
-    if (!rage128_gpu_2d_verifying(dev) || v->pre || !rows || !rowlen
-        || (uint64_t) addr + (uint64_t) (rows - 1) * pitch + rowlen
-            > (uint64_t) dev->vram_size)
-        return 0;
-    /* wait for pending GPU writes so the copy is the real old image */
-    rage128_gpu_2d_barrier(dev, addr, (rows - 1) * pitch + rowlen, 1);
-    v->pre = (uint8_t *) malloc((size_t) rows * rowlen * 2);
-    if (!v->pre)
-        return 0;
-    v->addr   = addr;
-    v->pitch  = pitch;
-    v->rowlen = rowlen;
-    v->rows   = rows;
-    v->op     = op;
-    v->armed  = 0;
-    for (uint32_t r = 0; r < rows; r++)
-        memcpy(v->pre + (size_t) r * rowlen,
-               dev->svga.vram + addr + (uint64_t) r * pitch, rowlen);
-    return 1;
-}
-
-static void
-rage128_2d_vq_after(rage128_t *dev, int queued)
-{
-    struct rage128_2d_vq *v   = &dev->vq2d;
-    uint8_t              *gpu = v->pre ? v->pre + (size_t) v->rows * v->rowlen
-                                       : NULL;
-
-    if (!v->pre)
-        return;
-    if (!queued) {
-        free(v->pre);
-        v->pre = NULL;
-        return;
-    }
-    for (uint32_t r = 0; r < v->rows; r++) {
-        memcpy(gpu + (size_t) r * v->rowlen,
-               dev->svga.vram + v->addr + (uint64_t) r * v->pitch,
-               v->rowlen);
-        memcpy(dev->svga.vram + v->addr + (uint64_t) r * v->pitch,
-               v->pre + (size_t) r * v->rowlen, v->rowlen);
-    }
-    v->armed = 1;
-}
-
-/* Drop an armed compare without judging it (walk aborted early). */
-static void
-rage128_2d_vq_abort(rage128_t *dev)
-{
-    struct rage128_2d_vq *v = &dev->vq2d;
-
-    free(v->pre);
-    v->pre   = NULL;
-    v->armed = 0;
-}
-
-static void
-rage128_2d_vq_end(rage128_t *dev)
-{
-    struct rage128_2d_vq *v   = &dev->vq2d;
-    uint8_t              *gpu = v->pre ? v->pre + (size_t) v->rows * v->rowlen
-                                       : NULL;
-    uint64_t              bad = 0;
-
-    if (!v->pre)
-        return;
-    if (v->armed) {
-        for (uint32_t r = 0; r < v->rows; r++)
-            for (uint32_t i = 0; i < v->rowlen; i++)
-                if (gpu[(size_t) r * v->rowlen + i]
-                    != dev->svga.vram[v->addr + (uint64_t) r * v->pitch + i])
-                    bad++;
-        if (bad)
-            pclog("RAGE128 GPU: 2d vq MISMATCH: op=%d addr=%08x pitch=%u "
-                  "rowlen=%u rows=%u bad=%llu\n",
-                  v->op, v->addr, v->pitch,
-                  v->rowlen, v->rows, (unsigned long long) bad);
-        rage128_gpu_2d_verify_bad(dev, v->op, bad);
-    }
-    free(v->pre);
-    v->pre   = NULL;
-    v->armed = 0;
-}
-
-/* Queue one solid rect at the destination's real bytes per pixel on the
-   GPU fill queue, and mark the scanout rows dirty if it queued. 0 = the
-   queue refused it (the caller walks it on the CPU). A tiled
-   destination (the same tile bit rage128_2d_map_span follows for this
-   window: dst_offset at dst_pitch) is queued in its tile layout. The
-   walk's limits apply here too: a rect that starts above the origin
-   cannot be staged (the caller skips it), and a right edge past the
-   stride spills into the next row, which only the walk's linear copy
-   reproduces, so both go to the CPU. The dirty marks cover whole tile
-   rows, the bytes the transform can land in. */
-static int
-rage128_2d_queue_fill(rage128_t *dev, int x, int y, int w, int h, int bpp)
-{
-    if (rage128_2d_dst_tiled(dev, bpp)) {
-        uint32_t    stride = rage128_2d_dst_stride(dev, bpp);
-        uint32_t    xb0    = (uint32_t) x * (uint32_t) bpp;
-        uint32_t    xb1    = (uint32_t) (x + w) * (uint32_t) bpp;
-        uint32_t    y1     = (uint32_t) (y + h - 1);
-        r128_surf_t sm     = { .base = dev->svga.vram, .rel = 0, .mask = dev->vram_mask, .st = NULL };
-
-        if (x < 0 || y < 0 || xb1 > stride
-            || !rage128_gpu_2d_fill_tiled(dev, dev->dst_offset, stride, xb0,
-                                          xb1, (uint32_t) y, y1,
-                                          dev->dp_brush_frgd_clr, bpp)) {
-            rage128_gpu_2d_tiled_skip(dev);
-            return 0; /* this shape takes the CPU walk */
-        }
-        rage128_2d_mark_dirty(dev, &sm,
-                              dev->dst_offset
-                                  + r128_tile_row_start((uint32_t) y, stride),
-                              r128_tile_rows_bytes(y1, stride)
-                                  - r128_tile_row_start((uint32_t) y, stride));
-        return 1;
-    }
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* a source tile bit, or a destination tile bit the
-                     stride cannot honor: the CPU walk handles it */
-    uint32_t base = dev->dst_offset
-        + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp);
-
-    if (!rage128_gpu_2d_fill(dev, base, rage128_2d_dst_stride(dev, bpp),
-                             (uint32_t) w * (uint32_t) bpp, (uint32_t) h,
-                             dev->dp_brush_frgd_clr, bpp, 0))
-        return 0;
-    rage128_2d_queue_mark(dev, base, rage128_2d_dst_stride(dev, bpp),
-                          (uint32_t) w * (uint32_t) bpp, (uint32_t) h);
-    return 1;
-}
-
 /* A ROP3 that does not depend on the destination: for every pattern and
    source bit pair the result is the same whether the destination bit is
-   0 or 1 (each even bit of the code equals the odd bit above it). The
-   stores of such an op depend only on its operands, so if a queue
-   attempt fails partway, the CPU re-walk stores the same bytes again
-   and nothing needs to be undone. */
+   0 or 1 (each even bit of the code equals the odd bit above it): the
+   stores of such an op depend only on its operands. */
 static int
 rage128_2d_rop_dindep(uint8_t rop)
 {
     return ((rop ^ (rop >> 1)) & 0x55) == 0;
-}
-
-/* Turn one byte position's ROP3 code, pattern byte, source byte and
-   write-mask byte into the A/B pair of the GPU read-modify-write
-   kernel, which stores out = (d & A) | (~d & B). That equals
-   (rop3(rop, p, s, d) & wm) | (d & ~wm) for every ROP3 code: a ROP3
-   works bit by bit, so each result bit is t1 where d is 1 and t0 where
-   d is 0, and masked-off bits keep d.
-   An op that depends on the destination cannot be repeated safely: a
-   CPU re-walk after a partial queue would apply it twice (an XOR would
-   undo itself). So every read-modify-write caller queues all or
-   nothing: one rage128_gpu_2d_rmw call per op, or, where an op spans
-   several runs, all runs checked first and then queued. */
-static inline void
-rage128_2d_rmw_ab(uint8_t rop, uint8_t p, uint8_t s, uint8_t wm,
-                  uint8_t *a, uint8_t *b)
-{
-    uint8_t t1 = (uint8_t) rage128_rop3(rop, p, s, 0xffu);
-    uint8_t t0 = (uint8_t) rage128_rop3(rop, p, s, 0x00u);
-
-    *a = (uint8_t) ((t1 & wm) | (uint8_t) ~wm);
-    *b = (uint8_t) (t0 & wm);
-}
-
-/* Queue a solid paint under any ROP3 and write mask as one
-   read-modify-write dispatch. A and B depend only on the byte's place
-   in the pixel, so one row of A/B (row modulus 0) serves every
-   destination row. When pixels need their own aux test, the A/B image
-   has one row per destination row, and rejected pixels keep the
-   destination (A = 0xff, B = 0). The caller has clipped the rect.
-   0 = not queued (nothing recorded). */
-static int
-rage128_2d_queue_fill_rmw(rage128_t *dev, int x, int y, int w, int h,
-                          uint8_t rop, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    uint32_t pitch = rage128_2d_dst_stride(dev, bpp);
-    uint32_t base  = dev->dst_offset
-        + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp);
-    uint32_t len  = (uint32_t) w * (uint32_t) bpp;
-    uint32_t rows = (uint32_t) h;
-    uint32_t soff;
-    uint8_t *st;
-    int      aux;
-
-    if (x < 0 || y < 0) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    aux            = rage128_2d_aux_seg(dev, x, y, x + w - 1, y + h - 1);
-    uint32_t arows = aux ? rows : 1u;
-
-    st = (uint8_t *) rage128_gpu_2d_stage(dev, arows * len * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-    for (uint32_t r = 0; r < arows; r++)
-        for (int c = 0; c < w; c++)
-            for (int b = 0; b < bpp; b++) {
-                uint32_t i    = r * len + (uint32_t) c * bpp + (uint32_t) b;
-                int      lane = b & 3;
-
-                if (aux && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x + c, y + (int) r)) {
-                    st[i]               = 0xff;
-                    st[arows * len + i] = 0;
-                    continue;
-                }
-                rage128_2d_rmw_ab(rop,
-                                  (uint8_t) (dev->dp_brush_frgd_clr >> (lane * 8)),
-                                  0,
-                                  (uint8_t) (dev->dp_write_mask >> (lane * 8)),
-                                  &st[i], &st[arows * len + i]);
-            }
-    if (!rage128_gpu_2d_rmw(dev, base, pitch, len, rows, soff,
-                            soff + arows * len,
-                            aux ? 0xffffffffu : 0)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    rage128_2d_queue_mark(dev, base, pitch, len, rows);
-    rage128_gpu_2d_qdone(dev, 8);
-    if (aux)
-        rage128_gpu_2d_qaux(dev, 8);
-    return 1;
-}
-
-/* Queue a pattern-brush paint under any ROP3 and write mask. The A/B
-   image is the 8-row screen-aligned pattern tile (row modulus 7) with a
-   value per pixel; clear bits of a leave-alone mono pattern keep the
-   destination (A = 0xff, B = 0), so rows need not be split into runs.
-   The aux test varies by destination row, so when pixels need it the
-   image has one row per destination row, with rejected pixels kept.
-   The caller has clipped the rect. */
-static int
-rage128_2d_queue_pat_rmw(rage128_t *dev, int x, int y, int w, int h,
-                         const uint8_t *mono8x8, const uint8_t *col8x8,
-                         int mono_la, uint8_t rop, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (mono8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    uint32_t pitch = rage128_2d_dst_stride(dev, bpp);
-    uint32_t base  = dev->dst_offset
-        + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp);
-    uint32_t len   = (uint32_t) w * (uint32_t) bpp;
-    uint32_t prows = (uint32_t) h < 8u ? (uint32_t) h : 8u;
-    uint32_t soff;
-    uint8_t *st;
-    int      aux;
-
-    if (x < 0 || y < 0) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    aux = rage128_2d_aux_seg(dev, x, y, x + w - 1, y + h - 1);
-    if (aux)
-        prows = (uint32_t) h;
-    st = (uint8_t *) rage128_gpu_2d_stage(dev, prows * len * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-    for (uint32_t pr = 0; pr < prows; pr++) {
-        int py = rage128_2d_pat_row(dev, y + (int) pr);
-
-        for (int c = 0; c < w; c++)
-            for (int b = 0; b < bpp; b++) {
-                uint32_t i    = pr * len + (uint32_t) c * bpp + (uint32_t) b;
-                int      lane = b & 3;
-                uint8_t  wm   = (uint8_t) (dev->dp_write_mask >> (lane * 8));
-                uint8_t  pb;
-
-                if (aux && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x + c, y + (int) pr)) {
-                    st[i]               = 0xff;
-                    st[prows * len + i] = 0;
-                    continue;
-                }
-                if (mono8x8) {
-                    int set = rage128_2d_pat8_bit(dev, mono8x8[py], x + c);
-
-                    if (!set && mono_la) {
-                        st[i]               = 0xff;
-                        st[prows * len + i] = 0;
-                        continue;
-                    }
-                    pb = (uint8_t) ((set ? dev->dp_brush_frgd_clr
-                                         : dev->dp_brush_bkgd_clr)
-                                    >> (lane * 8));
-                } else
-                    pb = col8x8[(uint32_t) (py * 8 + rage128_2d_pat_col(dev, x + c)) * bpp + b];
-                rage128_2d_rmw_ab(rop, pb, 0, wm,
-                                  &st[i], &st[prows * len + i]);
-            }
-    }
-    if (!rage128_gpu_2d_rmw(dev, base, pitch, len, (uint32_t) h, soff,
-                            soff + prows * len, aux ? 0xffffffffu : 7)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    rage128_2d_queue_mark(dev, base, pitch, len, (uint32_t) h);
-    rage128_gpu_2d_qdone(dev, 8);
-    if (aux)
-        rage128_gpu_2d_qaux(dev, 2);
-    return 1;
 }
 
 /* The destination-format value of one mono-expanded pixel at screen
@@ -1256,833 +885,6 @@ rage128_2d_mono_pat_v(const rage128_t *dev, uint8_t rop, int bpp, int set,
     } else
         pd = dev->dp_brush_frgd_clr;
     return rage128_rop3(rop, pd, s, 0);
-}
-
-/* Queue a mono-expand rect on the GPU: any destination depth, solid or
-   8x8 pattern brush, write mask fully open, ROP that does not use the
-   destination (the caller checked). Opaque expansion (clear bits write
-   the background) stages the final pixels at the destination depth and
-   queues one copy. Leave-alone expansion queues one solid fill per run
-   of set bits with a solid brush, or one staged copy per run when a
-   pattern brush makes the values vary by column. Every stored value
-   depends only on the latched operands and is computed here once
-   through the ROP. Statistics go to table 0 for a solid brush and
-   table 9 for a pattern. 0 = not queueable, run the CPU walk. */
-static int
-rage128_2d_queue_mono(rage128_t *dev, int x, int y, int w, int h,
-                      const uint8_t *bits, uint32_t bitpitch,
-                      int use_bkgd, int lsb_first, uint8_t rop, int bpp,
-                      const uint8_t *pat8x8, const uint8_t *patcol)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (pat8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    uint32_t v_set = rage128_rop3(rop, dev->dp_brush_frgd_clr,
-                                  dev->dp_src_frgd_clr, 0);
-    uint32_t v_clr = rage128_rop3(rop, dev->dp_brush_frgd_clr,
-                                  dev->dp_src_bkgd_clr, 0);
-    int      pat   = (pat8x8 || patcol) ? 1 : 0;
-    int      qtab  = pat ? 9 : 0;
-    int      route = pat ? 8 : 1; /* statistics slot; rage128_gpu_2d_copy
-                                     counts a route of 3 or more in table
-                                     route + 1 */
-    int      cx0, cy0, cx1, cy1, rx0, ry0, rx1, ry1, aux;
-    uint32_t base, rowlen, rows, pitch, npx;
-    uint64_t end;
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    rx0 = x < cx0 ? cx0 : x;
-    ry0 = y < cy0 ? cy0 : y;
-    rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-    ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-    if (rx0 > rx1 || ry0 > ry1)
-        return 1; /* fully scissored: the walk would store nothing */
-    aux   = rage128_2d_aux_seg(dev, rx0, ry0, rx1, ry1);
-    pitch = rage128_2d_dst_stride(dev, bpp);
-    base  = dev->dst_offset
-        + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp) + rx0 * (uint32_t) bpp);
-    npx    = (uint32_t) (rx1 - rx0 + 1);
-    rowlen = npx * (uint32_t) bpp;
-    rows   = (uint32_t) (ry1 - ry0 + 1);
-    end    = (uint64_t) base + (uint64_t) (rows - 1) * pitch + rowlen;
-    if (r128_card_is_agp(base) || end > (uint64_t) dev->vram_size
-        || (rows > 1 && pitch < rowlen)) {
-        rage128_gpu_2d_qskip(dev, qtab, 32);
-        return 0;
-    }
-
-#define R128_MONO_BIT(i)                           \
-    (lsb_first ? (bits[(i) >> 3] >> ((i) & 7)) & 1 \
-               : (bits[(i) >> 3] >> (7 - ((i) & 7))) & 1)
-
-#define R128_MONO_AUX(c, r) \
-    (!aux || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, rx0 + (int) (c), ry0 + (int) (r)))
-
-#define R128_MONO_V(set, c, r)                                          \
-    (pat ? rage128_2d_mono_pat_v(dev, rop, bpp, (set), rx0 + (int) (c), \
-                                 ry0 + (int) (r), pat8x8, patcol)       \
-         : ((set) ? v_set : v_clr))
-
-    if (use_bkgd && aux) {
-        /* opaque with a per-pixel aux test: one staged copy per run of
-           accepted pixels. If a run is refused, the CPU re-walk stores
-           the same bytes, so stopping partway needs no undo. */
-        uint32_t nruns = 0;
-
-        for (uint32_t r = 0; r < rows; r++) {
-            uint32_t rbit = (uint32_t) (ry0 - y + (int) r) * bitpitch
-                + (uint32_t) (rx0 - x);
-            uint32_t addr = base + r * pitch;
-            uint32_t c    = 0;
-
-            while (c < npx) {
-                uint32_t s, rlen, soff;
-                uint8_t *st;
-
-                while (c < npx && !R128_MONO_AUX(c, r))
-                    c++;
-                s = c;
-                while (c < npx && R128_MONO_AUX(c, r))
-                    c++;
-                if (c == s)
-                    continue;
-                if (++nruns > 256) {
-                    rage128_gpu_2d_qskip(dev, qtab, 8);
-                    return 0;
-                }
-                rlen = (c - s) * (uint32_t) bpp;
-                st   = (uint8_t *) rage128_gpu_2d_stage(dev, rlen, &soff);
-                if (!st) {
-                    rage128_gpu_2d_qskip(dev, qtab, 64);
-                    return 0;
-                }
-                for (uint32_t k = s; k < c; k++) {
-                    uint32_t v = R128_MONO_V(R128_MONO_BIT(rbit + k), k, r);
-
-                    memcpy(st, &v, (size_t) bpp);
-                    st += bpp;
-                }
-                if (!rage128_gpu_2d_copy(dev, addr + s * (uint32_t) bpp,
-                                         rlen, rlen, 1, soff, rlen, route))
-                    return 0;
-                rage128_2d_queue_mark(dev, addr + s * (uint32_t) bpp,
-                                      rlen, rlen, 1);
-            }
-        }
-        rage128_gpu_2d_qaux(dev, qtab);
-        return 1;
-    }
-
-    if (use_bkgd) {
-        uint32_t soff;
-        uint8_t *st = (uint8_t *) rage128_gpu_2d_stage(dev, rows * rowlen,
-                                                       &soff);
-
-        if (!st) {
-            rage128_gpu_2d_qskip(dev, qtab, 64);
-            return 0;
-        }
-        for (uint32_t r = 0; r < rows; r++) {
-            uint32_t bit = (uint32_t) (ry0 - y + (int) r) * bitpitch
-                + (uint32_t) (rx0 - x);
-
-            for (uint32_t c = 0; c < npx; c++, bit++) {
-                uint32_t v = R128_MONO_V(R128_MONO_BIT(bit), c, r);
-
-                memcpy(st, &v, (size_t) bpp);
-                st += bpp;
-            }
-        }
-        if (!rage128_gpu_2d_copy(dev, base, pitch, rowlen, rows, soff,
-                                 rowlen, route))
-            return 0;
-        rage128_2d_queue_mark(dev, base, pitch, rowlen, rows);
-        return 1;
-    }
-
-    /* leave-alone: a run refused partway is harmless, because the
-       caller's CPU re-walk stores the same bytes. A solid brush gives
-       every set pixel the same value (one fill per run); a pattern brush
-       varies it by column (one staged copy per run, with the run count
-       capped as on the other staged-run paths). */
-    {
-        uint32_t nruns = 0;
-
-        for (uint32_t r = 0; r < rows; r++) {
-            uint32_t rbit = (uint32_t) (ry0 - y + (int) r) * bitpitch
-                + (uint32_t) (rx0 - x);
-            uint32_t addr = base + r * pitch;
-            uint32_t c    = 0;
-
-            while (c < npx) {
-                uint32_t s;
-
-                while (c < npx
-                       && !(R128_MONO_BIT(rbit + c) && R128_MONO_AUX(c, r)))
-                    c++;
-                s = c;
-                while (c < npx
-                       && R128_MONO_BIT(rbit + c) && R128_MONO_AUX(c, r))
-                    c++;
-                if (c == s)
-                    continue;
-                if (pat) {
-                    uint32_t rlen = (c - s) * (uint32_t) bpp;
-                    uint32_t soff;
-                    uint8_t *st;
-
-                    if (++nruns > 256) {
-                        rage128_gpu_2d_qskip(dev, qtab, 8);
-                        return 0;
-                    }
-                    st = (uint8_t *) rage128_gpu_2d_stage(dev, rlen, &soff);
-                    if (!st) {
-                        rage128_gpu_2d_qskip(dev, qtab, 64);
-                        return 0;
-                    }
-                    for (uint32_t k = s; k < c; k++) {
-                        uint32_t v = R128_MONO_V(1, k, r);
-
-                        memcpy(st, &v, (size_t) bpp);
-                        st += bpp;
-                    }
-                    if (!rage128_gpu_2d_copy(dev, addr + s * (uint32_t) bpp,
-                                             rlen, rlen, 1, soff, rlen,
-                                             route))
-                        return 0;
-                    rage128_2d_queue_mark(dev, addr + s * (uint32_t) bpp,
-                                          rlen, rlen, 1);
-                } else {
-                    if (!rage128_gpu_2d_fill(dev, addr + s * (uint32_t) bpp,
-                                             rowlen, (c - s) * (uint32_t) bpp,
-                                             1, v_set, bpp, 1))
-                        return 0;
-                    rage128_2d_queue_mark(dev, addr + s * (uint32_t) bpp,
-                                          rowlen, (c - s) * (uint32_t) bpp,
-                                          1);
-                }
-            }
-        }
-    }
-#undef R128_MONO_V
-#undef R128_MONO_AUX
-#undef R128_MONO_BIT
-    if (aux)
-        rage128_gpu_2d_qaux(dev, qtab);
-    return 1;
-}
-
-/* Queue a host-data color rect (payload pixels already in destination
-   format) as a staged GPU copy, each byte put through the ROP (which
-   does not use the destination) at its place in the pixel.
-   The payload limit (avail) works as in rage128_2d_host_color_rect:
-   pixels whose source bytes lie past the end of the payload are not
-   written, so the copy is cut to whole rows plus at most one partial
-   row (the cut only moves down the rect, never back up).
-   0 = not queueable, run the CPU walk. */
-static int
-rage128_2d_queue_hostc(rage128_t *dev, int x, int y, int w, int h,
-                       const uint8_t *px, uint32_t avail, uint8_t rop,
-                       int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    uint32_t pat    = dev->dp_brush_frgd_clr;
-    uint32_t stride = (uint32_t) w * (uint32_t) bpp;
-    int      cx0, cy0, cx1, cy1, rx0, ry0, rx1, ry1, aux;
-    uint32_t base, rowlen, rows, pitch, ri0, need_full, f;
-    uint64_t end;
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    rx0 = x < cx0 ? cx0 : x;
-    ry0 = y < cy0 ? cy0 : y;
-    rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-    ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-    if (rx0 > rx1 || ry0 > ry1)
-        return 1;
-    aux   = rage128_2d_aux_seg(dev, rx0, ry0, rx1, ry1);
-    pitch = rage128_2d_dst_stride(dev, bpp);
-    base  = dev->dst_offset
-        + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp) + rx0 * (uint32_t) bpp);
-    rowlen = (uint32_t) (rx1 - rx0 + 1) * (uint32_t) bpp;
-    rows   = (uint32_t) (ry1 - ry0 + 1);
-    end    = (uint64_t) base + (uint64_t) (rows - 1) * pitch + rowlen;
-    if (r128_card_is_agp(base) || end > (uint64_t) dev->vram_size
-        || (rows > 1 && pitch < rowlen)) {
-        rage128_gpu_2d_qskip(dev, 1, 32);
-        return 0;
-    }
-    ri0 = (uint32_t) (ry0 - y);
-
-    if (aux) {
-        /* per-pixel aux test: one staged copy per run of pixels that
-           pass and lie inside the payload. A refused run needs no undo,
-           since the re-walk stores the same bytes. The payload limit
-           only moves forward in scan order: the first pixel past the
-           payload ends the whole op, as the walk's goto done does. */
-        uint32_t npx   = rowlen / (uint32_t) bpp;
-        uint32_t nruns = 0;
-        int      out   = 0;
-
-        for (uint32_t r = 0; r < rows && !out; r++) {
-            uint32_t addr = base + r * pitch;
-            uint64_t roff = (uint64_t) (ri0 + r) * stride
-                + (uint64_t) (uint32_t) (rx0 - x) * (uint32_t) bpp;
-            uint32_t c = 0;
-
-#define R128_HC_FIT(c)  (roff + ((uint64_t) (c) + 1u) * (uint32_t) bpp <= avail)
-#define R128_HC_PASS(c) rage128_aux_sc_pass_2d(dev->aux_sc_cntl,                  \
-                                               dev->aux_sc_rect, rx0 + (int) (c), \
-                                               ry0 + (int) r)
-            while (c < npx) {
-                uint32_t s, rlen, soff;
-                uint8_t *st;
-
-                while (c < npx && R128_HC_FIT(c) && !R128_HC_PASS(c))
-                    c++;
-                if (c >= npx || !R128_HC_FIT(c)) {
-                    out = c < npx; /* payload exhausted mid-row */
-                    break;
-                }
-                s = c;
-                while (c < npx && R128_HC_FIT(c) && R128_HC_PASS(c))
-                    c++;
-                if (++nruns > 256) {
-                    rage128_gpu_2d_qskip(dev, 1, 8);
-                    return 0;
-                }
-                rlen = (c - s) * (uint32_t) bpp;
-                st   = (uint8_t *) rage128_gpu_2d_stage(dev, rlen, &soff);
-                if (!st) {
-                    rage128_gpu_2d_qskip(dev, 1, 64);
-                    return 0;
-                }
-                memcpy(st, px + roff + (uint64_t) s * (uint32_t) bpp, rlen);
-                if (rop != 0xcc)
-                    for (uint32_t j = 0; j < rlen; j++)
-                        st[j] = (uint8_t) rage128_rop3(rop,
-                                                       pat >> ((j % (uint32_t) bpp) * 8), st[j], 0);
-                if (!rage128_gpu_2d_copy(dev, addr + s * (uint32_t) bpp,
-                                         rlen, rlen, 1, soff, rlen, 0))
-                    return 0;
-                rage128_2d_queue_mark(dev, addr + s * (uint32_t) bpp,
-                                      rlen, rlen, 1);
-            }
-#undef R128_HC_FIT
-#undef R128_HC_PASS
-        }
-        rage128_gpu_2d_qaux(dev, 1);
-        return 1;
-    }
-
-    /* rows whose rightmost visible pixel's source bytes fit in avail */
-    ri0       = (uint32_t) (ry0 - y);
-    need_full = ((uint32_t) (rx1 - x) + 1u) * (uint32_t) bpp;
-    if ((uint64_t) avail >= (uint64_t) ri0 * stride + need_full) {
-        uint64_t fmax = ((uint64_t) avail - need_full) / stride - ri0 + 1;
-
-        f = fmax > rows ? rows : (uint32_t) fmax;
-    } else
-        f = 0;
-
-    if (f) {
-        uint32_t soff;
-        uint8_t *st = (uint8_t *) rage128_gpu_2d_stage(dev, f * rowlen, &soff);
-
-        if (!st) {
-            rage128_gpu_2d_qskip(dev, 1, 64);
-            return 0;
-        }
-        for (uint32_t r = 0; r < f; r++) {
-            const uint8_t *srow = px + (uint64_t) (ri0 + r) * stride
-                + (uint32_t) (rx0 - x) * (uint32_t) bpp;
-            uint8_t *drow = st + (uint64_t) r * rowlen;
-
-            memcpy(drow, srow, rowlen);
-            if (rop != 0xcc) {
-                if (bpp == 4) {
-                    uint32_t *dw = (uint32_t *) drow;
-
-                    for (uint32_t i = 0; i < rowlen >> 2; i++)
-                        dw[i] = rage128_rop3(rop, pat, dw[i], 0);
-                } else
-                    for (uint32_t i = 0; i < rowlen; i++)
-                        drow[i] = (uint8_t) rage128_rop3(rop,
-                                                         pat >> ((i % (uint32_t) bpp) * 8), drow[i], 0);
-            }
-        }
-        if (!rage128_gpu_2d_copy(dev, base, pitch, rowlen, f, soff,
-                                 rowlen, 0))
-            return 0;
-        rage128_2d_queue_mark(dev, base, pitch, rowlen, f);
-    }
-    if (f < rows) {
-        /* at most one partial row; anything below it has no payload */
-        uint64_t used     = (uint64_t) (ri0 + f) * stride;
-        uint32_t px_avail = avail > used
-            ? (uint32_t) ((avail - used) / (uint32_t) bpp)
-            : 0;
-        int      vis_end  = x + (int) px_avail - 1;
-
-        if (vis_end > rx1)
-            vis_end = rx1;
-        if (px_avail && vis_end >= rx0) {
-            uint32_t plen = (uint32_t) (vis_end - rx0 + 1) * (uint32_t) bpp;
-            uint32_t soff;
-            uint8_t *st = (uint8_t *) rage128_gpu_2d_stage(dev, plen, &soff);
-
-            if (!st) {
-                rage128_gpu_2d_qskip(dev, 1, 64);
-                return 0;
-            }
-            memcpy(st, px + used + (uint32_t) (rx0 - x) * (uint32_t) bpp,
-                   plen);
-            if (rop != 0xcc) {
-                if (bpp == 4) {
-                    uint32_t *dw = (uint32_t *) st;
-
-                    for (uint32_t i = 0; i < plen >> 2; i++)
-                        dw[i] = rage128_rop3(rop, pat, dw[i], 0);
-                } else
-                    for (uint32_t i = 0; i < plen; i++)
-                        st[i] = (uint8_t) rage128_rop3(rop,
-                                                       pat >> ((i % (uint32_t) bpp) * 8), st[i], 0);
-            }
-            if (!rage128_gpu_2d_copy(dev, base + f * pitch, plen, plen, 1,
-                                     soff, plen, 0))
-                return 0;
-            rage128_2d_queue_mark(dev, base + f * pitch, plen, plen, 1);
-        }
-    }
-    return 1;
-}
-
-/* Queue a mono-expand rect under any ROP3 and write mask as one
-   read-modify-write dispatch, with one A/B row per destination row. A
-   set bit uses the source foreground as s; a clear bit uses the source
-   background (opaque) or keeps the destination (leave-alone, A = 0xff,
-   B = 0). The pattern value per pixel comes from the brush: solid
-   foreground, or the screen-aligned 8x8 mono or color tile (a clear
-   mono cell reads the brush background, or keeps the destination under
-   brush type 1, as the CPU walk does).
-   0 = not queued, nothing recorded. */
-static int
-rage128_2d_queue_mono_rmw(rage128_t *dev, int x, int y, int w, int h,
-                          const uint8_t *bits, uint32_t bitpitch,
-                          int use_bkgd, int lsb_first, uint8_t rop, int bpp,
-                          const uint8_t *pat8x8, const uint8_t *patcol,
-                          int pat_la)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (pat8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    int      cx0, cy0, cx1, cy1, rx0, ry0, rx1, ry1, aux;
-    uint32_t base, len, rows, pitch, npx, soff;
-    uint8_t *st;
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    rx0 = x < cx0 ? cx0 : x;
-    ry0 = y < cy0 ? cy0 : y;
-    rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-    ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-    if (rx0 > rx1 || ry0 > ry1)
-        return 1; /* fully scissored */
-    aux   = rage128_2d_aux_seg(dev, rx0, ry0, rx1, ry1);
-    pitch = rage128_2d_dst_stride(dev, bpp);
-    base  = dev->dst_offset
-        + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp) + rx0 * (uint32_t) bpp);
-    npx  = (uint32_t) (rx1 - rx0 + 1);
-    len  = npx * (uint32_t) bpp;
-    rows = (uint32_t) (ry1 - ry0 + 1);
-    st   = (uint8_t *) rage128_gpu_2d_stage(dev, rows * len * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-
-#define R128_MONO_BIT(i)                           \
-    (lsb_first ? (bits[(i) >> 3] >> ((i) & 7)) & 1 \
-               : (bits[(i) >> 3] >> (7 - ((i) & 7))) & 1)
-
-    for (uint32_t r = 0; r < rows; r++) {
-        uint32_t bit = (uint32_t) (ry0 - y + (int) r) * bitpitch
-            + (uint32_t) (rx0 - x);
-
-        for (uint32_t c = 0; c < npx; c++, bit++) {
-            int set  = R128_MONO_BIT(bit);
-            int pass = !aux
-                || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect,
-                                          rx0 + (int) c, ry0 + (int) r);
-
-            for (int b = 0; b < bpp; b++) {
-                uint32_t i    = r * len + c * (uint32_t) bpp + (uint32_t) b;
-                int      lane = b & 3;
-                uint8_t  pb;
-
-                if (!pass || (!set && !use_bkgd)) {
-                    st[i]              = 0xff;
-                    st[rows * len + i] = 0;
-                    continue;
-                }
-                if (pat8x8) {
-                    int pset = rage128_2d_pat8_bit(dev,
-                                                   pat8x8[rage128_2d_pat_row(dev, ry0 + (int) r)],
-                                                   rx0 + (int) c);
-
-                    if (!pset && pat_la) { /* leave-alone cell keeps the destination */
-                        st[i]              = 0xff;
-                        st[rows * len + i] = 0;
-                        continue;
-                    }
-                    pb = (uint8_t) ((pset ? dev->dp_brush_frgd_clr
-                                          : dev->dp_brush_bkgd_clr)
-                                    >> (lane * 8));
-                } else if (patcol)
-                    pb = patcol[(uint32_t) (rage128_2d_pat_row(dev, ry0 + (int) r) * 8
-                                            + rage128_2d_pat_col(dev, rx0 + (int) c))
-                                    * (uint32_t) bpp
-                                + (uint32_t) b];
-                else
-                    pb = (uint8_t) (dev->dp_brush_frgd_clr >> (lane * 8));
-                rage128_2d_rmw_ab(rop, pb,
-                                  (uint8_t) ((set ? dev->dp_src_frgd_clr
-                                                  : dev->dp_src_bkgd_clr)
-                                             >> (lane * 8)),
-                                  (uint8_t) (dev->dp_write_mask >> (lane * 8)),
-                                  &st[i], &st[rows * len + i]);
-            }
-        }
-    }
-#undef R128_MONO_BIT
-    if (!rage128_gpu_2d_rmw(dev, base, pitch, len, rows, soff,
-                            soff + rows * len, 0xffffffffu)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    rage128_2d_queue_mark(dev, base, pitch, len, rows);
-    rage128_gpu_2d_qdone(dev, 8);
-    if (aux)
-        rage128_gpu_2d_qaux(dev, 0);
-    return 1;
-}
-
-/* Queue a host-data color rect under any ROP3 and write mask as one
-   read-modify-write dispatch. The payload bytes are the source, the
-   brush gives the pattern for each byte; pixels whose source bytes lie
-   past the end of the payload keep the destination (the CPU walk's
-   payload limit, per pixel). 0 = not queued, nothing recorded. */
-static int
-rage128_2d_queue_hostc_rmw(rage128_t *dev, int x, int y, int w, int h,
-                           const uint8_t *px, uint32_t avail, uint8_t rop,
-                           int bpp, const uint8_t *pat8x8,
-                           const uint8_t *patcol, int pat_la)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (pat8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    uint32_t stride = (uint32_t) w * (uint32_t) bpp;
-    int      cx0, cy0, cx1, cy1, rx0, ry0, rx1, ry1, aux;
-    uint32_t base, len, rows, pitch, soff;
-    uint8_t *st;
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    rx0 = x < cx0 ? cx0 : x;
-    ry0 = y < cy0 ? cy0 : y;
-    rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-    ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-    if (rx0 > rx1 || ry0 > ry1)
-        return 1;
-    aux   = rage128_2d_aux_seg(dev, rx0, ry0, rx1, ry1);
-    pitch = rage128_2d_dst_stride(dev, bpp);
-    base  = dev->dst_offset
-        + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp) + rx0 * (uint32_t) bpp);
-    len  = (uint32_t) (rx1 - rx0 + 1) * (uint32_t) bpp;
-    rows = (uint32_t) (ry1 - ry0 + 1);
-    st   = (uint8_t *) rage128_gpu_2d_stage(dev, rows * len * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-    for (uint32_t r = 0; r < rows; r++)
-        for (uint32_t c = 0; c < len / (uint32_t) bpp; c++) {
-            /* per-pixel payload limit, as the walk's goto done */
-            uint64_t poff = (uint64_t) (uint32_t) (ry0 - y + (int) r) * stride
-                + (uint64_t) ((uint32_t) (rx0 - x) + c) * (uint32_t) bpp;
-            int fits = poff + (uint32_t) bpp <= avail;
-            int pass = !aux
-                || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect,
-                                          rx0 + (int) c, ry0 + (int) r);
-            uint32_t       pat   = dev->dp_brush_frgd_clr;
-            const uint8_t *patpx = NULL;
-
-            if (pat8x8) {
-                int pset = rage128_2d_pat8_bit(dev,
-                                               pat8x8[rage128_2d_pat_row(dev, ry0 + (int) r)],
-                                               rx0 + (int) c);
-
-                if (!pset && pat_la)
-                    pass = 0; /* leave-alone cell keeps the destination */
-                pat = pset ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr;
-            } else if (patcol)
-                patpx = &patcol[(uint32_t) (rage128_2d_pat_row(dev, ry0 + (int) r) * 8
-                                            + rage128_2d_pat_col(dev, rx0 + (int) c))
-                                * (uint32_t) bpp];
-
-            for (int b = 0; b < bpp; b++) {
-                uint32_t i    = r * len + c * (uint32_t) bpp + (uint32_t) b;
-                int      lane = b & 3;
-
-                if (!fits || !pass) {
-                    st[i]              = 0xff;
-                    st[rows * len + i] = 0;
-                    continue;
-                }
-                rage128_2d_rmw_ab(rop,
-                                  patpx ? patpx[b] : (uint8_t) (pat >> (lane * 8)),
-                                  px[poff + (uint32_t) b],
-                                  (uint8_t) (dev->dp_write_mask >> (lane * 8)),
-                                  &st[i], &st[rows * len + i]);
-            }
-        }
-    if (!rage128_gpu_2d_rmw(dev, base, pitch, len, rows, soff,
-                            soff + rows * len, 0xffffffffu)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    rage128_2d_queue_mark(dev, base, pitch, len, rows);
-    rage128_gpu_2d_qdone(dev, 8);
-    if (aux)
-        rage128_gpu_2d_qaux(dev, 1);
-    return 1;
-}
-
-/* Queue a pattern-brush paint on the GPU: 8x8 mono or color pattern,
-   any destination depth, write mask fully open, ROP that does not use
-   the destination (the caller checked). Patterns are screen-aligned, so
-   destination rows 8 apart get the same pattern row. An opaque mono or
-   a color pattern stages at most 8 finished rows and copies each one to
-   every eighth row with a source pitch of 0. A leave-alone mono pattern
-   queues a solid fill per run of set bits, repeated every 8 rows; a
-   dense pattern breaks into many short runs, so the run count is
-   capped. A per-pixel aux test turns the 8-row repeats into per-row
-   runs. Every stored value depends only on the latched operands and is
-   computed here once through the ROP. 0 = not queueable, run the CPU
-   walk (a partial queue is harmless: the re-walk stores the same
-   bytes). */
-static int
-rage128_2d_queue_pat(rage128_t *dev, int x, int y, int w, int h,
-                     const uint8_t *mono8x8, const uint8_t *col8x8,
-                     int mono_la, uint8_t rop, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (mono8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    uint32_t pitch = rage128_2d_dst_stride(dev, bpp);
-    uint32_t base  = dev->dst_offset
-        + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp);
-    uint32_t rowlen = (uint32_t) w * (uint32_t) bpp;
-    uint32_t rows   = (uint32_t) h;
-    uint32_t prows  = rows < 8 ? rows : 8;
-    uint32_t v_set  = rage128_rop3(rop, dev->dp_brush_frgd_clr, 0, 0);
-    uint32_t v_clr  = rage128_rop3(rop, dev->dp_brush_bkgd_clr, 0, 0);
-    uint64_t end    = (uint64_t) base + (uint64_t) (rows - 1) * pitch + rowlen;
-
-    if (x < 0 || y < 0 || r128_card_is_agp(base)
-        || end > (uint64_t) dev->vram_size
-        || (rows > 1 && pitch < rowlen)) {
-        rage128_gpu_2d_qskip(dev, 2, 32);
-        return 0;
-    }
-
-    int aux = rage128_2d_aux_seg(dev, x, y, x + w - 1, y + h - 1);
-
-#define R128_PAT_BIT(prow, c) rage128_2d_pat8_bit(dev, (prow), (x) + (c))
-#define R128_PAT_AUX(c, r)                                     \
-    rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, \
-                           (x) + (c), (y) + (int) (r))
-
-    if (mono8x8 && mono_la && aux) {
-        /* leave-alone with a per-pixel aux test: the test varies by
-           row, so the every-eighth-row fills cannot be used; fill runs
-           row by row instead (a refused run needs no undo) */
-        uint32_t nruns = 0;
-
-        for (uint32_t r = 0; r < rows; r++) {
-            uint8_t  prow = mono8x8[rage128_2d_pat_row(dev, y + (int) r)];
-            uint32_t addr = base + r * pitch;
-            int      c    = 0;
-
-            while (c < w) {
-                int s;
-
-                while (c < w
-                       && !(R128_PAT_BIT(prow, c) && R128_PAT_AUX(c, r)))
-                    c++;
-                s = c;
-                while (c < w && R128_PAT_BIT(prow, c) && R128_PAT_AUX(c, r))
-                    c++;
-                if (c > s) {
-                    uint32_t rl = (uint32_t) (c - s) * (uint32_t) bpp;
-
-                    if (++nruns > 256) {
-                        rage128_gpu_2d_qskip(dev, 2, 8);
-                        return 0;
-                    }
-                    if (!rage128_gpu_2d_fill(dev,
-                                             addr + (uint32_t) s * (uint32_t) bpp,
-                                             rl, rl, 1, v_set, bpp, 2))
-                        return 0;
-                    rage128_2d_queue_mark(dev,
-                                          addr + (uint32_t) s * (uint32_t) bpp,
-                                          rl, rl, 1);
-                }
-            }
-        }
-        rage128_gpu_2d_qaux(dev, 2);
-        return 1;
-    }
-
-    if (mono8x8 && mono_la) {
-        uint32_t nruns = 0;
-
-        for (uint32_t pr = 0; pr < prows && nruns <= 64; pr++) {
-            uint8_t prow = mono8x8[rage128_2d_pat_row(dev, y + (int) pr)];
-            int     last = 0;
-
-            for (int c = 0; c < w && nruns <= 64; c++) {
-                int bit = R128_PAT_BIT(prow, c);
-
-                nruns += (uint32_t) (bit && !last);
-                last = bit;
-            }
-        }
-        if (nruns > 64) {
-            rage128_gpu_2d_qskip(dev, 2, 8);
-            return 0;
-        }
-        for (uint32_t pr = 0; pr < prows; pr++) {
-            uint32_t nrep = (rows - pr + 7) / 8;
-            uint32_t addr = base + pr * pitch;
-            uint8_t  prow = mono8x8[rage128_2d_pat_row(dev, y + (int) pr)];
-            int      c    = 0;
-
-            while (c < w) {
-                int s;
-
-                while (c < w && !R128_PAT_BIT(prow, c))
-                    c++;
-                s = c;
-                while (c < w && R128_PAT_BIT(prow, c))
-                    c++;
-                if (c > s) {
-                    if (!rage128_gpu_2d_fill(dev,
-                                             addr + (uint32_t) s * (uint32_t) bpp,
-                                             pitch * 8u,
-                                             (uint32_t) (c - s) * (uint32_t) bpp,
-                                             nrep, v_set, bpp, 2))
-                        return 0;
-                    rage128_2d_queue_mark(dev,
-                                          addr + (uint32_t) s * (uint32_t) bpp,
-                                          pitch * 8u,
-                                          (uint32_t) (c - s) * (uint32_t) bpp,
-                                          nrep);
-                }
-            }
-        }
-        return 1;
-    }
-
-    /* opaque mono or color pattern: every pixel stored, staged tile */
-    {
-        uint32_t soff;
-        uint8_t *st = (uint8_t *) rage128_gpu_2d_stage(dev, prows * rowlen,
-                                                       &soff);
-
-        if (!st) {
-            rage128_gpu_2d_qskip(dev, 2, 64);
-            return 0;
-        }
-        for (uint32_t pr = 0; pr < prows; pr++) {
-            int py = rage128_2d_pat_row(dev, y + (int) pr);
-
-            for (int c = 0; c < w; c++) {
-                uint32_t v;
-
-                if (mono8x8)
-                    v = R128_PAT_BIT(mono8x8[py], c) ? v_set : v_clr;
-                else {
-                    uint32_t pd = 0;
-
-                    memcpy(&pd,
-                           &col8x8[(uint32_t) (py * 8 + rage128_2d_pat_col(dev, x + c))
-                                   * (uint32_t) bpp],
-                           (size_t) bpp);
-                    v = rage128_rop3(rop, pd, 0, 0);
-                }
-                memcpy(st, &v, (size_t) bpp);
-                st += bpp;
-            }
-        }
-        if (aux) {
-            /* per-pixel aux test: run copies per row from the staged
-               tile row (destination row r uses tile row r & 7; prows is
-               8 whenever rows is more than 8). The aux test varies by
-               row, so the every-eighth-row copies cannot be used. */
-            uint32_t nruns = 0;
-
-            for (uint32_t r = 0; r < rows; r++) {
-                uint32_t tr   = r & 7;
-                uint32_t addr = base + r * pitch;
-                int      c    = 0;
-
-                while (c < w) {
-                    int s;
-
-                    while (c < w && !R128_PAT_AUX(c, r))
-                        c++;
-                    s = c;
-                    while (c < w && R128_PAT_AUX(c, r))
-                        c++;
-                    if (c > s) {
-                        uint32_t rl = (uint32_t) (c - s) * (uint32_t) bpp;
-
-                        if (++nruns > 256) {
-                            rage128_gpu_2d_qskip(dev, 2, 8);
-                            return 0;
-                        }
-                        if (!rage128_gpu_2d_copy(dev,
-                                                 addr + (uint32_t) s * (uint32_t) bpp,
-                                                 rl, rl, 1,
-                                                 soff + tr * rowlen
-                                                     + (uint32_t) s * (uint32_t) bpp,
-                                                 rl, 2))
-                            return 0;
-                        rage128_2d_queue_mark(dev,
-                                              addr + (uint32_t) s * (uint32_t) bpp,
-                                              rl, rl, 1);
-                    }
-                }
-            }
-            rage128_gpu_2d_qaux(dev, 2);
-            return 1;
-        }
-        for (uint32_t pr = 0; pr < prows; pr++) {
-            uint32_t nrep = (rows - pr + 7) / 8;
-
-            if (!rage128_gpu_2d_copy(dev, base + pr * pitch, pitch * 8u,
-                                     rowlen, nrep, soff + pr * rowlen, 0, 2))
-                return 0;
-            rage128_2d_queue_mark(dev, base + pr * pitch, pitch * 8u,
-                                  rowlen, nrep);
-        }
-        return 1;
-    }
-#undef R128_PAT_AUX
-#undef R128_PAT_BIT
 }
 
 /* Whether the write mask leaves every byte of a pixel open. The per-byte
@@ -2158,93 +960,9 @@ rage128_2d_paint_rect(rage128_t *dev, int x, int y, int w, int h,
         for (int b = 0; b < bpp; b++)
             fpx[b] = (uint8_t) ((dev->dp_brush_frgd_clr >> ((b & 3) * 8)) & 0xff);
 
-    /* A fast fill goes to the GPU queue at any destination depth; it is
-       ordered with the other queued work, so nothing has to be drained
-       first. The queue stores the low bytes of the color, as the CPU
-       walk does. With synctel on, the CPU path is kept so its access
-       record stays complete. */
-    if (fast && dev->gpu && !dev->synctel
-        && rage128_2d_queue_fill(dev, x, y, w, h, bpp)) {
-        if (bpp != 4)
-            rage128_gpu_2d_nb(dev, 3);
-        return;
-    }
-
-    /* Pattern brushes. Under a ROP that does not use the destination,
-       every store depends only on the latched operands, so the op is
-       queued as repeated tile copies (opaque mono or color) or run fills
-       (leave-alone mono) at the destination depth; any other ROP or a
-       partial write mask goes through the read-modify-write queue. */
-    int pat_q = 0;
-
-    if ((mono8x8 || col8x8) && !cca && dev->gpu && !dev->synctel) {
-        int dind = rage128_2d_rop_dindep(rop)
-            && rage128_2d_wmask_full(wmask, bpp);
-        int vq = rage128_2d_vq_begin(dev, dind ? 2 : 8,
-                                     dev->dst_offset
-                                         + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp),
-                                     rage128_2d_dst_stride(dev, bpp),
-                                     (uint32_t) w * (uint32_t) bpp, (uint32_t) h);
-        int ok = dind
-            ? rage128_2d_queue_pat(dev, x, y, w, h, mono8x8, col8x8,
-                                   mono_la, rop, bpp)
-            : rage128_2d_queue_pat_rmw(dev, x, y, w, h, mono8x8,
-                                       col8x8, mono_la, rop, bpp);
-
-        if (ok) {
-            if (bpp != 4)
-                rage128_gpu_2d_nb(dev, 2);
-            if (!vq)
-                return;
-            rage128_2d_vq_after(dev, 1);
-            pat_q = 1; /* self-check re-walk: skip the refusal count */
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-    }
-
-    /* A solid paint under another ROP3, a partial write mask or a
-       per-pixel aux test is queued as one read-modify-write dispatch
-       (pixels the aux test rejects keep the destination). */
-    if (!mono8x8 && !col8x8 && !fast && !cca
-        && dev->gpu && !dev->synctel) {
-        int vq = rage128_2d_vq_begin(dev, 8,
-                                     dev->dst_offset
-                                         + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp),
-                                     rage128_2d_dst_stride(dev, bpp),
-                                     (uint32_t) w * (uint32_t) bpp, (uint32_t) h);
-
-        if (rage128_2d_queue_fill_rmw(dev, x, y, w, h, rop, bpp)) {
-            if (bpp != 4)
-                rage128_gpu_2d_nb(dev, 3);
-            if (!vq)
-                return;
-            rage128_2d_vq_after(dev, 1);
-            pat_q = 1;
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-    }
-
-    if (dev->gpu && !dev->synctel && !pat_q) {
-        int why = 0;
-
-        if (rop != 0xf0)
-            why |= 1;
-        if (!rage128_2d_wmask_full(wmask, bpp))
-            why |= 2;
-        if (!aux_ok)
-            why |= 4;
-        if (mono8x8 || col8x8)
-            why |= 8;
-        if (cca)
-            why |= 16;
-        rage128_gpu_2d_fill_skip(dev, why, rop, wmask);
-    }
-
     if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp, x, y, y + h - 1, x + w - 1)) {
-        rage128_2d_vq_abort(dev);
+                             dev->dst_pitch, bpp, x, y, y + h - 1, x + w - 1))
         return;
-    }
 
     for (int row = 0; row < h; row++) {
         uint32_t addr = dev->dst_offset + ((uint32_t) (y + row) * rage128_2d_dst_stride(dev, bpp) + x * bpp);
@@ -2295,388 +1013,6 @@ rage128_2d_paint_rect(rage128_t *dev, int x, int y, int w, int h,
         rage128_2d_mark_dirty(dev, &sd, addr, (uint32_t) w * bpp);
     }
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
-}
-
-/* Run collector for queued line fills: plotted pixels next to each other
-   on one row with the same color merge into one 1-row 32 bpp fill
-   (route 5). An op may have at most 256 runs; past that it is refused
-   as too fragmented. */
-struct r128_line_q {
-    uint32_t color;
-    int      y, x0, x1;
-    int      active, nruns;
-};
-
-static int
-rage128_2d_lineq_flush(rage128_t *dev, struct r128_line_q *q)
-{
-    uint32_t addr, len;
-
-    if (!q->active)
-        return 1;
-    q->active = 0;
-    if (++q->nruns > 256) {
-        rage128_gpu_2d_qskip(dev, 6, 8);
-        return 0;
-    }
-    addr = dev->dst_offset
-        + ((uint32_t) q->y * dev->dst_pitch + (uint32_t) q->x0) * 4u;
-    len = (uint32_t) (q->x1 - q->x0 + 1) * 4u;
-    if (!rage128_gpu_2d_fill(dev, addr, len, len, 1, q->color, 4, 5))
-        return 0;
-    rage128_2d_queue_mark(dev, addr, len, len, 1);
-    return 1;
-}
-
-static int
-rage128_2d_lineq_px(rage128_t *dev, struct r128_line_q *q, int x, int y,
-                    uint32_t color)
-{
-    if (q->active && y == q->y && color == q->color
-        && (x == q->x1 + 1 || x == q->x0 - 1)) {
-        if (x > q->x1)
-            q->x1 = x;
-        if (x < q->x0)
-            q->x0 = x;
-        return 1;
-    }
-    if (!rage128_2d_lineq_flush(dev, q))
-        return 0;
-    q->active = 1;
-    q->y      = y;
-    q->x0 = q->x1 = x;
-    q->color      = color;
-    return 1;
-}
-
-/* Read-modify-write line queue: collect plotted pixels into 1-row runs
-   by class (0 = foreground, 1 = background), and queue them only after
-   every run has been checked. A store that depends on the destination
-   cannot be repeated by a CPU re-walk, so a partial queue is not
-   allowed: all or nothing. */
-struct r128_lrq {
-    struct {
-        uint32_t x, y, px;
-        uint8_t  cls;
-    } run[256];
-    int     n, active;
-    int     y, x0, x1;
-    uint8_t cls;
-};
-
-static int
-rage128_2d_lrq_flush(struct r128_lrq *q)
-{
-    if (!q->active)
-        return 1;
-    q->active = 0;
-    if (q->n >= 256)
-        return 0; /* over the run cap: refused as too fragmented */
-    q->run[q->n].x   = (uint32_t) q->x0;
-    q->run[q->n].y   = (uint32_t) q->y;
-    q->run[q->n].px  = (uint32_t) (q->x1 - q->x0 + 1);
-    q->run[q->n].cls = q->cls;
-    q->n++;
-    return 1;
-}
-
-static int
-rage128_2d_lrq_px(struct r128_lrq *q, int x, int y, uint8_t cls)
-{
-    if (q->active && y == q->y && cls == q->cls
-        && (x == q->x1 + 1 || x == q->x0 - 1)) {
-        if (x > q->x1)
-            q->x1 = x;
-        if (x < q->x0)
-            q->x0 = x;
-        return 1;
-    }
-    if (!rage128_2d_lrq_flush(q))
-        return 0;
-    q->active = 1;
-    q->y      = y;
-    q->x0 = q->x1 = x;
-    q->cls        = cls;
-    return 1;
-}
-
-/* Check every collected run, then stage the A/B row of each run and
-   queue the read-modify-write dispatches. Once the checks pass nothing
-   can fail, so the op is queued whole or not at all. 0 = nothing
-   queued. */
-static int
-rage128_2d_lrq_queue(rage128_t *dev, struct r128_lrq *q, uint8_t rop,
-                     int bpp)
-{
-    uint8_t  ab[2][2][4]; /* [cls][a/b][lane] */
-    uint32_t total = 0, soff, off = 0;
-    uint8_t *st;
-
-    if (!q->n)
-        return 1;
-    for (int cls = 0; cls < 2; cls++)
-        for (int b = 0; b < bpp; b++)
-            rage128_2d_rmw_ab(rop,
-                              (uint8_t) ((cls ? dev->dp_brush_bkgd_clr
-                                              : dev->dp_brush_frgd_clr)
-                                         >> ((b & 3) * 8)),
-                              0,
-                              (uint8_t) (dev->dp_write_mask >> ((b & 3) * 8)),
-                              &ab[cls][0][b & 3], &ab[cls][1][b & 3]);
-    for (int i = 0; i < q->n; i++) {
-        uint32_t addr = dev->dst_offset
-            + (q->run[i].y * rage128_2d_dst_stride(dev, bpp) + q->run[i].x * (uint32_t) bpp);
-        uint32_t len = q->run[i].px * (uint32_t) bpp;
-
-        if (r128_card_is_agp(addr)
-            || (((uint64_t) addr + len + 3u) & ~3ull)
-                > (uint64_t) dev->vram_size) {
-            rage128_gpu_2d_qskip(dev, 8, 32);
-            return 0;
-        }
-        total += len;
-    }
-    st = (uint8_t *) rage128_gpu_2d_stage(dev, total * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-    for (int i = 0; i < q->n; i++) {
-        uint32_t addr = dev->dst_offset
-            + (q->run[i].y * rage128_2d_dst_stride(dev, bpp) + q->run[i].x * (uint32_t) bpp);
-        uint32_t len = q->run[i].px * (uint32_t) bpp;
-        int      cls = q->run[i].cls;
-
-        for (uint32_t j = 0; j < len; j++) {
-            st[off + j]         = ab[cls][0][j % (uint32_t) bpp];
-            st[total + off + j] = ab[cls][1][j % (uint32_t) bpp];
-        }
-        if (!rage128_gpu_2d_rmw(dev, addr, len, len, 1, soff + off,
-                                soff + total + off, 0)) {
-            rage128_gpu_2d_qskip(dev, 8, 32);
-            return 0; /* unreachable after the prechecks */
-        }
-        rage128_2d_queue_mark(dev, addr, len, len, 1);
-        off += len;
-    }
-    rage128_gpu_2d_qdone(dev, 8);
-    return 1;
-}
-
-/* Queue a line segment: the same Bresenham walk as rage128_2d_line, but
-   each plotted pixel joins a merged 1-row fill whose dword is the brush
-   color put through the ROP (ROP that does not use the destination,
-   write mask fully open, 32 bpp; the caller checked). Advances *phase
-   exactly as the walk would; the caller puts it back before any
-   re-walk. 0 = not queued (a partial queue is harmless: the re-walk
-   stores the same bytes). */
-static int
-rage128_2d_queue_line(rage128_t *dev, int x0, int y0, int x1, int y1,
-                      uint32_t pat32, int pat_en, int pat_la, int *phase,
-                      uint8_t rop)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    int                aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t           v_set  = rage128_rop3(rop, dev->dp_brush_frgd_clr, 0, 0);
-    uint32_t           v_clr  = rage128_rop3(rop, dev->dp_brush_bkgd_clr, 0, 0);
-    int                cx0, cy0, cx1, cy1;
-    int                dx       = x1 > x0 ? x1 - x0 : x0 - x1;
-    int                dy       = y1 > y0 ? y1 - y0 : y0 - y1;
-    int                sx       = x0 < x1 ? 1 : -1;
-    int                sy       = y0 < y1 ? 1 : -1;
-    int                err      = dx - dy;
-    int                last_pel = (dev->dp_cntl & RAGE128_DP_CNTL_DST_LAST_PEL) != 0;
-    struct r128_line_q q        = { 0 };
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    for (;;) {
-        int set    = 1;
-        int at_end = (x0 == x1 && y0 == y1);
-
-        if (at_end && !last_pel)
-            break; /* DST_LAST_PEL 0: last pixel not drawn */
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, *phase);
-            (*phase)++;
-        }
-        if ((set || !pat_la)
-            && x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x0, y0))) {
-            if (!rage128_2d_lineq_px(dev, &q, x0, y0, set ? v_set : v_clr))
-                return 0;
-        }
-        if (at_end)
-            break;
-        int e2 = err * 2;
-        if (e2 > -dy) {
-            err -= dy;
-            x0 += sx;
-        }
-        if (e2 < dx) {
-            err += dx;
-            y0 += sy;
-        }
-    }
-    return rage128_2d_lineq_flush(dev, &q);
-}
-
-/* Queue a Bresenham line started by register writes: the same plot pass
-   as rage128_2d_bres_line, on a copy of the walk state made by the
-   caller. Same rules as rage128_2d_queue_line (the pattern position
-   advances in *phase; the caller puts it back before any re-walk). */
-static int
-rage128_2d_queue_bres(rage128_t *dev, int x, int y, int n, int32_t inc,
-                      int32_t dec, int32_t e, int ymajor, int xstep,
-                      int ystep, int zero_pos, uint32_t pat32, int pat_en,
-                      int pat_la, int *phase, uint8_t rop)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    int                aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t           v_set  = rage128_rop3(rop, dev->dp_brush_frgd_clr, 0, 0);
-    uint32_t           v_clr  = rage128_rop3(rop, dev->dp_brush_bkgd_clr, 0, 0);
-    int                cx0, cy0, cx1, cy1;
-    struct r128_line_q q = { 0 };
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    for (int i = 0; i < n; i++) {
-        int set = 1;
-
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, *phase);
-            (*phase)++;
-        }
-        if ((set || !pat_la)
-            && x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x, y))) {
-            if (!rage128_2d_lineq_px(dev, &q, x, y, set ? v_set : v_clr))
-                return 0;
-        }
-        if (zero_pos ? e >= 0 : e > 0) {
-            if (ymajor)
-                x += xstep;
-            else
-                y += ystep;
-            e += dec;
-        }
-        e += inc;
-        if (ymajor)
-            y += ystep;
-        else
-            x += xstep;
-    }
-    return rage128_2d_lineq_flush(dev, &q);
-}
-
-/* Read-modify-write form of rage128_2d_queue_line: same walk,
-   foreground and background runs, any ROP3 and write mask. Same rules
-   as rage128_2d_queue_line (the pattern position advances; the caller
-   puts it back before a re-walk). */
-static int
-rage128_2d_queue_line_rmw(rage128_t *dev, int x0, int y0, int x1, int y1,
-                          uint32_t pat32, int pat_en, int pat_la,
-                          int *phase, uint8_t rop, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    int             aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    int             cx0, cy0, cx1, cy1;
-    int             dx       = x1 > x0 ? x1 - x0 : x0 - x1;
-    int             dy       = y1 > y0 ? y1 - y0 : y0 - y1;
-    int             sx       = x0 < x1 ? 1 : -1;
-    int             sy       = y0 < y1 ? 1 : -1;
-    int             err      = dx - dy;
-    int             last_pel = (dev->dp_cntl & RAGE128_DP_CNTL_DST_LAST_PEL) != 0;
-    struct r128_lrq q        = { 0 };
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    for (;;) {
-        int set    = 1;
-        int at_end = (x0 == x1 && y0 == y1);
-
-        if (at_end && !last_pel)
-            break; /* DST_LAST_PEL 0: last pixel not drawn */
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, *phase);
-            (*phase)++;
-        }
-        if ((set || !pat_la)
-            && x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x0, y0))) {
-            if (!rage128_2d_lrq_px(&q, x0, y0, set ? 0 : 1)) {
-                rage128_gpu_2d_qskip(dev, 8, 8);
-                return 0;
-            }
-        }
-        if (at_end)
-            break;
-        int e2 = err * 2;
-        if (e2 > -dy) {
-            err -= dy;
-            x0 += sx;
-        }
-        if (e2 < dx) {
-            err += dx;
-            y0 += sy;
-        }
-    }
-    if (!rage128_2d_lrq_flush(&q)) {
-        rage128_gpu_2d_qskip(dev, 8, 8);
-        return 0;
-    }
-    return rage128_2d_lrq_queue(dev, &q, rop, bpp);
-}
-
-/* Read-modify-write form of rage128_2d_queue_bres (foreground and
-   background runs, same pattern position rules). */
-static int
-rage128_2d_queue_bres_rmw(rage128_t *dev, int x, int y, int n, int32_t inc,
-                          int32_t dec, int32_t e, int ymajor, int xstep,
-                          int ystep, int zero_pos, uint32_t pat32, int pat_en,
-                          int pat_la, int *phase, uint8_t rop, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    int             aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    int             cx0, cy0, cx1, cy1;
-    struct r128_lrq q = { 0 };
-
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    for (int i = 0; i < n; i++) {
-        int set = 1;
-
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, *phase);
-            (*phase)++;
-        }
-        if ((set || !pat_la)
-            && x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x, y))) {
-            if (!rage128_2d_lrq_px(&q, x, y, set ? 0 : 1)) {
-                rage128_gpu_2d_qskip(dev, 8, 8);
-                return 0;
-            }
-        }
-        if (zero_pos ? e >= 0 : e > 0) {
-            if (ymajor)
-                x += xstep;
-            else
-                y += ystep;
-            e += dec;
-        }
-        e += inc;
-        if (ymajor)
-            y += ystep;
-        else
-            x += xstep;
-    }
-    if (!rage128_2d_lrq_flush(&q)) {
-        rage128_gpu_2d_qskip(dev, 8, 8);
-        return 0;
-    }
-    return rage128_2d_lrq_queue(dev, &q, rop, bpp);
 }
 
 /* Line segment from two endpoints (Bresenham), with the brush as the
@@ -2726,52 +1062,10 @@ rage128_2d_line(rage128_t *dev, int x0, int y0, int x1, int y1,
     if (bx1 > cx1)
         bx1 = cx1;
 
-    /* GPU queue path. A ROP that does not use the destination, with the
-       mask fully open, at 32 bpp, is queued as merged 1-row fills.
-       Anything else (another ROP3, a partial mask, another depth) is
-       queued as foreground and background runs through the
-       read-modify-write dispatch. The queue walk advances the pattern
-       position, so it is put back before any CPU re-walk. */
-    if (!cca && dev->gpu && !dev->synctel) {
-        int dind = rage128_2d_rop_dindep(rop)
-            && rage128_2d_wmask_full(wmask, bpp) && bpp == 4;
-        int ph  = pat_en ? *phase : 0;
-        int bx0 = (x0 < x1 ? x0 : x1);
-        int vq, ok;
-
-        if (bx0 < cx0)
-            bx0 = cx0;
-        vq = (by1 >= by0 && bx1 >= bx0)
-            ? rage128_2d_vq_begin(dev, dind ? 6 : 8,
-                                  dev->dst_offset
-                                      + ((uint32_t) by0 * rage128_2d_dst_stride(dev, bpp)
-                                         + (uint32_t) bx0 * (uint32_t) bpp),
-                                  rage128_2d_dst_stride(dev, bpp),
-                                  (uint32_t) (bx1 - bx0 + 1) * (uint32_t) bpp,
-                                  (uint32_t) (by1 - by0 + 1))
-            : 0;
-        ok = dind
-            ? rage128_2d_queue_line(dev, x0, y0, x1, y1, pat32, pat_en,
-                                    pat_la, phase, rop)
-            : rage128_2d_queue_line_rmw(dev, x0, y0, x1, y1, pat32,
-                                        pat_en, pat_la, phase, rop, bpp);
-        if (ok) {
-            if (dind)
-                rage128_gpu_2d_qdone(dev, 6);
-            if (!vq)
-                return;
-            rage128_2d_vq_after(dev, 1);
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-        if (pat_en)
-            *phase = ph; /* the re-walk advances it again */
-    }
-
     if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp,
                              (x0 < x1 ? x0 : x1) < cx0 ? cx0 : (x0 < x1 ? x0 : x1),
                              by0, by1, bx1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -2822,7 +1116,6 @@ rage128_2d_line(rage128_t *dev, int x0, int y0, int x1, int y1,
         }
     }
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
 }
 
 /* Bresenham line started by register writes, as the X server's 2D
@@ -2865,8 +1158,8 @@ rage128_2d_line_dir(const rage128_t *dev)
 /* End of a line: with POLY_LINE on, BRUSH_Y_X [20:16] "is reloaded from
    the current Brush pointer at the end of the line"; with it off it
    keeps its start value (SDK: Table F-1, p. F-16 / PDF 306). The walk's
-   pattern position is stored whether the segment was walked, queued or
-   clipped away completely: a clipped segment still uses up its pattern
+   pattern position is stored whether the segment was walked or clipped
+   away completely: a clipped segment still uses up its pattern
    bits, so the next dash starts where the driver expects. */
 static void
 rage128_2d_line_phase_done(rage128_t *dev, int pat_en, int phase)
@@ -2966,60 +1259,8 @@ rage128_2d_bres_line(rage128_t *dev, uint32_t dir)
         return;
     }
 
-    /* GPU queue path: a ROP that does not use the destination, mask
-       fully open, 32 bpp, gives merged 1-row fills; anything else gives
-       foreground and background runs through the read-modify-write
-       dispatch. The walk state is passed by value, so if the queue
-       refuses, the CPU plot pass below runs from the same state, and a
-       refused read-modify-write op has recorded nothing. The queue
-       helpers know two colors only, so the 8x1 color brush always takes
-       the CPU walk. */
-    if (!cca && !col_en && dev->gpu && !dev->synctel) {
-        int dind = rage128_2d_rop_dindep(rop)
-            && rage128_2d_wmask_full(wmask, bpp) && bpp == 4;
-        int bx0 = xa;
-        int ph  = phase;
-        int vq, ok;
-
-        /* The self-check window starts at the signed left edge, as for
-           the two-point line. With a negative scissor the walk plots at
-           x < 0; a window cut at column 0 would leave those bytes out of
-           the restore before the CPU re-walk (a read-modify-write ROP
-           would be applied twice) and out of the compare. */
-        if (bx0 < cx0)
-            bx0 = cx0;
-        vq = (xb >= bx0)
-            ? rage128_2d_vq_begin(dev, dind ? 6 : 8,
-                                  dev->dst_offset
-                                      + ((uint32_t) ya * rage128_2d_dst_stride(dev, bpp)
-                                         + (uint32_t) bx0 * (uint32_t) bpp),
-                                  rage128_2d_dst_stride(dev, bpp),
-                                  (uint32_t) (xb - bx0 + 1) * (uint32_t) bpp,
-                                  (uint32_t) (yb - ya + 1))
-            : 0;
-        ok = dind
-            ? rage128_2d_queue_bres(dev, x, y, n, inc, dec, e, ymajor,
-                                    xstep, ystep, zero_pos, pat32, pat_en,
-                                    pat_la, &phase, rop)
-            : rage128_2d_queue_bres_rmw(dev, x, y, n, inc, dec, e, ymajor,
-                                        xstep, ystep, zero_pos, pat32,
-                                        pat_en, pat_la, &phase, rop, bpp);
-        if (ok) {
-            if (dind)
-                rage128_gpu_2d_qdone(dev, 6);
-            if (!vq) {
-                rage128_2d_line_phase_done(dev, ptr_en, phase);
-                return;
-            }
-            rage128_2d_vq_after(dev, 1);
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-        phase = ph; /* the re-walk advances it again */
-    }
-
     if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp, xa < cx0 ? cx0 : xa, ya, yb, xb)) {
-        rage128_2d_vq_abort(dev);
         rage128_2d_line_phase_done(dev, ptr_en, phase + n);
         return;
     }
@@ -3080,105 +1321,7 @@ rage128_2d_bres_line(rage128_t *dev, uint32_t dir)
             x += xstep;
     }
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
     rage128_2d_line_phase_done(dev, ptr_en, phase);
-}
-
-/* Queue a screen-to-screen blit under any ROP3 and write mask as one
-   read-modify-write dispatch. The source rect is copied at queue time.
-   The CPU walk picks top-down or bottom-up order so that every source
-   row is read before the op writes over it, so the copy matches the
-   walk even when the rects overlap, and on both paths the destination
-   is each pixel's value before the op. A solid brush, a pattern brush
-   and the write mask apply by byte position within the pixel, exactly
-   as the walk stores them; a clear bit of a leave-alone mono pattern
-   becomes the A/B pair that keeps the destination. The caller has
-   checked the aux test and non-negative coordinates and has clipped
-   the rect. 0 = not queued, nothing recorded. */
-static int
-rage128_2d_queue_blit_rmw(rage128_t *dev, int sx, int sy, int dx, int dy,
-                          int w, int h, uint8_t rop, int bpp,
-                          const uint8_t *pat8x8, const uint8_t *col8x8,
-                          int mono_la)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    if (pat8x8 && rage128_2d_brush_mono32(dev))
-        return 0;
-    uint32_t dpb   = rage128_2d_dst_stride(dev, bpp);
-    uint32_t daddr = dev->dst_offset
-        + ((uint32_t) dy * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp);
-    uint32_t    len  = (uint32_t) w * (uint32_t) bpp;
-    uint32_t    rows = (uint32_t) h;
-    uint32_t    soff;
-    uint8_t    *st;
-    r128_surf_t ssrc;
-
-    int aux = rage128_2d_aux_seg(dev, dx, dy, dx + w - 1, dy + h - 1);
-
-    st = (uint8_t *) rage128_gpu_2d_stage(dev, rows * len * 2u, &soff);
-    if (!st) {
-        rage128_gpu_2d_qskip(dev, 8, 64);
-        return 0;
-    }
-    if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, dev->src_offset,
-                             dev->src_pitch, bpp, 0, sy < 0 ? 0 : sy,
-                             sy + h - 1, sx + w - 1)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    for (uint32_t r = 0; r < rows; r++) {
-        uint32_t saddr = dev->src_offset
-            + ((uint32_t) (sy + (int) r) * rage128_2d_src_stride(dev, bpp)
-               + (uint32_t) sx * (uint32_t) bpp);
-
-        for (uint32_t rb = 0; rb < len; rb++) {
-            int     px = (int) (rb / (uint32_t) bpp);
-            int     pb = (int) (rb % (uint32_t) bpp);
-            uint8_t pv;
-
-            if (aux && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, dx + px, dy + (int) r)) {
-                st[r * len + rb]              = 0xff;
-                st[rows * len + r * len + rb] = 0;
-                continue;
-            }
-            if (pat8x8) {
-                int pset = rage128_2d_pat8_bit(dev,
-                                               pat8x8[rage128_2d_pat_row(dev, dy + (int) r)],
-                                               dx + px);
-
-                if (!pset && mono_la) {
-                    st[r * len + rb]              = 0xff;
-                    st[rows * len + r * len + rb] = 0;
-                    continue;
-                }
-                pv = (uint8_t) ((pset ? dev->dp_brush_frgd_clr
-                                      : dev->dp_brush_bkgd_clr)
-                                >> ((pb & 3) * 8));
-            } else if (col8x8)
-                pv = col8x8[((rage128_2d_pat_row(dev, dy + (int) r) * 8
-                              + rage128_2d_pat_col(dev, dx + px))
-                             * bpp)
-                            + pb];
-            else
-                pv = (uint8_t) (dev->dp_brush_frgd_clr >> ((pb & 3) * 8));
-            rage128_2d_rmw_ab(rop, pv,
-                              *r128_surf_at(&ssrc, saddr + rb),
-                              (uint8_t) (dev->dp_write_mask >> ((pb & 3) * 8)),
-                              &st[r * len + rb], &st[rows * len + r * len + rb]);
-        }
-    }
-    r128_surf_release(&ssrc);
-    if (!rage128_gpu_2d_rmw(dev, daddr, dpb, len, rows, soff,
-                            soff + rows * len, 0xffffffffu)) {
-        rage128_gpu_2d_qskip(dev, 8, 32);
-        return 0;
-    }
-    rage128_2d_queue_mark(dev, daddr, dpb, len, rows);
-    rage128_gpu_2d_qdone(dev, 8);
-    if (aux)
-        rage128_gpu_2d_qaux(dev, 3);
-    return 1;
 }
 
 /* Screen-to-screen blit through the ROP3, with the source read from
@@ -3201,9 +1344,7 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
     struct r128_ccmp cc;
     int              cca;
     /* Large enough for the widest row: DST_WIDTH is [13:0] (RRG:
-       DST_WIDTH, p. 3-139 / PDF 157), so 16383 pixels at 4 bytes. The
-       GPU queue paths get the full width, so a smaller buffer would cut
-       only this walk short. */
+       DST_WIDTH, p. 3-139 / PDF 157), so 16383 pixels at 4 bytes. */
     uint8_t     rowbuf[16384 * 4];
     r128_surf_t sdst, ssrc;
     int         cx0, cy0, cx1, cy1;
@@ -3227,66 +1368,10 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
         return;
     cca = rage128_2d_ccmp_setup(dev, 1, bpp, bpp, &cc);
 
-    /* GPU queue path. A SRCCOPY with the write mask fully open and no
-       per-pixel clipping is a plain byte copy of the rect, so it is
-       queued (overlapping rects go through the staging ring) rather
-       than waiting on the GPU barriers at both surface maps below.
-       With synctel on, the CPU walk is kept so the access record stays
-       complete. Tiled surfaces are refused here, as the queue_* helpers
-       refuse them internally: this block calls the backend blit
-       directly with linear row math, so the test has to be made
-       here. */
-    if (dev->gpu && !dev->synctel && !rage128_2d_tiled_any(dev)) {
-        int why = 0;
-        int aux = rage128_2d_aux_seg(dev, dx, dy, dx + w - 1, dy + h - 1);
-
-        if (sx < 0 || sy < 0 || dx < 0 || dy < 0)
-            why |= 32; /* bad coordinates wrap in the CPU walk's window */
-        if (cca)
-            why |= 16; /* per-pixel color compare: CPU walk only */
-        if (!why && !aux && rop == 0xccu && rage128_2d_wmask_full(wmask, bpp)
-            && !(pat8x8 && mono_la)) {
-            uint32_t dpb   = rage128_2d_dst_stride(dev, bpp);
-            uint32_t spb   = rage128_2d_src_stride(dev, bpp);
-            uint32_t daddr = dev->dst_offset
-                + ((uint32_t) dy * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp);
-            uint32_t saddr = dev->src_offset
-                + ((uint32_t) sy * rage128_2d_src_stride(dev, bpp) + (uint32_t) sx * (uint32_t) bpp);
-
-            if (rage128_gpu_2d_blit(dev, daddr, dpb, saddr, spb,
-                                    (uint32_t) w * (uint32_t) bpp,
-                                    (uint32_t) h)) {
-                rage128_2d_queue_mark(dev, daddr, dpb,
-                                      (uint32_t) w * (uint32_t) bpp,
-                                      (uint32_t) h);
-                return;
-            }
-        } else if (!why) {
-            /* ROP that uses the destination, partial mask or per-pixel
-               aux test: one read-modify-write dispatch (pixels the aux
-               test rejects keep the destination) */
-            int vq = rage128_2d_vq_begin(dev, 8,
-                                         dev->dst_offset
-                                             + ((uint32_t) dy * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp),
-                                         rage128_2d_dst_stride(dev, bpp),
-                                         (uint32_t) w * (uint32_t) bpp, (uint32_t) h);
-
-            if (rage128_2d_queue_blit_rmw(dev, sx, sy, dx, dy, w, h, rop,
-                                          bpp, pat8x8, col8x8, mono_la)) {
-                if (!vq)
-                    return;
-                rage128_2d_vq_after(dev, 1);
-            } else if (vq)
-                rage128_2d_vq_after(dev, 0);
-        } else
-            rage128_gpu_2d_qskip(dev, 3, why);
-    }
-
     if ((size_t) (uint32_t) w * (uint32_t) bpp > sizeof(rowbuf))
         w = sizeof(rowbuf) / bpp;
     if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
     /* The source rect is not scissored. Negative coordinates (from a bad
@@ -3297,7 +1382,6 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
                              sy + h - 1 < 0 ? 0 : sy + h - 1,
                              sx + w - 1 < 0 ? 0 : sx + w - 1)) {
         r128_surf_release(&sdst); /* nothing written yet */
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -3423,7 +1507,6 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
     }
     r128_surf_release(&ssrc);
     r128_surf_commit(dev, &sdst);
-    rage128_2d_vq_end(dev);
 }
 
 /* Transparent (color-keyed) screen-to-screen blit, packet 0x9c
@@ -3438,138 +1521,6 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
    the packet copies an on-screen area to a separate offscreen buffer.
    The packet is built by the Windows 98 Direct3D/DirectDraw driver
    with a fixed 12-dword payload (RE: ati3draa.dll @b00ba268). */
-/* The store decision for one keyed-blit pixel: it passes the aux
-   scissor and the key test on the raw source pixel. Same test as the
-   CPU walk. */
-static int
-rage128_2d_key_pass(rage128_t *dev, const r128_surf_t *ssrc, uint32_t sa,
-                    uint32_t key, uint32_t kmask, int key_eq_skip, int bpp,
-                    int aux_on, int x, int y)
-{
-    uint32_t s = 0;
-
-    if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x, y))
-        return 0;
-    for (int b = 0; b < bpp; b++)
-        s |= (uint32_t) *r128_surf_at((r128_surf_t *) ssrc,
-                                      sa + (uint32_t) b)
-            << (b * 8);
-    return ((s & kmask) == key) != key_eq_skip;
-}
-
-/* Queue a color-keyed blit. With a ROP that does not use the
-   destination, every stored byte depends only on the brush and the
-   source. So the source is read here (its GPU barrier is paid at the
-   span map), the runs that pass the key test go through the ROP into
-   the staging ring, and one copy per run is queued. The destination is
-   never mapped, so it needs no barrier; the queue keeps the order. Any
-   depth works, since the copies are byte-wise. The keyed CPU walk has
-   no row buffer (later rows read earlier stores), so overlapping
-   source and destination bytes are left to the walk, and so are
-   negative coordinates, whose wrap inside the window the linear queue
-   addresses cannot express. 0 = not queued; a partial queue is
-   harmless (the re-walk stores the same bytes). */
-static int
-rage128_2d_queue_blit_key(rage128_t *dev, int sx, int sy, int dx, int dy,
-                          int w, int h, uint32_t key, uint32_t kmask,
-                          int key_eq_skip, int bpp, uint8_t rop)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    uint32_t pat    = dev->dp_brush_frgd_clr;
-    int      aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t dpb    = rage128_2d_dst_stride(dev, bpp);
-    uint32_t spb    = rage128_2d_src_stride(dev, bpp);
-    uint32_t rowlen = (uint32_t) w * (uint32_t) bpp;
-    uint32_t daddr0 = dev->dst_offset
-        + ((uint32_t) dy * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp);
-    uint32_t saddr0 = dev->src_offset
-        + ((uint32_t) sy * rage128_2d_src_stride(dev, bpp) + (uint32_t) sx * (uint32_t) bpp);
-    uint64_t    dend = (uint64_t) daddr0 + (uint64_t) (h - 1) * dpb + rowlen;
-    uint64_t    send = (uint64_t) saddr0 + (uint64_t) (h - 1) * spb + rowlen;
-    r128_surf_t ssrc;
-    int         vq, nruns = 0;
-
-    if (sx < 0 || sy < 0 || dx < 0 || dy < 0 || r128_card_is_agp(daddr0)
-        || dend > (uint64_t) dev->vram_size || (h > 1 && dpb < rowlen)
-        || ((uint64_t) daddr0 < send && dend > (uint64_t) saddr0)) {
-        rage128_gpu_2d_qskip(dev, 4, 32);
-        return 0;
-    }
-    if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, dev->src_offset,
-                             dev->src_pitch, bpp, 0, sy < 0 ? 0 : sy,
-                             sy + h - 1, sx + w - 1)) {
-        rage128_gpu_2d_qskip(dev, 4, 32);
-        return 0;
-    }
-    vq = rage128_2d_vq_begin(dev, 4, daddr0, dpb, rowlen, (uint32_t) h);
-
-    for (int row = 0; row < h; row++) {
-        uint32_t saddr = dev->src_offset
-            + ((uint32_t) (sy + row) * rage128_2d_src_stride(dev, bpp) + sx * (uint32_t) bpp);
-        uint32_t daddr = daddr0 + (uint32_t) row * dpb;
-        int      col   = 0;
-
-#define R128_KEYP(c) rage128_2d_key_pass(dev, &ssrc,                                          \
-                                         saddr + (uint32_t) (c) * (uint32_t) bpp, key, kmask, \
-                                         key_eq_skip, bpp, aux_on, dx + (c), dy + row)
-
-        while (col < w) {
-            int s0;
-
-            while (col < w && !R128_KEYP(col))
-                col++;
-            s0 = col;
-            while (col < w && R128_KEYP(col))
-                col++;
-            if (col > s0) {
-                uint32_t rl = (uint32_t) (col - s0) * (uint32_t) bpp;
-                uint32_t so;
-                uint8_t *st;
-
-                if (++nruns > 256) {
-                    rage128_gpu_2d_qskip(dev, 4, 8);
-                    goto refuse;
-                }
-                st = (uint8_t *) rage128_gpu_2d_stage(dev, rl, &so);
-                if (!st) {
-                    rage128_gpu_2d_qskip(dev, 4, 64);
-                    goto refuse;
-                }
-                for (int c = s0; c < col; c++) {
-                    uint32_t sa = saddr + (uint32_t) c * (uint32_t) bpp;
-
-                    for (int b = 0; b < bpp; b++) {
-                        uint8_t sb = *r128_surf_at(&ssrc, sa + (uint32_t) b);
-                        uint8_t pb = (pat >> ((b & 3) * 8)) & 0xff;
-
-                        *st++ = (uint8_t) rage128_rop3(rop, pb, sb, 0);
-                    }
-                }
-                if (!rage128_gpu_2d_copy(dev, daddr + (uint32_t) s0 * bpp,
-                                         rl, rl, 1, so, rl, 3))
-                    goto refuse;
-                rage128_2d_queue_mark(dev, daddr + (uint32_t) s0 * bpp,
-                                      rl, rl, 1);
-            }
-        }
-#undef R128_KEYP
-    }
-    r128_surf_release(&ssrc);
-    rage128_gpu_2d_qdone(dev, 4);
-    if (vq) {
-        rage128_2d_vq_after(dev, 1);
-        return 0; /* self-check: the CPU walk runs, the end compares */
-    }
-    return 1;
-
-refuse:
-    r128_surf_release(&ssrc);
-    if (vq)
-        rage128_2d_vq_after(dev, 0);
-    return 0;
-}
-
 static void
 rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, int h,
                          uint32_t key, uint32_t kmask, int key_eq_skip)
@@ -3603,29 +1554,8 @@ rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, 
     kmask &= pmask;
     key &= kmask;
 
-    /* GPU queue path: with a ROP that does not use the destination and
-       the write mask fully open, every stored byte depends only on the
-       brush and the source, so it is worked out now and queued as copies
-       per run (rage128_2d_queue_blit_key). With synctel on, the CPU walk
-       is kept so the access record stays complete. */
-    if (dev->gpu && !dev->synctel) {
-        int why = 0;
-
-        if (!rage128_2d_rop_dindep(rop))
-            why |= 1;
-        if (!rage128_2d_wmask_full(wmask, bpp))
-            why |= 2;
-        if (!why) {
-            if (rage128_2d_queue_blit_key(dev, sx, sy, dx, dy, w, h, key,
-                                          kmask, key_eq_skip, bpp, rop))
-                return;
-        } else
-            rage128_gpu_2d_qskip(dev, 4, why);
-    }
-
     if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
     if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, dev->src_offset,
@@ -3633,7 +1563,6 @@ rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, 
                              sy + h - 1 < 0 ? 0 : sy + h - 1,
                              sx + w - 1 < 0 ? 0 : sx + w - 1)) {
         r128_surf_release(&sdst); /* nothing written yet */
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -3665,7 +1594,6 @@ rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, 
     }
     r128_surf_release(&ssrc);
     r128_surf_commit(dev, &sdst);
-    rage128_2d_vq_end(dev);
 }
 
 /* aRGB4444 (datatype 15, "intermediate format only. Not understood by
@@ -3902,8 +1830,7 @@ rage128_2d_lerp_argb(uint32_t c0, uint32_t c1, uint32_t w)
 /* Work out one destination pixel of the stretch walk (the row values
    are computed by the caller): key test on the raw texel, texel fetch,
    optional bilinear blend, pack to the destination format. Returns 1 =
-   store *out, 0 = keyed out. The CPU walk and the queue path both use
-   it, so the two cannot differ. xph is the 16.16 fraction the
+   store *out, 0 = keyed out. xph is the 16.16 fraction the
    accumulator starts at. argb, when not NULL, also gets the texel as
    ARGB8888 before the pack, for the scaler alpha blend. */
 static int
@@ -3947,168 +1874,6 @@ rage128_2d_stretch_resolve(rage128_t *dev, const r128_surf_t *ssrc,
         *argb = c;
     *out = rage128_2d_argb_pack(c, ddt);
     return 1;
-}
-
-/* The most runs one stretch may queue. A stretch that needs more is
-   refused as too fragmented and drawn by the CPU walk. */
-#define R128_STRETCH_RUN_CAP 256
-
-/* Queue a stretch blit. With a ROP that does not use the destination,
-   every stored byte depends only on the brush and the texel, so the
-   walk runs here against the mapped source (only its GPU barrier is
-   paid), the finished runs go through the ROP into the staging ring,
-   and one copy per run is queued. The destination is never mapped, so
-   it needs no barrier; the queue keeps the order. It uses
-   rage128_2d_stretch_resolve, as the CPU walk does. Overlapping source
-   and destination bytes and negative source origins are left to the
-   walk (the walk reads the source as it goes, and the wrap of a
-   negative origin cannot be expressed in linear queue addresses).
-   0 = not queued; a partial queue is harmless (the re-walk stores the
-   same bytes). */
-static int
-rage128_2d_queue_stretch(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
-                         int sx0, int sy0, uint32_t xph, uint32_t yph,
-                         uint32_t xinc, uint32_t yinc,
-                         int dx, int dy, int w, int h, int sdt, int blend,
-                         uint32_t key, uint32_t kmask, int key_skip,
-                         int xskip, int yskip, int ddt, int bpp, int sbpp,
-                         int usepal, uint8_t rop, int sxlim, int sylim,
-                         int symax, int sxmax)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    uint32_t pat    = dev->dp_brush_frgd_clr;
-    int      aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t dpb    = rage128_2d_dst_stride(dev, bpp);
-    uint32_t rowlen = (uint32_t) w * (uint32_t) bpp;
-    uint32_t daddr0 = dev->dst_offset
-        + ((uint32_t) dy * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp);
-    uint64_t dend = (uint64_t) daddr0 + (uint64_t) (h - 1) * dpb + rowlen;
-    int      ymax = (blend && symax < sylim) ? symax + 1 : symax;
-    /* the YUV to RGB path reads the chroma pair up to its odd pixel */
-    int xmax = ((blend && sxmax < sxlim) ? sxmax + 1 : sxmax)
-        | (((sdt == 11 || sdt == 12) && sdt != ddt) ? 1 : 0);
-    uint64_t shi = (uint64_t) soff
-        + (uint64_t) ymax * rage128_2d_span_stride(dev, &dev->s2d_src, soff, spitch_px, sbpp)
-        + ((uint64_t) xmax + 1u) * (uint64_t) sbpp;
-    r128_surf_t ssrc;
-    uint8_t    *rb;
-    int         vq, nruns = 0;
-
-    if (sx0 < 0 || sy0 < 0 || r128_card_is_agp(daddr0)
-        || dend > (uint64_t) dev->vram_size || (h > 1 && dpb < rowlen)
-        || ((uint64_t) daddr0 < shi && dend > (uint64_t) soff)) {
-        rage128_gpu_2d_qskip(dev, 5, 32);
-        return 0;
-    }
-    /* A stretch with no key, over a rectangle that no enabled
-       subtractive auxiliary scissor reaches, stores every pixel, so each
-       destination row is exactly one run and the row count is the run
-       count. When that is over the cap the refusal is already decided
-       here, so it is taken before the source is mapped and before any
-       row is worked out: the row loop below would compute and queue the
-       first rows up to the cap, refuse at the next one, and leave the
-       CPU walk to draw every row again after waiting for the copies it
-       queued. It is counted as that same run-cap refusal. With a key or
-       a cutting scissor the run count depends on the texels and on the
-       scissor geometry (whole rows can drop out), so those stretches go
-       through the loop at any height. This split is the emulator's, not
-       the chip's. */
-    if (key_skip < 0 && h > R128_STRETCH_RUN_CAP
-        && !rage128_2d_aux_seg(dev, dx, dy, dx + w - 1, dy + h - 1)) {
-        rage128_gpu_2d_qskip(dev, 5, 8);
-        return 0;
-    }
-    if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, soff, spitch_px,
-                             sbpp, 0, sy0 < 0 ? 0 : sy0, ymax, xmax)) {
-        rage128_gpu_2d_qskip(dev, 5, 32);
-        return 0;
-    }
-    rb = (uint8_t *) malloc(rowlen);
-    if (!rb) {
-        r128_surf_release(&ssrc);
-        rage128_gpu_2d_qskip(dev, 5, 32);
-        return 0;
-    }
-    vq = rage128_2d_vq_begin(dev, 5, daddr0, dpb, rowlen, (uint32_t) h);
-
-    /* The source stride, worked out once for the whole walk: the same
-       one the window above was mapped with. */
-    uint32_t spb = rage128_2d_span_stride(dev, &dev->s2d_src, soff,
-                                          spitch_px, sbpp);
-
-    for (int row = 0; row < h; row++) {
-        uint32_t yacc  = yph + (uint32_t) (row + yskip) * yinc;
-        int      sy    = sy0 + (int) (yacc >> 16);
-        int      syb   = (sy < sylim) ? sy + 1 : sy;
-        uint32_t wy    = (yacc & 0xffff) >> 8;
-        uint32_t saddr = soff + (uint32_t) sy * spb;
-        uint32_t sbddr = soff + (uint32_t) syb * spb;
-        uint32_t daddr = daddr0 + (uint32_t) row * dpb;
-        uint32_t rlen  = 0;
-        int      rs    = -1;
-
-        for (int col = 0; col < w; col++) {
-            uint32_t spx;
-            int      store = (!aux_on
-                         || rage128_aux_sc_pass_2d(dev->aux_sc_cntl,
-                                                        dev->aux_sc_rect,
-                                                        dx + col, dy + row))
-                && rage128_2d_stretch_resolve(dev, &ssrc, sbpp, sdt, ddt,
-                                              usepal, blend, sx0, xph, xinc,
-                                              xskip, col, saddr, sbddr,
-                                              wy, sxlim, key, kmask,
-                                              key_skip, &spx, NULL);
-
-            if (store) {
-                if (rs < 0)
-                    rs = col;
-                for (int b = 0; b < bpp; b++) {
-                    uint8_t pb = (pat >> ((b & 3) * 8)) & 0xff;
-
-                    rb[rlen++] = (uint8_t) rage128_rop3(rop, pb,
-                                                        (spx >> (b * 8)) & 0xff, 0);
-                }
-            }
-            if (rs >= 0 && (!store || col == w - 1)) {
-                uint32_t so;
-                uint8_t *st;
-
-                if (++nruns > R128_STRETCH_RUN_CAP) {
-                    rage128_gpu_2d_qskip(dev, 5, 8);
-                    goto refuse;
-                }
-                st = (uint8_t *) rage128_gpu_2d_stage(dev, rlen, &so);
-                if (!st) {
-                    rage128_gpu_2d_qskip(dev, 5, 64);
-                    goto refuse;
-                }
-                memcpy(st, rb, rlen);
-                if (!rage128_gpu_2d_copy(dev, daddr + (uint32_t) rs * bpp,
-                                         rlen, rlen, 1, so, rlen, 4))
-                    goto refuse;
-                rage128_2d_queue_mark(dev, daddr + (uint32_t) rs * bpp,
-                                      rlen, rlen, 1);
-                rs   = -1;
-                rlen = 0;
-            }
-        }
-    }
-    free(rb);
-    r128_surf_release(&ssrc);
-    rage128_gpu_2d_qdone(dev, 5);
-    if (vq) {
-        rage128_2d_vq_after(dev, 1);
-        return 0; /* self-check: the CPU walk runs, the end compares */
-    }
-    return 1;
-
-refuse:
-    free(rb);
-    r128_surf_release(&ssrc);
-    if (vq)
-        rage128_2d_vq_after(dev, 0);
-    return 0;
 }
 
 /* A 16- or 32-bit pixel read from or stored to video memory as one
@@ -4985,7 +2750,7 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
        captured Windows 98 traffic (Age of Empires II, packet 0x97) an
        8 bpp palette index is keyed against an 8 bpp key while being
        converted to a wider format. A source-only function 4 or 5 uses
-       the key path shared by the resolve and the queue; any other active
+       the key path; any other active
        compare state takes the general per-pixel test in the CPU walk
        below. */
     struct r128_ccmp cc;
@@ -5027,36 +2792,8 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
         ? (int) (dev->scale_scr_height_width >> 16) - 1
         : symax;
 
-    /* GPU queue path: with a ROP that does not use the destination and
-       the write mask fully open, every stored byte depends only on the
-       texel, so it is worked out here and queued as copies per run
-       (rage128_2d_queue_stretch). With synctel on, the CPU walk is kept
-       so the access record stays complete. */
-    if (dev->gpu && !dev->synctel) {
-        int why = 0;
-
-        /* an alpha blend reads the destination, as such a ROP does */
-        if (!rage128_2d_rop_dindep(rop) || ab)
-            why |= 1;
-        if (!rage128_2d_wmask_full(wmask, bpp))
-            why |= 2;
-        if (cgen)
-            why |= 16; /* compare state the resolve key cannot express */
-        if (!why) {
-            if (rage128_2d_queue_stretch(dev, soff, spitch_px, sx0, sy0,
-                                         xph, yph, xinc, yinc, dx, dy, w, h, sdt,
-                                         blend, key, kmask, key_skip,
-                                         xskip, yskip, ddt, bpp, sbpp,
-                                         usepal, rop, sxlim, sylim,
-                                         symax, sxmax))
-                return;
-        } else
-            rage128_gpu_2d_qskip(dev, 5, why);
-    }
-
     if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
     {
@@ -5074,7 +2811,6 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
                                                           : (symax < 0 ? 0 : symax),
                                  sxmap)) {
             r128_surf_release(&sdst); /* nothing written yet */
-            rage128_2d_vq_abort(dev);
             return;
         }
     }
@@ -5233,7 +2969,6 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
     }
     r128_surf_release(&ssrc);
     r128_surf_commit(dev, &sdst);
-    rage128_2d_vq_end(dev);
 }
 
 /* The source pitch in pixels from a SCALE_PITCH value: [8:0] in units of
@@ -5405,53 +3140,6 @@ rage128_2d_mono_rect(rage128_t *dev, int x, int y, int w, int h,
 
     rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
 
-    /* GPU queue path. Stores whose values depend only on the operands
-       (solid or 8x8 pattern brush, write mask fully open, ROP that does
-       not use the destination, any depth) are queued directly; any
-       other state goes through the read-modify-write plane. This covers
-       the small-text, host-data and host-row expansions, which would
-       otherwise wait on the GPU barrier at the surface map below. With
-       synctel on, the CPU walk is kept so the access record stays
-       complete. */
-    if (!cca && dev->gpu && !dev->synctel) {
-        /* a leave-alone pattern keeps the destination cell by cell,
-           which only the read-modify-write plane can express */
-        int dind = rage128_2d_rop_dindep(rop)
-            && rage128_2d_wmask_full(wmask, bpp) && !(pat8x8 && pat_la);
-        int pat = (pat8x8 || patcol) ? 1 : 0;
-        int rx0 = x < cx0 ? cx0 : x;
-        int ry0 = y < cy0 ? cy0 : y;
-        int rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-        int ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-        int vq  = (rx0 <= rx1 && ry0 <= ry1)
-             ? rage128_2d_vq_begin(dev, dind ? (pat ? 9 : 0) : 8,
-                                   dev->dst_offset
-                                       + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp)
-                                         + (uint32_t) rx0 * (uint32_t) bpp),
-                                   rage128_2d_dst_stride(dev, bpp),
-                                   (uint32_t) (rx1 - rx0 + 1) * (uint32_t) bpp,
-                                   (uint32_t) (ry1 - ry0 + 1))
-             : 0;
-        int ok  = dind
-             ? rage128_2d_queue_mono(dev, x, y, w, h, bits, bitpitch,
-                                     use_bkgd, lsb_first, rop, bpp,
-                                     pat8x8, patcol)
-             : rage128_2d_queue_mono_rmw(dev, x, y, w, h, bits,
-                                         bitpitch, use_bkgd, lsb_first,
-                                         rop, bpp, pat8x8, patcol, pat_la);
-
-        if (ok) {
-            if (pat && dind)
-                rage128_gpu_2d_qdone(dev, 9);
-            if (bpp != 4)
-                rage128_gpu_2d_nb(dev, 0);
-            if (!vq)
-                return;
-            rage128_2d_vq_after(dev, 1);
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-    }
-
     /* The window covers the part inside the scissor (rows and columns
        outside it are skipped per pixel below; if nothing is inside, the
        empty window is mapped). */
@@ -5461,7 +3149,6 @@ rage128_2d_mono_rect(rage128_t *dev, int x, int y, int w, int h,
                              y < cy0 ? cy0 : y,
                              y + h - 1 > cy1 ? cy1 : y + h - 1,
                              x + w - 1 > cx1 ? cx1 : x + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -5535,7 +3222,6 @@ rage128_2d_mono_rect(rage128_t *dev, int x, int y, int w, int h,
         rage128_2d_mark_dirty(dev, &sd, addr, (uint32_t) w * bpp);
     }
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
 }
 
 /* Color host data: the source pixels come inline in the packet, in the
@@ -5569,50 +3255,12 @@ rage128_2d_host_color_rect(rage128_t *dev, int x, int y, int w, int h,
 
     rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
 
-    /* GPU queue path: payload pixels put through a ROP that does not
-       use the destination do not depend on it, so they are staged and
-       copied at the destination depth instead of waiting on the GPU
-       barrier at the surface map. */
-    if (!cca && dev->gpu && !dev->synctel) {
-        /* a pattern brush changes the pattern value per pixel, which
-           only the read-modify-write plane can express */
-        int dind = rage128_2d_rop_dindep(rop)
-            && rage128_2d_wmask_full(wmask, bpp) && !(pat8x8 || patcol);
-        int rx0 = x < cx0 ? cx0 : x;
-        int ry0 = y < cy0 ? cy0 : y;
-        int rx1 = x + w - 1 > cx1 ? cx1 : x + w - 1;
-        int ry1 = y + h - 1 > cy1 ? cy1 : y + h - 1;
-        int vq  = (rx0 <= rx1 && ry0 <= ry1)
-             ? rage128_2d_vq_begin(dev, dind ? 1 : 8,
-                                   dev->dst_offset
-                                       + ((uint32_t) ry0 * rage128_2d_dst_stride(dev, bpp)
-                                         + (uint32_t) rx0 * (uint32_t) bpp),
-                                   rage128_2d_dst_stride(dev, bpp),
-                                   (uint32_t) (rx1 - rx0 + 1) * (uint32_t) bpp,
-                                   (uint32_t) (ry1 - ry0 + 1))
-             : 0;
-        int ok  = dind
-             ? rage128_2d_queue_hostc(dev, x, y, w, h, px, avail, rop, bpp)
-             : rage128_2d_queue_hostc_rmw(dev, x, y, w, h, px, avail, rop,
-                                          bpp, pat8x8, patcol, pat_la);
-
-        if (ok) {
-            if (bpp != 4)
-                rage128_gpu_2d_nb(dev, 1);
-            if (!vq)
-                return;
-            rage128_2d_vq_after(dev, 1);
-        } else if (vq)
-            rage128_2d_vq_after(dev, 0);
-    }
-
     if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp,
                              x < cx0 ? cx0 : x,
                              y < cy0 ? cy0 : y,
                              y + h - 1 > cy1 ? cy1 : y + h - 1,
                              x + w - 1 > cx1 ? cx1 : x + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -5676,7 +3324,6 @@ rage128_2d_host_color_rect(rage128_t *dev, int x, int y, int w, int h,
     }
 done:
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
 }
 
 /* Span fill for packet 0x98 (R128_CCE_PACKET3_CNTL_POLYSCANLINES): rows
@@ -6201,8 +3848,8 @@ pkt3_trans_bitblt(rage128_t *dev, int cntl, const uint32_t *pl, uint32_t count)
     if (w <= 0 || h <= 0)
         return 1;
     /* A source-only compare with function 4 or 5 takes the keyed
-       walk (its queue path and its rule of no row buffer for overlap
-       were checked against captured traffic); any other latched
+       walk (its rule of no row buffer for overlap was checked against
+       captured traffic); any other latched
        compare state runs through the ordinary blit, whose output
        stage applies the same test, with the packet's brush as the
        pattern operand the way pkt3_bitblt runs it. */
@@ -7022,8 +4669,7 @@ rage128_2d_fill_solid(rage128_t *dev, int x, int y, int w, int h, uint32_t color
 }
 
 /* One gradient pixel: start + slope_x * kx + slope_y * ky per channel
-   (8.16 fixed point), clamped, packed to the destination format. The CPU
-   walk and the queue path both use it, so the two cannot differ. */
+   (8.16 fixed point), clamped, packed to the destination format. */
 static uint32_t
 rage128_2d_grad_px(rage128_t *dev, int kx, int ky)
 {
@@ -7038,124 +4684,6 @@ rage128_2d_grad_px(rage128_t *dev, int kx, int ky)
         ch[c] = v8 < 0 ? 0 : (v8 > 255 ? 255 : v8);
     }
     return rage128_2d_pack_rgb(dev, ch[0], ch[1], ch[2]);
-}
-
-/* Queue a gradient fill. The stored bytes depend only on the latched
-   gradient values (no source and no destination read: the pipe color is
-   written directly), so the rect is worked out into the staging ring
-   and queued as copies; the destination is never mapped. With aux off
-   the whole rect is one staged copy (so a tall gradient needs no run
-   cap); with aux on it is queued as runs per row. 0 = not queued (the
-   re-walk stores the same bytes). */
-static int
-rage128_2d_queue_grad(rage128_t *dev, int x, int y, int w, int h,
-                      int kx0, int ky0, int bpp)
-{
-    if (rage128_2d_tiled_any(dev))
-        return 0; /* tiled surfaces take the CPU walk */
-    int      aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t dpb    = rage128_2d_dst_stride(dev, bpp);
-    uint32_t rowlen = (uint32_t) w * (uint32_t) bpp;
-    uint32_t daddr0 = dev->dst_offset
-        + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + (uint32_t) x * (uint32_t) bpp);
-    uint64_t dend = (uint64_t) daddr0 + (uint64_t) (h - 1) * dpb + rowlen;
-    int      vq, nruns = 0;
-
-    if (x < 0 || y < 0 || r128_card_is_agp(daddr0)
-        || dend > (uint64_t) dev->vram_size || (h > 1 && dpb < rowlen)) {
-        rage128_gpu_2d_qskip(dev, 7, 32);
-        return 0;
-    }
-    vq = rage128_2d_vq_begin(dev, 7, daddr0, dpb, rowlen, (uint32_t) h);
-
-    if (!aux_on) {
-        uint32_t soff;
-        uint8_t *st = (uint8_t *) rage128_gpu_2d_stage(dev,
-                                                       (uint32_t) h * rowlen, &soff);
-
-        if (!st) {
-            rage128_gpu_2d_qskip(dev, 7, 64);
-            goto refuse;
-        }
-        for (int row = 0; row < h; row++)
-            for (int col = 0; col < w; col++) {
-                uint32_t pix = rage128_2d_grad_px(dev, kx0 + col, ky0 + row);
-
-                for (int b = 0; b < bpp; b++)
-                    *st++ = (uint8_t) (pix >> ((b & 3) * 8));
-            }
-        if (!rage128_gpu_2d_copy(dev, daddr0, dpb, rowlen, (uint32_t) h,
-                                 soff, rowlen, 6))
-            goto refuse;
-        rage128_2d_queue_mark(dev, daddr0, dpb, rowlen, (uint32_t) h);
-    } else {
-        uint8_t *rb = (uint8_t *) malloc(rowlen);
-
-        if (!rb) {
-            rage128_gpu_2d_qskip(dev, 7, 32);
-            goto refuse;
-        }
-        for (int row = 0; row < h; row++) {
-            uint32_t daddr = daddr0 + (uint32_t) row * dpb;
-            uint32_t rlen  = 0;
-            int      rs    = -1;
-
-            for (int col = 0; col < w; col++) {
-                int store = rage128_aux_sc_pass_2d(dev->aux_sc_cntl,
-                                                   dev->aux_sc_rect,
-                                                   x + col, y + row);
-
-                if (store) {
-                    uint32_t pix = rage128_2d_grad_px(dev, kx0 + col,
-                                                      ky0 + row);
-
-                    if (rs < 0)
-                        rs = col;
-                    for (int b = 0; b < bpp; b++)
-                        rb[rlen++] = (uint8_t) (pix >> ((b & 3) * 8));
-                }
-                if (rs >= 0 && (!store || col == w - 1)) {
-                    uint32_t so;
-                    uint8_t *st;
-
-                    if (++nruns > 256) {
-                        rage128_gpu_2d_qskip(dev, 7, 8);
-                        free(rb);
-                        goto refuse;
-                    }
-                    st = (uint8_t *) rage128_gpu_2d_stage(dev, rlen, &so);
-                    if (!st) {
-                        rage128_gpu_2d_qskip(dev, 7, 64);
-                        free(rb);
-                        goto refuse;
-                    }
-                    memcpy(st, rb, rlen);
-                    if (!rage128_gpu_2d_copy(dev,
-                                             daddr + (uint32_t) rs * bpp,
-                                             rlen, rlen, 1, so, rlen, 6)) {
-                        free(rb);
-                        goto refuse;
-                    }
-                    rage128_2d_queue_mark(dev, daddr + (uint32_t) rs * bpp,
-                                          rlen, rlen, 1);
-                    rs   = -1;
-                    rlen = 0;
-                }
-            }
-        }
-        free(rb);
-    }
-    rage128_gpu_2d_qdone(dev, 7);
-    if (vq) {
-        rage128_2d_vq_after(dev, 1);
-        return 0; /* self-check: the CPU walk runs, the end compares */
-    }
-    return 1;
-
-refuse:
-    if (vq)
-        rage128_2d_vq_after(dev, 0);
-    return 0;
 }
 
 /* Gradient fill of a destination rect, as the Windows 2000 display
@@ -7197,22 +4725,8 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
     if (w <= 0 || h <= 0)
         return;
 
-    /* GPU queue path: with the write mask fully open every stored byte
-       depends only on the latched gradient values, so the rect is worked
-       out into the staging ring and queued as copies
-       (rage128_2d_queue_grad). With synctel on, the CPU walk is kept so
-       the access record stays complete. */
-    if (dev->gpu && !dev->synctel) {
-        if (rage128_2d_wmask_full(wmask, bpp) && !cca) {
-            if (rage128_2d_queue_grad(dev, x, y, w, h, kx0, ky0, bpp))
-                return;
-        } else
-            rage128_gpu_2d_qskip(dev, 7, cca ? 16 : 2);
-    }
-
     if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
                              dev->dst_pitch, bpp, x, y, y + h - 1, x + w - 1)) {
-        rage128_2d_vq_abort(dev);
         return;
     }
 
@@ -7248,7 +4762,6 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
         rage128_2d_mark_dirty(dev, &sd, addr, (uint32_t) w * bpp);
     }
     r128_surf_commit(dev, &sd);
-    rage128_2d_vq_end(dev);
 }
 
 /* Bit k of a mono bit stream: byte k / 8 in memory order, and within the
@@ -7716,12 +5229,9 @@ rage128_2d_reg_op_flush(rage128_t *dev)
     /* Started from the ring (a type-0 register write run by the CCE
        thread): the op uses the same surfaces as any 3D batch still
        waiting to be rendered, so that batch is rendered first. On the
-       CPU thread the CCE is already idle (see above), so pending GPU work
-       can be flushed directly from here. */
+       CPU thread the CCE is already idle (see above). */
     if (rage128_on_cce_thread)
         rage128_raster_flush(dev);
-    if (dev->gpu)
-        rage128_gpu_flush(dev, R128_GPU_2D_REG_GUI);
 }
 
 static void
@@ -8009,8 +5519,6 @@ rage128_2d_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
             MERGE(dev->bres_lnth);
             if (rage128_on_cce_thread)
                 rage128_raster_flush(dev); /* after any waiting 3D batch */
-            if (dev->gpu)
-                rage128_gpu_flush(dev, R128_GPU_2D_REG_BRES);
             rage128_2d_bres_line(dev, rage128_2d_line_dir(dev));
             rage128_2d_eng_op(dev, rage128_2d_eng_rect_clocks(dev, (int) (dev->bres_lnth & 0x3fff),
                                                               1, 0));

@@ -2012,16 +2012,9 @@ rage128_texstage_run(void *tcv, float w0, float w1, float w2, float *col)
    block packs it. Exported because the JIT verify mode drives blocks
    through this same walk.
 
-   The walked range is the triangle's (scissored) bounding box, so most
-   pieces of a row hold no covered pixel. When the span is the GPU lane's
-   capture, the row's covered columns [cl, ch] are known up front from the
-   same exact integer edge clip the capture applies per piece, and the
-   walk uses them: a row with none returns at once; a piece wholly left
-   of cl is not called, since its capture would reject it with no
-   effect; and the walk stops after the piece holding ch, since no later
-   piece is called. The JIT blocks report the
-   range they wrote (after the depth and alpha tests), not coverage, so
-   for them the bounds stay the whole row. */
+   The walked range is the triangle's (scissored) bounding box, the whole
+   row: the JIT blocks report the range they wrote (after the depth and
+   alpha tests), not coverage. */
 uint64_t
 rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t e1,
                    int64_t e2, int64_t zline, uint32_t drow, uint32_t zrow, int32_t py,
@@ -2030,14 +2023,9 @@ rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t
     int32_t xs  = jt->x0;
     int32_t xe  = jt->x1;
     int32_t rx0 = -1, rx1 = -1;
-    int32_t cl = xs, ch = xe; /* covered columns: whole row unless known */
 
     if (!c_tld && !z_tld)
         return jfn(jt, e0, e1, e2, zline, drow, zrow, py);
-
-    if (jfn == rage128_gpu_capture_span
-        && !rage128_gpu_capture_row_cover(jt, e0, e1, e2, py, &cl, &ch))
-        return ((uint64_t) (uint32_t) rx1 << 32) | (uint32_t) rx0;
 
     for (int32_t xa = xs; xa <= xe;) {
         int32_t  xb = xe;
@@ -2064,22 +2052,16 @@ rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t
             zb = zrow + r128_tile_x((uint32_t) xa * zbpp) - (uint32_t) xa * zbpp;
         }
 
-        if (xb >= cl) {
-            jt->x0 = xa;
-            jt->x1 = xb;
-            r      = jfn(jt, e0 + k * jt->e0dxi, e1 + k * jt->e1dxi, e2 + k * jt->e2dxi,
-                         zline + k * jt->dzx, cb, zb, py);
-            jr0    = (int32_t) (uint32_t) r;
-            if (jr0 >= 0) {
-                if (rx0 < 0)
-                    rx0 = jr0;
-                rx1 = (int32_t) (uint32_t) (r >> 32);
-            }
+        jt->x0 = xa;
+        jt->x1 = xb;
+        r      = jfn(jt, e0 + k * jt->e0dxi, e1 + k * jt->e1dxi, e2 + k * jt->e2dxi,
+                     zline + k * jt->dzx, cb, zb, py);
+        jr0    = (int32_t) (uint32_t) r;
+        if (jr0 >= 0) {
+            if (rx0 < 0)
+                rx0 = jr0;
+            rx1 = (int32_t) (uint32_t) (r >> 32);
         }
-        /* nothing past the piece holding the last covered column is
-           called */
-        if (xb >= ch)
-            break;
         xa = xb + 1;
     }
     jt->x0 = xs;
@@ -2686,12 +2668,8 @@ r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
            read the slot cache directly, without the fill-on-first-use call,
            so every slot they can reach (0..top) is resolved here first; the
            values are the same either way. JIT blocks that call
-           rage128_texstage_run resolve slots inside it. The capture is named
-           separately because rage128_jit_tex_inline is false on a host with
-           no JIT backend; without this, its triangle records would carry an
-           unresolved slot cache and every texel read would be garbage. */
-        if (jfn && (tex_en || sec_en)
-            && (jfn == rage128_gpu_capture_span || rage128_jit_tex_inline(ds))) {
+           rage128_texstage_run resolve slots inside it. */
+        if (jfn && (tex_en || sec_en) && rage128_jit_tex_inline(ds)) {
             if (tex_en)
                 for (int sl = 0; sl <= ds->sh[0].top; sl++)
                     r3d_stage_slot(dev, rs, 0, &tctx->sd0, sl);
@@ -2765,13 +2743,7 @@ r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
             memcpy(jt->spa, spa, sizeof(spa)); /* [3] stays 0 (memset above) */
             memcpy(jt->spb, spb, sizeof(spb));
             memcpy(jt->spc, spc, sizeof(spc));
-            /* Verify mode compares writes made at once. The GPU capture
-               defers its writes into segment records, so it would always
-               mis-compare; the GPU lane has its own check (R128_GPU=verify).
-               Only real JIT blocks are verified here. */
-            jverify = jfn != rage128_gpu_capture_span
-                && jfn != rage128_gpu_count_span
-                && rage128_jit_verify_mode(dev);
+            jverify = rage128_jit_verify_mode(dev);
         }
 
         /* The rows of an X-major line come from a cursor over the major
@@ -2873,8 +2845,6 @@ r3d_raster(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr
 
     if (!r3d_setup(dev, rs, a, b, c, jfn, ln, &st, &tctx, &jt))
         return;
-    if (jfn == rage128_gpu_capture_span)
-        rage128_gpu_capture_begin(dev, &tctx, &jt, thr_id);
     {
         /* the loop's locals, copied from the setup */
         uint32_t dst_dt   = st.dst_dt;
@@ -3328,8 +3298,7 @@ r3d_raster(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr
         /* Thread 0 always reports, so a triangle that gives thread 0 no rows
            is still counted; small triangles often do, and leaving them out
            would push the rows-per-triangle statistic up. */
-        if (jfn && !jverify && jfn != rage128_gpu_count_span
-            && (js_rows || thr_id == 0))
+        if (jfn && !jverify && (js_rows || thr_id == 0))
             rage128_jit_stat_rows(dev, thr_id == 0, js_rows, js_px, js_empty);
     }
 }
@@ -3521,14 +3490,11 @@ r3d_fetch_vertex_cached(rage128_t *dev, uint32_t base, uint32_t stride,
    draw about to be staged. The arena grows only at a batch boundary: if
    the bytes do not fit, the pending batch is flushed first, and only
    then is the arena reallocated. (In parallel mode the flush joins the
-   workers and sets used back to zero; in the serial CPU lanes it empties
-   the arena, with the levels kept for the batch; the GPU lane allocates
-   upward across draws, so a wrap retires its queued segments here before
-   the offsets are reused.) So a realloc never moves the arena while a
-   worker or a segment holds a pointer into it, and the reset never
+   workers and sets used back to zero; in the serial lanes it empties the
+   arena, with the levels kept for the batch.) So a realloc never moves
+   the arena while a worker holds a pointer into it, and the reset never
    overwrites a level of the current draw, because this runs before any
    of them is staged. Submit thread only. */
-static int r3d_stage_keep_live(struct rage128_tex_stage *ts, uint32_t total);
 
 static void
 r3d_stage_reserve(rage128_t *dev, uint32_t total)
@@ -3542,42 +3508,9 @@ r3d_stage_reserve(rage128_t *dev, uint32_t total)
         ts->n_rec_wrap++;      /* forced by a full arena: count it as a wrap */
     rage128_raster_flush(dev); /* parallel: render and recycle; serial: recycle */
 
-    /* GPU lane: the flush above reclaims only an idle arena. When the
-       arena really wraps, the queued segments must retire before the
-       offsets are reused; this is the one wait the lane pays per pass
-       through the arena. The live cached levels are then kept, moved to
-       the front; only when they and this draw do not fit together is
-       the arena emptied, with every cached level. */
-    if (dev->gpu && ts->used && ts->used + total > ts->cap) {
-        rage128_gpu_stage_quiesce(dev, 0);
-        ts->gen++;
-        r128_texcache_lock(ts);
-        if (r3d_stage_keep_live(ts, total))
-            ts->n_wrap_kept++;
-        else {
-            ts->used = 0;
-            r128_texcache_reset_locked(ts);
-            ts->tgen++; /* the arena's bytes are gone, and the cached entries with them */
-            ts->src_lo = 0;
-            ts->src_hi = 0;
-        }
-        r128_texcache_unlock(ts);
-    }
-
     if (ts->used + total > ts->cap) {
         uint32_t ncap = ts->cap ? ts->cap : (1u << 20);
         uint8_t *na;
-        int      gr;
-
-        /* An arena shared with the GPU backend must stay importable and
-           no segment may hold it across the move, so the GPU side does
-           the regrow (drain, import again, rebind). */
-        gr = rage128_gpu_stage_grow(dev, ts->used + total);
-        if (gr >= 0) {
-            if (gr > 0)
-                ts->n_grow++;
-            return; /* grown, or out of memory: r3d_stage_level then finds no room */
-        }
 
         while (ncap < ts->used + total)
             ncap <<= 1;
@@ -3662,73 +3595,6 @@ r3d_tex_ent_compact(struct rage128_tex_stage *ts)
     ts->ent_dead  = 0;
     for (uint32_t i = 0; i < n; i++)
         r3d_tex_idx_insert(ts, i);
-}
-
-/* At an arena wrap, with no queued work left that samples the arena:
-   keep the cached levels that draws used during the pass that is ending,
-   instead of dropping every level. Most of a full arena is bytes no draw
-   reads again (per-batch levels, and the copies of levels a store has
-   dropped), while the levels in use are a few MB that later draws would
-   otherwise detile again. A level no draw used during the whole pass is
-   dropped, so the kept set follows the working set instead of growing
-   with every level ever staged. The kept levels move to the front, in
-   arena order, on the same 16-byte boundaries r3d_stage_level uses; the
-   index does not depend on where a level sits, and the page bits and the
-   combined source range are rebuilt for the levels kept. Returns 0,
-   leaving the caller to empty the arena, when the kept levels would take
-   more than half the arena or do not fit with need more bytes, or when
-   the table is not in arena order. Under the lock. */
-static int
-r3d_stage_keep_live(struct rage128_tex_stage *ts, uint32_t total)
-{
-    uint64_t dst  = 0;
-    uint32_t prev = 0;
-    uint32_t nlo  = 0;
-    uint32_t nhi  = 0;
-
-    for (uint32_t i = 0; i < ts->ent_count; i++)
-        if (ts->ent[i].used_lap != ts->lap && !ts->ent[i].dead) {
-            ts->ent[i].dead = 1;
-            ts->ent_dead++;
-        }
-    r3d_tex_ent_compact(ts);
-    ts->lap++;
-    for (uint32_t i = 0; i < ts->ent_count; i++) {
-        if (ts->ent[i].arena_off < prev)
-            return 0;
-        prev = ts->ent[i].arena_off;
-        dst  = ((dst + 15u) & ~15ull) + ts->ent[i].len;
-    }
-    if (!ts->ent_count || dst > ts->cap / 2u
-        || ((dst + 15u) & ~15ull) + total > ts->cap)
-        return 0;
-    dst = 0;
-    for (uint32_t i = 0; i < ts->ent_count; i++) {
-        struct rage128_tex_ent *e = &ts->ent[i];
-
-        dst = (dst + 15u) & ~15ull;
-        if (e->arena_off != (uint32_t) dst)
-            memmove(ts->arena + dst, ts->arena + e->arena_off, e->len);
-        e->arena_off = (uint32_t) dst;
-        dst += e->len;
-        if (nlo == nhi) {
-            nlo = e->src_lo;
-            nhi = e->src_hi;
-        } else {
-            if (e->src_lo < nlo)
-                nlo = e->src_lo;
-            if (e->src_hi > nhi)
-                nhi = e->src_hi;
-        }
-    }
-    r128_texcache_pg_clear(ts);
-    for (uint32_t i = 0; i < ts->ent_count; i++)
-        r128_texcache_pg_set(ts, ts->ent[i].src_lo, ts->ent[i].src_hi);
-    ts->src_lo    = nlo;
-    ts->src_hi    = nhi;
-    ts->used      = (uint32_t) dst;
-    ts->pde_count = 0;
-    return 1;
 }
 
 /* The levels the CPU lanes keep for a batch (rage128_t tex_stage
@@ -4264,7 +4130,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
 {
     uint32_t        total = 0;
     r3d_stage_lvl_t l;
-    int             par      = !dev->gpu && rage128_raster_nthreads(dev) > 1;
+    int             par      = rage128_raster_nthreads(dev) > 1;
     int             local    = 0;
     const int       in_place = rage128_gfx3d_active(dev);
 
@@ -4281,38 +4147,6 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
             if (r3d_stage_level_plan(rs, st, tsp, cntl, s, in_place, &l)) {
                 total += (l.llen + 15u) & ~15u; /* r3d_stage_level aligns to 16 */
                 local |= !r128_card_is_agp(l.vm);
-                /* GPU lane: the level's source may still be the target of
-                   earlier draws queued on the GPU. Their stores must be in
-                   VRAM before the copy below, or this draw would sample
-                   bytes older than the interpreter's. Waiting here, before
-                   the arena is reserved, keeps the wait from landing
-                   between two levels of one draw. The wait covers the
-                   bytes the copy reads from VRAM. A tiled level that
-                   starts in local memory is gathered run by run, and
-                   each run is cut at the 32 MB line, past which it
-                   reads AGP memory (r128_card_copy_tiled); so a level
-                   that crosses the line waits for its local part. A
-                   linear level with any byte in AGP memory is read
-                   whole over the bus and waits for nothing. A local
-                   level is read through the VRAM mask, so a source past
-                   the end of installed memory continues at its start. */
-                if (dev->gpu && !r128_card_is_agp(l.vm) && (l.tcov || !l.is_agp)) {
-                    uint64_t n   = l.tcov ? r3d_level_bytes_tiled(l.pb, l.llh) : l.llen;
-                    uint64_t loc = R128_CARD_AGP_HALF - (l.vm & (R128_CARD_AGP_HALF - 1u));
-                    uint64_t sz  = (uint64_t) dev->vram_mask + 1u;
-                    uint32_t lo  = l.vm & dev->vram_mask;
-
-                    if (n > loc)
-                        n = loc;
-                    if (n > sz)
-                        n = sz;
-                    if (lo + n <= sz)
-                        rage128_gpu_stage_read_barrier(dev, lo, (uint32_t) n);
-                    else {
-                        rage128_gpu_stage_read_barrier(dev, lo, (uint32_t) (sz - lo));
-                        rage128_gpu_stage_read_barrier(dev, 0, (uint32_t) (lo + n - sz));
-                    }
-                }
             }
     }
 
@@ -4350,10 +4184,10 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
             stage[s] = r3d_stage_level(dev, l.raw, l.vm,
                                        l.tcov ? l.pb * l.llh : l.llen, tbpp,
                                        l.tcov ? l.pb : 0u,
-                                       !l.is_agp && dev->gpu != NULL,
-                                       !dev->gpu && !l.is_agp && l.tcov
+                                       0,
+                                       !l.is_agp && l.tcov
                                            && (uint64_t) l.vm + l.llen
-                                                  <= (uint64_t) dev->vram_mask + 1u,
+                                               <= (uint64_t) dev->vram_mask + 1u,
                                        par);
             if (stage[s] == R128_TEX_STAGE_NONE && l.is_agp)
                 rs->stage_dead = 1; /* no room: an AGP level must never be
@@ -5057,25 +4891,10 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
        arena can be recycled here, between two draws. Parallel mode
        recycles it in rage128_raster_flush only. */
     if (rage128_raster_nthreads(dev) <= 1) {
-        /* GPU lane: queued segments may still sample staged texels, so
-           the arena keeps allocating upward across draws instead of
-           resetting, and the wait happens when the arena wraps
-           (r3d_stage_reserve) or at an idle barrier, never per draw.
-           The gen bump still ends every per-draw entry: no per-draw
-           staged copy is reused by a later draw. */
-        if (!dev->gpu) {
-            /* CPU lanes: the levels kept for the batch stay, with the
-               arena bytes under them, and everything else staged for the
-               previous draw goes; a draw that finds nothing kept starts
-               with an empty arena. */
-            r3d_keep_begin(dev);
-        } else {
-            /* Keep the cached entries (a dead one stays until the table
-               fills); drop the previous draw's per-batch entries. */
-            r128_texcache_lock(&dev->tex_stage);
-            dev->tex_stage.pde_count = 0;
-            r128_texcache_unlock(&dev->tex_stage);
-        }
+        /* The levels kept for the batch stay, with the arena bytes under
+           them, and everything else staged for the previous draw goes; a
+           draw that finds nothing kept starts with an empty arena. */
+        r3d_keep_begin(dev);
         dev->tex_stage.gen++;
         /* The serial flush does nothing, so the previous serial draw's
            staged Z and color (already complete) are written back here,
@@ -5085,7 +4904,7 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
            rage128_raster_flush (a present, a 2D operation or a drain). */
         rage128_z_stage_writeback(dev);
         rage128_c_stage_writeback(dev);
-    } else if (!dev->gpu)
+    } else
         r3d_par_begin(dev); /* a store ends the batch's staged levels */
 
     dev->r3d_draw_seq++;
@@ -5117,21 +4936,12 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
     rs->stage_dead = 0;
     r3d_plan_zbuffer(rs, &zp);
     r3d_plan_cbuffer(rs, &cp);
-    if (dev->gpu) {
-        /* This draw renders into these ranges, so a cached staged level
-           copied from them would silently go stale (the render-to-texture
-           flush brings VRAM up to date, not the copy). */
-        if (zp.extent)
-            r128_texcache_dirty(dev, zp.vm, zp.extent);
-        if (cp.extent)
-            r128_texcache_dirty(dev, cp.vm, cp.extent);
-    }
     r3d_stage_guard(dev, &zp, &cp); /* end the batch the old stages belong to */
     r3d_stage_textures(dev, rs);    /* mip levels in AGP memory, and tiled ones */
     /* Serial CPU lanes: a draw that renders into the source bytes of a
        kept level, its own levels included, ends them at the next capture.
        No flush stands between a 3D draw and the draw after it. */
-    if (!dev->gpu && rage128_raster_nthreads(dev) <= 1
+    if (rage128_raster_nthreads(dev) <= 1
         && (r3d_keep_reached(dev, &zp) || r3d_keep_reached(dev, &cp)))
         dev->tex_stage.keep_redo = 1;
 

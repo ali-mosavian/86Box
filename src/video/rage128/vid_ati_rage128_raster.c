@@ -402,27 +402,15 @@ rb_flush(rage128_t *dev, int recycle_tex)
        arena, so the arena must not be reset or moved while such a
        command is queued. */
     if (recycle_tex && dev->tex_stage.used) {
-        /* GPU backend: reclaim the arena only when no queued GPU work
-           samples it (rage128_gpu_stage_idle) and it holds no levels
-           cached across draws (src_lo == src_hi); reclaiming cached
-           levels would make later draws stage them again. Otherwise the
-           arena keeps allocating upward, and r3d_stage_reserve waits for
-           the GPU and drops the cache when it actually runs out of
-           room. */
-        if (!dev->gpu || rage128_gpu_stage_idle(dev)) {
-            r128_texcache_lock(&dev->tex_stage);
-            if (!dev->gpu
-                || dev->tex_stage.src_lo == dev->tex_stage.src_hi) {
-                dev->tex_stage.n_rec_flush++;
-                dev->tex_stage.used = 0;
-                r128_texcache_reset_locked(&dev->tex_stage);
-                dev->tex_stage.gen++;
-                dev->tex_stage.tgen++; /* cached levels lived in the arena */
-                dev->tex_stage.src_lo = 0;
-                dev->tex_stage.src_hi = 0;
-            }
-            r128_texcache_unlock(&dev->tex_stage);
-        }
+        r128_texcache_lock(&dev->tex_stage);
+        dev->tex_stage.n_rec_flush++;
+        dev->tex_stage.used = 0;
+        r128_texcache_reset_locked(&dev->tex_stage);
+        dev->tex_stage.gen++;
+        dev->tex_stage.tgen++; /* cached levels lived in the arena */
+        dev->tex_stage.src_lo = 0;
+        dev->tex_stage.src_hi = 0;
+        r128_texcache_unlock(&dev->tex_stage);
     }
     if (!recycle_tex && (dev->tex_stage.ent_count || dev->tex_stage.pde_count)) {
         /* Keep the arena bytes and the entries cached across draws (a
@@ -919,16 +907,6 @@ rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     if (dev->census)
         rage128_census_draw(dev, rs, b, c);
 
-    /* Optional GPU backend: it takes the primitive when it supports the
-       state. A 0 return falls through to the CPU path below, which is
-       always serial while the GPU backend is on (init forces one render
-       thread), so a primitive the backend refuses is drawn at once
-       rather than batched. */
-    if (dev->gpu && rage128_gpu_submit_tri(dev, rs, a, b, c))
-        return;
-    if (dev->gpu)
-        rage128_gpu_cpu_prim(dev, rs, a, b, c);
-
     if (gfx3d_takes(dev, rb, rs)) {
         rage128_gfx3d_tri(dev, rs, a, b, c);
         return;
@@ -966,10 +944,6 @@ rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
     if (dev->census)
         rage128_census_draw(dev, rs, b, NULL);
 
-    if (dev->gpu && rage128_gpu_submit_line(dev, rs, a, b))
-        return;
-    if (dev->gpu)
-        rage128_gpu_cpu_prim(dev, rs, a, b, NULL);
     if (gfx3d_takes(dev, rb, rs)) {
         rage128_gfx3d_line(dev, rs, a, b);
         return;
@@ -1003,11 +977,6 @@ rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
         rage128_synctel_draw(dev, rs, v, NULL, NULL);
     if (dev->census)
         rage128_census_draw(dev, rs, NULL, NULL);
-
-    if (dev->gpu && rage128_gpu_submit_point(dev, rs, v))
-        return;
-    if (dev->gpu)
-        rage128_gpu_cpu_prim(dev, rs, v, NULL, NULL);
 
     if (gfx3d_takes(dev, rb, rs)) {
         rage128_gfx3d_point(dev, rs, v);

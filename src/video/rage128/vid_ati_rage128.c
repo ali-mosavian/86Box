@@ -153,126 +153,42 @@ rage128_surf_xlate(rage128_t *dev, uint32_t addr, uint32_t len, uint32_t *head)
 static uint8_t rage128_lfb_readb(uint32_t addr, void *priv);
 static void    rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv);
 
-/* Framebuffer access profiler, active only with ftl_en. Counts one
-   access by width, by region and by 64 KB bucket, and returns a start
-   timestamp for one access in eight (the timed sample), else 0. The
-   region is found by comparing the untranslated card offset with the
-   scanout, destination and Z buffer bases, each taken as one
-   scanout-sized extent. Bucket counts only grow, because the interval
-   printer reports differences between two readings; the last-hit index
-   skips the search for the common sequential walk. */
-static uint64_t
-rage128_lfbt_enter(rage128_t *dev, uint32_t off, uint32_t len, int wr)
-{
-    rage128_lfbt_t *t    = &dev->lfbt;
-    const svga_t   *svga = &dev->svga;
-    uint32_t        ext  = (svga->dispend > 0)
-                ? (uint32_t) svga->rowoffset * 8u * (uint32_t) svga->dispend
-                : 0;
-    uint32_t        key  = off >> 16;
-    unsigned        r;
-
-    if (t->in_split)
-        return 0;
-    t->n[wr][len >> 1]++;
-    if (off - dev->crtc_offset < ext)
-        r = 0;
-    else if (off - dev->dst_offset < ext)
-        r = 1;
-    else if (off - (dev->t3d.z_offset & 0x3fffffffu) < ext)
-        r = 2;
-    else
-        r = 3;
-    t->reg[r]++;
-    if (t->bkt_used && t->bkt_key[t->bkt_last] == key)
-        t->bkt_cnt[t->bkt_last]++;
-    else {
-        uint32_t i;
-
-        for (i = 0; i < t->bkt_used; i++)
-            if (t->bkt_key[i] == key)
-                break;
-        if (i == t->bkt_used) {
-            if (i >= RAGE128_LFBT_BKTS) {
-                t->bkt_dropped++;
-                goto stamp;
-            }
-            t->bkt_key[i] = key;
-            t->bkt_cnt[i] = 0;
-            t->bkt_used++;
-        }
-        t->bkt_cnt[i]++;
-        t->bkt_last = i;
-    }
-stamp:
-    t->sample = ((++t->total) & 7u) == 0;
-    return t->sample ? rage128_now_ns() : 0;
-}
-
-static void
-rage128_lfbt_leave(rage128_t *dev, uint64_t t0, uint64_t t1, uint64_t t2, uint64_t t3)
-{
-    dev->lfbt.sampled++;
-    dev->lfbt.xlate_ns += t1 - t0;
-    dev->lfbt.barrier_ns += t2 - t1;
-    dev->lfbt.store_ns += t3 - t2;
-    dev->lfbt.sample = 0;
-}
-
 /* A word or dword that straddles a tile column goes byte by byte through
    the byte handlers, so each byte is translated on its own and reports
-   its own address to synctel, the GPU barrier and changedvram. */
+   its own address to synctel, the lane's synchronization and
+   changedvram. */
 static uint32_t
 rage128_lfb_read_split(uint32_t addr, uint32_t len, void *priv)
 {
-    rage128_t *dev = (rage128_t *) priv;
-    uint32_t   val = 0;
+    uint32_t val = 0;
 
-    dev->lfbt.in_split = 1;
     for (uint32_t i = 0; i < len; i++)
         val |= (uint32_t) rage128_lfb_readb(addr + i, priv) << (8 * i);
-    dev->lfbt.in_split = 0;
     return val;
 }
 
 static void
 rage128_lfb_write_split(uint32_t addr, uint32_t val, uint32_t len, void *priv)
 {
-    rage128_t *dev = (rage128_t *) priv;
-
-    dev->lfbt.in_split = 1;
     for (uint32_t i = 0; i < len; i++)
         rage128_lfb_writeb(addr + i, (uint8_t) (val >> (8 * i)), priv);
-    dev->lfbt.in_split = 0;
 }
 
 static uint8_t
 rage128_lfb_readb(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
-    uint64_t   t0 = 0, t1 = 0, t2 = 0;
-    uint8_t    v;
 
     addr = (addr - dev->lfb_base) & dev->vram_mask;
-    if (dev->ftl_en)
-        t0 = rage128_lfbt_enter(dev, addr, 1, 0);
     if (dev->surf_xlate_on) {
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
     }
-    if (t0)
-        t1 = rage128_now_ns();
     if (dev->synctel)
         rage128_synctel_cpu_read(dev, addr, 1);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 1, 0);
-    if (t0)
-        t2 = rage128_now_ns();
+    rage128_vram_reads(dev, addr, 1);
     cycles -= dev->svga.monitor->mon_video_timing_read_b;
-    v = dev->svga.vram[addr];
-    if (t0)
-        rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
-    return v;
+    return dev->svga.vram[addr];
 }
 
 /* Bus cost of a len-byte aperture read; with a constant len it compiles
@@ -309,49 +225,23 @@ rage128_lfb_read_n(uint32_t addr, void *priv, uint32_t len)
 {
     rage128_t *dev = (rage128_t *) priv;
     uint32_t   off = (addr - dev->lfb_base) & dev->vram_mask;
-    uint64_t   t0 = 0, t1 = 0, t2 = 0;
-    uint32_t   v;
 
-    if (dev->ftl_en)
-        t0 = rage128_lfbt_enter(dev, off, len, 0);
     if (dev->surf_xlate_on) {
         uint32_t head;
         uint32_t xa = rage128_surf_xlate(dev, off, len, &head);
-        if (head < len) {
-            if (dev->ftl_en)
-                dev->lfbt.split++;
-            if (t0)
-                t1 = rage128_now_ns();
-            v = rage128_lfb_read_split(addr, len, priv);
-            if (t0)
-                rage128_lfbt_leave(dev, t0, t1, t1, rage128_now_ns());
-            return v;
-        }
+        if (head < len)
+            return rage128_lfb_read_split(addr, len, priv);
         addr = xa;
     } else
         addr = off;
-    if (t0)
-        t1 = rage128_now_ns();
     if (dev->synctel)
         rage128_synctel_cpu_read(dev, addr, len);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, len, 0);
-    if (t0)
-        t2 = rage128_now_ns();
+    rage128_vram_reads(dev, addr, len);
     cycles -= rage128_lfb_read_timing(dev, len);
     if (len == 2)
-        v = *(uint16_t *) &dev->svga.vram[addr];
-    else
-        v = *(uint32_t *) &dev->svga.vram[addr];
-    if (t0)
-        rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
-    return v;
+        return *(uint16_t *) &dev->svga.vram[addr];
+    return *(uint32_t *) &dev->svga.vram[addr];
 }
-
-#ifdef REG_HARNESS
-/* Register harness only: see r128_harness_store_site. */
-_Atomic(void (*)(rage128_t *dev, uint32_t addr, uint32_t len)) rage128_harness_store_hook;
-#endif
 
 static uint16_t
 rage128_lfb_readw(uint32_t addr, void *priv)
@@ -370,34 +260,24 @@ rage128_lfb_writeb(uint32_t addr, uint8_t val, void *priv)
 {
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
-    uint64_t   t0 = 0, t1 = 0, t2 = 0;
 
     addr = (addr - dev->lfb_base) & dev->vram_mask;
-    if (dev->ftl_en)
-        t0 = rage128_lfbt_enter(dev, addr, 1, 1);
     if (dev->surf_xlate_on) {
         uint32_t head;
         addr = rage128_surf_xlate(dev, addr, 1, &head);
     }
-    if (t0)
-        t1 = rage128_now_ns();
     if (dev->synctel)
         rage128_synctel_cpu_write(dev, addr, 1);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 1, 1);
-    if (t0)
-        t2 = rage128_now_ns();
+    rage128_vram_reads(dev, addr, 1);
     cycles -= svga->monitor->mon_video_timing_write_b;
     svga->vram[addr]              = val;
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
-    r128_vram_hnew(dev, addr, 1);
-    if (t0)
-        rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
+    rage128_vram_written(dev, addr, 1);
 }
 
-/* The word and dword store in every case: the profiler, the SURFACE
-   windows and split stores, sync telemetry, a store that crosses a page,
-   and the GPU barrier. rage128_lfb_write_n below takes the common case
+/* The word and dword store in every case: the SURFACE windows and split
+   stores, sync telemetry, a store that crosses a page, and the lane on a
+   host GPU. rage128_lfb_write_n below takes the common case
    itself and calls this for the rest. */
 static inline __attribute__((always_inline)) void
 rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
@@ -405,43 +285,27 @@ rage128_lfb_write_full(uint32_t addr, uint32_t val, void *priv, uint32_t len)
     rage128_t *dev  = (rage128_t *) priv;
     svga_t    *svga = &dev->svga;
     uint32_t   off  = (addr - dev->lfb_base) & dev->vram_mask;
-    uint64_t   t0 = 0, t1 = 0, t2 = 0;
 
-    if (dev->ftl_en)
-        t0 = rage128_lfbt_enter(dev, off, len, 1);
     if (dev->surf_xlate_on) {
         uint32_t head;
         uint32_t xa = rage128_surf_xlate(dev, off, len, &head);
         if (head < len) {
-            if (dev->ftl_en)
-                dev->lfbt.split++;
-            if (t0)
-                t1 = rage128_now_ns();
             rage128_lfb_write_split(addr, val, len, priv);
-            if (t0)
-                rage128_lfbt_leave(dev, t0, t1, t1, rage128_now_ns());
             return;
         }
         addr = xa;
     } else
         addr = off;
-    if (t0)
-        t1 = rage128_now_ns();
     if (dev->synctel)
         rage128_synctel_cpu_write(dev, addr, len);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, len, 1);
-    if (t0)
-        t2 = rage128_now_ns();
+    rage128_vram_reads(dev, addr, len);
     cycles -= rage128_lfb_write_timing(dev, len);
     if (len == 2)
         *(uint16_t *) &svga->vram[addr] = (uint16_t) val;
     else
         *(uint32_t *) &svga->vram[addr] = val;
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
-    r128_vram_hnew(dev, addr, len);
-    if (t0)
-        rage128_lfbt_leave(dev, t0, t1, t2, rage128_now_ns());
+    rage128_vram_written(dev, addr, len);
 }
 
 #ifdef REG_HARNESS
@@ -470,34 +334,26 @@ rage128_lfb_write_full_l(uint32_t addr, uint32_t val, void *priv)
 }
 
 /* The common word or dword store: no profiler, no SURFACE window, no sync
-   telemetry, inside one 4 KB page, and with the GPU backend on, a store
-   no texture level or GPU work can see. A game that redraws the screen
-   through the aperture makes tens of millions of these per emulated
-   second, so this path does only what the store owes in that case, in
-   the same order as the full path: the overlay note, the bus time, the
-   bytes, changedvram and the store marks. Every test before the first
-   store only loads, so a store that fails one is made by the full path
-   from the start. */
+   telemetry, inside one 4 KB page, and with the gfx3d lane not on a host
+   GPU. A game that redraws the screen through the aperture makes tens of
+   millions of these per emulated second, so this path does only what the
+   store owes in that case, in the same order as the full path: the bus
+   time, the bytes, changedvram and the store marks. Every test before
+   the first store only loads, so a store that fails one is made by the
+   full path from the start. */
 static inline __attribute__((always_inline)) void
 rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
 {
-    rage128_t  *dev  = (rage128_t *) priv;
-    svga_t     *svga = &dev->svga;
-    const void *gpu  = dev->gpu;
-    uint32_t    off  = (addr - dev->lfb_base) & dev->vram_mask;
+    rage128_t *dev  = (rage128_t *) priv;
+    svga_t    *svga = &dev->svga;
+    uint32_t   off  = (addr - dev->lfb_base) & dev->vram_mask;
 
-    if (dev->ftl_en || dev->surf_xlate_on || dev->synctel
-        || (off & 0xfffu) > 0x1000u - len
-        || (gpu && !rage128_gpu_cpu_store_quick(dev, off, len))) {
+    if (dev->surf_xlate_on || dev->synctel || ((off & 0xfffu) > 0x1000u - len) || dev->gfx3d_gpu) {
         if (len == 2)
             rage128_lfb_write_full_w(addr, val, priv);
         else
             rage128_lfb_write_full_l(addr, val, priv);
         return;
-    }
-    if (gpu) {
-        r128_ov0_store_note(dev, off, len);
-        r128_harness_store_site(dev, off, len);
     }
     cycles -= rage128_lfb_write_timing(dev, len);
     if (len == 2)
@@ -505,7 +361,7 @@ rage128_lfb_write_n(uint32_t addr, uint32_t val, void *priv, uint32_t len)
     else
         *(uint32_t *) &svga->vram[off] = val;
     svga->changedvram[off >> 12] = svga->monitor->mon_changeframecount;
-    r128_vram_hnew_page(dev, off);
+    rage128_vram_written_page(dev, off);
 }
 
 static void
@@ -973,21 +829,6 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
     rage128_display_sync(dev);
     rage128_gen_int_sync(dev);
 
-    if (dev->ftl_en) {
-        /* Count an indexed read under the register it reaches, not
-           under MM_DATA. */
-        uint32_t bin = off;
-
-        if (off == RAGE128_MM_DATA && !(dev->mm_index & RAGE128_MM_INDEX_MM_APER))
-            bin = dev->mm_index & 0x3ffc;
-        if (bin == RAGE128_PM4_BUFFER_DL_RPTR || bin == RAGE128_PM4_BUFFER_DL_WPTR
-            || bin == RAGE128_GUI_STAT)
-            dev->tel_polls++;
-        dev->tel_reads[bin >> 2]++;
-        if (atomic_load_explicit(&dev->ftl_gap, memory_order_relaxed))
-            dev->ftl_reads[bin >> 2]++;
-    }
-
     switch (off) {
         case RAGE128_MM_INDEX:
             return dev->mm_index;
@@ -1007,8 +848,7 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
                 a &= dev->vram_mask;
                 if (dev->synctel)
                     rage128_synctel_cpu_read(dev, a, 4);
-                if (dev->gpu)
-                    rage128_gpu_cpu_barrier(dev, a, 4, 0);
+                rage128_vram_reads(dev, a, 4);
                 return *(uint32_t *) &dev->svga.vram[a];
             }
             /* Otherwise MM_DATA reads the register at MM_ADDR; MM_DATA
@@ -1209,17 +1049,13 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
         case RAGE128_GUI_STAT:
             /* Read-only engine status (RRG: GUI_STAT, p. 3-244 / PDF 262).
                It reads GUI_ACTIVE and PM4_BUSY while the CCE thread holds
-               fetched work it has not executed, and GUI_ACTIVE while
-               the ring is drained but the optional GPU backend is still
-               drawing. PM4_BUSY is the "State of PROMO_4 engine", so it
-               follows the work held (rage128_pm4_busy), not whether the
-               CCE thread is awake: that thread makes a pass of its loop
-               on every wake, and a wake can bring no work (the release
-               after a reset pulse, a drain wait's nudge). The GPU
-               backend's test therefore also runs while such a pass is
-               under way; with a segment pending it waits for the pass
-               to end before it submits (rage128_gpu_engine_busy).
-               GUI_ACTIVE is the OR of the engine busy bits, so
+               fetched work it has not executed. PM4_BUSY is the "State
+               of PROMO_4 engine", so it follows the work held
+               (rage128_pm4_busy), not whether the CCE thread is awake:
+               that thread makes a pass of its loop on every wake, and a
+               wake can bring no work (the release after a reset pulse, a
+               drain wait's nudge). GUI_ACTIVE is the OR of the engine
+               busy bits, so
                it stays set until the last pixels are written, and a
                driver's idle poll waits for that in guest time.
                GUI_FIFOCNT and the 2D engine's busy bits come from the
@@ -1231,8 +1067,6 @@ rage128_reg_read32(rage128_t *dev, uint32_t off)
 
                 if (rage128_pm4_busy(dev))
                     return stat | (RAGE128_GUI_STAT_BUSY & ~0xfffu);
-                if (rage128_gpu_engine_busy(dev))
-                    return stat | (RAGE128_GUI_STAT_ACTIVE & ~0xfffu);
                 return stat;
             }
         case RAGE128_PC_GUI_MODE:
@@ -1420,14 +1254,6 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
     if (off >= 0x1400 && off < 0x2000 && !rage128_on_cce_thread && !rage128_in_indirect)
         rage128_2d_eng_fifo_write(dev);
 
-    /* A write to the CCE and GUI engine registers from 0x1000 up (RRG:
-       Description of Mapped Memory Apertures, Table 2-1, p. 2-5 / PDF 15)
-       or to the PM4 block at 0x0700-0x07ff starts the deferred GPU
-       backend. Display, PLL and CRTC registers sit below, so the video
-       BIOS POST and mode sets do not start it. */
-    if (dev->gpu_defer && (off >= 0x1000 || (off >= 0x0700 && off < 0x0800)))
-        rage128_gpu_lazy_init(dev, off);
-
     switch (off) {
         case RAGE128_AGP_BASE:
             /* The system bus address of the chipset's AGP aperture, the
@@ -1474,13 +1300,10 @@ rage128_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask)
                 uint32_t *p = (uint32_t *) &dev->svga.vram[a];
                 if (dev->synctel)
                     rage128_synctel_cpu_write(dev, a, 4);
-                if (dev->gpu) {
-                    rage128_gpu_cpu_barrier(dev, a, 4, 1);
-                    r128_harness_store_site(dev, a, 4);
-                }
+                rage128_vram_reads(dev, a, 4);
                 *p                             = (*p & ~mask) | (val & mask);
                 dev->svga.changedvram[a >> 12] = dev->svga.monitor->mon_changeframecount;
-                r128_vram_hnew(dev, a, 4);
+                rage128_vram_written(dev, a, 4);
                 rage128_cap_early_reg(dev, off, val, mask);
                 return;
             }
@@ -2886,11 +2709,6 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
         device_set_config_int("render_threads", RAGE128_MAX_RENDER_THREADS);
         dev->render_threads = RAGE128_MAX_RENDER_THREADS;
     }
-    if (rage128_gpu_mode() != R128_GPU_OFF && dev->render_threads > 1) {
-        rage128_log("RAGE128 GPU: forcing render_threads=1 (was %d)\n",
-                    dev->render_threads);
-        dev->render_threads = 1;
-    }
     /* The capture tap records bus reads in the order the threads issue
        them, and a replay serves them in record order on one thread, so a
        worker's texel fetch interleaved with the CCE thread's ring walk
@@ -2934,12 +2752,9 @@ rage128_chip_init(const device_t *info, const rage128_chip_cfg_t *cfg)
     rage128_synctel_init(dev);
     rage128_census_init(dev);
 
-    rage128_gpu_init(dev);
-
     /* The CCE executor thread is created last. Its first loop iteration
        finds an empty FIFO and flushes, which takes this mutex and reads
-       dev->raster, tex_stage and ftl_en; the GPU init above stores the
-       last two when it starts at once (R128_GPU_DEFER=0). */
+       dev->raster and tex_stage. */
     dev->raster_flush_mtx  = thread_create_mutex();
     dev->raster_flush_free = thread_create_event();
 
@@ -3001,13 +2816,11 @@ rage128_chip_close(rage128_t *dev)
                                           / dev->pace_wall_ms_tot % 10),
                     (unsigned long long) (dev->pace_wall_ms_tot / 1000));
     rage128_pm4_thread_close(dev);             /* stop the executor (no more submits) */
-    rage128_conv_close(dev);                   /* join the scanout conversion worker */
     rage128_raster_close(dev);                 /* then join the raster workers */
     rage128_gfx3d_close(dev);                  /* and the pipeline's */
     rage128_jit_close(dev);                    /* all executors stopped -> free the code */
     rage128_synctel_close(dev);                /* all taps quiet -> dump the summary */
     rage128_census_close(dev);                 /* same: every state seen, write the file */
-    rage128_gpu_close(dev);                    /* executors stopped -> no GPU work in flight */
     thread_close_mutex(dev->raster_flush_mtx); /* no flusher left */
     dev->raster_flush_mtx = NULL;
     thread_destroy_event(dev->raster_flush_free);
@@ -3099,13 +2912,11 @@ const device_config_t rage128_config[] = {
         .bios           = { { 0 } }
     },
 #endif
-#ifdef R128_GPU_HAVE_VULKAN
-    /* Absent from the table on hosts built without Vulkan headers: the
-       backend is stubbed there, so the option would do nothing. The
-       debugging knobs (verify, 2D verify, fold, telemetry) are env-only. */
+    /* 3D on a host GPU (rage128_gpu_mode): the triangle pipeline's
+       first backend that starts, or its software one where none does. */
     {
         .name           = "gpu_raster",
-        .description    = "GPU raster backend (uses 1 render thread)",
+        .description    = "GPU renderer",
         .type           = CONFIG_SELECTION,
         .default_string = NULL,
         .default_int    = 0,
@@ -3118,7 +2929,6 @@ const device_config_t rage128_config[] = {
         },
         .bios           = { { 0 } }
     },
-#endif
     {
         .name           = "render_threads",
         .description    = "Render threads",

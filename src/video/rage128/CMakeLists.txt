@@ -29,7 +29,6 @@ add_library(rage128 OBJECT
     vid_ati_rage128_synctel.c
     vid_ati_rage128_census.c
     vid_ati_rage128_gfx3d.c
-    vid_ati_rage128_gpu.c
     vid_ati_rage128_maxx.c
 )
 
@@ -44,27 +43,6 @@ endif()
 # and does not accept the flag.
 if(NOT MSVC)
     target_compile_options(rage128 PRIVATE -ffp-contract=off)
-endif()
-
-# The optional GPU raster backend (vid_ati_rage128_gpu.c) needs Vulkan
-# HEADERS only -- the library is dlopen'd at runtime (after the
-# MoltenVK/loader environment is staged), so the binary carries no Vulkan
-# link and runs unchanged on hosts without it. Without headers the
-# backend compiles to stubs and the CPU renderer is untouched.
-find_package(Vulkan QUIET)
-# Gate on the header, not on Vulkan_FOUND: find_package() also demands the
-# import library, which this backend never links. A static MinGW build narrows
-# CMAKE_FIND_LIBRARY_SUFFIXES to ".a" (src/CMakeLists.txt), which cannot match
-# MSYS2's libvulkan-1.dll.a -- so Vulkan_FOUND is false on every static Windows
-# build and the backend would stub out despite perfectly usable headers.
-# Vulkan_INCLUDE_DIR is still populated in that case, and is used as the hint.
-find_path(R128_VULKAN_INCLUDE_DIR vulkan/vulkan.h HINTS ${Vulkan_INCLUDE_DIR})
-if(R128_VULKAN_INCLUDE_DIR)
-    target_compile_definitions(rage128 PRIVATE R128_GPU_HAVE_VULKAN)
-    target_include_directories(rage128 PRIVATE ${R128_VULKAN_INCLUDE_DIR})
-    message(STATUS "Rage 128 GPU raster backend: Vulkan headers found (${R128_VULKAN_INCLUDE_DIR}), enabled (runtime dlopen)")
-else()
-    message(STATUS "Rage 128 GPU raster backend: Vulkan headers not found, stubbed out")
 endif()
 
 target_link_libraries(86Box rage128)

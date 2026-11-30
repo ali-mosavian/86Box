@@ -63,21 +63,6 @@ extern int rage128_do_log;
 
 void rage128_log(const char *fmt, ...);
 
-/* Parameter block for composing the OV0 overlay on the optional GPU
-   backend. The field order is the push-constant layout of the compute
-   kernel in vid_ati_rage128_gpu_ov0.comp, so a change here must be made
-   there too. The compose call is described at its declaration below. */
-typedef struct r128_ov0_frame_t {
-    uint32_t fmt, w, h, vram_mask;
-    uint32_t h_step_y, h_step_c, h_rel0_y, h_rel0_c;
-    uint32_t p1_x0, p1_xe, p2_x0, p2_xe, p3_x0, p3_xe;
-    uint32_t v_acc0_y, v_acc0_c, v_inc;
-    uint32_t src_h_y, src_h_c;
-    uint32_t base0, pitch_y, base_u, pitch_u, base_v, pitch_v;
-    uint32_t bright, sat_u, sat_v;
-    uint32_t vkey_clr, vkey_msk;
-} r128_ov0_frame_t;
-
 /* One queued MPEG-2 motion-compensation launch: a copy of the MC control
    registers taken at the MC_START_CNTL write that launched it. Launches
    wait in a queue because the residual they add is complete only after
@@ -91,23 +76,6 @@ typedef struct rage128_mc_cmd_t {
     int32_t  slot2;        /* -1 = no second reference             */
     uint32_t dst_addr, pred, w, h;
 } rage128_mc_cmd_t;
-
-/* LFB access probe counters (see rage128_t.lfbt). */
-#define RAGE128_LFBT_BKTS 64
-typedef struct rage128_lfbt_t {
-    uint64_t total;
-    uint64_t n[2][3]; /* [write][b, w, l] */
-    uint64_t reg[4];  /* front, dst, z, other */
-    uint64_t split;   /* column-straddling deliveries */
-    uint64_t sampled;
-    uint64_t xlate_ns, barrier_ns, store_ns;
-    uint64_t tcd_ns, rng_ns; /* barrier: texcache dirty, range scan */
-    uint64_t hits, quiesce_ns, flush_ns;
-    uint32_t bkt_key[RAGE128_LFBT_BKTS], bkt_used, bkt_last, bkt_dropped;
-    uint64_t bkt_cnt[RAGE128_LFBT_BKTS];
-    int      sample;   /* this access is being clocked */
-    int      in_split; /* byte handlers: part of a split */
-} rage128_lfbt_t;
 
 /* Monotonic nanosecond clock for every profiling timestamp (the GPU
    backend's prof_now is this function). Some probes stamp an access path
@@ -303,24 +271,6 @@ typedef struct rage128_t {
            from the active register. Both are 0 at reset. */
         uint32_t         eof_toggle;
         uint32_t         flip_sel;
-        /* Compose state for the optional GPU backend. gpu_frame is
-           frame_count + 1 for the frame the last dispatch ran in (0 =
-           none yet), gpu_ok and gpu_w / gpu_h its result and size for the
-           per-line check, gpu_f the parameter block it composed with.
-           The CPU compositor reads the active registers on every line,
-           so a line whose parameter block differs from gpu_f (a register
-           applied mid-frame, such as an OV0_AUTO_FLIP_CNTRL write during
-           the scan) dispatches the compose again and the GPU output
-           follows the same per-line values. */
-        uint32_t         gpu_frame;
-        uint32_t         gpu_w, gpu_h;
-        int              gpu_ok;
-        r128_ov0_frame_t gpu_f;
-        /* VRAM range (masked) of the source buffers the last compose
-           read. The re-dispatch test above compares registers only and
-           cannot see new pixel data, so a CPU store inside this range
-           clears gpu_frame and the next line composes again. */
-        uint32_t gpu_src_lo, gpu_src_hi;
         /* Witness for OV0_VBLANK_DURING_LOCK, bit 1 of OV0_REG_LOAD_CNTL.
            The supplement updates that status only when OV0_LOCK goes from
            1 to 0, to 1 when a vertical blank happened while the lock was
@@ -468,23 +418,6 @@ typedef struct rage128_t {
                                         case, a new offset taken at a
                                         horizontal blank (RRG: CRTC_OFFSET_CNTL,
                                         p. 3-72 / PDF 90). */
-    uint32_t scanout_snap_cur;       /* byte base, in the hidden part of VRAM, of
-                                        the present snapshot the CRTC scans this
-                                        frame; 0 = scan the guest's buffer. CPU
-                                        thread only, chosen at each vsync and
-                                        held until the next. */
-    uint64_t scanout_snap_seq;       /* copy number of the snapshot on display:
-                                        the full re-render is armed only when the
-                                        (base, number) pair changes. */
-    int scanout_hazard;              /* 1 = GPU writes overlap this frame's scan
-                                        range (checked once at vsync), so each
-                                        scanned line waits on its own fence; 0 =
-                                        no fences this frame. CPU thread only; 1
-                                        after reset until the first check. */
-    int scanout_idle_frames;         /* consecutive clean hazard checks. A check
-                                        can miss a submit that starts writing
-                                        the scanned buffer later in the frame,
-                                        so going fence-free takes 3 in a row. */
     uint32_t (*scan_remap_orig)(struct svga_t *svga, uint32_t in_addr);
     /* remap_func the svga core chose; the
        device's wrapper adds the fetch offset
@@ -1001,69 +934,14 @@ typedef struct rage128_t {
     uint32_t lut_r[256];
     uint32_t lut_g[256];
     uint32_t lut_b[256];
-    /* Frame conversion on a worker thread for frames scanned from a
-       present snapshot. At vsync the snapshot choice wakes a worker that
-       converts the snapshot, which does not change while shown, into
-       conv_buf; the line renderer copies rows the worker has finished
-       and converts the others itself, with the same result either way.
-       A palette write sets conv_stale, which stops the worker and
-       discards every row not yet used, so lines after the write use the
-       new palette as they do in the svga core's own renderer. */
-    thread_t *conv_thread;
-    event_t  *conv_wake;
-    int       conv_run;
-    int       conv_active; /* CPU thread: this frame has a job */
-    int       conv_verify; /* R128_CONV_VERIFY: compare worker rows
-                              and the fast 16 bpp line with the svga
-                              core's own conversion */
-    uint8_t   *conv_buf;
-    uint32_t   conv_buf_sz;
-    uint32_t   conv_base;   /* masked VRAM byte addr of row 0 */
-    uint32_t   conv_stride; /* source bytes per row */
-    uint32_t   conv_count;  /* pixels per row */
-    uint32_t   conv_lines;
-    atomic_int conv_done; /* rows the worker has finished */
-    atomic_int conv_stale;
-    atomic_int conv_busy;
-    uint64_t   conv_rows_win; /* rows served from conv_buf, per window */
-    uint64_t   conv_mismatch;
-    uint64_t   conv_transient;   /* verify: line changed under the compare */
-    uint64_t   pace_wall_ms_tot; /* wall ms over all windows */
-    uint32_t   pace_wall_ms_last;
-    uint64_t   pace_tsc_last;
-    /* Frame timeline probe (R128_GPU_PROF only): a CRTC_OFFSET flip on
-       the CCE thread opens a frame record, each step is timestamped where
-       it happens, and the next flip closes the record. Register reads are
-       counted per target register for the whole run (tel_reads) and again
-       during the gap from a flip to the first draw (ftl_reads), which
-       shows what the guest polls and whether it waits between frames or
-       inside one. Profiling only: a race between threads can lose a
-       count, never change behavior. */
-    int                   ftl_en;
-    uint64_t              ftl_flip_ns;  /* CCE: flip write executing */
-    uint64_t              ftl_fence_ns; /* CCE: flip-tail fence wait, this flip */
-    uint64_t              ftl_idle_ns;  /* CCE: starved of ring work since the flip */
-    uint64_t              ftl_idle_t0;
-    uint64_t              ftl_draw_ns; /* CCE: first 3D draw captured after the flip */
-    int                   ftl_open;
-    atomic_uint_least64_t ftl_latch_ns; /* CPU: flip latched into scanout */
-    atomic_int            ftl_gap;
-    uint32_t              ftl_reads[0x4000 >> 2]; /* one bin per dword register */
-    uint32_t              tel_reads[0x4000 >> 2]; /* same bins, every read */
-    /* Telemetry, same prof-only rules: the guest's engine-done polls
-       (DL_RPTR, DL_WPTR, GUI_STAT reads; CPU thread) and the executor's
-       busy time (CCE thread), both monotonic, sampled per interval. */
-    uint64_t tel_polls;
-    uint64_t cce_busy_ns;
-    uint64_t cce_busy_t0;
-    /* LFB access probe, prof-only, CPU thread, all monotonic (the
-       interval printer diffs snapshots). Every aperture access is binned
-       by direction x width, by target region (untranslated card offset
-       against the scanout, DST and Z extents) and by 64 KB bucket; the
-       handler slices (xlate / barrier / store) are clocked on one access
-       in eight -- two clock reads per access would cost more than the
-       path they measure. The barrier hit path is clocked on every hit. */
-    rage128_lfbt_t lfbt;
+    int      conv_verify;   /* R128_CONV_VERIFY: compare the fast 16 bpp
+                               line with the svga core's own conversion */
+    uint64_t conv_rows_win; /* rows the fast 16 bpp line served, per window */
+    uint64_t conv_mismatch;
+    uint64_t conv_transient;   /* verify: line changed under the compare */
+    uint64_t pace_wall_ms_tot; /* wall ms over all windows */
+    uint32_t pace_wall_ms_last;
+    uint64_t pace_tsc_last;
 
     /* 3D engine register context (vid_ati_rage128_3d.c). Registers hold
        the values as written and are decoded where they are used. */
@@ -1230,6 +1108,9 @@ typedef struct rage128_t {
     void *raster;         /* opaque tile/worker context (raster.c)      */
     void *gfx3d;          /* the triangle pipeline lane, NULL = none
                              (vid_ati_rage128_gfx3d.c)                  */
+    int   gfx3d_gpu;      /* the lane draws on a host GPU: the CPU side
+                             synchronizes its accesses to video memory
+                             with it (rage128_vram_reads)               */
     /* Serializes rage128_raster_flush. Both the CCE executor and the CPU
        thread reach a flush, and no state either can read proves the other
        is not inside one: cce_executing is 0 from the wake signal until the
@@ -1251,37 +1132,8 @@ typedef struct rage128_t {
     void    *synctel;          /* GPU-offload flush-point telemetry, NULL = off
                                   (vid_ati_rage128_synctel.c); hot paths guard on
                                   this pointer before calling in */
-    void *census;              /* 3D draw-state census, NULL = off
-                                  (vid_ati_rage128_census.c); same guard */
-    void *gpu;                 /* optional GPU raster backend, NULL = off (the
-                                  default; vid_ati_rage128_gpu.c). The CPU
-                                  interpreter and JIT stay the default renderer
-                                  and the per-draw fallback; hot paths test
-                                  this pointer before calling in */
-    int gpu_defer;             /* GPU backend enabled but not built yet: the
-                                  slow Vulkan setup waits for the guest's first
-                                  access to an engine register, so it cannot
-                                  race the host window's event setup at
-                                  launch */
-    int gpu_mode_cfg;          /* gpu_raster as read at device init; device
-                                  config reads do not work once init has
-                                  returned */
-    int      gpu_telemetry_en; /* R128_GPU_TELEMETRY set at device init */
-    uint8_t *vram_aligned;     /* svga.vram re-seated on the GPU backend's
-                                  aligned allocator, which is not free()-
-                                  compatible on every host; rage128_gpu_close
-                                  owns the release, svga_close must not see it */
-    /* Host-newer page map of the GPU backend's device-local VRAM mirror,
-       one byte per 4 KB page of local memory; NULL with the backend off.
-       A 1 means svga.vram may hold bytes in that page that the mirror
-       lacks. Every writer of svga.vram other than a command the backend
-       also applies to the mirror sets it after its store
-       (r128_vram_hnew); only the submit thread clears it, as it records
-       the copy of that page into the mirror. hnew_all is the same mark
-       for every page at once, set by writers whose resolved address is
-       not known here. */
-    atomic_uchar *vram_hnew;
-    atomic_uchar  vram_hnew_all;
+    void      *census;           /* 3D draw-state census, NULL = off
+                                    (vid_ati_rage128_census.c); same guard */
 
     /* Staging for texture levels the workers do not read straight from
        VRAM. The 3D texel sampler runs on the raster workers, and the AGP
@@ -3004,6 +2856,13 @@ extern void rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs,
 extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p);
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
+/* The CPU, the scanout, the 2D engine or a bus master reads [offset,
+   offset + size) of video memory next, or writes it: what the lane drew
+   over it on a host GPU goes into video memory first. Any thread. */
+extern void rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t size);
+/* Video memory [offset, offset + size) changed other than by the lane;
+   called after the store. Any thread. */
+extern void rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size);
 /* The lane is on; it reads texture levels in local memory in place. */
 extern int rage128_gfx3d_active(const rage128_t *dev);
 
@@ -3049,273 +2908,14 @@ extern void rage128_census_close(rage128_t *dev);
 extern void rage128_census_draw(rage128_t *dev, const rage128_raster_state_t *rs,
                                 const r3d_vtx_t *b, const r3d_vtx_t *c);
 /* Which lane would take a state, for the census, with no side effects:
-   JIT 0 = refused, 1 = scalar block, 2 = SoA block; GPU = kernel id,
-   -1 = CPU path, -2 = no backend. */
+   0 = refused, 1 = scalar block, 2 = SoA block. */
 extern int rage128_jit_census_verdict(const rage128_draw_state_t *dstate);
-extern int rage128_gpu_census_kernel(rage128_t *dev, const rage128_raster_state_t *rs);
 
-/* ---- Optional GPU raster backend (vid_ati_rage128_gpu.c) ----
-   Off by default; turned on per VM by the "gpu_raster" device option.
-   R128_GPU, when set, overrides the option (0 = off, verify = on and
-   every draw also replayed by the interpreter and compared, any other
-   value = on); R128_GPU_2D=verify turns on the 2D comparisons. The
-   backend turns itself off, with a logged reason, when the host's Vulkan
-   stack cannot support it. The CPU interpreter and JIT stay the default
-   renderer and the per-draw fallback. All entry points except init and
-   close expect the caller to have checked dev->gpu != NULL. */
-#define R128_GPU_OFF    0
-#define R128_GPU_ON     1
-#define R128_GPU_VERIFY 2
-/* Device-init context only (reads the device config). */
-extern int  rage128_gpu_mode(void);
-extern void rage128_gpu_init(rage128_t *dev);
-extern void rage128_gpu_lazy_init(rage128_t *dev, uint32_t off);
-extern void rage128_gpu_close(rage128_t *dev);
-/* 1 = the draw was added to the GPU segment (the caller must not draw
-   it); 0 = the state is not supported and the segment and overlap
-   tracking are already settled, so the caller draws it on the CPU.
-   SUBMIT/CCE THREAD ONLY. */
-extern int rage128_gpu_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
-                                  const r3d_vtx_t *a, const r3d_vtx_t *b,
-                                  const r3d_vtx_t *c);
-/* Line submit: one draw whose spans are the Bresenham walk's runs, with
-   the same return contract as rage128_gpu_submit_tri (0 = the caller
-   walks it on the CPU). Point submit: the two triangles of
-   r3d_point_tris, each submitted as a triangle and drawn on the CPU if
-   refused, so it always returns 1 when the backend is on. */
-extern int rage128_gpu_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
-                                   const r3d_vtx_t *a, const r3d_vtx_t *b);
-extern int rage128_gpu_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
-                                    const r3d_vtx_t *v);
-/* A primitive the backend refused is about to be drawn on the CPU into
-   svga.vram: mark its color and depth rows host-newer for the mirror.
-   Submit thread; b and c may be NULL (a point, a line). */
-extern void rage128_gpu_cpu_prim(rage128_t *dev, const rage128_raster_state_t *rs,
-                                 const r3d_vtx_t *a, const r3d_vtx_t *b,
-                                 const r3d_vtx_t *c);
-#define R128_GPU_2D_REG_GUI  0x100u
-#define R128_GPU_2D_REG_BRES 0x101u
-/* Ordering point for a 2D operation: submit the pending segment so the
-   operation lands after it, without waiting for it. tag is the packet
-   opcode, or R128_GPU_2D_REG_GUI / R128_GPU_2D_REG_BRES for an operation
-   started by a register write. CCE thread, or the CPU thread only once
-   the CCE is stopped. An operation done on the CPU waits, only for the
-   bytes it touches, when it maps its surface (rage128_gpu_2d_barrier). */
-extern void rage128_gpu_flush(rage128_t *dev, uint32_t tag);
-/* SOFT_RESET_GUI: drop the pending segment's draws that were not
-   yet sent, without drawing them. CPU thread, executor parked. */
-extern void rage128_gpu_abandon(rage128_t *dev);
-/* Wait for GPU work on local bytes [lo, lo+len) before a 2D operation's
-   CPU walk touches them; writes = the walk stores there, so queued GPU
-   texture reads of those bytes must finish too. */
-extern void rage128_gpu_2d_barrier(rage128_t *dev, uint32_t lo, uint32_t len,
-                                   int writes);
-/* Wait for GPU stores into local bytes [lo, lo+len) before a state
-   capture copies a texture level from them into the staging arena.
-   Submit thread, between draws. */
-extern void rage128_gpu_stage_read_barrier(rage128_t *dev, uint32_t lo,
-                                           uint32_t len);
-/* Queue a solid rectangle fill at any dst bpp (pixel = the low bpp bytes
-   of color) on the GPU, after the pending segment. 1 = queued (the
-   caller skips its store loop); 0 = not eligible (the caller fills on
-   the CPU). route only selects the statistics counter: 0 solid paint,
-   1 mono-expand run, 2 pattern run. */
-extern int rage128_gpu_2d_fill(rage128_t *dev, uint32_t addr, uint32_t pitch,
-                               uint32_t len, uint32_t rows, uint32_t color,
-                               int bpp, int route);
-/* The same for a tiled dst: byte columns [xb0, xb1) of linear rows
-   [y0, y1] of the surface at tbase with stride tpitch (whole tile
-   columns), written in the same tiled layout the CPU walk writes, and
-   ordered after the segments in flight by its place in the queue.
-   0 = not eligible (right edge past the stride, 24 bpp, a column edge
-   not on a dword, AGP or past the end of VRAM, too many pieces), and
-   the caller fills on the CPU. */
-extern int rage128_gpu_2d_fill_tiled(rage128_t *dev, uint32_t tbase,
-                                     uint32_t tpitch, uint32_t xb0,
-                                     uint32_t xb1, uint32_t y0, uint32_t y1,
-                                     uint32_t color, int bpp);
-/* Counts one whole operation queued with a dst that is not 32 bpp
-   (0 mono, 1 host color, 2 pattern, 3 solid fill). */
-extern void rage128_gpu_2d_nb(rage128_t *dev, int table);
-/* Staging ring for queued 2D copies whose source the CPU produces
-   (mono-expanded text, host data, pattern pixels): reserve the source
-   bytes (NULL = no room, the caller draws on the CPU), write them, then
-   queue the rows x len copy. spitch 0 repeats one staged row on every
-   dst row (screen-aligned 8x8 pattern tiles). route: 0 host color,
-   1 mono opaque, 2 pattern; 3 and up count in queue table route + 1
-   (8 = pattern-mono, table 9). Otherwise the same contract as
-   rage128_gpu_2d_fill. */
-extern void *rage128_gpu_2d_stage(rage128_t *dev, uint32_t bytes,
-                                  uint32_t *off);
-extern int   rage128_gpu_2d_copy(rage128_t *dev, uint32_t addr, uint32_t pitch,
-                                 uint32_t len, uint32_t rows, uint32_t soff,
-                                 uint32_t spitch, int route);
-/* Queue a general 2D read-modify-write operation, out = (d & A) |
-   (~d & B), which any ROP3 with a write mask at any dst bpp reduces to.
-   The A and B byte planes are staged at aoff and boff with row stride
-   len; dst row r uses plane row r & amod (0 = one row for all,
-   7 = 8-row pattern tile, 0xffffffff = a row per dst row). Same contract
-   as rage128_gpu_2d_fill. */
-extern int rage128_gpu_2d_rmw(rage128_t *dev, uint32_t addr, uint32_t pitch,
-                              uint32_t len, uint32_t rows, uint32_t aoff,
-                              uint32_t boff, uint32_t amod);
-/* Queue a SRCCOPY blit from VRAM to VRAM, already reduced to a plain
-   byte copy by the caller. When the source and destination rectangles
-   overlap, the copy goes through the staging ring. Same contract as
-   rage128_gpu_2d_fill. */
-extern int rage128_gpu_2d_blit(rage128_t *dev, uint32_t addr, uint32_t pitch,
-                               uint32_t src, uint32_t spitch, uint32_t len,
-                               uint32_t rows);
-/* Counts why a queue refused an operation, for the mono (0), host color
-   (1), pattern paint (2), screen blit (3), keyed blit (4), stretch (5),
-   line (6), gradient (7), rmw (8) and pattern-mono (9) queues; the why
-   bits are rop, write mask, aux scissor, pattern or fragmentation, bpp,
-   memory domain, staging. */
-extern void rage128_gpu_2d_qskip(rage128_t *dev, int table, int why);
-extern void rage128_gpu_2d_tiled_skip(rage128_t *dev);
-/* Counts one whole operation fully queued on tables 4 to 7 (per
-   rectangle; the run and byte counts come from the fill and copy
-   calls). */
-extern void rage128_gpu_2d_qdone(rage128_t *dev, int table);
-/* Counts one whole operation queued with per-pixel aux scissor tests
-   (aux scissors on, and the whole-rectangle test failed); printed as
-   auxseg= for tables 0 to 3 and 8. */
-extern void rage128_gpu_2d_qaux(rage128_t *dev, int table);
-/* 1 = R128_GPU_2D=verify is on: queue paths whose result the CPU works
-   out must set up the comparison (vq2d) instead of returning queued. */
-extern int rage128_gpu_2d_verifying(rage128_t *dev);
-/* Comparison result for one operation on tables 4 to 7. */
-extern void rage128_gpu_2d_verify_bad(rage128_t *dev, int table,
-                                      uint64_t bad);
-/* GPU span capture, passed to rage128_3d_tri as its jfn. Reads the
-   pre-resolved slot cache directly (like an inline-textured JIT block),
-   so the tri setup must pre-resolve every reachable mip slot whenever
-   this is the jfn -- the JIT's tex-inline predicate does not cover it. */
-/* Called by the triangle walk once per triangle, after setup, when the
-   row callback is the GPU span capture: binds the walk to the capture
-   partition thr and writes the triangle record when that partition owns
-   it. */
-extern void rage128_gpu_capture_begin(rage128_t *dev, r3d_texctx_t *tc,
-                                      const r128_jit_tri_t *jt, int thr);
-extern uint64_t rage128_gpu_capture_span(const r128_jit_tri_t *tri,
-                                         int64_t e0, int64_t e1, int64_t e2,
-                                         int64_t zline, uint32_t drow,
-                                         uint32_t zrow, int32_t py);
-/* Covered columns [*cx0, *cx1] of one whole row under the capture's own
-   edge clip; 0 when the row has none. Lets the tiled row walk skip the
-   tile-column pieces the capture would reject. */
-extern int rage128_gpu_capture_row_cover(const r128_jit_tri_t *tri,
-                                         int64_t e0, int64_t e1, int64_t e2,
-                                         int32_t py, int32_t *cx0,
-                                         int32_t *cx1);
-/* Counting version of the capture: the exact span and pixel count of a
-   draw that the bounding-box estimate refused. It writes nothing, and
-   the walker must not run the verify or statistics paths around it,
-   since it only measures and does not draw. */
-extern uint64_t rage128_gpu_count_span(const r128_jit_tri_t *tri,
-                                       int64_t e0, int64_t e1, int64_t e2,
-                                       int64_t zline, uint32_t drow,
-                                       uint32_t zrow, int32_t py);
-/* Scanout base latched: submit every outstanding slot and wait for it. */
-extern void rage128_gpu_present(rage128_t *dev);
-/* The guest CPU or the scanout touches local bytes [addr, addr+len):
-   wait if the segment being built or a slot in flight owns them. */
-extern void rage128_gpu_cpu_barrier(rage128_t *dev, uint32_t addr, uint32_t len, int writes);
-/* The same barrier once the store bookkeeping (r128_gpu_store_note) has
-   run and the hazard summary has answered "maybe": the full range test,
-   then the wait or flush. rage128_gpu_cpu_access below is its caller. */
-extern void rage128_gpu_cpu_barrier_hit(rage128_t *dev, uint32_t addr, uint32_t len, int writes);
-
-/* Hazard summary of the GPU backend, the first member of its state, so
-   a non-null dev->gpu points at it. Each field is one interval over GPU
-   ranges, packed as hi << 32 | lo with hi exclusive and 0 for none:
-   pnd_st over the stores of the segment being built (draw color and
-   depth, queued 2D writes), pnd_all over those and its reads (texture
-   and transfer sources), sub_st and sub_all the same over every
-   submitted segment. The backend widens an interval before it records
-   the range it covers and empties or narrows it only after that range
-   is gone, so a range outside it touches no GPU work. */
-struct rage128_gpu_hull {
-    _Atomic uint64_t pnd_st, pnd_all;
-    _Atomic uint64_t sub_st, sub_all;
-};
-
-/* Could GPU work touch [lo, hi)? 0 is a definite no. A store asks the
-   intervals that include GPU reads, a read only the store intervals.
-   The pending interval is read first: an empty one, read with acquire,
-   was emptied after the submit that widened the submitted interval,
-   which the second acquire load then sees. */
-static inline __attribute__((always_inline)) int
-r128_gpu_hull_maybe(struct rage128_gpu_hull *h, uint32_t lo, uint32_t hi, int writes)
-{
-    uint64_t p = atomic_load_explicit(writes ? &h->pnd_all : &h->pnd_st,
-                                      memory_order_acquire);
-    uint64_t u = atomic_load_explicit(writes ? &h->sub_all : &h->sub_st,
-                                      memory_order_acquire);
-    uint32_t plo = (uint32_t) p, phi = (uint32_t) (p >> 32);
-    uint32_t ulo = (uint32_t) u, uhi = (uint32_t) (u >> 32);
-
-    return (phi > plo && hi > lo && lo < phi && hi > plo)
-        || (uhi > ulo && hi > lo && lo < uhi && hi > ulo);
-}
-/* Scanout reads one line: it waits only for the writes of a frame that
-   has been flipped to. Writes into the buffer on display can tear, as
-   they would on a chip that scans memory directly. Returns 0 when the
-   line was sent before an unfinished write landed (the caller marks it
-   to be drawn again). */
-extern int rage128_gpu_scan_barrier(rage128_t *dev, uint32_t addr, uint32_t len);
-/* CCE executor, between packets (ring or indirect buffer) and while it
-   waits for a packet's next dword: submit the pending segment if a
-   scanned line asked for it. No-op off the CCE thread. */
-extern void rage128_gpu_scan_serve(rage128_t *dev);
-/* CRTC_OFFSET write: everything queued so far is the flipped frame. */
-extern void rage128_gpu_flip_mark(rage128_t *dev);
-/* Present snapshots: at a flip the GPU copies the finished frame into
-   the hidden half of the VRAM allocation, and the CRTC scans the newest
-   complete copy, so no thread waits for the GPU at a flip or during the
-   scan. */
-extern void rage128_gpu_present_copy(rage128_t *dev, uint32_t src,
-                                     uint32_t len);
-extern int  rage128_gpu_snap_pick(rage128_t *dev, uint32_t want_src,
-                                  uint32_t *dst, uint64_t *seq);
-/* One check per frame in place of a read fence per scanline: is the GPU
-   writing inside the frame's scan range right now? */
-extern int rage128_gpu_scan_hazard(rage128_t *dev, uint32_t lo,
-                                   uint32_t len);
-/* GUI_STAT GUI_ACTIVE: a segment is pending (it is sent here) or in
-   flight on the GPU. CPU thread, CCE idle. */
-extern int rage128_gpu_engine_busy(rage128_t *dev);
-/* End of a pace window: returns the window's read-fence wait in us,
-   runs the controller that limits how many segments may be in flight,
-   and reports the current limit. CPU thread. */
-extern uint64_t rage128_gpu_pace_window(rage128_t *dev, uint32_t wall_ms,
-                                        unsigned *cap_out);
-/* Wait at the end of a flip for GPU writes in the new scan range; CCE
-   thread only. */
-extern void rage128_gpu_present_fence(rage128_t *dev, uint32_t src,
-                                      uint32_t len);
-/* The same wait for clients that never flip, taken on the CCE thread
-   when it runs out of work and would otherwise sleep, so the scanout's
-   per-line barrier does not have to take it. */
-extern void rage128_scanout_fence_idle(rage128_t *dev);
-/* Frame timeline probe: a CRTC_OFFSET flip running on the CCE thread
-   closes the previous frame's record and opens the next. Profiling
-   only. */
-extern void rage128_gpu_ftl_flip(rage128_t *dev);
-extern void rage128_gpu_2d_fill_skip(rage128_t *dev, int why, uint32_t rop,
-                                     uint32_t wmask);
-/* Texture staging arena and the GPU. The arena is imported as a second
-   bound buffer, so the kernels sample staged levels without a copy.
-   These calls are SUBMIT/CPU-THREAD ONLY, like the arena resets.
-   quiesce: finish every queued or in-flight segment that uses staged
-   bytes; callers must run it before resetting the arena. idle: 1 when no
-   queued or in-flight segment uses the arena, so it may be reset
-   without waiting. grow (rage128_gpu_stage_grow, below): move the arena
-   to at least need bytes and import it again; returns 1 = grown, 0 =
-   failed (arena unchanged), -1 = the arena is not GPU-managed (the
-   caller reallocates it as in the CPU-only path). */
-extern void rage128_gpu_stage_quiesce(rage128_t *dev, int per_draw);
-extern int  rage128_gpu_stage_idle(rage128_t *dev);
+/* GPU mode: the "gpu_raster" device option, which the R128_GPU
+   environment variable overrides (0 = off, any other value = on), draws
+   the gfx3d lane on a host GPU (vid_ati_rage128_gfx3d.c). Device init
+   only: the option is read through the device context. */
+extern int rage128_gpu_mode(void);
 
 /* A store into card bytes [lo, lo+len) may have changed bytes that a
    staged level cached across draws was copied from, so every cached level
@@ -3514,96 +3114,11 @@ r128_texcache_dirty_cpu(rage128_t *dev, uint32_t lo, uint32_t len)
     }
 }
 
-/* Make the overlay compose again if a store lands in its source. The
-   overlay compositor keeps this frame's composed result and decides
-   whether to dispatch again from the overlay registers alone, so it
-   cannot see a store into its source pixels; clearing gpu_frame makes
-   the next scanned line compose again, and without it the new pixels
-   would not show until the next frame. The scanout sets the frame and
-   the source bounds; a guest store from any thread that reaches the
-   barrier, such as a command-stream write through MM_DATA, clears the
-   frame. */
-static inline void
-r128_ov0_store_note(rage128_t *dev, uint32_t addr, uint32_t len)
-{
-    if (dev->ov0.gpu_frame && addr + len > dev->ov0.gpu_src_lo
-        && addr < dev->ov0.gpu_src_hi)
-        dev->ov0.gpu_frame = 0;
-}
-
-/* What a guest store owes before any GPU range test: drop the staged
-   texture levels copied from those bytes, and the overlay note above. */
-static inline void
-r128_gpu_store_note(rage128_t *dev, uint32_t addr, uint32_t len)
-{
-    r128_texcache_dirty_cpu(dev, addr, len);
-    r128_ov0_store_note(dev, addr, len);
-}
-
-#ifdef REG_HARNESS
-/* Register harness only: called after a guest store's check and barrier
-   and before its bytes are stored, so a test can capture a draw between
-   the two. Null outside those tests; the call does not exist in the
-   emulator's build. */
-extern _Atomic(void (*)(rage128_t *dev, uint32_t addr, uint32_t len)) rage128_harness_store_hook;
-static inline void
-r128_harness_store_site(rage128_t *dev, uint32_t addr, uint32_t len)
-{
-    void (*hook)(rage128_t *, uint32_t, uint32_t) = atomic_load(&rage128_harness_store_hook);
-
-    if (hook)
-        hook(dev, addr, len);
-}
-#else
-#    define r128_harness_store_site(dev, addr, len) ((void) 0)
-#endif
-
-/* A guest CPU access through an aperture, with the GPU backend on: the
-   store bookkeeping, then the hazard summary decides the common case,
-   an access no GPU work touches, without calling into the backend. A
-   possible hit runs the full test and the wait. A sampled access of the
-   aperture profile takes the whole barrier, which times its parts. */
-static inline void
-rage128_gpu_cpu_access(rage128_t *dev, uint32_t addr, uint32_t len, int writes)
-{
-    if (dev->lfbt.sample) {
-        rage128_gpu_cpu_barrier(dev, addr, len, writes);
-        if (writes)
-            r128_harness_store_site(dev, addr, len);
-        return;
-    }
-    if (writes)
-        r128_gpu_store_note(dev, addr, len);
-    if (r128_gpu_hull_maybe((struct rage128_gpu_hull *) dev->gpu, addr,
-                            addr + len, writes))
-        rage128_gpu_cpu_barrier_hit(dev, addr, len, writes);
-    if (writes)
-        r128_harness_store_site(dev, addr, len);
-}
-
-/* Can a guest store into [addr, addr+len), with the GPU backend on, skip
-   the call above and owe only the overlay note? Yes when the access is
-   not a sampled one, the store misses every cached texture level and no
-   GPU work can touch the range. That is the common case, an aperture
-   store into a frame the GPU is not drawing. The test only loads, in the
-   order the call above loads, so a caller that is told no can make the
-   whole call afterwards with nothing done twice. */
-static inline __attribute__((always_inline)) int
-rage128_gpu_cpu_store_quick(rage128_t *dev, uint32_t addr, uint32_t len)
-{
-    return !dev->lfbt.sample
-        && r128_texcache_miss(&dev->tex_stage, addr, len)
-        && addr + len > addr /* always, for a masked offset; lets the
-                                compiler drop the empty-range test below */
-        && !r128_gpu_hull_maybe((struct rage128_gpu_hull *) dev->gpu, addr,
-                                addr + len, 1);
-}
-
 /* Local bytes [lo, lo+len) of svga.vram have been stored to by something
    other than the 3D engine: tell the CPU lanes, which may hold a
    texture level copied from those bytes (rage128_t tex_stage keep_lo).
    Called after the store, from any thread. The marks are 64 KB pieces
-   walked by length through vram_mask, as r128_vram_hnew walks its pages.
+   walked by length through vram_mask.
    Setting them costs a few byte stores and is done in every lane; only
    the CPU lanes read them. */
 static inline void
@@ -3665,102 +3180,55 @@ r128_tex_cache_note(rage128_t *dev, uint32_t lo, uint32_t len)
     atomic_store_explicit(&ts->cst_pg[p1], 1, memory_order_release);
 }
 
-/* Local bytes [lo, lo+len) of svga.vram have been stored to, so the GPU
-   backend's mirror may lack them: mark their pages host-newer. Called
-   after the store. Every such writer reports here, so this also passes
-   the store to r128_tex_keep_note and, with a backend attached, to
-   r128_tex_cache_note. The release store orders the bytes before the mark,
-   and the submit thread clears the mark with an acquire exchange before
-   it records the page's copy, so the copy sees every store whose mark it
-   cleared; a store that lands after the clear sets the mark again and is
-   copied by the next segment that reads the page. A store and its mark
-   on the submit thread itself cannot be split by a recording, so a
-   submit-thread writer may also mark before it stores. len wraps
-   through vram_mask by pages, as the changedvram walks do. */
+/* The CPU side reads or writes video memory [addr, addr + len) next:
+   what the gfx3d lane drew over it on a host GPU goes into video memory
+   first (rage128_gfx3d_cpu_reads). */
 static inline void
-r128_vram_hnew(rage128_t *dev, uint32_t lo, uint32_t len)
+rage128_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
 {
-    atomic_uchar *h = dev->vram_hnew;
-    uint32_t      m = dev->vram_mask;
-
-    r128_tex_keep_note(dev, lo, len);
-    if (dev->gpu)
-        r128_tex_cache_note(dev, lo, len);
-    if (!h || !len)
-        return;
-    if (len > m) {
-        atomic_store_explicit(&dev->vram_hnew_all, 1, memory_order_release);
-        return;
-    }
-    for (uint32_t o = 0; o < len; o += 0x1000u)
-        atomic_store_explicit(&h[((lo + o) & m) >> 12], 1, memory_order_release);
-    atomic_store_explicit(&h[((lo + len - 1u) & m) >> 12], 1, memory_order_release);
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_reads(dev, addr, len);
 }
 
-/* r128_vram_hnew for a store that lies inside one 4 KB page, with lo
-   already reduced through vram_mask: the same marks in the same order,
-   each stored once. The walks above store the mark of a one-page store
-   twice, back to back. One store of the same value gives what the pair
-   gives whenever no clear falls between the two, an order the pair can
-   always run in, so it adds no outcome. Every mark is still stored on
-   every call: a
-   writer that read a mark as set and skipped it could have its bytes
-   missed by a copy whose exchange clears that mark (see
-   r128_tex_cache_note). */
+/* Local bytes [lo, lo+len) of svga.vram have been stored to by something
+   other than the gfx3d lane; called after the store, from any thread.
+   The CPU lanes drop the texture levels they kept from those bytes
+   (r128_tex_keep_note), and the lane on a host GPU takes them in
+   (rage128_gfx3d_cpu_written). len wraps through vram_mask, as the
+   changedvram walks do; a store that wraps tells the lane all of VRAM. */
+static inline void
+rage128_vram_written(rage128_t *dev, uint32_t lo, uint32_t len)
+{
+    r128_tex_keep_note(dev, lo, len);
+    if (!dev->gfx3d_gpu)
+        return;
+    if ((uint64_t) lo + len > (uint64_t) dev->vram_size)
+        rage128_gfx3d_cpu_written(dev, 0, (uint32_t) dev->vram_size);
+    else
+        rage128_gfx3d_cpu_written(dev, lo, len);
+}
+
+/* rage128_vram_written for a store of up to 4 bytes inside one 4 KB
+   page, with lo already reduced through vram_mask. */
 static inline __attribute__((always_inline)) void
-r128_vram_hnew_page(rage128_t *dev, uint32_t lo)
+rage128_vram_written_page(rage128_t *dev, uint32_t lo)
 {
     struct rage128_tex_stage *ts = &dev->tex_stage;
-    atomic_uchar             *h  = dev->vram_hnew;
 
     atomic_store_explicit(&ts->keep_pg[lo >> R128_TEX_KEEP_SHIFT], 1, memory_order_release);
     atomic_store_explicit(&ts->keep_any, 1, memory_order_release);
-    if (dev->gpu)
-        atomic_store_explicit(&ts->cst_pg[lo >> R128_TEX_CST_SHIFT], 1, memory_order_release);
-    if (h)
-        atomic_store_explicit(&h[lo >> 12], 1, memory_order_release);
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_written(dev, lo, 4);
 }
 
-/* Every page host-newer: for a store whose resolved address is not known
-   to the device (the svga core's planar and banked paths). */
+/* Every byte: for a store whose resolved address is not known to the
+   device (the svga core's planar and banked paths). */
 static inline void
-r128_vram_hnew_all(rage128_t *dev)
+rage128_vram_written_all(rage128_t *dev)
 {
     r128_tex_keep_note_all(dev);
-    if (dev->gpu)
-        atomic_store_explicit(&dev->tex_stage.cst_all, 1, memory_order_release);
-    if (dev->vram_hnew)
-        atomic_store_explicit(&dev->vram_hnew_all, 1, memory_order_release);
+    if (dev->gfx3d_gpu)
+        rage128_gfx3d_cpu_written(dev, 0, (uint32_t) dev->vram_size);
 }
-extern int rage128_gpu_stage_grow(rage128_t *dev, uint32_t need);
-/* Staged color and Z targets and the GPU: the c_stage and z_stage
-   arenas are imported as bound buffers, so the kernels write staged
-   surfaces without a copy. quiesce: finish every queued or in-flight
-   segment that writes staged bytes; it must run before either arena is
-   written back to memory. grow: the same contract as
-   rage128_gpu_stage_grow for the arena st (-1 = not a GPU-managed
-   arena, and the caller reallocates it itself). Both SUBMIT/CPU-THREAD
-   ONLY. */
-extern void rage128_gpu_czstage_quiesce(rage128_t *dev);
-extern int  rage128_gpu_czstage_grow(rage128_t                 *dev,
-                                     struct rage128_span_stage *st,
-                                     uint32_t                   need);
-
-/* OV0 overlay compose. Once per frame, and again when a parameter
-   changes mid-frame, all the source-side work for the overlay window
-   (nearest-sample scaling, color space conversion, brightness and
-   saturation, the video-key compare) runs as one GPU dispatch into a
-   row buffer the host can read. The svga per-scanline overlay call then
-   only tests the graphics key and overwrites from that buffer, so the
-   order of composition (graphics, then overlay, then hardware cursor)
-   is unchanged. r128_ov0_frame_t is defined above rage128_t. Called by
-   the compositor on the thread that runs the svga scanline render;
-   compose waits for its own fence, so the rows are valid on return. */
-extern int rage128_gpu_ov0_compose(rage128_t *dev, const r128_ov0_frame_t *f);
-/* One row of the last compose ([23:0] RGB, [24] alpha, [25] video-key
-   match), NULL when none is valid. */
-extern const uint32_t *rage128_gpu_ov0_row(rage128_t *dev, uint32_t row);
-extern int             rage128_gpu_ov0_verifying(rage128_t *dev);
-extern void            rage128_gpu_ov0_bad(rage128_t *dev, uint64_t bad);
 
 #endif /*VIDEO_ATI_RAGE128_H*/
