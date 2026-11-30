@@ -83,6 +83,8 @@ org 0x7c00
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_NV10_CURSOR
 %define TEST_GRAPH_STAGE 1
+%elifdef TEST_NV15_CURSOR32
+%define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO
 %define TEST_GRAPH_STAGE 1
 %elifdef TEST_PVIDEO_IRQ
@@ -3178,6 +3180,26 @@ cursor_switch:
     int 0x16
     or dword [fs:esi+0x600810], 1 ; ForceWare enables through MMIO
     jmp stop
+%endif
+
+%ifdef TEST_NV15_CURSOR32
+graphics_stage:
+    checkpoint '+'
+    mov ax, 0x4f02
+    mov bx, 0x4111
+    int 0x10
+    cmp ax, 0x004f
+    jne fail
+    call flat_pci_bars
+    mov dword [fs:edi+640*2*30+20*2], 0x001f001f ; blue background
+    mov word [fs:edi+640*2*30+22*2], 0x001f
+    mov dword [fs:edi+0x100000], 0xffff0000 ; opaque red
+    mov dword [fs:edi+0x100004], 0x00000000 ; transparent
+    mov dword [fs:edi+0x100008], 0x80800000 ; premultiplied half-alpha red
+    mov dword [fs:esi+0x680300], 0x001e0014 ; (20, 30)
+    mov dword [fs:esi+0x60080c], 0x100000
+    mov dword [fs:esi+0x600810], 0x04011101 ; XP: 64x64 ARGB8888, enabled here
+    ret
 %endif
 
 %ifdef TEST_PVIDEO

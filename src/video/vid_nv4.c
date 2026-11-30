@@ -467,14 +467,29 @@ nv10_cursor_update(nv4_t *d)
     cursor->x = x - ((x & 0x800) ? 0x1000 : 0);
     cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
     cursor->yoff = MAX(0, -cursor->y);
+    // GeForce 256 has no 32-bit cursor; NVIDIA's XP drivers use it on NV15.
+    const int bpp32 = (config & NV10_CURSOR_BPP32) && d->board->chipset > 0x10;
     cursor->cur_xsize = (config & NV10_CURSOR_WIDTH_64) ? 64 : 32;
     cursor->cur_ysize = (config & NV10_CURSOR_HEIGHT_64) ? 64 : 32;
-    cursor->pitch = cursor->cur_xsize * 2;
+    cursor->pitch = cursor->cur_xsize * (bpp32 ? 4 : 2);
     cursor->addr = d->cursor_offset;
     cursor->ena = ((config & NV10_CURSOR_ENABLE) || (svga->crtc[0x31] & 1)) &&
-                  (config & NV10_CURSOR_VRAM) && !(config & NV10_CURSOR_BPP32);
+                  (config & NV10_CURSOR_VRAM) && (bpp32 || !(config & NV10_CURSOR_BPP32));
     if (cursor->ena || was_enabled)
         svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
+/* Composites a premultiplied ARGB8888 cursor pixel over the screen. */
+static uint32_t
+nv10_cursor_blend(uint32_t screen, uint32_t cursor)
+{
+    const unsigned keep = 255 - (cursor >> 24);
+    uint32_t result = 0;
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        const unsigned color = ((cursor >> shift) & 255) + ((screen >> shift) & 255) * keep / 255;
+        result |= MIN(color, 255u) << shift;
+    }
+    return result;
 }
 
 static void
@@ -492,12 +507,20 @@ nv10_cursor_draw(svga_t *svga, int displine)
     const int start = MAX(cursor->x, MAX(0, -svga->x_add));
     const int end = MIN(cursor->x + cursor->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
     const uint32_t row = cursor->addr + line * cursor->pitch;
+    const unsigned bytes = cursor->pitch / cursor->cur_xsize;
     uint32_t *pixels = target->line[target_y];
     for (int x = start; x < end; x++) {
-        const uint32_t addr = nv4_aperture_address(d, row + (x - cursor->x) * 2);
+        const uint32_t addr = nv4_aperture_address(d, row + (x - cursor->x) * bytes);
+        uint32_t *screen = &pixels[x + svga->x_add];
+        if (bytes == 4) {
+            const uint8_t *argb = &svga->vram[addr];
+            *screen = nv10_cursor_blend(*screen, argb[0] | ((uint32_t) argb[1] << 8) |
+                                                 ((uint32_t) argb[2] << 16) | ((uint32_t) argb[3] << 24));
+            continue;
+        }
         const uint16_t pixel = svga->vram[addr] | ((uint16_t) svga->vram[addr + 1] << 8);
         if (pixel & 0x8000)
-            pixels[x + svga->x_add] = video_15to32[pixel & 0x7fff];
+            *screen = video_15to32[pixel & 0x7fff];
     }
 }
 

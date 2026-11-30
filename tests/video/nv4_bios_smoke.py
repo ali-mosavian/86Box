@@ -315,6 +315,7 @@ def main():
     probes.add_argument("--scanout-hsync", action="store_true", help="Verify Celsius PCRTC START in HSYNC mode")
     probes.add_argument("--rgb555-scanout", action="store_true", help="Verify PRAMDAC selects RGB555 in high color")
     probes.add_argument("--nv10-cursor", action="store_true", help="Check NV10 hardware cursor scanout")
+    probes.add_argument("--nv15-cursor32", action="store_true", help="Check a 64x64 premultiplied ARGB8888 NV15 cursor")
     probes.add_argument("--pvideo", action="store_true", help="Check NV10 packed video overlay, buffer flip and stop")
     probes.add_argument("--pvideo-irq", action="store_true", help="Check PVIDEO buffer retirement and masked interrupt")
     probes.add_argument("--raster-status", action="store_true", help="Verify that PCRTC raster status tracks vertical blank")
@@ -455,6 +456,8 @@ def main():
         parser.error("--rgb555-scanout requires --nv10 or --nv15")
     if args.nv10_cursor and not celsius_board:
         parser.error("--nv10-cursor requires --nv10 or --nv15")
+    if args.nv15_cursor32 and args.board != "nv15":
+        parser.error("--nv15-cursor32 requires --nv15")
     if (args.pvideo or args.pvideo_irq) and not celsius_board:
         parser.error("--pvideo and --pvideo-irq require --nv10 or --nv15")
     if args.dac_width and not celsius_board:
@@ -755,6 +758,8 @@ def main():
                 defines.append("-DTEST_TILED_SCANOUT=1")
         elif args.nv10_cursor:
             defines = ["-DTEST_NV10_CURSOR=1"]
+        elif args.nv15_cursor32:
+            defines = ["-DTEST_NV15_CURSOR32=1"]
         elif args.pvideo:
             defines = ["-DTEST_PVIDEO=1"]
         elif args.pvideo_irq:
@@ -912,6 +917,21 @@ fdd_02_type = none
                                     raise SystemExit(f"FAIL: cursor phase {phase} has RGB {actual}, expected {expected}")
                                 if phase < 2:
                                     client.keys(keys=["Space"])
+                        if "SK" in output and args.nv15_cursor32:
+                            from PIL import Image
+
+                            # Opaque red, transparent, and half-alpha red over blue.
+                            expected = ((255, 0, 0), (0, 0, 255), (128, 0, 127))
+                            frame = root / "cursor32.png"
+                            client.sleep(160)
+                            client.screenshot(frame)
+                            with Image.open(frame) as screenshot:
+                                rgb = screenshot.convert("RGB")
+                                actual = tuple(rgb.getpixel((x, 30)) for x in (20, 21, 22))
+                            if actual != expected:
+                                if args.trace:
+                                    shutil.copyfile(frame, args.trace.with_suffix(".png"))
+                                raise SystemExit(f"FAIL: 32-bit cursor has RGB {actual}, expected {expected}")
                         if "SK" in output and args.pvideo:
                             from PIL import Image
 
@@ -1267,6 +1287,8 @@ fdd_02_type = none
             print("PASS: PRAMDAC selects RGB555 in high color")
         elif args.nv10_cursor:
             print("PASS: NV10 cursor composites through both enable controls and restores the background")
+        elif args.nv15_cursor32:
+            print("PASS: NV15 composites a premultiplied ARGB8888 cursor enabled through CURSOR_CONFIG")
         elif args.pvideo:
             print("PASS: PVIDEO composes keyed YUYV and scaled UYVY, and redraws the background on stop")
         elif args.pvideo_irq:
