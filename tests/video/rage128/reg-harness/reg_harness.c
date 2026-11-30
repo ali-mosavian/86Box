@@ -7216,8 +7216,9 @@ vectors_agp_16mb_extent(rage128_t *dev)
 {
     uint32_t *tbl, *ring;
     int       n = 0;
-    uint32_t  px_off  = (1100u * 4096u + 2u) * 4u; /* pixel (2,1100) */
-    uint32_t  px_page = px_off >> 12;
+    uint32_t    px_off  = (1100u * 4096u + 2u) * 4u; /* pixel (2,1100) */
+    uint32_t    px_page = px_off >> 12;
+    lane_mark_t mark    = lane_mark(dev);
 
     harness_ram_alloc();
     tbl  = (uint32_t *) (ram + GART23_TABLE);
@@ -7273,6 +7274,8 @@ vectors_agp_16mb_extent(rage128_t *dev)
 
     check32("agp: AGP color tail past 16MB drawn",
             *(uint32_t *) (ram + PHYS23_FAR + (px_off & 0xfff)), 0xff00ff00);
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("agp: the gfx3d lane drew the AGP color target", !raster_drew(dev, mark));
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
@@ -20580,8 +20583,9 @@ vectors_lanegap_blend_dst_0a(rage128_t *dev)
 static void
 vectors_lanegap_agp_writeback(rage128_t *dev)
 {
-    uint32_t p_off = (14 * 64 + 32) * 4; /* row 14: staged, undrawn */
-    uint32_t c_off = (2 * 64 + 2) * 4;   /* row 2: inside the tri */
+    uint32_t    p_off = (14 * 64 + 32) * 4; /* row 14: staged, undrawn */
+    uint32_t    c_off = (2 * 64 + 2) * 4;   /* row 2: inside the tri */
+    lane_mark_t mark;
 
     harness_ram_alloc();
     memset(ram + 0x00400000, 0x11, 0x10000);
@@ -20606,6 +20610,7 @@ vectors_lanegap_agp_writeback(rage128_t *dev)
 
     /* leg A: AGP color target (bit 25), tri confined to rows 0..3 */
     wr(dev, 0x1c80, 0x01000000 | (0x02000000u >> 5));
+    mark = lane_mark(dev);
     hz_draw(dev, 0.0f, 4.0f, PIXVAL);
     wr(dev, RAGE128_MM_INDEX, RAGE128_MM_INDEX_MM_APER | (0x02000000u + p_off));
     wr(dev, RAGE128_MM_DATA, 0x22222222);
@@ -20616,6 +20621,8 @@ vectors_lanegap_agp_writeback(rage128_t *dev)
             *(uint32_t *) (ram + 0x00400000 + c_off), PIXVAL);
     check32("agp: unseen guest store survives the batch barrier",
             rd(dev, RAGE128_MM_DATA), 0x22222222);
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("agp: the gfx3d lane drew the staged target", !raster_drew(dev, mark));
 
     /* leg B: byte-identical geometry on a local-VRAM target */
     memset(&dev->svga.vram[0x00200000], 0x11, 0x10000);
@@ -35771,6 +35778,45 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_SEC_TEX_CNTL_C, 0);
         wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0);
         wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0);
+    }
+
+    /* L18 -- color and Z targets in AGP memory, card 0x02100000 and
+       0x02110000 through the GART, rows 0-15 under the scissor: the capture
+       stages both (r3d_stage_surface), the lane draws them in the arenas,
+       and the flush writes them back to the pages behind them. */
+    {
+        const uint32_t c_card = 0x02100000u;
+        const uint32_t z_card = 0x02110000u;
+        const uint32_t c_phys = 0x00500000u;
+        const uint32_t z_phys = 0x00510000u;
+        const uint32_t at     = 2u * 64u + 2u;
+
+        tbl[(c_card & 0x01ffffffu) >> 12] = c_phys;
+        tbl[(z_card & 0x01ffffffu) >> 12] = z_phys;
+        memset(ram + c_phys, 0, 0x1000);
+        for (uint32_t i = 0; i < 64u * 16u; i++)
+            *(uint16_t *) (ram + z_phys + i * 2u) = 0x8000;
+        wr(dev, 0x16f0, (15u << 16) | 63u);
+        wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (c_card >> 5));
+        wr(dev, RAGE128_Z_OFFSET_C, z_card);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000003); /* Z_EN | Z_WR */
+        memset(dev->svga.changedvram, 0, 4);
+        tris = rage128_harness_gfx3d_triangles(dev);
+        gl_tri(dev, GL_GREEN);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): an AGP target marks no video memory changed", threads);
+        check_true(name, !dev->svga.changedvram[0] && !dev->svga.changedvram[1] && !dev->svga.changedvram[2] && !dev->svga.changedvram[3]);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): an AGP color target drawn", threads);
+        check32(name, *(uint32_t *) (ram + c_phys + at * 4u), GL_GREEN);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): an AGP Z target written nearer", threads);
+        check_true(name, *(uint16_t *) (ram + z_phys + at * 2u) < 0x8000);
+        if (lane) {
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the AGP targets", threads);
+            check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+        }
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01018000u);
+        wr(dev, RAGE128_Z_OFFSET_C, 0x00340000u);
+        wr(dev, 0x16f0, 0x1fff1fff);
     }
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);

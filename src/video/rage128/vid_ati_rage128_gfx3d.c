@@ -33,8 +33,11 @@
  *          nothing; and the chroma keys compare the primary stage's
  *          nearest texel.
  *
- *          Not covered yet, so drawn by the Rage 128's lanes: lines, and
- *          color or Z buffers staged from AGP memory.
+ *          Color and Z targets in AGP memory are drawn where the capture
+ *          staged them, in dev->c_stage and dev->z_stage, which the flush
+ *          writes back after the lane's draws.
+ *
+ *          Not covered yet, so drawn by the Rage 128's lanes: lines.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -76,7 +79,9 @@ int rage128_harness_gfx3d_refuses_wrap;
 typedef struct rage128_gfx3d_t {
     gfx3d_renderer_t *renderer;
     gfx3d_memory_t    vram;
-    gfx3d_memory_t    arena; /* the texture staging arena, where it is at the draw */
+    gfx3d_memory_t    arena;       /* the texture staging arena, where it is at the draw */
+    gfx3d_memory_t    color_arena; /* the staged color target, where it is at the draw */
+    gfx3d_memory_t    depth_arena; /* the staged Z target, where it is at the draw */
     /* the captured state translated last, and what it became */
     rage128_raster_state_t key;
     int                    key_valid;
@@ -87,6 +92,9 @@ typedef struct rage128_gfx3d_t {
     uint32_t dirty_lo;
     uint32_t dirty_hi;
     uint64_t triangles; /* drawn, for the log at close */
+    /* a draw into a staged target, whose bytes reach the guest only at the
+       flush's write-back */
+    int staged;
     /* the one texel of datatype 10, which the Rage 128 reads as opaque white whatever memory holds */
     uint8_t        white[4];
     gfx3d_memory_t white_memory;
@@ -566,20 +574,6 @@ clip_rects_of(const rage128_draw_state_t *ds, gfx3d_state_t *st)
     }
 }
 
-/* Whether the pipeline does everything the state asks for that the
-   translation does not check itself. */
-static int
-supported(const rage128_raster_state_t *rs)
-{
-    const rage128_draw_state_t *ds = &rs->d;
-
-#ifdef REG_HARNESS
-    if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
-        return 0;
-#endif
-    return !rs->c_staged && !((ds->z_en || ds->sten_on) && rs->z_staged); /* surfaces in AGP memory */
-}
-
 /* Texture stage st divides by its W: the primary under PRIM_TEX_CNTL_C's
    perspective enable, the secondary under its own (sec_persp_diff). */
 static int
@@ -599,11 +593,18 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     g->drawless = !ds->draw_ok;
     if (g->drawless)
         return 1; /* r3d_setup draws nothing of it */
-    if (!supported(rs))
-        return 0;
+#ifdef REG_HARNESS
+    if (rage128_harness_gfx3d_refuses_wrap && ds->alpha_en && (ds->bfcn & 1))
+        return 0; /* the lane-ordering legs' wrapping draws stay on the raster lanes */
+#endif
     gfx3d_state_reset(st);
     st->color_format     = color_format_of(ds->dst_dt);
-    st->color_buffer     = buffer_of(rs->dst_offset & dev->vram_mask, rs->dst_pitch * (uint32_t) ds->bpp, ds->c_tiled);
+    /* a target in AGP memory is drawn in its staging arena, which holds it
+       from its first byte on, untiled (r3d_stage_surface) */
+    st->color_buffer = buffer_of(rs->c_staged ? 0 : (rs->dst_offset & dev->vram_mask), rs->dst_pitch * (uint32_t) ds->bpp,
+                                 ds->c_tiled);
+    if (rs->c_staged)
+        st->color_buffer.memory = &g->color_arena;
     st->color_write_mask = (ds->bpp == 2) ? (ds->wmask & 0xffff) : ds->wmask; /* PLANE_3D_MASK_C, in pixel format */
     st->dest_zero_extend = 1;                                                 /* a plain shift, as the texels (r3d_dst_read) */
     st->clip_left        = ds->sx0;
@@ -616,7 +617,10 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     /* Z_STEN_CNTL_C's cell: 16 bits of depth, or 24 below the stencil
        byte, or 24 in [31:8] above it; the stencil reads it with Z off */
     if (ds->z_en || ds->sten_on) {
-        st->depth_buffer = buffer_of(rs->t3d.z_offset & dev->vram_mask, ds->zrowpx * (uint32_t) ds->zbpp, ds->z_tiled);
+        st->depth_buffer = buffer_of(rs->z_staged ? 0 : (rs->t3d.z_offset & dev->vram_mask), ds->zrowpx * (uint32_t) ds->zbpp,
+                                     ds->z_tiled);
+        if (rs->z_staged)
+            st->depth_buffer.memory = &g->depth_arena;
         st->depth_bits   = (ds->zbpp == 2) ? 16 : 24;
         st->depth_shift  = (unsigned int) ds->zshift;
     }
@@ -782,6 +786,14 @@ mark_drawn(rage128_t *dev, rage128_gfx3d_t *g)
     g->dirty_lo = g->dirty_hi = 0;
 }
 
+/* Whether the lane holds draws not yet where the guest reads them: in the
+   pipeline's batch, or in a staged target the flush writes back. */
+static int
+holds(const rage128_gfx3d_t *g)
+{
+    return gfx3d_deferred(g->renderer) || g->staged;
+}
+
 /* Add the color rows a triangle can touch, within the scissor, to the
    bytes drawn. */
 static void
@@ -803,7 +815,7 @@ add_drawn(rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3]
     y1 = (int) ceilf(ymax);
     y0 = (y0 > st->clip_top) ? y0 : st->clip_top;
     y1 = (y1 < st->clip_bottom - 1) ? y1 : st->clip_bottom - 1;
-    if (y0 > y1)
+    if ((y0 > y1) || b->memory) /* a staged target is not video memory */
         return;
     r128_rows_bytes64(b->offset, b->pitch >> b->log2_tile_height, b->tiled, (uint32_t) y0, (uint32_t) y1, &lo, &hi);
     hi = (hi < 0xffffffffull) ? hi : 0xffffffffull;
@@ -890,14 +902,19 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     }
     if (ds->premult && (ds->tex_en || ds->sec_en))
         cylinder_wrap(ds, v);
-    /* the arena moves only after a flush, which synchronizes the lane */
-    g->arena.base = dev->tex_stage.arena;
-    g->arena.size = dev->tex_stage.cap;
+    /* the arenas move only after a flush, which synchronizes the lane */
+    g->arena.base       = dev->tex_stage.arena;
+    g->arena.size       = dev->tex_stage.cap;
+    g->color_arena.base = dev->c_stage.arena;
+    g->color_arena.size = dev->c_stage.len;
+    g->depth_arena.base = dev->z_stage.arena;
+    g->depth_arena.size = dev->z_stage.len;
     gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
     add_drawn(g, st, v);
+    g->staged |= (st->color_buffer.memory != NULL) || (st->depth_buffer.memory != NULL);
     /* The raster batch is empty (rage128_raster_submit_tri drew it
        first), so the engine reads busy just while the lane holds draws. */
-    atomic_store(&dev->cce_batch_pending, gfx3d_deferred(g->renderer));
+    atomic_store(&dev->cce_batch_pending, holds(g));
     if (!gfx3d_deferred(g->renderer))
         mark_drawn(dev, g);
 }
@@ -907,7 +924,7 @@ rage128_gfx3d_deferred(const rage128_t *dev)
 {
     const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
 
-    return g && gfx3d_deferred(g->renderer);
+    return g && holds(g);
 }
 
 int
@@ -921,10 +938,11 @@ rage128_gfx3d_synchronize(rage128_t *dev)
 {
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
-    if (!g || !gfx3d_deferred(g->renderer))
+    if (!g || !holds(g))
         return;
     gfx3d_synchronize(g->renderer);
     mark_drawn(dev, g);
+    g->staged = 0; /* the flush that runs this writes the staged targets back next */
 }
 
 #ifdef REG_HARNESS
