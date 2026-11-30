@@ -30,12 +30,15 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/headless"))
 from hl86 import Client, dos_get, dos_put  # noqa: E402
 
+MTOOLS_OFFSET = 32256
+
 STARTUP = "WINDOWS/Start Menu/Programs/StartUp/NVWORK.BAT"
-# Quake III always runs the "four" timedemo, logs its console and quits.
+# Quake III always runs the "four" timedemo from its own directory, logs its
+# console and quits.
 WORKLOADS = {
-    "desktop": r"START /MAX C:\WINDOWS\EXPLORER.EXE /n,/e,C:\WINDOWS",
-    "quake": r"C:\QUAKE3\QUAKE3.EXE +set logfile 2 +set r_mode 3 +set r_glDriver opengl32 +set timedemo 1 "
-             r"+set nextdemo quit +demo four",
+    "desktop": [r"START /MAX C:\WINDOWS\EXPLORER.EXE /n,/e,C:\WINDOWS"],
+    "quake": ["C:", r"CD \QUAKE3", r"QUAKE3.EXE +set logfile 2 +set r_mode 3 +set r_glDriver opengl32 "
+              r"+set timedemo 1 +set nextdemo quit +demo four"],
 }
 QUAKE_LOG = "QUAKE3/BASEQ3/QCONSOLE.LOG"
 
@@ -57,8 +60,12 @@ def run_once(args, run: int, record: Path | None) -> dict:
         vm = root / "vm"
         shutil.copytree(args.vm, vm, copy_function=shutil.copy2)
         batch = root / "NVWORK.BAT"
-        batch.write_bytes(f"@ECHO OFF\r\n{WORKLOADS[args.workload]}\r\n".encode())
+        batch.write_bytes("\r\n".join(["@ECHO OFF", *WORKLOADS[args.workload], ""]).encode())
         dos_put(vm / "c.img", batch, STARTUP)
+        if args.workload == "quake":
+            # A result may only come from this run.
+            subprocess.run(["mdel", "-i", f"{vm / 'c.img'}@@{MTOOLS_OFFSET}", f"::{QUAKE_LOG}"],
+                           env=dict(os.environ, MTOOLS_SKIP_CHECK="1"), capture_output=True)
         socket = Path(sockets) / "control.sock"
         environment = dict(os.environ)
         if args.backend:
