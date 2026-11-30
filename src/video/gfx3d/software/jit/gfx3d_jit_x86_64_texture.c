@@ -105,8 +105,8 @@ x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tab
             uint32_t           step;
 
             gfx3d_jit_level_tiles(tex, held, &rows, &step);
-            emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_width, held)));
-            emit_float(a, (float) (1u << gfx3d_level_log2(tex->log2_height, held)));
+            emit_float(a, (float) gfx3d_level_size(tex->log2_width, held));
+            emit_float(a, (float) gfx3d_level_size(tex->log2_height, held));
             x64_u32(a, gfx3d_wrap_size(tex->log2_width, tex->clamp_width, held, tex->wrap_s));
             x64_u32(a, gfx3d_wrap_size(tex->log2_height, tex->clamp_height, held, tex->wrap_t));
             x64_u32(a, gfx3d_level_pitch(tex, held));

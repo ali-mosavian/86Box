@@ -444,6 +444,13 @@ gfx3d_level_log2(unsigned int log2_size, unsigned int level)
     return (log2_size > level) ? (log2_size - level) : 0;
 }
 
+/* Texels across a texture's level on an axis. */
+static inline unsigned int
+gfx3d_level_size(unsigned int log2_size, unsigned int level)
+{
+    return 1u << gfx3d_level_log2(log2_size, level);
+}
+
 static inline unsigned int
 gfx3d_last_level(const gfx3d_texture_t *tex)
 {
@@ -478,7 +485,7 @@ gfx3d_level_tiled(const gfx3d_texture_t *tex, unsigned int level)
 static inline uint32_t
 gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
 {
-    return tex->level_pitch[level] ? tex->level_pitch[level] : (1u << gfx3d_level_log2(tex->log2_width, level));
+    return tex->level_pitch[level] ? tex->level_pitch[level] : gfx3d_level_size(tex->log2_width, level);
 }
 
 /* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
@@ -490,7 +497,7 @@ extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, ui
 static inline unsigned int
 gfx3d_wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level, gfx3d_wrap_t mode)
 {
-    const unsigned int size = 1u << gfx3d_level_log2(log2_size, level);
+    const unsigned int size = gfx3d_level_size(log2_size, level);
     uint32_t           extent;
 
     if ((mode != GFX3D_WRAP_CLAMP) || !clamp_size)
