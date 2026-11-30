@@ -64,7 +64,6 @@ typedef struct census_ent_t {
     uint64_t             n;     /* primitives with this state */
     uint32_t             kinds; /* bit 0 tri, 1 line, 2 point */
     int                  jit;   /* 0 refused, 1 scalar, 2 SoA */
-    int                  gpu;   /* kernel id, -1 CPU path, -2 no backend */
 } census_ent_t;
 
 typedef struct r128_census_t {
@@ -166,14 +165,13 @@ rage128_census_draw(rage128_t *dev, const rage128_raster_state_t *rs,
     e->n         = 1;
     e->kinds     = kind;
     e->jit       = rage128_jit_census_verdict(&rs->d);
-    e->gpu       = rage128_gpu_census_kernel(dev, rs);
     c->last_hash = hash;
     c->last_idx  = c->n_ent++;
 }
 
 /* One line per state: the FNV-1a hash as the state's id, the primitive
-   count, the kinds seen (T triangle, L line, P point), the JIT verdict
-   and the GPU kernel id, then name=value for each state field. CI
+   count, the kinds seen (T triangle, L line, P point) and the JIT
+   verdict, then name=value for each state field. CI
    prints an integer field in hex, a negative one as its 64-bit two's
    complement; CF prints a float field's 32-bit pattern, which is exact
    where a decimal print could round. */
@@ -183,10 +181,10 @@ census_print(FILE *f, const census_ent_t *e)
     const rage128_draw_state_t *d    = &e->d;
     static const char *const    jn[] = { "refused", "scalar", "soa" };
 
-    fprintf(f, "state %016llx n=%llu kinds=%s%s%s jit=%s gpu=%d |",
+    fprintf(f, "state %016llx n=%llu kinds=%s%s%s jit=%s |",
             (unsigned long long) e->hash, (unsigned long long) e->n,
             (e->kinds & 1) ? "T" : "", (e->kinds & 2) ? "L" : "",
-            (e->kinds & 4) ? "P" : "", jn[e->jit], e->gpu);
+            (e->kinds & 4) ? "P" : "", jn[e->jit]);
 #define CI(name, v) fprintf(f, " %s=%llx", name, (unsigned long long) (int64_t) (v))
 #define CF(name, v)                                             \
     do {                                                        \

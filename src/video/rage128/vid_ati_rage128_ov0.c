@@ -656,123 +656,6 @@ ov0_key_fn(uint32_t fn, int eq)
     }
 }
 
-/* Bytes one plane's fetches can reach from its base: the active lines
-   times the pitch, plus the bytes of one line's read. The product is
-   formed in 64 bits because the pitch field, bits 25:4 of
-   OV0_VID_BUF_PITCH0_VALUE, times the 12-bit line count of
-   OV0_P1_BLANK_LINES_AT_TOP (Multimedia supplement) passes 32 bits.
-   Every fetch is masked by the VRAM size, so a longer span reads no more
-   than the whole of VRAM and is cut to that size; the 32-bit barrier
-   length and cached-source bounds built from it then never wrap. */
-static uint32_t
-ov0_gpu_src_len(const rage128_t *dev, uint32_t lines, uint32_t pitch, uint32_t row_len)
-{
-    uint64_t len = (uint64_t) lines * pitch + row_len;
-
-    return (len > (uint64_t) dev->vram_size) ? (uint32_t) dev->vram_size : (uint32_t) len;
-}
-
-/* Wait for queued GPU writes into one plane's source bytes before the
-   compositor reads them. The fetches are masked by the VRAM size, so a
-   plane that crosses the top of VRAM also reads from the bottom, and
-   one linear range cannot name both pieces: such a plane claims the
-   whole of VRAM, the same rule rng_fold applies to the GPU's own
-   store ranges. A plane that ends at or below the top keeps its exact
-   range. */
-static void
-ov0_gpu_read_barrier(rage128_t *dev, uint32_t base, uint32_t len, uint32_t vmask)
-{
-    uint32_t lo   = base & vmask;
-    uint32_t hi   = lo + len;
-    uint32_t size = vmask + 1u;
-
-    if (hi > size) {
-        lo = 0;
-        hi = size;
-    }
-    rage128_gpu_cpu_barrier(dev, lo, hi - lo, 0);
-}
-
-/* GPU lane. One GPU dispatch does the source-side work for the whole
-   window: nearest-pixel scaling, YUV to RGB conversion, color adjust and
-   the video-key compare. The per-line caller then only applies the keys
-   and stores the pixels, so the drawing order (graphics, then overlay,
-   then hardware cursor) stays the same as on the CPU path.
-
-   The dispatch runs once per frame, and again whenever the parameter
-   block for this line differs from the one last composed. The CPU
-   compositor reads the active registers on every line, so a register
-   change part-way down a frame, such as a buffer flip through
-   OV0_AUTO_FLIP_CNTL, shows from that line on; the second dispatch makes
-   the GPU lane show it on the same line.
-
-   Each dispatch first runs read barriers over the source buffers, so GPU
-   writes queued into them land before either compositor reads them.
-   Returns the composed row, or NULL when this line falls back to the
-   CPU compositor. */
-static const uint32_t *
-ov0_gpu_frame_row(rage128_t *dev, const r128_ov0_frame_t *f, int fmt,
-                  int p1_xe, int p2_xe, int p3_xe, uint32_t vmask, int width,
-                  int dda_row)
-{
-    if (dev->ov0.gpu_frame != dev->frame_count + 1
-        || (dev->ov0.gpu_ok && memcmp(f, &dev->ov0.gpu_f, sizeof(*f)))) {
-        uint32_t rl_y = (uint32_t) (p1_xe + 1)
-            * ((fmt == RAGE128_OV0_SCALER_SOURCE_YUV12)       ? 1
-                   : (fmt == RAGE128_OV0_SCALER_SOURCE_32BPP) ? 4
-                                                              : 2);
-
-        uint32_t len_y  = ov0_gpu_src_len(dev, f->src_h_y, f->pitch_y, rl_y);
-        uint32_t src_lo = f->base0 & vmask;
-        uint32_t src_hi = src_lo + len_y;
-
-        ov0_gpu_read_barrier(dev, f->base0, len_y, vmask);
-        if (fmt == RAGE128_OV0_SCALER_SOURCE_YUV12) {
-            uint32_t rl_u  = (uint32_t) (p2_xe + 1);
-            uint32_t rl_v  = (uint32_t) (p3_xe + 1);
-            uint32_t len_u = ov0_gpu_src_len(dev, f->src_h_c, f->pitch_u, rl_u);
-            uint32_t len_v = ov0_gpu_src_len(dev, f->src_h_c, f->pitch_v, rl_v);
-            uint32_t lo_u  = f->base_u & vmask;
-            uint32_t lo_v  = f->base_v & vmask;
-            uint32_t hi_u  = lo_u + len_u;
-            uint32_t hi_v  = lo_v + len_v;
-
-            if (lo_u < src_lo)
-                src_lo = lo_u;
-            if (lo_v < src_lo)
-                src_lo = lo_v;
-            if (hi_u > src_hi)
-                src_hi = hi_u;
-            if (hi_v > src_hi)
-                src_hi = hi_v;
-            ov0_gpu_read_barrier(dev, f->base_u, len_u, vmask);
-            ov0_gpu_read_barrier(dev, f->base_v, len_v, vmask);
-        }
-        /* Both compositors mask every fetch by the VRAM size, so a
-           source that crosses the top of VRAM reads its remaining bytes
-           from the bottom. The bounds the store barrier compares against
-           are one [lo, hi) interval and cannot name those two pieces, so
-           a crossing source claims the whole of VRAM: every store then
-           invalidates the frame, which costs a recompose but never
-           misses one. */
-        if (src_hi > (uint32_t) dev->vram_size) {
-            src_lo = 0;
-            src_hi = (uint32_t) dev->vram_size;
-        }
-        dev->ov0.gpu_src_lo = src_lo;
-        dev->ov0.gpu_src_hi = src_hi;
-        dev->ov0.gpu_ok     = rage128_gpu_ov0_compose(dev, f);
-        dev->ov0.gpu_f      = *f;
-        dev->ov0.gpu_w      = f->w;
-        dev->ov0.gpu_h      = f->h;
-        dev->ov0.gpu_frame  = dev->frame_count + 1;
-    }
-    if (dev->ov0.gpu_ok && (uint32_t) width == dev->ov0.gpu_w
-        && (uint32_t) dda_row < dev->ov0.gpu_h)
-        return rage128_gpu_ov0_row(dev, (uint32_t) dda_row);
-    return NULL;
-}
-
 void
 rage128_overlay_draw(svga_t *svga, int displine)
 {
@@ -989,10 +872,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
 
     int x1, x2, i;
 
-    const uint32_t *grow       = NULL;
-    int             gpu_verify = 0;
-    uint64_t        vbad       = 0;
-
     if (out_row < 0)
         return;
 
@@ -1058,8 +937,7 @@ rage128_overlay_draw(svga_t *svga, int displine)
 
     /* Copy the subpicture registers to the active set once per frame (see
        the subpicture block above). The subpicture is blended inside the
-       overlay's pixel path; the GPU compose does not do that blend, so a
-       frame with the subpicture on uses the CPU compositor. */
+       overlay's pixel path. */
     if (dev->subpic.frame_stamp != dev->frame_count) {
         dev->subpic.frame_stamp = dev->frame_count;
         memcpy(dev->subpic.active, dev->subpic.regs, sizeof(dev->subpic.active));
@@ -1068,62 +946,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
 
     int sp_on = !!(dev->subpic.active[RAGE128_SUBPIC_REG(RAGE128_SUBPIC_CNTL)]
                    & RAGE128_SUBPIC_CNTL_DISPLAY_EN);
-
-    /* The GPU compose kernel has no YUV9 path; such frames compose here. */
-    if (dev->gpu && !sp_on && fmt != RAGE128_OV0_SCALER_SOURCE_YUV9) {
-        r128_ov0_frame_t f;
-
-        f.fmt       = (uint32_t) fmt;
-        f.w         = (uint32_t) (x2 - x1);
-        f.h         = (uint32_t) (svga->interlace ? (svga->overlay_latch.cur_ysize + 1) >> 1
-                                                  : svga->overlay_latch.cur_ysize);
-        f.vram_mask = vmask;
-        f.h_step_y  = h_step_y;
-        f.h_step_c  = h_step_c;
-        f.h_rel0_y  = h_rel0_y;
-        f.h_rel0_c  = h_rel0_c;
-        f.p1_x0     = (uint32_t) p1_x0;
-        f.p1_xe     = (uint32_t) p1_xe;
-        f.p2_x0     = (uint32_t) p2_x0;
-        f.p2_xe     = (uint32_t) p2_xe;
-        f.p3_x0     = (uint32_t) p3_x0;
-        f.p3_xe     = (uint32_t) p3_xe;
-        f.v_acc0_y  = v_acc0_y;
-        f.v_acc0_c  = v_acc0_c;
-        f.v_inc     = v_inc;
-        f.src_h_y   = (uint32_t) src_h_y;
-        f.src_h_c   = (uint32_t) src_h_c;
-        f.base0     = buf0 & 0xfffffff0;
-        f.pitch_y   = (buf0 & 1) ? pitch1 : pitch0;
-        f.base_u    = buf1 & 0xfffffff0;
-        f.pitch_u   = (buf1 & 1) ? pitch1 : pitch0;
-        f.base_v    = buf2 & 0xfffffff0;
-        f.pitch_v   = (buf2 & 1) ? pitch1 : pitch0;
-        f.bright    = (uint32_t) bright;
-        f.sat_u     = (uint32_t) sat_u;
-        f.sat_v     = (uint32_t) sat_v;
-        f.vkey_clr  = vkey_clr;
-        f.vkey_msk  = vkey_msk;
-
-        grow = ov0_gpu_frame_row(dev, &f, fmt, p1_xe, p2_xe, p3_xe, vmask,
-                                 x2 - x1, dda_row);
-    }
-    gpu_verify = grow != NULL && rage128_gpu_ov0_verifying(dev);
-
-    if (grow != NULL && !gpu_verify) {
-        for (i = 0; i < x2 - x1; i++) {
-            uint32_t wv  = grow[i];
-            uint32_t rgb = (wv & 0xffffff)
-                | ((wv & 0x1000000) ? 0xff000000u : 0);
-            int gpass      = ov0_key_fn(gkey_fn, ov0_gfx_key_match(dev, x1 + i));
-            int vpass      = ov0_key_fn(vkey_fn, (int) ((wv >> 25) & 1));
-            int show_video = mix_and ? (gpass && vpass) : (gpass || vpass);
-
-            if (show_video)
-                rage128_hdbl_put(line + svga->x_add, sh, x1 + i, rgb);
-        }
-        return;
-    }
 
     for (i = 0; i < x2 - x1; i++) {
         int      sx = p1_x0 + (int) ((h_rel0_y + (uint32_t) i * h_step_y) >> 20);
@@ -1225,30 +1047,6 @@ rage128_overlay_draw(svga_t *svga, int displine)
            (Multimedia supplement: OV0_VIDEO_KEY_CLR, OV0_VIDEO_KEY_MSK). */
         int veq = ((rgb ^ vkey_clr) & vmask_rgb) == 0;
 
-        /* R128_GPU=verify: the CPU result is the reference. Compare the
-           GPU row's pixel and video-key bit with it before compositing. */
-        if (gpu_verify) {
-            uint32_t wv = grow[i];
-
-            if (((wv & 0xffffff) | ((wv & 0x1000000) ? 0xff000000u : 0)) != rgb
-                || (int) ((wv >> 25) & 1)
-                    != veq) {
-                /* Log enough per-pixel state to tell a math difference,
-                   which repeats with sx or phase, from a timing one, where
-                   frame content or registers changed between the frame
-                   dispatch and this line. */
-                static int dumped = 0;
-
-                if (dumped < 24)
-                    pclog("[r128 OV0 vdump %d] frame=%u row=%d/%d i=%d fmt=%d "
-                          "cpu=%08x gpu=%08x vpx=%08x sx=%d buf0=%08x "
-                          "flip=%d\n",
-                          dumped++, dev->frame_count, out_row, dda_row, i, fmt, rgb,
-                          wv, vpx, sx, buf0, buf_n);
-                vbad++;
-            }
-        }
-
         /* A true mix result shows video over graphics (see ov0_key_fn).
            The DDX paints its clip region with the key color and sets
            OV0_KEY_CNTL to 0x50 (R128ResetVideo, R128PutImage), so video
@@ -1264,6 +1062,4 @@ rage128_overlay_draw(svga_t *svga, int displine)
                 rage128_hdbl_put(line + svga->x_add, sh, x1 + i, rgb);
         }
     }
-    if (vbad)
-        rage128_gpu_ov0_bad(dev, vbad);
 }

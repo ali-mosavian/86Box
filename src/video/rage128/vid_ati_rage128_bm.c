@@ -124,13 +124,12 @@ bm_vram_store(rage128_t *dev, uint32_t a, const uint8_t *src, uint32_t len)
             run = len;
         if (dev->synctel)
             rage128_synctel_cpu_write(dev, a, run);
-        if (dev->gpu)
-            rage128_gpu_cpu_access(dev, a, run, 1);
+        rage128_vram_reads(dev, a, run);
         memcpy(&svga->vram[a], src, run);
         for (uint32_t o = 0; o < run; o += 0x1000u)
             svga->changedvram[(a + o) >> 12] = svga->monitor->mon_changeframecount;
         svga->changedvram[(a + run - 1u) >> 12] = svga->monitor->mon_changeframecount;
-        r128_vram_hnew(dev, a, run);
+        rage128_vram_written(dev, a, run);
         a += run;
         src += run;
         len -= run;
@@ -152,8 +151,7 @@ bm_vram_load(rage128_t *dev, uint32_t a, uint8_t *dst, uint32_t len)
             run = len;
         if (dev->synctel)
             rage128_synctel_cpu_read(dev, a, run);
-        if (dev->gpu)
-            rage128_gpu_cpu_barrier(dev, a, run, 0);
+        rage128_vram_reads(dev, a, run);
         memcpy(dst, &dev->svga.vram[a], run);
         a += run;
         dst += run;
