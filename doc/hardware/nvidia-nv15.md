@@ -198,9 +198,29 @@ base of `00045000h`. XP initialized all 16,384 GART entries. At the end
 of the failed allocation, the aperture enable bit remained clear and the
 table still held the driver's default entries. A guest debugger recorded
 `VideoPortGetAgpServices` and `VpQueryAgpInterface` returning success.
-The NVIDIA miniport received the `80272000h` memory-allocation I/O
-control during the probe. The instrumented probe did not enter the
-video port or AGP440 buffer reserve and commit callbacks.
+The ICD's `DrvEscape(7027h)` request reached the NVIDIA miniport as
+I/O control `80022000h`. The miniport accepted the AGP capability,
+then found its service-ready field clear despite having populated
+the video port callback table. It returned internal status
+`01000106h` before reaching the reserve and commit callbacks.
+
+In a separate diagnostic boot, temporarily setting that field in the
+guest debugger let the same allocation reach the original video port
+reserve callback. The driver reserved aperture ranges beginning at
+`E8000000h` and `E8200000h`. After the aperture was enabled, the driver
+wrote and read back `BEEFCAFEh` through both mappings. The temporary
+debugger change establishes that those allocations can reach the
+emulated GART. The cause of the clear field on an ordinary boot and
+successful hardware OpenGL context creation remain unverified.
+
+For Windows 98 NFS III, matching Direct3D menu submissions use the same
+swizzled A1R5G5B5 texture format and combiner state on 45.23 and 71.84.
+The 45.23 trace includes populated CPU writes to the menu textures.
+The corresponding initial writes are zero on 71.84, and the dark menu
+reproduces with the CPU rasterizer and with SDL3 Vulkan. The 71.84
+trace includes class `39h` memory-to-memory copies before the menu
+uploads. The source of the different texture data is still under
+investigation.
 
 The complete acceptance run for each applicable row covers DirectDraw and
 all hardware Direct3D interfaces in its DxDiag, a sustained textured NFS III
