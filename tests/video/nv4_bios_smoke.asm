@@ -5008,7 +5008,10 @@ graphics_stage:
     mov dword [fs:esi+0x824684], 0xbe000000
     mov dword [fs:esi+0x82429c], 0x0800
     %assign fog_pass 0
-    %rep 3
+    %assign from_coord 0
+    %assign to_coord 0x40000000
+    %assign reciprocal_w 0x3f800000
+    %rep 5
         %if fog_pass == 1
             mov dword [fs:esi+0x82429c], 0x0801
             mov dword [fs:esi+0x824684], 0xbeb504f3
@@ -5016,21 +5019,43 @@ graphics_stage:
             mov dword [fs:esi+0x82428c], 0x00001400
         %elif fog_pass == 2
             mov dword [fs:esi+0x8242a4], 0
+        %elif fog_pass == 3
+            ; Exponential W fog uses the reciprocal of the incoming RHW.
+            ; A distance of 2 with slope -1/32 gives exp2(-1).
+            mov dword [fs:esi+0x8243e8], 3
+            mov dword [fs:esi+0x82429c], 0x0800
+            mov dword [fs:esi+0x8242a0], 2
+            mov dword [fs:esi+0x8242a4], 1
+            mov dword [fs:esi+0x824680], 0xbd000000
+            mov dword [fs:esi+0x824684], 0xbd000000
+            mov dword [fs:esi+0x824688], 0xbd000000
+            mov dword [fs:esi+0x824ce0], 0
+            %assign from_coord 0x40000000
+            %assign to_coord 0x40c00000
+            %assign reciprocal_w 0x3f000000
+        %elif fog_pass == 4
+            ; Doubling the distance squares the visibility factor.
+            %assign reciprocal_w 0x3e800000
         %endif
         mov word [fs:edi+0x2184], 0x5555
         mov dword [fs:esi+0x824dfc], 5
-        mov dword [fs:esi+0x824c00], 0
-        mov dword [fs:esi+0x824c04], 0
-        mov dword [fs:esi+0x824c08], 0
-        mov dword [fs:esi+0x824c00], 0x40000000
-        mov dword [fs:esi+0x824c04], 0
-        mov dword [fs:esi+0x824c08], 0
-        mov dword [fs:esi+0x824c00], 0
-        mov dword [fs:esi+0x824c04], 0x40000000
-        mov dword [fs:esi+0x824c08], 0
+        mov dword [fs:esi+0x824c18], from_coord
+        mov dword [fs:esi+0x824c1c], from_coord
+        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c24], reciprocal_w
+        mov dword [fs:esi+0x824c18], to_coord
+        mov dword [fs:esi+0x824c1c], from_coord
+        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c24], reciprocal_w
+        mov dword [fs:esi+0x824c18], from_coord
+        mov dword [fs:esi+0x824c1c], to_coord
+        mov dword [fs:esi+0x824c20], 0
+        mov dword [fs:esi+0x824c24], reciprocal_w
         mov dword [fs:esi+0x824dfc], 0
         %if fog_pass == 2
             cmp word [fs:edi+0x2184], 0x07e0
+        %elif fog_pass == 4
+            cmp word [fs:edi+0x2184], 0x01f8
         %else
             cmp word [fs:edi+0x2184], CELSIUS_COLOR
         %endif

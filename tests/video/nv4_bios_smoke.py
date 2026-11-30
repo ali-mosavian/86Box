@@ -262,7 +262,7 @@ def main():
     probes.add_argument("--celsius-line-strip", action="store_true", help="Draw NV10 line lists and line strips")
     probes.add_argument("--celsius-line-loop", action="store_true", help="Close a Celsius line loop at END")
     probes.add_argument("--celsius-polygons", action="store_true", help="Draw Celsius quads, quad strips, and polygons")
-    probes.add_argument("--celsius-fog", action="store_true", help="Blend Celsius vertex fog into RGB565")
+    probes.add_argument("--celsius-fog", action="store_true", help="Blend Celsius vertex and W fog into RGB565")
     probes.add_argument("--celsius-clip", action="store_true", help="Keep NV10 render-target clipping independent of 2D clipping")
     probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
@@ -1103,7 +1103,7 @@ fdd_02_type = none
         elif args.celsius_polygons:
             print("PASS: Celsius draws quads, two connected quads in a strip, and a polygon")
         elif args.celsius_fog:
-            print("PASS: Celsius blends the programmed vertex fog with the triangle color")
+            print("PASS: Celsius blends the programmed vertex and W fog with the triangle color")
         elif args.celsius_points:
             print("PASS: Celsius draws a 3-by-3 point and preserves the neighboring pixels")
         elif args.celsius_eye_clip:
