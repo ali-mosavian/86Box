@@ -384,7 +384,7 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
         const uint32_t z     = (uint32_t)((double)zc * zmax);
         if(st.depth_test)
         {
-            const uint32_t zold = ReadMem(mem, zaddr, zbytes) & zmax;
+            const uint32_t zold = (ReadMem(mem, zaddr, zbytes) >> st.depth_shift) & zmax;
             if(!CompareValues(st.depth_func, z, zold))
                 continue;
         }
@@ -455,10 +455,7 @@ void ShadeSpanPrepared(const Memory& mem, const State& st, const TextureCombiner
         }
 
         if(st.depth_write)
-        {
-            const uint32_t keep = (zbytes == 4u) ? ~zmax : 0u;
-            WriteMem(mem, zaddr, zbytes, (ReadMem(mem, zaddr, zbytes) & keep) | z, 0xFFFFFFFFu);
-        }
+            WriteMem(mem, zaddr, zbytes, z << st.depth_shift, zmax << st.depth_shift);
 
         if(cbpp == 0)
             continue;

@@ -178,6 +178,7 @@ private:
                first.color_offset == state.color_offset && first.color_pitch == state.color_pitch &&
                first.color_format == state.color_format && first.depth_offset == state.depth_offset &&
                first.depth_pitch == state.depth_pitch && first.depth_bits == state.depth_bits &&
+               first.depth_shift == state.depth_shift &&
                first.depth_test == state.depth_test && first.depth_write == state.depth_write &&
                first.clip_left == state.clip_left && first.clip_right == state.clip_right &&
                first.clip_top == state.clip_top && first.clip_bottom == state.clip_bottom;
@@ -990,6 +991,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.depth_write = draw.depth_test && state->depth_write;
     draw.depth_func = compare((state->depth_func & 7) + 1);
     draw.depth_bits = state->depth_bits;
+    draw.depth_shift = draw.depth_bits == 24 ? 8 : 0;
     draw.alpha_test = state->alpha_enable;
     draw.alpha_func = compare((state->alpha_func & 7) + 1);
     draw.alpha_ref = state->alpha_ref;
