@@ -4263,6 +4263,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
     uint32_t        total = 0;
     r3d_stage_lvl_t l;
     int             par   = !dev->gpu && rage128_raster_nthreads(dev) > 1;
+    int             local = 0;
 
     for (int st = 0; st < 2; st++) {
         uint32_t *stage = st ? rs->sec_stage_off : rs->prim_stage_off;
@@ -4276,6 +4277,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
         for (int s = 0; s <= top; s++)
             if (r3d_stage_level_plan(rs, st, tsp, cntl, s, &l)) {
                 total += (l.llen + 15u) & ~15u; /* r3d_stage_level aligns to 16 */
+                local |= !r128_card_is_agp(l.vm);
                 /* GPU lane: the level's source may still be the target of
                    earlier draws queued on the GPU. Their stores must be in
                    VRAM before the copy below, or this draw would sample
@@ -4313,6 +4315,10 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
 
     if (!total)
         return;
+    /* The gfx3d lane's draws can render into a level's source in local
+       memory; the copy below must read their pixels. */
+    if (local)
+        rage128_gfx3d_synchronize(dev);
 
     r3d_stage_reserve(dev, total);
 
