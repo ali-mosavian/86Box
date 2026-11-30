@@ -223,11 +223,9 @@ attr_color(const gfx3d_attr_t *c)
         | (uint32_t) clamp255(c->b);
 }
 
-/* Stage i's texel, and the level and fraction of detail it sampled at; 0 when the texel draws no pixel. Stage 0's
-   texel takes the state's alpha mask and diffuse texel. */
-static int
-sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
-             const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
+int
+gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
+                   const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
 {
     const gfx3d_texture_t *tex       = &st->texture[i];
     const gfx3d_coord_t   *c         = &p->tex[i];
@@ -346,7 +344,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         in.fog       = (uint32_t) clamp255(p.fog * 255.0f);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
-            if (!sample_stage(mem, st, stage, &p, dx, dy, &in))
+            if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))
                 break;
         if (stage < st->textures)
             continue;

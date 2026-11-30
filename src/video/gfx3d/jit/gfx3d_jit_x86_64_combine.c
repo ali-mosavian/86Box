@@ -11,11 +11,15 @@
  *          A unit is computed as unit() in gfx3d_combine.c computes it:
  *          its colour part on all four channels, its alpha part apart,
  *          each in SSE2 dword lanes b g r a. The values a unit reads are
- *          ARGB8888 words in the frame (V_ITER, V_COLOR, V_DEPTH, V_FOG,
- *          V_FOGC) or constants of the combiner. COLOR is the colour
- *          unit's output in the fog unit and 0 in the colour unit, as
- *          values_t starts zeroed there. Untextured, the texel, the next
- *          stage and stage 0's output are 0.
+ *          ARGB8888 words in the frame (V_ITER, V_DEPTH, V_FOG, V_FOGC,
+ *          and those x64jit_unit_values_t places for the unit it is) or
+ *          constants of the combiner; a value values_t holds 0 in that
+ *          unit has no place. SELECTED looks at stage 0's output at run
+ *          time.
+ *
+ *          A factor f is 0 to 255, so 255 - f is f ^ 255: one_minus and
+ *          a stage's flip at the level it sampled are each an xor, the
+ *          flip's with a mask x64jit_unit makes from the level.
  *
  *          The product is exact. pmaddwd multiplies the low words of a
  *          difference, within +-255, and of a factor, whose high word is
@@ -82,36 +86,63 @@ x64jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s)
     return combine_passes(&u->rgb, s) && combine_passes(&u->alpha, s);
 }
 
-/* xmm x = the source's ARGB8888 as dword lanes b g r a; a source that is 0 here clears it. Uses r11. */
-static void
-emit_source(x64_t *a, const gfx3d_combiner_t *c, const x64jit_unit_values_t *v, gfx3d_source_t s, int x)
+/* The frame offset of the source's ARGB8888, V_NONE where it is 0 in the unit; COLOR0, COLOR1 and SELECTED have
+   none. */
+static int32_t
+place_of(const x64jit_unit_values_t *v, gfx3d_source_t s)
 {
     switch (s) {
         case GFX3D_SOURCE_ITERATED:
-        case GFX3D_SOURCE_SELECTED: /* untextured, stage 0's output is 0: the iterated colour */
-            x64_movd_load(a, x, frame(V_ITER));
-            break;
-        case GFX3D_SOURCE_COLOR:
-            if (!v->color) {
-                x64_pop_rr(a, X64_PXOR, x, x);
-                return;
-            }
-            x64_movd_load(a, x, frame(V_COLOR));
-            break;
+            return V_ITER;
+        case GFX3D_SOURCE_TEXEL:
+            return v->texel;
+        case GFX3D_SOURCE_NEXT_STAGE:
+            return v->next;
+        case GFX3D_SOURCE_TEXTURE:
+            return v->texture;
         case GFX3D_SOURCE_DEPTH:
-            x64_movd_load(a, x, frame(V_DEPTH));
-            break;
-        case GFX3D_SOURCE_COLOR0:
-        case GFX3D_SOURCE_COLOR1:
-            x64_mov_ri32(a, X64_R11, (s == GFX3D_SOURCE_COLOR0) ? c->color0 : c->color1);
-            x64_movd_to_xmm(a, 0, x, X64_R11);
-            break;
+            return V_DEPTH;
+        case GFX3D_SOURCE_COLOR:
+            return v->color;
         case GFX3D_SOURCE_FOG_COLOR:
-            x64_movd_load(a, x, frame(V_FOGC));
-            break;
+            return V_FOGC;
         default:
-            x64_pop_rr(a, X64_PXOR, x, x);
-            return;
+            return V_NONE;
+    }
+}
+
+/* xmm x = SELECTED's ARGB8888: colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour. Uses
+   r11. */
+static void
+emit_selected(x64_t *a, const gfx3d_combiner_t *c, const x64jit_unit_values_t *v, int x)
+{
+    size_t iterated;
+
+    x64_movd_load(a, x, frame(V_ITER));
+    if (v->texture == V_NONE)
+        return;
+    x64_load(a, 32, X64_R11, frame(v->texture));
+    x64_alu_rr(a, X64_OR, 0, X64_R11, X64_R11);
+    iterated = x64_jcc(a, X64_CC_NS);
+    x64_mov_ri32(a, X64_R11, c->color0);
+    x64_movd_to_xmm(a, 0, x, X64_R11);
+    x64_patch(a, iterated, a->pos);
+}
+
+/* xmm x = the source's ARGB8888 as dword lanes b g r a. Uses r11. */
+static void
+emit_source(x64_t *a, const gfx3d_combiner_t *c, const x64jit_unit_values_t *v, gfx3d_source_t s, int x)
+{
+    if ((s == GFX3D_SOURCE_COLOR0) || (s == GFX3D_SOURCE_COLOR1)) {
+        x64_mov_ri32(a, X64_R11, (s == GFX3D_SOURCE_COLOR0) ? c->color0 : c->color1);
+        x64_movd_to_xmm(a, 0, x, X64_R11);
+    } else if (s == GFX3D_SOURCE_SELECTED)
+        emit_selected(a, c, v, x);
+    else if (place_of(v, s) != V_NONE)
+        x64_movd_load(a, x, frame(place_of(v, s)));
+    else {
+        x64_pop_rr(a, X64_PXOR, x, x);
+        return;
     }
     x64_pop_rr(a, X64_PUNPCKLBW, x, X_ZERO);
     x64_pop_rr(a, X64_PUNPCKLWD, x, X_ZERO);
@@ -127,18 +158,58 @@ emit_factor(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x6
             x64_movaps(a, x, 5);
             break;
         case GFX3D_FACTOR_OTHER_ALPHA:
-        case GFX3D_FACTOR_LOCAL_ALPHA:
-            emit_source(a, c, v, (f == GFX3D_FACTOR_OTHER_ALPHA) ? u->alpha.other : u->alpha.local, x);
+            emit_source(a, c, v, u->alpha.other, x);
             x64_pshufd(a, x, x, 0xff);
+            break;
+        case GFX3D_FACTOR_LOCAL_ALPHA:
+            emit_source(a, c, v, u->alpha.local, x);
+            x64_pshufd(a, x, x, 0xff);
+            break;
+        case GFX3D_FACTOR_TEXTURE_ALPHA:
+            emit_source(a, c, v, GFX3D_SOURCE_TEXTURE, x);
+            x64_pshufd(a, x, x, 0xff);
+            break;
+        case GFX3D_FACTOR_TEXTURE:
+            emit_source(a, c, v, GFX3D_SOURCE_TEXTURE, x);
+            break;
+        case GFX3D_FACTOR_LOD_FRACTION:
+            if (v->fraction == V_NONE) {
+                x64_pop_rr(a, X64_PXOR, x, x);
+                break;
+            }
+            x64_movd_load(a, x, frame(v->fraction));
+            x64_pshufd(a, x, x, 0);
             break;
         case GFX3D_FACTOR_FOG:
             x64_movd_load(a, x, frame(V_FOG));
             x64_pshufd(a, x, x, 0);
             break;
-        default: /* untextured, stage 0's output and the LOD fraction are 0 */
+        default:
             x64_pop_rr(a, X64_PXOR, x, x);
             break;
     }
+}
+
+/* The unit is a stage whose factors flip at some levels. */
+static int
+flips(const gfx3d_unit_t *u, const x64jit_unit_values_t *v)
+{
+    return (v->level != V_NONE) && (u->flip != GFX3D_FLIP_NEVER);
+}
+
+/* FLIP = 255 in each dword lane where the stage's factors flip at the level it sampled, as flipped() in
+   gfx3d_combine.c, else 0. Uses ecx and xmm4. */
+static void
+emit_flip(x64_t *a, gfx3d_flip_t flip, int32_t level)
+{
+    x64_load(a, 32, X64_RCX, frame(level));
+    x64_alu_ri(a, X64_AND, 0, X64_RCX, 1);
+    if (flip == GFX3D_FLIP_EVEN)
+        x64_alu_ri(a, X64_XOR, 0, X64_RCX, 1);
+    x64_imul_rri(a, 0, X64_RCX, X64_RCX, 0xff);
+    x64_movd_to_xmm(a, 0, 4, X64_RCX);
+    x64_pshufd(a, 4, 4, 0);
+    x64_movups_store(a, frame(FLIP), 4);
 }
 
 /* ecx's channels of the part (mask 0xffffff for colour, 0xff000000 for alpha) = combine(), as gfx3d_combine.c
@@ -156,11 +227,10 @@ emit_combine(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x
         x64_pop_rr(a, X64_PSUBD, 4, 5);
 
     emit_factor(a, c, u, v, k->factor, 6);
-    if (k->one_minus) {
-        x64_movaps(a, 7, X_D255);
-        x64_pop_rr(a, X64_PSUBD, 7, 6);
-        x64_movaps(a, 6, 7);
-    }
+    if (flips(u, v))
+        x64_pop_rm(a, X64_PXOR, 6, frame(FLIP));
+    if (k->one_minus)
+        x64_pop_rr(a, X64_PXOR, 6, X_D255);
 
     if (c->product == GFX3D_PRODUCT_SHIFT) {
         x64_pop_rm(a, X64_PADDD, 6, frame(C_ONE));
@@ -189,11 +259,13 @@ emit_combine(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x
         x64_alu_ri(a, X64_XOR, 0, X64_RCX, -1);
 }
 
-/* eax = the unit's output, as unit() with flip 0: its colour part's channels and its alpha part's alpha. Uses ecx,
-   edx, r11 and xmm4-xmm7. */
+/* eax = the unit's output, as unit(): its colour part's channels and its alpha part's alpha. Uses ecx, edx, r11 and
+   xmm4-xmm7. */
 void
 x64jit_unit(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x64jit_unit_values_t *v)
 {
+    if (flips(u, v))
+        emit_flip(a, u->flip, v->level);
     emit_combine(a, c, u, v, &u->rgb);
     if (!memcmp(&u->rgb, &u->alpha, sizeof(u->rgb))) {
         x64_mov_rr(a, 0, X64_RAX, X64_RCX);

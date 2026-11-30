@@ -628,22 +628,101 @@ random_combine(uint32_t *seed)
     return c;
 }
 
+/* A random unit: one that takes first as it is, weighs first by second, blends from second to first by a stage's
+   fraction of a level, as units of stages and colour units are used, or random parts; with a random flip. */
+static gfx3d_unit_t
+random_unit(uint32_t *seed, gfx3d_source_t first, gfx3d_source_t second)
+{
+    gfx3d_unit_t u;
+
+    memset(&u, 0, sizeof(u));
+    u.rgb.other     = first;
+    u.rgb.one_minus = 1;
+    switch (next_random(seed) % 4) {
+        case 0:
+            break;
+        case 1:
+            u.rgb.local     = second;
+            u.rgb.factor    = GFX3D_FACTOR_LOCAL;
+            u.rgb.one_minus = 0;
+            break;
+        case 2:
+            u.rgb.local     = second;
+            u.rgb.sub_local = 1;
+            u.rgb.factor    = GFX3D_FACTOR_LOD_FRACTION;
+            u.rgb.one_minus = 0;
+            u.rgb.add       = GFX3D_ADD_LOCAL;
+            break;
+        default:
+            u.rgb = random_combine(seed);
+            break;
+    }
+    u.alpha = (next_random(seed) & 1) ? u.rgb : random_combine(seed);
+    u.flip  = (gfx3d_flip_t) (next_random(seed) % 3);
+    return u;
+}
+
+/* A random texture of up to 32x32 texels from offset, its levels one after another, with every format, wrap,
+   filter, mipmap filter and parity, a fixed or a biased level of detail, colour keys, palette indices and bilinear
+   weights; the offset past it. */
+static uint32_t
+random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint32_t *palette)
+{
+    gfx3d_texture_reset(tex);
+    tex->format      = (gfx3d_format_t) (next_random(seed) % 16);
+    tex->log2_width  = next_random(seed) % 6;
+    tex->log2_height = next_random(seed) % 6;
+    tex->levels      = 1 + next_random(seed) % 6;
+    for (unsigned int l = 0; l < tex->levels; l++) {
+        const uint32_t     w   = 1u << ((tex->log2_width > l) ? (tex->log2_width - l) : 0);
+        const uint32_t     h   = 1u << ((tex->log2_height > l) ? (tex->log2_height - l) : 0);
+        const unsigned int bpp = gfx3d_bytes_per_pixel(tex->format);
+
+        tex->level_offset[l] = offset;
+        offset += bpp ? (w * h * bpp) : ((w * h + 1) / 2);
+    }
+    tex->palette       = palette;
+    tex->index_shift   = (uint8_t) (next_random(seed) % 4);
+    tex->index_mask    = (uint8_t) ((next_random(seed) & 1) ? 0xff : next_random(seed));
+    tex->index_base    = (uint8_t) ((next_random(seed) & 1) ? 0 : next_random(seed));
+    tex->wrap_s        = (gfx3d_wrap_t) (next_random(seed) % 3);
+    tex->wrap_t        = (gfx3d_wrap_t) (next_random(seed) % 3);
+    tex->clamp_width   = (next_random(seed) % 4) ? 0 : (1 + next_random(seed) % 40);
+    tex->clamp_height  = (next_random(seed) % 4) ? 0 : (1 + next_random(seed) % 40);
+    tex->mag_filter    = (next_random(seed) % 16) ? (gfx3d_filter_t) (next_random(seed) & 1) : GFX3D_FILTER_DISCARD;
+    tex->min_filter    = (next_random(seed) % 16) ? (gfx3d_filter_t) (next_random(seed) & 1) : GFX3D_FILTER_DISCARD;
+    tex->mip_filter    = (gfx3d_mip_filter_t) (next_random(seed) % 4);
+    tex->level_parity  = (gfx3d_parity_t) (next_random(seed) % 3);
+    tex->fixed_lod     = (next_random(seed) % 4) == 0;
+    tex->lod           = (float) (next_random(seed) % 70) / 10.0f - 1.0f;
+    tex->lod_bias      = (next_random(seed) & 1) ? 0.0f : ((float) (next_random(seed) % 40) / 10.0f - 2.0f);
+    tex->weight_bits   = (next_random(seed) & 1) ? 0 : (1 + next_random(seed) % 8);
+    tex->signed_chroma = next_random(seed) & 1;
+    tex->key_func      = (next_random(seed) % 4) ? GFX3D_CMP_NEVER : (gfx3d_compare_t) (next_random(seed) % 8);
+    tex->key           = next_random(seed) * 2654435761u;
+    tex->key_mask      = (next_random(seed) & 1) ? 0xffffffff : (next_random(seed) * 40503u);
+    return offset;
+}
+
 /* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
-   untextured states and triangles, with colours and depths out of range, NaN, partial write masks, rows that leave
-   video memory and depth in the colour's bytes, through specular, alpha test, every blend factor, every destination
-   alpha, dither, rounding, fog and random combiners. */
+   states and triangles, with colours, depths and texture coordinates out of range, NaN, partial write masks, rows
+   that leave video memory, depth in the colour's bytes and texels under the pixels drawn, through up to two random
+   texture stages, specular, alpha test, every blend factor, every destination alpha, dither, rounding, fog and
+   random combiners. */
 static void
 test_jit_host_matches_interpreter(void)
 {
     static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
                                               GFX3D_FMT_ARGB4444, GFX3D_FMT_XRGB8888, GFX3D_FMT_ARGB8888 };
-    static uint8_t              jvram[64 * 64 * 4 * 2];
-    static uint8_t              start[sizeof(jvram)];
-    static uint8_t              expected[sizeof(jvram)];
-    const gfx3d_memory_t        jmem     = { jvram, sizeof(jvram) };
-    gfx3d_jit_t                *jit      = gfx3d_jit_create(gfx3d_jit_host_compile);
-    uint32_t                    seed     = 99;
-    int                         compiled = 0;
+    enum { BUFFER = 64 * 64 * 4 }; /* the bytes of a buffer: colour, depth, then textures */
+    static uint8_t       jvram[BUFFER * 3];
+    static uint8_t       start[sizeof(jvram)];
+    static uint8_t       expected[sizeof(jvram)];
+    static uint32_t      palette[256];
+    const gfx3d_memory_t jmem     = { jvram, sizeof(jvram) };
+    gfx3d_jit_t         *jit      = gfx3d_jit_create(gfx3d_jit_host_compile);
+    uint32_t             seed     = 99;
+    int                  compiled = 0;
 
     if (!gfx3d_jit_host_compile)
         return; /* no compiler on this host */
@@ -652,7 +731,9 @@ test_jit_host_matches_interpreter(void)
         return;
     for (size_t i = 0; i < sizeof(start); i++)
         start[i] = (uint8_t) (i * 2654435761u >> 13);
-    for (int iter = 0; iter < 400; iter++) {
+    for (int i = 0; i < 256; i++)
+        palette[i] = next_random(&seed) * 2654435761u;
+    for (int iter = 0; iter < 3000; iter++) {
         gfx3d_state_t    st;
         gfx3d_vertex_t   v[3];
         gfx3d_compiled_t code;
@@ -674,7 +755,7 @@ test_jit_host_matches_interpreter(void)
         st.depth_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
         st.depth_bits          = (next_random(&seed) % 3 == 0) ? 16 : ((next_random(&seed) & 1) ? 24 : 32);
         st.depth_buffer.pitch  = 64 * 4;
-        st.depth_buffer.offset = (next_random(&seed) % 16 == 0) ? st.color_buffer.offset : (sizeof(jvram) / 2);
+        st.depth_buffer.offset = (next_random(&seed) % 16 == 0) ? st.color_buffer.offset : BUFFER;
         st.specular            = next_random(&seed) & 1;
         st.alpha_test          = next_random(&seed) & 1;
         st.alpha_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
@@ -688,15 +769,24 @@ test_jit_host_matches_interpreter(void)
         st.round               = next_random(&seed) & 1;
         st.fog                 = next_random(&seed) & 1;
         st.fog_color           = next_random(&seed);
-        st.combine             = next_random(&seed) & 1;
+        st.textures            = next_random(&seed) % 3;
+        st.perspective         = next_random(&seed) & 1;
+        st.texture_function    = (gfx3d_tex_func_t) (next_random(&seed) % 6);
+        st.texel_alpha_mask    = (gfx3d_texel_alpha_mask_t) ((next_random(&seed) & 1) ? 0 : (next_random(&seed) % 4));
+        st.diffuse_texel       = (next_random(&seed) % 4) == 0;
+        for (unsigned int i = 0, at = 2 * BUFFER; i < st.textures; i++)
+            at = random_texture(&seed, &st.texture[i], at, palette);
+        st.combine = next_random(&seed) & 1;
         if (st.combine) {
-            st.combiner.product     = (gfx3d_product_t) (next_random(&seed) & 1);
-            st.combiner.color.rgb   = random_combine(&seed);
-            st.combiner.color.alpha = (next_random(&seed) & 1) ? st.combiner.color.rgb : random_combine(&seed);
-            st.combiner.fog.rgb     = random_combine(&seed);
-            st.combiner.fog.alpha   = random_combine(&seed);
-            st.combiner.color0      = next_random(&seed) * 2654435761u;
-            st.combiner.color1      = next_random(&seed) * 40503u;
+            for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+                st.combiner.stage[i] = random_unit(&seed, GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE);
+            st.combiner.product   = (gfx3d_product_t) (next_random(&seed) & 1);
+            st.combiner.color     = random_unit(&seed, (next_random(&seed) & 1) ? GFX3D_SOURCE_TEXTURE : GFX3D_SOURCE_ITERATED,
+                                                GFX3D_SOURCE_ITERATED);
+            st.combiner.fog.rgb   = random_combine(&seed);
+            st.combiner.fog.alpha = random_combine(&seed);
+            st.combiner.color0    = next_random(&seed) * 2654435761u;
+            st.combiner.color1    = next_random(&seed) * 40503u;
         }
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
@@ -712,6 +802,13 @@ test_jit_host_matches_interpreter(void)
             v[k].attr.sg  = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
             v[k].attr.sb  = (float) (next_random(&seed) % 320) - 30.0f;
             v[k].attr.fog = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 1400) / 1000.0f - 0.2f);
+            for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
+                gfx3d_coord_t *c = &v[k].attr.tex[i];
+
+                c->s = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 6000) / 1000.0f - 2.0f);
+                c->t = (float) (next_random(&seed) % 6000) / 1000.0f - 2.0f;
+                c->w = (next_random(&seed) % 32 == 0) ? 0.0f : ((float) (next_random(&seed) % 2000) / 1000.0f + 0.05f);
+            }
         }
         memcpy(jvram, start, sizeof(jvram));
         gfx3d_draw_triangle(&jmem, &st, &v[0], &v[1], &v[2], 0.5f);
@@ -728,10 +825,12 @@ test_jit_host_matches_interpreter(void)
         if (memcmp(jvram, expected, sizeof(jvram))) {
             fprintf(stderr,
                     "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u specular %d "
-                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d fog %d combine %d/%d\n",
+                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d fog %d combine %d/%d "
+                    "textures %u perspective %d function %d mask %d diffuse texel %d\n",
                     iter, st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits,
                     st.specular, st.alpha_test, st.alpha_func, st.alpha_test_input, st.blend, st.blend_src,
-                    st.blend_dst, st.dest_alpha, st.dither, st.round, st.fog, st.combine, st.combiner.product);
+                    st.blend_dst, st.dest_alpha, st.dither, st.round, st.fog, st.combine, st.combiner.product,
+                    st.textures, st.perspective, st.texture_function, st.texel_alpha_mask, st.diffuse_texel);
             failures++;
             break;
         }

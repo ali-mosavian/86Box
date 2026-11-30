@@ -22,6 +22,7 @@
  */
 #ifndef VIDEO_GFX3D_JIT_X86_64_H
 #define VIDEO_GFX3D_JIT_X86_64_H
+#include <stddef.h>
 #include <stdint.h>
 #include "gfx3d_internal.h"
 #include "jit/gfx3d_x86_64.h"
@@ -32,7 +33,7 @@
 #    define WIN64_ABI 0
 #endif
 
-/* the call's arguments, kept in the frame for the interpreter fallback */
+/* the call's arguments, kept in the frame for the calls the span makes */
 enum {
     ARG_MEM,
     ARG_STATE,
@@ -47,7 +48,7 @@ enum {
 
 /* The frame, from rsp up; every block 16-byte aligned. */
 #define PUSHED    (WIN64_ABI ? 8 : 6)
-#define OUTGOING  (WIN64_ABI ? 64 : 16) /* the fallback call's stack arguments, and Win64's shadow space */
+#define OUTGOING  (WIN64_ABI ? 64 : 16) /* the stack arguments of a call, the fallback's the most, and Win64's shadow space */
 #define SLOT(i)   (OUTGOING + 8 * (i))
 #define START     (SLOT(ARG_COUNT)) /* start's attributes, 4 vectors */
 #define STEP      (START + 64)      /* dx's attributes, 4 vectors */
@@ -63,15 +64,31 @@ enum {
 #define V_FOG     (V_DEPTH + 4)     /* the fog, 0 to 255 */
 #define V_SPEC    (V_FOG + 4)       /* a flat colour's specular adds */
 #define V_FOGC    (V_SPEC + 4)      /* the fog colour */
-#define XMM_SAVE  (V_ITER + 32)     /* Win64: xmm6-xmm15 */
+#define V_FLAT    (V_FOGC + 4)      /* a flat colour */
+#define V_Z       (V_FLAT + 4)      /* the depth to write, across the stage calls */
+#define V_STAGE   (V_Z + 4)         /* each texture stage's output, a dword each */
+#define ATTR      (V_ITER + 48)     /* the pixel's attributes as gfx3d_attr_t, for the stage calls */
+#define INPUTS    (ATTR + 64)       /* the pixel's gfx3d_inputs_t, for the stage calls */
+#define FLIP      (INPUTS + 48)     /* where a stage's factors flip, see x64jit_unit */
+#define XMM_SAVE  (FLIP + 16)       /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
-/* 16-byte aligned at the fallback call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
+/* 16-byte aligned at a call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
+
+/* what the stage calls write into INPUTS, of stage i */
+#define IN_ITERATED    (INPUTS + (int32_t) offsetof(gfx3d_inputs_t, iterated))
+#define IN_TEXEL(i)    (INPUTS + (int32_t) offsetof(gfx3d_inputs_t, texel) + 4 * (i))
+#define IN_LEVEL(i)    (INPUTS + (int32_t) offsetof(gfx3d_inputs_t, level) + 4 * (i))
+#define IN_FRACTION(i) (INPUTS + (int32_t) offsetof(gfx3d_inputs_t, fraction) + 4 * (i))
+
+/* a value of a unit that is 0 */
+#define V_NONE (-1)
 
 /* registers named for what they hold */
 #define X_P0    0
 #define X_P1    1
 #define X_P2    2
+#define X_P3    3
 #define X_ZERO  8
 #define X_T2    9
 #define X_F255  10
@@ -114,9 +131,15 @@ extern void     x64jit_add_steps(x64_t *a);
 extern void     x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);
 
 /* gfx3d_jit_x86_64_combine.c: the units of the combiner, as gfx3d_combine.c */
-/* What a unit's sources hold beyond the pixel's values, by the unit it is */
+/* Where the values a unit reads beyond the pixel's lie, by the unit it is: frame offsets, V_NONE for a value that
+   is 0 in it */
 typedef struct x64jit_unit_values_t {
-    int color; /* COLOR is the lit colour unit's output in V_COLOR (the fog unit); else 0 */
+    int32_t texel;    /* a stage's texel */
+    int32_t fraction; /* a stage's fraction of a level, a dword */
+    int32_t level;    /* a stage's level, a dword, where its factors may flip; V_NONE in the colour and fog units */
+    int32_t next;     /* the output of the stage after it */
+    int32_t texture;  /* stage 0's output */
+    int32_t color;    /* the lit colour unit's output */
 } x64jit_unit_values_t;
 
 extern int  x64jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
