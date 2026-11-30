@@ -516,6 +516,10 @@ emit_tap(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         a64_mov_imm(a, 5, mask);
         a64_and(a, 0, 0, 0, 5);
     }
+    if ((decode != GFX3D_JIT_DECODE_TABLE) && tex->opaque) {
+        a64_mov_imm(a, 5, 0xff000000u);
+        a64_orr(a, 0, 0, 0, 5);
+    }
     if (tex->key_func != GFX3D_CMP_NEVER)
         emit_key(a, tex);
     if (!borders)

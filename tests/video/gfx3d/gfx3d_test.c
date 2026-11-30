@@ -1132,7 +1132,7 @@ test_jit_tiled_levels_inline(void)
 /* The host's compiler samples every texture format as the interpreter does: nearest and bilinear, with 8-bit or
    4-bit weights, under every wrap; from the memory drawn to, or from a texture's own memory that ends at the
    texture's last byte or within its last texel; with zero extension and a key on the index or the colour, without
-   a palette; and from a level stored in tiles. */
+   a palette; from a level stored in tiles; and every texel made opaque. */
 static void
 test_jit_texture_formats(void)
 {
@@ -1152,10 +1152,10 @@ test_jit_texture_formats(void)
         v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
         v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
     }
-    for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_AYUV8888; format++)
+    for (int format = GFX3D_FMT_RGB332; format <= GFX3D_FMT_AI88; format++)
         for (int filter = 0; filter < 3; filter++)
             for (int wrap = GFX3D_WRAP_REPEAT; wrap <= GFX3D_WRAP_BORDER; wrap++)
-                for (int variant = 0; variant < 5; variant++) {
+                for (int variant = 0; variant < 6; variant++) {
                     gfx3d_state_t    st;
                     gfx3d_texture_t *tex = &st.texture[0];
                     gfx3d_memory_t   own = { compiled_texels, 0 };
@@ -1190,6 +1190,7 @@ test_jit_texture_formats(void)
                         tex->log2_tile_width  = 2;
                         tex->log2_tile_height = 1;
                     }
+                    tex->opaque = variant == 5;
                     if (compiled_draw_matches(jit, &st, v) != 1) {
                         fprintf(stderr, "compiled texture differs: format %d filter %d wrap %d variant %d\n", format,
                                 filter, wrap, variant);
@@ -1884,6 +1885,47 @@ test_clip_rects(void)
 
 /* A level stored in tiles reads each texel where the tiles put it, across tile columns and bands of rows, and the
    level after it in rows; a 4-bit level by its bytes. */
+/* Intensity in all four channels, alpha and intensity in 8 bits each, every texel made opaque but the border, and a
+   4:2:2 texel taking its own pair's chroma. */
+static void
+test_texture_formats_more(void)
+{
+    gfx3d_texture_t tex;
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_I8;
+    vram[5]    = 0x6c;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, NULL) == 0x6c6c6c6c);
+    tex.opaque = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, NULL) == 0xff6c6c6c);
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_AI88;
+    gfx3d_store_le(vram + 10, 2, 0x3c9a);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, NULL) == 0x3c9a9a9a);
+    tex.opaque = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, NULL) == 0xff9a9a9a);
+    /* the border keeps its own alpha */
+    tex.wrap_s       = GFX3D_WRAP_BORDER;
+    tex.border_color = 0x40102030;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 9, 1, NULL) == 0x40102030);
+
+    /* 4:2:2, bytes Y0 U Y1 V: texel 1 of the first pair with its own chroma decodes as it does when the next pair has
+       the same chroma, whatever the next pair holds; averaged, it changes with the next pair */
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_YUYV;
+    gfx3d_store_le(vram + 0, 4, 0x80408060); /* Y0 60, U 80, Y1 40, V 80 */
+    gfx3d_store_le(vram + 4, 4, 0x80608060); /* the same chroma */
+    {
+        const uint32_t same = gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL);
+
+        gfx3d_store_le(vram + 4, 4, 0xf0601060); /* U 10, V f0 */
+        CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) != same);
+        tex.pair_chroma = 1;
+        CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == same);
+    }
+}
+
 static void
 test_texture_tiled_levels(void)
 {
@@ -2250,6 +2292,7 @@ main(void)
     test_combine_operands();
     test_far_texture_coordinates();
     test_texture_border();
+    test_texture_formats_more();
     test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();

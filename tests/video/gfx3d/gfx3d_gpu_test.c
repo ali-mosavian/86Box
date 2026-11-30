@@ -714,6 +714,17 @@ main(int argc, char **argv)
             st.blend_op  = (gfx3d_blend_op_t) op;
             check(gpu, names[op], &st, NULL, 2);
         }
+
+        /* alpha and intensity, opaque in every other draw */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_AI88, 5, 1, TEXELS);
+        st.blend                = 1;
+        st.blend_src            = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst            = GFX3D_BLEND_INV_SRC_ALPHA;
+        other                   = st;
+        other.texture[0].opaque = 1;
+        check(gpu, "texture opaque alpha and intensity", &st, &other, 2);
     }
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);

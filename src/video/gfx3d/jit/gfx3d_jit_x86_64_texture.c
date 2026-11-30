@@ -556,6 +556,8 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     }
     if ((decode != GFX3D_JIT_DECODE_TABLE) && (mask != 0xffffffff))
         x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) mask);
+    if ((decode != GFX3D_JIT_DECODE_TABLE) && tex->opaque)
+        x64_alu_ri(a, X64_OR, 0, X64_RAX, (int32_t) 0xff000000u);
     if (tex->key_func != GFX3D_CMP_NEVER)
         emit_key(a, tex);
     if (!borders)

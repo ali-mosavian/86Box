@@ -42,10 +42,12 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_CI8,
     GFX3D_FMT_AI44, /* alpha in the high nibble, intensity in the low */
     GFX3D_FMT_A8,
-    GFX3D_FMT_Y8,      /* intensity */
-    GFX3D_FMT_YUYV,    /* 4:2:2, bytes Y0 U Y1 V; converts to RGB by ITU-R BT.601 */
-    GFX3D_FMT_UYVY,    /* 4:2:2, bytes U Y0 V Y1 */
-    GFX3D_FMT_AYUV8888 /* A Y U V from the top byte */
+    GFX3D_FMT_Y8,       /* intensity */
+    GFX3D_FMT_YUYV,     /* 4:2:2, bytes Y0 U Y1 V; converts to RGB by ITU-R BT.601 */
+    GFX3D_FMT_UYVY,     /* 4:2:2, bytes U Y0 V Y1 */
+    GFX3D_FMT_AYUV8888, /* A Y U V from the top byte */
+    GFX3D_FMT_I8,       /* intensity in all four channels */
+    GFX3D_FMT_AI88      /* alpha in the high byte, intensity in the low */
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -311,7 +313,9 @@ typedef struct gfx3d_texture_t {
        an axis */
     unsigned int       weight_bits;
     int                signed_chroma; /* YUV: U and V are two's complement */
+    int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */
+    int                opaque;        /* a texel read from memory has an alpha of FFh; the border keeps its own */
     /* a texel is discarded when key_func(value & key_mask, key & key_mask) holds; value is the palette index of
        CI4 and CI8 texels, else their RGB888 */
     gfx3d_compare_t       key_func;
