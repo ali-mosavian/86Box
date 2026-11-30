@@ -70,6 +70,21 @@ enum class Compare : uint8_t
     Always
 };
 
+enum class StencilOp : uint8_t
+{
+    Keep, Zero, Replace, Increment, Decrement, Invert, IncrementWrap, DecrementWrap
+};
+
+struct Stencil
+{
+    bool      enabled = false;
+    Compare   func = Compare::Always;
+    uint8_t   ref = 0;
+    uint8_t   read_mask = 0xff;
+    uint8_t   write_mask = 0xff;
+    StencilOp fail = StencilOp::Keep, depth_fail = StencilOp::Keep, pass = StencilOp::Keep;
+};
+
 enum class BlendFactor : uint8_t
 {
     Zero,
@@ -186,6 +201,7 @@ struct State
     uint32_t     depth_pitch  = 0;  /* bytes */
     unsigned int depth_bits   = 16; /* 16, 24 (in 32-bit words) or 32 */
     unsigned int depth_shift  = 0;  /* low bits occupied by other data */
+    Stencil      stencil;     /* stencil in the low byte of a packed depth word */
 
     /* colour */
     bool            gouraud          = true; /* false: the span start colour is used for every pixel */

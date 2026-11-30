@@ -47,7 +47,8 @@ STAGES = {
     '"K': "PFIFO selects the software engine when trapping a method on the bound subchannel",
     '"M': "PFIFO reports the trapped engine and replays a replaced CACHE1 entry",
     '"1': "CACHE1 preserves a full queue when the driver rewinds GET",
-    '"W': "Celsius compares depth and preserves the low stencil byte in Z24S8",
+    '"2': "Celsius applies stencil operations for each test outcome",
+    '"Q': "Celsius compares depth and preserves the low stencil byte in Z24S8",
     '"J': "PVIDEO retires the previous slot and reports the displayed slot's interrupt",
     '"L': "NV10 binds a class 62 render target to a class 5C line",
     '"I': "NV10 class 65 binds a notifier and uploads packed RGB565 pixels",
@@ -263,6 +264,7 @@ def main():
     probes.add_argument("--celsius-timing", action="store_true", help="Observe PGRAPH busy and idle around one Celsius triangle")
     probes.add_argument("--celsius-depth16", action="store_true", help="Use Z16 storage with an NV10 RGB565 target")
     probes.add_argument("--celsius-depth24", action="store_true", help="Check packed Celsius Z24S8 depth reads and writes")
+    probes.add_argument("--celsius-stencil", action="store_true", help="Draw through the Celsius stencil and depth tests")
     probes.add_argument("--celsius-depth-disabled", action="store_true", help="Ignore zeta pitch and write mask when depth testing is disabled")
     probes.add_argument("--celsius-passthrough-depth", action="store_true", help="Use the normalized Z of NV10 pretransformed vertices")
     probes.add_argument("--celsius-eye-position", action="store_true", help="Program the NV10 lighting eye position")
@@ -400,7 +402,7 @@ def main():
         args.celsius_array, args.celsius_array_limit, args.celsius_paged_array,
         args.celsius_combiner, args.celsius_xrgb1555_texture, args.celsius_dma_texture,
         args.celsius_inline, args.celsius_inline_dma, args.celsius_deferred_flip,
-        args.celsius_depth16, args.celsius_depth24, args.celsius_clip,
+        args.celsius_depth16, args.celsius_depth24, args.celsius_stencil, args.celsius_clip,
         args.celsius_xrgb_target, args.celsius_eye_clip, args.celsius_line_strip, args.celsius_passthrough_depth,
         args.celsius_tiled, args.celsius_depth_disabled, args.celsius_pipe_array, args.celsius_timing,
     ))
@@ -633,8 +635,10 @@ def main():
                     defines.append("-DTEST_CELSIUS_DEFERRED_FLIP=1")
                 if args.celsius_depth16:
                     defines.append("-DTEST_CELSIUS_DEPTH16=1")
-                if args.celsius_depth24:
+                if args.celsius_depth24 or args.celsius_stencil:
                     defines.extend(("-DTEST_CELSIUS_XRGB_TARGET=1", "-DTEST_CELSIUS_DEPTH24=1"))
+                if args.celsius_stencil:
+                    defines.append("-DTEST_CELSIUS_STENCIL=1")
                 if args.celsius_depth_disabled:
                     defines.append("-DTEST_CELSIUS_DEPTH_DISABLED=1")
                 if args.celsius_passthrough_depth or args.celsius_tiled:
@@ -1087,6 +1091,8 @@ fdd_02_type = none
             print("PASS: the far pretransformed triangle cannot overwrite a nearer triangle")
         elif args.celsius_timing:
             print("PASS: one Celsius triangle holds BUSY and completes its notifier at the programmed engine delay")
+        elif args.celsius_stencil:
+            print("PASS: Celsius writes distinct stencil operations for stencil failure, depth failure and depth pass")
         elif args.celsius_depth24:
             print("PASS: Celsius compares and writes the high 24 bits of Z24S8 while preserving stencil")
         elif args.celsius_depth16:

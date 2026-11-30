@@ -59,7 +59,7 @@ translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target, gfx3d_m
 bool
 translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_t (&texture_memory)[2])
 {
-    if (source.texture_combiner ||
+    if (source.stencil.enabled || source.texture_combiner ||
         (source.second_textured && (!source.textured || !source.register_combiner.enabled)) ||
         source.source_color != Gfx3D::SourceColor::Normal)
         return false;

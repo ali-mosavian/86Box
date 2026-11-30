@@ -1566,7 +1566,7 @@ void OpenGLRenderer::drawTriangle(const State& st, const Vertex& v0, const Verte
         DrawTriangle(mem_, st, v0, v1, v2, pixel_center);
         return;
     }
-    if(!batch_ || !sameState(st))
+    if(st.stencil.enabled || !batch_ || !sameState(st))
     {
         ContextScope scope(context_);
         if(!usable(scope))
@@ -1856,7 +1856,7 @@ OpenGLRenderer::Path OpenGLRenderer::begin(const State& st)
     if(clip.empty())
         return Path::Nothing;
     const unsigned int cbpp = BytesPerPixel(st.color_format);
-    if(clip.right > max_size_ || clip.bottom > max_size_ || cbpp == 0 || st.texture_combiner)
+    if(clip.right > max_size_ || clip.bottom > max_size_ || cbpp == 0 || st.texture_combiner || st.stencil.enabled)
         return Path::Cpu;
 
     /* a draw that reads what it writes, or writes colour and depth to the same bytes, only works pixel by pixel */
