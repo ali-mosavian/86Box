@@ -1043,6 +1043,45 @@ test_far_texture_coordinates(void)
     }
 }
 
+/* A plan takes the magnification filter and the base level at or below the base level of detail, the minification
+   filter above it, the nearest level or the one below, two levels and the fraction between for linear mipmaps,
+   the last level beyond the last, and the next level where a level's parity holds no texels. */
+static void
+test_texture_plan(void)
+{
+    gfx3d_texture_t      tex;
+    gfx3d_texture_plan_t plan;
+
+    small_texture(&tex, 0);
+    tex.log2_width = tex.log2_height = 3;
+    tex.levels                       = 4;
+    tex.mag_filter                   = GFX3D_FILTER_LINEAR;
+    tex.min_filter                   = GFX3D_FILTER_NEAREST;
+    tex.mip_filter                   = GFX3D_MIP_LINEAR;
+    gfx3d_texture_plan(&tex, -1.0f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_LINEAR) && (plan.levels == 1) && (plan.level[0] == 0));
+    gfx3d_texture_plan(&tex, 1.25f, &plan);
+    CHECK((plan.filter == GFX3D_FILTER_NEAREST) && (plan.levels == 2) && (plan.level[0] == 1) && (plan.level[1] == 2)
+          && (plan.fraction == 64));
+    gfx3d_texture_plan(&tex, 9.0f, &plan);
+    CHECK((plan.levels == 1) && (plan.level[0] == 3));
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_texture_plan(&tex, 1.6f, &plan);
+    CHECK((plan.levels == 1) && (plan.level[0] == 2));
+    tex.mip_filter = GFX3D_MIP_FLOOR;
+    gfx3d_texture_plan(&tex, 1.6f, &plan);
+    CHECK((plan.levels == 1) && (plan.level[0] == 1));
+    tex.level_parity = GFX3D_PARITY_ODD;
+    gfx3d_texture_plan(&tex, 0.2f, &plan);
+    CHECK((plan.levels == 1) && (plan.level[0] == 1));
+    tex.lod_bias   = 1.0f;
+    tex.fixed_lod  = 1;
+    tex.lod        = 1.5f;
+    tex.mip_filter = GFX3D_MIP_LINEAR;
+    gfx3d_texture_plan(&tex, -5.0f, &plan);
+    CHECK((plan.levels == 2) && (plan.level[0] == 3) && (plan.level[1] == 3) && (plan.fraction == 128));
+}
+
 /* Every texture of more than the buckets hold is found, entries keep the order of use, and one taken out is gone. */
 static void
 test_texcache_finds_and_orders(void)
@@ -1208,6 +1247,7 @@ main(void)
     test_fog_preset();
     test_combine_units();
     test_far_texture_coordinates();
+    test_texture_plan();
     test_texcache_finds_and_orders();
     test_texcache_changes();
     test_level_parity();

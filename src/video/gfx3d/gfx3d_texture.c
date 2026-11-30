@@ -361,35 +361,52 @@ gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigne
     return tap.argb;
 }
 
+void
+gfx3d_texture_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *plan)
+{
+    unsigned int level;
+
+    lod            = biased_lod(tex, lod);
+    plan->filter   = (lod > 0.0f) ? tex->min_filter : tex->mag_filter;
+    lod            = bounded_lod(tex, lod);
+    plan->levels   = 1;
+    plan->fraction = 0;
+    if (lod == 0.0f)
+        plan->level[0] = held_level(tex, 0);
+    else if ((tex->mip_filter == GFX3D_MIP_NEAREST) || (tex->mip_filter == GFX3D_MIP_FLOOR))
+        plan->level[0] = nearest_level(tex, lod);
+    else {
+        level          = (unsigned int) floorf(lod);
+        plan->level[0] = held_level(tex, level);
+        if (level < last_level(tex)) {
+            plan->level[1] = held_level(tex, level + 1);
+            plan->levels   = 2;
+            plan->fraction = (uint32_t) ((lod - (float) level) * 256.0f);
+        }
+    }
+    if (plan->levels == 1)
+        plan->level[1] = plan->level[0];
+}
+
 uint32_t
 gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod, int *keyed)
 {
-    gfx3d_filter_t filter;
-    unsigned int   level;
-    uint32_t       c0;
-    uint32_t       c1;
-    int            k0 = 0;
-    int            k1 = 0;
-    int            unused;
+    gfx3d_texture_plan_t plan;
+    uint32_t             c0;
+    uint32_t             c1;
+    int                  k0 = 0;
+    int                  k1 = 0;
+    int                  unused;
 
     if (!keyed)
         keyed = &unused;
-    lod    = biased_lod(tex, lod);
-    filter = (lod > 0.0f) ? tex->min_filter : tex->mag_filter;
-    lod    = bounded_lod(tex, lod);
-
-    if (lod == 0.0f)
-        return sample_level(mem, tex, held_level(tex, 0), s, t, filter, keyed);
-    if ((tex->mip_filter == GFX3D_MIP_NEAREST) || (tex->mip_filter == GFX3D_MIP_FLOOR))
-        return sample_level(mem, tex, nearest_level(tex, lod), s, t, filter, keyed);
-
-    level = (unsigned int) floorf(lod);
-    if (level == last_level(tex))
-        return sample_level(mem, tex, held_level(tex, level), s, t, filter, keyed);
-    c0     = sample_level(mem, tex, held_level(tex, level), s, t, filter, &k0);
-    c1     = sample_level(mem, tex, held_level(tex, level + 1), s, t, filter, &k1);
+    gfx3d_texture_plan(tex, lod, &plan);
+    if (plan.levels == 1)
+        return sample_level(mem, tex, plan.level[0], s, t, plan.filter, keyed);
+    c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
+    c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
     *keyed = k0 && k1;
-    return lerp_argb(c0, c1, (uint32_t) ((lod - (float) level) * 256.0f));
+    return lerp_argb(c0, c1, plan.fraction);
 }
 
 void
