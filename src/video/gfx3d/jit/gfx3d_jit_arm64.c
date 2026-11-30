@@ -410,8 +410,9 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     a64jit_constants(a);
     if (color_unit || st->fog) {
         emit_broadcast(a, C_ONE, 1);
-        emit_broadcast(a, C_BIAS, 127 + 512 * 255);
+        emit_broadcast(a, C_BIAS, 2 * (127 + 512 * 255) + 1);
         emit_broadcast(a, C_512, 512);
+        emit_broadcast(a, C_RCP, 0x3b008081); /* 1 / 510.0f */
         a64_mov_imm(a, 5, st->fog_color);
         a64_str(a, 32, 5, FRAME_AT(V_FOGC));
     }
