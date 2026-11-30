@@ -232,7 +232,9 @@ fault in `libnvidia-eglcore.so.570.211.01`. An isolated run of the 16 MB
 test at 640×480×16 with triple buffering and hardware T&L rendered
 the tunnel and saved a native result. It submitted draws through SDL3
 Vulkan and logged no PGRAPH rejection. The overall score is N/A for
-this single synthetic test.
+this single synthetic test. A second run with the upload alignment
+fix completed both the 16 MB and 32 MB tests and saved a native
+project. Vulkan validation reported no errors in that run.
 
 On the XP Pentium II fixture the full June 2010 redistributable logged an
 illegal instruction (`0xc000001d`) during XACT registration. A graphics-only
@@ -562,6 +564,18 @@ The release build completed both isolated Fill Rate tests at
 450 MHz Deschutes. Vulkan draws were recorded and the method log
 contains no PGRAPH rejections. 3DMark2000 reports N/A for the
 overall score because only the Fill Rate tests were selected.
+
+A later full run with title screens enabled records an enabled
+texture unit 1 with format zero and offset `01EF4000h`. The next
+class `96h` draw rejects the packed method `0E00h` with data
+`00000002h`. ForceWare saves the texture format at BAR0+
+`400E14h`. Both texture units' offsets, formats, control words,
+rectangles, filters, and palettes now share state between their
+methods and the PGRAPH texture bundle. The format register keeps
+only bit 1 of the method's DMA selector. The host combiner probe
+reads the register values programmed by the methods, overwrites
+the texture, restores it through MMIO, and checks the resulting
+magenta pixel on Vulkan and OpenGL.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
