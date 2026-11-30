@@ -18,11 +18,22 @@
  *          and interpolate a little differently from the Rage 128's own
  *          lanes.
  *
- *          Not covered yet, so drawn by the Rage 128's lanes: texturing,
- *          stencil, the polygon stipple, the auxiliary scissors, table
- *          fog, blend functions other than the clamped add, 32-bit Z
- *          (depth in [31:8]), and color or Z buffers staged from AGP
- *          memory.
+ *          Textures are sampled where the Rage 128 keeps them: in VRAM,
+ *          or in the texture staging arena for the levels the capture
+ *          staged (from AGP memory, or detiled). The texture stages'
+ *          combines become units of the pipeline's combiner, primary
+ *          stage first; the pipeline chains its stages from the last, so
+ *          with both stages on the primary is its stage 1.
+ *
+ *          Not covered yet, so drawn by the Rage 128's lanes: S3TC and the
+ *          24 bpp, 8:8 and RGB8 grey texel formats, combine functions
+ *          other than disable, copy, copy input, modulate and add and
+ *          operands other than plain colors, texture lighting, chroma
+ *          keys, cylindrical wrap, stages that disagree about
+ *          perspective, tiled textures that could not be staged,
+ *          stencil, the polygon stipple, table fog, blend functions
+ *          other than the clamped add, 32-bit Z (depth in [31:8]), and
+ *          color or Z buffers staged from AGP memory.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -58,9 +69,11 @@
 typedef struct rage128_gfx3d_t {
     gfx3d_renderer_t *renderer;
     gfx3d_memory_t    vram;
-    /* the covered state translated last, and what it became */
+    gfx3d_memory_t    arena; /* the texture staging arena, where it is at the draw */
+    /* the captured state translated last, and what it became */
     rage128_raster_state_t key;
     int                    key_valid;
+    int                    covered;
     gfx3d_state_t          state;
     /* color bytes drawn and not yet marked changed for the display */
     uint32_t dirty_lo;
@@ -138,28 +151,314 @@ buffer_of(uint32_t offset, uint32_t pitch, int tiled)
     return b;
 }
 
-/* Whether the pipeline does everything the state asks for. */
+/* The texel format of a texture datatype (CCE 3D supplement,
+   PRIM_TEX_CNTL_C; r3d_texel), with TEX_MAP_AEN clear taking an alpha
+   channel as opaque (r3d_stage_hdr_init); 0 for one the pipeline does
+   not decode as the Rage 128 does. */
 static int
-covers(const rage128_raster_state_t *rs)
+texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
+{
+    switch (h->dt) {
+        case 1: /* CI4: one index a byte, in its low nibble */
+            tex->format     = GFX3D_FMT_CI8;
+            tex->index_mask = 0x0f;
+            return 1;
+        case 2:
+            tex->format = GFX3D_FMT_CI8;
+            return 1;
+        case 3:
+            tex->format = h->aone ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_ARGB1555;
+            return 1;
+        case 4:
+            tex->format = GFX3D_FMT_RGB565;
+            return 1;
+        case 6:
+            tex->format = h->aone ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_ARGB8888;
+            return 1;
+        case 7:
+            tex->format = GFX3D_FMT_RGB332;
+            return 1;
+        case 8:
+            tex->format = GFX3D_FMT_Y8;
+            return 1;
+        case 11: /* VYUY: bytes Y0 U Y1 V */
+            tex->format = GFX3D_FMT_YUYV;
+            return 1;
+        case 12: /* YVYU: bytes U Y0 V Y1 */
+            tex->format = GFX3D_FMT_UYVY;
+            return 1;
+        case 14:
+            tex->format = GFX3D_FMT_AYUV8888;
+            return !h->aone;
+        case 15:
+            tex->format = GFX3D_FMT_ARGB4444;
+            return !h->aone;
+        default:
+            return 0;
+    }
+}
+
+/* Texture stage st (0 primary, 1 secondary) as the pipeline samples it;
+   0 when it cannot. The levels go from the largest, in offset slot top,
+   down to slot 0, which TEX_0_OFFSET names (R3D_TOPSLOT); each sits in
+   VRAM or, staged, in the arena, and all in the same one. rs is the
+   lane's own copy of the capture, so the palette stays where it points. */
+static int
+texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t *rs, int st, gfx3d_texture_t *tex)
+{
+    static const gfx3d_wrap_t wrap_of[4] = { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_BORDER };
+    const r3d_stage_hdr_t    *h          = &rs->d.sh[st];
+    const uint32_t           *offset     = st ? rs->t3d.sec_tex_offset : rs->t3d.prim_tex_offset;
+    const uint32_t           *staged     = st ? rs->sec_stage_off : rs->prim_stage_off;
+    const int                 mipmapped  = !h->mipdis && (h->minb >= 2);
+    const int                 in_arena   = staged[h->top] != R128_TEX_STAGE_NONE;
+
+    gfx3d_texture_reset(tex);
+    if (!texel_format_of(h, tex))
+        return 0;
+    tex->log2_width  = h->tsp & 0xf; /* TEX_PITCH, the largest map's width (r3d_level_dims) */
+    tex->log2_height = (h->tsp >> 8) & 0xf;
+    tex->levels      = mipmapped ? (unsigned int) h->top + 1 : 1;
+    for (unsigned int i = 0; i < tex->levels; i++) {
+        const int slot = h->top - (int) i;
+
+        if ((staged[slot] != R128_TEX_STAGE_NONE) != in_arena)
+            return 0;
+        tex->level_offset[i] = in_arena ? staged[slot] : (offset[slot] & dev->vram_mask);
+    }
+    tex->memory       = in_arena ? &g->arena : NULL;
+    tex->palette      = rs->t3d.tex_palette;
+    tex->zero_extend  = 1; /* channels widen by a plain shift (r3d_argb1555_to_argb) */
+    tex->wrap_s       = wrap_of[h->clamp_s & 3];
+    tex->wrap_t       = wrap_of[h->clamp_t & 3];
+    tex->border_color = h->border;
+    /* PRIM_MIN_BLEND_FCN: 0 and 1 the largest map, 2 and 3 the nearest
+       map, 4 and 5 the two nearest blended, odd codes bilinear (SDK:
+       Table 6-4, p. 6-40 / PDF 152; r3d_tex_sample) */
+    tex->min_filter = (h->minb & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    tex->mag_filter = h->mag ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    tex->mip_filter = !mipmapped ? GFX3D_MIP_NONE : ((h->minb >= 4) ? GFX3D_MIP_LINEAR : GFX3D_MIP_NEAREST);
+    tex->lod_bias   = rs->d.lod_bias;
+    return 1;
+}
+
+static gfx3d_combine_t
+combine_pass(gfx3d_source_t s)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.other     = s;
+    c.one_minus = 1; /* by 255 */
+    return c;
+}
+
+static gfx3d_combine_t
+combine_modulate(gfx3d_source_t a, gfx3d_source_t b)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.other  = a;
+    c.local  = b;
+    c.factor = GFX3D_FACTOR_LOCAL;
+    return c;
+}
+
+static gfx3d_combine_t
+combine_add(gfx3d_source_t a, gfx3d_source_t b)
+{
+    gfx3d_combine_t c = combine_pass(a);
+
+    c.local = b;
+    c.add   = GFX3D_ADD_LOCAL;
+    return c;
+}
+
+/* A color or alpha combine function of the Rage 128 on two operands, 0
+   for one outside disable (code 0, taken as the texel apart), copy,
+   copy input, modulate and add (r3d_tex_combine). */
+static int
+function_of(uint32_t code, gfx3d_source_t factor, gfx3d_source_t input, gfx3d_combine_t *c)
+{
+    switch (code) {
+        case 1:
+            *c = combine_pass(factor);
+            return 1;
+        case 2:
+            *c = combine_pass(input);
+            return 1;
+        case 3:
+            *c = combine_modulate(factor, input);
+            return 1;
+        case 6:
+            *c = combine_add(factor, input);
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* A texture stage's combine as a unit of the pipeline's combiner;
+   previous is the color the stage takes in (the iterated color, or the
+   primary stage's result), and first marks the primary stage. 0 for a
+   combine with an operand that is not a plain color: an inverse or an
+   alpha on every channel (r3d_tex_combine). */
+static int
+unit_of(const r3d_comb_desc_t *cd, gfx3d_source_t previous, int first, gfx3d_unit_t *u)
+{
+    gfx3d_source_t factor;
+    gfx3d_source_t input;
+
+    memset(u, 0, sizeof(*u));
+    if (cd->fmsb)
+        return 0;
+
+    /* COLOR_FACTOR and INPUT_FACTOR; undefined codes read as 4 */
+    switch (cd->cfac) {
+        case 0:
+            factor = GFX3D_SOURCE_COLOR0;
+            break;
+        case 1:
+        case 5:
+        case 6:
+        case 7:
+            return 0;
+        case 8:
+            factor = previous;
+            break;
+        default:
+            factor = GFX3D_SOURCE_TEXEL;
+            break;
+    }
+    switch (cd->ifac) {
+        case 2:
+            input = GFX3D_SOURCE_COLOR0;
+            break;
+        case 3:
+        case 5:
+        case 9:
+            return 0;
+        case 8:
+            input = previous;
+            break;
+        default:
+            input = GFX3D_SOURCE_ITERATED;
+            break;
+    }
+    if (cd->comb == 0)
+        u->rgb = combine_pass(GFX3D_SOURCE_TEXEL);
+    else if (!function_of(cd->comb, factor, input, &u->rgb))
+        return 0;
+
+    /* ALPHA_FACTOR, INPUT_FACTOR_ALPHA and COMB_FCN_ALPHA, whose
+       reserved codes read as modulate */
+    if (cd->afac == 7)
+        return 0;
+    input = (cd->ifaca == 1) ? GFX3D_SOURCE_COLOR0 : ((cd->ifaca == 2) ? GFX3D_SOURCE_ITERATED : previous);
+    switch (cd->comba) {
+        case 0:
+            u->alpha = combine_pass(first ? GFX3D_SOURCE_TEXEL : previous);
+            return 1;
+        case 4:
+        case 5:
+        case 7:
+        case 14:
+            return 0;
+        default:
+            return function_of(((cd->comba >= 8) && (cd->comba != 14)) ? 3 : cd->comba, GFX3D_SOURCE_TEXEL, input, &u->alpha);
+    }
+}
+
+/* The combiner of the texture stages on: the primary's unit, then the
+   secondary's on the primary's result, as pipeline stages p and s
+   (texture_order); then the color unit takes the result, and the fog
+   unit blends it to the fog color by the fog factor. */
+static int
+combiner_of(const rage128_raster_state_t *rs, int p, int s, gfx3d_combiner_t *c)
+{
+    const rage128_draw_state_t *ds = &rs->d;
+
+    memset(c, 0, sizeof(*c));
+    c->product = GFX3D_PRODUCT_ROUND;
+    c->color0  = rs->t3d.constant_color; /* CONSTANT_COLOR_C */
+    if (ds->tex_en && !unit_of(&ds->comb[0], GFX3D_SOURCE_ITERATED, 1, &c->stage[p]))
+        return 0;
+    if (ds->sec_en && !unit_of(&ds->comb[1], ds->tex_en ? GFX3D_SOURCE_NEXT_STAGE : GFX3D_SOURCE_ITERATED, 0, &c->stage[s]))
+        return 0;
+    c->color.rgb         = combine_pass(GFX3D_SOURCE_TEXTURE);
+    c->color.alpha       = combine_pass(GFX3D_SOURCE_TEXTURE);
+    c->fog.rgb           = combine_pass(GFX3D_SOURCE_COLOR);
+    c->fog.rgb.local     = GFX3D_SOURCE_FOG_COLOR;
+    c->fog.rgb.sub_local = 1;
+    c->fog.rgb.factor    = GFX3D_FACTOR_FOG;
+    c->fog.rgb.one_minus = 0;
+    c->fog.rgb.add       = GFX3D_ADD_LOCAL;
+    c->fog.alpha         = combine_pass(GFX3D_SOURCE_COLOR);
+    return 1;
+}
+
+/* The pipeline stages of the primary and the secondary texture stage:
+   with both on, the primary feeds the secondary, and the pipeline chains
+   its stages from the last, so the primary is stage 1. */
+static void
+texture_order(const rage128_draw_state_t *ds, int *p, int *s)
+{
+    *p = ds->sec_en ? 1 : 0;
+    *s = 0;
+}
+
+/* The auxiliary scissors, enabled rectangles only, as clip rectangles:
+   inclusive bounds, a mode bit for the subtractive ones (AUX_SC_CNTL;
+   rage128_aux_sc_pass). */
+static void
+clip_rects_of(const rage128_draw_state_t *ds, gfx3d_state_t *st)
+{
+    for (int i = 0; i < 3; i++) {
+        gfx3d_clip_rect_t *r;
+
+        if (!(ds->aux_cntl & (1u << (i * 2))))
+            continue;
+        r          = &st->clip_rect[st->clip_rects++];
+        r->left    = ds->aux_x0[i];
+        r->right   = ds->aux_x1[i] + 1;
+        r->top     = ds->aux_y0[i];
+        r->bottom  = ds->aux_y1[i] + 1;
+        r->exclude = (ds->aux_cntl >> (i * 2 + 1)) & 1;
+    }
+}
+
+/* Whether the pipeline does everything the state asks for that the
+   translation does not check itself. */
+static int
+supported(const rage128_raster_state_t *rs)
 {
     const rage128_draw_state_t *ds = &rs->d;
 
     return ds->draw_ok
-        && !ds->tex_en && !ds->sec_en                    /* texturing, and the lighting and keys it brings */
-        && !ds->sten_on                                  /* stencil */
-        && !ds->stip_en                                  /* the polygon stipple */
-        && !ds->aux_on                                   /* the auxiliary scissors */
-        && !(ds->fog_en && ds->fog_table_en)             /* table fog */
-        && !(ds->alpha_en && ds->bfcn)                   /* blending other than the clamped add */
-        && !(ds->z_en && ds->zshift)                     /* 32-bit Z, depth in [31:8] */
-        && !rs->c_staged && !(ds->z_en && rs->z_staged); /* surfaces in AGP memory */
+        && !ds->light_on                                               /* texture lighting */
+        && !ds->need_ck                                                /* chroma keys */
+        && !ds->tex_tiled                                              /* tiled levels sampled through the transform */
+        && !ds->sec_persp_diff                                         /* stages that disagree about perspective */
+        && !(ds->wrap_s0 || ds->wrap_t0 || ds->wrap_s1 || ds->wrap_t1) /* cylindrical wrap */
+        && !ds->sten_on                                                /* stencil */
+        && !ds->stip_en                                                /* the polygon stipple */
+        && !(ds->fog_en && ds->fog_table_en)                           /* table fog */
+        && !(ds->alpha_en && ds->bfcn)                                 /* blending other than the clamped add */
+        && !(ds->z_en && ds->zshift)                                   /* 32-bit Z, depth in [31:8] */
+        && !rs->c_staged && !(ds->z_en && rs->z_staged);               /* surfaces in AGP memory */
 }
 
-static void
-translate(const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t *st)
+/* The pipeline's state for a captured one; 0 when it does not cover it. */
+static int
+translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t *st)
 {
     const rage128_draw_state_t *ds = &rs->d;
+    int                         p;
+    int                         s;
 
+    if (!supported(rs))
+        return 0;
     gfx3d_state_reset(st);
     st->color_format     = color_format_of(ds->dst_dt);
     st->color_buffer     = buffer_of(rs->dst_offset & dev->vram_mask, rs->dst_pitch * (uint32_t) ds->bpp, ds->c_tiled);
@@ -168,6 +467,8 @@ translate(const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t 
     st->clip_top         = ds->sy0;
     st->clip_right       = ds->sx1 + 1;
     st->clip_bottom      = ds->sy1 + 1;
+    if (ds->aux_on)
+        clip_rects_of(ds, st);
 
     if (ds->z_en) {
         st->depth_test   = 1;
@@ -175,6 +476,17 @@ translate(const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t 
         st->depth_func   = compare_of[ds->zfn & 7];
         st->depth_buffer = buffer_of(rs->t3d.z_offset & dev->vram_mask, ds->zrowpx * (uint32_t) ds->zbpp, ds->z_tiled);
         st->depth_bits   = (ds->zbpp == 2) ? 16 : 24;
+    }
+
+    st->textures = (ds->tex_en != 0) + (ds->sec_en != 0);
+    if (st->textures) {
+        texture_order(ds, &p, &s);
+        if ((ds->tex_en && !texture_of(g, dev, rs, 0, &st->texture[p]))
+            || (ds->sec_en && !texture_of(g, dev, rs, 1, &st->texture[s]))
+            || !combiner_of(rs, p, s, &st->combiner))
+            return 0;
+        st->combine     = 1;
+        st->perspective = ds->do_persp;
     }
 
     st->specular = ds->spec_en;
@@ -190,19 +502,40 @@ translate(const rage128_t *dev, const rage128_raster_state_t *rs, gfx3d_state_t 
     if (ds->alpha_en)
         blend_of(ds, st);
     st->dither = ds->dither;
+    return 1;
 }
 
-/* The pipeline's state for a covered one. A packet's triangles share one
-   capture, so the translation runs once a packet at most. */
+/* The pipeline's state for a captured one, or NULL when it does not cover
+   it. A packet's triangles share one capture, so the translation runs
+   once a packet at most. */
 static const gfx3d_state_t *
 state_of(const rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t *rs)
 {
     if (!g->key_valid || memcmp(&g->key, rs, sizeof(*rs))) {
         g->key       = *rs;
         g->key_valid = 1;
-        translate(dev, rs, &g->state);
+        g->covered   = translate(g, dev, &g->key, &g->state);
     }
-    return &g->state;
+    return g->covered ? &g->state : NULL;
+}
+
+/* Texture stage st's coordinates of a vertex: the second set when
+   SEC_SRC_SEL_ST picks it, and the stage's W, rhw2 under SEC_SRC_SEL_W
+   (r3d_draw_state_derive). The pipeline multiplies by w what it divides
+   by w, so coordinates the Rage 128 takes as already multiplied by W
+   (SETUP_CNTL TEXTURE_ST_FORMAT set) are divided here. */
+static void
+coord_of(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int st, gfx3d_coord_t *c)
+{
+    const int second = st && ds->sec_sel && !ds->sec_first;
+
+    c->w = (st && ds->sel_w) ? v->rhw2 : v->rhw;
+    c->s = second ? v->s2 : v->s;
+    c->t = second ? v->t2 : v->t;
+    if (ds->do_persp && !ds->premult && (c->w != 0.0f)) {
+        c->s /= c->w;
+        c->t /= c->w;
+    }
 }
 
 /* A vertex with the color the shading gives it: CONSTANT_COLOR_C under
@@ -229,6 +562,16 @@ vertex_of(const rage128_raster_state_t *rs, const r3d_vtx_t *v, uint32_t diffuse
     out->attr.sg  = (float) ((v->spec >> 8) & 0xff);
     out->attr.sb  = (float) (v->spec & 0xff);
     out->attr.fog = (float) (v->spec >> 24) / 255.0f;
+    if (ds->tex_en || ds->sec_en) {
+        int p;
+        int s;
+
+        texture_order(ds, &p, &s);
+        if (ds->tex_en)
+            coord_of(ds, v, 0, &out->attr.tex[p]);
+        if (ds->sec_en)
+            coord_of(ds, v, 1, &out->attr.tex[s]);
+    }
 }
 
 /* Mark the color bytes drawn so far changed for the display. */
@@ -316,7 +659,9 @@ rage128_gfx3d_close(rage128_t *dev)
 int
 rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs)
 {
-    return dev->gfx3d && covers(rs);
+    rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
+
+    return g && state_of(dev, g, rs);
 }
 
 void
@@ -338,12 +683,16 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
             diffuse = vv[ds->flat_src]->diffuse;
         vertex_of(rs, vv[i], diffuse, &v[i]);
     }
+    /* the arena moves only after a flush, which synchronizes the lane */
+    g->arena.base = dev->tex_stage.arena;
+    g->arena.size = dev->tex_stage.cap;
     gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
     g->triangles++;
     add_drawn(g, st, v);
-    if (gfx3d_deferred(g->renderer))
-        atomic_store(&dev->cce_batch_pending, 1); /* the engine reads busy until it is synchronized */
-    else
+    /* The raster batch is empty (rage128_raster_submit_tri drew it
+       first), so the engine reads busy just while the lane holds draws. */
+    atomic_store(&dev->cce_batch_pending, gfx3d_deferred(g->renderer));
+    if (!gfx3d_deferred(g->renderer))
         mark_drawn(dev, g);
 }
 
