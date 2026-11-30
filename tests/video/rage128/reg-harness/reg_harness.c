@@ -35430,6 +35430,29 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
+    /* L10 -- the combine 3DMark draws with: modulate * 2 of texel (f8, 0, f8)
+       and the vertex color, saturating to (ff, 0, ff); its alpha the signed
+       add of the inverse texel alpha and the vertex alpha (COMB_FCN 4,
+       COMB_FCN_ALPHA 7, ALPHA_FACTOR 7), which lies half a step from a
+       whole value, so only the color is compared */
+    prep_surfaces(dev);
+    for (int i = 0; i < 64; i++)
+        *(uint16_t *) &dev->svga.vram[GL_TEX + i * 2] = (i == 9) ? 0xf81f : 0x07e0;
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (1u << 7));
+    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x041dd044u);
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+    tris = rage128_harness_gfx3d_triangles(dev);
+    gl_tri(dev, 0xc0ffffffu);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): a doubled modulate saturates", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX] & 0xffffff, 0xff00ffu);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the signed alpha add", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
+    wr(dev, RAGE128_TEX_CNTL_C, 0);
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
