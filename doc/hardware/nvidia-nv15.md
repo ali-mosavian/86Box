@@ -181,6 +181,7 @@ exercise three API interfaces through that installed runtime.
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, the Quake III `four` timedemo, NFS III Hometown gameplay, and **2,762 3DMarks** in 3DMark2000 1.1. The benchmark used 1024×768×16, 16-bit textures and depth, triple buffering, and Direct3D hardware T&L. It completed all 20 selected benchmark tests. |
 | Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. A logged normal boot loaded `NVMINI`, `NVCORE` and `NVDISP.DRV` and reached the desktop. DxDiag reports `4.14.10.7184` with all three acceleration flags enabled and reports success for DirectDraw and hardware Direct3D 7, 8 and 9. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. |
 | Windows 98 SE, ForceWare 71.84 | DirectX 7.0 (`4.07.00.0716`) | On a copy of the DX7.0 fixture, the first reboot after the stock installer stopped after NVMINI and NVCORE initialized. Booting Safe Mode once and then choosing the logged normal boot reached the 800×600×16 desktop. DxDiag reports `4.14.10.7184`, enabled DirectDraw, Direct3D and AGP, and successful DirectDraw, software Direct3D, and hardware Direct3D tests. The NFS III DX5 menu and 3DMark2000 startup failures also reproduce with this runtime. |
+| Windows 98 SE, ForceWare 71.84 | DirectX 8.1 (`4.08.01.0881`) | A Safe Mode boot followed by a logged normal boot reached 800×600×16. DxDiag reports `4.14.10.7184` and enabled DirectDraw, Direct3D, and AGP acceleration. The DirectDraw and hardware Direct3D 7 and 8 tests passed. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and the Corvette reached 42 KPH. |
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter and NFS III Hometown. NFS rendered the Corvette, terrain, HUD and rear-view mirror, and throttle took the car to 22 KPH. The menu showed intermittent bands. |
@@ -284,7 +285,11 @@ source. With the application's buffer passed to `SetSurfaceDesc`,
 45.23 returns `07E0h` and 71.84 returns `003Ch`, despite a successful
 `IDirect3DTexture2::Load` on both. The NV10 investigation traced its
 equivalent mismatch to the input pointer of the driver's CPU swizzle
-routine. Physical-card behavior for this upload remains unverified.
+routine. On ForceWare 71.84, a read-only DirectDraw lock returns the
+application's original pointer and the expected `07E0h` sample for
+both a static buffer and a page-aligned buffer. The subsequent
+`Load` still produces `003Ch`. Physical-card behavior for this
+upload remains unverified.
 
 On an ASUS P5A with a K6-2 500, DX7.0 and ForceWare 71.84,
 NFS III reaches Vulkan and returns to the desktop. The guest CPU
@@ -302,7 +307,9 @@ the 24-to-25-triangle boundary on NV15. Detonator 45.23 draws green
 pixels for both calls. ForceWare 71.84 draws the 24-triangle batch
 and returns success for the 25-triangle batch, whose sample stays
 red. The NV10 investigation found an absent SSE-gated workspace
-in the same ForceWare binary on Pentium II.
+in the same ForceWare binary on Pentium II. The same native probe
+draws green for both batches with 71.84 when the device requests
+hardware vertex processing.
 [VEG Modern Patch](https://veg.by/en/projects/nfs3/)
 
 A diagnostic copy of the DX8 renderer that requests hardware vertex
@@ -313,7 +320,13 @@ and the PGRAPH surface format was `77h`. Celsius now accepts that
 legacy XRGB8888 path through the existing IFC raster operation.
 The `--xp-2d-formats` probe programs that class, verifies the RGB
 result of ROP `88h`, and checks the adjacent pixel. With the fix,
-the diagnostic game reached its Game Setup menu on 71.84.
+the diagnostic game displayed the Game Setup and Main Menu labels
+and reached Hometown at 35 KPH with the Corvette body, road, terrain,
+HUD, and rear-view mirror visible. The diagnostic renderer changes
+only the device creation flags from `24h` (software vertex processing
+and multithreaded) to `44h` (hardware vertex processing and
+multithreaded). On the same emulator build, the unmodified DX8
+renderer still omits its menu labels.
 [Envytools IFC methods and formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
 
 The Win98 71.84 3DMark2000 application exits before the first scene.
@@ -361,7 +374,10 @@ to the desktop before it displayed a scene. Omitting the optional
 Pentium III DLL in a cloned DX7.0 guest also left the benchmark exit.
 A breakpoint in that clone confirmed an empty x87 stack and status
 `0120h` before the driver's clear. The plug-in's stack fault and
-the later benchmark exit are reproducible independently.
+the later benchmark exit are reproducible independently. A Win32
+debug-event logger in that clone records the final process exit
+`FFFFFFFFh` after loading the D3D plug-in. It reports no unhandled
+exception or debug string before the exit.
 [Intel x87 status and stack faults](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf)
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
