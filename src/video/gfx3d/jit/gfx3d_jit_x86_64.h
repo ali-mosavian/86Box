@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "gfx3d_internal.h"
+#include "jit/gfx3d_jit_rules.h"
 #include "jit/gfx3d_x86_64.h"
 
 #ifdef _WIN32
@@ -114,29 +115,17 @@ frame(int32_t disp)
 {
     return x64_at(X64_RSP, disp);
 }
-/* How a target format holds ARGB8888: each channel's top bits at a position; a channel of 0 bits is dropped on
-   packing and reads back as 255. */
-typedef struct layout_t {
-    unsigned int bytes;
-    struct {
-        unsigned int bits;
-        unsigned int at;
-    } ch[4]; /* a, r, g, b */
-} layout_t;
-
 /* gfx3d_jit_x86_64_color.c: the colour stages, each as its interpreter counterpart in gfx3d_raster.c */
-extern int      x64jit_layout_of(gfx3d_format_t format, layout_t *l);
-extern void     x64jit_clamp255(x64_t *a, int v, int t1, int t2);
-extern void     x64jit_color(x64_t *a, int p0, int p1);
-extern void     x64jit_specular_adds(x64_t *a, int p1);
-extern void     x64jit_add_specular(x64_t *a);
-extern void     x64jit_unpack(x64_t *a, const layout_t *l, int dst);
-extern void     x64jit_pack(x64_t *a, const layout_t *l);
-extern void     x64jit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst);
-extern void     x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode);
-extern uint32_t x64jit_step_adds(gfx3d_format_t format, uint32_t d);
-extern void     x64jit_add_steps(x64_t *a);
-extern void     x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);
+extern void x64jit_clamp255(x64_t *a, int v, int t1, int t2);
+extern void x64jit_color(x64_t *a, int p0, int p1);
+extern void x64jit_specular_adds(x64_t *a, int p1);
+extern void x64jit_add_specular(x64_t *a);
+extern void x64jit_unpack(x64_t *a, const gfx3d_jit_layout_t *l, int dst);
+extern void x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l);
+extern void x64jit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst);
+extern void x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode);
+extern void x64jit_add_steps(x64_t *a);
+extern void x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);
 
 /* gfx3d_jit_x86_64_combine.c: the units of the combiner, as gfx3d_combine.c */
 /* Where the values a unit reads beyond the pixel's lie, by the unit it is: frame offsets, V_NONE for a value that
@@ -150,9 +139,6 @@ typedef struct x64jit_unit_values_t {
     int32_t color;    /* the lit colour unit's output */
 } x64jit_unit_values_t;
 
-extern int  x64jit_unit_reads(const gfx3d_unit_t *u, gfx3d_source_t s);
-extern int  x64jit_unit_weighs(const gfx3d_unit_t *u, gfx3d_factor_t f);
-extern int  x64jit_unit_passes(const gfx3d_unit_t *u, gfx3d_source_t s);
 extern void x64jit_unit(x64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const x64jit_unit_values_t *v);
 
 /* gfx3d_jit_x86_64.c: the span driver */
@@ -168,7 +154,6 @@ typedef struct x64jit_stage_tables_t {
 /* The jumps a stage sampled in the span may take for a texel that draws no pixel */
 #define X64JIT_SAMPLE_SKIPS 4
 
-extern int    x64jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
 extern void   x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tables[GFX3D_MAX_TEXTURES]);
 extern void   x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st);
 extern size_t x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_stage_tables_t *tables,
