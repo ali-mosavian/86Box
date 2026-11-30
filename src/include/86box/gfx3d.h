@@ -500,11 +500,11 @@ extern uint32_t gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture
 extern uint32_t gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                      float lod, int *keyed);
 
-/* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
 /* The level a texture samples at from a level of detail derived from its coordinates, and the fraction of a
    level, 0 to 255, its level of detail lies beyond it; within its levels. */
 extern void gfx3d_texture_detail(const gfx3d_texture_t *texture, float lod, unsigned int *level, unsigned int *fraction);
 
+/* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
 extern uint32_t gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                     float lod);
 
