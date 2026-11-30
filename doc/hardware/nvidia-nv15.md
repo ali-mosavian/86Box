@@ -305,6 +305,17 @@ red. The NV10 investigation found an absent SSE-gated workspace
 in the same ForceWare binary on Pentium II.
 [VEG Modern Patch](https://veg.by/en/projects/nfs3/)
 
+A diagnostic copy of the DX8 renderer that requests hardware vertex
+processing exposed a separate 32-bit upload failure in 71.84.
+Channel 0, subchannel 6 selected class `61h` and sent its first color
+word at `0400h`. The object context contained source format `0Eh`
+and the PGRAPH surface format was `77h`. Celsius now accepts that
+legacy XRGB8888 path through the existing IFC raster operation.
+The `--xp-2d-formats` probe programs that class, verifies the RGB
+result of ROP `88h`, and checks the adjacent pixel. With the fix,
+the diagnostic game reached its Game Setup menu on 71.84.
+[Envytools IFC methods and formats](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
+
 The Win98 71.84 3DMark2000 application exits before the first scene.
 A separate Direct3D 7 probe on the same machine and driver successfully
 enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
