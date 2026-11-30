@@ -24,6 +24,9 @@
  *          was blended into is dropped at write-back instead, and
  *          uploaded anew from video memory by its next draw.
  *
+ *          A paged memory's copies are taken and put back a page at a
+ *          time; a target whose pixels a page would split is refused.
+ *
  *          Textures are decoded on the CPU by gfx3d_fetch_texel into
  *          pages that draws with different textures share, and filtered
  *          in the shader as gfx3d_sample_texture does. A decoded texture
@@ -487,8 +490,11 @@ for_each_run(gpu_t *v, surface_t *s, const rect_t *r, run_t run, void *priv)
             end = begin + (uint64_t) n * s->bytes;
             if (end > v->mem.size)
                 end = v->mem.size;
-            if (begin < end)
-                run(v, s, x, y, v->mem.base + begin, (size_t) (end - begin), priv);
+            /* a page at a time, where the memory's pages put them */
+            for (uint64_t at = begin, count; at < end; at += count) {
+                count = gfx3d_memory_run(&v->mem, (uint32_t) at, (uint32_t) (end - at));
+                run(v, s, x + (int) ((at - begin) / s->bytes), y, gfx3d_memory_ptr(&v->mem, (uint32_t) at), (size_t) count, priv);
+            }
         }
 }
 
@@ -721,6 +727,8 @@ store(gpu_t *v, surface_t *s, uint8_t *pixels)
     im.pixels  = pixels;
     im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * 4;
     for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
+    for (int y = s->valid.top; (y < s->valid.bottom) && v->mem.written; y++)
+        gfx3d_row_written(&v->mem, &s->buffer, y, s->valid.left, s->valid.right, s->bytes);
 }
 
 /* Bytes a read-back of the copy takes: the image, and for colour its written mask. */
@@ -1103,7 +1111,7 @@ decode_row(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, unsigned int 
     const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : (uint32_t) w;
     const uint64_t row   = tex->level_offset[level] + (uint64_t) v * pitch * 4;
 
-    if (plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
+    if (!tmem->pages && plain_texels(tex, level) && ((row + (uint64_t) w * 4) <= tmem->size)) {
         const uint8_t *in = tmem->base + row;
 
         for (int u = 0; u < w; u++, in += 4, out += 4) {
@@ -1578,6 +1586,15 @@ take_textures(gpu_t *v, const gfx3d_state_t *st, texture_t **textures)
     return i == st->textures;
 }
 
+/* Whether the memory's pages hold a target's pixels whole, as the copies take them a page at a time. */
+static int
+pages_hold(const gfx3d_memory_t *mem, const surface_t *target)
+{
+    return !mem->pages
+        || (!(target->buffer.offset % target->bytes) && !(target->buffer.pitch % target->bytes)
+            && !((1u << mem->page_shift) % target->bytes));
+}
+
 /* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
 static path_t
 begin(gpu_t *v, const gfx3d_state_t *st)
@@ -1606,9 +1623,10 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test
-        || st->stipple || st->fog_from_table || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory))
-        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys, split chains or buffers outside video
-                                memory */
+        || st->stipple || st->fog_from_table || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
+        || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget)))
+        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys, split chains, buffers outside video
+                                memory or pixels across pages */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);

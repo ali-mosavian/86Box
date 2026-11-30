@@ -37,7 +37,10 @@
  *          The row's pixels are written only after a check that every
  *          one lies in video memory without the 32-bit address wrapping;
  *          a row that fails it, rare, is shaded by the interpreter, which
- *          drops each pixel outside instead.
+ *          drops each pixel outside instead. A row of a buffer stored in
+ *          rows is moved by the delta its span memory
+ *          (gfx3d_span_memory_t) gives, so a paged memory's runs land in
+ *          their pages.
  *
  *          Registers in the loop: rbx video memory, r12 x, r13 the end,
  *          r14 the colour address, r15 the depth address, each stepped
@@ -127,10 +130,12 @@ emit_in_tiles(x64_t *a, const gfx3d_buffer_t *b, int dst)
 }
 
 /* Checks the row's last byte of a buffer against the memory size in r10 (falls to 'fallback'), and leaves the
-   address of pixel xs in dst, or for a tiled buffer the address of its row of tiles at row in the frame. The
-   addresses grow with x, the last pixel's the largest. eax holds y, r12 xs, r13 xe. Uses rcx, rdx and r11. */
+   address of pixel xs in dst, moved by the span memory's delta at delta, or for a tiled buffer the address of its
+   row of tiles at row in the frame. The addresses grow with x, the last pixel's the largest. eax holds y, r12 xs,
+   r13 xe. Uses rcx, rdx and r11. */
 static void
-emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, int32_t row, size_t *fallback)
+emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, int32_t row, int32_t delta,
+               size_t *fallback)
 {
     x64_mov_rr(a, 0, X64_RCX, X64_RAX); /* y, zero-extended */
     if (b->tiled) {
@@ -162,6 +167,8 @@ emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
     x64_mov_rr(a, 0, dst, X64_R12);
     x64_imul_rri(a, 1, dst, dst, (int32_t) bytes);
     x64_alu_rr(a, X64_ADD, 1, dst, X64_RCX);
+    x64_load(a, 64, X64_R11, frame(SLOT(ARG_MEM)));
+    x64_alu_rm(a, X64_ADD, 1, dst, x64_at(X64_R11, delta));
 }
 
 /* dst = the address of pixel x (r12) of a tiled buffer whose row of tiles is at row in the frame. Uses rdx and
@@ -472,9 +479,11 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_load(a, 64, X64_R11, frame(SLOT(ARG_MEM)));
     x64_load(a, 64, X64_RBX, x64_at(X64_R11, offsetof(gfx3d_memory_t, base)));
     x64_load(a, 32, X64_R10, x64_at(X64_R11, offsetof(gfx3d_memory_t, size)));
-    emit_row_range(a, &st->color_buffer, layout.bytes, X64_R14, ROWS, &fallback[nfall++]);
+    emit_row_range(a, &st->color_buffer, layout.bytes, X64_R14, ROWS, offsetof(gfx3d_span_memory_t, color_delta),
+                   &fallback[nfall++]);
     if (depth)
-        emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, &fallback[nfall++]);
+        emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, offsetof(gfx3d_span_memory_t, depth_delta),
+                       &fallback[nfall++]);
 
     /* this row's dither adds, the four of (y & 3, x & 3), twice, so four from any x follow one another */
     if (st->dither) {

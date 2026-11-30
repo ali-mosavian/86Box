@@ -41,6 +41,8 @@ typedef struct draw_t {
     unsigned int          row; /* the rows drawn: y % rows == row */
     unsigned int          rows;
     gfx3d_compiled_t      compiled;
+    gfx3d_span_memory_t   span;    /* the memory the compiled span reads */
+    int                   reports; /* a buffer's memory is told of the bytes written */
 } draw_t;
 
 const uint8_t gfx3d_bayer4[4][4] = {
@@ -625,6 +627,77 @@ gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int count, int y, int x
     return n;
 }
 
+/* Pixels of a buffer from x on, up to x_end, that lie in one page of the memory: 0 when the first is outside the
+   memory or across pages. *delta is where the page has them less where an unpaged memory would. */
+static int
+paged_run(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int x, int x_end, int y, unsigned int bytes,
+          int64_t *delta)
+{
+    const uint32_t addr = gfx3d_address(b, x, y, bytes);
+    uint64_t       want = (uint64_t) (x_end - x) * bytes;
+
+    if (addr >= mem->size)
+        return 0;
+    if (want > (mem->size - addr))
+        want = mem->size - addr;
+    *delta = (int64_t) gfx3d_memory_at(mem, addr) - (int64_t) addr;
+    return (int) (gfx3d_memory_run(mem, addr, (uint32_t) want) / bytes);
+}
+
+/* A row of a paged memory through the compiled span its span memory holds, a run in one page of each buffer at a
+   time, the attributes stepped across runs a pixel at a time as gfx3d_shade_span steps them; a pixel the runs
+   cannot take goes to the interpreter. The span the draw calls for a paged memory. */
+static void
+paged_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    const unsigned int  cbytes = gfx3d_bytes_per_pixel(st->color_format);
+    const unsigned int  zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const int           depth  = st->depth_test || st->depth_write;
+    const int           xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int           xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
+    gfx3d_span_memory_t span   = *(const gfx3d_span_memory_t *) mem;
+    gfx3d_attr_t        p      = *start;
+
+    if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
+        return;
+    if (xs != x0)
+        attr_step(&p, dx, (float) (xs - x0));
+    for (int x = xs, n; x < xe; x += n) {
+        n = paged_run(mem, &st->color_buffer, x, xe, y, cbytes, &span.color_delta);
+        if (depth && n) {
+            const int nz = paged_run(mem, &st->depth_buffer, x, xe, y, zbytes, &span.depth_delta);
+
+            n = (nz < n) ? nz : n;
+        }
+        if (n)
+            span.paged(&span.mem, st, y, x, x + n, &p, dx, dy);
+        else {
+            n = 1;
+            gfx3d_shade_span(mem, st, y, x, x + 1, &p, dx, dy);
+        }
+        for (int i = 0; i < n; i++)
+            attr_step(&p, dx, 1.0f);
+    }
+}
+
+/* Tells the buffers' memories of the bytes of pixels x0 <= x < x1 of row y. */
+static void
+report_row(const draw_t *d, int y, int x0, int x1)
+{
+    const gfx3d_state_t *st = d->state;
+    const int            xs = (x0 > st->clip_left) ? x0 : st->clip_left;
+    const int            xe = (x1 < st->clip_right) ? x1 : st->clip_right;
+
+    if ((y < st->clip_top) || (y >= st->clip_bottom))
+        return;
+    gfx3d_row_written(gfx3d_buffer_memory(d->mem, &st->color_buffer), &st->color_buffer, y, xs, xe,
+                      gfx3d_bytes_per_pixel(st->color_format));
+    if (st->depth_write || st->stencil_test)
+        gfx3d_row_written(gfx3d_buffer_memory(d->mem, &st->depth_buffer), &st->depth_buffer, y, xs, xe,
+                          (st->depth_bits == 16) ? 2 : 4);
+}
+
 /* Shades pixels x0 <= x < x1 of row y, start holding the attributes at x_start. */
 static void
 shade_run(const draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_t *start)
@@ -637,9 +710,45 @@ shade_run(const draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_
     if (!d->compiled.fn)
         gfx3d_shade_span(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else if (!d->compiled.verify)
-        d->compiled.fn(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+        d->compiled.fn(&d->span.mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else
-        gfx3d_jit_verify_row(d->compiled.fn, d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+        gfx3d_jit_verify_row(d->compiled.fn, &d->span.mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+    if (d->reports)
+        report_row(d, y, x0, x1);
+}
+
+/* Whether a compiled span draws the state into a paged memory: its buffers stored in rows, and no stage sampling
+   the memory drawn to, which the span would read unpaged. */
+static int
+paged_compiled(const gfx3d_state_t *st)
+{
+    if (st->color_buffer.tiled || ((st->depth_test || st->depth_write) && st->depth_buffer.tiled))
+        return 0;
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (!st->texture[i].memory)
+            return 0;
+    return 1;
+}
+
+/* Readies a draw of the state into the memory with the span compiled for it, NULL the interpreter. */
+static void
+draw_init(draw_t *d, const gfx3d_memory_t *mem, const gfx3d_state_t *st, float pixel_center, unsigned int row,
+          unsigned int rows, const gfx3d_compiled_t *compiled)
+{
+    d->mem          = mem;
+    d->state        = st;
+    d->pixel_center = pixel_center;
+    d->row          = row;
+    d->rows         = rows;
+    if (compiled && compiled->fn) {
+        d->span.mem = *mem;
+        d->compiled = *compiled;
+        if (mem->pages) {
+            d->span.paged  = compiled->fn;
+            d->compiled.fn = paged_compiled(st) ? paged_span : NULL;
+        }
+    }
+    d->reports = gfx3d_buffer_memory(mem, &st->color_buffer)->written || gfx3d_buffer_memory(mem, &st->depth_buffer)->written;
 }
 
 static void
@@ -715,13 +824,7 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
 #undef FLAT
     }
 
-    d.mem          = mem;
-    d.state        = st;
-    d.pixel_center = pixel_center;
-    d.row          = row;
-    d.rows         = rows;
-    if (compiled)
-        d.compiled = *compiled;
+    draw_init(&d, mem, st, pixel_center, row, rows, compiled);
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }
@@ -897,13 +1000,7 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
 #undef FLAT
     }
 
-    d.mem          = mem;
-    d.state        = st;
-    d.pixel_center = pixel_center;
-    d.row          = row;
-    d.rows         = rows;
-    if (compiled)
-        d.compiled = *compiled;
+    draw_init(&d, mem, st, pixel_center, row, rows, compiled);
     /* the major pixels inside the clip, then a pixel a row, or the run of a row */
     lo = ln.p_lo;
     hi = ln.p_hi;
@@ -933,17 +1030,24 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
 static void
 fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
 {
-    for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes)
-        gfx3d_store_le(mem->base + at, bytes, value);
+    for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes) {
+        if (mem->pages)
+            gfx3d_write_mem(mem, (uint32_t) at, bytes, value, 0xffffffff);
+        else
+            gfx3d_store_le(mem->base + at, bytes, value);
+    }
 }
 
 void
 gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fill)
 {
-    for (int y = fill->top; y < fill->bottom; y++)
+    const gfx3d_memory_t *fmem = gfx3d_buffer_memory(mem, &fill->buffer);
+
+    for (int y = fill->top; y < fill->bottom; y++) {
         for (int x = fill->left, n; x < fill->right; x += n) {
             n = gfx3d_run(&fill->buffer, x, fill->right, fill->bytes);
-            fill_run(gfx3d_buffer_memory(mem, &fill->buffer), gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n,
-                     fill->value);
+            fill_run(fmem, gfx3d_address(&fill->buffer, x, y, fill->bytes), fill->bytes, n, fill->value);
         }
+        gfx3d_row_written(fmem, &fill->buffer, y, fill->left, fill->right, fill->bytes);
+    }
 }

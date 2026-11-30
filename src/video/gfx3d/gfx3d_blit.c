@@ -107,7 +107,7 @@ read_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int byte
     if (!wrap)
         return gfx3d_read_mem(mem, addr, bytes);
     for (unsigned int i = 0; (i < bytes) && mem->size; i++)
-        v |= (uint32_t) mem->base[(addr + i) % mem->size] << (8 * i);
+        v |= (uint32_t) *gfx3d_memory_ptr(mem, (addr + i) % mem->size) << (8 * i);
     return v;
 }
 
@@ -116,12 +116,19 @@ static void
 write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int bytes, uint32_t v)
 {
     if (!wrap) {
-        if (inside(mem, 0, addr, bytes))
+        if (!inside(mem, 0, addr, bytes))
+            return;
+        if (mem->pages)
+            gfx3d_write_mem(mem, addr, bytes, v, 0xffffffff);
+        else
             gfx3d_store_le(mem->base + addr, bytes, v);
+        gfx3d_memory_written(mem, addr, bytes);
         return;
     }
-    for (unsigned int i = 0; (i < bytes) && mem->size; i++)
-        mem->base[(addr + i) % mem->size] = (uint8_t) (v >> (8 * i));
+    for (unsigned int i = 0; (i < bytes) && mem->size; i++) {
+        *gfx3d_memory_ptr(mem, (addr + i) % mem->size) = (uint8_t) (v >> (8 * i));
+        gfx3d_memory_written(mem, (addr + i) % mem->size, 1);
+    }
 }
 
 /* P at (x, y); 0 where a transparent pattern stores nothing. */

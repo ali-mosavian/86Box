@@ -361,6 +361,200 @@ textured_state(gfx3d_state_t *st, uint32_t offset)
     st->texture_function           = GFX3D_TEX_MODULATE;
 }
 
+/* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
+   pixels of colour, then of 16-bit depth, then texels. */
+enum { PAGED_LOG2  = 5,
+       PAGED_SIZE  = 64 * 128 * 2 + 1024,
+       PAGED_PAGES = PAGED_SIZE >> PAGED_LOG2 };
+static uint32_t paged_table[PAGED_PAGES];
+static uint8_t  paged_ram[PAGED_SIZE];
+static uint8_t  unpaged_ram[PAGED_SIZE];
+
+/* Pages are tested: those told of bytes written. */
+typedef struct told_t {
+    uint32_t offset[4096];
+    uint32_t size[4096];
+    int      count;
+} told_t;
+static told_t told;
+
+static void
+tell(void *priv, uint32_t offset, uint32_t size)
+{
+    told_t *t = (told_t *) priv;
+
+    if (t->count < 4096) {
+        t->offset[t->count] = offset;
+        t->size[t->count++] = size;
+    }
+}
+
+static void
+paged_init(gfx3d_memory_t *paged, gfx3d_memory_t *unpaged)
+{
+    memset(paged, 0, sizeof(*paged));
+    memset(unpaged, 0, sizeof(*unpaged));
+    for (uint32_t i = 0; i < PAGED_PAGES; i++)
+        paged_table[i] = ((i * 37u + 11u) % PAGED_PAGES) << PAGED_LOG2;
+    for (uint32_t a = 0; a < PAGED_SIZE; a++)
+        unpaged_ram[a] = (uint8_t) (a * 7 + (a >> 8));
+    for (uint32_t a = 0; a < PAGED_SIZE; a++)
+        paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] = unpaged_ram[a];
+    paged->base       = paged_ram;
+    paged->size       = PAGED_SIZE;
+    paged->pages      = paged_table;
+    paged->page_shift = PAGED_LOG2;
+    unpaged->base     = unpaged_ram;
+    unpaged->size     = PAGED_SIZE;
+}
+
+/* Whether the paged memory holds what the unpaged one does, where its pages put it. */
+static int
+paged_matches(void)
+{
+    for (uint32_t a = 0; a < PAGED_SIZE; a++)
+        if (paged_ram[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))] != unpaged_ram[a])
+            return 0;
+    return 1;
+}
+
+/* A state drawing 64x64 into the paged layout, depth tested, a 4x4 texture after the buffers in texel memory (NULL:
+   the memory drawn to). */
+static void
+paged_state(gfx3d_state_t *st, const gfx3d_memory_t *texels)
+{
+    textured_state(st, 64 * 128 * 2);
+    st->color_buffer.pitch  = 128;
+    st->depth_buffer.offset = 64 * 128;
+    st->depth_buffer.pitch  = 128;
+    st->clip_right          = 64;
+    st->clip_bottom         = 64;
+    st->texture[0].memory   = texels;
+}
+
+/* A paged memory draws, fills and blits where its pages put the bytes, as the same memory unpaged does, on the
+   interpreter, on four threads and in compiled spans, which run a page at a time; textures read it through its
+   pages, from it or a memory of their own. */
+static void
+test_paged_memory(void)
+{
+    gfx3d_jit_t      *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_memory_t    paged;
+    gfx3d_memory_t    unpaged;
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3];
+    gfx3d_fill_t      fill;
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t rect = { 3, 40, 51, 60, 7, 2 };
+    uint32_t          seed;
+
+    for (int mode = 0; mode < 4; mode++) {
+        gfx3d_compiled_t code = { NULL, mode == 3 };
+        gfx3d_batch_t   *batch;
+
+        paged_init(&paged, &unpaged);
+        batch = (mode == 1) ? gfx3d_batch_create(&paged, 4) : NULL;
+        seed  = 9;
+        for (int i = 0; i < 40; i++) {
+            const gfx3d_memory_t *texels = (i & 1) ? NULL : &unpaged;
+
+            paged_state(&st, texels);
+            random_triangle(&seed, v);
+            for (int k = 0; k < 3; k++) {
+                v[k].x *= 2.0f;
+                v[k].y *= 2.0f;
+            }
+            code.fn = ((mode >= 2) && jit) ? gfx3d_jit_span(jit, &st) : NULL;
+            gfx3d_draw_triangle(&unpaged, &st, &v[0], &v[1], &v[2], 0.5f);
+            if (batch)
+                gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+            if (i == 20) {
+                gfx3d_draw_line(&unpaged, &st, &v[0], &v[1], 1, 0.5f);
+                if (batch)
+                    gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f);
+                else
+                    gfx3d_draw_line_rows(&paged, &st, &v[0], &v[1], 1, 0.5f, 0, 1, &code);
+            }
+        }
+        if (batch) {
+            gfx3d_batch_flush(batch);
+            gfx3d_batch_close(batch);
+        }
+        CHECK(paged_matches());
+
+        memset(&fill, 0, sizeof(fill));
+        fill.buffer = st.color_buffer;
+        fill.bytes  = 2;
+        fill.left   = 5;
+        fill.top    = 3;
+        fill.right  = 47;
+        fill.bottom = 9;
+        fill.value  = 0x1234;
+        gfx3d_fill_memory(&paged, &fill);
+        gfx3d_fill_memory(&unpaged, &fill);
+        gfx3d_blit_reset(&op);
+        op.dst.buffer            = st.color_buffer;
+        op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer = st.depth_buffer;
+        op.outcome[0].rop        = 0x66;
+        op.rects                 = &rect;
+        op.rect_count            = 1;
+        gfx3d_blit_memory(&paged, &op);
+        gfx3d_blit_memory(&unpaged, &op);
+        CHECK(paged_matches());
+    }
+    gfx3d_jit_close(jit);
+}
+
+/* A memory with written is told of every byte drawing changes, at the offsets its pages put them, a page at a time;
+   on the interpreter and in compiled spans. */
+static void
+test_memory_written(void)
+{
+    static uint8_t before[PAGED_SIZE];
+    static uint8_t covered[PAGED_SIZE];
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_memory_t paged;
+    gfx3d_memory_t unpaged;
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+    uint32_t       seed = 4;
+
+    for (int mode = 0; mode < 2; mode++) {
+        gfx3d_compiled_t code = { NULL, 0 };
+
+        paged_init(&paged, &unpaged);
+        paged.written      = tell;
+        paged.written_priv = &told;
+        paged_state(&st, &unpaged);
+        code.fn = (mode && jit) ? gfx3d_jit_span(jit, &st) : NULL;
+        memcpy(before, paged_ram, sizeof(before));
+        memset(covered, 0, sizeof(covered));
+        told.count = 0;
+        for (int i = 0; i < 8; i++) {
+            random_triangle(&seed, v);
+            for (int k = 0; k < 3; k++) {
+                v[k].x *= 2.0f;
+                v[k].y *= 2.0f;
+            }
+            gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+        }
+        CHECK(told.count > 0);
+        for (int i = 0; i < told.count; i++) {
+            CHECK((told.offset[i] >> PAGED_LOG2) == ((told.offset[i] + told.size[i] - 1) >> PAGED_LOG2));
+            memset(covered + told.offset[i], 1, told.size[i]);
+        }
+        for (uint32_t a = 0; a < PAGED_SIZE; a++)
+            if ((paged_ram[a] != before[a]) && !covered[a]) {
+                CHECK(!"a changed byte was not told");
+                break;
+            }
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* Many triangles drawn by four threads leave video memory exactly as drawing them one by one does. */
 static void
 test_batch_matches_serial(void)
@@ -1036,6 +1230,10 @@ static uint8_t              compiled_expected[sizeof(compiled_vram)];
 static uint32_t             compiled_palette[256];
 static uint8_t              compiled_texels[4096];
 static const gfx3d_memory_t compiled_mem = { compiled_vram, sizeof(compiled_vram) };
+/* the memory as a compiled span called on its own reads it */
+static const gfx3d_span_memory_t compiled_span = {
+    { compiled_vram, sizeof(compiled_vram) }
+};
 
 static void
 compiled_init(void)
@@ -2270,7 +2468,7 @@ test_jit_perspective_odd_w(void)
         gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
         memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
         memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-        fn(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+        fn(&compiled_span.mem, &st, 3, 0, 16, &start, &dx, &dy);
         CHECK(!memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram)));
     }
     gfx3d_jit_close(jit);
@@ -2312,7 +2510,7 @@ footprint_span_matches(gfx3d_jit_t *jit, float ds, unsigned int log2, float bias
     gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
     memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
     memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-    fn(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+    fn(&compiled_span.mem, &st, 3, 0, 16, &start, &dx, &dy);
     return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
 }
 
@@ -3262,6 +3460,8 @@ int
 main(void)
 {
     test_shared_edge_covers_once();
+    test_paged_memory();
+    test_memory_written();
     test_nan_attributes_draw_zero();
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
