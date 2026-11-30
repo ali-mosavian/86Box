@@ -474,8 +474,9 @@ The stock DirectX 9.0c run completes all 20 tests despite two
 reported rejections. The separate DirectX 7.0 run omits the optional
 Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
 20 tests at 1024×768×16 with single buffering and hardware T&L,
-scoring **3,524 3DMarks**. It reports the same two index rejections. A separate Adventure-only run completes all
-three selected Adventure tests without reproducing the rejection.
+scoring **3,524 3DMarks**. It reports the same two index rejections.
+A separate Adventure-only run completes all three selected Adventure
+tests without reproducing the rejection.
 An isolated Fill Rate run reproduces the rejection. The captured
 triangle-list state has vertex offset `00892200h`, vertex format
 `01001842h`, and vertex DMA instance zero. The driver also reads and
@@ -484,7 +485,12 @@ exposes the vertex DMA instance in its low half and the state DMA
 instance in its high half. The emulator now reads and restores both
 instances in the active Celsius channel. The `--celsius-array` probe
 round-trips different low and high values and draws using the restored
-vertex DMA. The Fill Rate retest is pending.
+vertex DMA. In a follow-up run, ForceWare read `14E314E0h` from
+`400F4Ch` with channel 1, subchannel 6 selected. The benchmark then
+stalled while processing subchannel 6 method `0CF0h` with the cached
+class and context fields all zero. This command stalled before the
+previously rejected Fill Rate draw, so the application retest remains
+open.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 A physical i440BX/RIVA TNT2 system running Win98 SE
