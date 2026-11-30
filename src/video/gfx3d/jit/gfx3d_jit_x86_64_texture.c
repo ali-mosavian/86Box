@@ -348,12 +348,15 @@ emit_fraction(x64_t *a, int x, int u, float one, int dst)
     x64_patch(a, none[1], a->pos);
 }
 
-/* reg = wrap_coord(reg, n, mode), n at field of the level's entry in rdi. Uses r11. */
+/* reg = wrap_coord(reg, n, mode), n at field of the level's entry in rdi; under the border wrap reg stays, for
+   emit_border to test. Uses r11. */
 static void
 emit_wrap(x64_t *a, int reg, int32_t field, gfx3d_wrap_t mode)
 {
     const x64_mem_t n = x64_at(X64_RDI, field);
 
+    if (mode == GFX3D_WRAP_BORDER)
+        return;
     x64_load(a, 32, X64_R11, n);
     switch (mode) {
         case GFX3D_WRAP_CLAMP:
@@ -420,8 +423,20 @@ emit_key(x64_t *a, const gfx3d_texture_t *tex)
     x64_mov_rr(a, 0, X64_RAX, X64_R10);
 }
 
+/* A jump, added to jumps, taken when reg lies outside 0 to n - 1, n at field of the level's entry in rdi, under
+   the border wrap. */
+static void
+emit_border(x64_t *a, int reg, int32_t field, gfx3d_wrap_t mode, size_t jumps[2], int *count)
+{
+    if (mode != GFX3D_WRAP_BORDER)
+        return;
+    x64_alu_rm(a, X64_CMP, 0, reg, x64_at(X64_RDI, field));
+    jumps[(*count)++] = x64_jcc(a, X64_CC_AE); /* unsigned: below 0 too */
+}
+
 /* eax = the texel (eax, ecx) of stage i's level whose entry is in rdi, wrapped, read, decoded and keyed as
-   fetch_wrapped does, 0 when keyed. Uses rcx, rdx, r8, r10 and r11. */
+   fetch_wrapped does, 0 when keyed, the border colour outside the map under the border wrap. Uses rcx, rdx, r8,
+   r10 and r11. */
 static void
 emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_table)
 {
@@ -432,11 +447,16 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     gfx3d_jit_layout_t       layout;
     const gfx3d_jit_decode_t decode = gfx3d_jit_decode_of(tex, &layout);
     size_t                   outside[2];
+    size_t                   border[2];
+    int                      borders = 0;
     size_t                   read;
     size_t                   even;
+    size_t                   done;
 
     emit_wrap(a, X64_RAX, ENTRY_WRAP_S, tex->wrap_s);
     emit_wrap(a, X64_RCX, ENTRY_WRAP_T, tex->wrap_t);
+    emit_border(a, X64_RAX, ENTRY_WRAP_S, tex->wrap_s, border, &borders);
+    emit_border(a, X64_RCX, ENTRY_WRAP_T, tex->wrap_t, border, &borders);
 
     /* ecx = the texel's index in the level, edx its address */
     x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
@@ -498,6 +518,15 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
         x64_alu_ri(a, X64_AND, 0, X64_RAX, (int32_t) mask);
     if (tex->key_func != GFX3D_CMP_NEVER)
         emit_key(a, tex);
+    if (!borders)
+        return;
+    done = x64_jmp(a);
+    for (int k = 0; k < borders; k++)
+        x64_patch(a, border[k], a->pos);
+    x64_mov_ri32(a, X64_RAX, tex->border_color);
+    if (tex->key_func != GFX3D_CMP_NEVER)
+        x64_mov_ri32(a, X64_R9, 0); /* a texel the key keeps */
+    x64_patch(a, done, a->pos);
 }
 
 /* xmm w = the words (256 - f, f) in each dword, f the fraction at the frame offset at. Uses ecx and edx. */

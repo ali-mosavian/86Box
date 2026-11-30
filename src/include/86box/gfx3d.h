@@ -211,7 +211,8 @@ typedef enum gfx3d_parity_t {
 typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_REPEAT,
     GFX3D_WRAP_MIRROR,
-    GFX3D_WRAP_CLAMP
+    GFX3D_WRAP_CLAMP,
+    GFX3D_WRAP_BORDER /* a texel outside the map is the texture's border_color */
 } gfx3d_wrap_t;
 
 /* Emulated video memory. Reads outside it return 0, writes outside it are dropped. */
@@ -281,6 +282,7 @@ typedef struct gfx3d_texture_t {
     uint8_t            index_base;
     gfx3d_wrap_t       wrap_s;
     gfx3d_wrap_t       wrap_t;
+    uint32_t           border_color; /* ARGB8888, never keyed */
     gfx3d_filter_t     mag_filter;
     gfx3d_filter_t     min_filter;
     gfx3d_mip_filter_t mip_filter;

@@ -48,6 +48,7 @@ typedef struct tap_t {
     int      keyed;
 } tap_t;
 
+/* The texel c wraps to, or -1 for the border. */
 static int
 wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 {
@@ -57,6 +58,8 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
     switch (mode) {
         case GFX3D_WRAP_CLAMP:
             return (c < 0) ? 0 : ((c >= n) ? (n - 1) : c);
+        case GFX3D_WRAP_BORDER:
+            return ((c >= 0) && (c < n)) ? c : -1;
         case GFX3D_WRAP_MIRROR:
             m = c & (2 * n - 1);
             return (m >= n) ? (2 * n - 1 - m) : m;
@@ -239,11 +242,20 @@ fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
     const unsigned int h     = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     const int          x     = wrap_coord(u, w, tex->wrap_s);
     const int          y     = wrap_coord(v, h, tex->wrap_t);
-    const uint32_t     raw   = fetch_raw(mem, tex, level, x, y);
-    const uint32_t     color = texel_argb(mem, tex, level, x, wrap_coord(x + 1, w, tex->wrap_s), y, raw);
     const int          index = (tex->format == GFX3D_FMT_CI4) || (tex->format == GFX3D_FMT_CI8);
+    int                x_next;
+    uint32_t           raw;
+    uint32_t           color;
     tap_t              tap;
 
+    if ((x < 0) || (y < 0)) {
+        tap.argb  = tex->border_color;
+        tap.keyed = 0;
+        return tap;
+    }
+    x_next    = wrap_coord(x + 1, w, tex->wrap_s);
+    raw       = fetch_raw(mem, tex, level, x, y);
+    color     = texel_argb(mem, tex, level, x, (x_next < 0) ? x : x_next, y, raw); /* a 4:2:2 pair's chroma */
     tap.keyed = gfx3d_compare(tex->key_func, (index ? raw : (color & 0xffffff)) & tex->key_mask, tex->key & tex->key_mask);
     tap.argb  = tap.keyed ? 0 : color;
     return tap;
