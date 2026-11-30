@@ -35648,6 +35648,50 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
+    /* L16 -- the stencil in Z_STEN_CNTL_C's cells, at pixel (2, 2) of
+       32-bit cells 256 bytes a row: depth 0x900000 behind the draw's z of
+       0.25, passing LESS. Z_PIX_WIDTH 1 keeps the stencil in [31:24] and 2
+       in [7:0] below the depth; INC (3) on both passing, and on EQUAL 7
+       failing INVERT (5) through a write mask of 0x0f, nothing drawn. The
+       depth is checked to a step: the Rage 128 rounds it, gfx3d truncates. */
+    {
+        static const struct {
+            uint32_t cntl, refmask, cell, stencil, drawn;
+            int      low;
+        } legs[] = {
+            { (1u << 1) | (1u << 4) | (7u << 12) | (3u << 20), 0xffff0000u, 0x05900000u, 6,    1, 0 },
+            { (2u << 1) | (1u << 4) | (7u << 12) | (3u << 20), 0xffff0000u, 0x90000005u, 6,    1, 1 },
+            { (1u << 1) | (1u << 4) | (3u << 12) | (5u << 16), 0x0fff0007u, 0x05900000u, 0x0a, 0, 0 },
+        };
+
+        for (int l = 0; l < 3; l++) {
+            const uint32_t zat = 0x00340000u + (2u * 64u + 2u) * 4u;
+            uint32_t       cell;
+            uint32_t       depth;
+
+            prep_surfaces(dev);
+            *(uint32_t *) &dev->svga.vram[zat] = legs[l].cell;
+            wr(dev, RAGE128_Z_STEN_CNTL_C, legs[l].cntl);
+            wr(dev, RAGE128_STEN_REF_MASK_C, legs[l].refmask);
+            wr(dev, RAGE128_TEX_CNTL_C, 0x0000000b); /* Z_EN | Z_WR | STENCIL_EN */
+            tris = rage128_harness_gfx3d_triangles(dev);
+            gl_tri(dev, GL_GREEN);
+            cell  = *(uint32_t *) &dev->svga.vram[zat];
+            depth = legs[l].low ? (cell >> 8) : (cell & 0xffffff);
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): stencil leg %d: the stencil and the depth", threads, l);
+            check_true(name, (((legs[l].low ? cell : (cell >> 24)) & 0xff) == legs[l].stencil) && (legs[l].drawn ? ((depth == 0x3fffff) || (depth == 0x400000)) : (depth == 0x900000)));
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): stencil leg %d: the pixel", threads, l);
+            check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], legs[l].drawn ? GL_GREEN : 0);
+            if (lane) {
+                snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew stencil leg %d", threads, l);
+                check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+            }
+        }
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070);
+        wr(dev, RAGE128_STEN_REF_MASK_C, 0);
+    }
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
