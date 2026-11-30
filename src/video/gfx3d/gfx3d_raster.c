@@ -117,19 +117,20 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t dst, unsigned int shift)
     }
 }
 
-static uint32_t
-blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
+uint32_t
+gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, int wrap, uint32_t src,
+                  uint32_t dst)
 {
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
         const int32_t s  = (int32_t) channel(src, sh);
         const int32_t d  = (int32_t) channel(dst, sh);
-        const int32_t sf = (int32_t) mul8((uint32_t) s, blend_factor(st->blend_src, src, dst, sh));
-        const int32_t df = (int32_t) mul8((uint32_t) d, blend_factor(st->blend_dst, src, dst, sh));
+        const int32_t sf = (int32_t) mul8((uint32_t) s, blend_factor(src_factor, src, dst, sh));
+        const int32_t df = (int32_t) mul8((uint32_t) d, blend_factor(dst_factor, src, dst, sh));
         int32_t       c;
 
-        switch (st->blend_op) {
+        switch (op) {
             case GFX3D_BLEND_OP_SUBTRACT:
                 c = sf - df;
                 break;
@@ -146,7 +147,7 @@ blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
                 c = sf + df;
                 break;
         }
-        c = st->blend_wrap ? (c & 0xff) : ((c < 0) ? 0 : ((c > 255) ? 255 : c));
+        c = wrap ? (c & 0xff) : ((c < 0) ? 0 : ((c > 255) ? 255 : c));
         out |= (uint32_t) c << sh;
     }
     return out;
@@ -357,7 +358,7 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
             dst &= gfx3d_zero_extend_mask(st->color_format);
     }
     if (st->blend)
-        color = blend(st, color, dst);
+        color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_wrap, color, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
     if (st->dither)

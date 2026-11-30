@@ -653,11 +653,14 @@ typedef struct gfx3d_pattern_t {
 } gfx3d_pattern_t;
 
 /* A source's texel along an axis: origin + acc / denominator, acc = phase + i * step modulo 2^32, i the pixel's
-   distance from its rectangle's unclipped left (top) edge, a denominator of 0 taken as 1. A copy is 0, 1, 1. */
+   distance from its rectangle's unclipped left (top) edge, a denominator of 0 taken as 1. A linear filter weighs in
+   the next texel by (acc % denominator) * 256 / denominator, rounded down, and from limit on the texel itself. A
+   copy is 0, 1, 1, INT32_MAX. */
 typedef struct gfx3d_step_t {
     uint32_t phase;
     uint32_t step;
     uint32_t denominator;
+    int32_t  limit; /* INT32_MAX: none */
 } gfx3d_step_t;
 
 typedef enum gfx3d_blit_source_kind_t {
@@ -668,15 +671,39 @@ typedef enum gfx3d_blit_source_kind_t {
     GFX3D_BLIT_SRC_GRADIENT
 } gfx3d_blit_source_kind_t;
 
+/* What a surface source makes of its texels. A linear filter weighs two texels along x on the nearest texel's row
+   and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8. */
+typedef enum gfx3d_convert_t {
+    /* the texel's bytes, as many as the destination's, those past the texel's 0; linear: each byte filtered */
+    GFX3D_CONVERT_BYTES,
+    /* the texel as ARGB8888 (through palette or yuv), linear: each channel filtered, packed to the destination
+       format as gfx3d_pack_color packs it */
+    GFX3D_CONVERT_CHANNELS
+} gfx3d_convert_t;
+
+/* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,
+   0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1.
+   All zero: ITU-R BT.601, as gfx3d_fetch_texel converts. */
+typedef struct gfx3d_yuv_matrix_t {
+    int32_t      coef[3][3];
+    int32_t      offset[3];
+    unsigned int shift;
+} gfx3d_yuv_matrix_t;
+
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
-   texel is the nearest at the steps, and S and K are that texel as the source format stores it. */
+   K is the nearest texel at the steps as the source format stores it, and its S that texel, filtered, as convert
+   makes it. */
 typedef struct gfx3d_blit_source_t {
     gfx3d_blit_source_kind_t kind;
     uint32_t                 value;   /* SOLID, destination format */
     gfx3d_surface_t          surface; /* SURFACE and MONO; host data in memory of the caller's */
     gfx3d_step_t             x;       /* SURFACE and MONO: the texel column from the rectangle's src_x */
     gfx3d_step_t             y;       /* and row from its src_y */
-    int                      bounded; /* SURFACE: a texel not wholly inside its memory stores nothing */
+    gfx3d_filter_t           filter;  /* SURFACE: LINEAR, or else nearest */
+    gfx3d_convert_t          convert; /* SURFACE */
+    const uint32_t          *palette; /* CHANNELS: a CI8 texel's 256 ARGB8888 entries; NULL: grey */
+    gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY or AYUV8888 texel */
+    int                      bounded; /* SURFACE: a nearest texel not wholly inside its memory stores nothing */
     /* MONO: texel (u, v) is bit k = v * bit_pitch + u from buffer.offset (bit_pitch 0: pitch * 8), or in a tiled
        buffer bit k = u of row v's bytes through its tiles; byte k / 8 holds it as its bit k % 8 when lsb_first, else
        7 - k % 8. A set bit is the foreground, a clear one the background, or no store when transparent. */
@@ -718,6 +745,26 @@ typedef struct gfx3d_blit_outcome_t {
     uint8_t             rop;
 } gfx3d_blit_outcome_t;
 
+/* A surface source's S blended with D under a GFX3D_BLIT_STORE_ROP outcome, before the raster operation, as the 3D
+   blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
+   format under BYTES) with the alpha of the alpha combine, and D unpacked, the result packed to the destination
+   format (0 for one gfx3d_pack_color does not pack). Other sources do not blend. */
+typedef struct gfx3d_blit_blend_t {
+    int              enable;
+    gfx3d_blend_t    src;
+    gfx3d_blend_t    dst;
+    gfx3d_blend_op_t op;
+    int              wrap; /* a channel wraps modulo 256 instead of clamping to 0-255 */
+    /* the source alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the sample's alpha, or FFh without
+       texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i + alpha_slope_y * j) >> 16, 0,
+       255) in 64 bits wrapping (i, j 0 along a line), and every other source 0 */
+    gfx3d_combine_t alpha;
+    int             texel_alpha;
+    int64_t         alpha_start;
+    int32_t         alpha_slope_x;
+    int32_t         alpha_slope_y;
+} gfx3d_blit_blend_t;
+
 typedef enum gfx3d_blit_order_t {
     GFX3D_BLIT_AS_COPIED, /* each rectangle reads its source as memory held it before the rectangle */
     GFX3D_BLIT_WALKED     /* pixel by pixel in walk order, each reading what the pixels before it wrote */
@@ -731,7 +778,8 @@ typedef struct gfx3d_blit_rect_t {
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then the outcome of whether the source key matches K
-   and the destination key D, whose result it stores through the write mask, D keeping the bits outside it. */
+   and the destination key D, a raster operation's S blended first under blend, whose result it stores through the
+   write mask, D keeping the bits outside it. */
 typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
@@ -747,6 +795,7 @@ typedef struct gfx3d_blit_t {
     gfx3d_color_key_t        dest_key;   /* compares D */
     gfx3d_blit_outcome_t     outcome[4]; /* [source key matched * 2 + destination key matched] */
     uint32_t                 xor_value;
+    gfx3d_blit_blend_t       blend;
     gfx3d_blit_order_t       order;
     int                      x_reverse; /* the walk order, which reads see under WALKED */
     int                      y_reverse;
@@ -961,8 +1010,9 @@ extern const char     *gfx3d_backend_name(gfx3d_backend_t backend);
 /* Defaults, with the padding zeroed so equal states match byte for byte. */
 extern void gfx3d_state_reset(gfx3d_state_t *state);
 extern void gfx3d_texture_reset(gfx3d_texture_t *texture);
-/* A copy: write mask all ones, clip unbounded, every outcome GFX3D_BLIT_STORE_ROP 0xCC, steps 0, 1, 1, keys off
-   with masks all ones, an 8x8 pattern, RGB565. */
+/* A copy: write mask all ones, clip unbounded, every outcome GFX3D_BLIT_STORE_ROP 0xCC, steps 0, 1, 1, INT32_MAX,
+   nearest, bytes, keys off with masks all ones, an 8x8 pattern, RGB565; blend off, set to ONE, ZERO, ADD with the
+   texel's own alpha. */
 extern void gfx3d_blit_reset(gfx3d_blit_t *op);
 
 /* The software pipeline. */

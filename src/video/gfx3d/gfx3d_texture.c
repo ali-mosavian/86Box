@@ -196,24 +196,6 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     return raw;
 }
 
-static inline int
-clamp8(int v)
-{
-    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
-}
-
-/* ITU-R BT.601: Y 16-235, U and V 16-240 about 128. */
-static uint32_t
-yuv_to_argb(uint32_t a, int y, int u, int v)
-{
-    const int c = 298 * (y - 16) + 128;
-    const int d = u - 128;
-    const int e = v - 128;
-
-    return (a << 24) | ((uint32_t) clamp8((c + 409 * e) >> 8) << 16) | ((uint32_t) clamp8((c - 100 * d - 208 * e) >> 8) << 8)
-        | (uint32_t) clamp8((c + 516 * d) >> 8);
-}
-
 /* The 4:2:2 pair of texels holding texel u, the even one in 15:0. */
 static uint32_t
 pair_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
@@ -226,9 +208,7 @@ pair_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int lev
 static uint32_t
 chroma_422(const gfx3d_texture_t *tex, uint32_t pair)
 {
-    const unsigned int at = (tex->format == GFX3D_FMT_YUYV) ? 8 : 0;
-
-    return (((pair >> at) & 0xff) | (((pair >> (at + 16)) & 0xff) << 8)) ^ (tex->signed_chroma ? 0x8080 : 0);
+    return gfx3d_pair_chroma(tex->format, pair) ^ (tex->signed_chroma ? 0x8080 : 0);
 }
 
 /* A 4:2:2 texel: an odd one takes the mean of its pair's chroma and that of the pair holding u_next, or with
@@ -237,7 +217,7 @@ static uint32_t
 texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int u_next, int v)
 {
     const uint32_t pair = pair_422(mem, tex, level, u, v);
-    const int      luma = (int) ((pair >> (((tex->format == GFX3D_FMT_YUYV) ? 0 : 8) + 16 * (u & 1))) & 0xff);
+    const uint32_t luma = gfx3d_pair_luma(tex->format, pair, (unsigned int) u & 1);
     uint32_t       uv   = chroma_422(tex, pair);
     uint32_t       next;
 
@@ -245,7 +225,7 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
         next = chroma_422(tex, pair_422(mem, tex, level, u_next, v));
         uv   = (((uv & 0xff) + (next & 0xff)) >> 1) | ((((uv >> 8) + (next >> 8)) >> 1) << 8);
     }
-    return yuv_to_argb(0xff, luma, (int) (uv & 0xff), (int) (uv >> 8));
+    return gfx3d_yuv_argb(&gfx3d_bt601, 0xff, luma, uv & 0xff, uv >> 8);
 }
 
 void
@@ -300,7 +280,7 @@ decode_stored(const gfx3d_texture_t *tex, uint32_t raw)
     if (tex->format != GFX3D_FMT_AYUV8888)
         return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
     uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
-    return yuv_to_argb(raw >> 24, (int) ((raw >> 16) & 0xff), (int) (uv >> 8), (int) (uv & 0xff));
+    return gfx3d_yuv_argb(&gfx3d_bt601, raw >> 24, (raw >> 16) & 0xff, uv >> 8, uv & 0xff);
 }
 
 uint32_t
@@ -317,22 +297,6 @@ texel_stored(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     if ((tex->format == GFX3D_FMT_YUYV) || (tex->format == GFX3D_FMT_UYVY))
         return texel_422(mem, tex, level, u, u_next, v);
     return decode_stored(tex, raw);
-}
-
-static inline uint32_t
-lerp8(uint32_t a, uint32_t b, uint32_t f /* 0-256 */)
-{
-    return (a * (256 - f) + b * f) >> 8;
-}
-
-static uint32_t
-lerp_argb(uint32_t a, uint32_t b, uint32_t f)
-{
-    uint32_t out = 0;
-
-    for (unsigned int sh = 0; sh < 32; sh += 8)
-        out |= lerp8((a >> sh) & 0xff, (b >> sh) & 0xff, f) << sh;
-    return out;
 }
 
 /* The four texels weighed in one sum by fractions of bits bits. */
@@ -491,7 +455,7 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     }
     fx = texel_fraction(uu, u0, 256.0f);
     fy = texel_fraction(vv, v0, 256.0f);
-    return lerp_argb(lerp_argb(t00.argb, t10.argb, fx), lerp_argb(t01.argb, t11.argb, fx), fy);
+    return gfx3d_lerp_argb(gfx3d_lerp_argb(t00.argb, t10.argb, fx), gfx3d_lerp_argb(t01.argb, t11.argb, fx), fy);
 }
 
 /* The level of detail the texture samples at for one derived from its coordinates: its own, with its bias. */
@@ -582,7 +546,7 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
     c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
     c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
     *keyed = k0 && k1;
-    return lerp_argb(c0, c1, plan.fraction);
+    return gfx3d_lerp_argb(c0, c1, plan.fraction);
 }
 
 void

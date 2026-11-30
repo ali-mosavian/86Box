@@ -149,6 +149,43 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
     }
 }
 
+/* r = (298 (y - 16) + 409 (v - 128) + 128) >> 8, and so on, the constants gathered into the offsets */
+const gfx3d_yuv_matrix_t gfx3d_bt601 = {
+    .coef   = { { 298, 0, 409 }, { 298, -100, -208 }, { 298, 516, 0 } },
+    .offset = { -56992,          34784,               -70688          },
+    .shift  = 8
+};
+
+uint32_t
+gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, uint32_t y, uint32_t u, uint32_t v)
+{
+    uint32_t out = a << 24;
+
+    for (unsigned int c = 0; c < 3; c++) {
+        const int64_t sum = (int64_t) m->coef[c][0] * y + (int64_t) m->coef[c][1] * u + (int64_t) m->coef[c][2] * v
+            + m->offset[c];
+        /* a negative sum shifts down to a negative channel, which clamps to 0 */
+        const int64_t x = ((sum < 0) || (m->shift > 63)) ? 0 : (sum >> m->shift);
+
+        out |= (uint32_t) ((x > 255) ? 255 : x) << (16 - 8 * c);
+    }
+    return out;
+}
+
+uint32_t
+gfx3d_pair_luma(gfx3d_format_t format, uint32_t pair, unsigned int odd)
+{
+    return (pair >> (((format == GFX3D_FMT_YUYV) ? 0 : 8) + 16 * (odd & 1))) & 0xff;
+}
+
+uint32_t
+gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair)
+{
+    const unsigned int at = (format == GFX3D_FMT_YUYV) ? 8 : 0;
+
+    return ((pair >> at) & 0xff) | (((pair >> (at + 16)) & 0xff) << 8);
+}
+
 int
 gfx3d_format_has_alpha(gfx3d_format_t format)
 {
