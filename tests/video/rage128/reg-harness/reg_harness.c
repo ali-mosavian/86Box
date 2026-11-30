@@ -9908,6 +9908,7 @@ vectors_ck_fcn(rage128_t *dev)
     const uint32_t green = 0xff00ff00u;
     const uint32_t red   = 0xffff0000u;
     uint64_t       vr0 = 0, vt, vs, vm;
+    lane_mark_t    mark;
 
     flush_sync(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
@@ -9935,6 +9936,7 @@ vectors_ck_fcn(rage128_t *dev)
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);         /* TEX_EN, bit 12 off */
     if (rage128_jit_verify_mode(dev))
         rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm);
+    mark = lane_mark(dev);
 
     ck_fcn_draw(dev, 0, 0xffffffffu);
     check_true("3d: fcn 0 (False) both texels land",
@@ -9955,9 +9957,11 @@ vectors_ck_fcn(rage128_t *dev)
     check_true("3d: fcn 2 rejects red, green key lands",
                CK_PX(5, 9) == green && CK_PX(37, 2) == HZ_MARK);
 
-    /* Under R128_JIT=verify the keyed draws above must have been
-       compared against the interpreter, not skipped. */
-    if (rage128_jit_verify_mode(dev)) {
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("3d: the gfx3d lane drew every CLR_CMP_FCN_3D draw", !raster_drew(dev, mark));
+    /* Under R128_JIT=verify the keyed draws the raster lanes made must
+       have been compared against the interpreter, not skipped. */
+    if (rage128_jit_verify_mode(dev) && raster_drew(dev, mark)) {
         uint64_t vr;
 
         rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
@@ -10000,6 +10004,7 @@ vectors_ck_aen(rage128_t *dev)
     const uint32_t black = 0xff000000u; /* 0x0000 with alpha forced */
     uint64_t       vr0 = 0, vt, vs, vm, vs0 = 0, vb0 = 0, vs1, vb1;
     int            gv;
+    lane_mark_t    mark;
 
     flush_sync(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
@@ -10027,7 +10032,8 @@ vectors_ck_aen(rage128_t *dev)
     wr(dev, RAGE128_TEX_CNTL_C, 0x00001010);         /* TEX_EN, chroma key */
     if (rage128_jit_verify_mode(dev))
         rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm);
-    gv = harness_gpu_verify_stats(dev, &vs0, &vb0);
+    gv   = harness_gpu_verify_stats(dev, &vs0, &vb0);
+    mark = lane_mark(dev);
 
     ck_aen_draw(dev, 0x00000000u, 0x0000u);
     check_true("3d: AEN clear, key 0x0000 rejects the alpha-0 texel",
@@ -10039,7 +10045,9 @@ vectors_ck_aen(rage128_t *dev)
     check_true("3d: AEN set, key 0x0000 rejects the alpha-0 texel",
                CK_PX(5, 9) == HZ_MARK && CK_PX(37, 2) == red);
 
-    if (rage128_jit_verify_mode(dev)) {
+    if (rage128_gfx3d_active(dev) && !dev->gpu) /* the GPU lane draws what it covers first */
+        check_true("3d: the gfx3d lane drew every TEX_CHROMA_KEY_EN draw", !raster_drew(dev, mark));
+    if (rage128_jit_verify_mode(dev) && raster_drew(dev, mark)) {
         uint64_t vr;
 
         rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
@@ -35701,6 +35709,68 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_TEX_CNTL_C, 0);
         wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070);
         wr(dev, RAGE128_STEN_REF_MASK_C, 0);
+    }
+
+    /* L17 -- the chroma keys compare the primary stage's nearest texel
+       before filtering (r3d_tex_level). An 8x8 ARGB8888 map, red u * 32
+       and green v * 32, bilinear, keyed by TEX_CHROMA_KEY_EN on texel
+       (1, 1): pixel (2, 2), whose nearest texel it is, is discarded and
+       keeps its depth under Z_EN and Z_WR; pixel (1, 2), nearest (0, 1),
+       filters texel (1, 1) as it is. A secondary stage alone on the map
+       is not keyed. */
+    {
+        const uint32_t filter = (6u << 16) | (1u << 7) | (1u << 4) | (1u << 1); /* MIP_MAP_DIS, MAG and MIN bilinear */
+        uint32_t       unkeyed;
+
+        for (uint32_t i = 0; i < 64; i++)
+            *(uint32_t *) &dev->svga.vram[GL_TEX + i * 4] = 0xff000000u | ((i & 7) << 21) | ((i >> 3) << 13);
+        wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x33333333u);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, filter);
+        wr(dev, RAGE128_SEC_TEX_CNTL_C, filter);
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u); /* the texel */
+        wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x00184041u);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+        wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), GL_TEX);
+        wr(dev, RAGE128_TEX_CLR_CMP_CLR_C, 0xff202000u);
+        wr(dev, RAGE128_TEX_CLR_CMP_MSK_C, 0xffffffffu);
+
+        prep_surfaces(dev);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000013); /* Z_EN | Z_WR | TEX_EN */
+        gl_tri(dev, GL_GREEN);
+        unkeyed = *(uint32_t *) &dev->svga.vram[GL_PIX - 4];
+
+        prep_surfaces(dev);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00001013); /* and TEX_CHROMA_KEY_EN */
+        tris = rage128_harness_gfx3d_triangles(dev);
+        gl_tri(dev, GL_GREEN);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a keyed nearest texel discards its pixel", threads);
+        check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a keyed pixel keeps its depth", threads);
+        check32(name, *(uint16_t *) &dev->svga.vram[GL_Z_PIX], 0x8000);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a keyed texel filters as it is", threads);
+        check_true(name, (unkeyed != 0) && (*(uint32_t *) &dev->svga.vram[GL_PIX - 4] == unkeyed));
+        if (lane) {
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the keyed draw", threads);
+            check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+        }
+
+        prep_surfaces(dev);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00001023); /* Z_EN | Z_WR | SEC_TEX_EN | TEX_CHROMA_KEY_EN */
+        tris = rage128_harness_gfx3d_triangles(dev);
+        gl_tri(dev, GL_GREEN);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a secondary stage alone is not keyed", threads);
+        check_true(name, *(uint32_t *) &dev->svga.vram[GL_PIX] != 0);
+        if (lane) {
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the secondary stage alone", threads);
+            check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+        }
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_TEX_CLR_CMP_CLR_C, 0);
+        wr(dev, RAGE128_TEX_CLR_CMP_MSK_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_SEC_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0);
+        wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0);
     }
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
