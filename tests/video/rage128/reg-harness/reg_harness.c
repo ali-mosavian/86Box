@@ -28068,9 +28068,8 @@ run_tex_batch(void)
 /* path is a dword or word inside one page; a dword that crosses a     */
 /* page and one inside a SURFACE window take the full path and must    */
 /* leave the same mark, as must every store while the gfx3d lane draws */
-/* on a host GPU. Every store also checks which path it took, with     */
-/* the aperture profile off for the legs, which run with the command   */
-/* executor parked.                                                    */
+/* on a host GPU. Every store also checks which path it took. The legs */
+/* run with the command executor parked.                               */
 /* ------------------------------------------------------------------ */
 #define LM_PAGE 0x00345000u /* card offset of the page the legs store into */
 #define LM_CFC  3u          /* the changedvram value the legs run with  */
