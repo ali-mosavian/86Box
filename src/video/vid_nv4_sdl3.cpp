@@ -60,7 +60,7 @@ bool
 translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_t (&texture_memory)[2])
 {
     if (source.stencil.enabled || source.texture_combiner ||
-        (source.second_textured && (!source.textured || !source.register_combiner.enabled)) ||
+        (source.second_textured && !source.register_combiner.enabled) ||
         source.source_color != Gfx3D::SourceColor::Normal)
         return false;
 
@@ -95,8 +95,19 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_
     target.blend_src = static_cast<gfx3d_blend_t>(source.blend_src);
     target.blend_dst = static_cast<gfx3d_blend_t>(source.blend_dst);
     target.dither = source.dither;
-    return (!source.textured || translate_texture(source.texture, target.texture[0], texture_memory[0])) &&
-           (!source.second_textured || translate_texture(source.second_texture, target.texture[1], texture_memory[1]));
+    if (source.textured && !translate_texture(source.texture, target.texture[0], texture_memory[0]))
+        return false;
+    if (source.second_textured) {
+        if (!source.textured) {
+            // The combiner sees zero for a disabled unit. Keep texture 1 in its original slot.
+            static uint8_t zero_texel[4];
+            static const gfx3d_memory_t zero_texture { zero_texel, sizeof(zero_texel), nullptr, 0 };
+            target.texture[0].format = GFX3D_FMT_ARGB8888;
+            target.texture[0].memory = &zero_texture;
+        }
+        return translate_texture(source.second_texture, target.texture[1], texture_memory[1]);
+    }
+    return true;
 }
 
 gfx3d_vertex_t

@@ -4680,10 +4680,17 @@ graphics_stage:
     mov dword [fs:esi+0x824248], 0x11000000
 %endif
 %ifdef TEST_NV15_HOST_COMBINER
-    ; General stage multiplies diffuse by one, then the final stage inverts its RGB.
-    mov dword [fs:esi+0x824268], 0x04200000
-    mov dword [fs:esi+0x824280], 0x000000c0
+    ; Only texture unit 1 is bound. The sum treats the missing unit as zero.
+    mov dword [fs:esi+0x714634], 0x100ff
+    mov word [fs:edi+0x12000], 0x07e0
+    mov dword [fs:esi+0x82421c], 0x10000
+    mov dword [fs:esi+0x824224], 0x11000281
+    mov dword [fs:esi+0x82422c], 0x40000000
+    mov dword [fs:esi+0x82424c], 0x11000000
+    mov dword [fs:esi+0x824268], 0x08200920
+    mov dword [fs:esi+0x824280], 0x00000c00
     mov dword [fs:esi+0x824284], 0x10000000
+    ; The final stage inverts green to magenta.
     mov dword [fs:esi+0x824288], 0x0000002c
     mov dword [fs:esi+0x82428c], 0x00002000
 %endif
