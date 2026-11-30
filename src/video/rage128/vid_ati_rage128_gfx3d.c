@@ -1135,14 +1135,17 @@ rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t size)
     give(g);
 }
 
-/* A renderer that holds nothing back compares video memory with its
+/* While the lane holds draws every store is told: not only one into
+   their targets, but one into bytes a later draw samples as a texture,
+   which the renderer compares with its copy only after a store. A
+   renderer that holds nothing back compares video memory with its
    copies before it next draws. */
 void
 rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size)
 {
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
-    if (!g || !guarded(g, offset, size))
+    if (!g || !atomic_load(&g->live))
         return;
     take(g);
     gfx3d_cpu_written(g->renderer, offset, size);
