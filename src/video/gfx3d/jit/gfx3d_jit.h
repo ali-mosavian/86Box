@@ -14,7 +14,7 @@
  *          host that has one supplies gfx3d_jit_host_compile.
  *
  *          Based on the ATI Rage 128's span JIT
- *          (src/video/rage128/vid_ati_rage128_jit.c),
+ *          (src/video/vid_ati_rage128_jit.c),
  *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
  * Authors: skiretic,

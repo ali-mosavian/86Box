@@ -26,7 +26,7 @@
  *          the rows a draw can reach.
  *
  *          Based on the ATI Rage 128's parallel rasterizer
- *          (src/video/rage128/vid_ati_rage128_raster.c),
+ *          (src/video/vid_ati_rage128_raster.c),
  *          written by skiretic; refactored into gfx3d by Ali Mosavian.
  *
  * Authors: skiretic,
