@@ -1406,21 +1406,55 @@ test_jit_perspective_odd_w(void)
     gfx3d_jit_close(jit);
 }
 
+/* A compiled row of a trilinear texture whose pixels each cover ds texels across, at a bias, draws as the
+   interpreter's: 1, 0 when it differs, -1 when the state is not compiled. */
+static int
+footprint_span_matches(gfx3d_jit_t *jit, float ds, unsigned int log2, float bias)
+{
+    gfx3d_state_t    st;
+    gfx3d_texture_t *tex = &st.texture[0];
+    gfx3d_attr_t     start;
+    gfx3d_attr_t     dx;
+    gfx3d_attr_t     dy;
+    gfx3d_span_fn    fn;
+
+    compiled_texture_state(&st);
+    st.perspective   = 0;
+    tex->log2_width  = log2;
+    tex->log2_height = log2;
+    tex->levels      = log2 + 1;
+    for (unsigned int l = 0; l < tex->levels; l++)
+        tex->level_offset[l] = 2 * COMPILED_BUFFER + 64 * l;
+    tex->mip_filter = GFX3D_MIP_LINEAR;
+    tex->min_filter = GFX3D_FILTER_LINEAR;
+    tex->lod_bias   = bias;
+    fn              = gfx3d_jit_span(jit, &st);
+    if (!fn)
+        return -1;
+    memset(&start, 0, sizeof(start));
+    memset(&dx, 0, sizeof(dx));
+    memset(&dy, 0, sizeof(dy));
+    start.a = start.r = start.g = start.b = 255.0f;
+    start.tex[0].s                        = 0.3f;
+    start.tex[0].t                        = 0.6f;
+    dx.tex[0].s                           = ds / (float) (1u << log2);
+    memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+    gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+    memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
+    memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+    fn(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+    return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
+}
+
 /* A compiled row takes a footprint's level of detail as gfx3d_footprint_lod does at its edges: a mantissa exactly on
-   a threshold reaches it, whose level of detail of 1/256 minifies, and a subnormal footprint counts as the smallest
-   normal float, which a bias of 70 lifts 7 levels up an 11-level texture. */
+   any threshold reaches it, and the float below it does not, so each level of detail of k/256 minifies by its own
+   fraction; and a subnormal footprint counts as the smallest normal float, which a bias of 70 lifts 7 levels up an
+   11-level texture. */
 static void
 test_jit_footprint_edges(void)
 {
-    static const struct {
-        float        ds;   /* texels a pixel covers across */
-        unsigned int log2; /* of the texture's size */
-        float        bias;
-    } edges[] = {
-        { 0x1.00b1bp+0f, 3,  0.0f  }, /* squared, 0x1.0163dcp+0: the mantissa of threshold 1 */
-        { 1e-20f,        10, 70.0f }, /* squared, subnormal */
-    };
-    gfx3d_jit_t *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_jit_t *jit     = gfx3d_jit_create(gfx3d_jit_host_compile);
+    int          reached = 0;
 
     if (!gfx3d_jit_host_compile)
         return; /* no compiler on this host */
@@ -1428,43 +1462,46 @@ test_jit_footprint_edges(void)
     if (!jit)
         return;
     compiled_init();
-    for (size_t e = 0; e < (sizeof(edges) / sizeof(edges[0])); e++) {
-        gfx3d_state_t    st;
-        gfx3d_texture_t *tex = &st.texture[0];
-        gfx3d_attr_t     start;
-        gfx3d_attr_t     dx;
-        gfx3d_attr_t     dy;
-        gfx3d_span_fn    fn;
+    for (unsigned int k = 1; k < 128; k++)
+        for (uint32_t exponent = 127; exponent < 129; exponent++) {
+            const uint32_t bits = (exponent << 23) | gfx3d_lod_thresholds[k];
+            float          rho;
+            float          ds;
 
-        compiled_texture_state(&st);
-        st.perspective   = 0;
-        tex->log2_width  = edges[e].log2;
-        tex->log2_height = edges[e].log2;
-        tex->levels      = edges[e].log2 + 1;
-        for (unsigned int l = 0; l < tex->levels; l++)
-            tex->level_offset[l] = 2 * COMPILED_BUFFER + 64 * l;
-        tex->mip_filter = GFX3D_MIP_LINEAR;
-        tex->min_filter = GFX3D_FILTER_LINEAR;
-        tex->lod_bias   = edges[e].bias;
-        fn              = gfx3d_jit_span(jit, &st);
-        CHECK(fn != NULL);
-        if (!fn)
-            continue;
-        memset(&start, 0, sizeof(start));
-        memset(&dx, 0, sizeof(dx));
-        memset(&dy, 0, sizeof(dy));
-        start.a = start.r = start.g = start.b = 255.0f;
-        start.tex[0].s                        = 0.3f;
-        start.tex[0].t                        = 0.6f;
-        dx.tex[0].s                           = edges[e].ds / (float) (1u << edges[e].log2);
-        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-        gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
-        memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
-        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-        fn(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
-        CHECK(!memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram)));
-    }
+            /* a ds whose square is the footprint, among the floats about its square root */
+            memcpy(&rho, &bits, 4);
+            ds = nextafterf(nextafterf(sqrtf(rho), 0.0f), 0.0f);
+            for (int step = 0; (step < 5) && (ds * ds != rho); step++)
+                ds = nextafterf(ds, 4.0f);
+            if (ds * ds != rho)
+                continue;
+            reached++;
+            CHECK(footprint_span_matches(jit, ds, 3, 0.0f) == 1);
+            CHECK(footprint_span_matches(jit, nextafterf(ds, 0.0f), 3, 0.0f) == 1);
+            break;
+        }
+    CHECK(reached > 96);                                        /* the thresholds a square reaches exactly, in [1, 2) or [2, 4) */
+    CHECK(footprint_span_matches(jit, 1e-20f, 10, 70.0f) == 1); /* squared, subnormal */
     gfx3d_jit_close(jit);
+}
+
+/* The thresholds' buckets hold them: every mantissa reaches as many thresholds as the thresholds themselves say. */
+static void
+test_footprint_lod_buckets(void)
+{
+    int          wrong = 0;
+    unsigned int k     = 0; /* the mantissas go up, and the thresholds they reach with them */
+
+    for (uint32_t m = 0; m < 0x800000u; m++) {
+        const uint32_t bits = 0x3f800000u | m;
+        float          rho;
+
+        while ((k < 127) && (m >= gfx3d_lod_thresholds[k + 1]))
+            k++;
+        memcpy(&rho, &bits, 4);
+        wrong += gfx3d_footprint_lod(rho) * 256.0f != (float) k;
+    }
+    CHECK(wrong == 0);
 }
 
 /* The texture functions as the pipeline had them before the combiner, for the presets to match. */
@@ -2151,6 +2188,7 @@ main(void)
     test_texture_plan();
     test_level_of_detail_is_exact();
     test_footprint_lod();
+    test_footprint_lod_buckets();
     test_texcache_finds_and_orders();
     test_texcache_changes();
     test_level_parity();

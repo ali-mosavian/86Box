@@ -200,22 +200,24 @@ emit_footprint_lod(a64_t *a)
     a64_mov_imm(a, 0, 0);
     a64_patch(a, normal, a->pos);
 
-    /* w2 = the thresholds the mantissa reaches, by halves */
-    a64_mov_imm64(a, 5, (uint64_t) (uintptr_t) gfx3d_lod_thresholds);
-    a64_mov_imm(a, 2, 0);
-    for (uint32_t step = 64; step; step >>= 1) {
-        a64_add_imm(a, 0, 4, 2, step);
-        a64_ldst_reg(a, 1, 32, 6, 5, 4, 1);
-        a64_cmp(a, 0, 0, 6);
-        a64_csel(a, 0, 2, 4, 2, A64_HS);
-    }
+    /* w2 = the thresholds the mantissa reaches, from its bucket (GFX3D_LOD_BUCKETS) */
+    a64_mov_imm64(a, 5, (uint64_t) (uintptr_t) gfx3d_lod_buckets);
+    a64_lsr(a, 0, 4, 0, 13);
+    a64_ldst_reg(a, 1, 32, 6, 5, 4, 1);
+    a64_ubfx(a, 0, 2, 6, 0, 8);
+    a64_mov_imm(a, 4, 0xffffff00u);
+    a64_and(a, 0, 6, 6, 4);
+    a64_lsl(a, 0, 0, 0, 8);
+    a64_add_imm(a, 0, 4, 2, 1);
+    a64_cmp(a, 0, 0, 6);
+    a64_csel(a, 0, 2, 4, 2, A64_HS);
     a64_lsl(a, 0, 1, 1, 7);
     a64_mov_imm(a, 6, 128 * 127);
     a64_sub(a, 0, 1, 1, 6);
     a64_add(a, 0, 1, 1, 2);
     a64_scvtf(a, 4, 1);
-    emit_load_float(a, 5, 256.0f);
-    a64_fop(a, A64_FDIV, 4, 4, 5);
+    emit_load_float(a, 5, 1.0f / 256.0f);
+    a64_fop(a, A64_FMUL, 4, 4, 5); /* exact: a power of two */
     a64_patch(a, done, a->pos);
 }
 

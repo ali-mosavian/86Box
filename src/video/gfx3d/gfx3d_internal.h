@@ -209,8 +209,10 @@ gfx3d_stage_needs_lod(const gfx3d_texture_t *tex)
    smallest normal float counts as that, infinity as 2^128, 0, below it or NaN as a level of detail of -16. */
 extern float gfx3d_footprint_lod(float rho);
 
-/* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling. */
+/* The thresholds gfx3d_footprint_lod's mantissa passes, one per 1/128 of a doubling, and the same by the top 10 bits
+   of a mantissa (GFX3D_LOD_BUCKETS), which it looks them up in. */
 extern const uint32_t gfx3d_lod_thresholds[128];
+extern const uint32_t gfx3d_lod_buckets[1024];
 
 /* The level gfx3d_nearest_texel samples at a level of detail derived from the texture's coordinates. */
 extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
