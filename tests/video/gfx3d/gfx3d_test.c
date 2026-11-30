@@ -680,6 +680,19 @@ compiled_draw_matches(gfx3d_jit_t *jit, const gfx3d_state_t *st, const gfx3d_ver
     return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
 }
 
+/* A buffer of 64 rows tiled at random, a quarter of the time: tiles of 16 to 128 bytes by 1 to 8 rows, the rows of
+   tiles its pitch times their height apart. */
+static void
+random_tiles(uint32_t *seed, gfx3d_buffer_t *b)
+{
+    if (next_random(seed) % 4)
+        return;
+    b->tiled            = 1;
+    b->log2_tile_width  = 4 + next_random(seed) % 4;
+    b->log2_tile_height = next_random(seed) % 4;
+    b->pitch <<= b->log2_tile_height;
+}
+
 /* A random unit: one that takes first as it is, weighs first by second, blends from second to first by a stage's
    fraction of a level, as units of stages and colour units are used, or random parts; with a random flip. */
 static gfx3d_unit_t
@@ -826,6 +839,8 @@ test_jit_host_matches_interpreter(void)
         st.texture_function    = (gfx3d_tex_func_t) (next_random(&seed) % 6);
         st.texel_alpha_mask    = (gfx3d_texel_alpha_mask_t) ((next_random(&seed) & 1) ? 0 : (next_random(&seed) % 4));
         st.diffuse_texel       = (next_random(&seed) % 4) == 0;
+        random_tiles(&seed, &st.color_buffer);
+        random_tiles(&seed, &st.depth_buffer);
         for (unsigned int i = 0, at = 2 * COMPILED_BUFFER; i < st.textures; i++)
             at = random_texture(&seed, &st.texture[i], at, compiled_palette, &own);
         st.combine = next_random(&seed) & 1;

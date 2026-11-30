@@ -21,7 +21,7 @@
  *          depth test and write (16, 24 or 32 bits), blending with every
  *          factor, every destination alpha, dither and rounding, into
  *          RGB565, ARGB1555, XRGB1555, ARGB4444, XRGB8888 or ARGB8888
- *          under any write mask, buffers stored row by row. A stage's
+ *          under any write mask, buffers row by row or tiled. A stage's
  *          texel, level and fraction come from gfx3d_sample_stage, the
  *          interpreter's own, called from the span; the units that
  *          combine them are compiled.
@@ -40,7 +40,8 @@
  *          drops each pixel outside instead.
  *
  *          Registers in the loop: rbx video memory, r12 x, r13 the end,
- *          r14 the colour address, r15 the depth address, rbp this row's
+ *          r14 the colour address, r15 the depth address, each stepped
+ *          by a pixel, or made from x for a tiled buffer, rbp this row's
  *          dither adds, esi the depth to write; xmm0-xmm3 the attribute
  *          vectors in use, xmm4-xmm7, xmm9 and xmm11 scratch, xmm8 zero,
  *          xmm10 255.0 in each lane, xmm12 the dword 255 in each lane,
@@ -120,24 +121,55 @@ covered(const gfx3d_state_t *st, layout_t *layout)
 
     if (st->textures > GFX3D_MAX_TEXTURES)
         return 0;
-    if (!x64jit_layout_of(st->color_format, layout) || st->color_buffer.tiled || (st->color_buffer.pitch > 0x7fffffff))
+    if (!x64jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff))
         return 0;
     if (depth
-        && (st->depth_buffer.tiled || (st->depth_buffer.pitch > 0x7fffffff)
-            || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
+        && ((st->depth_buffer.pitch > 0x7fffffff) || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
         return 0;
     return 1;
 }
 
-/* Checks the row's last byte of a buffer against the memory size in r10 (falls to 'fallback'), and leaves the
-   address of pixel xs in dst. eax holds y, r12 xs, r13 xe. */
+/* dst += the offset within a tiled buffer's row of tiles of the byte at x in rdx (64 bits), as gfx3d_address. Uses
+   rdx and r11. */
 static void
-emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, size_t *fallback)
+emit_in_tiles(x64_t *a, const gfx3d_buffer_t *b, int dst)
+{
+    x64_mov_rr(a, 1, X64_R11, X64_RDX);
+    x64_shr(a, 1, X64_R11, (uint8_t) b->log2_tile_width);
+    x64_shl(a, 1, X64_R11, (uint8_t) (b->log2_tile_width + b->log2_tile_height));
+    x64_alu_rr(a, X64_ADD, 1, dst, X64_R11);
+    x64_alu_ri(a, X64_AND, 1, X64_RDX, (int32_t) ((1u << b->log2_tile_width) - 1));
+    x64_alu_rr(a, X64_ADD, 1, dst, X64_RDX);
+}
+
+/* Checks the row's last byte of a buffer against the memory size in r10 (falls to 'fallback'), and leaves the
+   address of pixel xs in dst, or for a tiled buffer the address of its row of tiles at row in the frame. The
+   addresses grow with x, the last pixel's the largest. eax holds y, r12 xs, r13 xe. Uses rcx, rdx and r11. */
+static void
+emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, int32_t row, size_t *fallback)
 {
     x64_mov_rr(a, 0, X64_RCX, X64_RAX); /* y, zero-extended */
+    if (b->tiled) {
+        x64_mov_rr(a, 0, X64_RDX, X64_RAX);
+        x64_shr(a, 0, X64_RCX, (uint8_t) b->log2_tile_height);
+        x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << b->log2_tile_height) - 1));
+        x64_shl(a, 1, X64_RDX, (uint8_t) b->log2_tile_width);
+    }
     x64_imul_rri(a, 1, X64_RCX, X64_RCX, (int32_t) b->pitch);
+    if (b->tiled)
+        x64_alu_rr(a, X64_ADD, 1, X64_RCX, X64_RDX);
     x64_mov_ri32(a, X64_RDX, b->offset);
     x64_alu_rr(a, X64_ADD, 1, X64_RCX, X64_RDX); /* the row's address, 64 bits */
+    if (b->tiled) {
+        x64_store(a, 64, frame(row), X64_RCX);
+        x64_lea(a, X64_RDX, x64_at(X64_R13, -1));
+        x64_imul_rri(a, 1, X64_RDX, X64_RDX, (int32_t) bytes);
+        emit_in_tiles(a, b, X64_RCX);
+        x64_alu_ri(a, X64_ADD, 1, X64_RCX, (int32_t) bytes);
+        x64_alu_rr(a, X64_CMP, 1, X64_RCX, X64_R10); /* one past the last byte <= size */
+        *fallback = x64_jcc(a, X64_CC_A);
+        return;
+    }
     x64_mov_rr(a, 0, X64_RDX, X64_R13);
     x64_imul_rri(a, 1, X64_RDX, X64_RDX, (int32_t) bytes);
     x64_alu_rr(a, X64_ADD, 1, X64_RDX, X64_RCX);
@@ -146,6 +178,17 @@ emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, s
     x64_mov_rr(a, 0, dst, X64_R12);
     x64_imul_rri(a, 1, dst, dst, (int32_t) bytes);
     x64_alu_rr(a, X64_ADD, 1, dst, X64_RCX);
+}
+
+/* dst = the address of pixel x (r12) of a tiled buffer whose row of tiles is at row in the frame. Uses rdx and
+   r11. */
+static void
+emit_tiled_address(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, int32_t row)
+{
+    x64_load(a, 64, dst, frame(row));
+    x64_mov_rr(a, 0, X64_RDX, X64_R12);
+    x64_imul_rri(a, 1, X64_RDX, X64_RDX, (int32_t) bytes);
+    emit_in_tiles(a, b, dst);
 }
 
 /* A jump taken when compare(func, eax, ecx) fails, as gfx3d_compare; returns 0 when it never fails. */
@@ -456,9 +499,9 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     x64_load(a, 64, X64_R11, frame(SLOT(ARG_MEM)));
     x64_load(a, 64, X64_RBX, x64_at(X64_R11, offsetof(gfx3d_memory_t, base)));
     x64_load(a, 32, X64_R10, x64_at(X64_R11, offsetof(gfx3d_memory_t, size)));
-    emit_row_range(a, &st->color_buffer, layout.bytes, X64_R14, &fallback[nfall++]);
+    emit_row_range(a, &st->color_buffer, layout.bytes, X64_R14, ROWS, &fallback[nfall++]);
     if (depth)
-        emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, &fallback[nfall++]);
+        emit_row_range(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8, &fallback[nfall++]);
 
     /* this row's dither adds, the four of (y & 3, x & 3) */
     if (st->dither) {
@@ -533,6 +576,10 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     loop = a->pos;
     x64_alu_rr(a, X64_CMP, 0, X64_R12, X64_R13);
     done = x64_jcc(a, X64_CC_GE);
+    if (st->color_buffer.tiled)
+        emit_tiled_address(a, &st->color_buffer, layout.bytes, X64_R14, ROWS);
+    if (depth && st->depth_buffer.tiled)
+        emit_tiled_address(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8);
 
     if (depth) {
         /* z = (uint32_t) ((double) zc * zmax), zc = (p.z > 0) ? ((p.z < 1) ? p.z : 1) : 0, so NaN is 0 */
@@ -651,8 +698,9 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     /* the next pixel, as attr_step(&p, dx, 1.0f) does */
     for (size_t i = 0; i < nskip; i++)
         x64_patch(a, skips[i], a->pos);
-    x64_alu_ri(a, X64_ADD, 1, X64_R14, (int32_t) layout.bytes);
-    if (depth)
+    if (!st->color_buffer.tiled)
+        x64_alu_ri(a, X64_ADD, 1, X64_R14, (int32_t) layout.bytes);
+    if (depth && !st->depth_buffer.tiled)
         x64_alu_ri(a, X64_ADD, 1, X64_R15, (int32_t) zbytes);
     x64_addps_mem(a, X_P0, frame(STEP));
     if (st->gouraud)

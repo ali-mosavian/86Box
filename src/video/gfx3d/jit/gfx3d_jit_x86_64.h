@@ -75,7 +75,8 @@ enum {
 #define TAPS      (PALETTE + 16)    /* a bilinear sample's four texels */
 #define SPOT      (TAPS + 16)       /* a bilinear sample's first texel u and v, and fractions towards the next */
 #define C_TEXEL   (SPOT + 16)       /* floats: the bound of a texel coordinate, its negation, 0.5 */
-#define XMM_SAVE  (C_TEXEL + 16)    /* Win64: xmm6-xmm15 */
+#define ROWS      (C_TEXEL + 16)    /* a tiled colour buffer's row of tiles, then a tiled depth buffer's */
+#define XMM_SAVE  (ROWS + 16)       /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
 /* 16-byte aligned at a call: the return address and the pushes are 8 * (PUSHED + 1) bytes */
 #define FRAME (FRAME_RAW + ((16 - ((FRAME_RAW + 8 * (PUSHED + 1)) % 16)) % 16))
