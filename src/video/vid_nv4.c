@@ -2862,7 +2862,8 @@ nv10_graph_celsius_vertex(nv4_t *d, unsigned subchannel, nv10_celsius_t *celsius
 }
 
 static int
-nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, unsigned bytes, uint32_t *result)
+nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset,
+                      unsigned fields, unsigned field_bytes, uint32_t *result)
 {
     if (dma->target && !(dma->flags & 0x2000)) {
         // Vertex offsets in paged PCI objects already include the initial page offset.
@@ -2871,7 +2872,9 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
             return 0;
         offset -= adjust;
     }
-    *result = 0;
+    const unsigned bytes = fields * field_bytes;
+    const unsigned field_shift = field_bytes == 4 ? 2 : 1;
+    memset(result, 0, fields * sizeof(*result));
     for (unsigned i = 0; i < bytes;) {
         uint32_t address;
         unsigned length = nv4_dma_span(d, dma, offset + i, 0, &address);
@@ -2886,14 +2889,11 @@ nv10_graph_vertex_read(const nv4_t *d, const nv4_dma_t *dma, uint64_t offset, un
             else if (!memory)
                 nv10_raster_gpu_flush(d->raster_gpu);
         }
-        if (memory) {
-            for (unsigned lane = 0; lane < length; lane++)
-                *result |= (uint32_t) memory[lane] << ((i + lane) * 8);
-        } else {
-            for (unsigned lane = 0; lane < length; lane++) {
-                const uint32_t value = dma->target ? nv4_bus_readb(d, address + lane) : nv4_graph_readb(d, address + lane);
-                *result |= value << ((i + lane) * 8);
-            }
+        for (unsigned lane = 0; lane < length; lane++) {
+            const uint32_t value = memory ? memory[lane] :
+                                   dma->target ? nv4_bus_readb(d, address + lane) : nv4_graph_readb(d, address + lane);
+            const unsigned byte = i + lane;
+            result[byte >> field_shift] |= value << ((byte & (field_bytes - 1)) * 8);
         }
         i += length;
     }
@@ -2970,16 +2970,13 @@ nv10_graph_fetch_vertex(nv4_t *d, const nv10_celsius_t *celsius, uint32_t index,
         if (fields > 4)
             return 0;
         if (type == 0 || type == 4) {
-            if ((attr != 1 && attr != 2) || !nv10_graph_vertex_read(d, &dma, offset, 4, &value[0]))
+            if ((attr != 1 && attr != 2) || !nv10_graph_vertex_read(d, &dma, offset, 1, 4, value))
                 return 0;
         } else {
             if (type != 1 && type != 2)
                 return 0;
-            const unsigned bytes = type == 1 ? 2 : 4;
-            for (unsigned field = 0; field < fields; field++) {
-                if (!nv10_graph_vertex_read(d, &dma, offset + field * bytes, bytes, &value[field]))
-                    return 0;
-            }
+            if (!nv10_graph_vertex_read(d, &dma, offset, fields, type == 1 ? 2 : 4, value))
+                return 0;
         }
         nv10_graph_vertex_attribute(vertex, attr, type, fields, value);
     }
