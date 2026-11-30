@@ -522,6 +522,43 @@ test_compiled_rows(void)
     gfx3d_batch_close(batch);
 }
 
+/* A state whose depth buffer is its colour buffer: the depth is written first and the colour over it, as the
+   interpreter writes them. */
+static void
+test_jit_depth_written_before_color(void)
+{
+    static uint8_t       jvram[16 * 16 * 4];
+    static uint8_t       expected[sizeof(jvram)];
+    const gfx3d_memory_t jmem = { jvram, sizeof(jvram) };
+    gfx3d_jit_t         *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t        st;
+    gfx3d_compiled_t     code;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.5f, 0xff112233), vertex(16, 0, 0.5f, 0xff112233),
+                                  vertex(0, 16, 0.5f, 0xff112233) };
+
+    if (!jit)
+        return; /* no compiler on this host */
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 16 * 4;
+    st.clip_right         = 16;
+    st.clip_bottom        = 16;
+    st.depth_write        = 1;
+    st.depth_bits         = 32;
+    st.depth_buffer       = st.color_buffer;
+    memset(jvram, 0, sizeof(jvram));
+    gfx3d_draw_triangle(&jmem, &st, &v[0], &v[1], &v[2], 0.5f);
+    memcpy(expected, jvram, sizeof(jvram));
+    code.fn     = gfx3d_jit_span(jit, &st);
+    code.verify = 0;
+    CHECK(code.fn != NULL);
+    memset(jvram, 0, sizeof(jvram));
+    if (code.fn)
+        gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+    CHECK(!memcmp(jvram, expected, sizeof(jvram)));
+    gfx3d_jit_close(jit);
+}
+
 /* The next value of a seeded generator, 24 bits. */
 static uint32_t
 next_random(uint32_t *seed)
@@ -935,6 +972,7 @@ main(void)
     test_jit_verify();
     test_compiled_rows();
     test_jit_host_matches_interpreter();
+    test_jit_depth_written_before_color();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
     test_fog_preset();
