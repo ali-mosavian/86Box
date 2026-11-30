@@ -238,16 +238,18 @@ texel_format_of(const r3d_stage_hdr_t *h, gfx3d_texture_t *tex)
     }
 }
 
-/* Texture stage st (0 primary, 1 secondary) as the pipeline samples it;
-   0 when it cannot. The levels go from the largest, in offset slot top,
-   down to slot 0, which TEX_0_OFFSET names (R3D_TOPSLOT). A level in
-   local memory is read in place, in 64-byte by 16-line tiles when its
-   offset register selects a tile mode for a row the transform covers
-   (r128_tile_off, r128_tiled_ok); one in AGP memory is read from the
-   arena, linear as the capture staged it. All of a stage's levels must
-   lie in one of the two. rs is the lane's own copy of the capture, so
-   the palette stays where it points. */
-static int
+/* Texture stage st (0 primary, 1 secondary) as the pipeline samples it.
+   The levels go from the largest, in offset slot top, down to slot 0,
+   which TEX_0_OFFSET names (R3D_TOPSLOT). A level the capture staged,
+   one with a byte in AGP memory (r3d_stage_level_plan), is read from the
+   arena, linear as staged; any other is read in place in local memory,
+   in 64-byte by 16-line tiles when its offset register selects a tile
+   mode for a row the transform covers (r128_tile_off, r128_tiled_ok). A
+   chain wholly in the arena takes it as the texture's memory, which the
+   span compilers read; a chain split between the two names it level by
+   level. rs is the lane's own copy of the capture, so the palette stays
+   where it points. */
+static void
 texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t *rs, int st, gfx3d_texture_t *tex)
 {
     static const gfx3d_wrap_t wrap_of[4] = { GFX3D_WRAP_REPEAT, GFX3D_WRAP_MIRROR, GFX3D_WRAP_CLAMP, GFX3D_WRAP_BORDER };
@@ -255,14 +257,14 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
     const uint32_t           *offset     = st ? rs->t3d.sec_tex_offset : rs->t3d.prim_tex_offset;
     const uint32_t           *staged     = st ? rs->sec_stage_off : rs->prim_stage_off;
     const int                 mipmapped  = !h->mipdis && (h->minb >= 2);
-    const int                 agp        = r128_card_is_agp(offset[h->top]);
+    unsigned int              in_arena   = 0;
 
     gfx3d_texture_reset(tex);
     if (!texel_format_of(h, tex)) {
         /* datatype 10: one opaque white texel the wraps repeat */
         tex->format = GFX3D_FMT_ARGB8888;
         tex->memory = &g->white_memory;
-        return 1;
+        return;
     }
     tex->log2_width       = h->tsp & 0xf; /* TEX_PITCH, the largest map's width (r3d_level_dims) */
     tex->log2_height      = (h->tsp >> 8) & 0xf;
@@ -273,19 +275,20 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
         const int      slot = h->top - (int) i;
         const uint32_t row  = r3d_level_pitch_b(h->dt, 1u << ((tex->log2_width > i) ? (tex->log2_width - i) : 0));
 
-        if (r128_card_is_agp(offset[slot]) != agp)
-            return 0;
-        if (agp) {
-            if (staged[slot] == R128_TEX_STAGE_NONE)
-                return 0;
+        if (staged[slot] != R128_TEX_STAGE_NONE) {
             tex->level_offset[i] = staged[slot];
+            tex->level_memory[i] = &g->arena;
+            in_arena++;
             continue;
         }
         tex->level_offset[i] = offset[slot] & dev->vram_mask;
         if ((offset[slot] >> 30) && r128_tiled_ok(1u, row))
             tex->tiled_levels |= 1u << i;
     }
-    tex->memory       = agp ? &g->arena : NULL;
+    if (in_arena == tex->levels) {
+        tex->memory = &g->arena;
+        memset(tex->level_memory, 0, sizeof(tex->level_memory));
+    }
     tex->palette      = rs->t3d.tex_palette;
     tex->zero_extend  = 1; /* channels widen by a plain shift (r3d_argb1555_to_argb) */
     tex->wrap_s       = wrap_of[h->clamp_s & 3];
@@ -307,7 +310,6 @@ texture_of(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_
         tex->mag_filter = h->mag ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     tex->mip_filter = !mipmapped ? GFX3D_MIP_NONE : (((h->minb == 4) || (h->minb == 5)) ? GFX3D_MIP_LINEAR : GFX3D_MIP_NEAREST);
     tex->lod_bias   = rs->d.lod_bias;
-    return 1;
 }
 
 /* An operand: a source as it is or its alpha on every channel, either complemented. */
@@ -646,8 +648,10 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     st->textures = (ds->tex_en != 0) + (ds->sec_en != 0);
     if (st->textures) {
         texture_order(ds, &p, &s);
-        if ((ds->tex_en && !texture_of(g, dev, rs, 0, &st->texture[p])) || (ds->sec_en && !texture_of(g, dev, rs, 1, &st->texture[s])))
-            return 0;
+        if (ds->tex_en)
+            texture_of(g, dev, rs, 0, &st->texture[p]);
+        if (ds->sec_en)
+            texture_of(g, dev, rs, 1, &st->texture[s]);
         if (ds->tex_en) /* a secondary stage alone is never keyed */
             keys_of(ds, &st->texture[p]);
         combiner_of(rs, p, s, &st->combiner);

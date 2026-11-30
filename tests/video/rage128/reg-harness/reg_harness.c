@@ -35891,6 +35891,83 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         }
     }
 
+    /* L20 -- mip chains split between local and AGP memory, which the
+       capture stages level by level (r3d_stage_level_plan): a 32x32 map
+       in local memory, red, over a 16x16 map that a 2:1 minification
+       samples. In leg 0 the 16x16 map is in AGP memory at card
+       0x02120000, green; in leg 1 it starts 512 bytes short of AGP
+       memory and runs on into it, and the capture reads all of it through
+       the GART, as any level with a byte in AGP memory: rows 0-7 green,
+       rows 8-15 blue, where local memory holds red and zeros. Pixel (2, 2)
+       samples row 2 and pixel (2, 10) row 10. */
+    {
+        const uint32_t cross = 0x01fffe00u;
+
+        tbl[(0x02120000u & 0x01ffffffu) >> 12] = 0x00520000u;
+        tbl[(cross & 0x01ffffffu) >> 12]        = 0x00540000u;
+        tbl[0]                                 = 0x00530000u;
+        for (uint32_t i = 0; i < 256; i++) {
+            *(uint32_t *) (ram + 0x00520000u + i * 4u) = 0xff00ff00u;
+            *(uint32_t *) (ram + 0x00530000u + i * 4u) = (i < 128) ? 0xff0000ffu : 0u;
+        }
+        for (uint32_t i = 0; i < 128; i++)
+            *(uint32_t *) (ram + 0x00540000u + (cross & 0xfffu) + i * 4u) = 0xff00ff00u;
+        for (uint32_t i = 0; i < 32u * 32u; i++)
+            *(uint32_t *) &dev->svga.vram[GL_TEX + i * 4u] = 0xffff0000u;
+        for (uint32_t i = 0; i < 128; i++)
+            *(uint32_t *) &dev->svga.vram[(cross & dev->vram_mask) + i * 4u] = 0xffff0000u;
+        memset(&dev->svga.vram[0], 0, 0x200); /* where AGP addresses fall in local memory */
+        wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00004555);           /* 32x32 down to 16x16: two levels */
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (2u << 1)); /* ARGB8888, nearest in the nearest map */
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);    /* the texel */
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), GL_TEX);
+        wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
+        for (int l = 0; l < 2; l++) {
+            prep_surfaces(dev);
+            wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), l ? cross : 0x02120000u);
+            tris = rage128_harness_gfx3d_draws(dev);
+            gl_tri(dev, 0xffffffffu);
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): split chain leg %d, pixel (2, 2)", threads, l);
+            check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0xff00ff00u);
+            snprintf(name, sizeof(name), "gfx3d lane (%d threads): split chain leg %d, pixel (2, 10)", threads, l);
+            check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (10 * 64 + 2) * 4], l ? 0xff0000ffu : 0xff00ff00u);
+            if (lane) {
+                snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew split chain leg %d", threads, l);
+                check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
+            }
+
+            /* at 1:1, the 32x32 map in local memory, red */
+            {
+                static rage128_raster_state_t rs;
+                r3d_vtx_t                     v[3];
+
+                memset(v, 0, sizeof(v));
+                for (int k = 0; k < 3; k++) {
+                    v[k].z       = 0.25f;
+                    v[k].rhw     = 1.0f;
+                    v[k].diffuse = 0xffffffffu;
+                }
+                v[1].x = 16.0f;
+                v[1].s = 0.5f;
+                v[2].y = 16.0f;
+                v[2].t = 0.5f;
+                prep_surfaces(dev);
+                rage128_raster_state_capture(dev, &rs);
+                rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
+                flush_sync(dev);
+                snprintf(name, sizeof(name), "gfx3d lane (%d threads): split chain leg %d, its local map at 1:1", threads, l);
+                check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0xffff0000u);
+            }
+        }
+        wr(dev, RAGE128_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
+        wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
+        wr(dev, RAGE128_PRIM_TEX_CNTL_C, 0);
+        wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0);
+        tbl[0]                           = 0;
+        tbl[(cross & 0x01ffffffu) >> 12] = 0;
+    }
+
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
