@@ -297,6 +297,8 @@ application's original pointer and the expected `07E0h` sample for
 both a static buffer and a page-aligned buffer. The subsequent
 `Load` still produces `003Ch`. Physical-card behavior for this
 upload remains unverified.
+The unmodified DX5 renderer still opens with missing menu artwork
+after the staged PGRAPH context and Z16 restore fixes.
 
 On an ASUS P5A with a K6-2 500, DX7.0 and ForceWare 71.84,
 NFS III reaches Vulkan and returns to the desktop. The guest CPU
@@ -460,7 +462,9 @@ and hardware T&L at 1024×768×16 on both the stock DX9.0c fixture and
 the DX7.0 fixture without the Pentium III plug-in. Triple buffering
 with software T&L reproduces the exit on the stock fixture. The
 stock DX9.0c run also exits at 640×480 with 32-bit color and
-textures, a 24-bit Z-buffer, triple buffering, and hardware T&L. Single
+textures, a 24-bit Z-buffer, triple buffering, and hardware T&L.
+A stock 1024×768×16 triple-buffer run also returns to the desktop
+after the PGRAPH context and staged DMA fixes. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
