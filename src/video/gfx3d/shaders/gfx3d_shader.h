@@ -55,19 +55,8 @@
 #define SH_SOURCE_SELECTED      8
 #define SH_SOURCE_COLOR         9
 #define SH_SOURCE_FOG_COLOR     10
-
-#define SH_FACTOR_ZERO          0
-#define SH_FACTOR_LOCAL         1
-#define SH_FACTOR_OTHER_ALPHA   2
-#define SH_FACTOR_LOCAL_ALPHA   3
-#define SH_FACTOR_TEXTURE_ALPHA 4
-#define SH_FACTOR_TEXTURE       5
-#define SH_FACTOR_LOD_FRACTION  6
-#define SH_FACTOR_FOG           7
-
-#define SH_ADD_NONE             0
-#define SH_ADD_LOCAL            1
-#define SH_ADD_LOCAL_ALPHA      2
+#define SH_SOURCE_LOD_FRACTION  11
+#define SH_SOURCE_FOG           12
 
 #define SH_PRODUCT_ROUND        0
 #define SH_PRODUCT_SHIFT        1
@@ -80,14 +69,14 @@
 #define SH_FLIP_ODD             1
 #define SH_FLIP_EVEN            2
 
-/* A combine of a unit in one int: other, local and factor 4 bits each from bit 0, add 2 bits, then a flag each. */
-#define SH_UNIT_LOCAL      4
-#define SH_UNIT_FACTOR     8
-#define SH_UNIT_ADD        12
-#define SH_UNIT_ZERO_OTHER 14
-#define SH_UNIT_SUB_LOCAL  15
-#define SH_UNIT_ONE_MINUS  16
-#define SH_UNIT_INVERT     17
+/* A combine of a unit in one int: its operands a, b, c and d from bit 0, SH_OPERAND_BITS each, then invert, the
+   2-bit scale and signed_add. An operand is its source in 4 bits, then alpha and complement. */
+#define SH_OPERAND_BITS       6
+#define SH_OPERAND_ALPHA      4
+#define SH_OPERAND_COMPLEMENT 5
+#define SH_UNIT_INVERT        24
+#define SH_UNIT_SCALE         25
+#define SH_UNIT_SIGNED_ADD    27
 
 #define SH_MAX_TEXTURES    2
 #define SH_MAX_CLIP_RECTS  4

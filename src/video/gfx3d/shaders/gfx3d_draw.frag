@@ -393,6 +393,10 @@ source(int s, values_t v)
             return v.color;
         case SH_SOURCE_FOG_COLOR:
             return uvec4(uvec3(u.fog_color.xyz), 0u);
+        case SH_SOURCE_LOD_FRACTION:
+            return uvec4(v.fraction);
+        case SH_SOURCE_FOG:
+            return uvec4(v.fog);
         default:
             return uvec4(0u);
     }
@@ -408,55 +412,34 @@ floor_div(ivec4 a, int b)
     return q - ivec4(lessThan(a - q * b, ivec4(0)));
 }
 
-/* A combine on every channel; alpha_bits is the unit's alpha combine, whose inputs the alpha factors read. */
+/* An operand from its bits at bit 0, complemented once more with complement. */
 ivec4
-combine(int bits, int alpha_bits, bool flip, values_t v)
+operand(int bits, bool complement, values_t v)
 {
-    uvec4 local    = source((bits >> SH_UNIT_LOCAL) & 15, v);
-    uint  alocal   = source((alpha_bits >> SH_UNIT_LOCAL) & 15, v).a;
-    int   factor   = (bits >> SH_UNIT_FACTOR) & 15;
-    int   add      = (bits >> SH_UNIT_ADD) & 3;
-    ivec4 x        = ((bits >> SH_UNIT_ZERO_OTHER) & 1) != 0 ? ivec4(0) : ivec4(source(bits & 15, v));
-    uvec4 f;
+    uvec4 x = source(bits & 15, v);
 
-    if (((bits >> SH_UNIT_SUB_LOCAL) & 1) != 0)
-        x -= ivec4(local);
-    switch (factor) {
-        case SH_FACTOR_LOCAL:
-            f = local;
-            break;
-        case SH_FACTOR_OTHER_ALPHA:
-            f = uvec4(source(alpha_bits & 15, v).a);
-            break;
-        case SH_FACTOR_LOCAL_ALPHA:
-            f = uvec4(alocal);
-            break;
-        case SH_FACTOR_TEXTURE_ALPHA:
-            f = uvec4(v.texture.a);
-            break;
-        case SH_FACTOR_TEXTURE:
-            f = v.texture;
-            break;
-        case SH_FACTOR_LOD_FRACTION:
-            f = uvec4(v.fraction);
-            break;
-        case SH_FACTOR_FOG:
-            f = uvec4(v.fog);
-            break;
-        default:
-            f = uvec4(0u);
-            break;
-    }
-    if ((((bits >> SH_UNIT_ONE_MINUS) & 1) != 0) != flip)
-        f = uvec4(255u) - f;
+    if (((bits >> SH_OPERAND_ALPHA) & 1) != 0)
+        x = uvec4(x.a);
+    if ((((bits >> SH_OPERAND_COMPLEMENT) & 1) != 0) != complement)
+        x = uvec4(255u) - x;
+    return ivec4(x);
+}
+
+/* A combine on every channel; flip complements its c once more. */
+ivec4
+combine(int bits, bool flip, values_t v)
+{
+    ivec4 x = operand(bits, false, v) - operand(bits >> SH_OPERAND_BITS, false, v);
+    ivec4 f = operand(bits >> (2 * SH_OPERAND_BITS), flip, v);
+
     if (u.product == SH_PRODUCT_SHIFT)
-        x = floor_div(x * (ivec4(f) + 1), 256);
+        x = floor_div(x * (f + 1), 256);
     else
-        x = floor_div(x * ivec4(f) + 127, 255);
-    if (add == SH_ADD_LOCAL)
-        x += ivec4(local);
-    else if (add == SH_ADD_LOCAL_ALPHA)
-        x += ivec4(alocal);
+        x = floor_div(x * f + 127, 255);
+    x += operand(bits >> (3 * SH_OPERAND_BITS), false, v);
+    if (((bits >> SH_UNIT_SIGNED_ADD) & 1) != 0)
+        x -= 128;
+    x *= 1 << ((bits >> SH_UNIT_SCALE) & 3);
     x = clamp(x, ivec4(0), ivec4(255));
     return (((bits >> SH_UNIT_INVERT) & 1) != 0) ? (x ^ ivec4(255)) : x;
 }
@@ -464,7 +447,7 @@ combine(int bits, int alpha_bits, bool flip, values_t v)
 uvec4
 unit(int rgb_bits, int alpha_bits, bool flip, values_t v)
 {
-    return uvec4(ivec4(combine(rgb_bits, alpha_bits, flip, v).rgb, combine(alpha_bits, alpha_bits, flip, v).a));
+    return uvec4(ivec4(combine(rgb_bits, flip, v).rgb, combine(alpha_bits, flip, v).a));
 }
 
 bool

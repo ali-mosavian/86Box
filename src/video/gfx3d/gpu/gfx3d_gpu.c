@@ -102,17 +102,8 @@ GPU_SAME(SH_SOURCE_DEPTH, GFX3D_SOURCE_DEPTH);
 GPU_SAME(SH_SOURCE_SELECTED, GFX3D_SOURCE_SELECTED);
 GPU_SAME(SH_SOURCE_COLOR, GFX3D_SOURCE_COLOR);
 GPU_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
-GPU_SAME(SH_FACTOR_ZERO, GFX3D_FACTOR_ZERO);
-GPU_SAME(SH_FACTOR_LOCAL, GFX3D_FACTOR_LOCAL);
-GPU_SAME(SH_FACTOR_OTHER_ALPHA, GFX3D_FACTOR_OTHER_ALPHA);
-GPU_SAME(SH_FACTOR_LOCAL_ALPHA, GFX3D_FACTOR_LOCAL_ALPHA);
-GPU_SAME(SH_FACTOR_TEXTURE_ALPHA, GFX3D_FACTOR_TEXTURE_ALPHA);
-GPU_SAME(SH_FACTOR_TEXTURE, GFX3D_FACTOR_TEXTURE);
-GPU_SAME(SH_FACTOR_LOD_FRACTION, GFX3D_FACTOR_LOD_FRACTION);
-GPU_SAME(SH_FACTOR_FOG, GFX3D_FACTOR_FOG);
-GPU_SAME(SH_ADD_NONE, GFX3D_ADD_NONE);
-GPU_SAME(SH_ADD_LOCAL, GFX3D_ADD_LOCAL);
-GPU_SAME(SH_ADD_LOCAL_ALPHA, GFX3D_ADD_LOCAL_ALPHA);
+GPU_SAME(SH_SOURCE_LOD_FRACTION, GFX3D_SOURCE_LOD_FRACTION);
+GPU_SAME(SH_SOURCE_FOG, GFX3D_SOURCE_FOG);
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
 GPU_SAME(SH_PARITY_ANY, GFX3D_PARITY_ANY);
@@ -1206,13 +1197,20 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
 
 /* ---- Drawing ---- */
 
+/* An operand as SH_OPERAND_* lay it out. */
+static int32_t
+operand_bits(const gfx3d_operand_t *o)
+{
+    return (int32_t) o->source | ((o->alpha != 0) << SH_OPERAND_ALPHA) | ((o->complement != 0) << SH_OPERAND_COMPLEMENT);
+}
+
 /* A combine of a unit as SH_UNIT_* lay it out in one int. */
 static int32_t
 unit_bits(const gfx3d_combine_t *c)
 {
-    return (int32_t) c->other | ((int32_t) c->local << SH_UNIT_LOCAL) | ((int32_t) c->factor << SH_UNIT_FACTOR)
-        | ((int32_t) c->add << SH_UNIT_ADD) | ((c->zero_other != 0) << SH_UNIT_ZERO_OTHER) | ((c->sub_local != 0) << SH_UNIT_SUB_LOCAL)
-        | ((c->one_minus != 0) << SH_UNIT_ONE_MINUS) | ((c->invert != 0) << SH_UNIT_INVERT);
+    return operand_bits(&c->a) | (operand_bits(&c->b) << SH_OPERAND_BITS) | (operand_bits(&c->c) << (2 * SH_OPERAND_BITS))
+        | (operand_bits(&c->d) << (3 * SH_OPERAND_BITS)) | ((c->invert != 0) << SH_UNIT_INVERT)
+        | ((int32_t) c->scale << SH_UNIT_SCALE) | ((c->signed_add != 0) << SH_UNIT_SIGNED_ADD);
 }
 
 static void

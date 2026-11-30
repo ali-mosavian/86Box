@@ -17,9 +17,10 @@
  *          unit has no place. SELECTED looks at stage 0's output at run
  *          time.
  *
- *          A factor f is 0 to 255, so 255 - f is f ^ 255: one_minus and
- *          a stage's flip at the level it sampled are each an eor, the
- *          flip's with a mask a64jit_unit makes from the level.
+ *          An operand is 0 to 255, so 255 - x is x ^ 255: its complement
+ *          and a stage's flip of c at the level it sampled are each an
+ *          eor, the flip's with a mask a64jit_unit makes from the level.
+ *          LOD_FRACTION and FOG are words, put in every lane.
  *
  *          The product is exact: a difference within +-255 by a factor
  *          up to 256 in 32-bit lanes. floor_div by 256 is an arithmetic
@@ -87,10 +88,30 @@ emit_selected(a64_t *a, const gfx3d_combiner_t *c, const a64jit_unit_values_t *v
     a64_patch(a, iterated, a->pos);
 }
 
+/* v x = the word at the frame offset in every lane, 0 for V_NONE. */
+static void
+emit_scalar(a64_t *a, int32_t place, int x)
+{
+    if (place == V_NONE) {
+        a64_vop(a, A64_V_EOR, x, x, x);
+        return;
+    }
+    a64_ldr_v(a, 32, x, FRAME_AT(place));
+    a64_dup_lane(a, x, x, 0);
+}
+
 /* v x = the source's ARGB8888 as .4s lanes b g r a. Uses w5. */
 static void
 emit_source(a64_t *a, const gfx3d_combiner_t *c, const a64jit_unit_values_t *v, gfx3d_source_t s, int x)
 {
+    if (s == GFX3D_SOURCE_LOD_FRACTION) {
+        emit_scalar(a, v->fraction, x);
+        return;
+    }
+    if (s == GFX3D_SOURCE_FOG) {
+        emit_scalar(a, V_FOG, x);
+        return;
+    }
     if ((s == GFX3D_SOURCE_COLOR0) || (s == GFX3D_SOURCE_COLOR1)) {
         a64_mov_imm(a, 5, (s == GFX3D_SOURCE_COLOR0) ? c->color0 : c->color1);
         a64_fmov_from_w(a, x, 5);
@@ -106,46 +127,27 @@ emit_source(a64_t *a, const gfx3d_combiner_t *c, const a64jit_unit_values_t *v, 
     a64_vop2(a, A64_V_UXTL16, x, x);
 }
 
-/* v x = the factor f in .4s lanes, from the local's lanes in v5. Uses w5. */
+/* v x = the operand in .4s lanes b g r a, complemented once more where FLIP is set when flip. Uses w5 and v7. */
 static void
-emit_factor(a64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const a64jit_unit_values_t *v,
-            gfx3d_factor_t f, int x)
+emit_operand(a64_t *a, const gfx3d_combiner_t *c, const a64jit_unit_values_t *v, const gfx3d_operand_t *o, int flip,
+             int x)
 {
-    switch (f) {
-        case GFX3D_FACTOR_LOCAL:
-            a64_vmov(a, x, 5);
-            break;
-        case GFX3D_FACTOR_OTHER_ALPHA:
-            emit_source(a, c, v, u->alpha.other, x);
-            a64_dup_lane(a, x, x, 3);
-            break;
-        case GFX3D_FACTOR_LOCAL_ALPHA:
-            emit_source(a, c, v, u->alpha.local, x);
-            a64_dup_lane(a, x, x, 3);
-            break;
-        case GFX3D_FACTOR_TEXTURE_ALPHA:
-            emit_source(a, c, v, GFX3D_SOURCE_TEXTURE, x);
-            a64_dup_lane(a, x, x, 3);
-            break;
-        case GFX3D_FACTOR_TEXTURE:
-            emit_source(a, c, v, GFX3D_SOURCE_TEXTURE, x);
-            break;
-        case GFX3D_FACTOR_LOD_FRACTION:
-            if (v->fraction == V_NONE) {
-                a64_vop(a, A64_V_EOR, x, x, x);
-                break;
-            }
-            a64_ldr_v(a, 32, x, FRAME_AT(v->fraction));
-            a64_dup_lane(a, x, x, 0);
-            break;
-        case GFX3D_FACTOR_FOG:
-            a64_ldr_v(a, 32, x, FRAME_AT(V_FOG));
-            a64_dup_lane(a, x, x, 0);
-            break;
-        default:
-            a64_vop(a, A64_V_EOR, x, x, x);
-            break;
+    emit_source(a, c, v, o->source, x);
+    if (o->alpha)
+        a64_dup_lane(a, x, x, 3);
+    if (flip) {
+        a64_ldr_v(a, 128, 7, FRAME_AT(FLIP));
+        a64_vop(a, A64_V_EOR, x, x, 7);
     }
+    if (o->complement)
+        a64_vop(a, A64_V_EOR, x, x, V_D255);
+}
+
+/* The operand is 0. */
+static int
+zero(const gfx3d_operand_t *o)
+{
+    return (o->source == GFX3D_SOURCE_ZERO) && !o->complement;
 }
 
 /* The unit is a stage whose factors flip at some levels. */
@@ -178,21 +180,12 @@ static void
 emit_combine(a64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const a64jit_unit_values_t *v,
              const gfx3d_combine_t *k)
 {
-    emit_source(a, c, v, k->local, 5);
-    if (k->zero_other)
-        a64_vop(a, A64_V_EOR, 4, 4, 4);
-    else
-        emit_source(a, c, v, k->other, 4);
-    if (k->sub_local)
+    emit_operand(a, c, v, &k->a, 0, 4);
+    if (!zero(&k->b)) {
+        emit_operand(a, c, v, &k->b, 0, 5);
         a64_vop(a, A64_V_SUB4S, 4, 4, 5);
-
-    emit_factor(a, c, u, v, k->factor, 6);
-    if (flips(u, v)) {
-        a64_ldr_v(a, 128, 7, FRAME_AT(FLIP));
-        a64_vop(a, A64_V_EOR, 6, 6, 7);
     }
-    if (k->one_minus)
-        a64_vop(a, A64_V_EOR, 6, 6, V_D255);
+    emit_operand(a, c, v, &k->c, flips(u, v), 6);
 
     if (c->product == GFX3D_PRODUCT_SHIFT) {
         a64_ldr_v(a, 128, 7, FRAME_AT(C_ONE));
@@ -210,13 +203,17 @@ emit_combine(a64_t *a, const gfx3d_combiner_t *c, const gfx3d_unit_t *u, const a
         a64_vop(a, A64_V_SUB4S, 4, 4, 7);
     }
 
-    if (k->add == GFX3D_ADD_LOCAL)
+    if (!zero(&k->d)) {
+        emit_operand(a, c, v, &k->d, 0, 5);
         a64_vop(a, A64_V_ADD4S, 4, 4, 5);
-    else if (k->add == GFX3D_ADD_LOCAL_ALPHA) {
-        emit_source(a, c, v, u->alpha.local, 7);
-        a64_dup_lane(a, 7, 7, 3);
-        a64_vop(a, A64_V_ADD4S, 4, 4, 7);
     }
+    if (k->signed_add) {
+        a64_mov_imm(a, 5, 128);
+        a64_dup_w(a, 7, 5);
+        a64_vop(a, A64_V_SUB4S, 4, 4, 7);
+    }
+    if (k->scale)
+        a64_vshl(a, 0, 4, 4, k->scale);
     a64_vop2(a, A64_V_SQXTN, 4, 4);
     a64_vop2(a, A64_V_SQXTUN, 4, 4);
     a64_umov(a, 1, 4, 0);
