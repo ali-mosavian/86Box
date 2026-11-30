@@ -4710,6 +4710,22 @@ graphics_stage:
     ; The final stage inverts green to magenta.
     mov dword [fs:esi+0x824288], 0x0000002c
     mov dword [fs:esi+0x82428c], 0x00002000
+    cmp dword [fs:esi+0x400e48], 0x08200920
+    jne fail
+    cmp dword [fs:esi+0x400e60], 0x00000c00
+    jne fail
+    cmp dword [fs:esi+0x400e64], 0x10000000
+    jne fail
+    cmp dword [fs:esi+0x400e68], 0x0000002c
+    jne fail
+    mov dword [fs:esi+0x824268], 0
+    mov dword [fs:esi+0x824280], 0
+    mov dword [fs:esi+0x824284], 0
+    mov dword [fs:esi+0x824288], 0
+    mov dword [fs:esi+0x400e48], 0x08200920
+    mov dword [fs:esi+0x400e60], 0x00000c00
+    mov dword [fs:esi+0x400e64], 0x10000000
+    mov dword [fs:esi+0x400e68], 0x0000002c
 %endif
     mov dword [fs:esi+0x824d04], 0x1832
     mov dword [fs:esi+0x824d0c], 0x0444
