@@ -872,6 +872,15 @@ main(int argc, char **argv)
         other.texture[0].key[1].key = 0x400000;
         check(gpu, "texture keys", &st, &other, 1);
     }
+    /* texels decoded after a target upload of an odd number of pixels, which leaves the staged bytes short of the
+       alignment a texel upload needs */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.clip_right  = WIDTH - 1;
+    st.clip_bottom = HEIGHT - 1;
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    check(gpu, "texture after an odd target upload", &st, NULL, 1);
+
     test_unrelated_range_keeps_batch(gpu);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
