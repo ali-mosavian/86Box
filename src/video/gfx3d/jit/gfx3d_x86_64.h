@@ -306,6 +306,14 @@ x64_imul_rr(x64_t *a, int w, int dst, int src) /* dst *= src */
 }
 
 static inline void
+x64_imul_rm(x64_t *a, int w, int dst, x64_mem_t m) /* dst *= [m] */
+{
+    static const uint8_t op[] = { 0x0f, 0xaf };
+
+    x64_op_mem(a, 0, w, op, 2, dst, m);
+}
+
+static inline void
 x64_imul_rri(x64_t *a, int w, int dst, int src, int32_t imm)
 {
     static const uint8_t op[] = { 0x69 };

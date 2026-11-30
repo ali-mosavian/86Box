@@ -1088,6 +1088,67 @@ test_jit_perspective_odd_w(void)
     gfx3d_jit_close(jit);
 }
 
+/* A compiled row takes a footprint's level of detail as gfx3d_footprint_lod does at its edges: a mantissa exactly on
+   a threshold reaches it, whose level of detail of 1/256 minifies, and a subnormal footprint counts as the smallest
+   normal float, which a bias of 70 lifts 7 levels up an 11-level texture. */
+static void
+test_jit_footprint_edges(void)
+{
+    static const struct {
+        float        ds;   /* texels a pixel covers across */
+        unsigned int log2; /* of the texture's size */
+        float        bias;
+    } edges[] = {
+        { 0x1.00b1bp+0f, 3,  0.0f  }, /* squared, 0x1.0163dcp+0: the mantissa of threshold 1 */
+        { 1e-20f,        10, 70.0f }, /* squared, subnormal */
+    };
+    gfx3d_jit_t *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (size_t e = 0; e < (sizeof(edges) / sizeof(edges[0])); e++) {
+        gfx3d_state_t    st;
+        gfx3d_texture_t *tex = &st.texture[0];
+        gfx3d_attr_t     start;
+        gfx3d_attr_t     dx;
+        gfx3d_attr_t     dy;
+        gfx3d_span_fn    fn;
+
+        compiled_texture_state(&st);
+        st.perspective   = 0;
+        tex->log2_width  = edges[e].log2;
+        tex->log2_height = edges[e].log2;
+        tex->levels      = edges[e].log2 + 1;
+        for (unsigned int l = 0; l < tex->levels; l++)
+            tex->level_offset[l] = 2 * COMPILED_BUFFER + 64 * l;
+        tex->mip_filter = GFX3D_MIP_LINEAR;
+        tex->min_filter = GFX3D_FILTER_LINEAR;
+        tex->lod_bias   = edges[e].bias;
+        fn              = gfx3d_jit_span(jit, &st);
+        CHECK(fn != NULL);
+        if (!fn)
+            continue;
+        memset(&start, 0, sizeof(start));
+        memset(&dx, 0, sizeof(dx));
+        memset(&dy, 0, sizeof(dy));
+        start.a = start.r = start.g = start.b = 255.0f;
+        start.tex[0].s                        = 0.3f;
+        start.tex[0].t                        = 0.6f;
+        dx.tex[0].s                           = edges[e].ds / (float) (1u << edges[e].log2);
+        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+        gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+        memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
+        memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
+        fn(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
+        CHECK(!memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram)));
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* The texture functions as the pipeline had them before the combiner, for the presets to match. */
 static uint32_t
 mul8(uint32_t a, uint32_t b)
@@ -1536,6 +1597,7 @@ main(void)
     test_jit_texture_formats();
     test_jit_bilinear_whole_fraction();
     test_jit_perspective_odd_w();
+    test_jit_footprint_edges();
     test_jit_depth_written_before_color();
     test_atlas_packs_and_merges();
     test_presets_match_texture_functions();
