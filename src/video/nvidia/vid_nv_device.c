@@ -32,11 +32,15 @@
 
 static void nv4_update_irq(nv_t *d);
 static int nv4_blit_color_key(const nv_graph_t *graph, uint16_t *key);
+static void nv4_fifo_reset(nv_fifo_t *fifo);
+static void nv4_fifo_service(nv_t *d);
 static uint32_t nv4_aperture_address(const nv_t *d, uint32_t address);
 static nv10_celsius_t *nv10_graph_current_celsius(nv_t *d);
 static void nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work);
 static void nv4_ptimer_update(nv_t *d);
+static void nv4_ptimer_schedule(nv_t *d);
+static uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
 static uint8_t nv4_in(uint16_t port, void *priv);
 static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 
@@ -283,6 +287,37 @@ nv10_cursor_draw(svga_t *svga, int displine)
     }
 }
 
+static int
+nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value)
+{
+    switch (addr) {
+        case NV10_CURSOR_OFFSET: *value = d->cursor_offset; return 1;
+        case NV10_CURSOR_CONFIG: *value = d->cursor_config; return 1;
+        case NV10_CURSOR_POSITION: *value = d->cursor_position; return 1;
+        default: return 0;
+    }
+}
+
+static int
+nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    switch (addr) {
+        case NV10_CURSOR_OFFSET:
+            d->cursor_offset = value & d->svga.vram_mask & ~1u;
+            nv10_cursor_update(d);
+            return 1;
+        case NV10_CURSOR_CONFIG:
+            d->cursor_config = value;
+            nv10_cursor_update(d);
+            return 1;
+        case NV10_CURSOR_POSITION:
+            d->cursor_position = value & 0x0fff0fff;
+            nv10_cursor_update(d);
+            return 1;
+        default: return 0;
+    }
+}
+
 static void
 nv10_pvideo_draw(svga_t *svga, int displine)
 {
@@ -339,6 +374,32 @@ nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
 {
     const uint32_t offset = addr - NV4_PBUS_PCI_MIRROR;
     return offset < (d->board->chipset >= 0x10 ? 0x100u : 0x40u) || offset == NV4_PCI_ROM_SHADOW;
+}
+
+static uint32_t
+nv_pbus_read(nv_t *d, uint32_t addr)
+{
+    if (nv4_pbus_pci_mirror(d, addr)) {
+        uint32_t data = 0;
+        for (unsigned i = 0; i < 4; i++)
+            data |= (uint32_t) nv4_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
+        return data;
+    }
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+        return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
+    return 0;
+}
+
+static void
+nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (nv4_pbus_pci_mirror(d, addr)) {
+        for (unsigned i = 0; i < 4; i++)
+            nv4_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
+        return;
+    }
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+        d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
 }
 
 static uint32_t
@@ -428,6 +489,50 @@ nv4_update_irq(nv_t *d)
         pci_set_irq(d->slot, PCI_INTA, &d->irq);
     else
         pci_clear_irq(d->slot, PCI_INTA, &d->irq);
+}
+
+static uint32_t
+nv_pmc_read(const nv_t *d, uint32_t addr)
+{
+    switch (addr) {
+        case 0: return d->board->pmc_boot;
+        case 0x0100: return nv4_pmc_intr(d);
+        case 0x0140: return d->pmc_intr_enable;
+        case 0x0200: return d->pmc_enable;
+        default: return 0;
+    }
+}
+
+static void
+nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    switch (addr) {
+        case 0x0140:
+            d->pmc_intr_enable = value & 3;
+            nv4_update_irq(d);
+            break;
+        case 0x0200: {
+            nv4_ptimer_update(d);
+            const uint32_t disabled = d->pmc_enable & ~value;
+            d->pmc_enable = value;
+            nv4_ptimer_schedule(d);
+            if (d->board->chipset >= 0x10) {
+                if (disabled & NV4_PFIFO_ENABLE)
+                    nv4_fifo_reset(&d->fifo);
+                if (disabled & NV10_PVIDEO_ENABLE)
+                    nv10_pvideo_reset(d);
+                if (disabled & NV4_PGRAPH_ENABLE) {
+                    timer_disable(&d->graph_event);
+                    memset(&d->graph, 0, sizeof(d->graph));
+                    d->graph_map.active = 0;
+                    d->trace_method_blocked = 0;
+                }
+            }
+            nv4_fifo_service(d);
+            break;
+        }
+        default: break;
+    }
 }
 
 static uint32_t
@@ -4173,6 +4278,46 @@ nv4_fifo_write(nv_t *d, uint32_t addr, uint32_t value)
     nv4_fifo_service(d);
 }
 
+static uint32_t
+nv_pfifo_user_read(const nv_t *d, uint32_t addr)
+{
+    const nv_fifo_t *fifo = &d->fifo;
+    const unsigned channel = (addr - 0x800000) >> 16;
+    const unsigned method = addr & 0x1fff;
+    if (method == 0x10)
+        return nv4_fifo_pio_free(d, channel);
+    if (method == 0x44) {
+        if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
+            return fifo->dma_get;
+        return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 4);
+    }
+    if (method == 0x48 && d->board->chipset >= 0x10) {
+        if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
+            return fifo->ref;
+        return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8);
+    }
+    return 0;
+}
+
+static void
+nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_fifo_t *fifo = &d->fifo;
+    const unsigned channel = (addr - 0x800000) >> 16;
+    if (!(fifo->channel_mode & (1u << channel))) {
+        nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
+    } else if ((addr & 0x1fff) == 0x40) {
+        fifo->pending |= 1u << channel;
+        if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
+            fifo->dma_put = value & ~3u;
+        else
+            nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
+        /* A posted PUT becomes visible to the DMA pusher at its next service event. */
+        if (!timer_is_enabled(&fifo->dma_timer))
+            timer_set_delay_u64(&fifo->dma_timer, NV4_PFIFO_DMA_POST_DELAY);
+    }
+}
+
 /* Context words that only the driver's channel save and restore use. NVIDIA's
    resource manager reads each one on save and writes it back on restore. */
 static uint32_t *
@@ -4376,6 +4521,50 @@ nv10_update_graph_map(nv_t *d)
         seen[mapped] = 1;
     }
     free(seen);
+}
+
+static uint32_t
+nv_pfb_read(const nv_t *d, uint32_t addr)
+{
+    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16)
+        return nv10_tile_read(d->fb_tile, tile_offset);
+    switch (addr) {
+        case 0x100000: return d->board->pfb_boot;
+        case 0x100200: return d->fb_config[0];
+        case 0x100204: return d->fb_config[1];
+        case 0x10020c: return d->board->chipset >= 0x10 ? d->board->vram_size : 0;
+        case NV10_PFB_REFCTRL: return d->fb_refctrl;
+        default: return 0;
+    }
+}
+
+static void
+nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
+    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16) {
+        if (nv10_tile_write(d->fb_tile, tile_offset, value))
+            nv10_update_fb_map(d);
+        return;
+    }
+    switch (addr) {
+        case 0x100200:
+            if (d->fb_config[0] != value) {
+                d->fb_config[0] = value;
+                if (d->board->chipset >= 0x10) {
+                    nv10_update_fb_map(d);
+                    nv10_update_graph_map(d);
+                }
+            }
+            break;
+        case 0x100204: d->fb_config[1] = value; break;
+        case NV10_PFB_REFCTRL:
+            if (d->board->chipset >= 0x10)
+                d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
+            break;
+        default: break;
+    }
 }
 
 static nv10_celsius_t *
@@ -4719,6 +4908,51 @@ nv4_pll_frequency(uint32_t coefficients)
     return m ? 13500000.0 * n / (m << p) : 0.0;
 }
 
+static uint32_t
+nv_pramdac_read(const nv_t *d, uint32_t addr)
+{
+    if (addr >= 0x680500 && addr < 0x680510)
+        return d->pll[(addr - 0x680500) / 4];
+    switch (addr) {
+        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
+        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
+        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
+        default: return 0;
+    }
+}
+
+static void
+nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (addr >= 0x680500 && addr < 0x680510) {
+        if (addr == 0x680500)
+            nv4_ptimer_update(d);
+        d->pll[(addr - 0x680500) / 4] = value;
+        if (addr == 0x680500)
+            nv4_ptimer_schedule(d);
+        svga_recalctimings(&d->svga);
+        return;
+    }
+    switch (addr) {
+        case NV10_PRAMDAC_GENERAL:
+            if (d->board->chipset >= 0x10) {
+                d->ramdac_general = value & 0x201f1130u;
+                svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
+                svga_recalctimings(&d->svga);
+            }
+            break;
+        case NV10_PRAMDAC_FP_TG_CONTROL:
+            if (d->board->chipset >= 0x10)
+                d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
+            break;
+        case NV10_PRAMDAC_FP_DEBUG_0:
+            if (d->board->chipset >= 0x10)
+                d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
+            break;
+        default: break;
+    }
+}
+
 static void
 nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {
@@ -4806,58 +5040,9 @@ nv4_ptimer_fire(void *priv)
 }
 
 static uint32_t
-nv4_mmio_read_value(nv_t *d, uint32_t addr)
+nv_ptimer_read(nv_t *d, uint32_t addr)
 {
-    if (d->board->chipset >= 0x10) {
-        switch (addr) {
-            case NV10_CURSOR_OFFSET: return d->cursor_offset;
-            case NV10_CURSOR_CONFIG: return d->cursor_config;
-            case NV10_CURSOR_POSITION: return d->cursor_position;
-        }
-    }
-    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
-        return nv10_pvideo_read(&d->pvideo, addr);
-    if (nv4_pbus_pci_mirror(d, addr)) {
-        uint32_t data = 0;
-        for (unsigned i = 0; i < 4; i++)
-            data |= (uint32_t) nv4_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
-        return data;
-    }
-    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
-        return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
-    if (addr >= 0x400000 && addr < 0x401010)
-        return nv4_graph_read(d, addr - 0x400000);
-    if (addr >= 0x2000 && addr < 0x4000)
-        return nv4_fifo_read(d, addr);
-    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16)) {
-        const nv_fifo_t *fifo = &d->fifo;
-        const unsigned channel = (addr - 0x800000) >> 16;
-        const unsigned method = addr & 0x1fff;
-        if (method == 0x10)
-            return nv4_fifo_pio_free(d, channel);
-        if (method == 0x44) {
-            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
-                return fifo->dma_get;
-            return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 4);
-        }
-        if (method == 0x48 && d->board->chipset >= 0x10) {
-            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
-                return fifo->ref;
-            return nv4_ramin_readl(d, nv4_ramfc_offset(fifo, channel) + 8);
-        }
-        return 0;
-    }
-    if (addr >= 0x680500 && addr < 0x680510)
-        return d->pll[(addr - 0x680500) / 4];
-    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16)
-        return nv10_tile_read(d->fb_tile, tile_offset);
-
     switch (addr) {
-        case 0: return d->board->pmc_boot;
-        case 0x0100: return nv4_pmc_intr(d);
-        case 0x0140: return d->pmc_intr_enable;
-        case 0x0200: return d->pmc_enable;
         case 0x9100: return d->ptimer_intr;
         case 0x9140: return d->ptimer_intr_enable;
         case 0x9200: return d->ptimer_div;
@@ -4869,140 +5054,14 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr)
             nv4_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks >> 27);
         case 0x9420: return d->ptimer_alarm;
-        case 0x100000: return d->board->pfb_boot;
-        case 0x100200: return d->fb_config[0];
-        case 0x100204: return d->fb_config[1];
-        case 0x10020c: return d->board->chipset >= 0x10 ? d->board->vram_size : 0;
-        case NV10_PFB_REFCTRL: return d->fb_refctrl;
-        case 0x101000: return d->strap;
-        case 0x600100: return d->pcrtc_intr;
-        case 0x600140: return d->pcrtc_intr_enable;
-        case 0x600800: return d->pcrtc_start;
-        case 0x600804: return d->pcrtc_config;
-        case 0x600808: {
-            const int line = d->svga.vc;
-            const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
-            return (line & 0x7ff) | (blank ? 0x10000 : 0);
-        }
-        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
-        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
-        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
         default: return 0;
     }
 }
 
 static void
-nv4_scanout_latch(nv_t *d)
+nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    svga_t *svga = &d->svga;
-    if (d->pcrtc_config)
-        svga->memaddr_latch = d->pcrtc_start >> 2;
-    else
-        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
-    svga->fullchange = svga->monitor->mon_changeframecount;
-}
-
-static void
-nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    if (d->board->chipset >= 0x10) {
-        switch (addr) {
-            case NV10_CURSOR_OFFSET:
-                d->cursor_offset = value & d->svga.vram_mask & ~1u;
-                nv10_cursor_update(d);
-                return;
-            case NV10_CURSOR_CONFIG:
-                d->cursor_config = value;
-                nv10_cursor_update(d);
-                return;
-            case NV10_CURSOR_POSITION:
-                d->cursor_position = value & 0x0fff0fff;
-                nv10_cursor_update(d);
-                return;
-        }
-    }
-    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000) {
-        nv10_pvideo_write(d, addr, value);
-        return;
-    }
-    if (nv4_pbus_pci_mirror(d, addr)) {
-        for (unsigned i = 0; i < 4; i++)
-            nv4_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
-        return;
-    }
-    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4) {
-        d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
-        return;
-    }
-    if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
-        nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
-        return;
-    }
-    if (addr >= 0x400000 && addr < 0x401010) {
-        nv4_graph_write(d, addr - 0x400000, value);
-        return;
-    }
-    if (addr >= 0x2000 && addr < 0x4000) {
-        nv4_fifo_write(d, addr, value);
-        return;
-    }
-    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16)) {
-        nv_fifo_t *fifo = &d->fifo;
-        const unsigned channel = (addr - 0x800000) >> 16;
-        if (!(fifo->channel_mode & (1u << channel))) {
-            nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
-        } else if ((addr & 0x1fff) == 0x40) {
-            fifo->pending |= 1u << channel;
-            if (channel == (fifo->push1 & fifo->channel_mask) && (fifo->push1 & 0x100))
-                fifo->dma_put = value & ~3u;
-            else
-                nv4_ramfc_writel(d, nv4_ramfc_offset(fifo, channel), value & ~3u);
-            /* A posted PUT becomes visible to the DMA pusher at its next service event. */
-            if (!timer_is_enabled(&fifo->dma_timer))
-                timer_set_delay_u64(&fifo->dma_timer, NV4_PFIFO_DMA_POST_DELAY);
-        }
-        return;
-    }
-    if (addr >= 0x680500 && addr < 0x680510) {
-        if (addr == 0x680500)
-            nv4_ptimer_update(d);
-        d->pll[(addr - 0x680500) / 4] = value;
-        if (addr == 0x680500)
-            nv4_ptimer_schedule(d);
-        svga_recalctimings(&d->svga);
-        return;
-    }
-    const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->board->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16) {
-        if (nv10_tile_write(d->fb_tile, tile_offset, value))
-            nv10_update_fb_map(d);
-        return;
-    }
     switch (addr) {
-        case 0x0140:
-            d->pmc_intr_enable = value & 3;
-            nv4_update_irq(d);
-            break;
-        case 0x0200: {
-            nv4_ptimer_update(d);
-            const uint32_t disabled = d->pmc_enable & ~value;
-            d->pmc_enable = value;
-            nv4_ptimer_schedule(d);
-            if (d->board->chipset >= 0x10) {
-                if (disabled & NV4_PFIFO_ENABLE)
-                    nv4_fifo_reset(&d->fifo);
-                if (disabled & NV10_PVIDEO_ENABLE)
-                    nv10_pvideo_reset(d);
-                if (disabled & NV4_PGRAPH_ENABLE) {
-                    timer_disable(&d->graph_event);
-                    memset(&d->graph, 0, sizeof(d->graph));
-                    d->graph_map.active = 0;
-                    d->trace_method_blocked = 0;
-                }
-            }
-            nv4_fifo_service(d);
-            break;
-        }
         case 0x9100:
             nv4_ptimer_update(d);
             d->ptimer_intr &= ~value;
@@ -5038,21 +5097,73 @@ nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
             d->ptimer_alarm = value & ~31u;
             nv4_ptimer_schedule(d);
             break;
-        case 0x100200:
-            if (d->fb_config[0] != value) {
-                d->fb_config[0] = value;
-                if (d->board->chipset >= 0x10) {
-                    nv10_update_fb_map(d);
-                    nv10_update_graph_map(d);
-                }
-            }
-            break;
-        case 0x100204: d->fb_config[1] = value; break;
-        case NV10_PFB_REFCTRL:
-            if (d->board->chipset >= 0x10)
-                d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
-            break;
-        case 0x101000: d->strap = value; break;
+        default: break;
+    }
+}
+
+static uint32_t
+nv4_mmio_read_value(nv_t *d, uint32_t addr)
+{
+    uint32_t value;
+    if (d->board->chipset >= 0x10 && nv10_cursor_read(d, addr, &value))
+        return value;
+    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+        return nv10_pvideo_read(&d->pvideo, addr);
+    if (addr >= 0x1000 && addr < 0x2000)
+        return nv_pbus_read(d, addr);
+    if (addr >= 0x400000 && addr < 0x401010)
+        return nv4_graph_read(d, addr - 0x400000);
+    if (addr >= 0x2000 && addr < 0x4000)
+        return nv4_fifo_read(d, addr);
+    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16))
+        return nv_pfifo_user_read(d, addr);
+    if (addr < 0x1000)
+        return nv_pmc_read(d, addr);
+    if (addr >= 0x9000 && addr < 0xa000)
+        return nv_ptimer_read(d, addr);
+    if (addr >= 0x100000 && addr < 0x101000)
+        return nv_pfb_read(d, addr);
+    if (addr == 0x101000)
+        return d->strap;
+    if (addr >= 0x600000 && addr < 0x601000)
+        return nv_pcrtc_read(d, addr);
+    if (addr >= 0x680000 && addr < 0x681000)
+        return nv_pramdac_read(d, addr);
+    return 0;
+}
+
+static void
+nv4_scanout_latch(nv_t *d)
+{
+    svga_t *svga = &d->svga;
+    if (d->pcrtc_config)
+        svga->memaddr_latch = d->pcrtc_start >> 2;
+    else
+        svga->memaddr_latch = ((svga->crtc[0xc] << 8) | svga->crtc[0xd]) + ((svga->crtc[8] & 0x60) >> 5);
+    svga->fullchange = svga->monitor->mon_changeframecount;
+}
+
+static uint32_t
+nv_pcrtc_read(const nv_t *d, uint32_t addr)
+{
+    switch (addr) {
+        case 0x600100: return d->pcrtc_intr;
+        case 0x600140: return d->pcrtc_intr_enable;
+        case 0x600800: return d->pcrtc_start;
+        case 0x600804: return d->pcrtc_config;
+        case 0x600808: {
+            const int line = d->svga.vc;
+            const int blank = line >= d->svga.vblankstart && line < d->svga.vblankend;
+            return (line & 0x7ff) | (blank ? 0x10000 : 0);
+        }
+        default: return 0;
+    }
+}
+
+static void
+nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    switch (addr) {
         case 0x600100:
             d->pcrtc_intr &= ~value;
             nv4_update_irq(d);
@@ -5073,23 +5184,39 @@ nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
             d->svga.display_start_at_frame = d->board->chipset >= 0x10 && (d->pcrtc_config & 2);
             nv4_scanout_latch(d);
             break;
-        case NV10_PRAMDAC_GENERAL:
-            if (d->board->chipset >= 0x10) {
-                d->ramdac_general = value & 0x201f1130u;
-                svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
-                svga_recalctimings(&d->svga);
-            }
-            break;
-        case NV10_PRAMDAC_FP_TG_CONTROL:
-            if (d->board->chipset >= 0x10)
-                d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
-            break;
-        case NV10_PRAMDAC_FP_DEBUG_0:
-            if (d->board->chipset >= 0x10)
-                d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
-            break;
         default: break;
     }
+}
+
+static void
+nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (d->board->chipset >= 0x10 && nv10_cursor_write(d, addr, value))
+        return;
+    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+        nv10_pvideo_write(d, addr, value);
+    else if (addr >= 0x1000 && addr < 0x2000)
+        nv_pbus_write(d, addr, value);
+    else if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
+        nv4_vram_writel(d, nv4_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+    else if (addr >= 0x400000 && addr < 0x401010)
+        nv4_graph_write(d, addr - 0x400000, value);
+    else if (addr >= 0x2000 && addr < 0x4000)
+        nv4_fifo_write(d, addr, value);
+    else if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16))
+        nv_pfifo_user_write(d, addr, value);
+    else if (addr < 0x1000)
+        nv_pmc_write(d, addr, value);
+    else if (addr >= 0x9000 && addr < 0xa000)
+        nv_ptimer_write(d, addr, value);
+    else if (addr >= 0x100000 && addr < 0x101000)
+        nv_pfb_write(d, addr, value);
+    else if (addr == 0x101000)
+        d->strap = value;
+    else if (addr >= 0x600000 && addr < 0x601000)
+        nv_pcrtc_write(d, addr, value);
+    else if (addr >= 0x680000 && addr < 0x681000)
+        nv_pramdac_write(d, addr, value);
 }
 
 static uint16_t
