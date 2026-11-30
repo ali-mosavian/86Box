@@ -1059,7 +1059,53 @@ rage128_render_16bpp_fast(svga_t *svga)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    rage128_conv_line16((rage128_t *) svga->priv, &svga->vram[base], p, count);
+    {
+        rage128_t *dev = (rage128_t *) svga->priv;
+
+        /* R128_CONV_VERIFY: draw the line both ways and compare, taking
+           the core renderer's output and memaddr stepping as correct. */
+        if (dev->conv_verify && count <= 2048) {
+            uint32_t tmp[2048];
+            uint32_t ma = svga->memaddr;
+
+            rage128_conv_line16(dev, &svga->vram[base], tmp, count);
+            svga_render_16bpp_highres(svga);
+            if (memcmp(p, tmp, (size_t) count * 4)
+                || svga->memaddr != ((ma + count * 2) & svga->vram_display_mask)) {
+                /* A VRAM or palette write from the CCE thread between
+                   the two renders is not a conversion error. Convert
+                   again with fresh tables; a set lut_dirty, which was
+                   clear at line start, shows a palette write came in
+                   during the line. Such cases count as transient. */
+                int pw = dev->lut_dirty;
+
+                dev->lut_dirty = 1;
+                rage128_lut_update(dev);
+                rage128_conv_line16(dev, &svga->vram[base], tmp, count);
+                if (svga->memaddr == ((ma + count * 2) & svga->vram_display_mask)
+                    && memcmp(p, tmp, (size_t) count * 4) == 0)
+                    dev->conv_transient++;
+                else if (pw)
+                    dev->conv_transient++;
+                else if (dev->conv_mismatch++ < 8) {
+                    uint32_t nd = 0, x0 = count, x1 = 0;
+
+                    for (uint32_t x = 0; x < count; x++)
+                        if (p[x] != tmp[x]) {
+                            nd++;
+                            if (x < x0)
+                                x0 = x;
+                            x1 = x;
+                        }
+                    pclog("RAGE128 conv16: MISMATCH row=%d base=%08x diff=%u x=%u..%u\n",
+                          svga->displine, base, nd, x0, x1);
+                }
+            } else
+                dev->conv_rows_win++;
+            return;
+        }
+        rage128_conv_line16(dev, &svga->vram[base], p, count);
+    }
     svga->memaddr = (svga->memaddr + count * 2) & svga->vram_display_mask;
 }
 
@@ -1307,14 +1353,17 @@ rage128_render_4bpp_ext(svga_t *svga)
 }
 
 /* Wrapper around the core's line renderer. It sends 32 bpp and 16 bpp
-   lines to the fast renderers above and clears the edge past the active
-   area. svga_recalctimings replaces svga->render on a mode change; the
-   vsync callback installs the wrapper again, as it does the remap
-   wrapper. */
+   lines to the fast renderers above, clears the edge past the active
+   area, and, under R128_SLICE_PROF, adds the time spent to the svga=
+   field of the pace log line. That time includes the scanout fence
+   waits taken inside rage128_scan_remap, so it overlaps the rf= field.
+   svga_recalctimings replaces svga->render on a mode change; the vsync
+   callback installs the wrapper again, as it does the remap wrapper. */
 static void
-rage128_render_line(svga_t *svga)
+rage128_render_timed(svga_t *svga)
 {
     rage128_t *dev = (rage128_t *) svga->priv;
+    uint64_t   t0  = dev->slice_prof ? rage128_now_ns() : 0;
 
     if (dev->svga_render_orig == svga_render_32bpp_highres
         && !svga->force_old_addr && (svga->hdisp + svga->scrollcache) >= 0
@@ -1329,30 +1378,38 @@ rage128_render_line(svga_t *svga)
     } else
         dev->svga_render_orig(svga);
     rage128_render_blank_ring(svga);
+    if (dev->slice_prof)
+        dev->svga_win_ns += rage128_now_ns() - t0;
 }
 
 /* Wrapper around svga_poll, the core's line timer callback, which runs
    about twice per scan line. It first runs the per-tick checks for a
    CRTC_OFFSET flip waiting for horizontal blank and for the
-   CRTC_GUI_TRIG_VLINE window. It is installed by pointing the svga
+   CRTC_GUI_TRIG_VLINE window, so it stays installed with profiling
+   off. Under R128_SLICE_PROF it adds the whole poll time (timer
+   dispatch, address stepping, change checks, rendering) to the svgap=
+   field of the pace log line. It is installed by pointing the svga
    timer callback at it; svga_set_poll can point the callback back, so
    the vsync callback and rage128_recalctimings_apply check it again. */
 static void
-rage128_svga_poll_ticks(void *priv)
+rage128_svga_poll_timed(void *priv)
 {
     svga_t    *svga = (svga_t *) priv;
     rage128_t *dev  = (rage128_t *) svga->priv;
+    uint64_t   t0   = dev->slice_prof ? rage128_now_ns() : 0;
 
     rage128_crtc_offset_hblank_tick(dev);
     rage128_gui_trig_vline_tick(dev);
 
     svga_poll(priv);
+    if (dev->slice_prof)
+        dev->svgap_win_ns += rage128_now_ns() - t0;
 }
 
 /* Emulation speed window, run from the vsync callback on the CPU thread.
    Once at least 250 ms of wall time have passed, it compares the
    emulated time that elapsed with the wall time and logs the ratio as
-   the emulation speed, with the flip stall time beside it. The
+   the emulation speed, with the per-window timings beside it. The
    window is that long because plat_get_ticks counts whole milliseconds:
    at 250 ms the rounding stays under 1%. The device does not slow
    itself to hold any speed. */
@@ -1383,12 +1440,30 @@ rage128_pace_update(rage128_t *dev)
        from the log. */
     dev->pace_emu_us_tot += emu_us;
     dev->pace_wall_ms_tot += wall_ms;
-    rage128_log("RAGE128 pace: win=%ums emu=%llu.%llu%% flip=%lluus\n",
+    rage128_log("RAGE128 pace: win=%ums emu=%llu.%llu%% flip=%lluus "
+                "pump=%lluus mmr=%lluus mmw=%lluus lfb=%lluus svga=%lluus "
+                "svgap=%lluus cv=%llu cvt=%llu cvm=%llu\n",
                 wall_ms,
                 (unsigned long long) (emu_us / wall_ms / 10),
                 (unsigned long long) (emu_us / wall_ms % 10),
-                (unsigned long long) (dev->flip_stall_ns / 1000));
+                (unsigned long long) (dev->flip_stall_ns / 1000),
+                (unsigned long long) (dev->pump_win_ns / 1000),
+                (unsigned long long) (dev->mmr_win_ns / 1000),
+                (unsigned long long) (dev->mmw_win_ns / 1000),
+                (unsigned long long) (dev->lfbw_win_ns / 1000),
+                (unsigned long long) (dev->svga_win_ns / 1000),
+                (unsigned long long) (dev->svgap_win_ns / 1000),
+                (unsigned long long) dev->conv_rows_win,
+                (unsigned long long) dev->conv_transient,
+                (unsigned long long) dev->conv_mismatch);
     dev->flip_stall_ns = 0;
+    dev->pump_win_ns   = 0;
+    dev->mmr_win_ns    = 0;
+    dev->mmw_win_ns    = 0;
+    dev->lfbw_win_ns   = 0;
+    dev->svga_win_ns   = 0;
+    dev->svgap_win_ns  = 0;
+    dev->conv_rows_win = 0;
 }
 
 /* One step of the DAC CRC for one non-blank pixel, in raster order,
@@ -1578,9 +1653,9 @@ rage128_scan_install(rage128_t *dev, int tiled, int wrap_render)
         dev->scan_remap_orig = svga->remap_func;
         svga->remap_func     = rage128_scan_remap;
     }
-    if (wrap_render && svga->render && svga->render != rage128_render_line) {
+    if (wrap_render && svga->render && svga->render != rage128_render_timed) {
         dev->svga_render_orig = svga->render;
-        svga->render          = rage128_render_line;
+        svga->render          = rage128_render_timed;
     }
     svga->remap_required = tiled;
     if (tiled)
@@ -1610,8 +1685,8 @@ rage128_recalctimings_apply(rage128_t *dev)
         return;
     }
     svga_recalctimings(&dev->svga);
-    if (svga->timer.callback != rage128_svga_poll_ticks)
-        timer_set_callback(&svga->timer, rage128_svga_poll_ticks);
+    if (svga->timer.callback != rage128_svga_poll_timed)
+        timer_set_callback(&svga->timer, rage128_svga_poll_timed);
     if (!(dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN))
         return;
     dev->scanout_tiled      = rage128_scanout_tiled_now(dev);
@@ -1649,8 +1724,8 @@ rage128_vsync_callback(svga_t *svga)
 {
     rage128_t *dev = (rage128_t *) svga->priv;
 
-    if (dev->svga.timer.callback != rage128_svga_poll_ticks)
-        timer_set_callback(&dev->svga.timer, rage128_svga_poll_ticks);
+    if (dev->svga.timer.callback != rage128_svga_poll_timed)
+        timer_set_callback(&dev->svga.timer, rage128_svga_poll_timed);
 
     rage128_display_sync(dev);
     rage128_pace_update(dev);

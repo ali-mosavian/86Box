@@ -316,8 +316,7 @@ Logging:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `RAGE128_LOG` | `1`, `0` | Turns the device's routine log lines on or off for the session: mode changes, the emulation speed window line, startup and close summaries. Off by default; a build configured with `ENABLE_RAGE128_LOG` defaults to on. Failures (no GPU backend, a stuck fence, a verify mismatch, an unhandled packet) are logged either way. |
-| `R128_MAXX_LOG` | nonzero | On the MAXX, logs the pad writes, connector switches, raster-lock changes and the BIOS scratch register of both chips. |
+| `RAGE128_LOG` | `1`, `0` | Turns the device's routine log lines on or off for the session: mode changes, the emulation speed window line, startup and close summaries, and the lines the profiling switches below produce. Off by default; a build configured with `ENABLE_RAGE128_LOG` defaults to on. Failures (no GPU backend, a stuck fence, a verify mismatch, an unhandled packet) are logged either way. |
 
 Renderer selection:
 
@@ -325,6 +324,20 @@ Renderer selection:
 | --- | --- | --- |
 | `R128_JIT` | `0`, `1`, `verify` | Overrides the recompiler option. `verify` draws every row both compiled and on the interpreter, compares the bytes and keeps the interpreter's, on one thread. |
 | `R128_GPU` | `0`, other | Overrides the GPU renderer option; any value other than `0` means on. |
+
+Verify modes:
+
+| Variable | Values | Effect |
+| --- | --- | --- |
+| `R128_CONV_VERIFY` | set to anything | Each scanout line the conversion worker produced is converted again on the render thread and compared; a difference is logged. |
+
+Profiling:
+
+| Variable | Values | Effect |
+| --- | --- | --- |
+| `R128_MMIO_PROF` | nonzero | Times register reads and writes into the register fields of the emulation speed window's log line. |
+| `R128_SLICE_PROF` | nonzero | Times scanout rendering, the SVGA poll and the ring pump into the matching fields of the emulation speed window's log line. |
+| `R128_MAXX_LOG` | nonzero | On the MAXX, logs the pad writes, connector switches, raster-lock changes and the BIOS scratch register of both chips. |
 
 Capture and dumps:
 
