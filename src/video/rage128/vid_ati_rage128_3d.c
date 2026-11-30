@@ -9,13 +9,12 @@
  *          ATI Rage 128 Pro -- 3D engine.
  *
  *          The CCE 3D state registers and the 3D type-3 packets: the
- *          register latch, the vertex walks of the draw packets, triangle
- *          and line setup with exact integer edge functions, and the
- *          per-pixel pipeline (texture sampling, texture combine, specular,
- *          fog, alpha test, Z and stencil, alpha blend, dither). It also
- *          decides, per draw, which texture levels and which Z and color
- *          surfaces are copied into host-side staging arenas before the
- *          rasterizer runs.
+ *          register latch, the vertex walks of the draw packets, and the
+ *          per-draw capture and decode of the engine state that the
+ *          triangle pipeline lane (vid_ati_rage128_gfx3d.c) translates.
+ *          It also decides, per draw, which texture levels and which Z
+ *          and color surfaces are copied into host-side staging arenas
+ *          before the lane draws.
  *
  *          Relevant literature:
  *
@@ -408,8 +407,7 @@ r3d_decode_vertex(uint32_t fmt, const uint32_t *d, r3d_vtx_t *v)
 }
 
 /* Mark the VRAM pages of [addr, addr + len) changed for the display.
-   Runs on the raster workers, the GPU span capture's partitions and the
-   CCE thread without a lock: every writer stores the same value, and the
+   Runs on the lane's threads and the CCE thread without a lock: every writer stores the same value, and the
    only read-modify-write from another thread (the decrement in
    svga_poll) can at worst lose one mark until the page is written again.
    The stores are relaxed atomics, plain byte stores on every host, so
@@ -427,48 +425,6 @@ rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len)
                          __ATOMIC_RELAXED);
     __atomic_store_n(&svga->changedvram[((addr + len - 1u) & dev->vram_mask) >> 12], v,
                      __ATOMIC_RELAXED);
-}
-
-/* Mark the pixels [rx0, rx1] of color row py changed. drow is the row's
-   linear base. A tiled row is not contiguous in memory, so for a tiled
-   target the touched 1 KB tile columns of the whole tile row are marked
-   instead, a contiguous range that covers the row. */
-static void
-r3d_mark_row_dirty(rage128_t *dev, uint32_t dst_offset, uint32_t drow,
-                   uint32_t cpb, int c_tld, int py, int rx0, int rx1,
-                   uint32_t bpp)
-{
-    if (c_tld) {
-        uint32_t trb = dst_offset + r128_tile_row_start((uint32_t) py, cpb);
-        uint32_t cl  = ((uint32_t) rx0 * bpp) >> 6;
-        uint32_t ch  = ((uint32_t) rx1 * bpp) >> 6;
-
-        rage128_3d_mark_dirty(dev, trb + (cl << 10), (ch - cl + 1u) << 10);
-    } else
-        rage128_3d_mark_dirty(dev, drow + (uint32_t) rx0 * bpp,
-                              (uint32_t) (rx1 - rx0 + 1) * bpp);
-}
-
-/* The compare code shared by the Z test, the stencil test and the alpha
-   test: 0 never, 1 <, 2 <=, 3 ==, 4 >=, 5 >, 6 !=, 7 always, with a the
-   incoming value and b the stored or reference one (SDK: Table 6-23,
-   p. 6-55 / PDF 167; SDK: Table 6-25, p. 6-56 / PDF 168; SDK: Table 6-20,
-   p. 6-51 / PDF 163). */
-static int
-r3d_cmp(uint32_t fn, uint32_t a, uint32_t b)
-{
-    /* clang-format off */
-    switch (fn & 7) {
-        case 0: return 0;
-        case 1: return a < b;
-        case 2: return a <= b;
-        case 3: return a == b;
-        case 4: return a >= b;
-        case 5: return a > b;
-        case 6: return a != b;
-        default: return 1;
-    }
-    /* clang-format on */
 }
 
 /* 16 bpp direct color to ARGB8888 for datatypes 3 (aRGB 1555), 4 (RGB
@@ -497,160 +453,11 @@ r3d_argb4444_to_argb(uint32_t v)
         | ((v & 0x00f0) << 8) | ((v & 0x000f) << 4);
 }
 
-/* Destination pixel to ARGB8888, by DP_DATATYPE destination type. p
-   points at the resolved cell, in local VRAM or in a staging arena. The
-   draw is rejected before this for any type not handled here
-   (draw_ok). */
-static uint32_t
-r3d_dst_read(const uint8_t *p, uint32_t dt)
-{
-    switch (dt) {
-        case 3: /* ARGB1555 */
-            return r3d_argb1555_to_argb(*(const uint16_t *) p);
-        case 4: /* RGB565 */
-            return 0xff000000 | r3d_rgb565_to_rgb(*(const uint16_t *) p);
-        case 15: /* ARGB4444 */
-            return r3d_argb4444_to_argb(*(const uint16_t *) p);
-        default: /* 6 = ARGB8888 */
-            return *(const uint32_t *) p;
-    }
-}
-
-/* Ordered-dither thresholds, the standard 4x4 Bayer matrix, used on
-   16 bpp targets when TEX_CNTL_C DITHER_EN (bit 8) is set (CCE 3D
-   supplement, TEX_CNTL_C). SCALE_3D_CNTL SCALE_DITHER (bit 1) picks
-   error diffusion (0) or table lookup (1) (SDK: Setting 3D Render
-   States, p. 6-53 / PDF 165). Error diffusion carries an error term
-   along each scanline, which rows split across raster threads cannot
-   share, so both settings use this table. DITHER_INIT, which in table
-   mode turns dithering off during alpha blending, is folded into the
-   draw's dither flag in r3d_draw_state_derive. The chip's table is not
-   documented; a different matrix would move only the sub-LSB noise
-   pattern, not the average color. */
-static const uint8_t r3d_bayer4[4][4] = {
-    { 0,  8,  2,  10 },
-    { 12, 4,  14, 6  },
-    { 3,  11, 1,  9  },
-    { 15, 7,  13, 5  },
-};
-
-/* Add an 8->n-bit truncation dither offset (Bayer threshold scaled to the
-   discarded-bit range) to one 8-bit channel, saturating. */
-static inline uint32_t
-r3d_dq(uint32_t v8, uint32_t add)
-{
-    v8 += add;
-    return v8 > 255 ? 255 : v8;
-}
-
-/* Write ARGB8888 to a destination pixel. bay is the Bayer threshold
-   0..15 for this pixel, or < 0 for no dithering; the threshold, scaled
-   to the bits a channel loses, is added before the channel is cut to the
-   target width. pmask is PLANE_3D_MASK_C, a bit-plane mask in
-   framebuffer format (Mesa r128 r128_state.c r128UpdateMasks packs
-   glColorMask per pixel depth, so all planes on is 0x0000ffff at
-   16 bpp). It is applied to the packed pixel after dithering, never to
-   the ARGB value. */
-static void
-r3d_dst_write(uint8_t *p, uint32_t dt, uint32_t argb, int bay, uint32_t pmask)
-{
-    uint32_t a = (argb >> 24) & 0xff;
-    uint32_t r = (argb >> 16) & 0xff;
-    uint32_t g = (argb >> 8) & 0xff;
-    uint32_t b = argb & 0xff;
-    uint32_t raw, m;
-
-    switch (dt) {
-        case 3: /* ARGB1555; the 1-bit alpha is the top bit, not dithered */
-            if (bay >= 0) {
-                r = r3d_dq(r, (uint32_t) bay >> 1);
-                g = r3d_dq(g, (uint32_t) bay >> 1);
-                b = r3d_dq(b, (uint32_t) bay >> 1);
-            }
-            raw = ((a << 8) & 0x8000)
-                | ((r << 7) & 0x7c00) | ((g << 2) & 0x03e0) | (b >> 3);
-            goto raw16;
-        case 4: /* RGB565 */
-            if (bay >= 0) {
-                r = r3d_dq(r, (uint32_t) bay >> 1);
-                g = r3d_dq(g, (uint32_t) bay >> 2);
-                b = r3d_dq(b, (uint32_t) bay >> 1);
-            }
-            raw = ((r << 8) & 0xf800) | ((g << 3) & 0x07e0) | (b >> 3);
-            goto raw16;
-        case 15: /* ARGB4444 */
-            if (bay >= 0) {
-                a = r3d_dq(a, (uint32_t) bay);
-                r = r3d_dq(r, (uint32_t) bay);
-                g = r3d_dq(g, (uint32_t) bay);
-                b = r3d_dq(b, (uint32_t) bay);
-            }
-            raw = ((a << 8) & 0xf000) | ((r << 4) & 0x0f00)
-                | (g & 0x00f0) | (b >> 4);
-raw16:
-            m = pmask & 0xffff;
-            if (m != 0xffff)
-                raw = (raw & m) | (*(uint16_t *) p & ~m);
-            *(uint16_t *) p = (uint16_t) raw;
-            break;
-        default: /* 6 = ARGB8888 -- no quantization, nothing to dither */
-            if (pmask != 0xffffffffu)
-                argb = (argb & pmask) | (*(uint32_t *) p & ~pmask);
-            *(uint32_t *) p = argb;
-            break;
-    }
-}
-
 static int
 r3d_dst_bpp(uint32_t dt)
 {
     return (dt == 6) ? 4 : 2;
 }
-
-/* Texture address mode of PRIM_TEXTURE_CLAMP_MODE_S / _T: 0 wrap,
-   1 mirror, 2 clamp, 3 border color (SDK: Table 6-6, p. 6-41 /
-   PDF 153). Border returns -1 for a coordinate outside the map and the
-   caller substitutes the border color. */
-static int
-r3d_tex_wrap(int c, int n, uint32_t mode)
-{
-    int m;
-
-    switch (mode & 3) {
-        case 0:
-            return c & (n - 1);
-        case 1:
-            m = c & (2 * n - 1);
-            return (m < n) ? m : (2 * n - 1 - m);
-        case 2:
-            return (c < 0) ? 0 : (c >= n) ? n - 1
-                                          : c;
-        default:
-            return (c < 0 || c >= n) ? -1 : c;
-    }
-}
-
-/* A saturated coordinate's mathematical successor still follows the
-   address mode (SDK: Texture Mapping, p. 6-41 / PDF 153). A bounded
-   representative preserves its low bits for wrap and mirror, and its
-   upper-edge result for clamp and border without signed overflow. */
-static int
-r3d_tex_wrap_next(int c, int n, uint32_t mode)
-{
-    int next = c == INT_MAX ? ((mode & 2) ? n : 0) : c + 1;
-
-    return r3d_tex_wrap(next, n, mode);
-}
-
-#ifdef REG_HARNESS
-/* Register-harness access to the address-mode helpers, so a vector can
-   check a neighbor coordinate even where its filter weight is 0. */
-int
-rage128_test_tex_wrap(int c, int n, uint32_t mode, int next)
-{
-    return next ? r3d_tex_wrap_next(c, n, mode) : r3d_tex_wrap(c, n, mode);
-}
-#endif
 
 /* One stage's half of TEX_SIZE_PITCH_C, the low half for the primary
    stage and the high half for the secondary: TEX_PITCH [3:0], TEX_SIZE
@@ -702,8 +509,7 @@ r3d_level_dims(uint32_t tsp, int slot, uint32_t *lw, uint32_t *lh)
    4x4 block for DXT1, 16 for DXT2-5); the 8 bpp formats take 1 byte per
    texel; 32 bpp and RGB888 take 4 (RGB888 is 3 packed bytes, padded here
    to 4 so the size stays a power of two); the rest take 2. lw and lh are
-   powers of two, so the result is a power of two, at least 8, and a
-   staged level can be indexed with a wrap mask (see r3d_stage_slot). */
+   powers of two, so the result is a power of two and at least 8. */
 uint32_t
 r3d_level_bytes(uint32_t dt, uint32_t s3tc, uint32_t lw, uint32_t lh)
 {
@@ -747,256 +553,17 @@ r3d_yuv_to_argb(uint32_t a, int y, int cb, int cr)
     return (a << 24) | r128_yuv_to_rgb(y, cb, cr);
 }
 
-/* Fetch one texel as ARGB8888 from integer coordinates, using level
-   constants (base, width, which is also the pitch, and datatype) that
-   the caller resolved once per level. texbase and mask pick the backing
-   store: a level in VRAM passes (svga.vram, base, vram_mask); a staged
-   level passes (its arena slice, 0, slice size - 1), so every address is
-   wrapped inside the level's own slice and a bad offset cannot read past
-   it. */
-static inline uint32_t
-r3d_texel(const uint8_t *texbase, uint32_t base, uint32_t mask, uint32_t lw, uint32_t tiled,
-          uint32_t dt, uint32_t amask, uint32_t s3tc, const uint32_t *pal, int u, int v)
-{
-    uint32_t       off = (uint32_t) v * lw + u;
-    const uint8_t *p;
-    uint32_t       texel;
-
-/* Byte offset of byte column xb, row v within the level: linear, or the
-   64-byte by 16-line tile transform of r128_tile_off when the level's
-   offset register selects a tile mode. The CCE 3D supplement names three
-   tile modes (PRIM_TEX_0_OFFSET_C TEX_0_TILE) but not their layout; all
-   three are modeled with that one geometry. `tiled` is cleared at the
-   slot resolve for formats and pitches the transform does not cover, so
-   S3TC and RGB888 never take the tiled arm. */
-#define R3D_TOFF(xb, pb) (tiled ? r128_tile_off((xb), (uint32_t) v, (pb)) \
-                                : (uint32_t) v * (pb) + (xb))
-
-    switch (dt) {
-        case 0:
-            { /* S3TC: all five DXTn formats use datatype 0, with the
-                 block type in s3tc (see R3D_S3TC_CLASS). Types 2 and
-                 3 have 16-byte blocks: an alpha block (explicit 4-bit
-                 for DXT2/3, interpolated for DXT4/5), then a color
-                 block that always uses four colors. DXT2 and DXT4
-                 differ from DXT3 and DXT5 only in premultiplied
-                 alpha, which changes nothing in the decode. Type 0
-                 is the datatype's documented meaning, 2 bpp VQ ("not
-                 supported in the initial part", CCE 3D supplement,
-                 PRIM_TEX_CNTL_C); no Rage 128 driver seen here uses
-                 it and the codebook format is unknown, so it is
-                 decoded as DXT1, with a one-time log line. */
-                if (s3tc == 0u) {
-                    static int seen_vq = 0;
-                    if (!seen_vq) {
-                        seen_vq = 1;
-                        rage128_log("[r128 TEXFMT] dt=0 class=0 (real VQ) -- no codebook wiring on r128, decoding as DXT1\n");
-                    }
-                }
-                uint32_t bpitch = (lw + 3u) >> 2;
-                uint32_t boff   = ((uint32_t) (v >> 2) * bpitch + (uint32_t) (u >> 2))
-                    * ((s3tc >= 2u) ? 16u : 8u);
-                uint32_t coff   = boff + ((s3tc >= 2u) ? 8u : 0u);
-                uint32_t texidx = ((uint32_t) (v & 3) << 2) | (uint32_t) (u & 3);
-                uint32_t a      = 0xffu;
-                uint16_t c0, c1;
-                uint32_t bits, sel, r0, g0, b0, r1, g1, b1;
-
-                if (s3tc == 2u) { /* DXT2/3: 16 nibbles, texel order, low first */
-                    uint32_t an = texbase[(base + boff + (texidx >> 1)) & mask];
-                    a           = (texidx & 1u) ? (an >> 4) : (an & 0xfu);
-                    a *= 0x11u;
-                } else if (s3tc == 3u) { /* DXT4/5: a0,a1 + 16 3-bit selectors */
-                    uint32_t a0 = texbase[(base + boff) & mask];
-                    uint32_t a1 = texbase[(base + boff + 1) & mask];
-                    uint32_t bp = texidx * 3u; /* bit position in 48-bit field */
-                    uint32_t aw = *(const uint32_t *) &texbase[(base + boff + 2 + (bp >> 3)) & mask];
-                    uint32_t ac = (aw >> (bp & 7u)) & 7u;
-
-                    if (ac == 0)
-                        a = a0;
-                    else if (ac == 1)
-                        a = a1;
-                    else if (a0 > a1)
-                        a = ((8u - ac) * a0 + (ac - 1u) * a1) / 7u;
-                    else if (ac == 6)
-                        a = 0;
-                    else if (ac == 7)
-                        a = 255;
-                    else
-                        a = ((6u - ac) * a0 + (ac - 1u) * a1) / 5u;
-                }
-
-                a |= amask >> 24;
-                c0   = *(const uint16_t *) &texbase[(base + coff) & mask];
-                c1   = *(const uint16_t *) &texbase[(base + coff + 2) & mask];
-                bits = *(const uint32_t *) &texbase[(base + coff + 4) & mask];
-                sel  = (bits >> (texidx * 2u)) & 3;
-                r0   = ((c0 >> 11) & 0x1f) * 255 / 31;
-                g0   = ((c0 >> 5) & 0x3f) * 255 / 63;
-                b0   = (c0 & 0x1f) * 255 / 31;
-                r1   = ((c1 >> 11) & 0x1f) * 255 / 31;
-                g1   = ((c1 >> 5) & 0x3f) * 255 / 63;
-                b1   = (c1 & 0x1f) * 255 / 31;
-                switch (sel) {
-                    case 0:
-                        return (a << 24) | (r0 << 16) | (g0 << 8) | b0;
-                    case 1:
-                        return (a << 24) | (r1 << 16) | (g1 << 8) | b1;
-                    case 2:
-                        if (c0 > c1 || s3tc >= 2u)
-                            return (a << 24) | (((2 * r0 + r1) / 3) << 16)
-                                | (((2 * g0 + g1) / 3) << 8) | ((2 * b0 + b1) / 3);
-                        return (a << 24) | (((r0 + r1) >> 1) << 16)
-                            | (((g0 + g1) >> 1) << 8) | ((b0 + b1) >> 1);
-                    default:
-                        if (c0 > c1 || s3tc >= 2u)
-                            return (a << 24) | (((r0 + 2 * r1) / 3) << 16)
-                                | (((g0 + 2 * g1) / 3) << 8) | ((b0 + 2 * b1) / 3);
-                        return amask; /* DXT1 3-color mode: black, with selected alpha */
-                }
-            }
-        case 1: /* CI4, "4 bpp pseudocolor": modeled as one texel per
-                   byte with the index in the low nibble (the high nibble
-                   is ignored), looking up entries 0..15 of the texture
-                   palette. The Rage 128 documents do not describe the
-                   packing. PRIMARY_PALETTE_OFF [23:20], which selects one
-                   of 16 palettes for this datatype (CCE 3D supplement,
-                   PRIM_TEX_CNTL_C), is ignored: no driver seen here sets
-                   it. */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u, lw)) & mask];
-            return pal[*p & 0xf];
-        case 2: /* CI8, "8 bpp pseudocolor" (RRG: DP_DATATYPE, p. 3-168 /
-                   PDF 186): an 8-bit index into the 256-entry texture
-                   palette loaded through TEX_PALETTE_INDEX / DATA. The
-                   entries are stored as opaque ARGB8888. */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u, lw)) & mask];
-            return pal[*p];
-        case 3: /* ARGB1555 */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u * 2u, lw * 2u)) & mask];
-            return r3d_argb1555_to_argb(*(const uint16_t *) p) | amask;
-        case 4: /* RGB565 */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u * 2u, lw * 2u)) & mask];
-            return 0xff000000 | r3d_rgb565_to_rgb(*(const uint16_t *) p);
-        case 15: /* ARGB4444 */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u * 2u, lw * 2u)) & mask];
-            return r3d_argb4444_to_argb(*(const uint16_t *) p) | amask;
-        case 6: /* ARGB8888 */
-            p = &texbase[(base + R3D_TOFF((uint32_t) u * 4u, lw * 4u)) & mask];
-            return *(const uint32_t *) p | amask;
-        case 5: /* "24 bpp RGB" (SDK: Table 6-3, p. 6-39 / PDF 151): 3
-                   packed bytes per texel, blue first, the byte order of a
-                   24 bpp frame buffer (SDK: Table 2-8, p. 2-14 / PDF 30).
-                   The CCE 3D supplement lists 5 as
-                   reserved for the primary stage and as 24 bpp RGB for
-                   the secondary; both stages decode it. */
-            p = &texbase[(base + off * 3) & mask];
-            return 0xff000000 | ((uint32_t) p[2] << 16) | ((uint32_t) p[1] << 8) | p[0];
-        case 7: /* RGB332: each channel widened by a plain shift, like the
-                   16 bpp decodes. */
-            p     = &texbase[(base + R3D_TOFF((uint32_t) u, lw)) & mask];
-            texel = *p;
-            return 0xff000000 | ((texel & 0xe0) << 16) | ((texel & 0x1c) << 11) | ((texel & 0x03) << 6);
-        case 8: /* Y8 gray scale: the intensity in R, G and B, opaque. */
-            p     = &texbase[(base + R3D_TOFF((uint32_t) u, lw)) & mask];
-            texel = *p;
-            return 0xff000000 | (texel << 16) | (texel << 8) | texel;
-        case 9: /* RGB8 gray scale: the intensity in all four channels,
-                   alpha included, as the RRG describes it ("duplicated
-                   for all 4 channels", RRG: DP_DATATYPE, p. 3-168 /
-                   PDF 186). The CCE 3D supplement's SECONDARY_DATATYPE
-                   says three channels; the model follows the RRG. */
-            p     = &texbase[(base + R3D_TOFF((uint32_t) u, lw)) & mask];
-            texel = *p;
-            return (texel << 24) | (texel << 16) | (texel << 8) | texel | amask;
-        case 13: /* Not documented: none of the guides lists datatype 13.
-                    Modeled as 16 bpp alpha and intensity (8:8), alpha in
-                    the high byte and the intensity in the low byte,
-                    copied to R, G and B. That layout is what captured
-                    Windows 98 OpenGL traffic shows: 2 bytes per texel by
-                    the mip level offsets, and in a font texture the low
-                    byte holds the white glyphs while the high byte holds
-                    the glyphs plus their shadow outline, the coverage the
-                    blend needs. */
-            p     = &texbase[(base + R3D_TOFF((uint32_t) u * 2u, lw * 2u)) & mask];
-            texel = *(const uint16_t *) p;
-            return ((texel & 0xff00u) << 16) | ((texel & 0xffu) * 0x010101u) | amask;
-        case 11: /* YUV 422 packed (VYUY): bytes Y0 U Y1 V, two texels */
-        case 12:
-            { /* YUV 422 packed (YVYU): bytes U Y0 V Y1. The guides
-                 give the names without a byte diagram; these are
-                 the byte orders the overlay decode in
-                 vid_ati_rage128_ov0.c uses for its VYUY422 and
-                 YVYU422 sources. */
-                /* A texel pair is 4 aligned bytes and a tile column is 64
-                   bytes wide, so a pair never spans two tile columns and one
-                   transformed base address covers it. */
-                uint32_t poff = (base + R3D_TOFF((uint32_t) (u & ~1) * 2u, lw * 2u)) & mask;
-                int      yb, cb, cr;
-
-                if (dt == 11) {
-                    yb = texbase[(poff + ((uint32_t) (u & 1) * 2u)) & mask];
-                    cb = texbase[(poff + 1u) & mask];
-                    cr = texbase[(poff + 3u) & mask];
-                } else {
-                    yb = texbase[(poff + 1u + ((uint32_t) (u & 1) * 2u)) & mask];
-                    cb = texbase[poff];
-                    cr = texbase[(poff + 2u) & mask];
-                }
-                return r3d_yuv_to_argb(0xffu, yb, cb, cr);
-            }
-        case 14: /* aYUV 444 (8:8:8:8): modeled as A [31:24], Y [23:16],
-                    U [15:8], V [7:0], by analogy with aRGB 8888; the
-                    guides do not give the lanes. */
-            p     = &texbase[(base + R3D_TOFF((uint32_t) u * 4u, lw * 4u)) & mask];
-            texel = *(const uint32_t *) p;
-            return r3d_yuv_to_argb(texel >> 24, (int) ((texel >> 16) & 0xff),
-                                   (int) ((texel >> 8) & 0xff), (int) (texel & 0xff))
-                | amask;
-        default:
-            {
-                /* No decoder for this datatype: the texel is opaque white and
-                   the draw still goes ahead. Each such datatype is logged
-                   once so the white texture names its format. The only
-                   documented datatype left is 10, "16 bpp a:pseudocolor
-                   (8:8)" in the CCE 3D
-                   supplement; the documents do not say how its two bytes
-                   are used and no driver seen here uses it. */
-                static uint16_t seen_dt = 0;
-                if (!(seen_dt & (uint16_t) (1u << (dt & 0xf)))) {
-                    seen_dt |= (uint16_t) (1u << (dt & 0xf));
-                    rage128_log("[r128 TEXFMT] unhandled texture datatype dt=%u -> opaque white\n", dt);
-                }
-                return 0xffffffff;
-            }
-    }
-#undef R3D_TOFF
-}
-
-/* Raw palette index of a CI4 or CI8 texel, for the chroma-key compare.
-   The key is modeled as an index, not a palette color: in captured
-   Windows 98 Direct3D traffic the driver keys CI8 textures with key 0
-   and mask 0xffffffff, and index 0 holds a different color in each
-   texture's palette. Same addressing as r3d_texel. */
-static inline uint32_t
-r3d_texel_ci_raw(const uint8_t *texbase, uint32_t base, uint32_t mask, uint32_t lw,
-                 uint32_t tiled, uint32_t dt, int u, int v)
-{
-    uint32_t off = tiled ? r128_tile_off((uint32_t) u, (uint32_t) v, lw)
-                         : (uint32_t) v * lw + (uint32_t) u;
-    uint32_t idx = texbase[(base + off) & mask];
-
-    return dt == 1 ? (idx & 0xfu) : idx;
-}
-
 /* The chroma-key color and mask registers hold raw texel values: in
    captured Windows 2000 Direct3D traffic the driver keys RGB565 textures
    with 0x07ff (565 cyan) and mask 0xffffffff. The compare sees the texel
    after conversion to ARGB8888, so the key and the mask go through the
    same bit mapping as the texel; equality is kept exactly. Datatype 6
-   needs no change. CI4 and CI8 pass through, because their compare uses
-   the raw index (r3d_texel_ci_raw). S3TC also passes through unchanged:
-   how the chip keys a compressed texel is not documented. */
+   needs no change. CI4 and CI8 pass through: the key is modeled as an
+   index, not a palette color, because in captured Windows 98 Direct3D
+   traffic the driver keys CI8 textures with key 0 and mask 0xffffffff,
+   and index 0 holds a different color in each texture's palette. S3TC
+   also passes through unchanged: how the chip keys a compressed texel is
+   not documented. */
 static uint32_t
 r3d_ck_to_argb(uint32_t dt, uint32_t v)
 {
@@ -1032,376 +599,6 @@ r3d_ck_to_argb(uint32_t dt, uint32_t v)
                                    (int) ((v >> 8) & 0xff), (int) (v & 0xff));
         default:
             return v;
-    }
-}
-
-/* Round a texel-space coordinate to a 1/4096-texel grid before it is
-   floored. Text and interface quads often put an exact texel edge on a
-   pixel center; the float barycentric weights can land one ulp either
-   side of it, and floorf() would then pick different texels from pixel
-   to pixel. The chip's coordinate precision is not documented. */
-static inline float
-r3d_texcoord_fx(float f)
-{
-    return nearbyintf(f * 4096.0f) * (1.0f / 4096.0f);
-}
-
-/* Float to int conversions for texture coordinates, filter weights and
-   mip levels. A plain C cast has no defined result for NaN, an infinity
-   or a value outside the destination range, and real compilers differ:
-   arm64 saturates, x86-64 returns 0x80000000 or the low half of a 64-bit
-   convert. Every lane (this interpreter, both JITs, the GPU kernel) has
-   to agree bit for bit, so the result is spelled out here and the other
-   lanes reproduce it: truncate toward zero, saturate to the range, NaN
-   gives 0. That matches the arm64 conversion instructions. What the
-   chip does with such a coordinate is not documented; this rule is
-   modeled. */
-static inline int32_t
-r3d_f2i(float f)
-{
-    if (f != f)
-        return 0;
-    if (f >= 2147483648.0f)
-        return INT32_MAX;
-    if (f < -2147483648.0f)
-        return INT32_MIN;
-    return (int32_t) f;
-}
-
-static inline uint32_t
-r3d_f2u(float f)
-{
-    if (!(f > 0.0f))
-        return 0; /* also NaN */
-    if (f >= 4294967296.0f)
-        return UINT32_MAX;
-    return (uint32_t) f;
-}
-
-/* Fill a stage's per-triangle sampler descriptor. r3d_stage_desc_t is
-   declared in vid_ati_rage128.h because JIT blocks with inline texture
-   code read its slot cache directly by offset. */
-static void
-r3d_stage_desc_init(const rage128_raster_state_t *rs, int st, r3d_stage_desc_t *d)
-{
-    /* The decoded fields come from the per-draw state; only the palette
-       pointer (into this copy of rs) and the slot cache are per
-       triangle. */
-    const r3d_stage_hdr_t *h = &rs->d.sh[st];
-
-    d->tsp        = h->tsp;
-    d->clamp_s    = h->clamp_s;
-    d->clamp_t    = h->clamp_t;
-    d->dt         = h->dt;
-    d->s3tc       = h->s3tc;
-    d->amask      = h->aone ? 0xff000000u : 0u;
-    d->border     = h->border;
-    d->minb       = h->minb;
-    d->mag        = h->mag;
-    d->mipdis     = h->mipdis;
-    d->top        = h->top;
-    d->pal        = rs->t3d.tex_palette; /* CI4 / CI8 palette */
-    d->slot_valid = 0;
-    d->slot_tiled = 0;
-}
-
-/* Resolve one mip slot's level constants into the descriptor (backing
-   store, base, wrap mask, dimensions) on first use; the result is cached
-   for the rest of the triangle. */
-static const struct r3d_slot_desc_t *
-r3d_stage_slot(rage128_t *dev, const rage128_raster_state_t *rs, int st,
-               r3d_stage_desc_t *d, int cslot)
-{
-    struct r3d_slot_desc_t *sl = &d->slot[cslot];
-
-    if (!(d->slot_valid & (1u << cslot))) {
-        uint32_t so  = st ? rs->sec_stage_off[cslot] : rs->prim_stage_off[cslot];
-        uint32_t raw = st ? rs->t3d.sec_tex_offset[cslot]
-                          : rs->t3d.prim_tex_offset[cslot];
-
-        d->slot_valid |= (uint16_t) (1u << cslot);
-        r3d_level_dims(d->tsp, cslot, &sl->lw, &sl->lh); /* pitch == lw */
-        /* Offset bits [31:30] (TEX_0_TILE) select a tile mode, and all
-           three modes are given the r128_tile_off geometry. Formats with
-           no documented tiled layout (S3TC, packed RGB888: pitch_b is 0
-           below) and pitches the transform does not handle are sampled
-           linearly, with a one-time log line. A level the transform does
-           cover is normally staged detiled, so its arena copy is a
-           linear image sampled like any other staged level; slot_tiled
-           marks only a level that could not be staged and is sampled
-           from VRAM through the transform. The flag is kept in this
-           per-stage bitmask rather than in the slot struct because the
-           JIT bakes the struct's size in as the slot[] stride. */
-        d->slot_tiled &= (uint16_t) ~(1u << cslot);
-        if (raw >> 30) {
-            uint32_t pb = r3d_level_pitch_b(d->dt, sl->lw);
-
-            if (!r128_tiled_ok(1u, pb)) {
-                static int seen_tile_lin = 0;
-                if (!seen_tile_lin) {
-                    seen_tile_lin = 1;
-                    rage128_log("[r128 3D] tiled texture level dt=%u pitch_b=%u -- transform uncited/undefined here, sampling linear\n",
-                                d->dt, pb);
-                }
-            } else if (so == R128_TEX_STAGE_NONE)
-                d->slot_tiled |= (uint16_t) (1u << cslot);
-        }
-        if (so != R128_TEX_STAGE_NONE) {
-            /* Staged level (in AGP memory, or tiled and copied detiled):
-               the arena slice is the level's linear image, indexed from 0
-               and masked to its own size. The slice size is a power of
-               two (see r3d_level_bytes), so slice - 1 keeps every
-               address inside it and a bad offset cannot read past it. */
-            uint32_t slice = r3d_level_bytes(d->dt, d->s3tc, sl->lw, sl->lh);
-
-            sl->texbase = dev->tex_stage.arena + so;
-            sl->base    = 0;
-            sl->mask    = slice ? (slice - 1u) : 0u;
-        } else {
-            sl->texbase = dev->svga.vram;
-            sl->base    = raw & R3D_OFFSET_MASK;
-            sl->mask    = dev->vram_mask;
-        }
-    }
-    return sl;
-}
-
-void
-rage128_3d_slot_descs(rage128_t *dev, const rage128_raster_state_t *rs,
-                      r3d_stage_desc_t *sd0, r3d_stage_desc_t *sd1)
-{
-    const rage128_draw_state_t *ds = &rs->d;
-
-    if (ds->tex_en) {
-        r3d_stage_desc_init(rs, 0, sd0);
-        for (int sl = 0; sl <= ds->sh[0].top; sl++)
-            r3d_stage_slot(dev, rs, 0, sd0, sl);
-    }
-    if (ds->sec_en) {
-        r3d_stage_desc_init(rs, 1, sd1);
-        for (int sl = 0; sl <= ds->sh[1].top; sl++)
-            r3d_stage_slot(dev, rs, 1, sd1, sl);
-    }
-}
-
-/* Blend two ARGB8888 colors by w in [0, 256], two 8-bit lanes per
-   32-bit multiply: each lane gets (x * (256 - w) + y * w + 128) >> 8.
-   A lane's sum is at most 256 * 255 + 128, below 2^16, so it never
-   carries into the lane above. */
-static inline uint32_t
-r3d_lerp_packed(uint32_t x, uint32_t y, uint32_t w)
-{
-    uint32_t iw = 256u - w;
-    uint32_t rb = ((x & 0x00ff00ffu) * iw + (y & 0x00ff00ffu) * w + 0x00800080u) >> 8;
-    uint32_t ag = (((x >> 8) & 0x00ff00ffu) * iw + ((y >> 8) & 0x00ff00ffu) * w + 0x00800080u) >> 8;
-
-    return ((ag & 0x00ff00ffu) << 8) | (rb & 0x00ff00ffu);
-}
-
-/* Sample one mip level of stage `st` at normalized (s, t) with nearest
-   or bilinear filtering; returns ARGB8888. If nearest is not NULL it
-   receives the nearest texel, which the chroma key compares before
-   filtering. The level constants come from the per-triangle
-   descriptor. */
-static uint32_t
-r3d_tex_level(rage128_t *dev, const rage128_raster_state_t *rs, int st,
-              r3d_stage_desc_t *d, int slot, float s, float t,
-              int linear, uint32_t *nearest)
-{
-    int                           cslot  = slot < 0 ? 0 : (slot > 10 ? 10 : slot);
-    uint32_t                      border = d->border;
-    int                           u, v;
-    uint32_t                      near;
-    const struct r3d_slot_desc_t *sl      = r3d_stage_slot(dev, rs, st, d, cslot);
-    const uint8_t                *texbase = sl->texbase;
-    uint32_t                      basesel = sl->base;
-    uint32_t                      masksel = sl->mask;
-    uint32_t                      tilesel = (d->slot_tiled >> cslot) & 1u;
-    uint32_t                      lw = sl->lw, lh = sl->lh;
-
-    /* The nearest texel is needed only as the result of a nearest fetch
-       or for the chroma-key compare (nearest != NULL). A bilinear fetch
-       with no chroma key skips it, which saves a fifth texel read per
-       pixel and changes no output. */
-    if (!linear || nearest) {
-        u    = r3d_tex_wrap(r3d_f2i(floorf(r3d_texcoord_fx(s * (float) lw))), lw, d->clamp_s);
-        v    = r3d_tex_wrap(r3d_f2i(floorf(r3d_texcoord_fx(t * (float) lh))), lh, d->clamp_t);
-        near = (u < 0 || v < 0) ? border : r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, d->amask, d->s3tc, d->pal, u, v);
-        /* The chroma keys hold raw texel bits, so the compare sees the
-           texel as stored. CI formats key on the raw palette index, not
-           the color. Other formats key on the texel before the TEX_MAP_AEN
-           override: with that bit clear the texture alpha is "assumed to
-           be 0xFF" (CCE 3D supplement, SCALE_3D_CNTL TEX_MAP_AEN), which
-           would make every ARGB1555 texel's alpha bit read as 1 and an
-           alpha-0 key never match. Which value the chip's compare sees is
-           not documented; the raw texel is modeled because the Windows 98
-           Direct3D driver 4.13.01.8006 clears TEX_MAP_AEN for ARGB1555
-           cutout textures while its key mask covers the alpha bit, which
-           only selects anything if the compare sees the stored alpha. */
-        if (nearest) {
-            if ((d->dt == 1 || d->dt == 2) && u >= 0 && v >= 0)
-                *nearest = r3d_texel_ci_raw(texbase, basesel, masksel, lw, tilesel, d->dt, u, v);
-            else if (d->amask && u >= 0 && v >= 0)
-                *nearest = r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, 0, d->s3tc, d->pal, u, v);
-            else
-                *nearest = near;
-        }
-        if (!linear)
-            return near;
-    }
-
-    /* Bilinear over 2x2 texels with 8-bit integer weights. The
-       fractions start on the 1/4096 coordinate grid; cutting them to
-       1/256 changes a channel by at most 1 LSB against a float blend.
-       The chip's weight precision is not documented. */
-    {
-        float    fu = r3d_texcoord_fx(s * (float) lw) - 0.5f;
-        float    fv = r3d_texcoord_fx(t * (float) lh) - 0.5f;
-        int      u0 = r3d_f2i(floorf(fu));
-        int      v0 = r3d_f2i(floorf(fv));
-        uint32_t wu = r3d_f2u((fu - (float) u0) * 256.0f + 0.5f);
-        uint32_t wv = r3d_f2u((fv - (float) v0) * 256.0f + 0.5f);
-        uint32_t c[4];
-        int      uu0 = r3d_tex_wrap(u0, lw, d->clamp_s), uu1 = r3d_tex_wrap_next(u0, lw, d->clamp_s);
-        int      vv0 = r3d_tex_wrap(v0, lh, d->clamp_t), vv1 = r3d_tex_wrap_next(v0, lh, d->clamp_t);
-
-        c[0] = (uu0 < 0 || vv0 < 0) ? border : r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, d->amask, d->s3tc, d->pal, uu0, vv0);
-        c[1] = (uu1 < 0 || vv0 < 0) ? border : r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, d->amask, d->s3tc, d->pal, uu1, vv0);
-        c[2] = (uu0 < 0 || vv1 < 0) ? border : r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, d->amask, d->s3tc, d->pal, uu0, vv1);
-        c[3] = (uu1 < 0 || vv1 < 0) ? border : r3d_texel(texbase, basesel, masksel, lw, tilesel, d->dt, d->amask, d->s3tc, d->pal, uu1, vv1);
-        return r3d_lerp_packed(r3d_lerp_packed(c[0], c[1], wu),
-                               r3d_lerp_packed(c[2], c[3], wu), wv);
-    }
-}
-
-/* Per-channel lerp of two ARGB8888 colors by f in [0,1]. */
-static uint32_t
-r3d_lerp_argb(uint32_t x, uint32_t y, float f)
-{
-    return r3d_lerp_packed(x, y, r3d_f2u(f * 256.0f + 0.5f));
-}
-
-/* Sample texture stage `st`; returns the filtered ARGB8888 color and,
-   in *nearest, the nearest texel (the chroma key compares texels before
-   filtering). The filter codes are PRIM_MIN_BLEND_FCN (SDK: Table 6-4,
-   p. 6-40 / PDF 152): 0 nearest in the largest map, 1 bilinear in the
-   largest map, 2 nearest in the nearest map, 3 bilinear in the nearest
-   map, 4 "1x1 filtering", 5 trilinear. mag is the stage's decoded
-   nearest-or-bilinear flag (see r3d_stage_hdr_init). lod is the
-   log2 minification relative to the largest map (> 0 minifies), with
-   LOD_BIAS already applied. When has_lod is 0, no per-pixel derivatives
-   exist for this stage and the largest map is sampled with the stage's
-   filter. */
-static uint32_t
-r3d_tex_sample(rage128_t *dev, const rage128_raster_state_t *rs, int st,
-               r3d_stage_desc_t *d, float s, float t, float lod,
-               int has_lod, uint32_t *nearest)
-{
-    uint32_t minb   = d->minb;
-    uint32_t mag    = d->mag;
-    int      mipdis = d->mipdis;
-    int      top    = d->top;
-
-    /* No per-pixel LOD, mip-mapping disabled, or a filter that does not
-       use mip maps (0 or 1): sample the largest map. Minify or magnify
-       does not depend on mip-mapping: the sign of lod picks the MIN
-       filter's texel filter (odd codes are bilinear) when minifying and
-       the MAG filter's when magnifying. Without a per-pixel LOD the
-       fetch is bilinear unless both filters are nearest. */
-    if (!has_lod || mipdis || minb < 2) {
-        int linear = has_lod ? (lod > 0.0f ? (int) (minb & 1) : (mag == 1))
-                             : !(minb == 0 && mag == 0);
-        return r3d_tex_level(dev, rs, st, d, top, s, t, linear, nearest);
-    }
-
-    /* Magnifying (lod <= 0): the MAG filter picks the texel filter. */
-    if (lod <= 0.0f)
-        return r3d_tex_level(dev, rs, st, d, top, s, t, mag == 1, nearest);
-
-    /* Minifying with mip maps. 2 takes the nearest texel in the nearest
-       map, 3 a bilinear fetch in the nearest map, 4 the nearest texel in
-       each of the two nearest maps blended by the LOD fraction (the
-       supplement's SEC_MIN_BLEND_FCN calls it "1x1 Filtering when mip
-       mapping"), and 5 bilinear in both maps, blended. Both drivers
-       read the codes this way: Mesa r128 r128_tex.c r128SetTexFilter maps
-       GL_LINEAR_MIPMAP_NEAREST to 3 (R128_MIN_BLEND_MIPLINEAR) and
-       GL_NEAREST_MIPMAP_LINEAR to 4, and the Windows 98 Direct3D driver
-       writes the Direct3D filter code minus 1 into [3:1] (RE:
-       ati3draa.dll @b00d8132). */
-    {
-        float lvl          = lod > (float) top ? (float) top : lod;
-        int   texel_linear = (minb == 3 || minb == 5);
-        int   mip_linear   = (minb == 4 || minb == 5);
-
-        if (mip_linear) {
-            int      l0    = r3d_f2i(floorf(lvl));
-            float    f     = lvl - (float) l0;
-            int      slotA = top - l0;
-            int      slotB = top - (l0 + 1);
-            uint32_t ca, cb;
-
-            if (slotB < 0)
-                slotB = 0;
-            ca = r3d_tex_level(dev, rs, st, d, slotA, s, t, texel_linear, nearest);
-            cb = r3d_tex_level(dev, rs, st, d, slotB, s, t, texel_linear, NULL);
-            return r3d_lerp_argb(ca, cb, f);
-        }
-        return r3d_tex_level(dev, rs, st, d, top - r3d_f2i(lvl + 0.5f), s, t,
-                             texel_linear, nearest);
-    }
-}
-
-/* Fast log2f for the per-pixel LOD: the float's exponent plus a cubic
-   least-squares fit of log2(m) for the mantissa m in [1, 2); the error
-   is at most 1.4e-3 of a mip level. Finite positive input only (the
-   caller checks rho2 > 0). */
-static inline float
-r3d_log2f_fast(float x)
-{
-    union {
-        float    f;
-        uint32_t u;
-    } v     = { x };
-    float e = (float) (int) ((v.u >> 23) & 0xff) - 127.0f;
-    float m;
-
-    v.u = (v.u & 0x007fffffu) | 0x3f800000u; /* mantissa -> [1,2) */
-    m   = v.f;
-    return e + (-2.133847707f + m * (3.010783972f + m * (-1.029521946f + m * 0.153918478f)));
-}
-
-/* Alpha-blend factor for an ALPHA_BLND_SRC or ALPHA_BLND_DST code, as
-   four floats 0..1 in R, G, B, A order (SDK: Table 6-17, p. 6-49 /
-   PDF 161). Every factor has four components: the color codes carry the
-   matching alpha (2 is (Rs, Gs, Bs, As), 8 is (Rd, Gd, Bd, Ad)), and
-   SRCALPHASAT is (f, f, f, 1) with f = min(As, 1 - Ad). sc and dc are
-   the source and destination colors with alpha in [3]. */
-static void
-r3d_blend_factor(uint32_t code, const float sc[4], const float dc[4], float out[4])
-{
-    float f;
-
-    /* clang-format off */
-    switch (code & 0xf) {
-        case 0x0: out[0] = out[1] = out[2] = out[3] = 0.0f; return;
-        case 0x1: out[0] = out[1] = out[2] = out[3] = 1.0f; return;
-        case 0x2: out[0] = sc[0]; out[1] = sc[1]; out[2] = sc[2]; out[3] = sc[3]; return;
-        case 0x3: out[0] = 1.0f - sc[0]; out[1] = 1.0f - sc[1]; out[2] = 1.0f - sc[2]; out[3] = 1.0f - sc[3]; return;
-        case 0x4: out[0] = out[1] = out[2] = out[3] = sc[3]; return;
-        case 0x5: out[0] = out[1] = out[2] = out[3] = 1.0f - sc[3]; return;
-        case 0x6: out[0] = out[1] = out[2] = out[3] = dc[3]; return;
-        case 0x7: out[0] = out[1] = out[2] = out[3] = 1.0f - dc[3]; return;
-        case 0x8: out[0] = dc[0]; out[1] = dc[1]; out[2] = dc[2]; out[3] = dc[3]; return;
-        case 0x9: out[0] = 1.0f - dc[0]; out[1] = 1.0f - dc[1]; out[2] = 1.0f - dc[2]; out[3] = 1.0f - dc[3]; return;
-            /* clang-format on */
-        case 0xa: /* SRCALPHASAT, listed for both source and destination */
-            f      = sc[3] < 1.0f - dc[3] ? sc[3] : 1.0f - dc[3];
-            out[0] = out[1] = out[2] = f;
-            out[3]                   = 1.0f;
-            return;
-        default: /* 11, 12: done by the caller; 13-15 reserved, as ONE */
-            out[0] = out[1] = out[2] = out[3] = 1.0f;
-            return;
     }
 }
 
@@ -1442,748 +639,6 @@ void
 rage128_3d_position(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int32_t *x, int32_t *y)
 {
     r3d_position(ds, v, x, y);
-}
-
-/* Apply one stage's texture combine to the running pixel color (CCE 3D
-   supplement, PRIM_TEXTURE_COMBINE_CNTL_C and SEC_TEX_COMBINE_CNTL_C;
-   SDK: Texture Mapping, pp. 6-41-6-45 / PDF 153-157). The color
-   function COMB_FCN [3:0] combines two operands: the color factor Ct,
-   chosen by COLOR_FACTOR [7:4] and normally the texel, and the input
-   factor Cf, chosen by INPUT_FACTOR [13:10]. Cf is normally the
-   iterated vertex color on the first stage and the first stage's result
-   ("previous color") on the second; Mesa r128 r128_texstate.c
-   r128UpdateTextureEnv programs exactly that (INPUT_INTERP on unit 0,
-   INPUT_PREVIOUS on unit 1). The stages are chained only through that
-   operand; nothing multiplies the two stage results together
-   afterwards. The alpha function COMB_FCN_ALPHA [17:14] works the same
-   way with ALPHA_FACTOR [21:18] and INPUT_FACTOR_ALPHA [27:25].
-
-   col[] is the running color: the iterated color when the first stage
-   runs, the first stage's result when the second runs. prev[] is col[]
-   on entry, int_color[] the iterated color from before the first stage
-   (so the second stage can still select it), and cc[] is
-   CONSTANT_COLOR_C as floats.
-
-   Bit 8 is a fifth function bit on the Pro (R128_COMB_FCN_MSB in the
-   xf86-video-r128 register header; the supplement lists [9:8] as
-   reserved).
-   Mesa r128 sets it with function 4 for GL_BLEND on the Pro
-   (COLOR_COMB_BLEND_COLOR in r128_texstate.c). The other codes follow
-   the SDK tables, the xf86-video-r128 header, or the Windows 98
-   Direct3D driver's tables that map each Direct3D stage operation to a
-   function code (RE: ati3draa.dll @b00ce170 builds them; the bit-8
-   forms are used only on a Pro, RE: ati3draa.dll @b00ea199). Each case
-   names its source.
-
-   The texel arrives as floats. The texture-lighting pass passes the
-   chain output in as its texel, with the texel as Ct and the iterated
-   color as Cf (see r3d_draw_state_derive), so it runs through this same
-   code. */
-static void
-r3d_tex_combine(const r3d_comb_desc_t *cd, float col[4], float tr, float tg,
-                float tb, float ta, const float int_color[4], const float cc[4],
-                int first)
-{
-    uint32_t comb  = cd->comb;
-    uint32_t fmsb  = cd->fmsb;
-    uint32_t cfac  = cd->cfac;
-    uint32_t ifac  = cd->ifac;
-    uint32_t comba = cd->comba;
-    uint32_t afac  = cd->afac;
-    uint32_t ifaca = cd->ifaca;
-    float    prev[4];
-    float    fc[3];  /* COLOR_FACTOR operand (Ct) */
-    float    ci[3];  /* INPUT_FACTOR operand (Cf) */
-    float    fa, ia; /* ALPHA_FACTOR / INPUT_FACTOR_ALPHA operands */
-    int      i;
-
-    prev[0] = col[0];
-    prev[1] = col[1];
-    prev[2] = col[2];
-    prev[3] = col[3];
-
-    /* COLOR_FACTOR, the Ct operand. The SDK documents 4 texture color,
-       5 its inverse, 6 texture alpha and 7 its inverse (SDK: Table 6-8,
-       p. 6-43 / PDF 155). 0, 1 and 8 come only from the xf86-video-r128
-       header (R128_COLOR_FACTOR_CONST_COLOR,
-       R128_COLOR_FACTOR_NCONST_COLOR, R128_COLOR_FACTOR_PREV_COLOR).
-       Mesa r128 uses 4, 5, and 0 for GL_BLEND. Undefined codes are
-       treated as 4. */
-    /* clang-format off */
-    switch (cfac) {
-        case 0: fc[0] = cc[0];        fc[1] = cc[1];        fc[2] = cc[2];        break; /* constant color */
-        case 1: fc[0] = 1.0f - cc[0]; fc[1] = 1.0f - cc[1]; fc[2] = 1.0f - cc[2]; break; /* 1 - constant color */
-        case 5: fc[0] = 1.0f - tr;    fc[1] = 1.0f - tg;    fc[2] = 1.0f - tb;    break; /* 1 - texture color */
-        case 6: fc[0] = fc[1] = fc[2] = ta;        break;                                /* texture alpha */
-        case 7: fc[0] = fc[1] = fc[2] = 1.0f - ta; break;                                /* 1 - texture alpha */
-        case 8: fc[0] = prev[0]; fc[1] = prev[1]; fc[2] = prev[2]; break;                /* previous color */
-        default: fc[0] = tr; fc[1] = tg; fc[2] = tb; break;                              /* 4: texture color */
-    }
-    /* clang-format on */
-    /* INPUT_FACTOR, the Cf operand: 2 constant color, 3 constant alpha,
-       4 interpolated color, 5 interpolated alpha (SDK: Table 6-9,
-       p. 6-43 / PDF 155), and on the second stage 8 previous color and
-       9 previous alpha (SDK: Table 6-13, p. 6-45 / PDF 157). Mesa r128
-       uses 4 on the first stage and 8 on the second. Undefined codes are
-       treated as 4. */
-    /* clang-format off */
-    switch (ifac) {
-        case 2: ci[0] = cc[0]; ci[1] = cc[1]; ci[2] = cc[2]; break;                      /* constant color */
-        case 3: ci[0] = ci[1] = ci[2] = cc[3]; break;                                    /* constant alpha */
-        case 5: ci[0] = ci[1] = ci[2] = int_color[3]; break;                             /* interpolated alpha */
-        case 8: ci[0] = prev[0]; ci[1] = prev[1]; ci[2] = prev[2]; break;                /* previous color */
-        case 9: ci[0] = ci[1] = ci[2] = prev[3]; break;                                  /* previous alpha */
-        default: ci[0] = int_color[0]; ci[1] = int_color[1]; ci[2] = int_color[2]; break;/* 4: interpolated color */
-    }
-    /* clang-format on */
-
-    /* The color function, PRIMARY_COMB_FCN (SDK: Table 6-7, pp. 6-42-6-43
-       / PDF 154-155). Disable outputs the texture color itself, copy
-       outputs the COLOR_FACTOR operand Ct and copy input outputs the
-       INPUT_FACTOR operand Cf, so disable and copy agree only while
-       COLOR_FACTOR selects the texture color. Mesa r128 r128_texstate.c
-       uses its own names in its comments, where Ct is the texel and Cf
-       the incoming fragment color: it builds COLOR_COMB_DISABLE from
-       R128_COMB_DIS and R128_COLOR_FACTOR_TEX to output the texel, and
-       uses COLOR_COMB_COPY_INPUT to output the incoming color. */
-    switch (comb) {
-        case 0: /* Disable: C = the texture color. With bit 8:
-                   C = clamp(Ct - Cf), the form the Windows 98 Direct3D
-                   driver uses for the Direct3D SUBTRACT operation
-                   (Arg1 - Arg2) on a Pro (RE: ati3draa.dll @b00ea199). */
-            if (fmsb) {
-                for (i = 0; i < 3; i++) {
-                    col[i] = fc[i] - ci[i];
-                    if (col[i] < 0.0f)
-                        col[i] = 0.0f;
-                }
-                break;
-            }
-            col[0] = tr;
-            col[1] = tg;
-            col[2] = tb;
-            break;
-        case 1: /* Copy: C = Ct */
-            col[0] = fc[0];
-            col[1] = fc[1];
-            col[2] = fc[2];
-            break;
-        case 2: /* Copy input: C = Cf */
-            col[0] = ci[0];
-            col[1] = ci[1];
-            col[2] = ci[2];
-            break;
-        case 4: /* Modulate * 2: C = clamp(2 * Cf * Ct). With bit 8 it
-                   blends by the texture color: C = Cf * (1 - Ctex) +
-                   Ct * Ctex, with Ctex the texture color. Mesa r128's
-                   GL_BLEND (COLOR_COMB_BLEND_COLOR) selects the
-                   constant color as Ct, which gives its comment's
-                   "C = Cf(1-Ct)+CcCt" (there Ct is the texture and Cc
-                   the constant). Codes 0, 5 and 6 have their own bit-8
-                   forms; every other code ignores the bit. */
-            if (fmsb) {
-                col[0] = ci[0] * (1.0f - tr) + fc[0] * tr;
-                col[1] = ci[1] * (1.0f - tg) + fc[1] * tg;
-                col[2] = ci[2] * (1.0f - tb) + fc[2] * tb;
-            } else {
-                for (i = 0; i < 3; i++) {
-                    col[i] = ci[i] * fc[i] * 2.0f;
-                    if (col[i] > 1.0f)
-                        col[i] = 1.0f;
-                }
-            }
-            break;
-        case 5: /* Modulate * 4: C = clamp(4 * Cf * Ct); the Windows 98
-                   Direct3D driver maps the MODULATE4X operation here.
-                   With bit 8: C = clamp(Ct + Cf * (1 - Ctex)). The
-                   driver uses that form for ADDSMOOTH (Arg1 + Arg2 *
-                   (1 - Arg1), with Ct the texture color) and for the
-                   operation (1 - Arg1) * Arg2 + Arg1.A (with Ct
-                   switched to the texture alpha, RE: ati3draa.dll
-                   @b00ea1c8); both reduce to this one equation. */
-            if (fmsb) {
-                float t[3] = { tr, tg, tb };
-
-                for (i = 0; i < 3; i++) {
-                    col[i] = fc[i] + ci[i] * (1.0f - t[i]);
-                    if (col[i] > 1.0f)
-                        col[i] = 1.0f;
-                }
-            } else {
-                for (i = 0; i < 3; i++) {
-                    col[i] = ci[i] * fc[i] * 4.0f;
-                    if (col[i] > 1.0f)
-                        col[i] = 1.0f;
-                }
-            }
-            break;
-        case 6: /* Add: C = clamp(Cf + Ct). With bit 8: C = clamp(Ct +
-                   Cf * Ctex), the form the Windows 98 Direct3D driver
-                   uses for the operation Arg1 * Arg2 + Arg1.A (with Ct
-                   switched to the texture alpha, the same
-                   RE: ati3draa.dll @b00ea1c8 path). */
-            if (fmsb) {
-                float t[3] = { tr, tg, tb };
-
-                for (i = 0; i < 3; i++) {
-                    col[i] = fc[i] + ci[i] * t[i];
-                    if (col[i] > 1.0f)
-                        col[i] = 1.0f;
-                }
-            } else {
-                for (i = 0; i < 3; i++) {
-                    col[i] = ci[i] + fc[i];
-                    if (col[i] > 1.0f)
-                        col[i] = 1.0f;
-                }
-            }
-            break;
-        case 7: /* Add signed: C = Cf + Ct - 0.5, the SDK's "- 128" on a
-                   0..1 scale, clamped to [0, 1]; the SDK does not say
-                   whether or how the result is clamped. */
-            for (i = 0; i < 3; i++) {
-                col[i] = ci[i] + fc[i] - 0.5f;
-                col[i] = col[i] < 0.0f ? 0.0f : (col[i] > 1.0f ? 1.0f : col[i]);
-            }
-            break;
-        case 8: /* Blend vertex: Ct * Ai + Cf * (1 - Ai), with Ai the
-                   interpolated alpha. The Windows 98 Direct3D driver
-                   maps BLENDDIFFUSEALPHA (blend by the vertex diffuse
-                   alpha) here on either stage, so the weight is
-                   int_color's alpha, not the stage input's. */
-            {
-                float f = int_color[3];
-
-                for (i = 0; i < 3; i++)
-                    col[i] = ci[i] * (1.0f - f) + fc[i] * f;
-                break;
-            }
-        case 9: /* Blend texture: C = Cf * (1 - At) + Ct * At, with At
-                   this stage's texel alpha (the SDK writes "primary
-                   texel alpha"). Mesa r128 uses it for GL_DECAL
-                   (COLOR_COMB_BLEND_TEX). */
-            for (i = 0; i < 3; i++)
-                col[i] = ci[i] * (1.0f - ta) + fc[i] * ta;
-            break;
-        case 10: /* Blend constant: the weight is CONSTANT_ALPHA. The
-                    Windows 98 Direct3D driver maps BLENDFACTORALPHA
-                    here. */
-            for (i = 0; i < 3; i++)
-                col[i] = ci[i] * (1.0f - cc[3]) + fc[i] * cc[3];
-            break;
-        case 11: /* Blend premultiply: C = clamp(Ct + Cf * (1 - At)), the
-                    SDK's equation. The Windows 98 Direct3D driver maps
-                    two operations with that equation here,
-                    BLENDTEXTUREALPHAPM (Arg1 + Arg2 * (1 - At)) and
-                    (1 - Arg1.A) * Arg2 + Arg1. */
-            for (i = 0; i < 3; i++) {
-                col[i] = fc[i] + ci[i] * (1.0f - ta);
-                if (col[i] > 1.0f)
-                    col[i] = 1.0f;
-            }
-            break;
-        case 12: /* Blend previous: the weight is the alpha of col[] on
-                    entry. The SDK's text for this code repeats Blend
-                    texture's ("primary texel alpha"); the model follows
-                    the name and the Windows 98 Direct3D driver, which
-                    maps BLENDCURRENTALPHA (blend by the running alpha)
-                    here. */
-            for (i = 0; i < 3; i++)
-                col[i] = ci[i] * (1.0f - prev[3]) + fc[i] * prev[3];
-            break;
-        case 13: /* Blend premultiply inverse: C = clamp(Ct + Cf * At),
-                    the SDK's equation. The Windows 98 Direct3D driver
-                    maps Arg1 + Arg1.A * Arg2 here. */
-            for (i = 0; i < 3; i++) {
-                col[i] = fc[i] + ci[i] * ta;
-                if (col[i] > 1.0f)
-                    col[i] = 1.0f;
-            }
-            break;
-        case 14: /* Add signed * 2: C = clamp(2 * (Cf + Ct - 0.5)). The
-                    Windows 98 Direct3D driver maps ADDSIGNED2X here. */
-            for (i = 0; i < 3; i++) {
-                col[i] = (ci[i] + fc[i] - 0.5f) * 2.0f;
-                col[i] = col[i] < 0.0f ? 0.0f : (col[i] > 1.0f ? 1.0f : col[i]);
-            }
-            break;
-        case 15: /* Blend constant color: C = Ct * CONSTANT_COLOR + Cf *
-                    (1 - CONSTANT_COLOR), per channel, the SDK's
-                    equation. No driver seen here uses it. */
-            for (i = 0; i < 3; i++)
-                col[i] = ci[i] * (1.0f - cc[i]) + fc[i] * cc[i];
-            break;
-        default: /* not reached: all 16 codes have a case */
-            /* fall through */
-        case 3: /* Modulate: C = Cf * Ct */
-            col[0] = ci[0] * fc[0];
-            col[1] = ci[1] * fc[1];
-            col[2] = ci[2] * fc[2];
-            break;
-    }
-
-    /* The alpha operands. ALPHA_FACTOR Af: 6 texture alpha, 7 its
-       inverse (SDK: Table 6-11, p. 6-44 / PDF 156); other codes are
-       treated as 6. INPUT_FACTOR_ALPHA Ai: 1 constant alpha, 2
-       interpolated alpha (SDK: Table 6-12, p. 6-45 / PDF 157), and on the
-       second stage 4 previous alpha (SDK: Table 6-14, p. 6-45 / PDF 157);
-       4 and every other code take the alpha of col[] on entry. */
-    fa = (afac == 7) ? (1.0f - ta) : ta;
-    /* clang-format off */
-    switch (ifaca) {
-        case 1:  ia = cc[3];        break; /* constant alpha */
-        case 2:  ia = int_color[3]; break; /* interpolated alpha */
-        default: ia = prev[3];      break; /* 4: previous alpha */
-    }
-    /* clang-format on */
-    /* The alpha function, COMB_FCN_ALPHA: the color codes 0-7 and 14
-       (SDK: Table 6-10, p. 6-44 / PDF 156); 8-13 and 15 are reserved.
-       Copy outputs Af. Disable is documented for the first stage only,
-       where it outputs the texture alpha. On the second stage it is
-       modeled as leaving the incoming alpha unchanged. Both Direct3D
-       drivers program it that way: for a stage whose alpha operation
-       is Direct3D's disable (alpha unchanged) they write code 0 on the
-       second stage, but on the first stage, where code 0 would put the
-       texel alpha in place of the vertex alpha, they write copy input
-       instead (RE: ati3draa.dll @b00e99a0; RE: ati2dvaa.dll @0002f592).
-       Mesa r128 r128_texstate.c r128UpdateTextureEnv reads it as the
-       texel alpha on unit 1 too, for GL_REPLACE with an RGBA texture. A
-       program that adds an environment map on the second stage and
-       leaves that stage's alpha operation at disable depends on the
-       pass-through: with an environment map whose texels carry alpha 0,
-       the texel reading lets an alpha test discard the whole draw. On
-       the texture-lighting pass, whose texel is the incoming color, both
-       readings give the same alpha. */
-    switch (comba) {
-        case 0: /* Disable: A = the texture alpha on the first stage,
-                   the incoming alpha after it */
-            col[3] = first ? ta : prev[3];
-            break;
-        case 1: /* Copy: A = Af */
-            col[3] = fa;
-            break;
-        case 2: /* Copy input: A = Ai */
-            col[3] = ia;
-            break;
-        case 4: /* Modulate * 2: A = clamp(2 * Ai * Af) */
-            col[3] = ia * fa * 2.0f;
-            if (col[3] > 1.0f)
-                col[3] = 1.0f;
-            break;
-        case 6: /* Add: A = clamp(Ai + Af) */
-            col[3] = ia + fa;
-            if (col[3] > 1.0f)
-                col[3] = 1.0f;
-            break;
-        case 7: /* Add signed: A = Ai + Af - 0.5, clamped to [0, 1]; the
-                   SDK gives the bias but not the clamp, as for color. */
-            col[3] = ia + fa - 0.5f;
-            col[3] = col[3] < 0.0f ? 0.0f : (col[3] > 1.0f ? 1.0f : col[3]);
-            break;
-        case 5: /* Modulate * 4: A = clamp(4 * Ai * Af); the Windows 98
-                    Direct3D driver maps the alpha MODULATE4X here. */
-            col[3] = ia * fa * 4.0f;
-            if (col[3] > 1.0f)
-                col[3] = 1.0f;
-            break;
-        case 14: /* Add signed * 2: A = clamp(2 * (Ai + Af - 0.5)); the
-                    driver maps the alpha ADDSIGNED2X here. */
-            col[3] = (ia + fa - 0.5f) * 2.0f;
-            col[3] = col[3] < 0.0f ? 0.0f : (col[3] > 1.0f ? 1.0f : col[3]);
-            break;
-        default: /* reserved codes are treated as modulate */
-        case 3:  /* Modulate: A = Ai * Af */
-            col[3] = ia * fa;
-            break;
-    }
-}
-
-/* The per-pixel texture stages: sampling, chroma keys, the two combine
-   stages and texture lighting. It is a separate function so that JIT
-   spans which do not carry their own texture code call this same code,
-   and so produce the same pixels as the interpreter. col carries the
-   iterated vertex color in and the combined color out; the return is 0
-   when a chroma key discards the pixel. The interpreter loop and the
-   compiled spans of both JIT backends call it per pixel through the host
-   C calling convention (on ARM64: tc in x0, the weights in s0-s2, col in
-   x1; on x86-64 the System V or Windows convention, as the x86-64
-   emitter sets it up). */
-int
-rage128_texstage_run(void *tcv, float w0, float w1, float w2, float *col)
-{
-    r3d_texctx_t                 *tc  = (r3d_texctx_t *) tcv;
-    rage128_t                    *dev = tc->dev;
-    const rage128_raster_state_t *rs  = tc->rs;
-    const rage128_draw_state_t   *ds  = &rs->d;
-    float                         int_color[4]; /* iterated color, the combine's interpolated operand */
-    float                         ir  = 1.0f;
-    float                         rhw = 0.0f;
-
-    int_color[0] = col[0];
-    int_color[1] = col[1];
-    int_color[2] = col[2];
-    int_color[3] = col[3];
-
-    if (ds->do_persp) {
-        rhw = w0 * tc->arhw + w1 * tc->brhw + w2 * tc->crhw;
-        if (rhw != 0.0f)
-            ir = 1.0f / rhw;
-    }
-    if (ds->tex_en) {
-        float    sp  = w0 * tc->sta + w1 * tc->stb + w2 * tc->stc;
-        float    tp  = w0 * tc->tta + w1 * tc->ttb + w2 * tc->ttc;
-        float    s   = sp * ir;
-        float    t   = tp * ir;
-        float    lod = 0.0f;
-        uint32_t tx, tnear;
-
-        /* Per-pixel LOD: log2 of the larger of the texel-space
-           derivative lengths along x and along y, taken through the
-           perspective divide. The documents do not give the chip's LOD
-           formula; this is the usual isotropic measure. It is computed
-           only when the sampler uses it (need_lod): for mip-map
-           selection, or when the MIN and MAG filters differ and the
-           sign of the LOD picks between them. */
-        if (ds->need_lod) {
-            float dsx, dsy, dtx, dty, ax2, ay2, rho2;
-
-            if (ds->do_persp) {
-                /* rhw is this same dot, computed once above. */
-                float wp  = rhw;
-                float iw2 = (wp != 0.0f) ? 1.0f / (wp * wp) : 0.0f;
-
-                dsx = (tc->dSdx * wp - sp * tc->dWdx) * iw2;
-                dsy = (tc->dSdy * wp - sp * tc->dWdy) * iw2;
-                dtx = (tc->dTdx * wp - tp * tc->dWdx) * iw2;
-                dty = (tc->dTdy * wp - tp * tc->dWdy) * iw2;
-            } else {
-                dsx = tc->dSdx;
-                dsy = tc->dSdy;
-                dtx = tc->dTdx;
-                dty = tc->dTdy;
-            }
-            dsx *= ds->texw0;
-            dsy *= ds->texw0;
-            dtx *= ds->texh0;
-            dty *= ds->texh0;
-            ax2  = dsx * dsx + dtx * dtx;
-            ay2  = dsy * dsy + dty * dty;
-            rho2 = ax2 > ay2 ? ax2 : ay2;
-            lod  = rho2 > 0.0f ? 0.5f * r3d_log2f_fast(rho2) + ds->lod_bias
-                               : -1000.0f;
-        }
-
-        tx = r3d_tex_sample(dev, rs, 0, &tc->sd0, s, t, lod, ds->need_lod,
-                            ds->need_ck ? &tnear : NULL);
-
-        /* Texture chroma key, MISC_3D_STATE_CNTL_REG CLR_CMP_FCN_3D
-           [31:30] (CCE 3D supplement, MISC_3D_STATE_CNTL_REG), modeled
-           as discarding the pixel when the compare is true: 2 discards
-           when the texel differs from CLR_CMP_CLR_3D (0x1a24) and 3
-           when it matches, both under CLR_CMP_MSK_3D (0x1a28), using
-           the nearest texel before filtering. A zero mask disables the
-           compare. The documents do not say what a zero mask does, but
-           the Windows 98 Direct3D driver runs code 3 with mask 0 and
-           key 0 on ordinary textured draws, and read literally that
-           would match, and discard, every texel. */
-        if (ds->ck3d_on) {
-            int eq = (tnear & ds->ck3d_msk) == (ds->ck3d_clr & ds->ck3d_msk);
-
-            if (ds->ckfn == 3 ? eq : !eq)
-                return 0;
-        }
-        /* The second chroma key: TEX_CNTL_C TEX_CHROMA_KEY_EN (bit 12)
-           with TEXTURE_CLR_CMP_CLR_C and TEXTURE_CLR_CMP_MSK_C (CCE 3D
-           supplement). It has no function field, so it is modeled as
-           reject on a masked match, with a zero mask disabling it as for
-           the first key. */
-        if (ds->ckc_on) {
-            if ((tnear & ds->ckc_msk) == (ds->ckc_clr & ds->ckc_msk))
-                return 0;
-        }
-        r3d_tex_combine(&ds->comb[0], col, ((tx >> 16) & 0xff) / 255.0f,
-                        ((tx >> 8) & 0xff) / 255.0f, (tx & 0xff) / 255.0f,
-                        (tx >> 24) / 255.0f, int_color, ds->cc, 1);
-    }
-    if (ds->sec_en) {
-        /* sel is SEC_TEX_CNTL_C SEC_SRC_SEL_ST (bit 0): the secondary
-           stage samples the first (0) or second (1) coordinate set
-           (SDK: Texture Mapping, p. 6-47 / PDF 159). The stage has its
-           own perspective enable and W (sec_persp_diff and sel_w in
-           r3d_draw_state_derive). When both match the primary stage's,
-           its rhw and ir are the very same values and are reused; the
-           compiled spans emit no second divide in that case either.
-           Otherwise the stage forms its own W dot product and
-           reciprocal, 1 with perspective off, as the primary does. */
-        int      sel    = ds->sec_sel;
-        int      persp2 = ds->do_persp ^ ds->sec_persp_diff;
-        int      own    = ds->sel_w || ds->sec_persp_diff;
-        float    rhw2 = rhw;
-        float    ir2  = ir;
-        float    sp2  = sel ? (w0 * tc->s2a + w1 * tc->s2b + w2 * tc->s2c)
-                            : (w0 * tc->sta + w1 * tc->stb + w2 * tc->stc);
-        float    tp2  = sel ? (w0 * tc->t2a + w1 * tc->t2b + w2 * tc->t2c)
-                            : (w0 * tc->tta + w1 * tc->ttb + w2 * tc->ttc);
-        float    s, t;
-        float    lod2 = 0.0f;
-        uint32_t tx;
-
-        if (own) {
-            rhw2 = 0.0f;
-            ir2  = 1.0f;
-            if (persp2) {
-                rhw2 = w0 * tc->a2rhw + w1 * tc->b2rhw + w2 * tc->c2rhw;
-                if (rhw2 != 0.0f)
-                    ir2 = 1.0f / rhw2;
-            }
-        }
-        s = sp2 * ir2;
-        t = tp2 * ir2;
-
-        /* Per-pixel LOD for the secondary stage: the same measure as
-           the primary stage, over the gradients of the coordinate set
-           sel picks and of the stage's W, scaled to the secondary
-           texture's size. The chroma keys compare only the primary
-           texel, so no nearest texel is fetched here (NULL). */
-        if (ds->need_lod2) {
-            float gsx = sel ? tc->dS2dx : tc->dSdx, gsy = sel ? tc->dS2dy : tc->dSdy;
-            float gtx = sel ? tc->dT2dx : tc->dTdx, gty = sel ? tc->dT2dy : tc->dTdy;
-            float dsx, dsy, dtx, dty, ax2, ay2, rho2;
-
-            if (persp2) {
-                float wp  = rhw2;
-                float iw2 = (wp != 0.0f) ? 1.0f / (wp * wp) : 0.0f;
-                float gwx = ds->sel_w ? tc->dW2dx : tc->dWdx;
-                float gwy = ds->sel_w ? tc->dW2dy : tc->dWdy;
-
-                dsx = (gsx * wp - sp2 * gwx) * iw2;
-                dsy = (gsy * wp - sp2 * gwy) * iw2;
-                dtx = (gtx * wp - tp2 * gwx) * iw2;
-                dty = (gty * wp - tp2 * gwy) * iw2;
-            } else {
-                dsx = gsx;
-                dsy = gsy;
-                dtx = gtx;
-                dty = gty;
-            }
-            dsx *= ds->texw1;
-            dsy *= ds->texw1;
-            dtx *= ds->texh1;
-            dty *= ds->texh1;
-            ax2  = dsx * dsx + dtx * dtx;
-            ay2  = dsy * dsy + dty * dty;
-            rho2 = ax2 > ay2 ? ax2 : ay2;
-            lod2 = rho2 > 0.0f ? 0.5f * r3d_log2f_fast(rho2) + ds->lod_bias
-                               : -1000.0f;
-        }
-        tx = r3d_tex_sample(dev, rs, 1, &tc->sd1, s, t, lod2, ds->need_lod2,
-                            NULL);
-        r3d_tex_combine(&ds->comb[1], col, ((tx >> 16) & 0xff) / 255.0f,
-                        ((tx >> 8) & 0xff) / 255.0f, (tx & 0xff) / 255.0f,
-                        (tx >> 24) / 255.0f, int_color, ds->cc, 0);
-    }
-    /* Texture lighting: "the first argument is implicitly the output of
-       the texture combine units, and the second is the interpolated
-       color" (SDK: Texture Mapping, p. 6-42 / PDF 154). So the chain
-       output goes in as this pass's texel and the iterated color as its
-       input. Code 9 therefore blends by the chain output's alpha; SDK
-       Table 6-15 writes "primary texel alpha" for it, and no driver seen
-       here uses the code. */
-    if (ds->light_on)
-        r3d_tex_combine(&ds->lcomb, col, col[0], col[1], col[2], col[3],
-                        int_color, ds->cc, 0);
-    return 1;
-}
-
-/* Run one owned row through a compiled span, handling a tiled color
-   and/or Z surface without any change to the emitted code.
-
-   A tiled row is contiguous only inside one 64-byte tile column; the next
-   column starts 1024 bytes on. So the row is walked in pieces that stay
-   inside one column of both surfaces, and each piece gets a rebased row
-   address, base' = tiled_addr(first byte) - first_x * bpp, which makes
-   the block's own base + x * bpp land on the tiled byte for every x in
-   the piece. The block sees only a different x range and base.
-
-   The split gives exactly the output of an unsplit walk: the edge seeds
-   and the fixed-point depth seed are 64-bit integers, so a piece's seeds
-   are the row's seeds plus k steps, the same values the block reaches
-   by stepping. Returns the row's written column range, packed as the
-   block packs it. Exported because the JIT verify mode drives blocks
-   through this same walk.
-
-   The walked range is the triangle's (scissored) bounding box, the whole
-   row: the JIT blocks report the range they wrote (after the depth and
-   alpha tests), not coverage. */
-uint64_t
-rage128_3d_jit_row(r128_jit_tri_t *jt, r128_jit_span_fn jfn, int64_t e0, int64_t e1,
-                   int64_t e2, int64_t zline, uint32_t drow, uint32_t zrow, int32_t py,
-                   int c_tld, int z_tld, uint32_t bpp, uint32_t zbpp)
-{
-    int32_t xs  = jt->x0;
-    int32_t xe  = jt->x1;
-    int32_t rx0 = -1, rx1 = -1;
-
-    if (!c_tld && !z_tld)
-        return jfn(jt, e0, e1, e2, zline, drow, zrow, py);
-
-    for (int32_t xa = xs; xa <= xe;) {
-        int32_t  xb = xe;
-        int64_t  k  = (int64_t) (xa - xs);
-        uint32_t cb = drow;
-        uint32_t zb = zrow;
-        uint64_t r;
-        int32_t  jr0;
-
-        /* last column of this piece: the nearest tile-column edge of
-           either tiled surface (bpp is 2 or 4, both divide 64) */
-        if (c_tld) {
-            int32_t nb = xa + (int32_t) ((64u - (((uint32_t) xa * bpp) & 63u)) / bpp);
-
-            if (nb - 1 < xb)
-                xb = nb - 1;
-            cb = drow + r128_tile_x((uint32_t) xa * bpp) - (uint32_t) xa * bpp;
-        }
-        if (z_tld) {
-            int32_t nb = xa + (int32_t) ((64u - (((uint32_t) xa * zbpp) & 63u)) / zbpp);
-
-            if (nb - 1 < xb)
-                xb = nb - 1;
-            zb = zrow + r128_tile_x((uint32_t) xa * zbpp) - (uint32_t) xa * zbpp;
-        }
-
-        jt->x0 = xa;
-        jt->x1 = xb;
-        r      = jfn(jt, e0 + k * jt->e0dxi, e1 + k * jt->e1dxi, e2 + k * jt->e2dxi,
-                     zline + k * jt->dzx, cb, zb, py);
-        jr0    = (int32_t) (uint32_t) r;
-        if (jr0 >= 0) {
-            if (rx0 < 0)
-                rx0 = jr0;
-            rx1 = (int32_t) (uint32_t) (r >> 32);
-        }
-        xa = xb + 1;
-    }
-    jt->x0 = xs;
-    jt->x1 = xe;
-    return ((uint64_t) (uint32_t) rx1 << 32) | (uint32_t) rx0;
-}
-
-/* Line walk. The setup engine draws lines with the datapath's
-   Bresenham walk: the guide says DST_Y_MAJOR and DST_LAST_PEL are
-   "written during setup engine operations" (RRG: DP_CNTL, p. 3-165 /
-   PDF 183), BRES_SIGN is set during them (RRG: DP_CNTL, p. 3-166 /
-   PDF 184), and DST_BRES_ERR, DST_BRES_INC and DST_BRES_DEC serve "line
-   and Trapezoid leading edge" (RRG: DST_BRES_ERR, p. 3-142 / PDF 160).
-   The walk takes one pixel per step along the major axis between the
-   snapped endpoints. The minor pixel is the one whose interval holds
-   the ideal minor coordinate at the major pixel's center, and an exact
-   tie takes the smaller coordinate. The tie side follows the 2D line
-   walker (rage128_2d_bres_line), which reads the garbled BRES_SIGN text
-   as stepping the minor axis on a zero error term only for X-major
-   lines with DST_Y_DIR 0 and Y-major lines with DST_X_DIR 0; that is an
-   inference, not the guide's words. It makes a line and its reverse
-   cover the same pixels. |dy| == |dx| counts as X-major (DST_Y_MAJOR 0).
-   Attributes interpolate along the major axis between the first and
-   last walked pixel centers. How the chip seeds the interpolants below
-   a pixel, and which side a 45-degree tie takes, are not documented. */
-typedef struct r3d_line_t {
-    int     ymajor; /* one pixel per row (else per column)           */
-    int32_t sub;
-    int64_t ma, na;         /* snapped start, major/minor subunits           */
-    int64_t d_maj, d_min;   /* end - start; d_maj made > 0                  */
-    int32_t m0, mstep;      /* first major pixel and a->b direction          */
-    int64_t len;            /* |last - first| major pixels (weight span)     */
-    int32_t p_lo, p_hi;     /* drawn major pixel range, last-pixel rule applied */
-    int     x0, y0, x1, y1; /* pixel bbox of the walk                     */
-} r3d_line_t;
-
-static inline int64_t
-r3d_floor_div(int64_t n, int64_t d) /* d > 0 */
-{
-    int64_t q = n / d;
-
-    return (n % d < 0) ? q - 1 : q;
-}
-
-/* Minor pixel of major pixel p: ceil(ideal / sub) - 1 in exact integer
-   arithmetic (== floor for a non-tie, the smaller pixel on a tie). */
-static inline int32_t
-r3d_line_minor(const r3d_line_t *ln, int32_t p)
-{
-    int64_t pc  = (int64_t) p * ln->sub + (ln->sub >> 1);
-    int64_t num = ln->na * ln->d_maj + (pc - ln->ma) * ln->d_min - 1;
-
-    return (int32_t) r3d_floor_div(num, (int64_t) ln->sub * ln->d_maj);
-}
-
-/* Returns 0 when the walk draws nothing (a one-pixel line whose last
-   pixel is left out). */
-static int
-r3d_line_setup(const rage128_raster_state_t *rs, const r3d_vtx_t *a,
-               const r3d_vtx_t *b, r3d_line_t *ln)
-{
-    const rage128_draw_state_t *ds = &rs->d;
-    int32_t                     axi, ayi, bxi, byi;
-    int64_t                     dx, dy, adx, ady;
-    int32_t                     m0, m1, n_lo, n_hi;
-
-    r3d_position(ds, a, &axi, &ayi);
-    r3d_position(ds, b, &bxi, &byi);
-    dx  = (int64_t) bxi - axi;
-    dy  = (int64_t) byi - ayi;
-    adx = dx < 0 ? -dx : dx;
-    ady = dy < 0 ? -dy : dy;
-
-    ln->ymajor = ady > adx;
-    ln->sub    = ds->sub;
-    if (ln->ymajor) {
-        ln->ma    = ayi;
-        ln->na    = axi;
-        ln->d_maj = dy;
-        ln->d_min = dx;
-    } else {
-        ln->ma    = axi;
-        ln->na    = ayi;
-        ln->d_maj = dx;
-        ln->d_min = dy;
-    }
-    m0 = (int32_t) r3d_floor_div(ln->ma, ln->sub);
-    m1 = (int32_t) r3d_floor_div(ln->ma + ln->d_maj, ln->sub);
-    if (ln->d_maj < 0) {
-        ln->d_maj = -ln->d_maj;
-        ln->d_min = -ln->d_min;
-    } else if (ln->d_maj == 0)
-        ln->d_maj = 1; /* d_min is 0 too: a point, the divide is inert */
-    ln->m0    = m0;
-    ln->mstep = m1 >= m0 ? 1 : -1;
-    ln->len   = m1 >= m0 ? (int64_t) m1 - m0 : (int64_t) m0 - m1;
-    if (rs->t3d.setup_cntl & (1 << 18)) { /* SU_POLY_LINE: not the last line */
-        if (m1 == m0)
-            return 0;
-        m1 -= ln->mstep;
-    }
-    ln->p_lo = m0 < m1 ? m0 : m1;
-    ln->p_hi = m0 < m1 ? m1 : m0;
-    n_lo     = r3d_line_minor(ln, ln->p_lo);
-    n_hi     = r3d_line_minor(ln, ln->p_hi);
-    if (n_lo > n_hi) {
-        int32_t t = n_lo;
-        n_lo      = n_hi;
-        n_hi      = t;
-    }
-    if (ln->ymajor) {
-        ln->x0 = n_lo;
-        ln->x1 = n_hi;
-        ln->y0 = ln->p_lo;
-        ln->y1 = ln->p_hi;
-    } else {
-        ln->x0 = ln->p_lo;
-        ln->x1 = ln->p_hi;
-        ln->y0 = n_lo;
-        ln->y1 = n_hi;
-    }
-    return 1;
 }
 
 /* Cylindrical wrap of one texture coordinate over a triangle, enabled by
@@ -2227,1149 +682,6 @@ r3d_cyl_wrap(float u0, float u1, float u2, float p0, float p1, float p2,
             *o2 += p2;
         }
     }
-}
-
-/* Rasterize one triangle under the captured CCE 3D state. Vertex x and
-   y are snapped to the subpixel grid, S.12.2 or S.11.4 as SETUP_CNTL
-   SUB_PIX_AMNT (bit 19) selects (CCE 3D supplement, SETUP_CNTL; RRG:
-   WINDOW_XY_OFFSET, p. 3-249 / PDF 267). The edge functions run in
-   exact integer subpixel units at pixel centers with a top-left fill
-   rule, so two triangles that share an edge paint each pixel on it
-   exactly once; both windings are drawn. Colors interpolate linearly in
-   screen space and texture coordinates with perspective correction
-   (see r3d_draw_state_derive for premult and do_persp). The fill rule
-   and the pixel-center sampling are modeled; the guides do not state
-   them.
-
-   ln != NULL rasterizes a line instead. The walk supplies each row's
-   run of pixels and stand-in barycentric values (e1 counts major pixels
-   from the first walked pixel, e0 = len - e1, e2 = 0, so w1 runs 0..1
-   along the major axis and vertex c never contributes), and the
-   per-pixel pipeline, the compiled span and the GPU capture then run as
-   for a triangle.
-
-   r3d_setup does the per-primitive work (per-draw values, snap, area,
-   bounding box, edge seeds, interpolant constants, the JIT triangle
-   record) into an r3d_setup_t; r3d_raster runs the row and pixel loops
-   from it. */
-typedef struct r3d_setup_t {
-    /* per-draw values */
-    uint32_t dst_dt;
-    int      bpp;
-    uint32_t wmask;
-    int      aux_on;
-    uint32_t zfn;
-    int      zbpp;
-    uint32_t zmax;
-    int      zshift;
-    int      sten_on;
-    uint32_t sfn, sfail_op, zpass_op, zfail_op, sref, svmask, swmask;
-    int      sshift;
-    int      z_en, tex_en, sec_en, alpha_en;
-    int      c_tld, z_tld;
-    uint32_t cpb, zpb;
-    uint8_t *zptr;
-    uint32_t z_base, z_lim;
-    uint8_t *cptr;
-    uint32_t c_base, c_lim;
-    int      dither;
-    /* per-primitive */
-    int64_t area2i;
-    int     x0, y0, x1, y1;
-    int64_t e0dxi, e0dyi, e1dxi, e1dyi, e2dxi, e2dyi, e0ri, e1ri, e2ri;
-    int     e0b, e1b, e2b; /* 1 where the fill rule biased that edge */
-    float   invs;
-    int64_t z0fx, dzx, dzy; /* depth plane, fixed point (r128_zfx) */
-    float   vca[4], vcb[4], vcc[4];
-    float   spa[3], spb[3], spc[3];
-    float   fga, fgb, fgc;
-    float   fogr, fogg, fogb;
-    int     jneg, jverify;
-    int32_t lcur, lrem, lstep;
-} r3d_setup_t;
-
-/* Returns 0 when there is nothing to draw (rejected datatype, zero
-   snapped area, or an empty scissor intersection). tctx and jt are the
-   pixel loop's own locals, filled here. Their addresses are passed to
-   the texture stage and the JIT calls, so they are kept out of st, which
-   lets the compiler hold st's fields in registers. */
-static int
-r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
-          const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c,
-          r128_jit_span_fn jfn, const r3d_line_t *ln, r3d_setup_t *st,
-          r3d_texctx_t *tctx, r128_jit_tri_t *jt)
-{
-    /* The per-draw register decode is in rs->d (explained in
-       r3d_draw_state_derive); the most used fields are copied to
-       locals. */
-    const rage128_draw_state_t *ds     = &rs->d;
-    uint32_t                    zrowpx = ds->zrowpx;
-    int                         tex_en = ds->tex_en;
-    int                         sec_en = ds->sec_en;
-    /* Row bytes of the color and Z surfaces. For a tiled surface the
-       interpreter applies the tile transform per pixel, and the JIT and
-       GPU lanes take each row through the tile-column walk of
-       rage128_3d_jit_row. */
-    uint32_t cpb = rs->dst_pitch * (uint32_t) ds->bpp;
-    uint32_t zpb = zrowpx * (uint32_t) ds->zbpp;
-    /* Where Z is read and written, chosen once per draw. A staged Z
-       buffer (rs->z_staged, Z in AGP memory) is read and written in
-       z_stage.arena at zaddr - z_base, never in svga.vram, where the
-       vram_mask wrap would land an AGP address on local VRAM. Otherwise
-       zptr stays NULL and the svga.vram path runs. z_base is z_offset,
-       so the AGP bit (25) cancels out of the index. z_lim bounds it: a
-       pixel outside the staged range is skipped, so a malformed draw
-       cannot run off the arena. */
-    uint8_t *zptr   = rs->z_staged ? dev->z_stage.arena : NULL;
-    uint32_t z_base = rs->t3d.z_offset;
-    uint32_t z_lim  = rs->z_staged ? dev->z_stage.len : 0;
-    /* The same choice for the color target: a staged (AGP) target is
-       read and written in c_stage.arena at daddr - dst_offset; a local
-       one in svga.vram (cptr NULL). */
-    uint8_t *cptr   = rs->c_staged ? dev->c_stage.arena : NULL;
-    uint32_t c_base = rs->dst_offset;
-    uint32_t c_lim  = rs->c_staged ? dev->c_stage.len : 0;
-    int      sub    = ds->sub;
-    float    subf   = ds->subf;
-    int32_t  axi, ayi, bxi, byi, cxi, cyi;
-    int64_t  area2i;
-    float    ax, ay, bx, by, cx, cy;
-    float    area2, inv, invs;
-    int      x0, y0, x1, y1, sx0, sy0, sx1, sy1;
-
-    if (!ds->draw_ok) {
-        /* Unhandled destination datatype: reject the draw. */
-        return 0;
-    }
-
-    if (ln) {
-        /* Stand-in barycentric frame (see above); the walk's bounding
-           box takes the place of the triangle's. The snapped coordinates
-           are not used: every edge quantity below comes from the walk. */
-        area2i = ln->len > 0 ? ln->len : 1;
-        axi = ayi = bxi = byi = cxi = cyi = 0;
-        ax = ay = bx = by = cx = cy = 0.0f;
-        x0                          = ln->x0;
-        y0                          = ln->y0;
-        x1                          = ln->x1;
-        y1                          = ln->y1;
-    } else {
-        r3d_position(ds, a, &axi, &ayi);
-        r3d_position(ds, b, &bxi, &byi);
-        r3d_position(ds, c, &cxi, &cyi);
-
-        /* Twice the signed area, exact, in subpixel units squared, with the
-           sign convention of the edge functions below (edge(a, b) evaluated
-           at c, the negative of the usual orient2d). A triangle that snaps
-           to zero area covers no pixel and is dropped. The float copies
-           (snapped coordinates, area in pixels squared) feed the interpolant
-           gradients; invs scales the integer edge values to weights. */
-        area2i = (int64_t) (cxi - axi) * (byi - ayi)
-            - (int64_t) (cyi - ayi) * (bxi - axi);
-        if (area2i == 0)
-            return 0;
-        ax = (float) axi / subf;
-        ay = (float) ayi / subf;
-        bx = (float) bxi / subf;
-        by = (float) byi / subf;
-        cx = (float) cxi / subf;
-        cy = (float) cyi / subf;
-        x0 = (int) floorf(ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx));
-        y0 = (int) floorf(ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy));
-        x1 = (int) ceilf(ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx));
-        y1 = (int) ceilf(ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy));
-    }
-    area2 = (float) area2i / (subf * subf);
-    inv   = 1.0f / area2;
-    invs  = 1.0f / (float) area2i;
-
-    /* Clip the bounding box to the scissor (inclusive bounds). */
-    sx0 = ds->sx0;
-    sy0 = ds->sy0;
-    sx1 = ds->sx1;
-    sy1 = ds->sy1;
-    if (x0 < sx0)
-        x0 = sx0;
-    if (y0 < sy0)
-        y0 = sy0;
-    if (x1 > sx1)
-        x1 = sx1;
-    if (y1 > sy1)
-        y1 = sy1;
-    if (x0 > x1 || y0 > y1)
-        return 0;
-
-    /* Per-triangle setup, kept out of the pixel loop: in serial mode the
-       rasterizer runs on the emulation thread, so per-pixel cost is
-       emulation speed. */
-    {
-        float e0dx, e0dy, e1dx, e1dy, e2dx, e2dy; /* edge gradients, pixel units, */
-                                                  /* for the interpolant constants */
-        /* Integer edge functions in subpixel units squared, evaluated at
-           pixel centers (px * sub + sub / 2) and stepped by whole pixels
-           (sub units). They are exact, with no drift, and e == 0 marks a
-           pixel center that lies on an edge, for the fill rule. */
-        int64_t px0s = (int64_t) x0 * sub + (sub >> 1);
-        int64_t py0s = (int64_t) y0 * sub + (sub >> 1);
-        int64_t e0dxi, e0dyi, e1dxi, e1dyi, e2dxi, e2dyi, e0ri, e1ri, e2ri;
-
-        if (ln) {
-            /* e1 counts major pixels from the first walked pixel in the
-               a -> b direction. The float copies keep the triangle's
-               pixels-squared scale, so inv * e_dx equals e_dxi / area2i as
-               it does for a triangle. */
-            e1dxi = ln->ymajor ? 0 : ln->mstep;
-            e1dyi = ln->ymajor ? ln->mstep : 0;
-            e0dxi = -e1dxi;
-            e0dyi = -e1dyi;
-            e2dxi = 0;
-            e2dyi = 0;
-            e1ri  = ((int64_t) (ln->ymajor ? y0 : x0) - ln->m0) * ln->mstep;
-            e0ri  = area2i - e1ri;
-            e2ri  = 0;
-            e0dx  = (float) e0dxi / (subf * subf);
-            e0dy  = (float) e0dyi / (subf * subf);
-            e1dx  = (float) e1dxi / (subf * subf);
-            e1dy  = (float) e1dyi / (subf * subf);
-            e2dx  = 0.0f;
-            e2dy  = 0.0f;
-        } else {
-            e0dx  = cy - by;
-            e0dy  = bx - cx; /* edge(b,c) */
-            e1dx  = ay - cy;
-            e1dy  = cx - ax; /* edge(c,a) */
-            e2dx  = by - ay;
-            e2dy  = ax - bx; /* edge(a,b) */
-            e0dxi = (int64_t) sub * (cyi - byi);
-            e0dyi = (int64_t) sub * (bxi - cxi);
-            e1dxi = (int64_t) sub * (ayi - cyi);
-            e1dyi = (int64_t) sub * (cxi - axi);
-            e2dxi = (int64_t) sub * (byi - ayi);
-            e2dyi = (int64_t) sub * (axi - bxi);
-            e0ri  = (px0s - bxi) * (cyi - byi) - (py0s - byi) * (cxi - bxi);
-            e1ri  = (px0s - cxi) * (ayi - cyi) - (py0s - cyi) * (axi - cxi);
-            e2ri  = (px0s - axi) * (byi - ayi) - (py0s - ayi) * (bxi - axi);
-        }
-        /* Seed the z DDA from the exact integer row seeds, before the
-           fill-rule bias below changes them (dZdx and dZdy follow after the
-           texture gradients). */
-        double invd = 1.0 / (double) area2i;
-        double azd = (double) a->z, bzd = (double) b->z, czd = (double) c->z;
-        double zr_d = ((double) e0ri * azd + (double) e1ri * bzd + (double) e2ri * czd) * invd;
-        /* Top-left fill rule: a pixel whose center lies on an edge (e == 0)
-           belongs to the triangle only if that is a top or left edge, so two
-           triangles that share an edge never both paint it. An edge is
-           top-left when (dy > 0) || (dy == 0 && dx < 0), mirrored for the
-           other winding. Adding -1 (+1 for the other winding) to each other
-           edge's row seed keeps the pixel test a plain sign check. A line's
-           coverage is the walk itself, so it gets no rule and no bias.
-           The bias decides coverage only. The barycentric weights that
-           interpolate color, specular, fog and texture coordinates take the
-           unbiased edge values, so they still sum to one and a constant
-           attribute is not scaled down; on a one-pixel triangle the bias is
-           a large share of the area and would visibly darken it. Each lane
-           subtracts the recorded bias again before it converts an edge
-           value to a weight. */
-#define R3D_TL(dx, dy) (area2i > 0 ? ((dy) > 0 || ((dy) == 0 && (dx) < 0)) \
-                                   : ((dy) < 0 || ((dy) == 0 && (dx) > 0)))
-        int e0b = 0, e1b = 0, e2b = 0;
-
-        if (!ln) {
-            e0b = !R3D_TL(cxi - bxi, cyi - byi);
-            e1b = !R3D_TL(axi - cxi, ayi - cyi);
-            e2b = !R3D_TL(bxi - axi, byi - ayi);
-            if (e0b)
-                e0ri += (area2i > 0) ? -1 : 1;
-            if (e1b)
-                e1ri += (area2i > 0) ? -1 : 1;
-            if (e2b)
-                e2ri += (area2i > 0) ? -1 : 1;
-        }
-#undef R3D_TL
-        float vca[4], vcb[4], vcc[4]; /* vertex colors, 0..1 */
-        float spa[3], spb[3], spc[3]; /* vertex speculars */
-        float fga, fgb, fgc;          /* vertex fog factors, 1 = unfogged */
-        float fogr = ds->fogr, fogg = ds->fogg, fogb = ds->fogb;
-        /* The texture-stage context (tctx, filled below) holds the
-           per-triangle interpolants and sampler descriptors that
-           rage128_texstage_run uses per pixel, called from here or from a
-           compiled span through jt->texctx. */
-        /* The S*W multiply of SETUP_CNTL TEXTURE_ST_FORMAT 0 is the first
-           half of perspective correction, and the per-pixel divide by the
-           interpolated W is the second. A stage with perspective correction
-           off (PRIM_TEX_PERSPECTIVE_DIS, and for the secondary stage its
-           own SEC_TEX_PERSPECTIVE_DIS; CCE 3D supplement, PRIM_TEX_CNTL_C
-           and SEC_TEX_CNTL_C) skips the divide, so it also skips the
-           multiply and interpolates S and T as stored. The guide does not
-           spell this pairing out; it is modeled on the Windows Direct3D
-           driver, which sends screen-space quads with perspective off,
-           TEXTURE_ST_FORMAT 0, raw coordinates and a W other than 1, and
-           expects them sampled unscaled. Multiplying without the divide
-           would scale every such coordinate by W. */
-        int premult  = ds->premult && ds->do_persp;
-        int premult2 = ds->premult && (ds->do_persp ^ ds->sec_persp_diff);
-        int dither   = ds->dither;
-
-        {
-            const r3d_vtx_t *vv[3]   = { a, b, c };
-            float           *cols[3] = { vca, vcb, vcc };
-            float           *sps[3]  = { spa, spb, spc };
-            float           *fgs[3]  = { &fga, &fgb, &fgc };
-
-            for (int i = 0; i < 3; i++) {
-                uint32_t d = vv[i]->diffuse;
-                uint32_t s = vv[i]->spec;
-
-                cols[i][0] = ((d >> 16) & 0xff) / 255.0f;
-                cols[i][1] = ((d >> 8) & 0xff) / 255.0f;
-                cols[i][2] = (d & 0xff) / 255.0f;
-                cols[i][3] = (d >> 24) / 255.0f;
-                sps[i][0]  = ((s >> 16) & 0xff) / 255.0f;
-                sps[i][1]  = ((s >> 8) & 0xff) / 255.0f;
-                sps[i][2]  = (s & 0xff) / 255.0f;
-                *fgs[i]    = (s >> 24) / 255.0f;
-            }
-            if (ds->solid_on) {
-                /* Solid shading: CONSTANT_COLOR_C at all three vertices, so
-                   the loop interpolates that constant. */
-                memcpy(vca, ds->cc, sizeof(vca));
-                memcpy(vcb, ds->cc, sizeof(vcb));
-                memcpy(vcc, ds->cc, sizeof(vcc));
-            } else if (ds->flat_on) {
-                /* Flat shading: copy the chosen vertex's color to all three
-                   so the loop interpolates a constant. */
-                float fl[4];
-
-                memcpy(fl, cols[ds->flat_src], sizeof(fl));
-                memcpy(vca, fl, sizeof(fl));
-                memcpy(vcb, fl, sizeof(fl));
-                memcpy(vcc, fl, sizeof(fl));
-            }
-        }
-        tctx->dev = dev;
-        tctx->rs  = rs;
-        tctx->sta = premult ? a->s * a->rhw : a->s;
-        tctx->stb = premult ? b->s * b->rhw : b->s;
-        tctx->stc = premult ? c->s * c->rhw : c->s;
-        tctx->tta = premult ? a->t * a->rhw : a->t;
-        tctx->ttb = premult ? b->t * b->rhw : b->t;
-        tctx->ttc = premult ? c->t * c->rhw : c->t;
-        /* The secondary stage's W: rhw2 under SEC_SRC_SEL_W, else the
-           vertex rhw (see sel_w in r3d_draw_state_derive). Under
-           premult the second coordinate set is multiplied by it, as
-           the first set is by rhw. Under sec_first the second set's
-           interpolants are built from the first set's raw coordinates
-           instead (see sec_first in r3d_draw_state_derive). */
-        const float rs2a = ds->sec_first ? a->s : a->s2;
-        const float rs2b = ds->sec_first ? b->s : b->s2;
-        const float rs2c = ds->sec_first ? c->s : c->s2;
-        const float rt2a = ds->sec_first ? a->t : a->t2;
-        const float rt2b = ds->sec_first ? b->t : b->t2;
-        const float rt2c = ds->sec_first ? c->t : c->t2;
-
-        tctx->a2rhw = ds->sel_w ? a->rhw2 : a->rhw;
-        tctx->b2rhw = ds->sel_w ? b->rhw2 : b->rhw;
-        tctx->c2rhw = ds->sel_w ? c->rhw2 : c->rhw;
-        tctx->s2a = premult2 ? rs2a * tctx->a2rhw : rs2a;
-        tctx->s2b = premult2 ? rs2b * tctx->b2rhw : rs2b;
-        tctx->s2c = premult2 ? rs2c * tctx->c2rhw : rs2c;
-        tctx->t2a = premult2 ? rt2a * tctx->a2rhw : rt2a;
-        tctx->t2b = premult2 ? rt2b * tctx->b2rhw : rt2b;
-        tctx->t2c = premult2 ? rt2c * tctx->c2rhw : rt2c;
-        if (ds->premult && (ds->wrap_s0 | ds->wrap_t0 | ds->wrap_s1 | ds->wrap_t1)) {
-            /* Cylindrical wrap works on the raw coordinate, the stored value
-               when SETUP_CNTL TEXTURE_ST_FORMAT is 0; one period is +1.0
-               raw. On a stage the setup engine multiplies by w that is +rhw
-               on the s/w interpolant, and on a stage with perspective
-               correction off (no multiply, see above) it is +1.0. With
-               TEXTURE_ST_FORMAT set (coordinates already multiplied by w)
-               "texture wrapping is not available" (CCE 3D supplement,
-               SETUP_CNTL), so the wrap enables are left unapplied and the
-               stored coordinates interpolate as they are. */
-            float pa  = premult ? a->rhw : 1.0f;
-            float pb  = premult ? b->rhw : 1.0f;
-            float pc  = premult ? c->rhw : 1.0f;
-            float pa2 = premult2 ? tctx->a2rhw : 1.0f;
-            float pb2 = premult2 ? tctx->b2rhw : 1.0f;
-            float pc2 = premult2 ? tctx->c2rhw : 1.0f;
-
-            if (ds->wrap_s0)
-                r3d_cyl_wrap(a->s, b->s, c->s, pa, pb, pc,
-                             &tctx->sta, &tctx->stb, &tctx->stc);
-            if (ds->wrap_t0)
-                r3d_cyl_wrap(a->t, b->t, c->t, pa, pb, pc,
-                             &tctx->tta, &tctx->ttb, &tctx->ttc);
-            if (ds->wrap_s1)
-                r3d_cyl_wrap(rs2a, rs2b, rs2c, pa2, pb2, pc2,
-                             &tctx->s2a, &tctx->s2b, &tctx->s2c);
-            if (ds->wrap_t1)
-                r3d_cyl_wrap(rt2a, rt2b, rt2c, pa2, pb2, pc2,
-                             &tctx->t2a, &tctx->t2b, &tctx->t2c);
-        }
-        tctx->arhw = a->rhw;
-        tctx->brhw = b->rhw;
-        tctx->crhw = c->rhw;
-
-        /* Screen-space gradients for the primary stage's per-pixel LOD. S
-           and T are the s * rhw and t * rhw interpolants and W is rhw, so
-           per pixel ds/dx = (dSdx * W - S * dWdx) / W^2 gives the derivative
-           through the perspective divide. Each barycentric weight's gradient
-           is its edge gradient times inv. */
-        tctx->dSdx = inv * (tctx->sta * e0dx + tctx->stb * e1dx + tctx->stc * e2dx);
-        tctx->dSdy = inv * (tctx->sta * e0dy + tctx->stb * e1dy + tctx->stc * e2dy);
-        tctx->dTdx = inv * (tctx->tta * e0dx + tctx->ttb * e1dx + tctx->ttc * e2dx);
-        tctx->dTdy = inv * (tctx->tta * e0dy + tctx->ttb * e1dy + tctx->ttc * e2dy);
-        tctx->dWdx = inv * (a->rhw * e0dx + b->rhw * e1dx + c->rhw * e2dx);
-        tctx->dWdy = inv * (a->rhw * e0dy + b->rhw * e1dy + c->rhw * e2dy);
-        /* Gradients of the secondary stage's own W, for its LOD when it
-           divides by rhw2; with the primary W selected the stage reads
-           dWdx and dWdy instead, and these stay zero. */
-        tctx->dW2dx = 0.0f;
-        tctx->dW2dy = 0.0f;
-        if (ds->sel_w) {
-            tctx->dW2dx = inv * (tctx->a2rhw * e0dx + tctx->b2rhw * e1dx + tctx->c2rhw * e2dx);
-            tctx->dW2dy = inv * (tctx->a2rhw * e0dy + tctx->b2rhw * e1dy + tctx->c2rhw * e2dy);
-        }
-        /* Depth is its own plane, not the float barycentric weights.
-           Window z is linear in screen space, so the plane gives it
-           exactly up to the fixed-point rounding (see r128_zfx). dZdx and
-           dZdy come from the exact integer edge gradients (the subpixel
-           scale cancels against invd); the row seed zr_d was taken above
-           from the integer row seeds before the fill-rule bias. All three
-           are converted to fixed point once here, and every renderer
-           steps the converted values. */
-        double  dZdx = ((double) e0dxi * azd + (double) e1dxi * bzd + (double) e2dxi * czd) * invd;
-        double  dZdy = ((double) e0dyi * azd + (double) e1dyi * bzd + (double) e2dyi * czd) * invd;
-        int64_t z0fx = r128_zfx(zr_d, R128_ZFX_SEED_LIM);
-        int64_t dzx  = r128_zfx(dZdx, R128_ZFX_GRAD_LIM);
-        int64_t dzy  = r128_zfx(dZdy, R128_ZFX_GRAD_LIM);
-        /* Gradients of the second coordinate set, for the secondary stage's
-           LOD. They are computed only when that stage samples the second set
-           (sec_sel); otherwise it uses the first set's gradients above. */
-        tctx->dS2dx = 0.0f;
-        tctx->dS2dy = 0.0f;
-        tctx->dT2dx = 0.0f;
-        tctx->dT2dy = 0.0f;
-
-        if (ds->need_lod2 && ds->sec_sel) {
-            tctx->dS2dx = inv * (tctx->s2a * e0dx + tctx->s2b * e1dx + tctx->s2c * e2dx);
-            tctx->dS2dy = inv * (tctx->s2a * e0dy + tctx->s2b * e1dy + tctx->s2c * e2dy);
-            tctx->dT2dx = inv * (tctx->t2a * e0dx + tctx->t2b * e1dx + tctx->t2c * e2dx);
-            tctx->dT2dy = inv * (tctx->t2a * e0dy + tctx->t2b * e1dy + tctx->t2c * e2dy);
-        }
-        /* Per-triangle sampler descriptors: the stage headers decoded per
-           draw, plus a mip-slot cache filled on first use. */
-        if (tex_en)
-            r3d_stage_desc_init(rs, 0, &tctx->sd0);
-        if (sec_en)
-            r3d_stage_desc_init(rs, 1, &tctx->sd1);
-
-        /* A JIT block with inline texture code and the GPU span capture both
-           read the slot cache directly, without the fill-on-first-use call,
-           so every slot they can reach (0..top) is resolved here first; the
-           values are the same either way. JIT blocks that call
-           rage128_texstage_run resolve slots inside it. */
-        if (jfn && (tex_en || sec_en) && rage128_jit_tex_inline(ds)) {
-            if (tex_en)
-                for (int sl = 0; sl <= ds->sh[0].top; sl++)
-                    r3d_stage_slot(dev, rs, 0, &tctx->sd0, sl);
-            if (sec_en)
-                for (int sl = 0; sl <= ds->sh[1].top; sl++)
-                    r3d_stage_slot(dev, rs, 1, &tctx->sd1, sl);
-        }
-
-        /* Span JIT: a block compiled for this draw state runs whole owned
-           rows in place of r3d_raster's pixel loop. In verify mode both run
-           and are compared, and the interpreter's output is kept. The
-           triangle record carries only per-triangle values; everything else
-           is compiled into the block. The record is normalized for winding
-           so the block always keeps a pixel when e >= 0. That is exact for
-           the 64-bit edges, and (float)(-e) * (-invs) rounds the same as
-           (float)e * invs, so the barycentric weights match the
-           interpreter's bit for bit. */
-        int jneg    = (area2i < 0);
-        int jverify = 0;
-
-        if (jfn) {
-            memset(jt, 0, sizeof(*jt));
-            jt->vram      = dev->svga.vram;
-            jt->vram_mask = dev->vram_mask;
-            jt->zptr      = zptr;
-            jt->z_base    = z_base;
-            jt->z_lim     = z_lim;
-            jt->cptr      = cptr;
-            jt->c_base    = c_base;
-            jt->c_lim     = c_lim;
-            jt->x0        = x0;
-            jt->x1        = x1;
-            jt->e0dxi     = jneg ? -e0dxi : e0dxi;
-            jt->e1dxi     = jneg ? -e1dxi : e1dxi;
-            jt->e2dxi     = jneg ? -e2dxi : e2dxi;
-            jt->invs      = jneg ? -invs : invs;
-            jt->e0b       = e0b;
-            jt->e1b       = e1b;
-            jt->e2b       = e2b;
-            jt->dzx       = dzx;
-            {
-                /* the row walk's value at column x0 of row y0 is the
-                   seed, so the value at (0, 0) steps back from it */
-                uint64_t s0 = (uint64_t) e0ri - (uint64_t) y0 * (uint64_t) e0dyi
-                    - (uint64_t) x0 * (uint64_t) e0dxi;
-                uint64_t s1 = (uint64_t) e1ri - (uint64_t) y0 * (uint64_t) e1dyi
-                    - (uint64_t) x0 * (uint64_t) e1dxi;
-                uint64_t s2 = (uint64_t) e2ri - (uint64_t) y0 * (uint64_t) e2dyi
-                    - (uint64_t) x0 * (uint64_t) e2dxi;
-
-                jt->e0o   = (int64_t) (jneg ? 0u - s0 : s0);
-                jt->e1o   = (int64_t) (jneg ? 0u - s1 : s1);
-                jt->e2o   = (int64_t) (jneg ? 0u - s2 : s2);
-                jt->e0dyi = (int64_t) (jneg ? 0u - (uint64_t) e0dyi : (uint64_t) e0dyi);
-                jt->e1dyi = (int64_t) (jneg ? 0u - (uint64_t) e1dyi : (uint64_t) e1dyi);
-                jt->e2dyi = (int64_t) (jneg ? 0u - (uint64_t) e2dyi : (uint64_t) e2dyi);
-                jt->zo    = (int64_t) ((uint64_t) z0fx - (uint64_t) y0 * (uint64_t) dzy
-                                       - (uint64_t) x0 * (uint64_t) dzx);
-                jt->dzy   = dzy;
-            }
-            memcpy(jt->vca, vca, sizeof(jt->vca));
-            memcpy(jt->vcb, vcb, sizeof(jt->vcb));
-            memcpy(jt->vcc, vcc, sizeof(jt->vcc));
-            jt->texctx    = tctx;
-            jt->fog[0]    = fga;
-            jt->fog[1]    = fgb;
-            jt->fog[2]    = fgc;
-            jt->fog_table = rs->t3d.fog_table; /* a pointer, so the table's contents
-                                                 stay out of the block key; read only
-                                                 when fog_table_en */
-            memcpy(jt->spa, spa, sizeof(spa)); /* [3] stays 0 (memset above) */
-            memcpy(jt->spb, spb, sizeof(spb));
-            memcpy(jt->spc, spc, sizeof(spc));
-            jverify = rage128_jit_verify_mode(dev);
-        }
-
-        /* The rows of an X-major line come from a cursor over the major
-           pixels, taken in order of increasing row (the minor coordinate
-           changes monotonically with the major one). A Y-major row is a
-           single pixel, computed directly. */
-        int32_t lcur = 0, lrem = 0, lstep = 1;
-
-        if (ln && !ln->ymajor) {
-            lrem  = ln->p_hi - ln->p_lo + 1;
-            lstep = ln->d_min >= 0 ? 1 : -1;
-            lcur  = lstep > 0 ? ln->p_lo : ln->p_hi;
-        }
-
-        /* Pass the loop everything else it reads. */
-        st->dst_dt   = ds->dst_dt;
-        st->bpp      = ds->bpp;
-        st->wmask    = ds->wmask;
-        st->aux_on   = ds->aux_on;
-        st->zfn      = ds->zfn;
-        st->zbpp     = ds->zbpp;
-        st->zmax     = ds->zmax;
-        st->zshift   = ds->zshift;
-        st->sten_on  = ds->sten_on;
-        st->sfn      = ds->sfn;
-        st->sfail_op = ds->sfail_op;
-        st->zpass_op = ds->zpass_op;
-        st->zfail_op = ds->zfail_op;
-        st->sref     = ds->sref;
-        st->svmask   = ds->svmask;
-        st->swmask   = ds->swmask;
-        st->sshift   = ds->sshift;
-        st->z_en     = ds->z_en;
-        st->tex_en   = tex_en;
-        st->sec_en   = sec_en;
-        st->alpha_en = ds->alpha_en;
-        st->c_tld    = ds->c_tiled;
-        st->z_tld    = ds->z_tiled;
-        st->cpb      = cpb;
-        st->zpb      = zpb;
-        st->zptr     = zptr;
-        st->z_base   = z_base;
-        st->z_lim    = z_lim;
-        st->cptr     = cptr;
-        st->c_base   = c_base;
-        st->c_lim    = c_lim;
-        st->dither   = dither;
-        st->area2i   = area2i;
-        st->x0       = x0;
-        st->y0       = y0;
-        st->x1       = x1;
-        st->y1       = y1;
-        st->e0dxi    = e0dxi;
-        st->e0dyi    = e0dyi;
-        st->e1dxi    = e1dxi;
-        st->e1dyi    = e1dyi;
-        st->e2dxi    = e2dxi;
-        st->e2dyi    = e2dyi;
-        st->e0ri     = e0ri;
-        st->e1ri     = e1ri;
-        st->e2ri     = e2ri;
-        st->e0b      = e0b;
-        st->e1b      = e1b;
-        st->e2b      = e2b;
-        st->invs     = invs;
-        st->z0fx     = z0fx;
-        st->dzx      = dzx;
-        st->dzy      = dzy;
-        memcpy(st->vca, vca, sizeof(vca));
-        memcpy(st->vcb, vcb, sizeof(vcb));
-        memcpy(st->vcc, vcc, sizeof(vcc));
-        memcpy(st->spa, spa, sizeof(spa));
-        memcpy(st->spb, spb, sizeof(spb));
-        memcpy(st->spc, spc, sizeof(spc));
-        st->fga     = fga;
-        st->fgb     = fgb;
-        st->fgc     = fgc;
-        st->fogr    = fogr;
-        st->fogg    = fogg;
-        st->fogb    = fogb;
-        st->jneg    = jneg;
-        st->jverify = jverify;
-        st->lcur    = lcur;
-        st->lrem    = lrem;
-        st->lstep   = lstep;
-    }
-    return 1;
-}
-
-static void
-r3d_raster(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr_mask,
-           const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c,
-           r128_jit_span_fn jfn, const r3d_line_t *ln)
-{
-    const rage128_draw_state_t *ds = &rs->d;
-    r3d_setup_t                 st;
-    r3d_texctx_t                tctx;
-    r128_jit_tri_t              jt;
-
-    if (!r3d_setup(dev, rs, a, b, c, jfn, ln, &st, &tctx, &jt))
-        return;
-    {
-        /* the loop's locals, copied from the setup */
-        uint32_t dst_dt   = st.dst_dt;
-        int      bpp      = st.bpp;
-        uint32_t wmask    = st.wmask;
-        int      aux_on   = st.aux_on;
-        uint32_t zfn      = st.zfn;
-        int      zbpp     = st.zbpp;
-        uint32_t zmax     = st.zmax;
-        int      zshift   = st.zshift;
-        int      sten_on  = st.sten_on;
-        uint32_t sfn      = st.sfn;
-        uint32_t sfail_op = st.sfail_op;
-        uint32_t zpass_op = st.zpass_op;
-        uint32_t zfail_op = st.zfail_op;
-        uint32_t sref     = st.sref;
-        uint32_t svmask   = st.svmask;
-        uint32_t swmask   = st.swmask;
-        int      sshift   = st.sshift;
-        int      z_en     = st.z_en;
-        int      tex_en   = st.tex_en;
-        int      sec_en   = st.sec_en;
-        int      alpha_en = st.alpha_en;
-        int      c_tld    = st.c_tld;
-        int      z_tld    = st.z_tld;
-        uint32_t cpb      = st.cpb;
-        uint32_t zpb      = st.zpb;
-        uint8_t *zptr     = st.zptr;
-        uint32_t z_base   = st.z_base;
-        uint32_t z_lim    = st.z_lim;
-        uint8_t *cptr     = st.cptr;
-        uint32_t c_base   = st.c_base;
-        uint32_t c_lim    = st.c_lim;
-        int      dither   = st.dither;
-        int64_t  area2i   = st.area2i;
-        int      x0 = st.x0, y0 = st.y0, x1 = st.x1, y1 = st.y1;
-        int64_t  e0dxi = st.e0dxi, e0dyi = st.e0dyi;
-        int64_t  e1dxi = st.e1dxi, e1dyi = st.e1dyi;
-        int64_t  e2dxi = st.e2dxi, e2dyi = st.e2dyi;
-        int64_t  e0ri = st.e0ri, e1ri = st.e1ri, e2ri = st.e2ri;
-        /* The fill-rule bias that r3d_setup added to each edge seed: the
-           weights below take it back out (see the fill-rule note there). */
-        int64_t      e0bias = st.e0b ? ((area2i > 0) ? -1 : 1) : 0;
-        int64_t      e1bias = st.e1b ? ((area2i > 0) ? -1 : 1) : 0;
-        int64_t      e2bias = st.e2b ? ((area2i > 0) ? -1 : 1) : 0;
-        float        invs   = st.invs;
-        int64_t      zr_fx = st.z0fx, dzx = st.dzx, dzy = st.dzy;
-        const float *vca = st.vca, *vcb = st.vcb, *vcc = st.vcc;
-        const float *spa = st.spa, *spb = st.spb, *spc = st.spc;
-        float        fga = st.fga, fgb = st.fgb, fgc = st.fgc;
-        float        fogr = st.fogr, fogg = st.fogg, fogb = st.fogb;
-        int          jneg    = st.jneg;
-        int          jverify = st.jverify;
-        uint64_t     js_rows = 0, js_px = 0, js_empty = 0;
-        int32_t      lcur = st.lcur, lrem = st.lrem, lstep = st.lstep;
-
-        for (int py = y0; py <= y1; py++, e0ri += e0dyi, e1ri += e1dyi, e2ri += e2dyi, zr_fx += dzy) {
-            /* Row ownership: a raster worker draws only the rows it owns.
-               The edge and Z row values step in the loop increment either
-               way, so the owned rows come out exactly as in a serial walk.
-               thr_mask 0 (serial) owns every row. */
-            if (!r128_row_owned(py, thr_id, thr_mask))
-                continue;
-            int64_t e0 = e0ri, e1 = e1ri, e2 = e2ri;
-            int64_t zline = zr_fx;
-            int     rxa = x0, rxb = x1; /* this row's column walk */
-
-            if (ln) {
-                if (ln->ymajor) {
-                    if (py < ln->p_lo || py > ln->p_hi)
-                        continue;
-                    rxa = rxb = r3d_line_minor(ln, py);
-                } else {
-                    while (lrem > 0 && r3d_line_minor(ln, lcur) < py) {
-                        lcur += lstep;
-                        lrem--;
-                    }
-                    if (lrem == 0 || r3d_line_minor(ln, lcur) != py)
-                        continue;
-                    rxa = rxb = lcur;
-                    lcur += lstep;
-                    lrem--;
-                    while (lrem > 0 && r3d_line_minor(ln, lcur) == py) {
-                        if (lcur < rxa)
-                            rxa = lcur;
-                        else
-                            rxb = lcur;
-                        lcur += lstep;
-                        lrem--;
-                    }
-                }
-                if (rxa < x0)
-                    rxa = x0;
-                if (rxb > x1)
-                    rxb = x1;
-                if (rxa > rxb)
-                    continue; /* scissored away */
-                /* Seed the run's first column: exact for the integer
-                   edges and the fixed-point depth alike. */
-                {
-                    int64_t k = rxa - x0;
-
-                    e0 += k * e0dxi;
-                    e1 += k * e1dxi;
-                    e2 += k * e2dxi;
-                    zline = zr_fx + k * dzx;
-                }
-                jt.x0 = rxa;
-                jt.x1 = rxb;
-            }
-            /* Row base: the linear row address, or the y part of the tile
-               transform (the x part is added per pixel by r128_tile_x). */
-            uint32_t drow = rs->dst_offset + (c_tld ? r128_tile_y((uint32_t) py, cpb) : (uint32_t) py * cpb);
-            uint32_t zrow = rs->t3d.z_offset + (z_tld ? r128_tile_y((uint32_t) py, zpb) : (uint32_t) py * zpb);
-            int      rx0 = -1, rx1 = -1;
-            int      jrow_ver = 0;
-
-            if (jfn) {
-                int64_t je0 = jneg ? -e0 : e0;
-                int64_t je1 = jneg ? -e1 : e1;
-                int64_t je2 = jneg ? -e2 : e2;
-
-                if (!jverify) {
-                    /* Compiled span replaces the pixel loop for this row. */
-                    uint64_t jr   = rage128_3d_jit_row(&jt, jfn, je0, je1, je2, zline,
-                                                       drow, zrow, py, c_tld, z_tld,
-                                                       bpp, (uint32_t) ds->zbpp);
-                    int32_t  jrx0 = (int32_t) (uint32_t) jr;
-                    int32_t  jrx1 = (int32_t) (uint32_t) (jr >> 32);
-
-                    js_rows++;
-                    if (jrx0 >= 0) {
-                        js_px += (uint32_t) (jrx1 - jrx0 + 1);
-                        if (!cptr)
-                            r3d_mark_row_dirty(dev, rs->dst_offset, drow, cpb,
-                                               c_tld, py, jrx0, jrx1, bpp);
-                    } else
-                        js_empty++;
-                    continue;
-                }
-                /* Verify mode: the JIT runs first (its writes are recorded
-                   and undone), then the interpreter loop below, and
-                   rage128_jit_verify_post compares the two. Tiled rows go
-                   through the same split walk and a save and compare that use
-                   the tile transform, so they are checked like linear ones. */
-                jrow_ver = rage128_jit_verify_pre(dev, &jt, ds, jfn, je0, je1, je2,
-                                                  zline, drow, zrow, py,
-                                                  c_tld, z_tld);
-            }
-
-            for (int px = rxa; px <= rxb; px++, e0 += e0dxi, e1 += e1dxi, e2 += e2dxi, zline += dzx) {
-                float    w0, w1, w2;
-                float    col[4]; /* r,g,b,a 0..1 */
-                uint32_t zaddr = 0, zi = 0, zbuf;
-                uint8_t *zcell = NULL; /* resolved Z cell (staged arena or VRAM) */
-                uint8_t *dcell;        /* resolved color cell (same scheme)      */
-                uint32_t daddr, dst = 0, out;
-
-                if (area2i > 0) {
-                    if (e0 < 0 || e1 < 0 || e2 < 0)
-                        continue;
-                } else {
-                    if (e0 > 0 || e1 > 0 || e2 > 0)
-                        continue;
-                }
-                /* Auxiliary scissors (RRG: AUX_SC_CNTL, p. 3-156 / PDF 174).
-                   The bounding-box clip in r3d_setup covers only the main
-                   scissor. Under the DRI, linux r128 DRM r128_state.c
-                   r128_emit_clip_rects puts the window's visible clip
-                   rectangles in the three auxiliary scissors, so they are
-                   tested per pixel. */
-                if (aux_on && !rage128_aux_sc_pass(rs->aux_sc_cntl, rs->aux_sc_rect, px, py))
-                    continue;
-                /* Polygon stipple (brush type 9, the 32x32 mono pattern): a
-                   clear pattern bit drops the pixel before Z and stencil.
-                   The pattern is aligned to the destination: row y & 31,
-                   with bit 31 the leftmost pixel of the 32-pixel tile. Mesa
-                   r128 r128_state.c r128DDPolygonStipple packs its rows that
-                   way. */
-                if (ds->stip_en
-                    && !((rs->stipple[py & 31] >> (31 - (px & 31))) & 1))
-                    continue;
-                w0 = (float) (e0 - e0bias) * invs;
-                w1 = (float) (e1 - e1bias) * invs;
-                w2 = (float) (e2 - e2bias) * invs;
-
-                /* Depth comes from the fixed-point plane (zline), not the
-                   float weights; see the depth note in r3d_setup. zc is
-                   that value clamped to [0, 1.0]. */
-                uint64_t zc = r128_zfx_clamp(zline);
-
-                /* Z and stencil tests. Stencil lives in the Z cell, and "if
-                   the STENCIL_EN bit is set, Z reads will be done regardless
-                   of the setting of the Z_EN bit" (CCE 3D supplement,
-                   TEX_CNTL_C), so the cell is read in either case. With Z
-                   testing off, a passing stencil test takes STEN_ZPASS_OP,
-                   which the supplement applies when the Z test passes or Z
-                   testing is off. Without stencil a failed Z test discards
-                   at once. With it, a failed test does not discard yet: the
-                   stencil update for a failure comes after the alpha test,
-                   so the results wait in zres and sres. */
-                int      zres = 1, sres = 1;
-                uint32_t sbuf = 0;
-
-                if (z_en || sten_on) {
-                    zi    = r128_zfx_quant(zc, zmax);
-                    zaddr = zrow + (z_tld ? r128_tile_x((uint32_t) px * zbpp) : (uint32_t) px * zbpp);
-                    /* Resolve the Z cell once. Staged Z is read in the arena
-                       at zaddr - z_base, and an index outside the staged range
-                       is skipped, not wrapped, so a malformed draw cannot run
-                       off the arena. Local Z uses svga.vram & vram_mask. The
-                       test and the write below both use zcell, so they always
-                       agree on the cell. */
-                    if (zptr) {
-                        uint32_t zoff = zaddr - z_base;
-
-                        if (zoff + (uint32_t) zbpp > z_lim)
-                            continue; /* out of staged region: drop the pixel */
-                        zcell = zptr + zoff;
-                    } else
-                        zcell = &dev->svga.vram[zaddr & dev->vram_mask];
-                    if (zbpp == 2)
-                        zbuf = *(uint16_t *) zcell & zmax;
-                    else
-                        zbuf = (*(uint32_t *) zcell >> zshift) & zmax;
-                    if (z_en)
-                        zres = r3d_cmp(zfn, zi, zbuf);
-                    if (sten_on) {
-                        sbuf = (*(uint32_t *) zcell >> sshift) & 0xff;
-                        sres = r3d_cmp(sfn, sref & svmask, sbuf & svmask);
-                    } else if (!zres)
-                        continue;
-                }
-
-                /* Shade: Gouraud (flat shading was folded into the vertex
-                   colors). */
-                col[0] = w0 * vca[0] + w1 * vcb[0] + w2 * vcc[0];
-                col[1] = w0 * vca[1] + w1 * vcb[1] + w2 * vcc[1];
-                col[2] = w0 * vca[2] + w1 * vcb[2] + w2 * vcc[2];
-                col[3] = w0 * vca[3] + w1 * vcb[3] + w2 * vcc[3];
-
-                /* Texture stages, in rage128_texstage_run (shared with the
-                   compiled spans): perspective-correct coordinates through
-                   the interpolated rhw, and the second stage chained on the
-                   first one's result. A return of 0 is a chroma-key
-                   discard. */
-                if (tex_en || sec_en) {
-                    if (!rage128_texstage_run(&tctx, w0, w1, w2, col))
-                        continue;
-                }
-
-                /* Specular add, TEX_CNTL_C SPECULAR_LIGHT_EN (bit 11): the
-                   iterated specular color is added after the texture
-                   lighting (CCE 3D supplement, TEX_CNTL_C). */
-                if (ds->spec_en) {
-                    col[0] += w0 * spa[0] + w1 * spb[0] + w2 * spc[0];
-                    col[1] += w0 * spa[1] + w1 * spb[1] + w2 * spc[1];
-                    col[2] += w0 * spa[2] + w1 * spb[2] + w2 * spc[2];
-                    if (col[0] > 1.0f)
-                        col[0] = 1.0f;
-                    if (col[1] > 1.0f)
-                        col[1] = 1.0f;
-                    if (col[2] > 1.0f)
-                        col[2] = 1.0f;
-                }
-
-                /* Fog: C = f * C + (1 - f) * fog color, on RGB only (SDK:
-                   Setting 3D Render States, p. 6-51 / PDF 163). It is applied
-                   after the specular add, the OpenGL order; the documents do
-                   not give the chip's order. MISC_3D_STATE_CNTL_REG
-                   FOG_TABLE_EN (bit 14) picks the factor: 0 is vertex fog,
-                   the interpolated top byte of the specular dword (SDK:
-                   Table F-45, p. F-52 / PDF 342), and 1 is the fog table,
-                   indexed by the pixel's interpolated z. */
-                if (ds->fog_en) {
-                    float f;
-
-                    if (ds->fog_table_en) {
-                        /* Modeled: entry i holds the factor at depth i / 255,
-                           and adjacent entries are blended by the depth bits
-                           below the index, so a fog ramp that spans only a
-                           few entries comes out smooth rather than in steps.
-                           The SDK says only that the interpolated z indexes
-                           a 256-entry table. The blend is modeled because
-                           the Windows 98 Direct3D driver bakes the
-                           application's fog curve into the table, and with
-                           a short fog range it packs the whole ramp into
-                           about nine entries (seen in the emulator with
-                           Thief 2), which a plain lookup draws as nine flat
-                           bands. */
-                        /* The index and fraction come from one exact
-                           integer step, r128_zfx_fogpos: the entry in the
-                           high word and a 32-bit fraction in the low word,
-                           which every lane (the JITs, the GPU path)
-                           reproduces exactly; the blend itself is float
-                           math. */
-                        const uint8_t *ft = rs->t3d.fog_table;
-                        uint64_t       q  = r128_zfx_fogpos(zc);
-                        uint32_t       i  = (uint32_t) (q >> 32);
-                        uint32_t       i1 = i < 255 ? i + 1 : i;
-                        float          t  = (float) (uint32_t) q * (1.0f / 4294967296.0f);
-                        float          fa = (float) ft[i];
-                        float          fd = (float) ((int) ft[i1] - (int) ft[i]);
-
-                        f = (fa + fd * t) / 255.0f;
-                    } else
-                        f = w0 * fga + w1 * fgb + w2 * fgc;
-
-                    if (f < 0.0f)
-                        f = 0.0f;
-                    if (f > 1.0f)
-                        f = 1.0f;
-                    col[0] = col[0] * f + fogr * (1.0f - f);
-                    col[1] = col[1] * f + fogg * (1.0f - f);
-                    col[2] = col[2] * f + fogb * (1.0f - f);
-                }
-
-                /* Alpha test: MISC_3D_STATE_CNTL_REG ALPHA_TEST_OP [26:24]
-                   against REF_ALPHA [7:0] (SDK: Setting 3D Render States,
-                   p. 6-50 / PDF 162). */
-                if (ds->atest_en
-                    && !r3d_cmp(ds->atest_fn, (uint32_t) (col[3] * 255.0f + 0.5f), ds->atest_ref))
-                    continue;
-
-                /* Stencil update and the deferred discard. The operation is
-                   chosen by the test results (STEN_SFAIL_OP, STEN_ZPASS_OP,
-                   STEN_ZFAIL_OP) and the stencil byte is rewritten under
-                   STEN_WRITE_MSK; the Z write keeps it. Codes 0-5 are the
-                   SDK's (SDK: Table 6-26, p. 6-57 / PDF 169), with increment
-                   and decrement clamped at 0 and 255 as the supplement says.
-                   Codes 6 and 7, wrapping increment and decrement, are marked
-                   as guesses in Mesa r128's register header
-                   (R128_STENCIL_S_FAIL_INC_WRAP and its neighbors) and no
-                   driver seen here uses them. A pixel that failed a test
-                   ends here, before the color and Z writes. */
-                if (sten_on) {
-                    uint32_t sop  = !sres ? sfail_op : (zres ? zpass_op : zfail_op);
-                    uint32_t snew = sbuf;
-
-                    /* clang-format off */
-                    switch (sop) {
-                        case 0:                                        break; /* KEEP     */
-                        case 1: snew = 0;                              break; /* ZERO     */
-                        case 2: snew = sref;                           break; /* REPLACE  */
-                        case 3: snew = sbuf == 0xff ? 0xff : sbuf + 1; break; /* INC sat  */
-                        case 4: snew = sbuf == 0 ? 0 : sbuf - 1;       break; /* DEC sat  */
-                        case 5: snew = ~sbuf & 0xff;                   break; /* INVERT   */
-                        case 6: snew = (sbuf + 1) & 0xff;              break; /* INC wrap */
-                        default: snew = (sbuf - 1) & 0xff;             break; /* DEC wrap */
-                    }
-                    /* clang-format on */
-                    snew = (sbuf & ~swmask) | (snew & swmask);
-                    if (snew != sbuf) {
-                        uint32_t *zp = (uint32_t *) zcell;
-
-                        *zp = (*zp & ~(0xffu << sshift)) | (snew << sshift);
-                    }
-                    if (!sres || !zres)
-                        continue;
-                }
-
-                daddr = drow + (c_tld ? r128_tile_x((uint32_t) px * bpp) : (uint32_t) px * bpp);
-                /* Resolve the color cell once so the blend read and the
-                   final write use the same cell. An index outside the staged
-                   range is skipped, not wrapped, so a malformed draw cannot
-                   run off the arena. */
-                if (cptr) {
-                    uint32_t coff = daddr - c_base;
-
-                    if (coff + (uint32_t) bpp > c_lim)
-                        continue; /* out of staged region: drop the pixel */
-                    dcell = cptr + coff;
-                } else
-                    dcell = &dev->svga.vram[daddr & dev->vram_mask];
-                if (alpha_en)
-                    dst = r3d_dst_read(dcell, dst_dt);
-
-                /* Alpha blend: ALPHA_BLND_SRC [19:16] and ALPHA_BLND_DST
-                   [23:20] pick the factors, ALPHA_COMB_FCN [13:12] combines
-                   them (CCE 3D supplement, MISC_3D_STATE_CNTL_REG). */
-                if (alpha_en) {
-                    float    dc[4], fs[4], fd[4];
-                    uint32_t bsrc = ds->bsrc;
-                    uint32_t bdst = ds->bdst;
-                    uint32_t bfcn = ds->bfcn;
-
-                    dc[0] = ((dst >> 16) & 0xff) / 255.0f;
-                    dc[1] = ((dst >> 8) & 0xff) / 255.0f;
-                    dc[2] = (dst & 0xff) / 255.0f;
-                    dc[3] = (dst >> 24) / 255.0f;
-                    if (bsrc == 0xb || bsrc == 0xc) { /* BOTHSRCALPHA, BOTHINVSRCALPHA */
-                        float sa = (bsrc == 0xb) ? col[3] : 1.0f - col[3];
-
-                        fs[0] = fs[1] = fs[2] = fs[3] = sa;
-                        fd[0] = fd[1] = fd[2] = fd[3] = 1.0f - sa;
-                    } else {
-                        r3d_blend_factor(bsrc, col, dc, fs);
-                        r3d_blend_factor(bdst, col, dc, fd);
-                    }
-                    /* ALPHA_COMB_FCN: 0 add and clamp, 1 add without clamp,
-                       2 source minus destination with clamp, 3 the same
-                       without clamp (RRG: MISC_3D_STATE_CNTL_REG, p. 3-257 /
-                       PDF 275). Mesa r128 r128_state.c r128UpdateAlphaMode
-                       uses 2 for GL_FUNC_SUBTRACT. "No clamp" is modeled as an
-                       8-bit result that wraps; the guide does not say what
-                       happens on overflow. All four channels are blended, the
-                       alpha with its own factor component, since every factor
-                       in the table has four components. */
-                    for (int c = 0; c < 4; c++) {
-                        float v = (bfcn & 2) ? col[c] * fs[c] - dc[c] * fd[c]
-                                             : col[c] * fs[c] + dc[c] * fd[c];
-
-                        if (bfcn & 1)
-                            v = (float) (lrintf(v * 255.0f) & 0xff) / 255.0f;
-                        else
-                            v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-                        col[c] = v;
-                    }
-                }
-
-                out = ((uint32_t) (col[3] * 255.0f + 0.5f) << 24)
-                    | ((uint32_t) (col[0] * 255.0f + 0.5f) << 16)
-                    | ((uint32_t) (col[1] * 255.0f + 0.5f) << 8)
-                    | (uint32_t) (col[2] * 255.0f + 0.5f);
-                r3d_dst_write(dcell, dst_dt, out,
-                              dither ? r3d_bayer4[py & 3][px & 3] : -1, wmask);
-                if (rx0 < 0)
-                    rx0 = px;
-                rx1 = px;
-
-                if (z_en && ds->z_wr) {
-                    /* Write through zcell, the same cell the test read (staged
-                       arena or local VRAM). zcell is always set here: z_en
-                       also opened the block that resolved it, and a pixel
-                       outside the staged range was skipped before this. */
-                    if (zbpp == 2)
-                        *(uint16_t *) zcell = (uint16_t) zi;
-                    else {
-                        uint32_t *zp = (uint32_t *) zcell;
-
-                        *zp = (*zp & ~(zmax << zshift)) | (zi << zshift);
-                    }
-                }
-            }
-            if (jrow_ver)
-                rage128_jit_verify_post(dev, &jt, ds, py, rx0, rx1);
-            if (rx0 >= 0 && !cptr) /* a staged (AGP) target touches no VRAM page */
-                r3d_mark_row_dirty(dev, rs->dst_offset, drow, cpb, c_tld, py,
-                                   rx0, rx1, bpp);
-        }
-        /* Thread 0 always reports, so a triangle that gives thread 0 no rows
-           is still counted; small triangles often do, and leaving them out
-           would push the rows-per-triangle statistic up. */
-        if (jfn && !jverify && (js_rows || thr_id == 0))
-            rage128_jit_stat_rows(dev, thr_id == 0, js_rows, js_px, js_empty);
-    }
-}
-
-void
-rage128_3d_tri(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr_mask,
-               const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c,
-               r128_jit_span_fn jfn)
-{
-    r3d_raster(dev, rs, thr_id, thr_mask, a, b, c, jfn, NULL);
-}
-
-/* Rasterize one line segment: the walk of r3d_line_setup through the
-   shared per-pixel pipeline. Vertex c is passed as b, so a flat-shading
-   choice of the last vertex (index 2) still lands on b; its weight is
-   zero anyway. SETUP_CNTL SU_POLY_LINE (bit 18) marks a line that is not
-   the last of a polyline (CCE 3D supplement, SETUP_CNTL), and the setup
-   engine writes the matching DP_CNTL POLY_LINE bit (RRG: DP_CNTL,
-   p. 3-166 / PDF 184). The model leaves out the last pixel of such a
-   line so the shared vertex is drawn once, by the next segment; the
-   guide does not spell this out. A segment whose endpoints are equal
-   draws nothing; what the chip draws for a zero-length line is not
-   documented. */
-void
-rage128_3d_line(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr_mask,
-                const r3d_vtx_t *a, const r3d_vtx_t *b, r128_jit_span_fn jfn)
-{
-    r3d_line_t ln;
-
-    if (a->x == b->x && a->y == b->y)
-        return;
-    if (!r3d_line_setup(rs, a, b, &ln))
-        return;
-    r3d_raster(dev, rs, thr_id, thr_mask, a, b, b, jfn, &ln);
-}
-
-/* Rasterize one point as a one-pixel square made of two triangles. The
-   attributes are copied to all four corners, so every gradient is zero.
-   Mesa r128 also draws its points and lines as triangles (the note above
-   r128RasterPrimitive in r128_tris.c). The chip's point footprint and
-   size are not documented. */
-void
-r3d_point_tris(const r3d_vtx_t *p, r3d_vtx_t v[6])
-{
-    r3d_vtx_t p0 = *p, p1 = *p, p2 = *p, p3 = *p;
-
-    p0.x -= 0.5f;
-    p0.y -= 0.5f;
-    p1.x += 0.5f;
-    p1.y -= 0.5f;
-    p2.x += 0.5f;
-    p2.y += 0.5f;
-    p3.x -= 0.5f;
-    p3.y += 0.5f;
-    v[0] = p0;
-    v[1] = p1;
-    v[2] = p2;
-    v[3] = p0;
-    v[4] = p2;
-    v[5] = p3;
-}
-
-void
-rage128_3d_point(rage128_t *dev, const rage128_raster_state_t *rs, int thr_id, int thr_mask,
-                 const r3d_vtx_t *v, r128_jit_span_fn jfn)
-{
-    r3d_vtx_t q[6];
-
-    r3d_point_tris(v, q);
-    rage128_3d_tri(dev, rs, thr_id, thr_mask, &q[0], &q[1], &q[2], jfn);
-    rage128_3d_tri(dev, rs, thr_id, thr_mask, &q[3], &q[4], &q[5], jfn);
 }
 
 /* Vertex size in dwords for a VC_FORMAT word: x, y and z are always
@@ -4049,8 +1361,7 @@ r3d_stage_level(rage128_t *dev, uint32_t key, uint32_t vm, uint32_t len,
 
 /* Byte length of one mip level as it sits in card memory: the linear
    size, or whole tile rows when the level's offset register selects a
-   tile mode the transform covers. r3d_stage_slot applies the same rule,
-   so the staged copy and the fetch always agree on the layout. */
+   tile mode the transform covers. */
 static uint32_t
 r3d_tex_level_len(uint32_t cntl, uint32_t raw_off, uint32_t lw, uint32_t lh)
 {
@@ -4087,13 +1398,9 @@ r3d_stage_slots(const rage128_raster_state_t *rs, int st, uint32_t *tsp,
 }
 
 /* One mip level's staging plan. r3d_stage_level_plan returns whether the
-   level is staged at all. A level in AGP memory is staged because the
-   rasterizer cannot read the bus. A tiled level the transform covers in
-   local memory is staged, detiled, so every raster lane samples a linear
-   image and the JIT and GPU lanes can keep the draw; but not while the
-   gfx3d lane is on (in_place): it reads the level in place, as the chip
-   does, and the raster lanes sample it through the transform. Any other
-   level is sampled in place in VRAM. */
+   level is staged at all: a level in AGP memory is, because the lane
+   cannot read the bus, detiled when the transform covers its tile mode.
+   Any other level is read in place in VRAM, as the chip does. */
 typedef struct r3d_stage_lvl_t {
     uint32_t raw, vm, pb, llh, llen;
     int      tcov, is_agp;
@@ -4101,7 +1408,7 @@ typedef struct r3d_stage_lvl_t {
 
 static int
 r3d_stage_level_plan(const rage128_raster_state_t *rs, int st, uint32_t tsp,
-                     uint32_t cntl, int s, int in_place, r3d_stage_lvl_t *l)
+                     uint32_t cntl, int s, r3d_stage_lvl_t *l)
 {
     uint32_t llw;
 
@@ -4113,7 +1420,7 @@ r3d_stage_level_plan(const rage128_raster_state_t *rs, int st, uint32_t tsp,
     l->llen   = r3d_tex_level_len(cntl, l->raw, llw, l->llh);
     l->is_agp = r128_card_is_agp(l->vm)
         || (l->llen && r128_card_is_agp(l->vm + l->llen - 1u));
-    return l->is_agp || (l->tcov && !in_place);
+    return l->is_agp;
 }
 
 /* Stage the mip levels of the enabled stages that r3d_stage_level_plan
@@ -4130,9 +1437,8 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
 {
     uint32_t        total = 0;
     r3d_stage_lvl_t l;
-    int             par      = rage128_raster_nthreads(dev) > 1;
-    int             local    = 0;
-    const int       in_place = rage128_gfx3d_active(dev);
+    int             par   = rage128_gfx3d_defers(dev);
+    int             local = 0;
 
     for (int st = 0; st < 2; st++) {
         uint32_t *stage = st ? rs->sec_stage_off : rs->prim_stage_off;
@@ -4144,7 +1450,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
         if (!r3d_stage_slots(rs, st, &tsp, &top, &cntl))
             continue;
         for (int s = 0; s <= top; s++)
-            if (r3d_stage_level_plan(rs, st, tsp, cntl, s, in_place, &l)) {
+            if (r3d_stage_level_plan(rs, st, tsp, cntl, s, &l)) {
                 total += (l.llen + 15u) & ~15u; /* r3d_stage_level aligns to 16 */
                 local |= !r128_card_is_agp(l.vm);
             }
@@ -4168,7 +1474,7 @@ r3d_stage_textures(rage128_t *dev, rage128_raster_state_t *rs)
             continue;
         tbpp = (((cntl >> 16) & 0xf) == 6) ? 4u : 2u;
         for (int s = 0; s <= top; s++) {
-            if (!r3d_stage_level_plan(rs, st, tsp, cntl, s, in_place, &l))
+            if (!r3d_stage_level_plan(rs, st, tsp, cntl, s, &l))
                 continue;
             /* A detiled staging holds the level's linear image. Only
                levels in local memory may stay cached across draws:
@@ -4217,7 +1523,7 @@ rage128_c_stage_writeback(rage128_t *dev)
 }
 
 /* Byte extent of a read-modify-write surface (Z or color), bounded by
-   the scissor. It must cover every address a worker can compute,
+   the scissor. It must cover every address a draw can compute,
    base + py * rowpx * bpp + px * bpp with px and py up to the inclusive
    bottom-right scissor: (sy1 * rowpx + sx1 + 1) cells, rounded up to a
    dword. Neither surface has a height or size register, so the scissor
@@ -4257,16 +1563,14 @@ r3d_stage_extent(const rage128_raster_state_t *rs,
    is, how it is addressed, and whether it must be staged. It has no side
    effects, because the batch guard below needs the same answer before
    any of this draw's staging runs. For these surfaces, being in AGP
-   memory (bit 25) is the only reason to stage: the raster workers cannot
-   reach the bus, and svga.vram[addr & vram_mask] would wrap an AGP
+   memory (bit 25) is the only reason to stage: the lane cannot reach the
+   bus, and svga.vram[addr & vram_mask] would wrap an AGP
    address onto local VRAM. A failed stage drops the draw (stage_dead),
    because a failed AGP transaction must never turn into a frame buffer
    access.
 
    Tiling alone does not stage a surface. A tiled surface in local
-   memory is addressed in place through the tile transform: by the
-   interpreter per access, and by the JIT and GPU lanes walking each row
-   in tile-column pieces. A linear copy would be a second live copy of
+   memory is addressed in place through the tile transform. A linear copy would be a second live copy of
    VRAM that every other engine would have to keep coherent, which costs
    far more than the addressing. A tiled surface in AGP memory is still
    staged, and its copy is made detiled. (Texture levels follow a
@@ -4517,10 +1821,10 @@ r3d_comb_crack(uint32_t reg, r3d_comb_desc_t *c)
     c->ifaca = (reg >> 25) & 0x7;
 }
 
-/* Decode every register field the rasterizer uses into rs->d, once per
-   draw. It must stay a pure function of the captured registers (no dev
-   state, no pointers, padding zeroed by memset) so that the copy and
-   memcmp in rb_intern_state, which merge equal states, stay valid. */
+/* Decode every register field the lane uses into rs->d, once per draw.
+   It must stay a pure function of the captured registers (no dev state,
+   no pointers, padding zeroed by memset) so that the memcmp in the lane's
+   state_of, which reuses a translation, stays valid. */
 static void
 r3d_draw_state_derive(rage128_raster_state_t *rs)
 {
@@ -4529,6 +1833,7 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     uint32_t              misc   = rs->t3d.misc_3d_state_cntl;
     uint32_t              zwidth = (rs->t3d.z_sten_cntl >> 1) & 3;
     uint32_t              colmode, fpucol;
+    int                   sub;
 
     memset(ds, 0, sizeof(*ds));
 
@@ -4539,8 +1844,8 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     /* 3D pixel writes are masked by PLANE_3D_MASK_C, a bit-plane mask in
        framebuffer format (Mesa r128 r128_state.c r128UpdateMasks packs
        glColorMask per pixel depth, so all planes on is 0x0000ffff at
-       16 bpp). It is applied to the packed pixel in r3d_dst_write, never
-       to the ARGB value. Whether DP_WRITE_MASK also masks 3D writes is
+       16 bpp). It is applied to the packed pixel, never to the ARGB
+       value. Whether DP_WRITE_MASK also masks 3D writes is
        not documented (Mesa r128 and the DRM keep it all ones); the model
        uses PLANE_3D_MASK_C only. */
     ds->wmask = rs->t3d.plane_3d_mask;
@@ -4566,8 +1871,7 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        at destination coordinates before depth and stencil. */
     ds->stip_en = ((rs->dp_datatype >> 8) & 0xf) == 9;
     ds->aux_on  = (rs->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    /* The auxiliary rectangles go into the JIT block key decoded. Only
-       enabled ones are copied, so old coordinates in a disabled one
+    /* The auxiliary rectangles are decoded. Only enabled ones are copied, so old coordinates in a disabled one
        cannot make two equal states look different. */
     if (ds->aux_on) {
         for (int i = 0; i < 3; i++) {
@@ -4595,10 +1899,10 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     if (ds->sy0 < 0)
         ds->sy0 = 0;
 
-    ds->sub  = (rs->t3d.setup_cntl & (1 << 19)) ? 16 : 4;
-    ds->subf = (float) ds->sub;
+    sub      = (rs->t3d.setup_cntl & (1 << 19)) ? 16 : 4;
+    ds->subf = (float) sub;
     ds->rnd  = (rs->t3d.fpu_setup >> 15) & 1; /* FPU_ROUND_EN */
-    ds->slim = (ds->sub == 16) ? (1 << 15) : (1 << 14);
+    ds->slim = (sub == 16) ? (1 << 15) : (1 << 14);
     /* WINDOW_XY_OFFSET: y in [15:0] and x in [31:16], signed, in the
        subpixel format SUB_PIX_AMNT selects (RRG: WINDOW_XY_OFFSET,
        p. 3-249 / PDF 267). It is added in subpixel units after the
@@ -4619,19 +1923,16 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
        clears it. 32-bit Z is modeled as 24 bits of depth in [31:8] with
        stencil in [7:0]: in captured Windows 98 Direct3D traffic the
        driver clears a 32-bit Z buffer to 0xffffff00, not 0xffffffff.
-       zmax is the depth range (24 bits for both wide forms) and zshift
-       its place in the cell, so the compare skips the stencil byte. */
-    ds->zmax   = zwidth == 0 ? 0xffff : 0xffffff;
+       zshift is the depth's place in the cell, so the compare skips the
+       stencil byte. */
     ds->zshift = zwidth == 2 ? 8 : 0;
     ds->zrowpx = r3d_z_rowpx(rs);
     /* Z_PITCH_C Z_TILE (bit 16; CCE 3D supplement, Z_PITCH_C; Mesa r128
        r128DDInitState sets it) and the destination tile bit select tiled
        addressing of the Z and color surfaces. A surface staged detiled
-       is a linear image in its arena, so the flag is dropped and every
-       lane uses linear row addresses; only an unstaged tiled surface
-       goes through the transform (per pixel in the interpreter, by the
-       tile-column walk in the JIT and GPU lanes). The staging decision
-       was made before this decode. */
+       is a linear image in its arena, so the flag is dropped; only an
+       unstaged tiled surface goes through the transform. The staging
+       decision was made before this decode. */
     ds->z_tiled = !rs->z_detiled
         && r128_tiled_ok((rs->t3d.z_pitch >> 16) & 1u,
                          ds->zrowpx * (uint32_t) ds->zbpp);
@@ -4738,8 +2039,8 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     /* Texture lighting combines the output of the texture stages with
        the iterated vertex color and alpha (SDK: Texture Mapping,
        p. 6-42 / PDF 154; SDK: Table 6-15, p. 6-46 / PDF 158; SDK: Table
-       6-16, p. 6-47 / PDF 159). It runs as a third pass of
-       r3d_tex_combine with the stage output as its texel: the function
+       6-16, p. 6-47 / PDF 159). It runs as a third combine pass with
+       the stage output as its texel: the function
        is TEX_LIGHT_FN [17:14], the color factor the texel (4), the input
        the interpolated color (4), the alpha function ALPHA_LIGHT_FN
        [20:18], the alpha factor the texel alpha (6) and the alpha input
@@ -4769,7 +2070,7 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     /* With SEC_SRC_SEL_ST clear the secondary stage samples the first
        coordinate set, but under premult its interpolants are the raw
        coordinates times the stage's own W when the stage divides, and
-       times nothing when it does not (see r3d_setup). When the stage's W
+       times nothing when it does not. When the stage's W
        (sel_w) or perspective setting (sec_persp_diff) differs from the
        primary's, the primary's interpolants of that set are scaled wrong
        for it, so the setup fills the second set's interpolants from the
@@ -4804,35 +2105,29 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
 
     r3d_stage_hdr_init(rs, 0, &ds->sh[0]);
     r3d_stage_hdr_init(rs, 1, &ds->sh[1]);
-    ds->texw0     = (float) (1u << (ds->sh[0].tsp & 0xf));
-    ds->texh0     = (float) (1u << ((ds->sh[0].tsp >> 8) & 0xf));
-    ds->texw1     = (float) (1u << (ds->sh[1].tsp & 0xf));
-    ds->texh1     = (float) (1u << ((ds->sh[1].tsp >> 8) & 0xf));
     ds->need_lod  = r3d_stage_need_lod(&ds->sh[0]);
     ds->need_lod2 = (tc & R3D_TC_SEC_EN) && r3d_stage_need_lod(&ds->sh[1]);
 
     r3d_comb_crack(rs->t3d.prim_tex_combine_cntl, &ds->comb[0]);
     r3d_comb_crack(rs->t3d.sec_tex_combine_cntl, &ds->comb[1]);
 
-    /* The chroma keys compare the primary stage's nearest texel before
-       filtering; when both are off, r3d_tex_level need not fetch it.
-       There are two separate keys. The first is MISC_3D_STATE_CNTL_REG
-       CLR_CMP_FCN_3D with the key at 0x1a24 (CLR_CMP_CLR_3D) and the
-       mask at 0x1a28 (CLR_CMP_MSK_3D), which the Windows 98 Direct3D
-       driver uses. The second is TEX_CNTL_C TEX_CHROMA_KEY_EN (bit 12)
-       with TEXTURE_CLR_CMP_CLR_C at 0x1ca4 and TEXTURE_CLR_CMP_MSK_C at
-       0x1ca8 (CCE 3D supplement). A
-       zero mask disables either key (see rage128_texstage_run). The keys
-       hold raw texel bits, so key and mask are converted here into the
-       ARGB8888 form the compare sees (r3d_ck_to_argb). CLR_CMP_FCN_3D 1,
-       "True", is modeled as a compare that always matches, so every
-       texel is discarded; it is done as code 3 with key 0 and mask 0 so
-       the same compare code handles it. No driver seen here uses it. */
+    /* The chroma keys compare the primary stage's nearest texel
+       before filtering. There are two separate keys. The first is
+       MISC_3D_STATE_CNTL_REG CLR_CMP_FCN_3D with the key at 0x1a24
+       (CLR_CMP_CLR_3D) and the mask at 0x1a28 (CLR_CMP_MSK_3D), which
+       the Windows 98 Direct3D driver uses. The second is TEX_CNTL_C
+       TEX_CHROMA_KEY_EN (bit 12) with TEXTURE_CLR_CMP_CLR_C at 0x1ca4
+       and TEXTURE_CLR_CMP_MSK_C at 0x1ca8 (CCE 3D supplement). A zero
+       mask disables either key. The keys hold raw texel bits, so key
+       and mask are converted here into the ARGB8888 form the compare
+       sees (r3d_ck_to_argb). CLR_CMP_FCN_3D 1, "True", is modeled as
+       a compare that always matches, so every texel is discarded; it
+       is done as code 3 with key 0 and mask 0 so the same compare
+       code handles it. No driver seen here uses it. */
     ds->ckfn    = (misc >> 30) & 3;
     ds->ck3d_on = (ds->ckfn == 1 && ds->tex_en)
         || (ds->ckfn >= 2 && rs->t3d.clr_cmp_msk_3d != 0);
-    ds->ckc_on  = ((tc >> 12) & 1) && rs->t3d.tex_clr_cmp_msk != 0;
-    ds->need_ck = ds->ck3d_on || ds->ckc_on;
+    ds->ckc_on = ((tc >> 12) & 1) && rs->t3d.tex_clr_cmp_msk != 0;
     if (ds->tex_en) {
         if (ds->ckfn == 1) {
             ds->ckfn     = 3;
@@ -4846,24 +2141,9 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
         ds->ckc_msk = r3d_ck_to_argb(ds->sh[0].dt, rs->t3d.tex_clr_cmp_msk);
     }
 
-    /* CONSTANT_COLOR_C (0x1d34) as floats for the combine's constant
-       operands: blue [7:0], green [15:8], red [23:16], alpha [31:24]
-       (RRG: CONSTANT_COLOR_C, p. 3-260 / PDF 278). */
-    ds->cc[0] = ((rs->t3d.constant_color >> 16) & 0xff) / 255.0f;
-    ds->cc[1] = ((rs->t3d.constant_color >> 8) & 0xff) / 255.0f;
-    ds->cc[2] = (rs->t3d.constant_color & 0xff) / 255.0f;
-    ds->cc[3] = (rs->t3d.constant_color >> 24) / 255.0f;
-
     ds->spec_en      = (tc & R3D_TC_SPEC_EN) != 0;
     ds->fog_en       = (tc & R3D_TC_FOG_EN) != 0;
     ds->fog_table_en = (misc & (1u << 14)) != 0;
-    if (ds->fog_en) {
-        /* FOG_COLOR_C: blue [7:0], green [15:8], red [23:16] (CCE 3D
-           supplement, FOG_COLOR_C). */
-        ds->fogr = ((rs->t3d.fog_color >> 16) & 0xff) / 255.0f;
-        ds->fogg = ((rs->t3d.fog_color >> 8) & 0xff) / 255.0f;
-        ds->fogb = (rs->t3d.fog_color & 0xff) / 255.0f;
-    }
 
     ds->atest_en  = (tc & R3D_TC_ATEST_EN) != 0;
     ds->atest_fn  = (misc >> 24) & 7;
@@ -4874,13 +2154,10 @@ r3d_draw_state_derive(rage128_raster_state_t *rs)
     ds->bfcn      = (misc >> 12) & 3;
 }
 
-/* Capture the engine state a draw is submitted under, for the parallel
-   rasterizer. Besides the register snapshot it stages what must be
-   staged, decodes the draw state, and works out the card byte ranges
-   each enabled texture stage can sample, so the scheduler can flush
-   before a draw that reads pixels an earlier draw in the same batch
-   wrote (render to texture). The ranges use the same addressing as
-   r3d_texel. */
+/* Capture the engine state a draw is submitted under, for the lane.
+   Besides the register snapshot it stages what must be staged, decodes
+   the draw state, and works out the card byte ranges each enabled
+   texture stage can sample. */
 void
 rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
 {
@@ -4890,7 +2167,7 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
     /* A serial draw is finished before the next capture, so the staging
        arena can be recycled here, between two draws. Parallel mode
        recycles it in rage128_raster_flush only. */
-    if (rage128_raster_nthreads(dev) <= 1) {
+    if (!rage128_gfx3d_defers(dev)) {
         /* The levels kept for the batch stay, with the arena bytes under
            them, and everything else staged for the previous draw goes; a
            draw that finds nothing kept starts with an empty arena. */
@@ -4927,7 +2204,7 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
     /* Polygon stipple: brush type 9 (the 32x32 mono pattern) captures
        all of BRUSH_DATA0 through BRUSH_DATA31. Any other brush leaves
        the rows zero, so old brush bytes cannot make two equal states
-       look different to rb_intern_state. */
+       look different to the lane's state_of. */
     if (((rs->dp_datatype >> 8) & 0xf) == 9)
         memcpy(rs->stipple, dev->brush_data, sizeof(rs->stipple));
     else
@@ -4941,7 +2218,7 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
     /* Serial CPU lanes: a draw that renders into the source bytes of a
        kept level, its own levels included, ends them at the next capture.
        No flush stands between a 3D draw and the draw after it. */
-    if (rage128_raster_nthreads(dev) <= 1
+    if (!rage128_gfx3d_defers(dev)
         && (r3d_keep_reached(dev, &zp) || r3d_keep_reached(dev, &cp)))
         dev->tex_stage.keep_redo = 1;
 
@@ -4952,15 +2229,11 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
 
     r3d_draw_state_derive(rs); /* per-draw register decode                */
 
-    /* The bytes each enabled stage can sample, for the render-to-texture
-       checks of the accelerated lanes. A mip-filtered stage can reach
-       every slot from top down to 0 (r3d_tex_sample), and the levels need
-       not be next to each other. tex_lo / tex_hi is one interval over all
-       of them, which may cover gaps between levels and so cost a needless
-       flush; tex_rng holds the levels merged into separate pieces. A
-       range that misses any level would miss a dependency and let the
-       read race the write. This uses the decoded state, so it runs after
-       r3d_draw_state_derive. */
+    /* The bytes each enabled stage can sample, for the GPU-offload
+       telemetry (synctel). A mip-filtered stage can reach every slot from
+       top down to 0, and the levels need not be next to each other, so
+       tex_lo / tex_hi is one interval over all of them. This uses the
+       decoded state, so it runs after r3d_draw_state_derive. */
     tc = rs->t3d.tex_cntl;
     for (int st = 0; st < 2; st++) {
         int en = st ? (tc & R3D_TC_SEC_EN) : (tc & R3D_TC_TEX_EN);
@@ -4976,9 +2249,6 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
             en = 0;
 
         rs->tex_lo[st] = rs->tex_hi[st] = 0;
-        rs->tex_nrng[st]                = 0;
-        memset(rs->tex_rng_lo[st], 0, sizeof(rs->tex_rng_lo[st]));
-        memset(rs->tex_rng_hi[st], 0, sizeof(rs->tex_rng_hi[st]));
         if (en) {
             const r3d_stage_hdr_t *h    = &rs->d.sh[st];
             uint32_t               tsp  = R3D_TSP_HALF(rs, st);
@@ -4987,8 +2257,6 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
             int                    top  = h->top;
             int                    low;
             uint32_t               lo = 0xffffffffu, hi = 0;
-            uint32_t               plo[11], phi[11];
-            int                    np = 0;
 
             if (top < 0)
                 top = 0;
@@ -5004,18 +2272,6 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
                 uint32_t lw, lh, base, end;
 
                 r3d_level_dims(tsp, s, &lw, &lh);
-                /* Only an unstaged tiled level that the transform covers
-                   keeps the draw off the JIT and GPU lanes (a level staged
-                   detiled is linear on every lane, and uncovered formats
-                   are sampled linearly everywhere). The range still
-                   covers the whole tile rows the level occupies in card
-                   memory. */
-                if ((raw >> 30)
-                    && r128_tiled_ok(1u, r3d_level_pitch_b((cntl >> 16) & 0xf, lw))
-                    && (st ? rs->sec_stage_off[s]
-                           : rs->prim_stage_off[s])
-                        == R128_TEX_STAGE_NONE)
-                    rs->d.tex_tiled = 1;
                 base = raw & R3D_OFFSET_MASK;
                 end  = base + r3d_tex_level_len(cntl, raw, lw, lh);
                 if (end < base)
@@ -5024,75 +2280,11 @@ rage128_raster_state_capture(rage128_t *dev, rage128_raster_state_t *rs)
                     lo = base;
                 if (end > hi)
                     hi = end;
-                /* insertion-sort the level by base; merged below */
-                {
-                    int i = np++;
-
-                    while (i > 0 && plo[i - 1] > base) {
-                        plo[i] = plo[i - 1];
-                        phi[i] = phi[i - 1];
-                        i--;
-                    }
-                    plo[i] = base;
-                    phi[i] = end;
-                }
             }
             if (hi > lo) {
-                uint32_t n = 0;
-
                 rs->tex_lo[st] = lo;
                 rs->tex_hi[st] = hi;
-                /* Merge touching or overlapping levels into separate
-                   pieces (a chain with gaps between levels keeps one
-                   piece per level). */
-                for (int i = 0; i < np; i++) {
-                    if (phi[i] <= plo[i])
-                        continue;
-                    if (n && plo[i] <= rs->tex_rng_hi[st][n - 1]) {
-                        if (phi[i] > rs->tex_rng_hi[st][n - 1])
-                            rs->tex_rng_hi[st][n - 1] = phi[i];
-                        continue;
-                    }
-                    rs->tex_rng_lo[st][n] = plo[i];
-                    rs->tex_rng_hi[st][n] = phi[i];
-                    n++;
-                }
-                rs->tex_nrng[st] = n;
             }
-        }
-    }
-
-    /* The four-wide vector (SoA) JIT loop fetches all four lanes' texels
-       before it stores the group, so in a draw whose texture overlaps the
-       rows it writes, a lane can read a cell that an earlier lane of the
-       same group is about to write. The interpreter and the scalar block
-       store pixel n before they fetch pixel n + 1. Such draws are sent to
-       the scalar block through the block key. The rows checked are the
-       scissor's, widened to whole 16-row tile bands so a tiled surface's
-       bytes stay covered. Staged levels sample an arena copy but are
-       still counted; a needless switch to the scalar block costs only the
-       vector speedup. */
-    rs->d.soa_selftex = 0;
-    {
-        uint64_t r0  = (uint64_t) (rs->d.sy0 < 0 ? 0 : rs->d.sy0) & ~15ull;
-        uint64_t r1  = (((uint64_t) (rs->d.sy1 < 0 ? 0 : rs->d.sy1)) | 15ull) + 1ull;
-        uint64_t cs  = (uint64_t) rs->dst_pitch * (uint32_t) rs->dst_bpp;
-        uint64_t zs  = (uint64_t) rs->d.zrowpx * (uint32_t) rs->d.zbpp;
-        uint64_t clo = rs->dst_offset + r0 * cs;
-        uint64_t chi = rs->dst_offset + r1 * cs;
-        uint64_t zlo = rs->t3d.z_offset + r0 * zs;
-        uint64_t zhi = rs->t3d.z_offset + r1 * zs;
-
-        for (int st = 0; st < 2; st++) {
-            if (rs->tex_hi[st] <= rs->tex_lo[st])
-                continue;
-            if ((cs && clo < 0x100000000ull
-                 && r3d_tex_rng_hit(rs, st, (uint32_t) clo,
-                                    chi > 0xffffffffull ? 0xffffffffu : (uint32_t) chi))
-                || ((rs->d.z_en || rs->d.sten_on) && zs && zlo < 0x100000000ull
-                    && r3d_tex_rng_hit(rs, st, (uint32_t) zlo,
-                                       zhi > 0xffffffffull ? 0xffffffffu : (uint32_t) zhi)))
-                rs->d.soa_selftex = 1;
         }
     }
 }
@@ -5206,8 +2398,8 @@ r3d_buffer_draw(rage128_t *dev, const uint32_t *pl, uint32_t count,
     uint32_t  i;
     uint32_t  fs = dev->t3d.fpu_setup; /* latched at submit, like rs */
     /* Snapshot the engine state this draw was submitted under, so the
-       rasterizer, which may be a worker thread, draws with it whatever
-       state changes follow later in the batch. */
+       lane, whose draws can wait in a batch, draws with it whatever state
+       changes follow later in the batch. */
     rage128_raster_state_t        rs_store;
     const rage128_raster_state_t *rs = &rs_store;
 

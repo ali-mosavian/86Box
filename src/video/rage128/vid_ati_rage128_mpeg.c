@@ -1031,7 +1031,7 @@ mc_dump(const uint32_t *pl, uint32_t count, uint32_t key)
                   (unsigned) sizeof(rel) - 1);
         else if (env && *env) {
             /* a relative path is taken from the machine's folder, as the
-               census and the GPU telemetry log are; the folder path
+               GPU telemetry log is; the folder path
                already ends in a separator, and the buffer holds the
                longest folder path plus the longest relative one */
             snprintf(rel, sizeof(rel), "%s", env);

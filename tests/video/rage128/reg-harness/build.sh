@@ -66,9 +66,7 @@ esac
     "$SRC/video/rage128/vid_ati_rage128_cap.c" \
     "$SRC/video/rage128/vid_ati_rage128_raster.c" \
     "$SRC/video/rage128/vid_ati_rage128_mem.c" \
-    "$SRC/video/rage128/vid_ati_rage128_jit.c" \
     "$SRC/video/rage128/vid_ati_rage128_synctel.c" \
-    "$SRC/video/rage128/vid_ati_rage128_census.c" \
     "$SRC/video/rage128/vid_ati_rage128_gfx3d.c" \
     -I "$GFX3D" -I "$GFX3D/gpu" -I "$GFX3D/shaders" $GFX3D_SRCS $GFX3D_JIT \
     "$SRC/device/i2c.c" \

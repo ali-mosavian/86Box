@@ -134,8 +134,8 @@ device_get_instance(void)
     return harness_cfg_instance;
 }
 
-/* ---- user-data path: the census and the MPEG dump resolve a relative
-   file name against it. The register harness turns neither on; a replay
+/* ---- user-data path: the MPEG dump resolves a relative file name
+   against it. The register harness does not turn it on; a replay
    honors the same environment switches as the emulator, and its files
    then land in the current directory. The absolute-path test follows the
    86Box frontends: on Windows a drive letter or a leading slash or
@@ -257,6 +257,19 @@ pclog(const char *fmt, ...)
     va_start(ap, fmt);
     pclog_ex(fmt, ap);
     va_end(ap);
+}
+
+/* The emulator ends the session on a fatal error; the harness ends the
+   process, which the test reports as a failure. */
+void
+fatal(const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    abort();
 }
 
 /* ---- guest system memory ----
