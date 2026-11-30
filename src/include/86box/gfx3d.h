@@ -285,6 +285,11 @@ typedef struct gfx3d_texture_t {
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
     gfx3d_texel_layout_t layout;                        /* NULL: rows level_pitch apart; whole-byte texels only */
+    /* the levels stored in tiles, bit l for level l: tiles of 2^log2_tile_width bytes by 2^log2_tile_height rows
+       side by side along bands of rows, as gfx3d_buffer_t tiles a buffer; a level's rows hold whole tiles */
+    uint32_t             tiled_levels;
+    unsigned int         log2_tile_width;
+    unsigned int         log2_tile_height;
     const uint32_t      *palette;                       /* 256 ARGB8888 entries for CI4 and CI8 */
     /* a CI8 texel's palette index: index_base | ((byte >> index_shift) & index_mask) */
     uint8_t            index_shift;

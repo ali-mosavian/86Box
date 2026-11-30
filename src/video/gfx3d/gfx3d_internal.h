@@ -172,6 +172,10 @@ gfx3d_level_pitch(const gfx3d_texture_t *tex, unsigned int level)
     return tex->level_pitch[level] ? tex->level_pitch[level] : (1u << gfx3d_level_log2(tex->log2_width, level));
 }
 
+/* The bytes a level spans in its memory, from its first texel's to past its last's; a level stored in tiles spans
+   whole bands of rows. */
+extern void gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end);
+
 /* Texels across a level that wrapping keeps to on an axis: the level's size, or for clamping the extent it
    holds. */
 static inline unsigned int

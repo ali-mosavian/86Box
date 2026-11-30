@@ -427,6 +427,36 @@ test_batch_flushes_before_overlap(void)
     gfx3d_batch_close(batch);
 }
 
+/* A level stored in tiles spans whole bands of rows: a draw into its band's rows below its own waits for the batch
+   that samples it. */
+static void
+test_batch_tiled_level_bands(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        writer;
+    gfx3d_state_t        reader;
+    const gfx3d_vertex_t lower[3] = { vertex(0, 3, 0, 0xffffffff), vertex(32, 3, 0, 0xffffffff), vertex(0, 3.9f, 0, 0xffffffff) };
+    const gfx3d_vertex_t far[3]   = { vertex(0, 20, 0, 0xffffffff), vertex(32, 20, 0, 0xffffffff), vertex(0, 24, 0, 0xffffffff) };
+
+    if (!batch)
+        return;
+    state_rgb565(&writer);
+    textured_state(&reader, 0); /* the texture is the target's first two rows, in tiles four rows high */
+    reader.depth_test                  = 0;
+    reader.depth_write                 = 0;
+    reader.texture[0].log2_width       = 5;
+    reader.texture[0].log2_height      = 1;
+    reader.texture[0].tiled_levels     = 1;
+    reader.texture[0].log2_tile_width  = 4;
+    reader.texture[0].log2_tile_height = 2;
+
+    gfx3d_batch_draw(batch, &reader, NULL, &far[0], &far[1], &far[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &writer, NULL, &lower[0], &lower[1], &lower[2], 0.5f); /* rows 2 to 5: in the band */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_close(batch);
+}
+
 /* A draw to another target waits for the batch, whose rows may sit in that target's bytes. */
 static void
 test_batch_flushes_on_target_change(void)
@@ -837,6 +867,22 @@ random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint
         tex->level_pitch[l]  = (next_random(seed) % 4) ? 0 : (w + next_random(seed) % 8);
         tex->level_offset[l] = at;
         at += (tex->level_pitch[l] ? tex->level_pitch[l] : w) * h * (bpp ? bpp : 1);
+    }
+    /* some of the first levels in tiles as wide as a power of two that divides their rows */
+    if (!(next_random(seed) % 4)) {
+        unsigned int width = 5;
+
+        tex->tiled_levels     = 1 + next_random(seed) % 7;
+        tex->log2_tile_height = next_random(seed) % 4;
+        for (unsigned int l = 0; l < 3; l++) {
+            const uint32_t pitch = tex->level_pitch[l] ? tex->level_pitch[l] : (1u << gfx3d_level_log2(tex->log2_width, l));
+            const uint32_t row   = (tex->format == GFX3D_FMT_CI4) ? ((pitch + 1) >> 1) : (pitch * gfx3d_bytes_per_pixel(tex->format));
+
+            if ((tex->tiled_levels >> l) & 1)
+                while (row & ((1u << width) - 1))
+                    width--;
+        }
+        tex->log2_tile_width = width;
     }
     tex->palette       = (next_random(seed) % 8) ? palette : NULL;
     tex->zero_extend   = (next_random(seed) % 4) == 0;
@@ -1546,6 +1592,63 @@ test_clip_rects(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A level stored in tiles reads each texel where the tiles put it, across tile columns and bands of rows, and the
+   level after it in rows; a 4-bit level by its bytes. */
+static void
+test_texture_tiled_levels(void)
+{
+    static uint32_t palette[16];
+    gfx3d_texture_t tex;
+
+    for (int i = 0; i < 16; i++)
+        palette[i] = 0xff000000u | (uint32_t) (i * 0x0f1e2d);
+
+    /* level 0: 16x8 RGB565, 32-byte rows in tiles of 16 bytes by 4 rows; level 1: 8x4 in rows after it */
+    small_texture(&tex, 0);
+    tex.format           = GFX3D_FMT_RGB565;
+    tex.log2_width       = 4;
+    tex.log2_height      = 3;
+    tex.levels           = 2;
+    tex.level_offset[1]  = 256;
+    tex.tiled_levels     = 1;
+    tex.log2_tile_width  = 4;
+    tex.log2_tile_height = 2;
+    memset(vram, 0, 512);
+    for (uint32_t v = 0; v < 8; v++)
+        for (uint32_t u = 0; u < 16; u++) {
+            const uint32_t xb = u * 2;
+
+            gfx3d_store_le(vram + (v >> 2) * 128 + (xb >> 4) * 64 + (v & 3) * 16 + (xb & 15), 2, (v << 11) | u);
+        }
+    for (uint32_t v = 0; v < 4; v++)
+        for (uint32_t u = 0; u < 8; u++)
+            gfx3d_store_le(vram + 256 + (v * 8 + u) * 2, 2, 0xf800 | (v << 5) | u);
+    for (uint32_t v = 0; v < 8; v++)
+        for (uint32_t u = 0; u < 16; u++)
+            CHECK(gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, (v << 11) | u, NULL));
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 1, 5, 3, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, 0xf800 | (3 << 5) | 5, NULL));
+
+    /* a 4-bit texture, two texels a byte: 32x4 in tiles of 4 bytes by 2 rows */
+    small_texture(&tex, 0);
+    tex.format           = GFX3D_FMT_CI4;
+    tex.log2_width       = 5;
+    tex.log2_height      = 2;
+    tex.palette          = palette;
+    tex.tiled_levels     = 1;
+    tex.log2_tile_width  = 2;
+    tex.log2_tile_height = 1;
+    memset(vram, 0, 512);
+    for (uint32_t v = 0; v < 4; v++)
+        for (uint32_t u = 0; u < 32; u += 2) {
+            const uint32_t xb = u >> 1;
+
+            vram[(v >> 1) * 32 + (xb >> 2) * 8 + (v & 1) * 4 + (xb & 3)] = (uint8_t) ((((u + 1 + v) & 15) << 4) | ((u + v) & 15));
+        }
+    for (uint32_t v = 0; v < 4; v++)
+        for (uint32_t u = 0; u < 32; u++)
+            CHECK(gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL) == palette[(u + v) & 15]);
+}
+
 /* Under the border wrap a texel outside the map is the border colour, which no key discards: nearest, and in a
    bilinear sum with the texels inside; each axis wraps by its own mode. */
 static void
@@ -1832,6 +1935,7 @@ main(void)
     test_batch_flushes_before_overlap();
     test_batch_flushes_on_target_change();
     test_batch_draws_past_the_row_at_once();
+    test_batch_tiled_level_bands();
     test_batch_keeps_palette();
     test_jit_cache();
     test_jit_verify();
@@ -1850,6 +1954,7 @@ main(void)
     test_combine_units();
     test_far_texture_coordinates();
     test_texture_border();
+    test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();
     test_level_of_detail_is_exact();
