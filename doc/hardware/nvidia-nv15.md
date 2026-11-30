@@ -605,6 +605,14 @@ only bit 1 of the method's DMA selector. The host combiner probe
 reads the register values programmed by the methods, overwrites
 the texture, restores it through MMIO, and checks the resulting
 magenta pixel on Vulkan and OpenGL.
+
+The driver also reads the register-combiner words in BAR0+
+`400E40h` through `400E6Ch` during context saves. Celsius methods
+and MMIO now share the inputs, constants, outputs, and final
+combiner in the measured hardware encoding. The same firmware probe
+changes the selected combiner words through methods, restores them
+through MMIO, and verifies the sampled result and host GPU
+submission.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
