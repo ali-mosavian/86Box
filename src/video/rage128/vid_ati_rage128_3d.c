@@ -719,7 +719,7 @@ r3d_level_bytes(uint32_t dt, uint32_t s3tc, uint32_t lw, uint32_t lh)
    returns 0 for S3TC block rows and packed RGB888, whose tiled layout no
    document describes; those levels are sampled linearly, with a one-time
    log line at the slot resolve. */
-static inline uint32_t
+uint32_t
 r3d_level_pitch_b(uint32_t dt, uint32_t lw)
 {
     if (dt == 0 || dt == 5)
