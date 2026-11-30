@@ -414,8 +414,8 @@ r3d_decode_vertex(uint32_t fmt, const uint32_t *d, r3d_vtx_t *v)
    svga_poll) can at worst lose one mark until the page is written again.
    The stores are relaxed atomics, plain byte stores on every host, so
    two of these writers on one page are not a data race. */
-static void
-r3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len)
+void
+rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len)
 {
     svga_t *svga = &dev->svga;
     uint8_t v    = (uint8_t) svga->monitor->mon_changeframecount;
@@ -443,10 +443,10 @@ r3d_mark_row_dirty(rage128_t *dev, uint32_t dst_offset, uint32_t drow,
         uint32_t cl  = ((uint32_t) rx0 * bpp) >> 6;
         uint32_t ch  = ((uint32_t) rx1 * bpp) >> 6;
 
-        r3d_mark_dirty(dev, trb + (cl << 10), (ch - cl + 1u) << 10);
+        rage128_3d_mark_dirty(dev, trb + (cl << 10), (ch - cl + 1u) << 10);
     } else
-        r3d_mark_dirty(dev, drow + (uint32_t) rx0 * bpp,
-                       (uint32_t) (rx1 - rx0 + 1) * bpp);
+        rage128_3d_mark_dirty(dev, drow + (uint32_t) rx0 * bpp,
+                              (uint32_t) (rx1 - rx0 + 1) * bpp);
 }
 
 /* The compare code shared by the Z test, the stencil test and the alpha
@@ -1427,6 +1427,23 @@ r3d_snap(float v, float subf, int rnd, int32_t lim)
     return rnd ? (int32_t) lrintf(s) : (int32_t) floorf(s);
 }
 
+/* A vertex's window position in subpixel units: snapped to the subpixel
+   grid, then moved by WINDOW_XY_OFFSET, which counts in subpixels (RRG:
+   WINDOW_XY_OFFSET, p. 3-249 / PDF 267). Every lane places a vertex
+   here. */
+static inline void
+r3d_position(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int32_t *x, int32_t *y)
+{
+    *x = r3d_snap(v->x, ds->subf, ds->rnd, ds->slim) + ds->woxi;
+    *y = r3d_snap(v->y, ds->subf, ds->rnd, ds->slim) + ds->woyi;
+}
+
+void
+rage128_3d_position(const rage128_draw_state_t *ds, const r3d_vtx_t *v, int32_t *x, int32_t *y)
+{
+    r3d_position(ds, v, x, y);
+}
+
 /* Apply one stage's texture combine to the running pixel color (CCE 3D
    supplement, PRIM_TEXTURE_COMBINE_CNTL_C and SEC_TEX_COMBINE_CNTL_C;
    SDK: Texture Mapping, pp. 6-41-6-45 / PDF 153-157). The color
@@ -2124,14 +2141,17 @@ static int
 r3d_line_setup(const rage128_raster_state_t *rs, const r3d_vtx_t *a,
                const r3d_vtx_t *b, r3d_line_t *ln)
 {
-    const rage128_draw_state_t *ds  = &rs->d;
-    int32_t                     axi = r3d_snap(a->x, ds->subf, ds->rnd, ds->slim) + ds->woxi;
-    int32_t                     ayi = r3d_snap(a->y, ds->subf, ds->rnd, ds->slim) + ds->woyi;
-    int32_t                     bxi = r3d_snap(b->x, ds->subf, ds->rnd, ds->slim) + ds->woxi;
-    int32_t                     byi = r3d_snap(b->y, ds->subf, ds->rnd, ds->slim) + ds->woyi;
-    int64_t                     dx = (int64_t) bxi - axi, dy = (int64_t) byi - ayi;
-    int64_t                     adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    const rage128_draw_state_t *ds = &rs->d;
+    int32_t                     axi, ayi, bxi, byi;
+    int64_t                     dx, dy, adx, ady;
     int32_t                     m0, m1, n_lo, n_hi;
+
+    r3d_position(ds, a, &axi, &ayi);
+    r3d_position(ds, b, &bxi, &byi);
+    dx  = (int64_t) bxi - axi;
+    dy  = (int64_t) byi - ayi;
+    adx = dx < 0 ? -dx : dx;
+    ady = dy < 0 ? -dy : dy;
 
     ln->ymajor = ady > adx;
     ln->sub    = ds->sub;
@@ -2329,8 +2349,6 @@ r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
     uint32_t c_lim  = rs->c_staged ? dev->c_stage.len : 0;
     int      sub    = ds->sub;
     float    subf   = ds->subf;
-    int      rnd    = ds->rnd;
-    int32_t  slim   = ds->slim;
     int32_t  axi, ayi, bxi, byi, cxi, cyi;
     int64_t  area2i;
     float    ax, ay, bx, by, cx, cy;
@@ -2354,12 +2372,9 @@ r3d_setup(rage128_t *dev, const rage128_raster_state_t *rs,
         x1                          = ln->x1;
         y1                          = ln->y1;
     } else {
-        axi = r3d_snap(a->x, subf, rnd, slim) + ds->woxi;
-        ayi = r3d_snap(a->y, subf, rnd, slim) + ds->woyi;
-        bxi = r3d_snap(b->x, subf, rnd, slim) + ds->woxi;
-        byi = r3d_snap(b->y, subf, rnd, slim) + ds->woyi;
-        cxi = r3d_snap(c->x, subf, rnd, slim) + ds->woxi;
-        cyi = r3d_snap(c->y, subf, rnd, slim) + ds->woyi;
+        r3d_position(ds, a, &axi, &ayi);
+        r3d_position(ds, b, &bxi, &byi);
+        r3d_position(ds, c, &cxi, &cyi);
 
         /* Twice the signed area, exact, in subpixel units squared, with the
            sign convention of the edge functions below (edge(a, b) evaluated

@@ -1228,6 +1228,8 @@ typedef struct rage128_t {
 
     int   render_threads; /* emulator rasterizer worker option (1-4) */
     void *raster;         /* opaque tile/worker context (raster.c)      */
+    void *gfx3d;          /* the triangle pipeline lane, NULL = none
+                             (vid_ati_rage128_gfx3d.c)                  */
     /* Serializes rage128_raster_flush. Both the CCE executor and the CPU
        thread reach a flush, and no state either can read proves the other
        is not inside one: cce_executing is 0 from the wake signal until the
@@ -2437,6 +2439,15 @@ typedef uint64_t (*r128_jit_span_fn)(const r128_jit_tri_t *tri,
 #    define R128_JIT_HAVE_BACKEND 0
 #endif
 
+/* The recompiler's mode as asked for: the per-VM "recompiler" option,
+   which the R128_JIT environment variable (0, 1 or "verify") overrides
+   for development. rage128_jit_init may still turn it off on a host its
+   emitters do not run on. */
+#define R128_JIT_MODE_OFF    0
+#define R128_JIT_MODE_ON     1
+#define R128_JIT_MODE_VERIFY 2
+
+extern int  rage128_jit_mode_asked(const rage128_t *dev);
 extern void rage128_jit_init(rage128_t *dev);
 extern void rage128_jit_close(rage128_t *dev);
 /* Find or compile the block for ds. SUBMIT-THREAD ONLY (single-threaded
@@ -2945,6 +2956,14 @@ extern void     rage128_3d_point(rage128_t *dev, const rage128_raster_state_t *r
    function, so both draw the same triangles. */
 extern void r3d_point_tris(const r3d_vtx_t *p, r3d_vtx_t v[6]);
 
+/* Mark the VRAM pages of [addr, addr + len) changed for the display; safe
+   from any thread. */
+extern void rage128_3d_mark_dirty(rage128_t *dev, uint32_t addr, uint32_t len);
+
+/* A vertex's window position in subpixel units of the draw's subpixel
+   format: snapped, then moved by the window offset. */
+extern void rage128_3d_position(const rage128_draw_state_t *state, const r3d_vtx_t *v, int32_t *x, int32_t *y);
+
 /* Parallel rasterizer (vid_ati_rage128_raster.c). The 3D assembler submits
    primitives with the state captured at submit; long-lived workers draw
    interleaved, non-overlapping sets of scanlines, with the same result as
@@ -2961,6 +2980,19 @@ extern void rage128_raster_submit_line(rage128_t *dev, const rage128_raster_stat
 extern void rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
                                         const r3d_vtx_t *v);
 extern void rage128_raster_flush(rage128_t *dev);
+
+/* The triangle pipeline lane (vid_ati_rage128_gfx3d.c). It draws the
+   triangles whose state it covers; the raster lanes above draw the rest.
+   With more than one render thread its draws can wait outside VRAM until
+   rage128_gfx3d_synchronize, which rage128_raster_flush runs, and which a
+   primitive drawn by another lane must run first. */
+extern void rage128_gfx3d_init(rage128_t *dev);
+extern void rage128_gfx3d_close(rage128_t *dev);
+extern int  rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs);
+extern void rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
+                              const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c);
+extern int  rage128_gfx3d_deferred(const rage128_t *dev);
+extern void rage128_gfx3d_synchronize(rage128_t *dev);
 
 /* GPU-offload flush-point telemetry (vid_ati_rage128_synctel.c).
    Counters enabled by R128_GPU_SYNC_TELEMETRY on the CPU renderer's
