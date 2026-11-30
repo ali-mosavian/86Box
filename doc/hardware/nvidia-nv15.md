@@ -358,8 +358,10 @@ emulator previously applied the explicit vertex-fog coefficients,
 which produced a negative visibility factor across the track. The
 `--celsius-fog` probe covers the W-fog blend at two different
 distances. With the fix and `FogSupport=1`, the diagnostic hardware
-vertex path renders the textured cars, terrain, trees, and road
-during the Hometown flyover.
+vertex path renders the textured cars, terrain, trees, and road.
+The Corvette reaches 12 KPH at 13.46 seconds of race time with the
+HUD and rear-view mirror visible. The unmodified 1.6.1 DX7 renderer
+still opens with a dark menu on the same driver.
 [Celsius transform pipeline measurements](https://github.com/envytools/envytools/blob/master/nvhw/pgraph_celsius_xfrm.c)
 · [NVIDIA fog programming guide](https://developer.download.nvidia.com/assets/gamedev/docs/Fog2.pdf)
 
