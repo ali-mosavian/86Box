@@ -872,6 +872,21 @@ rb_supersample(const rage128_raster_state_t *rs, const r3d_vtx_t *v, r3d_vtx_t *
     return out;
 }
 
+/* Whether the gfx3d lane draws a primitive: it covers its state, and draws
+   it after the batch, which this flushes. Otherwise the lane's draws go
+   first, as the primitive goes to the raster lanes. */
+static int
+gfx3d_takes(rage128_t *dev, rage128_raster_t *rb, const rage128_raster_state_t *rs)
+{
+    if (!rage128_gfx3d_covers(dev, rs)) {
+        rage128_gfx3d_synchronize(dev);
+        return 0;
+    }
+    if (rb && rb->cmd_count != 0)
+        rb_flush(dev, 0); /* from the enqueue path: keep the staged levels */
+    return 1;
+}
+
 void
 rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
                           const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c)
@@ -914,14 +929,10 @@ rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, a, b, c);
 
-    /* The gfx3d lane draws what it covers, after the batch. */
-    if (rage128_gfx3d_covers(dev, rs)) {
-        if (rb && rb->cmd_count != 0)
-            rb_flush(dev, 0); /* from the enqueue path: keep the staged levels */
+    if (gfx3d_takes(dev, rb, rs)) {
         rage128_gfx3d_tri(dev, rs, a, b, c);
         return;
     }
-    rage128_gfx3d_synchronize(dev);
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_tri(dev, rs, 0, 0, a, b, c, rage128_jit_get_block(dev, &rs->d));
@@ -959,7 +970,10 @@ rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
         return;
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, a, b, NULL);
-    rage128_gfx3d_synchronize(dev); /* the gfx3d lane draws no lines */
+    if (gfx3d_takes(dev, rb, rs)) {
+        rage128_gfx3d_line(dev, rs, a, b);
+        return;
+    }
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_line(dev, rs, 0, 0, a, b, rage128_jit_get_block(dev, &rs->d));
@@ -995,19 +1009,10 @@ rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
     if (dev->gpu)
         rage128_gpu_cpu_prim(dev, rs, v, NULL, NULL);
 
-    /* The gfx3d lane draws a point as the two triangles the model makes of
-       it (r3d_point_tris), after the batch. */
-    if (rage128_gfx3d_covers(dev, rs)) {
-        r3d_vtx_t q[6];
-
-        if (rb && rb->cmd_count != 0)
-            rb_flush(dev, 0); /* from the enqueue path: keep the staged levels */
-        r3d_point_tris(v, q);
-        rage128_gfx3d_tri(dev, rs, &q[0], &q[1], &q[2]);
-        rage128_gfx3d_tri(dev, rs, &q[3], &q[4], &q[5]);
+    if (gfx3d_takes(dev, rb, rs)) {
+        rage128_gfx3d_point(dev, rs, v);
         return;
     }
-    rage128_gfx3d_synchronize(dev);
 
     if (!rb || rb->nthreads <= 1) {
         rage128_3d_point(dev, rs, 0, 0, v, rage128_jit_get_block(dev, &rs->d));
