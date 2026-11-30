@@ -143,6 +143,9 @@ org 0x7c00
 %elifdef TEST_BOARD_CONTROLS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PBUS_PCI_LATENCY
+%define EXTENDED_CHECKPOINT 1
+%elifdef TEST_PBUS_MIRROR
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_GRAPH_SAVED_WORDS
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_VRAM
@@ -352,6 +355,59 @@ org 0x7c00
     int 0x1a
     jc fail
     cmp cl, 0xf8
+    jne fail
+%define TEST_FLAT_PCI 1
+; NVIDIA's drivers write COMMAND, the ROM BAR and PCI 50h only through the
+; PBUS mirror, and read-modify-write the PBUS registers that POST programs.
+%elifdef TEST_PBUS_MIRROR
+    checkpoint '"', '6'
+    call flat_pci_bars
+    mov dword [fs:esi+0x1804], 0x00000003 ; bus mastering off
+    mov ax, 0xb109
+    mov di, 0x04
+    int 0x1a
+    jc fail
+    and cx, 7
+    cmp cx, 3
+    jne fail
+    mov dword [fs:esi+0x1804], 0x00000007
+    mov ax, 0xb109
+    mov di, 0x04
+    int 0x1a
+    jc fail
+    and cx, 7
+    cmp cx, 7
+    jne fail
+    mov dword [fs:esi+0x1830], 0 ; ROM window off
+    mov ax, 0xb10a
+    mov di, 0x30
+    int 0x1a
+    jc fail
+    test cl, 1
+    jnz fail
+    mov dword [fs:esi+0x1850], 1 ; ROM shadow on
+    mov ax, 0xb108
+    mov di, 0x50
+    int 0x1a
+    jc fail
+    cmp cl, 1
+    jne fail
+    mov ax, 0xb10b
+    mov di, 0x50
+    xor cl, cl
+    int 0x1a
+    jc fail
+    test dword [fs:esi+0x1850], 1
+    jnz fail
+    checkpoint '"', '7'
+    mov dword [fs:esi+0x1084], 0x00005768
+    cmp dword [fs:esi+0x1084], 0x00005768
+    jne fail
+    mov dword [fs:esi+0x1088], 0x000011f1
+    cmp dword [fs:esi+0x1088], 0x000011f1
+    jne fail
+    mov dword [fs:esi+0x108c], 0x000000f0
+    cmp dword [fs:esi+0x108c], 0x000000f0
     jne fail
 %define TEST_FLAT_PCI 1
 %elifdef TEST_AGP_CAP

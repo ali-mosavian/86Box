@@ -34,7 +34,10 @@
 #define NV4_APERTURE_SIZE 0x1000000u
 #define NV4_PRAMIN_BASE 0x700000u
 #define NV4_PRAMIN_SIZE 0x100000u
-#define NV4_ROM_SHADOW_REGISTER 0x1850u
+#define NV4_PBUS_PCI_MIRROR 0x1800u
+#define NV4_PCI_ROM_SHADOW 0x50u
+#define NV4_PBUS_POST_BASE 0x1080u
+#define NV4_PBUS_POST_COUNT 32u
 #define NV4_PFIFO_ENABLE 0x100u
 #define NV4_PFIFO_CACHE_ERROR 1u
 #define NV4_PFIFO_DMA_ERROR 0x1000u
@@ -268,7 +271,7 @@ typedef struct {
     uint8_t slot, irq;
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
-    uint32_t shadow_control, strap, fb_config[2], fb_refctrl;
+    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_config[2], fb_refctrl;
     nv10_tile_t fb_tile[NV10_TILE_COUNT];
     nv10_tile_map_t fb_map, graph_map;
     nv10_pvideo_t pvideo;
@@ -574,6 +577,16 @@ nv4_pci_read(int func, int addr, int len, void *priv)
     if (func)
         return 0xff;
     return d->pci[addr];
+}
+
+/* PBUS mirrors PCI configuration space at MMIO 1800h; NV4 mirrors the header
+   and the ROM shadow control. NVIDIA's drivers write COMMAND, the ROM BAR and
+   ROM_SHADOW_ENABLE only through the mirror. */
+static int
+nv4_pbus_pci_mirror(const nv4_t *d, uint32_t addr)
+{
+    const uint32_t offset = addr - NV4_PBUS_PCI_MIRROR;
+    return offset < (d->board->chipset >= 0x10 ? 0x100u : 0x40u) || offset == NV4_PCI_ROM_SHADOW;
 }
 
 static uint32_t
@@ -5045,13 +5058,14 @@ nv4_mmio_read_value(nv4_t *d, uint32_t addr)
     }
     if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
-    if (addr >= 0x1800 && addr < (d->board->chipset >= 0x10 ? 0x1900u : 0x1840u) &&
-        addr != NV4_ROM_SHADOW_REGISTER) {
+    if (nv4_pbus_pci_mirror(d, addr)) {
         uint32_t data = 0;
         for (unsigned i = 0; i < 4; i++)
-            data |= (uint32_t) nv4_pci_read(0, addr - 0x1800 + i, 1, d) << (i * 8);
+            data |= (uint32_t) nv4_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
         return data;
     }
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
+        return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
     if (addr >= 0x400000 && addr < 0x401010)
         return nv4_graph_read(d, addr - 0x400000);
     if (addr >= 0x2000 && addr < 0x4000)
@@ -5096,7 +5110,6 @@ nv4_mmio_read_value(nv4_t *d, uint32_t addr)
             nv4_ptimer_update(d);
             return (uint32_t) (d->ptimer_ticks >> 27);
         case 0x9420: return d->ptimer_alarm;
-        case NV4_ROM_SHADOW_REGISTER: return d->shadow_control;
         case 0x100000: return d->board->pfb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
@@ -5153,11 +5166,13 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
         nv10_pvideo_write(d, addr, value);
         return;
     }
-    if (d->board->chipset >= 0x10 &&
-        (addr == 0x1800 + PCI_REG_CACHELINE_SIZE || addr == 0x1800 + NV10_PCI_AGP_COMMAND ||
-         addr == 0x1800 + NV10_PCI_PM_CONTROL)) {
+    if (nv4_pbus_pci_mirror(d, addr)) {
         for (unsigned i = 0; i < 4; i++)
-            nv4_pci_write(0, addr - 0x1800 + i, 1, value >> (i * 8), d);
+            nv4_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
+        return;
+    }
+    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4) {
+        d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
         return;
     }
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
@@ -5264,7 +5279,6 @@ nv4_mmio_write(nv4_t *d, uint32_t addr, uint32_t value)
             d->ptimer_alarm = value & ~31u;
             nv4_ptimer_schedule(d);
             break;
-        case NV4_ROM_SHADOW_REGISTER: d->shadow_control = value & 1; break;
         case 0x100200:
             if (d->fb_config[0] != value) {
                 d->fb_config[0] = value;
@@ -5658,6 +5672,7 @@ nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv)
             break;
         case 0x30: value &= 1; break;
         case 0x31: value &= (uint8_t) (~(d->board->rom_size - 1u) >> 8); break;
+        case NV4_PCI_ROM_SHADOW: value &= 1; break;
         case NV10_PCI_PM_CONTROL:
             if (d->board->chipset < 0x10 || ((value & 3) != 0 && (value & 3) != 3))
                 return;
