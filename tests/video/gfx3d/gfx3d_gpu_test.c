@@ -424,10 +424,20 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
 
         gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
         gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
-        if (!i)
-            gfx3d_synchronize_range(gpu, TEXELS, 0x1000);
+        if (!i) {
+            for (uint32_t at = TEXELS; at < TEXELS + 0x1000; at += 4) {
+                if (!gfx3d_synchronize_range(gpu, at, 4)) {
+                    fprintf(stderr, "unrelated range: pending target was released\n");
+                    failures++;
+                    break;
+                }
+            }
+        }
     }
-    gfx3d_synchronize(gpu);
+    if (gfx3d_synchronize_range(gpu, st.color_buffer.offset, st.color_buffer.pitch * HEIGHT)) {
+        fprintf(stderr, "unrelated range: target is still pending after readback\n");
+        failures++;
+    }
     after = gfx3d_transfers(gpu);
     if ((after.draws - before.draws) != 1) {
         fprintf(stderr, "unrelated range: %d draws, not 1\n", (int) (after.draws - before.draws));
