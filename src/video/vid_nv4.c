@@ -2,6 +2,7 @@
  * 86Box NVIDIA RIVA TNT and TNT2.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2728,9 +2729,11 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     target.texture_device = d;
     for (unsigned unit = 0; unit < 2; unit++) {
         const nv10_celsius_texture_t *texture = &raster->texture[unit];
-        if (!(texture->enable & 0x40000000))
+        if (!(texture->control_a & 0x40000000))
             continue;
-        if (!nv4_graph_texture_target(d, subchannel, unit, texture->format & 3, texture->offset, &target)) {
+        /* The bundle keeps bit 1 of the method's one-hot DMA selector. */
+        const unsigned binding = (texture->format & 2) ? 2 : 1;
+        if (!nv4_graph_texture_target(d, subchannel, unit, binding, texture->offset, &target)) {
             if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
                       unit, texture->format, texture->offset, nv4_graph_object(d, subchannel)[2]);
@@ -3091,6 +3094,27 @@ nv10_celsius_blend_factor(uint32_t value)
     return 1;
 }
 
+static uint32_t *
+nv10_celsius_texture_word(nv10_celsius_texture_t *texture, unsigned word, uint32_t *mask)
+{
+    static const struct {
+        size_t offset;
+        uint32_t mask;
+    } registers[] = {
+        { offsetof(nv10_celsius_texture_t, offset),    0xffffffffu },
+        { offsetof(nv10_celsius_texture_t, palette),   0xffffffc1u },
+        { offsetof(nv10_celsius_texture_t, format),    0xffffffd6u },
+        { offsetof(nv10_celsius_texture_t, control_a), 0x7fffffffu },
+        { offsetof(nv10_celsius_texture_t, control_b), 0xffff0000u },
+        { offsetof(nv10_celsius_texture_t, control_c), 0xffffffffu },
+        { offsetof(nv10_celsius_texture_t, size),      0x07ff07ffu },
+        { offsetof(nv10_celsius_texture_t, filter),    0x77001fffu },
+    };
+
+    *mask = registers[word].mask;
+    return (uint32_t *) ((char *) texture + registers[word].offset);
+}
+
 static int
 nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -3102,17 +3126,15 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
         return nv10_graph_celsius_inline(d, subchannel, celsius, data);
 
     if (method >= 0x218 && method < 0x258) {
+        static const uint8_t bundle_word[] = { 0, 2, 3, 4, 5, 6, 7, 1 };
         nv10_celsius_texture_t *texture = &raster->texture[(method >> 2) & 1];
-        switch (method & ~4u) {
-            case 0x218: texture->offset = data & ~0x7fu; return 1;
-            case 0x220: texture->format = data; return 1;
-            case 0x228: texture->enable = data; return 1;
-            case 0x230: texture->pitch = data >> 16; return 1;
-            case 0x238: texture->border = data; return 1;
-            case 0x240: texture->size = data; return 1;
-            case 0x248: texture->filter = data; return 1;
-            case 0x250: texture->palette = data; return 1;
-        }
+        const unsigned word = bundle_word[(method - 0x218) >> 3];
+        uint32_t mask;
+        uint32_t *reg = nv10_celsius_texture_word(texture, word, &mask);
+        if (word == 0)
+            mask &= ~0x7fu;
+        *reg = data & mask;
+        return 1;
     }
     if (method >= 0x260 && method < 0x290) {
         gfx3d_register_combiner_t *combiner = &raster->combiner;
@@ -4462,6 +4484,13 @@ nv10_graph_current_celsius(nv4_t *d)
 }
 
 static uint32_t *
+nv10_graph_texture_register(nv4_t *d, uint32_t addr, uint32_t *mask)
+{
+    nv10_celsius_texture_t *texture = &nv10_graph_current_celsius(d)->raster.texture[(addr >> 2) & 1];
+    return nv10_celsius_texture_word(texture, (addr - 0xe00) >> 3, mask);
+}
+
+static uint32_t *
 nv10_graph_pipe_word(nv4_t *d)
 {
     nv10_celsius_t *celsius = nv10_graph_current_celsius(d);
@@ -4514,6 +4543,8 @@ nv4_graph_read(nv4_t *d, uint32_t addr)
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
         return *context;
+    if (nv10 && addr >= 0xe00 && addr < 0xe40)
+        return *nv10_graph_texture_register(d, addr, &mask);
     if (addr >= 0x640 && addr < 0x658)
         return graph->surface_offset[(addr - 0x640) >> 2];
     if (addr >= 0x658 && addr < 0x670)
@@ -4606,6 +4637,11 @@ nv4_graph_write(nv4_t *d, uint32_t addr, uint32_t value)
         *context = value & mask;
         if (context == &graph->ctx_control || context == &graph->ctx_user)
             nv4_fifo_service(d);
+        return;
+    }
+    if (nv10 && addr >= 0xe00 && addr < 0xe40) {
+        uint32_t *reg = nv10_graph_texture_register(d, addr, &mask);
+        *reg = value & mask;
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {

@@ -562,6 +562,7 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
     out.lod_bias = static_cast<int8_t>(texture.filter >> 8) / 16.0f;
     const unsigned bytes = BytesPerPixel(out.format);
     if (rectangular) {
+        const unsigned pitch = texture.control_b >> 16;
         out.clamp_width = texture.size >> 16;
         out.clamp_height = texture.size & 0xffff;
         out.log2_width = out.log2_height = 0;
@@ -569,11 +570,11 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
             out.log2_width++;
         while ((1u << out.log2_height) < out.clamp_height)
             out.log2_height++;
-        out.level_pitch[0] = texture.pitch / bytes;
+        out.level_pitch[0] = pitch / bytes;
         out.level_offset[0] = offset;
-        if (!out.clamp_width || !out.clamp_height || texture.pitch % bytes || out.level_pitch[0] < out.clamp_width)
+        if (!out.clamp_width || !out.clamp_height || pitch % bytes || out.level_pitch[0] < out.clamp_width)
             return false;
-        const uint64_t length = uint64_t(out.clamp_height - 1) * texture.pitch + out.clamp_width * bytes;
+        const uint64_t length = uint64_t(out.clamp_height - 1) * pitch + out.clamp_width * bytes;
         if (length > limit)
             return false;
         extent = length;
@@ -581,7 +582,7 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
     }
     out.morton_order = out.compact_morton = true;
     out.levels = texture.format & 0x8000 ?
-                 std::min(1 + std::max(out.log2_width, out.log2_height), 1 + ((texture.enable >> 14) & 15)) : 1;
+                 std::min(1 + std::max(out.log2_width, out.log2_height), 1 + ((texture.control_a >> 14) & 15)) : 1;
     uint32_t used = 0;
     for (unsigned level = 0; level < out.levels; level++) {
         const unsigned width = out.log2_width - std::min(out.log2_width, level);
