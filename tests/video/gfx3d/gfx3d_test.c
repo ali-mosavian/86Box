@@ -907,6 +907,43 @@ small_texture(gfx3d_texture_t *tex, uint32_t offset)
     tex->level_offset[0] = offset;
 }
 
+/* A NaN texture coordinate samples texel 0 of its row or column, a far one samples as if beyond the map's edge,
+   and a NaN or infinite level of detail samples the base or the last level, on every host. */
+static void
+test_far_texture_coordinates(void)
+{
+    gfx3d_texture_t tex;
+    unsigned int    level;
+    unsigned int    fraction;
+
+    small_texture(&tex, 64);
+    tex.format          = GFX3D_FMT_ARGB8888;
+    tex.levels          = 3;
+    tex.level_offset[1] = 128;
+    tex.level_offset[2] = 160;
+    for (int i = 0; i < 64; i++)
+        gfx3d_store_le(vram + 64 + 4 * i, 4, 0xff000000u | (uint32_t) (i * 0x010203));
+
+    CHECK(gfx3d_sample_texture(&mem, &tex, NAN, NAN, 0.0f, NULL) == gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL));
+    tex.wrap_s = tex.wrap_t = GFX3D_WRAP_CLAMP;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1e30f, -1e30f, 0.0f, NULL) == gfx3d_fetch_texel(&mem, &tex, 0, 3, 0, NULL));
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1e30f, 0.3f, 0.0f, NULL) == gfx3d_sample_texture(&mem, &tex, 1.0f, 0.3f, 0.0f, NULL));
+    CHECK(gfx3d_sample_texture(&mem, &tex, -1e30f, 0.3f, 0.0f, NULL) == gfx3d_sample_texture(&mem, &tex, 0.0f, 0.3f, 0.0f, NULL));
+    CHECK(gfx3d_sample_texture(&mem, &tex, NAN, 0.3f, 0.0f, NULL) == gfx3d_sample_texture(&mem, &tex, 0.125f, 0.3f, 0.0f, NULL));
+
+    tex.mag_filter = GFX3D_FILTER_NEAREST;
+    for (int mip = GFX3D_MIP_NEAREST; mip <= GFX3D_MIP_FLOOR; mip++) {
+        tex.mip_filter = (gfx3d_mip_filter_t) mip;
+        CHECK(gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, NAN, NULL) == gfx3d_fetch_texel(&mem, &tex, 0, 2, 2, NULL));
+        CHECK(gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, INFINITY, NULL) == gfx3d_fetch_texel(&mem, &tex, 2, 0, 0, NULL));
+        CHECK(gfx3d_nearest_texel(&mem, &tex, 0.6f, 0.6f, NAN) == gfx3d_fetch_texel(&mem, &tex, 0, 2, 2, NULL));
+        CHECK(gfx3d_nearest_texel(&mem, &tex, 0.6f, 0.6f, INFINITY) == gfx3d_fetch_texel(&mem, &tex, 2, 0, 0, NULL));
+        gfx3d_texture_detail(&tex, INFINITY, &level, &fraction);
+        CHECK((level == 2) && (fraction == 0));
+    }
+}
+
 /* Every texture of more than the buckets hold is found, entries keep the order of use, and one taken out is gone. */
 static void
 test_texcache_finds_and_orders(void)
@@ -1071,6 +1108,7 @@ main(void)
     test_presets_match_texture_functions();
     test_fog_preset();
     test_combine_units();
+    test_far_texture_coordinates();
     test_texcache_finds_and_orders();
     test_texcache_changes();
     test_level_parity();
