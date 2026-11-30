@@ -157,7 +157,7 @@ exercise three API interfaces through that installed runtime.
 
 | Guest and driver | Installed DirectX | Evidence in this pass |
 | --- | --- | --- |
-| Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, Quake score, NFS III race, 3DMark Helicopter |
+| Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, the Quake III `four` timedemo, NFS III Hometown gameplay, and **2,762 3DMarks** in 3DMark2000 1.1. The benchmark used 1024×768×16, 16-bit textures and depth, triple buffering, and Direct3D hardware T&L. It completed all 20 selected benchmark tests. |
 | Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. Setup completed on a separate clone. A logged normal boot loaded the 71.84 `NVMINI`, `NVCORE` and `NVDISP.DRV` stack and reached the desktop. DxDiag reports `4.14.10.7184` with DirectDraw, Direct3D and AGP Texture Acceleration enabled. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. DxDiag rendered the hardware Direct3D 7 cube. The later hardware interfaces and final 3DMark results are pending. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. |
 | Windows 98 SE, Detonator 45.23 | DirectX 8.1 (`4.08.01.0881`) | DxDiag confirms the installed runtime on a clone of the Voodoo3 image and reports all DirectDraw tests successful. The hardware DirectX 7 and 8 cubes rendered and DxDiag reported all Direct3D tests successful. |
@@ -204,14 +204,30 @@ then found its service-ready field clear despite having populated
 the video port callback table. It returned internal status
 `01000106h` before reaching the reserve and commit callbacks.
 
+On the Pentium II Klamath, the driver initially set the service-ready
+field after a successful v2 query. It tried progressively smaller
+reservations and obtained the full 64 MiB starting at `E8000000h`.
+The subsequent `MmMapIoSpace` request for a 4 KiB write-combined
+mapping returned null. XP's MTRR setup returned `C0000001h` at
+IRQL zero with `IA32_MTRRCAP=0508h`. The miniport then cleared
+the service-ready field.
+
 In a separate diagnostic boot, temporarily setting that field in the
 guest debugger let the same allocation reach the original video port
 reserve callback. The driver reserved aperture ranges beginning at
 `E8000000h` and `E8200000h`. After the aperture was enabled, the driver
 wrote and read back `BEEFCAFEh` through both mappings. The temporary
 debugger change establishes that those allocations can reach the
-emulated GART. The cause of the clear field on an ordinary boot and
-successful hardware OpenGL context creation remain unverified.
+emulated GART.
+
+With a Pentium II Deschutes 450 MHz on the same AX6BC, the stock
+driver enabled the aperture, checked the GART mapping, and selected
+`GeForce2 GTS/AGP` for all four WGL pixel formats. The trace recorded
+a Vulkan draw and then stopped at `FLIP_HEAD_INCR_READ` (`0134h`)
+on the class `9Fh` swap. The class `9Fh` regression checks that
+the method advances and wraps the 2D display index, preserving the
+Celsius indices.
+[Envytools NV15 BLIT method definitions](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_blit.xml)
 
 For Windows 98 NFS III, matching Direct3D menu submissions use the same
 swizzled A1R5G5B5 texture format and combiner state on 45.23 and 71.84.
