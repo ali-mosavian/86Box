@@ -471,7 +471,10 @@ issues `DrawIndexedPrimitiveVB`, and calls `Flip`. Both default
 video-memory and explicit system-memory buffers return success in
 the 1024×768×16 triple-buffer and 640×480×16 double-buffer cases.
 The stock DirectX 9.0c run completes all 20 tests despite two
-reported rejections. A separate Adventure-only run completes all
+reported rejections. The separate DirectX 7.0 run omits the optional
+Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
+20 tests at 1024×768×16 with single buffering and hardware T&L,
+scoring **3,524 3DMarks**. It reports the same two index rejections. A separate Adventure-only run completes all
 three selected Adventure tests without reproducing the rejection.
 The benchmark-specific state that triggers the rejection remains
 under investigation.
