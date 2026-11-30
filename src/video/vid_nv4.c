@@ -2708,19 +2708,22 @@ nv10_graph_draw_primitive(nv4_t *d, unsigned subchannel, const nv10_celsius_t *c
     const nv10_celsius_raster_t *raster = &celsius->raster;
     const unsigned format = (graph->surface_format >> 8) & 15;
     const unsigned color_bytes = format == 5 ? 2 : 4;
-    const int stencil = raster->depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
-    const unsigned depth_bytes = (raster->depth_enable || stencil) ? (raster->depth_bits == 16 ? 2 : 4) : 0;
+    // NV10 and NV15 derive depth precision from the color surface format.
+    const unsigned depth_bits = color_bytes == 2 ? 16 : 24;
+    const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
+    const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
     nv4_triangle_target_t target;
     nv4_triangle_bounds_t bounds;
     const int ready = nv4_graph_triangle_target(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
     if (ready <= 0) {
         if (ready < 0 && d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
-                  format, graph->context_valid, graph->surface_pitch[2], graph->surface_pitch[3], raster->depth_bits);
+                  format, graph->context_valid, graph->surface_pitch[2], graph->surface_pitch[3], depth_bits);
         return ready == 0;
     }
 
     const uint32_t memory_size = d->svga.vram_mask + 1;
+    target.depth_bits = depth_bits;
     target.texture_dma_read = nv10_graph_read_texture_dma;
     target.texture_device = d;
     for (unsigned unit = 0; unit < 2; unit++) {
@@ -3315,11 +3318,7 @@ nv10_graph_celsius_method(nv4_t *d, unsigned channel, unsigned subchannel, unsig
             return 1;
         }
         case 0x208:
-            if ((data & 0xf0) || !nv4_graph_surface3d_method(d, 0x300, data))
-                return 0;
-            // NV10 selects Z16 for a 16-bit color target and Z24 for 32-bit color.
-            raster->depth_bits = (data & 0xf) <= 3 ? 16 : 24;
-            return 1;
+            return !(data & 0xf0) && nv4_graph_surface3d_method(d, 0x300, data);
         case 0x20c:
             if (data & 0x003f003f)
                 return 0;

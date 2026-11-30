@@ -24,7 +24,7 @@ typedef struct {
 
 typedef struct {
     uint32_t color_offset, color_pitch, depth_offset, depth_pitch;
-    uint32_t color_format;
+    uint32_t color_format, depth_bits;
     uint32_t texture_offset[2], texture_bytes[2];
     uint16_t texture_dma[2];
     nv10_texture_dma_read_fn texture_dma_read;
@@ -60,7 +60,7 @@ typedef struct {
     nv10_celsius_light_t light[8];
     uint32_t color_mask, shade_model, provoking_vertex;
     uint32_t alpha_enable, alpha_func, alpha_ref;
-    uint32_t depth_enable, depth_func, depth_write, depth_bits;
+    uint32_t depth_enable, depth_func, depth_write;
     uint32_t cull_enable, cull_face, front_face;
     uint32_t blend_enable, blend_src, blend_dst, blend_color, blend_equation, dither;
     uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];

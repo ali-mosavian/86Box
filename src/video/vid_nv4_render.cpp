@@ -1058,7 +1058,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
     draw.depth_test = state->depth_enable;
     draw.depth_write = draw.depth_test && state->depth_write;
     draw.depth_func = compare((state->depth_func & 7) + 1);
-    draw.depth_bits = state->depth_bits;
+    draw.depth_bits = target->depth_bits;
     draw.depth_shift = draw.depth_bits == 24 ? 8 : 0;
     if (draw.depth_bits == 24 && (state->raster_enables & NV10_CELSIUS_STENCIL_ENABLE)) {
         draw.stencil.enabled = true;
@@ -1177,7 +1177,8 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
 
     if (!visible)
         return 0;
-    const auto window_vertex = [transform, &viewport, state](const CelsiusVertex& vertex) {
+    const float depth_max = draw.depth_bits == 16 ? 65535.0f : 16777215.0f;
+    const auto window_vertex = [transform, &viewport, state, depth_max](const CelsiusVertex& vertex) {
         const auto& position = vertex.position;
         Vertex out {position[0], position[1], vertex.attr};
         float z = position[2];
@@ -1190,7 +1191,7 @@ nv10_render_primitive(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks
             z = position[2] * out.attr.w + viewport[2];
         }
         // Direct3D passthrough vertices already carry normalized depth.
-        out.attr.z = transform ? z / (state->depth_bits == 16 ? 65535.0f : 16777215.0f) : z;
+        out.attr.z = transform ? z / depth_max : z;
         return out;
     };
     const Memory memory {vram, size, tiled_blocks, NV10_TILE_BLOCK_SHIFT};

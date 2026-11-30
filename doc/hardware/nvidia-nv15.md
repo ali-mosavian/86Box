@@ -28,6 +28,7 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--scanout-hsync` | Celsius PCRTC scanout selects the page at the programmed start address |
 | `--nv15-celsius-class` | Class `96h` projects and draws a triangle |
 | `--celsius-stencil` | The stencil mask and operations are checked for stencil failure, depth failure and a fragment that passes both tests. |
+| `--celsius-depth16` | The guest restores RGB565 color format through PGRAPH MMIO and checks Z16 writes at a 16-bit pitch. |
 | `--celsius-depth24` | The depth comparator uses the upper 24 bits of Z24S8. A passing fragment updates depth and preserves the low stencil byte. |
 | `--celsius-fog` | The probe checks linear and exponential vertex fog, the final combiner’s fog blend before and after fog is disabled, exponential W fog on pretransformed vertices, and signed and absolute eye-space fog planes. |
 | `--celsius-line-loop` | The last edge uses the first vertex and appears when the driver ends the loop. |
@@ -502,6 +503,15 @@ emulator services the pending PGRAPH method before PFIFO and clears
 its valid bit when the method completes. The array probe verifies
 that the graph executes the staged DMA bind with its FIFO enabled
 and the PFIFO puller stopped.
+With the bind restored, Fill Rate fetches the first two indices.
+Its next packed draw reaches a restored RGB565 surface with color
+and depth pitches both `0800h`. The old emulator cached depth
+precision only when the driver submitted Celsius method `0208h`.
+Because the driver restored the surface through MMIO, that cached
+field was zero and the draw tried to validate a four-byte surface
+against the two-byte pitch. The draw now derives the depth precision
+from the restored color format. `--celsius-depth16` sets the MMIO
+surface registers directly and checks the guest-visible depth write.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
