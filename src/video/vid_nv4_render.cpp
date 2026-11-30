@@ -581,8 +581,9 @@ setup_celsius_texture(Texture& out, const nv10_celsius_texture_t& texture, uint3
         return true;
     }
     out.morton_order = out.compact_morton = true;
-    out.levels = texture.format & 0x8000 ?
-                 std::min(1 + std::max(out.log2_width, out.log2_height), 1 + ((texture.control_a >> 14) & 15)) : 1;
+    // TEX_FORMAT bits 15:12 hold the level count; MAX_LOD in TEX_ENABLE bounds it.
+    out.levels = std::min({std::max(1u, (texture.format >> 12) & 15), 1 + std::max(out.log2_width, out.log2_height),
+                           1 + ((texture.control_a >> 14) & 15)});
     uint32_t used = 0;
     for (unsigned level = 0; level < out.levels; level++) {
         const unsigned width = out.log2_width - std::min(out.log2_width, level);

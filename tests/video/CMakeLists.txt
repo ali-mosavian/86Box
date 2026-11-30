@@ -142,6 +142,15 @@ if(BUILD_TESTING)
     target_link_libraries(nv10_raster_batch_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
 
+    add_executable(nv10_texture_levels_tests nv10_texture_levels_test.cpp
+        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(nv10_texture_levels_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nv10_texture_levels_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV10.TextureLevels COMMAND nv10_texture_levels_tests)
+
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
     target_include_directories(gfx3d_opengl_tests PRIVATE
