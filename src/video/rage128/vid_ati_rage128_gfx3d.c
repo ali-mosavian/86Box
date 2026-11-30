@@ -8,15 +8,15 @@
  *
  *          ATI Rage 128 Pro -- 3D draws through the triangle pipeline.
  *
- *          The triangle pipeline (gfx3d) draws every triangle whose
- *          captured state it covers; the Rage 128's own lanes in
- *          vid_ati_rage128_raster.c draw the rest. A captured state is
- *          translated into a gfx3d_state_t once, and each vertex is
- *          placed where the Rage 128 places it (rage128_3d_position),
- *          in pixels, with pixel centres at half pixels and the top-left
- *          fill rule. Pixels follow the pipeline's rules, which round
- *          and interpolate a little differently from the Rage 128's own
- *          lanes.
+ *          The triangle pipeline (gfx3d) draws every triangle, line
+ *          and point whose captured state it covers; the Rage 128's own
+ *          lanes in vid_ati_rage128_raster.c draw the rest. A captured
+ *          state is translated into a gfx3d_state_t once, and each
+ *          vertex is placed where the Rage 128 places it
+ *          (rage128_3d_position), in pixels, with pixel centres at half
+ *          pixels and the top-left fill rule. Pixels follow the
+ *          pipeline's rules, which round and interpolate a little
+ *          differently from the Rage 128's own lanes.
  *
  *          Textures are sampled where the Rage 128 keeps them: levels in
  *          local memory in place, tiled or not, and levels in AGP memory
@@ -27,7 +27,11 @@
  *          stage 1. The texture lighting pass becomes its color unit.
  *
  *          Points are drawn as the two triangles the Rage 128 makes of
- *          them; a stage without perspective correction takes w = 1; the
+ *          them, and lines as gfx3d's, whose rule is the Rage 128's: a
+ *          pixel a step along the major axis, the minor pixel that holds
+ *          the line at the step's centre, the lesser on a tie, and the
+ *          attributes along the major axis from end to end; a stage
+ *          without perspective correction takes w = 1; the
  *          cylindrical wraps move vertex coordinates as the Rage 128's
  *          setup does; a destination the 3D engine does not draw draws
  *          nothing; and the chroma keys compare the primary stage's
@@ -36,8 +40,6 @@
  *          Color and Z targets in AGP memory are drawn where the capture
  *          staged them, in dev->c_stage and dev->z_stage, which the flush
  *          writes back after the lane's draws.
- *
- *          Not covered yet, so drawn by the Rage 128's lanes: lines.
  *
  *          The R128_GFX3D environment variable set to 0 turns the lane
  *          off for development, leaving every primitive to the Rage
@@ -91,7 +93,7 @@ typedef struct rage128_gfx3d_t {
     /* color bytes drawn and not yet marked changed for the display */
     uint32_t dirty_lo;
     uint32_t dirty_hi;
-    uint64_t triangles; /* drawn, for the log at close */
+    uint64_t draws; /* primitives taken, for the log at close: triangles, lines and points */
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
     int staged;
@@ -864,7 +866,7 @@ rage128_gfx3d_close(rage128_t *dev)
     if (!g)
         return;
     rage128_gfx3d_synchronize(dev);
-    rage128_log("RAGE128 gfx3d: close: triangles=%llu\n", (unsigned long long) g->triangles);
+    rage128_log("RAGE128 gfx3d: close: draws=%llu\n", (unsigned long long) g->draws);
     gfx3d_renderer_close(g->renderer);
     free(g);
     dev->gfx3d = NULL;
@@ -878,19 +880,13 @@ rage128_gfx3d_covers(rage128_t *dev, const rage128_raster_state_t *rs)
     return g && state_of(dev, g, rs);
 }
 
-void
-rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
-                  const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c)
+/* The pipeline's vertices of a primitive's: their shading, and the
+   cylindrical wraps. */
+static void
+vertices_of(const rage128_raster_state_t *rs, const r3d_vtx_t *const vv[3], gfx3d_vertex_t v[3])
 {
-    rage128_gfx3d_t            *g     = (rage128_gfx3d_t *) dev->gfx3d;
-    const rage128_draw_state_t *ds    = &rs->d;
-    const gfx3d_state_t        *st    = state_of(dev, g, rs);
-    const r3d_vtx_t            *vv[3] = { a, b, c };
-    gfx3d_vertex_t              v[3];
+    const rage128_draw_state_t *ds = &rs->d;
 
-    g->triangles++;
-    if (g->drawless)
-        return;
     for (int i = 0; i < 3; i++) {
         uint32_t diffuse = vv[i]->diffuse;
 
@@ -902,21 +898,94 @@ rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     }
     if (ds->premult && (ds->tex_en || ds->sec_en))
         cylinder_wrap(ds, v);
-    /* the arenas move only after a flush, which synchronizes the lane */
+}
+
+/* The arenas where they are at the draw: they move only after a flush,
+   which synchronizes the lane. */
+static void
+arenas_at_draw(const rage128_t *dev, rage128_gfx3d_t *g)
+{
     g->arena.base       = dev->tex_stage.arena;
     g->arena.size       = dev->tex_stage.cap;
     g->color_arena.base = dev->c_stage.arena;
     g->color_arena.size = dev->c_stage.len;
     g->depth_arena.base = dev->z_stage.arena;
     g->depth_arena.size = dev->z_stage.len;
-    gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
+}
+
+/* After a draw: the rows it changed, a staged target it drew into, and
+   the engine's busy flag. The raster batch is empty (the submit drew it
+   first), so the engine reads busy just while the lane holds draws. */
+static void
+drawn(rage128_t *dev, rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
+{
     add_drawn(g, st, v);
     g->staged |= (st->color_buffer.memory != NULL) || (st->depth_buffer.memory != NULL);
-    /* The raster batch is empty (rage128_raster_submit_tri drew it
-       first), so the engine reads busy just while the lane holds draws. */
     atomic_store(&dev->cce_batch_pending, holds(g));
     if (!gfx3d_deferred(g->renderer))
         mark_drawn(dev, g);
+}
+
+static void
+draw_tri(rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t *rs, const gfx3d_state_t *st,
+         const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c)
+{
+    const r3d_vtx_t *const vv[3] = { a, b, c };
+    gfx3d_vertex_t         v[3];
+
+    vertices_of(rs, vv, v);
+    arenas_at_draw(dev, g);
+    gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    drawn(dev, g, st, v);
+}
+
+void
+rage128_gfx3d_tri(rage128_t *dev, const rage128_raster_state_t *rs,
+                  const r3d_vtx_t *a, const r3d_vtx_t *b, const r3d_vtx_t *c)
+{
+    rage128_gfx3d_t     *g  = (rage128_gfx3d_t *) dev->gfx3d;
+    const gfx3d_state_t *st = state_of(dev, g, rs);
+
+    g->draws++;
+    if (!g->drawless)
+        draw_tri(dev, g, rs, st, a, b, c);
+}
+
+/* A point is the two triangles the Rage 128 makes of it (r3d_point_tris). */
+void
+rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *p)
+{
+    rage128_gfx3d_t     *g  = (rage128_gfx3d_t *) dev->gfx3d;
+    const gfx3d_state_t *st = state_of(dev, g, rs);
+    r3d_vtx_t            q[6];
+
+    g->draws++;
+    if (g->drawless)
+        return;
+    r3d_point_tris(p, q);
+    draw_tri(dev, g, rs, st, &q[0], &q[1], &q[2]);
+    draw_tri(dev, g, rs, st, &q[3], &q[4], &q[5]);
+}
+
+/* A line takes its end as the third vertex, as the Rage 128's stand-in
+   frame does (rage128_3d_line), and draws nothing when its ends are one
+   point. SETUP_CNTL SU_POLY_LINE (bit 18) marks a line that is not the
+   last of a polyline, whose last pixel the next one draws. */
+void
+rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_vtx_t *a, const r3d_vtx_t *b)
+{
+    rage128_gfx3d_t       *g     = (rage128_gfx3d_t *) dev->gfx3d;
+    const gfx3d_state_t   *st    = state_of(dev, g, rs);
+    const r3d_vtx_t *const vv[3] = { a, b, b };
+    gfx3d_vertex_t         v[3];
+
+    g->draws++;
+    if (g->drawless || ((a->x == b->x) && (a->y == b->y)))
+        return;
+    vertices_of(rs, vv, v);
+    arenas_at_draw(dev, g);
+    gfx3d_line(g->renderer, st, &v[0], &v[1], !(rs->t3d.setup_cntl & (1u << 18)), 0.5f);
+    drawn(dev, g, st, v);
 }
 
 int
@@ -946,12 +1015,12 @@ rage128_gfx3d_synchronize(rage128_t *dev)
 }
 
 #ifdef REG_HARNESS
-/* Triangles the lane has drawn, for the register harness. */
+/* Primitives the lane has taken, for the register harness. */
 uint64_t
-rage128_harness_gfx3d_triangles(rage128_t *dev)
+rage128_harness_gfx3d_draws(rage128_t *dev)
 {
     const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
 
-    return g ? g->triangles : 0;
+    return g ? g->draws : 0;
 }
 #endif
