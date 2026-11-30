@@ -3862,6 +3862,19 @@ graphics_stage:
     cmp dword [fs:edi+0x104], 0x55667788
     jne fail
 
+    ; ForceWare 66.94 sends an ARGB source word to a raw Y32 surface.
+    mov dword [fs:esi+0x400724], 0xdd
+    XP_2D_OBJECT 0x02018061, 0
+    mov dword [fs:esi+0x824300], 4
+    mov dword [fs:esi+0x824304], 0
+    mov dword [fs:esi+0x824308], 0x00010001
+    mov dword [fs:esi+0x82430c], 0x00010001
+    mov dword [fs:esi+0x824400], 0x81234567
+    cmp dword [fs:edi+0x100], 0x81234567
+    jne fail
+    cmp dword [fs:edi+0x104], 0x55667788
+    jne fail
+
     ; Exercise raw 32-bit fills and transparent 32-bit and Y8 glyphs.
     XP_2D_OBJECT 0x0201804a, 0xe01
     mov dword [fs:esi+0x400724], 0xdd

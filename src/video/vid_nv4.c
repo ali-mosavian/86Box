@@ -1948,15 +1948,16 @@ nv4_graph_cpu_upload(nv4_t *d, unsigned subchannel, unsigned class_id, unsigned 
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
+    const int celsius = d->board->chipset >= 0x10;
+    const int raw_y32 = surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4;
     const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
-                              (d->board->chipset >= 0x10 && class_id == 0x61 && format == 0xe && surface_format == 7);
+                              (celsius && class_id == 0x61 && ((format == 0xe && surface_format == 7) || raw_y32));
     const int legacy = legacy_format &&
                        !(context_a & 0x1000) && (operation == 0 || operation == 1 || operation == 3);
-    const int native = d->board->chipset >= 0x10 && (class_id == 0x64 || class_id == 0x65 || class_id == 0x8a);
+    const int native = celsius && (class_id == 0x64 || class_id == 0x65 || class_id == 0x8a);
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;
-    const int native_format = (format == 0xa || format == 0xd || format == 0xe) &&
-                              (surface_format == 5 || surface_format == 7 || surface_format == 0xc ||
-                               (surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4));
+    const int native_format = raw_y32 || ((format == 0xa || format == 0xd || format == 0xe) &&
+                              (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
     if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x4000) ||
         (!legacy && !(native && (native_format || raw_y8) && operation <= 5 && operation != 2)) ||
         (graph->context_valid & 0x101) != 0x101)
