@@ -22,38 +22,13 @@
 # pthread-backed 86Box thread primitives come from src/unix/unix_thread.c.
 #
 # -ffp-contract=off matches the production build flags for these files.
-#
-# The GPU backend compiles in only when Vulkan headers are present -- the
-# same gate CMake uses, and the same one the shipped binary is built under,
-# so the harness exercises the configuration users actually run (backend
-# present, dev->gpu null) rather than the header-less stub. gpu_probe.c
-# includes that translation unit and exports the GPU-lane probes. Without
-# headers it exports "unavailable" stubs and the GPU vectors report the hole.
 set -euo pipefail
 cd "$(dirname "$0")"
 CC="${CC:-clang}"
-# the toolchain prefix (<compiler dir>/../include) covers sysroots the fixed
-# list below cannot name -- e.g. an MSYS2 ucrt64 gcc reached from Git Bash,
-# where /usr/include is the MSYS runtime's, not the toolchain's
-CCPREFIX=""
-CCBIN=$(command -v "${CC%% *}" 2>/dev/null || true)
-[ -n "$CCBIN" ] && CCPREFIX=$(cd "$(dirname "$CCBIN")/.." 2>/dev/null && pwd || true)
 # multi-word CC (e.g. CC='clang -arch x86_64'): the quoted "$CC" below must
 # stay quoted, so route through a generated one-line wrapper script
 case "$CC" in *" "*) CCW=$(mktemp); printf '#!/bin/sh\nexec %s "$@"\n' "$CC" >"$CCW"; chmod +x "$CCW"; CC="$CCW";; esac
 SRC=../../../../src
-
-VKINC=""
-for d in "${VULKAN_SDK:-}/include" "${CCPREFIX:-/nonexistent}/include" \
-         /opt/homebrew/include /usr/local/include \
-         /usr/include; do
-    if [ -f "$d/vulkan/vulkan.h" ]; then
-        VKINC="-DR128_GPU_HAVE_VULKAN -I $d"
-        echo "vulkan headers: $d (GPU backend + probes enabled)"
-        break
-    fi
-done
-[ -n "$VKINC" ] || echo "vulkan headers: none (GPU backend stubbed, GPU vectors skipped)"
 
 # the triangle pipeline on its software backend, with the span compiler
 # for the host where there is one, as src/video/gfx3d/CMakeLists.txt
@@ -74,11 +49,10 @@ esac
 
 "$CC" -O1 -g -ffp-contract=off -fno-common -Wall -Wno-unused-function \
     -I include -I "$SRC/include" -I "$SRC/video" -I "$SRC/cpu" -I "$SRC" \
-    -DREG_HARNESS -DENABLE_RAGE128_LOG=1 $VKINC \
+    -DREG_HARNESS -DENABLE_RAGE128_LOG=1 \
     -o reg_harness \
     reg_harness.c \
     host_stubs.c \
-    gpu_probe.c \
     "$SRC/video/rage128/vid_ati_rage128_vga.c" \
     "$SRC/video/rage128/vid_ati_rage128_display.c" \
     "$SRC/video/rage128/vid_ati_rage128_ov0.c" \

@@ -66,8 +66,7 @@ rage128_aper_read(uint32_t addr, void *priv)
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_read(dev, addr, 1);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 1, 0);
+    rage128_vram_reads(dev, addr, 1);
     return svga_read_linear(addr, &dev->svga);
 }
 
@@ -79,8 +78,7 @@ rage128_aper_readw(uint32_t addr, void *priv)
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_read(dev, addr, 2);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 2, 0);
+    rage128_vram_reads(dev, addr, 2);
     return svga_readw_linear(addr, &dev->svga);
 }
 
@@ -92,8 +90,7 @@ rage128_aper_readl(uint32_t addr, void *priv)
     addr = (addr & 0x7fff) + dev->bank_r[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_read(dev, addr, 4);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 4, 0);
+    rage128_vram_reads(dev, addr, 4);
     return svga_readl_linear(addr, &dev->svga);
 }
 
@@ -105,10 +102,9 @@ rage128_aper_write(uint32_t addr, uint8_t val, void *priv)
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_write(dev, addr, 1);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 1, 1);
+    rage128_vram_reads(dev, addr, 1);
     svga_write_linear(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 static void
@@ -119,10 +115,9 @@ rage128_aper_writew(uint32_t addr, uint16_t val, void *priv)
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_write(dev, addr, 2);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 2, 1);
+    rage128_vram_reads(dev, addr, 2);
     svga_writew_linear(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 static void
@@ -133,10 +128,9 @@ rage128_aper_writel(uint32_t addr, uint32_t val, void *priv)
     addr = (addr & 0x7fff) + dev->bank_w[(addr >> 15) & 1];
     if (dev->synctel)
         rage128_synctel_cpu_write(dev, addr, 4);
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, addr, 4, 1);
+    rage128_vram_reads(dev, addr, 4);
     svga_writel_linear(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 /* B0000 / B8000 windows. The svga core resolves these through its
@@ -152,8 +146,7 @@ rage128_bwin_read(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 0);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     return svga_read(addr, &dev->svga);
 }
 
@@ -162,8 +155,7 @@ rage128_bwin_readw(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 0);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     return svga_readw(addr, &dev->svga);
 }
 
@@ -172,8 +164,7 @@ rage128_bwin_readl(uint32_t addr, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 0);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     return svga_readl(addr, &dev->svga);
 }
 
@@ -182,10 +173,9 @@ rage128_bwin_write(uint32_t addr, uint8_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 1);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     svga_write(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 static void
@@ -193,10 +183,9 @@ rage128_bwin_writew(uint32_t addr, uint16_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 1);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     svga_writew(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 static void
@@ -204,10 +193,9 @@ rage128_bwin_writel(uint32_t addr, uint32_t val, void *priv)
 {
     rage128_t *dev = (rage128_t *) priv;
 
-    if (dev->gpu)
-        rage128_gpu_cpu_access(dev, 0, dev->vram_mask + 1u, 1);
+    rage128_vram_reads(dev, 0, dev->vram_mask + 1u);
     svga_writel(addr, val, &dev->svga);
-    r128_vram_hnew_all(dev);
+    rage128_vram_written_all(dev);
 }
 
 /* Legacy window placement from VGA graphics controller register 6 bits
@@ -342,10 +330,8 @@ rage128_vga_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3c9:
             /* A legacy DAC data write changes the svga core's palette
                lookup inside svga_out: drop the renderer's cached palette
-               (lut_dirty) and the conversion worker's frame (conv_stale),
-               both rebuilt from the new entries. */
+               (lut_dirty), rebuilt from the new entries. */
             dev->lut_dirty = 1;
-            atomic_store(&dev->conv_stale, 1);
             svga_out(addr, val, svga);
             return;
         case 0x3cf:

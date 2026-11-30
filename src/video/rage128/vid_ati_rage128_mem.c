@@ -68,26 +68,15 @@
    length rounded up to a power of two; r128_surf_map uses that rounded
    length as its index mask, so a masked index stays inside the
    allocation. Returns 0 on OOM with the old arena intact. Called only
-   while no worker holds a pointer into the arena.
-
-   The color and depth arenas (c_stage, z_stage) may be imported into the
-   optional GPU backend, and a realloc would move memory the GPU still
-   uses. rage128_gpu_czstage_grow handles those: it drains the GPU,
-   imports a larger buffer and rebinds it. It returns -1 for an arena it
-   does not own, which is then grown here. */
+   while no worker holds a pointer into the arena. */
 static int
-r128_span_stage_grow(rage128_t *dev, struct rage128_span_stage *st,
-                     uint32_t need)
+r128_span_stage_grow(struct rage128_span_stage *st, uint32_t need)
 {
     uint32_t ncap;
     uint8_t *na;
-    int      gr;
 
     if (need <= st->cap)
         return 1;
-    gr = rage128_gpu_czstage_grow(dev, st, need);
-    if (gr >= 0)
-        return gr;
     ncap = st->cap ? st->cap : (1u << 20);
     while (ncap < need)
         ncap <<= 1;
@@ -169,7 +158,7 @@ r128_card_write_block(rage128_t *dev, uint32_t vm, const uint8_t *src, uint32_t 
         for (uint32_t o = 0; o < loc; o += 0x1000u)
             svga->changedvram[((vm + o) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
         svga->changedvram[((vm + loc - 1u) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
-        r128_vram_hnew(dev, vm & dev->vram_mask, loc);
+        rage128_vram_written(dev, vm & dev->vram_mask, loc);
         if (loc == len)
             return 1;
         return rage128_pm4_bus_write_block(dev, R128_CARD_AGP_HALF,
@@ -244,7 +233,7 @@ r128_span_stage_acquire(rage128_t *dev, struct rage128_span_stage *st,
     if (st->active && st->vm == vm) {
         uint32_t old_len = st->len;
 
-        if (!r128_span_stage_grow(dev, st, extent))
+        if (!r128_span_stage_grow(st, extent))
             return 0;
         if (!r128_card_read_block(dev, vm + old_len,
                                   st->arena + old_len, extent - old_len))
@@ -257,7 +246,7 @@ r128_span_stage_acquire(rage128_t *dev, struct rage128_span_stage *st,
     if (st->active)
         r128_span_stage_writeback(dev, st);
 
-    if (!r128_span_stage_grow(dev, st, extent))
+    if (!r128_span_stage_grow(st, extent))
         return 0;
     if (!r128_card_read_block(dev, vm, st->arena, extent))
         return 0;
@@ -296,7 +285,7 @@ r128_span_stage_acquire_tiled(rage128_t *dev, struct rage128_span_stage *st,
     if (st->active) {
         uint32_t old_len = st->len;
 
-        if (!r128_span_stage_grow(dev, st, extent))
+        if (!r128_span_stage_grow(st, extent))
             return 0;
         if (!r128_card_copy_tiled(dev, tbase, tpitch, old_len,
                                   st->arena + old_len, extent - old_len, 0))
@@ -306,7 +295,7 @@ r128_span_stage_acquire_tiled(rage128_t *dev, struct rage128_span_stage *st,
         return 1;
     }
 
-    if (!r128_span_stage_grow(dev, st, extent))
+    if (!r128_span_stage_grow(st, extent))
         return 0;
     if (!r128_card_copy_tiled(dev, tbase, tpitch, 0, st->arena, extent, 0))
         return 0;
@@ -362,8 +351,6 @@ r128_span_stage_writeback(rage128_t *dev, struct rage128_span_stage *st)
 {
     if (!st->active)
         return;
-    if (st == &dev->c_stage || st == &dev->z_stage)
-        rage128_gpu_czstage_quiesce(dev);
     if (rage128_on_cce_thread && r128_span_stage_agp(st)) {
         if (!rage128_pm4_wb_handoff(dev, st)) {
             /* The thread is closing: the bytes exist only in the arena. */
@@ -634,7 +621,7 @@ r128_surf_map_tiled(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
 
     if (st->active)
         r128_span_stage_writeback(dev, st);
-    if (!r128_span_stage_grow(dev, st, len))
+    if (!r128_span_stage_grow(st, len))
         return 0;
     if (!r128_card_copy_tiled(dev, tbase, tpitch, lo - tbase, st->arena, len, 0))
         return 0;
@@ -671,7 +658,7 @@ r128_surf_commit(rage128_t *dev, r128_surf_t *s)
         r128_span_stage_writeback(dev, s->st);
         s->st = NULL;
     } else
-        r128_vram_hnew(dev, s->wlo, s->wlen);
+        rage128_vram_written(dev, s->wlo, s->wlen);
 }
 
 /* Release a read-only window, dropping any staged copy without writing

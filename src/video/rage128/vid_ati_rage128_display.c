@@ -567,7 +567,6 @@ rage128_palette_data_write(rage128_t *dev, uint32_t val, uint32_t mask)
     svga->pallook[idx]  = makecol32(r, g, b);
     svga->fullchange    = svga->monitor->mon_changeframecount;
     dev->lut_dirty      = 1;
-    atomic_store(&dev->conv_stale, 1);
 
     /* PALETTE_W_INDEX advances by one on each write (RRG: PALETTE_INDEX,
        p. 3-199 / PDF 217). */
@@ -856,12 +855,8 @@ rage128_latch_crtc_offset(rage128_t *dev)
     dev->crtc_tile_line_latched = dev->crtc_offset_cntl & 31u;
     dev->crtc_offset_pending    = 0;
     svga->memaddr_latch         = (dev->crtc_offset_latched & 0x01fffff8) >> 2;
-    if (dev->ftl_en && !atomic_load(&dev->ftl_latch_ns))
-        atomic_store(&dev->ftl_latch_ns, rage128_now_ns());
     if (dev->synctel)
         rage128_synctel_present(dev);
-    if (dev->gpu)
-        rage128_gpu_present(dev);
     /* Force full redraws for the new buffer, which has no change marks
        of its own. The vblank latch runs inside the core's vblank tick,
        which decrements fullchange right after this returns, so a value
@@ -871,27 +866,6 @@ rage128_latch_crtc_offset(rage128_t *dev)
        decrement; a latch in mid-frame gets the rest of this frame and
        the next. */
     svga->fullchange = svga->monitor->mon_changeframecount;
-}
-
-/* Wait out GPU work still in flight over the displayed buffer, on the
-   CCE thread rather than the emulation thread. A flip does this when
-   CRTC_OFFSET is written, but a client that draws into the buffer it is
-   already displaying never writes CRTC_OFFSET, and without this call
-   the first scanned line that overlaps the work would wait for a whole
-   GPU frame inside the per-line barrier. Pixels are not affected: the
-   same fences are waited on, from another thread. Tiled scanout is
-   skipped, as in the flip path, because it reads through the tile
-   transform and has no linear range. The timings are read from another
-   thread here, as the flip path also does; a torn read only gives a
-   wrong range, which can make this wait on the wrong slots but never
-   lets a later reader skip a live fence. CCE thread only. */
-void
-rage128_scanout_fence_idle(rage128_t *dev)
-{
-    if (!dev->gpu || rage128_scanout_tiled_now(dev))
-        return;
-    rage128_gpu_present_fence(dev, dev->crtc_offset_latched & 0x01fffff8,
-                              rage128_scanout_bytes(&dev->svga));
 }
 
 /* The svga core's scan address hook (remap_func), wrapped. It does two
@@ -910,19 +884,12 @@ rage128_scanout_fence_idle(rage128_t *dev)
 
    Tiling: for a tiled frame remap_required is set, every fetch comes
    through here, and the linear address the core walks is mapped
-   through the tile transform.
-
-   When a GPU present snapshot is on display (scanout_snap_cur, chosen
-   once per frame at vsync) the scan stays on it for the whole frame:
-   the guest buffer may already hold the next frame's drawing, and
-   switching in mid-frame would leave a seam. */
+   through the tile transform. */
 static uint32_t
 rage128_scan_remap(svga_t *svga, uint32_t in_addr)
 {
     rage128_t     *dev  = (rage128_t *) svga->priv;
-    const uint32_t base = dev->scanout_snap_cur
-        ? dev->scanout_snap_cur
-        : (dev->crtc_offset_latched & 0x01fffff8);
+    const uint32_t base = dev->crtc_offset_latched & 0x01fffff8;
     const uint32_t bias = base - dev->scanout_seed_base;
 
     if (bias) {
@@ -964,29 +931,6 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
 
         if (line_start && dev->synctel && svga->hdisp > 0)
             rage128_synctel_scanline(dev, rng_base & dev->vram_mask, rng_len);
-        /* A snapshot line reads bytes in the hidden upper half of VRAM
-           that do not change, so it has no hazard, and masking its
-           address into guest range would invent one. A guest-buffer
-           line waits on GPU work only while the once-per-frame hazard
-           check at vsync found GPU writes in the scanned range. Every
-           change of that state forces a full redraw, so a write that
-           lands after an all-clear shows one frame late. That is
-           treated as the ordinary race between scanout and drawing into
-           the displayed buffer, not as an error. */
-        if (line_start && dev->gpu && svga->hdisp > 0 && dev->scanout_hazard
-            && !rage128_gpu_scan_barrier(dev, rng_base & dev->vram_mask,
-                                         rng_len)) {
-            /* The line was drawn before a GPU write into the displayed
-               buffer completed, so it may show a tear. The change mark
-               the 2D operation set can expire before a slow GPU slot
-               finishes, so mark the line's pages again for the next
-               frame. */
-            uint32_t lo = rng_base & dev->vram_mask;
-            uint32_t hi = (rng_base + rng_len - 1u) & dev->vram_mask;
-
-            svga->changedvram[lo >> 12] = svga->monitor->mon_changeframecount;
-            svga->changedvram[hi >> 12] = svga->monitor->mon_changeframecount;
-        }
         return out;
     }
 }
@@ -1048,53 +992,6 @@ rage128_conv_line(const rage128_t *dev, const uint8_t *src, uint32_t *dst,
     }
 }
 
-/* Conversion worker thread. Each kick converts one whole snapshot frame
-   into conv_buf, top to bottom, publishing its progress one row at a
-   time in conv_done. A palette write sets conv_stale and the worker
-   stops. Rows it finished before the write carry the old ramp, which is
-   what the svga core's renderer would also have put on lines it had
-   already drawn. The renderer stops using finished rows as soon as
-   conv_stale is set and converts the remaining rows itself with the
-   new ramp. */
-static void
-rage128_conv_thread(void *priv)
-{
-    rage128_t *dev = (rage128_t *) priv;
-
-    while (1) {
-        thread_wait_event(dev->conv_wake, -1);
-        thread_reset_event(dev->conv_wake);
-        if (!dev->conv_run)
-            break;
-        if (!atomic_load(&dev->conv_busy))
-            continue;
-        for (uint32_t r = 0; r < dev->conv_lines; r++) {
-            if (atomic_load(&dev->conv_stale) || !dev->conv_run)
-                break;
-            rage128_conv_line(dev,
-                              &dev->svga.vram[(dev->conv_base + r * dev->conv_stride)
-                                              & dev->svga.vram_display_mask],
-                              (uint32_t *) &dev->conv_buf[(size_t) r * dev->conv_count * 4],
-                              dev->conv_count);
-            atomic_store(&dev->conv_done, (int) r + 1);
-        }
-        atomic_store(&dev->conv_busy, 0);
-    }
-}
-
-void
-rage128_conv_close(rage128_t *dev)
-{
-    if (dev->conv_thread) {
-        dev->conv_run = 0;
-        thread_set_event(dev->conv_wake);
-        thread_wait(dev->conv_thread);
-        dev->conv_thread = NULL;
-    }
-    free(dev->conv_buf);
-    dev->conv_buf = NULL;
-}
-
 /* Fast 32 bpp line renderer. The svga core's svga_render_32bpp_highres
    calls svga_lookup_lut_ram for every pixel. This version converts
    through the cached tables of rage128_lut_update, and for an identity
@@ -1135,42 +1032,7 @@ rage128_render_32bpp_fast(svga_t *svga)
         svga->firstline_draw = svga->displine;
     svga->lastline_draw = svga->displine;
 
-    {
-        rage128_t     *dev    = (rage128_t *) svga->priv;
-        const uint8_t *src    = &svga->vram[base];
-        uint32_t       row    = (uint32_t) svga->displine;
-        int            served = 0;
-
-        /* Copy from the worker's frame only when this line reads exactly
-           the source address the worker used for the same row. Any
-           other scan state (interlace, a split screen, a flip bias)
-           fails that check and the line is converted here instead. After
-           a palette write (conv_stale) no row is taken from the worker.
-           R128_CONV_VERIFY (conv_verify) converts the line here as well
-           and logs any difference. */
-        if (dev->conv_active && !atomic_load(&dev->conv_stale)
-            && row < dev->conv_lines && count == dev->conv_count
-            && base == ((dev->conv_base + row * dev->conv_stride) & svga->vram_display_mask)
-            && (int) row < atomic_load(&dev->conv_done)) {
-            const uint8_t *crow = &dev->conv_buf[(size_t) row * count * 4];
-
-            if (dev->conv_verify) {
-                rage128_conv_line(dev, src, p, count);
-                if (memcmp(p, crow, (size_t) count * 4)) {
-                    if (dev->conv_mismatch++ < 8)
-                        pclog("RAGE128 conv: MISMATCH row=%u base=%08x\n",
-                              row, base);
-                } else
-                    dev->conv_rows_win++;
-            } else {
-                memcpy(p, crow, (size_t) count * 4);
-                dev->conv_rows_win++;
-            }
-            served = 1;
-        }
-        if (!served)
-            rage128_conv_line(dev, src, p, count);
-    }
+    rage128_conv_line((const rage128_t *) svga->priv, &svga->vram[base], p, count);
     svga->memaddr = (svga->memaddr + count * 4) & svga->vram_display_mask;
 }
 
@@ -1583,18 +1445,13 @@ rage128_svga_poll_timed(void *priv)
    the emulation speed, with the per-window timings beside it. The
    window is that long because plat_get_ticks counts whole milliseconds:
    at 250 ms the rounding stays under 1%. The device does not slow
-   itself to hold any speed. The window also runs the GPU backend's
-   depth limit, rage128_gpu_pace_window, which sizes how much GPU work
-   may be in flight from the time the CPU thread spent waiting on GPU
-   read fences during the window. */
+   itself to hold any speed. */
 static void
 rage128_pace_update(rage128_t *dev)
 {
     uint32_t now_ms;
     uint32_t wall_ms;
     uint64_t emu_us;
-    uint64_t rf_us = 0;
-    unsigned cap   = 0;
 
     now_ms = plat_get_ticks();
     if (!dev->pace_wall_ms_last) {
@@ -1611,21 +1468,17 @@ rage128_pace_update(rage128_t *dev)
     emu_us                 = (uint64_t) (((unsigned __int128) (tsc - dev->pace_tsc_last) << 32) / TIMER_USEC);
     dev->pace_wall_ms_last = now_ms ? now_ms : 1;
     dev->pace_tsc_last     = tsc;
-    if (dev->gpu)
-        rf_us = rage128_gpu_pace_window(dev, wall_ms, &cap);
     /* One log line per window when logging is on, with the emulation
        speed in tenths of a percent so a run's average can be computed
-       from the log. rf= and cap= are the GPU depth limit's input and
-       output, logged next to the speed they are meant to protect. */
+       from the log. */
     dev->pace_emu_us_tot += emu_us;
     dev->pace_wall_ms_tot += wall_ms;
-    rage128_log("RAGE128 pace: win=%ums emu=%llu.%llu%% rf=%lluus flip=%lluus "
+    rage128_log("RAGE128 pace: win=%ums emu=%llu.%llu%% flip=%lluus "
                 "pump=%lluus mmr=%lluus mmw=%lluus lfb=%lluus svga=%lluus "
-                "svgap=%lluus cv=%llu cap=%u cvt=%llu cvm=%llu\n",
+                "svgap=%lluus cv=%llu cvt=%llu cvm=%llu\n",
                 wall_ms,
                 (unsigned long long) (emu_us / wall_ms / 10),
                 (unsigned long long) (emu_us / wall_ms % 10),
-                (unsigned long long) rf_us,
                 (unsigned long long) (dev->flip_stall_ns / 1000),
                 (unsigned long long) (dev->pump_win_ns / 1000),
                 (unsigned long long) (dev->mmr_win_ns / 1000),
@@ -1633,7 +1486,7 @@ rage128_pace_update(rage128_t *dev)
                 (unsigned long long) (dev->lfbw_win_ns / 1000),
                 (unsigned long long) (dev->svga_win_ns / 1000),
                 (unsigned long long) (dev->svgap_win_ns / 1000),
-                (unsigned long long) dev->conv_rows_win, cap,
+                (unsigned long long) dev->conv_rows_win,
                 (unsigned long long) dev->conv_transient,
                 (unsigned long long) dev->conv_mismatch);
     dev->flip_stall_ns = 0;
@@ -1942,20 +1795,7 @@ rage128_vsync_callback(svga_t *svga)
     if (dev->crtc_gen_cntl & RAGE128_CRTC_EXT_DISP_EN) {
         uint32_t base  = dev->crtc_offset_latched & 0x01fffff8;
         int      tiled = rage128_scanout_tiled_now(dev);
-        uint32_t snap  = 0;
-        uint64_t sseq  = 0;
         uint32_t seed;
-
-        /* Present snapshot: scan this frame from the newest finished GPU
-           copy of the latched buffer when there is one, because the
-           guest buffer itself may already hold the next frame's
-           drawing. The choice does not wait. With no finished copy the
-           guest buffer is scanned, with the per-line barrier. A tiled
-           frame never uses a copy: the copy is a linear range, so a
-           tiled frame reads the guest bytes through the tile transform
-           (and the flip makes no copy for it). */
-        if (dev->gpu && !tiled && rage128_gpu_snap_pick(dev, base, &snap, &sseq))
-            base = snap;
 
         /* Fix this frame's tiled-walk state, so the scan wrapper sees
            one consistent anchor, pitch and start line for the whole
@@ -1966,31 +1806,11 @@ rage128_vsync_callback(svga_t *svga)
         rage128_scanout_tile_line_refresh(dev);
         if (tiled)
             rage128_scanout_tile_anchor(dev, base);
-        /* A new snapshot, or a switch between a snapshot and the guest
-           buffer, needs full redraws, since the hidden pages carry no
-           change marks. Showing the same copy again (same address, same
-           sequence number) does not, because its bytes are unchanged and
-           a full redraw every frame would only cost time. */
-        if (snap != dev->scanout_snap_cur
-            || (snap && sseq != dev->scanout_snap_seq))
-            svga->fullchange = svga->monitor->mon_changeframecount;
-        dev->scanout_snap_cur = snap;
-        dev->scanout_snap_seq = sseq;
-        /* Hazard state for this frame, guest buffer only: one range
-           check here stands in for a read fence on every line. The
-           check can race GPU work submitted during the frame, which
-           may start writing the scanned buffer just after an
-           all-clear; a whole frame scanned without fences then flashes
-           the buffer's previous content (seen in the emulator). So the
-           fences are dropped only after 3 clean checks in a row: a
-           buffer just flipped to or still being drawn into keeps them,
-           and only a range that has stayed idle goes without. Every
-           change of state forces full redraws, because GPU writes set
-           no change marks and a line drawn from the bytes before a
-           write would otherwise never be redrawn. */
+        /* What the gfx3d lane drew over the scanned bytes on a host GPU
+           goes into VRAM for this frame, and marks its rows changed. A
+           write that lands after this shows a frame later, the ordinary
+           race between scanout and drawing into the displayed buffer. */
         {
-            int haz = 1;
-
             uint32_t hbase  = base;
             uint32_t hbytes = rage128_scanout_bytes(svga);
 
@@ -2004,16 +1824,7 @@ rage128_vsync_callback(svga_t *svga)
                            << (svga->interlace ? 1 : 0)),
                     dev->scanout_tile_pitch);
             }
-            if (snap) {
-                haz                      = 0;
-                dev->scanout_idle_frames = 0;
-            } else if (rage128_gpu_scan_hazard(dev, hbase, hbytes))
-                dev->scanout_idle_frames = 0;
-            else if (++dev->scanout_idle_frames >= 3)
-                haz = 0;
-            if (haz != dev->scanout_hazard)
-                svga->fullchange = svga->monitor->mon_changeframecount;
-            dev->scanout_hazard = haz;
+            rage128_vram_reads(dev, hbase & dev->vram_mask, hbytes);
         }
         seed = base >> 2;
 
@@ -2032,56 +1843,6 @@ rage128_vsync_callback(svga_t *svga)
         svga->y_add                       = (int) dev->ovr_top;
 
         rage128_scan_install(dev, tiled, 1);
-
-        /* Start the conversion worker on this frame. Only snapshot
-           frames qualify: their source does not change from here on, and
-           the scan stays on the snapshot for the whole frame. It is
-           skipped while the worker is still busy or when the frame
-           cannot be described as evenly spaced linear rows. The line
-           renderer then converts each line itself, so a skipped start
-           costs speed, never correctness. */
-        dev->conv_active = 0;
-        if (dev->gpu && snap && svga->fullchange && !svga->interlace
-            && svga->lut_map && !svga->force_old_addr
-            && dev->svga_render_orig == svga_render_32bpp_highres
-            && svga->hdisp > 0 && (svga->hdisp + svga->scrollcache) >= 0
-            && svga->dispend > 0 && !atomic_load(&dev->conv_busy)) {
-            uint32_t ccount = (uint32_t) (svga->hdisp + svga->scrollcache) + 1;
-            uint32_t stride = (svga->adv_flags & FLAG_NO_SHIFT3)
-                ? (uint32_t) svga->rowoffset
-                : ((uint32_t) svga->rowoffset << 3);
-            uint32_t lines  = (uint32_t) svga->dispend;
-            uint32_t cbase  = svga->memaddr & svga->vram_display_mask;
-            uint64_t span   = (uint64_t) cbase
-                + (uint64_t) (lines - 1) * stride + (uint64_t) ccount * 4;
-            size_t need = (size_t) lines * ccount * 4;
-
-            if (stride && span <= (uint64_t) svga->vram_display_mask + 1) {
-                if (need > dev->conv_buf_sz) {
-                    free(dev->conv_buf);
-                    dev->conv_buf    = malloc(need);
-                    dev->conv_buf_sz = dev->conv_buf ? (uint32_t) need : 0;
-                }
-                if (dev->conv_buf) {
-                    if (!dev->conv_thread) {
-                        dev->conv_wake   = thread_create_event();
-                        dev->conv_run    = 1;
-                        dev->conv_thread = thread_create_named(rage128_conv_thread,
-                                                               dev, "rage128_conv");
-                    }
-                    rage128_lut_update(dev);
-                    dev->conv_base   = cbase;
-                    dev->conv_stride = stride;
-                    dev->conv_count  = ccount;
-                    dev->conv_lines  = lines;
-                    atomic_store(&dev->conv_done, 0);
-                    atomic_store(&dev->conv_stale, 0);
-                    atomic_store(&dev->conv_busy, 1);
-                    dev->conv_active = 1;
-                    thread_set_event(dev->conv_wake);
-                }
-            }
-        }
     } else
         dev->scanout_tiled = 0; /* VGA scanout is linear by definition */
 
@@ -2372,7 +2133,6 @@ rage128_recalctimings(svga_t *svga)
     dev->lut_dirty = 1; /* rebuild at every mode set: BIOS or driver
                            palette loads can arrive by paths that do not
                            go through the two palette write handlers */
-    atomic_store(&dev->conv_stale, 1);
 
     /* Display base: CRTC_OFFSET [24:0] in bytes, bits 2:0 always 0
        (RRG: CRTC_OFFSET, p. 3-70 / PDF 88); pitch: CRTC_PITCH [9:0] in
@@ -2386,9 +2146,6 @@ rage128_recalctimings(svga_t *svga)
        memaddr walk started from, and only the vsync seeding changes the
        two together. Changing it here would lose the bias of a flip taken
        at a horizontal blank that the scan wrapper has not yet applied. */
-    dev->scanout_snap_cur    = 0; /* stale snapshots do not survive a mode set */
-    dev->scanout_hazard      = 1; /* conservative until the next vsync check */
-    dev->scanout_idle_frames = 0;
 
     /* Pixel clock. */
     dot_hz = rage128_dot_clock_hz(dev);
@@ -2532,11 +2289,7 @@ rage128_recalctimings(svga_t *svga)
         }
     }
 
-    /* With the GPU backend svga.vram is twice the guest's size, and
-       present snapshots are scanned from the hidden upper half; a display
-       mask of the guest size would wrap those reads into guest memory. */
-    svga->vram_display_mask = dev->gpu ? (dev->vram_size * 2 - 1)
-                                       : dev->vram_mask;
+    svga->vram_display_mask = dev->vram_mask;
 }
 
 /* ------------------------------------------------------------------ */
@@ -3083,11 +2836,9 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
                        already submitted and a flush is enough; on the CPU
                        thread the drain first waits for the executor to go
                        idle, then flushes. */
-                    if (rage128_on_cce_thread) {
-                        if (dev->gpu)
-                            rage128_gpu_ftl_flip(dev);
+                    if (rage128_on_cce_thread)
                         rage128_raster_flush(dev);
-                    } else {
+                    else {
                         /* Timed for the flip= field of the pace log line. */
                         struct timespec t0, t1;
 
@@ -3096,27 +2847,6 @@ rage128_display_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t m
                         clock_gettime(CLOCK_MONOTONIC, &t1);
                         dev->flip_stall_ns += (uint64_t) (t1.tv_sec - t0.tv_sec) * 1000000000ull
                             + (uint64_t) (t1.tv_nsec - t0.tv_nsec);
-                    }
-                    if (dev->gpu) {
-                        /* The end of the frame is now submitted (the flush
-                           above on the CCE thread, the drain on the CPU
-                           thread), so queue the present-snapshot copy after
-                           it. Nothing waits for it; scanout uses it once its
-                           fence signals. The copy is a linear range, so a
-                           tiled frame gets none (and the vsync choice never
-                           takes one for it): tiled scanout reads the guest
-                           bytes through the tile transform. */
-                        rage128_gpu_flip_mark(dev);
-                        rage128_gpu_present(dev);
-                        if (!rage128_scanout_tiled_now(dev)) {
-                            rage128_gpu_present_copy(dev, merged & 0x01fffff8,
-                                                     rage128_scanout_bytes(svga));
-                            /* Wait out the new frame's GPU work here, on the
-                               CCE thread, so the first scanned lines do not. */
-                            if (rage128_on_cce_thread)
-                                rage128_gpu_present_fence(dev, merged & 0x01fffff8,
-                                                          rage128_scanout_bytes(svga));
-                        }
                     }
                     dev->crtc_offset_pending = 1;
                     /* With CRTC_OFFSET_FLIP_CNTL set the new base is taken at
@@ -3289,9 +3019,6 @@ rage128_display_reset(rage128_t *dev)
     dev->crtc_offset            = 0;
     dev->crtc_offset_latched    = 0;
     dev->scanout_seed_base      = 0;
-    dev->scanout_snap_cur       = 0;
-    dev->scanout_hazard         = 1;
-    dev->scanout_idle_frames    = 0;
     dev->scanout_tiled          = 0;
     dev->scanout_tile_pitch     = 0;
     dev->scanout_tile_line      = 0;
