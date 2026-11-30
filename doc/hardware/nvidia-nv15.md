@@ -235,6 +235,12 @@ Vulkan and logged no PGRAPH rejection. The overall score is N/A for
 this single synthetic test. A second run with the upload alignment
 fix completed both the 16 MB and 32 MB tests and saved a native
 project. Vulkan validation reported no errors in that run.
+After rebooting the host into NVIDIA 580.178.04, ForceWare 71.89
+completed all 20 selected tests on the texture-state restore build.
+It scored **4,037 3DMarks** on a 450 MHz Deschutes at 640×480×16
+with 16-bit textures, Z16, triple buffering and hardware T&L.
+The run used the system SDL3 Vulkan path on the RTX 3090, saved
+a native 3DMark project, and logged zero PGRAPH rejections.
 
 Microsoft dropped Win9x support in the December 2006 redistributable.
 The Windows 98 SE 9.0c fixture already contains the October 2006
@@ -244,6 +250,12 @@ October package completed successfully. SHA-256 values for
 `d3dx9_31.dll`, `nvdd32.dll`, and `nvdisp.drv` matched the
 original fixture. DxDiag reported all DirectDraw tests successful
 and rendered the Direct3D 7, 8, and 9 hardware cubes after the reinstall.
+The full ForceWare 71.84 run with these libraries completed all
+20 selected 3DMark2000 tests and scored **4,472 3DMarks** on the
+texture-state restore build. It used a 450 MHz Deschutes at
+640×480×16 with 16-bit textures, Z16, single buffering, hardware
+T&L and titles enabled. SDL3 Vulkan submitted draws on the same
+580.178.04 host and the run logged zero PGRAPH rejections.
 [Microsoft's Win9x support cutoff](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 · [Archived October 2006 redistributable](https://legacyupdate.net/download-center/download/7104/directx-end-user-runtimes-2)
 
@@ -547,6 +559,10 @@ A second probe attaches separate Z16 surfaces to the front and back
 buffers and alternates them as render targets after each flip. It
 also completes all 12 flips and clears and all 16 indexed draws
 across the double- and triple-buffer modes.
+A third probe lets DirectDraw rotate its own buffers after setting
+the render target once at device creation on the back buffer with
+Z16 attached. Its 12 flips, 12 clears and 16 indexed draws also
+return success across the two modes on the combiner-restore build.
 The stock DirectX 9.0c run completes all 20 tests despite two
 reported rejections. The separate DirectX 7.0 run omits the optional
 Pentium III plug-in and uses a 450 MHz Deschutes. It completes all
@@ -672,7 +688,7 @@ the intervening physical page to check that the second translation
 is used.
 
 The benchmark guests use an AOpen AX6BC. The captured Win98 Quake III
-runs and the 3DMark results use a 300 MHz Pentium II Klamath. The
+runs use a 300 MHz Pentium II Klamath. The
 XP hardware Quake III runs use a 450 MHz Pentium II Deschutes.
 The Vulkan 3DMark runs opened the host GeForce RTX 3090 device.
 CPU, guest driver and emulator build all affect the reported scores.
@@ -688,8 +704,7 @@ sequence, then repeat performance runs with tracing disabled.
 | Configuration | Remaining gap |
 | --- | --- |
 | Win98 SE, ForceWare 66.94 and 71.84, stock NFS III DX5 renderer | Menu artwork is missing. The NV15 probe returns the wrong destination pixel on 71.84 when the 8×8 RGB565 source comes from `SetSurfaceDesc`. A physical GeForce2 GTS comparison remains open. |
-| Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. The standalone D3D7 flip-chain probe succeeds. The single-buffer run reached High Polygon without a PGRAPH rejection after restoring the texture bundle, and some dynamic title text was blank. A fresh full run is needed to confirm all 20 tests with the latest state restore fixes. |
-| XP SP3, ForceWare 71.89, June 2010 graphics libraries | The individual 16 MB and 32 MB texture tests completed together after the alignment fix. A full 20-test score on this runtime remains open. The Pentium II fixture uses a separate graphics-library installation because the full package's XACT setup requires SSE. |
+| Win98 SE, ForceWare 71.84, 3DMark2000 | The stock benchmark exits before the first scene with double or triple buffering. Standalone D3D7 flip-chain probes succeed in both modes. The full single-buffer run scored 4,472 with zero logged PGRAPH rejections. The Fill Rate title omits the changing values on both Vulkan and OpenGL. |
 | XP SP3, inbox 5.6.7.3 | Quake III uses Microsoft's GDI Generic software OpenGL. The NVIDIA hardware OpenGL results use Detonator or ForceWare. |
 | XP RTM or SP1, DirectX 8.1 | This pairing still needs a matching guest image and run. |
 
