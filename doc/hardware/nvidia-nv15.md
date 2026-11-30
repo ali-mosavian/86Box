@@ -497,7 +497,7 @@ at BAR0+`40014Ch`. The subchannel cache still contained zero. The
 emulator now uses the active registers for methods on the selected
 subchannel and loads the cache when the method switches subchannels.
 The array probe checks a DMA bind through the restored active object
-with an empty subchannel cache. The Fill Rate retest remains open.
+with an empty subchannel cache.
 Both Win98 ForceWare 71.84 during Fill Rate and XP ForceWare 71.89
 during NFS III context restore write `2C16018Ch` to BAR0+`400764h`
 and the resolved vertex DMA instance to `400768h`. The driver clears
@@ -532,6 +532,11 @@ zero texel for the disabled stage, preserving unit 1 as the
 combiner's second input. The host combiner probe requires GPU
 submission and checks the pixel produced by the sum of both
 texture inputs in a tiled render target.
+The release build completed both isolated Fill Rate tests at
+640×480×16, Z16, with single buffering and hardware T&L on the
+450 MHz Deschutes. Vulkan draws were recorded and the method log
+contains no PGRAPH rejections. 3DMark2000 reports N/A for the
+overall score because only the Fill Rate tests were selected.
 [Envytools Celsius register measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_state.cc)
 · [Celsius DMA method measurements](https://github.com/envytools/envytools/blob/master/hwtest/pgraph_class_celsius.cc)
 · [Nouveau NV10 context restore](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nvkm/engine/gr/nv10.c#L779)
