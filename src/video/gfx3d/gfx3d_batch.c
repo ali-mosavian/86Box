@@ -284,7 +284,7 @@ void
 gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const gfx3d_vertex_t *v0,
                  const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
-    const int     uses_depth = st->depth_test || st->depth_write;
+    const int     uses_depth = st->depth_test || st->depth_write || st->stencil_test;
     const float   xmin       = fminf(v0->x, fminf(v1->x, v2->x));
     const float   xmax       = fmaxf(v0->x, fmaxf(v1->x, v2->x));
     const float   ymin       = fminf(v0->y, fminf(v1->y, v2->y));

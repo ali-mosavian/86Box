@@ -586,6 +586,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64_mov_rr(a, 0, X64_RSI, X64_RAX); /* the depth to write */
         if (st->depth_test) {
             x64_load(a, zbytes * 8, X64_RCX, x64_at_index(X64_RBX, X64_R15, 0, 0));
+            if (st->depth_shift)
+                x64_shr(a, 0, X64_RCX, (uint8_t) st->depth_shift);
             if (zmax != 0xffffffff)
                 x64_alu_ri(a, X64_AND, 0, X64_RCX, (int32_t) zmax);
             nskip += (size_t) x64jit_compare_fail(a, st->depth_func, &skips[nskip]);
@@ -652,8 +654,11 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         }
     }
 
-    if (st->depth_write)
-        x64jit_masked_store(a, zbytes, X64_R15, X64_RSI, zmax);
+    if (st->depth_write) {
+        if (st->depth_shift)
+            x64_shl(a, 0, X64_RSI, (uint8_t) st->depth_shift);
+        x64jit_masked_store(a, zbytes, X64_R15, X64_RSI, zmax << st->depth_shift);
+    }
 
     /* write_color */
     if (reads) {

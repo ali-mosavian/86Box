@@ -331,12 +331,36 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
     gfx3d_write_mem(mem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
 }
 
+static uint32_t
+stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
+{
+    switch (op) {
+        case GFX3D_STENCIL_ZERO:
+            return 0;
+        case GFX3D_STENCIL_REPLACE:
+            return ref;
+        case GFX3D_STENCIL_INCR_SAT:
+            return (s < 255) ? (s + 1) : 255;
+        case GFX3D_STENCIL_DECR_SAT:
+            return s ? (s - 1) : 0;
+        case GFX3D_STENCIL_INVERT:
+            return s ^ 0xff;
+        case GFX3D_STENCIL_INCR_WRAP:
+            return (s + 1) & 0xff;
+        case GFX3D_STENCIL_DECR_WRAP:
+            return (s - 1) & 0xff;
+        default:
+            return s;
+    }
+}
+
 void
 gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
     const unsigned int zbytes = (st->depth_bits == 16) ? 2 : 4;
     const uint32_t     zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    const unsigned int zshift = st->depth_shift;
     const int          xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int          xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
     gfx3d_combiner_t   combiner;
@@ -360,8 +384,19 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         uint32_t            texel_alpha = 0xff;
         gfx3d_inputs_t      in;
         unsigned int        stage;
+        uint32_t            cell    = 0;
+        int                 z_pass  = 1;
+        int                 s_pass  = 1;
+        uint32_t            stencil = 0;
 
-        if (st->depth_test && !gfx3d_compare(st->depth_func, z, gfx3d_read_mem(mem, zaddr, zbytes) & zmax))
+        if (st->depth_test || st->stencil_test)
+            cell = gfx3d_read_mem(mem, zaddr, zbytes);
+        if (st->depth_test)
+            z_pass = gfx3d_compare(st->depth_func, z, (cell >> zshift) & zmax);
+        if (st->stencil_test) {
+            stencil = (cell >> st->stencil_shift) & 0xff;
+            s_pass  = gfx3d_compare(st->stencil_func, st->stencil_ref & st->stencil_mask, stencil & st->stencil_mask);
+        } else if (!z_pass)
             continue;
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
@@ -382,8 +417,18 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
             color = gfx3d_fog_pixel(&combiner, &in, color);
         if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, color, texel_alpha, diffuse_a), st->alpha_ref))
             continue;
+        if (st->stencil_test) {
+            const gfx3d_stencil_op_t op = !s_pass ? st->stencil_fail : (z_pass ? st->stencil_pass : st->stencil_depth_fail);
+            uint32_t                 s  = stencil_op(op, stencil, st->stencil_ref);
+
+            s = (stencil & ~(uint32_t) st->stencil_write_mask) | (s & st->stencil_write_mask);
+            if (s != stencil)
+                gfx3d_write_mem(mem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
+            if (!s_pass || !z_pass)
+                continue;
+        }
         if (st->depth_write)
-            gfx3d_write_mem(mem, zaddr, zbytes, z, zmax);
+            gfx3d_write_mem(mem, zaddr, zbytes, z << zshift, zmax << zshift);
         write_color(mem, st, x, y, color);
     }
 }
