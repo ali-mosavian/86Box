@@ -568,8 +568,9 @@ next_random(uint32_t *seed)
 }
 
 /* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
-   untextured states and triangles, with colours and depths out of range, NaN, partial write masks and rows that
-   leave video memory. */
+   untextured states and triangles, with colours and depths out of range, NaN, partial write masks, rows that leave
+   video memory and depth in the colour's bytes, through specular, alpha test, every blend factor, every destination
+   alpha, dither and rounding. */
 static void
 test_jit_host_matches_interpreter(void)
 {
@@ -612,17 +613,31 @@ test_jit_host_matches_interpreter(void)
         st.depth_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
         st.depth_bits          = (next_random(&seed) % 3 == 0) ? 16 : ((next_random(&seed) & 1) ? 24 : 32);
         st.depth_buffer.pitch  = 64 * 4;
-        st.depth_buffer.offset = sizeof(jvram) / 2;
+        st.depth_buffer.offset = (next_random(&seed) % 16 == 0) ? st.color_buffer.offset : (sizeof(jvram) / 2);
+        st.specular            = next_random(&seed) & 1;
+        st.alpha_test          = next_random(&seed) & 1;
+        st.alpha_func          = (gfx3d_compare_t) (next_random(&seed) % 8);
+        st.alpha_ref           = (uint8_t) next_random(&seed);
+        st.alpha_test_input    = (gfx3d_alpha_input_t) (next_random(&seed) % 3);
+        st.blend               = next_random(&seed) & 1;
+        st.blend_src           = (gfx3d_blend_t) (next_random(&seed) % 11);
+        st.blend_dst           = (gfx3d_blend_t) (next_random(&seed) % 11);
+        st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
+        st.dither              = (next_random(&seed) % 3) == 0;
+        st.round               = next_random(&seed) & 1;
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
             const float y = (float) (next_random(&seed) % 80) - 8.0f;
 
-            v[k]        = vertex(x, y, 0, 0);
-            v[k].attr.z = (next_random(&seed) % 16 == 0) ? NAN : ((float) (next_random(&seed) % 1200) / 1000.0f - 0.1f);
-            v[k].attr.r = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.g = (float) (next_random(&seed) % 320) - 30.0f;
-            v[k].attr.b = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
-            v[k].attr.a = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k]         = vertex(x, y, 0, 0);
+            v[k].attr.z  = (next_random(&seed) % 16 == 0) ? NAN : ((float) (next_random(&seed) % 1200) / 1000.0f - 0.1f);
+            v[k].attr.r  = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.g  = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.b  = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
+            v[k].attr.a  = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.sr = (float) (next_random(&seed) % 320) - 30.0f;
+            v[k].attr.sg = (next_random(&seed) % 32 == 0) ? NAN : ((float) (next_random(&seed) % 320) - 30.0f);
+            v[k].attr.sb = (float) (next_random(&seed) % 320) - 30.0f;
         }
         memcpy(jvram, start, sizeof(jvram));
         gfx3d_draw_triangle(&jmem, &st, &v[0], &v[1], &v[2], 0.5f);
@@ -637,8 +652,12 @@ test_jit_host_matches_interpreter(void)
         memcpy(jvram, start, sizeof(jvram));
         gfx3d_draw_triangle_rows(&jmem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
         if (memcmp(jvram, expected, sizeof(jvram))) {
-            fprintf(stderr, "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u\n", iter,
-                    st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits);
+            fprintf(stderr,
+                    "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u specular %d "
+                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d\n",
+                    iter, st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits,
+                    st.specular, st.alpha_test, st.alpha_func, st.alpha_test_input, st.blend, st.blend_src,
+                    st.blend_dst, st.dest_alpha, st.dither, st.round);
             failures++;
             break;
         }
