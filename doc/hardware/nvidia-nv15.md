@@ -179,7 +179,7 @@ exercise three API interfaces through that installed runtime.
 | Guest and driver | Installed DirectX | Evidence in this pass |
 | --- | --- | --- |
 | Windows 98 SE, Detonator 45.23 (`4.14.10.4523`) | 9.0c | Startup and DirectDraw traces, Direct3D 8 mode-return trace, Direct3D 7/8/9 cubes, the Quake III `four` timedemo, NFS III Hometown gameplay, and **2,762 3DMarks** in 3DMark2000 1.1. The benchmark used 1024×768×16, 16-bit textures and depth, triple buffering, and Direct3D hardware T&L. It completed all 20 selected benchmark tests. |
-| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. A logged normal boot loaded `NVMINI`, `NVCORE` and `NVDISP.DRV` and reached the desktop. DxDiag reports `4.14.10.7184` with all three acceleration flags enabled and reports success for DirectDraw and hardware Direct3D 7, 8 and 9. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. |
+| Windows 98 SE, ForceWare 71.84 | 9.0c | NVIDIA lists GeForce2 GTS support. The package’s `NVAGP.INF` maps `DEV_0150` to its `NV10` install section. A logged normal boot loaded `NVMINI`, `NVCORE` and `NVDISP.DRV` and reached the desktop. DxDiag reports `4.14.10.7184` with all three acceleration flags enabled and reports success for DirectDraw and hardware Direct3D 7, 8 and 9. Quake III completed the `four` timedemo at 63.4 FPS. Its gameplay trace records indexed submission. Stock 3DMark2000 completed all 20 selected tests at 1024×768×16 with hardware T&L and single buffering, scoring **2,656 3DMarks**. |
 | Windows 98 SE, ForceWare 71.84 | DirectX 7.0 (`4.07.00.0716`) | On a copy of the DX7.0 fixture, the first reboot after the stock installer stopped after NVMINI and NVCORE initialized. Booting Safe Mode once and then choosing the logged normal boot reached the 800×600×16 desktop. DxDiag reports `4.14.10.7184`, enabled DirectDraw, Direct3D and AGP, and successful DirectDraw, software Direct3D, and hardware Direct3D tests. The NFS III DX5 menu and 3DMark2000 startup failures also reproduce with this runtime. |
 | Windows 98 SE, ForceWare 71.84 | DirectX 8.1 (`4.08.01.0881`) | A Safe Mode boot followed by a logged normal boot reached 800×600×16. DxDiag reports `4.14.10.7184` and enabled DirectDraw, Direct3D, and AGP acceleration. The DirectDraw and hardware Direct3D 7 and 8 tests passed. |
 | Windows 98 SE, Detonator 45.23 | DirectX 7.0 (`4.07.00.0716`) | DxDiag confirms the installed runtime after a driver install on a clone of the pre-driver Rage 128 image. DirectDraw reports all tests successful. Both the software and hardware Direct3D cubes rendered and DxDiag reported all Direct3D tests successful. NFS III's DX5 renderer reached Hometown and reacted to throttle with a textured Corvette, terrain, HUD and rear-view mirror. |
@@ -461,14 +461,18 @@ with software T&L reproduces the exit on the stock fixture. Single
 buffering with hardware T&L loads the Helicopter test with the stock
 benchmark and with the Pentium III plug-in omitted. The stock run at
 1024×768×16 renders the helicopter, textured landscape, and HUD.
-The two full single-buffer runs report a class `96h` method
+Both 20-test single-buffer runs report a class `96h` method
 `0E00h` rejection with data `00010000h` later in the benchmark.
 The same method and index pair complete in a standalone Direct3D 7
 hardware T&L probe. The probe creates and optimizes a vertex buffer,
 issues `DrawIndexedPrimitiveVB`, and calls `Flip`. Both default
 video-memory and explicit system-memory buffers return success in
 the 1024×768×16 triple-buffer and 640×480×16 double-buffer cases.
-The benchmark-specific difference remains under investigation.
+The stock DirectX 9.0c run completes all 20 tests despite two
+reported rejections. A separate Adventure-only run completes all
+three selected Adventure tests without reproducing the rejection.
+The benchmark-specific state that triggers the rejection remains
+under investigation.
 A physical i440BX/RIVA TNT2 system running Win98 SE
 also reports a 3DMark2000 failure with ForceWare 71.84. Comparison
 against a physical GeForce2 GTS with these settings remains open.
