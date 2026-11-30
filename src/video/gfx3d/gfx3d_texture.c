@@ -21,25 +21,6 @@ typedef struct tap_t {
     int      keyed;
 } tap_t;
 
-static inline unsigned int
-level_log2(unsigned int log2_size, unsigned int level)
-{
-    return (log2_size > level) ? (log2_size - level) : 0;
-}
-
-/* Texels across a level that wrapping keeps to: the level's size, or for clamping the extent it holds. */
-static unsigned int
-wrap_size(unsigned int log2_size, uint32_t clamp_size, unsigned int level, gfx3d_wrap_t mode)
-{
-    const unsigned int size = 1u << level_log2(log2_size, level);
-    uint32_t           extent;
-
-    if ((mode != GFX3D_WRAP_CLAMP) || !clamp_size)
-        return size;
-    extent = clamp_size >> level;
-    return (extent == 0) ? 1 : ((extent < size) ? extent : size);
-}
-
 static int
 wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 {
@@ -60,10 +41,7 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 static uint32_t
 texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
-    const uint32_t width = 1u << level_log2(tex->log2_width, level);
-    const uint32_t pitch = tex->level_pitch[level] ? tex->level_pitch[level] : width;
-
-    return (uint32_t) v * pitch + (uint32_t) u;
+    return (uint32_t) v * gfx3d_level_pitch(tex, level) + (uint32_t) u;
 }
 
 /* Address of a whole-byte texel of bpp bytes. */
@@ -73,7 +51,7 @@ texel_address(const gfx3d_texture_t *tex, unsigned int level, int u, int v, unsi
     if (!tex->layout)
         return tex->level_offset[level] + texel_index(tex, level, u, v) * bpp;
     return tex->level_offset[level]
-        + tex->layout((uint32_t) u, (uint32_t) v, level_log2(tex->log2_width, level), level_log2(tex->log2_height, level), bpp);
+        + tex->layout((uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level), gfx3d_level_log2(tex->log2_height, level), bpp);
 }
 
 /* Raw texel in the texture's own format; coordinates already wrapped. */
@@ -167,22 +145,30 @@ expanded_bits(gfx3d_format_t format)
     }
 }
 
+uint32_t
+gfx3d_texel_mask(const gfx3d_texture_t *tex)
+{
+    return tex->zero_extend ? expanded_bits(tex->format) : 0xffffffff;
+}
+
+uint32_t
+gfx3d_decode_texel(const gfx3d_texture_t *tex, uint32_t raw)
+{
+    uint32_t uv;
+
+    if (tex->format != GFX3D_FMT_AYUV8888)
+        return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
+    uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
+    return yuv_to_argb(raw >> 24, (int) ((raw >> 16) & 0xff), (int) (uv >> 8), (int) (uv & 0xff));
+}
+
 static uint32_t
 texel_argb(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int u_next, int v,
            uint32_t raw)
 {
-    uint32_t uv;
-
-    switch (tex->format) {
-        case GFX3D_FMT_YUYV:
-        case GFX3D_FMT_UYVY:
-            return texel_422(mem, tex, level, u, u_next, v);
-        case GFX3D_FMT_AYUV8888:
-            uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
-            return yuv_to_argb(raw >> 24, (int) ((raw >> 16) & 0xff), (int) (uv >> 8), (int) (uv & 0xff));
-        default:
-            return gfx3d_unpack_color(tex->format, raw, tex->palette) & (tex->zero_extend ? expanded_bits(tex->format) : 0xffffffff);
-    }
+    if ((tex->format == GFX3D_FMT_YUYV) || (tex->format == GFX3D_FMT_UYVY))
+        return texel_422(mem, tex, level, u, u_next, v);
+    return gfx3d_decode_texel(tex, raw);
 }
 
 static inline uint32_t
@@ -222,8 +208,8 @@ weigh_argb(const uint32_t texel[4], uint32_t fx, uint32_t fy, unsigned int bits)
 static tap_t
 fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
-    const unsigned int w     = wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s);
-    const unsigned int h     = wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
+    const unsigned int w     = gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s);
+    const unsigned int h     = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
     const int          x     = wrap_coord(u, w, tex->wrap_s);
     const int          y     = wrap_coord(v, h, tex->wrap_t);
     const uint32_t     raw   = fetch_raw(mem, tex, level, x, y);
@@ -236,18 +222,15 @@ fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
     return tap;
 }
 
-/* Texel coordinates are held within +-2^30, beyond every level's size. */
-#define TEXEL_LIMIT (1 << 30)
-
-/* floor(c) as a texel coordinate: NaN is texel 0, and a far one is held at TEXEL_LIMIT. */
+/* floor(c) as a texel coordinate: NaN is texel 0, and a far one is held at GFX3D_TEXEL_LIMIT. */
 static int
 texel_floor(float c)
 {
-    if (c >= (float) TEXEL_LIMIT)
-        return TEXEL_LIMIT;
-    if (c > -(float) TEXEL_LIMIT)
+    if (c >= (float) GFX3D_TEXEL_LIMIT)
+        return GFX3D_TEXEL_LIMIT;
+    if (c > -(float) GFX3D_TEXEL_LIMIT)
         return (int) floorf(c);
-    return (c < 0.0f) ? -TEXEL_LIMIT : 0;
+    return (c < 0.0f) ? -GFX3D_TEXEL_LIMIT : 0;
 }
 
 /* The fraction of a texel c lies beyond texel u, in units of 1 / one; 0 where texel_floor held it. */
@@ -263,8 +246,8 @@ static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = s * (float) (1u << level_log2(tex->log2_width, level));
-    const float fv = t * (float) (1u << level_log2(tex->log2_height, level));
+    const float fu = s * (float) (1u << gfx3d_level_log2(tex->log2_width, level));
+    const float fv = t * (float) (1u << gfx3d_level_log2(tex->log2_height, level));
     float       uu;
     float       vv;
     int         u0;
