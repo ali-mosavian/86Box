@@ -1,10 +1,9 @@
 # The ATI Rage 128 tests compile the device sources themselves, with host
 # stubs for the 86Box services the device calls, so none of them links
-# against the emulator. Every target here builds with -ffp-contract=off:
-# the interpreter and the JIT round each float operation on its own, and a
-# reference that fuses a multiply with an add disagrees with both. The JIT
-# harness runs the emitted code through GNU inline assembly, so the set
-# needs a GCC or Clang front end.
+# against the emulator. Every target here builds with -ffp-contract=off,
+# as the triangle pipeline does, so a result does not depend on whether
+# the compiler fuses a multiply with an add. The harnesses use GNU C
+# extensions, so the set needs a GCC or Clang front end.
 if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     message(STATUS "Rage 128 tests: need GCC or Clang, skipped")
     return()
@@ -37,9 +36,7 @@ set(R128_DEVICE_SOURCES
     ${R128_SRC}/video/rage128/vid_ati_rage128_cap.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_raster.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_mem.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_jit.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_synctel.c
-    ${R128_SRC}/video/rage128/vid_ati_rage128_census.c
     ${R128_SRC}/video/rage128/vid_ati_rage128_gfx3d.c
     ${R128_SRC}/device/i2c.c
     ${R128_SRC}/device/i2c_gpio.c
@@ -114,25 +111,3 @@ if(Python3_Interpreter_FOUND)
 else()
     message(STATUS "Rage 128 tests: Python 3 not found, Rage128.ReplaySynth skipped")
 endif()
-
-# JIT host harness: the span emitters' output against the C reference.
-# The full fuzz gate runs about 20 minutes on one core of an arm64 Mac and
-# about 35 on an x86-64 workstation.
-add_executable(rage128_jit_host_test jit-harness/jit_host_test.c)
-set_target_properties(rage128_jit_host_test PROPERTIES OUTPUT_NAME jit_host_test)
-target_include_directories(rage128_jit_host_test PRIVATE ${R128_SRC}/include)
-target_compile_definitions(rage128_jit_host_test PRIVATE ENABLE_RAGE128_LOG=1)
-target_compile_options(rage128_jit_host_test PRIVATE -O2 -ffp-contract=off)
-target_link_libraries(rage128_jit_host_test PRIVATE Threads::Threads)
-if(NOT WIN32 AND NOT APPLE)
-    target_link_libraries(rage128_jit_host_test PRIVATE m)
-endif()
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/jit)
-# jit_host_test runs its 3.3 million rows in one process against the
-# interpreter reference, so the row is long on every host: about 1255 s
-# on an arm64 Mac and up to 2160 s on a 14-core Windows workstation with
-# other tests running beside it. The timeout leaves a slower or busier
-# machine room to finish rather than report a kill with no result.
-add_test(NAME Rage128.JitHost COMMAND rage128_jit_host_test
-         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/jit)
-set_tests_properties(Rage128.JitHost PROPERTIES TIMEOUT 7200)

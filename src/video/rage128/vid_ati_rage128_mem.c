@@ -20,17 +20,16 @@
  *          driver set up the bus.
  *
  *          The engine code indexes a surface as one flat, linear byte
- *          array, and the 3D raster workers run on threads that may not
- *          call the bus helpers. So for a surface in system memory, and
+ *          array, and the 3D lane draws on threads that may not call the
+ *          bus helpers. So for a surface in system memory, and
  *          for any tiled 2D window, this file copies the bytes into a host
  *          buffer (an arena) on the submit thread and copies the changed
  *          bytes back later:
  *
  *          - r128_span_stage_acquire, r128_span_stage_acquire_tiled and
  *            r128_span_stage_writeback hold an AGP-resident 3D color or
- *            depth buffer for a whole batch of draws. The raster workers
- *            read and write the arena, and the batch barrier writes it
- *            back.
+ *            depth buffer for a whole batch of draws. The lane reads and
+ *            writes the arena, and the batch barrier writes it back.
  *          - r128_surf_map, r128_surf_map_tiled, r128_surf_commit and
  *            r128_surf_release give one 2D operation a window over its
  *            source or destination. A linear window wholly in local

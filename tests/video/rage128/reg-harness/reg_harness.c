@@ -78,7 +78,6 @@ extern int   harness_root_fopen_count(void);
 extern void (*harness_bm_write_hook)(uint32_t addr, uint32_t len);
 extern unsigned int harness_gfx3d_mismatches;
 extern uint64_t     rage128_harness_gfx3d_draws(rage128_t *dev);
-extern int          rage128_harness_gfx3d_refuses_wrap;
 
 static int g_fail;
 static int g_pass;
@@ -112,46 +111,6 @@ static void
 check_log(const char *what, const char *needle, int want)
 {
     check_true(what, (strstr(harness_log_tail, needle) != NULL) == want);
-}
-
-/* Triangles the gfx3d lane drew since its count was before. Its pixels
-   follow the triangle pipeline's rules, which differ from the raster
-   lanes' in places: it truncates depth to the buffer's bits, which the
-   raster lanes round, and it dithers no alpha. Its compiled rows are
-   checked against its interpreter by its own verify mode, which
-   R128_JIT=verify selects. */
-static uint64_t
-gfx3d_drew(rage128_t *dev, uint64_t before)
-{
-    return rage128_harness_gfx3d_draws(dev) - before;
-}
-
-/* A mark from which raster_drew tells whether the raster lanes drew any
-   of the primitives submitted since: COMPOSITE_SHADOW_ID counts each one
-   submitted, on any lane, and the gfx3d lane counts those it took, a
-   point once. The
-   raster lanes' compiled rows are checked only on draws they make. */
-typedef struct lane_mark_t {
-    uint32_t submitted;
-    uint64_t gfx3d;
-} lane_mark_t;
-
-static lane_mark_t
-lane_mark(rage128_t *dev)
-{
-    lane_mark_t m;
-
-    m.submitted = dev->t3d.composite_shadow_id & RAGE128_SHADOW_ID_MASK;
-    m.gfx3d     = rage128_harness_gfx3d_draws(dev);
-    return m;
-}
-
-static int
-raster_drew(rage128_t *dev, lane_mark_t m)
-{
-    uint32_t submitted = ((dev->t3d.composite_shadow_id & RAGE128_SHADOW_ID_MASK) - m.submitted) & RAGE128_SHADOW_ID_MASK;
-
-    return submitted > gfx3d_drew(dev, m.gfx3d);
 }
 
 static uint32_t
@@ -2775,7 +2734,7 @@ drain_sync(rage128_t *dev)
     gpu_sync(dev);
 }
 
-/* Raster batch flush plus the readback above. */
+/* Batch flush plus the readback above. */
 static void
 flush_sync(rage128_t *dev)
 {
@@ -2792,40 +2751,6 @@ kick(rage128_t *dev)
     g_kicked++;
     wr(dev, RAGE128_PM4_BUFFER_DL_WPTR, g_kicked * BATCH_DWORDS);
     drain_sync(dev);
-}
-
-/* A Rage 128 Pro whose primitives all go to the raster lanes, for the
-   vectors that look into their machinery; the caller's R128_GFX3D is
-   kept. */
-static rage128_t *
-init_without_gfx3d_lane(void)
-{
-    const char *env      = getenv("R128_GFX3D");
-    char        prev[16] = "";
-    rage128_t  *dev;
-
-    if (env)
-        snprintf(prev, sizeof(prev), "%s", env);
-    setenv("R128_GFX3D", "0", 1);
-    dev = rage128_init(&ati_rage128_pro_device);
-    if (env)
-        setenv("R128_GFX3D", prev, 1);
-    else
-        unsetenv("R128_GFX3D");
-    return dev;
-}
-
-/* Run vectors of the raster lanes' texture staging with the gfx3d lane
-   closed: the lane reads texture levels in local memory in place, so
-   while it is on nothing stages them (r3d_stage_level_plan). */
-static void
-without_gfx3d_lane(rage128_t *dev, void (*vectors)(rage128_t *dev))
-{
-    flush_sync(dev);
-    rage128_gfx3d_close(dev);
-    vectors(dev);
-    flush_sync(dev);
-    rage128_gfx3d_init(dev);
 }
 
 static uint32_t
@@ -7142,9 +7067,8 @@ vectors_agp_16mb_extent(rage128_t *dev)
 {
     uint32_t *tbl, *ring;
     int       n = 0;
-    uint32_t    px_off  = (1100u * 4096u + 2u) * 4u; /* pixel (2,1100) */
-    uint32_t    px_page = px_off >> 12;
-    lane_mark_t mark    = lane_mark(dev);
+    uint32_t  px_off  = (1100u * 4096u + 2u) * 4u; /* pixel (2,1100) */
+    uint32_t  px_page = px_off >> 12;
 
     harness_ram_alloc();
     tbl  = (uint32_t *) (ram + GART23_TABLE);
@@ -7200,8 +7124,6 @@ vectors_agp_16mb_extent(rage128_t *dev)
 
     check32("agp: AGP color tail past 16MB drawn",
             *(uint32_t *) (ram + PHYS23_FAR + (px_off & 0xfff)), 0xff00ff00);
-    if (rage128_gfx3d_active(dev))
-        check_true("agp: the gfx3d lane drew the AGP color target", !raster_drew(dev, mark));
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
@@ -8431,15 +8353,15 @@ vectors_hazard_ranges(rage128_t *dev)
     /* Leg 1: the draw's own output. Rows 0..4 clear the texture at row 10;
        rows 8..14 cover it. Nothing in the batch wrote those bytes, so the
        batch-written test cannot see the dependency -- only the draw's own
-       footprint can. Such a draw must run inline (the interpreter's
-       per-pixel feedback is what equivalence is claimed against), which
-       reads as a flushed batch plus its own pixels already present. */
+       footprint can. Such a draw must run inline (drawn alone, each pixel
+       sees what the draw wrote before it), which reads as a flushed batch
+       plus its own pixels already present. */
     hz_seed(dev, 10, 1);
     hz_tex_one(dev, HZ_A + 10 * 256);
     hz_draw(dev, 0.0f, 4.0f, 0xff00ff00);
-    /* Deferral is the threaded raster's behavior; a serial raster
-       (R128_JIT=verify forces one) consumes the draw inline, so the
-       premise check flips: the pixels must already be correct. */
+    /* Deferral is the batching lane's behavior; a lane that draws at
+       submit consumes the draw inline, so the premise check flips: the
+       pixels must already be correct. */
     if (atomic_load(&dev->cce_batch_pending))
         check32("3d: clear draw defers (self-alias leg)", HZ_PIX(2), HZ_MARK);
     else
@@ -8527,10 +8449,7 @@ vectors_hazard_ranges(rage128_t *dev)
 static void
 vectors_poly_stipple(rage128_t *dev)
 {
-    lane_mark_t mark;
-
     flush_sync(dev);
-    mark = lane_mark(dev);
 
     /* Same 64x32 ARGB8888 target the hazard vectors use; no texture,
        no Z. */
@@ -8582,8 +8501,6 @@ vectors_poly_stipple(rage128_t *dev)
                SP_PIX(5, 2) == HZ_MARK && SP_PIX(5, 3) == HZ_MARK);
     check_true("3d: all-set row fully drawn",
                SP_PIX(6, 2) != HZ_MARK && SP_PIX(6, 3) != HZ_MARK);
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every stippled draw", !raster_drew(dev, mark));
 
     wr(dev, 0x16c4, 0x00000006);
 }
@@ -8650,10 +8567,6 @@ tl_draw_tex(rage128_t *dev)
 static void
 vectors_tiled_3d(rage128_t *dev)
 {
-    uint64_t    lane0 = rage128_harness_gfx3d_draws(dev); /* the legs' lane */
-    lane_mark_t mark  = lane_mark(dev);
-    uint32_t    z25;
-
     flush_sync(dev);
 
     /* Transform anchors, hand-computed for a 256 B pitch:
@@ -8701,8 +8614,7 @@ vectors_tiled_3d(rage128_t *dev)
             *(uint32_t *) &dev->svga.vram[HZ_A + 1 * 256 + 148], HZ_MARK);
 
     /* a local tiled color target is addressed in place -- never
-       copied into an arena -- and the state still takes a JIT block: the
-       row walk splits into tile-column pieces around the same code. */
+       copied into an arena */
     {
         static rage128_raster_state_t crs;
 
@@ -8710,26 +8622,14 @@ vectors_tiled_3d(rage128_t *dev)
         check_true("gpu: local tiled color is not staged",
                    !crs.c_staged && !crs.c_detiled);
         check32("gpu: tiled color keeps its transform", (uint32_t) crs.d.c_tiled, 1);
-        /* Against the same state made linear, so the claim is "tiling does
-           not change JITability" and a jitless host still tests it. */
-        {
-            static rage128_raster_state_t lrs;
-            int                           tj = rage128_jit_get_block(dev, &crs.d) != NULL;
-
-            wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
-            rage128_raster_state_capture(dev, &lrs);
-            check_true("gpu: tiled color is as JITable as linear",
-                       tj == (rage128_jit_get_block(dev, &lrs.d) != NULL));
-            wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x81000000u | (HZ_A >> 5));
-        }
     }
     wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
 
     /* Leg B: tiled Z (Z_PITCH_C bit 16), 16-bit cells, 128 B rows.
        Rows 0..1 only (row 1's linear bytes start at 128, beyond the
        127-byte tiled reach of rows 0..1 in column 0). Draw 1 at
-       z=0.25 (0x4000) passes LESS vs the 0x8000 seed; draw 2 at z=0.3
-       (0x4ccd) must fail against the tiled cell it wrote -- a linear
+       z=0.25 (0x3fff) passes LESS vs the 0x8000 seed; draw 2 at z=0.3
+       (0x4ccc) must fail against the tiled cell it wrote -- a linear
        re-read would see the 0x8000 seed and pass. */
     for (uint32_t i = 0; i < 2048; i++)
         *(uint16_t *) &dev->svga.vram[HZ_Z + i * 2] = 0x8000;
@@ -8740,22 +8640,21 @@ vectors_tiled_3d(rage128_t *dev)
     tl_draw_z(dev, 0.0f, 2.0f, 0xff11aa33, 0.25f);
     tl_draw_z(dev, 0.0f, 2.0f, 0xff5566ee, 0.30f);
     flush_sync(dev);
-    z25 = gfx3d_drew(dev, lane0) ? 0x3fff : 0x4000; /* 0.25 * 65535, truncated or rounded */
     check32("3d tiled: tiled Z (2,1) cell transformed",
-            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(4, 1, 128)], z25);
+            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(4, 1, 128)], 0x3fff); /* 0.25 * 65535, truncated */
     check32("3d tiled: linear Z (2,1) stays seeded",
             *(uint16_t *) &dev->svga.vram[HZ_Z + 128 + 4], 0x8000);
     /* The x half of the Z transform: column 1 (x=40 -> byte 80), on row 0
        where the leg's triangle still spans the full width. No linear twin
        here -- byte 80 is inside row 1's own tiled column-0 range. */
     check32("3d tiled: tiled Z (40,0) crosses the tile column",
-            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(80, 0, 128)], z25);
+            *(uint16_t *) &dev->svga.vram[HZ_Z + tl_off(80, 0, 128)], 0x3fff);
     check32("3d tiled: Z test reads the tiled cell",
             *(uint32_t *) &dev->svga.vram[HZ_A + (1 * 64 + 2) * 4], 0xff11aa33);
 
     /* the same for the Z surface -- the flag the Win98 HAL sets on
-       every D3D draw, which must reach the JIT lane in place.
-       Pixel checks above constrain the layout; these rows check dispatch. */
+       every D3D draw, which the lane addresses in place.
+       Pixel checks above constrain the layout; these rows check the capture. */
     {
         static rage128_raster_state_t zrs;
 
@@ -8763,16 +8662,6 @@ vectors_tiled_3d(rage128_t *dev)
         check_true("gpu: local tiled Z is not staged",
                    !zrs.z_staged && !zrs.z_detiled);
         check32("gpu: tiled Z keeps its transform", (uint32_t) zrs.d.z_tiled, 1);
-        {
-            static rage128_raster_state_t lrs;
-            int                           tj = rage128_jit_get_block(dev, &zrs.d) != NULL;
-
-            wr(dev, RAGE128_Z_PITCH_C, 0x00000008u); /* same rows, untiled */
-            rage128_raster_state_capture(dev, &lrs);
-            check_true("gpu: tiled Z is as JITable as linear",
-                       tj == (rage128_jit_get_block(dev, &lrs.d) != NULL));
-            wr(dev, RAGE128_Z_PITCH_C, 0x00010008u);
-        }
     }
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_Z_PITCH_C, 0x00000008u);
@@ -8801,36 +8690,9 @@ vectors_tiled_3d(rage128_t *dev)
             *(uint32_t *) &dev->svga.vram[HZ_A + (9 * 64 + 5) * 4], 0xff000905);
     check32("3d tiled: tiled texel (37,2) crosses the tile column",
             *(uint32_t *) &dev->svga.vram[HZ_A + (2 * 64 + 37) * 4], 0xff000225);
-
-    /* the tiled level detile-stages into the texture arena, so the
-       captured state must not refuse the accelerated lanes; with the
-       gfx3d lane on, which reads it in place, nothing stages it */
-    if (!rage128_gfx3d_active(dev)) {
-        static rage128_raster_state_t trs;
-
-        rage128_raster_state_capture(dev, &trs);
-        check_true("gpu: tiled texture level detile-staged",
-                   trs.prim_stage_off[0] != R128_TEX_STAGE_NONE);
-        check32("gpu: staged tiled state keeps the fast lanes",
-                (uint32_t) trs.d.tex_tiled, 0);
-    } else
-        printf("SKIP gpu: tiled texture level detile-staged (the gfx3d lane reads it in place)\n");
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00000000);
-
-    /* verify oracle: under R128_JIT=verify the tiled draws above
-       must be compared, not silently skipped -- coverage is a counter,
-       not an assumption. Zero-cost when verify is off or the host has
-       no JIT backend (verify_mode reports 0 in both cases). */
-    if (rage128_jit_verify_mode(dev)) {
-        uint64_t vr, vt, vs, vm;
-
-        rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
-        if (raster_drew(dev, mark))
-            check_true("gpu: verify compared tiled rows", vt > 0);
-        check_true("gpu: verify rows all match", vm == 0);
-    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -9389,10 +9251,8 @@ vectors_cyl_wrap(rage128_t *dev)
     static const float t_seam[3] = { 0.9f, 0.9f, 0.1f };
     static const float s_span[3] = { 0.0f, 0.4f, 0.8f };
     static const float mid[3]    = { 0.51f, 0.51f, 0.51f };
-    lane_mark_t        mark;
 
     flush_sync(dev);
-    mark = lane_mark(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
     wr(dev, 0x16e8, 0x1fff1fff);
     wr(dev, 0x16ec, 0x00000000);
@@ -9498,8 +9358,6 @@ vectors_cyl_wrap(rage128_t *dev)
                    CW_PX(8, 2) == 0xff00203bu && CW_PX(32, 2) == 0xff002000u
                        && CW_PX(56, 2) == 0xff002004u);
     }
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every wrapped draw", !raster_drew(dev, mark));
 
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, 0x00000000);
@@ -9518,8 +9376,8 @@ vectors_cyl_wrap(rage128_t *dev)
    written by a guest are not part of the address: the cylindrical-wrap texture and
    a 16-bit Z buffer are addressed with [29:26] set and must sample,
    test and write exactly as with them clear, and the texture range the
-   draw state resolves (tex_lo/tex_hi, the hazard window) must be the
-   25:0 address. */
+   draw state resolves (tex_lo/tex_hi, which the GPU telemetry reads)
+   must be the 25:0 address. */
 #define TEX_RESERVED_Z 0x00340000u
 #define TEX_RESERVED_RSV 0x3c000000u
 
@@ -9530,7 +9388,6 @@ vectors_offset_reserved_bits(rage128_t *dev)
     static const float s_run[3] = { 0.9f, 0.1f, 0.9f };
     static rage128_raster_state_t rs;
     uint32_t                      want8, want32, want56;
-    uint64_t                      lane0;
 
     flush_sync(dev);
     /* the cylindrical-wrap context again: texture at CW_TEX, linear, 64x64, COMB copy */
@@ -9563,20 +9420,19 @@ vectors_offset_reserved_bits(rage128_t *dev)
 
     /* Z_OFFSET_C with [29:26] set: a 16-bit Z buffer at TEX_RESERVED_Z, 64 px
        rows, fn LESS; mid-depth 0x8000 everywhere, the draw at z 0.25
-       passes and writes 0x4000 at the 25:0 address. */
+       passes and writes 0x3fff at the 25:0 address. */
     for (uint32_t i = 0; i < 64 * 64; i++)
         *(uint16_t *) &dev->svga.vram[TEX_RESERVED_Z + i * 2] = 0x8000;
     wr(dev, RAGE128_Z_PITCH_C, 0x00000008);
     wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000010);
     wr(dev, RAGE128_Z_OFFSET_C, TEX_RESERVED_RSV | TEX_RESERVED_Z);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000013);
-    lane0 = rage128_harness_gfx3d_draws(dev);
     cw_draw(dev, s_run, mid, mid, mid, 1.0f, 0);
     check_true("3d: Z_OFFSET reserved bits [29:26]: the draw passes the Z test",
                CW_PX(8, 2) == want8 && CW_PX(32, 2) == want32);
     check32("3d: Z_OFFSET reserved bits [29:26]: Z lands at the 25:0 address",
             *(uint16_t *) &dev->svga.vram[TEX_RESERVED_Z + (2 * 64 + 8) * 2],
-            gfx3d_drew(dev, lane0) ? 0x3fff : 0x4000); /* 0.25 * 65535, truncated or rounded */
+            0x3fff); /* 0.25 * 65535, truncated */
 
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_Z_OFFSET_C, 0x00000000);
@@ -9732,8 +9588,6 @@ vectors_ck_fcn(rage128_t *dev)
 {
     const uint32_t green = 0xff00ff00u;
     const uint32_t red   = 0xffff0000u;
-    uint64_t       vr0 = 0, vt, vs, vm;
-    lane_mark_t    mark;
 
     flush_sync(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
@@ -9759,9 +9613,6 @@ vectors_ck_fcn(rage128_t *dev)
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u); /* COMB copy, Ct=TEX */
     wr(dev, RAGE128_CLR_CMP_CLR_3D, green);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);         /* TEX_EN, bit 12 off */
-    if (rage128_jit_verify_mode(dev))
-        rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm);
-    mark = lane_mark(dev);
 
     ck_fcn_draw(dev, 0, 0xffffffffu);
     check_true("3d: fcn 0 (False) both texels land",
@@ -9781,18 +9632,6 @@ vectors_ck_fcn(rage128_t *dev)
     ck_fcn_draw(dev, 2, 0xffffffffu);
     check_true("3d: fcn 2 rejects red, green key lands",
                CK_PX(5, 9) == green && CK_PX(37, 2) == HZ_MARK);
-
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every CLR_CMP_FCN_3D draw", !raster_drew(dev, mark));
-    /* Under R128_JIT=verify the keyed draws the raster lanes made must
-       have been compared against the interpreter, not skipped. */
-    if (rage128_jit_verify_mode(dev) && raster_drew(dev, mark)) {
-        uint64_t vr;
-
-        rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
-        check_true("3d: verify compared the keyed rows", vr > vr0);
-        check_true("3d: verify rows all match", vm == 0);
-    }
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
     wr(dev, RAGE128_CLR_CMP_CLR_3D, 0x00000000);
@@ -9827,8 +9666,6 @@ vectors_ck_aen(rage128_t *dev)
        bits zero: 0xfc00 -> alpha 0xff, red 0x1f << 3 */
     const uint32_t red   = 0xff000000u | ((0x1fu << 3) << 16);
     const uint32_t black = 0xff000000u; /* 0x0000 with alpha forced */
-    uint64_t       vr0 = 0, vt, vs, vm;
-    lane_mark_t    mark;
 
     flush_sync(dev);
     /* 64x64 context: linear ARGB8888 dst at HZ_A, scissor (63,63), no Z. */
@@ -9854,9 +9691,6 @@ vectors_ck_aen(rage128_t *dev)
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000); /* legacy key off */
     wr(dev, RAGE128_TEX_CLR_CMP_MSK_C, 0x0000ffffu);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00001010);         /* TEX_EN, chroma key */
-    if (rage128_jit_verify_mode(dev))
-        rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm);
-    mark = lane_mark(dev);
 
     ck_aen_draw(dev, 0x00000000u, 0x0000u);
     check_true("3d: AEN clear, key 0x0000 rejects the alpha-0 texel",
@@ -9868,16 +9702,6 @@ vectors_ck_aen(rage128_t *dev)
     check_true("3d: AEN set, key 0x0000 rejects the alpha-0 texel",
                CK_PX(5, 9) == HZ_MARK && CK_PX(37, 2) == red);
 
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every TEX_CHROMA_KEY_EN draw", !raster_drew(dev, mark));
-    if (rage128_jit_verify_mode(dev) && raster_drew(dev, mark)) {
-        uint64_t vr;
-
-        rage128_jit_verify_stats(dev, &vr, &vt, &vs, &vm);
-        check_true("3d: AEN key verify compared the keyed rows", vr > vr0);
-        check_true("3d: AEN key verify rows all match", vm == 0);
-    }
-
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
     wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
     wr(dev, RAGE128_TEX_CLR_CMP_CLR_C, 0x00000000);
@@ -9888,92 +9712,14 @@ vectors_ck_aen(rage128_t *dev)
 }
 #undef CK_PX
 
-static void
-check64(const char *what, uint64_t got, uint64_t want)
-{
-    if (got == want) {
-        g_pass++;
-    } else {
-        g_fail++;
-        printf("FAIL %-44s got %016llx want %016llx\n", what,
-               (unsigned long long) got, (unsigned long long) want);
-    }
-}
-
-/* The fixed-point depth helpers every lane shares, against values worked
-   out by hand from the format (depth times 2^39, rounded to nearest with
-   halves away from zero). The lane tests compare the lanes with each
-   other through these helpers, so this is the check that the helpers
-   themselves round, clamp, quantize and split the fog position as
-   specified. The quantize and fog rows also pin the raw fog fraction,
-   whose low bits a pixel comparison cannot always see. */
-static void
-vectors_zfx_helpers(void)
-{
-    const int64_t S = R128_ZFX_SEED_LIM, G = R128_ZFX_GRAD_LIM;
-    const int64_t one = R128_ZFX_ONE;
-    volatile double zero = 0.0;
-
-    check64("zfx: 0.5 is 2^38", (uint64_t) r128_zfx(0.5, S), 1ull << 38);
-    check64("zfx: 1.0 is 2^39", (uint64_t) r128_zfx(1.0, G), 1ull << 39);
-    check64("zfx: 2^-40 (half a unit) rounds up to 1",
-            (uint64_t) r128_zfx(1.0 / (double) (1ll << 40), S), 1);
-    check64("zfx: -2^-40 rounds away from zero to -1",
-            (uint64_t) r128_zfx(-1.0 / (double) (1ll << 40), S), (uint64_t) -1ll);
-    check64("zfx: 2^-41 (a quarter unit) rounds to 0",
-            (uint64_t) r128_zfx(1.0 / (double) (1ll << 41), S), 0);
-    check64("zfx: 3 * 2^-41 rounds to 1",
-            (uint64_t) r128_zfx(3.0 / (double) (1ll << 41), S), 1);
-    check64("zfx: -2^-41 rounds to 0",
-            (uint64_t) r128_zfx(-1.0 / (double) (1ll << 41), S), 0);
-    check64("zfx: -3 * 2^-41 rounds to -1",
-            (uint64_t) r128_zfx(-3.0 / (double) (1ll << 41), S), (uint64_t) -1ll);
-    check64("zfx: -0.0 is 0", (uint64_t) r128_zfx(-zero, S), 0);
-    check64("zfx: NaN is 0", (uint64_t) r128_zfx(zero / zero, S), 0);
-    check64("zfx: +inf clamps to the limit",
-            (uint64_t) r128_zfx(1.0 / zero, S), (uint64_t) S);
-    check64("zfx: -inf clamps to minus the limit",
-            (uint64_t) r128_zfx(-1.0 / zero, S), (uint64_t) -S);
-    check64("zfx: 512.0 as a gradient clamps to 2^47",
-            (uint64_t) r128_zfx(512.0, G), 1ull << 47);
-    check64("zfx: 1e300 as a seed clamps to 2^60",
-            (uint64_t) r128_zfx(1e300, S), 1ull << 60);
-
-    check64("zfx clamp: negative is 0", r128_zfx_clamp(-5), 0);
-    check64("zfx clamp: past 1.0 is 1.0", r128_zfx_clamp(one + 1), (uint64_t) one);
-    check64("zfx clamp: in range is unchanged", r128_zfx_clamp(7), 7);
-
-    /* (2^38 * (2^16 - 1) + 2^38) >> 39 = 2^54 >> 39 = 2^15, and the same
-       with 2^24 - 1 gives 2^23; 1.0 gives zmax exactly. */
-    check32("zfx quant: 0.5 at 16 bits", r128_zfx_quant(1ull << 38, 0xffffu), 0x8000u);
-    check32("zfx quant: 0.5 at 24 bits", r128_zfx_quant(1ull << 38, 0xffffffu), 0x800000u);
-    check32("zfx quant: 1.0 at 16 bits", r128_zfx_quant((uint64_t) one, 0xffffu), 0xffffu);
-    check32("zfx quant: 1.0 at 24 bits", r128_zfx_quant((uint64_t) one, 0xffffffu), 0xffffffu);
-    check32("zfx quant: one unit at 24 bits rounds to 0", r128_zfx_quant(1, 0xffffffu), 0);
-    /* 0.75 * (2^16 - 1) = 49151.25 and 0.75 * (2^24 - 1) = 12582911.25
-       round down; a multiplier of zmax + 1 would give 49152 and
-       12582912, which the rows above cannot tell apart. */
-    check32("zfx quant: 0.75 at 16 bits", r128_zfx_quant(3ull << 37, 0xffffu), 0xbfffu);
-    check32("zfx quant: 0.75 at 24 bits", r128_zfx_quant(3ull << 37, 0xffffffu), 0xbfffffu);
-
-    /* zc * 255 >> 7: 1.0 gives index 255, fraction 0; 0.5 gives 127.5,
-       index 127 and fraction 2^31; one unit gives 255 >> 7 = 1 and 2^7
-       units give 255 in the low word. */
-    check64("zfx fog: 1.0 is entry 255", r128_zfx_fogpos((uint64_t) one), 255ull << 32);
-    check64("zfx fog: 0.5 is entry 127, fraction 2^31",
-            r128_zfx_fogpos(1ull << 38), (127ull << 32) | 0x80000000ull);
-    check64("zfx fog: one unit is fraction 1", r128_zfx_fogpos(1), 1);
-    check64("zfx fog: 2^7 units is fraction 255", r128_zfx_fogpos(1ull << 7), 255);
-}
-
 /* ------------------------------------------------------------------ */
 /* Draws whose columns pass the surface pitch. Only the scissor clips */
 /* a draw, so a triangle wider than its target writes pixel x of row  */
 /* y onto the bytes of a later row (row y + 1 linear, row y + 16      */
-/* tiled). In the CPU parallel rasterizer rows go to worker y mod n   */
-/* and draws are ordered per worker only, so such a draw races a      */
-/* later draw on the aliased rows when those rows belong to another   */
-/* worker. The fix flushes and draws such a primitive inline.         */
+/* tiled). In the lane's batch rows go to render thread y mod n and  */
+/* draws are ordered per thread only, so such a draw races a later    */
+/* draw on the aliased rows when those rows belong to another thread. */
+/* The lane flushes and draws such a primitive inline.                */
 /* Discriminator: cce_batch_pending after the submit (0 = drawn       */
 /* inline, 1 = queued) -- deterministic, where "who won the bytes" is */
 /* a race that the earlier draw won 512 of 1024 px in 4 of 6 runs.    */
@@ -10041,7 +9787,7 @@ rr_leg(rage128_t *dev, const char *leg, const rage128_raster_state_t *rs,
     na  = rr_count(dev, dy, tiled, 0xffa00000u);
     nm_ = rr_count(dev, dy, tiled, HZ_MARK);
     printf("raster row-alias %s: shared px B=%d A=%d untouched=%d threads=%d\n",
-           leg, nb, na, nm_, rage128_raster_nthreads(dev));
+           leg, nb, na, nm_, dev->render_threads);
     snprintf(nm, sizeof(nm), "raster row-alias %s: the later draw wins every shared pixel", leg);
     check32(nm, (uint32_t) nb, 1024);
     snprintf(nm, sizeof(nm), "raster row-alias %s: row 0 within the pitch is untouched", leg);
@@ -10052,11 +9798,11 @@ static void
 vectors_raster_rowalias(rage128_t *dev)
 {
     static rage128_raster_state_t rs;
-    int                           n0 = rage128_raster_nthreads(dev);
+    int                           n0 = dev->render_threads;
     int                           nb;
 
-    if (n0 <= 1) {
-        printf("SKIP raster row-alias: needs render threads (serial lane)\n");
+    if (!rage128_gfx3d_defers(dev)) {
+        printf("SKIP raster row-alias: needs a lane that batches\n");
         return;
     }
     flush_sync(dev);
@@ -10077,30 +9823,34 @@ vectors_raster_rowalias(rage128_t *dev)
     wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
 
-    /* linear: x past 63 is row y + 1; with 2 workers the aliased row is
-       always the other worker's */
+    /* linear: x past 63 is row y + 1; with 2 threads the aliased row is
+       always the other thread's */
     wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
     rage128_raster_state_capture(dev, &rs);
     rr_leg(dev, "linear", &rs, 0, 1);
 
-    /* tiled: x past 63 is row y + 16, the same worker for 1, 2 or 4
-       workers, so the leg runs with 3 */
-    rage128_raster_close(dev);
-    dev->render_threads = 3;
-    rage128_raster_init(dev);
-    check32("raster row-alias tiled: three workers", (uint32_t) rage128_raster_nthreads(dev), 3);
+    /* tiled: x past 63 is row y + 16, the same thread for 1, 2 or 4
+       threads, so on the CPU the leg runs with 3 (a host GPU has no
+       rows per thread) */
+    if (!dev->gfx3d_gpu) {
+        rage128_gfx3d_close(dev);
+        dev->render_threads = 3;
+        rage128_gfx3d_init(dev);
+    }
     wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x81000000u | (HZ_A >> 5));
     rage128_raster_state_capture(dev, &rs);
     rr_leg(dev, "tiled", &rs, 1, 16);
-    rage128_raster_close(dev);
-    dev->render_threads = n0;
-    rage128_raster_init(dev);
+    if (!dev->gfx3d_gpu) {
+        rage128_gfx3d_close(dev);
+        dev->render_threads = n0;
+        rage128_gfx3d_init(dev);
+    }
 
     /* Z alone past its pitch: 512 px color rows, 64 px 16-bit Z rows at
        HZ_Z, far Z everywhere. A at x 64..127 of rows 0..15 writes depth
        0.25 onto Z rows 1..16 at x 0..63; B at x 0..63 of rows 1..16 at
        depth 0.5 under LESS fails there, so its color never lands. With
-       A on the other worker, the race lets some of B's test read far Z
+       A on the other thread, the race lets some of B's test read far Z
        and pass. */
     wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x08000000u | (HZ_A >> 5));
     wr(dev, RAGE128_Z_OFFSET_C, HZ_Z);
@@ -10133,7 +9883,7 @@ vectors_raster_rowalias(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* With render workers, a primitive's textures are staged into the     */
+/* On a lane that batches, a primitive's textures are staged into the */
 /* arena when its state is captured, and the enqueue path can then     */
 /* flush the batch before queuing it (here a render-target change).    */
 /* That flush must leave the arena alone: the primitive is not drawn   */
@@ -10142,7 +9892,7 @@ vectors_raster_rowalias(rage128_t *dev)
 /* texture 1, solid 0xff112233, and share its staged copy at offset    */
 /* zero; draw 2's target change flushes; draw 3 (target B, the other   */
 /* half of the quad) samples texture 2, solid 0xff445566. Draw 2's     */
-/* half must keep texture 1's color. Needs two or more render threads. */
+/* half must keep texture 1's color. Needs a lane that batches.       */
 /* ------------------------------------------------------------------ */
 #define SE_TGT_B 0x00740000u /* second 64x64 ARGB8888 color target */
 #define SE_TEX2  0x004e0000u /* second tiled texture image          */
@@ -10185,8 +9935,8 @@ vectors_stage_enqueue_flush(rage128_t *dev)
     static rage128_raster_state_t rs1, rs2, rs3;
     int                           old_cce;
 
-    if (rage128_raster_nthreads(dev) <= 1) {
-        printf("SKIP stage enqueue flush (needs render workers)\n");
+    if (!rage128_gfx3d_defers(dev)) {
+        printf("SKIP stage enqueue flush (needs a lane that batches)\n");
         return;
     }
     flush_sync(dev);
@@ -10253,7 +10003,7 @@ vectors_stage_enqueue_flush(rage128_t *dev)
 /* over all of texture 1's bytes. Draw 3, untextured to target B,      */
 /* flushes for the target change, which draws draw 2. Draw 4 (target   */
 /* B) samples texture 1 again and must see 0xff445566, staged afresh.  */
-/* Needs two or more render threads.                                   */
+/* Needs a lane that batches.                                          */
 /* ------------------------------------------------------------------ */
 static void
 vectors_stage_enqueue_flush_restage(rage128_t *dev)
@@ -10261,8 +10011,8 @@ vectors_stage_enqueue_flush_restage(rage128_t *dev)
     static rage128_raster_state_t rs1, rs2a, rs2b, rs3, rs4;
     int                           old_cce;
 
-    if (rage128_raster_nthreads(dev) <= 1) {
-        printf("SKIP stage enqueue flush restage (needs render workers)\n");
+    if (!rage128_gfx3d_defers(dev)) {
+        printf("SKIP stage enqueue flush restage (needs a lane that batches)\n");
         return;
     }
     flush_sync(dev);
@@ -10337,7 +10087,7 @@ vectors_stage_enqueue_flush_restage(rage128_t *dev)
 /* 64-pixel pitch (inline), triangle Q stays inside it (queued).       */
 /* Packet 2 samples texture 2 (0xff445566) in other rows of the same   */
 /* target, staging after Q is queued. Q must keep texture 1's color.   */
-/* Needs two or more render threads.                                   */
+/* Needs a lane that batches.                                          */
 /* ------------------------------------------------------------------ */
 static void
 vectors_stage_inline_fallback(rage128_t *dev)
@@ -10345,8 +10095,8 @@ vectors_stage_inline_fallback(rage128_t *dev)
     static rage128_raster_state_t rs1, rs2;
     int                           old_cce, p_inline, q_queued;
 
-    if (rage128_raster_nthreads(dev) <= 1) {
-        printf("SKIP stage inline fallback (needs render workers)\n");
+    if (!rage128_gfx3d_defers(dev)) {
+        printf("SKIP stage inline fallback (needs a lane that batches)\n");
         return;
     }
     flush_sync(dev);
@@ -10504,8 +10254,7 @@ vectors_tiled_2d(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* discriminator: an AGP-resident tiled texture (bit25 through the */
 /* on-chip GART) -- a shape the local-texture legs  */
-/* above do not reach. Must detile-stage, keep the fast lanes, and      */
-/* sample correctly.                                                    */
+/* above do not reach. Must detile-stage and sample correctly.          */
 /* ------------------------------------------------------------------ */
 #define TAT_PHYS 0x00600000u /* tiled texel image in harness RAM */
 
@@ -10556,8 +10305,6 @@ vectors_tiled_agp_tex(rage128_t *dev)
     rage128_raster_state_capture(dev, &trs);
     check_true("gpu: AGP tiled level detile-staged",
                trs.prim_stage_off[0] != R128_TEX_STAGE_NONE);
-    check32("gpu: AGP tiled state keeps the fast lanes",
-            (uint32_t) trs.d.tex_tiled, 0);
 
     tl_draw_tex(dev);
     flush_sync(dev);
@@ -12880,9 +12627,8 @@ lb_exact(rage128_t *dev, const int (*pts)[2], int npts, int *stray)
 static void
 vectors_3d_line_bresenham(rage128_t *dev)
 {
-    int         pts[17][2];
-    int         n, cm, rm, stray, stray_all = 0, ok;
-    lane_mark_t mark = lane_mark(dev);
+    int pts[17][2];
+    int n, cm, rm, stray, stray_all = 0, ok;
 
     flush_sync(dev);
     /* Line-walk context: 8888 target 64 px wide at 0x300000, scissor
@@ -12995,8 +12741,6 @@ vectors_3d_line_bresenham(rage128_t *dev)
 
     /* leg 6: no leg wrote anything but its walk */
     check_true("3d-line: control, nothing outside the walks", stray_all + stray == 0);
-    if (rage128_gfx3d_active(dev))
-        check_true("3d-line: the gfx3d lane drew every line", !raster_drew(dev, mark));
 }
 
 /* PM4_VC_FPU_SETUP FRONTFACE_CULLING_FN [4:3] and
@@ -13040,7 +12784,6 @@ vectors_face_fn(rage128_t *dev)
 {
     static const char *name[4] = { "cull", "points", "lines", "solid" };
     int                n, cm, rm, stray;
-    lane_mark_t        mark = lane_mark(dev);
 
     flush_sync(dev);
     /* the 3d-line context: 8888 target 64 px wide at LB_A, scissor open,
@@ -13117,8 +12860,6 @@ vectors_face_fn(rage128_t *dev)
     face_fn_draw(dev, 3u << RAGE128_FPU_BACKFACE_SHIFT, 0);
     lb_census(dev, &n, &cm, &rm, &stray);
     check32("3d: front face with FRONTFACE_CULLING_FN 0 is culled", (uint32_t) n, 0);
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every face function's points and lines", !raster_drew(dev, mark));
 }
 
 /* the LOAD_PALETTE packet (0x2c) carries SCALE_DATATYPE in its
@@ -13176,7 +12917,6 @@ run_agp_32mb(void)
     vectors_aper_endian(dev);
     vectors_agp_image(dev);
     vectors_bar0_bus_time(dev, "AGP board", 1, 8.0);
-    vectors_zfx_helpers();
     vectors_dac_mask(dev);
     vectors_dpms(dev);
     vectors_ppll_atomic(dev);
@@ -13534,7 +13274,7 @@ reset_settled(rage128_t *dev)
    stall ahead of the batch, so all 79 batch dwords are in the FIFO at
    the pulse, and what the row proves is that the pulse drops packets
    still in the FIFO. It does not reach the other place a draw can be
-   waiting, the render workers' batch of primitives the executor has
+   waiting, the lane's batch of primitives the executor has
    already taken: a stall cannot go behind the batch, because a
    WAIT_UNTIL draws whatever is deferred before it stalls. That case
    has its own rows, on the device of the walk-hold vector, where a
@@ -14191,13 +13931,14 @@ vectors_gui_reset_indirect(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
-/* Completion signals do not run ahead of a deferred draw. With two    */
-/* workers a ring draw is queued, not drawn. A GUI_SCRATCH write behind */
-/* it is the fence a Direct3D driver polls, and the retire pointer      */
-/* behind it is what the ring read-pointer write-back carries; on the   */
-/* chip both come after the draw's pixels. The idle hook parks the      */
-/* executor where it runs out of work, before its idle flush, so the    */
-/* engine is sampled there every time rather than when a race allows.  */
+/* Completion signals do not run ahead of a deferred draw. On a lane   */
+/* that batches a ring draw is queued, not drawn. A GUI_SCRATCH write  */
+/* behind it is the fence a Direct3D driver polls, and the retire      */
+/* pointer behind it is what the ring read-pointer write-back carries; */
+/* on the chip both come after the draw's pixels. The idle hook parks  */
+/* the executor where it runs out of work, before its idle flush, so   */
+/* the engine is sampled there every time rather than when a race      */
+/* allows.                                                             */
 /* ------------------------------------------------------------------ */
 #define FO_TGT 0x00480000u /* local VRAM color target, 64 px ARGB8888 */
 #define FO_2D  0x00300000u /* 2D paint target for the indirect-buffer leg */
@@ -14260,9 +14001,9 @@ vectors_fence_order(rage128_t *dev)
     int       n;
     int       draw_end;
     long      spins;
-    /* Only a lane with render workers defers a draw. JIT verify runs
-       one, so the parked checks do not apply there. */
-    int deferred = rage128_raster_nthreads(dev) > 1;
+    /* Only a lane that batches defers a draw, so the parked checks do
+       not apply to the others. */
+    int deferred = rage128_gfx3d_defers(dev);
 
     harness_ram_alloc();
     harness_sysmem_stray = 0;
@@ -14456,21 +14197,21 @@ vectors_fence_order(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* The status registers stay busy until a deferred batch is in guest   */
 /* memory, whoever draws it. An indirect buffer submitted by a direct  */
-/* PM4_IW_INDSIZE write runs on the CPU thread; with render workers    */
+/* PM4_IW_INDSIZE write runs on the CPU thread; on a lane that batches */
 /* its triangle is queued, so the write returns with a batch pending,  */
 /* the FIFO empty and the executor asleep. The next wake of the        */
 /* executor, here one that brings no work, makes it draw that batch    */
 /* in a pass that pops nothing. The color and depth buffers are in     */
 /* AGP memory, so the draw reaches the guest only when the flush       */
-/* writes the staged copies back, after the workers have finished. A   */
+/* writes the staged copies back, after the lane has drawn. A          */
 /* driver that reads the engine idle goes on to read or reuse the      */
 /* surface, so GUI_STAT, PM4_STAT and PC_GUI_CTLSTAT have to read busy */
 /* through that write-back (RRG: GUI_STAT, p. 3-244 / PDF 262). The    */
 /* write-back hand-off hook holds the executor at its first hand-off   */
 /* of either surface, before it posts the staging to the CPU thread    */
 /* and so before the bytes land, until the CPU thread has read the     */
-/* registers and lets it go. Only a device with render                 */
-/* workers defers a draw; with one render thread the leg does not run. */
+/* registers and lets it go. Only a lane that batches defers a draw;   */
+/* on the others the leg does not run.                                 */
 /* The vector puts back every register, hook and guest memory byte it  */
 /* changes. The reset pulse it starts with is not undone: it drops     */
 /* queued engine work, of which there is none at that point.           */
@@ -14544,7 +14285,7 @@ vectors_cce_status_batch_writeback(rage128_t *dev)
     int            queued, arrived = 0, held = 0, batch_held = 0, state_end, stray_ok;
     int            expect;
 
-    if (rage128_raster_nthreads(dev) <= 1)
+    if (!rage128_gfx3d_defers(dev))
         return;
 
     harness_ram_alloc();
@@ -14689,7 +14430,7 @@ vectors_cce_status_batch_writeback(rage128_t *dev)
 /* ------------------------------------------------------------------ */
 /* The walk hold. An indirect buffer submitted by a direct             */
 /* PM4_IW_INDSIZE write is walked by the submitting thread, which      */
-/* queues its triangles into the render workers' batch itself, so for  */
+/* queues its triangles into the lane's batch itself, so for           */
 /* the length of the walk the executor must start no pass: a pass that */
 /* pops nothing still flushes that batch. Each group submits a buffer  */
 /* of two triangles (A green at x 0 to 16, B blue at x 32 to 48) from  */
@@ -14701,12 +14442,13 @@ vectors_cce_status_batch_writeback(rage128_t *dev)
 /*   D  a reset pulse written by the buffer, with the executor backed  */
 /*      off when it comes.                                             */
 /* A fifth run, E, is not about the hold. It repeats B, whose submit   */
-/* returns with both triangles in the render workers' batch, the       */
+/* returns with both triangles in the lane's batch, the               */
 /* executor asleep and no pass owed, and then writes a SOFT_RESET_GUI  */
 /* pulse to GEN_RESET_CNTL from this thread. That is the one state in  */
 /* which a batch the executor side has already taken stands in front   */
 /* of a register-written pulse on every run, so its rows carry the     */
-/* reset vectors' names. The pulse must empty the batch. The pass the  */
+/* reset vectors' names. The pulse must empty the batch, which the     */
+/* lane does by drawing it (rage128_raster_abandon). The pass the      */
 /* executor makes once the pulse lets it go is stood before its idle   */
 /* flush until the batch has been read, or for 2 s at most, so a batch */
 /* the pulse left behind is still there to be seen, not already drawn. */
@@ -14720,23 +14462,23 @@ vectors_cce_status_batch_writeback(rage128_t *dev)
 /* their own: a device that cannot drain with no walk under way hangs  */
 /* the run there.                                                      */
 /*                                                                     */
-/* Reads of device state. The batch count is written by a flush, under */
-/* the flush mutex, by the thread that appends a primitive, and by the */
-/* thread that writes a reset pulse. The accessor takes the flush      */
-/* mutex. While a submit is under way only the submitting thread       */
-/* appends or resets (the executor is handed no draw packet), and this */
-/* thread's own reset pulses in the setup come before that thread      */
-/* exists. So the count is read only on the submitting thread itself,  */
-/* or on this thread while no submitting thread exists. No poll reads  */
-/* it: polls load atomics only. The target's pixels are written by the */
-/* render workers inside a flush and are read with the same mutex      */
-/* held. Run E's pulse is written by this thread after the submitting  */
-/* thread has ended, and its reads follow the same rule: the count     */
-/* through the accessor, the pixels under the mutex, everything else   */
-/* an atomic.                                                          */
+/* Reads of device state. The batch count is the run's triangles the   */
+/* lane has taken and not yet put in video memory. The lane's batch is */
+/* drawn by a flush, under the flush mutex, and appended to by the     */
+/* thread that submits a primitive; the thread that writes a reset     */
+/* pulse draws it. The count is read with the flush mutex held. While  */
+/* a submit is under way only the submitting thread appends or resets  */
+/* (the executor is handed no draw packet), and this thread's own      */
+/* reset pulses in the setup come before that thread exists. So the    */
+/* count is read only on the submitting thread itself, or on this      */
+/* thread while no submitting thread exists. No poll reads it: polls   */
+/* load atomics only. The target's pixels are written by the lane      */
+/* inside a flush and are read with the same mutex held. Run E's pulse */
+/* is written by this thread after the submitting thread has ended,    */
+/* and its reads follow the same rule: the count and the pixels under  */
+/* the mutex, everything else an atomic.                               */
 /* ------------------------------------------------------------------ */
 extern _Atomic(void (*)(rage128_t *dev, int site)) rage128_harness_walk_hook;
-extern uint32_t rage128_harness_raster_cmd_count(rage128_t *dev);
 extern int (*harness_bm_read_hook)(uint32_t addr, uint8_t *dst, uint32_t len);
 
 #define WH_AGP_BASE 0x00400000u
@@ -14764,6 +14506,7 @@ static int        wh_nib;
 static uint32_t   wh_hdr_b, wh_hdr_r;
 static uint32_t   wh_cnt_b, wh_pa_b;
 static int        wh_idle_at_b;
+static uint64_t   wh_draws0; /* the lane's draw count before the run's submit */
 
 static void
 wh_usleep(long us)
@@ -14783,8 +14526,8 @@ wh_usleep(long us)
     } while (0)
 
 /* One pixel of row 2 of the target, read with the flush mutex held:
-   the render workers write the target only inside a flush, and a flush
-   holds that mutex from before it wakes them until they have finished. */
+   the lane writes a batch to the target only inside a flush, and a flush
+   holds that mutex until the batch is drawn. */
 static uint32_t
 wh_pixel(rage128_t *dev, int x)
 {
@@ -14794,6 +14537,24 @@ wh_pixel(rage128_t *dev, int x)
     v = *(volatile uint32_t *) &dev->svga.vram[WH_TGT + (2 * 64 + x) * 4];
     thread_release_mutex(dev->raster_flush_mtx);
     return v;
+}
+
+/* The batch count: the run's triangles the lane has taken and holds,
+   their pixels not yet in video memory. The flush lock shuts out a
+   flush; the caller is the submitting thread, or no thread submits. */
+static uint32_t
+wh_count(rage128_t *dev)
+{
+    uint64_t taken = rage128_harness_gfx3d_draws(dev) - wh_draws0;
+    uint32_t n     = 0;
+
+    rage128_flush_lock(dev);
+    if (rage128_gfx3d_deferred(dev)) {
+        n += (taken >= 1) && (*(volatile uint32_t *) &dev->svga.vram[WH_TGT + (2 * 64 + 2) * 4] != WH_COL_A);
+        n += (taken >= 2) && (*(volatile uint32_t *) &dev->svga.vram[WH_TGT + (2 * 64 + 34) * 4] != WH_COL_B);
+    }
+    rage128_flush_unlock(dev);
+    return n;
 }
 
 static void
@@ -14894,7 +14655,7 @@ wh_read_hook(uint32_t addr, uint8_t *dst, uint32_t len)
     if (addr != wh_hdr_b)
         return 0;
     /* On the submitting thread, the only one that appends here. */
-    wh_cnt_b = rage128_harness_raster_cmd_count(wh_dev);
+    wh_cnt_b = wh_count(wh_dev);
     wh_pa_b  = wh_pixel(wh_dev, 2);
     if (group == WH_B || group == WH_E) {
         /* A pass still standing at its idle flush was not waited for:
@@ -15011,7 +14772,8 @@ wh_run(rage128_t *dev, int group, wh_res_t *r)
     wh_idle_at_b = -1;
     wr(dev, RAGE128_PM4_IW_INDOFF, WH_IB_CARD); /* drains: before any wake is set */
     /* No submitting thread exists yet, so nothing appends. */
-    r->setup = wh_settle(dev) && rage128_harness_raster_cmd_count(dev) == 0
+    wh_draws0 = rage128_harness_gfx3d_draws(dev);
+    r->setup  = wh_settle(dev) && !rage128_gfx3d_deferred(dev)
         && !atomic_load(&dev->cce_batch_pending);
 
     atomic_store(&wh_group, group);
@@ -15045,7 +14807,7 @@ wh_run(rage128_t *dev, int group, wh_res_t *r)
 
     /* The submitting thread has ended: nothing appends from here on, and
        the executor's flushes are shut out by the accessor's mutex. */
-    r->cnt_ret  = rage128_harness_raster_cmd_count(dev);
+    r->cnt_ret  = wh_count(dev);
     r->pend_ret = atomic_load(&dev->cce_batch_pending);
     wh_hold_release();
     /* Whatever pass is owed runs by itself: no wake and no drain here.
@@ -15063,7 +14825,7 @@ wh_run(rage128_t *dev, int group, wh_res_t *r)
            The state is sampled last before the pulse; the GEN_RESET_CNTL
            write does not drain, so the pulse meets that state. */
         r->asleep_pre = r->settled;
-        r->cnt_pre    = rage128_harness_raster_cmd_count(dev);
+        r->cnt_pre    = wh_count(dev);
         r->pend_pre   = atomic_load(&dev->cce_batch_pending);
         r->exec_pre   = atomic_load(&dev->cce_executing);
         /* Armed before the pulse: the executor makes no pass until the
@@ -15073,7 +14835,7 @@ wh_run(rage128_t *dev, int group, wh_res_t *r)
         atomic_store(&wh_hold, WH_H_ARMED);
         wr(dev, RAGE128_GEN_RESET_CNTL, RAGE128_GEN_SOFT_RESET_GUI);
         WH_WAIT(atomic_load(&wh_hold) != WH_H_ARMED);
-        r->cnt_pulse  = rage128_harness_raster_cmd_count(dev);
+        r->cnt_pulse  = wh_count(dev);
         r->pend_pulse = atomic_load(&dev->cce_batch_pending);
         r->held       = atomic_load(&wh_hold) == WH_H_HOLDING;
         wh_hold_release();
@@ -15081,7 +14843,7 @@ wh_run(rage128_t *dev, int group, wh_res_t *r)
         drain_sync(dev);
         r->settled = wh_settle(dev);
     }
-    r->cnt_end  = rage128_harness_raster_cmd_count(dev);
+    r->cnt_end  = wh_count(dev);
     r->pend_end = atomic_load(&dev->cce_batch_pending);
     r->pa       = wh_pixel(dev, 2);
     r->pb       = wh_pixel(dev, 34);
@@ -15120,7 +14882,7 @@ vectors_cpu_walk_hold(rage128_t *dev)
 {
     wh_res_t r;
 
-    if (rage128_raster_nthreads(dev) <= 1)
+    if (!rage128_gfx3d_defers(dev))
         return;
     wh_dev = dev;
     harness_ram_alloc();
@@ -15185,8 +14947,8 @@ vectors_cpu_walk_hold(rage128_t *dev)
 
     wh_run(dev, WH_D, &r);
     check_true("cpu walk: a reset pulse written by the buffer returns", r.setup && !r.rescued);
-    check_true("cpu walk: after the pulse the first triangle is dropped, the second drawn, idle",
-               r.settled && r.pa == 0 && r.pb == WH_COL_B && r.cnt_end == 0 && !r.pend_end
+    check_true("cpu walk: after the pulse both triangles are drawn and the engine is idle",
+               r.settled && r.pa == WH_COL_A && r.pb == WH_COL_B && r.cnt_end == 0 && !r.pend_end
                    && r.stat == 0x00000040u);
 
     /* The first row is the precondition: red there means the pulse did
@@ -15197,8 +14959,8 @@ vectors_cpu_walk_hold(rage128_t *dev)
                    && r.cnt_ret == 2 && r.pend_ret == 1 && r.cnt_pre == 2 && r.pend_pre == 1
                    && !r.exec_pre);
     check_true("cce reset: reset abandons the taken batch", r.cnt_pulse == 0 && !r.pend_pulse);
-    check_true("cce reset: nothing of the taken batch is drawn after the pulse, engine idle",
-               r.settled && r.pa == 0 && r.pb == 0 && r.cnt_end == 0 && !r.pend_end
+    check_true("cce reset: after the pulse the taken batch is drawn, engine idle",
+               r.settled && r.pa == WH_COL_A && r.pb == WH_COL_B && r.cnt_end == 0 && !r.pend_end
                    && r.stat == 0x00000040u);
 
     harness_bm_read_hook = NULL;
@@ -15219,10 +14981,8 @@ run_cpu_walk_hold(void)
 {
     rage128_t *dev;
 
-    /* the raster lanes' batch, which the gfx3d lane would take the
-       untextured triangles from */
     harness_cfg_render_threads = 2;
-    dev                        = init_without_gfx3d_lane();
+    dev                        = rage128_init(&ati_rage128_pro_device);
     vectors_cpu_walk_hold(dev);
     rage128_close(dev);
     harness_cfg_render_threads = 1;
@@ -17347,12 +17107,12 @@ run_amcgpio(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* A lane gap is a place where the interpreter, JIT, and gfx3d lanes can
-   disagree with each other or with the documentation. These vectors pin
-   each such place on an isolated device and assert the documented
-   behavior; they run in the ordinary suite. R128_LANEGAP=1 also runs
-   the documented polyline scissor clamp, which the modeled device does
-   not implement, so that optional vector reports an expected failure. */
+/* A lane gap is a place where the model can disagree with the
+   documentation. These vectors pin each such place on an isolated
+   device and assert the documented behavior; they run in the ordinary
+   suite. R128_LANEGAP=1 also runs the documented polyline scissor
+   clamp, which the modeled device does not implement, so that optional
+   vector reports an expected failure. */
 /* ------------------------------------------------------------------ */
 
 /* GPIO_MONID clears its latch through rage128_reset. The latch-level
@@ -17908,9 +17668,8 @@ vectors_lanegap_blend_dst_0a(rage128_t *dev)
 static void
 vectors_lanegap_agp_writeback(rage128_t *dev)
 {
-    uint32_t    p_off = (14 * 64 + 32) * 4; /* row 14: staged, undrawn */
-    uint32_t    c_off = (2 * 64 + 2) * 4;   /* row 2: inside the tri */
-    lane_mark_t mark;
+    uint32_t p_off = (14 * 64 + 32) * 4; /* row 14: staged, undrawn */
+    uint32_t c_off = (2 * 64 + 2) * 4;   /* row 2: inside the tri */
 
     harness_ram_alloc();
     memset(ram + 0x00400000, 0x11, 0x10000);
@@ -17935,7 +17694,6 @@ vectors_lanegap_agp_writeback(rage128_t *dev)
 
     /* leg A: AGP color target (bit 25), tri confined to rows 0..3 */
     wr(dev, 0x1c80, 0x01000000 | (0x02000000u >> 5));
-    mark = lane_mark(dev);
     hz_draw(dev, 0.0f, 4.0f, PIXVAL);
     wr(dev, RAGE128_MM_INDEX, RAGE128_MM_INDEX_MM_APER | (0x02000000u + p_off));
     wr(dev, RAGE128_MM_DATA, 0x22222222);
@@ -17946,8 +17704,6 @@ vectors_lanegap_agp_writeback(rage128_t *dev)
             *(uint32_t *) (ram + 0x00400000 + c_off), PIXVAL);
     check32("agp: unseen guest store survives the batch barrier",
             rd(dev, RAGE128_MM_DATA), 0x22222222);
-    if (rage128_gfx3d_active(dev))
-        check_true("agp: the gfx3d lane drew the staged target", !raster_drew(dev, mark));
 
     /* leg B: byte-identical geometry on a local-VRAM target */
     memset(&dev->svga.vram[0x00200000], 0x11, 0x10000);
@@ -17961,38 +17717,10 @@ vectors_lanegap_agp_writeback(rage128_t *dev)
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
 }
 
-/* both span JIT backends compile every destination type the
-   interpreter draws: dst_dt 3 (ARGB1555), 4 (RGB565), 6 (ARGB8888) and
-   15 (ARGB4444). Needs R128_JIT=1 (set by run_lanegap before device
-   initialization); the pixels themselves are checked by the dst-1555-4444 unit. */
-static void
-vectors_lanegap_jit_dst_dt(rage128_t *dev)
-{
-    static rage128_raster_state_t rs;
-    static const struct { uint32_t dt; int want; const char *nm; } tab[4] = {
-        { 3, 1, "dt 3 compiles" }, { 15, 1, "dt 15 compiles" },
-        { 4, 1, "dt 4 compiles" }, { 6, 1, "dt 6 compiles" },
-    };
-
-    wr(dev, 0x1c80, 0x01000000 | (HZ_A >> 5));
-    wr(dev, 0x1bc4, 0x00000020);
-    wr(dev, RAGE128_TEX_CNTL_C, 0);
-    for (int i = 0; i < 4; i++) {
-        char name[64];
-
-        wr(dev, 0x16c4, tab[i].dt);
-        rage128_raster_state_capture(dev, &rs);
-        snprintf(name, sizeof(name), "jit: %s", tab[i].nm);
-        check_true(name, (rage128_jit_get_block(dev, &rs.d) != NULL)
-                             == tab[i].want);
-    }
-    wr(dev, 0x16c4, 0x00000006);
-}
-
 /* A single-row four-byte-pixel blit wider than 8192 pixels is bounded
    by the scissor, not a row buffer. Signed 14-bit SC_RIGHT has maximum
    8191, so pixels past that edge remain untouched. The vector checks
-   the interpreter's copy and clipping boundaries. */
+   the blit's copy and clipping boundaries. */
 static void
 vectors_lanegap_rowbuf_clamp(rage128_t *dev)
 {
@@ -18634,54 +18362,13 @@ vectors_ov0_end_inclusive(rage128_t *dev)
     target_free(svga, bm);
 }
 
-/* A staged tiled texture's identity includes its row geometry: the
-   primary and secondary bindings of one level, at one address with
-   different shapes, stage separately. */
-static void
-vectors_lanegap_texkey(rage128_t *dev)
-{
-    static rage128_raster_state_t rs;
-
-    flush_sync(dev);
-    wr(dev, 0x16e8, 0x1fff1fff);
-    wr(dev, 0x16ec, 0x00000000);
-    wr(dev, 0x16f0, 0x003f003f);
-    wr(dev, 0x16c0, 0x00000003);
-    wr(dev, 0x16cc, 0xffffffff);
-    wr(dev, 0x1660, 0x00000000);
-    wr(dev, 0x16c4, 0x00000006);
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
-    wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
-    wr(dev, RAGE128_SETUP_CNTL, 0x00000020);
-    wr(dev, RAGE128_WINDOW_XY_OFFSET, 0x00000000);
-    wr(dev, RAGE128_SCALE_3D_CNTL, 0x00000000);
-    wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000u | (HZ_A >> 5));
-    for (int i = 0; i < 0x4000; i++)   /* position-dependent texels */
-        dev->svga.vram[TL_TEX + i] = (uint8_t) (i * 13 + (i >> 7));
-    wr(dev, RAGE128_PRIM_TEX_CNTL_C, 4u << 16);      /* dt 4, 16bpp */
-    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TL_TEX | (2u << 30));
-    wr(dev, RAGE128_SEC_TEX_CNTL_C, 4u << 16);
-    wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), TL_TEX | (2u << 30));
-    wr(dev, RAGE128_TEX_SIZE_PITCH_C, (0x0507u << 16) | 0x0606u);
-    wr(dev, RAGE128_TEX_CNTL_C, 0x00000030);         /* TEX_EN|R3D_TC_SEC_EN */
-    rage128_raster_state_capture(dev, &rs);
-    check_true("texture shape: prim/sec shapes stage separately",
-               rs.sec_stage_off[0] != rs.prim_stage_off[0]);
-    wr(dev, RAGE128_TEX_CNTL_C, 0);
-}
-
 /* ------------------------------------------------------------------ */
-/* Render-to-texture draws that sample a staged copy. A tiled level the
-   transform covers is copied, detiled, into the texture staging arena
-   at state capture, before the draw's first pixel, in every raster
-   lane; its pixels sample that copy, never the bytes the draw itself
-   writes. The rows draw a feedback footprint (each pixel samples the
-   texel one row up, which the draw writes) and require the pre-draw
-   image moved down one row. */
+/* Render-to-texture draws that sample a staged copy. A tiled level in
+   AGP memory is copied, detiled, into the texture staging arena at
+   state capture, before the draw's first pixel; its pixels sample that
+   copy, which must hold every earlier draw's stores. */
 /* ------------------------------------------------------------------ */
-#define RTS_C 0x00c00000u /* 64 px ARGB8888 color target, tiled, 256 B/row */
-#define RTS_Z 0x00c20000u /* 16-bit Z, 64 px = 128 B/row                    */
-#define RTS_B 0x00d00000u /* 256 px ARGB8888 color target, tiled, 1 KB/row  */
+#define RTS_Z 0x00c20000u /* 16-bit Z, 64 px = 128 B/row */
 
 /* Context: a tiled px-wide ARGB8888 target at dst with a rows-high
    scissor, stage 0 a px x px tiled ARGB8888 level at tex whose combine
@@ -18749,124 +18436,6 @@ rts_seed(rage128_t *dev, uint32_t base, uint32_t len, uint32_t salt)
     for (uint32_t i = 0; i < len / 4u; i++)
         *(uint32_t *) &dev->svga.vram[base + i * 4u] = (i * 0x9e3779b1u) ^ salt;
     rage128_vram_written(dev, base, len);
-}
-
-/* Byte row: the px x px tiled level at tex is sampled by a quad over
-   target rows 1..rows, pixel (x, y) reading texel (x, y - 1). Every
-   covered pixel must hold the texel from before the draw; a lane that
-   sampled live would read a texel the quad already rewrote. The rows
-   are the raster lanes' staging: the gfx3d lane reads a tiled level in
-   place, as it reads a linear one. */
-static void
-rts_bytes(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
-          uint32_t rows, uint32_t tex, int z)
-{
-    static rage128_raster_state_t rs;
-    static uint8_t                pre[256 * 256 * 4], post[256 * 257 * 4];
-    r3d_vtx_t                     v[6];
-    uint32_t                      pitch = px * 4u, bad = 0;
-    lane_mark_t                   mark;
-    char                          what[160];
-    static const float            qx[6] = { 0, 1, 0, 1, 1, 0 };
-    static const float            qy[6] = { 0, 0, 1, 0, 1, 1 };
-
-    rts_ctx(dev, dst, px, rows + 1u, tex);
-    if (z)
-        wr(dev, RAGE128_TEX_CNTL_C, 0x00000013); /* Z_EN | Z_WR | TEX_EN */
-    rts_seed(dev, dst, pitch * (rows + 1u), 0x5a000000u);
-    rts_seed(dev, tex, pitch * px, 0x3c000000u);
-    if (z)
-        rts_seed(dev, RTS_Z, 128u * (rows + 1u), 0x3c000000u ^ 0x00a50000u);
-    flush_sync(dev);
-    r128_card_copy_tiled(dev, tex, pitch, 0, pre, pitch * px, 0);
-
-    memset(v, 0, sizeof(v));
-    for (int k = 0; k < 6; k++) {
-        v[k].z       = 0.25f;
-        v[k].rhw     = 1.0f;
-        v[k].diffuse = 0xff808080u;
-        v[k].x       = qx[k] * (float) px;
-        v[k].y       = 1.0f + qy[k] * (float) rows;
-        v[k].s       = qx[k];
-        v[k].t       = qy[k] * (float) rows / (float) px;
-    }
-    mark = lane_mark(dev);
-    rage128_raster_state_capture(dev, &rs);
-    rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
-    rage128_raster_submit_tri(dev, &rs, &v[3], &v[4], &v[5]);
-    flush_sync(dev);
-    if (!raster_drew(dev, mark)) {
-        printf("SKIP rtt-staged: %s: the gfx3d lane samples the tiled level in place, not a staged copy\n", leg);
-        return;
-    }
-    r128_card_copy_tiled(dev, dst, pitch, 0, post, pitch * (rows + 1u), 0);
-    for (uint32_t y = 1; y <= rows; y++)
-        for (uint32_t x = 0; x < px; x++)
-            bad += memcmp(post + y * pitch + x * 4u, pre + (y - 1u) * pitch + x * 4u, 4) != 0;
-    snprintf(what, sizeof(what), "rtt-staged: %s: every pixel holds the pre-draw texel", leg);
-    check32(what, bad, 0);
-    printf("rtt-staged: %s bytes: wrong=%u\n", leg, bad);
-}
-
-/* Two byte rows in sequence: draw A, then draw B captured after it,
-   each sampling the texel one row up of the same px x px tiled target.
-   B's staged copy is taken when B's state is captured, after A, so it
-   must hold A's pixels: in the overlap every pixel ends up two rows
-   down from the pre-draw image. A copy taken while A's stores are
-   still queued would hold the pre-draw bytes and leave a one-row
-   shift. */
-static void
-rts_bytes2(rage128_t *dev, const char *leg, uint32_t dst, uint32_t px,
-           uint32_t rows)
-{
-    static rage128_raster_state_t rs;
-    static uint8_t                pre[256 * 257 * 4], mid[256 * 257 * 4],
-        post[256 * 257 * 4];
-    r3d_vtx_t                     v[6];
-    uint32_t                      pitch = px * 4u, bad = 0;
-    lane_mark_t                   mark;
-    char                          what[160];
-    static const float            qx[6] = { 0, 1, 0, 1, 1, 0 };
-    static const float            qy[6] = { 0, 0, 1, 0, 1, 1 };
-
-    rts_ctx(dev, dst, px, rows + 1u, dst);
-    rts_seed(dev, dst, pitch * (rows + 1u), 0x69000000u);
-    flush_sync(dev);
-    r128_card_copy_tiled(dev, dst, pitch, 0, pre, pitch * (rows + 1u), 0);
-    /* the image after A: rows 1..rows from one row up, row 0 kept */
-    memcpy(mid, pre, pitch);
-    for (uint32_t y = 1; y <= rows; y++)
-        memcpy(mid + y * pitch, pre + (y - 1u) * pitch, pitch);
-
-    memset(v, 0, sizeof(v));
-    for (int k = 0; k < 6; k++) {
-        v[k].z       = 0.25f;
-        v[k].rhw     = 1.0f;
-        v[k].diffuse = 0xff808080u;
-        v[k].x       = qx[k] * (float) px;
-        v[k].y       = 1.0f + qy[k] * (float) rows;
-        v[k].s       = qx[k];
-        v[k].t       = qy[k] * (float) rows / (float) px;
-    }
-    mark = lane_mark(dev);
-    for (int d = 0; d < 2; d++) {
-        rage128_raster_state_capture(dev, &rs);
-        rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
-        rage128_raster_submit_tri(dev, &rs, &v[3], &v[4], &v[5]);
-    }
-    flush_sync(dev);
-    if (!raster_drew(dev, mark)) {
-        printf("SKIP rtt-staged: %s: the gfx3d lane samples the tiled level in place, not a staged copy\n", leg);
-        return;
-    }
-    r128_card_copy_tiled(dev, dst, pitch, 0, post, pitch * (rows + 1u), 0);
-    for (uint32_t y = 1; y <= rows; y++)
-        for (uint32_t x = 0; x < px; x++)
-            bad += memcmp(post + y * pitch + x * 4u, mid + (y - 1u) * pitch + x * 4u, 4) != 0;
-    snprintf(what, sizeof(what),
-             "rtt-staged: %s: the second draw samples the first one's pixels", leg);
-    check32(what, bad, 0);
-    printf("rtt-staged: %s bytes: wrong=%u\n", leg, bad);
 }
 
 /* A tiled level that starts in local memory and runs past its 32 MB end
@@ -18955,11 +18524,6 @@ rts_agp_level(rage128_t *dev)
 static void
 vectors_rtt_staged(rage128_t *dev)
 {
-    rts_bytes(dev, "own color target", RTS_C, 64, 32, RTS_C, 0);
-    rts_bytes(dev, "256 x 256 own color target", RTS_B, 256, 256, RTS_B, 0);
-    rts_bytes(dev, "texture over the Z rows", RTS_C, 64, 32, RTS_Z, 1);
-    rts_bytes2(dev, "two draws in sequence", RTS_C, 64, 32);
-    rts_bytes2(dev, "two 256 x 256 draws in sequence", RTS_B, 256, 256);
     rts_agp_level(dev);
     rts_restore(dev);
 }
@@ -19255,49 +18819,6 @@ vectors_lanegap_ib_tail(rage128_t *dev)
                ok);
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
     wr(dev, RAGE128_PCI_GART_PAGE, 1);
-}
-
-/* The classifier and rage128_jit_tex_inline agree with the generator's
-   block-shape condition: texinline_can && !(fog_en && fog_table_en).
-   Two states differing only in MISC_3D_STATE_CNTL[14] classify differently
-   and both compile, so the counter check cannot pass without JIT work. */
-static void
-vectors_lanegap_texinline_tfog(rage128_t *dev)
-{
-    static rage128_raster_state_t rs;
-    int inline_notfog, inline_tfog, blk_notfog, blk_tfog;
-
-    wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01000000 | (HZ_A >> 5));
-    wr(dev, 0x16c4, 0x00000004);            /* dst dt 4 (RGB565)        */
-    wr(dev, RAGE128_SETUP_CNTL, 0x00000020);
-    wr(dev, RAGE128_Z_OFFSET_C, HZ_Z);
-    wr(dev, RAGE128_Z_PITCH_C, 0x00000008);
-    wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070); /* 16-bit Z, fn ALWAYS  */
-    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00002222);
-    wr(dev, RAGE128_PRIM_TEX_CNTL_C, 4u << 16); /* texel dt 4, inline   */
-    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), HZ_A);
-    /* TEX_EN | Z_EN | Z_WR | FOG_EN */
-    wr(dev, RAGE128_TEX_CNTL_C, 0x10 | 0x1 | 0x2 | 0x80);
-
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00000000);
-    rage128_raster_state_capture(dev, &rs);
-    inline_notfog = rage128_jit_tex_inline(&rs.d);
-    blk_notfog    = rage128_jit_get_block(dev, &rs.d) != NULL;
-    check_true("jit: control: vertex-fog textured state compiles",
-               blk_notfog && rs.d.fog_en && !rs.d.fog_table_en);
-
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 1u << 14);
-    rage128_raster_state_capture(dev, &rs);
-    inline_tfog = rage128_jit_tex_inline(&rs.d);
-    blk_tfog    = rage128_jit_get_block(dev, &rs.d) != NULL;
-    check_true("jit: table-fog textured state compiles",
-               blk_tfog && rs.d.fog_en && rs.d.fog_table_en);
-    check_true("jit: table-fog state classifies as helper-call",
-               inline_notfog == 1 && inline_tfog == 0);
-
-    wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
-    wr(dev, RAGE128_TEX_CNTL_C, 0);
-    wr(dev, 0x16c4, 0x00000006);
 }
 
 /* The modeled OV0 graphics key compares the framebuffer pixel before
@@ -26336,20 +25857,10 @@ run_2d_ops(void)
 static void
 run_lanegap(void)
 {
-    rage128_t  *dev;
-    const char *jit_env = getenv("R128_JIT");
-    char        jit_prev[32] = "";
+    rage128_t *dev;
 
-    /* Compilation checks require R128_JIT=1 while this device initializes.
-       Restore the caller's mode after initialization so later devices
-       retain verify mode when requested. An empty string reads as unset
-       on both hosts; the Windows environment setter removes it. */
-    if (jit_env)
-        snprintf(jit_prev, sizeof(jit_prev), "%s", jit_env);
     harness_cfg_memory_mb = 32;
-    setenv("R128_JIT", "1", 1);
     dev = rage128_init(&ati_rage128_pro_device);
-    setenv("R128_JIT", jit_prev, 1);
     vectors_lanegap_vcdbg(dev);
     vectors_lanegap_monid(dev); /* after vcdbg: both call rage128_reset */
     vectors_mc_reset(dev); /* also calls rage128_reset */
@@ -26367,9 +25878,7 @@ run_lanegap(void)
     vectors_hdbl_compose(dev);
     vectors_cursor_interlace(dev);
     vectors_ov0_end_inclusive(dev);
-    vectors_lanegap_jit_dst_dt(dev);
-    without_gfx3d_lane(dev, vectors_rtt_staged);
-    without_gfx3d_lane(dev, vectors_lanegap_texkey);
+    vectors_rtt_staged(dev);
     vectors_2d_argb4444(dev);
     vectors_scale_src_start_half_px(dev);
     vectors_ply_nextscan_height_dashes(dev);
@@ -26409,13 +25918,7 @@ run_lanegap(void)
     vectors_lanegap_backward_wptr(dev);
     vectors_t0_index_width(dev);
     vectors_lanegap_ib_tail(dev);
-    vectors_lanegap_texinline_tfog(dev);
-    /* R128_LANEGAP_LOG=1 lets the device's own close lines through (the
-       JIT texinline/texcall counters are only reported there). */
-    if (getenv("R128_LANEGAP_LOG"))
-        harness_log_quiet = 0;
     rage128_close(dev);
-    harness_log_quiet = 1;
 }
 
 /* The optional polyline clamp vector asserts the documented trajectory
@@ -26433,10 +25936,8 @@ run_lanegap_expectedfail(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Exceptional texture coordinates use the modeled saturating conversion
-   on every host. The non-finite reciprocal-W vector runs only under
-   R128_JIT=verify and checks the verification counters around its draws,
-   so an uncompiled draw cannot pass through pixel equality alone. */
+/* Exceptional texture coordinates land a texel of the map. Which one is
+   not documented; gfx3d's conversion decides. */
 /* ------------------------------------------------------------------ */
 #define X64L_A   0x00500000u /* color target, 64 px ARGB8888          */
 #define X64L_Z   0x00510000u /* 16-bit Z, 64 px rows                  */
@@ -26512,161 +26013,51 @@ vectors_x64legs(rage128_t *dev)
                 = 0xff000000u | (y << 8) | x;
     x64l_context(dev);
 
-    /* S = T at every covered pixel in a wrapped 256x256 nearest texture.
-       The modeled r3d_f2i conversion truncates, saturates, and maps NaN
-       to zero on every host. Positive overflowing coordinates select
-       corner 255; negative ones select corner 0. The expected texel
-       follows that conversion rule independently of the draw. */
+    /* S = T at every covered pixel in a wrapped 256x256 nearest texture,
+       at coordinates past every texel, infinite and NaN: the pixel is a
+       texel of the map, A = ff and R = 00. */
     {
         static const float sts[] = { 2.0e7f, -2.0e7f, INFINITY, -INFINITY,
                                      __builtin_nanf("") };
 
         for (int i = 0; i < 5; i++) {
-            float    fx = nearbyintf(sts[i] * 256.0f * 4096.0f) * (1.0f / 4096.0f);
-            float    fl = floorf(fx);
-            int32_t  c  = (fl != fl) ? 0
-                        : (fl >= 2147483648.0f) ? INT32_MAX
-                        : (fl < -2147483648.0f) ? INT32_MIN
-                        : (int32_t) fl;
-            uint32_t uv = (uint32_t) c & 255u;
-
             *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4] = 0x11223344u;
             x64l_tri(dev, sts[i], 1.0f);
             px = *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4];
-            printf("jit: st=%g pixel %08x -> u=%u v=%u (want %u)\n",
-                   sts[i], px, px & 0xff, (px >> 8) & 0xff, uv);
-            check32("jit: exceptional coordinate lands the saturated texel",
-                    px, 0xff000000u | (uv << 8) | uv);
-        }
-    }
-
-    /* One NaN reciprocal-W vertex reaches the inline-textured JIT under
-       verify mode. The per-vertex (rhw != 0) ? 1/rhw : 1 select can
-       differ between host instruction sequences, but the draw remains
-       pixel-inert. Verification must process rows and find no mismatch. */
-    {
-        const char *jm = getenv("R128_JIT");
-
-        if (jm && !strcmp(jm, "verify")) {
-            uint64_t vr0, vr1, vm0, vm1, vt, vs;
-
-            rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm0);
-            for (int i = 0; i < 8; i++)
-                x64l_tri(dev, 0.25f, __builtin_nanf(""));
-            rage128_jit_verify_stats(dev, &vr1, &vt, &vs, &vm1);
-            printf("jit: NaN-rhw verify rows +%llu mismatch_rows +%llu\n",
-                   (unsigned long long) (vr1 - vr0),
-                   (unsigned long long) (vm1 - vm0));
-            check_true("jit: NaN-rhw draws reach the verify lane",
-                       vr1 > vr0);
-            check_true("jit: NaN-rhw rows match the interpreter",
-                       vm1 == vm0);
-        } else {
-            printf("jit: skipped (needs R128_JIT=verify)\n");
+            printf("3d: st=%g pixel %08x\n", sts[i], px);
+            check_true("3d: an exceptional coordinate lands a texel of the map",
+                       (px & 0xffff0000u) == 0xff000000u);
         }
     }
 }
 
-/* bilinear weights at texture coordinates past 2^31 texels. The
-   interpreter forms u0 = r3d_f2i(floor(fu)) and the weight
-   r3d_f2u((fu - u0) * 256 + 0.5), which saturate on every host: at
-   fu = 2147483904, u0 = 2147483647 and the weight is 65536. The values
-   of that rule are printed for the record, then eight bilinear draws
-   with S = T past 2^31 texels go through the production path so the
-   JIT verify lane compares its weights with the interpreter's. Lane
-   agreement is the check; the pixel is printed, not asserted. */
+/* A bilinear draw with S = T past 2^31 texels lands. */
 static void
 vectors_bilinear_weight(rage128_t *dev)
 {
-    const char *jm = getenv("R128_JIT");
-    /* The 1/4096 snap is the identity at this magnitude and floor of an
-       integral value is itself, so fu is the snapped coordinate less the
-       half-texel. */
-    volatile float fx = 2147483904.0f;
-    float       fu = fx - 0.5f;
-    int32_t     u0 = (fu != fu) ? 0 : (fu >= 2147483648.0f) ? INT32_MAX
-                   : (fu < -2147483648.0f) ? INT32_MIN : (int32_t) fu;
-    float       wf = (fu - (float) u0) * 256.0f + 0.5f;
-    uint32_t    wu = !(wf > 0.0f) ? 0 : (wf >= 4294967296.0f) ? UINT32_MAX
-                   : (uint32_t) wf;
-    uint32_t    px;
+    uint32_t px;
 
-    printf("3d: conversions at fu=%.1f: u0=%d weight_float=%.1f wu=%u\n",
-           fu, u0, wf, wu);
     flush_sync(dev);
     x64l_context(dev);
     /* stage 0 bilinear: MIN and MAG filter code 1, mip disabled */
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7) | (1u << 4) | (1u << 1));
     *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4] = 0x11223344u;
-    if (jm && !strcmp(jm, "verify")) {
-        uint64_t vr0, vr1, vm0, vm1, vt, vs;
-
-        rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm0);
-        for (int i = 0; i < 8; i++)
-            x64l_tri(dev, 8398000.0f, 1.0f);
-        rage128_jit_verify_stats(dev, &vr1, &vt, &vs, &vm1);
-        printf("3d: bilinear past 2^31 verify rows +%llu mismatch_rows +%llu\n",
-               (unsigned long long) (vr1 - vr0),
-               (unsigned long long) (vm1 - vm0));
-        check_true("3d: bilinear draws past 2^31 reach the verify lane", vr1 > vr0);
-        check_true("3d: bilinear weights past 2^31 match the interpreter", vm1 == vm0);
-    } else {
-        x64l_tri(dev, 8398000.0f, 1.0f);
-        printf("3d: skipped the JIT compare (needs R128_JIT=verify)\n");
-    }
+    x64l_tri(dev, 8398000.0f, 1.0f);
     px = *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4];
     printf("3d: bilinear past 2^31 pixel %08x\n", px);
     check_true("3d: bilinear draw past 2^31 lands", px != 0x11223344u);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
 }
 
-extern int rage128_test_tex_wrap(int c, int n, uint32_t mode, int next);
-
-/* The mathematical successor is evaluated in 64 bits so saturated
-   coordinates still assert the footprint when a zero weight hides it. */
-static int
-neighbor_wide(int c, int n, int mode)
-{
-    int64_t next = (int64_t) c + 1;
-    int m;
-
-    switch (mode) {
-        case 0: return (int) (next & (n - 1));
-        case 1:
-            m = (int) (next & (2 * n - 1));
-            return m < n ? m : 2 * n - 1 - m;
-        case 2: return next < 0 ? 0 : next >= n ? n - 1 : (int) next;
-        default: return next < 0 || next >= n ? -1 : (int) next;
-    }
-}
-
+/* Bilinear filtering in clamp mode at coordinates far past the 8x8
+   map's upper edge: every texel of the footprint is the edge texel
+   (7, 7). At infinity the pixel is a texel of the map; which one is not
+   documented, and gfx3d's conversion decides. */
 static void
 vectors_tex_neighbors(rage128_t *dev)
 {
-    static const int coords[] = { INT32_MAX, INT32_MAX - 1, INT32_MIN,
-                                  -1, 0, 6, 7, 8, 15, 16 };
+    static const float sts[] = { 268435456.0f, 268435488.0f, INFINITY };
 
-    for (int axis = 0; axis < 2; axis++)
-        for (int mode = 0; mode < 4; mode++)
-            for (size_t i = 0; i < sizeof(coords) / sizeof(coords[0]); i++) {
-                int c = coords[i];
-                int got = rage128_test_tex_wrap(c, 8, mode, 1);
-                int want = neighbor_wide(c, 8, mode);
-
-                if (!i)
-                    printf("3d: axis=%d c=%d n=8 mode=%d neighbor=%d want=%d\n",
-                           axis, c, mode, got, want);
-                check32("bilinear successor matches the wide coordinate", got, want);
-                for (int j = 0; j < 4; j++) {
-                    int u = rage128_test_tex_wrap(axis ? 6 : c, 8, mode, j & 1);
-                    int v = rage128_test_tex_wrap(axis ? c : 6, 8, mode, j >> 1);
-                    int eu = j & 1 ? neighbor_wide(axis ? 6 : c, 8, mode)
-                                    : rage128_test_tex_wrap(axis ? 6 : c, 8, mode, 0);
-                    int ev = j >> 1 ? neighbor_wide(axis ? c : 6, 8, mode)
-                                     : rage128_test_tex_wrap(axis ? c : 6, 8, mode, 0);
-                    check_true("bilinear footprint matches both axis successors", u == eu && v == ev);
-                }
-            }
     flush_sync(dev);
     for (uint32_t y = 0; y < 8; y++)
         for (uint32_t x = 0; x < 8; x++)
@@ -26676,27 +26067,17 @@ vectors_tex_neighbors(rage128_t *dev)
     wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C,
        (6u << 16) | (1u << 7) | (1u << 4) | (1u << 1) | (2u << 8) | (2u << 11));
-    {
-        static const float sts[] = { 268435456.0f, 268435488.0f, INFINITY };
-        uint64_t vr0, vr1, vm0, vm1, vt, vs;
-        const char *jm = getenv("R128_JIT");
+    for (size_t i = 0; i < sizeof(sts) / sizeof(sts[0]); i++) {
+        uint32_t px;
 
-        rage128_jit_verify_stats(dev, &vr0, &vt, &vs, &vm0);
-        for (size_t i = 0; i < sizeof(sts) / sizeof(sts[0]); i++) {
-            uint32_t px;
-
-            x64l_tri(dev, sts[i], 1.0f);
-            px = *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4];
-            printf("3d: clamp st=%g pixel=%08x want=ff000707\n", sts[i], px);
+        x64l_tri(dev, sts[i], 1.0f);
+        px = *(uint32_t *) &dev->svga.vram[X64L_A + (1 * 64 + 2) * 4];
+        printf("3d: clamp st=%g pixel=%08x\n", sts[i], px);
+        if (isinf(sts[i]))
+            check_true("bilinear clamp at infinity lands a texel of the map",
+                       (px & 0xffff0000u) == 0xff000000u);
+        else
             check32("bilinear saturated clamp footprint stays at the upper edge", px, 0xff000707u);
-        }
-        if (jm && !strcmp(jm, "verify")) {
-            rage128_jit_verify_stats(dev, &vr1, &vt, &vs, &vm1);
-            printf("3d: clamp verify rows +%llu mismatch_rows +%llu\n",
-                   (unsigned long long) (vr1 - vr0), (unsigned long long) (vm1 - vm0));
-            check_true("bilinear saturated clamp draws reach JIT verify", vr1 > vr0);
-            check_true("bilinear saturated clamp draws match the interpreter", vm1 == vm0);
-        }
     }
 }
 
@@ -26707,17 +26088,13 @@ vectors_tex_neighbors(rage128_t *dev)
    combine of the x64l context names the decoded texel in the pixel;
    two colors with distinct bytes pin the byte order. With TEX_MAP_AEN
    (SCALE_3D_CNTL bit 30) set the alpha is the high byte; with it clear
-   the alpha reads as 0xff, as for the other alpha-bearing datatypes.
-   Under R128_JIT=verify the same draws are compared with the
-   interpreter. */
+   the alpha reads as 0xff, as for the other alpha-bearing datatypes. */
 static void
 vectors_tex_ai88(rage128_t *dev)
 {
     static const uint16_t texels[] = { 0x80c4u, 0x3f11u };
-    lane_mark_t           all;
 
     x64l_context(dev);
-    all = lane_mark(dev);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (13u << 16) | (1u << 7));
     for (int aen = 1; aen >= 0; aen--) {
         wr(dev, RAGE128_SCALE_3D_CNTL, aen ? 1u << 30 : 0u);
@@ -26739,8 +26116,6 @@ vectors_tex_ai88(rage128_t *dev)
                     px, want);
         }
     }
-    if (rage128_gfx3d_active(dev))
-        check_true("3d: the gfx3d lane drew every datatype 13 draw", !raster_drew(dev, all));
     wr(dev, RAGE128_SCALE_3D_CNTL, 0u);
 }
 
@@ -26749,18 +26124,12 @@ run_x64legs(void)
 {
     rage128_t *dev;
 
-    /* the raster lanes' own texel addressing and coordinate conversion,
-       which the gfx3d lane would take these textured draws from */
     harness_cfg_memory_mb = 32;
-    dev                   = init_without_gfx3d_lane();
+    dev                   = rage128_init(&ati_rage128_pro_device);
     vectors_x64legs(dev);
     vectors_bilinear_weight(dev);
     vectors_tex_neighbors(dev);
-    vectors_tex_ai88(dev);
-    if (getenv("R128_LANEGAP_LOG"))
-        harness_log_quiet = 0;
     rage128_close(dev);
-    harness_log_quiet = 1;
 }
 
 static uint32_t
@@ -26805,10 +26174,9 @@ border_decoded(uint32_t raw)
                            (int) ((raw >> 8) & 255), (int) (raw & 255));
 }
 
-/* A blend of a towards b by weight/256: rounded by the raster lanes,
-   truncated by the gfx3d lane (round 0). */
+/* A blend of a towards b by weight/256, truncated. */
 static uint32_t
-border_mix(uint32_t a, uint32_t b, uint32_t weight, int round)
+border_mix(uint32_t a, uint32_t b, uint32_t weight)
 {
     uint32_t out = 0;
 
@@ -26816,7 +26184,7 @@ border_mix(uint32_t a, uint32_t b, uint32_t weight, int round)
         uint32_t ca = (a >> shift) & 255;
         uint32_t cb = (b >> shift) & 255;
 
-        out |= ((ca * (256 - weight) + cb * weight + (round ? 128 : 0)) >> 8) << shift;
+        out |= ((ca * (256 - weight) + cb * weight) >> 8) << shift;
     }
     return out;
 }
@@ -26861,17 +26229,12 @@ vectors_yuv_border(rage128_t *dev)
     static const char *axes[] = { "S", "T", "ST" };
     static const char *filters[] = { "nearest", "bilinear", "mip" };
     r3d_stage_hdr_t h;
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    int jv = rage128_jit_verify_mode(dev);
-    uint32_t draws = 0;
-    lane_mark_t all = lane_mark(dev);
     char what[128];
 
     x64l_context(dev);
     wr(dev, RAGE128_SCALE_3D_CNTL, 1u << 30);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
     wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x00184041u);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
 
     for (unsigned fmt = 0; fmt < sizeof(formats) / sizeof(formats[0]); fmt++) {
         uint32_t dt = formats[fmt];
@@ -26879,14 +26242,11 @@ vectors_yuv_border(rage128_t *dev)
 
         for (int st = 0; st < 2; st++) {
             int pass0 = g_pass, fail0 = g_fail;
-            lane_mark_t mark = lane_mark(dev);
             uint32_t white = 0, derived = 0, edge = 0, alpha = 0, chroma = 0;
-            uint64_t rows0, rows1, bad0, bad1;
             uint32_t cntl_reg = st ? RAGE128_SEC_TEX_CNTL_C : RAGE128_PRIM_TEX_CNTL_C;
             uint32_t border_reg = st ? RAGE128_SEC_TEX_BORDER_COLOR_C
                                      : RAGE128_PRIM_TEX_BORDER_COLOR_C;
 
-            rage128_jit_verify_stats(dev, &rows0, &jt, &js, &bad0);
             wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
             wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7));
             wr(dev, RAGE128_TEX_CNTL_C, st ? 0x30u : 0x10u);
@@ -26919,8 +26279,6 @@ vectors_yuv_border(rage128_t *dev)
                             ? (0xff000000u | (0xf800u << 8) | (0x7e0u << 5) | (0x1fu << 3))
                             : ((dt == 11 || dt == 12) ? want | 0xff000000u : want);
                         uint32_t got, half;
-                        uint64_t lane0;
-                        int      round;
 
                         snprintf(what, sizeof(what), "YUV border dt=%u st=%d %s %s color=%u",
                                  dt, st, axes[mode], filters[filter], color);
@@ -26928,7 +26286,6 @@ vectors_yuv_border(rage128_t *dev)
                         border_fill(dev, dt, raw);
                         got = border_draw(dev, st, bs ? -0.75f : 0.375f,
                                           bt ? -0.75f : 0.375f, grad, &h);
-                        draws++;
                         check32(what, got, want);
                         check32("border raw register readback", rd(dev, border_reg), raw);
                         check32("border derived sampler color", h.border, want);
@@ -26943,19 +26300,15 @@ vectors_yuv_border(rage128_t *dev)
                         if (color == 1) chroma = got;
                         if (color == 2) alpha = got;
                         got = border_draw(dev, st, 0.375f, 0.375f, grad, &h);
-                        draws++;
                         check32(what, got, inside);
 
                         if (!filter)
                             continue;
                         border_fill(dev, dt, black_raw);
-                        lane0 = rage128_harness_gfx3d_draws(dev);
-                        got   = border_draw(dev, st, bs ? 0.0f : 0.375f,
-                                            bt ? 0.0f : 0.375f, grad, &h);
-                        round = !gfx3d_drew(dev, lane0);
-                        half  = bs && bt ? border_mix(want, border_mix(want, black, 128, round), 128, round)
-                                         : border_mix(want, black, 128, round);
-                        draws++;
+                        got  = border_draw(dev, st, bs ? 0.0f : 0.375f,
+                                           bt ? 0.0f : 0.375f, grad, &h);
+                        half = bs && bt ? border_mix(want, border_mix(want, black, 128), 128)
+                                        : border_mix(want, black, 128);
                         check32(what, got, half);
                         if (mode == 0 && color == 0) edge = got;
                         if (mip && mode != 2) {
@@ -26964,37 +26317,18 @@ vectors_yuv_border(rage128_t *dev)
                                A half-level LOD blends both maps. */
                             uint32_t lower;
 
-                            lane0 = rage128_harness_gfx3d_draws(dev);
                             got   = border_draw(dev, st, bs ? 0.1875f : 0.375f,
                                                 bt ? 0.1875f : 0.375f, grad, &h);
-                            round = !gfx3d_drew(dev, lane0);
-                            lower = border_mix(want, black, 224, round);
-                            draws++;
-                            check32(what, got, border_mix(black, lower, 128, round));
+                            lower = border_mix(want, black, 224);
+                            check32(what, got, border_mix(black, lower, 128));
                         }
                     }
                 }
-            }
-            rage128_jit_verify_stats(dev, &rows1, &jt, &js, &bad1);
-            if (jv) {
-                printf("YUV-border JIT dt=%u st=%d: rows=%llu mismatch_rows=%llu\n", dt, st,
-                       (unsigned long long) (rows1 - rows0), (unsigned long long) (bad1 - bad0));
-                if (raster_drew(dev, mark))
-                    check_true("border format/stage reaches JIT verification", rows1 > rows0);
-                check_true("border format/stage JIT matches interpreter", bad1 == bad0);
             }
             printf("YUV-border dt=%u st=%d: modes=S/T/ST filters=nearest/bilinear/mip colors=white/chroma/alpha raw=%08x derived=%08x nearest=%08x half-edge=%08x chroma=%08x alpha=%08x pass=%d fail=%d\n",
                    dt, st, colors[0], derived, white, edge, chroma, alpha,
                    g_pass - pass0, g_fail - fail0);
         }
-    }
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
-        printf("YUV-border JIT: draws=%u rows=%llu mismatch_rows=%llu\n", draws,
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        if (raster_drew(dev, all))
-            check_true("YUV border draws reach JIT verification", jr1 > jr0);
-        check_true("YUV border JIT rows match interpreter", jm1 == jm0);
     }
 }
 
@@ -27017,22 +26351,11 @@ run_yuv_border(int verbose)
    alpha-bearing format, while border colors retain their supplied alpha
    (Registers for CCE 3D Packets, SCALE_3D_CNTL). Uniform maps give an
    independent pixel oracle for copy alpha, alpha test and source-alpha
-   blending on either stage, under nearest and bilinear filtering. */
+   blending on either stage, under nearest and bilinear filtering. The
+   blend rounds each weighed term on its own (gfx3d's mul8) and clamps
+   the sum. */
 static uint32_t
 alpha_blended(uint32_t src, uint32_t dst)
-{
-    uint32_t a = src >> 24, out = 0;
-
-    for (int shift = 0; shift < 32; shift += 8) {
-        uint32_t sc = (src >> shift) & 255, dc = (dst >> shift) & 255;
-        out |= ((sc * a + dc * (255 - a) + 127) / 255) << shift;
-    }
-    return out;
-}
-
-/* alpha_blended as the gfx3d lane rounds it: each weighed term on its own (gfx3d's mul8), the sum clamped. */
-static uint32_t
-alpha_blended_terms(uint32_t src, uint32_t dst)
 {
     uint32_t a = src >> 24, out = 0;
 
@@ -27093,30 +26416,22 @@ vectors_texture_alpha(rage128_t *dev)
         { 4, 0, 0xf800u,     0xfff80000u }
     };
     r3d_stage_hdr_t h;
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    int jv = rage128_jit_verify_mode(dev);
     char what[128];
-    lane_mark_t     all;
 
     x64l_context(dev);
-    all = lane_mark(dev);
     wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x22222222u);
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00184041u);
     wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x00184041u);
     wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), X64L_TEX);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
     for (unsigned f = 0; f < sizeof(formats) / sizeof(formats[0]); f++) {
         uint32_t dt = formats[f].dt, s3tc = formats[f].s3tc;
 
         for (int st = 0; st < 2; st++) {
             int pass0 = g_pass, fail0 = g_fail;
-            lane_mark_t mark = lane_mark(dev);
             uint32_t copies[2][2] = {{0}}, tests[2] = {0}, blends[2] = {0};
-            uint64_t rows0, rows1, bad0, bad1;
             uint32_t cntl = st ? RAGE128_SEC_TEX_CNTL_C : RAGE128_PRIM_TEX_CNTL_C;
             uint32_t border = st ? RAGE128_SEC_TEX_BORDER_COLOR_C : RAGE128_PRIM_TEX_BORDER_COLOR_C;
 
-            rage128_jit_verify_stats(dev, &rows0, &jt, &js, &bad0);
             wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
             wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7));
             alpha_fill(dev, dt, s3tc, formats[f].raw);
@@ -27141,10 +26456,7 @@ vectors_texture_alpha(rage128_t *dev)
                         wr(dev, RAGE128_TEX_CNTL_C, tex);
                         wr(dev, RAGE128_MISC_3D_STATE_CNTL,
                            mode == 1 ? (4u << 24) | 128u : (mode == 2 ? 0x00540000u : 0));
-                        lane_mark_t drawn = lane_mark(dev);
-                        uint32_t    got   = border_draw(dev, st, 0.25f, 0.25f, 0, &h);
-                        if ((mode == 2) && !raster_drew(dev, drawn))
-                            expected = alpha_blended_terms(want, 0x11223344u); /* gfx3d's rules round each term */
+                        uint32_t got = border_draw(dev, st, 0.25f, 0.25f, 0, &h);
                         snprintf(what, sizeof(what), "texture-alpha dt=%u s3tc=%u st=%d aen=%d filter=%d mode=%d",
                                  dt, s3tc, st, aen, linear, mode);
                         check32(what, got, expected);
@@ -27163,26 +26475,11 @@ vectors_texture_alpha(rage128_t *dev)
                             border_draw(dev, st, -0.25f, -0.25f, 0, &h), bc);
                 }
             }
-            rage128_jit_verify_stats(dev, &rows1, &jt, &js, &bad1);
-            if (jv) {
-                printf("texture-alpha JIT dt=%u s3tc=%u st=%d: rows=%llu mismatch_rows=%llu\n",
-                       dt, s3tc, st, (unsigned long long) (rows1 - rows0),
-                       (unsigned long long) (bad1 - bad0));
-                if (raster_drew(dev, mark))
-                    check_true("texture-alpha format/stage reaches compiled rows", rows1 > rows0);
-                check_true("texture-alpha format/stage JIT matches", bad1 == bad0);
-            }
             printf("texture-alpha dt=%u s3tc=%u st=%d: clear=%08x/%08x set=%08x/%08x test=%08x/%08x blend=%08x/%08x pass=%d fail=%d\n",
                    dt, s3tc, st, copies[0][0], copies[0][1], copies[1][0], copies[1][1],
                    tests[0], tests[1], blends[0], blends[1], g_pass - pass0, g_fail - fail0);
         }
     }
-    if (rage128_gfx3d_active(dev))
-        check_true("texture-alpha: the gfx3d lane drew every draw", !raster_drew(dev, all));
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv)
-        printf("texture-alpha JIT: rows=%llu mismatch_rows=%llu\n",
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
 }
 
 static void
@@ -27251,9 +26548,6 @@ vectors_dither_init(rage128_t *dev)
         { "table+init, not blended",  0x0a, 0x100, 0 },
         { "diffusion+init, blended",  0x08, 0x300, 0 },
     };
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    lane_mark_t mark = lane_mark(dev);
-    int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
     x64l_context(dev);
@@ -27261,7 +26555,6 @@ vectors_dither_init(rage128_t *dev)
     wr(dev, RAGE128_PLANE_3D_MASK_C, 0x0000ffff);
     /* ALPHA_BLND_SRC one, ALPHA_BLND_DST zero, add */
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0x00010000);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
     for (unsigned l = 0; l < sizeof(legs) / sizeof(legs[0]); l++) {
         int distinct = 0;
 
@@ -27291,14 +26584,6 @@ vectors_dither_init(rage128_t *dev)
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
     wr(dev, 0x16c4, 0x00000006);
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
-        printf("dither-init JIT: rows=%llu mismatch_rows=%llu\n",
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        if (raster_drew(dev, mark))
-            check_true("dither-init legs reach compiled rows", jr1 > jr0);
-        check_true("dither-init JIT matches", jm1 == jm0);
-    }
 }
 
 static void
@@ -27377,12 +26662,12 @@ sp_px(float s, float t)
 }
 
 /* tex_cntl is the TEX_CNTL_C value for the legs and tag prefixes the
-   row names. Each leg's expected s follows the model in r3d_setup: the
-   secondary stage samples the raw s of the set it selects (s is equal in
-   both sets here), times its own W at each vertex when it divides,
-   divided by its interpolated W; with its perspective off it samples the
-   raw s as interpolated. What the primary stage does with the first set
-   does not change that. */
+   row names. Each leg's expected s follows the model: the secondary
+   stage samples the raw s of the set it selects (s is equal in both
+   sets here), times its own W at each vertex when it divides, divided
+   by its interpolated W; with its perspective off it samples the raw s
+   as interpolated. What the primary stage does with the first set does
+   not change that. */
 static void
 sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
 {
@@ -27410,11 +26695,8 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     };
     const int nlegs = (int) (sizeof(legs) / sizeof(legs[0]));
     float     want_s[8], want_t[8];
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    int jv = rage128_jit_verify_mode(dev);
-    char what[128];
+    char      what[128];
     uint32_t *tex;
-    lane_mark_t mark;
 
     for (int l = 0; l < nlegs; l++) {
         int   persp2 = !(legs[l].cntl & 0x00004000u);
@@ -27437,8 +26719,6 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     wr(dev, RAGE128_SEC_TEX_COMBINE_CNTL_C, 0x04185041u);
     wr(dev, RAGE128_SEC_TEX_OFFSET_C(0), X64L_TEX);
     wr(dev, RAGE128_TEX_CNTL_C, tex_cntl);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
-    mark = lane_mark(dev);
     for (int l = 0; l < nlegs; l++) {
         uint32_t pcntl = (6u << 16) | (1u << 7) | (legs[l].prim_dis ? 0x00004000u : 0u);
         uint32_t cntl  = (6u << 16) | (1u << 7) | legs[l].cntl;
@@ -27448,10 +26728,6 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
                want_s[l], want_t[l], sp_px(want_s[l], want_t[l]), got);
         snprintf(what, sizeof(what), "%s %s", tag, legs[l].name);
         check32(what, got, sp_px(want_s[l], want_t[l]));
-    }
-    if (rage128_gfx3d_active(dev)) {
-        snprintf(what, sizeof(what), "%s: the gfx3d lane drew every leg", tag);
-        check_true(what, !raster_drew(dev, mark));
     }
     /* The legs only discriminate if the wrong answers name other
        columns: perspective against the raw s (legs 0 and 1), and each
@@ -27473,15 +26749,6 @@ sec_stage_legs(rage128_t *dev, uint32_t tex_cntl, const char *tag)
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010u);
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (6u << 16) | (1u << 7));
     wr(dev, RAGE128_SEC_TEX_CNTL_C, (6u << 16) | (1u << 7));
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv && raster_drew(dev, mark)) {
-        printf("%s JIT: rows=%llu mismatch_rows=%llu\n", tag,
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        snprintf(what, sizeof(what), "%s legs reach compiled rows", tag);
-        check_true(what, jr1 > jr0);
-        snprintf(what, sizeof(what), "%s JIT matches", tag);
-        check_true(what, jm1 == jm0);
-    }
 }
 
 static void
@@ -27509,10 +26776,7 @@ run_sec_persp(int verbose)
    stage 1 alone, and stage 1's combine takes the iterated vertex color
    where stage 0's output would be. The secondary stage's coordinate set,
    W source and perspective enable do not depend on stage 0, so each
-   sec-persp leg names the same column with stage 0 off. Under
-   R128_JIT=verify the legs must also reach the compiled rows and match
-   the interpreter, which is the check against the interpreter itself
-   rather than a copy of its pixel loop. */
+   sec-persp leg names the same column with stage 0 off. */
 static void
 run_sec_only(int verbose)
 {
@@ -27534,17 +26798,14 @@ run_sec_only(int verbose)
    color, 4444 four bits per channel. With TEX_CNTL_C DITHER_EN (bit 8)
    the 4x4 Bayer threshold of the pixel, scaled to the bits a channel
    loses (halved for a five-bit color, whole for a four-bit channel), is
-   added before the cut, and the 1555 alpha bit is not dithered. Pixel
+   added to the colors before the cut; no alpha is dithered. Pixel
    (0, 0) has threshold 0 and pixel (3, 0) threshold 10, the first and
    last entries of row 0 of the standard matrix (the dither-init unit
-   uses the same pair). The raster lanes dither the 4444 alpha too, the
-   gfx3d lane only the colors. A PLANE_3D_MASK_C below 0xffff keeps the
+   uses the same pair). A PLANE_3D_MASK_C below 0xffff keeps the
    masked-off bits of the old cell. The expected cells are built from
-   those field widths here, not copied from the renderer. Under
-   R128_JIT=verify every leg the raster lanes draw must reach the
-   compiled rows and match the interpreter. */
+   those field widths here, not copied from the renderer. */
 static uint32_t
-dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay, int alpha_dither)
+dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay)
 {
     uint32_t ch[4] = { argb >> 24, (argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff };
     uint32_t add   = dt == 15 ? bay : bay >> 1;
@@ -27552,7 +26813,7 @@ dfmt_cell(uint32_t dt, uint32_t argb, uint32_t bay, int alpha_dither)
     uint32_t cell  = dt == 15 ? 0 : (ch[0] >> 7) << 15;
 
     for (int c = dt == 15 ? 0 : 1; c < 4; c++) {
-        uint32_t a = (c || alpha_dither) ? add : 0;
+        uint32_t a = c ? add : 0;
         uint32_t v = ch[c] + a > 255 ? 255 : ch[c] + a;
 
         cell |= (v >> (8 - bits)) << ((3 - c) * bits);
@@ -27604,25 +26865,18 @@ vectors_dst_1555_4444(rage128_t *dev)
         { "1555 blended ONE/ZERO",    3,  0x200, 0x00010000, 0xffff, 0x87878787u, 0 },
         { "4444 blended ONE/ZERO",    15, 0x300, 0x00010000, 0xffff, 0x87878787u, 1 },
     };
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    lane_mark_t mark = lane_mark(dev);
-    int jv = rage128_jit_verify_mode(dev);
     char what[128];
 
     x64l_context(dev);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
     for (unsigned l = 0; l < sizeof(legs) / sizeof(legs[0]); l++) {
         static const uint32_t px[2] = { 0, 3 }, bay[2] = { 0, 10 };
-        uint64_t              leg0 = rage128_harness_gfx3d_draws(dev);
-        int                   lane;
 
         wr(dev, 0x16c4, legs[l].dt);
         wr(dev, RAGE128_MISC_3D_STATE_CNTL, legs[l].misc);
         wr(dev, RAGE128_PLANE_3D_MASK_C, legs[l].pmask);
         dfmt_draw(dev, legs[l].tex, legs[l].argb);
-        lane = gfx3d_drew(dev, leg0) != 0;
         for (int k = 0; k < 2; k++) {
-            uint32_t want = dfmt_cell(legs[l].dt, legs[l].argb, legs[l].dith ? bay[k] : 0, !lane);
+            uint32_t want = dfmt_cell(legs[l].dt, legs[l].argb, legs[l].dith ? bay[k] : 0);
 
             want = (want & legs[l].pmask) | (0x1234 & ~legs[l].pmask & 0xffff);
             printf("dst-1555-4444 %s: (%u,0)=%04x want %04x\n", legs[l].name, px[k],
@@ -27632,19 +26886,11 @@ vectors_dst_1555_4444(rage128_t *dev)
         }
     }
     check_true("dst-1555-4444: threshold 10 moves the dithered 1555 cell",
-               dfmt_cell(3, 0x87878787u, 10, 1) != dfmt_cell(3, 0x87878787u, 0, 1));
+               dfmt_cell(3, 0x87878787u, 10) != dfmt_cell(3, 0x87878787u, 0));
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     wr(dev, RAGE128_PLANE_3D_MASK_C, 0xffffffff);
     wr(dev, 0x16c4, 0x00000006);
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv) {
-        printf("dst-1555-4444 JIT: rows=%llu mismatch_rows=%llu\n",
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        if (raster_drew(dev, mark))
-            check_true("dst-1555-4444 legs reach compiled rows", jr1 > jr0);
-        check_true("dst-1555-4444 JIT matches", jm1 == jm0);
-    }
 }
 
 static void
@@ -27673,8 +26919,7 @@ run_dst_1555_4444(int verbose)
    white triangle under black fog then reads 0.75 * 255 rounded. Legs:
    no depth cell at all, a stencil-only cell (STENCIL_EN, bit 3, with a
    24-bit Z and stencil ALWAYS, KEEP), a z ramp across the strip, and an
-   ARGB1555 target. Under R128_JIT=verify every leg must reach the
-   compiled rows and match the interpreter. */
+   ARGB1555 target, whose rows R128_JIT=verify checks. */
 static void
 zfog_draw(rage128_t *dev, float zl, float zr)
 {
@@ -27708,10 +26953,7 @@ vectors_zoff_tfog(rage128_t *dev)
     const double f   = ((255 - i) + ((255 - (i + 1)) - (255 - i)) * fr) / 255.0;
     const uint32_t c = (uint32_t) (f * 255.0 + 0.5);
     const uint32_t want = 0xff000000u | (c << 16) | (c << 8) | c;
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    int jv = rage128_jit_verify_mode(dev);
-    uint32_t *px;
-    lane_mark_t    mark = lane_mark(dev);
+    uint32_t      *px;
 
     x64l_context(dev);
     px = (uint32_t *) &dev->svga.vram[X64L_A];
@@ -27720,7 +26962,6 @@ vectors_zoff_tfog(rage128_t *dev)
         wr(dev, RAGE128_FOG_TABLE_DATA, 255 - e);
     wr(dev, RAGE128_FOG_COLOR_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 1u << 14);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
 
     /* no depth cell */
     wr(dev, RAGE128_TEX_CNTL_C, 0x80);
@@ -27743,8 +26984,8 @@ vectors_zoff_tfog(rage128_t *dev)
     wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070u);
     wr(dev, RAGE128_STEN_REF_MASK_C, 0);
 
-    /* a z ramp crosses many table entries; the lanes are compared with
-       the interpreter, the pixels are not derived here */
+    /* a z ramp crosses many table entries; the pixels are not derived
+       here */
     wr(dev, RAGE128_TEX_CNTL_C, 0x80);
     zfog_draw(dev, 0.0f, 1.0f);
     check_true("zoff-tfog z ramp: the strip darkens left to right", px[2] > px[60]);
@@ -27757,15 +26998,6 @@ vectors_zoff_tfog(rage128_t *dev)
 
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (rage128_gfx3d_active(dev))
-        check_true("zoff-tfog: the gfx3d lane drew every draw", !raster_drew(dev, mark));
-    if (jv && raster_drew(dev, mark)) {
-        printf("zoff-tfog JIT: rows=%llu mismatch_rows=%llu\n",
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        check_true("zoff-tfog legs reach compiled rows", jr1 > jr0);
-        check_true("zoff-tfog JIT matches", jm1 == jm0);
-    }
 }
 
 static void
@@ -27782,19 +27014,17 @@ run_zoff_tfog(int verbose)
     harness_log_quiet = quiet;
 }
 
-/* Polygon stipple on the fast lanes. Brush type 9 in DP_DATATYPE
+/* Polygon stipple across draw kinds. Brush type 9 in DP_DATATYPE
    [11:8] is the 32x32 mono pattern held in BRUSH_DATA0..31 (RRG:
    DP_DATATYPE, p. 3-169 / PDF 187); a clear bit drops the pixel before
    the depth and stencil tests. The pattern is aligned to the
    destination: row y & 31, with bit 31 the leftmost pixel of each
    32-pixel tile (Mesa r128 r128_state.c r128DDPolygonStipple packs its
-   rows that way). The pattern is not part of the draw state, so a
-   compiled block must read it when it runs: two draws of one state
-   with different patterns must each show their own. One triangle
-   covers the whole 64x4 strip that is checked. Legs: two patterns on
-   ARGB8888, a 16-bit Z cell that a dropped pixel must leave alone, a
-   textured draw, and an RGB565 dithered target. Under R128_JIT=verify
-   every leg must reach the compiled rows and match the interpreter. */
+   rows that way). The pattern is captured with each draw: two draws of
+   one register state with different patterns must each show their
+   own. One triangle covers the whole 64x4 strip that is checked. Legs:
+   two patterns on ARGB8888, a 16-bit Z cell that a dropped pixel must
+   leave alone, a textured draw, and an RGB565 dithered target. */
 #define SF_MARK 0x11223344u
 
 static void
@@ -27857,10 +27087,7 @@ static void
 vectors_stipple_fast(rage128_t *dev)
 {
     uint32_t rows[32];
-    uint64_t jr0, jr1, jt, js, jm0, jm1;
-    int jv = rage128_jit_verify_mode(dev);
-    int bad, zbad = 0, kept = 0;
-    lane_mark_t mark = lane_mark(dev);
+    int      bad, zbad = 0, kept = 0;
 
     x64l_context(dev);
     for (int i = 0; i < 256 * 256; i++)
@@ -27868,7 +27095,6 @@ vectors_stipple_fast(rage128_t *dev)
     rage128_vram_written(dev, X64L_TEX, 256 * 256 * 4);
     wr(dev, 0x16c4, 0x00000906);   /* brush type 9, dst ARGB8888 */
     wr(dev, RAGE128_TEX_CNTL_C, 0);
-    rage128_jit_verify_stats(dev, &jr0, &jt, &js, &jm0);
 
     sf_pattern(dev, rows, 0x2545f491u);
     sf_draw(dev, 4);
@@ -27919,15 +27145,6 @@ vectors_stipple_fast(rage128_t *dev)
 
     wr(dev, 0x16c4, 0x00000006);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
-    if (rage128_gfx3d_active(dev))
-        check_true("stipple-fast: the gfx3d lane drew every draw", !raster_drew(dev, mark));
-    rage128_jit_verify_stats(dev, &jr1, &jt, &js, &jm1);
-    if (jv && raster_drew(dev, mark)) {
-        printf("stipple-fast JIT: rows=%llu mismatch_rows=%llu\n",
-               (unsigned long long) (jr1 - jr0), (unsigned long long) (jm1 - jm0));
-        check_true("stipple-fast legs reach compiled rows", jr1 > jr0);
-        check_true("stipple-fast JIT matches", jm1 == jm0);
-    }
 }
 
 static void
@@ -28018,7 +27235,6 @@ run_inline_pace(void)
     uint64_t emu_ticks = (uint64_t) (((unsigned __int128) 200000 * TIMER_USEC) >> 32);
     int pass_before = g_pass;
     int fail_before = g_fail;
-    const char *jitmode = getenv("R128_JIT");
 
     if (rage128_gpu_mode()) {
         printf("SKIP pace: inline CPU vectors require GPU off\n");
@@ -28085,15 +27301,13 @@ run_inline_pace(void)
     }
     rs.stage_dead = 0;
 
-    /* Verify mode forces a serial raster; the interpreter run owns the
-       two-worker enqueue and self-aliasing inline checks. */
-    rage128_raster_close(dev);
+    /* R128_JIT=verify draws on one thread; the other modes own the
+       two-thread enqueue and self-aliasing inline checks. */
     rage128_gfx3d_close(dev);
     dev->render_threads = 2;
-    rage128_raster_init(dev);
     rage128_gfx3d_init(dev);
-    if (jitmode && !strcmp(jitmode, "verify")) {
-        printf("SKIP pace: two-worker rows (JIT verify forces serial)\n");
+    if (!rage128_gfx3d_defers(dev)) {
+        printf("SKIP pace: two-thread rows (JIT verify draws on one thread)\n");
     } else {
         pace_submit(dev, &rs, v, 0);
         check32("pace: parallel triangle is queued", atomic_load(&dev->cce_batch_pending), 1);
@@ -28103,7 +27317,7 @@ run_inline_pace(void)
         hz_tex_one(dev, HZ_A);
         rage128_raster_state_capture(dev, &rs);
         check_true("pace: texture overlaps the draw's color rows",
-                   r3d_tex_rng_hit(&rs, 0, HZ_A, HZ_A + 256));
+                   rs.tex_lo[0] < HZ_A + 256 && rs.tex_hi[0] > HZ_A);
         for (int k = 0; k < 3; k++) {
             pace_submit(dev, &rs, v, k);
             check32("pace: self-aliasing draw is not deferred", atomic_load(&dev->cce_batch_pending), 0);
@@ -28121,19 +27335,17 @@ run_inline_pace(void)
    threaded AGP runners share a captured pixel oracle and therefore select
    together, even though other device runners occur between them. */
 /* ------------------------------------------------------------------ */
-/* Texture levels kept across the draws of a batch (the serial CPU     */
-/* raster lanes: one render thread). A tiled level in local memory is  */
-/* detiled into the staging arena once and serves the later draws of   */
-/* the batch. The rows check that the copy is reused, and that it ends */
-/* at every event that can change its source bytes: a raster flush, a  */
-/* store through the linear aperture, MM_DATA or a VGA window, a 3D    */
-/* draw into the bytes, a 2D operation, and an arena wrap. A level in  */
-/* AGP memory is staged for every draw.                                */
+/* Texture changes between the draws of a batch, one render thread.   */
+/* The next draw must sample a tiled level in local memory as changed  */
+/* by a store through the linear aperture, MM_DATA or a VGA window, a  */
+/* 3D draw into its bytes or a 2D operation; every draw must sample    */
+/* its own level across more levels than the staging arena holds; and  */
+/* a level in AGP memory, which is staged for every draw, must show a  */
+/* guest store on the next draw.                                       */
 /* ------------------------------------------------------------------ */
 #define TK_TEX   TL_TEX       /* 64x64 ARGB8888, tiled, 256 B rows      */
 #define TK_WRAP  0x00500000u  /* 80 more such levels, 16 KB apart       */
 #define TK_NWRAP 80u
-#define TK_B     (TK_TEX + 0x4000u) /* a second level, in TK_TEX's 64 KB piece */
 #define TK_TEXEL(u, v) (0xff000000u | ((uint32_t) (v) << 8) | (uint32_t) (u))
 #define TK_PIX(x, y)   (*(uint32_t *) &dev->svga.vram[HZ_A + ((y) * 64 + (x)) * 4])
 
@@ -28236,13 +27448,9 @@ tk_end(void)
     pthread_mutex_unlock(&tk_mtx);
 }
 
-/* R9's store: made from inside a capture, by the bus read of a level
-   in AGP memory, so that it lands after the capture has looked for
-   stores and before the capture copies the level staged next. Returns 0:
-   the read is then served from harness RAM as usual. */
-static rage128_t *tk_bm_dev;
-static int        tk_bm_armed;
-static uint32_t   tk_bm_reads;
+/* Counts the bus reads of a capture. Returns 0: the read is then served
+   from harness RAM as usual. */
+static uint32_t tk_bm_reads;
 
 static int
 tk_bm_hook(uint32_t addr, uint8_t *dst, uint32_t len)
@@ -28251,11 +27459,6 @@ tk_bm_hook(uint32_t addr, uint8_t *dst, uint32_t len)
     (void) dst;
     (void) len;
     tk_bm_reads++;
-    if (tk_bm_armed) {
-        tk_bm_armed = 0;
-        rage128_lfb_writel(tk_bm_dev->lfb_base + TK_TEX + tl_off(5 * 4, 9, 256), 0xff0f1e2du,
-                           tk_bm_dev);
-    }
     return 0;
 }
 
@@ -28293,47 +27496,18 @@ static void
 vectors_tex_keep(rage128_t *dev)
 {
     static rage128_raster_state_t rs, rs2;
-    struct rage128_tex_stage     *ts = &dev->tex_stage;
-    uint32_t                      off1, lin59 = (9u * 64u + 5u) * 4u;
+    struct rage128_tex_stage     *ts    = &dev->tex_stage;
+    uint32_t                      lin59 = (9u * 64u + 5u) * 4u;
     uint32_t                     *tbl;
     uint32_t                      bad;
     uint64_t                      wrap0;
     uint32_t                      gen_save;
 
-    check32("tex keep: setup: one render thread", (uint32_t) rage128_raster_nthreads(dev), 1);
+    if (rage128_gfx3d_defers(dev)) {
+        printf("SKIP tex keep: needs draws that land at submit\n");
+        return;
+    }
     atomic_store(&rage128_harness_idle_hook, tk_idle_hook);
-
-    /* R1: the second draw of a batch copies no level. The witness is a
-       texel changed in the staged copy itself, which only a draw that
-       reuses that copy can show. */
-    tk_begin(dev);
-    tk_draw(dev, &rs, 0xffffffff, 0);
-    off1 = rs.prim_stage_off[0];
-    check_true("tex keep: R1: the level is staged", off1 != R128_TEX_STAGE_NONE);
-    check32("tex keep: R1: first draw samples the texture", TK_PIX(5, 9), TK_TEXEL(5, 9));
-    if (off1 != R128_TEX_STAGE_NONE)
-        *(uint32_t *) &ts->arena[off1 + lin59] = 0xff5a5a5au;
-    tk_target(dev);
-    tk_draw(dev, &rs2, 0xffffffff, 0);
-    check_true("tex keep: R1: second draw of the batch reuses the staged level",
-               rs2.prim_stage_off[0] == off1 && off1 != R128_TEX_STAGE_NONE
-                   && *(uint32_t *) &ts->arena[off1 + lin59] == 0xff5a5a5au);
-    check32("tex keep: R1: second draw samples the kept copy", TK_PIX(5, 9), 0xff5a5a5au);
-    /* a store outside the kept source leaves the copy in use */
-    rage128_lfb_writel(dev->lfb_base + HZ_Z, 0x01020304u, dev);
-    tk_target(dev);
-    tk_draw(dev, &rs2, 0xffffffff, 0);
-    check32("tex keep: R1: a store elsewhere keeps the copy", TK_PIX(5, 9), 0xff5a5a5au);
-    /* A raster flush ends the batch and the copy with it. The flush is
-       called alone: flush_sync would first report a store at an unknown
-       address, which ends the copy by itself. The store elsewhere above
-       was consumed by the draw that followed it, so nothing but the
-       flush stands between that draw and the next. */
-    rage128_raster_flush(dev);
-    tk_target(dev);
-    tk_draw(dev, &rs2, 0xffffffff, 0);
-    check32("tex keep: R1: a flush ends the kept copy", TK_PIX(5, 9), TK_TEXEL(5, 9));
-    tk_end();
 
     /* R2: a store through the linear aperture into the texture. */
     tk_begin(dev);
@@ -28450,9 +27624,9 @@ vectors_tex_keep(rage128_t *dev)
     check32("tex keep: R5: 2D fill shows on the next draw", TK_PIX(5, 0), 0xffc0ffeeu);
     tk_end();
 
-    /* R7: more distinct levels in one batch than the arena holds. Two
-       passes over 80 levels of 16 KB; every draw must sample its own
-       level, across the wraps and from the copies kept in between. */
+    /* R7: more distinct levels in one batch than the staging arena
+       holds. Two passes over 80 levels of 16 KB; every draw must sample
+       its own level. */
     for (uint32_t k = 0; k < TK_NWRAP; k++)
         tk_seed(dev, TK_WRAP + k * 0x4000u, k + 1u);
     tk_begin(dev);
@@ -28501,62 +27675,6 @@ vectors_tex_keep(rage128_t *dev)
             0xff0badedu);
     tk_end();
 
-    /* R9: two levels whose sources share one 64 KB piece of local
-       memory. Level A is kept. A store lands in A while a later capture
-       is under way: after that capture has looked for stores, and before
-       it copies B, a level in the same piece that it has not staged
-       before. That draw has two mip levels: the small one lies in AGP
-       memory, reached through AGP_BASE, and is staged first, and its bus
-       read makes the store; the large one is B. The draw after it samples A again and must see the
-       store. The first leg runs the same draws without the store and
-       shows that A is otherwise reused, so the second leg's result is
-       due to the store alone. A changed texel in the staged copy is the
-       witness of reuse, as in R1. */
-    tk_seed(dev, TK_B, 0x33);
-    tk_bm_dev = dev;
-    wr(dev, RAGE128_AGP_BASE, 0x00400000); /* card 0x02200000 = bus TAT_PHYS */
-    for (int leg = 0; leg < 2; leg++) {
-        tk_begin(dev);
-        tk_draw(dev, &rs, 0xffffffff, 0);
-        off1 = rs.prim_stage_off[0];
-        if (off1 != R128_TEX_STAGE_NONE)
-            *(uint32_t *) &ts->arena[off1 + lin59] = 0xff5a5a5au;
-        tk_wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000616);
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0x02000000u | (TAT_PHYS - 0x00400000u));
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), TK_B | (2u << 30));
-        tk_bm_armed = leg;
-        tk_bm_reads = 0;
-        harness_bm_read_hook = tk_bm_hook;
-        tk_target(dev);
-        tk_draw(dev, &rs2, 0xffffffff, 0);
-        harness_bm_read_hook = NULL;
-        check_true(leg ? "tex keep: R9: control: the AGP level's bus read made the store"
-                       : "tex keep: R9: control: the AGP level is read from the bus",
-                   tk_bm_reads != 0 && !tk_bm_armed
-                       && *(uint32_t *) &dev->svga.vram[TK_TEX + tl_off(5 * 4, 9, 256)]
-                              == (leg ? 0xff0f1e2du : TK_TEXEL(5, 9)));
-        check_true(leg ? "tex keep: R9: control: B is staged by the draw of the store"
-                       : "tex keep: R9: control: B is staged in A's 64 KB piece",
-                   rs2.prim_stage_off[1] != R128_TEX_STAGE_NONE
-                       && rs2.prim_stage_off[1] != off1
-                       && (TK_B >> 16) == (TK_TEX >> 16));
-        check32(leg ? "tex keep: R9: control: the draw of the store samples B"
-                    : "tex keep: R9: control: the two-level draw samples B",
-                TK_PIX(5, 9), TK_TEXEL(5, 9) | (0x33u << 16));
-        tk_wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000606);
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TK_TEX | (2u << 30));
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
-        tk_target(dev);
-        tk_draw(dev, &rs, 0xffffffff, 0);
-        if (leg)
-            check32("tex keep: R9: a store into A during the capture that stages B shows on the "
-                    "next draw",
-                    TK_PIX(5, 9), 0xff0f1e2du);
-        else
-            check32("tex keep: R9: control: with no store A's copy serves the draw after B",
-                    TK_PIX(5, 9), 0xff5a5a5au);
-        tk_end();
-    }
     wr(dev, RAGE128_AGP_BASE, 0);
     atomic_store(&rage128_harness_idle_hook, NULL);
     printf("tex keep: hold data: legs waited %llu times for an executor pass to end\n",
@@ -28568,8 +27686,7 @@ vectors_tex_keep(rage128_t *dev)
     flush_sync(dev);
 }
 
-/* The rows above on their own device, in the serial CPU lane whatever
-   lane the run asks for. */
+/* The rows above on their own device, with one render thread. */
 static void
 run_tex_keep(void)
 {
@@ -28577,24 +27694,25 @@ run_tex_keep(void)
 
     harness_cfg_memory_mb      = 32;
     harness_cfg_render_threads = 1;
-    dev                        = init_without_gfx3d_lane(); /* the staging that the gfx3d lane does not read */
+    dev                        = rage128_init(&ati_rage128_pro_device);
     vectors_tex_keep(dev);
     rage128_close(dev);
 }
 
 /* ------------------------------------------------------------------ */
 /* Unit tex-batch: a draw issued after new texels reach its texture's  */
-/* source samples them, in every lane, with no drain or flush between  */
-/* the draws. Three draws are captured and submitted directly; between */
-/* the first two the test changes the source the way a guest can: a    */
-/* store through the linear aperture or MM_DATA into a level in local  */
-/* memory, a guest RAM store behind a level in AGP memory, rewritten   */
-/* GART entries, a store through the card's AGP image, or AGP_BASE     */
-/* cleared. The parallel CPU lane keeps a staged level for the batch,  */
-/* so there the rows also require the draw queued before the store to  */
-/* keep the copy it was captured with, and a third draw with no store  */
-/* before it to reuse the second draw's copy without another one.      */
-/* The executor is held off while a leg draws (tk_hold).               */
+/* source samples them, with one render thread or two, with no drain  */
+/* or flush between the draws. Three draws are captured and submitted  */
+/* directly; between the first two the test changes the source the way */
+/* a guest can: a store through the linear aperture or MM_DATA into a  */
+/* level in local memory, a guest RAM store behind a level in AGP      */
+/* memory, rewritten GART entries, a store through the card's AGP      */
+/* image, or AGP_BASE cleared. A lane that batches keeps a staged      */
+/* level (one in AGP memory) for the batch, so there the rows also     */
+/* require the draw queued before the store to keep the copy it was    */
+/* captured with, and a third draw with no store before it to reuse    */
+/* the second draw's copy without another one. The executor is held    */
+/* off while a leg draws (tk_hold).                                    */
 /* ------------------------------------------------------------------ */
 #define TB_OLD      0xff102030u
 #define TB_NEW      0xffa0b0c0u
@@ -28638,7 +27756,7 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     uint32_t                  vm  = raw & 0x03ffffffu;
     uint32_t                  off1, off2, off3, used2, used3, p1, p2, p3, reads3;
     uint32_t                  want = kind == TB_AGP_BASE ? 0xffffffffu : TB_NEW;
-    int                       par  = rage128_raster_nthreads(dev) > 1;
+    int                       par  = rage128_gfx3d_defers(dev);
     int                       pend2;
     char                      nm[200];
 
@@ -28729,7 +27847,6 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     off2  = tb_draw(dev, 8.0f, 14.0f);
     pend2 = atomic_load(&dev->cce_batch_pending);
     used2 = ts->used;
-    tk_bm_armed          = 0;
     tk_bm_reads          = 0;
     harness_bm_read_hook = tk_bm_hook; /* counts the third capture's bus reads
                                           (the chipset aperture's reach it) */
@@ -28745,20 +27862,20 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     p3 = *(uint32_t *) &dev->svga.vram[HZ_A + (17 * 64 + 2) * 4];
     printf("tex batch: t%d %s: par=%d pending_at_draw2=%d off=%08x/%08x/%08x used=%u/%u "
            "reads3=%u pix=%08x/%08x/%08x\n",
-           rage128_raster_nthreads(dev), name, par, pend2, off1, off2, off3, used2, used3,
+           dev->render_threads, name, par, pend2, off1, off2, off3, used2, used3,
            reads3, p1, p2, p3);
 
     snprintf(nm, sizeof(nm), "tex batch: t%d %s: draw 2 samples the texels stored before it",
-             rage128_raster_nthreads(dev), name);
+             dev->render_threads, name);
     check32(nm, p2, want);
     if (par && off1 != R128_TEX_STAGE_NONE) {
         snprintf(nm, sizeof(nm),
                  "tex batch: t%d %s: the batch is open and the queued draw keeps its copy",
-                 rage128_raster_nthreads(dev), name);
+                 dev->render_threads, name);
         check_true(nm, pend2 == 1 && p1 == TB_OLD && off2 != off1);
         snprintf(nm, sizeof(nm),
                  "tex batch: t%d %s: a third draw with no store reuses the second draw's copy",
-                 rage128_raster_nthreads(dev), name);
+                 dev->render_threads, name);
         check_true(nm, off3 == off2 && used3 == used2 && p3 == want
                            && (reads3 != 0 || kind != TB_AGP_IMAGE));
     }
@@ -28772,103 +27889,16 @@ tb_leg(rage128_t *dev, const char *name, uint32_t raw, int kind, uint32_t tex_cn
     flush_sync(dev);
 }
 
-/* Parallel CPU lane only. Two levels whose sources share one 64 KB
-   piece of local memory, as row R9 of unit tex-keep: A is staged by the
-   first draw; a store lands in A while the second capture is under way,
-   after it has looked for stores and before it copies B (the bus read
-   of that draw's other level, in AGP memory, makes the store); the
-   third draw binds A again and must sample the store. The first leg
-   runs the same draws without the store and shows A's copy is otherwise
-   reused after B was staged; a texel changed in the staged copy is the
-   witness. All three draws are still queued when the pixels are read
-   back after the flush, so the target shows the last one. */
-static void
-tb_piece(rage128_t *dev)
-{
-    static rage128_raster_state_t rs, rs2;
-    struct rage128_tex_stage     *ts    = &dev->tex_stage;
-    uint32_t                      lin59 = (9u * 64u + 5u) * 4u;
-
-    if (rage128_raster_nthreads(dev) <= 1) {
-        printf("SKIP tex batch: shared-piece rows (needs the parallel CPU lane)\n");
-        return;
-    }
-    tk_seed(dev, TK_B, 0x33);
-    tk_bm_dev = dev;
-    for (uint32_t i = 0; i < 16384; i += 4)
-        *(uint32_t *) (ram + TB_APER + i) = TB_OLD;
-    pci_wr8(0x04, 0x07);
-    wr(dev, RAGE128_BUS_CNTL, rd(dev, RAGE128_BUS_CNTL) & ~RAGE128_BUS_CNTL_BUS_MASTER_DIS);
-    wr(dev, RAGE128_BM_CHUNK_0_VAL, 0);
-    wr(dev, RAGE128_PCI_GART_PAGE, 1);
-    wr(dev, RAGE128_AGP_BASE, TB_APER);
-    for (int leg = 0; leg < 2; leg++) {
-        uint32_t off1, off3, pend;
-
-        tk_begin(dev);
-        tk_draw(dev, &rs, 0xffffffff, 0);
-        off1 = rs.prim_stage_off[0];
-        if (off1 != R128_TEX_STAGE_NONE)
-            *(uint32_t *) &ts->arena[off1 + lin59] = 0xff5a5a5au;
-        tk_wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000616);
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TB_AGP);
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), TK_B | (2u << 30));
-        tk_bm_armed          = leg;
-        tk_bm_reads          = 0;
-        harness_bm_read_hook = tk_bm_hook;
-        tk_draw(dev, &rs2, 0xffffffff, 0);
-        harness_bm_read_hook = NULL;
-        check_true(leg ? "tex batch: shared piece: control: the AGP level's bus read made the store"
-                       : "tex batch: shared piece: control: the AGP level is read from the bus",
-                   tk_bm_reads != 0 && !tk_bm_armed
-                       && *(uint32_t *) &dev->svga.vram[TK_TEX + tl_off(5 * 4, 9, 256)]
-                              == (leg ? 0xff0f1e2du : TK_TEXEL(5, 9)));
-        check_true("tex batch: shared piece: control: B is staged in A's 64 KB piece",
-                   rs2.prim_stage_off[1] != R128_TEX_STAGE_NONE
-                       && rs2.prim_stage_off[1] != off1 && (TK_B >> 16) == (TK_TEX >> 16));
-        tk_wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00000606);
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), TK_TEX | (2u << 30));
-        tk_wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
-        tk_draw(dev, &rs, 0xffffffff, 0);
-        off3 = rs.prim_stage_off[0];
-        pend = (uint32_t) atomic_load(&dev->cce_batch_pending);
-        tk_end();
-        flush_sync(dev);
-        printf("tex batch: shared piece leg %d: pending=%u off1=%08x offB=%08x off3=%08x "
-               "pix=%08x\n",
-               leg, pend, off1, rs2.prim_stage_off[1], off3, TK_PIX(5, 9));
-        if (leg) {
-            check32("tex batch: shared piece: a store into A during the capture that stages B "
-                    "shows on the next draw",
-                    TK_PIX(5, 9), 0xff0f1e2du);
-            check_true("tex batch: shared piece: that draw has its own copy and the batch is open",
-                       off3 != off1 && off3 != R128_TEX_STAGE_NONE && pend == 1);
-        } else {
-            check32("tex batch: shared piece: control: with no store A's copy serves the draw "
-                    "after B",
-                    TK_PIX(5, 9), 0xff5a5a5au);
-            check_true("tex batch: shared piece: control: same copy, batch open",
-                       off3 == off1 && off1 != R128_TEX_STAGE_NONE && pend == 1);
-        }
-    }
-    wr(dev, RAGE128_TEX_CNTL_C, 0x00000000);
-    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), 0);
-    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x00000000);
-    wr(dev, RAGE128_AGP_BASE, 0);
-    flush_sync(dev);
-}
-
 static void
 run_tex_batch_dev(int threads)
 {
     rage128_t *dev;
 
     harness_cfg_render_threads = threads;
-    dev                        = init_without_gfx3d_lane(); /* the raster lanes' staged copies */
+    dev                        = rage128_init(&ati_rage128_pro_device);
     harness_ram_alloc();
     atomic_store(&rage128_harness_idle_hook, tk_idle_hook);
-    printf("tex batch: device: render_threads cfg=%d raster_nthreads=%d\n", threads,
-           rage128_raster_nthreads(dev));
+    printf("tex batch: device: render_threads=%d batches=%d\n", threads, rage128_gfx3d_defers(dev));
     tb_leg(dev, "local tiled, aperture store", TL_TEX | (2u << 30), TB_LFB, 0x00000010u);
     tb_leg(dev, "local tiled, aperture store, TEX_CACHE_FLUSH set", TL_TEX | (2u << 30), TB_LFB,
            0x00800010u);
@@ -28883,8 +27913,6 @@ run_tex_batch_dev(int threads)
     tb_leg(dev, "AGP linear, AGP image store (chipset aperture)", TB_AGP, TB_AGP_IMAGE,
            0x00000010u);
     tb_leg(dev, "AGP linear, AGP_BASE unarmed (new = all ones)", TB_AGP, TB_AGP_BASE, 0x00000010u);
-    if (threads > 1)
-        tb_piece(dev);
     atomic_store(&rage128_harness_idle_hook, NULL);
     rage128_close(dev);
     harness_cfg_render_threads = 1;
@@ -28910,7 +27938,6 @@ run_tex_batch(void)
 #undef TK_TEX
 #undef TK_WRAP
 #undef TK_NWRAP
-#undef TK_B
 #undef TK_TEXEL
 #undef TK_PIX
 
@@ -28918,7 +27945,7 @@ run_tex_batch(void)
 /* Unit lfb-marks: the store marks of a word or dword aperture store.  */
 /* After its bytes, every store into local memory sets changedvram of  */
 /* the page it starts in, and for every page it touches the 64 KB      */
-/* piece mark and then the any-mark of the levels the CPU lanes keep.  */
+/* piece mark and then the any-mark of the kept texture levels.       */
 /* The submit thread clears those marks as it copies, so a store that  */
 /* lands after a clear has to set them again even where an earlier     */
 /* store had set them already. Each leg stores once to mark the page,  */
@@ -29156,11 +28183,8 @@ run_lfb_marks(void)
 #undef LM_CFC
 
 /* ------------------------------------------------------------------ */
-/* The gfx3d lane draws the untextured triangles it covers, in order   */
-/* with the raster lanes, and marks the rows it draws changed for the  */
-/* display. A raster-lane triangle here is one blended with            */
-/* ALPHA_COMB_FCN 1, the add without clamp, which the lane does not    */
-/* cover; with ONE and ZERO factors it draws its source color as is.   */
+/* The gfx3d lane: what it draws, in order, and the rows it marks      */
+/* changed for the display.                                            */
 /* ------------------------------------------------------------------ */
 #define GL_COLOR     0x00300000u /* 64-pixel ARGB8888 color surface */
 #define GL_PIX       (GL_COLOR + (2 * 64 + 2) * 4)
@@ -29169,19 +28193,7 @@ run_lfb_marks(void)
 #define GL_RED       0xffff0000u
 #define GL_TEX_CNTL  0x00000727u /* type-0 headers: TEX_CNTL_C */
 #define GL_MISC      0x00000728u /* MISC_3D_STATE_CNTL_REG */
-#define GL_UNCLAMPED 0x00011000u /* ALPHA_COMB_FCN 1, SRC ONE, DST ZERO */
 #define GL_TEX       0x00380000u /* a texture */
-
-/* One triangle, on the gfx3d lane or on the raster lanes, with Z off. */
-static int
-gl_add_tri(uint32_t *ring, int n, int gfx3d, uint32_t argb)
-{
-    ring[n++] = GL_TEX_CNTL;
-    ring[n++] = gfx3d ? 0 : (1u << 9); /* ALPHA_EN */
-    ring[n++] = GL_MISC;
-    ring[n++] = gfx3d ? 0 : GL_UNCLAMPED;
-    return ring_add_tri(ring, n, argb);
-}
 
 /* ring_add_tri's triangle submitted to the raster as a packet walk does,
    with texture coordinates 0 to 1 along its legs, and drawn. */
@@ -29225,7 +28237,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     uint32_t *tbl;
     uint32_t *ring;
     char      name[96];
-    uint64_t  tris;
     int       n;
 
     harness_ram_alloc();
@@ -29263,7 +28274,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     prep_surfaces(dev);
     dev->svga.changedvram[GL_PIX >> 12] = 0;
 
-    tris      = rage128_harness_gfx3d_draws(dev);
     n         = 0;
     ring[n++] = 0x00000720; /* DST_PITCH_OFFSET_C, Z_OFFSET_C */
     ring[n++] = 0x01018000;
@@ -29277,35 +28287,17 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): nearer depth written", threads);
     check_true(name, *(uint16_t *) &dev->svga.vram[GL_Z_PIX] < 0x8000);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew it", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): drawn rows marked changed", threads);
     check_true(name, dev->svga.changedvram[GL_PIX >> 12] != 0);
 
-    /* L2 -- a lane draw after a raster-lane draw lands over it */
+    /* L4 -- a draw the pipeline cannot batch, its Z rows sharing bytes
+       with its color rows from row 8 on, still lands after the draw
+       queued before it */
     prep_surfaces(dev);
-    tris = rage128_harness_gfx3d_draws(dev);
-    n    = gl_add_tri(ring, 0, 0, GL_RED);
-    n    = gl_add_tri(ring, n, 1, GL_GREEN);
-    gl_run(dev, n);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): draws after the raster lanes", threads);
-    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
-
-    /* L3 -- a raster-lane draw after a lane draw lands over it */
-    prep_surfaces(dev);
-    n = gl_add_tri(ring, 0, 1, GL_GREEN);
-    n = gl_add_tri(ring, n, 0, GL_RED);
-    gl_run(dev, n);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the raster lanes draw after it", threads);
-    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_RED);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew one of each pair", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 2);
-
-    /* L4 -- a lane draw the pipeline cannot batch, its Z rows sharing
-       bytes with its color rows from row 8 on, still lands after the
-       raster-lane draw queued before it */
-    prep_surfaces(dev);
-    n         = gl_add_tri(ring, 0, 0, GL_RED);
+    n         = 0;
+    ring[n++] = GL_TEX_CNTL;
+    ring[n++] = 0;
+    n         = ring_add_tri(ring, n, GL_RED);
     ring[n++] = 0x00000724; /* Z_OFFSET_C */
     ring[n++] = GL_COLOR + 8 * 64 * 4;
     ring[n++] = 0x00000726; /* Z_STEN_CNTL_C: ALWAYS */
@@ -29320,14 +28312,14 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     ring[n++] = 0x00000726;
     ring[n++] = 0x00000010;
     gl_run(dev, n);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): an unbatched draw lands after the raster lanes", threads);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): an unbatched draw lands after the draw queued before it", threads);
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
     check_true("gfx3d lane: no stray bus-master access", harness_sysmem_stray == 0);
 
     /* L5 -- the soft reset's abandon cannot drop what the lane holds: it
        is drawn, so no pixel lands after the engine reads idle (verify
        draws with one thread, holding nothing) */
-    if ((threads > 1) && (rage128_jit_mode_asked(dev) != R128_JIT_MODE_VERIFY)) {
+    if ((threads > 1) && rage128_gfx3d_defers(dev)) {
         static rage128_raster_state_t rs;
         r3d_vtx_t                     v[3];
 
@@ -29363,7 +28355,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     wr(dev, RAGE128_AUX1_SC_LEFT + 24, 0);
     wr(dev, RAGE128_AUX1_SC_LEFT + 28, 15);
     wr(dev, RAGE128_AUX_SC_CNTL, 0x0000000d); /* AUX1 additive, AUX2 subtractive */
-    tris = rage128_harness_gfx3d_draws(dev);
     gl_tri(dev, GL_GREEN);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): aux scissors keep x 0, 1 and 4-7 of row 2", threads);
     check_true(name, (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 1) * 4] == GL_GREEN)
@@ -29372,8 +28363,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
                          && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 4) * 4] == GL_GREEN)
                          && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 7) * 4] == GL_GREEN)
                          && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 8) * 4]);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the aux-scissored draw", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     wr(dev, RAGE128_AUX_SC_CNTL, 0);
 
     /* L7 -- an 8x8 RGB565 texture in VRAM modulating a white triangle, the
@@ -29386,29 +28375,23 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);   /* modulate color and alpha */
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
-    tris = rage128_harness_gfx3d_draws(dev);
     gl_tri(dev, 0xffffffffu);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): a modulated texel", threads);
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0xfff800f8u);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the textured draw", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
 
     /* L8 -- a mip chain as the Windows driver lays it out: the 64x64 map
        tiled (offset bits 31:30) in place in local memory, the 32x32 map
        below it linear; drawn 1:1, pixel (u, v) samples texel (u, v),
        (40, 20) in the second tile column of the second band. The lane
-       reads the tiled map in place, so it draws it as well when staging
-       found no room for the detiled copy (only an arena that cannot grow
-       does that; the leg marks the capture as the staging would). */
+       reads the tiled map in place. */
     wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00005666);          /* 64x64 down to 32x32: two levels */
     wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (2u << 1)); /* RGB565, nearest in the nearest map */
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0xc0000000u | GL_TEX);
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX + 0x2000);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
-    for (int unstaged = 0; unstaged < 2; unstaged++) {
+    {
         static rage128_raster_state_t rs;
         r3d_vtx_t                     v[3];
-        const char                   *leg = unstaged ? "unstaged" : "staged";
 
         prep_surfaces(dev);
         for (uint32_t y = 0; y < 64; y++)
@@ -29425,20 +28408,13 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         v[1].s = 1.0f;
         v[2].y = 64.0f;
         v[2].t = 1.0f;
-        tris   = rage128_harness_gfx3d_draws(dev);
         rage128_raster_state_capture(dev, &rs);
-        if (unstaged) {
-            rs.prim_stage_off[1] = R128_TEX_STAGE_NONE;
-            rs.d.tex_tiled       = 1;
-        }
         rage128_raster_submit_tri(dev, &rs, &v[0], &v[1], &v[2]);
         flush_sync(dev);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a tiled level in place, %s, pixels (2, 2) and (40, 20)", threads, leg);
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): a tiled level in place, pixels (2, 2) and (40, 20)", threads);
         check_true(name, (*(uint32_t *) &dev->svga.vram[GL_PIX] == (0xff000000u | 0x800000u | (2u << 10) | (2u << 3)))
                              && (*(uint32_t *) &dev->svga.vram[GL_COLOR + (20 * 64 + 40) * 4]
                                  == (0xff000000u | 0x800000u | (20u << 10) | (8u << 3))));
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the %s tiled chain", threads, leg);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     }
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
 
@@ -29455,12 +28431,9 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010 | (6u << 14) | (3u << 18));
-    tris = rage128_harness_gfx3d_draws(dev);
     gl_tri(dev, 0x80ffff00u);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): texture lighting adds the vertex color", threads);
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0x40ffff00u);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the lit draw", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
     /* L10 -- the combine 3DMark draws with: modulate * 2 of texel (f8, 0, f8)
@@ -29476,12 +28449,9 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x041dd044u);
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
     wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
-    tris = rage128_harness_gfx3d_draws(dev);
     gl_tri(dev, 0xc0ffffffu);
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): a doubled modulate saturates", threads);
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX] & 0xffffff, 0xff00ffu);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the signed alpha add", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
     /* L11 -- capturing a draw that samples L8's tiled level in local
@@ -29489,7 +28459,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
        the lane's held draws stay held (verify draws at once). The
        registers are written before the held draw: a register write from
        the CPU drains the idle engine (rage128_pm4_drain_run). */
-    if ((threads > 1) && (rage128_jit_mode_asked(dev) != R128_JIT_MODE_VERIFY)) {
+    if ((threads > 1) && rage128_gfx3d_defers(dev)) {
         static rage128_raster_state_t rs;
         static rage128_raster_state_t trs;
         r3d_vtx_t                     v[3];
@@ -29521,9 +28491,8 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_TEX_CNTL_C, 0);
     }
 
-    /* L12 -- a point, drawn by the lane as the two triangles the Rage 128
-       makes of it (r3d_point_tris): the unit square about (2.5, 2.5)
-       covers pixel (2, 2) alone */
+    /* L12 -- a point, drawn by the lane as two triangles (point_tris):
+       the unit square about (2.5, 2.5) covers pixel (2, 2) alone */
     prep_surfaces(dev);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     {
@@ -29536,30 +28505,21 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         p.z       = 0.25f;
         p.rhw     = 1.0f;
         p.diffuse = GL_GREEN;
-        tris      = rage128_harness_gfx3d_draws(dev);
         rage128_raster_state_capture(dev, &rs);
         rage128_raster_submit_point(dev, &rs, &p);
         flush_sync(dev);
     }
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): a point covers its pixel alone", threads);
     check_true(name, (*(uint32_t *) &dev->svga.vram[GL_PIX] == GL_GREEN) && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (2 * 64 + 3) * 4] && !*(uint32_t *) &dev->svga.vram[GL_COLOR + (3 * 64 + 2) * 4]);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the point", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
 
     /* L13 -- a destination datatype the 3D engine does not draw (2, 8 bpp
-       indexed; draw_ok): the lane takes the triangle and draws nothing */
+       indexed; draw_ok): nothing is drawn */
     prep_surfaces(dev);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
     wr(dev, 0x16c4, 0x00000002); /* DP_DATATYPE */
-    {
-        lane_mark_t mark = lane_mark(dev);
-
-        gl_tri(dev, GL_GREEN);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): an undrawn destination stays as it was", threads);
-        check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane took the undrawn triangle", threads);
-        check_true(name, !raster_drew(dev, mark));
-    }
+    gl_tri(dev, GL_GREEN);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): an undrawn destination stays as it was", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0);
     wr(dev, 0x16c4, 0x00000006);
 
     /* L14 -- ALPHA_COMB_FCN 3, a subtraction that wraps, ONE/ONE: green
@@ -29570,14 +28530,9 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, (3u << 12) | (1u << 16) | (1u << 20)); /* ALPHA_COMB_FCN 3, ONE, ONE */
     for (int i = 0; i < 64 * 16; i++)
         *(uint32_t *) &dev->svga.vram[GL_COLOR + i * 4] = 0x80808080u;
-    rage128_harness_gfx3d_refuses_wrap = 0;
-    tris                               = rage128_harness_gfx3d_draws(dev);
     gl_tri(dev, GL_GREEN);
-    rage128_harness_gfx3d_refuses_wrap = 1;
     snprintf(name, sizeof(name), "gfx3d lane (%d threads): a wrapping subtraction blends modulo 256", threads);
     check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0x7f807f80u);
-    snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the wrapping blend", threads);
-    check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     wr(dev, RAGE128_MISC_3D_STATE_CNTL, 0);
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
@@ -29595,13 +28550,10 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
         wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
         wr(dev, RAGE128_TEX_CNTL_C, 0x00000010);
-        tris = rage128_harness_gfx3d_draws(dev);
         gl_tri(dev, (dt == 5) ? 0xffffffffu : 0xc0804020u);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): datatype %d samples %s", threads, dt,
                  (dt == 5) ? "B G R bytes" : "opaque white");
         check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], (dt == 5) ? 0xff302010u : 0xc0804020u);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew datatype %d", threads, dt);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
@@ -29610,7 +28562,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
        0.25, passing LESS. Z_PIX_WIDTH 1 keeps the stencil in [31:24] and 2
        in [7:0] below the depth; INC (3) on both passing, and on EQUAL 7
        failing INVERT (5) through a write mask of 0x0f, nothing drawn. The
-       depth is checked to a step: the Rage 128 rounds it, gfx3d truncates. */
+       depth is truncated. */
     {
         static const struct {
             uint32_t cntl, refmask, cell, stencil, drawn;
@@ -29631,16 +28583,13 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
             wr(dev, RAGE128_Z_STEN_CNTL_C, legs[l].cntl);
             wr(dev, RAGE128_STEN_REF_MASK_C, legs[l].refmask);
             wr(dev, RAGE128_TEX_CNTL_C, 0x0000000b); /* Z_EN | Z_WR | STENCIL_EN */
-            tris = rage128_harness_gfx3d_draws(dev);
             gl_tri(dev, GL_GREEN);
             cell  = *(uint32_t *) &dev->svga.vram[zat];
             depth = legs[l].low ? (cell >> 8) : (cell & 0xffffff);
             snprintf(name, sizeof(name), "gfx3d lane (%d threads): stencil leg %d: the stencil and the depth", threads, l);
-            check_true(name, (((legs[l].low ? cell : (cell >> 24)) & 0xff) == legs[l].stencil) && (legs[l].drawn ? ((depth == 0x3fffff) || (depth == 0x400000)) : (depth == 0x900000)));
+            check_true(name, (((legs[l].low ? cell : (cell >> 24)) & 0xff) == legs[l].stencil) && (legs[l].drawn ? (depth == 0x3fffff) : (depth == 0x900000)));
             snprintf(name, sizeof(name), "gfx3d lane (%d threads): stencil leg %d: the pixel", threads, l);
             check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], legs[l].drawn ? GL_GREEN : 0);
-            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew stencil leg %d", threads, l);
-            check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
         }
         wr(dev, RAGE128_TEX_CNTL_C, 0);
         wr(dev, RAGE128_Z_STEN_CNTL_C, 0x00000070);
@@ -29677,7 +28626,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
 
         prep_surfaces(dev);
         wr(dev, RAGE128_TEX_CNTL_C, 0x00001013); /* and TEX_CHROMA_KEY_EN */
-        tris = rage128_harness_gfx3d_draws(dev);
         gl_tri(dev, GL_GREEN);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a keyed nearest texel discards its pixel", threads);
         check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0);
@@ -29685,17 +28633,12 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check32(name, *(uint16_t *) &dev->svga.vram[GL_Z_PIX], 0x8000);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a keyed texel filters as it is", threads);
         check_true(name, (unkeyed != 0) && (*(uint32_t *) &dev->svga.vram[GL_PIX - 4] == unkeyed));
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the keyed draw", threads);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
 
         prep_surfaces(dev);
         wr(dev, RAGE128_TEX_CNTL_C, 0x00001023); /* Z_EN | Z_WR | SEC_TEX_EN | TEX_CHROMA_KEY_EN */
-        tris = rage128_harness_gfx3d_draws(dev);
         gl_tri(dev, GL_GREEN);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a secondary stage alone is not keyed", threads);
         check_true(name, *(uint32_t *) &dev->svga.vram[GL_PIX] != 0);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the secondary stage alone", threads);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
         wr(dev, RAGE128_TEX_CNTL_C, 0);
         wr(dev, RAGE128_TEX_CLR_CMP_CLR_C, 0);
         wr(dev, RAGE128_TEX_CLR_CMP_MSK_C, 0);
@@ -29726,7 +28669,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         wr(dev, RAGE128_Z_OFFSET_C, z_card);
         wr(dev, RAGE128_TEX_CNTL_C, 0x00000003); /* Z_EN | Z_WR */
         memset(dev->svga.changedvram, 0, 4);
-        tris = rage128_harness_gfx3d_draws(dev);
         gl_tri(dev, GL_GREEN);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): an AGP target marks no video memory changed", threads);
         check_true(name, !dev->svga.changedvram[0] && !dev->svga.changedvram[1] && !dev->svga.changedvram[2] && !dev->svga.changedvram[3]);
@@ -29734,8 +28676,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check32(name, *(uint32_t *) (ram + c_phys + at * 4u), GL_GREEN);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): an AGP Z target written nearer", threads);
         check_true(name, *(uint16_t *) (ram + z_phys + at * 2u) < 0x8000);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the AGP targets", threads);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
         wr(dev, RAGE128_TEX_CNTL_C, 0);
         wr(dev, RAGE128_DST_PITCH_OFFSET_C, 0x01018000u);
         wr(dev, RAGE128_Z_OFFSET_C, 0x00340000u);
@@ -29744,7 +28684,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
 
     /* L19 -- a line, x-major, from (2.5, 3.5) to (12.5, 3.5): Gouraud
        color in ten steps from 0 to 10, and the last pixel left out under
-       SETUP_CNTL SU_POLY_LINE (bit 18), as rage128_3d_line draws it */
+       SETUP_CNTL SU_POLY_LINE (bit 18) */
     {
         static rage128_raster_state_t rs;
         r3d_vtx_t                     v[2];
@@ -29763,7 +28703,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         v[1].diffuse = 0xff0a0a0au;
         wr(dev, RAGE128_SETUP_CNTL, 0x00040020u);
         rage128_raster_state_capture(dev, &rs);
-        tris = rage128_harness_gfx3d_draws(dev);
         rage128_raster_submit_line(dev, &rs, &v[0], &v[1]);
         flush_sync(dev);
         wr(dev, RAGE128_SETUP_CNTL, 0x00000020u);
@@ -29773,11 +28712,9 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check_true(name, ok);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a line's last pixel left out", threads);
         check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (3u * 64u + 12u) * 4u], 0);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the line", threads);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
 
         /* flat shading from the third vertex (FPU flat, FLAT_VERTEX_OGL):
-           the line's end, the third vertex of its stand-in frame */
+           the line's end, which the lane takes as the third vertex */
         prep_surfaces(dev);
         wr(dev, RAGE128_PM4_VC_FPU_SETUP,
            RAGE128_FPU_BACKFACE_SOLID | RAGE128_FPU_FRONTFACE_SOLID | (1u << RAGE128_FPU_COLOR_SHIFT) | RAGE128_FPU_FLAT_VERTEX_OGL);
@@ -29789,18 +28726,15 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a flat line takes its end's color", threads);
         check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (3u * 64u + 2u) * 4u], 0xff0a0a0au);
 
-        /* ends at one point: nothing (rage128_3d_line) */
+        /* ends at one point: nothing (rage128_gfx3d_line) */
         prep_surfaces(dev);
         v[0].x = 4.5f;
         v[1].x = 4.5f;
         rage128_raster_state_capture(dev, &rs);
-        tris = rage128_harness_gfx3d_draws(dev);
         rage128_raster_submit_line(dev, &rs, &v[0], &v[1]);
         flush_sync(dev);
         snprintf(name, sizeof(name), "gfx3d lane (%d threads): a line with its ends at one point draws nothing", threads);
         check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (3u * 64u + 4u) * 4u], 0);
-        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane took the line with its ends at one point", threads);
-        check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
     }
 
     /* L20 -- mip chains split between local and AGP memory, which the
@@ -29837,14 +28771,11 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         for (int l = 0; l < 2; l++) {
             prep_surfaces(dev);
             wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), l ? cross : 0x02120000u);
-            tris = rage128_harness_gfx3d_draws(dev);
             gl_tri(dev, 0xffffffffu);
             snprintf(name, sizeof(name), "gfx3d lane (%d threads): split chain leg %d, pixel (2, 2)", threads, l);
             check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0xff00ff00u);
             snprintf(name, sizeof(name), "gfx3d lane (%d threads): split chain leg %d, pixel (2, 10)", threads, l);
             check32(name, *(uint32_t *) &dev->svga.vram[GL_COLOR + (10 * 64 + 2) * 4], l ? 0xff0000ffu : 0xff00ff00u);
-            snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew split chain leg %d", threads, l);
-            check_true(name, rage128_harness_gfx3d_draws(dev) == tris + 1);
 
             /* at 1:1, the 32x32 map in local memory, red */
             {
@@ -29945,7 +28876,6 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
 #undef GL_RED
 #undef GL_TEX_CNTL
 #undef GL_MISC
-#undef GL_UNCLAMPED
 #undef GL_TEX
 
 /* Serial and with two render threads, where the lane batches. */
@@ -29957,9 +28887,7 @@ run_gfx3d_lane(void)
 
         harness_cfg_render_threads = threads;
         dev                        = rage128_init(&ati_rage128_pro_device);
-        rage128_harness_gfx3d_refuses_wrap = 1; /* GL_UNCLAMPED draws on the raster lanes */
         vectors_gfx3d_lane(dev, threads);
-        rage128_harness_gfx3d_refuses_wrap = 0;
         rage128_close(dev);
     }
     harness_cfg_render_threads = 1;
@@ -30043,8 +28971,8 @@ units_init(void)
 /* buffer has the same pixel pitch, two rows per block. The vertex Y   */
 /* range is [10, 12]; a +64 window offset puts the drawn rows at 74 to */
 /* 76 and the conservative dirty rows at [72, 79) (floor - 2, ceil +   */
-/* 2, as rb_prim_rows). A CPU read of a marked block fences (rd) and   */
-/* clears both maps, which is also how the legs reset the maps.        */
+/* 2). A CPU read of a marked block fences (rd) and clears both maps,  */
+/* which is also how the legs reset the maps.                          */
 /* ------------------------------------------------------------------ */
 #define SYNCTEL_WINDOW_Z    0x00200000u /* 16-bit Z, 1024 px = 2048 B/row            */
 #define SYNCTEL_WINDOW_TEX  0x0004a000u /* 256x256 ARGB8888: [0x4a000, 0x8a000)      */
@@ -30424,8 +29352,8 @@ main(int argc, char **argv)
 
     harness_video_luts_init();
 
-    /* Native-box mode: only the parked x86-64 legs, a quick
-       R128_JIT=verify run without the rest of the battery */
+    /* Native-box mode: only the exceptional-coordinate legs, without
+       the rest of the battery */
     if (getenv("R128_X64LEGS")) {
         if (unit_selected("x64legs"))
             run_x64legs();

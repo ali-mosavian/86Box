@@ -299,9 +299,8 @@ rage128_synctel_draw(rage128_t *dev, const rage128_raster_state_t *rs,
                 ymax = fy;
             have = 1;
         } else {
-            /* A NaN or far off-surface Y: the rasterizer's row range
-               (rb_prim_rows) claims every row in this case, so the
-               dirty map does too. */
+            /* A NaN or far off-surface Y: every row may be written, so
+               the dirty map claims them all. */
             every = 1;
             break;
         }
@@ -313,8 +312,8 @@ rage128_synctel_draw(rage128_t *dev, const rage128_raster_state_t *rs,
     } else if (have) {
         /* The rows the rasterizer may write are the vertex Y range
            shifted by the window Y offset, floored and ceiled, with two
-           rows of slack on each side: the same arithmetic as
-           rb_prim_rows, so the marked rows cover the written ones. The
+           rows of slack on each side, so the marked rows cover the
+           written ones. The
            offset is WINDOW_XY_OFFSET [15:0], signed fixed point with 2
            or 4 fraction bits as SUB_PIX_AMNT (SETUP_CNTL bit 19)
            selects (RRG: WINDOW_XY_OFFSET, p. 3-249 / PDF 267; Registers

@@ -102,10 +102,10 @@ env R128_JIT=verify ./replay -v --dump-vram "$vram" "$capture"
 env R128_GPU=1 ./replay -v --dump-vram "$vram" "$capture"
 ```
 
-The default lane uses the CPU interpreter. `R128_JIT=1` selects the JIT
-on a supported host, and `R128_JIT=verify` compares its rows against the
-interpreter. `R128_GPU=1` draws the gfx3d lane on a host GPU when one
-starts; the verbose `gfx3d: drawing with` line names the backend.
+By default 3D draws run on gfx3d's interpreter. `R128_JIT=1` selects
+gfx3d's span compiler on a supported host, and `R128_JIT=verify` compares
+its rows against the interpreter. `R128_GPU=1` draws on a host GPU when
+one starts; the verbose `gfx3d: drawing with` line names the backend.
 
 | Flag | Effect |
 | --- | --- |

@@ -9,12 +9,12 @@ hardware behavior or replace guest, driver, scanout, or hardware validation.
 `../../../../src/video/` and builds the sibling device units directly.
 It calls the register, aperture, and PCI handlers without a VM, guest, or
 ROM. The vectors check reset state, register masks, readback, packet
-parsing, engine effects, display composition, and agreement between the
-interpreter, JIT, and gfx3d lanes.
+parsing, engine effects and display composition, with 3D drawn by the
+gfx3d lane on gfx3d's interpreter, its span compiler or a host GPU.
 
-A lane gap is a place where the interpreter, JIT, and gfx3d lanes can disagree
-with each other or with the documentation. The `lanegap` vectors pin each
-such place using isolated devices, register witnesses, pixels, and counters.
+A lane gap is a place where gfx3d's renderers can disagree with each other
+or with the documentation. The `lanegap` vectors pin each such place using
+isolated devices, register witnesses, pixels, and counters.
 
 `host_stubs.c` supplies host memory, I/O, PCI, timer, ROM, and video services.
 The SVGA core is a shell, so generic VGA rendering and timing belong in
@@ -58,19 +58,12 @@ Run the CMake commands at the repository root.
 
 | Environment switch | Purpose |
 |---|---|
-| `R128_JIT` | `0` selects the interpreter, `1` enables the JIT, and `verify` compares JIT rows with the interpreter. |
+| `R128_JIT` | `0` selects gfx3d's interpreter, `1` its span compiler, and `verify` compares the compiled rows with the interpreter's. |
 | `R128_GPU` | Any value other than `0` draws the gfx3d lane on a host GPU (exit 77 where none starts). |
-| `R128_GFX3D` | `0` turns the triangle pipeline lane off, leaving every primitive to the raster lanes. The units that test the raster lanes' own batching set it for their devices. |
 | `R128_GROUPS` | Selects complete device-owning units with a comma-separated list. |
 | `R128_LANEGAP` | When set, adds the expected-failure polyline scissor-clamp vector. The modeled device does not implement that documented clamp. |
-| `R128_LANEGAP_LOG` | When set, exposes close-time JIT texture counters for the lane-gap and exceptional-coordinate devices. |
 | `R128_X64LEGS` | When set, runs only the exceptional-coordinate device, honoring the caller's JIT mode. |
 | `R128_GPU_SYNC_TELEMETRY` | Selects the device's synchronization telemetry output. The telemetry runner redirects its own device to the null sink while testing counters. |
-
-Vector-specific lane overrides restore the caller's environment after
-initialization. In particular, `lanegap` enables the JIT for its compilation
-checks. Use `x64legs` to retain verify mode for the exceptional-coordinate
-checks independently.
 
 Pixel reads from `svga.vram` follow explicit drains, flushes, and a read
 of all of video memory (`rage128_vram_reads`), so what the gfx3d lane drew
@@ -78,7 +71,7 @@ on a host GPU is visible.
 
 ## Regression expectations
 
-The render-target geometry vector saves three serial-interpreter surfaces
+The render-target geometry vector saves three single-thread surfaces
 and compares the threaded device with them byte for byte. This checks a
 race-sensitive result without treating an unsynchronized pixel as an oracle.
 
@@ -99,7 +92,7 @@ scratch fences, the retire pointer and undrawn pixels, then their values
 after the flush. It covers type-0 and MM_DATA fences, packet starvation,
 a resumed draw that holds at the released pointer position, and a CPU
 indirect-buffer fence made visible by the register-write drain. JIT verify
-uses one render thread, so the deferred-batch checks do not apply there.
+draws on one thread, so the deferred-batch checks do not apply there.
 
 The status vector in `2d-ops` uses the same idle hook to hold the
 executor inside a pass of its loop and reads GUI_STAT, PM4_STAT and
@@ -119,9 +112,8 @@ directory, with exclusive creation and delete-on-close.
 
 ## Sharded gate
 
-`shard.sh` uses the shared driver one directory up. Without a process count
-it detects the available CPUs; a count and optional `-v` select concurrency
-and verbose mode.
+Without a process count `shard.sh` detects the available CPUs; a count
+and optional `-v` select concurrency and verbose mode.
 
 ```sh
 ./shard.sh
