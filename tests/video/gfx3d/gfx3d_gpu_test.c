@@ -701,6 +701,19 @@ main(int argc, char **argv)
         st.combiner.fog.rgb   = combine_of(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_SOURCE_FOG, GFX3D_SOURCE_COLOR);
         st.combiner.fog.alpha = pass(GFX3D_SOURCE_COLOR);
         check(gpu, "combiner fog", &st, NULL, 1);
+
+        /* every blend operation, with factors that differ */
+        for (int op = GFX3D_BLEND_OP_SUBTRACT; op <= GFX3D_BLEND_OP_MAX; op++) {
+            static const char *names[] = { "", "blend subtract", "blend reverse subtract", "blend min", "blend max" };
+
+            reset_memory();
+            target(&st, format);
+            st.blend     = 1;
+            st.blend_src = GFX3D_BLEND_ONE;
+            st.blend_dst = GFX3D_BLEND_SRC_ALPHA;
+            st.blend_op  = (gfx3d_blend_op_t) op;
+            check(gpu, names[op], &st, NULL, 2);
+        }
     }
     test_unrelated_range_keeps_batch(gpu);
     gfx3d_renderer_close(gpu);

@@ -321,7 +321,7 @@ emit_mul8(a64_t *a, int x, int c, int t)
 /* v4 = the four pixels at G_COLOR blended with those at G_DEST, each as blend blends it. Uses w5, v4-v7, v22,
    v23, v28 and v29. */
 static void
-emit_blend(a64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
+emit_blend(a64_t *a, const gfx3d_state_t *st)
 {
     for (int half = 0; half < 2; half++) {
         const uint32_t widen = half ? A64_V_UXTL8H : A64_V_UXTL8;
@@ -330,12 +330,21 @@ emit_blend(a64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
         a64_vop2(a, widen, 5, 5);
         a64_ldr_v(a, 128, 6, FRAME_AT(G_DEST));
         a64_vop2(a, widen, 6, 6);
-        emit_factor(a, fsrc, 7, 5, 6, 23);
-        emit_factor(a, fdst, 22, 5, 6, 23);
-        emit_mul8(a, 5, 7, 23);
-        emit_mul8(a, 6, 22, 23);
-        a64_vop(a, A64_V_ADD8H, 5, 5, 6);
-        a64_vop2(a, half ? A64_V_UQXTN2 : A64_V_UQXTN, 28, 5);
+        if ((st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX))
+            a64_vop(a, (st->blend_op == GFX3D_BLEND_OP_MIN) ? A64_V_UMIN8H : A64_V_UMAX8H, 5, 5, 6);
+        else {
+            emit_factor(a, st->blend_src, 7, 5, 6, 23);
+            emit_factor(a, st->blend_dst, 22, 5, 6, 23);
+            emit_mul8(a, 5, 7, 23);
+            emit_mul8(a, 6, 22, 23);
+            if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
+                a64_vop(a, A64_V_SUB8H, 5, 5, 6);
+            else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT)
+                a64_vop(a, A64_V_SUB8H, 5, 6, 5);
+            else
+                a64_vop(a, A64_V_ADD8H, 5, 5, 6);
+        }
+        a64_vop2(a, half ? A64_V_SQXTUN2 : A64_V_SQXTUN, 28, 5); /* signed: a difference below 0 clamps to 0 */
     }
     a64_vmov(a, 4, 28);
 }
@@ -465,7 +474,7 @@ a64jit_soa(a64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsig
         a64_str_v(a, 128, 7, FRAME_AT(G_DEST));
     }
     if (st->blend)
-        emit_blend(a, st->blend_src, st->blend_dst);
+        emit_blend(a, st);
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         emit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {

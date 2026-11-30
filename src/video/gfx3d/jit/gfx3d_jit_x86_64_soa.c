@@ -373,8 +373,10 @@ emit_mul8(x64_t *a, int x, int c)
 /* xmm4 = the four pixels at G_COLOR blended with those at G_DEST, each as blend blends it. Uses r11, xmm2, xmm5-xmm7,
    xmm9 and xmm11. */
 static void
-emit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
+emit_blend(x64_t *a, const gfx3d_state_t *st)
 {
+    const int extreme = (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX);
+
     for (int half = 0; half < 2; half++) {
         const uint8_t unpack = half ? X64_PUNPCKHBW : X64_PUNPCKLBW;
 
@@ -382,11 +384,21 @@ emit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
         x64_pop_rr(a, unpack, 5, X_ZERO);
         x64_movups_load(a, 6, frame(G_DEST));
         x64_pop_rr(a, unpack, 6, X_ZERO);
-        emit_factor(a, fsrc, 7, 5, 6, 11);
-        emit_factor(a, fdst, 9, 5, 6, 11);
-        emit_mul8(a, 5, 7);
-        emit_mul8(a, 6, 9);
-        x64_pop_rr(a, X64_PADDW, 5, 6);
+        if (extreme)
+            x64_pop_rr(a, (st->blend_op == GFX3D_BLEND_OP_MIN) ? X64_PMINSW : X64_PMAXSW, 5, 6);
+        else {
+            emit_factor(a, st->blend_src, 7, 5, 6, 11);
+            emit_factor(a, st->blend_dst, 9, 5, 6, 11);
+            emit_mul8(a, 5, 7);
+            emit_mul8(a, 6, 9);
+            if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
+                x64_pop_rr(a, X64_PSUBW, 5, 6);
+            else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT) {
+                x64_pop_rr(a, X64_PSUBW, 6, 5);
+                x64_movaps(a, 5, 6);
+            } else
+                x64_pop_rr(a, X64_PADDW, 5, 6);
+        }
         if (!half)
             x64_movaps(a, 2, 5);
     }
@@ -527,7 +539,7 @@ x64jit_soa(x64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsig
         x64_movups_store(a, frame(G_DEST), 7);
     }
     if (st->blend)
-        emit_blend(a, st->blend_src, st->blend_dst);
+        emit_blend(a, st);
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         emit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {

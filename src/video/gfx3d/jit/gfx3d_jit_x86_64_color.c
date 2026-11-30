@@ -201,20 +201,33 @@ emit_mul8(x64_t *a, int x, int c)
     x64_sse_shift(a, 0x71, 2, x, 7);
 }
 
-/* eax = blend of the source eax and the destination edx, as blend: each channel min(mul8(src, f_src) +
-   mul8(dst, f_dst), 255). Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
+/* eax = blend of the source eax and the destination edx, as blend: each channel mul8(src, f_src) and
+   mul8(dst, f_dst) put together by the operation, or the lesser or greater of src and dst, clamped to 0-255 by the
+   signed packing. Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
 void
-x64jit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst)
+x64jit_blend(x64_t *a, const gfx3d_state_t *st)
 {
     x64_movd_to_xmm(a, 0, 4, X64_RAX);
     x64_pop_rr(a, X64_PUNPCKLBW, 4, X_ZERO);
     x64_movd_to_xmm(a, 0, 5, X64_RDX);
     x64_pop_rr(a, X64_PUNPCKLBW, 5, X_ZERO);
-    emit_factor(a, fsrc, 6, X_T2);
+    if ((st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX)) {
+        x64_pop_rr(a, (st->blend_op == GFX3D_BLEND_OP_MIN) ? X64_PMINSW : X64_PMAXSW, 4, 5);
+        x64_pop_rr(a, X64_PACKUSWB, 4, 4);
+        x64_movd_from_xmm(a, X64_RAX, 4);
+        return;
+    }
+    emit_factor(a, st->blend_src, 6, X_T2);
     emit_mul8(a, 6, 4);
-    emit_factor(a, fdst, 7, X_T3);
+    emit_factor(a, st->blend_dst, 7, X_T3);
     emit_mul8(a, 7, 5);
-    x64_pop_rr(a, X64_PADDW, 6, 7);
+    if (st->blend_op == GFX3D_BLEND_OP_SUBTRACT)
+        x64_pop_rr(a, X64_PSUBW, 6, 7);
+    else if (st->blend_op == GFX3D_BLEND_OP_REVERSE_SUBTRACT) {
+        x64_pop_rr(a, X64_PSUBW, 7, 6);
+        x64_movaps(a, 6, 7);
+    } else
+        x64_pop_rr(a, X64_PADDW, 6, 7);
     x64_pop_rr(a, X64_PACKUSWB, 6, 6);
     x64_movd_from_xmm(a, X64_RAX, 6);
 }

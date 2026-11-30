@@ -125,7 +125,7 @@ extern void x64jit_specular_adds(x64_t *a, int p1);
 extern void x64jit_add_specular(x64_t *a);
 extern void x64jit_unpack(x64_t *a, const gfx3d_jit_layout_t *l, int dst);
 extern void x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l);
-extern void x64jit_blend(x64_t *a, gfx3d_blend_t fsrc, gfx3d_blend_t fdst);
+extern void x64jit_blend(x64_t *a, const gfx3d_state_t *st);
 extern void x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode);
 extern void x64jit_add_steps(x64_t *a);
 extern void x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);

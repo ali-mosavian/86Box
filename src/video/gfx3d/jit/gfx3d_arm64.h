@@ -533,6 +533,7 @@ a64_scvtf(a64_t *a, int vd, int wn) /* sd = (float) wn */
 #define A64_V_MUL8H   0x4e609c00u
 #define A64_V_MLA8H   0x4e609400u
 #define A64_V_UMIN8H  0x6e606c00u
+#define A64_V_UMAX8H  0x6e606400u
 #define A64_V_AND     0x4e201c00u
 #define A64_V_ORR     0x4ea01c00u
 #define A64_V_EOR     0x6e201c00u
@@ -569,6 +570,7 @@ a64_vmov(a64_t *a, int vd, int vn) /* orr vd.16b, vn.16b, vn.16b */
 #define A64_V_XTN16    0x0e212800u /* 8h to 8b */
 #define A64_V_SQXTN    0x0e614800u /* 4s to 4h, signed saturating */
 #define A64_V_SQXTUN   0x2e212800u /* 8h to 8b, signed to unsigned saturating */
+#define A64_V_SQXTUN2  0x6e212800u /* 8h to the high 8b, signed to unsigned saturating */
 #define A64_V_UQXTN    0x2e214800u /* 8h to 8b, unsigned saturating */
 #define A64_V_UQXTN2   0x6e214800u /* 8h to the high 8b */
 #define A64_V_UXTL8H   0x6f08a400u /* the high 8b to 8h */

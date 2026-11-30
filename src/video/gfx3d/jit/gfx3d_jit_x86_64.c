@@ -663,7 +663,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64jit_unpack(a, &layout, X64_RDX);
     }
     if (st->blend)
-        x64jit_blend(a, st->blend_src, st->blend_dst);
+        x64jit_blend(a, st);
     if (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT)
         x64jit_dest_alpha(a, st->dest_alpha);
     if (st->dither) {
