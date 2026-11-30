@@ -216,8 +216,8 @@ emit_mul8(a64_t *a, int x, int c)
 }
 
 /* w0 = blend of the source w0 and the destination w2, as blend: each channel mul8(src, f_src) and mul8(dst, f_dst)
-   put together by the operation, or the lesser or greater of src and dst, clamped to 0-255 by the signed
-   narrowings. Uses w5 and v4-v7, v22 and v23. */
+   put together by the operation, or the lesser or greater of src and dst, wrapped by a mask or clamped to 0-255
+   by the signed narrowings. Uses w5 and v4-v7, v22 and v23. */
 void
 a64jit_blend(a64_t *a, const gfx3d_state_t *st)
 {
@@ -241,6 +241,11 @@ a64jit_blend(a64_t *a, const gfx3d_state_t *st)
         a64_vop(a, A64_V_SUB4S, 6, 7, 6);
     else
         a64_vop(a, A64_V_ADD4S, 6, 6, 7);
+    if (st->blend_wrap) { /* modulo 256 */
+        a64_mov_imm(a, 5, 0xff);
+        a64_dup_w(a, 7, 5);
+        a64_vop(a, A64_V_AND, 6, 6, 7);
+    }
     a64_vop2(a, A64_V_SQXTN, 6, 6);
     a64_vop2(a, A64_V_SQXTUN, 6, 6);
     a64_umov(a, 0, 6, 0);

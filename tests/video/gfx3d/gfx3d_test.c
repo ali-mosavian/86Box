@@ -1258,7 +1258,8 @@ test_jit_combine_operands(void)
 }
 
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
-   difference below 0 taken as 0, and the unweighed lesser and greater of the two. */
+   difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
+   destination widened with zero low bits. */
 static void
 test_blend_ops(void)
 {
@@ -1289,10 +1290,38 @@ test_blend_ops(void)
         gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
         CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == ops[i].want);
     }
+
+    /* wrapped: the sum and the difference modulo 256, a 0x40 + 0x60 = 0xa0 and r 0x80 + 0x40 = 0xc0 as clamped,
+       b 0x40 + 0x7f = 0xbf; the difference a 0x40 - 0x60 = 0xe0, g 0x20 - 0x60 = 0xc0, b 0x40 - 0x7f = 0xc1 */
+    st.blend_wrap = 1;
+    st.blend_op   = GFX3D_BLEND_OP_SUBTRACT;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 4, 4, 0xc080c0ff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == 0xe040c0c1);
+
+    /* the destination widened with zero low bits: an RGB565 white reads 0xf8, 0xfc, 0xf8, which ZERO/DST_COLOR squares
+       to 0xf1, 0xf9, 0xf1, packed 0xf7de; widened by its high bits it reads 0xff and stays white */
+    state_rgb565(&st);
+    st.gouraud          = 0;
+    st.dither           = 0;
+    st.blend            = 1;
+    st.blend_src        = GFX3D_BLEND_ZERO;
+    st.blend_dst        = GFX3D_BLEND_DST_COLOR;
+    st.dest_zero_extend = 1;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 2, 2, 0xffff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xf7de);
+    st.dest_zero_extend = 0;
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 2, 2, 0xffff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
 }
 
 /* The host's compiler blends four pixels at a time as the interpreter blends each: every pair of blend factors, each
-   blend operation and every destination alpha, into every target format, over a destination of all colours and alphas, from a Gouraud
+   blend operation wrapped or clamped, the destination widened either way and every destination alpha, into every
+   target format, over a destination of all colours and alphas, from a Gouraud
    triangle whose colours and alphas vary along its rows. */
 static void
 test_jit_blends(void)
@@ -1328,10 +1357,12 @@ test_jit_blends(void)
                 st.blend_dst          = (gfx3d_blend_t) fdst;
                 st.dest_alpha         = (gfx3d_dest_alpha_t) dest;
                 st.blend_op           = (gfx3d_blend_op_t) ((fsrc + 2 * fdst) % 5);
+                st.blend_wrap         = fdst & 1;
+                st.dest_zero_extend   = (fsrc >> 1) & 1;
                 st.dither             = fsrc & 1;
                 if (compiled_draw_matches(jit, &st, v) != 1) {
-                    fprintf(stderr, "compiled blend differs: format %d factors %d %d op %d dest alpha %d\n", formats[f],
-                            fsrc, fdst, st.blend_op, dest);
+                    fprintf(stderr, "compiled blend differs: format %d factors %d %d op %d wrap %d zero %d dest alpha %d\n",
+                            formats[f], fsrc, fdst, st.blend_op, st.blend_wrap, st.dest_zero_extend, dest);
                     failures++;
                 }
             }

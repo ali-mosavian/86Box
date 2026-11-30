@@ -398,6 +398,8 @@ emit_blend(x64_t *a, const gfx3d_state_t *st)
                 x64_movaps(a, 5, 6);
             } else
                 x64_pop_rr(a, X64_PADDW, 5, 6);
+            if (st->blend_wrap)
+                x64_pop_rr(a, X64_PAND, 5, X_W255); /* modulo 256 */
         }
         if (!half)
             x64_movaps(a, 2, 5);
@@ -536,6 +538,10 @@ x64jit_soa(x64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsig
         } else
             x64_movdqu_load(a, 7, x64_at_index(X64_RBX, X64_R14, 0, 0));
         emit_unpack(a, l);
+        if (st->dest_zero_extend && (gfx3d_zero_extend_mask(st->color_format) != 0xffffffff)) {
+            x64_broadcast32(a, 5, gfx3d_zero_extend_mask(st->color_format), X64_R11);
+            x64_pop_rr(a, X64_PAND, 7, 5);
+        }
         x64_movups_store(a, frame(G_DEST), 7);
     }
     if (st->blend)

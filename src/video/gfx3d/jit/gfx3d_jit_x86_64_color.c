@@ -202,8 +202,8 @@ emit_mul8(x64_t *a, int x, int c)
 }
 
 /* eax = blend of the source eax and the destination edx, as blend: each channel mul8(src, f_src) and
-   mul8(dst, f_dst) put together by the operation, or the lesser or greater of src and dst, clamped to 0-255 by the
-   signed packing. Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
+   mul8(dst, f_dst) put together by the operation, or the lesser or greater of src and dst, wrapped by a mask or
+   clamped to 0-255 by the signed packing. Uses xmm4-xmm7, xmm9, xmm11 and ecx. */
 void
 x64jit_blend(x64_t *a, const gfx3d_state_t *st)
 {
@@ -228,6 +228,8 @@ x64jit_blend(x64_t *a, const gfx3d_state_t *st)
         x64_movaps(a, 6, 7);
     } else
         x64_pop_rr(a, X64_PADDW, 6, 7);
+    if (st->blend_wrap)
+        x64_pop_rr(a, X64_PAND, 6, X_W255); /* modulo 256 */
     x64_pop_rr(a, X64_PACKUSWB, 6, 6);
     x64_movd_from_xmm(a, X64_RAX, 6);
 }

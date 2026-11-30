@@ -187,26 +187,6 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
     return yuv_to_argb(0xff, luma, (int) (uv & 0xff), (int) (uv >> 8));
 }
 
-/* The bits of an unpacked texel that come from the stored channels; the rest repeat their high bits. A one-bit
-   alpha stays 0 or FFh. */
-static uint32_t
-expanded_bits(gfx3d_format_t format)
-{
-    switch (format) {
-        case GFX3D_FMT_RGB332:
-            return 0xffe0e0c0;
-        case GFX3D_FMT_ARGB1555:
-        case GFX3D_FMT_XRGB1555:
-            return 0xfff8f8f8;
-        case GFX3D_FMT_RGB565:
-            return 0xfff8fcf8;
-        case GFX3D_FMT_ARGB4444:
-            return 0xf0f0f0f0;
-        default:
-            return 0xffffffff;
-    }
-}
-
 void
 gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begin, uint64_t *end)
 {
@@ -232,7 +212,7 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
 uint32_t
 gfx3d_texel_mask(const gfx3d_texture_t *tex)
 {
-    return tex->zero_extend ? expanded_bits(tex->format) : 0xffffffff;
+    return tex->zero_extend ? gfx3d_zero_extend_mask(tex->format) : 0xffffffff;
 }
 
 uint32_t

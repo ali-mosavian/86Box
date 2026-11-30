@@ -343,6 +343,11 @@ emit_blend(a64_t *a, const gfx3d_state_t *st)
                 a64_vop(a, A64_V_SUB8H, 5, 6, 5);
             else
                 a64_vop(a, A64_V_ADD8H, 5, 5, 6);
+            if (st->blend_wrap) { /* modulo 256 */
+                a64_mov_imm(a, 5, 0xff);
+                a64_dup_w_h(a, 7, 5);
+                a64_vop(a, A64_V_AND, 5, 5, 7);
+            }
         }
         a64_vop2(a, half ? A64_V_SQXTUN2 : A64_V_SQXTUN, 28, 5); /* signed: a difference below 0 clamps to 0 */
     }
@@ -471,6 +476,11 @@ a64jit_soa(a64_t *a, const gfx3d_state_t *st, const gfx3d_jit_layout_t *l, unsig
         } else
             a64_ldst_v_reg(a, 1, 128, 7, R_MEM, R_COLOR);
         emit_unpack(a, l);
+        if (st->dest_zero_extend && (gfx3d_zero_extend_mask(st->color_format) != 0xffffffff)) {
+            a64_mov_imm(a, 5, gfx3d_zero_extend_mask(st->color_format));
+            a64_dup_w(a, 6, 5);
+            a64_vop(a, A64_V_AND, 7, 7, 6);
+        }
         a64_str_v(a, 128, 7, FRAME_AT(G_DEST));
     }
     if (st->blend)

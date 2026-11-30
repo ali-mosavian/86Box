@@ -123,18 +123,18 @@ blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
-        const uint32_t s  = channel(src, sh);
-        const uint32_t d  = channel(dst, sh);
-        const uint32_t sf = mul8(s, blend_factor(st->blend_src, src, dst, sh));
-        const uint32_t df = mul8(d, blend_factor(st->blend_dst, src, dst, sh));
-        uint32_t       c;
+        const int32_t s  = (int32_t) channel(src, sh);
+        const int32_t d  = (int32_t) channel(dst, sh);
+        const int32_t sf = (int32_t) mul8((uint32_t) s, blend_factor(st->blend_src, src, dst, sh));
+        const int32_t df = (int32_t) mul8((uint32_t) d, blend_factor(st->blend_dst, src, dst, sh));
+        int32_t       c;
 
         switch (st->blend_op) {
             case GFX3D_BLEND_OP_SUBTRACT:
-                c = (sf > df) ? (sf - df) : 0;
+                c = sf - df;
                 break;
             case GFX3D_BLEND_OP_REVERSE_SUBTRACT:
-                c = (df > sf) ? (df - sf) : 0;
+                c = df - sf;
                 break;
             case GFX3D_BLEND_OP_MIN:
                 c = (s < d) ? s : d;
@@ -143,10 +143,11 @@ blend(const gfx3d_state_t *st, uint32_t src, uint32_t dst)
                 c = (s > d) ? s : d;
                 break;
             default:
-                c = min_u32(sf + df, 255);
+                c = sf + df;
                 break;
         }
-        out |= c << sh;
+        c = st->blend_wrap ? (c & 0xff) : ((c < 0) ? 0 : ((c > 255) ? 255 : c));
+        out |= (uint32_t) c << sh;
     }
     return out;
 }
@@ -314,8 +315,11 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
 
     if (cbpp == 0)
         return;
-    if (st->blend || dest)
+    if (st->blend || dest) {
         dst = gfx3d_unpack_color(st->color_format, gfx3d_read_mem(mem, caddr, cbpp), NULL);
+        if (st->dest_zero_extend)
+            dst &= gfx3d_zero_extend_mask(st->color_format);
+    }
     if (st->blend)
         color = blend(st, color, dst);
     if (dest)

@@ -661,6 +661,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64_shr(a, 0, X64_RDI, 24); /* the alpha before blending */
         x64_load(a, layout.bytes * 8, X64_RDX, x64_at_index(X64_RBX, X64_R14, 0, 0));
         x64jit_unpack(a, &layout, X64_RDX);
+        if (st->dest_zero_extend && (gfx3d_zero_extend_mask(st->color_format) != 0xffffffff))
+            x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) gfx3d_zero_extend_mask(st->color_format));
     }
     if (st->blend)
         x64jit_blend(a, st);

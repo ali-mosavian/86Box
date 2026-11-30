@@ -363,7 +363,9 @@ typedef struct gfx3d_state_t {
     gfx3d_blend_t      blend_src;
     gfx3d_blend_t      blend_dst;
     gfx3d_blend_op_t   blend_op;
+    int                blend_wrap; /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
+    int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
 
     int dither;
     int round; /* without dither: round to the destination's precision, not truncate */
