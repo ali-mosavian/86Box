@@ -148,6 +148,14 @@ passes_row(const gfx3d_buffer_t *b, int x0, int x1, unsigned int bytes)
     return (x0 < 0) || (((uint64_t) (uint32_t) x1 + 1) * bytes > row);
 }
 
+/* The column of the first pixel centre at or right of x, as the walk takes it, in int's range; NaN stays NaN. A
+   span the walk draws lies between its triangle's vertices: no rounding takes an edge past the vertex it ends at. */
+static double
+walk_column(float x, double pixel_center)
+{
+    return ceil(((x < -1e9f) ? -1e9 : ((x > 1e9f) ? 1e9 : x)) - pixel_center);
+}
+
 /* The bytes a texture's levels span, or nothing when its texels are in other memory. */
 static range_t
 texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
@@ -284,6 +292,8 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
     const float   xmax       = fmaxf(v0->x, fmaxf(v1->x, v2->x));
     const float   ymin       = fminf(v0->y, fminf(v1->y, v2->y));
     const float   ymax       = fmaxf(v0->y, fmaxf(v1->y, v2->y));
+    double        xlo;
+    double        xhi;
     int           x0;
     int           x1;
     int           y0;
@@ -303,9 +313,12 @@ gfx3d_batch_draw(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, co
     color = rows_range(&st->color_buffer, y0, y1);
     if (uses_depth)
         depth = rows_range(&st->depth_buffer, y0, y1);
-    /* every column, the same way; NaN reaches the whole clip */
-    x0   = (xmin - 1.0f > (float) st->clip_left) ? (int) floorf(xmin) - 1 : st->clip_left;
-    x1   = (xmax + 1.0f < (float) (st->clip_right - 1)) ? (int) ceilf(xmax) + 1 : (st->clip_right - 1);
+    /* every column the walk can reach, exactly, so a draw that reaches the end of its rows stays in the batch; NaN
+       reaches the whole clip */
+    xlo  = walk_column(xmin, pixel_center);
+    xhi  = walk_column(xmax, pixel_center) - 1.0;
+    x0   = (xlo > (double) st->clip_left) ? (int) xlo : st->clip_left;
+    x1   = (xhi < (double) (st->clip_right - 1)) ? (int) xhi : (st->clip_right - 1);
     past = (x0 <= x1)
         && (passes_row(&st->color_buffer, x0, x1, gfx3d_bytes_per_pixel(st->color_format))
             || (uses_depth && passes_row(&st->depth_buffer, x0, x1, (st->depth_bits == 16) ? 2 : 4)));
