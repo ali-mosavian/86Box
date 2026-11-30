@@ -120,6 +120,15 @@ texture-acceleration result to distinguish configuration from use.
 | OpenGL initialization and rendering | Quake III 1.30 switched to 640×480 and played the `four` demo. The application reported 1,260 frames in 26.4 guest seconds, or 47.7 FPS. The separate 71.84 run captured PFIFO channel 3, subchannel 1 issuing `0DFCh=5` for a triangle list, pairs of 16-bit indices via `0E00h`, then `0DFCh=0` to end the list. On the SDL3 Vulkan run, 71.84 reported `GeForce2 GTS/AGP` and completed 1,260 frames in 19.9 guest seconds, or 63.4 FPS at 640×480. The 45.23 result came from an earlier emulator build. | ForceWare 71.89 installs `nvoglnt.dll`. On Klamath, Quake III selected `GeForce2 GTS/AGP/forceSW`. On Deschutes, the stock driver selected `GeForce2 GTS/AGP`, issued Celsius draws, and presented through SDL3 Vulkan. After fixing the class `9Fh` buffer swap, the `four` timedemo completed 1,260 frames in 15.0 guest seconds, or **84.0 FPS at 640×480**. |
 | Gameplay and sustained 3D | NFS III's DX5 renderer loaded a single race at Hometown. The Corvette responded to throttle and the road, cars, HUD and mirror rendered. The menus showed intermittent horizontal corruption. 3DMark2000 rendered the three Helicopter detail levels and proceeded into Adventure with D3D hardware T&L selected and Vulkan draws confirmed. | Both the inbox driver and ForceWare 71.89 rendered Helicopter at 1024×768×16, Z16, with hardware T&L selected. The 71.89 run confirmed Vulkan draws. On ForceWare 71.89, NFS III loaded Hometown after the CACHE1 fixes. The game rendered the cockpit, terrain, and HUD. The Corvette reached 51 KPH at 59.64 seconds of race time with no inline-vertex errors in the emulator log. Race completion and final 3DMark scores are pending. |
 
+The XP ForceWare 71.89 Quake III capture includes PCI configuration
+reads and writes for `01:00.0`, an INT 10h mode 3 call during startup,
+and a 64 MiB AGP aperture at `E8000000h`. During OpenGL initialization
+the guest writes `00048300h` through aperture address `E80FD480h`
+to physical address `083FD480h`, then the NVIDIA DMA engine fetches
+the same word through the aperture. Gameplay uses PFIFO channel 2,
+subchannel 1, with `0DFCh=5` followed by packed indices at `0E00h`.
+The host trace records an SDL3 Vulkan draw during that interval.
+
 During the ForceWare 71.89 NFS III menu transition, a software-bound subchannel
 raises a CACHE1 trap. The driver reads the trapped METHOD and DATA at
 `3800h + 2 * GET`, advances GET past the trap, and later stops the pusher
@@ -164,7 +173,7 @@ exercise three API interfaces through that installed runtime.
 | Windows XP SP3, inbox 5.6.7.3 (`6.14.10.5673`) | 9.0c | Startup and DirectDraw traces, Direct3D 7/8/9 cubes, 3DMark Helicopter |
 | Windows XP SP3, ForceWare 71.89 (`6.14.10.7189`) | 9.0c | Startup and DMA trace, SetupAPI evidence, enabled DxDiag display features, Hometown gameplay, and an 84.0 FPS Quake III hardware timedemo on Deschutes. On Klamath the ICD selected `forceSW` after a failed write-combined mapping. |
 | Windows XP SP3, ForceWare 71.89 | 9.0c plus June 2010 D3DX9 and D3DCompiler | Both libraries are version `9.29.952.3111`. DxDiag identifies the same 9.0c core and all three acceleration flags. DirectDraw passed. The Direct3D 7 and 8 results reported success, and the Direct3D 9 cube rendered. |
-| Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. Quake III reached pixel format selection. |
+| Windows XP SP3, Detonator 45.23 (`6.14.10.4523`) | 9.0c | SetupAPI installed the driver from its INF. After reboot the miniport and OpenGL ICD files report 45.23. On Deschutes with SDL3 Vulkan, Quake III 1.30 selected `GeForce2 GTS/AGP` and completed the `four` timedemo at **84.1 FPS at 640×480** (1,260 frames in 15.0 guest seconds). |
 | Windows XP RTM or SP1 with a matching driver | 8.1 | Requires a pre-SP2 guest image. Hold the driver version fixed when comparing runtimes. |
 
 The Windows 98 ForceWare package used for the second-driver run is
@@ -246,8 +255,20 @@ The 45.23 trace includes populated CPU writes to the menu textures.
 The corresponding initial writes are zero on 71.84, and the dark menu
 reproduces with the CPU rasterizer and with SDL3 Vulkan. The 71.84
 trace includes class `39h` memory-to-memory copies before the menu
-uploads. The source of the different texture data is still under
-investigation.
+uploads. The existing `nv10_win98_texture_load.c` probe also reproduces
+on NV15. Both drivers return `07E0h` with a DirectDraw-owned RGB565
+source. With the application's buffer passed to `SetSurfaceDesc`,
+45.23 returns `07E0h` and 71.84 returns `003Ch`, despite a successful
+`IDirect3DTexture2::Load` on both. The NV10 investigation traced its
+equivalent mismatch to the input pointer of the driver's CPU swizzle
+routine. Physical-card behavior for this upload remains unverified.
+
+The Win98 71.84 3DMark2000 application exits before the first scene.
+A separate Direct3D 7 probe on the same machine and driver successfully
+enumerates Hardware T&L HAL, sets 1024×768×16, creates a triple-buffered
+primary chain and attaches Z16, creates the hardware T&L device, clears
+the target, and flips. Its 640×480×16 double-buffered run also succeeds.
+Detonator 45.23 passes both configurations.
 
 On XP, one 3DMark2000 Helicopter workload stalled repeatedly while
 the Vulkan path counted covered pixels in a projected triangle.
