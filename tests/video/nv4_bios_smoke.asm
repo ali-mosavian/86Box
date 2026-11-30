@@ -136,6 +136,8 @@ org 0x7c00
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PFIFO_RESET_READY
 %define EXTENDED_CHECKPOINT 1
+%elifdef TEST_BOARD_CONTROLS
+%define EXTENDED_CHECKPOINT 1
 %elifdef TEST_PBUS_PCI_LATENCY
 %define EXTENDED_CHECKPOINT 1
 %elifdef TEST_FIFO_VRAM
@@ -279,6 +281,18 @@ org 0x7c00
     checkpoint '"', 'X'
     call flat_pci_bars
     or dword [fs:esi+0x0200], 0x100
+    mov dword [fs:esi+0x2040], 0xffffffff
+    cmp dword [fs:esi+0x2040], 0x000003ff
+    jne fail
+    mov dword [fs:esi+0x2044], 0xffffffff
+    cmp dword [fs:esi+0x2044], 0x0101ffff
+    jne fail
+    mov dword [fs:esi+0x2048], 0xffffffff
+    cmp dword [fs:esi+0x2048], 0x0101ffff
+    jne fail
+    mov dword [fs:esi+0x204c], 0x001fffff
+    cmp dword [fs:esi+0x204c], 0x0003ffff
+    jne fail
     and dword [fs:esi+0x0200], ~0x100
     or dword [fs:esi+0x0200], 0x100
     mov dword [fs:esi+0x3200], 0
@@ -290,6 +304,40 @@ org 0x7c00
     cmp dword [fs:esi+0x3230], 0x80000000
     jne fail
 %define TEST_FLAT_PCI 1
+%elifdef TEST_BOARD_CONTROLS
+    checkpoint '"', '0'
+    call flat_pci_bars
+    mov dword [fs:esi+0x100210], 0
+    test dword [fs:esi+0x100210], 0x80000000
+    jnz fail
+    push esi
+    mov esi, 0x100210
+    mov edi, 0x80000000
+    call rma_write
+    pop esi
+    test dword [fs:esi+0x100210], 0x80000000
+    jz fail
+    checkpoint '"', '1'
+    mov dword [fs:esi+0x680848], 0x20000022
+    cmp dword [fs:esi+0x680848], 0x20000022
+    jne fail
+    mov dword [fs:esi+0x680880], 0
+    push esi
+    mov esi, 0x680880
+    mov edi, 0x10000000
+    call rma_write
+    pop esi
+    cmp dword [fs:esi+0x680880], 0x10000000
+    jne fail
+    mov dword [fs:esi+0x680880], 0x00001111
+    mov esi, 0x680880
+    mov al, 5
+    call rma_select
+    in eax, dx
+    cmp eax, 0x00001111
+    jne fail
+%define TEST_FLAT_PCI 1
+%define TEST_RMA 1
 %elifdef TEST_PBUS_PCI_LATENCY
     checkpoint '"', 'u'
     call flat_pci_bars
@@ -1182,6 +1230,8 @@ graphics_stage:
     submit_dma 16
     cmp dword [fs:esi+0x2100], 1
     jne fail
+    cmp dword [fs:esi+0x2080], 0x10
+    jne fail
     cmp dword [fs:esi+0x3250], 0x100
     jne fail
     cmp dword [fs:esi+0x3280], 0x01000000
@@ -1195,6 +1245,8 @@ graphics_stage:
     mov dword [fs:esi+0x3280], 0
     mov dword [fs:esi+0x3270], 8
     mov dword [fs:esi+0x2100], 1
+    cmp dword [fs:esi+0x2080], 0
+    jne fail
     mov dword [fs:esi+0x3250], 1
     submit_dma 24
     cmp dword [fs:esi+0x2100], 1
@@ -3005,6 +3057,9 @@ graphics_stage:
     mov dword [fs:esi+0x200], 0x01000000
     mov dword [fs:esi+0x600140], 0
     mov dword [fs:esi+0x600100], 1
+    pushf
+    cli
+    mov dword [fs:esi+0x140], 1
     mov ecx, 0x200000
 .wait_vblank:
     test byte [fs:esi+0x600100], 1
@@ -3023,6 +3078,8 @@ graphics_stage:
     jnz fail
     test byte [fs:esi+0x600100], 1
     jnz fail
+    mov dword [fs:esi+0x140], 0
+    popf
     ret
 %endif
 
@@ -3410,6 +3467,8 @@ graphics_stage:
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_IMAGE_CONTEXT
 %define PIO_NV10_CONTEXT 1
+%elifdef TEST_SURFACE3D_PROBE
+%define PIO_NV10_CONTEXT 1
 %elifdef TEST_CELSIUS_SETUP
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_SWIZZLED_UPLOAD
@@ -3417,7 +3476,7 @@ graphics_stage:
 %elifdef TEST_TFC_UPLOAD
 %define PIO_NV10_CONTEXT 1
 %elifdef TEST_OBJECT_NOTIFY
-%if TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x72 || TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
+%if TEST_OBJECT_NOTIFY == 0x42 || TEST_OBJECT_NOTIFY == 0x57 || TEST_OBJECT_NOTIFY == 0x72 || TEST_OBJECT_NOTIFY == 0x7b || TEST_OBJECT_NOTIFY == 0x89
 %define PIO_NV10_CONTEXT 1
 %endif
 %endif
@@ -3428,6 +3487,15 @@ graphics_stage:
 %define PIO_SUBCHANNEL (0x804000 + (PIO_CHANNEL << 16))
 %define PIO_RAMHT(slot) (0x710000 + (((slot) ^ ((PIO_CHANNEL & 15) << 7) ^ (2 << 7)) << 3))
 %define PIO_CONTEXT_ID (0x80000000 | (PIO_CHANNEL << 24))
+%ifdef TEST_NV10
+%define SURFACE3D_CLASS 0x93
+%define SURFACE3D_TYPE 0x400710
+%define SURFACE3D_VALID 0x400714
+%else
+%define SURFACE3D_CLASS 0x53
+%define SURFACE3D_TYPE 0x40070c
+%define SURFACE3D_VALID 0x400710
+%endif
 
     call flat_pci_bars
     mov dword [fs:esi+0x2210], 0x03020100
@@ -3455,7 +3523,7 @@ graphics_stage:
     mov dword [fs:esi+0x714664], 0xfff
     mov dword [fs:esi+0x714668], 0x2003
 %elifdef TEST_SURFACE3D_DMA
-    mov dword [fs:esi+0x7147c0], 0x53
+    mov dword [fs:esi+0x7147c0], SURFACE3D_CLASS
     mov dword [fs:esi+0x7119b8], 0x1235
     mov dword [fs:esi+0x7119bc], 0x82001463
     mov dword [fs:esi+0x7119a0], 0x1236
@@ -3466,12 +3534,8 @@ graphics_stage:
     mov dword [fs:esi+0x714640], 0x303d
     mov dword [fs:esi+0x714644], 0x1fff
     mov dword [fs:esi+0x714648], 0x4003
-%elifdef TEST_SURFACE3D_FORMAT
-    mov dword [fs:esi+0x7147c0], 0x53
-%elifdef TEST_SURFACE3D_GEOMETRY
-    mov dword [fs:esi+0x7147c0], 0x53
-%elifdef TEST_SURFACE3D_CLIP
-    mov dword [fs:esi+0x7147c0], 0x53
+%elifdef TEST_SURFACE3D_PROBE
+    mov dword [fs:esi+0x7147c0], SURFACE3D_CLASS
 %elifdef TEST_SWIZZLED_FORMAT
     mov dword [fs:esi+0x7147c0], 0x52
 %elifdef TEST_TEXTURED_TRIANGLE
@@ -3684,7 +3748,7 @@ graphics_stage:
     jne fail
     cmp dword [fs:esi+0x400690], 0x1fff
     jne fail
-    mov al, [fs:esi+0x400710]
+    mov al, [fs:esi+SURFACE3D_VALID]
     and al, 0x0c
     cmp al, 0x0c
     jne fail
@@ -3952,12 +4016,12 @@ graphics_stage:
     mov dword [fs:esi+0x824300], 0x0103
     cmp dword [fs:esi+0x400724], 0x511
     jne fail
-    cmp dword [fs:esi+0x40070c], 1
+    cmp dword [fs:esi+SURFACE3D_TYPE], 1
     jne fail
     mov dword [fs:esi+0x824300], 0x06040208
     cmp dword [fs:esi+0x400724], 0xc11
     jne fail
-    cmp dword [fs:esi+0x40070c], 2
+    cmp dword [fs:esi+SURFACE3D_TYPE], 2
     jne fail
     cmp dword [fs:esi+0x40069c], 0x06040000
     jne fail
@@ -4056,22 +4120,47 @@ graphics_stage:
 %elifdef TEST_SURFACE3D_GEOMETRY
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
+    mov dword [fs:esi+0x824300], 0x08090103
+    cmp dword [fs:esi+0x400724], 0x500
+    jne fail
+    cmp dword [fs:esi+0x40069c], 0x08090000
+    jne fail
     mov dword [fs:esi+0x824304], 0x01e00280
+%ifdef TEST_NV10
+    mov dword [fs:esi+0x824308], 0x48002400
+%else
     mov dword [fs:esi+0x824308], 0x0a000500
+%endif
     mov dword [fs:esi+0x82430c], SURFACE_BANK + 0x00400000
     mov dword [fs:esi+0x824310], 0x00e8a000
     cmp dword [fs:esi+0x400544], 0x280
     jne fail
     cmp dword [fs:esi+0x400548], 0x1e0
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400678], 0x2400
+    jne fail
+    cmp dword [fs:esi+0x40067c], 0x4800
+%else
     cmp dword [fs:esi+0x400678], 0x500
     jne fail
     cmp dword [fs:esi+0x40067c], 0xa00
     jne fail
+%endif
     cmp dword [fs:esi+0x400648], SURFACE_BANK + 0x400000
     jne fail
     cmp dword [fs:esi+0x40064c], 0xe8a000
     jne fail
+%ifdef TEST_NV10
+    ; Driver context restore must preserve the full pitch field.
+    mov dword [fs:esi+0x400678], 0xa43f
+    cmp dword [fs:esi+0x400678], 0xa430
+    jne fail
+    ; Native method offsets require 64-byte alignment.
+    mov dword [fs:esi+0x824310], 0x00e8a020
+    cmp dword [fs:esi+0x40064c], 0x00e8a000
+    jne fail
+%endif
 %elifdef TEST_SURFACE3D_CLIP
     mov dword [fs:esi+0x3250], 1
     mov dword [fs:esi+0x824000], 0x1234
@@ -4079,7 +4168,11 @@ graphics_stage:
     mov dword [fs:esi+0x8242fc], 0x01e00000
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400704], 0x002202f8
+%else
     cmp dword [fs:esi+0x400704], 0x020042f8
+%endif
     jne fail
     cmp dword [fs:esi+0x400708], 0x02800000
     jne fail
@@ -4087,7 +4180,11 @@ graphics_stage:
     mov dword [fs:esi+0x400720], 1
     cmp dword [fs:esi+0x400108], 0x40
     jne fail
+%ifdef TEST_NV10
+    cmp dword [fs:esi+0x400704], 0x002202fc
+%else
     cmp dword [fs:esi+0x400704], 0x020042fc
+%endif
     jne fail
     cmp dword [fs:esi+0x400708], 0x01e00000
     jne fail
