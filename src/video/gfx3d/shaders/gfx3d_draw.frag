@@ -8,7 +8,8 @@
  *
  *          Triangle pipeline: the draw fragment shader, gfx3d_shade_span
  *          per fragment in integer arithmetic: the texture stages, the
- *          combine units of gfx3d_combine.c, then the rest of the pixel.
+ *          combine units of gfx3d_combine.c or the register combiner of
+ *          gfx3d_register_combiner.c, then the rest of the pixel.
  *          The depth test, depth write and blend that follow are fixed
  *          function.
  *
@@ -456,6 +457,147 @@ flipped(int flip, int level)
     return ((flip == SH_FLIP_ODD) && ((level & 1) != 0)) || ((flip == SH_FLIP_EVEN) && ((level & 1) == 0));
 }
 
+/* ---- The register combiner (gfx3d_register_combiner.c) ---- */
+
+/* a / 255 rounded to nearest, half up */
+ivec4
+round255(ivec4 a)
+{
+    return floor_div(a + 127, 255);
+}
+
+ivec4
+rc_map(uint mapping, ivec4 x)
+{
+    ivec4 p = max(x, ivec4(0));
+
+    switch (mapping) {
+        case SH_RC_UNSIGNED_INVERT:
+            return 255 - p;
+        case SH_RC_EXPAND_NORMAL:
+            return 2 * p - 255;
+        case SH_RC_EXPAND_NEGATE:
+            return 255 - 2 * p;
+        case SH_RC_HALF_BIAS_NORMAL:
+            return p - 128;
+        case SH_RC_HALF_BIAS_NEGATE:
+            return 128 - p;
+        case SH_RC_SIGNED_IDENTITY:
+            return x;
+        case SH_RC_SIGNED_NEGATE:
+            return -x;
+        default:
+            return p;
+    }
+}
+
+/* An input from its 8 bits: a colour, or an alpha (its alpha or blue) on every channel. */
+ivec4
+rc_input(ivec4 reg[SH_RC_REGISTERS], uint bits, bool alpha_half)
+{
+    ivec4 r     = reg[min(bits & 15u, uint(SH_RC_REGISTERS - 1))];
+    bool  alpha = ((bits >> SH_RC_INPUT_ALPHA) & 1u) != 0u;
+    ivec4 x     = alpha ? ivec4(r.a) : (alpha_half ? ivec4(r.b) : r);
+
+    return rc_map((bits >> SH_RC_INPUT_MAPPING) & 7u, x);
+}
+
+ivec4
+rc_scaled(uint scale, ivec4 x)
+{
+    if (scale == SH_RC_SCALE_TWO)
+        return 2 * x;
+    if (scale == SH_RC_SCALE_FOUR)
+        return 4 * x;
+    if (scale == SH_RC_SCALE_HALF)
+        return floor_div(x, 2);
+    return x;
+}
+
+/* A half of a general stage: its ab, cd and sum outputs. */
+void
+rc_half(ivec4 reg[SH_RC_REGISTERS], uint inputs, uint outputs, bool alpha_half, out ivec4 result[3])
+{
+    int   low = (u.rc_precision == SH_RC_UNSIGNED) ? 0 : -255;
+    ivec4 ab  = rc_input(reg, inputs, alpha_half) * rc_input(reg, inputs >> 8u, alpha_half);
+    ivec4 cd  = rc_input(reg, inputs >> 16u, alpha_half) * rc_input(reg, inputs >> 24u, alpha_half);
+    ivec4 sums[3];
+
+    if (!alpha_half && (((outputs >> SH_RC_AB_DOT) & 1u) != 0u))
+        ab = ivec4(ab.r + ab.g + ab.b);
+    if (!alpha_half && (((outputs >> SH_RC_CD_DOT) & 1u) != 0u))
+        cd = ivec4(cd.r + cd.g + cd.b);
+    sums[0] = round255(ab);
+    sums[1] = round255(cd);
+    if (((outputs >> SH_RC_MUX) & 1u) != 0u)
+        sums[2] = (reg[SH_RC_SPARE0].a >= 128) ? sums[1] : sums[0];
+    else
+        sums[2] = round255(ab + cd);
+    for (int k = 0; k < 3; k++) {
+        ivec4 x = sums[k] - ((((outputs >> SH_RC_BIAS) & 1u) != 0u) ? 128 : 0);
+
+        result[k] = clamp(rc_scaled((outputs >> SH_RC_SCALE) & 3u, x), ivec4(low), ivec4(255));
+    }
+}
+
+void
+rc_write(inout ivec4 reg[SH_RC_REGISTERS], uint outputs, bool alpha_half, ivec4 result[3])
+{
+    for (int k = 0; k < 3; k++) {
+        uint to = (outputs >> uint(4 * k)) & 15u;
+
+        if ((to == uint(SH_RC_ZERO)) || (to >= uint(SH_RC_REGISTERS)))
+            continue;
+        if (alpha_half)
+            reg[to].a = result[k].x;
+        else
+            reg[to].rgb = result[k].rgb;
+    }
+}
+
+uvec4
+register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 texel1)
+{
+    ivec4 reg[SH_RC_REGISTERS];
+    ivec4 rgb[3];
+    ivec4 alpha[3];
+    ivec4 a;
+    ivec4 b;
+    ivec4 c;
+    ivec4 d;
+    ivec4 g;
+
+    for (int i = 0; i < SH_RC_REGISTERS; i++)
+        reg[i] = ivec4(0);
+    reg[SH_RC_CONSTANT0] = ivec4(argb(u.rc_final.z));
+    reg[SH_RC_CONSTANT1] = ivec4(argb(u.rc_final.w));
+    reg[SH_RC_FOG]       = ivec4(u.fog_color.rgb, int(fog));
+    reg[SH_RC_PRIMARY]   = ivec4(primary);
+    reg[SH_RC_SECONDARY] = ivec4(ivec3(secondary), 0);
+    reg[SH_RC_TEXTURE0]  = ivec4(texel0);
+    reg[SH_RC_TEXTURE1]  = ivec4(texel1);
+    reg[SH_RC_SPARE0].a  = int(texel0.a);
+
+    for (int s = 0; (s < u.rc_stage_count) && (s < SH_RC_STAGES); s++) {
+        rc_half(reg, u.rc_stages[s].x, u.rc_stages[s].z, false, rgb);
+        rc_half(reg, u.rc_stages[s].y, u.rc_stages[s].w, true, alpha);
+        rc_write(reg, u.rc_stages[s].z, false, rgb);
+        rc_write(reg, u.rc_stages[s].w, true, alpha);
+    }
+
+    /* the final stage's registers, then its colour and alpha */
+    reg[SH_RC_SPARE0_PLUS_SECONDARY].rgb = reg[SH_RC_SPARE0].rgb + reg[SH_RC_SECONDARY].rgb;
+    if (((u.rc_final.y >> SH_RC_CLAMP_SUM) & 1u) != 0u)
+        reg[SH_RC_SPARE0_PLUS_SECONDARY].rgb = clamp(reg[SH_RC_SPARE0_PLUS_SECONDARY].rgb, ivec3(0), ivec3(255));
+    reg[SH_RC_E_TIMES_F].rgb = round255(rc_input(reg, u.rc_final.y, false) * rc_input(reg, u.rc_final.y >> 8u, false)).rgb;
+    a = rc_input(reg, u.rc_final.x, false);
+    b = rc_input(reg, u.rc_final.x >> 8u, false);
+    c = rc_input(reg, u.rc_final.x >> 16u, false);
+    d = rc_input(reg, u.rc_final.x >> 24u, false);
+    g = rc_input(reg, u.rc_final.y >> 16u, true);
+    return uvec4(clamp(ivec4((round255(a * b + (255 - a) * c) + d).rgb, g.x), ivec4(0), ivec4(255)));
+}
+
 /* ---- The rest of the pixel ---- */
 
 uvec4
@@ -569,15 +711,20 @@ main()
     v.color    = uvec4(0u);
     v.fog      = clamp255(v_specular.a * 255.0);
     v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
-    for (int stage = u.textures - 1; stage >= 0; stage--) {
-        v.texel    = texel[stage];
-        v.fraction = fraction[stage];
-        v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
+    if (u.register_combine != 0)
+        color = register_combine(color, clamp255(vec4(specular, 0.0)).rgb, v.fog, (u.textures > 0) ? texel[0] : uvec4(0u),
+                                 (u.textures > 1) ? texel[1] : uvec4(0u));
+    else {
+        for (int stage = u.textures - 1; stage >= 0; stage--) {
+            v.texel    = texel[stage];
+            v.fraction = fraction[stage];
+            v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
+        }
+        v.texture  = v.next;
+        v.texel    = uvec4(0u);
+        v.fraction = 0u;
+        color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
     }
-    v.texture  = v.next;
-    v.texel    = uvec4(0u);
-    v.fraction = 0u;
-    color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
     if (u.textures > 0)
         texel_alpha = texel[0].a;
 

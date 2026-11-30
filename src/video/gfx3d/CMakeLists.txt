@@ -21,6 +21,7 @@ add_library(gfx3d OBJECT
     gfx3d_combine.c
     gfx3d_format.c
     gfx3d_raster.c
+    gfx3d_register_combiner.c
     gfx3d_renderer.c
     gfx3d_software.c
     gfx3d_state.c
