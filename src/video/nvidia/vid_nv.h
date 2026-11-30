@@ -1,0 +1,201 @@
+/*
+ * 86Box NVIDIA NV4 to NV15 shared state and prototypes.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef VIDEO_NV_H
+#define VIDEO_NV_H
+
+#include <stdint.h>
+#include <stdio.h>
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include <86box/timer.h>
+#include <86box/video.h>
+#include <86box/vid_svga.h>
+#include "../vid_nv4_render.h"
+#include "vid_nv_regs.h"
+#include "vid_nv_trace.h"
+
+typedef struct {
+    const char *rom;
+    unsigned rom_size, vram_size, bar1_size;
+    uint16_t pci_device;
+    uint8_t pci_revision;
+    uint8_t secondary_ddc;
+    uint32_t pmc_boot, pfb_boot, surface_offset_mask;
+    uint8_t chipset;
+} nv_board_t;
+
+enum {
+    NV4_CT6710,
+    NV5_V3800_ULTRA,
+    NV10_V6600,
+    NV15_V7700_TVR
+};
+
+typedef struct {
+    pc_timer_t dma_timer;
+    uint32_t intr, intr_enable, ramht, ramfc, ramro;
+    uint32_t wait_retry, dma_timeslice, pio_timeslice, timeslice;
+    uint32_t caches, channel_mode, pending, push0, push1, pull0, pull1, hash, engines;
+    uint32_t dma_push, dma_fetch, dma_state, dma_instance, dma_ctl, dma_put, dma_get;
+    uint32_t dma_limit, dma_tlb_pte;
+    uint32_t put, get, ref;
+    int cache_full;
+    unsigned channel_mask;
+    struct {
+        uint32_t method, data;
+    } cache[NV4_PFIFO_CACHE_ENTRIES];
+} nv_fifo_t;
+
+typedef struct {
+    uint32_t object, flags, limit;
+    unsigned target;
+} nv_dma_t;
+
+typedef struct {
+    uint32_t offset[2], pitch[2], width, rows, format;
+} nv_m2mf_t;
+
+typedef struct {
+    uint32_t clip_point, clip_size, output_point, output_size;
+    uint32_t du_dx, dv_dy, input_size, input_format, input_offset;
+} nv_scaled_image_t;
+
+typedef struct {
+    uint32_t size, point, clip_point, clip_size;
+    int32_t dx_du, dy_dv;
+    unsigned column, row;
+} nv_stretched_image_t;
+
+typedef struct {
+    uint16_t vertex_dma, state_dma;
+    uint32_t viewport_clip[2][8], viewport_clip_mode;
+    int32_t target_clip[4];
+    uint32_t config, raster_control, transform_latch, eye_position[4];
+    uint32_t light_position_staging[3];
+    uint32_t vertex_offset[8], vertex_format[8];
+    nv10_celsius_raster_t raster;
+    nv10_celsius_vertex_t vertex, assembly[4];
+    uint32_t primitive, edge_flag, pipe_vertex_control, pipe_vertex_state, pipe_vertex_components;
+    unsigned vertex_count, odd_triangle;
+    unsigned inline_words, inline_vertex_words;
+    uint32_t inline_data[32];
+} nv10_celsius_t;
+
+typedef struct {
+    uint32_t base, limit, pitch;
+} nv10_tile_t;
+
+typedef struct {
+    uint32_t *blocks;
+    int active, aliases;
+} nv10_tile_map_t;
+
+typedef struct {
+    uint32_t address[16];
+    int target;
+} nv_notifier_t;
+
+typedef struct {
+    uint32_t intr, intr_enable, ctx_control, ctx_user, access;
+    uint32_t trap_addr, trap_data, notify, status, source;
+    nv_notifier_t deferred_notifier;
+    int notify_deferred;
+    uint32_t fifo_stage_method, fifo_stage_data;
+    uint32_t pipe_address;
+    uint32_t current[5], context[8][5];
+    uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
+    uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
+    uint32_t clip_min[2], clip_max[2], vertex_valid;
+    uint32_t object_clip_min[2], object_clip_max[2];
+    uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
+    uint32_t solid_color, rectangle_position, blit_position[2];
+    int32_t line32[3];
+    int16_t solid_x[3], solid_y[3];
+    unsigned solid_next_vertex, solid_vertices;
+    uint32_t image_position, image_out_size, image_in_size, image_low;
+    uint32_t palette_offset, index_format;
+    uint32_t tfc_clip[2], tfc_low;
+    uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
+    unsigned mono_bit;
+    nv_m2mf_t m2mf;
+    nv_scaled_image_t scaled_image;
+    nv_stretched_image_t stretched_image;
+    nv10_tile_t tile[NV10_TILE_COUNT];
+    nv4_triangle_state_t triangles[32];
+    nv10_celsius_t celsius[32];
+    unsigned image_row, image_column;
+    uint8_t rop;
+    uint32_t beta, beta4, mono_color0;
+    int32_t clip_vertex[2];
+    uint32_t saved_words[NV10_GRAPH_SAVED_WORDS];
+} nv_graph_t;
+
+enum {
+    PVIDEO_BASE, PVIDEO_LIMIT, PVIDEO_LUMINANCE, PVIDEO_CHROMINANCE,
+    PVIDEO_OFFSET, PVIDEO_SIZE_IN, PVIDEO_POINT_IN, PVIDEO_DS_DX,
+    PVIDEO_DT_DY, PVIDEO_POINT_OUT, PVIDEO_SIZE_OUT, PVIDEO_FORMAT,
+    PVIDEO_REG_COUNT
+};
+
+typedef struct {
+    uint32_t buffer[2][PVIDEO_REG_COUNT], active[PVIDEO_REG_COUNT];
+    uint32_t intr, intr_enable, pending, scanning, stop, key, active_key;
+    unsigned slot;
+    int display, dirty;
+} nv10_pvideo_t;
+
+typedef struct {
+    svga_t svga;
+    rom_t rom;
+    const nv_board_t *board;
+    mem_mapping_t mmio;
+    mem_mapping_t linear;
+    uint8_t pci[256];
+    uint8_t slot, irq;
+    uint32_t bar[2];
+    uint32_t rma_address, rma_data;
+    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_config[2], fb_refctrl;
+    nv10_tile_t fb_tile[NV10_TILE_COUNT];
+    nv10_tile_map_t fb_map, graph_map;
+    nv10_pvideo_t pvideo;
+    uint32_t pll[4];
+    uint32_t ramdac_general, fp_tg_control, fp_debug_0;
+    uint32_t pmc_enable, pmc_intr_enable, ptimer_alarm;
+    uint32_t ptimer_intr, ptimer_intr_enable;
+    uint32_t pcrtc_intr, pcrtc_intr_enable;
+    uint32_t pcrtc_start, pcrtc_config;
+    uint32_t cursor_offset, cursor_config, cursor_position;
+    uint16_t ptimer_div, ptimer_mul;
+    uint64_t ptimer_tsc, ptimer_ticks;
+    double ptimer_fraction;
+    pc_timer_t ptimer_event, graph_event;
+    int trace, trace_errors, trace_bus;
+    int trace_irq_level;
+    unsigned trace_reads, trace_celsius_draws;
+    int trace_method_blocked;
+    void *ddc_gpio, *secondary_ddc_gpio, *ddc;
+    nv_fifo_t fifo;
+    nv_graph_t graph;
+    nv10_raster_batch_t *raster_batch;
+    nv10_raster_gpu_t *raster_gpu;
+    int raster_gpu_defer;
+    nv_trace_t *inputs;
+} nv_t;
+
+enum {
+    NV10_2D_CHROMA,
+    NV10_2D_PATTERN,
+    NV10_2D_ROP,
+    NV10_2D_BETA,
+    NV10_2D_BETA4,
+    NV10_2D_CLIP
+};
+
+typedef struct {
+    uint32_t color_end, depth_end;
+} nv_triangle_bounds_t;
+
+#endif
