@@ -35406,6 +35406,28 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         }
     }
     wr(dev, RAGE128_PRIM_TEX_OFFSET_C(1), 0);
+
+    /* L9 -- texture lighting after L7's modulating stage: the stage gives
+       texel (f8, 0, f8) times the vertex color (ff, ff, 0), alpha 80;
+       the lighting pass adds the vertex color to that, clamped, and
+       modulates the alpha by the vertex alpha again (TEX_LIGHT_FN 6,
+       ALPHA_LIGHT_FN 3) */
+    prep_surfaces(dev);
+    for (int i = 0; i < 64; i++)
+        *(uint16_t *) &dev->svga.vram[GL_TEX + i * 2] = (i == 9) ? 0xf81f : 0x07e0;
+    wr(dev, RAGE128_TEX_SIZE_PITCH_C, 0x00003333);
+    wr(dev, RAGE128_PRIM_TEX_CNTL_C, (4u << 16) | (1u << 7));
+    wr(dev, RAGE128_PRIM_TEX_COMBINE_CNTL_C, 0x0418d043u);
+    wr(dev, RAGE128_PRIM_TEX_OFFSET_C(0), GL_TEX);
+    wr(dev, RAGE128_TEX_CNTL_C, 0x00000010 | (6u << 14) | (3u << 18));
+    tris = rage128_harness_gfx3d_triangles(dev);
+    gl_tri(dev, 0x80ffff00u);
+    snprintf(name, sizeof(name), "gfx3d lane (%d threads): texture lighting adds the vertex color", threads);
+    check32(name, *(uint32_t *) &dev->svga.vram[GL_PIX], 0x40ffff00u);
+    if (lane) {
+        snprintf(name, sizeof(name), "gfx3d lane (%d threads): the lane drew the lit draw", threads);
+        check_true(name, rage128_harness_gfx3d_triangles(dev) == tris + 1);
+    }
     wr(dev, RAGE128_TEX_CNTL_C, 0);
 
     wr(dev, RAGE128_PM4_BUFFER_CNTL, 0);
