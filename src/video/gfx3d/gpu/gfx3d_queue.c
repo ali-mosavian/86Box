@@ -53,20 +53,26 @@ add(gfx3d_queue_t *q, gfx3d_op_kind_t kind, void *image, const gfx3d_rect_t *r)
     return op;
 }
 
+/* Where an upload's pixels start: a multiple of the largest pixel an image holds, 8 bytes of texel, as a copy from a
+   buffer into an image must. */
+#define UPLOAD_ALIGN 8
+
 int
 gfx3d_queue_upload(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const void *pixels, size_t bytes)
 {
-    gfx3d_op_t *op;
+    const size_t at = (q->npixels + UPLOAD_ALIGN - 1) & ~(size_t) (UPLOAD_ALIGN - 1);
+    gfx3d_op_t  *op;
 
-    if (!grow((void **) &q->pixels, &q->pixels_size, q->npixels, bytes, 1))
+    if (!grow((void **) &q->pixels, &q->pixels_size, at, bytes, 1))
         return 0;
     op = add(q, GFX3D_OP_UPLOAD, image, r);
     if (!op)
         return 0;
-    memcpy(q->pixels + q->npixels, pixels, bytes);
-    op->at    = q->npixels;
-    op->bytes = bytes;
-    q->npixels += bytes;
+    memset(q->pixels + q->npixels, 0, at - q->npixels);
+    memcpy(q->pixels + at, pixels, bytes);
+    op->at     = at;
+    op->bytes  = bytes;
+    q->npixels = at + bytes;
     return 1;
 }
 
