@@ -172,8 +172,6 @@ rage128_raster_submit_tri(rage128_t *dev, const rage128_raster_state_t *rs,
     a = supersample(rs, a, &ss[0]);
     b = supersample(rs, b, &ss[1]);
     c = supersample(rs, c, &ss[2]);
-    if (dev->synctel)
-        rage128_synctel_draw(dev, rs, a, b, c);
     rage128_gfx3d_tri(dev, rs, a, b, c);
 }
 
@@ -188,8 +186,6 @@ rage128_raster_submit_line(rage128_t *dev, const rage128_raster_state_t *rs,
         return;
     a = supersample(rs, a, &ss[0]);
     b = supersample(rs, b, &ss[1]);
-    if (dev->synctel)
-        rage128_synctel_draw(dev, rs, a, b, NULL);
     rage128_gfx3d_line(dev, rs, a, b);
 }
 
@@ -203,7 +199,5 @@ rage128_raster_submit_point(rage128_t *dev, const rage128_raster_state_t *rs,
     if (rs->stage_dead)
         return;
     v = supersample(rs, v, &ss);
-    if (dev->synctel)
-        rage128_synctel_draw(dev, rs, v, NULL, NULL);
     rage128_gfx3d_point(dev, rs, v);
 }

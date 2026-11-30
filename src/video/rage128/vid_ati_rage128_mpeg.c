@@ -1030,10 +1030,10 @@ mc_dump(const uint32_t *pl, uint32_t count, uint32_t key)
             pclog("[r128 MC] dump path longer than %u bytes, dump off\n",
                   (unsigned) sizeof(rel) - 1);
         else if (env && *env) {
-            /* a relative path is taken from the machine's folder, as the
-               GPU telemetry log is; the folder path
-               already ends in a separator, and the buffer holds the
-               longest folder path plus the longest relative one */
+            /* a relative path is taken from the machine's folder; the
+               folder path already ends in a separator, and the buffer
+               holds the longest folder path plus the longest relative
+               one */
             snprintf(rel, sizeof(rel), "%s", env);
             if (path_abs(rel))
                 snprintf(path, sizeof(path), "%s", rel);

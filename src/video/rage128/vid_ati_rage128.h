@@ -1114,9 +1114,6 @@ typedef struct rage128_t {
     atomic_int raster_flush_waiters;
     event_t   *raster_flush_free;
     int      jit_enabled;      /* "recompiler" config option (per-VM cfg)    */
-    void    *synctel;          /* GPU-offload flush-point telemetry, NULL = off
-                                  (vid_ati_rage128_synctel.c); hot paths guard on
-                                  this pointer before calling in */
 
     /* Staging for texture levels in AGP memory. The lane draws on threads
        that may not use the bus, and the AGP bus read path (dma_bm_read)
@@ -1677,12 +1674,7 @@ typedef struct rage128_raster_state_t {
        selects the stipple (all zero otherwise, so equal states still
        compare equal). Row = dst y & 31, bit 31 = leftmost pixel. */
     uint32_t stipple[32];
-    /* Computed at capture: dst bytes per pixel, and for the GPU-offload
-       telemetry the VRAM byte range each enabled texture stage samples
-       (tex_lo == tex_hi marks a disabled stage). */
-    uint32_t dst_bpp;
-    uint32_t tex_lo[2];
-    uint32_t tex_hi[2];
+    uint32_t dst_bpp; /* dst bytes per pixel, computed at capture */
     /* Byte offset of each mip slot in the texture staging arena
        (R128_TEX_STAGE_NONE = the slot is read from svga.vram &
        vram_mask). Plain integers, so the memcmp in state_of stays
@@ -1933,7 +1925,6 @@ extern int  rage128_pm4_fifo_data_write(rage128_t *dev, uint32_t off, uint32_t v
 /* Set on the CCE thread only; lets the register dispatch tell engine
    pokes coming from the packet executor apart from direct CPU access. */
 extern _Thread_local int rage128_on_cce_thread;
-extern int               rage128_guest_cpu(const char **family, const char **model, unsigned *mhz);
 
 /* Per-thread state for the command-stream capture. Both flags must be
    thread-local: the device-wide pm4_ind_busy is seen by both threads, so
@@ -2216,37 +2207,6 @@ extern void rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t si
 /* Video memory [offset, offset + size) changed other than by the lane;
    called after the store. Any thread. */
 extern void rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size);
-
-/* GPU-offload flush-point telemetry (vid_ati_rage128_synctel.c).
-   Counters enabled by R128_GPU_SYNC_TELEMETRY on the CPU renderer's
-   paths, which they do not change: they count how often a GPU backend
-   that batches draws into segments would have to wait for the GPU. With
-   the GPU backend on, the option also turns off asynchronous present,
-   present snapshots and the GPU 2D queue, since those bypass the
-   counting points. Every entry point below except init and close
-   expects the caller to have checked dev->synctel != NULL, so the cost
-   when off is one load and one branch. */
-extern void rage128_synctel_init(rage128_t *dev);
-extern void rage128_synctel_close(rage128_t *dev);
-/* One primitive submitted with capture rs; b/c NULL for line/point. */
-extern void rage128_synctel_draw(rage128_t *dev, const rage128_raster_state_t *rs,
-                                 const r3d_vtx_t *a, const r3d_vtx_t *b,
-                                 const r3d_vtx_t *c);
-/* Guest CPU access to local VRAM (LFB / MM_DATA aperture); addr is the
-   masked local card address. */
-extern void rage128_synctel_cpu_read(rage128_t *dev, uint32_t addr, uint32_t len);
-extern void rage128_synctel_cpu_write(rage128_t *dev, uint32_t addr, uint32_t len);
-/* A 2D executor surface window over card bytes [lo, lo+len). */
-extern void rage128_synctel_2d_span(rage128_t *dev, uint32_t lo, uint32_t len,
-                                    int is_write);
-/* Scanout fetch of one line's bytes. */
-extern void rage128_synctel_scanline(rage128_t *dev, uint32_t addr, uint32_t len);
-/* Scanout base latched (a flip taken): the point where a GPU backend
-   would naturally wait anyway. */
-extern void rage128_synctel_present(rage128_t *dev);
-/* Per-vblank CSV row, then the counters are cleared. CPU thread (vsync
-   callback). */
-extern void rage128_synctel_frame(rage128_t *dev);
 
 /* GPU mode: the "gpu_raster" device option, which the R128_GPU
    environment variable overrides (0 = off, any other value = on), draws

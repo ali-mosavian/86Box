@@ -70,8 +70,7 @@ the device shell, the legacy VGA path, the display block, surface
 access, the overlay, the 2D engine, the command processor, the 3D
 engine, primitive submission, the translation of 3D draws onto the
 shared gfx3d triangle pipeline, the MPEG block, the multimedia I2C
-master, the descriptor-list bus master and the MAXX pairing, plus a
-diagnostic file (fence telemetry). Register
+master, the descriptor-list bus master and the MAXX pairing. Register
 behavior follows the RAGE 128 PRO Register Reference Guide, the RAGE 128
 Software Development Guide, the RAGE 128 VR / RAGE 128 GL Graphics
 Controller Specifications (the chip specification, for the board straps
@@ -332,11 +331,10 @@ Verify modes:
 | --- | --- | --- |
 | `R128_CONV_VERIFY` | set to anything | Each scanout line the conversion worker produced is converted again on the render thread and compared; a difference is logged. |
 
-Profiling and telemetry:
+Profiling:
 
 | Variable | Values | Effect |
 | --- | --- | --- |
-| `R128_GPU_SYNC_TELEMETRY` | nonzero; a value containing `/` is the CSV path | Counts how often a segment-batched GPU backend would have to wait, by class, with one CSV row per vertical blank that counted anything (`r128_synctel.csv` in the working directory by default) and a summary at close. |
 | `R128_MMIO_PROF` | nonzero | Times register reads and writes into the register fields of the emulation speed window's log line. |
 | `R128_SLICE_PROF` | nonzero | Times scanout rendering, the SVGA poll and the ring pump into the matching fields of the emulation speed window's log line. |
 | `R128_MAXX_LOG` | nonzero | On the MAXX, logs the pad writes, connector switches, raster-lock changes and the BIOS scratch register of both chips. |

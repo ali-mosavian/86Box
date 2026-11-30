@@ -50,21 +50,6 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
-/* Guest CPU name and speed for the telemetry header. It lives here
-   because the segment macros in cpu.h clash with the GPU file, which
-   therefore cannot include it. Returns 0 when there is no guest CPU, as
-   in the test harnesses. */
-int
-rage128_guest_cpu(const char **family, const char **model, unsigned *mhz)
-{
-    if (!cpu_f || !cpu_s)
-        return 0;
-    *family = cpu_f->name;
-    *model  = cpu_s->name;
-    *mhz    = cpu_s->rspeed / 1000000u;
-    return 1;
-}
-
 /* PPLL post-divider codes (PPLL_POST0_DIV in RRG: PPLL_DIV_0, p. 3-90 /
    PDF 108, and the same field in PPLL_DIV_1 to PPLL_DIV_3): 0 = /1,
    1 = /2, 2 = /4, 3 = /8, 4 = /3, 5 reserved, 6 = /6, 7 = /12. The
@@ -855,8 +840,6 @@ rage128_latch_crtc_offset(rage128_t *dev)
     dev->crtc_tile_line_latched = dev->crtc_offset_cntl & 31u;
     dev->crtc_offset_pending    = 0;
     svga->memaddr_latch         = (dev->crtc_offset_latched & 0x01fffff8) >> 2;
-    if (dev->synctel)
-        rage128_synctel_present(dev);
     /* Force full redraws for the new buffer, which has no change marks
        of its own. The vblank latch runs inside the core's vblank tick,
        which decrements fullchange right after this returns, so a value
@@ -900,20 +883,12 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
             rage128_scanout_tile_anchor(dev, base);
     }
     {
-        uint32_t out        = dev->scan_remap_orig(svga, in_addr) + bias;
-        int      line_start = 1;
-        uint32_t rng_base   = out;
-        uint32_t rng_len    = (uint32_t) svga->hdisp
-            * (uint32_t) ((svga->bpp + 7) >> 3);
+        uint32_t out = dev->scan_remap_orig(svga, in_addr) + bias;
 
         if (dev->scanout_tiled) {
             /* Recover (line, byte in line) from the core's linear
                walk and map both through the tile transform from the
-               frame's tile anchor. The per-line work below runs only
-               on a line's first byte, and a tiled line's bytes are
-               spread over its 16-line tile row, so the range checked
-               for GPU hazards and recorded by synctel is that tile
-               row, not one linear line. */
+               frame's tile anchor. */
             uint32_t delta = out - base;
             uint32_t n     = delta / dev->scanout_tile_pitch;
             uint32_t dx    = delta - n * dev->scanout_tile_pitch;
@@ -922,15 +897,7 @@ rage128_scan_remap(svga_t *svga, uint32_t in_addr)
                 + r128_tile_off(dev->scanout_tile_xin + dx,
                                 dev->scanout_tile_line + n,
                                 dev->scanout_tile_pitch);
-            line_start = (dx == 0);
-            rng_base   = dev->scanout_tile_c0
-                + r128_tile_row_start(dev->scanout_tile_line + n,
-                                      dev->scanout_tile_pitch);
-            rng_len = 16u * dev->scanout_tile_pitch;
         }
-
-        if (line_start && dev->synctel && svga->hdisp > 0)
-            rage128_synctel_scanline(dev, rng_base & dev->vram_mask, rng_len);
         return out;
     }
 }
@@ -1763,8 +1730,6 @@ rage128_vsync_callback(svga_t *svga)
     rage128_display_sync(dev);
     rage128_pace_update(dev);
 
-    if (dev->synctel)
-        rage128_synctel_frame(dev);
 
     /* CRTC_CRNT_FRAME, the 21-bit display frame counter (RRG:
        CRTC_CRNT_FRAME, p. 3-214 / PDF 232). */

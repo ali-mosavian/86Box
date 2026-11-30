@@ -104,12 +104,11 @@
 
 /* Store len bytes into local memory at offset a, the way a guest CPU
    store through the linear aperture does it, so every observer of VRAM
-   sees the bus master as one more outside writer: the GPU-offload
-   flush-point telemetry, the GPU backend (texture levels staged from
-   those bytes are dropped, the overlay composes again, and the store
-   waits for any GPU work that owns the bytes), the svga core's dirty
-   pages, and the GPU mirror's host-newer marks. An offset past the installed memory wraps
-   through vram_mask, the wrap every local engine path models. */
+   sees the bus master as one more outside writer: the gfx3d lane on a
+   host GPU (the store waits for what the lane drew over the bytes, and
+   the lane takes them in after) and the svga core's dirty pages. An
+   offset past the installed memory wraps through vram_mask, the wrap
+   every local engine path models. */
 static void
 bm_vram_store(rage128_t *dev, uint32_t a, const uint8_t *src, uint32_t len)
 {
@@ -122,8 +121,6 @@ bm_vram_store(rage128_t *dev, uint32_t a, const uint8_t *src, uint32_t len)
         run = dev->vram_mask + 1u - a;
         if (run > len)
             run = len;
-        if (dev->synctel)
-            rage128_synctel_cpu_write(dev, a, run);
         rage128_vram_reads(dev, a, run);
         memcpy(&svga->vram[a], src, run);
         for (uint32_t o = 0; o < run; o += 0x1000u)
@@ -149,8 +146,6 @@ bm_vram_load(rage128_t *dev, uint32_t a, uint8_t *dst, uint32_t len)
         run = dev->vram_mask + 1u - a;
         if (run > len)
             run = len;
-        if (dev->synctel)
-            rage128_synctel_cpu_read(dev, a, run);
         rage128_vram_reads(dev, a, run);
         memcpy(dst, &dev->svga.vram[a], run);
         a += run;

@@ -730,8 +730,6 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
            it cannot be staged. */
         if (r128_card_is_agp(surf_base))
             return 0;
-        if (dev->synctel)
-            rage128_synctel_2d_span(dev, 0, dev->vram_size, st == &dev->s2d_dst);
         rage128_vram_reads(dev, 0, dev->vram_size);
         s->base = dev->svga.vram;
         s->rel  = 0;
@@ -743,9 +741,8 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
     }
     lo = surf_base + (uint32_t) start;
     if (tiled) {
-        /* The lane's synchronization and the synctel access record
-           cover the card bytes the tile transform can touch (whole tile rows), not the
-           linear copy. The last row comes from the mapped length, not
+        /* The lane's synchronization covers the card bytes the tile
+           transform can touch (whole tile rows), not the linear copy. The last row comes from the mapped length, not
            from y1: a rect whose right edge runs past the stride spills
            into the next row, which the transform places in a later band
            of tiles. */
@@ -755,13 +752,9 @@ rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *s
         uint32_t tlen   = r128_tile_rows_bytes(ylast, pb)
             - r128_tile_row_start(yfirst, pb);
 
-        if (dev->synctel)
-            rage128_synctel_2d_span(dev, tlo, tlen, st == &dev->s2d_dst);
         rage128_vram_reads(dev, tlo, tlen);
         return r128_surf_map_tiled(dev, s, st, surf_base, pb, lo, len);
     }
-    if (dev->synctel)
-        rage128_synctel_2d_span(dev, lo, len, st == &dev->s2d_dst);
     /* The op's CPU walk is about to touch this window: what the gfx3d
        lane drew over it on a host GPU goes into VRAM first. An AGP window
        never needs it, because the lane draws AGP targets on the CPU. */
