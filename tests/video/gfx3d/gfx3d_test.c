@@ -1461,6 +1461,30 @@ test_jit_buffer_memory(void)
     gfx3d_jit_close(jit);
 }
 
+/* The host's compiler leaves a texture with a level in a memory of its own to the interpreter. */
+static void
+test_jit_level_memory(void)
+{
+    static uint8_t       other_ram[64];
+    const gfx3d_memory_t other = { other_ram, sizeof(other_ram) };
+    gfx3d_jit_t         *jit   = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t        st;
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    textured_state(&st, 0);
+    st.texture[0].levels          = 2;
+    st.texture[0].level_offset[1] = 32;
+    st.texture[0].mip_filter      = GFX3D_MIP_NEAREST;
+    CHECK(gfx3d_jit_span(jit, &st) != NULL);
+    st.texture[0].level_memory[1] = &other;
+    CHECK(gfx3d_jit_span(jit, &st) == NULL);
+    gfx3d_jit_close(jit);
+}
+
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
    compile: the second key, a key on an opaque texture's stored alpha, and a key on the nearest texel. Each keys
    the ARGB1555 texels whose alpha is 0. */
@@ -2655,6 +2679,66 @@ test_texel_keys(void)
     CHECK(!keyed);
 }
 
+/* A level in a memory of its own is read there, the others in the texture's: by a fetch, by a sample at its level
+   of detail, and in a batch after a draw that wrote the level the texture's memory holds, which the batch draws
+   first. */
+static void
+test_level_memory(void)
+{
+    static uint8_t       other_ram[64];
+    const gfx3d_memory_t other = { other_ram, sizeof(other_ram) };
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_texture_t      tex;
+    gfx3d_state_t        rows;
+    gfx3d_state_t        st;
+    gfx3d_vertex_t       white[3];
+    gfx3d_vertex_t       v[3];
+
+    /* ARGB8888: level 0, 4x4, in other memory, all 0xff102030; level 1, 2x2, at 256 here, all 0xff405060 */
+    small_texture(&tex, 0);
+    tex.format          = GFX3D_FMT_ARGB8888;
+    tex.levels          = 2;
+    tex.level_offset[1] = 256;
+    tex.level_memory[0] = &other;
+    tex.mip_filter      = GFX3D_MIP_NEAREST;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(other_ram + 4 * i, 4, 0xff102030);
+    for (int i = 0; i < 4; i++)
+        gfx3d_store_le(vram + 256 + 4 * i, 4, 0xff405060);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, NULL) == 0xff102030);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 1, 1, 1, NULL) == 0xff405060);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.4f, 0.4f, 0.0f, NULL) == 0xff102030);
+    CHECK(gfx3d_sample_texture(&mem, &tex, 0.4f, 0.4f, 1.0f, NULL) == 0xff405060);
+
+    /* rows 4-11 white, then a draw at level 1, which they hold: the batch draws them first */
+    if (!batch)
+        return;
+    state_rgb565(&rows);
+    rows.color_format       = GFX3D_FMT_ARGB8888;
+    rows.color_buffer.pitch = 64;
+    rows.clip_right         = 16; /* the row */
+    white[0]                = vertex(0, 4, 0, 0xffffffff);
+    white[1]                = vertex(64, 4, 0, 0xffffffff);
+    white[2]                = vertex(0, 12, 0, 0xffffffff);
+    st                      = rows;
+    st.clip_top             = 16;
+    st.textures             = 1;
+    st.texture[0]           = tex;
+    st.texture[0].fixed_lod = 1;
+    st.texture[0].lod       = 1.0f;
+    st.texture_function     = GFX3D_TEX_DECAL;
+    v[0]                    = vertex(0, 16, 0, 0xff000000);
+    v[1]                    = vertex(16, 16, 0, 0xff000000);
+    v[2]                    = vertex(0, 31, 0, 0xff000000);
+    gfx3d_batch_draw(batch, &rows, NULL, &white[0], &white[1], &white[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_flush(batch);
+    CHECK(gfx3d_load_le(vram + 17 * 64 + 2 * 4, 4) == 0xffffffff);
+    gfx3d_batch_close(batch);
+}
+
 /* A plan takes the magnification filter and the base level at or below the base level of detail, the minification
    filter above it, the nearest level or the one below, two levels and the fraction between for linear mipmaps,
    the last level beyond the last, and the next level where a level's parity holds no texels. */
@@ -2918,6 +3002,7 @@ main(void)
     test_jit_texture_formats();
     test_jit_texel_keys();
     test_jit_buffer_memory();
+    test_jit_level_memory();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
     test_jit_depth_shift();
@@ -2942,6 +3027,7 @@ main(void)
     test_texture_tiled_levels();
     test_clip_rects();
     test_texture_plan();
+    test_level_memory();
     test_level_of_detail_is_exact();
     test_footprint_lod();
     test_footprint_lod_buckets();

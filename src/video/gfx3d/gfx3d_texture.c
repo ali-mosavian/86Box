@@ -377,6 +377,7 @@ read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     uint32_t           raw;
     uint32_t           color;
 
+    mem     = gfx3d_level_memory(mem, tex, level);
     *border = (x < 0) || (y < 0);
     if (*border) {
         *value = tex->border_color;

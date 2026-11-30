@@ -158,18 +158,19 @@ walk_column(float x, double pixel_center)
     return ceil(((x < -1e9f) ? -1e9 : ((x > 1e9f) ? 1e9 : x)) - pixel_center);
 }
 
-/* The bytes a texture's levels span, or nothing when its texels are in other memory. */
+/* The bytes a texture's levels span, but for those in other memory. */
 static range_t
 texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
 {
-    const unsigned int levels = tex->levels ? tex->levels : 1;
-    range_t            r      = { 0, 0 };
+    const unsigned int    levels = tex->levels ? tex->levels : 1;
+    const gfx3d_memory_t *tmem   = tex->memory ? tex->memory : mem;
+    range_t               r      = { 0, 0 };
 
-    if (tex->memory && (tex->memory->base != mem->base))
-        return r;
     for (unsigned int l = 0; (l < levels) && (l < GFX3D_MAX_LEVELS); l++) {
         range_t level;
 
+        if (gfx3d_level_memory(tmem, tex, l)->base != mem->base)
+            continue;
         gfx3d_level_bytes(tex, l, &level.lo, &level.hi);
         widen(&r, &level);
     }
