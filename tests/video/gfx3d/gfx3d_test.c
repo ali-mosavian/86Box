@@ -13,6 +13,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -1320,6 +1321,58 @@ test_texture_plan(void)
     CHECK((plan.levels == 2) && (plan.level[0] == 3) && (plan.level[1] == 3) && (plan.fraction == 128));
 }
 
+/* A level of detail is half the log2 of the texels a pixel covers, rounded down to 1/256 the same on every host,
+   not as a host's log2f rounds it: a pixel covering 0x1.1ed502p+0 texels across, whose squared footprint log2f
+   takes a step too high, samples 41/256 of a level beyond the base. */
+static void
+test_level_of_detail_is_exact(void)
+{
+    gfx3d_state_t  st;
+    gfx3d_attr_t   p;
+    gfx3d_attr_t   dx;
+    gfx3d_attr_t   dy;
+    gfx3d_inputs_t in;
+
+    gfx3d_state_reset(&st);
+    st.textures = 1;
+    small_texture(&st.texture[0], 0);
+    st.texture[0].levels     = 3;
+    st.texture[0].mip_filter = GFX3D_MIP_LINEAR;
+    memset(&p, 0, sizeof(p));
+    memset(&dx, 0, sizeof(dx));
+    memset(&dy, 0, sizeof(dy));
+    memset(&in, 0, sizeof(in));
+    dx.tex[0].s = 0x1.1ed502p+0f / 4.0f;
+    CHECK(gfx3d_sample_stage(&mem, &st, 0, &p, &dx, &dy, &in));
+    CHECK((in.level[0] == 0) && (in.fraction[0] == 41));
+}
+
+/* A footprint's level of detail is floor(128 * log2(rho)) / 256 for every normal float, as a double log2 has it,
+   whose error is far below the distance of any float from a threshold; a subnormal footprint counts as the smallest
+   normal float, infinity as 2^128, and 0, a negative footprint and NaN give -16. */
+static void
+test_footprint_lod(void)
+{
+    uint32_t seed  = 17;
+    int      wrong = 0;
+
+    for (int i = 0; i < 100000; i++) {
+        const uint32_t bits = 0x00800000u + next_random(&seed) * 509u % 0x7f000000u;
+        float          rho;
+
+        memcpy(&rho, &bits, 4);
+        wrong += gfx3d_footprint_lod(rho) * 256.0f != (float) floor(128.0 * log2((double) rho));
+    }
+    CHECK(wrong == 0);
+    CHECK(gfx3d_footprint_lod(1.0f) == 0.0f);
+    CHECK(gfx3d_footprint_lod(4.0f) == 1.0f);
+    CHECK(gfx3d_footprint_lod(FLT_MIN / 4.0f) == gfx3d_footprint_lod(FLT_MIN));
+    CHECK(gfx3d_footprint_lod(INFINITY) == 64.0f);
+    CHECK(gfx3d_footprint_lod(0.0f) == -16.0f);
+    CHECK(gfx3d_footprint_lod(-2.0f) == -16.0f);
+    CHECK(gfx3d_footprint_lod(NAN) == -16.0f);
+}
+
 /* Every texture of more than the buckets hold is found, entries keep the order of use, and one taken out is gone. */
 static void
 test_texcache_finds_and_orders(void)
@@ -1490,6 +1543,8 @@ main(void)
     test_combine_units();
     test_far_texture_coordinates();
     test_texture_plan();
+    test_level_of_detail_is_exact();
+    test_footprint_lod();
     test_texcache_finds_and_orders();
     test_texcache_changes();
     test_level_parity();

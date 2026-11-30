@@ -14,7 +14,163 @@
  */
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 #include "gfx3d_internal.h"
+
+/* The least 23-bit mantissa m with 1 + m / 2^23 at or above 2^(k / 128); none lies near a whole mantissa. */
+const uint32_t gfx3d_lod_thresholds[128] = {
+    0x000000,
+    0x00b1ee,
+    0x0164d2,
+    0x0218b0,
+    0x02cd87,
+    0x03835a,
+    0x043a29,
+    0x04f1f7,
+    0x05aac4,
+    0x066492,
+    0x071f62,
+    0x07db36,
+    0x08980f,
+    0x0955ef,
+    0x0a14d6,
+    0x0ad4c7,
+    0x0b95c2,
+    0x0c57ca,
+    0x0d1ae0,
+    0x0ddf05,
+    0x0ea43a,
+    0x0f6a82,
+    0x1031dd,
+    0x10fa4d,
+    0x11c3d4,
+    0x128e73,
+    0x135a2c,
+    0x142700,
+    0x14f4f0,
+    0x15c3ff,
+    0x16942e,
+    0x17657e,
+    0x1837f1,
+    0x190b88,
+    0x19e046,
+    0x1ab62b,
+    0x1b8d3a,
+    0x1c6574,
+    0x1d3eda,
+    0x1e196f,
+    0x1ef533,
+    0x1fd229,
+    0x20b052,
+    0x218faf,
+    0x227044,
+    0x235210,
+    0x243516,
+    0x251958,
+    0x25fed7,
+    0x26e595,
+    0x27cd94,
+    0x28b6d6,
+    0x29a15b,
+    0x2a8d27,
+    0x2b7a3a,
+    0x2c6897,
+    0x2d583f,
+    0x2e4935,
+    0x2f3b79,
+    0x302f0e,
+    0x3123f6,
+    0x321a32,
+    0x3311c5,
+    0x340aaf,
+    0x3504f4,
+    0x360094,
+    0x36fd92,
+    0x37fbf0,
+    0x38fbb0,
+    0x39fcd3,
+    0x3aff5b,
+    0x3c034b,
+    0x3d08a4,
+    0x3e0f69,
+    0x3f179a,
+    0x40213b,
+    0x412c4d,
+    0x4238d3,
+    0x4346cd,
+    0x44563f,
+    0x45672b,
+    0x467991,
+    0x478d75,
+    0x48a2d9,
+    0x49b9be,
+    0x4ad227,
+    0x4bec15,
+    0x4d078c,
+    0x4e248d,
+    0x4f4319,
+    0x506334,
+    0x5184e0,
+    0x52a81e,
+    0x53ccf1,
+    0x54f35b,
+    0x561b5e,
+    0x5744fd,
+    0x58703a,
+    0x599d16,
+    0x5acb95,
+    0x5bfbb8,
+    0x5d2d82,
+    0x5e60f5,
+    0x5f9613,
+    0x60ccdf,
+    0x62055b,
+    0x633f8a,
+    0x647b6d,
+    0x65b907,
+    0x66f85b,
+    0x68396b,
+    0x697c39,
+    0x6ac0c7,
+    0x6c0719,
+    0x6d4f31,
+    0x6e9910,
+    0x6fe4ba,
+    0x713231,
+    0x728178,
+    0x73d290,
+    0x75257e,
+    0x767a42,
+    0x77d0e0,
+    0x79295a,
+    0x7a83b3,
+    0x7bdfee,
+    0x7d3e0d,
+    0x7e9e12,
+};
+
+float
+gfx3d_footprint_lod(float rho)
+{
+    uint32_t     bits;
+    int32_t      exponent;
+    uint32_t     mantissa;
+    unsigned int k = 0;
+
+    if (!(rho > 0.0f))
+        return -16.0f;
+    memcpy(&bits, &rho, 4);
+    exponent = (int32_t) (bits >> 23);
+    mantissa = bits & 0x7fffff;
+    if (exponent == 0) { /* below the smallest normal float: as that */
+        exponent = 1;
+        mantissa = 0;
+    }
+    for (unsigned int step = 64; step; step >>= 1)
+        if (mantissa >= gfx3d_lod_thresholds[k + step])
+            k += step;
+    return (float) (128 * (exponent - 127) + (int32_t) k) / 256.0f;
+}
 
 typedef struct tap_t {
     uint32_t argb;
