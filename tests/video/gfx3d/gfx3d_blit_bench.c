@@ -256,11 +256,24 @@ report(const bench_t *bench)
            generic, fast, raw);
 }
 
+/* A screen of gfx3d_fill, as a renderer fills what its backend refuses. */
+static void
+fill_frame(const bench_t *bench)
+{
+    const gfx3d_fill_t fill = { .buffer = bench->op.dst.buffer, .bytes = 2, .right = WIDTH, .bottom = HEIGHT, .value = 0x1234 };
+
+    gfx3d_fill_memory(drawn, &fill);
+}
+
 /* Every case, in the memory drawn. */
 static void
 cases(void)
 {
     bench_t bench;
+
+    setup(&bench, "gfx3d_fill 640x480 16 bpp", GFX3D_FMT_RGB565);
+    if (!only || strstr(bench.name, only))
+        printf("%-42s %-9s %10s %10.0f\n", bench.name, "memory", "", rate(&bench, fill_frame));
 
     /* PATCOPY of a solid brush */
     setup(&bench, "solid fill 640x480 16 bpp", GFX3D_FMT_RGB565);

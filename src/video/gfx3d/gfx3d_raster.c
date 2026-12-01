@@ -1271,15 +1271,41 @@ gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_
     return d.covered;
 }
 
-/* Stores count pixels from at on, those inside the memory. */
+/* Writes n pixels of value from p: the first, then what is written so far, doubled each time. */
+static void
+stamp_pixels(uint8_t *p, unsigned int bytes, size_t n, uint32_t value)
+{
+    const size_t len  = n * bytes;
+    size_t       done = bytes;
+
+    gfx3d_store_le(p, bytes, value);
+    while (done < len) {
+        const size_t chunk = (done < (len - done)) ? done : (len - done);
+
+        memcpy(p + done, p, chunk);
+        done += chunk;
+    }
+}
+
+/* Stores count pixels from at on, those inside the memory, run by run within its pages, a pixel across a page's
+   edge alone. */
 static void
 fill_run(const gfx3d_memory_t *mem, uint64_t at, unsigned int bytes, int count, uint32_t value)
 {
-    for (int i = 0; (i < count) && ((at + bytes) <= mem->size); i++, at += bytes) {
-        if (mem->pages)
+    uint64_t n = (at < mem->size) ? ((mem->size - at) / bytes) : 0;
+
+    n = (n < (uint64_t) count) ? n : (uint64_t) count;
+    while (n) {
+        uint64_t k = gfx3d_memory_run(mem, (uint32_t) at, (uint32_t) (n * bytes)) / bytes;
+
+        if (k)
+            stamp_pixels(gfx3d_memory_ptr(mem, (uint32_t) at), bytes, (size_t) k, value);
+        else {
             gfx3d_write_mem(mem, (uint32_t) at, bytes, value, 0xffffffff);
-        else
-            gfx3d_store_le(mem->base + at, bytes, value);
+            k = 1;
+        }
+        at += k * bytes;
+        n -= k;
     }
 }
 
