@@ -41,12 +41,15 @@
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
- *          same bytes, a stencil, a stipple, a fog table or a blend that
- *          wraps, is refused, and the renderer draws it in memory, that
- *          draw alone. A depth above other bits of its word, as 24 bits
- *          over a stencil byte, is written back into its bits alone. A
- *          target whose destination widens with zero bits has a copy of
- *          its own that holds its pixels so.
+ *          same bytes, a stencil its depth's words do not hold apart or
+ *          that a destination alpha drawn apart would run twice, a
+ *          stipple, a fog table or a blend that wraps, is refused, and
+ *          the renderer draws it in memory, that draw alone. A depth
+ *          above other bits of its word, as 24 bits over a stencil byte,
+ *          is written back into its bits alone; a stencil draw's copy
+ *          holds the stencil byte too, and draws without the stencil
+ *          share it. A target whose destination widens with zero bits
+ *          has a copy of its own that holds its pixels so.
  *
  *          Approximate: dithering comes before the blend, which is
  *          fixed function at 8 bits a channel, and 32-bit depth keeps 24
@@ -162,12 +165,14 @@ typedef struct surface_t {
     int            in_use;
     int            is_depth;
     gfx3d_buffer_t buffer;
-    unsigned int   bytes;  /* per pixel */
-    gfx3d_format_t format; /* colour */
-    int            zero_extend; /* colour: the copy holds the pixels widened with zero bits */
-    unsigned int   bits;   /* depth */
-    unsigned int   shift;  /* depth: its lowest bit in the word */
-    rect_t         valid;  /* region the copy holds; empty when video memory holds the only copy */
+    unsigned int   bytes;         /* per pixel */
+    gfx3d_format_t format;        /* colour */
+    int            zero_extend;   /* colour: the copy holds the pixels widened with zero bits */
+    unsigned int   bits;          /* depth */
+    unsigned int   shift;         /* depth: its lowest bit in the word */
+    int            stencil;       /* depth: the copy holds the stencil byte too */
+    unsigned int   stencil_shift; /* depth: the stencil's lowest bit in the word */
+    rect_t         valid;         /* region the copy holds; empty when video memory holds the only copy */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
     int            blended;    /* blended into since the upload: the copy holds what memory will not */
@@ -558,10 +563,18 @@ changed(gpu_t *v, surface_t *s)
     return r;
 }
 
-/* Pixels of a rectangle as the copy holds them, row after row: RGBA8 colour or float depth, and for colour the
-   written mask after them. */
+/* The image a copy keeps. */
+static gfx3d_image_kind_t
+copy_kind(const surface_t *s)
+{
+    return !s->is_depth ? GFX3D_IMAGE_COLOR : (s->stencil ? GFX3D_IMAGE_DEPTH_STENCIL : GFX3D_IMAGE_DEPTH);
+}
+
+/* Pixels of a rectangle as the copy holds them, row after row, as its image takes them, and for colour the written
+   mask after them. */
 typedef struct image_t {
     rect_t   r;
+    size_t   size; /* bytes of a pixel */
     uint8_t *pixels;
     uint8_t *written;
 } image_t;
@@ -569,7 +582,7 @@ typedef struct image_t {
 static inline size_t
 image_index(const image_t *im, int x, int y)
 {
-    return ((size_t) (y - im->r.top) * (size_t) (im->r.right - im->r.left) + (size_t) (x - im->r.left)) * 4;
+    return ((size_t) (y - im->r.top) * (size_t) (im->r.right - im->r.left) + (size_t) (x - im->r.left)) * im->size;
 }
 
 /* The bits of an unpacked colour a colour copy holds: those a target widened with zero bits keeps; all. */
@@ -588,7 +601,7 @@ stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, vo
     const float    unit = (float) ldexp(1.0, -(int) s->bits);
 
     (void) v;
-    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, out += 4) {
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, out += im->size) {
         const uint32_t p = gfx3d_load_le(bytes + i, s->bytes);
         uint32_t       c;
         float          d;
@@ -596,6 +609,11 @@ stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, vo
         if (s->is_depth) {
             d = to_depth((p >> s->shift) & zmax, unit);
             memcpy(out, &d, sizeof(d));
+            if (s->stencil) {
+                const uint32_t stencil = (p >> s->stencil_shift) & 0xff;
+
+                memcpy(out + 4, &stencil, sizeof(stencil));
+            }
             continue;
         }
         c      = gfx3d_unpack_color(s->format, p, NULL) & copy_mask(s);
@@ -613,10 +631,11 @@ stage_pixels(gpu_t *v, surface_t *s, const rect_t *r, uint8_t *out)
     image_t im;
 
     im.r       = *r;
+    im.size    = gfx3d_pixel_bytes(copy_kind(s));
     im.pixels  = out;
     im.written = NULL;
     if (surface_span(s, r).end > v->mem.size)
-        memset(out, 0, (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * 4);
+        memset(out, 0, (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * im.size);
     for_each_run(v, s, r, stage_run, &im);
 }
 
@@ -624,7 +643,7 @@ stage_pixels(gpu_t *v, surface_t *s, const rect_t *r, uint8_t *out)
 static void
 upload(gpu_t *v, surface_t *s, const rect_t *r)
 {
-    const size_t size = (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * 4;
+    const size_t size = (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * gfx3d_pixel_bytes(copy_kind(s));
 
     if (rect_empty(r) || !reserve(&v->staging, &v->staging_size, size))
         return;
@@ -670,7 +689,7 @@ allocate(gpu_t *v, surface_t *s, const rect_t *r, int width, int height)
     if ((width > GFX3D_DEVICE_MAX_SIZE) || (height > GFX3D_DEVICE_MAX_SIZE))
         return 0;
     free_images(v, s);
-    s->image = v->device->image(v->dev, s->is_depth ? GFX3D_IMAGE_DEPTH : GFX3D_IMAGE_COLOR, width, height);
+    s->image = v->device->image(v->dev, copy_kind(s), width, height);
     if (!s->is_depth)
         s->written = v->device->image(v->dev, GFX3D_IMAGE_COLOR, width, height);
     if (!s->image || (!s->is_depth && !s->written)) {
@@ -705,21 +724,29 @@ store_color_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t cou
     }
 }
 
+/* The depth bits of each word, and the stencil's of a copy that holds it. */
 static void
 store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
     const image_t *im    = (const image_t *) priv;
     const uint8_t *depth = im->pixels + image_index(im, x, y);
     const uint32_t zmax  = depth_max(s->bits);
+    const uint32_t held  = (zmax << s->shift) | (s->stencil ? (0xffu << s->stencil_shift) : 0);
     const float    scale = (float) ldexp(1.0, (int) s->bits);
 
     (void) v;
-    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, depth += 4) {
-        float d;
+    for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, depth += im->size) {
+        uint32_t word;
+        uint32_t stencil;
+        float    d;
 
         memcpy(&d, depth, sizeof(d));
-        gfx3d_store_le(bytes + i, s->bytes,
-                       (gfx3d_load_le(bytes + i, s->bytes) & ~(zmax << s->shift)) | (from_depth(d, scale, zmax) << s->shift));
+        word = from_depth(d, scale, zmax) << s->shift;
+        if (s->stencil) {
+            memcpy(&stencil, depth + 4, sizeof(stencil));
+            word |= (stencil & 0xff) << s->stencil_shift;
+        }
+        gfx3d_store_le(bytes + i, s->bytes, (gfx3d_load_le(bytes + i, s->bytes) & ~held) | word);
     }
 }
 
@@ -730,8 +757,9 @@ store(gpu_t *v, surface_t *s, uint8_t *pixels)
     image_t im;
 
     im.r       = s->valid;
+    im.size    = gfx3d_pixel_bytes(copy_kind(s));
     im.pixels  = pixels;
-    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * 4;
+    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * im.size;
     for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
     for (int y = s->valid.top; (y < s->valid.bottom) && v->mem.written; y++)
         gfx3d_row_written(&v->mem, &s->buffer, y, s->valid.left, s->valid.right, s->bytes);
@@ -743,7 +771,7 @@ readback_size(const surface_t *s)
 {
     const size_t pixels = (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top);
 
-    return pixels * 4 * (s->is_depth ? 1 : 2);
+    return pixels * gfx3d_pixel_bytes(copy_kind(s)) * (s->is_depth ? 1 : 2);
 }
 
 static void
@@ -881,10 +909,11 @@ refresh(gpu_t *v, surface_t *s)
 static surface_t *
 acquire(gpu_t *v, const surface_t *target, const rect_t *clip, int width, int height)
 {
-    surface_t *s = find(v, target);
+    surface_t *s             = find(v, target);
+    const int  takes_stencil = s && target->stencil && (!s->stencil || (s->stencil_shift != target->stencil_shift));
     rect_t     want;
 
-    if (s && !rect_empty(&s->valid) && rect_contains(&s->valid, clip) && (s->width >= width) && (s->height >= height)) {
+    if (s && !takes_stencil && !rect_empty(&s->valid) && rect_contains(&s->valid, clip) && (s->width >= width) && (s->height >= height)) {
         refresh(v, s);
         s->used = v->epoch;
         return s;
@@ -901,6 +930,12 @@ acquire(gpu_t *v, const surface_t *target, const rect_t *clip, int width, int he
             return NULL;
         *s        = *target;
         s->in_use = 1;
+    }
+    if (takes_stencil) {
+        /* a depth copy takes the stencil in an image that holds both */
+        free_images(v, s);
+        s->stencil       = 1;
+        s->stencil_shift = target->stencil_shift;
     }
     if (!allocate(v, s, &want, width, height)) {
         drop(s);
@@ -1232,6 +1267,16 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
         key.depth_test  = (uint8_t) st->depth_test;
         key.depth_func  = (uint8_t) (st->depth_test ? st->depth_func : GFX3D_CMP_ALWAYS);
         key.depth_write = (uint8_t) st->depth_write;
+    }
+    if (has_depth && st->stencil_test) {
+        key.stencil_test       = 1;
+        key.stencil_func       = (uint8_t) st->stencil_func;
+        key.stencil_ref        = st->stencil_ref;
+        key.stencil_mask       = st->stencil_mask;
+        key.stencil_write_mask = st->stencil_write_mask;
+        key.stencil_fail       = (uint8_t) st->stencil_fail;
+        key.stencil_depth_fail = (uint8_t) st->stencil_depth_fail;
+        key.stencil_pass       = (uint8_t) st->stencil_pass;
     }
     key.blend     = (uint8_t) (st->blend || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
     key.src_color = (uint8_t) (st->blend ? st->blend_src : GFX3D_BLEND_ONE);
@@ -1574,7 +1619,18 @@ depth_target(const gfx3d_state_t *st)
     t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
     t.shift    = st->depth_shift;
     t.bytes    = gfx3d_depth_bytes(st);
+    if (st->stencil_test) {
+        t.stencil       = 1;
+        t.stencil_shift = st->stencil_shift;
+    }
     return t;
+}
+
+/* Whether a depth target's words hold its stencil byte apart from its depth, as a depth and stencil image does. */
+static int
+stencil_fits(const surface_t *t)
+{
+    return (t->bytes == 4) && (t->stencil_shift <= 24) && !((depth_max(t->bits) << t->shift) & (0xffu << t->stencil_shift));
 }
 
 /* The decoded texture of each stage that samples; 0 when one cannot be held. Those taken stay while the others
@@ -1608,7 +1664,7 @@ pages_hold(const gfx3d_memory_t *mem, const surface_t *target)
 static path_t
 begin(gpu_t *v, const gfx3d_state_t *st)
 {
-    const int          uses_depth = st->depth_test || st->depth_write;
+    const int          uses_depth = st->depth_test || st->depth_write || st->stencil_test;
     const surface_t    ctarget    = color_target(st);
     const surface_t    dtarget    = depth_target(st);
     const uint32_t     kept       = gfx3d_pack_color(st->color_format, 0xffffffff);
@@ -1631,12 +1687,13 @@ begin(gpu_t *v, const gfx3d_state_t *st)
         return PATH_NOTHING;
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
-    if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test
-        || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap) || !textures_samplable(st)
-        || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory) || !pages_hold(&v->mem, &ctarget)
-        || (uses_depth && !pages_hold(&v->mem, &dtarget)))
-        /* no stencil, stipple, fog table, blend the fixed function cannot do, nearest keys, split chains, buffers
-           outside video memory or pixels across pages */
+    if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
+        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap)
+        || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
+        || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget)))
+        /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
+           fog table, blend the fixed function cannot do, nearest keys, split chains, buffers outside video memory or
+           pixels across pages */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
@@ -1677,7 +1734,7 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     setup.color->dirty = 1;
     setup.color->write_mask |= st->color_write_mask;
     setup.color->blended = setup.color->blended || st->blend || ((st->color_write_mask & kept) != kept);
-    if (setup.depth && st->depth_write)
+    if (setup.depth && (st->depth_write || (st->stencil_test && st->stencil_write_mask)))
         setup.depth->dirty = 1;
     setup.color_span = cspan;
     setup.depth_span = dspan;
@@ -1959,8 +2016,9 @@ clear_copy(gpu_t *v, surface_t *s, const rect_t *r, uint32_t value)
     uint32_t           c;
 
     if (s->is_depth) {
-        c4[0] = to_depth(value, (float) ldexp(1.0, -(int) s->bits));
-        c4[1] = c4[2] = c4[3] = 0.0f;
+        c4[0] = to_depth((value >> s->shift) & depth_max(s->bits), (float) ldexp(1.0, -(int) s->bits));
+        c4[1] = s->stencil ? (float) ((value >> s->stencil_shift) & 0xff) : 0.0f;
+        c4[2] = c4[3] = 0.0f;
         v->device->clear(v->dev, s->image, r, c4);
         return 1;
     }
@@ -1974,12 +2032,13 @@ clear_copy(gpu_t *v, surface_t *s, const rect_t *r, uint32_t value)
     return 1;
 }
 
-/* Whether a copy holds the pixel value as it is: a format it unpacks losslessly, a depth of every bit. */
+/* Whether a copy holds the pixel value as it is: a format it unpacks losslessly, a depth of every bit or of every
+   bit but its stencil's. */
 static int
 holds_exactly(const surface_t *s, uint32_t value)
 {
     if (s->is_depth)
-        return (s->bits == (8 * s->bytes)) && (s->bits <= 24);
+        return ((s->bits + (s->stencil ? 8 : 0)) == (8 * s->bytes)) && (s->bits <= 24);
     return gfx3d_pack_color(s->format, gfx3d_unpack_color(s->format, value, NULL)) == value;
 }
 

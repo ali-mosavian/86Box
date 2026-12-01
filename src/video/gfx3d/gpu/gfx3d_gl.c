@@ -43,6 +43,7 @@
     X(void, BlendEquationSeparatei, (GLuint buf, GLenum mode_rgb, GLenum mode_alpha)) \
     X(void, BlendFuncSeparatei, (GLuint buf, GLenum src_rgb, GLenum dst_rgb, GLenum src_alpha, GLenum dst_alpha)) \
     X(void, BufferData, (GLenum target, GLsizeiptr size, const void *data, GLenum usage)) \
+    X(void, ClearBufferfi, (GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil)) \
     X(void, ClearBufferfv, (GLenum buffer, GLint drawbuffer, const GLfloat *value)) \
     X(void, ColorMaski, (GLuint index, GLboolean r, GLboolean g, GLboolean b, GLboolean a)) \
     X(void, CompileShader, (GLuint shader)) \
@@ -78,6 +79,9 @@
     X(void, ReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels)) \
     X(void, Scissor, (GLint x, GLint y, GLsizei width, GLsizei height)) \
     X(void, ShaderSource, (GLuint shader, GLsizei count, const GLchar *const *string, const GLint *length)) \
+    X(void, StencilFunc, (GLenum func, GLint ref, GLuint mask)) \
+    X(void, StencilMask, (GLuint mask)) \
+    X(void, StencilOp, (GLenum fail, GLenum zfail, GLenum zpass)) \
     X(void, TexImage2D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels)) \
     X(void, TexParameteri, (GLenum target, GLenum pname, GLint param)) \
     X(void, TexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels)) \
@@ -111,6 +115,8 @@ typedef struct gl_t {
     gl_api_t      gl;
     GLuint        program, framebuffer, read_framebuffer, vertex_array, vertex_buffer, uniform_buffer;
     image_t       no_texture;
+    int           stencil_attached[2]; /* the draw and the read framebuffer have a stencil */
+    int           stencil_test;        /* is enabled */
 
     gfx3d_queue_t queue;
     GLuint       *released; /* textures to give back at the next finish */
@@ -174,6 +180,10 @@ pixel_format(const image_t *im, GLenum *format, GLenum *type)
             *format = GL_DEPTH_COMPONENT;
             *type   = GL_FLOAT;
             break;
+        case GFX3D_IMAGE_DEPTH_STENCIL:
+            *format = GL_DEPTH_STENCIL;
+            *type   = GL_FLOAT_32_UNSIGNED_INT_24_8_REV;
+            break;
         default:
             *format = GL_RGBA_INTEGER;
             *type   = GL_UNSIGNED_SHORT;
@@ -185,7 +195,7 @@ pixel_format(const image_t *im, GLenum *format, GLenum *type)
 static GLuint
 texture_of(gl_t *g, image_t *im)
 {
-    static const GLint internal[] = { [GFX3D_IMAGE_COLOR] = GL_RGBA8, [GFX3D_IMAGE_DEPTH] = GL_DEPTH_COMPONENT32F, [GFX3D_IMAGE_TEXELS] = GL_RGBA16UI };
+    static const GLint internal[] = { [GFX3D_IMAGE_COLOR] = GL_RGBA8, [GFX3D_IMAGE_DEPTH] = GL_DEPTH_COMPONENT32F, [GFX3D_IMAGE_DEPTH_STENCIL] = GL_DEPTH32F_STENCIL8, [GFX3D_IMAGE_TEXELS] = GL_RGBA16UI };
     GLenum             format;
     GLenum             type;
 
@@ -207,7 +217,7 @@ texture_of(gl_t *g, image_t *im)
 static size_t
 rect_bytes(const image_t *im, const gfx3d_rect_t *r)
 {
-    return (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * ((im->kind == GFX3D_IMAGE_TEXELS) ? 8 : 4);
+    return (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top) * gfx3d_pixel_bytes(im->kind);
 }
 
 static void
@@ -236,16 +246,23 @@ gl_draw(void *dev, const gfx3d_batch_t *batch)
 
 /* ---- Running the queue ---- */
 
-/* Attaches the images to a framebuffer, the colour ones as draw buffers 0 and 1. */
+/* Attaches the images to a framebuffer, the colour ones as draw buffers 0 and 1, a depth image with a stencil as
+   the stencil too. */
 static void
 attach(gl_t *g, GLenum target, image_t *color, image_t *written, image_t *depth)
 {
     static const GLenum both[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
     static const GLenum none    = GL_NONE;
+    const int           stencil = depth && (depth->kind == GFX3D_IMAGE_DEPTH_STENCIL);
+    int *const          had     = &g->stencil_attached[target == GL_READ_FRAMEBUFFER];
 
     g->gl.FramebufferTexture2D(target, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color ? texture_of(g, color) : 0, 0);
     g->gl.FramebufferTexture2D(target, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, written ? texture_of(g, written) : 0, 0);
-    g->gl.FramebufferTexture2D(target, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth ? texture_of(g, depth) : 0, 0);
+    if (*had && !stencil)
+        g->gl.FramebufferTexture2D(target, GL_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    g->gl.FramebufferTexture2D(target, stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+                               depth ? texture_of(g, depth) : 0, 0);
+    *had = stencil;
     if (target == GL_READ_FRAMEBUFFER)
         g->gl.ReadBuffer(color ? GL_COLOR_ATTACHMENT0 : GL_NONE);
     else
@@ -274,7 +291,7 @@ run_transfer(gl_t *g, const gfx3d_op_t *op)
         return;
     }
     g->gl.BindFramebuffer(GL_READ_FRAMEBUFFER, g->read_framebuffer);
-    if (im->kind == GFX3D_IMAGE_DEPTH)
+    if (im->kind != GFX3D_IMAGE_COLOR)
         attach(g, GL_READ_FRAMEBUFFER, NULL, NULL, im);
     else
         attach(g, GL_READ_FRAMEBUFFER, im, NULL, NULL);
@@ -292,6 +309,11 @@ run_clear(gl_t *g, const gfx3d_op_t *op)
         attach(g, GL_DRAW_FRAMEBUFFER, NULL, NULL, im);
         g->gl.DepthMask(GL_TRUE);
         g->gl.ClearBufferfv(GL_DEPTH, 0, op->value);
+    } else if (im->kind == GFX3D_IMAGE_DEPTH_STENCIL) {
+        attach(g, GL_DRAW_FRAMEBUFFER, NULL, NULL, im);
+        g->gl.DepthMask(GL_TRUE);
+        g->gl.StencilMask(0xff);
+        g->gl.ClearBufferfi(GL_DEPTH_STENCIL, 0, op->value[0], (GLint) op->value[1]);
     } else {
         attach(g, GL_DRAW_FRAMEBUFFER, im, NULL, NULL);
         g->gl.ColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -307,6 +329,34 @@ compare_func(unsigned int func)
     };
 
     return (func < (sizeof(funcs) / sizeof(funcs[0]))) ? funcs[func] : GL_ALWAYS;
+}
+
+static GLenum
+stencil_op(unsigned int op)
+{
+    static const GLenum ops[] = {
+        [GFX3D_STENCIL_KEEP] = GL_KEEP, [GFX3D_STENCIL_ZERO] = GL_ZERO, [GFX3D_STENCIL_REPLACE] = GL_REPLACE, [GFX3D_STENCIL_INCR_SAT] = GL_INCR, [GFX3D_STENCIL_DECR_SAT] = GL_DECR, [GFX3D_STENCIL_INVERT] = GL_INVERT, [GFX3D_STENCIL_INCR_WRAP] = GL_INCR_WRAP, [GFX3D_STENCIL_DECR_WRAP] = GL_DECR_WRAP
+    };
+
+    return (op < (sizeof(ops) / sizeof(ops[0]))) ? ops[op] : GL_KEEP;
+}
+
+/* The stencil test of a draw, enabled and disabled only as it changes. */
+static void
+stencil(gl_t *g, const gfx3d_pipeline_t *p)
+{
+    if (p->stencil_test != g->stencil_test) {
+        if (p->stencil_test)
+            g->gl.Enable(GL_STENCIL_TEST);
+        else
+            g->gl.Disable(GL_STENCIL_TEST);
+        g->stencil_test = p->stencil_test;
+    }
+    if (!p->stencil_test)
+        return;
+    g->gl.StencilFunc(compare_func(p->stencil_func), p->stencil_ref, p->stencil_mask);
+    g->gl.StencilOp(stencil_op(p->stencil_fail), stencil_op(p->stencil_depth_fail), stencil_op(p->stencil_pass));
+    g->gl.StencilMask(p->stencil_write_mask);
 }
 
 static GLenum
@@ -366,6 +416,7 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
         g->gl.DepthMask(p->depth_write ? GL_TRUE : GL_FALSE);
     } else
         g->gl.Disable(GL_DEPTH_TEST);
+    stencil(g, p);
     if (p->blend) {
         g->gl.Enablei(GL_BLEND, 0);
         g->gl.BlendFuncSeparatei(0, blend_factor(p->src_color), blend_factor(p->dst_color), blend_factor(p->src_alpha), blend_factor(p->dst_alpha));
