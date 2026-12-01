@@ -379,11 +379,7 @@ fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, co
     f.bottom = rect[3];
     f.value  = value;
     gfx3d_fill_memory(&cpu_mem, &f);
-    if (!gfx3d_fill(gpu, &f)) {
-        gfx3d_synchronize(gpu);
-        gfx3d_fill_memory(&gpu_mem, &f);
-        gfx3d_cpu_written(gpu, 0, VRAM);
-    }
+    gfx3d_fill(gpu, &f);
 }
 
 /* A depth fill's word, a step deeper each round: a 16-bit depth, or a 24-bit one beside a stencil byte. */
@@ -543,13 +539,10 @@ test_paged_memory(gfx3d_backend_t backend)
         const gfx3d_vertex_t b = random_vertex();
         const gfx3d_vertex_t c = random_vertex();
 
-        if ((i == 24) && !gfx3d_fill(gpu, &fill)) {
-            gfx3d_synchronize(gpu);
-            gfx3d_fill_memory(&gpu_paged, &fill);
-            gfx3d_cpu_written(gpu, 0, VRAM);
-        }
-        if (i == 24)
+        if (i == 24) {
+            gfx3d_fill(gpu, &fill);
             gfx3d_fill_memory(&cpu_paged, &fill);
+        }
         gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
         gfx3d_draw_triangle(&cpu_paged, &st, &a, &b, &c, 0.5f);
     }
@@ -695,10 +688,8 @@ test_guard(gfx3d_renderer_t *gpu)
         fill.bottom = 8;
         fill.value  = 0x1234;
         gfx3d_guard_take(guard);
-        if (gfx3d_fill(gpu, &fill))
-            gfx3d_guard_filled(guard, &fill);
-        else
-            gfx3d_fill_memory(&gpu_mem, &fill);
+        gfx3d_fill(gpu, &fill);
+        gfx3d_guard_filled(guard, &fill);
         gfx3d_guard_give(guard);
         gfx3d_guard_cpu_access(guard, at, 2);
         if (load(gpu_vram + at, 2) != 0x1234) {
@@ -1108,7 +1099,7 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
 }
 
-/* A fill outside video memory is the caller's to write. */
+/* A fill outside video memory lands there at once. */
 static void
 test_fill_other_memory(gfx3d_renderer_t *gpu)
 {
@@ -1122,8 +1113,9 @@ test_fill_other_memory(gfx3d_renderer_t *gpu)
     fill.bytes         = 2;
     fill.right         = 8;
     fill.bottom        = 8;
-    if (gfx3d_fill(gpu, &fill)) {
-        fprintf(stderr, "fill other memory: taken\n");
+    fill.value         = 0x5aa5;
+    if ((gfx3d_fill(gpu, &fill) != GFX3D_BLIT_LANDED) || (load(other_mem.base + gfx3d_address(&fill.buffer, 7, 7, 2), 2) != 0x5aa5)) {
+        fprintf(stderr, "fill other memory: not landed\n");
         failures++;
     }
 }

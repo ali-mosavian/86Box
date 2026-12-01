@@ -368,6 +368,52 @@ test_renderer_software(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A fill through a renderer always draws: on one thread and among the triangles four threads hold, over bytes
+   they draw, it lands after them, and a buffer in memory of its own is filled at once. */
+static void
+test_renderer_fill(void)
+{
+    static uint8_t       expected[sizeof(vram)];
+    static uint8_t       own[PITCH * 4];
+    const gfx3d_memory_t own_mem = { own, sizeof(own) };
+    const gfx3d_vertex_t v[3]    = { vertex(1, 1, 0, 0xff00ff00), vertex(30, 4, 0, 0xffff0000), vertex(6, 29, 0, 0xff0000ff) };
+    gfx3d_fill_t         fill    = { .buffer = { .pitch = PITCH }, .bytes = 2, .left = 3, .top = 2, .right = 20, .bottom = 9, .value = 0x1234 };
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_fill_memory(&mem, &fill);
+    memcpy(expected, vram, sizeof(vram));
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        int               taken;
+
+        CHECK(renderer != NULL);
+        if (!renderer)
+            return;
+        gfx3d_renderer_set_threads(renderer, threads);
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        taken = gfx3d_fill(renderer, &fill);
+        CHECK((taken == GFX3D_BLIT_HELD) || (taken == GFX3D_BLIT_LANDED));
+        gfx3d_synchronize(renderer);
+        CHECK(!memcmp(vram, expected, sizeof(vram)));
+
+        memset(own, 0, sizeof(own));
+        fill.buffer.memory = &own_mem;
+        fill.top           = 1;
+        fill.bottom        = 3;
+        CHECK(gfx3d_fill(renderer, &fill) == GFX3D_BLIT_LANDED);
+        CHECK((own[PITCH + 6] == 0x34) && (own[2 * PITCH + 39] == 0x12) && !own[3 * PITCH + 6]);
+        CHECK(!memcmp(vram, expected, sizeof(vram)));
+        fill.buffer.memory = NULL;
+        fill.top           = 2;
+        fill.bottom        = 9;
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* A textured, depth-tested, Gouraud-shaded triangle somewhere on the target, from a seeded generator. */
 static void
 random_triangle(uint32_t *seed, gfx3d_vertex_t v[3])
@@ -1065,7 +1111,7 @@ test_buffer_memory(void)
             gfx3d_synchronize(renderer);
     }
 
-    /* a fill there is the caller's to write, and fills that memory */
+    /* a fill there fills that memory, at once */
     {
         gfx3d_fill_t fill;
 
@@ -1076,8 +1122,9 @@ test_buffer_memory(void)
         fill.bottom = 2;
         fill.value  = 0x89abcdef;
         if (renderer)
-            CHECK(!gfx3d_fill(renderer, &fill));
-        gfx3d_fill_memory(&mem, &fill);
+            CHECK(gfx3d_fill(renderer, &fill) == GFX3D_BLIT_LANDED);
+        else
+            gfx3d_fill_memory(&mem, &fill);
         CHECK(gfx3d_load_le(color_ram + 0x400 + (16 + 15) * 4, 4) == 0x89abcdef);
         untouched = 1;
         for (size_t i = 0x100; i < sizeof(vram); i++)
@@ -3961,6 +4008,7 @@ main(void)
     test_fill_stays_in_memory();
     test_tiled_buffer();
     test_renderer_software();
+    test_renderer_fill();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();

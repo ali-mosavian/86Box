@@ -99,6 +99,20 @@ extent_of(uint64_t begin, uint64_t end, uint32_t size, gfx3d_extent_t *e)
     return 1;
 }
 
+gfx3d_extent_t
+gfx3d_fill_footprint(const gfx3d_fill_t *fill, uint32_t size)
+{
+    gfx3d_extent_t e = { 0, 0 };
+    uint64_t       begin;
+    uint64_t       end;
+
+    if ((fill->left >= fill->right) || (fill->top >= fill->bottom) || (fill->left < 0) || (fill->top < 0))
+        return e;
+    gfx3d_buffer_span(&fill->buffer, fill->bytes, fill->left, fill->top, fill->right - 1, fill->bottom - 1, &begin, &end);
+    extent_of(begin, end, size, &e);
+    return e;
+}
+
 unsigned int
 gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1, gfx3d_extent_t writes[2],
                      gfx3d_extent_t reads[GFX3D_DRAW_READS], unsigned int *nreads)

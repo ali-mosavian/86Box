@@ -942,8 +942,9 @@ extern void gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset,
 /* The CPU wrote [offset, offset + size) after synchronizing it. */
 extern void gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size);
 
-/* Fills video memory without putting unrelated drawing into it; returns 0 when the caller must synchronize and
-   write the bytes itself. */
+/* Fills a rectangle of a buffer, its rows inside the buffer's memory, after the draws and blits before it and before
+   those after, as gfx3d_blit draws a blit; returns GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED. A fill the backend cannot
+   take is drawn in memory, that fill alone; a buffer in memory of its own is filled at once. */
 extern int gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill);
 
 /* Draws a blit after the draws and blits before it and before those after, as memory sees them at a synchronize;
