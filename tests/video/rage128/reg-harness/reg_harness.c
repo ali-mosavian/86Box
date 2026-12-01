@@ -21444,10 +21444,10 @@ vectors_2d_argb4444(rage128_t *dev)
 }
 
 /* The brush paint, the pipe's solid fill, its gradient fill, a screen
-   copy, and mono and color host data each draw as one blit of the gfx3d
-   lane: started from the registers on an 8888 dst, a 4x1 row each, at
-   (2, 2), (2, 3), (2, 4), copied from the paint's row (2, 5), (2, 6)
-   and (2, 7). */
+   copy, mono and color host data, and a Bresenham line each draw as one
+   blit of the gfx3d lane: started from the registers on an 8888 dst, a
+   4x1 row each, at (2, 2), (2, 3), (2, 4), copied from the paint's row
+   (2, 5), (2, 6), (2, 7) and (2, 8). */
 static void
 vectors_2d_lane_fills(rage128_t *dev)
 {
@@ -21530,6 +21530,19 @@ vectors_2d_lane_fills(rage128_t *dev)
     flush_sync(dev);
     check32("2d lane: color host data is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
     check32("2d lane: the color host data landed", LANE_FILL_PX(5, 7), 0xff708090u);
+
+    /* x-major, left to right, the error never positive */
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
+    wr(dev, RAGE128_DP_CNTL, 3);
+    wr(dev, RAGE128_DST_Y_X, (8u << 16) | 2u);
+    wr(dev, RAGE128_DST_BRES_ERR, 0xfffffu);
+    wr(dev, RAGE128_DST_BRES_INC, 0);
+    wr(dev, RAGE128_DST_BRES_DEC, 0);
+    wr(dev, RAGE128_DST_BRES_LNTH, 4u);
+    flush_sync(dev);
+    check32("2d lane: a Bresenham line is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the Bresenham line landed", LANE_FILL_PX(5, 8), 0xff102030u);
 
     wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
 #undef LANE_FILL_PX
