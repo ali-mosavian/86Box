@@ -80,6 +80,14 @@ static const nv_class_t *const nv3_classes[] = {
     NULL
 };
 
+/* What a trace logs as the board closes: PFIFO's interrupt and CACHE1 state, PGRAPH's interrupts, context, VALID,
+   notifier and FIFO, the DMA interrupt, and the surfaces. */
+static const uint32_t nv3_trace_registers[] = {
+    0x2100,   0x2140,   0x3280,   0x3284,   0x3210,   0x3270,   0x3240,   0x400100, 0x400104, 0x400140, 0x400190,
+    0x400194, 0x400508, 0x400684, 0x4006a4, 0x401100, 0x400630, 0x400634, 0x400638, 0x40063c, 0x400650, 0x400654,
+    0x400658, 0x40065c, 0x4006a8, 0
+};
+
 /* What the three boards share; each sets its PCI ID, revision, PMC_BOOT_0, memory, straps and BIOS. */
 #define NV3_CHIP                                          \
     .id        = 3,                                       \
@@ -138,6 +146,7 @@ static const nv_class_t *const nv3_classes[] = {
     .cursor_ramin           = 1,                          \
     .cursor_argb            = 0,                          \
     .pvideo                 = 0,                          \
+    .trace_registers        = nv3_trace_registers,        \
                                                           \
     .fifo_channels = 128
 

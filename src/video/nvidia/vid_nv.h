@@ -196,6 +196,7 @@ typedef struct nv_chip_t {
                                          alpha bit XORs its colour, channels widen by repeating their top bits */
     uint8_t  cursor_argb;             /* ARGB8888 cursor images */
     uint8_t  pvideo;                  /* video overlay */
+    const uint32_t *trace_registers;  /* BAR0 registers a trace logs as the board closes, 0-terminated; NULL: none */
 
     /* PFIFO */
     uint8_t  fifo_channels;        /* 16 or 32 */

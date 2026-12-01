@@ -114,6 +114,8 @@ nv_bar0_read(nv_t *d, uint32_t offset, unsigned size)
 void
 nv_bar0_write(nv_t *d, uint32_t offset, uint32_t value, unsigned size)
 {
+    if (d->trace)
+        pclog("NV4 BAR0 WRITE %08x %08x size %u\n", offset, value, size);
     if (d->trace_bus)
         always_log("NV MMIO W BAR0 off=%08x size=%u value=%08x\n", offset, size, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, size, value);
@@ -495,7 +497,8 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         return NULL;
     }
 
-    const char *trace = getenv("NV4_TRACE");
+    // NV4_TRACE, or the RIVA 128's old name for it.
+    const char *trace = getenv("NV4_TRACE") ? getenv("NV4_TRACE") : getenv("NV3_TRACE");
     d->trace_errors = trace != NULL;
     d->trace = trace && strcmp(trace, "errors");
     d->trace_bus = getenv("BOX_VIDEO_TRACE") != NULL;
@@ -585,11 +588,41 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     return d;
 }
 
+/* As the board closes, with a trace: the chip's trace registers and what scanout shows. */
+static void
+nv_device_trace_close(nv_t *d)
+{
+    const svga_t *s = &d->svga;
+
+    for (const uint32_t *reg = d->chip->trace_registers; reg && *reg; reg++)
+        pclog("NV FINAL %06x=%08x\n", *reg, nv_mmio_read(d, *reg, 4));
+    pclog("NV STATE bpp=%d pitch=%d rowcount=%d start=%08x split=%x hdisp=%d dispend=%d cr17=%02x\n", s->bpp,
+          s->rowoffset * 8, s->rowcount, s->memaddr_latch, s->split, s->hdisp, s->dispend, s->crtc[0x17]);
+}
+
+/* NV_VRAM_DUMP, or the RIVA 128's old NV3_VRAM_DUMP: the file video memory goes to as the board closes, once
+   drawing has reached it. */
+static void
+nv_device_dump_vram(nv_t *d)
+{
+    const char *path = getenv("NV_VRAM_DUMP") ? getenv("NV_VRAM_DUMP") : getenv("NV3_VRAM_DUMP");
+    FILE       *file = path ? fopen(path, "wb") : NULL;
+
+    if (!file)
+        return;
+    nv_gfx3d_finish(d);
+    fwrite(d->svga.vram, 1, (size_t) d->svga.vram_mask + 1, file);
+    fclose(file);
+}
+
 void
 nv_device_close(void *priv)
 {
     nv_t *d = priv;
     nv_pgraph_settle(d);
+    if (d->trace)
+        nv_device_trace_close(d);
+    nv_device_dump_vram(d);
     nv_trace_close(d->inputs);
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     timer_disable(&d->fifo.dma_timer);

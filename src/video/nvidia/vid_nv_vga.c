@@ -200,6 +200,8 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
 {
     nv_t *d = priv;
     svga_t *s = &d->svga;
+    if (d->trace && ((port >= 0x3d0 && port <= 0x3d5) || (port >= 0x3b4 && port <= 0x3b5) || port == 0x3c5))
+        pclog("NV VGA OUT %04x %02x CR=%02x SR=%02x\n", port, value, s->crtcreg, s->seqaddr);
     if (port >= 0x3d0 && port <= 0x3d3) {
         d->chip->rma_out(d, port, value);
         return;

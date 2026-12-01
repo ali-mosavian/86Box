@@ -153,6 +153,7 @@ static const nv_chip_t nv4_chip = {
     .cursor_ramin           = 0,
     .cursor_argb            = 0,
     .pvideo                 = 0,
+    .trace_registers        = NULL,
 
     /* PFIFO */
     .fifo_channels        = 16,

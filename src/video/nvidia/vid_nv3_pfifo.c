@@ -302,6 +302,8 @@ nv3_push_cache1(nv_t *d, uint32_t address, uint32_t data)
     f->cache1_address[slot] = address & 0xfffc;
     f->cache1_data[slot]    = data;
     f->cache1_put           = nv3_gray_next(f->cache1_put, nv3_pointer_bits(d));
+    if (d->trace)
+        pclog("NV3 CACHE1 METHOD ch=%u method=%04x data=%08x\n", nv3_current_channel(f), address & 0xfffc, data);
 }
 
 /* The DMA pusher takes a word from system memory into CACHE1: a method header, or a method's data. Returns whether
