@@ -155,19 +155,28 @@ gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t co
 }
 
 uint32_t
-gfx3d_combine_alpha(const gfx3d_combine_t *c, gfx3d_product_t product, uint32_t texel, uint32_t iterated)
+gfx3d_combine_color(const gfx3d_combine_t *rgb, const gfx3d_combine_t *alpha, gfx3d_product_t product, uint32_t texel,
+                    uint32_t iterated, uint32_t color0)
 {
-    static const gfx3d_combiner_t none; /* COLOR0 and COLOR1 read 0 */
-    gfx3d_inputs_t                in;
-    values_t                      v;
+    gfx3d_combiner_t constants; /* COLOR1 reads 0 */
+    gfx3d_inputs_t   in;
+    values_t         v;
+    uint32_t         out;
 
+    memset(&constants, 0, sizeof(constants));
     memset(&in, 0, sizeof(in));
     memset(&v, 0, sizeof(v));
-    in.iterated = iterated;
-    v.combiner  = &none;
-    v.in        = &in;
-    v.texel     = texel;
-    return combine(c, product, &v, 24, 0);
+    constants.color0 = color0;
+    in.iterated      = iterated;
+    v.combiner       = &constants;
+    v.in             = &in;
+    v.texel          = texel;
+    out              = combine(alpha, product, &v, 24, 0) << 24;
+    if (!rgb)
+        return out | (texel & 0xffffff);
+    for (unsigned int shift = 0; shift < 24; shift += 8)
+        out |= combine(rgb, product, &v, shift, 0) << shift;
+    return out;
 }
 
 /* a * c + d, of plain sources but for c, which weighs. */

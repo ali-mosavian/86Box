@@ -57,6 +57,7 @@ typedef struct blit_t {
     uint64_t                  bit_pitch; /* between a mono source's rows */
     const gfx3d_yuv_matrix_t *yuv;       /* a surface's, resolved */
     int                       blends;    /* S blends with D */
+    int                       weighs;    /* the blend's rgb combine changes the sample's colour */
     int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
     path_t                    path;
     /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
@@ -140,8 +141,10 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->blend.src                = GFX3D_BLEND_ONE;
     op->blend.dst                = GFX3D_BLEND_ZERO;
     op->blend.op                 = GFX3D_BLEND_OP_ADD;
+    op->blend.rgb.a.source       = GFX3D_SOURCE_TEXEL;
+    op->blend.rgb.c.complement   = 1; /* times 255 */
     op->blend.alpha.a.source     = GFX3D_SOURCE_TEXEL;
-    op->blend.alpha.c.complement = 1; /* times 255 */
+    op->blend.alpha.c.complement = 1;
     op->blend.texel_alpha        = 1;
 }
 
@@ -499,15 +502,24 @@ low_bytes(unsigned int bytes)
     return (bytes >= 4) ? 0xffffffff : ((1u << (8 * bytes)) - 1);
 }
 
-/* A sample's colour with the source alpha the blend makes of it at pixel i, j. */
+/* A sample's colour and alpha as the blend's combines make them at pixel i, j. */
 static uint32_t
 blend_source(const blit_t *b, uint32_t argb, uint32_t i, uint32_t j)
 {
-    const gfx3d_blit_blend_t *bl = &b->op->blend;
-    const uint32_t            at = bl->texel_alpha ? (argb >> 24) : 0xff;
-    const uint32_t            ai = iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
+    const gfx3d_blit_blend_t *bl    = &b->op->blend;
+    const uint32_t            texel = (argb & 0xffffff) | ((bl->texel_alpha ? (argb >> 24) : 0xff) << 24);
+    const uint32_t            ai    = iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
 
-    return (argb & 0xffffff) | (gfx3d_combine_alpha(&bl->alpha, GFX3D_PRODUCT_ROUND, at << 24, ai << 24) << 24);
+    return gfx3d_combine_color(b->weighs ? &bl->rgb : NULL, &bl->alpha, GFX3D_PRODUCT_ROUND, texel, ai * 0x01010101u, bl->color0);
+}
+
+/* Whether a combine leaves each channel of the texel as it is. */
+static int
+passes_texel(const gfx3d_combine_t *c)
+{
+    return (c->a.source == GFX3D_SOURCE_TEXEL) && !c->a.alpha && !c->a.complement && (c->b.source == GFX3D_SOURCE_ZERO)
+        && !c->b.complement && (c->c.source == GFX3D_SOURCE_ZERO) && c->c.complement && (c->d.source == GFX3D_SOURCE_ZERO)
+        && !c->d.complement && !c->signed_add && !c->scale && !c->invert;
 }
 
 /* S and K of a surface at pixel i, j of rectangle r. */
@@ -696,6 +708,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bit_pitch = src->bit_pitch ? src->bit_pitch : ((uint64_t) src->surface.buffer.pitch * 8);
     b->yuv       = yuv_unset(&src->yuv) ? &gfx3d_bt601 : &src->yuv;
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
+    b->weighs    = b->blends && !passes_texel(&op->blend.rgb);
     b->path      = PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE));
 }
