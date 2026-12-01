@@ -60,18 +60,20 @@ extern const gfx3d_backend_ops_t gfx3d_metal_ops;
 #    define GFX3D_METAL_OPS  NULL
 #endif
 
-/* A row shaded as gfx3d_shade_span shades it. */
-typedef void (*gfx3d_span_fn)(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+typedef struct gfx3d_span_memory_t gfx3d_span_memory_t;
+
+/* A row shaded as gfx3d_shade_span shades it, in the memory of a span memory. */
+typedef void (*gfx3d_span_fn)(const gfx3d_span_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
                               const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
 
-/* What a compiled span's mem points at: the memory, and how far the row's colour and depth bytes lie from where an
-   unpaged memory has them, page minus address, each run inside a page of each buffer; 0 unpaged. */
-typedef struct gfx3d_span_memory_t {
-    gfx3d_memory_t mem; /* first */
+/* What a compiled span draws in: the memory, and how far the row's colour and depth bytes lie from where an unpaged
+   memory has them, page minus address, each run inside a page of each buffer; 0 unpaged. */
+struct gfx3d_span_memory_t {
+    gfx3d_memory_t mem; /* first: a compiled span hands it to the interpreter as it is */
     int64_t        color_delta;
     int64_t        depth_delta;
     gfx3d_span_fn  paged; /* in a paged memory, the compiled span run a page at a time */
-} gfx3d_span_memory_t;
+};
 
 /* The span compiled for a state (jit/gfx3d_jit.h), and whether to check it against the interpreter. */
 typedef struct gfx3d_compiled_t {
@@ -80,7 +82,7 @@ typedef struct gfx3d_compiled_t {
 } gfx3d_compiled_t;
 
 /* Runs fn on the row and keeps its bytes away, then the interpreter, whose bytes stay; returns 0 when they differ. */
-extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
+extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *mem, const gfx3d_state_t *st, int y, int x0,
                                 int x1, const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy);
 
 /* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row, each with the compiled span (NULL: the

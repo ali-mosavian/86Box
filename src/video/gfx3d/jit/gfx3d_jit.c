@@ -226,9 +226,10 @@ span_bytes(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int xs, in
 }
 
 int
-gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *span, const gfx3d_state_t *st, int y, int x0, int x1,
                      const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
+    const gfx3d_memory_t *mem  = &span->mem;
     const int    xs   = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int    xe   = (x1 < st->clip_right) ? x1 : st->clip_right;
     const size_t size = (xe > xs) ? (size_t) (xe - xs) * 8 : 0; /* colour and depth, 4 bytes each at most */
@@ -240,7 +241,7 @@ gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_memory_t *mem, const gfx3d_st
         return 1;
     }
     span_bytes(mem, st, y, xs, xe, buf, 0);
-    fn(mem, st, y, x0, x1, start, dx, dy);
+    fn(span, st, y, x0, x1, start, dx, dy);
     span_bytes(mem, st, y, xs, xe, buf + size, 0);
     span_bytes(mem, st, y, xs, xe, buf, 1);
     gfx3d_shade_span(mem, st, y, x0, x1, start, dx, dy);

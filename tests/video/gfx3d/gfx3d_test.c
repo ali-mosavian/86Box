@@ -52,8 +52,11 @@ pclog(const char *fmt, ...)
     vprintf(fmt, ap);
     va_end(ap);
 }
-static uint8_t        vram[PITCH * HEIGHT * 2];
-static gfx3d_memory_t mem = { vram, sizeof(vram) };
+static uint8_t             vram[PITCH * HEIGHT * 2];
+static gfx3d_memory_t      mem      = { vram, sizeof(vram) };
+static gfx3d_span_memory_t span_mem = {
+    { vram, sizeof(vram) }
+}; /* the same, as a span draws in it */
 
 static uint16_t
 pixel(int x, int y)
@@ -1307,6 +1310,14 @@ test_batch_keeps_palette(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* The interpreter as a span. */
+static void
+interpreted_span(const gfx3d_span_memory_t *m, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                 const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    gfx3d_shade_span(&m->mem, st, y, x0, x1, start, dx, dy);
+}
+
 /* A stand-in compiler: every state compiles to the interpreter itself, except states with alpha testing, which it
    refuses; it counts its calls. */
 static int compiles;
@@ -1318,12 +1329,12 @@ compile_to_interpreter(uint8_t *code, size_t cap, size_t *used, const gfx3d_stat
     (void) cap;
     *used = 0;
     compiles++;
-    return st->alpha_test ? NULL : gfx3d_shade_span;
+    return st->alpha_test ? NULL : interpreted_span;
 }
 
 /* A span that shades nothing, for verify to catch. */
 static void
-span_draws_nothing(const gfx3d_memory_t *m, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+span_draws_nothing(const gfx3d_span_memory_t *m, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
                    const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
     (void) m;
@@ -1348,8 +1359,8 @@ test_jit_cache(void)
         return;
     compiles = 0;
     state_rgb565(&st);
-    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
-    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(gfx3d_jit_span(jit, &st) == interpreted_span);
+    CHECK(gfx3d_jit_span(jit, &st) == interpreted_span);
     CHECK(compiles == 1);
     st.alpha_test = 1;
     CHECK(gfx3d_jit_span(jit, &st) == NULL);
@@ -1357,10 +1368,10 @@ test_jit_cache(void)
     CHECK(compiles == 2);
     st.alpha_test = 0;
     st.specular   = 1;
-    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(gfx3d_jit_span(jit, &st) == interpreted_span);
     CHECK(compiles == 3);
     st.specular = 0;
-    CHECK(gfx3d_jit_span(jit, &st) == gfx3d_shade_span);
+    CHECK(gfx3d_jit_span(jit, &st) == interpreted_span);
     CHECK(compiles == 3);
     gfx3d_jit_close(jit);
 }
@@ -1390,12 +1401,12 @@ test_jit_verify(void)
 
     memset(vram, 0, sizeof(vram));
     memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
-    CHECK(gfx3d_jit_verify_row(gfx3d_shade_span, &mem, &st, 3, 2, 20, &start, &dx, &dy));
+    CHECK(gfx3d_jit_verify_row(interpreted_span, &span_mem, &st, 3, 2, 20, &start, &dx, &dy));
     CHECK(!memcmp(vram, expected, sizeof(vram)));
 
     memset(vram, 0, sizeof(vram));
     memset(vram + PITCH * HEIGHT, 0xff, PITCH * HEIGHT);
-    CHECK(!gfx3d_jit_verify_row(span_draws_nothing, &mem, &st, 3, 2, 20, &start, &dx, &dy));
+    CHECK(!gfx3d_jit_verify_row(span_draws_nothing, &span_mem, &st, 3, 2, 20, &start, &dx, &dy));
     CHECK(!memcmp(vram, expected, sizeof(vram)));
 }
 
@@ -1424,7 +1435,7 @@ test_compiled_rows(void)
             if (pass == 0)
                 gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
             else if (pass == 1)
-                gfx3d_batch_draw(batch, &st, gfx3d_shade_span, &v[0], &v[1], &v[2], 0.5f);
+                gfx3d_batch_draw(batch, &st, interpreted_span, &v[0], &v[1], &v[2], 0.5f);
             else
                 gfx3d_draw_triangle_rows(&mem, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &wrong_checked);
         }
@@ -2790,7 +2801,7 @@ test_jit_perspective_odd_w(void)
         gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
         memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
         memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-        fn(&compiled_span.mem, &st, 3, 0, 16, &start, &dx, &dy);
+        fn(&compiled_span, &st, 3, 0, 16, &start, &dx, &dy);
         CHECK(!memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram)));
     }
     gfx3d_jit_close(jit);
@@ -2832,7 +2843,7 @@ footprint_span_matches(gfx3d_jit_t *jit, float ds, unsigned int log2, float bias
     gfx3d_shade_span(&compiled_mem, &st, 3, 0, 16, &start, &dx, &dy);
     memcpy(compiled_expected, compiled_vram, sizeof(compiled_vram));
     memcpy(compiled_vram, compiled_start, sizeof(compiled_vram));
-    fn(&compiled_span.mem, &st, 3, 0, 16, &start, &dx, &dy);
+    fn(&compiled_span, &st, 3, 0, 16, &start, &dx, &dy);
     return !memcmp(compiled_vram, compiled_expected, sizeof(compiled_vram));
 }
 
