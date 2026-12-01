@@ -2745,6 +2745,24 @@ broken_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_
         mem->base[dst.offset] ^= 0x5a;
 }
 
+/* As broken_draw, the byte it breaks found through the memory's pages. */
+static void
+broken_paged_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                  const gfx3d_line_pattern_t *pattern)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    gfx3d_blit_set_mode(GFX3D_BLIT_GENERIC);
+    gfx3d_blit_memory(mem, op);
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+    (void) walk;
+    (void) pattern;
+    gfx3d_blit_footprint(op, NULL, mem->size, &dst, &src);
+    if (dst.size)
+        *gfx3d_memory_ptr(mem, dst.offset + 1) ^= 0x5a;
+}
+
 static void
 fast_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
           const gfx3d_line_pattern_t *pattern)
@@ -2813,6 +2831,34 @@ test_verify(void)
         memcpy(vram, before_vram, VRAM);
         CHECK(!gfx3d_blit_verify(broken_draw, &vram_mem, &op, line, &pattern));
         CHECK(!memcmp(vram, expected_vram, VRAM) && (blit_logs == (i + 1)));
+        cases++;
+    }
+
+    /* in a paged memory, the bytes compared through its pages */
+    {
+        const gfx3d_memory_t paged = { paged_vram, VRAM, page_at, PAGE_SHIFT, NULL, NULL };
+        int                  logs;
+
+        for (uint32_t p = 0; p < PAGES; p++)
+            page_at[p] = ((p * 7u) % PAGES) << PAGE_SHIFT;
+        randomize(paged_vram, VRAM);
+        random_blit(&op, GFX3D_FMT_RGB565);
+        random_source(&op, GFX3D_BLIT_SRC_SOLID, 0);
+        op.pattern.kind      = GFX3D_PATTERN_SOLID;
+        op.outcome[0].rop    = 0xcc;
+        op.clip_rects        = 0;
+        op.clip_left         = 0;
+        op.clip_top          = 0;
+        op.clip_right        = 2048;
+        op.clip_bottom       = 16;
+        op.dst.buffer.offset = 0;
+        op.dst.buffer.pitch  = 4096;
+        op.rect_count        = 1;
+        rects[0]             = (gfx3d_blit_rect_t) { 100, 2, 1500, 6, 0, 0 }; /* rows across pages */
+        logs                 = blit_logs;
+        CHECK(gfx3d_blit_verify(fast_draw, &paged, &op, NULL, NULL) && (blit_logs == logs));
+        CHECK(!gfx3d_blit_verify(broken_paged_draw, &paged, &op, NULL, NULL) && (blit_logs == (logs + 1)));
+        blit_logs = logs;
         cases++;
     }
 
