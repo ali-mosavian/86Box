@@ -4558,8 +4558,8 @@ nv4_graph_write(nv_t *d, uint32_t addr, uint32_t value)
     nv_pfifo_service(d);
 }
 
-static double
-nv4_pll_frequency(uint32_t coefficients)
+double
+nv_pramdac_pll_frequency(uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
     const unsigned p = (coefficients >> 16) & 7;
@@ -4616,13 +4616,13 @@ nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {
     if (d->board->chipset < 0x10 || !core_cycles)
         return;
-    const double core = nv4_pll_frequency(d->pll[0]);
-    const double memory = nv4_pll_frequency(d->pll[1]) * 16;
+    const double core = nv_pramdac_pll_frequency(d->pll[0]);
+    const double memory = nv_pramdac_pll_frequency(d->pll[1]) * 16;
     if (!core || !memory)
         return;
 
     // The SDR profile transfers up to 16 bytes per memory clock.
-    const double scanout = nv4_pll_frequency(d->pll[2]) * ((d->svga.bpp + 7) / 8);
+    const double scanout = nv_pramdac_pll_frequency(d->pll[2]) * ((d->svga.bpp + 7) / 8);
     const double available = scanout < memory ? memory - scanout : memory;
     const double core_us = (double) core_cycles * 1000000.0 / core;
     const double memory_us = (double) bytes * 1000000.0 / available;
@@ -4639,124 +4639,6 @@ nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work)
 {
     // NV10 has four pixel pipelines. Color, depth and texture traffic share SDRAM.
     nv10_graph_charge(d, (work.fragments + 3) / 4, work.bytes);
-}
-
-static double
-nv4_ptimer_frequency(const nv_t *d)
-{
-    if (!d->ptimer_div)
-        return 0.0;
-    return nv4_pll_frequency(d->pll[0]) * d->ptimer_mul / d->ptimer_div;
-}
-
-static uint32_t
-nv4_ptimer_alarm_ticks(const nv_t *d)
-{
-    // Matching the current tick schedules the next match after one low-word wrap.
-    const uint32_t distance = (d->ptimer_alarm >> 5) - (uint32_t) d->ptimer_ticks;
-    return ((distance - 1) & NV4_PTIMER_LOW_MASK) + 1;
-}
-
-void
-nv_ptimer_update(nv_t *d)
-{
-    const uint64_t now = tsc;
-    if (now > d->ptimer_tsc) {
-        const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
-        const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
-        const uint64_t whole_ticks = (uint64_t) accumulated;
-        if ((d->pmc_enable & NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
-            d->ptimer_intr = 1;
-            nv_pmc_update_irq(d);
-        }
-        d->ptimer_ticks = (d->ptimer_ticks + whole_ticks) & NV4_PTIMER_MASK;
-        d->ptimer_fraction = accumulated - whole_ticks;
-    }
-    d->ptimer_tsc = now;
-}
-
-void
-nv_ptimer_schedule(nv_t *d)
-{
-    const double frequency = nv4_ptimer_frequency(d);
-    if (!frequency || !(d->pmc_enable & NV4_PTIMER_ENABLE) || d->ptimer_intr) {
-        timer_disable(&d->ptimer_event);
-        return;
-    }
-    const double remaining_cycles = (nv4_ptimer_alarm_ticks(d) - d->ptimer_fraction) * cpuclock / frequency;
-    // The timer queue accepts a signed 32-bit cycle delta.
-    const uint64_t delay = remaining_cycles < 0x40000000u ? (uint64_t) remaining_cycles + 1 : 0x40000000u;
-    timer_set_delay_u64(&d->ptimer_event, delay << 32);
-}
-
-static void
-nv4_ptimer_fire(void *priv)
-{
-    nv_t *d = priv;
-    nv_ptimer_update(d);
-    nv_ptimer_schedule(d);
-}
-
-static uint32_t
-nv_ptimer_read(nv_t *d, uint32_t addr)
-{
-    switch (addr) {
-        case 0x9100: return d->ptimer_intr;
-        case 0x9140: return d->ptimer_intr_enable;
-        case 0x9200: return d->ptimer_div;
-        case 0x9210: return d->ptimer_mul;
-        case 0x9400:
-            nv_ptimer_update(d);
-            return (uint32_t) (d->ptimer_ticks << 5);
-        case 0x9410:
-            nv_ptimer_update(d);
-            return (uint32_t) (d->ptimer_ticks >> 27);
-        case 0x9420: return d->ptimer_alarm;
-        default: return 0;
-    }
-}
-
-static void
-nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    switch (addr) {
-        case 0x9100:
-            nv_ptimer_update(d);
-            d->ptimer_intr &= ~value;
-            nv_ptimer_schedule(d);
-            nv_pmc_update_irq(d);
-            break;
-        case 0x9140:
-            d->ptimer_intr_enable = value & 1;
-            nv_pmc_update_irq(d);
-            break;
-        case 0x9200:
-            nv_ptimer_update(d);
-            d->ptimer_div = value & 0xffff;
-            nv_ptimer_schedule(d);
-            break;
-        case 0x9210:
-            nv_ptimer_update(d);
-            d->ptimer_mul = value & 0xffff;
-            nv_ptimer_schedule(d);
-            break;
-        case 0x9400:
-            nv_ptimer_update(d);
-            d->ptimer_ticks = (d->ptimer_ticks & ~(uint64_t) NV4_PTIMER_LOW_MASK) | (value >> 5);
-            nv_ptimer_schedule(d);
-            break;
-        case 0x9410:
-            nv_ptimer_update(d);
-            d->ptimer_ticks = (d->ptimer_ticks & NV4_PTIMER_LOW_MASK) | (((uint64_t) value << 27) & NV4_PTIMER_MASK);
-            nv_ptimer_schedule(d);
-            break;
-        case 0x9420:
-            nv_ptimer_update(d);
-            d->ptimer_alarm = value & ~31u;
-            nv_ptimer_schedule(d);
-            break;
-        default: break;
-    }
 }
 
 static uint32_t
@@ -4982,7 +4864,7 @@ nv4_recalc(svga_t *s)
                     svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
     }
-    const double frequency = nv4_pll_frequency(d->pll[2]);
+    const double frequency = nv_pramdac_pll_frequency(d->pll[2]);
     if ((s->miscout & 8) && frequency > 0.0)
         s->clock = cpuclock * (double) (1ULL << 32) / frequency;
 }
@@ -5278,7 +5160,7 @@ nv4_ptimer_timer(void *priv)
 {
     nv_t *d = priv;
     nv_trace_event(d->inputs, NV4_EVENT_PTIMER);
-    nv4_ptimer_fire(d);
+    nv_ptimer_fire(d);
 }
 
 static void
@@ -5350,7 +5232,7 @@ nv4_replay_event(void *priv, unsigned id)
             break;
         case NV4_EVENT_PTIMER:
             timer_disable(&d->ptimer_event);
-            nv4_ptimer_fire(d);
+            nv_ptimer_fire(d);
             break;
         case NV4_EVENT_GRAPH:
             timer_disable(&d->graph_event);
