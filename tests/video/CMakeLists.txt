@@ -171,6 +171,12 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME NV.CelsiusXf COMMAND nv_celsius_xf_tests)
 
+    add_executable(nv_d3d_tests vid_nv_d3d_test.c ../../src/video/nvidia/vid_nv_d3d.c
+        ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv_d3d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_d3d_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV.D3D COMMAND nv_d3d_tests)
+
     add_executable(nv_2d_tests vid_nv_2d_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_2d.c
         ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/video/nvidia/vid_nv_held.c ../../src/thread.cpp
         gfx3d/gfx3d_test_host.c)

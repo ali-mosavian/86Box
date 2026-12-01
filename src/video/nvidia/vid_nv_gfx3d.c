@@ -10,6 +10,7 @@
  * does all the conversion. No gfx3d memory is laid over guest RAM.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -412,8 +413,8 @@ nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex
     nv_gfx3d_end_2d(d);
 }
 
-/* A 3D draw goes to `target`. */
-static void
+/* 3D draws go to `target`. */
+void
 nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
 {
     d->gfx3d.target = (nv_gfx3d_frame_t) {
@@ -425,14 +426,21 @@ nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
     };
 }
 
-/* Draws NV4 Direct3D triangles. Returns the pixels written, or -1. */
-int
-nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
-                   uint32_t indices)
+/* Draws a triangle of `state` through the renderer, in order with 2D, and returns what it covers. */
+gfx3d_coverage_t
+nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3], float pixel_center)
 {
-    nv_gfx3d_note_target(d, target);
-    return nv4_render_triangles(d->svga.vram, d->svga.vram_mask + 1, nv_pfb_graph_blocks(d), state, target,
-                                indices);
+    nv_gfx3d_begin_2d(d);
+    const gfx3d_coverage_t covered = gfx3d_draw(d->gfx3d.renderer, state, &vertices[0], &vertices[1], &vertices[2],
+                                                pixel_center);
+    if (d->gfx3d.host) {
+        const float top = MIN(vertices[0].y, MIN(vertices[1].y, vertices[2].y));
+        const float bottom = MAX(vertices[0].y, MAX(vertices[1].y, vertices[2].y));
+        gfx3d_guard_drew(d->gfx3d.guard, state, top > -1e9f ? (int) floorf(top) - 1 : state->clip_top,
+                         bottom < 1e9f ? (int) ceilf(bottom) + 1 : state->clip_bottom);
+    }
+    nv_gfx3d_end_2d(d);
+    return covered;
 }
 
 /* Draws one Celsius primitive. Without readers of VRAM in between, it is

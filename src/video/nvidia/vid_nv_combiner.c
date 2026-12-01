@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV10 register combiners.
+ * 86Box NVIDIA register combiners: NV10's, and NV4's Direct3D stages on the same combiner.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -73,4 +73,62 @@ nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc)
     rc->final.clamp_sum = !!(regs->final[1] & 0x80);
     rc->constant[0]     = regs->constant[0];
     rc->constant[1]     = regs->constant[1];
+}
+
+/* An NV4 operand byte read by stage `stage`: source 4 is the diffuse colour in the first stage and the first stage's
+   result, kept in spare 0, in the second. */
+static gfx3d_rc_input_t
+nv4_combiner_input(unsigned operand, unsigned stage, int color)
+{
+    static const uint8_t sources[7] = { GFX3D_RC_ZERO, GFX3D_RC_ZERO, GFX3D_RC_CONSTANT0, GFX3D_RC_PRIMARY,
+                                        GFX3D_RC_PRIMARY, GFX3D_RC_TEXTURE0, GFX3D_RC_TEXTURE1 };
+    const unsigned   source = operand >> 2;
+    gfx3d_rc_input_t input;
+
+    input.reg     = source >= 7 ? GFX3D_RC_ZERO : (source == 4 && stage) ? GFX3D_RC_SPARE0 : sources[source];
+    input.alpha   = !color || (operand & 2);
+    input.mapping = (operand & 1) ? GFX3D_RC_UNSIGNED_INVERT : GFX3D_RC_UNSIGNED_IDENTITY;
+    return input;
+}
+
+static void
+nv4_combiner_half(uint32_t word, unsigned stage, int color, gfx3d_rc_half_t *half)
+{
+    static const uint8_t scales[8] = { GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_TWO, GFX3D_RC_SCALE_FOUR,
+                                       GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_ONE, GFX3D_RC_SCALE_TWO };
+    const unsigned operation = word >> 29;
+
+    memset(half, 0, sizeof(*half));
+    half->a       = nv4_combiner_input(word & 0xff, stage, color);
+    half->b       = nv4_combiner_input((word >> 8) & 0xff, stage, color);
+    half->c       = nv4_combiner_input((word >> 16) & 0xff, stage, color);
+    half->d       = nv4_combiner_input((word >> 24) & 0x1f, stage, color);
+    half->sum_out = GFX3D_RC_SPARE0;
+    half->scale   = scales[operation];
+    half->bias    = operation == 4 || operation == 7;
+}
+
+void
+nv4_combiner_decode(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant, gfx3d_register_combiner_t *rc)
+{
+    const gfx3d_rc_input_t zero   = { GFX3D_RC_ZERO, 0, GFX3D_RC_UNSIGNED_IDENTITY };
+    const gfx3d_rc_input_t result = { GFX3D_RC_SPARE0, 0, GFX3D_RC_UNSIGNED_IDENTITY };
+
+    memset(rc, 0, sizeof(*rc));
+    rc->precision = GFX3D_RC_UNSIGNED;
+    rc->stages    = 2;
+    for (unsigned int stage = 0; stage < 2; stage++) {
+        nv4_combiner_half(color[stage], stage, 1, &rc->stage[stage].rgb);
+        nv4_combiner_half(alpha[stage], stage, 0, &rc->stage[stage].alpha);
+    }
+    /* the second stage's result, as it is */
+    rc->final.a       = zero;
+    rc->final.b       = zero;
+    rc->final.c       = zero;
+    rc->final.d       = result;
+    rc->final.e       = zero;
+    rc->final.f       = zero;
+    rc->final.g       = result;
+    rc->final.g.alpha = 1;
+    rc->constant[0]   = constant;
 }

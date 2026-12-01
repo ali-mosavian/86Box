@@ -1,5 +1,6 @@
 /*
- * 86Box NVIDIA NV10 register combiners: the registers as the Celsius class holds them, and what they compute.
+ * 86Box NVIDIA register combiners: NV10's registers as the Celsius class holds them, NV4's two cascaded Direct3D
+ * stages, and what they compute.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef VIDEO_NV_COMBINER_H
@@ -25,6 +26,14 @@ extern "C" {
 
 /* The gfx3d register combiner that computes what the registers say. */
 extern void nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc);
+
+/* The gfx3d register combiner that computes what NV4 Direct3D class 55h's two cascaded stages say, from their
+   COMBINE_ALPHA and COMBINE_COLOR words and the COMBINE_FACTOR constant. A word holds operands A to D from its low
+   byte, each a source in bits 7-2 (zero, zero, the constant, the diffuse colour, the colour so far, texture 0 and
+   texture 1), its alpha in bit 1 and its inverse in bit 0, and in bits 31-29 the operation: A * B + C * D, times 2
+   (2), times 4 (3), less one half (4), or less one half times 2 (7). A stage holds each channel to 0 to 1. */
+extern void nv4_combiner_decode(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant,
+                                gfx3d_register_combiner_t *rc);
 
 #ifdef __cplusplus
 }

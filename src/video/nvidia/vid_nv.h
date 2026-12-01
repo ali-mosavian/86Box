@@ -288,9 +288,23 @@ typedef struct {
     uint32_t offset[2], pitch[2], width, rows, format;
 } nv_m2mf_state_t;
 
+/* vid_nv_d3d.c: the gfx3d state a channel's Direct3D state translates to, but for the surfaces and texels a draw
+   reaches, which each draw fills in, and what it was translated for. */
+typedef struct {
+    gfx3d_state_t state;
+    uint32_t      texture_offset[2][GFX3D_MAX_LEVELS]; /* each level's from the texture's first texel */
+    uint32_t      texture_bytes[2];
+    uint32_t      color_format; /* SURFACE_FORMAT color format */
+    uint8_t       units;        /* the textures bound, a bit each */
+    uint8_t       multitexture; /* class 55h */
+    uint8_t       drawable;     /* 0: the state draws nothing that gfx3d can */
+    uint8_t       current;      /* no method changed the state since */
+} nv_d3d_draw_t;
+
 /* vid_nv_d3d.c */
 typedef struct {
     nv4_triangle_state_t channel[32];
+    nv_d3d_draw_t        draw[32];
 } nv_d3d_state_t;
 
 /* vid_nv_celsius.c: the Celsius state of one channel. */
@@ -811,6 +825,8 @@ int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned bin
                        uint32_t offset, nv4_triangle_target_t *target);
 
 /* vid_nv_d3d.c */
+int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units,
+                                         int multitexture, nv_d3d_draw_t *draw);
 extern const nv_class_t nv_d3d5_class;
 extern const nv_class_t nv_d3d6_class;
 
@@ -847,8 +863,9 @@ void nv_gfx3d_fill(const nv_t *d, const gfx3d_fill_t *fill);
 void nv_gfx3d_blit(const nv_t *d, const gfx3d_blit_t *op);
 void nv_gfx3d_blit_line(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
 void nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex_t vertices[3]);
-int  nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
-                        uint32_t indices);
+void nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target);
+gfx3d_coverage_t nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3],
+                               float pixel_center);
 int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,
                       const nv10_celsius_vertex_t *vertices, unsigned count);
 void nv_gfx3d_write_frames(nv_t *d, const char *prefix);

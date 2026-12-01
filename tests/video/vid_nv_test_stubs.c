@@ -141,19 +141,6 @@ nv10_raster_batch_flush_for_read(nv10_raster_batch_t *batch, uint32_t address, u
 }
 
 int
-nv4_render_triangles(uint8_t *memory, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
-                     const nv4_triangle_target_t *target, uint32_t indices)
-{
-    (void) memory;
-    (void) size;
-    (void) tiled_blocks;
-    (void) state;
-    (void) target;
-    (void) indices;
-    return -1;
-}
-
-int
 nv10_render_primitive(uint8_t *memory, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
                       const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
                       nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
