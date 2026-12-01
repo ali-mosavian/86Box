@@ -28,6 +28,7 @@ add_library(nvidia OBJECT
     vid_nv_pvideo.c
     vid_nv_pfifo.c
     vid_nv_ramht.c
+    vid_nv_held.c
     vid_nv_bind.c
     vid_nv_dma.c
     vid_nv_pgraph.c

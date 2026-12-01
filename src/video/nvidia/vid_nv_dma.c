@@ -13,7 +13,7 @@
 #include "vid_nv.h"
 
 int
-nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
+nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma)
 {
     dma->object = instance << 4;
     dma->flags = nv_ramin_readl(d, dma->object);
@@ -24,7 +24,7 @@ nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
 }
 
 unsigned
-nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address)
+nv_dma_span(nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address)
 {
     const uint64_t adjusted = offset + (dma->flags >> 20);
     if (offset > dma->limit || adjusted > UINT32_MAX)
@@ -127,7 +127,7 @@ nv_dma_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned l
 }
 
 int
-nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
 {
     for (unsigned copied = 0; copied < size;) {
         uint32_t address;
@@ -138,6 +138,7 @@ nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, 
         if (dma->target) {
             nv_dma_bus_read(d, address, dest + copied, length);
         } else {
+            nv_pgraph_settle_over(d, address, length);
             length = nv_pfb_graph_span(d, &address, length);
             memcpy(dest + copied, d->svga.vram + address, length);
         }

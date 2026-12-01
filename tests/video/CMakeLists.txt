@@ -162,23 +162,32 @@ if(BUILD_TESTING)
     add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
     add_executable(nv_2d_tests vid_nv_2d_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_2d.c
-        ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+        ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/video/nvidia/vid_nv_held.c ../../src/thread.cpp
+        gfx3d/gfx3d_test_host.c)
     target_include_directories(nv_2d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
     target_link_libraries(nv_2d_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.2D COMMAND nv_2d_tests)
 
     add_executable(nv_pfb_tests vid_nv_pfb_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_pfb.c
-        ../../src/video/nvidia/vid_nv_2d.c ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/thread.cpp
-        gfx3d/gfx3d_test_host.c)
+        ../../src/video/nvidia/vid_nv_2d.c ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/video/nvidia/vid_nv_held.c
+        ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_include_directories(nv_pfb_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
     target_link_libraries(nv_pfb_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.PFB COMMAND nv_pfb_tests)
 
     add_executable(nv_gfx3d_tests vid_nv_gfx3d_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_gfx3d.c
-        ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+        ../../src/video/nvidia/vid_nv_held.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_include_directories(nv_gfx3d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
     target_link_libraries(nv_gfx3d_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.Bridge COMMAND nv_gfx3d_tests)
+
+    add_executable(nv_image_tests vid_nv_image_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_image.c
+        ../../src/video/nvidia/vid_nv_held.c ../../src/video/nvidia/vid_nv_2d.c ../../src/video/nvidia/vid_nv_gfx3d.c
+        ../../src/video/nvidia/vid_nv_dma.c ../../src/video/nvidia/vid_nv_ramht.c ../../src/thread.cpp
+        gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv_image_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_image_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV.Image COMMAND nv_image_tests)
 
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})

@@ -333,6 +333,7 @@ typedef struct {
     void (*settle)(struct nv_t *d); /* draws what the module holds; NULL: nothing held */
     unsigned channel, subchannel;
     uint16_t first, last; /* the methods that add to it */
+    uint32_t begin, end;  /* the PGRAPH addresses it writes */
 } nv_held_stream_t;
 
 typedef struct {
@@ -621,8 +622,8 @@ extern const nv_register_block_t nv_pfifo_user_registers;
 
 /* vid_nv_ramht.c */
 uint32_t                         nv_ramin_address(const nv_t *d, uint32_t offset);
-uint32_t                         nv_ramin_readl(const nv_t *d, uint32_t offset);
-uint32_t                         nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
+uint32_t                         nv_ramin_readl(nv_t *d, uint32_t offset);
+uint32_t                         nv_ramht_lookup(nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
 extern const nv_register_block_t nv_ramin_registers;
 
 /* vid_nv_bind.c */
@@ -634,14 +635,14 @@ int  nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t ins
 int  nv10_bind_operation(nv_t *d, unsigned subchannel, int operation, uint32_t data);
 
 /* vid_nv_dma.c */
-int            nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma);
-unsigned       nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address);
+int            nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma);
+unsigned       nv_dma_span(nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address);
 uint8_t        nv_dma_bus_readb(const nv_t *d, uint32_t address);
 uint32_t       nv_dma_bus_readl(const nv_t *d, uint32_t address);
 const uint8_t *nv_dma_system_ptr(const nv_t *d, uint32_t address, unsigned length);
 void           nv_dma_bus_read(const nv_t *d, uint32_t address, uint8_t *dest, unsigned length);
 void           nv_dma_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned length);
-int            nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size);
+int            nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size);
 int            nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t *notifier);
 void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion);
 int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
@@ -657,9 +658,6 @@ unsigned                         nv_pgraph_channel(const nv_t *d);
 void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);
 void                             nv_pgraph_init(nv_t *d);
 int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
-void                             nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last,
-                                                void (*settle)(nv_t *d));
-void                             nv_pgraph_settle(nv_t *d);
 int                              nv10_pgraph_run_stage(nv_t *d);
 int                              nv_pgraph_notify_armed(const nv_t *d);
 int                              nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);
@@ -670,6 +668,14 @@ void                             nv10_pgraph_charge(nv_t *d, uint64_t core_cycle
 void                             nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes,
                                                          uint64_t count);
 extern const nv_register_block_t nv_pgraph_registers;
+
+/* vid_nv_held.c */
+void nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last, void (*settle)(nv_t *d));
+void nv_pgraph_hold_bytes(nv_t *d, uint32_t begin, uint32_t end);
+int  nv_pgraph_holding(const nv_t *d);
+int  nv_pgraph_held_continues(const nv_t *d, unsigned channel, uint32_t entry);
+void nv_pgraph_settle(nv_t *d);
+void nv_pgraph_settle_over(nv_t *d, uint32_t address, uint32_t size);
 
 /* vid_nv_ctx.c */
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
@@ -794,7 +800,7 @@ void nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size);
 void nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size);
-void nv_gfx3d_read_instance(const nv_t *d, uint32_t address);
+void nv_gfx3d_read_instance(nv_t *d, uint32_t address);
 void nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size);
 void nv_gfx3d_tiling_changing(const nv_t *d);
 void nv_gfx3d_tiling_changed(nv_t *d);

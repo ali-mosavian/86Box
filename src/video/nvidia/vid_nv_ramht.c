@@ -14,7 +14,7 @@ nv_ramin_address(const nv_t *d, uint32_t offset)
 }
 
 uint32_t
-nv_ramin_readl(const nv_t *d, uint32_t offset)
+nv_ramin_readl(nv_t *d, uint32_t offset)
 {
     const uint32_t address = nv_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
     nv_gfx3d_read_instance(d, address);
@@ -22,7 +22,7 @@ nv_ramin_readl(const nv_t *d, uint32_t offset)
 }
 
 uint32_t
-nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle)
+nv_ramht_lookup(nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle)
 {
     const unsigned bits = 9 + ((ramht >> 16) & 3);
     const unsigned mask = (1u << bits) - 1;

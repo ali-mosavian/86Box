@@ -199,4 +199,15 @@ int      nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels,
 void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
 int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
 
+/* The PGRAPH addresses [*begin, *end) that drawing bits `from` to before `to`
+   of a monochrome bitmap, or `count` pixels or texels of a stream at the
+   cursor, may write: the whole rows they reach. */
+void nv_2d_mono_bytes(const nv_2d_mono_t *mono, unsigned from, unsigned to, uint32_t *begin, uint32_t *end);
+void nv_2d_upload_bytes(const nv_2d_image_t *image, const nv_2d_cursor_t *cursor, unsigned count, uint32_t *begin,
+                        uint32_t *end);
+void nv_2d_stretch_bytes(const nv_2d_stretch_t *stretch, const nv_2d_cursor_t *cursor, uint32_t *begin,
+                         uint32_t *end);
+void nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor, uint64_t count,
+                        uint32_t *begin, uint32_t *end);
+
 #endif

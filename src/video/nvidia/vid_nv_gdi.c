@@ -63,13 +63,16 @@ nv_gdi_hold(nv_t *d, uint32_t data)
     uint64_t end = received;
     if (received < bits && gdi->held_words < NV_GDI_HELD_WORDS)
         end = received / mono->stride * mono->stride;
-    if (end <= gdi->bit)
-        return;
-    nv_2d_mono(d, mono, gdi->words, gdi->bit, end);
-    gdi->bit = end;
-    const unsigned drawn = end >= bits ? gdi->held_words : end / 32 - first_word;
-    gdi->held_words -= drawn;
-    memmove(gdi->words, gdi->words + drawn, gdi->held_words * sizeof(gdi->words[0]));
+    if (end > gdi->bit) {
+        nv_2d_mono(d, mono, gdi->words, gdi->bit, end);
+        gdi->bit = end;
+        const unsigned drawn = end >= bits ? gdi->held_words : end / 32 - first_word;
+        gdi->held_words -= drawn;
+        memmove(gdi->words, gdi->words + drawn, gdi->held_words * sizeof(gdi->words[0]));
+    }
+    uint32_t begin, last;
+    nv_2d_mono_bytes(mono, gdi->bit, gdi->held_words ? received : gdi->bit, &begin, &last);
+    nv_pgraph_hold_bytes(d, begin, last);
 }
 
 static int

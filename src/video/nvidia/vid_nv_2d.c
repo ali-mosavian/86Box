@@ -415,6 +415,62 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
     return 1;
 }
 
+/* The PGRAPH addresses [*begin, *end) of rows `top` to before `bottom` of a surface, whole rows; all of a swizzled
+   one. They hold every byte a 2D write to those rows reaches. */
+static void
+nv_2d_surface_rows(const nv_2d_surface_t *surface, int64_t top, int64_t bottom, uint32_t *begin, uint32_t *end)
+{
+    const uint64_t start = (uint64_t) surface->base + surface->offset;
+    uint64_t first = start;
+    uint64_t last = start;
+    if (surface->swizzled)
+        last = start + ((uint64_t) surface->bytes << (surface->log_width + surface->log_height));
+    else if (bottom > MAX(top, 0)) {
+        first = start + (uint64_t) MAX(top, 0) * surface->pitch;
+        last = start + (uint64_t) bottom * surface->pitch;
+    }
+    *begin = (uint32_t) MIN(first, UINT32_MAX);
+    *end = (uint32_t) MIN(last, UINT32_MAX);
+}
+
+/* The PGRAPH addresses the rows of pixels [first, first + count) of a stream `width` pixels a row, at row `y` on,
+   reach in a surface. */
+static void
+nv_2d_stream_bytes(const nv_2d_surface_t *surface, int y, uint64_t first, uint64_t count, unsigned width,
+                   uint32_t *begin, uint32_t *end)
+{
+    if (!width || !count) {
+        *begin = *end = 0;
+        return;
+    }
+    nv_2d_surface_rows(surface, y + (int64_t) (first / width), y + (int64_t) ((first + count - 1) / width) + 1, begin,
+                       end);
+}
+
+void
+nv_2d_mono_bytes(const nv_2d_mono_t *mono, unsigned from, unsigned to, uint32_t *begin, uint32_t *end)
+{
+    nv_2d_stream_bytes(&mono->surface, mono->y, from, to > from ? to - from : 0, mono->stride, begin, end);
+}
+
+void
+nv_2d_upload_bytes(const nv_2d_image_t *image, const nv_2d_cursor_t *cursor, unsigned count, uint32_t *begin,
+                   uint32_t *end)
+{
+    const unsigned width = cursor->in_size & 0xffff;
+    nv_2d_stream_bytes(&image->surface, (int16_t) (cursor->point >> 16),
+                       (uint64_t) cursor->row * width + cursor->column, count, width, begin, end);
+}
+
+void
+nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor, uint64_t count, uint32_t *begin,
+                   uint32_t *end)
+{
+    const unsigned width = cursor->in_size & 0xffff;
+    nv_2d_stream_bytes(&texels->surface, (int16_t) (cursor->point >> 16),
+                       (uint64_t) cursor->row * width + cursor->column, count, width, begin, end);
+}
+
 /* Narrows a blit's clip to the pixels of a surface a 2D write reaches: columns from 0 to the pitch, rows from 0, and
    each pixel's bytes up to the surface's limit and inside VRAM. Returns 0 when it reaches none. */
 static int
@@ -575,6 +631,14 @@ static int64_t
 nv_2d_pixel_at(int64_t position)
 {
     return (position + 0xfffff) >> 20;
+}
+
+void
+nv_2d_stretch_bytes(const nv_2d_stretch_t *stretch, const nv_2d_cursor_t *cursor, uint32_t *begin, uint32_t *end)
+{
+    const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll + (int64_t) cursor->row * stretch->dy_dv;
+    nv_2d_surface_rows(&stretch->image.surface, nv_2d_pixel_at(origin_y), nv_2d_pixel_at(origin_y + stretch->dy_dv),
+                       begin, end);
 }
 
 void

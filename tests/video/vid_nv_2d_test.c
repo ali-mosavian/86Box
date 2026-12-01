@@ -197,7 +197,7 @@ nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length)
 }
 
 int
-nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *object)
+nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *object)
 {
     (void) d;
     if (!instance || (instance > DMAS))
@@ -211,7 +211,7 @@ nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *object)
 }
 
 unsigned
-nv_dma_span(const nv_t *d, const nv_dma_t *object, uint64_t offset, int write, uint32_t *address)
+nv_dma_span(nv_t *d, const nv_dma_t *object, uint64_t offset, int write, uint32_t *address)
 {
     const dma_object_t *o        = &dma[object->object - 1];
     const uint64_t      adjusted = offset + (object->flags >> 20);
@@ -245,7 +245,7 @@ nv_dma_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned l
 }
 
 int
-nv_dma_read(const nv_t *d, const nv_dma_t *object, uint64_t offset, uint8_t *dest, unsigned size)
+nv_dma_read(nv_t *d, const nv_dma_t *object, uint64_t offset, uint8_t *dest, unsigned size)
 {
     for (unsigned copied = 0; copied < size;) {
         uint32_t address;

@@ -62,7 +62,7 @@ nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 }
 
 int
-nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
+nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma)
 {
     (void) d;
     (void) instance;
@@ -71,7 +71,7 @@ nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
 }
 
 unsigned
-nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address)
+nv_dma_span(nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address)
 {
     (void) d;
     (void) dma;
@@ -82,7 +82,7 @@ nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint
 }
 
 int
-nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
 {
     (void) d;
     (void) dma;

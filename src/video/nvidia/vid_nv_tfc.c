@@ -34,6 +34,9 @@ nv10_tfc_hold(nv_t *d, uint64_t packet)
     tfc->packets[tfc->held_packets++] = packet;
     if (at.column + per >= (at.in_size & 0xffff) || tfc->held_packets == NV_TFC_HELD_PACKETS)
         nv10_tfc_settle(d);
+    uint32_t begin, end;
+    nv_2d_texels_bytes(&tfc->held, cursor, (uint64_t) tfc->held_packets * per, &begin, &end);
+    nv_pgraph_hold_bytes(d, begin, end);
     return 1;
 }
 

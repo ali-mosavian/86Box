@@ -9,7 +9,7 @@
  *          Stubs shared by the NVIDIA NV4 to NV15 tests, for what the
  *          renderer bridge (vid_nv_gfx3d.c) reaches besides gfx3d: the
  *          C++ Celsius batch, GPU lane and 3D renderers, which the
- *          tests never open, and PFIFO's DMA state.
+ *          tests never open, PFIFO's DMA state and PGRAPH's channel.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -38,6 +38,13 @@ fatal(const char *fmt, ...)
 
 int
 nv_pfifo_dma_active(const nv_t *d)
+{
+    (void) d;
+    return 0;
+}
+
+unsigned
+nv_pgraph_channel(const nv_t *d)
 {
     (void) d;
     return 0;

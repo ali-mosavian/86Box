@@ -33,32 +33,6 @@ nv_pgraph_object(nv_t *d, unsigned subchannel)
     return graph->context[subchannel];
 }
 
-/* A class module on `subchannel` of the current channel holds streamed data that its methods `first` to `last` add
-   to; any other method, and anything that looks at PGRAPH or VRAM, has `settle` draw it first. */
-void
-nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last, void (*settle)(nv_t *d))
-{
-    nv_held_stream_t *held = &d->graph.held;
-    if (held->settle && held->settle != settle)
-        nv_pgraph_settle(d);
-    held->settle = settle;
-    held->channel = nv_pgraph_channel(d);
-    held->subchannel = subchannel;
-    held->first = first;
-    held->last = last;
-}
-
-/* Draws the streamed data a class module holds. */
-void
-nv_pgraph_settle(nv_t *d)
-{
-    void (*settle)(nv_t *d) = d->graph.held.settle;
-    if (settle) {
-        d->graph.held.settle = NULL;
-        settle(d);
-    }
-}
-
 static void
 nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
 {
@@ -100,9 +74,7 @@ int
 nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
-    const nv_held_stream_t *held = &graph->held;
-    if (held->settle && (channel != held->channel || ((entry >> 13) & 7) != held->subchannel ||
-                         (entry & 0x1ffc) < held->first || (entry & 0x1ffc) > held->last))
+    if (!nv_pgraph_held_continues(d, channel, entry))
         nv_pgraph_settle(d);
     if (!nv_pmc_enabled(d, NV4_PGRAPH_ENABLE) || !graph->access || graph->intr || graph->notify_deferred)
         return 0;

@@ -198,7 +198,7 @@ nv10_graph_celsius_vertex(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
 }
 
 static int
-nv10_graph_vertex_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset,
+nv10_graph_vertex_read(nv_t *d, const nv_dma_t *dma, uint64_t offset,
                       unsigned fields, unsigned field_bytes, uint32_t *result)
 {
     if (dma->target && !(dma->flags & 0x2000)) {

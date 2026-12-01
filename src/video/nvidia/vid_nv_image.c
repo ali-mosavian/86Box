@@ -82,6 +82,9 @@ nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const ui
     if (state->cursor.column + state->held >= (state->cursor.in_size & 0xffff) ||
         state->held > NV_IMAGE_HELD_PIXELS - 8)
         nv_image_settle(d);
+    uint32_t begin, end;
+    nv_2d_upload_bytes(&state->held_image, &state->cursor, state->held, &begin, &end);
+    nv_pgraph_hold_bytes(d, begin, end);
 }
 
 /* Draws the pixels held of a stretched image. */
@@ -112,6 +115,10 @@ nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *str
     state->held += count;
     if (cursor->column + state->held >= (cursor->in_size & 0xffff) || state->held > NV_IMAGE_HELD_PIXELS - 2)
         nv_image_settle_stretched(d);
+    uint32_t begin = 0, end = 0;
+    if (state->held)
+        nv_2d_stretch_bytes(&state->held_stretch, cursor, &begin, &end);
+    nv_pgraph_hold_bytes(d, begin, end);
 }
 
 static int
