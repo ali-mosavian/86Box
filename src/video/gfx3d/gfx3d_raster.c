@@ -703,15 +703,16 @@ paged_run(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int x, int x_end, 
    time, the attributes stepped across runs a pixel at a time as gfx3d_shade_span steps them; a pixel the runs
    cannot take goes to the interpreter. The span the draw calls for a paged memory. */
 static void
-paged_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+paged_span(const gfx3d_span_memory_t *at, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
            const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
+    const gfx3d_memory_t *mem    = &at->mem;
     const unsigned int  cbytes = gfx3d_bytes_per_pixel(st->color_format);
     const unsigned int  zbytes = (st->depth_bits == 16) ? 2 : 4;
     const int           depth  = st->depth_test || st->depth_write;
     const int           xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int           xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
-    gfx3d_span_memory_t span   = *(const gfx3d_span_memory_t *) mem;
+    gfx3d_span_memory_t   span   = *at;
     gfx3d_attr_t        p      = *start;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
@@ -726,7 +727,7 @@ paged_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, in
             n = (nz < n) ? nz : n;
         }
         if (n)
-            span.paged(&span.mem, st, y, x, x + n, &p, dx, dy);
+            span.paged(&span, st, y, x, x + n, &p, dx, dy);
         else {
             n = 1;
             gfx3d_shade_span(mem, st, y, x, x + 1, &p, dx, dy);
@@ -765,9 +766,9 @@ shade_run(const draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_
     if (!d->compiled.fn)
         gfx3d_shade_span(d->mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else if (!d->compiled.verify)
-        d->compiled.fn(&d->span.mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+        d->compiled.fn(&d->span, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     else
-        gfx3d_jit_verify_row(d->compiled.fn, &d->span.mem, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
+        gfx3d_jit_verify_row(d->compiled.fn, &d->span, st, y, x0, x1, &at, &d->planes.dx, &d->planes.dy);
     if (d->reports)
         report_row(d, y, x0, x1);
 }
