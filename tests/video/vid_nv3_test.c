@@ -350,6 +350,45 @@ test_ramdac_line_compare_off(void)
     nv3_rig_destroy(r);
 }
 
+/* xf86-video-nv's riva_dac.c puts horizontal blank end bit 6 in CR25 bit 4 and blank start bit 8 in CR2D bit 2. The
+   BIOS's VBE mode 146h blanks from character 199 to 7 in a 264-character line, 64 characters: the end compare starts
+   after the first blanked character. Its 640-wide modes and the VGA modes compare six bits. */
+static void
+test_ramdac_horizontal_blank(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(0, MB4, 0);
+    nv3_rig_display_t display;
+
+    lock(r, 0x57);
+    crtc_write(r, 0x11, 0x00);
+    crtc_write(r, 0x02, 0x55); /* mode 3 */
+    crtc_write(r, 0x03, 0x81);
+    crtc_write(r, 0x05, 0xbf);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0x55 && display.hblank_end == 0x21 && display.hblank_bits == 6,
+          "VGA blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    crtc_write(r, 0x28, 0x02);
+    crtc_write(r, 0x02, 0x50); /* 640x480 */
+    crtc_write(r, 0x03, 0x82);
+    crtc_write(r, 0x05, 0x80);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0x50 && display.hblank_end == 0x22 && display.hblank_bits == 6,
+          "640 blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    crtc_write(r, 0x02, 0xc7);
+    crtc_write(r, 0x03, 0x87);
+    crtc_write(r, 0x05, 0x09);
+    crtc_write(r, 0x25, 0x0f);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0xc7 && display.hblank_end == 0x07 && display.hblank_bits == 7,
+          "blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    crtc_write(r, 0x25, 0x1f);
+    crtc_write(r, 0x2d, 0x04);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0x1c7 && display.hblank_end == 0x47 && display.hblank_bits == 7,
+          "extended blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_ramdac_pixel_clock(void)
 {
@@ -1545,6 +1584,7 @@ static const test_t ramdac_tests[] = {
     { "extended timing",  test_ramdac_extended_timing  },
     { "planar banks",     test_ramdac_planar_banks     },
     { "line compare 3FFh", test_ramdac_line_compare_off },
+    { "horizontal blank", test_ramdac_horizontal_blank },
     { "pixel clock",      test_ramdac_pixel_clock      },
     { "cursor",           test_ramdac_cursor           },
     { NULL,               NULL                         }

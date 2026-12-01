@@ -174,6 +174,11 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->vsyncstart  = (unsigned) s->vsyncstart;
     display->vblankstart  = (unsigned) s->vblankstart;
     display->line_compare = (unsigned) s->split;
+    /* as the svga core compares: seven bits when the end has bit 6 or above set, else six */
+    const uint32_t mask   = (s->hblank_end_val & ~0x3fu) ? s->hblank_end_mask : 0x3fu;
+    display->hblank_start = (unsigned) s->hblankstart;
+    display->hblank_end   = (unsigned) (s->hblank_end_val & mask);
+    display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6 : 0;
 }
 
 unsigned

@@ -57,6 +57,16 @@ plane address in every memory mode. The ELSA BIOS's write pixel
 from line 512, 64 KB into each plane. Found by a VBE probe that draws every
 mode, with `NV3_TRACE` logging the CRTC writes.
 
+## Horizontal blank
+
+xf86-video-nv's `riva_dac.c` writes horizontal blank end bit 6 to CR25 bit 4
+and blank start bit 8 to CR2D bit 2, with the end at the line's last
+character. The BIOS's VBE modes `145h` and `146h` blank from character 199
+(`C7h`) to 7 (CR25 bit 4 clear) in a 264-character line: 64 characters, so
+the end compare starts after the first blanked character. Its 640-wide
+modes leave CR25 bit 4 clear with an end of `22h` after a start of `50h`,
+which needs the six-bit compare.
+
 ## Line compare
 
 The BIOS's VBE modes `145h` and `146h` (1600×1200) leave the VGA line
@@ -87,6 +97,12 @@ there.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). The
   shared VGA core's 8 KB planar unit, NV4's, cut planar VBE modes off at
   64 KB a plane.
+- The blank end compares six bits, seven with CR25 bit 4 set, from the
+  character after the blank starts: an end equal to the start blanks 64 (or
+  128) characters. The svga core compares from the first character, so the
+  model moves such an end a cycle on. Ending where it started, modes `145h`
+  and `146h` blanked nothing, shifted the picture right by 512 pixels and
+  lost its last 64 columns.
 - A line compare of `3FFh` never matches; any other value splits the screen
   as on a VGA. Matching at line 1024 repeated the top of 1600×1200 modes
   over their last 176 lines. No register is known to extend the line

@@ -452,7 +452,10 @@ nv_test_recompute(svga_t *svga)
     svga->rowoffset     = svga->crtc[0x13];
     svga->htotal = svga->hdisp = svga->hdisp_time = 0;
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
-    /* the line compare, as svga_recalctimings computes it */
+    /* the horizontal blank and the line compare, as svga_recalctimings computes them */
+    svga->hblankstart     = svga->crtc[2];
+    svga->hblank_end_val  = (svga->crtc[3] & 0x1f) | ((svga->crtc[5] & 0x80) ? 0x20 : 0x00);
+    svga->hblank_end_mask = 0x3f;
     svga->split = (svga->crtc[0x18] | ((svga->crtc[7] & 0x10) << 4) | ((svga->crtc[9] & 0x40) << 3)) + 1;
     svga->bpp                                                           = 0;
     svga->clock                                                         = cpuclock * (double) (1ull << 32) / ((svga->miscout & 4) ? 28322000.0 : 25175000.0);
