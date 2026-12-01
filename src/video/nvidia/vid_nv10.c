@@ -12,6 +12,23 @@
 
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 
+/* NV10 BAR0 engines, which NV15 shares. */
+const nv_register_block_t *const nv10_bar0[] = {
+    &nv_pmc_registers,
+    &nv_pbus_registers,
+    &nv_pfifo_registers,
+    &nv10_pvideo_registers,
+    &nv_ptimer_registers,
+    &nv_pfb_registers,
+    &nv_pextdev_registers,
+    &nv_pgraph_registers,
+    &nv_pcrtc_registers,
+    &nv_pramdac_registers,
+    &nv_ramin_registers,
+    &nv_pfifo_user_registers,
+    NULL
+};
+
 /* NV10 classes. */
 static const nv_class_t *const nv10_classes[] = {
     &nv_ctx_clip_class,
@@ -62,6 +79,7 @@ static const nv_chip_t nv10_chip = {
     .secondary_ddc       = 1,
     .gpu_lane            = NV_GPU_LANE_OPENGL,
     .classes             = nv10_classes,
+    .bar0                = nv10_bar0,
 
     /* Bus, master control and memory */
     .pci_capabilities = 1,

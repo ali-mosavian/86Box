@@ -356,6 +356,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         d->graph_map.blocks = d->fb_map.blocks + blocks;
     }
     d->channel_mask = chip->fifo_channels - 1;
+    nv_mmio_init(d);
     nv_pgraph_init(d);
     if (chip->fifo_dma_ctl_valid)
         d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;

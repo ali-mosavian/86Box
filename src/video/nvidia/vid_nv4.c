@@ -12,6 +12,22 @@
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 
+/* NV4 BAR0 engines, which NV5 shares. */
+const nv_register_block_t *const nv4_bar0[] = {
+    &nv_pmc_registers,
+    &nv_pbus_registers,
+    &nv_pfifo_registers,
+    &nv_ptimer_registers,
+    &nv_pfb_registers,
+    &nv_pextdev_registers,
+    &nv_pgraph_registers,
+    &nv_pcrtc_registers,
+    &nv_pramdac_registers,
+    &nv_ramin_registers,
+    &nv_pfifo_user_registers,
+    NULL
+};
+
 /* NV4 classes, which NV5 shares. */
 const nv_class_t *const nv4_classes[] = {
     &nv_ctx_clip_class,
@@ -59,6 +75,7 @@ static const nv_chip_t nv4_chip = {
     .secondary_ddc       = 0,
     .gpu_lane            = NV_GPU_LANE_NONE,
     .classes             = nv4_classes,
+    .bar0                = nv4_bar0,
 
     /* Bus, master control and memory */
     .pci_capabilities = 0,

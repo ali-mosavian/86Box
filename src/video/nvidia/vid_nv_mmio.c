@@ -8,6 +8,39 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
+static uint32_t
+nv4_pextdev_read(nv_t *d, uint32_t addr, int completes)
+{
+    return addr == 0x101000 ? d->strap : 0;
+}
+
+static void
+nv4_pextdev_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (addr == 0x101000)
+        d->strap = value;
+}
+
+/* PEXTDEV: only the boot straps. */
+const nv_register_block_t nv_pextdev_registers = { 0x101000, 0x101fff, nv4_pextdev_read, nv4_pextdev_write };
+
+/* Maps each 4 KB page of BAR0 to the engine the chip has there. */
+void
+nv_mmio_init(nv_t *d)
+{
+    for (const nv_register_block_t *const *block = d->chip->bar0; *block; block++) {
+        for (uint32_t page = (*block)->first >> 12; page <= (*block)->last >> 12; page++)
+            d->bar0[page] = *block;
+    }
+}
+
+static const nv_register_block_t *
+nv4_mmio_block(const nv_t *d, uint32_t addr)
+{
+    const nv_register_block_t *block = d->bar0[(addr >> 12) & ((NV4_APERTURE_SIZE >> 12) - 1)];
+    return block && addr >= block->first && addr <= block->last ? block : NULL;
+}
+
 /* `completes` is set when the access reads the register's last byte. */
 static uint32_t
 nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
@@ -15,29 +48,8 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
     uint32_t value;
     if (d->chip->cursor && nv10_cursor_read(d, addr, &value))
         return value;
-    if (d->chip->pvideo && addr >= 0x8000 && addr < 0x9000)
-        return nv10_pvideo_read(&d->pvideo, addr);
-    if (addr >= 0x1000 && addr < 0x2000)
-        return nv_pbus_read(d, addr);
-    if (addr >= 0x400000 && addr < 0x401010)
-        return nv_pgraph_read(d, addr - 0x400000, completes);
-    if (addr >= 0x2000 && addr < 0x4000)
-        return nv_pfifo_read(d, addr);
-    if (addr >= 0x800000 && addr < 0x800000 + ((d->channel_mask + 1) << 16))
-        return nv_pfifo_user_read(d, addr);
-    if (addr < 0x1000)
-        return nv_pmc_read(d, addr);
-    if (addr >= 0x9000 && addr < 0xa000)
-        return nv_ptimer_read(d, addr);
-    if (addr >= 0x100000 && addr < 0x101000)
-        return nv_pfb_read(d, addr);
-    if (addr == 0x101000)
-        return d->strap;
-    if (addr >= 0x600000 && addr < 0x601000)
-        return nv_pcrtc_read(d, addr);
-    if (addr >= 0x680000 && addr < 0x681000)
-        return nv_pramdac_read(d, addr);
-    return 0;
+    const nv_register_block_t *block = nv4_mmio_block(d, addr);
+    return block && block->read ? block->read(d, addr, completes) : 0;
 }
 
 void
@@ -45,30 +57,9 @@ nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (d->chip->cursor && nv10_cursor_write(d, addr, value))
         return;
-    if (d->chip->pvideo && addr >= 0x8000 && addr < 0x9000)
-        nv10_pvideo_write(d, addr, value);
-    else if (addr >= 0x1000 && addr < 0x2000)
-        nv_pbus_write(d, addr, value);
-    else if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
-        nv_pfb_vram_writel(d, nv_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
-    else if (addr >= 0x400000 && addr < 0x401010)
-        nv_pgraph_write(d, addr - 0x400000, value);
-    else if (addr >= 0x2000 && addr < 0x4000)
-        nv_pfifo_write(d, addr, value);
-    else if (addr >= 0x800000 && addr < 0x800000 + ((d->channel_mask + 1) << 16))
-        nv_pfifo_user_write(d, addr, value);
-    else if (addr < 0x1000)
-        nv_pmc_write(d, addr, value);
-    else if (addr >= 0x9000 && addr < 0xa000)
-        nv_ptimer_write(d, addr, value);
-    else if (addr >= 0x100000 && addr < 0x101000)
-        nv_pfb_write(d, addr, value);
-    else if (addr == 0x101000)
-        d->strap = value;
-    else if (addr >= 0x600000 && addr < 0x601000)
-        nv_pcrtc_write(d, addr, value);
-    else if (addr >= 0x680000 && addr < 0x681000)
-        nv_pramdac_write(d, addr, value);
+    const nv_register_block_t *block = nv4_mmio_block(d, addr);
+    if (block && block->write)
+        block->write(d, addr, value);
 }
 
 uint32_t

@@ -49,7 +49,7 @@ nv_pramdac_rgb555(const nv_t *d)
 }
 
 uint32_t
-nv_pramdac_read(const nv_t *d, uint32_t addr)
+nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
 {
     if (addr >= 0x680500 && addr < 0x680510)
         return d->pll[(addr - 0x680500) / 4];
@@ -92,3 +92,5 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
         default: break;
     }
 }
+
+const nv_register_block_t nv_pramdac_registers = { 0x680000, 0x680fff, nv_pramdac_read, nv_pramdac_write };

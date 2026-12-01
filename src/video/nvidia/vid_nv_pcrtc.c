@@ -32,7 +32,7 @@ nv_pcrtc_pending(const nv_t *d)
 }
 
 uint32_t
-nv_pcrtc_read(const nv_t *d, uint32_t addr)
+nv_pcrtc_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
         case 0x600100: return d->pcrtc_intr;
@@ -115,3 +115,5 @@ nv_pcrtc_vblank(svga_t *s)
         nv_pmc_update_irq(d);
     }
 }
+
+const nv_register_block_t nv_pcrtc_registers = { 0x600000, 0x600fff, nv_pcrtc_read, nv_pcrtc_write };

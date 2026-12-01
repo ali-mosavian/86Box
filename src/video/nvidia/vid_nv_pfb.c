@@ -192,7 +192,7 @@ nv10_pfb_clear_graph_map(nv_t *d)
 }
 
 uint32_t
-nv_pfb_read(const nv_t *d, uint32_t addr)
+nv_pfb_read(nv_t *d, uint32_t addr, int completes)
 {
     const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
     if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16)
@@ -234,3 +234,5 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
         default: break;
     }
 }
+
+const nv_register_block_t nv_pfb_registers = { 0x100000, 0x100fff, nv_pfb_read, nv_pfb_write };

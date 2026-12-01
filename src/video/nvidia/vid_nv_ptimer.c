@@ -81,7 +81,7 @@ nv_ptimer_pending(const nv_t *d)
 }
 
 uint32_t
-nv_ptimer_read(nv_t *d, uint32_t addr)
+nv_ptimer_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
         case 0x9100: return d->ptimer_intr;
@@ -141,3 +141,5 @@ nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
         default: break;
     }
 }
+
+const nv_register_block_t nv_ptimer_registers = { 0x009000, 0x009fff, nv_ptimer_read, nv_ptimer_write };

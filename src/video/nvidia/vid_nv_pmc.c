@@ -36,7 +36,7 @@ nv_pmc_update_irq(nv_t *d)
 }
 
 uint32_t
-nv_pmc_read(const nv_t *d, uint32_t addr)
+nv_pmc_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
         case 0: return d->chip->pmc_boot;
@@ -74,3 +74,5 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
         default: break;
     }
 }
+
+const nv_register_block_t nv_pmc_registers = { 0x000000, 0x000fff, nv_pmc_read, nv_pmc_write };

@@ -26,7 +26,7 @@ nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
 }
 
 uint32_t
-nv_pbus_read(nv_t *d, uint32_t addr)
+nv_pbus_read(nv_t *d, uint32_t addr, int completes)
 {
     if (nv4_pbus_pci_mirror(d, addr)) {
         uint32_t data = 0;
@@ -88,3 +88,5 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
     d->pci[addr] = value;
     nv_device_update_mappings(d);
 }
+
+const nv_register_block_t nv_pbus_registers = { 0x001000, 0x001fff, nv_pbus_read, nv_pbus_write };

@@ -404,7 +404,7 @@ nv4_fifo_cache_index(uint32_t addr)
 }
 
 uint32_t
-nv_pfifo_read(nv_t *d, uint32_t addr)
+nv_pfifo_read(nv_t *d, uint32_t addr, int completes)
 {
     nv_fifo_t *fifo = &d->fifo;
     if (addr >= NV4_PFIFO_CACHE_BASE && addr < NV4_PFIFO_CACHE_END) {
@@ -534,12 +534,15 @@ nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value)
     nv_pfifo_service(d);
 }
 
+/* The user window has one 64 KB page per channel. */
 uint32_t
-nv_pfifo_user_read(const nv_t *d, uint32_t addr)
+nv_pfifo_user_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_fifo_t *fifo = &d->fifo;
     const unsigned channel = (addr - 0x800000) >> 16;
     const unsigned method = addr & 0x1fff;
+    if (channel > d->channel_mask)
+        return 0;
     if (method == 0x10)
         return nv4_fifo_pio_free(d, channel);
     if (method == 0x44) {
@@ -560,6 +563,8 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_fifo_t *fifo = &d->fifo;
     const unsigned channel = (addr - 0x800000) >> 16;
+    if (channel > d->channel_mask)
+        return;
     if (!(fifo->channel_mode & (1u << channel))) {
         nv4_fifo_pio_write(d, channel, addr & 0xfffc, value);
     } else if ((addr & 0x1fff) == 0x40) {
@@ -573,3 +578,8 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
             timer_set_delay_u64(&fifo->dma_timer, NV4_PFIFO_DMA_POST_DELAY);
     }
 }
+
+const nv_register_block_t nv_pfifo_registers = { 0x002000, 0x003fff, nv_pfifo_read, nv_pfifo_write };
+
+/* Room for 32 channels; a chip with fewer ignores the rest. */
+const nv_register_block_t nv_pfifo_user_registers = { 0x800000, 0x9fffff, nv_pfifo_user_read, nv_pfifo_user_write };

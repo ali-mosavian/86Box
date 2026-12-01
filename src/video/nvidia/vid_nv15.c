@@ -64,6 +64,7 @@ static const nv_chip_t nv15_chip = {
     .secondary_ddc       = 1,
     .gpu_lane            = NV_GPU_LANE_SDL3,
     .classes             = nv15_classes,
+    .bar0                = nv10_bar0,
 
     /* Bus, master control and memory */
     .pci_capabilities = 1,

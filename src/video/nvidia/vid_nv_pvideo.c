@@ -23,8 +23,9 @@ nv10_pvideo_queued(const nv_t *d)
 }
 
 uint32_t
-nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
+nv10_pvideo_read(nv_t *d, uint32_t addr, int completes)
 {
+    const nv10_pvideo_t *video = &d->pvideo;
     const unsigned offset = addr - NV10_PVIDEO_BASE;
     if (offset < PVIDEO_REG_COUNT * 8)
         return video->buffer[(offset >> 2) & 1][offset >> 3];
@@ -193,3 +194,5 @@ nv10_pvideo_draw(svga_t *svga, int displine)
             *pixel = nv10_pvideo_rgb(buffer, &svga->vram[nv_pfb_aperture_address(d, address)], sample);
     }
 }
+
+const nv_register_block_t nv10_pvideo_registers = { 0x008000, 0x008fff, nv10_pvideo_read, nv10_pvideo_write };

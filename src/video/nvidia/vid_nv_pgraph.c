@@ -303,9 +303,9 @@ nv_pgraph_finish_work(void *priv)
 }
 
 static void
-nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_pgraph_read_fn read, nv_pgraph_write_fn write)
+nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_register_read_fn read, nv_register_write_fn write)
 {
-    nv_pgraph_block_t *block = &d->graph_blocks[d->graph_block_count++];
+    nv_register_block_t *block = &d->graph_blocks[d->graph_block_count++];
     block->first = first;
     block->last = last;
     block->read = read;
@@ -339,11 +339,11 @@ nv_pgraph_init(nv_t *d)
                         nv10_celsius_register_write);
 }
 
-static const nv_pgraph_block_t *
+static const nv_register_block_t *
 nv4_graph_block(const nv_t *d, uint32_t addr)
 {
     for (unsigned i = 0; i < d->graph_block_count; i++) {
-        const nv_pgraph_block_t *block = &d->graph_blocks[i];
+        const nv_register_block_t *block = &d->graph_blocks[i];
         if (addr >= block->first && addr <= block->last)
             return block;
     }
@@ -420,13 +420,13 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 }
 
 /* `completes` is set when the access reads the register's last byte. */
-uint32_t
+static uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_graph_t *graph = &d->graph;
     const int color = d->chip->graph_color_registers;
     const int stage = d->chip->graph_fifo_stage;
-    const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
+    const nv_register_block_t *block = nv4_graph_block(d, addr);
     if (block)
         return block->read(d, addr, completes);
     uint32_t mask;
@@ -490,12 +490,12 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
     }
 }
 
-void
+static void
 nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_graph_t *graph = &d->graph;
     const nv_chip_t *chip = d->chip;
-    const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
+    const nv_register_block_t *block = nv4_graph_block(d, addr);
     if (block) {
         block->write(d, addr, value);
         return;
@@ -643,3 +643,17 @@ nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work)
     // NV10 has four pixel pipelines. Color, depth and texture traffic share SDRAM.
     nv10_pgraph_charge(d, (work.fragments + 3) / 4, work.bytes);
 }
+
+static uint32_t
+nv4_graph_bar0_read(nv_t *d, uint32_t addr, int completes)
+{
+    return nv_pgraph_read(d, addr - 0x400000, completes);
+}
+
+static void
+nv4_graph_bar0_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_pgraph_write(d, addr - 0x400000, value);
+}
+
+const nv_register_block_t nv_pgraph_registers = { 0x400000, 0x40100f, nv4_graph_bar0_read, nv4_graph_bar0_write };

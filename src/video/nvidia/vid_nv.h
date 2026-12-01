@@ -66,6 +66,17 @@ typedef struct nv_class_t {
     nv_class_method_fn method;
 } nv_class_t;
 
+/* `completes` is set when a read reaches the register's last byte. */
+typedef uint32_t (*nv_register_read_fn)(struct nv_t *d, uint32_t addr, int completes);
+typedef void (*nv_register_write_fn)(struct nv_t *d, uint32_t addr, uint32_t value);
+
+/* Registers one engine owns: a BAR0 range, or a block inside PGRAPH. */
+typedef struct nv_register_block_t {
+    uint32_t             first, last;
+    nv_register_read_fn  read;  /* NULL reads 0 */
+    nv_register_write_fn write; /* NULL ignores writes */
+} nv_register_block_t;
+
 /* The GPU lane that can run 2D fills, blits and Celsius drawing. */
 enum {
     NV_GPU_LANE_NONE,
@@ -89,6 +100,7 @@ typedef struct nv_chip_t {
     uint8_t                  secondary_ddc;       /* a second DDC bus on CRTC 36h and 37h */
     uint8_t                  gpu_lane;            /* NV_GPU_LANE_* */
     const nv_class_t *const *classes;             /* the classes PGRAPH accepts, NULL-terminated */
+    const nv_register_block_t *const *bar0;       /* the engines BAR0 reaches, NULL-terminated */
 
     /* Bus, master control and memory */
     uint8_t  pci_capabilities; /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
@@ -259,16 +271,6 @@ typedef struct {
     int display, dirty;
 } nv10_pvideo_t;
 
-typedef uint32_t (*nv_pgraph_read_fn)(struct nv_t *d, uint32_t addr, int completes);
-typedef void (*nv_pgraph_write_fn)(struct nv_t *d, uint32_t addr, uint32_t value);
-
-/* A block of PGRAPH registers that another module owns. */
-typedef struct {
-    uint16_t first, last;
-    nv_pgraph_read_fn read;
-    nv_pgraph_write_fn write;
-} nv_pgraph_block_t;
-
 #define NV_PGRAPH_BLOCKS 6
 
 typedef struct nv_t {
@@ -304,7 +306,8 @@ typedef struct nv_t {
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
     nv_fifo_t fifo;
     nv_graph_t graph;
-    nv_pgraph_block_t graph_blocks[NV_PGRAPH_BLOCKS];
+    nv_register_block_t graph_blocks[NV_PGRAPH_BLOCKS];
+    const nv_register_block_t *bar0[NV4_APERTURE_SIZE >> 12]; /* engine of each 4 KB BAR0 page */
     unsigned graph_block_count;
     const nv_class_t *classes[256];
     nv10_raster_batch_t *raster_batch;
@@ -375,6 +378,10 @@ nv_pfb_aperture_address(const nv_t *d, uint32_t address)
 
 /* vid_nv4.c */
 extern const nv_class_t *const nv4_classes[];
+extern const nv_register_block_t *const nv4_bar0[];
+
+/* vid_nv10.c */
+extern const nv_register_block_t *const nv10_bar0[];
 
 /* vid_nv_device.c */
 void *nv_device_init(const device_t *info, const nv_chip_t *chip);
@@ -384,40 +391,46 @@ void  nv_device_force_redraw(void *priv);
 void  nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
-void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t nv_mmio_read(nv_t *d, uint32_t addr, unsigned size);
-uint8_t  nv_mmio_read_register(nv_t *d, uint32_t addr);
+void                             nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t                         nv_mmio_read(nv_t *d, uint32_t addr, unsigned size);
+uint8_t                          nv_mmio_read_register(nv_t *d, uint32_t addr);
+void                             nv_mmio_init(nv_t *d);
+extern const nv_register_block_t nv_pextdev_registers;
 
 /* vid_nv_pci.c */
-uint8_t  nv_pci_read(int func, int addr, int len, void *priv);
-uint32_t nv_pbus_read(nv_t *d, uint32_t addr);
-void     nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value);
-void     nv_pci_write(int func, int addr, int len, uint8_t value, void *priv);
+uint8_t                          nv_pci_read(int func, int addr, int len, void *priv);
+uint32_t                         nv_pbus_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv_pci_write(int func, int addr, int len, uint8_t value, void *priv);
+extern const nv_register_block_t nv_pbus_registers;
 
 /* vid_nv_pmc.c */
-void     nv_pmc_update_irq(nv_t *d);
-uint32_t nv_pmc_read(const nv_t *d, uint32_t addr);
-void     nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv_pmc_update_irq(nv_t *d);
+uint32_t                         nv_pmc_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);
+extern const nv_register_block_t nv_pmc_registers;
 
 /* vid_nv_ptimer.c */
-void     nv_ptimer_update(nv_t *d);
-void     nv_ptimer_schedule(nv_t *d);
-void     nv_ptimer_fire(void *priv);
-uint64_t nv_ptimer_time(nv_t *d);
-int      nv_ptimer_pending(const nv_t *d);
-uint32_t nv_ptimer_read(nv_t *d, uint32_t addr);
-void     nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv_ptimer_update(nv_t *d);
+void                             nv_ptimer_schedule(nv_t *d);
+void                             nv_ptimer_fire(void *priv);
+uint64_t                         nv_ptimer_time(nv_t *d);
+int                              nv_ptimer_pending(const nv_t *d);
+uint32_t                         nv_ptimer_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);
+extern const nv_register_block_t nv_ptimer_registers;
 
 /* vid_nv_pfb.c */
-void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
-unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
-uint32_t nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
-void     nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
-int      nv10_pfb_aperture_tiled(const nv_t *d);
-int      nv10_pfb_graph_map_matches(const nv_t *d);
-void     nv10_pfb_clear_graph_map(nv_t *d);
-uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
-void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
+unsigned                         nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
+uint32_t                         nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
+void                             nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
+int                              nv10_pfb_aperture_tiled(const nv_t *d);
+int                              nv10_pfb_graph_map_matches(const nv_t *d);
+void                             nv10_pfb_clear_graph_map(nv_t *d);
+uint32_t                         nv_pfb_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
+extern const nv_register_block_t nv_pfb_registers;
 
 /* vid_nv_vga.c */
 uint16_t nv_vga_alias(uint32_t addr);
@@ -426,21 +439,23 @@ uint8_t  nv_vga_in(uint16_t port, void *priv);
 void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
 
 /* vid_nv_pcrtc.c */
-void     nv_pcrtc_scanout_latch(nv_t *d);
-void     nv_pcrtc_start_changed(nv_t *d);
-int      nv_pcrtc_pending(const nv_t *d);
-uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
-void     nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value);
-void     nv10_pcrtc_sync_scanout(svga_t *s);
-void     nv_pcrtc_vblank(svga_t *s);
+void                             nv_pcrtc_scanout_latch(nv_t *d);
+void                             nv_pcrtc_start_changed(nv_t *d);
+int                              nv_pcrtc_pending(const nv_t *d);
+uint32_t                         nv_pcrtc_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv10_pcrtc_sync_scanout(svga_t *s);
+void                             nv_pcrtc_vblank(svga_t *s);
+extern const nv_register_block_t nv_pcrtc_registers;
 
 /* vid_nv_pramdac.c */
-uint32_t nv_pramdac_read(const nv_t *d, uint32_t addr);
-void     nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value);
-double   nv_pramdac_core_clock(const nv_t *d);
-double   nv_pramdac_memory_clock(const nv_t *d);
-double   nv_pramdac_pixel_clock(const nv_t *d);
-int      nv_pramdac_rgb555(const nv_t *d);
+uint32_t                         nv_pramdac_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value);
+double                           nv_pramdac_core_clock(const nv_t *d);
+double                           nv_pramdac_memory_clock(const nv_t *d);
+double                           nv_pramdac_pixel_clock(const nv_t *d);
+int                              nv_pramdac_rgb555(const nv_t *d);
+extern const nv_register_block_t nv_pramdac_registers;
 
 /* vid_nv_cursor.c */
 void nv10_cursor_update(nv_t *d);
@@ -449,29 +464,33 @@ int  nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value);
 int  nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_pvideo.c */
-uint32_t nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr);
-void     nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value);
-void     nv10_pvideo_reset(nv_t *d);
-void     nv10_pvideo_latch(nv_t *d);
-void     nv10_pvideo_draw(svga_t *svga, int displine);
-int      nv10_pvideo_pending(const nv_t *d);
-int      nv10_pvideo_queued(const nv_t *d);
+uint32_t                         nv10_pvideo_read(nv_t *d, uint32_t addr, int completes);
+void                             nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv10_pvideo_reset(nv_t *d);
+void                             nv10_pvideo_latch(nv_t *d);
+void                             nv10_pvideo_draw(svga_t *svga, int displine);
+int                              nv10_pvideo_pending(const nv_t *d);
+int                              nv10_pvideo_queued(const nv_t *d);
+extern const nv_register_block_t nv10_pvideo_registers;
 
 /* vid_nv_pfifo.c */
-void     nv_pfifo_service(nv_t *d);
-void     nv_pfifo_dma_start(void *priv);
-uint32_t nv_pfifo_read(nv_t *d, uint32_t addr);
-void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
-void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
-void     nv_pfifo_reset(nv_t *d);
-int      nv_pfifo_dma_active(const nv_t *d);
-int      nv_pfifo_pending(const nv_t *d);
+void                             nv_pfifo_service(nv_t *d);
+void                             nv_pfifo_dma_start(void *priv);
+uint32_t                         nv_pfifo_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t                         nv_pfifo_user_read(nv_t *d, uint32_t addr, int completes);
+void                             nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
+void                             nv_pfifo_reset(nv_t *d);
+int                              nv_pfifo_dma_active(const nv_t *d);
+int                              nv_pfifo_pending(const nv_t *d);
+extern const nv_register_block_t nv_pfifo_registers;
+extern const nv_register_block_t nv_pfifo_user_registers;
 
 /* vid_nv_ramht.c */
-uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
-uint32_t nv_ramin_readl(const nv_t *d, uint32_t offset);
-uint32_t nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
+uint32_t                         nv_ramin_address(const nv_t *d, uint32_t offset);
+uint32_t                         nv_ramin_readl(const nv_t *d, uint32_t offset);
+uint32_t                         nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
+extern const nv_register_block_t nv_ramin_registers;
 
 /* vid_nv_bind.c */
 void nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data);
@@ -495,21 +514,20 @@ void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uin
 int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
 
 /* vid_nv_pgraph.c */
-void      nv10_pgraph_flush_raster(nv_t *d);
-uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
-void      nv_pgraph_init(nv_t *d);
-int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
-int       nv10_pgraph_run_stage(nv_t *d);
-int       nv_pgraph_notify_armed(const nv_t *d);
-int       nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);
-void      nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size);
-void      nv_pgraph_reset(nv_t *d);
-int       nv_pgraph_pending(const nv_t *d);
-void      nv_pgraph_finish_work(void *priv);
-uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr, int completes);
-void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
-void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
-void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
+void                             nv10_pgraph_flush_raster(nv_t *d);
+uint32_t                        *nv_pgraph_object(nv_t *d, unsigned subchannel);
+void                             nv_pgraph_init(nv_t *d);
+int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+int                              nv10_pgraph_run_stage(nv_t *d);
+int                              nv_pgraph_notify_armed(const nv_t *d);
+int                              nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);
+void                             nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size);
+void                             nv_pgraph_reset(nv_t *d);
+int                              nv_pgraph_pending(const nv_t *d);
+void                             nv_pgraph_finish_work(void *priv);
+void                             nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
+void                             nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
+extern const nv_register_block_t nv_pgraph_registers;
 
 /* vid_nv_ctx.c */
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);

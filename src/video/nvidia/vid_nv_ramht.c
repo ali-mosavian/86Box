@@ -42,3 +42,13 @@ nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle
     }
     return 0;
 }
+
+/* BAR0 writes to PRAMIN; reads go byte by byte through nv_mmio_read_register. */
+static void
+nv4_ramin_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_pfb_vram_writel(d, nv_ramin_address(d, addr - NV4_PRAMIN_BASE), value);
+}
+
+const nv_register_block_t nv_ramin_registers = { NV4_PRAMIN_BASE, NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE - 1, NULL,
+                                                 nv4_ramin_write };
