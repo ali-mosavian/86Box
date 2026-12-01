@@ -200,12 +200,8 @@ typedef struct {
 
 /* vid_nv_device.c */
 int             nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
-int             nv10_ctx_bind(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
-int             nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
 int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-void            nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
-int             nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
-int             nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+uint32_t        nv_pixel_rgb565_to_rgb888(uint16_t color);
 int             nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                                 unsigned alignment_mask, uint32_t instance);
 int             nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
@@ -339,5 +335,12 @@ uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
 void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
 void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
+
+/* vid_nv_ctx.c */
+int  nv10_ctx_bind(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
+int  nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+void nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
+int  nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+int  nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 #endif
