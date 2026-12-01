@@ -4059,6 +4059,122 @@ test_color_op_and_texel_offset(void)
     }
 }
 
+/* The pixels of a wide line as Celsius draws it, from the rule's words, into covered[y][x]. */
+static void
+ref_wide_line(const gfx3d_state_t *st, const gfx3d_vertex_t *a, const gfx3d_vertex_t *b, double w, double c,
+              uint8_t covered[HEIGHT][WIDTH])
+{
+    const double dx  = (double) b->x - a->x;
+    const double dy  = (double) b->y - a->y;
+    const int    xm  = fabs(dx) >= fabs(dy);
+    const double run = xm ? dx : dy;
+    const double ms  = xm ? a->x : a->y;
+    const double me  = xm ? b->x : b->y;
+    const double ns  = xm ? a->y : a->x;
+    const double nr  = xm ? dy : dx;
+    const int    lo  = xm ? st->clip_left : st->clip_top;
+    const int    hi  = xm ? st->clip_right : st->clip_bottom;
+    const int    nlo = xm ? st->clip_top : st->clip_left;
+    const int    nhi = xm ? st->clip_bottom : st->clip_right;
+    double       first;
+    double       last;
+
+    memset(covered, 0, HEIGHT * WIDTH);
+    if (run == 0.0)
+        return;
+    first = (run > 0) ? ceil(fmin(ms, me) - c) : (floor(fmin(ms, me) - c) + 1);
+    last  = (run > 0) ? ceil(fmax(ms, me) - c) : (floor(fmax(ms, me) - c) + 1);
+    first = fmin(fmax(first, lo), hi);
+    last  = fmin(fmax(last, lo), hi);
+    for (int p = (int) first; p < (int) last; p++) {
+        const double t  = ((double) p + c - ms) / run;
+        const double m  = ns + t * nr - c;
+        const int    q0 = (int) fmin(fmax(floor(m - w * 0.5) + 1, nlo), nhi);
+        const int    q1 = (int) fmin(fmax(floor(m + w * 0.5) + 1, nlo), nhi);
+
+        for (int q = q0; q < q1; q++) {
+            const int x = xm ? p : q;
+            const int y = xm ? q : p;
+
+            if ((x >= 0) && (x < WIDTH) && (y >= 0) && (y < HEIGHT))
+                covered[y][x] = 1;
+        }
+    }
+}
+
+/* Wide lines cover what the rule says, flat-shaded, at random ends, widths and pixel centres, clipped; through a
+   renderer of one and of four threads among triangles, as in memory. */
+static void
+test_wide_line(void)
+{
+    static uint8_t covered[HEIGHT][WIDTH];
+    static uint8_t drawn[sizeof(vram)];
+    uint32_t       seed = 12345;
+    gfx3d_state_t  st;
+
+    state_rgb565(&st);
+    st.gouraud = 0;
+    for (int n = 0; n < 2000; n++) {
+        gfx3d_vertex_t a;
+        gfx3d_vertex_t b;
+        float          w;
+        float          c;
+        unsigned int   pixels;
+        unsigned int   count = 0;
+        int            ok    = 1;
+
+        seed           = seed * 1103515245u + 12345u;
+        a              = vertex((float) ((seed >> 8) % 160) / 4.0f - 4.0f, (float) ((seed >> 16) % 160) / 4.0f - 4.0f, 0, 0xffffffff);
+        seed           = seed * 1103515245u + 12345u;
+        b              = vertex((n % 7) ? ((float) ((seed >> 8) % 160) / 4.0f - 4.0f) : a.x, (float) ((seed >> 16) % 160) / 4.0f - 4.0f, 0, 0xffffffff);
+        w              = (float) (1 + (seed >> 4) % 12) / ((n % 3) ? 1.0f : 2.0f);
+        c              = (n % 2) ? 0.5f : 0.0f;
+        st.clip_left   = (n % 5) ? 0 : 3;
+        st.clip_top    = (n % 5) ? 0 : 2;
+        st.clip_right  = (n % 5) ? WIDTH : 27;
+        st.clip_bottom = (n % 5) ? HEIGHT : 29;
+        ref_wide_line(&st, &a, &b, w, c, covered);
+        memset(vram, 0, PITCH * HEIGHT);
+        pixels = gfx3d_draw_wide_line(&mem, &st, &a, &b, w, c);
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++) {
+                count += covered[y][x];
+                ok = ok && ((pixel(x, y) == 0xffff) == covered[y][x]);
+            }
+        if (!ok || (pixels != count)) {
+            fprintf(stderr, "wide line %d: (%g, %g) to (%g, %g) width %g not as the rule\n", n, a.x, a.y, b.x, b.y, w);
+            failures++;
+        }
+    }
+
+    /* through renderers, after triangles a batch holds */
+    {
+        const gfx3d_vertex_t t[3] = { vertex(1, 1, 0, 0xff00ff00), vertex(30, 4, 0, 0xffff0000), vertex(6, 29, 0, 0xff0000ff) };
+        const gfx3d_vertex_t a    = vertex(2.5f, 3.0f, 0, 0xff102030);
+        const gfx3d_vertex_t b    = vertex(28.0f, 20.25f, 0, 0xff102030);
+
+        state_rgb565(&st);
+        memset(vram, 0, PITCH * HEIGHT);
+        gfx3d_draw_triangle(&mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        gfx3d_draw_wide_line(&mem, &st, &a, &b, 3.0f, 0.5f);
+        memcpy(drawn, vram, sizeof(vram));
+        for (int threads = 1; threads <= 4; threads += 3) {
+            gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+            CHECK(renderer != NULL);
+            if (!renderer)
+                return;
+            gfx3d_renderer_set_threads(renderer, threads);
+            memset(vram, 0, PITCH * HEIGHT);
+            gfx3d_draw(renderer, &st, &t[0], &t[1], &t[2], 0.5f);
+            gfx3d_wide_line(renderer, &st, &a, &b, 3.0f, 0.5f);
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, drawn, sizeof(vram)));
+            gfx3d_renderer_close(renderer);
+        }
+    }
+}
+
 /* A point is the square of its size about it, as two triangles of its attributes: on one thread and on four, of
    sizes whole and not, at pixel centres of 0 and 0.5, what it covers counted. */
 static void
@@ -4386,6 +4502,7 @@ main(void)
     test_compose_overlay();
     test_point();
     test_color_op_and_texel_offset();
+    test_wide_line();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();

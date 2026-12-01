@@ -1131,6 +1131,88 @@ line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_verte
     }
 }
 
+/* A pixel coordinate held to lo to hi; NaN is lo. */
+static int
+held_pixel(double p, int lo, int hi)
+{
+    return (p >= (double) hi) ? hi : ((p > (double) lo) ? (int) p : lo);
+}
+
+/* Shades pixels x0 <= x < x1 of row y through the clip rectangles. */
+static void
+shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *at,
+              const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    gfx3d_clip_run_t   runs[2 * GFX3D_MAX_CLIP_RECTS];
+    const unsigned int n = st->clip_rects ? gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs) : 1;
+
+    if (!st->clip_rects) {
+        runs[0].x0 = x0;
+        runs[0].x1 = x1;
+    }
+    for (unsigned int k = 0; k < n; k++)
+        gfx3d_shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
+}
+
+unsigned int
+gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
+                     const gfx3d_vertex_t *v1, float width, float pixel_center)
+{
+    const double       dx    = (double) v1->x - v0->x;
+    const double       dy    = (double) v1->y - v0->y;
+    const int          xm    = fabs(dx) >= fabs(dy);
+    const double       run   = xm ? dx : dy;
+    const double       ms    = xm ? v0->x : v0->y;
+    const double       me    = xm ? v1->x : v1->y;
+    const double       ns    = xm ? v0->y : v0->x;
+    const double       nrun  = xm ? dy : dx;
+    const int          lo    = xm ? st->clip_left : st->clip_top;
+    const int          hi    = xm ? st->clip_right : st->clip_bottom;
+    const int          nlo   = xm ? st->clip_top : st->clip_left;
+    const int          nhi   = xm ? st->clip_bottom : st->clip_right;
+    const double       c     = pixel_center;
+    const gfx3d_attr_t start = prepare(st, &v0->attr);
+    gfx3d_attr_t       delta = prepare(st, &v1->attr);
+    gfx3d_attr_t       along;
+    gfx3d_attr_t       across;
+    unsigned int       covered = 0;
+    int                first;
+    int                last;
+
+    if (!isfinite(run) || (run == 0.0) || (lo >= hi) || (nlo >= nhi) || !isfinite(ms) || !isfinite(me))
+        return 0;
+    /* the end the line starts at taken, the other not, whichever way it runs */
+    first = held_pixel((run > 0.0) ? ceil(fmin(ms, me) - c) : (floor(fmin(ms, me) - c) + 1.0), lo, hi);
+    last  = held_pixel((run > 0.0) ? ceil(fmax(ms, me) - c) : (floor(fmax(ms, me) - c) + 1.0), lo, hi);
+    memset(&across, 0, sizeof(across));
+#define WIDE_DELTA(f) delta.f = delta.f - start.f;
+    GFX3D_ATTR_FIELDS(WIDE_DELTA)
+#undef WIDE_DELTA
+#define WIDE_ALONG(f) along.f = delta.f * (float) (1.0 / run);
+    GFX3D_ATTR_FIELDS(WIDE_ALONG)
+#undef WIDE_ALONG
+    for (int p = first; p < last; p++) {
+        const double t  = ((double) p + c - ms) / run;
+        const double m  = ns + t * nrun - c;
+        const int    q0 = held_pixel(floor(m - width * 0.5) + 1.0, nlo, nhi);
+        const int    q1 = held_pixel(floor(m + width * 0.5) + 1.0, nlo, nhi);
+        gfx3d_attr_t at;
+
+        if (q0 >= q1)
+            continue;
+#define WIDE_AT(f) at.f = start.f + delta.f * (float) t;
+        GFX3D_ATTR_FIELDS(WIDE_AT)
+#undef WIDE_AT
+        covered += (unsigned int) (q1 - q0);
+        if (!xm)
+            shade_clipped(mem, st, p, q0, q1, &at, &across, &along);
+        else
+            for (int q = q0; q < q1; q++)
+                shade_clipped(mem, st, q, p, p + 1, &at, &along, &across);
+    }
+    return covered;
+}
+
 unsigned int
 gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 int last_pixel, float pixel_center)

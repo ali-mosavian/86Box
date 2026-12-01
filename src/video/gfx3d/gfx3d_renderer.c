@@ -302,6 +302,28 @@ gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     return covered;
 }
 
+gfx3d_coverage_t
+gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                const gfx3d_vertex_t *v1, float width, float pixel_center)
+{
+    const float      half = (width > 0.0f) ? (width * 0.5f) : 0.0f;
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
+    gfx3d_coverage_t covered = { 0, 0 };
+    unsigned int     pixels;
+
+    /* in memory, as a draw the backend refused: the box about its ends, half its width out */
+    nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, v1->x) - half, -1, state->clip_left),
+                             bound(fminf(v0->y, v1->y) - half, -1, state->clip_top),
+                             bound(fmaxf(v0->x, v1->x) + half, 1, state->clip_right),
+                             bound(fmaxf(v0->y, v1->y) + half, 1, state->clip_bottom), writes);
+    pixels  = gfx3d_draw_wide_line(&renderer->mem, state, v0, v1, width, pixel_center);
+    after_memory(renderer, writes, nwrites);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
 void
 gfx3d_synchronize(gfx3d_renderer_t *renderer)
 {
