@@ -310,12 +310,25 @@ ref_pattern(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
     }
 }
 
+/* The texel of an axis at distance i before it is held to 0 to its limit, and after. */
 static int
-ref_texel(const gfx3d_step_t *s, int origin, int64_t i)
+ref_placed(const gfx3d_step_t *s, int origin, int64_t i)
 {
     const uint32_t acc = (uint32_t) (((uint64_t) s->phase + (uint64_t) i * s->step) & 0xffffffffu);
 
     return (int) (uint32_t) ((int64_t) origin + acc / s->denominator);
+}
+
+static int
+ref_held(const gfx3d_step_t *s, int t)
+{
+    return !s->clamp ? t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : t));
+}
+
+static int
+ref_texel(const gfx3d_step_t *s, int origin, int64_t i)
+{
+    return ref_held(s, ref_placed(s, origin, i));
 }
 
 static uint32_t
@@ -654,8 +667,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     out->k = ref_load(1, m, view, src->surface.wrap, a, bytes);
     c      = ref_value(op, u, v, m, view);
     if (src->filter == GFX3D_FILTER_LINEAR) {
-        const int      u1 = ref_next(&src->x, u);
-        const int      v1 = ref_next(&src->y, v);
+        const int      u1 = ref_held(&src->x, ref_next(&src->x, ref_placed(&src->x, r->src_x, i)));
+        const int      v1 = ref_held(&src->y, ref_next(&src->y, ref_placed(&src->y, r->src_y, j)));
         const uint32_t wx = ref_weight(&src->x, i);
 
         c = ref_lerp(ref_lerp(c, ref_value(op, u1, v, m, view), wx, src->round),
@@ -1231,6 +1244,10 @@ random_step(gfx3d_step_t *s)
         s->phase       = next() % (4 * s->denominator);
     }
     s->limit = (next() % 3) ? INT32_MAX : range(-4, CANVAS_W + 4);
+    /* held to 0 to a limit at times */
+    s->clamp = !(next() % 4);
+    if (s->clamp)
+        s->limit = range(0, CANVAS_W + 4);
 }
 
 /* A surface source of the format at random steps, nearest or linear, rounding or not, in rows or tiles. */
@@ -2438,6 +2455,7 @@ test_stretch_path(void)
         place(&op.source.surface, format, 0);
         op.source.x.denominator = 65536;
         op.source.x.step        = (next() % 2) ? 32768 : (next() % (3u << 16));
+        op.source.x.clamp       = 0;
         op.source.convert       = kinds[kind].convert;
         op.source.filter        = ((kinds[kind].linear == 1) || ((kinds[kind].linear == 2) && (next() % 2))) ? GFX3D_FILTER_LINEAR
                                                                                                              : GFX3D_FILTER_NEAREST;
@@ -2458,12 +2476,14 @@ test_stretch_path(void)
         random_clip_rects(&op);
         compare_path("stretch path", &op, "stretch");
 
-        /* a step away: x steps not 16.16 or a rounding filter, source tiles, a blend, a key, RGB 565 bytes
+        /* a step away: x steps not 16.16, held or a rounding filter, source tiles, a blend, a key, RGB 565 bytes
            filtered */
         switch (i % 5) {
             case 0:
-                if (i % 2)
+                if (i % 4 == 1)
                     op.source.x.denominator = 65535;
+                else if (i % 4 == 3)
+                    op.source.x.clamp = 1;
                 else {
                     op.source.filter = GFX3D_FILTER_LINEAR;
                     op.source.round  = 1;
