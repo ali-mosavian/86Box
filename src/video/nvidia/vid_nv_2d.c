@@ -41,17 +41,6 @@ nv_2d_pattern_bit(const nv_2d_pattern_t *pattern, unsigned bit, unsigned bytes)
     return pattern->color[(pattern->bitmap[bit >> 5] >> (bit & 31)) & 1];
 }
 
-static uint32_t
-nv_2d_pattern(const nv_2d_pattern_t *pattern, unsigned x, unsigned y, unsigned bytes)
-{
-    unsigned bit = ((y & 7) << 3) | (x & 7);
-    if ((pattern->config & 3) == 1)
-        bit = x & 63;
-    else if ((pattern->config & 3) == 2)
-        bit = y & 63;
-    return nv_2d_pattern_bit(pattern, bit, bytes);
-}
-
 /* The gfx3d format of 2D pixels of `bytes`, which ROPs, keys and copies take as raw bits. */
 static gfx3d_format_t
 nv_2d_format(unsigned bytes)
@@ -106,108 +95,6 @@ nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, c
         nv_2d_gfx3d_pattern(pattern, surface->bytes, &op->pattern);
     for (unsigned i = 0; i < 4; i++)
         op->outcome[i].rop = rop;
-}
-
-static uint32_t
-nv4_rop2(unsigned rop, uint32_t source, uint32_t destination)
-{
-    return ((rop & 1) ? ~source & ~destination : 0) |
-           ((rop & 2) ? ~source &  destination : 0) |
-           ((rop & 4) ?  source & ~destination : 0) |
-           ((rop & 8) ?  source &  destination : 0);
-}
-
-static uint32_t
-nv_2d_rop(const nv_2d_pattern_t *pattern, int x, int y, unsigned bytes, uint32_t source, uint32_t destination,
-          unsigned rop)
-{
-    uint32_t value = nv4_rop2(rop, source, destination);
-    if ((rop >> 4) != (rop & 0xf)) {
-        const uint32_t bits = nv_2d_pattern(pattern, x, y, bytes);
-        value ^= (value ^ nv4_rop2(rop >> 4, source, destination)) & bits;
-    }
-    return value;
-}
-
-/* The VRAM address of pixel (x, y) of a linear surface, if the surface holds it. */
-static int
-nv_2d_address(const nv_t *d, const nv_2d_surface_t *surface, int x, int y, uint32_t *address)
-{
-    const unsigned bytes = surface->bytes;
-    const unsigned pitch = surface->pitch;
-    if (x < 0 || y < 0 || x >= (int) (pitch / bytes))
-        return 0;
-    const uint64_t offset = surface->offset + (uint64_t) y * pitch + x * bytes;
-    const uint64_t base = surface->base + offset;
-    if (offset + bytes - 1 > surface->limit || base + bytes - 1 > d->svga.vram_mask)
-        return 0;
-    *address = base;
-    return 1;
-}
-
-static uint32_t
-nv_2d_read(nv_t *d, uint32_t address, unsigned bytes)
-{
-    uint32_t value = 0;
-    for (unsigned lane = 0; lane < bytes; lane++)
-        value |= (uint32_t) nv_pfb_graph_readb(d, address + lane) << (lane * 8);
-    return value;
-}
-
-static void
-nv_2d_write(nv_t *d, uint32_t address, unsigned bytes, uint32_t value)
-{
-    for (unsigned lane = 0; lane < bytes; lane++)
-        nv_pfb_graph_writeb(d, address + lane, value >> (lane * 8));
-}
-
-static int
-nv_2d_keyed(const nv_2d_key_t *key, uint32_t color)
-{
-    return key->enabled && !((color ^ key->color) & key->mask);
-}
-
-static uint32_t
-nv10_graph_premultiplied_pixel(uint32_t source, uint32_t factor, uint32_t destination, int blend)
-{
-    const unsigned alpha = ((source >> 24) * (factor >> 24) + 127) / 255;
-    uint32_t result = 0;
-    for (unsigned lane = 0; lane < 32; lane += 8) {
-        unsigned value = (((source >> lane) & 255) * ((factor >> lane) & 255) + 127) / 255;
-        if (blend)
-            value += (((destination >> lane) & 255) * (255 - alpha) + 127) / 255;
-        result |= (uint32_t) MIN(value, 255u) << lane;
-    }
-    return result;
-}
-
-/* Writes A8R8G8B8 `color`, or a raw Y8 or Y32 value, to pixel (x, y) of an image. */
-static void
-nv_2d_write_image(nv_t *d, const nv_2d_image_t *image, int x, int y, uint32_t color)
-{
-    if (image->clipped && (x < image->clip.left || y < image->clip.top ||
-                           image->clip.right <= x || image->clip.bottom <= y))
-        return;
-    const nv_2d_combine_t *combine = &image->combine;
-    const unsigned bytes = image->surface.bytes;
-    uint32_t address;
-    if (!nv_2d_address(d, &image->surface, x, y, &address))
-        return;
-    const uint32_t rgb = bytes == 2 ? nv_2d_rgb888_to_rgb565(color) : color;
-    if (nv_2d_keyed(&image->key, rgb))
-        return;
-    uint32_t result = rgb;
-    if (combine->mode != NV_2D_ROP) {
-        const unsigned blend = combine->mode == NV_2D_BLEND;
-        const uint32_t dest = blend ? nv_2d_read(d, address, bytes) : 0;
-        const uint32_t old = bytes == 2 ? nv_2d_rgb565_to_rgb888(dest) | 0xff000000u : dest;
-        result = nv10_graph_premultiplied_pixel(color, combine->beta4, old, blend);
-        if (bytes == 2)
-            result = nv_2d_rgb888_to_rgb565(result);
-    } else if (combine->rop != 0xcc) {
-        result = nv_2d_rop(combine->pattern, x, y, bytes, rgb, nv_2d_read(d, address, bytes), combine->rop);
-    }
-    nv_2d_write(d, address, bytes, result);
 }
 
 /* Whether an object cannot fill; a surface without bytes per pixel cannot either. */
@@ -727,32 +614,10 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
     }
 }
 
-static uint32_t
-nv4_scaled_pixel(const uint8_t *pixel, unsigned format)
-{
-    const uint32_t low = pixel[0] | (uint32_t) pixel[1] << 8;
-    if (format == 0xa)
-        return nv_2d_rgb565_to_rgb888(low) | 0xff000000u;
-    const uint32_t alpha = format == 0xe ? 255 : pixel[3];
-    return low | (uint32_t) pixel[2] << 16 | alpha << 24;
-}
-
 static unsigned
 nv4_scaled_sample(int64_t position, unsigned size)
 {
     return MIN(MAX(position, 0) >> 20, (int64_t) size - 1);
-}
-
-static uint32_t
-nv4_scaled_lerp(uint32_t first, uint32_t second, unsigned fraction)
-{
-    uint32_t value = 0;
-    for (unsigned lane = 0; lane < 32; lane += 8) {
-        const unsigned a = (first >> lane) & 255;
-        const unsigned b = (second >> lane) & 255;
-        value |= ((a * (256 - fraction) + b * fraction + 128) >> 8) << lane;
-    }
-    return value;
 }
 
 int
@@ -792,37 +657,36 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
             return 0;
         }
     }
-    for (int y = rect->top; y < rect->bottom; y++) {
-        const int64_t v = scaled->v + (int64_t) (y - rect->top) * scaled->dv;
-        const unsigned sy = nv4_scaled_sample(v, scaled->height);
-        const uint8_t *row = pixels + (sy - src_y) * row_bytes;
-        for (int x = rect->left; x < rect->right; x++) {
-            const int64_t u = scaled->u + (int64_t) (x - rect->left) * scaled->du;
-            const unsigned sx = nv4_scaled_sample(u, scaled->width);
-            const uint8_t *pixel = row + (sx - src_x) * bytes;
-            uint32_t color = 0;
-            if (surface->swizzled) {
-                const uint32_t address = surface->base + surface->offset
-                    + gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, surface->log_width, surface->log_height) * bytes;
-                for (unsigned lane = 0; lane < bytes; lane++)
-                    color |= (uint32_t) pixel[lane] << (lane * 8);
-                nv_2d_write(d, address, bytes, color);
-            } else {
-                color = nv4_scaled_pixel(pixel, format);
-                if (filter) {
-                    const unsigned nx = nv4_scaled_sample(u + 0x100000, scaled->width);
-                    const unsigned ny = nv4_scaled_sample(v + 0x100000, scaled->height);
-                    const uint8_t *next = pixels + (ny - src_y) * row_bytes;
-                    const unsigned fx = (u >> 12) & 255;
-                    const unsigned fy = (v >> 12) & 255;
-                    const uint32_t a = nv4_scaled_lerp(color, nv4_scaled_pixel(row + (nx - src_x) * bytes, format), fx);
-                    const uint32_t b = nv4_scaled_lerp(nv4_scaled_pixel(next + (sx - src_x) * bytes, format),
-                                                       nv4_scaled_pixel(next + (nx - src_x) * bytes, format), fx);
-                    color = nv4_scaled_lerp(a, b, fy);
-                }
-                nv_2d_write_image(d, &scaled->image, x, y, color);
-            }
-        }
+
+    // The rows read, as a source of their own: a swizzled destination takes them one to one, as they are; a linear
+    // one samples them at the steps, held to the texels read, with NV's rounded bilinear filter.
+    const gfx3d_memory_t texels = { pixels, (uint32_t) image_bytes };
+    gfx3d_blit_rect_t pixels_drawn = { rect->left, rect->top, rect->right, rect->bottom, 0, 0 };
+    gfx3d_blit_t op;
+    if (surface->swizzled) {
+        nv_2d_blit_onto(&op, surface, 0xcc, NULL);
+        op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format = op.dst.format;
+        op.source.surface.buffer.memory = &texels;
+        op.source.surface.buffer.pitch = row_bytes;
+        op.rects = &pixels_drawn;
+        op.rect_count = 1;
+        nv_gfx3d_blit(d, &op);
+    } else if (nv_2d_image_blit(d, &scaled->image, &texels, &op)) {
+        op.source.surface.format = format == 0xa ? GFX3D_FMT_RGB565 : format == 0xe ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = row_bytes;
+        op.source.convert = GFX3D_CONVERT_CHANNELS;
+        op.source.filter = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+        op.source.round = 1;
+        op.source.x = (gfx3d_step_t) { (uint32_t) (scaled->u & 0xfffff), (uint32_t) scaled->du, 0x100000,
+                                       (int32_t) (src_right - src_x), 1 };
+        op.source.y = (gfx3d_step_t) { (uint32_t) (scaled->v & 0xfffff), (uint32_t) scaled->dv, 0x100000,
+                                       (int32_t) (src_bottom - src_y), 1 };
+        pixels_drawn.src_x = (int) ((scaled->u >> 20) - src_x);
+        pixels_drawn.src_y = (int) ((scaled->v >> 20) - src_y);
+        op.rects = &pixels_drawn;
+        op.rect_count = 1;
+        nv_gfx3d_blit(d, &op);
     }
     free(pixels);
     return 1;
