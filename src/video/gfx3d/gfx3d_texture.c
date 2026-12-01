@@ -392,11 +392,11 @@ texel_fraction(float c, int u, float one)
     return ((d > 0.0f) && (d < 1.0f)) ? (uint32_t) (d * one) : 0;
 }
 
-/* s in texels of a level, on an axis of log2_size. */
+/* s in texels of a level, on an axis of log2_size, moved on by the texture's texel offset. */
 static float
-level_texels(float s, unsigned int log2_size, unsigned int level)
+level_texels(const gfx3d_texture_t *tex, float s, unsigned int log2_size, unsigned int level)
 {
-    return s * (float) (1u << gfx3d_level_log2(log2_size, level));
+    return s * (float) (1u << gfx3d_level_log2(log2_size, level)) + tex->texel_offset;
 }
 
 /* Whether the keys match the texel the nearest filter reads at (s, t) in a level, the border colour included. */
@@ -406,8 +406,8 @@ nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
     uint32_t value;
     int      border;
 
-    read_wrapped(mem, tex, level, texel_floor(level_texels(s, tex->log2_width, level)),
-                 texel_floor(level_texels(t, tex->log2_height, level)), &value, &border);
+    read_wrapped(mem, tex, level, texel_floor(level_texels(tex, s, tex->log2_width, level)),
+                 texel_floor(level_texels(tex, t, tex->log2_height, level)), &value, &border);
     return texel_keyed(tex, value);
 }
 
@@ -415,8 +415,8 @@ static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(s, tex->log2_width, level);
-    const float fv = level_texels(t, tex->log2_height, level);
+    const float fu = level_texels(tex, s, tex->log2_width, level);
+    const float fv = level_texels(tex, t, tex->log2_height, level);
     float       uu;
     float       vv;
     int         u0;

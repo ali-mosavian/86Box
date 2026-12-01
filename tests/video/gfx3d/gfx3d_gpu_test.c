@@ -1248,6 +1248,14 @@ main(int argc, char **argv)
         st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
         check(gpu, "blend", &st, NULL, 2);
 
+        /* NV3's colour operation and texel offset, which the backend draws in memory */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+        st.color_op                = GFX3D_COLOR_INVERT;
+        st.texture[0].texel_offset = 0.5f;
+        check(gpu, "colour operation and texel offset", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         tile(&st.color_buffer, gfx3d_bytes_per_pixel(format));

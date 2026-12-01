@@ -3986,6 +3986,79 @@ test_atlas_packs_and_merges(void)
     gfx3d_atlas_close(&atlas);
 }
 
+/* The colour operation after the alpha test, before fog: inverted, its alpha inverted, or made opaque, the alpha
+   test seeing the alpha before it; and a texel offset, in texels of the level, moving the nearest texel on. Drawn
+   by the interpreter and by a renderer of each JIT mode, the same. */
+static void
+test_color_op_and_texel_offset(void)
+{
+    static const uint32_t ops_expected[4] = { 0x80336699, 0x7fcc9966, 0x7f336699, 0xff336699 };
+    static uint8_t        drawn[sizeof(vram)];
+    gfx3d_state_t         st;
+    gfx3d_vertex_t        v[3];
+    uint32_t              out;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.clip_right         = 8;
+    st.clip_bottom        = 8;
+    st.alpha_test         = 1;
+    st.alpha_func         = GFX3D_CMP_GREATER_EQUAL;
+    st.alpha_ref          = 0x80;
+    v[0]                  = vertex(0, 0, 0, 0x80336699);
+    v[1]                  = vertex(8, 0, 0, 0x80336699);
+    v[2]                  = vertex(0, 8, 0, 0x80336699);
+    st.gouraud            = 0;
+    for (int op = GFX3D_COLOR_AS_IS; op <= GFX3D_COLOR_OPAQUE; op++) {
+        st.color_op = (gfx3d_color_op_t) op;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        out = gfx3d_load_le(vram + 4, 4);
+        CHECK(out == ops_expected[op]);
+    }
+    /* the alpha test sees 80h before the inversion makes it 7Fh */
+    st.alpha_ref = 0x81;
+    st.color_op  = GFX3D_COLOR_INVERT;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + 4, 4) == 0);
+
+    /* a 4x4 texture of distinct texels, at a half-texel offset: the pixel at s = t = 1/8 reads texel (1, 1) */
+    state_rgb565(&st);
+    st.textures = 1;
+    small_texture(&st.texture[0], PITCH * HEIGHT + 64);
+    st.texture_function = GFX3D_TEX_REPLACE;
+    for (int i = 0; i < 16; i++) {
+        vram[PITCH * HEIGHT + 64 + i * 2]     = (uint8_t) (i * 17);
+        vram[PITCH * HEIGHT + 64 + i * 2 + 1] = (uint8_t) i;
+    }
+    for (int k = 0; k < 3; k++) {
+        v[k]               = vertex((k == 1) ? 8 : 0, (k == 2) ? 8 : 0, 0, 0xffffffff);
+        v[k].attr.tex[0].s = (k == 1) ? 1.0f : 0.0f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.0f : 0.0f;
+    }
+    st.texture[0].texel_offset = 0.5f;
+    memset(vram, 0, PITCH * HEIGHT);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.0f);
+    CHECK(pixel(1, 1) == ((5 << 8) | 85)); /* s = t = 1/8: texel 0.5 and half a texel on, (1, 1) */
+    CHECK(pixel(0, 0) == 0);               /* s = t = 0: texel 0.5, still (0, 0) */
+    memcpy(drawn, vram, sizeof(vram));
+    for (int jit = GFX3D_JIT_OFF; jit <= GFX3D_JIT_VERIFY; jit++) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+        CHECK(renderer != NULL);
+        if (!renderer)
+            return;
+        gfx3d_renderer_set_jit(renderer, (gfx3d_jit_mode_t) jit);
+        memset(vram, 0, PITCH * HEIGHT);
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.0f);
+        gfx3d_synchronize(renderer);
+        CHECK(!memcmp(vram, drawn, sizeof(vram)));
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* A point is the square of its size about it, as two triangles of its attributes: on one thread and on four, of
    sizes whole and not, at pixel centres of 0 and 0.5, what it covers counted. */
 static void
@@ -4312,6 +4385,7 @@ main(void)
     test_compose_cursor();
     test_compose_overlay();
     test_point();
+    test_color_op_and_texel_offset();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();
