@@ -198,6 +198,48 @@ typedef struct {
     uint32_t color_end, depth_end;
 } nv_triangle_bounds_t;
 
+/* PFB: the VRAM accesses drawing loops make per byte (vid_nv_pfb.c has the rest). */
+static inline uint32_t
+nv10_pfb_map_address(const nv10_tile_map_t *map, uint32_t addr)
+{
+    if (!map->active)
+        return addr;
+    return map->blocks[addr / NV10_TILE_BLOCK] | (addr & (NV10_TILE_BLOCK - 1));
+}
+
+static inline void
+nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value)
+{
+    d->svga.vram[addr] = value;
+    d->svga.changedvram[addr >> 12] = d->svga.monitor->mon_changeframecount;
+}
+
+static inline uint32_t
+nv_pfb_vram_readl(const nv_t *d, uint32_t addr)
+{
+    const uint8_t *bytes = &d->svga.vram[addr];
+    return bytes[0] | ((uint32_t) bytes[1] << 8) |
+           ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
+}
+
+static inline uint8_t
+nv_pfb_graph_readb(const nv_t *d, uint32_t address)
+{
+    return d->svga.vram[nv10_pfb_map_address(&d->graph_map, address)];
+}
+
+static inline void
+nv_pfb_graph_writeb(nv_t *d, uint32_t address, uint8_t value)
+{
+    nv_pfb_vram_writeb(d, nv10_pfb_map_address(&d->graph_map, address), value);
+}
+
+static inline uint32_t
+nv_pfb_aperture_address(const nv_t *d, uint32_t address)
+{
+    return nv10_pfb_map_address(&d->fb_map, address & d->svga.vram_mask);
+}
+
 /* vid_nv_device.c */
 void nv_device_update_mappings(nv_t *d);
 
@@ -225,15 +267,10 @@ uint32_t nv_ptimer_read(nv_t *d, uint32_t addr);
 void     nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_pfb.c */
-void     nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value);
 void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t nv_pfb_vram_readl(const nv_t *d, uint32_t addr);
 unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
-uint8_t  nv_pfb_graph_readb(const nv_t *d, uint32_t address);
-void     nv_pfb_graph_writeb(nv_t *d, uint32_t address, uint8_t value);
 uint32_t nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset);
 int      nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value);
-uint32_t nv_pfb_aperture_address(const nv_t *d, uint32_t address);
 void     nv10_pfb_update_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);

@@ -14,34 +14,11 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
-static uint32_t
-nv10_map_address(const nv10_tile_map_t *map, uint32_t addr)
-{
-    if (!map->active)
-        return addr;
-    return map->blocks[addr / NV10_TILE_BLOCK] | (addr & (NV10_TILE_BLOCK - 1));
-}
-
-void
-nv_pfb_vram_writeb(nv_t *d, uint32_t addr, uint8_t value)
-{
-    d->svga.vram[addr] = value;
-    d->svga.changedvram[addr >> 12] = d->svga.monitor->mon_changeframecount;
-}
-
 void
 nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value)
 {
     for (unsigned lane = 0; lane < 4; lane++)
         nv_pfb_vram_writeb(d, (addr + lane) & d->svga.vram_mask, value >> (lane * 8));
-}
-
-uint32_t
-nv_pfb_vram_readl(const nv_t *d, uint32_t addr)
-{
-    const uint8_t *bytes = &d->svga.vram[addr];
-    return bytes[0] | ((uint32_t) bytes[1] << 8) |
-           ((uint32_t) bytes[2] << 16) | ((uint32_t) bytes[3] << 24);
 }
 
 unsigned
@@ -50,20 +27,8 @@ nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length)
     if (!d->graph_map.active)
         return length;
     const unsigned contiguous = NV10_TILE_BLOCK - (*address & (NV10_TILE_BLOCK - 1));
-    *address = nv10_map_address(&d->graph_map, *address);
+    *address = nv10_pfb_map_address(&d->graph_map, *address);
     return MIN(length, contiguous);
-}
-
-uint8_t
-nv_pfb_graph_readb(const nv_t *d, uint32_t address)
-{
-    return d->svga.vram[nv10_map_address(&d->graph_map, address)];
-}
-
-void
-nv_pfb_graph_writeb(nv_t *d, uint32_t address, uint8_t value)
-{
-    nv_pfb_vram_writeb(d, nv10_map_address(&d->graph_map, address), value);
 }
 
 static uint32_t
@@ -150,12 +115,6 @@ nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *m
             map->blocks[addr / NV10_TILE_BLOCK] = (base + ((bank << bank_shift) | (bank_row << 8))) & vram_mask;
         }
     }
-}
-
-uint32_t
-nv_pfb_aperture_address(const nv_t *d, uint32_t address)
-{
-    return nv10_map_address(&d->fb_map, address & d->svga.vram_mask);
 }
 
 static void
