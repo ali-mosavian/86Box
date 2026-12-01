@@ -498,17 +498,25 @@ nv_2d_mono(nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned fr
     nv_gfx3d_blit(d, &op);
 }
 
-/* A blit of A8R8G8B8 colors, or raw Y8 or Y32 values, in `colors` onto an image's surface: through its clip, color
-   key and combine, at the pixels a 2D write reaches. Returns 0 when it reaches none. */
+/* A blit of an image's pixels in `pixels` onto its surface: through its clip, color key and combine, at the pixels a
+   2D write reaches. gfx3d converts them: Y8 and A8R8G8B8 bytes land as they are, except in R5G6B5, which takes the
+   channels of every pixel. Returns 0 when it reaches none. */
 static int
-nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t *colors, gfx3d_blit_t *op)
+nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t *pixels, gfx3d_blit_t *op)
 {
+    static const gfx3d_format_t formats[] = {
+        [NV_2D_PIXELS_Y8]       = GFX3D_FMT_Y8,
+        [NV_2D_PIXELS_R5G6B5]   = GFX3D_FMT_RGB565,
+        [NV_2D_PIXELS_X8R8G8B8] = GFX3D_FMT_XRGB8888,
+        [NV_2D_PIXELS_A8R8G8B8] = GFX3D_FMT_ARGB8888,
+    };
     const nv_2d_combine_t *combine = &image->combine;
+    const int raw = image->pixels == NV_2D_PIXELS_Y8 || image->pixels == NV_2D_PIXELS_A8R8G8B8;
     nv_2d_blit_onto(op, &image->surface, combine->mode == NV_2D_ROP ? combine->rop : 0xcc, combine->pattern);
     op->source.kind = GFX3D_BLIT_SRC_SURFACE;
-    op->source.surface.format = GFX3D_FMT_ARGB8888;
-    op->source.surface.buffer.memory = colors;
-    op->source.convert = image->surface.bytes == 2 ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+    op->source.surface.format = formats[image->pixels];
+    op->source.surface.buffer.memory = pixels;
+    op->source.convert = raw && image->surface.bytes != 2 ? GFX3D_CONVERT_BYTES : GFX3D_CONVERT_CHANNELS;
     if (image->key.enabled) {
         op->source_key.mode = GFX3D_KEY_EQUAL;
         op->source_key.key = image->key.color;
@@ -537,7 +545,7 @@ nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t
 }
 
 void
-nv_2d_upload(nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const uint32_t *colors, unsigned count)
+nv_2d_upload(nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const void *pixels, unsigned count)
 {
     const unsigned width = cursor->in_size & 0xffff;
     const unsigned height = cursor->in_size >> 16;
@@ -548,12 +556,13 @@ nv_2d_upload(nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const 
     cursor->row = end / width;
     cursor->column = end % width;
 
-    const gfx3d_memory_t pixels = { (uint8_t *) colors, (uint32_t) (end - first) * 4 };
+    const unsigned bytes = nv_2d_pixel_bytes(image->pixels);
+    const gfx3d_memory_t source = { (uint8_t *) pixels, (uint32_t) (end - first) * bytes };
     gfx3d_blit_t op;
     gfx3d_blit_rect_t rects[3];
-    if (!nv_2d_image_blit(d, image, &pixels, &op))
+    if (!nv_2d_image_blit(d, image, &source, &op))
         return;
-    op.source.surface.buffer.pitch = width * 4;
+    op.source.surface.buffer.pitch = width * bytes;
     op.rects = rects;
     op.rect_count = nv_2d_stream_rects(first, end, width, MIN(width, cursor->out_size & 0xffff),
                                        MIN(height, cursor->out_size >> 16), (int16_t) cursor->point,
@@ -569,8 +578,7 @@ nv_2d_pixel_at(int64_t position)
 }
 
 void
-nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, const uint32_t *colors,
-              unsigned count)
+nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, const void *pixels, unsigned count)
 {
     const unsigned width = cursor->in_size & 0xffff;
     const unsigned height = cursor->in_size >> 16;
@@ -579,8 +587,8 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
     // A row's last pixel ends the call: the colors after it are dropped.
     const unsigned column = cursor->column;
     const unsigned row = cursor->row;
-    const unsigned pixels = MIN(count, width - column);
-    cursor->column += pixels;
+    const unsigned drawn = MIN(count, width - column);
+    cursor->column += drawn;
     if (cursor->column == width) {
         cursor->column = 0;
         cursor->row++;
@@ -590,10 +598,10 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
     const int64_t origin_x = (int16_t) cursor->point * 0x10000ll + (int64_t) column * stretch->dx_du;
     const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll + (int64_t) row * stretch->dy_dv;
     const int64_t left = nv_2d_pixel_at(origin_x);
-    const int64_t right = nv_2d_pixel_at(origin_x + (int64_t) pixels * stretch->dx_du);
+    const int64_t right = nv_2d_pixel_at(origin_x + (int64_t) drawn * stretch->dx_du);
     const int64_t top = nv_2d_pixel_at(origin_y);
     const int64_t bottom = nv_2d_pixel_at(origin_y + stretch->dy_dv);
-    const gfx3d_memory_t texels = { (uint8_t *) colors, pixels * 4 };
+    const gfx3d_memory_t texels = { (uint8_t *) pixels, drawn * nv_2d_pixel_bytes(stretch->image.pixels) };
     gfx3d_blit_t op;
     if (left >= right || top >= bottom || !nv_2d_image_blit(d, &stretch->image, &texels, &op))
         return;

@@ -341,6 +341,7 @@ image_at(const int64_t *p, uint64_t *state, nv_2d_pattern_t *pattern, nv_2d_imag
     key_at(p + 12, &image->key);
     image->clipped = (int) p[15];
     image->clip    = rect_at(p + 16);
+    image->pixels  = NV_2D_PIXELS_A8R8G8B8; /* the vectors' colors, raw Y8 values in their low byte */
 }
 
 static nv_2d_cursor_t

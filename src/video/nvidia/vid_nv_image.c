@@ -16,9 +16,17 @@ nv_image_cursor(nv_t *d)
     return &d->graph.image.cursor;
 }
 
-/* Resolves the 8- or 4-bit palette indices of `data` into A8R8G8B8 colors. */
+/* The pixels of an image that arrive in `format`. */
+static unsigned
+nv_image_pixels(unsigned format)
+{
+    return format == 0xa ? NV_2D_PIXELS_R5G6B5 : format == 0xe ? NV_2D_PIXELS_X8R8G8B8 : NV_2D_PIXELS_A8R8G8B8;
+}
+
+/* Fetches the palette entries the 8- or 4-bit indices of `data` pick into `entries`, their bytes as the palette holds
+   them. Returns how many, 0 when a fetch fails. */
 static int
-nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t data, uint32_t *colors)
+nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t data, uint8_t *entries)
 {
     const nv_image_state_t *state = &d->graph.image;
     nv_dma_t dma;
@@ -28,77 +36,81 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
     const unsigned bits = state->index_format ? 4 : 8;
     const unsigned pixels = 32 / bits;
     const unsigned index_mask = (1u << bits) - 1;
-    const unsigned entry_bytes = format == 0xa ? 2 : 4;
+    const unsigned entry_bytes = nv_2d_pixel_bytes(nv_image_pixels(format));
     for (unsigned i = 0; i < pixels; i++) {
         // I4 consumes the high nibble of each little-endian byte first.
         const unsigned shift = bits == 4 ? (i * 4) ^ 4 : i * 8;
         const unsigned index = (data >> shift) & index_mask;
         const uint64_t offset = (uint64_t) state->palette_offset + index * entry_bytes;
-        uint8_t entry[4];
-        if (!nv_dma_read(d, &dma, offset, entry, entry_bytes))
+        if (!nv_dma_read(d, &dma, offset, entries + i * entry_bytes, entry_bytes))
             return 0;
-        uint32_t color = 0;
-        for (unsigned lane = 0; lane < entry_bytes; lane++)
-            color |= (uint32_t) entry[lane] << (lane * 8);
-        colors[i] = format == 0xa ? nv_2d_rgb565_to_rgb888(color) | 0xff000000u :
-                    format == 0xe ? color | 0xff000000u : color;
     }
     return pixels;
 }
 
-/* Draws the colors held of an image. */
+/* The bytes of `count` words, as a class receives them. */
+static void
+nv_image_word_bytes(const uint32_t *words, unsigned count, uint8_t *bytes)
+{
+    for (unsigned i = 0; i < count * 4; i++)
+        bytes[i] = words[i / 4] >> ((i % 4) * 8);
+}
+
+/* Draws the pixels held of an image. */
 static void
 nv_image_settle(nv_t *d)
 {
     nv_image_state_t *state = &d->graph.image;
     if (state->held) {
-        nv_2d_upload(d, &state->held_image, &state->cursor, state->colors, state->held);
+        nv_2d_upload(d, &state->held_image, &state->cursor, state->pixels, state->held);
         state->held = 0;
     }
 }
 
-/* Holds `count` colors of an image drawn into `image`, and draws them once they complete a row. */
+/* Holds `count` pixels of an image drawn into `image`, as they arrived, and draws them once they complete a row. */
 static void
-nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const uint32_t *colors, unsigned count)
+nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const uint8_t *pixels, unsigned count)
 {
     nv_image_state_t *state = &d->graph.image;
+    const unsigned bytes = nv_2d_pixel_bytes(image->pixels);
     if (!state->held) {
         state->held_image = *image;
         nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle);
     }
-    memcpy(state->colors + state->held, colors, count * sizeof(*colors));
+    memcpy(state->pixels + state->held * bytes, pixels, count * bytes);
     state->held += count;
     if (state->cursor.column + state->held >= (state->cursor.in_size & 0xffff) ||
-        state->held > NV_IMAGE_HELD_COLORS - 8)
+        state->held > NV_IMAGE_HELD_PIXELS - 8)
         nv_image_settle(d);
 }
 
-/* Draws the colors held of a stretched image. */
+/* Draws the pixels held of a stretched image. */
 static void
 nv_image_settle_stretched(nv_t *d)
 {
     nv_image_state_t *state = &d->graph.image;
     if (state->held) {
-        nv_2d_stretch(d, &state->held_stretch, &state->stretched.cursor, state->colors, state->held);
+        nv_2d_stretch(d, &state->held_stretch, &state->stretched.cursor, state->pixels, state->held);
         state->held = 0;
     }
 }
 
-/* Holds `count` colors of a stretched image, and draws them once they complete a row; the colors of a word past the
-   end of its row are dropped there. */
+/* Holds `count` pixels of a stretched image, as they arrived, and draws them once they complete a row; the pixels of
+   a word past the end of its row are dropped there. */
 static void
-nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *stretch, const uint32_t *colors,
+nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *stretch, const uint8_t *pixels,
                         unsigned count)
 {
     nv_image_state_t *state = &d->graph.image;
     const nv_2d_cursor_t *cursor = &state->stretched.cursor;
+    const unsigned bytes = nv_2d_pixel_bytes(stretch->image.pixels);
     if (!state->held) {
         state->held_stretch = *stretch;
         nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle_stretched);
     }
-    memcpy(state->colors + state->held, colors, count * sizeof(*colors));
+    memcpy(state->pixels + state->held * bytes, pixels, count * bytes);
     state->held += count;
-    if (cursor->column + state->held >= (cursor->in_size & 0xffff) || state->held > NV_IMAGE_HELD_COLORS - 2)
+    if (cursor->column + state->held >= (cursor->in_size & 0xffff) || state->held > NV_IMAGE_HELD_PIXELS - 2)
         nv_image_settle_stretched(d);
 }
 
@@ -154,37 +166,28 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         return 0;
 
     nv_2d_image_t image;
-    uint32_t colors[8];
-    unsigned count = 0;
+    uint8_t pixels[8 * 4];
     if (indexed) {
-        const int pixels = nv4_graph_upload_indexed(d, subchannel, format, data, colors);
-        if (!pixels) {
+        const int count = nv4_graph_upload_indexed(d, subchannel, format, data, pixels);
+        if (!count) {
             nv_pgraph_settle(d);
             return 0;
         }
         nv_ctx_image(d, context_a, &image);
-        nv_image_hold(d, subchannel, &image, colors, pixels);
+        image.pixels = nv_image_pixels(format);
+        nv_image_hold(d, subchannel, &image, pixels, count);
         return 1;
     }
-    const int paired = cls->rules & NV_CLASS_PAIRED;
+    const int paired = (cls->rules & NV_CLASS_PAIRED) != 0;
     if (paired && !(method & 4)) {
         state->low = data;
         return 1;
     }
     const uint32_t words[] = { state->low, data };
-    for (unsigned i = !paired; i < 2; i++) {
-        if (raw_y8) {
-            for (unsigned lane = 0; lane < 32; lane += 8)
-                colors[count++] = (words[i] >> lane) & 255;
-        } else if (format == 0xa) {
-            colors[count++] = nv_2d_rgb565_to_rgb888(words[i]) | 0xff000000u;
-            colors[count++] = nv_2d_rgb565_to_rgb888(words[i] >> 16) | 0xff000000u;
-        } else {
-            colors[count++] = format == 0xe ? words[i] | 0xff000000u : words[i];
-        }
-    }
     nv_ctx_image(d, context_a, &image);
-    nv_image_hold(d, subchannel, &image, colors, count);
+    image.pixels = raw_y8 ? NV_2D_PIXELS_Y8 : nv_image_pixels(format);
+    nv_image_word_bytes(words + !paired, 1 + paired, pixels);
+    nv_image_hold(d, subchannel, &image, pixels, (1 + paired) * 4 / nv_2d_pixel_bytes(image.pixels));
     return 1;
 }
 
@@ -241,12 +244,11 @@ nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, un
         .dx_du = image->dx_du,
         .dy_dv = image->dy_dv,
     };
-    const uint32_t colors[] = {
-        format == 0xa ? nv_2d_rgb565_to_rgb888(data) | 0xff000000u : format == 0xe ? data | 0xff000000u : data,
-        nv_2d_rgb565_to_rgb888(data >> 16) | 0xff000000u
-    };
+    uint8_t pixels[4];
     nv_ctx_image(d, context_a, &stretch.image);
-    nv_image_hold_stretched(d, subchannel, &stretch, colors, format == 0xa ? 2 : 1);
+    stretch.image.pixels = nv_image_pixels(format);
+    nv_image_word_bytes(&data, 1, pixels);
+    nv_image_hold_stretched(d, subchannel, &stretch, pixels, 4 / nv_2d_pixel_bytes(stretch.image.pixels));
     return 1;
 }
 

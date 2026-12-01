@@ -2,6 +2,12 @@
  * 86Box NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer over
  * VRAM, the guard of the CPU's access to it, and the only way into the 3D
  * renderers.
+ *
+ * System memory and AGP bytes move through the chip's DMA engine, the
+ * traced bus functions of vid_nv_dma.c, which fetch and store them as they
+ * are: no pixel conversion or ROP happens on their way. gfx3d moves them
+ * between that staging memory, host data in caller memory, and VRAM, and
+ * does all the conversion. No gfx3d memory is laid over guest RAM.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>

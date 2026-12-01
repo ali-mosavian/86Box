@@ -245,19 +245,19 @@ typedef struct {
 } nv_stretched_image_t;
 
 /* vid_nv_image.c: the image cursor, which the texture upload shares. The
-   colors of an image stream in a word or two at a time; the class holds them
-   until they complete a row. */
-#define NV_IMAGE_HELD_COLORS 2048
+   pixels of an image stream in a word or two at a time; the class holds them,
+   as they arrive, until they complete a row. */
+#define NV_IMAGE_HELD_PIXELS 2048
 
 typedef struct {
     nv_2d_cursor_t       cursor;
     uint32_t             low; /* the first word of a 64-bit pair */
     uint32_t             palette_offset, index_format;
     nv_stretched_image_t stretched;
-    nv_2d_image_t        held_image;   /* where the colors held of an image go */
+    nv_2d_image_t        held_image;   /* where the pixels held of an image go */
     nv_2d_stretch_t      held_stretch; /* or of a stretched one */
-    uint32_t             colors[NV_IMAGE_HELD_COLORS];
-    unsigned             held;
+    uint8_t              pixels[NV_IMAGE_HELD_PIXELS * 4];
+    unsigned             held; /* pixels */
 } nv_image_state_t;
 
 /* vid_nv_tfc.c: texels stream in 64-bit packets, which the class holds

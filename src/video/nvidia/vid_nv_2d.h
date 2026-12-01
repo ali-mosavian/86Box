@@ -93,6 +93,21 @@ typedef struct {
     nv_2d_rect_t           clip;
 } nv_2d_mono_t;
 
+/* How the pixels of an image arrive: bytes of Y8, or R5G6B5, X8R8G8B8 or
+   A8R8G8B8 pixels, as a class receives them or fetches them through DMA. */
+enum {
+    NV_2D_PIXELS_Y8,
+    NV_2D_PIXELS_R5G6B5,
+    NV_2D_PIXELS_X8R8G8B8,
+    NV_2D_PIXELS_A8R8G8B8
+};
+
+static inline unsigned
+nv_2d_pixel_bytes(unsigned pixels)
+{
+    return pixels == NV_2D_PIXELS_Y8 ? 1 : pixels == NV_2D_PIXELS_R5G6B5 ? 2 : 4;
+}
+
 /* Where image pixels land: a linear surface, through an optional clip,
    color key and combine. */
 typedef struct {
@@ -101,10 +116,13 @@ typedef struct {
     nv_2d_key_t     key;
     int             clipped;
     nv_2d_rect_t    clip;
+    unsigned        pixels; /* NV_2D_PIXELS_*: how its pixels arrive */
 } nv_2d_image_t;
 
 /* The pixel stream of an image: pixel (column, row) of an `in_size` image
-   lands at `point`, and only those inside `out_size` are drawn. */
+   lands at `point`, and only those inside `out_size` are drawn.
+   nv_2d_upload and nv_2d_stretch take `count` pixels as the image's
+   `pixels` says they arrive. */
 typedef struct {
     uint32_t point, out_size, in_size;
     unsigned column, row;
@@ -169,10 +187,10 @@ int      nv_2d_triangle(struct nv_t *d, const nv_2d_fill_t *fill, const int16_t 
                         const nv_2d_rect_t *bounds);
 int      nv_2d_blit(struct nv_t *d, const nv_2d_blit_t *blit);
 void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned from, unsigned to);
-void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor,
-                      const uint32_t *colors, unsigned count);
-void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor,
-                       const uint32_t *colors, unsigned count);
+void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const void *pixels,
+                      unsigned count);
+void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, const void *pixels,
+                       unsigned count);
 int      nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
 int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint64_t *packets,
                       unsigned count);
