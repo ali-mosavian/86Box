@@ -111,9 +111,9 @@ static const gfx3d_yuv_matrix_t banshee_yuv = {
     .shift  = 8
 };
 
-/* The RIVA 128's dither of a channel into 5 bits, as its 2D pipeline and its Z points dither one (nv3_pgraph.cpp's
-   dither10to5): whether a channel a fraction f of eighths of a step above its top 5 bits takes one more at (x, y),
-   green on patterns of its own. */
+/* The RIVA 128's dither of a 10-bit channel into 5 bits, as its 2D pipeline and its Z points dither one, transcribed:
+   whether a channel a fraction f of eighths of a step above its top 5 bits takes one more at (x, y), green on
+   patterns of its own. */
 static int
 riva_dither_bit(unsigned int f, int x, int y, int green)
 {
@@ -3682,8 +3682,8 @@ test_dither_into_15_bits(void)
     summary("dither into 15 bits");
 }
 
-/* A scaled image from planar 4:2:0 memory as the RIVA 128 scales one (nv3_pgraph_2d.cpp's scaledFromMemory): the
-   texel at 12.20 steps from -0.5, held to the image, its chroma at half, through BT.601 as the chip rounds it. */
+/* A scaled image from planar 4:2:0 memory as the RIVA 128 scales one: the texel at 12.20 steps from -0.5, held to
+   the image, its chroma at half, through BT.601 as the chip rounds it. */
 static void
 test_planar_yuv(void)
 {
@@ -3737,8 +3737,8 @@ test_planar_yuv(void)
     summary("planar yuv");
 }
 
-/* The RIVA 128's Z points (nv3_pgraph_d3d.cpp's zpoint), transcribed: its compare, write enables, dither of a 10-bit
-   channel into 5 bits and blend of 5-bit channels by a 4-bit factor. */
+/* The RIVA 128's Z points, transcribed: its compare, write enables, dither of a 10-bit channel into 5 bits and blend
+   of 5-bit channels by a 4-bit factor. */
 static int
 riva_compare(unsigned int func, uint32_t a, uint32_t b)
 {
