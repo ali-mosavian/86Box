@@ -348,6 +348,44 @@ rom_present(const char *fn)
     return 1;
 }
 
+#ifdef NV_TEST_DDC_MONITOR
+/* The real I2C bus, GPIO lines and EDID monitor are linked in; what they need of 86Box: */
+
+int  monitor_edid;
+char monitor_edid_path[1024];
+
+void
+pclog_ex(const char *fmt, va_list ap)
+{
+    (void) fmt;
+    (void) ap;
+}
+
+char *
+plat_get_string(int id)
+{
+    (void) id;
+    return "";
+}
+
+size_t
+ddc_load_edid(char *path, uint8_t *buf, size_t size)
+{
+    (void) path;
+    (void) buf;
+    (void) size;
+    return 0;
+}
+
+int
+ui_msgbox_header(int flags, char *header, char *message)
+{
+    (void) flags;
+    (void) header;
+    (void) message;
+    return 0;
+}
+#else
 /* No DDC monitor */
 
 void *
@@ -402,6 +440,7 @@ ddc_close(void *priv)
 {
     (void) priv;
 }
+#endif
 
 void
 video_inform_monitor(int type, const video_timings_t *ptr, int monitor_index)

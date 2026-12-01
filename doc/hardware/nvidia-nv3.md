@@ -76,6 +76,14 @@ xf86-video-nv uses, also sets the line compare to `3FFh` for every mode.
 Their pictures run past line 1023, so the split does not restart the scanout
 there.
 
+## DDC
+
+The monitor's DDC lines are bit-banged through the extended CRTC: CR3F bit 5
+drives SCL and bit 4 SDA, CR3E bit 2 reads SCL and bit 3 SDA, as
+xf86-video-nv's `riva_dac.c` and envytools have it. The ELSA BIOS's VBE
+`4F15h` sets CR3F bit 0 while it runs, waits up to 400 polls for SCL to go
+high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
+
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
@@ -120,6 +128,9 @@ there.
   point sampling with ZOH_MS samples at a texel offset of 0, the other filters
   at 0.5. Texels stay in VRAM where the texture DMA object maps them in one
   run, else they are fetched through it.
+- A DDC monitor with the shared EDID answers on CR3E–3F, as on NV4 and
+  later. Without one, CR3E read back what CR3F drove: VBE `4F15h` returned
+  `014Fh` and XP named the monitor "Default Monitor".
 - The cursor is 32×32 A1R5G5B5 in instance memory: a clear alpha bit XORs its
   colour, and its channels widen by repeating their top bits.
 - Unknown PFB, PEXTDEV and PRAMDAC registers do not read back, and the PLL

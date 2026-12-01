@@ -212,9 +212,11 @@ endif()
 if(BUILD_TESTING)
     # The RIVA 128 at register level, through the rig on the NVIDIA device with the NV3 descriptor.
     add_executable(nv3_tests vid_nv3_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
-        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c
+        ../../src/device/i2c.c ../../src/device/i2c_gpio.c ../../src/mem/i2c_eeprom.c ../../src/video/vid_ddc.c)
     target_include_directories(nv3_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_compile_definitions(nv3_tests PRIVATE NV_TEST_DDC_MONITOR)
     target_link_libraries(nv3_tests PRIVATE Threads::Threads gfx3d)
     foreach(group Card Ramdac Pfifo Pgraph D3D0)
         string(TOLOWER ${group} name)

@@ -389,6 +389,85 @@ test_ramdac_horizontal_blank(void)
     nv3_rig_destroy(r);
 }
 
+/* DDC as the ELSA BIOS's VBE 4F15h drives it: CR3F bit 5 SCL and bit 4 SDA out (bit 0 set while it runs), CR3E bit 2
+   SCL and bit 3 SDA in. */
+static void
+ddc_drive(nv3_rig_t *r, int scl, int sda)
+{
+    crtc_write(r, 0x3f, (uint8_t) (0x01 | (scl ? 0x20 : 0) | (sda ? 0x10 : 0)));
+}
+
+static int
+ddc_sda(nv3_rig_t *r)
+{
+    return (crtc_read(r, 0x3e) >> 3) & 1;
+}
+
+/* Sends a byte; returns the acknowledge bit, 0 when the device took it. */
+static int
+ddc_put(nv3_rig_t *r, uint8_t byte)
+{
+    for (int bit = 7; bit >= 0; bit--) {
+        const int sda = (byte >> bit) & 1;
+        ddc_drive(r, 0, sda);
+        ddc_drive(r, 1, sda);
+        ddc_drive(r, 0, sda);
+    }
+    ddc_drive(r, 0, 1);
+    ddc_drive(r, 1, 1);
+    const int ack = ddc_sda(r);
+    ddc_drive(r, 0, 1);
+    return ack;
+}
+
+static uint8_t
+ddc_get(nv3_rig_t *r, int last)
+{
+    uint8_t byte = 0;
+
+    for (int bit = 7; bit >= 0; bit--) {
+        ddc_drive(r, 1, 1);
+        byte |= (uint8_t) (ddc_sda(r) << bit);
+        ddc_drive(r, 0, 1);
+    }
+    ddc_drive(r, 0, last);
+    ddc_drive(r, 1, last);
+    ddc_drive(r, 0, last);
+    return byte;
+}
+
+static void
+ddc_start(nv3_rig_t *r)
+{
+    ddc_drive(r, 1, 1);
+    ddc_drive(r, 1, 0);
+    ddc_drive(r, 0, 0);
+}
+
+/* A monitor answers at I2C address 50h with an EDID: VBE 4F15h, Linux vesa and XP's monitor detection read it. */
+static void
+test_ramdac_ddc_edid(void)
+{
+    static const uint8_t header[8] = { 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
+    nv3_rig_t           *r         = nv3_rig_create(0, MB4, 0);
+
+    lock(r, 0x57);
+    ddc_drive(r, 1, 1);
+    ddc_start(r);
+    CHECK(ddc_put(r, 0xa0) == 0, "no acknowledge at address 50h");
+    CHECK(ddc_put(r, 0x00) == 0, "no acknowledge of the offset");
+    ddc_start(r);
+    CHECK(ddc_put(r, 0xa1) == 0, "no acknowledge of the read");
+    for (unsigned i = 0; i < 8; i++) {
+        const uint8_t byte = ddc_get(r, i == 7);
+        CHECK(byte == header[i], "EDID byte %u %02x", i, byte);
+    }
+    ddc_drive(r, 0, 0);
+    ddc_drive(r, 1, 0);
+    ddc_drive(r, 1, 1);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_ramdac_pixel_clock(void)
 {
@@ -1585,6 +1664,7 @@ static const test_t ramdac_tests[] = {
     { "planar banks",     test_ramdac_planar_banks     },
     { "line compare 3FFh", test_ramdac_line_compare_off },
     { "horizontal blank", test_ramdac_horizontal_blank },
+    { "DDC EDID",         test_ramdac_ddc_edid         },
     { "pixel clock",      test_ramdac_pixel_clock      },
     { "cursor",           test_ramdac_cursor           },
     { NULL,               NULL                         }
