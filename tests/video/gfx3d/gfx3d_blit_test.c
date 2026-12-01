@@ -278,8 +278,12 @@ ref_covered(const gfx3d_blit_t *op, int x, int y)
 static int
 ref_pattern(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
 {
-    const int64_t w = (int64_t) 1 << pat->log2_width;
-    const int64_t h = (int64_t) 1 << pat->log2_height;
+    /* as far as the kind reaches: mono 32 by 32, colour 64 pixels, its rows w pixels apart */
+    const int     color = pat->kind == GFX3D_PATTERN_COLOR;
+    const int64_t lw    = (pat->log2_width < (color ? 6u : 5u)) ? pat->log2_width : (color ? 6 : 5);
+    const int64_t lh    = (pat->log2_height < (color ? (6u - lw) : 5u)) ? pat->log2_height : (color ? (6 - lw) : 5);
+    const int64_t w     = (int64_t) 1 << lw;
+    const int64_t h     = (int64_t) 1 << lh;
     const int64_t c = ((int64_t) x + pat->origin_x) - floor_div((int64_t) x + pat->origin_x, w) * w;
     const int64_t r = ((int64_t) y + pat->origin_y) - floor_div((int64_t) y + pat->origin_y, h) * h;
     int           bit;
@@ -295,7 +299,7 @@ ref_pattern(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
             *p = pat->background;
             return !pat->transparent;
         case GFX3D_PATTERN_COLOR:
-            *p = pat->pixels[r * 8 + c];
+            *p = pat->pixels[r * w + c];
             return 1;
         default:
             *p = pat->foreground;
@@ -924,9 +928,14 @@ random_rects(gfx3d_blit_t *op, int count, int w, int h)
 static void
 random_pattern(gfx3d_pattern_t *pat, gfx3d_pattern_kind_t kind, unsigned int bytes)
 {
+    /* colour patterns of 64 pixels: 8 by 8, a row or a column, and at times fewer */
+    static const unsigned int widths[]  = { 3, 3, 6, 0, 2, 1 };
+    static const unsigned int heights[] = { 3, 3, 0, 6, 4, 2 };
+    const unsigned int        shape     = next() % 6;
+
     pat->kind        = kind;
-    pat->log2_width  = (kind == GFX3D_PATTERN_COLOR) ? 3 : ((next() % 2) ? 5 : 3);
-    pat->log2_height = (kind == GFX3D_PATTERN_COLOR) ? 3 : (next() % 6);
+    pat->log2_width  = (kind == GFX3D_PATTERN_COLOR) ? widths[shape] : ((next() % 2) ? 5 : 3);
+    pat->log2_height = (kind == GFX3D_PATTERN_COLOR) ? heights[shape] : (next() % 6);
     pat->lsb_first   = next() % 2;
     pat->transparent = next() % 2;
     pat->origin_x    = range(-40, 40);

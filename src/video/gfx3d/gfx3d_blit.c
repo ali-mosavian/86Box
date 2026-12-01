@@ -232,13 +232,22 @@ mono_pixel(uint32_t bit, uint32_t foreground, uint32_t background, int transpare
     return bit || !transparent;
 }
 
-/* log2 of a pattern's width or height, as far as its kind reaches. */
+/* log2 of a pattern's width, as far as its kind reaches. */
 static unsigned int
-pattern_log2(const gfx3d_pattern_t *pat, unsigned int log2)
+pattern_log2_width(const gfx3d_pattern_t *pat)
 {
-    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? 3 : 5;
+    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? 6 : 5;
 
-    return (log2 < most) ? log2 : most;
+    return (pat->log2_width < most) ? pat->log2_width : most;
+}
+
+/* log2 of its height, a colour pattern's as far as its 64 pixels reach at its width. */
+static unsigned int
+pattern_log2_height(const gfx3d_pattern_t *pat)
+{
+    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? (6 - pattern_log2_width(pat)) : 5;
+
+    return (pat->log2_height < most) ? pat->log2_height : most;
 }
 
 /* P at column c and row r of the pattern; 0 where a transparent pattern stores nothing. */
@@ -250,7 +259,7 @@ pattern_cell(const gfx3d_pattern_t *pat, uint32_t c, uint32_t r, uint32_t *p)
             return mono_pixel(mono_bit(pat->rows[r], c, pat->lsb_first), pat->foreground, pat->background,
                               pat->transparent, p);
         case GFX3D_PATTERN_COLOR:
-            *p = pat->pixels[r * 8 + c];
+            *p = pat->pixels[(r << pattern_log2_width(pat)) + c];
             return 1;
         default:
             *p = pat->foreground;
@@ -262,14 +271,14 @@ pattern_cell(const gfx3d_pattern_t *pat, uint32_t c, uint32_t r, uint32_t *p)
 static uint32_t
 pattern_column(const gfx3d_pattern_t *pat, int x)
 {
-    return ((uint32_t) x + (uint32_t) pat->origin_x) & ((1u << pattern_log2(pat, pat->log2_width)) - 1);
+    return ((uint32_t) x + (uint32_t) pat->origin_x) & ((1u << pattern_log2_width(pat)) - 1);
 }
 
 /* The pattern's row of pixel row y. */
 static uint32_t
 pattern_row(const gfx3d_pattern_t *pat, int y)
 {
-    return ((uint32_t) y + (uint32_t) pat->origin_y) & ((1u << pattern_log2(pat, pat->log2_height)) - 1);
+    return ((uint32_t) y + (uint32_t) pat->origin_y) & ((1u << pattern_log2_height(pat)) - 1);
 }
 
 /* P at (x, y); 0 where a transparent pattern stores nothing. */
@@ -1033,7 +1042,7 @@ fills(blit_t *b)
     /* bit by bit, a P's set bits store as P all set does and its clear bits as P all clear */
     b->period = ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]))
         ? 1
-        : (1u << pattern_log2(&op->pattern, op->pattern.log2_width));
+        : (1u << pattern_log2_width(&op->pattern));
     return 1;
 }
 
@@ -1225,7 +1234,7 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
     const gfx3d_pattern_t *pat   = &op->pattern;
     const unsigned int     bytes = b->bytes;
     const uint32_t         row   = pattern_row(pat, y);
-    uint8_t                stamp[2 * 32 * 4];
+    uint8_t                stamp[2 * 64 * 4];
 
     (void) r;
     (void) reverse;
