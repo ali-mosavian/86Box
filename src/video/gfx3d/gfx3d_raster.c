@@ -295,12 +295,12 @@ apply_specular(uint32_t color, const gfx3d_attr_t *c)
 }
 
 /* The colour a pixel's inputs make: through the register combiner, or through the combiner's first stages texture
-   stages and its colour unit. */
-static uint32_t
-combine_inputs(const gfx3d_state_t *st, const gfx3d_combiner_t *combiner, unsigned int stages, const gfx3d_inputs_t *in,
-               const gfx3d_attr_t *c)
+   stages and its colour unit; flat, never the register combiner. */
+static inline uint32_t
+combine_inputs(int flat, const gfx3d_state_t *st, const gfx3d_combiner_t *combiner, unsigned int stages,
+               const gfx3d_inputs_t *in, const gfx3d_attr_t *c)
 {
-    if (st->register_combine)
+    if (!flat && st->register_combine)
         return gfx3d_register_combine_pixel(&st->register_combiner, in, apply_specular(0, c));
     return gfx3d_combine_pixel(combiner, stages, in);
 }
@@ -318,12 +318,36 @@ alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha
     }
 }
 
-static void
-write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
+/* A span's pixels decided once for all of them: flat, its memories are not paged, its buffers are stored in rows or
+   tiles and the combiner or a texture function makes its colour, as most draws are; else the pixels take the paths
+   that look at each of those. A constant at every call, so each takes its own copy of the code. */
+static inline uint32_t
+read_pixel(int flat, const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
+{
+    return flat ? gfx3d_read_flat(mem, addr, bytes) : gfx3d_read_mem(mem, addr, bytes);
+}
+
+static inline void
+write_pixel(int flat, const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask)
+{
+    if (flat)
+        gfx3d_write_flat(mem, addr, bytes, value, mask);
+    else
+        gfx3d_write_mem(mem, addr, bytes, value, mask);
+}
+
+static inline uint32_t
+pixel_address(int flat, const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    return flat ? gfx3d_address_rows(b, x, y, bytes) : gfx3d_address(b, x, y, bytes);
+}
+
+__attribute__((always_inline)) static inline void
+write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
 {
     const gfx3d_memory_t *cmem  = gfx3d_buffer_memory(mem, &st->color_buffer);
     const unsigned int    cbpp  = gfx3d_bytes_per_pixel(st->color_format);
-    const uint32_t        caddr = gfx3d_address(&st->color_buffer, x, y, cbpp);
+    const uint32_t        caddr = pixel_address(flat, &st->color_buffer, x, y, cbpp);
     const int             dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
     const uint32_t        src_a = color >> 24;
     uint32_t              dst   = 0;
@@ -331,7 +355,7 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
     if (cbpp == 0)
         return;
     if (st->blend || dest) {
-        dst = gfx3d_unpack_color(st->color_format, gfx3d_read_mem(cmem, caddr, cbpp), NULL);
+        dst = gfx3d_unpack_color(st->color_format, read_pixel(flat, cmem, caddr, cbpp), NULL);
         if (st->dest_zero_extend)
             dst &= gfx3d_zero_extend_mask(st->color_format);
     }
@@ -343,7 +367,7 @@ write_color(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, ui
         color = add_step_fraction(st->color_format, color, gfx3d_bayer4[y & 3][x & 3]);
     else if (st->round)
         color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
-    gfx3d_write_mem(cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
+    write_pixel(flat, cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
 }
 
 /* The fog of fog_table at a depth zc of 0 to 1. */
@@ -380,11 +404,12 @@ stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
     }
 }
 
-void
-gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
-                 const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+/* gfx3d_shade_span's pixels, flat as read_pixel has it; inlined at each call, a copy for each flat. */
+__attribute__((always_inline)) static inline void
+shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+             const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    const unsigned int    zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
     const unsigned int    zshift = st->depth_shift;
     const gfx3d_memory_t *zmem   = gfx3d_buffer_memory(mem, &st->depth_buffer);
@@ -402,7 +427,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         attr_step(&p, dx, (float) (xs - x0));
 
     for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
-        const uint32_t      zaddr       = gfx3d_address(&st->depth_buffer, x, y, zbytes);
+        const uint32_t      zaddr       = pixel_address(flat, &st->depth_buffer, x, y, zbytes);
         const float         zc          = (p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f; /* NaN is 0 */
         const uint32_t      z           = (uint32_t) ((double) zc * zmax);
         const gfx3d_attr_t *c           = st->gouraud ? &p : start;
@@ -419,7 +444,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
         if (st->depth_test || st->stencil_test)
-            cell = gfx3d_read_mem(zmem, zaddr, zbytes);
+            cell = read_pixel(flat, zmem, zaddr, zbytes);
         if (st->depth_test)
             z_pass = gfx3d_compare(st->depth_func, z, (cell >> zshift) & zmax);
         if (st->stencil_test) {
@@ -439,7 +464,7 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
             continue;
         if (st->textures)
             texel_alpha = in.texel[0] >> 24;
-        color = combine_inputs(st, &combiner, stage, &in, c);
+        color = combine_inputs(flat, st, &combiner, stage, &in, c);
         if (st->specular)
             color = apply_specular(color, c);
         if (st->fog)
@@ -452,14 +477,43 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
 
             s = (stencil & ~(uint32_t) st->stencil_write_mask) | (s & st->stencil_write_mask);
             if (s != stencil)
-                gfx3d_write_mem(zmem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
+                write_pixel(flat, zmem, zaddr, zbytes, s << st->stencil_shift, 0xffu << st->stencil_shift);
             if (!s_pass || !z_pass)
                 continue;
         }
         if (st->depth_write)
-            gfx3d_write_mem(zmem, zaddr, zbytes, z << zshift, zmax << zshift);
-        write_color(mem, st, x, y, color);
+            write_pixel(flat, zmem, zaddr, zbytes, z << zshift, zmax << zshift);
+        write_color(flat, mem, st, x, y, color);
     }
+}
+
+/* The two copies of shade_pixels, each a function of its own, so each keeps its registers as if alone. */
+__attribute__((noinline)) static void
+shade_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    shade_pixels(1, mem, st, y, x0, x1, start, dx, dy);
+}
+
+__attribute__((noinline)) static void
+shade_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+          const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    shade_pixels(0, mem, st, y, x0, x1, start, dx, dy);
+}
+
+void
+gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
+                 const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+{
+    const int flat = !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages
+        && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages && (st->color_buffer.layout == GFX3D_LAYOUT_ROWS)
+        && (st->depth_buffer.layout == GFX3D_LAYOUT_ROWS) && !st->register_combine;
+
+    if (flat)
+        shade_flat(mem, st, y, x0, x1, start, dx, dy);
+    else
+        shade_any(mem, st, y, x0, x1, start, dx, dy);
 }
 
 static void

@@ -401,19 +401,26 @@ typedef struct gfx3d_buffer_t {
     const gfx3d_memory_t *memory;
 } gfx3d_buffer_t;
 
-/* Byte address of pixel (x, y), bytes wide, of a buffer. */
+/* Byte address of pixel (x, y), bytes wide, of a buffer stored in rows or tiles, not in a Morton order. */
 static inline uint32_t
-gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 {
     const uint32_t in_row = (uint32_t) x * bytes;
     const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
 
-    if (b->layout != GFX3D_LAYOUT_ROWS)
-        return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
     if (!b->tiled)
         return b->offset + (uint32_t) y * b->pitch + in_row;
     return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
         + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height)) + (in_row & ((1u << b->log2_tile_width) - 1));
+}
+
+/* Byte address of pixel (x, y), bytes wide, of a buffer. */
+static inline uint32_t
+gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
+{
+    if (b->layout != GFX3D_LAYOUT_ROWS)
+        return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
+    return gfx3d_address_rows(b, x, y, bytes);
 }
 
 /* Pixels from x towards x_end that follow pixel (x, y) in memory without a gap. */

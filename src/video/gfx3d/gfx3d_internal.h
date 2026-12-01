@@ -218,31 +218,45 @@ extern uint32_t gfx3d_read_paged(const gfx3d_memory_t *mem, uint32_t addr, unsig
 extern void     gfx3d_write_paged(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value,
                                   uint32_t mask);
 
+/* gfx3d_read_mem and gfx3d_write_mem of a memory that is not paged, for a caller that knew it once for many. */
+static inline uint32_t
+gfx3d_read_flat(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
+{
+    if ((addr >= mem->size) || ((mem->size - addr) < bytes))
+        return 0;
+    return gfx3d_load_le(mem->base + addr, bytes);
+}
+
+static inline void
+gfx3d_write_flat(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask)
+{
+    uint8_t *p;
+
+    if ((addr >= mem->size) || ((mem->size - addr) < bytes))
+        return;
+    p = mem->base + addr;
+    gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
+}
+
 /* Little-endian read of 1-4 bytes at addr; 0 outside the memory. */
 static inline uint32_t
 gfx3d_read_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes)
 {
+    if (!mem->pages)
+        return gfx3d_read_flat(mem, addr, bytes);
     if ((addr >= mem->size) || ((mem->size - addr) < bytes))
         return 0;
-    if (mem->pages)
-        return gfx3d_read_paged(mem, addr, bytes);
-    return gfx3d_load_le(mem->base + addr, bytes);
+    return gfx3d_read_paged(mem, addr, bytes);
 }
 
 /* Little-endian write of the mask bits of value; dropped outside the memory. */
 static inline void
 gfx3d_write_mem(const gfx3d_memory_t *mem, uint32_t addr, unsigned int bytes, uint32_t value, uint32_t mask)
 {
-    uint8_t *p;
-
-    if ((addr >= mem->size) || ((mem->size - addr) < bytes))
-        return;
-    if (mem->pages) {
+    if (!mem->pages)
+        gfx3d_write_flat(mem, addr, bytes, value, mask);
+    else if ((addr < mem->size) && ((mem->size - addr) >= bytes))
         gfx3d_write_paged(mem, addr, bytes, value, mask);
-        return;
-    }
-    p = mem->base + addr;
-    gfx3d_store_le(p, bytes, (gfx3d_load_le(p, bytes) & ~mask) | (value & mask));
 }
 
 /* Tells the memory's written of bytes [addr, addr + size) inside it, page by page. */
@@ -257,6 +271,13 @@ static inline uint64_t
 gfx3d_morton_bytes(const gfx3d_buffer_t *b, unsigned int bytes)
 {
     return ((uint64_t) gfx3d_morton_index(b->layout, ~0u, ~0u, b->log2_width, b->log2_height) + 1) * bytes;
+}
+
+/* The bytes of a state's depth word. */
+static inline unsigned int
+gfx3d_depth_bytes(const gfx3d_state_t *st)
+{
+    return (st->depth_bits == 16) ? 2 : 4;
 }
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */
