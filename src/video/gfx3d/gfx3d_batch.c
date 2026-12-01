@@ -169,7 +169,8 @@ walk_column(float x, double pixel_center)
     return ceil(((x < -1e9f) ? -1e9 : ((x > 1e9f) ? 1e9 : x)) - pixel_center);
 }
 
-/* The bytes a texture's levels span, but for those in other memory. */
+/* The bytes a texture's levels span, but for those in other memory, and all of the memory for those it reads through
+   other pages. */
 static range_t
 texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
 {
@@ -178,11 +179,17 @@ texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
     range_t               r      = { 0, 0 };
 
     for (unsigned int l = 0; (l < levels) && (l < GFX3D_MAX_LEVELS); l++) {
-        range_t level;
+        const gfx3d_memory_t *lmem = gfx3d_level_memory(tmem, tex, l);
+        range_t               level;
 
-        if (gfx3d_level_memory(tmem, tex, l)->base != mem->base)
+        if (lmem->base != mem->base)
             continue;
-        gfx3d_level_bytes(tex, l, &level.lo, &level.hi);
+        if ((lmem->pages != mem->pages) || (lmem->page_shift != mem->page_shift)) {
+            /* the same bytes through other pages: any of them */
+            level.lo = 0;
+            level.hi = mem->size;
+        } else
+            gfx3d_level_bytes(tex, l, &level.lo, &level.hi);
         widen(&r, &level);
     }
     return r;
