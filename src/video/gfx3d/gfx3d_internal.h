@@ -19,6 +19,7 @@
 #ifndef VIDEO_GFX3D_INTERNAL_H
 #define VIDEO_GFX3D_INTERNAL_H
 
+#include <stddef.h>
 #include <86box/gfx3d.h>
 
 typedef struct gfx3d_backend_ops_t {
@@ -139,8 +140,8 @@ typedef struct gfx3d_extent_t {
 } gfx3d_extent_t;
 
 /* The bytes of the memory drawn to, of size bytes, that a blit writes (dst) and reads of its source (src), within
-   the clip bounds: its rectangles', or its line's when walk is not NULL; all of it for a buffer that wraps, none
-   for one in memory of its own. */
+   the clip bounds: its rectangles', or its line's when walk is not NULL; for a buffer that wraps, modulo the size,
+   or all of it when they cross its end; none for one in memory of its own. */
 extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size,
                                  gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
@@ -161,6 +162,57 @@ extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x
 extern unsigned int gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1,
                                          gfx3d_extent_t writes[2], gfx3d_extent_t reads[GFX3D_DRAW_READS],
                                          unsigned int *nreads);
+
+/* How gfx3d_blit_memory and gfx3d_blit_line_memory draw. */
+typedef enum gfx3d_blit_mode_t {
+    GFX3D_BLIT_GENERIC, /* every pixel by the generic path, as gfx3d.h says */
+    GFX3D_BLIT_FAST,    /* by a fast path where the blit's descriptor shows it stores the same bytes */
+    GFX3D_BLIT_VERIFY   /* both, compared, the generic path's bytes kept */
+} gfx3d_blit_mode_t;
+
+/* The mode: what the GFX3D_BLIT environment variable (0, 1 or verify) says, read at the first call, or FAST
+   without it, or else what was set last. */
+extern gfx3d_blit_mode_t gfx3d_blit_mode(void);
+extern void              gfx3d_blit_set_mode(gfx3d_blit_mode_t mode);
+
+/* The fast path a blit, or its line when walk is not NULL, takes into mem: "fill", "copy", "key copy", "mono",
+   "stretch" or "line"; NULL for the generic path. */
+extern const char *gfx3d_blit_path(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                                   const gfx3d_line_pattern_t *pattern);
+
+/* A way to draw a blit, or its line when walk is not NULL, into mem. */
+typedef void (*gfx3d_blit_draw_t)(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                                  const gfx3d_line_pattern_t *pattern);
+
+/* Draws a blit, or its line, with fast, then again from the same memory by the generic path, whose bytes stay;
+   returns 0, and logs a line, when they differ. */
+extern int gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op,
+                             const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern);
+
+/* gfx3d_blit_stretch.c: a row of a same-format stretch along x in 16.16. Column i reads texel sx0 + (acc >> 16)
+   of s0, acc = xph + (xskip + i) * xinc not wrapping along the row; a linear column weighs in the next texel by
+   (acc & FFFFh) >> 8 below sxlim, the texel itself from there, on s0 and on s1, then s1 by wy, each weighing as
+   gfx3d_lerp_argb; a nearest one is its texel. */
+typedef struct gfx3d_stretch_row_t {
+    uint8_t       *d; /* the row's first pixel */
+    const uint8_t *s0;
+    const uint8_t *s1;
+    size_t         span; /* bytes of s0 and of s1 the row reads */
+    int            four; /* pixels of four bytes, filtered byte by byte; else RGB 565, filtered by channel */
+    int            linear;
+    int            w;
+    uint32_t       xskip;
+    int            sx0;
+    uint32_t       xph;
+    uint32_t       xinc;
+    uint32_t       wy;
+    int            sxlim;
+} gfx3d_stretch_row_t;
+
+/* Draws a row, its leading columns on the host's vector loops unless vector is 0. */
+extern void gfx3d_blit_stretch_row(const gfx3d_stretch_row_t *row, int vector);
+/* The vector loops built: 0 none, 1 Advanced SIMD, 2 SSE2. */
+extern int gfx3d_blit_stretch_vector(void);
 
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets

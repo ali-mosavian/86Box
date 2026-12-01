@@ -11,15 +11,41 @@
  *          through keys, a raster operation and a write mask, pixel by
  *          pixel into memory.
  *
+ *          The generic path draws every pixel as gfx3d.h says. A blit
+ *          whose descriptor shows that a whole row stores the same bytes
+ *          another way takes a fast path for it: fills, copies, keyed
+ *          copies, mono expansion and same-format stretches, and lines
+ *          that need not read the destination. The GFX3D_BLIT
+ *          environment variable (0, 1 or verify) picks the generic path
+ *          alone, the fast paths, or both compared.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
 #include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#define HAVE_STDARG_H
+#include <86box/86box.h>
 #include "gfx3d_internal.h"
+
+#define VERIFY_LOG_LIMIT 16 /* differences logged, of all verified blits */
+
+/* How a blit's pixels are drawn: the generic path, or a specialisation of it that its predicate over the blit
+   shows stores the same bytes. */
+typedef enum path_t {
+    PATH_GENERIC,
+    PATH_FILL,     /* S fixed, every P storing a value whatever D holds: rows of a repeated stamp */
+    PATH_COPY,     /* the raw texels along x, stored as they are: rows moved whole */
+    PATH_KEY_COPY, /* the same through keys, each outcome storing the texel or nothing */
+    PATH_MONO,     /* bits along x, each storing a value or nothing whatever D holds */
+    PATH_STRETCH,  /* same-format texels at 16.16 steps along x, stored as they are: gfx3d_blit_stretch_row */
+    PATH_LINE      /* a line of fixed S, each P storing a value or nothing whatever D holds */
+} path_t;
 
 /* A blit, with the sizes it draws with resolved. */
 typedef struct blit_t {
@@ -31,6 +57,13 @@ typedef struct blit_t {
     uint64_t                  bit_pitch; /* between a mono source's rows */
     const gfx3d_yuv_matrix_t *yuv;       /* a surface's, resolved */
     int                       blends;    /* S blends with D */
+    int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
+    path_t                    path;
+    /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
+       and a set bit; LINE: each P of the pattern (line_index) */
+    uint32_t     value[8];
+    int          stores[8]; /* MONO, LINE: whether value[i] is stored; KEY_COPY: whether outcome[i] stores */
+    unsigned int period;    /* FILL: pixels after which a row repeats */
 } blit_t;
 
 /* A pixel's S and K, and whether its source lets it store. */
@@ -47,8 +80,14 @@ typedef struct span_t {
     uint64_t hi;
 } span_t;
 
+static const span_t no_span = { UINT64_MAX, 0 };
+
 /* A line reads its source as this rectangle's top left pixel does. */
 static const gfx3d_blit_rect_t line_source = { 0, 0, 1, 1, 0, 0 };
+
+static int               mode_read;
+static gfx3d_blit_mode_t mode = GFX3D_BLIT_FAST;
+static unsigned int      verify_mismatches;
 
 uint32_t
 gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
@@ -146,6 +185,38 @@ write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int byt
     }
 }
 
+/* The len bytes at addr as one run of the memory, wrapping as the surface does; NULL when they are not one (they
+   cross a page of a paged memory), or not wholly in it. */
+static uint8_t *
+contiguous(const gfx3d_memory_t *mem, int wrap, uint32_t addr, uint64_t len)
+{
+    if (wrap && mem->size) {
+        /* past 2^32 the addresses wrap other than the memory does unless its size divides 2^32 */
+        if (((uint64_t) addr + len) > ((uint64_t) 1 << 32))
+            return NULL;
+        addr %= mem->size;
+    }
+    if (!len || (((uint64_t) addr + len) > mem->size) || (gfx3d_memory_run(mem, addr, (uint32_t) len) < len))
+        return NULL;
+    return gfx3d_memory_ptr(mem, addr);
+}
+
+/* Pixels from x on, or back from x with reverse, at most max, whose bytes follow one another in a buffer's memory:
+   those that start inside x's tile. */
+static uint32_t
+run_length(const gfx3d_buffer_t *buf, int x, uint32_t max, unsigned int bytes, int reverse)
+{
+    const uint32_t in_row = (uint32_t) x * bytes;
+    const uint32_t width  = 1u << buf->log2_tile_width;
+    const uint32_t at     = in_row & (width - 1);
+    uint32_t       n;
+
+    if (!buf->tiled)
+        return max;
+    n = reverse ? (at / bytes + 1) : ((width - at + bytes - 1) / bytes);
+    return (n < max) ? n : max;
+}
+
 /* Pixel c of a mono row: bit c, or bit c ^ 7 with bytes MSB first. */
 static uint32_t
 mono_bit(uint32_t row, unsigned int c, int lsb_first)
@@ -161,16 +232,19 @@ mono_pixel(uint32_t bit, uint32_t foreground, uint32_t background, int transpare
     return bit || !transparent;
 }
 
-/* P at (x, y); 0 where a transparent pattern stores nothing. */
-static int
-pattern_at(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
+/* log2 of a pattern's width or height, as far as its kind reaches. */
+static unsigned int
+pattern_log2(const gfx3d_pattern_t *pat, unsigned int log2)
 {
     const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? 3 : 5;
-    const unsigned int lw   = (pat->log2_width < most) ? pat->log2_width : most;
-    const unsigned int lh   = (pat->log2_height < most) ? pat->log2_height : most;
-    const uint32_t     c    = ((uint32_t) x + (uint32_t) pat->origin_x) & ((1u << lw) - 1);
-    const uint32_t     r    = ((uint32_t) y + (uint32_t) pat->origin_y) & ((1u << lh) - 1);
 
+    return (log2 < most) ? log2 : most;
+}
+
+/* P at column c and row r of the pattern; 0 where a transparent pattern stores nothing. */
+static int
+pattern_cell(const gfx3d_pattern_t *pat, uint32_t c, uint32_t r, uint32_t *p)
+{
     switch (pat->kind) {
         case GFX3D_PATTERN_MONO:
             return mono_pixel(mono_bit(pat->rows[r], c, pat->lsb_first), pat->foreground, pat->background,
@@ -184,16 +258,50 @@ pattern_at(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
     }
 }
 
-/* P along a line at the pattern's position; 0 where a transparent pattern stores nothing. */
+/* The pattern's column of pixel x. */
+static uint32_t
+pattern_column(const gfx3d_pattern_t *pat, int x)
+{
+    return ((uint32_t) x + (uint32_t) pat->origin_x) & ((1u << pattern_log2(pat, pat->log2_width)) - 1);
+}
+
+/* The pattern's row of pixel row y. */
+static uint32_t
+pattern_row(const gfx3d_pattern_t *pat, int y)
+{
+    return ((uint32_t) y + (uint32_t) pat->origin_y) & ((1u << pattern_log2(pat, pat->log2_height)) - 1);
+}
+
+/* P at (x, y); 0 where a transparent pattern stores nothing. */
 static int
-line_pattern_at(const gfx3d_line_pattern_t *pat, uint32_t *p)
+pattern_at(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
+{
+    return pattern_cell(pat, pattern_column(pat, x), pattern_row(pat, y), p);
+}
+
+/* The index of P along a line at the pattern's position: 0 for SOLID, a mono bit, or a colour. */
+static unsigned int
+line_index(const gfx3d_line_pattern_t *pat)
 {
     switch (pat->kind) {
         case GFX3D_PATTERN_MONO:
-            return mono_pixel(mono_bit(pat->bits, pat->position & 31, pat->lsb_first), pat->foreground,
-                              pat->background, pat->transparent, p);
+            return mono_bit(pat->bits, pat->position & 31, pat->lsb_first);
         case GFX3D_PATTERN_COLOR:
-            *p = pat->colors[pat->position & 7];
+            return pat->position & 7;
+        default:
+            return 0;
+    }
+}
+
+/* P along a line at index i of line_index; 0 where a transparent pattern stores nothing. */
+static int
+line_pattern_value(const gfx3d_line_pattern_t *pat, unsigned int i, uint32_t *p)
+{
+    switch (pat->kind) {
+        case GFX3D_PATTERN_MONO:
+            return mono_pixel(i, pat->foreground, pat->background, pat->transparent, p);
+        case GFX3D_PATTERN_COLOR:
+            *p = pat->colors[i];
             return 1;
         default:
             *p = pat->foreground;
@@ -222,13 +330,13 @@ gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
     pattern->repeated = (unsigned int) (pixels % repeat);
 }
 
-/* The texel an axis reads at distance i from the rectangle's edge. */
+/* The texel an axis reads at distance i from the rectangle's edge; a copy's steps divide by nothing. */
 static int
 texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
     const uint32_t acc = s->phase + i * s->step;
 
-    return (int) ((uint32_t) origin + acc / (s->denominator ? s->denominator : 1));
+    return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
 /* The texel a linear filter weighs in after texel t of an axis. */
@@ -259,11 +367,40 @@ texel_range(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1, int *lo
     return 1;
 }
 
+/* Whether an axis reads one texel after another. */
+static int
+unit_step(const gfx3d_step_t *s)
+{
+    return (s->step == 1) && (s->denominator <= 1);
+}
+
+/* The texel column the source reads for pixel x of rectangle r. */
+static int
+column_of(const blit_t *b, const gfx3d_blit_rect_t *r, int x)
+{
+    return texel_at(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left);
+}
+
+/* The texel row the source reads for pixel row y of rectangle r. */
+static int
+row_of(const blit_t *b, const gfx3d_blit_rect_t *r, int y)
+{
+    return texel_at(&b->op->source.y, r->src_y, (uint32_t) y - (uint32_t) r->top);
+}
+
 /* The byte of a row that holds its bit u, rounding down. */
 static int
 mono_column(int u)
 {
     return (u - (int) ((unsigned int) u & 7)) / 8;
+}
+
+/* The bit of an untiled mono source that holds texel (u, v), from its buffer's offset, 64 bits wrapping as
+   addresses do in 32. */
+static uint64_t
+mono_index(const blit_t *b, int u, int v)
+{
+    return (uint64_t) (int64_t) v * b->bit_pitch + (uint64_t) (int64_t) u;
 }
 
 /* The byte of a mono source that holds bit (u, v), and the bit's place in it. */
@@ -276,8 +413,7 @@ mono_byte(const blit_t *b, int u, int v, unsigned int *bit)
     *bit = (unsigned int) u & 7;
     if (buf->tiled)
         return gfx3d_address(buf, mono_column(u), v, 1);
-    /* in 64 bits wrapping, as addresses do in 32 */
-    k    = (uint64_t) (int64_t) v * b->bit_pitch + (uint64_t) (int64_t) u;
+    k    = mono_index(b, u, v);
     *bit = (unsigned int) (k & 7);
     return buf->offset + (uint32_t) (k >> 3);
 }
@@ -328,6 +464,14 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
         default:
             return gfx3d_unpack_color(sf->format, raw, src->palette);
     }
+}
+
+/* Whether a source converts 4:2:2 pairs, a pixel reading its pair's other texel too. */
+static int
+reads_pairs(const gfx3d_blit_source_t *src)
+{
+    return (src->convert == GFX3D_CONVERT_CHANNELS)
+        && ((src->surface.format == GFX3D_FMT_YUYV) || (src->surface.format == GFX3D_FMT_UYVY));
 }
 
 /* Texel (u, v) of a surface, read, as its conversion takes it. */
@@ -498,63 +642,22 @@ clipped(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int *x0, int *y0, in
     return (*x0 < *x1) && (*y0 < *y1);
 }
 
+/* The runs of x0 <= x < x1 of row y that the clip rectangles let through, in order; returns their number. */
+static unsigned int
+clip_runs(const gfx3d_blit_t *op, int y, int x0, int x1, gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
+{
+    if (op->clip_rects)
+        return gfx3d_clip_runs(op->clip_rect, op->clip_rects, y, x0, x1, runs);
+    runs[0].x0 = x0;
+    runs[0].x1 = x1;
+    return 1;
+}
+
 /* The n-th of lo <= v < hi in walk order. */
 static int
 walk(int lo, int hi, int64_t n, int reverse)
 {
     return (int) (reverse ? ((int64_t) hi - 1 - n) : ((int64_t) lo + n));
-}
-
-/* Draws a rectangle; with copy, its source as memory held it before, which the rectangle may write over. */
-static void
-blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r, int copy)
-{
-    const gfx3d_blit_t *op     = b->op;
-    sample_t           *copied = NULL;
-    gfx3d_clip_run_t    runs[2 * GFX3D_MAX_CLIP_RECTS];
-    int                 x0;
-    int                 y0;
-    int                 x1;
-    int                 y1;
-    int64_t             w;
-    int64_t             h;
-
-    if (!clipped(op, r, &x0, &y0, &x1, &y1))
-        return;
-    w = (int64_t) x1 - x0;
-    h = (int64_t) y1 - y0;
-    /* short of memory for the copy, the rectangle reads as it walks */
-    if (copy && ((uint64_t) w <= (SIZE_MAX / sizeof(sample_t) / (uint64_t) h)))
-        copied = (sample_t *) malloc((size_t) w * (size_t) h * sizeof(sample_t));
-    if (copied)
-        for (int64_t j = 0; j < h; j++)
-            for (int64_t i = 0; i < w; i++)
-                source_at(b, r, (uint32_t) (x0 + i) - (uint32_t) r->left, (uint32_t) (y0 + j) - (uint32_t) r->top,
-                          &copied[j * w + i]);
-
-    for (int64_t n = 0; n < h; n++) {
-        const int          y     = walk(y0, y1, n, op->y_reverse);
-        const unsigned int count = gfx3d_clip_runs(op->clip_rect, op->clip_rects, y, x0, x1, runs);
-
-        for (unsigned int k = 0; k < count; k++) {
-            const gfx3d_clip_run_t *run = &runs[op->x_reverse ? (count - 1 - k) : k];
-
-            for (int64_t m = 0; m < ((int64_t) run->x1 - run->x0); m++) {
-                const int x = walk(run->x0, run->x1, m, op->x_reverse);
-                sample_t  sample;
-                uint32_t  p;
-
-                if (!pattern_at(&op->pattern, x, y, &p))
-                    continue;
-                if (copied)
-                    sample = copied[((int64_t) y - y0) * w + ((int64_t) x - x0)];
-                else
-                    source_at(b, r, (uint32_t) x - (uint32_t) r->left, (uint32_t) y - (uint32_t) r->top, &sample);
-                blit_pixel(b, x, y, p, &sample);
-            }
-        }
-    }
-    free(copied);
 }
 
 /* Whether a YUV matrix is all zero. */
@@ -567,7 +670,7 @@ yuv_unset(const gfx3d_yuv_matrix_t *m)
     return !m->shift;
 }
 
-/* What a blit draws with, into mem (NULL: none yet); 0 when its formats draw nothing. */
+/* What a blit draws with, into mem (NULL: none yet), on the generic path; 0 when its formats draw nothing. */
 static int
 blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
 {
@@ -582,6 +685,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bit_pitch = src->bit_pitch ? src->bit_pitch : ((uint64_t) src->surface.buffer.pitch * 8);
     b->yuv       = yuv_unset(&src->yuv) ? &gfx3d_bt601 : &src->yuv;
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
+    b->path      = PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE));
 }
 
@@ -602,69 +706,7 @@ reads_destination(const blit_t *b)
     return reads_memory(&b->op->source) && (s < (d + b->dst_mem->size)) && (d < (s + b->src_mem->size));
 }
 
-void
-gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
-{
-    blit_t b;
-    int    copy;
-
-    if (!op->rects || !blit_setup(mem, op, &b))
-        return;
-    copy = (op->order == GFX3D_BLIT_AS_COPIED) && reads_destination(&b);
-    for (unsigned int i = 0; i < op->rect_count; i++)
-        blit_rect(&b, &op->rects[i], copy);
-}
-
-/* Whether pixel (x, y) lies inside the clip bounds. */
-static int
-inside_bounds(const gfx3d_blit_t *op, int x, int y)
-{
-    return (x >= op->clip_left) && (x < op->clip_right) && (y >= op->clip_top) && (y < op->clip_bottom);
-}
-
-/* Moves a walk on past its pixel at (x, y), as gfx3d_line_walk_t says, its sums wrapping. */
-static void
-walk_step(gfx3d_line_walk_t *w)
-{
-    int      *major = w->y_major ? &w->y : &w->x;
-    int      *minor = w->y_major ? &w->x : &w->y;
-    const int along = w->y_major ? w->y_step : w->x_step;
-    const int aside = w->y_major ? w->x_step : w->y_step;
-
-    if ((w->error > 0) || (!w->error && w->step_on_zero)) {
-        *minor   = (int) ((uint32_t) *minor + (uint32_t) aside);
-        w->error = (int32_t) ((uint32_t) w->error + (uint32_t) w->decrement);
-    }
-    w->error = (int32_t) ((uint32_t) w->error + (uint32_t) w->increment);
-    *major   = (int) ((uint32_t) *major + (uint32_t) along);
-}
-
-void
-gfx3d_blit_line_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
-                       const gfx3d_line_pattern_t *pattern)
-{
-    gfx3d_line_walk_t    w   = *walk;
-    gfx3d_line_pattern_t pat = *pattern;
-    gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
-    blit_t               b;
-    sample_t             sample;
-    uint32_t             p;
-
-    if (!blit_setup(mem, op, &b))
-        return;
-    /* the source as memory held it before the line; walked, as each pixel finds it */
-    source_at(&b, &line_source, 0, 0, &sample);
-    for (unsigned int n = 0; n < walk->pixels; n++) {
-        if (inside_bounds(op, w.x, w.y) && gfx3d_clip_runs(op->clip_rect, op->clip_rects, w.y, w.x, w.x + 1, runs)
-            && line_pattern_at(&pat, &p)) {
-            if (op->order == GFX3D_BLIT_WALKED)
-                source_at(&b, &line_source, 0, 0, &sample);
-            blit_pixel(&b, w.x, w.y, p, &sample);
-        }
-        gfx3d_line_pattern_advance(&pat, 1);
-        walk_step(&w);
-    }
-}
+/* The bytes a blit touches. */
 
 /* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer; for a tiled one, of their tiles; for
    one in a Morton order, of all of it. */
@@ -691,37 +733,30 @@ box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1,
         + ((((uint32_t) x1 * bytes) >> buf->log2_tile_width) << tile) + (1u << tile) - 1;
 }
 
-/* Grows span by bytes first to last of the memory of size bytes, or by all of them when the surface wraps, the
-   addresses wrap past 2^32 between, or all is set; not for a surface in memory of its own. */
+/* Grows span by bytes first to last of a surface in memory of size bytes, or by all of them when all is set, the
+   addresses wrap past 2^32 between, or the surface wraps and they cross the memory's end or cover it. */
 static void
 grow(span_t *span, const gfx3d_surface_t *sf, int all, uint32_t first, uint32_t last, uint32_t size)
 {
     uint64_t lo = first;
     uint64_t hi = (uint64_t) last + 1;
 
-    if (sf->buffer.memory)
-        return;
-    if (all || sf->wrap || (last < first)) {
+    if (all || (last < first)) {
         lo = 0;
         hi = size;
+    } else if (sf->wrap && size) {
+        lo = first % size;
+        hi = lo + (last - first) + 1;
+        if (hi > size) {
+            lo = 0;
+            hi = size;
+        }
     }
     hi = (hi < size) ? hi : size;
     if (lo >= hi)
         return;
     span->lo = (lo < span->lo) ? lo : span->lo;
     span->hi = (hi > span->hi) ? hi : span->hi;
-}
-
-static gfx3d_extent_t
-extent_of(const span_t *span)
-{
-    gfx3d_extent_t e = { 0, 0 };
-
-    if (span->lo < span->hi) {
-        e.offset = (uint32_t) span->lo;
-        e.size   = (uint32_t) (span->hi - span->lo);
-    }
-    return e;
 }
 
 /* Grows span by the bytes pixels x0 to x1 of rows y0 to y1 write. */
@@ -759,8 +794,7 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
             u1 = next_texel(&src->x, u1);
             v1 = next_texel(&src->y, v1);
         }
-        if ((src->convert == GFX3D_CONVERT_CHANNELS)
-            && ((src->surface.format == GFX3D_FMT_YUYV) || (src->surface.format == GFX3D_FMT_UYVY))) {
+        if (reads_pairs(src)) {
             u0 = (int) ((uint32_t) u0 & ~1u);
             u1 = (int) ((uint32_t) u1 | 1u);
         }
@@ -789,6 +823,30 @@ grow_rect(span_t *d, span_t *s, const blit_t *b, const gfx3d_blit_rect_t *r, uin
     grow_source(s, b, r, x0, y0, x1 - 1, y1 - 1, size);
 }
 
+/* Whether pixel (x, y) lies inside the clip bounds. */
+static int
+inside_bounds(const gfx3d_blit_t *op, int x, int y)
+{
+    return (x >= op->clip_left) && (x < op->clip_right) && (y >= op->clip_top) && (y < op->clip_bottom);
+}
+
+/* Moves a walk on past its pixel at (x, y), as gfx3d_line_walk_t says, its sums wrapping. */
+static void
+walk_step(gfx3d_line_walk_t *w)
+{
+    int      *major = w->y_major ? &w->y : &w->x;
+    int      *minor = w->y_major ? &w->x : &w->y;
+    const int along = w->y_major ? w->y_step : w->x_step;
+    const int aside = w->y_major ? w->x_step : w->y_step;
+
+    if ((w->error > 0) || (!w->error && w->step_on_zero)) {
+        *minor   = (int) ((uint32_t) *minor + (uint32_t) aside);
+        w->error = (int32_t) ((uint32_t) w->error + (uint32_t) w->decrement);
+    }
+    w->error = (int32_t) ((uint32_t) w->error + (uint32_t) w->increment);
+    *major   = (int) ((uint32_t) *major + (uint32_t) along);
+}
+
 /* Grows d and s by the bytes a line's pixels inside the clip bounds write, a box about them, and read. */
 static void
 grow_line(span_t *d, span_t *s, const blit_t *b, const gfx3d_line_walk_t *walk, uint32_t size)
@@ -815,12 +873,911 @@ grow_line(span_t *d, span_t *s, const blit_t *b, const gfx3d_line_walk_t *walk, 
     grow_source(s, b, &line_source, 0, 0, 0, 0, size);
 }
 
+/* Whether a rectangle's source may read bytes the rectangle writes. */
+static int
+reads_written(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x1, int y1)
+{
+    span_t d = no_span;
+    span_t s = no_span;
+
+    if (b->src_mem->base != b->dst_mem->base)
+        return 1; /* other memories over the same bytes */
+    grow_destination(&d, b, x0, y0, x1 - 1, y1 - 1, b->dst_mem->size);
+    grow_source(&s, b, r, x0, y0, x1 - 1, y1 - 1, b->src_mem->size);
+    return (d.lo < s.hi) && (s.lo < d.hi);
+}
+
+/* Whether walking a rectangle in address order, back to front when it writes above where it reads, has every pixel
+   read its texel before a pixel writes over it: the texel alone at unit steps, between untiled buffers of one
+   pitch and pixel size whose rows do not overlap, neither wrapping nor running past 2^32; *reverse the order. */
+static int
+address_order(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x1, int y1, int *reverse)
+{
+    const gfx3d_blit_source_t *src = &b->op->source;
+    const gfx3d_buffer_t      *db  = &b->op->dst.buffer;
+    const gfx3d_buffer_t      *sb  = &src->surface.buffer;
+    const uint64_t             row = (uint64_t) ((int64_t) x1 - x0) * b->bytes;
+    const uint64_t             len = (uint64_t) ((int64_t) y1 - y0 - 1) * db->pitch + row;
+    uint32_t                   d;
+    uint32_t                   s;
+
+    if ((src->kind != GFX3D_BLIT_SRC_SURFACE) || reads_pairs(src) || !unit_step(&src->x) || !unit_step(&src->y)
+        || (b->src_mem->base != b->dst_mem->base) || (b->src_bytes != b->bytes) || db->tiled || sb->tiled
+        || (db->pitch != sb->pitch) || b->op->dst.wrap || src->surface.wrap || (row > db->pitch))
+        return 0;
+    d = gfx3d_address(db, x0, y0, b->bytes);
+    s = gfx3d_address(sb, column_of(b, r, x0), row_of(b, r, y0), b->bytes);
+    if ((((uint64_t) d + len) > ((uint64_t) 1 << 32)) || (((uint64_t) s + len) > ((uint64_t) 1 << 32)))
+        return 0;
+    *reverse = d > s;
+    return 1;
+}
+
+/* The fast paths' predicates. */
+
+/* What outcome leaves in a D of d. */
+static uint32_t
+outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, uint32_t s, uint32_t k, uint32_t d)
+{
+    const uint32_t mask = b->op->write_mask;
+    uint32_t       r;
+
+    switch (outcome->action) {
+        case GFX3D_BLIT_STORE_NOTHING:
+            return d;
+        case GFX3D_BLIT_STORE_KEY_XOR:
+            r = k ^ b->op->xor_value;
+            break;
+        default:
+            r = gfx3d_rop3(outcome->rop, p, s, d);
+            break;
+    }
+    return (r & mask) | (d & ~mask);
+}
+
+/* What a pixel of P, S and K leaves whatever D holds: 1 when it stores *v, 0 when it keeps D, -1 when that depends
+   on D. The outcomes and the mask work bit by bit, so D all clear and all set tell every bit's case; a destination
+   key may pick either of two outcomes, which must then agree. */
+static int
+fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
+{
+    const gfx3d_blit_t *op    = b->op;
+    const uint32_t      ones  = low_bytes(b->bytes);
+    const int           first = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && key_matches(&op->source_key, k)) ? 2 : 0;
+    const int           last  = first + (op->dest_key.mode != GFX3D_KEY_OFF);
+    int                 kind  = -1;
+
+    if (b->blends)
+        return -1;
+    for (int i = first; i <= last; i++) {
+        const uint32_t lo = outcome_store(b, &op->outcome[i], p, s, k, 0) & ones;
+        const uint32_t hi = outcome_store(b, &op->outcome[i], p, s, k, ones) & ones;
+        const int      is = (lo == hi) ? 1 : ((!lo && (hi == ones)) ? 0 : -1);
+
+        if ((is < 0) || ((i > first) && ((is != kind) || (is && (lo != *v)))))
+            return -1;
+        kind = is;
+        *v   = lo;
+    }
+    return kind;
+}
+
+/* Whether a pattern lets every pixel through. */
+static int
+opaque(const gfx3d_pattern_t *pat)
+{
+    return (pat->kind != GFX3D_PATTERN_MONO) || !pat->transparent;
+}
+
+/* Whether an outcome stores S as it is whatever P and D hold. */
+static int
+stores_source(const blit_t *b, const gfx3d_blit_outcome_t *outcome)
+{
+    const uint32_t ones = low_bytes(b->bytes);
+
+    return (outcome->action == GFX3D_BLIT_STORE_ROP) && (outcome->rop == 0xcc) && ((b->op->write_mask & ones) == ones);
+}
+
+/* Whether both keys are off, so that outcome[0] decides every pixel. */
+static int
+keys_off(const gfx3d_blit_t *op)
+{
+    return (op->source_key.mode == GFX3D_KEY_OFF) && (op->dest_key.mode == GFX3D_KEY_OFF);
+}
+
+/* Whether a format packs its unpacked channels back to the bits they came from. */
+static int
+packs_back(gfx3d_format_t format)
+{
+    switch (format) {
+        case GFX3D_FMT_RGB332:
+        case GFX3D_FMT_ARGB1555:
+        case GFX3D_FMT_RGB565:
+        case GFX3D_FMT_ARGB4444:
+        case GFX3D_FMT_RGB888:
+        case GFX3D_FMT_ARGB8888:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Whether a surface's S is its raw nearest texel. */
+static int
+raw_texels(const blit_t *b)
+{
+    const gfx3d_blit_source_t *src = &b->op->source;
+
+    if ((src->filter == GFX3D_FILTER_LINEAR) || b->blends || (b->src_bytes != b->bytes))
+        return 0;
+    return (src->convert == GFX3D_CONVERT_BYTES) || ((src->surface.format == b->op->dst.format) && packs_back(src->surface.format));
+}
+
+/* FILL: S fixed, the pattern opaque, and every P storing a value whatever D holds. */
+static int
+fills(blit_t *b)
+{
+    const gfx3d_blit_t *op = b->op;
+    const uint32_t      s  = (op->source.kind == GFX3D_BLIT_SRC_SOLID) ? op->source.value : 0;
+
+    if (!opaque(&op->pattern) || (fixed_store(b, 0, s, s, &b->value[0]) != 1)
+        || (fixed_store(b, 0xffffffff, s, s, &b->value[1]) != 1))
+        return 0;
+    /* bit by bit, a P's set bits store as P all set does and its clear bits as P all clear */
+    b->period = ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]))
+        ? 1
+        : (1u << pattern_log2(&op->pattern, op->pattern.log2_width));
+    return 1;
+}
+
+/* MONO: bits at unit steps along x from untiled rows, P SOLID, each bit storing a value or nothing whatever D
+   holds. */
+static int
+expands(blit_t *b)
+{
+    const gfx3d_blit_t        *op  = b->op;
+    const gfx3d_blit_source_t *src = &op->source;
+
+    if (src->surface.buffer.tiled || !unit_step(&src->x) || (op->pattern.kind != GFX3D_PATTERN_SOLID))
+        return 0;
+    for (int bit = 0; bit < 2; bit++) {
+        const uint32_t s = bit ? src->foreground : src->background;
+
+        b->stores[bit] = (!bit && src->transparent) ? 0 : fixed_store(b, op->pattern.foreground, s, s, &b->value[bit]);
+        if (b->stores[bit] < 0)
+            return 0;
+    }
+    return 1;
+}
+
+/* COPY and KEY_COPY: the raw texels at unit steps along x, every outcome the keys reach storing them as they are
+   or nothing. */
+static int
+copies(blit_t *b)
+{
+    const gfx3d_blit_t *op = b->op;
+
+    if (!raw_texels(b) || !unit_step(&op->source.x) || !opaque(&op->pattern))
+        return 0;
+    for (int k = 0; k < 4; k++) {
+        const gfx3d_blit_outcome_t *outcome = &op->outcome[k];
+
+        b->stores[k] = 0;
+        if (((k & 2) && (op->source_key.mode == GFX3D_KEY_OFF)) || ((k & 1) && (op->dest_key.mode == GFX3D_KEY_OFF)))
+            continue; /* never reached */
+        if ((outcome->action != GFX3D_BLIT_STORE_NOTHING) && !stores_source(b, outcome))
+            return 0;
+        b->stores[k] = outcome->action != GFX3D_BLIT_STORE_NOTHING;
+    }
+    return 1;
+}
+
+/* STRETCH: same-format texels at 16.16 steps along x from untiled rows, stored as they are, as
+   gfx3d_blit_stretch_row draws them: nearest texels of two or four bytes, or linear RGB 565 channels or four
+   bytes. */
+static int
+stretches(const blit_t *b)
+{
+    const gfx3d_blit_t        *op  = b->op;
+    const gfx3d_blit_source_t *src = &op->source;
+
+    if (src->surface.buffer.tiled || (src->x.denominator != 65536) || b->blends || !opaque(&op->pattern)
+        || !keys_off(op) || !stores_source(b, &op->outcome[0]))
+        return 0;
+    if (src->filter != GFX3D_FILTER_LINEAR)
+        return raw_texels(b) && ((b->bytes == 2) || (b->bytes == 4));
+    if (b->bytes == 2)
+        return (src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == GFX3D_FMT_RGB565)
+            && (op->dst.format == GFX3D_FMT_RGB565);
+    return (b->bytes == 4) && (b->src_bytes == 4)
+        && ((src->convert == GFX3D_CONVERT_BYTES)
+            || ((src->surface.format == GFX3D_FMT_ARGB8888) && (op->dst.format == GFX3D_FMT_ARGB8888)));
+}
+
+/* LINE: S and K fixed along the line, and each P of the pattern storing a value or nothing whatever D holds. */
+static int
+line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
+{
+    const unsigned int count = (pat->kind == GFX3D_PATTERN_COLOR) ? 8 : ((pat->kind == GFX3D_PATTERN_MONO) ? 2 : 1);
+    sample_t           sample;
+
+    if ((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source))
+        return 0;
+    /* the source as memory holds it before the line, which is how the line reads it */
+    source_at(b, &line_source, 0, 0, &sample);
+    for (unsigned int i = 0; i < count; i++) {
+        uint32_t p;
+
+        b->stores[i] = (sample.stores && line_pattern_value(pat, i, &p)) ? fixed_store(b, p, sample.s, sample.k, &b->value[i]) : 0;
+        if (b->stores[i] < 0)
+            return 0;
+    }
+    return 1;
+}
+
+/* The path a blit takes, or its line when pattern is not NULL. */
+static path_t
+select_path(blit_t *b, const gfx3d_line_pattern_t *pattern)
+{
+    const int reads = (b->op->source.kind == GFX3D_BLIT_SRC_SURFACE) || (b->op->source.kind == GFX3D_BLIT_SRC_MONO);
+
+    if (pattern)
+        return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
+    /* the rows' runs follow rows of pixels, which a Morton order does not keep */
+    if ((b->op->dst.buffer.layout != GFX3D_LAYOUT_ROWS) || (reads && (b->op->source.surface.buffer.layout != GFX3D_LAYOUT_ROWS)))
+        return PATH_GENERIC;
+    switch (b->op->source.kind) {
+        case GFX3D_BLIT_SRC_NONE:
+        case GFX3D_BLIT_SRC_SOLID:
+            return fills(b) ? PATH_FILL : PATH_GENERIC;
+        case GFX3D_BLIT_SRC_MONO:
+            return expands(b) ? PATH_MONO : PATH_GENERIC;
+        case GFX3D_BLIT_SRC_SURFACE:
+            if (copies(b))
+                return (keys_off(b->op) && b->stores[0]) ? PATH_COPY : PATH_KEY_COPY;
+            return stretches(b) ? PATH_STRETCH : PATH_GENERIC;
+        default:
+            return PATH_GENERIC;
+    }
+}
+
+/* The paths' rows. Each draws pixels x0 <= x < x1 of row y of rectangle r, those it cannot by the generic path. */
+
+/* The generic path, pixel by pixel in walk order. */
+static void
+run_generic(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    for (int64_t m = 0; m < ((int64_t) x1 - x0); m++) {
+        const int x = walk(x0, x1, m, reverse);
+        sample_t  sample;
+        uint32_t  p;
+
+        if (!pattern_at(&b->op->pattern, x, y, &p))
+            continue;
+        source_at(b, r, (uint32_t) x - (uint32_t) r->left, (uint32_t) y - (uint32_t) r->top, &sample);
+        blit_pixel(b, x, y, p, &sample);
+    }
+}
+
+/* Of pixels x0 <= x < x1 of row y, those from the first on (back from the last, with reverse) whose bytes follow
+   one another in the destination's memory, and with source in the source's too. */
+static int
+piece_length(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int x1, int reverse, int source)
+{
+    const int x = reverse ? (x1 - 1) : x0;
+    uint32_t  n = run_length(&b->op->dst.buffer, x, (uint32_t) x1 - (uint32_t) x0, b->bytes, reverse);
+
+    if (source)
+        n = run_length(&b->op->source.surface.buffer, column_of(b, r, x), n, b->src_bytes, reverse);
+    return (int) n;
+}
+
+/* The bytes of n destination pixels from (x, y) as one run; NULL when they are not one. */
+static uint8_t *
+dst_run(const blit_t *b, int x, int y, int n)
+{
+    const gfx3d_surface_t *sf = &b->op->dst;
+
+    return contiguous(b->dst_mem, sf->wrap, gfx3d_address(&sf->buffer, x, y, b->bytes), (uint64_t) n * b->bytes);
+}
+
+/* The bytes of n source texels from (u, v) as one run; NULL when they are not one. */
+static const uint8_t *
+src_run(const blit_t *b, int u, int v, uint64_t n)
+{
+    const gfx3d_surface_t *sf = &b->op->source.surface;
+
+    return contiguous(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, b->src_bytes), n * b->src_bytes);
+}
+
+/* Writes len bytes at d of a stamp of period bytes, over and over: the stamp, then what is written so far, doubled
+   each time. */
+static void
+stamp_row(uint8_t *d, const uint8_t *stamp, size_t period, size_t len)
+{
+    size_t done = (period < len) ? period : len;
+
+    if (period == 1) {
+        memset(d, stamp[0], len);
+        return;
+    }
+    memcpy(d, stamp, done);
+    while (done < len) {
+        const size_t chunk = (done < (len - done)) ? done : (len - done);
+
+        memcpy(d + done, d, chunk);
+        done += chunk;
+    }
+}
+
+/* FILL: each piece the row's stamp from its pattern column on, two periods of it so that any column starts one. */
+static void
+run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_blit_t    *op    = b->op;
+    const gfx3d_pattern_t *pat   = &op->pattern;
+    const unsigned int     bytes = b->bytes;
+    const uint32_t         row   = pattern_row(pat, y);
+    uint8_t                stamp[2 * 32 * 4];
+
+    (void) r;
+    (void) reverse;
+    for (uint32_t c = 0; c < (2 * b->period); c++) {
+        uint32_t p;
+
+        pattern_cell(pat, c & (b->period - 1), row, &p);
+        gfx3d_store_le(stamp + c * bytes, bytes, (p & b->value[1]) | (~p & b->value[0]));
+    }
+    while (x0 < x1) {
+        const int      n    = piece_length(b, r, x0, x1, 0, 0);
+        const uint8_t *from = stamp + (pattern_column(pat, x0) & (b->period - 1)) * bytes;
+        uint8_t       *d    = dst_run(b, x0, y, n);
+
+        if (d)
+            stamp_row(d, from, (size_t) b->period * bytes, (size_t) n * bytes);
+        else
+            for (int i = 0; i < n; i++)
+                write_pixel(b->dst_mem, op->dst.wrap, gfx3d_address(&op->dst.buffer, x0 + i, y, bytes), bytes,
+                            gfx3d_load_le(from + ((uint32_t) i & (b->period - 1)) * bytes, bytes));
+        x0 += n;
+    }
+}
+
+/* Whether moving len bytes from s to d at once leaves what copying them pixel by pixel in walk order leaves: they
+   do not overlap, or the walk reads each pixel ahead of what it has written. */
+static int
+moves_whole(const uint8_t *d, const uint8_t *s, size_t len, int reverse)
+{
+    const uintptr_t ud = (uintptr_t) d;
+    const uintptr_t us = (uintptr_t) s;
+
+    return ((ud + len) <= us) || ((us + len) <= ud) || (reverse ? (ud >= us) : (ud <= us));
+}
+
+/* COPY: each piece moved whole, or pixel by pixel in walk order where that reads what it wrote. */
+static void
+run_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const unsigned int bytes = b->bytes;
+    const int          v     = row_of(b, r, y);
+
+    while (x0 < x1) {
+        const int      n   = piece_length(b, r, x0, x1, reverse, 1);
+        const int      x   = reverse ? (x1 - n) : x0;
+        const size_t   len = (size_t) n * bytes;
+        uint8_t       *d   = dst_run(b, x, y, n);
+        const uint8_t *s   = src_run(b, column_of(b, r, x), v, (uint64_t) n);
+
+        if (!d || !s)
+            run_generic(b, r, y, x, x + n, reverse);
+        else if (moves_whole(d, s, len, reverse))
+            memmove(d, s, len);
+        else
+            for (int i = 0; i < n; i++) {
+                const size_t at = (size_t) (reverse ? (n - 1 - i) : i) * bytes;
+
+                gfx3d_store_le(d + at, bytes, gfx3d_load_le(s + at, bytes));
+            }
+        if (reverse)
+            x1 -= n;
+        else
+            x0 += n;
+    }
+}
+
+/* KEY_COPY over a piece, pixel by pixel in walk order, bytes a constant at each call. */
+static inline void
+key_copy_pixels(const blit_t *b, uint8_t *d, const uint8_t *s, int n, int reverse, unsigned int bytes)
+{
+    const gfx3d_blit_t *op = b->op;
+
+    for (int i = 0; i < n; i++) {
+        const size_t   at = (size_t) (reverse ? (n - 1 - i) : i) * bytes;
+        const uint32_t sv = gfx3d_load_le(s + at, bytes);
+
+        if (b->stores[key_matches(&op->source_key, sv) * 2 + key_matches(&op->dest_key, gfx3d_load_le(d + at, bytes))])
+            gfx3d_store_le(d + at, bytes, sv);
+    }
+}
+
+/* KEY_COPY: each texel stored where the outcome of its keys stores. */
+static void
+run_key_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const int v = row_of(b, r, y);
+
+    while (x0 < x1) {
+        const int      n = piece_length(b, r, x0, x1, reverse, 1);
+        const int      x = reverse ? (x1 - n) : x0;
+        uint8_t       *d = dst_run(b, x, y, n);
+        const uint8_t *s = src_run(b, column_of(b, r, x), v, (uint64_t) n);
+
+        if (!d || !s)
+            run_generic(b, r, y, x, x + n, reverse);
+        else
+            switch (b->bytes) {
+                case 1:
+                    key_copy_pixels(b, d, s, n, reverse, 1);
+                    break;
+                case 2:
+                    key_copy_pixels(b, d, s, n, reverse, 2);
+                    break;
+                case 3:
+                    key_copy_pixels(b, d, s, n, reverse, 3);
+                    break;
+                default:
+                    key_copy_pixels(b, d, s, n, reverse, 4);
+                    break;
+            }
+        if (reverse)
+            x1 -= n;
+        else
+            x0 += n;
+    }
+}
+
+/* MONO over n pixels from bit first of bits, bytes a constant at each call. */
+static inline void
+expand_bits(const blit_t *b, uint8_t *d, const uint8_t *bits, unsigned int first, int n, unsigned int bytes)
+{
+    const int lsb_first = b->op->source.lsb_first;
+
+    for (int i = 0; i < n; i++) {
+        const size_t       at  = first + (size_t) i;
+        const unsigned int bit = (bits[at >> 3] >> (lsb_first ? (at & 7) : (7 - (at & 7)))) & 1;
+
+        if (b->stores[bit])
+            gfx3d_store_le(d + (size_t) i * bytes, bytes, b->value[bit]);
+    }
+}
+
+/* MONO: each piece's bits read from one run of bytes. */
+static void
+run_mono(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_surface_t *sf = &b->op->source.surface;
+    const int              v  = row_of(b, r, y);
+
+    (void) reverse;
+    while (x0 < x1) {
+        const int          n     = piece_length(b, r, x0, x1, 0, 0);
+        const int          u     = column_of(b, r, x0);
+        const uint64_t     k     = mono_index(b, u, v);
+        const unsigned int first = (unsigned int) (k & 7);
+        uint8_t           *d     = dst_run(b, x0, y, n);
+        /* bit indexes run on with u only while u does not wrap past INT_MAX */
+        const uint8_t *bits = (((int64_t) u + n - 1) <= INT_MAX)
+            ? contiguous(b->src_mem, sf->wrap, sf->buffer.offset + (uint32_t) (k >> 3), (first + (uint64_t) n + 7) / 8)
+            : NULL;
+
+        if (!d || !bits)
+            run_generic(b, r, y, x0, x0 + n, 0);
+        else
+            switch (b->bytes) {
+                case 1:
+                    expand_bits(b, d, bits, first, n, 1);
+                    break;
+                case 2:
+                    expand_bits(b, d, bits, first, n, 2);
+                    break;
+                case 3:
+                    expand_bits(b, d, bits, first, n, 3);
+                    break;
+                default:
+                    expand_bits(b, d, bits, first, n, 4);
+                    break;
+            }
+        x0 += n;
+    }
+}
+
+/* STRETCH: each piece whose accumulator and texel columns do not wrap, with its texel rows as runs, by
+   gfx3d_blit_stretch_row, its texel indexes from the piece's first texel. */
+static void
+run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_blit_source_t *src = &b->op->source;
+    const uint32_t             j   = (uint32_t) y - (uint32_t) r->top;
+    const int                  v   = row_of(b, r, y);
+    gfx3d_stretch_row_t        row;
+
+    (void) reverse;
+    row.four   = b->bytes == 4;
+    row.linear = src->filter == GFX3D_FILTER_LINEAR;
+    row.xph    = src->x.phase;
+    row.xinc   = src->x.step;
+    row.wy     = row.linear ? weight_at(&src->y, j) : 0;
+    while (x0 < x1) {
+        const int      n    = piece_length(b, r, x0, x1, 0, 0);
+        const uint32_t i    = (uint32_t) x0 - (uint32_t) r->left;
+        const uint64_t last = (uint64_t) src->x.phase + ((uint64_t) i + (uint32_t) (n - 1)) * src->x.step;
+
+        row.d = NULL;
+        if ((last <= UINT32_MAX) && (((int64_t) r->src_x + (int64_t) (last >> 16)) < INT_MAX)) {
+            const uint32_t acc0  = src->x.phase + i * src->x.step;
+            const int      u0    = r->src_x + (int) (acc0 >> 16);
+            const int      u1    = r->src_x + (int) (last >> 16);
+            const int      end   = row.linear ? next_texel(&src->x, u1) : u1;
+            const int64_t  limit = (int64_t) src->x.limit - u0;
+
+            row.span  = (size_t) ((int64_t) end - u0 + 1) * b->bytes;
+            row.w     = n;
+            row.xskip = i;
+            row.sx0   = -(int) (acc0 >> 16);
+            row.sxlim = (limit > INT_MAX) ? INT_MAX : ((limit < INT_MIN) ? INT_MIN : (int) limit);
+            row.s0    = src_run(b, u0, v, (uint64_t) end - (uint64_t) u0 + 1);
+            row.s1    = row.linear ? src_run(b, u0, next_texel(&src->y, v), (uint64_t) end - (uint64_t) u0 + 1) : row.s0;
+            row.d     = (row.s0 && row.s1) ? dst_run(b, x0, y, n) : NULL;
+        }
+        if (row.d)
+            gfx3d_blit_stretch_row(&row, 1);
+        else
+            run_generic(b, r, y, x0, x0 + n, 0);
+        x0 += n;
+    }
+}
+
+/* Tells the destination's memory of the bytes of pixels x0 <= x < x1 of row y, which a path stored straight into
+   it, wrapping as the destination does; the generic path tells its pixels itself. */
+static void
+row_written(const blit_t *b, int y, int x0, int x1)
+{
+    const gfx3d_memory_t *mem = b->dst_mem;
+    const gfx3d_buffer_t *buf = &b->op->dst.buffer;
+
+    if (!mem->written || !mem->size)
+        return;
+    for (int x = x0, n; x < x1; x += n) {
+        uint32_t addr = gfx3d_address(buf, x, y, b->bytes);
+        uint64_t len;
+
+        n   = gfx3d_run(buf, x, x1, b->bytes);
+        n   = n ? n : 1; /* a pixel across a tile's edge */
+        len = (uint64_t) n * b->bytes;
+        if (b->op->dst.wrap) {
+            addr %= mem->size;
+            if ((addr + len) > mem->size) {
+                gfx3d_memory_written(mem, 0, (uint32_t) (addr + len - mem->size));
+                len = mem->size - addr;
+            }
+        }
+        gfx3d_memory_written(mem, addr, (uint32_t) len);
+    }
+}
+
+/* Each path's rows, and whether they read each pixel's source just before storing it, as the generic path does,
+   so that they draw a rectangle whose source reads what it writes. */
+static const struct {
+    const char *name;
+    void (*run)(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse);
+    int in_order;
+} paths[] = {
+    [PATH_GENERIC]  = { NULL,       run_generic,  1 },
+    [PATH_FILL]     = { "fill",     run_fill,     1 },
+    [PATH_COPY]     = { "copy",     run_copy,     1 },
+    [PATH_KEY_COPY] = { "key copy", run_key_copy, 1 },
+    [PATH_MONO]     = { "mono",     run_mono,     0 },
+    [PATH_STRETCH]  = { "stretch",  run_stretch,  0 },
+    [PATH_LINE]     = { "line",     NULL,         0 }
+};
+
+/* Draws a rectangle pixel by pixel, its source as memory held it before the rectangle, which it may write over:
+   from a copy of its samples taken first. */
+static void
+blit_rect_copied(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x1, int y1)
+{
+    const gfx3d_blit_t *op     = b->op;
+    const int64_t       w      = (int64_t) x1 - x0;
+    const int64_t       h      = (int64_t) y1 - y0;
+    sample_t           *copied = NULL;
+    gfx3d_clip_run_t    runs[2 * GFX3D_MAX_CLIP_RECTS];
+
+    /* short of memory for the copy, the rectangle reads as it walks */
+    if ((uint64_t) w <= (SIZE_MAX / sizeof(sample_t) / (uint64_t) h))
+        copied = (sample_t *) malloc((size_t) w * (size_t) h * sizeof(sample_t));
+    if (!copied) {
+        for (int64_t n = 0; n < h; n++) {
+            const int          y     = walk(y0, y1, n, op->y_reverse);
+            const unsigned int count = clip_runs(op, y, x0, x1, runs);
+
+            for (unsigned int k = 0; k < count; k++) {
+                const gfx3d_clip_run_t *run = &runs[op->x_reverse ? (count - 1 - k) : k];
+
+                run_generic(b, r, y, run->x0, run->x1, op->x_reverse);
+            }
+        }
+        return;
+    }
+    for (int64_t j = 0; j < h; j++)
+        for (int64_t i = 0; i < w; i++)
+            source_at(b, r, (uint32_t) (x0 + i) - (uint32_t) r->left, (uint32_t) (y0 + j) - (uint32_t) r->top,
+                      &copied[j * w + i]);
+
+    for (int64_t n = 0; n < h; n++) {
+        const int          y     = walk(y0, y1, n, op->y_reverse);
+        const unsigned int count = clip_runs(op, y, x0, x1, runs);
+
+        for (unsigned int k = 0; k < count; k++) {
+            const gfx3d_clip_run_t *run = &runs[op->x_reverse ? (count - 1 - k) : k];
+
+            for (int64_t m = 0; m < ((int64_t) run->x1 - run->x0); m++) {
+                const int x = walk(run->x0, run->x1, m, op->x_reverse);
+                uint32_t  p;
+
+                if (pattern_at(&op->pattern, x, y, &p))
+                    blit_pixel(b, x, y, p, &copied[((int64_t) y - y0) * w + ((int64_t) x - x0)]);
+            }
+        }
+    }
+    free(copied);
+}
+
+/* Draws a rectangle by the blit's path. A source that reads what the rectangle writes keeps to the generic path's
+   order of reads and writes: walked as the generic path walks it, or as copied, in the order that reads every
+   texel before it is written, or else from a copy. */
+static void
+blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
+{
+    const gfx3d_blit_t *op        = b->op;
+    path_t              path      = b->path;
+    int                 x_reverse = op->x_reverse;
+    int                 y_reverse = op->y_reverse;
+    gfx3d_clip_run_t    runs[2 * GFX3D_MAX_CLIP_RECTS];
+    int                 x0;
+    int                 y0;
+    int                 x1;
+    int                 y1;
+
+    if (!clipped(op, r, &x0, &y0, &x1, &y1))
+        return;
+    if (reads_destination(b) && (!b->fast || reads_written(b, r, x0, y0, x1, y1))) {
+        if (!paths[path].in_order)
+            path = PATH_GENERIC;
+        if (op->order == GFX3D_BLIT_AS_COPIED) {
+            if (!b->fast || !address_order(b, r, x0, y0, x1, y1, &x_reverse)) {
+                blit_rect_copied(b, r, x0, y0, x1, y1);
+                return;
+            }
+            y_reverse = x_reverse;
+        }
+    }
+    for (int64_t n = 0; n < ((int64_t) y1 - y0); n++) {
+        const int          y     = walk(y0, y1, n, y_reverse);
+        const unsigned int count = clip_runs(op, y, x0, x1, runs);
+
+        for (unsigned int k = 0; k < count; k++) {
+            const gfx3d_clip_run_t *run = &runs[x_reverse ? (count - 1 - k) : k];
+
+            paths[path].run(b, r, y, run->x0, run->x1, x_reverse);
+            if (path != PATH_GENERIC)
+                row_written(b, y, run->x0, run->x1);
+        }
+    }
+}
+
+/* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE. */
+static void
+blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
+{
+    const gfx3d_blit_t  *op  = b->op;
+    gfx3d_line_walk_t    w   = *walk;
+    gfx3d_line_pattern_t pat = *pattern;
+    gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
+    sample_t             sample;
+    uint32_t             p;
+
+    /* the source as memory held it before the line; walked, as each pixel finds it */
+    if (b->path != PATH_LINE)
+        source_at(b, &line_source, 0, 0, &sample);
+    for (unsigned int n = 0; n < walk->pixels; n++) {
+        if (inside_bounds(op, w.x, w.y) && clip_runs(op, w.y, w.x, w.x + 1, runs)) {
+            const unsigned int i = line_index(&pat);
+
+            if (b->path == PATH_LINE) {
+                if (b->stores[i])
+                    write_pixel(b->dst_mem, op->dst.wrap, gfx3d_address(&op->dst.buffer, w.x, w.y, b->bytes), b->bytes,
+                                b->value[i]);
+            } else if (line_pattern_value(&pat, i, &p)) {
+                if (op->order == GFX3D_BLIT_WALKED)
+                    source_at(b, &line_source, 0, 0, &sample);
+                blit_pixel(b, w.x, w.y, p, &sample);
+            }
+        }
+        gfx3d_line_pattern_advance(&pat, 1);
+        walk_step(&w);
+    }
+}
+
+/* What a blit, or its line when walk is not NULL, draws with: the generic path alone, or with fast the paths its
+   descriptor allows; 0 when it draws nothing. */
+static int
+draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+           const gfx3d_line_pattern_t *pattern, int fast, blit_t *b)
+{
+    if ((walk ? !walk->pixels : !op->rects) || !blit_setup(mem, op, b))
+        return 0;
+    b->fast = fast;
+    if (fast)
+        b->path = select_path(b, walk ? pattern : NULL);
+    return 1;
+}
+
+/* Draws a blit, or its line when walk is not NULL, as draw_setup sets it up. */
+static void
+draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+     const gfx3d_line_pattern_t *pattern, int fast)
+{
+    blit_t b;
+
+    if (!draw_setup(mem, op, walk, pattern, fast, &b))
+        return;
+    if (walk)
+        blit_line(&b, walk, pattern);
+    else
+        for (unsigned int i = 0; i < op->rect_count; i++)
+            blit_rect(&b, &op->rects[i]);
+}
+
+static void
+draw_fast(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+          const gfx3d_line_pattern_t *pattern)
+{
+    draw(mem, op, walk, pattern, 1);
+}
+
+int
+gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op,
+                  const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
+{
+    span_t   d = no_span;
+    span_t   s = no_span;
+    blit_t   b;
+    size_t   size;
+    uint8_t *before;
+    uint8_t *base;
+
+    if (!draw_setup(mem, op, walk, pattern, 1, &b))
+        return 1;
+    /* every byte either path may write */
+    if (walk)
+        grow_line(&d, &s, &b, walk, b.dst_mem->size);
+    else
+        for (unsigned int i = 0; i < op->rect_count; i++)
+            grow_rect(&d, &s, &b, &op->rects[i], b.dst_mem->size);
+    size = (d.lo < d.hi) ? (size_t) (d.hi - d.lo) : 0;
+    /* the bytes are compared as one run, which a paged memory does not hold */
+    before = (size && !b.dst_mem->pages) ? (uint8_t *) malloc(2 * size) : NULL;
+    if (!before) {
+        draw(mem, op, walk, pattern, 0);
+        return 1;
+    }
+    base = b.dst_mem->base + d.lo;
+    memcpy(before, base, size);
+    fast(mem, op, walk, pattern);
+    memcpy(before + size, base, size);
+    memcpy(base, before, size);
+    draw(mem, op, walk, pattern, 0);
+    for (size_t i = 0; i < size; i++)
+        if (base[i] != before[size + i]) {
+            if (++verify_mismatches <= VERIFY_LOG_LIMIT)
+                pclog("gfx3d: blit %s path stores %02x at byte %08x, the generic path %02x\n",
+                      paths[b.path].name ? paths[b.path].name : "generic", before[size + i], (unsigned int) (d.lo + i),
+                      base[i]);
+            free(before);
+            return 0;
+        }
+    free(before);
+    return 1;
+}
+
+gfx3d_blit_mode_t
+gfx3d_blit_mode(void)
+{
+    const char *env;
+
+    if (!mode_read) {
+        mode_read = 1;
+        env       = getenv("GFX3D_BLIT");
+        if (env && !strcmp(env, "0"))
+            mode = GFX3D_BLIT_GENERIC;
+        else if (env && !strcmp(env, "verify"))
+            mode = GFX3D_BLIT_VERIFY;
+    }
+    return mode;
+}
+
+void
+gfx3d_blit_set_mode(gfx3d_blit_mode_t m)
+{
+    mode_read = 1;
+    mode      = m;
+}
+
+const char *
+gfx3d_blit_path(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                const gfx3d_line_pattern_t *pattern)
+{
+    blit_t b;
+
+    return draw_setup(mem, op, walk, pattern, 1, &b) ? paths[b.path].name : NULL;
+}
+
+/* Draws a blit, or its line when walk is not NULL, as the mode says. */
+static void
+draw_as_set(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+            const gfx3d_line_pattern_t *pattern)
+{
+    blit_t b;
+
+    switch (gfx3d_blit_mode()) {
+        case GFX3D_BLIT_GENERIC:
+            draw(mem, op, walk, pattern, 0);
+            break;
+        case GFX3D_BLIT_VERIFY:
+            /* what a fast path or a walk without a copy of the source draws */
+            if (draw_setup(mem, op, walk, pattern, 1, &b)
+                && ((b.path != PATH_GENERIC) || (!walk && (op->order == GFX3D_BLIT_AS_COPIED) && reads_destination(&b))))
+                gfx3d_blit_verify(draw_fast, mem, op, walk, pattern);
+            else
+                draw(mem, op, walk, pattern, 0);
+            break;
+        default:
+            draw(mem, op, walk, pattern, 1);
+            break;
+    }
+}
+
+void
+gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
+{
+    draw_as_set(mem, op, NULL, NULL);
+}
+
+void
+gfx3d_blit_line_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                       const gfx3d_line_pattern_t *pattern)
+{
+    draw_as_set(mem, op, walk, pattern);
+}
+
+static gfx3d_extent_t
+extent_of(const span_t *span)
+{
+    gfx3d_extent_t e = { 0, 0 };
+
+    if (span->lo < span->hi) {
+        e.offset = (uint32_t) span->lo;
+        e.size   = (uint32_t) (span->hi - span->lo);
+    }
+    return e;
+}
+
 void
 gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size, gfx3d_extent_t *dst,
                      gfx3d_extent_t *src)
 {
-    span_t d = { UINT64_MAX, 0 };
-    span_t s = { UINT64_MAX, 0 };
+    span_t d = no_span;
+    span_t s = no_span;
     blit_t b;
 
     if (blit_setup(NULL, op, &b)) {
@@ -830,6 +1787,11 @@ gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint
             for (unsigned int i = 0; op->rects && (i < op->rect_count); i++)
                 grow_rect(&d, &s, &b, &op->rects[i], size);
     }
+    /* none of a buffer in memory of its own */
+    if (op->dst.buffer.memory)
+        d = no_span;
+    if (op->source.surface.buffer.memory)
+        s = no_span;
     *dst = extent_of(&d);
     *src = extent_of(&s);
 }

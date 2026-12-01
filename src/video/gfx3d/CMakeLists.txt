@@ -18,6 +18,7 @@
 add_library(gfx3d OBJECT
     gfx3d_batch.c
     gfx3d_blit.c
+    gfx3d_blit_stretch.c
     gfx3d_combine.c
     gfx3d_format.c
     gfx3d_guard.c
