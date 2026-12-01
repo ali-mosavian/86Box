@@ -1258,5 +1258,5 @@ The worked control example above runs as a scratch probe; the
 - [Linux nvidiafb state load](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/nvidia/nv_hw.c): NV10 DMA channel setup, RAMHT slots and the VRAM pushbuffer object.
 - [Linux rivafb tables](https://github.com/torvalds/linux/blob/master/drivers/video/fbdev/riva/riva_tbl.h): NV10 PIO channel setup and RAMHT slots.
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc): cross-check of command decoding and the RAMFC word order for its NV15 model.
-- [Emulator FIFO and DMA implementation](../../src/video/vid_nv4.c): the behaviour in Model choices.
+- [Emulator FIFO](../../src/video/nvidia/vid_nv_pfifo.c), [DMA objects](../../src/video/nvidia/vid_nv_dma.c) and [RAMHT](../../src/video/nvidia/vid_nv_ramht.c): the behaviour in Model choices.
 - NVIDIA's Windows drivers, Detonator 45.23 (Windows 98 and XP) and ForceWare 71.84 (Windows 98) and 71.89 (XP): register and instance-memory writes recorded while they ran on the emulator, and static analysis of the XP 71.89 miniport's PFIFO interrupt code. Used for the NVIDIA layout, RAMHT, DMA object and RAMFC contents, channel use and interrupt handling.

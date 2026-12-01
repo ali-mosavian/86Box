@@ -29,6 +29,8 @@ measurement are listed in each chapter's *Model choices*.
 | [Validation](nvidia-nv15-validation.md) | Probes, traces, driver and runtime matrix, scores |
 | [Driver bring-up guide](nvidia-nv15-bringup.md) | Issues found while running real drivers on the model |
 
+The RIVA 128 (NV3) shares this model; [its page](nvidia-nv3.md) lists what differs.
+
 To write an **emulator**, read this page, then bus, PFIFO, PGRAPH, display,
 2D and Celsius in that order. The firmware and drivers exercise them in the
 same order. To write a **driver**, read this page, the walkthrough below, then
@@ -338,9 +340,20 @@ Each linked section has exact register values and checkable results. The
 [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) and
 [`nv4_bios_smoke.asm`](../../tests/video/nv4_bios_smoke.asm) boot the real VBIOS
 with a small test OS and check one interface at a time without Windows. Each
-chapter's *Verify* section lists the probes for its engine. The trace
-switches `BOX_VIDEO_TRACE=1` and `NV4_TRACE` are described in the
-[bring-up guide](nvidia-nv15-bringup.md).
+chapter's *Verify* section lists the probes for its engine. The model's
+environment switches:
+
+| Switch | Effect |
+| --- | --- |
+| `NV15_GFX3D` | The gfx3d backend: `software`, `vulkan`, `metal` or `opengl`. Unset, gfx3d picks the host GPU; recorded or replayed inputs draw in software. A board's `gpu` option off also draws in software. |
+| `NV4_TRACE` (or `NV3_TRACE`) | Logs register writes, the first register reads, methods, traps and context switches, and the chip's trace registers as the board closes; `errors` logs refused methods only. |
+| `BOX_VIDEO_TRACE=1` | Logs every bus access and turns off the fast paths that bypass the log. |
+| `NV_VRAM_DUMP` (or `NV3_VRAM_DUMP`) | Writes video memory to the named file as the board closes. |
+| `NV_TRACE_RECORD`, `NV_TRACE_REPLAY` | Record a board's host and device inputs under a prefix, or replay them and check the device's digests. |
+| `NV_TRACE_REBASELINE` | On replay: writes the device inputs again under this prefix, with this emulator's digests. |
+| `NV_TRACE_FRAMES`, `NV_TRACE_FRAMES_AT` | On replay: writes into this directory the frames of each digest that differs, and of the digest numbers listed. |
+
+The [bring-up guide](nvidia-nv15-bringup.md) shows the traces in use.
 
 ## Sources
 
@@ -361,5 +374,5 @@ The chapters cite their sources section by section. The main ones are:
 - Mesa's classic NV10 driver (Mesa 21.3 and earlier,
   `src/mesa/drivers/dri/nouveau`): 3D state setup.
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc).
-- The [86Box model](../../src/video/vid_nv4.c) and the ASUS V7700 VBIOS
+- The [86Box model](../../src/video/nvidia/) and the ASUS V7700 VBIOS
   2.15.01.13.

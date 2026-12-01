@@ -1128,10 +1128,10 @@ NV10 ROM, BAR1 and AGP capability probes also pass with the change.
 
 ### Linux host validation
 
-The headless Linux OpenGL build on alim-omen used the RTX 3090
-through EGL. All 17 Gfx3D OpenGL regressions passed. The ASUS ROM,
-PBUS latency timer, AGP capability, BAR1, RGB565 color key,
-Celsius positional-light, RGB555 scanout and PVIDEO probes passed.
+The headless Linux build drew on an RTX 3090 through OpenGL and
+EGL. The ASUS ROM, PBUS latency timer, AGP capability, BAR1, RGB565
+color key, Celsius positional-light, RGB555 scanout and PVIDEO probes
+passed.
 Under Detonator 45.23, NFS III reached the Hometown race and
 responded to driving input. Quake III 1.30 ran the `four` timedemo
 at 640×480 and reported 1,260 frames in 39.3 guest seconds, or

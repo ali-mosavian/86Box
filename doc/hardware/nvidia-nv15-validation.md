@@ -5,7 +5,7 @@ The [NV15 hardware reference](nvidia-nv15.md) describes the programming model. T
 The first profile is the ASUS AGP-V7700/32M TVR with 32 MiB of DDR.
 It uses PCI ID `10de:0150`, subsystem `1043:4016`, and revision
 `a3`. The profile shares the VGA, PFIFO, PGRAPH, and Celsius
-implementation in `vid_nv4.c`. The guest selects `nv15_asus_v7700_tvr`.
+implementation in `src/video/nvidia/`. The guest selects `nv15_asus_v7700_tvr`.
 
 The validated board dump is ASUS VBIOS 2.15.01.13. It has a 44,032-byte
 image, a zero byte checksum, and a matching PCIR device ID at offset
@@ -45,18 +45,15 @@ PCI identity, expansion ROM mapping, INT 10h, VBE, and VRAM readback.
 | `--nv15-host-gpu vulkan --nv15-dma-texture` | A textured draw fetches texels from a DMA object spanning noncontiguous system-memory pages. The same probe accepts `opengl`. |
 | `--nv15-host-gpu vulkan --nv15-register-combiner` | A Celsius general stage writes the primary color to spare0. The final stage inverts it, and the guest checks the magenta result. This probe supports both backends and can also use a tiled target. |
 
-The host renderer integrates SDL3 Gfx3D from `a60a0b659d` on
-`infra`. NV15 uses automatic backend selection. Set `NV15_GFX3D`
-to `vulkan`, `metal`, `opengl` or `software` to record a specific
-test configuration. The bridge uploads compact Morton textures and renders
-to non-aliasing PGRAPH tile maps. SDL3 runs the two Celsius general
-combiner stages and final combiner with up to two textures. The host
-shader shares its combiner implementation with the C++ OpenGL backend.
-The bridge snapshots system-memory texture pages at draw time. The
-backend refreshes cached texels when those snapshots change. Draws with
-unsupported state, including stencil operations, use the reference
-rasterizer. Confirm the backend used for a draw before recording
-accelerated benchmark results.
+Every draw goes through gfx3d, on the backend `NV15_GFX3D` names
+(`vulkan`, `metal`, `opengl` or `software`) or, unset, the host GPU gfx3d
+picks. Name the backend when recording a test configuration or a score.
+The bridge uploads compact Morton textures and renders to non-aliasing
+PGRAPH tile maps. The GPU backends run the two Celsius general combiner
+stages and the final combiner with up to two textures, following the
+software pipeline. The bridge snapshots system-memory texture pages at
+draw time, and the backend refreshes cached texels when those snapshots
+change.
 
 The staging queue aligns upload offsets to the eight-byte texel size
 of the host texture atlas. A regression draws with a fresh RGB565
@@ -64,7 +61,7 @@ target clipped to 95×79 and uploads a texture in the same submission.
 Before aligning the queue, Vulkan validation reported
 `VUID-vkCmdCopyBufferToImage-dstImage-07975` because the preceding
 color upload left the atlas upload on a four-byte boundary. The
-regression checks the rendered pixels against the reference rasterizer
+regression checks the rendered pixels against gfx3d's software pipeline
 and passes under the Vulkan validation layer.
 [Vulkan buffer-to-image copy requirements](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdCopyBufferToImage.html)
 
@@ -128,7 +125,7 @@ The ForceWare 71.84 findings below used this method.
    GDB with Python hardware breakpoints that log registers and object
    fields, then continue.
 3. Read virtual-method targets from the live object's vtable.
-4. For card inputs, link a `vid_nv4.c` overlay that logs card
+4. For card inputs, link an overlay of `vid_nv_device.c` that logs card
    accesses with the guest EIP and device writes to system memory.
    Breakpoints record the log's line count at each window boundary.
 5. Test a hypothesis with a disposable control in the guest debugger,

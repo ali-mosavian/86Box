@@ -1,7 +1,7 @@
 # NVIDIA NV10/NV15 driver bring-up guide
 
 This guide records how the GeForce 256 (NV10) and GeForce2 GTS (NV15)
-models in `vid_nv4.c` were built from the real VBIOS and Windows drivers:
+models in `src/video/nvidia/` were built from the real VBIOS and Windows drivers:
 the lab, the instruments, every issue found by stage and how it was
 fixed, the driver bugs that remain, and the results. Register details
 are in the [NV15 reference](nvidia-nv15.md) and [NV10 notes](nvidia-nv10.md).
@@ -53,7 +53,7 @@ The register map, architecture and programming sequences are in the
 | PCI config by byte lane | `pci.c` | `PCI CFG W 01:00.0 off=4c len=1 byte=02` |
 | AGP aperture and GART | `agpgart.c` | `AGP W addr=e80fd480 phys=083fd480 size=4 value=00048300` |
 | INT 10h call and return | `386_common.c` | `INT10 CALL return=CS:EIP ax=4f02 ... vm=1`, `INT10 RETURN ...` |
-| BAR0, BAR1, RMA | `vid_nv4.c` | `NV MMIO W BAR0 off=00400720 size=4 value=00000001` |
+| BAR0, BAR1, RMA | `vid_nv_device.c`, `vid_nv_vga.c` | `NV MMIO W BAR0 off=00400720 size=4 value=00000001` |
 | PFIFO methods | `nv4_fifo_enqueue` | `NV PFIFO W ch=1 subch=6 method=0dfc value=00000005` |
 | Bus-master DMA | `nv4_bus_read*/write*` | `NV DMA R addr=083fd480 size=4 value=00048300` |
 | Interrupt line | `nv4_update_irq` | `NV IRQ INTA level=1 pending=01000000` |
@@ -194,25 +194,27 @@ Flow: [Celsius 3D](nvidia-nv15-celsius.md), [Context switching](nvidia-nv15-pgra
 ### 4.9 Host GPU and speed
 
 ```text
- +------------------ vid_nv4.c ------------------+     +---- gfx3d (SDL3) ----+
- | PGRAPH draw: vertices, state, target          |     | Vulkan, Metal or     |
- |   supported? --yes--> bridge -----------------+---->| OpenGL               |
- |      | no: stencil ops, keyed textures        |     | Morton -> linear     |
- |      v                                        |     | tile-map targets     |
- |   reference rasterizer (CPU) -> VRAM          |     | combiner shader      |
- | guest VRAM read -> sync touched range <-------+--+  +----------+-----------+
- +-----------------------------------------------+  +-------------+ readback
+ +--------------- src/video/nvidia ---------------+     +------- gfx3d -------+
+ | PGRAPH draw: vertices, state, target           |     | software: threads,  |
+ |   vid_nv_gfx3d.c bridge ------------------------+---->|   compiled rows     |
+ | guest VRAM read -> sync touched range <---------+--+  | or Vulkan, Metal,   |
+ +------------------------------------------------+  |  | OpenGL: Morton,     |
+                                                     |  | tile maps, combiner |
+                                                     +--+ readback            |
+                                                        +---------------------+
 ```
 
-- Confirm the backend per draw (`NV15 SDL3 draw: <backend>`) before
-  recording a score.
-- Speed-ups came from batching triangles, worker threads and a SIMD
-  combiner in the reference rasterizer, keeping blits on the GPU,
-  limiting readback (5,181 to 1,523 per run) and skipping idle surfaces
-  in vertex DMA lookups (8M lookups: 0.53 s to 0.19 s). On Gfx3D a
+- Every draw goes through gfx3d. The backend is chosen once per board:
+  `NV15_GFX3D` names it (`software`, `vulkan`, `metal`, `opengl`);
+  unset, gfx3d picks the host GPU. Recorded or replayed inputs draw in
+  software. Name the backend when recording a score.
+- Speed-ups came from batching triangles, worker threads and compiled
+  rows in the software pipeline, keeping blits on the GPU, limiting
+  readback (5,181 to 1,523 per run) and skipping idle surfaces in
+  vertex DMA lookups (8M lookups: 0.53 s to 0.19 s). On the GPU a
   Quake III frame replay went from 430 ms to 22.8 ms.
-- A texture unit 1 draw with unit 0 disabled fell back to the CPU.
-  The host path now feeds a zero texel to the disabled stage.
+- A texture unit 1 draw with unit 0 disabled feeds a zero texel to the
+  disabled stage.
 
 ## 5. ForceWare 71.84 driver bugs
 

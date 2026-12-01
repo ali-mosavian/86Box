@@ -1270,7 +1270,7 @@ The [firmware probe](../../tests/video/nv4_bios_smoke.py) and its
 
 ## Model choices
 
-The emulator ([`vid_nv4.c`](../../src/video/vid_nv4.c)) makes these choices
+The emulator ([`vid_nv_pgraph.c`](../../src/video/nvidia/vid_nv_pgraph.c)) makes these choices
 where no NV15 measurement exists:
 
 - It decodes PGRAPH at `MMIO 400000h`–`40100Fh` and keeps these registers:
@@ -1407,4 +1407,4 @@ where no NV15 measurement exists:
 - [nouveau nouveau_reg.h](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nouveau_reg.h): register names and NV10 NSTATUS, NSOURCE and INTR bits.
 - [NVIDIA cl0039.h in nouveau](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/include/nvhw/class/cl0039.h): M2MF methods and buffer-notify values.
 - [NVIDIA open-gpu-doc cl506f.h](https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/host/cl506f.h): notification status values.
-- [Emulator PGRAPH implementation](../../src/video/vid_nv4.c): register masks, flip banks, staged method, notifier writes, model choices.
+- [Emulator PGRAPH implementation](../../src/video/nvidia/vid_nv_pgraph.c): register masks, flip banks, staged method, notifier writes, model choices.

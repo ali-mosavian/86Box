@@ -1343,7 +1343,8 @@ script rejects probes the board does not support.
 
 ## Model choices
 
-The emulator ([`vid_nv4.c`](../../src/video/vid_nv4.c)) makes these choices
+The emulator (the class files in [`src/video/nvidia/`](../../src/video/nvidia/), drawing through
+[`vid_nv_2d.c`](../../src/video/nvidia/vid_nv_2d.c)) makes these choices
 where no NV15 measurement exists.
 
 - Unimplemented work: a method the model does not implement stays queued in
@@ -1448,6 +1449,10 @@ where no NV15 measurement exists.
   64-byte base alignment on `88h` and 32-byte on `38h`.
 - Notifier completion waits for the model's PGRAPH work timer before the
   record is written.
+- Drawing: every 2D operation is a gfx3d blit, fill, line or triangle, drawn
+  by gfx3d's software pipeline or by the host GPU backend chosen once per
+  board (see [Verify](nvidia-nv15.md#verify)). The software pipeline is the
+  reference the GPU backends follow.
 
 ## Open hardware checks
 
@@ -1506,4 +1511,4 @@ where no NV15 measurement exists.
 - [Nouveau M2MF copy](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nouveau_bo0039.c): M2MF usage.
 - [Nouveau NV04 console acceleration](https://sources.debian.org/src/linux/6.1.8-1/drivers/gpu/drm/nouveau/nv04_fbcon.c): GDI rectangle and bitmap usage.
 - [xf86-video-nouveau NV04 EXA](https://ftp.riken.jp/NetBSD/NetBSD-release-10/xsrc/external/mit/xf86-video-nouveau/dist/src/nv04_exa.c): IFC row padding.
-- [Emulator object dispatch and pixel logic](../../src/video/vid_nv4.c), [Morton index](../../src/include/86box/gfx3d.h): model behaviour.
+- [Emulator 2D operations](../../src/video/nvidia/vid_nv_2d.c), [Morton index](../../src/include/86box/gfx3d.h): model behaviour.

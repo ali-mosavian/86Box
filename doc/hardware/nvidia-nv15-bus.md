@@ -1355,7 +1355,8 @@ ROM need a debugger.
 
 ## Model choices
 
-The emulator ([`src/video/vid_nv4.c`](../../src/video/vid_nv4.c)) makes
+The emulator ([`src/video/nvidia/`](../../src/video/nvidia/), here `vid_nv_pci.c`, `vid_nv_pmc.c`,
+`vid_nv_ptimer.c`, `vid_nv_pfb.c` and `vid_nv_mmio.c`) makes
 these choices where no NV15 measurement exists:
 
 - PCI: COMMAND resets to `0003h` and keeps only bits 2:0. STATUS is
@@ -1470,4 +1471,4 @@ these choices where no NV15 measurement exists:
 - [Bochs GeForce model](https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/display/geforce.cc): RAMIN block size, RMA decoding and `CR1C` bit 7, for comparison.
 - [Captured NV10 SDR PCI configuration](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/0312.1/1256.html): measured NV10 header, PM and AGP values.
 - [ASUS board manual](https://dlcdnets.asus.com/pub/ASUS/vga/agp/v7700/v7700-103.pdf) and [board ROM dump](https://vccollection.ru/?page_id=7965): board and ROM image; ROM layout, scripts, tables and POST were read from the image by static disassembly.
-- [`src/video/vid_nv4.c`](../../src/video/vid_nv4.c), [`src/chipset/intel_4x0.c`](../../src/chipset/intel_4x0.c), [`src/video/agpgart.c`](../../src/video/agpgart.c): emulator behaviour.
+- [`vid_nv_pci.c`](../../src/video/nvidia/vid_nv_pci.c), [`vid_nv_pmc.c`](../../src/video/nvidia/vid_nv_pmc.c), [`vid_nv_pfb.c`](../../src/video/nvidia/vid_nv_pfb.c), [`vid_nv_mmio.c`](../../src/video/nvidia/vid_nv_mmio.c), [`src/chipset/intel_4x0.c`](../../src/chipset/intel_4x0.c), [`src/video/agpgart.c`](../../src/video/agpgart.c): emulator behaviour.

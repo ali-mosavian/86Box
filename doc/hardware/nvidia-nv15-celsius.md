@@ -1768,7 +1768,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   stored or refused, and state changes inside a primitive are accepted, except
   `96h:03ECh` and `96h:03F0h`, which are refused there. `96h:0110h` and
   `96h:0CF0h` accept only 0.
-- Sources: [Model rendering and legacy draws](../../src/video/vid_nv4_render.cpp) · [Combiner register decoding](../../src/video/nvidia/vid_nv_combiner.c) · [Celsius methods and PIPE map](../../src/video/vid_nv4.c)
+- Drawing: triangles go through the gfx3d bridge to gfx3d's software
+  pipeline or to the host GPU backend chosen once per board (see
+  [Verify](nvidia-nv15.md#verify)); there is no other renderer.
+- Sources: [Celsius methods and PIPE map](../../src/video/nvidia/vid_nv_celsius.c) · [Vertex transform](../../src/video/nvidia/vid_nv_celsius_xf.c) · [Combiner register decoding](../../src/video/nvidia/vid_nv_combiner.c) · [Legacy classes 54h and 55h](../../src/video/nvidia/vid_nv_d3d.c) · [The gfx3d bridge](../../src/video/nvidia/vid_nv_gfx3d.c)
 
 ## Open hardware checks
 

@@ -1090,7 +1090,9 @@ real VBIOS and checks one display interface:
 | `--ddc` | CRTC byte writes through PRMCIO and an ACK from the EDID at `50h` |
 | `--tiled-scanout` | Scanout through a PFB tile region |
 
-The display model is in [`vid_nv4.c`](../../src/video/vid_nv4.c) on top
+The display model is in [`vid_nv_vga.c`](../../src/video/nvidia/vid_nv_vga.c), [`vid_nv_pcrtc.c`](../../src/video/nvidia/vid_nv_pcrtc.c),
+[`vid_nv_pramdac.c`](../../src/video/nvidia/vid_nv_pramdac.c), [`vid_nv_cursor.c`](../../src/video/nvidia/vid_nv_cursor.c) and
+[`vid_nv_pvideo.c`](../../src/video/nvidia/vid_nv_pvideo.c) on top
 of the shared [SVGA core](../../src/video/vid_svga.c).
 
 ## Model choices
@@ -1217,4 +1219,4 @@ The emulator makes these choices where no NV15 measurement exists:
 - [Board ROM dump](https://vccollection.ru/?page_id=7965) — BMP 5.6 VCO limits, I2C port pairs, init-script PLL writes and `CR2B`/`CR2C`/`CR3A` writes.
 - [GeForce 2 series](https://en.wikipedia.org/wiki/GeForce_2_series) — GTS nominal clocks and memory width for the worked example.
 - NVIDIA drivers 45.23 (Windows 98, XP), 66.94 and 71.84 (Windows 98), 71.89 (XP) — register writes in mode sets, cursor, flips and interrupts; the XP 45.23 miniport's FIFO calculation, `CR1F` decoding and load-detect code. Board VBIOS INT 10h mode sets.
-- Repository: [`vid_nv4.c`](../../src/video/vid_nv4.c), [`vid_svga.c`](../../src/video/vid_svga.c), [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) — emulator behaviour and probes.
+- Repository: [`src/video/nvidia/`](../../src/video/nvidia/), [`vid_svga.c`](../../src/video/vid_svga.c), [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) — emulator behaviour and probes.
