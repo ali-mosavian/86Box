@@ -499,79 +499,44 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
 {
     const nv_2d_surface_t *surfaces[2] = { &blit->destination, &blit->source };
     const int coords[2][2] = { { blit->x, blit->y }, { blit->source_x, blit->source_y } };
-    const unsigned pitch[2] = { blit->destination.pitch, blit->source.pitch };
     const unsigned bytes_per_pixel = blit->destination.bytes;
-    const unsigned rop = blit->rop;
-    const int keyed = blit->key.enabled;
     const uint32_t bytes = blit->width * bytes_per_pixel;
     uint32_t address[2], last[2];
     for (unsigned surface = 0; surface < 2; surface++) {
         const nv_2d_surface_t *current = surfaces[surface];
-        const uint64_t offset = current->offset + (uint64_t) coords[surface][1] * pitch[surface] +
+        const uint64_t offset = current->offset + (uint64_t) coords[surface][1] * current->pitch +
                                 coords[surface][0] * bytes_per_pixel;
-        const uint64_t limit = offset + (uint64_t) (blit->height - 1) * pitch[surface] + bytes - 1;
+        const uint64_t limit = offset + (uint64_t) (blit->height - 1) * current->pitch + bytes - 1;
         if (limit > current->limit || limit + current->base > d->svga.vram_mask)
             return 0;
         address[surface] = current->base + offset;
         last[surface] = current->base + limit;
     }
-    if (nv_gfx3d_deferred(d) && rop == 0xcc && blit->rgb565 && !keyed &&
-        nv_gfx3d_copy(d, address[1], address[0], pitch[1], pitch[0], blit->width, blit->height)) {
-        d->svga.fullchange = d->svga.monitor->mon_changeframecount;
-        return 1;
-    }
-    for (unsigned surface = 0; surface < 2; ++surface)
-        nv_gfx3d_sync(d, address[surface], last[surface] - address[surface] + 1);
     const int overlap = address[0] <= last[1] && address[1] <= last[0];
-    if (overlap && pitch[0] != pitch[1])
+    if (overlap && blit->destination.pitch != blit->source.pitch)
         return 0;
-    const int backwards = overlap && address[0] > address[1];
-    uint8_t *tiled_row = NULL;
-    if (nv_pfb_graph_blocks(d) && rop == 0xcc && !keyed) {
-        tiled_row = malloc(bytes);
-        if (!tiled_row)
-            return 0;
+
+    gfx3d_blit_t op;
+    const gfx3d_blit_rect_t pixels = { blit->x, blit->y, blit->x + blit->width, blit->y + blit->height,
+                                       blit->source_x, blit->source_y };
+    nv_2d_blit_onto(&op, &blit->destination, blit->rop, blit->pattern);
+    nv_2d_gfx3d_surface(&blit->source, &op.source.surface);
+    op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.format = op.dst.format;
+    if (blit->key.enabled) {
+        op.source_key.mode = GFX3D_KEY_EQUAL;
+        op.source_key.key = blit->key.color;
+        op.source_key.mask = blit->key.mask;
+        op.outcome[2].action = op.outcome[3].action = GFX3D_BLIT_STORE_NOTHING;
     }
-    for (int i = 0; i < blit->height; i++) {
-        const int row = backwards ? blit->height - 1 - i : i;
-        const uint32_t out = address[0] + row * pitch[0];
-        const uint32_t in = address[1] + row * pitch[1];
-        uint8_t *pixels = d->svga.vram;
-        if (tiled_row) {
-            for (unsigned x = 0; x < bytes;) {
-                uint32_t src = in + x;
-                const unsigned length = nv_pfb_graph_span(d, &src, bytes - x);
-                memcpy(tiled_row + x, pixels + src, length);
-                x += length;
-            }
-            for (unsigned x = 0; x < bytes;) {
-                uint32_t dst = out + x;
-                const unsigned length = nv_pfb_graph_span(d, &dst, bytes - x);
-                memcpy(pixels + dst, tiled_row + x, length);
-                d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
-                x += length;
-            }
-        } else if (rop == 0xcc && !keyed) {
-            memmove(&pixels[out], &pixels[in], bytes);
-        } else {
-            for (uint32_t x = 0; x < bytes; x += bytes_per_pixel) {
-                const uint32_t shift = backwards ? bytes - bytes_per_pixel - x : x;
-                const uint32_t src = in + shift;
-                const uint32_t dst = out + shift;
-                const uint32_t a = nv_2d_read(d, src, bytes_per_pixel);
-                if (nv_2d_keyed(&blit->key, a))
-                    continue;
-                const uint32_t b = nv_2d_read(d, dst, bytes_per_pixel);
-                const uint32_t color = nv_2d_rop(blit->pattern, blit->x + shift / bytes_per_pixel,
-                                                 blit->y + row, bytes_per_pixel, a, b, rop);
-                nv_2d_write(d, dst, bytes_per_pixel, color);
-            }
-        }
-        for (uint32_t page = out >> 12; page <= ((out + bytes - 1) >> 12); page++)
-            d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
+    // Overlapping rows go pixel by pixel, from the end when the destination follows the source.
+    if (overlap) {
+        op.order = GFX3D_BLIT_WALKED;
+        op.x_reverse = op.y_reverse = address[0] > address[1];
     }
-    free(tiled_row);
-    nv_gfx3d_written(d, address[0], last[0] - address[0] + 1);
+    op.rects = &pixels;
+    op.rect_count = 1;
+    nv_gfx3d_blit(d, &op);
     return 1;
 }
 

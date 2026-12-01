@@ -80,7 +80,6 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     blit.height = lengths[1];
     blit.rop = rop;
     blit.pattern = combine.pattern;
-    blit.rgb565 = formats == 0x55;
     return nv_2d_blit(d, &blit);
 }
 

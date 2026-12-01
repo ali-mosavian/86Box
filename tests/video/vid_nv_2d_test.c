@@ -351,20 +351,6 @@ nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu)
     (void) gpu;
 }
 
-int
-nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination, unsigned source_pitch,
-                     unsigned destination_pitch, int width, int height)
-{
-    (void) gpu;
-    (void) source;
-    (void) destination;
-    (void) source_pitch;
-    (void) destination_pitch;
-    (void) width;
-    (void) height;
-    return 0;
-}
-
 nv10_raster_batch_t *
 nv10_raster_batch_create(void)
 {
@@ -546,7 +532,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
         case OP_BLIT:
             {
                 /* destination 0-7, source 8-15, source x 16, y 17, x 18, y 19, width 20, height 21, rop 22,
-                   pattern 23, key 24-26, R5G6B5 27 */
+                   pattern 23, key 24-26; 27 unused */
                 nv_2d_blit_t blit;
 
                 surface_at(p, &blit.destination);
@@ -561,8 +547,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 pattern_of((uint32_t) p[23], &state, &pattern);
                 blit.pattern = &pattern;
                 key_at(p + 24, &blit.key);
-                blit.rgb565 = (int) p[27];
-                *result     = nv_2d_blit(&nv, &blit);
+                *result = nv_2d_blit(&nv, &blit);
                 break;
             }
         case OP_MONO:

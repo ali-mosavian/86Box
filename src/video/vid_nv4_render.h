@@ -92,8 +92,6 @@ nv10_raster_gpu_t *nv10_raster_gpu_create(gfx3d_renderer_t *host, gfx3d_guard_t 
 void nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size);
 void nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu);
 void nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
-int nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination,
-                        unsigned source_pitch, unsigned destination_pitch, int width, int height);
 void nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
 void nv10_raster_gpu_flush_read(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size);
 void nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu);

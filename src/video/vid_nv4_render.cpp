@@ -912,14 +912,6 @@ nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t s
         gpu->renderer->synchronize(address, size);
 }
 
-extern "C" int
-nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination,
-                    unsigned source_pitch, unsigned destination_pitch, int width, int height)
-{
-    return gpu && gpu->renderer &&
-           gpu->renderer->copySurface({ source, destination, source_pitch, destination_pitch, 2, width, height });
-}
-
 extern "C" void
 nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
 {

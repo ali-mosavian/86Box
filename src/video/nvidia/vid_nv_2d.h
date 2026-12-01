@@ -72,8 +72,7 @@ typedef struct {
     int                    source_x, source_y, x, y, width, height;
     uint8_t                rop;
     const nv_2d_pattern_t *pattern;
-    nv_2d_key_t            key;    /* keyed source pixels are not copied */
-    int                    rgb565; /* both surfaces are R5G6B5, which the GPU lane copies */
+    nv_2d_key_t            key; /* keyed source pixels are not copied */
 } nv_2d_blit_t;
 
 /* A monochrome bitmap of `width` x `height` bits, rows `stride` bits apart,

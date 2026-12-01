@@ -339,15 +339,6 @@ nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex
     nv_gfx3d_end_2d(d);
 }
 
-/* A 16-bit copy on the GPU lane. Returns 0 when the lane cannot take it. */
-int
-nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination,
-              unsigned source_pitch, unsigned destination_pitch, int width, int height)
-{
-    return nv10_raster_gpu_copy(d->gfx3d.gpu, source, destination, source_pitch, destination_pitch,
-                                width, height);
-}
-
 /* Draws NV4 Direct3D triangles. Returns the pixels written, or -1. */
 int
 nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
