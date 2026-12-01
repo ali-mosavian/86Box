@@ -52,7 +52,14 @@ expand(uint v, int bits)
     return r & 255u;
 }
 
-/* gfx3d_unpack_color(gfx3d_pack_color(c)) for the target format */
+/* An ARGB8888 colour as r g b a. */
+uvec4
+argb(uint c)
+{
+    return uvec4((c >> 16u) & 255u, (c >> 8u) & 255u, c & 255u, c >> 24u);
+}
+
+/* gfx3d_unpack_color(gfx3d_pack_color(c)) for the target format, widened with zero bits where it does */
 uvec4
 quantize(uvec4 c)
 {
@@ -64,7 +71,7 @@ quantize(uvec4 c)
         c.gb = c.rr;
     for (int i = 0; i < 4; i++)
         q[i] = (u.target_bits[i] == 0) ? 255u : expand(c[i] >> uint(8 - u.target_bits[i]), u.target_bits[i]);
-    return q;
+    return q & argb(u.zero_extend);
 }
 
 uint
@@ -83,12 +90,6 @@ uvec4
 lerp8(uvec4 a, uvec4 b, uint f)
 {
     return (a * (256u - f) + b * f) >> 8u;
-}
-
-uvec4
-argb(uint c)
-{
-    return uvec4((c >> 16u) & 255u, (c >> 8u) & 255u, c & 255u, c >> 24u);
 }
 
 bool

@@ -42,10 +42,11 @@
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil, a stipple, a fog table or a blend that
- *          wraps or widens its destination with zero bits, is refused,
- *          and the renderer draws it in memory, that draw alone. A depth
- *          above other bits of its word, as 24 bits over a stencil byte,
- *          is written back into its bits alone.
+ *          wraps, is refused, and the renderer draws it in memory, that
+ *          draw alone. A depth above other bits of its word, as 24 bits
+ *          over a stencil byte, is written back into its bits alone. A
+ *          target whose destination widens with zero bits has a copy of
+ *          its own that holds its pixels so.
  *
  *          Approximate: dithering comes before the blend, which is
  *          fixed function at 8 bits a channel, and 32-bit depth keeps 24
@@ -163,6 +164,7 @@ typedef struct surface_t {
     gfx3d_buffer_t buffer;
     unsigned int   bytes;  /* per pixel */
     gfx3d_format_t format; /* colour */
+    int            zero_extend; /* colour: the copy holds the pixels widened with zero bits */
     unsigned int   bits;   /* depth */
     unsigned int   shift;  /* depth: its lowest bit in the word */
     rect_t         valid;  /* region the copy holds; empty when video memory holds the only copy */
@@ -199,6 +201,7 @@ typedef struct draw_t {
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
+    uint32_t zero_extend;
     int32_t  register_combine, rc_stage_count, rc_precision;
     float    depth_scale, depth_unit;
     int32_t  depth_max;
@@ -569,6 +572,13 @@ image_index(const image_t *im, int x, int y)
     return ((size_t) (y - im->r.top) * (size_t) (im->r.right - im->r.left) + (size_t) (x - im->r.left)) * 4;
 }
 
+/* The bits of an unpacked colour a colour copy holds: those a target widened with zero bits keeps; all. */
+static uint32_t
+copy_mask(const surface_t *s)
+{
+    return s->zero_extend ? gfx3d_zero_extend_mask(s->format) : 0xffffffff;
+}
+
 static void
 stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
@@ -588,7 +598,7 @@ stage_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, vo
             memcpy(out, &d, sizeof(d));
             continue;
         }
-        c      = gfx3d_unpack_color(s->format, p, NULL);
+        c      = gfx3d_unpack_color(s->format, p, NULL) & copy_mask(s);
         out[0] = (uint8_t) (c >> 16);
         out[1] = (uint8_t) (c >> 8);
         out[2] = (uint8_t) c;
@@ -814,7 +824,8 @@ static int
 same_target(const surface_t *a, const surface_t *b)
 {
     return (a->is_depth == b->is_depth) && gfx3d_same_buffer(&a->buffer, &b->buffer)
-        && (a->is_depth ? ((a->bits == b->bits) && (a->shift == b->shift)) : (a->format == b->format));
+        && (a->is_depth ? ((a->bits == b->bits) && (a->shift == b->shift))
+                        : ((a->format == b->format) && (a->zero_extend == b->zero_extend)));
 }
 
 static surface_t *
@@ -1395,6 +1406,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->round_half = st->round && reduce;
     /* without blending the GPU copy keeps exactly what video memory would, so later draws read the same */
     d->quantize    = !st->blend;
+    d->zero_extend = copy_mask(setup->color);
     d->depth_scale = scale;
     d->depth_unit  = 1.0f / scale;
     d->depth_max   = (int32_t) (setup->depth ? depth_max(setup->depth->bits) : 0xffff);
@@ -1544,9 +1556,10 @@ color_target(const gfx3d_state_t *st)
     surface_t t;
 
     memset(&t, 0, sizeof(t));
-    t.buffer = st->color_buffer;
-    t.bytes  = gfx3d_bytes_per_pixel(st->color_format);
-    t.format = st->color_format;
+    t.buffer      = st->color_buffer;
+    t.bytes       = gfx3d_bytes_per_pixel(st->color_format);
+    t.format      = st->color_format;
+    t.zero_extend = st->dest_zero_extend && (gfx3d_zero_extend_mask(st->color_format) != 0xffffffff);
     return t;
 }
 
@@ -1619,7 +1632,7 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test
-        || st->stipple || st->fog_from_table || (st->blend && (st->blend_wrap || st->dest_zero_extend)) || !textures_samplable(st)
+        || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap) || !textures_samplable(st)
         || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory) || !pages_hold(&v->mem, &ctarget)
         || (uses_depth && !pages_hold(&v->mem, &dtarget)))
         /* no stencil, stipple, fog table, blend the fixed function cannot do, nearest keys, split chains, buffers
@@ -1951,7 +1964,7 @@ clear_copy(gpu_t *v, surface_t *s, const rect_t *r, uint32_t value)
         v->device->clear(v->dev, s->image, r, c4);
         return 1;
     }
-    c     = gfx3d_unpack_color(s->format, value, NULL);
+    c     = gfx3d_unpack_color(s->format, value, NULL) & copy_mask(s);
     c4[0] = (float) ((c >> 16) & 0xff) / 255.0f;
     c4[1] = (float) ((c >> 8) & 0xff) / 255.0f;
     c4[2] = (float) (c & 0xff) / 255.0f;
