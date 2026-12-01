@@ -201,7 +201,6 @@ typedef struct {
 /* vid_nv_device.c */
 void    nv10_pvideo_reset(nv_t *d);
 void    nv10_pvideo_latch(nv_t *d);
-void    nv10_cursor_update(nv_t *d);
 void    nv_pfifo_reset(nv_fifo_t *fifo);
 void    nv_pfifo_service(nv_t *d);
 void    nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -257,6 +256,12 @@ void     nv_pcrtc_vblank(svga_t *s);
 double   nv_pramdac_pll_frequency(uint32_t coefficients);
 uint32_t nv_pramdac_read(const nv_t *d, uint32_t addr);
 void     nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value);
+
+/* vid_nv_cursor.c */
+void nv10_cursor_update(nv_t *d);
+void nv10_cursor_draw(svga_t *svga, int displine);
+int  nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value);
+int  nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
