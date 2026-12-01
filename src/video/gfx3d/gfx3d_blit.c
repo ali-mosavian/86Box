@@ -486,7 +486,7 @@ steps_forward(const gfx3d_step_t *s)
 
 /* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits, so
    that it reads them as it would unheld; an axis that is not held always. */
-static int
+__attribute__((noinline)) static int
 held_inside(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1)
 {
     if (!s->clamp)
@@ -1403,25 +1403,34 @@ src_run(const blit_t *b, int u, int v, uint64_t n)
     return contiguous(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, b->src_bytes), n * b->src_bytes);
 }
 
-/* The runs of a piece of row y, n pixels from x0 on (back from x1, with reverse): *d of the destination, and with
-   source *s of the source's texel row v. When one is not a run where a paged memory's page ends inside it, the piece
-   shrinks to the pixels in a page of each first, so it is one; the paths that walk rows within a page pay nothing.
-   Returns the piece's first pixel. */
-static inline int
-piece_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int x0, int x1, int reverse, int source, int *n,
-           uint8_t **d, const uint8_t **s)
+/* Whether a piece that is not one run may be one in a page of a paged memory it goes through. */
+static int
+paged(const blit_t *b, int source)
 {
-    int x = reverse ? (x1 - *n) : x0;
+    return b->dst_mem->pages || (source && b->src_mem->pages);
+}
 
-    *d = dst_run(b, x, y, *n);
-    *s = source ? src_run(b, column_of(b, r, x), v, (uint64_t) *n) : NULL;
-    if ((*d && (!source || *s)) || (!b->dst_mem->pages && (!source || !b->src_mem->pages)))
-        return x;
-    *n = page_piece(b, r, y, v, x0, x1, reverse, source, *n);
-    x  = reverse ? (x1 - *n) : x0;
-    *d = dst_run(b, x, y, *n);
-    *s = source ? src_run(b, column_of(b, r, x), v, (uint64_t) *n) : NULL;
-    return x;
+/* A piece of a row and its runs. */
+typedef struct piece_t {
+    int            n;
+    int            x; /* its first pixel */
+    uint8_t       *d;
+    const uint8_t *s;
+} piece_t;
+
+/* A piece of n pixels of row y from x0 on (back from x1, with reverse) that is not one run, shrunk to the pixels in a
+   page of each paged memory it goes through, the source's texel row v with source, and its runs. Out of line, so the
+   rows that are runs keep their code as it was. */
+__attribute__((noinline)) static piece_t
+page_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int x0, int x1, int reverse, int source, int n)
+{
+    piece_t p;
+
+    p.n = page_piece(b, r, y, v, x0, x1, reverse, source, n);
+    p.x = reverse ? (x1 - p.n) : x0;
+    p.d = dst_run(b, p.x, y, p.n);
+    p.s = source ? src_run(b, column_of(b, r, p.x), v, (uint64_t) p.n) : NULL;
+    return p;
 }
 
 /* Writes len bytes at d of a stamp of period bytes, over and over: the stamp, then what is written so far, doubled
@@ -1465,10 +1474,14 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
     while (x0 < x1) {
         const uint8_t *from = stamp + (pattern_column(pat, x0) & (b->period - 1)) * bytes;
         int            n    = piece_length(b, r, x0, x1, 0, 0);
-        uint8_t       *d;
-        const uint8_t *none;
+        uint8_t       *d    = dst_run(b, x0, y, n);
 
-        piece_runs(b, r, y, 0, x0, x1, 0, 0, &n, &d, &none);
+        if (!d && paged(b, 0)) { /* to a page's end */
+            const piece_t p = page_runs(b, r, y, 0, x0, x1, 0, 0, n);
+
+            n = p.n;
+            d = p.d;
+        }
 
         if (d)
             stamp_row(d, from, (size_t) b->period * bytes, (size_t) n * bytes);
@@ -1500,12 +1513,23 @@ run_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
 
     while (x0 < x1) {
         int            n = piece_length(b, r, x0, x1, reverse, 1);
-        uint8_t       *d;
-        const uint8_t *s;
-        const int      x   = piece_runs(b, r, y, v, x0, x1, reverse, 1, &n, &d, &s);
-        const size_t   len = (size_t) n * bytes;
+        int            x = reverse ? (x1 - n) : x0;
+        uint8_t       *d = dst_run(b, x, y, n);
+        const uint8_t *s = src_run(b, column_of(b, r, x), v, (uint64_t) n);
+        size_t         len;
 
-        if (!d || !s || !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left))
+        if ((!d || !s) && paged(b, 1)) { /* to a page's end */
+            const piece_t p = page_runs(b, r, y, v, x0, x1, reverse, 1, n);
+
+            n = p.n;
+            x = p.x;
+            d = p.d;
+            s = p.s;
+        }
+        len = (size_t) n * bytes;
+
+        if (!d || !s
+            || (b->op->source.x.clamp && !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left)))
             run_generic(b, r, y, x, x + n, reverse);
         else if (moves_whole(d, s, len, reverse))
             memmove(d, s, len);
@@ -1545,11 +1569,21 @@ run_key_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1,
 
     while (x0 < x1) {
         int            n = piece_length(b, r, x0, x1, reverse, 1);
-        uint8_t       *d;
-        const uint8_t *s;
-        const int      x = piece_runs(b, r, y, v, x0, x1, reverse, 1, &n, &d, &s);
+        int            x = reverse ? (x1 - n) : x0;
+        uint8_t       *d = dst_run(b, x, y, n);
+        const uint8_t *s = src_run(b, column_of(b, r, x), v, (uint64_t) n);
 
-        if (!d || !s || !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left))
+        if ((!d || !s) && paged(b, 1)) { /* to a page's end */
+            const piece_t p = page_runs(b, r, y, v, x0, x1, reverse, 1, n);
+
+            n = p.n;
+            x = p.x;
+            d = p.d;
+            s = p.s;
+        }
+
+        if (!d || !s
+            || (b->op->source.x.clamp && !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left)))
             run_generic(b, r, y, x, x + n, reverse);
         else
             switch (b->bytes) {
@@ -1608,7 +1642,7 @@ run_mono(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
             : NULL;
 
         /* not runs where a page ends inside them: the piece shrinks to the pixels and bits in a page of each */
-        if ((!d || !bits) && (b->dst_mem->pages || b->src_mem->pages) && !sf->wrap) {
+        if ((!d || !bits) && paged(b, 1) && !sf->wrap) {
             n = page_piece(b, r, y, 0, x0, x1, 0, 0, n);
             if (b->src_mem->pages) {
                 const uint32_t at   = (sf->buffer.offset + (uint32_t) (k >> 3)) & ((1u << b->src_mem->page_shift) - 1);
@@ -1690,7 +1724,7 @@ stretch_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int v1, 
 
     row->d = NULL;
     if ((last > UINT32_MAX) || (((int64_t) r->src_x + (int64_t) (last >> 16)) >= INT_MAX)
-        || !held_inside(&src->x, r->src_x, i, i + (uint32_t) (n - 1)))
+        || (src->x.clamp && !held_inside(&src->x, r->src_x, i, i + (uint32_t) (n - 1))))
         return 0;
     acc0       = src->x.phase + i * src->x.step;
     u0         = r->src_x + (int) (acc0 >> 16);
@@ -1729,7 +1763,7 @@ run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
     while (x0 < x1) {
         int n = piece_length(b, r, x0, x1, 0, 0);
 
-        if (!stretch_runs(b, r, y, v, v1, x0, n, &row) && (b->dst_mem->pages || b->src_mem->pages)) {
+        if (!stretch_runs(b, r, y, v, v1, x0, n, &row) && paged(b, 1)) {
             n = stretch_in_pages(b, r, v, v1, (uint32_t) x0 - (uint32_t) r->left, page_piece(b, r, y, 0, x0, x1, 0, 0, n),
                                  row.linear);
             stretch_runs(b, r, y, v, v1, x0, n, &row);
