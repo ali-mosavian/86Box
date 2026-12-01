@@ -9,10 +9,11 @@
  *          Triangle pipeline: the renderer, which runs one backend out
  *          of the table of those built in: the one asked for, or the
  *          first after it in the order of GFX3D_BACKEND_AUTO that the
- *          host runs. Every draw goes to that one backend. A draw or
- *          blit it refuses is drawn in memory, that one alone, once
- *          what the backend drew over the bytes it reads and writes is
- *          there, and the backend is told of the bytes it wrote.
+ *          host runs. Every draw goes to that one backend. A draw, a
+ *          blit or a line of one it refuses is drawn in memory, that one
+ *          alone, once what the backend drew over the bytes it reads and
+ *          writes is there, and the backend is told of the bytes it
+ *          wrote.
  *
  * Authors: Ali Mosavian
  *
@@ -317,23 +318,49 @@ gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill)
     return renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
 }
 
-int
-gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op)
+/* Draws a blit the backend refused, or its line when walk is not NULL, in memory, after what was drawn over the
+   bytes it reads and writes, and before the backend's copies of those are used again. */
+static int
+blit_in_memory(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+               const gfx3d_line_pattern_t *pattern)
 {
     gfx3d_extent_t dst;
     gfx3d_extent_t src;
-    int            taken;
+
+    gfx3d_blit_footprint(op, walk, renderer->mem.size, &dst, &src);
+    before_memory(renderer, &src, src.size != 0, &dst, dst.size != 0);
+    if (walk)
+        gfx3d_blit_line_memory(&renderer->mem, op, walk, pattern);
+    else
+        gfx3d_blit_memory(&renderer->mem, op);
+    after_memory(renderer, &dst, dst.size != 0);
+    return GFX3D_BLIT_LANDED;
+}
+
+int
+gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op)
+{
+    int taken;
 
     if (!op->rect_count)
         return GFX3D_BLIT_LANDED;
     taken = renderer->ops->blit ? renderer->ops->blit(renderer->priv, op) : 0;
-    if (taken)
-        return taken;
-    gfx3d_blit_footprint(op, renderer->mem.size, &dst, &src);
-    before_memory(renderer, &src, src.size != 0, &dst, dst.size != 0);
-    gfx3d_blit_memory(&renderer->mem, op);
-    after_memory(renderer, &dst, dst.size != 0);
-    return GFX3D_BLIT_LANDED;
+    return taken ? taken : blit_in_memory(renderer, op, NULL, NULL);
+}
+
+int
+gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                gfx3d_line_pattern_t *pattern)
+{
+    int taken = GFX3D_BLIT_LANDED;
+
+    if (walk->pixels) {
+        taken = renderer->ops->blit_line ? renderer->ops->blit_line(renderer->priv, op, walk, pattern) : 0;
+        taken = taken ? taken : blit_in_memory(renderer, op, walk, pattern);
+    }
+    /* from the walk's length alone, so it is known while the backend holds the pixels */
+    gfx3d_line_pattern_advance(pattern, walk->pixels);
+    return taken;
 }
 
 int

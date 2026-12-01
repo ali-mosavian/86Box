@@ -866,8 +866,9 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
     }
 }
 
-/* A blit the backend does not draw lands in memory after the triangle it holds, which the blit reads and writes
-   over, and before the one drawn after it, which draws over what the blit wrote; the backend keeps drawing. */
+/* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
+   and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
+   drawing. */
 static void
 test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
@@ -884,6 +885,10 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     gfx3d_state_t           st;
     gfx3d_vertex_t          v[6];
     gfx3d_blit_t            op;
+    gfx3d_blit_t            line;
+    gfx3d_line_walk_t       walk;
+    gfx3d_line_pattern_t    pattern;
+    gfx3d_line_pattern_t    along;
     int                     diff;
 
     reset_memory();
@@ -901,9 +906,42 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     op.outcome[0].rop        = 0x66; /* S ^ D */
     op.rects                 = &copy;
     op.rect_count            = 1;
+    /* a line across both triangles, its source the texel (20, 10) the first draws */
+    line                = op;
+    line.outcome[0].rop = 0x96; /* P ^ S ^ D */
+    line.source.x.phase = 20;
+    line.source.y.phase = 10;
+    walk.x              = 5;
+    walk.y              = 45;
+    walk.pixels         = 86;
+    walk.y_major        = 0;
+    walk.x_step         = 1;
+    walk.y_step         = -1;
+    walk.error          = 2 * 30 - 85;
+    walk.increment      = 2 * 30;
+    walk.decrement      = -2 * 85;
+    walk.step_on_zero   = 0;
+    memset(&pattern, 0, sizeof(pattern));
+    pattern.kind        = GFX3D_PATTERN_MONO;
+    pattern.bits        = 0x0f0f0f0f;
+    pattern.length      = 24;
+    pattern.repeat      = 2;
+    pattern.transparent = 1;
+    pattern.foreground  = 0x07e0;
+    along               = pattern;
 
     gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
     gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    if (gfx3d_blit_line(gpu, &line, &walk, &along) != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "line between draws: not landed\n");
+        failures++;
+    }
+    gfx3d_blit_line_memory(&cpu_mem, &line, &walk, &pattern);
+    /* 86 pixels, 2 a position: 43 positions on from 0, 19 of 24 */
+    if ((along.position != 19) || (along.repeated != 0)) {
+        fprintf(stderr, "line between draws: pattern at %u, %u\n", along.position, along.repeated);
+        failures++;
+    }
     if (gfx3d_blit(gpu, &op) != GFX3D_BLIT_LANDED) {
         fprintf(stderr, "blit between draws: not landed\n");
         failures++;

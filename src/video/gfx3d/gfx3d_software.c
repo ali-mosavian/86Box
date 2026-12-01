@@ -9,8 +9,8 @@
  *          Triangle pipeline: the software backend, which draws each
  *          triangle into video memory as it comes, or with more than one
  *          thread batches triangles and draws them on that many threads
- *          (gfx3d_batch.c). A blit goes into memory at once, after the
- *          batch.
+ *          (gfx3d_batch.c). A blit or a line of one goes into memory at
+ *          once, after the batch.
  *
  * Authors: Ali Mosavian
  *
@@ -116,6 +116,17 @@ software_blit(void *priv, const gfx3d_blit_t *op)
 }
 
 static int
+software_blit_line(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                   const gfx3d_line_pattern_t *pattern)
+{
+    software_t *sw = (software_t *) priv;
+
+    software_synchronize(priv); /* after the triangles the batch holds */
+    gfx3d_blit_line_memory(&sw->mem, op, walk, pattern);
+    return GFX3D_BLIT_LANDED;
+}
+
+static int
 software_deferred(const void *priv)
 {
     const software_t *sw = (const software_t *) priv;
@@ -151,6 +162,7 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .synchronize       = software_synchronize,
     .synchronize_range = software_synchronize_range,
     .blit              = software_blit,
+    .blit_line         = software_blit_line,
     .deferred          = software_deferred,
     .set_threads       = software_set_threads,
     .set_jit           = software_set_jit

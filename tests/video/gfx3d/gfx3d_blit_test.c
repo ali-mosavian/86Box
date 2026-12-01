@@ -7,9 +7,10 @@
  *          This file is part of the 86Box distribution.
  *
  *          Tests of the triangle pipeline's 2D blitter: random blits
- *          drawn by gfx3d_blit_memory and through a renderer, against a
- *          reference written pixel by pixel from what gfx3d.h says a
- *          blit does, byte for byte.
+ *          and lines drawn by gfx3d_blit_memory, gfx3d_blit_line_memory
+ *          and through a renderer, against a reference written pixel by
+ *          pixel from what gfx3d.h says a blit does, byte for byte, and
+ *          lines against transcriptions of the chips' own line walks.
  *
  * Authors: Ali Mosavian
  *
@@ -41,7 +42,8 @@
 
 static int            failures;
 static int            cases;
-static int            drew; /* cases that changed memory */
+static int            drew;     /* cases that changed memory */
+static int            as_lines; /* the blits' tests draw a random line of each blit instead of its rectangles */
 static uint32_t       rng = 0x2545f491;
 static uint8_t        vram[VRAM];
 static uint8_t        other[OTHER];
@@ -123,10 +125,12 @@ random_pixel(unsigned int bytes)
 static void
 summary(const char *name)
 {
+    const char *kind = as_lines ? " (lines)" : "";
+
     if (drew)
-        printf("%s: %d cases, %d drew\n", name, cases, drew);
+        printf("%s%s: %d cases, %d drew\n", name, kind, cases, drew);
     else
-        printf("%s: %d cases\n", name, cases);
+        printf("%s%s: %d cases\n", name, kind, cases);
     cases = 0;
     drew  = 0;
 }
@@ -355,14 +359,31 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
     }
 }
 
+/* Pixel (x, y) of the destination in dst, with its P and S (K is S), from the keys on. */
+static void
+ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint32_t p, uint32_t s)
+{
+    const unsigned int   bytes = gfx3d_bytes_per_pixel(op->dst.format);
+    const uint32_t       a     = ref_address(&op->dst.buffer, x, y, bytes);
+    const uint32_t       d     = ref_load(0, dst, dst, op->dst.wrap, a, bytes);
+    const int            match = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, s)) ? 2 : 0;
+    gfx3d_blit_outcome_t outcome;
+    uint32_t             result;
+
+    outcome = op->outcome[match + (ref_key(&op->dest_key, d) ? 1 : 0)];
+    if (outcome.action == GFX3D_BLIT_STORE_NOTHING)
+        return;
+    result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (s ^ op->xor_value) : ref_rop(outcome.rop, p, s, d);
+    ref_store(dst, op->dst.wrap, a, bytes, (result & op->write_mask) | (d & ~op->write_mask));
+}
+
 static void
 ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
 {
-    const gfx3d_memory_t *dst   = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
-    const gfx3d_memory_t *src   = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
-    const unsigned int    bytes = gfx3d_bytes_per_pixel(op->dst.format);
-    uint8_t              *copy  = (uint8_t *) malloc(src->size);
-    const gfx3d_memory_t  held  = { copy, src->size };
+    const gfx3d_memory_t *dst  = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
+    const gfx3d_memory_t *src  = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
+    uint8_t              *copy = (uint8_t *) malloc(src->size);
+    const gfx3d_memory_t  held = { copy, src->size };
 
     for (unsigned int n = 0; n < op->rect_count; n++) {
         const gfx3d_blit_rect_t *r    = &op->rects[n];
@@ -375,57 +396,147 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
         }
         for (int64_t row = 0; row < ((int64_t) r->bottom - r->top); row++)
             for (int64_t col = 0; col < ((int64_t) r->right - r->left); col++) {
-                const int            y = (int) (op->y_reverse ? (r->bottom - 1 - row) : (r->top + row));
-                const int            x = (int) (op->x_reverse ? (r->right - 1 - col) : (r->left + col));
-                gfx3d_blit_outcome_t outcome;
-                uint32_t             p;
-                uint32_t             s;
-                uint32_t             d;
-                uint32_t             a;
-                uint32_t             result;
-                int                  match;
+                const int y = (int) (op->y_reverse ? (r->bottom - 1 - row) : (r->top + row));
+                const int x = (int) (op->x_reverse ? (r->right - 1 - col) : (r->left + col));
+                uint32_t  p;
+                uint32_t  s;
 
-                if (!ref_covered(op, x, y) || !ref_pattern(&op->pattern, x, y, &p)
-                    || !ref_source(op, r, (int64_t) x - r->left, (int64_t) y - r->top, src, view, &s))
-                    continue;
-                a       = ref_address(&op->dst.buffer, x, y, bytes);
-                d       = ref_load(0, dst, dst, op->dst.wrap, a, bytes);
-                match   = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, s)) ? 2 : 0;
-                outcome = op->outcome[match + (ref_key(&op->dest_key, d) ? 1 : 0)];
-                if (outcome.action == GFX3D_BLIT_STORE_NOTHING)
-                    continue;
-                result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (s ^ op->xor_value) : ref_rop(outcome.rop, p, s, d);
-                ref_store(dst, op->dst.wrap, a, bytes, (result & op->write_mask) | (d & ~op->write_mask));
+                if (ref_covered(op, x, y) && ref_pattern(&op->pattern, x, y, &p)
+                    && ref_source(op, r, (int64_t) x - r->left, (int64_t) y - r->top, src, view, &s))
+                    ref_pixel(op, dst, x, y, p, s);
             }
     }
     free(copy);
 }
 
-/* Draws a blit with the reference and the blitter from the same memory and compares every byte; the memory keeps
-   what the blitter drew. */
-static void
-compare(const char *name, const gfx3d_blit_t *op)
+/* P along a line at the pattern's position; 0 when it stores nothing. */
+static int
+ref_line_pattern(const gfx3d_line_pattern_t *pat, uint32_t *p)
 {
+    const unsigned int c = pat->position % 32;
+    int                set;
+
+    switch (pat->kind) {
+        case GFX3D_PATTERN_MONO:
+            /* MSB first: pixel c is bit 7 - c % 8 of byte c / 8 */
+            set = (pat->bits >> (pat->lsb_first ? c : ((c / 8) * 8 + 7 - c % 8))) & 1;
+            *p  = set ? pat->foreground : pat->background;
+            return set || !pat->transparent;
+        case GFX3D_PATTERN_COLOR:
+            *p = pat->colors[pat->position % 8];
+            return 1;
+        default:
+            *p = pat->foreground;
+            return 1;
+    }
+}
+
+/* A line pattern one walked pixel on. */
+static void
+ref_line_step(gfx3d_line_pattern_t *pat)
+{
+    const uint64_t repeat = pat->repeat ? pat->repeat : 1;
+    const uint64_t length = pat->length ? pat->length : 1;
+
+    if (((uint64_t) pat->repeated + 1) < repeat) {
+        pat->repeated++;
+        return;
+    }
+    pat->repeated = 0;
+    pat->position = (((uint64_t) pat->position + 1) < length) ? (pat->position + 1) : 0;
+}
+
+/* A line's pixels in walk order, each read from the source as the top left pixel of a rectangle at texel (0, 0);
+   leaves the pattern past the walk. */
+static void
+ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+              gfx3d_line_pattern_t *pattern)
+{
+    static const gfx3d_blit_rect_t origin = { 0, 0, 1, 1, 0, 0 };
+    const gfx3d_memory_t          *dst    = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
+    const gfx3d_memory_t          *src    = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
+    uint8_t                       *copy   = (uint8_t *) malloc(src->size);
+    const gfx3d_memory_t           held   = { copy, src->size };
+    /* as copied: the source as memory held it before the line */
+    const gfx3d_memory_t *view  = (op->order == GFX3D_BLIT_AS_COPIED) ? &held : src;
+    int64_t               x     = walk->x;
+    int64_t               y     = walk->y;
+    int64_t               error = walk->error;
+
+    memcpy(copy, src->base, src->size);
+    for (unsigned int n = 0; n < walk->pixels; n++) {
+        uint32_t p;
+        uint32_t s;
+
+        if (ref_covered(op, (int) x, (int) y) && ref_line_pattern(pattern, &p) && ref_source(op, &origin, 0, 0, src, view, &s))
+            ref_pixel(op, dst, (int) x, (int) y, p, s);
+        ref_line_step(pattern);
+        if ((error > 0) || (!error && walk->step_on_zero)) {
+            if (walk->y_major)
+                x += walk->x_step;
+            else
+                y += walk->y_step;
+            error = (int32_t) (uint32_t) (error + walk->decrement);
+        }
+        error = (int32_t) (uint32_t) (error + walk->increment);
+        if (walk->y_major)
+            y += walk->y_step;
+        else
+            x += walk->x_step;
+    }
+    free(copy);
+}
+
+/* A blit's rectangles, or a line of it when walk is not NULL, by the reference; leaves the pattern past the line. */
+static void
+ref_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+         gfx3d_line_pattern_t *pattern)
+{
+    if (walk)
+        ref_blit_line(mem, op, walk, pattern);
+    else
+        ref_blit(mem, op);
+}
+
+/* Draws a blit, or a line of it when walk is not NULL, with the reference and the blitter from the same memory and
+   compares every byte, and where each leaves the line's pattern; the memory keeps what the blitter drew. */
+static void
+compare_draw(const char *name, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+             const gfx3d_line_pattern_t *pattern)
+{
+    gfx3d_line_pattern_t past;
+    gfx3d_line_pattern_t expected;
+
+    memset(&expected, 0, sizeof(expected));
+    if (walk)
+        expected = *pattern;
     memcpy(before_vram, vram, VRAM);
     memcpy(before_other, other, OTHER);
-    ref_blit(&vram_mem, op);
+    ref_draw(&vram_mem, op, walk, &expected);
     memcpy(expected_vram, vram, VRAM);
     memcpy(expected_other, other, OTHER);
     memcpy(vram, before_vram, VRAM);
     memcpy(other, before_other, OTHER);
-    gfx3d_blit_memory(&vram_mem, op);
+    if (walk) {
+        gfx3d_blit_line_memory(&vram_mem, op, walk, pattern);
+        past = *pattern;
+        gfx3d_line_pattern_advance(&past, walk->pixels);
+        CHECK((past.position == expected.position) && (past.repeated == expected.repeated));
+    } else
+        gfx3d_blit_memory(&vram_mem, op);
     cases++;
     drew += memcmp(expected_vram, before_vram, VRAM) || memcmp(expected_other, before_other, OTHER);
     for (size_t i = 0; i < VRAM; i++)
         if (vram[i] != expected_vram[i]) {
-            fprintf(stderr, "%s case %d: vram byte %zu is %02x, expected %02x\n", name, cases, i, vram[i], expected_vram[i]);
+            fprintf(stderr, "%s%s case %d: vram byte %zu is %02x, expected %02x\n", name, walk ? " line" : "", cases, i,
+                    vram[i], expected_vram[i]);
             failures++;
             return;
         }
     for (size_t i = 0; i < OTHER; i++)
         if (other[i] != expected_other[i]) {
-            fprintf(stderr, "%s case %d: other byte %zu is %02x, expected %02x\n", name, cases, i, other[i],
-                    expected_other[i]);
+            fprintf(stderr, "%s%s case %d: other byte %zu is %02x, expected %02x\n", name, walk ? " line" : "", cases,
+                    i, other[i], expected_other[i]);
             failures++;
             return;
         }
@@ -554,6 +665,73 @@ random_blit(gfx3d_blit_t *op, gfx3d_format_t format)
         op->clip_right  = CANVAS_W;
         op->clip_bottom = CANVAS_H;
     }
+}
+
+/* A walk through the canvas and about it: of a line between two points as Bresenham walks it, or of any error
+   terms. */
+static void
+random_walk(gfx3d_line_walk_t *walk)
+{
+    memset(walk, 0, sizeof(gfx3d_line_walk_t));
+    walk->x            = range(-8, CANVAS_W + 8);
+    walk->y            = range(-8, CANVAS_H + 8);
+    walk->pixels       = (unsigned int) range(0, 48);
+    walk->y_major      = next() % 2;
+    walk->x_step       = (next() % 2) ? 1 : -1;
+    walk->y_step       = (next() % 2) ? 1 : -1;
+    walk->step_on_zero = next() % 2;
+    if (next() % 2) {
+        const int major = (int) walk->pixels;
+        const int minor = range(0, major + 1);
+
+        walk->error     = 2 * minor - major;
+        walk->increment = 2 * minor;
+        walk->decrement = -2 * major;
+    } else {
+        walk->error     = range(-64, 64);
+        walk->increment = range(-32, 33);
+        walk->decrement = range(-64, 33);
+    }
+}
+
+/* A line pattern of any kind, its length past 32 and its start past its repeat and length at times. */
+static void
+random_line_pattern(gfx3d_line_pattern_t *pat, unsigned int bytes)
+{
+    memset(pat, 0, sizeof(gfx3d_line_pattern_t));
+    pat->kind        = (gfx3d_pattern_kind_t) (next() % 3);
+    pat->bits        = next();
+    pat->length      = (unsigned int) range(0, 36);
+    pat->repeat      = (unsigned int) range(0, 5);
+    pat->lsb_first   = next() % 2;
+    pat->transparent = next() % 2;
+    pat->foreground  = random_pixel(bytes);
+    pat->background  = random_pixel(bytes);
+    for (int i = 0; i < 8; i++)
+        pat->colors[i] = random_pixel(bytes);
+    pat->position = (unsigned int) range(0, 40);
+    pat->repeated = (unsigned int) range(0, 6);
+}
+
+/* Under as_lines a random line of a blit, its walk and pattern; NULL otherwise, for its rectangles. */
+static const gfx3d_line_walk_t *
+random_line_of(const gfx3d_blit_t *op, gfx3d_line_walk_t *walk, gfx3d_line_pattern_t *pattern)
+{
+    if (!as_lines)
+        return NULL;
+    random_walk(walk);
+    random_line_pattern(pattern, gfx3d_bytes_per_pixel(op->dst.format));
+    return walk;
+}
+
+/* Draws a blit's rectangles, or under as_lines a random line of it, as compare_draw. */
+static void
+compare(const char *name, const gfx3d_blit_t *op)
+{
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+
+    compare_draw(name, op, random_line_of(op, &walk, &pattern), &pattern);
 }
 
 /* A range key over the stored channels of a format, each channel's range at random about the middle. */
@@ -950,9 +1128,12 @@ test_other_memory(void)
 static void
 test_footprint(void)
 {
-    gfx3d_blit_t   op;
-    gfx3d_extent_t dst;
-    gfx3d_extent_t src;
+    gfx3d_blit_t             op;
+    gfx3d_extent_t           dst;
+    gfx3d_extent_t           src;
+    gfx3d_line_walk_t        walk;
+    gfx3d_line_pattern_t     pattern;
+    const gfx3d_line_walk_t *line;
 
     randomize(vram, VRAM);
     randomize(host, HOST);
@@ -972,10 +1153,11 @@ test_footprint(void)
             op.source.x.step        = (uint32_t) range(0, 200);
             op.source.x.denominator = (uint32_t) range(1, 60);
         }
+        line          = random_line_of(&op, &walk, &pattern);
         touched_lo[0] = touched_lo[1] = UINT64_MAX;
         touched_hi[0] = touched_hi[1] = 0;
-        ref_blit(&vram_mem, &op);
-        gfx3d_blit_footprint(&op, VRAM, &dst, &src);
+        ref_draw(&vram_mem, &op, line, &pattern);
+        gfx3d_blit_footprint(&op, line, VRAM, &dst, &src);
         CHECK((touched_lo[0] >= touched_hi[0])
               || ((touched_lo[0] >= dst.offset) && (touched_hi[0] <= ((uint64_t) dst.offset + dst.size))));
         CHECK((touched_lo[1] >= touched_hi[1])
@@ -990,8 +1172,27 @@ test_footprint(void)
     random_blit(&op, GFX3D_FMT_RGB565);
     random_source(&op, GFX3D_BLIT_SRC_MONO, 1);
     op.dst.buffer.memory = &other_mem;
-    gfx3d_blit_footprint(&op, VRAM, &dst, &src);
+    line                 = random_line_of(&op, &walk, &pattern);
+    gfx3d_blit_footprint(&op, line, VRAM, &dst, &src);
     CHECK(!dst.size && !src.size);
+    if (as_lines) {
+        /* a line's box about its pixels inside the clip bounds: of a row, its bytes from the first to the last */
+        random_blit(&op, GFX3D_FMT_RGB888);
+        op.clip_left   = 0;
+        op.clip_top    = 0;
+        op.clip_right  = CANVAS_W;
+        op.clip_bottom = CANVAS_H;
+        memset(&walk, 0, sizeof(walk));
+        walk.x      = -5;
+        walk.y      = range(0, CANVAS_H);
+        walk.pixels = 40;
+        walk.x_step = 1;
+        gfx3d_blit_footprint(&op, &walk, VRAM, &dst, &src);
+        CHECK((dst.offset == gfx3d_address(&op.dst.buffer, 0, walk.y, 3)) && (dst.size == 35 * 3));
+        walk.x = CANVAS_W;
+        gfx3d_blit_footprint(&op, &walk, VRAM, &dst, &src);
+        CHECK(!dst.size && !src.size);
+    }
     summary("footprint");
 }
 
@@ -1022,25 +1223,742 @@ test_reset(void)
                       (size_t) (r.right - r.left) * 2));
 }
 
-/* gfx3d_blit on a software renderer lands at once, after the triangles the batch holds and before the ones drawn
-   after it, on one thread and on two. */
+/* The lines of the chips' own code, transcribed for these tests only: each pixel walked in order, and the P stored
+   there, if any. */
+
+#define CHIP_PIXELS 64
+#define CHIP_X      48 /* where the chips' lines start, in a canvas 128 pixels wide */
+#define CHIP_Y      48
+
+typedef struct chip_line_t {
+    unsigned int count;
+    int          x[CHIP_PIXELS];
+    int          y[CHIP_PIXELS];
+    int          stores[CHIP_PIXELS];
+    uint32_t     p[CHIP_PIXELS];
+    int          tracked;  /* the chip keeps a pattern position past the line: */
+    unsigned int advanced; /* after so many pixels */
+    unsigned int position;
+    unsigned int repeated;
+} chip_line_t;
+
+/* The Rage 128's line registers. */
+typedef struct rage_regs_t {
+    uint32_t     bres_err; /* DST_BRES_ERR, _INC, _DEC, _LNTH */
+    uint32_t     bres_inc;
+    uint32_t     bres_dec;
+    uint32_t     bres_lnth;
+    int          y_major; /* DP_CNTL */
+    int          x_dir;
+    int          y_dir;
+    int          last_pel;
+    int          brush_type; /* DP_GUI_MASTER_CNTL */
+    uint8_t      brush_data[32];
+    int          lsb_first; /* DP_BYTE_PIX_ORDER */
+    int          phase;     /* BRUSH_Y_X [20:16] */
+    uint32_t     fg;        /* DP_BRUSH_FRGD_CLR */
+    uint32_t     bg;        /* DP_BRUSH_BKGD_CLR */
+    unsigned int bpp;
+} rage_regs_t;
+
+/* The Banshee's line registers. */
+typedef struct banshee_regs_t {
+    int      src_x;
+    int      src_y;
+    int      dst_x;
+    int      dst_y;
+    int      line;     /* LINE draws the last pixel, POLYLINE not */
+    int      stippled; /* COMMAND_STIPPLE_LINE */
+    int      trans_mono;
+    uint32_t line_stipple;
+    int      rep_cnt; /* lineStyle */
+    int      bit_mask_size;
+    int      pix_pos;
+    int      bit_pos;
+    uint32_t fore;
+    uint32_t back;
+} banshee_regs_t;
+
+static void
+chip_plot(chip_line_t *line, int x, int y, int stores, uint32_t p)
+{
+    if (line->count >= CHIP_PIXELS) {
+        CHECK(!"a chip line of at most CHIP_PIXELS pixels");
+        return;
+    }
+    line->x[line->count]      = x;
+    line->y[line->count]      = y;
+    line->stores[line->count] = stores;
+    line->p[line->count]      = p;
+    line->count++;
+}
+
+static uint32_t
+load_le(const uint8_t *p, unsigned int bytes)
+{
+    uint32_t v = 0;
+
+    for (unsigned int i = 0; i < bytes; i++)
+        v |= (uint32_t) p[i] << (8 * i);
+    return v;
+}
+
+/* rage128_2d_pat32_bit */
+static int
+rage_pat32_bit(int lsb_first, uint32_t pat32, int phase)
+{
+    return lsb_first ? (pat32 >> (phase & 31)) & 1 : (pat32 >> ((phase & 31) ^ 7)) & 1;
+}
+
+/* rage128_2d_line (vid_ati_rage128_2d.c), unclipped: a packet line from (x0, y0) to (x1, y1); brush types 6 and 7
+   read DATA0 at the phase, others draw the foreground. */
+static void
+rage_line(const rage_regs_t *r, int x0, int y0, int x1, int y1, chip_line_t *out)
+{
+    const int      pat_en = (r->brush_type == 6) || (r->brush_type == 7);
+    const int      pat_la = r->brush_type == 7;
+    const uint32_t pat32  = load_le(r->brush_data, 4);
+    int            phase  = r->phase;
+    int            dx     = x1 > x0 ? x1 - x0 : x0 - x1;
+    int            dy     = y1 > y0 ? y1 - y0 : y0 - y1;
+    int            sx     = x0 < x1 ? 1 : -1;
+    int            sy     = y0 < y1 ? 1 : -1;
+    int            err    = dx - dy;
+
+    memset(out, 0, sizeof(chip_line_t));
+    for (;;) {
+        int set    = 1;
+        int at_end = (x0 == x1 && y0 == y1);
+        int e2;
+
+        if (at_end && !r->last_pel)
+            break;
+        if (pat_en) {
+            set = rage_pat32_bit(r->lsb_first, pat32, phase);
+            phase++;
+        }
+        chip_plot(out, x0, y0, set || !pat_la, set ? r->fg : r->bg);
+        if (at_end)
+            break;
+        e2 = err * 2;
+        if (e2 > -dy) {
+            err -= dy;
+            x0 += sx;
+        }
+        if (e2 < dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+    /* rage128_2d_line_phase_done */
+    out->tracked  = pat_en;
+    out->advanced = out->count;
+    out->position = (unsigned int) phase & 0x1f;
+}
+
+/* rage128_2d_bres_line, unclipped, from (x, y). */
+static void
+rage_bres_line(const rage_regs_t *r, int x, int y, chip_line_t *out)
+{
+    const int      bt     = r->brush_type;
+    const uint32_t data0  = load_le(r->brush_data, 4);
+    int            pat_en = (bt == 2 || bt == 3 || bt == 6 || bt == 7);
+    int            pat_la = (bt == 3 || bt == 7);
+    int            col_en = (bt == 11);
+    uint32_t       pat32  = (bt == 2 || bt == 3) ? (data0 & 0xffu) * 0x01010101u : data0;
+    int            phase  = r->phase;
+    int            ymajor = r->y_major;
+    int            xstep  = r->x_dir ? 1 : -1;
+    int            ystep  = r->y_dir ? 1 : -1;
+    /* BRES_SIGN */
+    int     zero_pos = (!ymajor && ystep < 0) || (ymajor && xstep < 0);
+    int     n        = (int) (r->bres_lnth & 0x3fff);
+    int32_t inc      = (int32_t) (r->bres_inc << 12) >> 12;
+    int32_t dec      = (int32_t) (r->bres_dec << 12) >> 12;
+    int32_t e        = (int32_t) (r->bres_err << 12) >> 12;
+
+    memset(out, 0, sizeof(chip_line_t));
+    for (int i = 0; i < n; i++) {
+        int      set   = 1;
+        uint32_t colpx = 0;
+
+        if (pat_en) {
+            set = rage_pat32_bit(r->lsb_first, pat32, phase);
+            phase++;
+        } else if (col_en) {
+            colpx = load_le(r->brush_data + (phase & 7) * r->bpp, r->bpp);
+            phase++;
+        }
+        chip_plot(out, x, y, set || !pat_la, col_en ? colpx : (set ? r->fg : r->bg));
+        if (zero_pos ? e >= 0 : e > 0) {
+            if (ymajor)
+                x += xstep;
+            else
+                y += ystep;
+            e += dec;
+        }
+        e += inc;
+        if (ymajor)
+            y += ystep;
+        else
+            x += xstep;
+    }
+    out->tracked  = pat_en || col_en;
+    out->advanced = out->count;
+    out->position = (unsigned int) phase & 0x1f;
+}
+
+/* step_line (vid_voodoo_banshee_blitter.c) */
+static void
+banshee_step(banshee_regs_t *r)
+{
+    if (r->pix_pos == r->rep_cnt) {
+        r->pix_pos = 0;
+        if (r->bit_pos == r->bit_mask_size)
+            r->bit_pos = 0;
+        else
+            r->bit_pos++;
+    } else
+        r->pix_pos++;
+}
+
+/* banshee_do_line, unclipped; the stipple's bit masked as unsigned. */
+static void
+banshee_line(banshee_regs_t r, chip_line_t *out)
+{
+    int      dx      = abs(r.dst_x - r.src_x);
+    int      dy      = abs(r.dst_y - r.src_y);
+    int      x_inc   = (r.dst_x > r.src_x) ? 1 : -1;
+    int      y_inc   = (r.dst_y > r.src_y) ? 1 : -1;
+    int      x       = r.src_x;
+    int      y       = r.src_y;
+    uint32_t stipple = r.stippled ? r.line_stipple : ~0u;
+    uint32_t mask;
+    int      error;
+
+    memset(out, 0, sizeof(chip_line_t));
+    if (dx > dy) /*X major*/
+    {
+        error = dx / 2;
+        while (x != r.dst_x) {
+            mask = stipple & (1u << r.bit_pos);
+            chip_plot(out, x, y, !r.trans_mono || mask, mask ? r.fore : r.back);
+            error -= dy;
+            if (error < 0) {
+                error += dx;
+                y += y_inc;
+            }
+            x += x_inc;
+            banshee_step(&r);
+        }
+    } else /*Y major*/
+    {
+        error = dy / 2;
+        while (y != r.dst_y) {
+            mask = stipple & (1u << r.bit_pos);
+            chip_plot(out, x, y, !r.trans_mono || mask, mask ? r.fore : r.back);
+            error -= dx;
+            if (error < 0) {
+                error += dy;
+                x += x_inc;
+            }
+            y += y_inc;
+            banshee_step(&r);
+        }
+    }
+    /* steps for every pixel but the last */
+    out->tracked  = 1;
+    out->advanced = out->count;
+    if (r.line) {
+        mask = stipple & (1u << r.bit_pos);
+        chip_plot(out, x, y, !r.trans_mono || mask, mask ? r.fore : r.back);
+    }
+    out->position = (unsigned int) r.bit_pos;
+    out->repeated = (unsigned int) r.pix_pos;
+}
+
+/* The translations onto gfx3d, as the chips would make them. */
+
+/* A line between two points in the endpoint form: e0 = 2m - M, increment 2m, decrement -2M, a minor step while
+   e > 0, y major when dy > dx; M pixels, or M + 1 with the last. */
+static void
+endpoint_walk(int x0, int y0, int x1, int y1, int last, gfx3d_line_walk_t *walk)
+{
+    const int dx    = abs(x1 - x0);
+    const int dy    = abs(y1 - y0);
+    const int major = (dy > dx) ? dy : dx;
+    const int minor = (dy > dx) ? dx : dy;
+
+    memset(walk, 0, sizeof(gfx3d_line_walk_t));
+    walk->x         = x0;
+    walk->y         = y0;
+    walk->pixels    = (unsigned int) (major + (last ? 1 : 0));
+    walk->y_major   = dy > dx;
+    walk->x_step    = (x1 < x0) ? -1 : 1;
+    walk->y_step    = (y1 < y0) ? -1 : 1;
+    walk->error     = 2 * minor - major;
+    walk->increment = 2 * minor;
+    walk->decrement = -2 * major;
+}
+
+/* A Rage brush of a type along a line, from the phase over 32 positions: 2 and 3 the 8x1 row four times, 6 and 7
+   DATA0, mono (3 and 7 transparent); 11 the eight colour pixels; others solid. */
+static void
+rage_pattern(const rage_regs_t *r, int type, gfx3d_line_pattern_t *pat)
+{
+    const uint32_t data0 = load_le(r->brush_data, 4);
+
+    memset(pat, 0, sizeof(gfx3d_line_pattern_t));
+    pat->kind        = GFX3D_PATTERN_SOLID;
+    pat->length      = 32;
+    pat->repeat      = 1;
+    pat->lsb_first   = r->lsb_first;
+    pat->transparent = (type == 3) || (type == 7);
+    pat->foreground  = r->fg;
+    pat->background  = r->bg;
+    pat->position    = (unsigned int) r->phase;
+    if ((type == 2) || (type == 3) || (type == 6) || (type == 7)) {
+        pat->kind = GFX3D_PATTERN_MONO;
+        pat->bits = (type <= 3) ? ((data0 & 0xff) * 0x01010101u) : data0;
+    } else if (type == 11) {
+        pat->kind = GFX3D_PATTERN_COLOR;
+        for (unsigned int k = 0; k < 8; k++)
+            pat->colors[k] = load_le(r->brush_data + k * r->bpp, r->bpp);
+    }
+}
+
+/* A packet line: the endpoint form, and only brush types 6 and 7 as patterns. */
+static void
+rage_packet_walk(const rage_regs_t *r, int x0, int y0, int x1, int y1, gfx3d_line_walk_t *walk,
+                 gfx3d_line_pattern_t *pat)
+{
+    endpoint_walk(x0, y0, x1, y1, r->last_pel, walk);
+    rage_pattern(r, ((r->brush_type == 6) || (r->brush_type == 7)) ? r->brush_type : 13, pat);
+}
+
+/* A register line: the error terms sign extended from 20 bits, LNTH from 14, a zero error stepping the minor axis
+   for an x-major line with Y_DIR 0 and a y-major one with X_DIR 0. */
+static void
+rage_bres_walk(const rage_regs_t *r, int x, int y, gfx3d_line_walk_t *walk, gfx3d_line_pattern_t *pat)
+{
+    memset(walk, 0, sizeof(gfx3d_line_walk_t));
+    walk->x            = x;
+    walk->y            = y;
+    walk->pixels       = r->bres_lnth & 0x3fff;
+    walk->y_major      = r->y_major;
+    walk->x_step       = r->x_dir ? 1 : -1;
+    walk->y_step       = r->y_dir ? 1 : -1;
+    walk->error        = (int32_t) (r->bres_err << 12) >> 12;
+    walk->increment    = (int32_t) (r->bres_inc << 12) >> 12;
+    walk->decrement    = (int32_t) (r->bres_dec << 12) >> 12;
+    walk->step_on_zero = r->y_major ? !r->x_dir : !r->y_dir;
+    rage_pattern(r, r->brush_type, pat);
+}
+
+/* A Banshee line: e0 = m - M/2, increment m, decrement -M, strict; y major unless dx > dy; M pixels, M + 1 for
+   LINE; the stipple LSB first, size + 1 bits, each rep + 1 pixels. */
+static void
+banshee_walk(const banshee_regs_t *r, gfx3d_line_walk_t *walk, gfx3d_line_pattern_t *pat)
+{
+    const int dx    = abs(r->dst_x - r->src_x);
+    const int dy    = abs(r->dst_y - r->src_y);
+    const int major = (dx > dy) ? dx : dy;
+    const int minor = (dx > dy) ? dy : dx;
+
+    memset(walk, 0, sizeof(gfx3d_line_walk_t));
+    walk->x         = r->src_x;
+    walk->y         = r->src_y;
+    walk->pixels    = (unsigned int) (major + (r->line ? 1 : 0));
+    walk->y_major   = !(dx > dy);
+    walk->x_step    = (r->dst_x > r->src_x) ? 1 : -1;
+    walk->y_step    = (r->dst_y > r->src_y) ? 1 : -1;
+    walk->error     = minor - major / 2;
+    walk->increment = minor;
+    walk->decrement = -major;
+    memset(pat, 0, sizeof(gfx3d_line_pattern_t));
+    pat->kind        = GFX3D_PATTERN_MONO;
+    pat->bits        = r->stippled ? r->line_stipple : ~0u;
+    pat->length      = (unsigned int) r->bit_mask_size + 1;
+    pat->repeat      = (unsigned int) r->rep_cnt + 1;
+    pat->lsb_first   = 1;
+    pat->transparent = r->trans_mono;
+    pat->foreground  = r->fore;
+    pat->background  = r->back;
+    pat->position    = (unsigned int) r->bit_pos;
+    pat->repeated    = (unsigned int) r->pix_pos;
+}
+
+static void
+random_rage(rage_regs_t *r, unsigned int bpp)
+{
+    static const int types[] = { 0, 2, 3, 6, 7, 11, 13 };
+
+    memset(r, 0, sizeof(rage_regs_t));
+    r->brush_type = types[next() % (sizeof(types) / sizeof(types[0]))];
+    randomize(r->brush_data, sizeof(r->brush_data));
+    r->lsb_first = next() % 2;
+    r->phase     = range(0, 32);
+    r->fg        = random_pixel(bpp);
+    r->bg        = random_pixel(bpp);
+    r->bpp       = bpp;
+}
+
+/* The registers the X server's driver sets for a line of dx, dy: err = 2m - M less its bias bit, inc 2m, dec -2M. */
+static void
+rage_driver_regs(rage_regs_t *r, int dx, int dy, int last, int bias)
+{
+    const int major = (abs(dy) > abs(dx)) ? abs(dy) : abs(dx);
+    const int minor = (abs(dy) > abs(dx)) ? abs(dx) : abs(dy);
+
+    r->y_major   = abs(dy) > abs(dx);
+    r->x_dir     = dx >= 0;
+    r->y_dir     = dy >= 0;
+    r->bres_err  = (uint32_t) (2 * minor - major - bias) & 0xfffff;
+    r->bres_inc  = (uint32_t) (2 * minor) & 0xfffff;
+    r->bres_dec  = (uint32_t) (-2 * major) & 0xfffff;
+    r->bres_lnth = (uint32_t) (major + last);
+}
+
+static void
+random_banshee(banshee_regs_t *r, int dx, int dy, int line, unsigned int bpp)
+{
+    memset(r, 0, sizeof(banshee_regs_t));
+    r->src_x         = CHIP_X;
+    r->src_y         = CHIP_Y;
+    r->dst_x         = CHIP_X + dx;
+    r->dst_y         = CHIP_Y + dy;
+    r->line          = line;
+    r->stippled      = next() % 4 != 0;
+    r->trans_mono    = next() % 2;
+    r->line_stipple  = next();
+    r->rep_cnt       = range(0, 4);
+    r->bit_mask_size = range(0, 32);
+    r->pix_pos       = range(0, r->rep_cnt + 1);
+    r->bit_pos       = range(0, r->bit_mask_size + 1);
+    r->fore          = random_pixel(bpp);
+    r->back          = random_pixel(bpp);
+}
+
+/* Draws a chip's line through gfx3d from its walk and pattern, storing P as it is, and compares every byte with the
+   chip's stores and where the pattern ends with where the chip keeps it; then with eight colours along the line,
+   which land on the chip's pixels in its order. */
+static void
+check_chip_line(const char *name, gfx3d_format_t format, const gfx3d_line_walk_t *walk,
+                const gfx3d_line_pattern_t *pattern, const chip_line_t *chip)
+{
+    const unsigned int   bytes = gfx3d_bytes_per_pixel(format);
+    gfx3d_line_pattern_t order;
+    gfx3d_line_pattern_t past = *pattern;
+    gfx3d_blit_t         op;
+
+    gfx3d_blit_reset(&op);
+    op.dst.format       = format;
+    op.dst.buffer.pitch = 128 * bytes;
+    op.outcome[0].rop   = 0xf0; /* PATCOPY */
+    CHECK(walk->pixels == chip->count);
+    gfx3d_line_pattern_advance(&past, chip->advanced);
+    CHECK(!chip->tracked || ((past.position == chip->position) && (past.repeated == chip->repeated)));
+
+    memset(&order, 0, sizeof(order));
+    order.kind   = GFX3D_PATTERN_COLOR;
+    order.length = 8;
+    for (int k = 0; k < 8; k++)
+        order.colors[k] = (uint32_t) (k + 1) * 0x01010101u;
+    for (int pass = 0; pass < 2; pass++) {
+        memcpy(expected_vram, vram, VRAM);
+        for (unsigned int n = 0; n < chip->count; n++)
+            if (pass || chip->stores[n])
+                gfx3d_store_le(expected_vram + gfx3d_address(&op.dst.buffer, chip->x[n], chip->y[n], bytes), bytes,
+                               pass ? order.colors[n % 8] : chip->p[n]);
+        gfx3d_blit_line_memory(&vram_mem, &op, walk, pass ? &order : pattern);
+        cases++;
+        if (memcmp(vram, expected_vram, VRAM)) {
+            fprintf(stderr, "%s case %d: %s differ\n", name, cases, pass ? "the pixels walked" : "the pixels stored");
+            failures++;
+        }
+    }
+}
+
+/* Lines of every octant up to 16 pixels each way, with and without the last pixel, drawn from the walks and
+   patterns the Rage 128's packet and register lines and the Banshee's lines translate to, against those chips' own
+   code; then register lines of any error terms, lengths and directions. */
+static void
+test_line_walks(void)
+{
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+    chip_line_t          chip;
+    rage_regs_t          rage;
+    banshee_regs_t       banshee;
+
+    randomize(vram, VRAM);
+    for (int dy = -16; dy <= 16; dy++)
+        for (int dx = -16; dx <= 16; dx++)
+            for (int last = 0; last <= 1; last++) {
+                const gfx3d_format_t format = formats[next() % FORMATS];
+                const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+                random_rage(&rage, bytes);
+                rage.last_pel = last;
+                rage_line(&rage, CHIP_X, CHIP_Y, CHIP_X + dx, CHIP_Y + dy, &chip);
+                rage_packet_walk(&rage, CHIP_X, CHIP_Y, CHIP_X + dx, CHIP_Y + dy, &walk, &pattern);
+                check_chip_line("rage128 packet line", format, &walk, &pattern, &chip);
+                for (int bias = 0; bias <= 1; bias++) {
+                    rage_driver_regs(&rage, dx, dy, last, bias);
+                    rage_bres_line(&rage, CHIP_X, CHIP_Y, &chip);
+                    rage_bres_walk(&rage, CHIP_X, CHIP_Y, &walk, &pattern);
+                    check_chip_line("rage128 register line", format, &walk, &pattern, &chip);
+                }
+                random_banshee(&banshee, dx, dy, last, bytes);
+                banshee_line(banshee, &chip);
+                banshee_walk(&banshee, &walk, &pattern);
+                check_chip_line("banshee line", format, &walk, &pattern, &chip);
+            }
+    for (int i = 0; i < 3000; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_rage(&rage, gfx3d_bytes_per_pixel(format));
+        rage.y_major = next() % 2;
+        rage.x_dir   = next() % 2;
+        rage.y_dir   = next() % 2;
+        /* the fields' high bits are not theirs */
+        rage.bres_err  = next() >> (i % 13);
+        rage.bres_inc  = next() >> (i % 13);
+        rage.bres_dec  = next() >> (i % 11);
+        rage.bres_lnth = (next() & ~0x3fffu) | (uint32_t) range(0, 40);
+        rage_bres_line(&rage, CHIP_X, CHIP_Y, &chip);
+        rage_bres_walk(&rage, CHIP_X, CHIP_Y, &walk, &pattern);
+        check_chip_line("rage128 register line", format, &walk, &pattern, &chip);
+    }
+    summary("line walks");
+}
+
+/* Draws a pattern along a row of an RGB565 canvas preset to 5555h, foreground FFFFh and background 0: F where a
+   pixel took the foreground, B the background, . neither. */
+static void
+pattern_row(gfx3d_line_pattern_t *pat, unsigned int pixels, char *row)
+{
+    gfx3d_blit_t      op;
+    gfx3d_line_walk_t walk;
+
+    gfx3d_blit_reset(&op);
+    op.dst.buffer.pitch = 256;
+    op.outcome[0].rop   = 0xf0;
+    pat->foreground     = 0xffff;
+    pat->background     = 0;
+    memset(&walk, 0, sizeof(walk));
+    walk.pixels = pixels;
+    walk.x_step = 1;
+    memset(vram, 0x55, 256);
+    gfx3d_blit_line_memory(&vram_mem, &op, &walk, pat);
+    for (unsigned int i = 0; i < pixels; i++) {
+        const uint32_t v = gfx3d_load_le(vram + 2 * i, 2);
+
+        row[i] = (v == 0xffff) ? 'F' : (v ? '.' : 'B');
+    }
+    row[pixels] = 0;
+}
+
+/* Mono line patterns, repeated, of lengths below 8 and past 32, both bit orders, transparent or not, and colour
+   ones, from starts inside and past their repeat and length, against the reference; and rows of a few spelled
+   out. */
+static void
+test_line_patterns(void)
+{
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pat;
+    char                 row[64];
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1000; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_blit(&op, format);
+        random_walk(&walk);
+        random_line_pattern(&pat, gfx3d_bytes_per_pixel(format));
+        pat.kind = (i % 4) ? GFX3D_PATTERN_MONO : GFX3D_PATTERN_COLOR;
+        if (next() % 2)
+            op.outcome[0].rop = (next() % 2) ? 0xf0 : 0x5a; /* PATCOPY, PATINVERT */
+        compare_draw("line patterns", &op, &walk, &pat);
+    }
+
+    memset(&pat, 0, sizeof(pat));
+    pat.kind   = GFX3D_PATTERN_MONO;
+    pat.bits   = 0x00000181;
+    pat.length = 16;
+    pattern_row(&pat, 20, row); /* MSB first: bits 7 and 0 are pixels 0 and 7, bit 8 pixel 15 */
+    CHECK(!strcmp(row, "FBBBBBBFBBBBBBBFFBBB"));
+    pat.lsb_first = 1;
+    pattern_row(&pat, 20, row);
+    CHECK(!strcmp(row, "FBBBBBBFFBBBBBBBFBBB"));
+    pat.bits        = 0x2;
+    pat.length      = 3;
+    pat.repeat      = 2;
+    pat.transparent = 1;
+    pat.position    = 1;
+    pat.repeated    = 1;
+    pattern_row(&pat, 12, row); /* one pixel left of bit 1 */
+    CHECK(!strcmp(row, "F....FF....F"));
+    pat.length   = 0; /* as 1: bit 0, every pixel */
+    pat.position = 0;
+    pattern_row(&pat, 4, row);
+    CHECK(!strcmp(row, "...."));
+    pat.kind      = GFX3D_PATTERN_COLOR;
+    pat.colors[1] = 0xffff;
+    pat.length    = 37;
+    pat.repeat    = 1;
+    pat.position  = 30;
+    pattern_row(&pat, 14, row); /* colour position mod 8, back to 0 after 36 */
+    CHECK(!strcmp(row, "BBBFBBBBFBBBBB"));
+    cases += 5;
+    summary("line patterns");
+}
+
+/* gfx3d_line_pattern_advance by any count against a pixel at a time, and by two counts against their sum; the
+   pattern carried across the segments of a polyline through a renderer, one of them clipped away; and a walk of no
+   pixels. */
+static void
+test_line_positions(void)
+{
+    static const int corners[6][2] = {
+        { 2,  2   },
+        { 40, 20  },
+        { 70, 25  },
+        { 60, -10 },
+        { 80, -20 },
+        { 20, 30  }
+    };
+    static uint8_t       drawn[VRAM];
+    const gfx3d_memory_t drawn_mem = { drawn, VRAM };
+    gfx3d_line_pattern_t a;
+    gfx3d_line_pattern_t b;
+    gfx3d_line_walk_t    walk;
+    gfx3d_blit_t         op;
+    gfx3d_renderer_t    *renderer;
+
+    for (int i = 0; i < 3000; i++) {
+        const uint32_t n = (uint32_t) range(0, 300);
+
+        random_line_pattern(&a, 2);
+        if ((i % 7) == 0)
+            a.position = UINT_MAX - (unsigned int) range(0, 2);
+        if ((i % 11) == 0)
+            a.repeated = UINT_MAX - (unsigned int) range(0, 2);
+        b = a;
+        gfx3d_line_pattern_advance(&a, n);
+        for (uint32_t k = 0; k < n; k++)
+            ref_line_step(&b);
+        CHECK((a.position == b.position) && (a.repeated == b.repeated));
+        cases++;
+    }
+    for (int i = 0; i < 1000; i++) {
+        const uint32_t m = next() >> 1;
+        const uint32_t n = next() >> 1;
+
+        random_line_pattern(&a, 2);
+        a.repeat = (unsigned int) range(0, 2000);
+        a.length = next() % 100000;
+        b        = a;
+        gfx3d_line_pattern_advance(&a, m + n);
+        gfx3d_line_pattern_advance(&b, m);
+        gfx3d_line_pattern_advance(&b, n);
+        CHECK((a.position == b.position) && (a.repeated == b.repeated));
+        cases++;
+    }
+
+    random_blit(&op, GFX3D_FMT_RGB565);
+    op.clip_left   = 8;
+    op.clip_top    = 4;
+    op.clip_right  = 56;
+    op.clip_bottom = 28;
+    random_line_pattern(&a, 2);
+    a.kind = GFX3D_PATTERN_MONO;
+    b      = a;
+    randomize(vram, VRAM);
+    memcpy(drawn, vram, VRAM);
+    renderer = gfx3d_renderer_create(&vram_mem, GFX3D_BACKEND_SOFTWARE);
+    CHECK(renderer != NULL);
+    if (!renderer)
+        return;
+    for (int i = 0; i < 5; i++) {
+        endpoint_walk(corners[i][0], corners[i][1], corners[i + 1][0], corners[i + 1][1], 0, &walk);
+        ref_blit_line(&drawn_mem, &op, &walk, &b);
+        CHECK(gfx3d_blit_line(renderer, &op, &walk, &a) == GFX3D_BLIT_LANDED);
+        CHECK((a.position == b.position) && (a.repeated == b.repeated));
+        cases++;
+    }
+    walk.pixels = 0;
+    memcpy(before_vram, vram, VRAM);
+    CHECK(gfx3d_blit_line(renderer, &op, &walk, &a) == GFX3D_BLIT_LANDED);
+    CHECK((a.position == b.position) && (a.repeated == b.repeated) && !memcmp(vram, before_vram, VRAM));
+    gfx3d_renderer_close(renderer);
+    CHECK(!memcmp(vram, drawn, VRAM));
+    summary("line positions");
+}
+
+/* A line through its own source texel reads it as it was before the line, or as it walks. */
+static void
+test_line_sources(void)
+{
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+
+    for (int order = GFX3D_BLIT_AS_COPIED; order <= GFX3D_BLIT_WALKED; order++) {
+        const uint32_t texel = 0x1234;
+
+        gfx3d_blit_reset(&op);
+        op.dst.buffer.pitch = 256;
+        op.source.kind      = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface   = op.dst;
+        op.source.x.phase   = 5; /* texel (5, 3) */
+        op.source.y.phase   = 3;
+        op.order            = (gfx3d_blit_order_t) order;
+        op.outcome[0].rop   = 0x66; /* S ^ D */
+        memset(&walk, 0, sizeof(walk));
+        walk.y      = 3;
+        walk.pixels = 12;
+        walk.x_step = 1;
+        memset(&pattern, 0, sizeof(pattern));
+        randomize(vram, VRAM);
+        gfx3d_store_le(vram + 3 * 256 + 5 * 2, 2, texel);
+        compare_draw("line sources", &op, &walk, &pattern);
+        for (int x = 0; x < 12; x++) {
+            const uint32_t was = gfx3d_load_le(before_vram + 3 * 256 + x * 2, 2);
+            const uint32_t s   = ((x <= 5) || (order == GFX3D_BLIT_AS_COPIED)) ? texel : 0;
+
+            CHECK(gfx3d_load_le(vram + 3 * 256 + x * 2, 2) == (was ^ s));
+        }
+    }
+    summary("line sources");
+}
+
+/* gfx3d_blit_line and gfx3d_blit on a software renderer land at once, after the triangles the batch holds and before
+   the ones drawn after them, on one thread and on two; the line returns its pattern past it. */
 static void
 test_renderer(void)
 {
-    static const float corners[6][2] = {
+    static const float corners[9][2] = {
         { 0,  0  },
         { 40, 2  },
         { 2,  30 },
         { 36, 4  },
         { 64, 10 },
-        { 44, 32 }
+        { 44, 32 },
+        { 10, 20 },
+        { 50, 28 },
+        { 20, 31 }
     };
     static uint8_t          drawn[VRAM];
     const gfx3d_memory_t    drawn_mem = { drawn, VRAM };
     const gfx3d_blit_rect_t copy      = { 30, 6, 60, 26, 4, 2 };
     gfx3d_state_t           st;
-    gfx3d_vertex_t          v[6];
+    gfx3d_vertex_t          v[9];
     gfx3d_blit_t            op;
+    gfx3d_line_walk_t       walk;
+    gfx3d_line_pattern_t    pattern;
+    gfx3d_line_pattern_t    past;
 
     gfx3d_state_reset(&st);
     st.color_buffer.pitch = CANVAS_W * 2;
@@ -1048,12 +1966,12 @@ test_renderer(void)
     st.clip_bottom        = CANVAS_H;
     st.gouraud            = 0;
     memset(v, 0, sizeof(v));
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         v[i].x      = corners[i][0];
         v[i].y      = corners[i][1];
-        v[i].attr.r = (float) (i * 40);
+        v[i].attr.r = (float) (i * 28);
         v[i].attr.g = 200.0f;
-        v[i].attr.b = (float) (255 - i * 30);
+        v[i].attr.b = (float) (255 - i * 25);
         v[i].attr.a = 255.0f;
     }
     gfx3d_blit_reset(&op);
@@ -1061,6 +1979,8 @@ test_renderer(void)
     op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
     op.source.surface.buffer = st.color_buffer;
     op.source.surface.format = GFX3D_FMT_RGB565;
+    op.source.x.phase        = 20; /* the line reads texel (20, 8), which the first triangle draws */
+    op.source.y.phase        = 8;
     op.pattern.kind          = GFX3D_PATTERN_MONO;
     op.pattern.rows[0]       = 0x5a5a5a5a;
     op.pattern.rows[3]       = 0xffff0000;
@@ -1068,17 +1988,29 @@ test_renderer(void)
     op.outcome[0].rop        = 0x6c; /* S ^ (P & D) */
     op.rects                 = &copy;
     op.rect_count            = 1;
+    endpoint_walk(2, 28, 60, 3, 1, &walk);
+    memset(&pattern, 0, sizeof(pattern));
+    pattern.kind       = GFX3D_PATTERN_MONO;
+    pattern.bits       = 0x3c3c3c3c;
+    pattern.length     = 20;
+    pattern.repeat     = 2;
+    pattern.foreground = 0xf800;
+    past               = pattern;
+    gfx3d_line_pattern_advance(&past, walk.pixels);
 
     randomize(vram, VRAM);
     memcpy(before_vram, vram, VRAM);
     memcpy(drawn, vram, VRAM);
     gfx3d_draw_triangle(&drawn_mem, &st, &v[0], &v[1], &v[2], 0.5f);
-    gfx3d_blit_memory(&drawn_mem, &op);
+    gfx3d_blit_line_memory(&drawn_mem, &op, &walk, &pattern);
     gfx3d_draw_triangle(&drawn_mem, &st, &v[3], &v[4], &v[5], 0.5f);
+    gfx3d_blit_memory(&drawn_mem, &op);
+    gfx3d_draw_triangle(&drawn_mem, &st, &v[6], &v[7], &v[8], 0.5f);
 
     for (int threads = 1; threads <= 2; threads++) {
-        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&vram_mem, GFX3D_BACKEND_SOFTWARE);
-        gfx3d_blit_t      none     = op;
+        gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&vram_mem, GFX3D_BACKEND_SOFTWARE);
+        gfx3d_blit_t         none     = op;
+        gfx3d_line_pattern_t along    = pattern;
 
         CHECK(renderer != NULL);
         if (!renderer)
@@ -1087,11 +2019,16 @@ test_renderer(void)
         memcpy(vram, before_vram, VRAM);
         gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
         CHECK(gfx3d_deferred(renderer) == (threads > 1)); /* held in the batch */
+        CHECK(gfx3d_blit_line(renderer, &op, &walk, &along) == GFX3D_BLIT_LANDED);
+        CHECK(!gfx3d_deferred(renderer));
+        CHECK((along.position == past.position) && (along.repeated == past.repeated));
+        gfx3d_draw(renderer, &st, &v[3], &v[4], &v[5], 0.5f);
+        CHECK(gfx3d_deferred(renderer) == (threads > 1));
         CHECK(gfx3d_blit(renderer, &op) == GFX3D_BLIT_LANDED);
         CHECK(!gfx3d_deferred(renderer));
         none.rect_count = 0;
         CHECK(gfx3d_blit(renderer, &none) == GFX3D_BLIT_LANDED);
-        gfx3d_draw(renderer, &st, &v[3], &v[4], &v[5], 0.5f);
+        gfx3d_draw(renderer, &st, &v[6], &v[7], &v[8], 0.5f);
         gfx3d_synchronize(renderer);
         gfx3d_renderer_close(renderer);
         CHECK(!memcmp(vram, drawn, VRAM));
@@ -1103,21 +2040,29 @@ test_renderer(void)
 int
 main(void)
 {
-    test_rops();
-    test_outcomes();
-    test_formats_and_masks();
-    test_clip();
-    test_mono_sources();
+    /* the blits' tests, then the same with a random line of each blit */
+    for (as_lines = 0; as_lines <= 1; as_lines++) {
+        test_rops();
+        test_outcomes();
+        test_formats_and_masks();
+        test_clip();
+        test_mono_sources();
+        test_gradients();
+        test_tiled();
+        test_wrap();
+        test_bounded();
+        test_steps();
+        test_other_memory();
+        test_footprint();
+    }
+    as_lines = 0;
     test_patterns();
-    test_gradients();
-    test_tiled();
-    test_wrap();
-    test_bounded();
     test_overlap();
-    test_steps();
-    test_other_memory();
-    test_footprint();
     test_reset();
+    test_line_walks();
+    test_line_patterns();
+    test_line_positions();
+    test_line_sources();
     test_renderer();
 
     if (failures) {
