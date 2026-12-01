@@ -238,6 +238,18 @@ gfx3d_guard_blitted(gfx3d_guard_t *g, const gfx3d_blit_t *op, const gfx3d_line_w
         gfx3d_guard_wrote(g, dst.offset, dst.size, 1);
 }
 
+void
+gfx3d_guard_blitted_triangle(gfx3d_guard_t *g, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                             const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    gfx3d_blit_triangle_footprint(op, v0, v1, v2, pixel_center, gfx3d_renderer_memory(g->renderer)->size, &dst, &src);
+    if (dst.size)
+        gfx3d_guard_wrote(g, dst.offset, dst.size, 1);
+}
+
 int
 gfx3d_guard_holds(const gfx3d_guard_t *g)
 {

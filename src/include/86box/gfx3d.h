@@ -953,6 +953,13 @@ extern int gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op);
 extern int gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                            gfx3d_line_pattern_t *pattern);
 
+/* Draws the pixels a triangle covers as gfx3d_blit draws a rectangle's: the runs gfx3d_walk_triangle walks of it at
+   pixel_center, rows top to bottom and each left to right, each pixel that the clip bounds and clip rectangles let
+   through, P the blit's pattern at it. S and K are as along a line (gfx3d_blit_line). The rectangles and x_reverse
+   and y_reverse go unused. */
+extern int gfx3d_blit_triangle(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                               const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
+
 /* Non-zero while drawing waits outside video memory. */
 extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
@@ -994,9 +1001,11 @@ extern void gfx3d_guard_wrote(gfx3d_guard_t *guard, uint32_t offset, uint32_t si
 extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, int y0, int y1);
 
 /* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, or a gfx3d_blit_line of the walk when walk
-   is not NULL, what it wrote of the memory drawn to. */
+   is not NULL, or a gfx3d_blit_triangle, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
 extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
+extern void gfx3d_guard_blitted_triangle(gfx3d_guard_t *guard, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                                         const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
 
 /* Whether the renderer holds drawing outside memory. */
 extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);
@@ -1062,6 +1071,10 @@ extern void gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
 /* Draws a line into memory at once, as gfx3d_blit_line; the pattern stays as it was. */
 extern void gfx3d_blit_line_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                                    const gfx3d_line_pattern_t *pattern);
+
+/* Draws a triangle into memory at once, as gfx3d_blit_triangle. */
+extern void gfx3d_blit_triangle_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
 
 /* A raster operation of three operands (a Windows ROP3) on each bit: bit (p << 2 | s << 1 | d) of rop. */
 extern uint32_t gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d);

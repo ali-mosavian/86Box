@@ -365,6 +365,27 @@ gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_
 }
 
 int
+gfx3d_blit_triangle(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                    const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    if (renderer->ops->blit_triangle) {
+        const int taken = renderer->ops->blit_triangle(renderer->priv, op, v0, v1, v2, pixel_center);
+
+        if (taken)
+            return taken;
+    }
+    /* refused, in memory as a blit is */
+    gfx3d_blit_triangle_footprint(op, v0, v1, v2, pixel_center, renderer->mem.size, &dst, &src);
+    before_memory(renderer, &src, src.size != 0, &dst, dst.size != 0);
+    gfx3d_blit_triangle_memory(&renderer->mem, op, v0, v1, v2, pixel_center);
+    after_memory(renderer, &dst, dst.size != 0);
+    return GFX3D_BLIT_LANDED;
+}
+
+int
 gfx3d_deferred(const gfx3d_renderer_t *renderer)
 {
     return renderer->ops->deferred ? renderer->ops->deferred(renderer->priv) : 0;

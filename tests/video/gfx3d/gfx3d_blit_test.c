@@ -46,6 +46,9 @@ static int            failures;
 static int            cases;
 static int            drew;     /* cases that changed memory */
 static int            as_lines; /* the blits' tests draw a random line of each blit instead of its rectangles */
+static int            as_triangles; /* or a random triangle of it */
+static gfx3d_vertex_t triangle[3];  /* that triangle, and its pixel centre */
+static float          triangle_center;
 static uint32_t       rng = 0x2545f491;
 static uint8_t        vram[VRAM];
 static uint8_t        other[OTHER];
@@ -162,7 +165,7 @@ random_pixel(unsigned int bytes)
 static void
 summary(const char *name)
 {
-    const char *kind = as_lines ? " (lines)" : "";
+    const char *kind = as_lines ? " (lines)" : (as_triangles ? " (triangles)" : "");
 
     if (drew)
         printf("%s%s: %d cases, %d drew\n", name, kind, cases, drew);
@@ -829,6 +832,52 @@ ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_lin
     free(copy);
 }
 
+typedef struct ref_span_t {
+    int y, x0, x1;
+} ref_span_t;
+
+typedef struct ref_spans_t {
+    ref_span_t span[4 * CANVAS_H];
+    int        count;
+} ref_spans_t;
+
+static void
+ref_span(void *priv, int y, int x0, int x1)
+{
+    ref_spans_t *spans = (ref_spans_t *) priv;
+
+    if (spans->count < (int) (sizeof(spans->span) / sizeof(spans->span[0])))
+        spans->span[spans->count++] = (ref_span_t) { y, x0, x1 };
+}
+
+/* The pixels of the triangle's runs, rows top to bottom and each left to right, its coverage gfx3d_walk_triangle's;
+   P the blit's pattern at each, S and K as along a line. */
+static void
+ref_blit_triangle(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
+{
+    static const gfx3d_blit_rect_t origin = { 0, 0, 1, 1, 0, 0 };
+    static ref_spans_t             spans;
+    const gfx3d_memory_t          *dst  = op->dst.buffer.memory ? op->dst.buffer.memory : mem;
+    const gfx3d_memory_t          *src  = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
+    uint8_t                       *copy = (uint8_t *) malloc(src->size);
+    const gfx3d_memory_t           held = { copy, src->size };
+    const gfx3d_memory_t          *view = (op->order == GFX3D_BLIT_AS_COPIED) ? &held : src;
+
+    memcpy(copy, src->base, src->size);
+    spans.count = 0;
+    gfx3d_walk_triangle(&triangle[0], &triangle[1], &triangle[2], INT_MIN, INT_MAX, triangle_center, ref_span, &spans);
+    for (int n = 0; n < spans.count; n++)
+        for (int x = spans.span[n].x0; x < spans.span[n].x1; x++) {
+            uint32_t     p;
+            ref_sample_t sample;
+
+            if (ref_covered(op, x, spans.span[n].y) && ref_pattern(&op->pattern, x, spans.span[n].y, &p)
+                && ref_source(op, &origin, 0, 0, src, view, &sample))
+                ref_pixel(op, dst, x, spans.span[n].y, p, &sample);
+        }
+    free(copy);
+}
+
 /* A blit's rectangles, or a line of it when walk is not NULL, by the reference; leaves the pattern past the line. */
 static void
 ref_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
@@ -838,6 +887,28 @@ ref_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_wal
         ref_blit_line(mem, op, walk, pattern);
     else
         ref_blit(mem, op);
+}
+
+/* Compares vram and other memory, from before_vram and before_other, with what the reference drew, case by case. */
+static void
+check_drawn(const char *name, const char *shape)
+{
+    cases++;
+    drew += memcmp(expected_vram, before_vram, VRAM) || memcmp(expected_other, before_other, OTHER);
+    for (size_t i = 0; i < VRAM; i++)
+        if (vram[i] != expected_vram[i]) {
+            fprintf(stderr, "%s%s case %d: vram byte %zu is %02x, expected %02x\n", name, shape, cases, i, vram[i],
+                    expected_vram[i]);
+            failures++;
+            return;
+        }
+    for (size_t i = 0; i < OTHER; i++)
+        if (other[i] != expected_other[i]) {
+            fprintf(stderr, "%s%s case %d: other byte %zu is %02x, expected %02x\n", name, shape, cases, i, other[i],
+                    expected_other[i]);
+            failures++;
+            return;
+        }
 }
 
 /* Draws a blit, or a line of it when walk is not NULL, with the reference and the blitter from the same memory and
@@ -868,22 +939,22 @@ compare_draw(const char *name, const gfx3d_blit_t *op, const gfx3d_line_walk_t *
         }
     } else
         gfx3d_blit_memory(&vram_mem, op);
-    cases++;
-    drew += memcmp(expected_vram, before_vram, VRAM) || memcmp(expected_other, before_other, OTHER);
-    for (size_t i = 0; i < VRAM; i++)
-        if (vram[i] != expected_vram[i]) {
-            fprintf(stderr, "%s%s case %d: vram byte %zu is %02x, expected %02x\n", name, walk ? " line" : "", cases, i,
-                    vram[i], expected_vram[i]);
-            failures++;
-            return;
-        }
-    for (size_t i = 0; i < OTHER; i++)
-        if (other[i] != expected_other[i]) {
-            fprintf(stderr, "%s%s case %d: other byte %zu is %02x, expected %02x\n", name, walk ? " line" : "", cases,
-                    i, other[i], expected_other[i]);
-            failures++;
-            return;
-        }
+    check_drawn(name, walk ? " line" : "");
+}
+
+/* Draws the triangle of a blit with the reference and the blitter, as compare_draw draws a line. */
+static void
+compare_triangle(const char *name, const gfx3d_blit_t *op)
+{
+    memcpy(before_vram, vram, VRAM);
+    memcpy(before_other, other, OTHER);
+    ref_blit_triangle(&vram_mem, op);
+    memcpy(expected_vram, vram, VRAM);
+    memcpy(expected_other, other, OTHER);
+    memcpy(vram, before_vram, VRAM);
+    memcpy(other, before_other, OTHER);
+    gfx3d_blit_triangle_memory(&vram_mem, op, &triangle[0], &triangle[1], &triangle[2], triangle_center);
+    check_drawn(name, " triangle");
 }
 
 /* Random descriptors. */
@@ -1073,13 +1144,31 @@ random_line_of(const gfx3d_blit_t *op, gfx3d_line_walk_t *walk, gfx3d_line_patte
     return walk;
 }
 
-/* Draws a blit's rectangles, or under as_lines a random line of it, as compare_draw. */
+/* A triangle about the canvas, its corners on pixels or between, its pixel centre either way. */
+static void
+random_triangle(void)
+{
+    memset(triangle, 0, sizeof(triangle));
+    for (int i = 0; i < 3; i++) {
+        triangle[i].x = (float) range(-8, CANVAS_W + 8) + ((next() % 2) ? 0.0f : (float) (next() % 16) / 16.0f);
+        triangle[i].y = (float) range(-8, CANVAS_H + 8) + ((next() % 2) ? 0.0f : (float) (next() % 16) / 16.0f);
+    }
+    triangle_center = (next() % 2) ? 0.5f : 0.0f;
+}
+
+/* Draws a blit's rectangles, or under as_lines a random line of it and under as_triangles a random triangle, as
+   compare_draw. */
 static void
 compare(const char *name, const gfx3d_blit_t *op)
 {
     gfx3d_line_walk_t    walk;
     gfx3d_line_pattern_t pattern;
 
+    if (as_triangles) {
+        random_triangle();
+        compare_triangle(name, op);
+        return;
+    }
     const gfx3d_line_walk_t *line = random_line_of(op, &walk, &pattern);
 
     /* at times a line without a pattern of its own, which takes the blit's at each pixel */
@@ -1738,8 +1827,14 @@ test_footprint(void)
         line          = random_line_of(&op, &walk, &pattern);
         touched_lo[0] = touched_lo[1] = UINT64_MAX;
         touched_hi[0] = touched_hi[1] = 0;
-        ref_draw(&vram_mem, &op, line, &pattern);
-        gfx3d_blit_footprint(&op, line, VRAM, &dst, &src);
+        if (as_triangles) {
+            random_triangle();
+            ref_blit_triangle(&vram_mem, &op);
+            gfx3d_blit_triangle_footprint(&op, &triangle[0], &triangle[1], &triangle[2], triangle_center, VRAM, &dst, &src);
+        } else {
+            ref_draw(&vram_mem, &op, line, &pattern);
+            gfx3d_blit_footprint(&op, line, VRAM, &dst, &src);
+        }
         CHECK((touched_lo[0] >= touched_hi[0])
               || ((touched_lo[0] >= dst.offset) && (touched_hi[0] <= ((uint64_t) dst.offset + dst.size))));
         CHECK((touched_lo[1] >= touched_hi[1])
@@ -1920,7 +2015,7 @@ paged_draw(const gfx3d_blit_t *op)
     const gfx3d_memory_t paged = { paged_vram, VRAM, page_at, PAGE_SHIFT, note_written, NULL };
     const unsigned int   bytes = gfx3d_bytes_per_pixel(op->dst.format);
 
-    if (as_lines || op->dst.buffer.memory || (bytes == 3) || (op->source.surface.buffer.memory == NULL && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && (gfx3d_bytes_per_pixel(op->source.surface.format) == 3)))
+    if (as_lines || as_triangles || op->dst.buffer.memory || (bytes == 3) || (op->source.surface.buffer.memory == NULL && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && (gfx3d_bytes_per_pixel(op->source.surface.format) == 3)))
         return 0;
     for (uint32_t p = 0; p < PAGES; p++)
         page_at[p] = ((p * 7u) % PAGES) << PAGE_SHIFT; /* 7 is odd, so every page once */
@@ -2089,9 +2184,11 @@ test_copy_path(void)
         if ((i % 3) == 1)
             op.source.surface = op.dst; /* onto itself */
         if ((i % 7) == 3) {
+            /* host data, which does not wrap: its size is no power of two */
             op.source.surface.buffer.memory = &host_mem;
             op.source.surface.buffer.offset = (uint32_t) range(0, 600);
             op.source.surface.buffer.pitch  = (uint32_t) range(4, 24) * bytes;
+            op.source.surface.wrap          = 0;
             op.source.bounded               = next() % 2;
         }
         if ((i % 4) == 2) {
@@ -4289,6 +4386,8 @@ test_renderer(void)
     gfx3d_blit_line_memory(&drawn_mem, &op, &walk, &pattern);
     gfx3d_draw_triangle(&drawn_mem, &st, &v[3], &v[4], &v[5], 0.5f);
     gfx3d_blit_memory(&drawn_mem, &op);
+    gfx3d_draw_triangle(&drawn_mem, &st, &v[0], &v[4], &v[2], 0.5f);
+    gfx3d_blit_triangle_memory(&drawn_mem, &op, &v[6], &v[1], &v[4], 0.0f);
     gfx3d_draw_triangle(&drawn_mem, &st, &v[6], &v[7], &v[8], 0.5f);
 
     for (int threads = 1; threads <= 2; threads++) {
@@ -4312,6 +4411,10 @@ test_renderer(void)
         CHECK(!gfx3d_deferred(renderer));
         none.rect_count = 0;
         CHECK(gfx3d_blit(renderer, &none) == GFX3D_BLIT_LANDED);
+        /* a triangle over what the last triangle drew, which it reads */
+        gfx3d_draw(renderer, &st, &v[0], &v[4], &v[2], 0.5f);
+        CHECK(gfx3d_blit_triangle(renderer, &op, &v[6], &v[1], &v[4], 0.0f) == GFX3D_BLIT_LANDED);
+        CHECK(!gfx3d_deferred(renderer));
         gfx3d_draw(renderer, &st, &v[6], &v[7], &v[8], 0.5f);
         gfx3d_synchronize(renderer);
         gfx3d_renderer_close(renderer);
@@ -4702,8 +4805,10 @@ main(void)
     CHECK(gfx3d_blit_mode() == GFX3D_BLIT_VERIFY);
     gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
 
-    /* the blits' tests, then the same with a random line of each blit */
-    for (as_lines = 0; as_lines <= 1; as_lines++) {
+    /* the blits' tests, then the same with a random line of each blit, then with a random triangle */
+    for (int shape = 0; shape < 3; shape++) {
+        as_lines     = shape == 1;
+        as_triangles = shape == 2;
         test_rops();
         test_outcomes();
         test_formats_and_masks();
@@ -4721,7 +4826,8 @@ main(void)
         test_other_memory();
         test_footprint();
     }
-    as_lines = 0;
+    as_lines     = 0;
+    as_triangles = 0;
     test_patterns();
     test_overlap();
     test_wrapped_footprint();

@@ -9,10 +9,10 @@
  *          Triangle pipeline: the software backend, which draws each
  *          triangle into video memory as it comes, or with more than one
  *          thread batches triangles and draws them on that many threads
- *          (gfx3d_batch.c). A blit or a line of one goes into memory at
- *          once, after the batch when it reads bytes the batch writes or
- *          writes bytes the batch reads or writes, else while the batch
- *          holds its triangles.
+ *          (gfx3d_batch.c). A blit, or a line or a triangle of one, goes
+ *          into memory at once, after the batch when it reads bytes the
+ *          batch writes or writes bytes the batch reads or writes, else
+ *          while the batch holds its triangles.
  *
  * Authors: Ali Mosavian
  *
@@ -107,21 +107,28 @@ software_synchronize_range(void *priv, uint32_t offset, uint32_t size)
     return 0;
 }
 
+/* Draws the triangles the batch holds before a blit that writes dst and reads src, which needs them first. */
+static void
+order_footprint(software_t *sw, const gfx3d_blit_t *op, const gfx3d_extent_t *dst, const gfx3d_extent_t *src)
+{
+    const gfx3d_blit_source_kind_t kind  = op->source.kind;
+    const int                      reads = (kind == GFX3D_BLIT_SRC_SURFACE) || (kind == GFX3D_BLIT_SRC_MONO);
+
+    if (gfx3d_batch_conflicts(sw->batch, dst, op->dst.buffer.memory, src, reads ? op->source.surface.buffer.memory : NULL))
+        gfx3d_batch_flush(sw->batch);
+}
+
 /* Draws the triangles the batch holds before a blit, or its line when walk is not NULL, that needs them first. */
 static void
 order_blit(software_t *sw, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
 {
-    const gfx3d_blit_source_kind_t kind  = op->source.kind;
-    const int                      reads = (kind == GFX3D_BLIT_SRC_SURFACE) || (kind == GFX3D_BLIT_SRC_MONO);
-    gfx3d_extent_t                 dst;
-    gfx3d_extent_t                 src;
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
 
     if (!sw->batch || !gfx3d_batch_pending(sw->batch))
         return;
     gfx3d_blit_footprint(op, walk, sw->mem.size, &dst, &src);
-    if (gfx3d_batch_conflicts(sw->batch, &dst, op->dst.buffer.memory, &src,
-                              reads ? op->source.surface.buffer.memory : NULL))
-        gfx3d_batch_flush(sw->batch);
+    order_footprint(sw, op, &dst, &src);
 }
 
 static int
@@ -142,6 +149,22 @@ software_blit_line(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *
 
     order_blit(sw, op, walk);
     gfx3d_blit_line_memory(&sw->mem, op, walk, pattern);
+    return GFX3D_BLIT_LANDED;
+}
+
+static int
+software_blit_triangle(void *priv, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                       const gfx3d_vertex_t *v2, float pixel_center)
+{
+    software_t    *sw = (software_t *) priv;
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    if (sw->batch && gfx3d_batch_pending(sw->batch)) {
+        gfx3d_blit_triangle_footprint(op, v0, v1, v2, pixel_center, sw->mem.size, &dst, &src);
+        order_footprint(sw, op, &dst, &src);
+    }
+    gfx3d_blit_triangle_memory(&sw->mem, op, v0, v1, v2, pixel_center);
     return GFX3D_BLIT_LANDED;
 }
 
@@ -182,6 +205,7 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .synchronize_range = software_synchronize_range,
     .blit              = software_blit,
     .blit_line         = software_blit_line,
+    .blit_triangle     = software_blit_triangle,
     .deferred          = software_deferred,
     .set_threads       = software_set_threads,
     .set_jit           = software_set_jit
