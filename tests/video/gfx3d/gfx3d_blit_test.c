@@ -316,9 +316,9 @@ ref_placed(const gfx3d_step_t *s, int origin, int64_t i)
 {
     const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
 
-    /* a held axis's accumulator does not wrap */
+    /* a held axis's accumulator does not wrap, its step signed */
     if (s->clamp)
-        return (int64_t) origin + (int64_t) (acc / s->denominator);
+        return (int64_t) origin + floor_div((int64_t) s->phase + i * (int64_t) (int32_t) s->step, s->denominator);
     return (int) (uint32_t) ((int64_t) origin + (acc & 0xffffffffu) / s->denominator);
 }
 
@@ -515,7 +515,9 @@ ref_lerp(uint32_t a, uint32_t b, uint32_t w, int round)
 static uint32_t
 ref_weight(const gfx3d_step_t *s, int64_t i)
 {
-    const uint64_t acc = ((uint64_t) s->phase + (uint64_t) i * s->step) & (s->clamp ? UINT64_MAX : 0xffffffffu);
+    const int64_t  held = (int64_t) s->phase + i * (int64_t) (int32_t) s->step;
+    const uint64_t acc  = s->clamp ? (uint64_t) (held - floor_div(held, s->denominator) * s->denominator)
+                                   : (((uint64_t) s->phase + (uint64_t) i * s->step) & 0xffffffffu);
 
     return (uint32_t) ((acc % s->denominator) * 256 / s->denominator);
 }
@@ -1247,10 +1249,13 @@ random_step(gfx3d_step_t *s)
         s->phase       = next() % (4 * s->denominator);
     }
     s->limit = (next() % 3) ? INT32_MAX : range(-4, CANVAS_W + 4);
-    /* held to 0 to a limit at times */
+    /* held to 0 to a limit at times, stepping back at times */
     s->clamp = !(next() % 4);
-    if (s->clamp)
+    if (s->clamp) {
         s->limit = range(0, CANVAS_W + 4);
+        if (next() % 2)
+            s->step = 0u - s->step;
+    }
 }
 
 /* A surface source of the format at random steps, nearest or linear, rounding or not, in rows or tiles. */
