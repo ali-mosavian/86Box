@@ -78,6 +78,13 @@ typedef struct nv_chip_t {
     uint8_t chipset;
     const nv_class_t *const *classes; /* the classes PGRAPH accepts, NULL-terminated */
 
+    /* Bus, master control and memory */
+    uint8_t  pci_capabilities; /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
+    uint16_t pbus_mirror_size; /* bytes of PCI configuration space PBUS mirrors at 1800h */
+    uint8_t  pmc_resets;       /* disabling an engine in PMC_ENABLE resets it */
+    uint8_t  pfb_cstatus;      /* PFB_CSTATUS reports the VRAM size */
+    uint8_t  pfb_refctrl;      /* PFB_REFCTRL keeps its auto-refresh bit */
+
     /* Display */
     uint8_t pcrtc_config_mask; /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
     uint8_t pramdac_general;   /* PRAMDAC_GENERAL_CONTROL: DAC width and the 16-bit scanout format */

@@ -113,6 +113,13 @@ static const nv_chip_t nv15_chip = {
     .cursor            = 1,
     .cursor_argb       = 1,
     .pvideo            = 1,
+
+    /* Bus, master control and memory */
+    .pci_capabilities = 1,
+    .pbus_mirror_size = 0x100,
+    .pmc_resets       = 1,
+    .pfb_cstatus      = 1,
+    .pfb_refctrl      = 1,
 };
 
 static void *

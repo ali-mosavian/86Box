@@ -346,7 +346,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     if (!d)
         return NULL;
     d->chip = chip;
-    if (chip->chipset >= 0x10) {
+    if (chip->tiling) {
         const unsigned blocks = chip->vram_size / NV10_TILE_BLOCK;
         d->fb_map.blocks = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
         if (!d->fb_map.blocks) {
@@ -384,7 +384,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->pci[0x30] = 1;
     d->pci[0x32] = 0x0c;
     d->pci[0x3d] = PCI_INTA;
-    if (chip->chipset >= 0x10) {
+    if (chip->pci_capabilities) {
         d->pci[0x06] = 0xb0;
         d->pci[0x07] = 0x02;
         d->pci[0x34] = NV10_PCI_PM_CAP;

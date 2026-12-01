@@ -195,13 +195,13 @@ uint32_t
 nv_pfb_read(const nv_t *d, uint32_t addr)
 {
     const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->chip->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16)
+    if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16)
         return nv10_pfb_tile_read(d->fb_tile, tile_offset);
     switch (addr) {
         case 0x100000: return d->chip->pfb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
-        case 0x10020c: return d->chip->chipset >= 0x10 ? d->chip->vram_size : 0;
+        case 0x10020c: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
         case NV10_PFB_REFCTRL: return d->fb_refctrl;
         default: return 0;
     }
@@ -211,7 +211,7 @@ void
 nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     const unsigned tile_offset = addr - NV10_PFB_TILE_BASE;
-    if (d->chip->chipset >= 0x10 && tile_offset < NV10_TILE_COUNT * 16) {
+    if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16) {
         if (nv10_pfb_tile_write(d->fb_tile, tile_offset, value))
             nv10_update_fb_map(d);
         return;
@@ -220,7 +220,7 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x100200:
             if (d->fb_config[0] != value) {
                 d->fb_config[0] = value;
-                if (d->chip->chipset >= 0x10) {
+                if (d->chip->tiling) {
                     nv10_update_fb_map(d);
                     nv10_pfb_update_graph_map(d);
                 }
@@ -228,7 +228,7 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
             break;
         case 0x100204: d->fb_config[1] = value; break;
         case NV10_PFB_REFCTRL:
-            if (d->chip->chipset >= 0x10)
+            if (d->chip->pfb_refctrl)
                 d->fb_refctrl = value & NV10_PFB_AUTO_REFRESH;
             break;
         default: break;

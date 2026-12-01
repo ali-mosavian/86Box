@@ -108,6 +108,13 @@ static const nv_chip_t nv4_chip = {
     .cursor            = 0,
     .cursor_argb       = 0,
     .pvideo            = 0,
+
+    /* Bus, master control and memory */
+    .pci_capabilities = 0,
+    .pbus_mirror_size = 0x40,
+    .pmc_resets       = 0,
+    .pfb_cstatus      = 0,
+    .pfb_refctrl      = 0,
 };
 
 static void *

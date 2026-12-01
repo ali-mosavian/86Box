@@ -60,7 +60,7 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
             const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;
             nv_ptimer_schedule(d);
-            if (d->chip->chipset >= 0x10) {
+            if (d->chip->pmc_resets) {
                 if (disabled & NV4_PFIFO_ENABLE)
                     nv_pfifo_reset(d);
                 if (disabled & NV10_PVIDEO_ENABLE)
