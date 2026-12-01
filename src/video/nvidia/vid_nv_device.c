@@ -4558,59 +4558,6 @@ nv4_graph_write(nv_t *d, uint32_t addr, uint32_t value)
     nv_pfifo_service(d);
 }
 
-double
-nv_pramdac_pll_frequency(uint32_t coefficients)
-{
-    const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
-    const unsigned p = (coefficients >> 16) & 7;
-    return m ? 13500000.0 * n / (m << p) : 0.0;
-}
-
-static uint32_t
-nv_pramdac_read(const nv_t *d, uint32_t addr)
-{
-    if (addr >= 0x680500 && addr < 0x680510)
-        return d->pll[(addr - 0x680500) / 4];
-    switch (addr) {
-        case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
-        case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
-        case NV10_PRAMDAC_FP_DEBUG_0: return d->fp_debug_0;
-        default: return 0;
-    }
-}
-
-static void
-nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    if (addr >= 0x680500 && addr < 0x680510) {
-        if (addr == 0x680500)
-            nv_ptimer_update(d);
-        d->pll[(addr - 0x680500) / 4] = value;
-        if (addr == 0x680500)
-            nv_ptimer_schedule(d);
-        svga_recalctimings(&d->svga);
-        return;
-    }
-    switch (addr) {
-        case NV10_PRAMDAC_GENERAL:
-            if (d->board->chipset >= 0x10) {
-                d->ramdac_general = value & 0x201f1130u;
-                svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
-                svga_recalctimings(&d->svga);
-            }
-            break;
-        case NV10_PRAMDAC_FP_TG_CONTROL:
-            if (d->board->chipset >= 0x10)
-                d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
-            break;
-        case NV10_PRAMDAC_FP_DEBUG_0:
-            if (d->board->chipset >= 0x10)
-                d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
-            break;
-        default: break;
-    }
-}
-
 static void
 nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {

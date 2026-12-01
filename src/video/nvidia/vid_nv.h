@@ -199,10 +199,9 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void   nv10_pvideo_reset(nv_t *d);
-void   nv_pfifo_reset(nv_fifo_t *fifo);
-void   nv_pfifo_service(nv_t *d);
-double nv_pramdac_pll_frequency(uint32_t coefficients);
+void nv10_pvideo_reset(nv_t *d);
+void nv_pfifo_reset(nv_fifo_t *fifo);
+void nv_pfifo_service(nv_t *d);
 
 /* vid_nv_pmc.c */
 void     nv_pmc_update_irq(nv_t *d);
@@ -229,6 +228,11 @@ uint32_t nv_pfb_aperture_address(const nv_t *d, uint32_t address);
 void     nv10_pfb_update_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
+
+/* vid_nv_pramdac.c */
+double   nv_pramdac_pll_frequency(uint32_t coefficients);
+uint32_t nv_pramdac_read(const nv_t *d, uint32_t addr);
+void     nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);

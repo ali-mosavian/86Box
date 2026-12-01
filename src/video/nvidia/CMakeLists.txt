@@ -15,6 +15,7 @@ add_library(nvidia OBJECT
     vid_nv_pmc.c
     vid_nv_ptimer.c
     vid_nv_pfb.c
+    vid_nv_pramdac.c
     vid_nv_ramht.c
     vid_nv_trace.c
 )
