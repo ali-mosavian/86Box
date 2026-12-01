@@ -44,7 +44,8 @@ typedef enum path_t {
     PATH_KEY_COPY, /* the same through keys, each outcome storing the texel or nothing */
     PATH_MONO,     /* bits along x, each storing a value or nothing whatever D holds */
     PATH_STRETCH,  /* same-format texels at 16.16 steps along x, stored as they are: gfx3d_blit_stretch_row */
-    PATH_LINE      /* a line of fixed S, each P storing a value or nothing whatever D holds */
+    PATH_LINE,     /* a line of fixed S, each P storing a value or nothing whatever D holds */
+    PATH_BLEND     /* nearest texels blended over D and stored as they come, through a source key at most */
 } path_t;
 
 /* A blit, with the sizes it draws with resolved. */
@@ -59,6 +60,11 @@ typedef struct blit_t {
     int                       blends;    /* S blends with D */
     int                       weighs;    /* the blend's rgb combine changes the sample's colour */
     int                       plain;     /* a surface of steps not held, rounding down, K its raw texel */
+    /* BLEND: how the combines make the colour and the alpha (blend_mode_t), and whether the blend is S over D by
+       the rest of its alpha or S alone, adding, clamped */
+    int                       blend_rgb;
+    int                       blend_alpha;
+    int                       blend_over;
     int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
     path_t                    path;
     /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
@@ -1291,6 +1297,51 @@ line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
     return 1;
 }
 
+/* How the blend path makes a sample's colour or alpha: as any combine, the texel's own, or the texel's weighed by
+   the constant colour. */
+typedef enum blend_mode_t {
+    BLEND_ANY,
+    BLEND_TEXEL,
+    BLEND_WEIGHED
+} blend_mode_t;
+
+/* Whether a combine is texel * color0, channel by channel; in an alpha combine, the alphas. */
+static int
+weighs_by_color0(const gfx3d_combine_t *c, int alpha)
+{
+    return (c->a.source == GFX3D_SOURCE_TEXEL) && (alpha || !c->a.alpha) && !c->a.complement && (c->b.source == GFX3D_SOURCE_ZERO)
+        && !c->b.complement && (c->c.source == GFX3D_SOURCE_COLOR0) && (alpha || !c->c.alpha) && !c->c.complement
+        && (c->d.source == GFX3D_SOURCE_ZERO) && !c->d.complement && !c->signed_add && !c->scale && !c->invert;
+}
+
+static blend_mode_t
+blend_mode_of(const gfx3d_combine_t *c, int alpha)
+{
+    return passes_texel(c) ? BLEND_TEXEL : (weighs_by_color0(c, alpha) ? BLEND_WEIGHED : BLEND_ANY);
+}
+
+/* BLEND: a surface's nearest texels in rows into rows, blended, every outcome a key reaches storing the blend or
+   nothing, whatever P holds; the combines and the blend decided once. */
+static int
+blends_rows(blit_t *b)
+{
+    const gfx3d_blit_t        *op  = b->op;
+    const gfx3d_blit_source_t *src = &op->source;
+    const gfx3d_blit_blend_t  *bl  = &op->blend;
+
+    if (!b->blends || (src->filter == GFX3D_FILTER_LINEAR) || src->bounded || (op->dst.buffer.layout != GFX3D_LAYOUT_ROWS)
+        || (src->surface.buffer.layout != GFX3D_LAYOUT_ROWS) || !opaque(&op->pattern) || (op->dest_key.mode != GFX3D_KEY_OFF)
+        || !stores_source(b, &op->outcome[0])
+        || ((op->source_key.mode != GFX3D_KEY_OFF) && (op->outcome[2].action != GFX3D_BLIT_STORE_NOTHING)
+            && !stores_source(b, &op->outcome[2])))
+        return 0;
+    b->blend_rgb   = (int) blend_mode_of(&bl->rgb, 0);
+    b->blend_alpha = (int) blend_mode_of(&bl->alpha, 1);
+    b->blend_over  = (bl->src == GFX3D_BLEND_ONE) && ((bl->dst == GFX3D_BLEND_ZERO) || (bl->dst == GFX3D_BLEND_INV_SRC_ALPHA))
+        && (bl->op == GFX3D_BLEND_OP_ADD) && !bl->wrap;
+    return 1;
+}
+
 /* The path a blit takes, or its line when line is set, with its pattern. */
 static path_t
 select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
@@ -1309,6 +1360,8 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
         case GFX3D_BLIT_SRC_MONO:
             return expands(b) ? PATH_MONO : PATH_GENERIC;
         case GFX3D_BLIT_SRC_SURFACE:
+            if (b->blends)
+                return blends_rows(b) ? PATH_BLEND : PATH_GENERIC;
             if (copies(b))
                 return (keys_off(b->op) && b->stores[0]) ? PATH_COPY : PATH_KEY_COPY;
             return stretches(b) ? PATH_STRETCH : PATH_GENERIC;
@@ -1776,6 +1829,171 @@ run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
     }
 }
 
+/* A pixel of a format as ARGB8888, as gfx3d_unpack_color unpacks it, RGB565 and ARGB8888 in line. */
+static inline uint32_t
+unpack_inline(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
+{
+    uint32_t r;
+    uint32_t g;
+    uint32_t b;
+
+    if (format == GFX3D_FMT_ARGB8888)
+        return p;
+    if (format != GFX3D_FMT_RGB565)
+        return gfx3d_unpack_color(format, p, palette);
+    r = (p >> 11) & 31;
+    g = (p >> 5) & 63;
+    b = p & 31;
+    return 0xff000000u | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+}
+
+/* ARGB8888 to a format, as gfx3d_pack_color packs it, RGB565 and ARGB8888 in line. */
+static inline uint32_t
+pack_inline(gfx3d_format_t format, uint32_t c)
+{
+    if (format == GFX3D_FMT_ARGB8888)
+        return c;
+    if (format != GFX3D_FMT_RGB565)
+        return gfx3d_pack_color(format, c);
+    return ((c >> 8) & 0xf800) | ((c >> 5) & 0x07e0) | ((c >> 3) & 0x001f);
+}
+
+/* Whether a format's texels convert as the format unpacks them, not through a palette's index or YUV. */
+static int
+unpacks_plainly(gfx3d_format_t format)
+{
+    return (format != GFX3D_FMT_CI8) && (format != GFX3D_FMT_CI4) && (format != GFX3D_FMT_YUYV) && (format != GFX3D_FMT_UYVY)
+        && (format != GFX3D_FMT_AYUV8888);
+}
+
+/* (x * f + 127) / 255, as the blend unit and the combines weigh. */
+static inline uint32_t
+weigh255(uint32_t x, uint32_t f)
+{
+    return (x * f + 127) / 255;
+}
+
+/* The blend path's stored pixel of D d for a sample of colour c at pixel i, j: its colour and alpha as the combines
+   make them, blended over D unpacked, packed. */
+static inline uint32_t
+blend_pixel(const blit_t *b, uint32_t c, uint32_t d, uint32_t i, uint32_t j)
+{
+    const gfx3d_blit_blend_t *bl     = &b->op->blend;
+    const gfx3d_format_t      format = b->op->dst.format;
+    const uint32_t            ta     = bl->texel_alpha ? (c >> 24) : 0xff;
+    const uint32_t            dst    = unpack_inline(format, d, NULL);
+    uint32_t                  argb;
+    uint32_t                  out = 0;
+
+    if ((b->blend_rgb == BLEND_ANY) || (b->blend_alpha == BLEND_ANY))
+        argb = blend_source(b, c, i, j);
+    else {
+        argb = (b->blend_alpha == BLEND_TEXEL) ? (ta << 24) : (weigh255(ta, bl->color0 >> 24) << 24);
+        if (b->blend_rgb == BLEND_TEXEL)
+            argb |= c & 0xffffff;
+        else
+            for (unsigned int sh = 0; sh < 24; sh += 8)
+                argb |= weigh255((c >> sh) & 0xff, (bl->color0 >> sh) & 0xff) << sh;
+    }
+    if (!b->blend_over)
+        return pack_inline(format, gfx3d_blend_color(bl->src, bl->dst, bl->op, bl->wrap, argb, dst));
+    /* S over D by the rest of its alpha, or S alone: S at ONE is itself */
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        const uint32_t v = ((argb >> sh) & 0xff) + ((bl->dst == GFX3D_BLEND_ZERO) ? 0 : weigh255((dst >> sh) & 0xff, 255 - (argb >> 24)));
+
+        out |= ((v > 255) ? 255 : v) << sh;
+    }
+    return pack_inline(format, out);
+}
+
+/* BLEND over n pixels of a run d of row y from distance i0 of rectangle r, in walk order: each the nearest texel of
+   texel row v, through the source key, blended over D. Walked forward, a column's accumulator that does not wrap
+   over the run steps its texel and remainder without a division a pixel. */
+static void
+blend_pixels(const blit_t *b, const gfx3d_blit_rect_t *r, uint8_t *d, int v, uint32_t j, uint32_t i0, int n, int reverse)
+{
+    const gfx3d_blit_t        *op     = b->op;
+    const gfx3d_blit_source_t *src    = &op->source;
+    const gfx3d_surface_t     *sf     = &src->surface;
+    const gfx3d_step_t        *sx     = &src->x;
+    const gfx3d_format_t       format = op->dst.format;
+    const unsigned int         bytes  = b->bytes;
+    const unsigned int         sbytes = b->src_bytes;
+    const int                  skips  = (op->source_key.mode != GFX3D_KEY_OFF) && (op->outcome[2].action == GFX3D_BLIT_STORE_NOTHING);
+    const int                  flat   = !sf->wrap && !b->src_mem->pages;
+    const int                  plain  = (src->convert != GFX3D_CONVERT_CHANNELS) || unpacks_plainly(sf->format);
+    const uint32_t             den    = (sx->denominator > 1) ? sx->denominator : 1;
+    const int                  step   = !reverse && ((((uint64_t) sx->phase + (uint64_t) (i0 + (uint32_t) (n - 1)) * sx->step)) <= UINT32_MAX);
+    const uint32_t             row    = gfx3d_address_rows(&sf->buffer, 0, v, sbytes);
+    const uint32_t             acc0   = sx->phase + i0 * sx->step;
+    int                        u      = (int) ((uint32_t) r->src_x + acc0 / den);
+    uint32_t                   rem    = acc0 % den;
+
+    for (int m = 0; m < n; m++) {
+        const int      k    = reverse ? (n - 1 - m) : m;
+        const uint32_t i    = i0 + (uint32_t) k;
+        const uint32_t addr = row + (uint32_t) ((step ? u : (u = plain_texel(sx, r->src_x, i))) * (int) sbytes);
+        const uint32_t raw  = flat ? gfx3d_read_flat(b->src_mem, addr, sbytes) : read_pixel(b->src_mem, sf->wrap, addr, sbytes);
+        uint8_t       *p    = d + (size_t) k * bytes;
+        uint32_t       c;
+        uint32_t       key;
+
+        if (src->convert == GFX3D_CONVERT_CHANNELS) {
+            c   = plain ? unpack_inline(sf->format, raw, src->palette) : converted(b, u, v, raw);
+            key = src->key_converted ? pack_inline(format, c) : raw;
+        } else {
+            key = raw & low_bytes(bytes);
+            c   = unpack_inline(format, key, NULL);
+            key = src->key_converted ? key : raw;
+        }
+        if (step) { /* the next pixel's texel */
+            u += (int) (sx->step / den);
+            rem += sx->step % den;
+            if (rem >= den) {
+                rem -= den;
+                u++;
+            }
+        }
+        if (skips && key_matches(&op->source_key, key))
+            continue;
+        gfx3d_store_le(p, bytes, blend_pixel(b, c, gfx3d_load_le(p, bytes), i, j));
+    }
+}
+
+/* BLEND: each piece of the row, in a page of a paged memory, its held texels inside the source; or else the generic
+   path. */
+static void
+run_blend(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_step_t *sx = &b->op->source.x;
+    const int           v  = row_of(b, r, y);
+    const uint32_t      j  = (uint32_t) y - (uint32_t) r->top;
+
+    while (x0 < x1) {
+        int      n = piece_length(b, r, x0, x1, reverse, 0);
+        int      x = reverse ? (x1 - n) : x0;
+        uint8_t *d = dst_run(b, x, y, n);
+        uint32_t i0;
+
+        if (!d && paged(b, 0)) { /* to a page's end */
+            const piece_t p = page_runs(b, r, y, 0, x0, x1, reverse, 0, n);
+
+            n = p.n;
+            x = p.x;
+            d = p.d;
+        }
+        i0 = (uint32_t) x - (uint32_t) r->left;
+        if (!d || (sx->clamp && !held_inside(sx, r->src_x, i0, i0 + (uint32_t) (n - 1))))
+            run_generic(b, r, y, x, x + n, reverse);
+        else
+            blend_pixels(b, r, d, v, j, i0, n, reverse);
+        if (reverse)
+            x1 -= n;
+        else
+            x0 += n;
+    }
+}
+
 /* Tells the destination's memory of the bytes of pixels x0 <= x < x1 of row y, which a path stored straight into
    it, wrapping as the destination does; the generic path tells its pixels itself. */
 static void
@@ -1817,7 +2035,8 @@ static const struct {
     [PATH_KEY_COPY] = { "key copy", run_key_copy, 1 },
     [PATH_MONO]     = { "mono",     run_mono,     0 },
     [PATH_STRETCH]  = { "stretch",  run_stretch,  0 },
-    [PATH_LINE]     = { "line",     NULL,         0 }
+    [PATH_LINE]     = { "line",     NULL,         0 },
+    [PATH_BLEND]    = { "blend",    run_blend,    1 }
 };
 
 /* Draws a rectangle pixel by pixel, its source as memory held it before the rectangle, which it may write over:
