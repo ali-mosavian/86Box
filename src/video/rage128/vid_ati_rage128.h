@@ -2201,7 +2201,12 @@ extern void rage128_gfx3d_synchronize(rage128_t *dev);
    while the lane holds it. */
 struct gfx3d_blit_t;
 struct gfx3d_buffer_t;
+struct gfx3d_line_walk_t;
+struct gfx3d_line_pattern_t;
 extern void rage128_gfx3d_blit(rage128_t *dev, const struct gfx3d_blit_t *op);
+/* A 2D line drawn so, its pattern's position left past the walk. */
+extern void rage128_gfx3d_blit_line(rage128_t *dev, const struct gfx3d_blit_t *op,
+                                    const struct gfx3d_line_walk_t *walk, struct gfx3d_line_pattern_t *pattern);
 /* A surface pitch bytes a row apart, or tiled in 64-byte by 16-row tiles
    (r128_tile_off), at offset in the memory it lies in. */
 extern struct gfx3d_buffer_t rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled);
