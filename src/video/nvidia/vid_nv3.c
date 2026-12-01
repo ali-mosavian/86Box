@@ -186,3 +186,82 @@ const nv_chip_t nv3_ct6730_chip = {
     .graph_canvas_mask   = 0x7fff07ff,
     .fifo_cache1_entries = 64,
 };
+
+static void *
+nv3_init(const device_t *info)
+{
+    return nv_device_init(info, &nv3_chip);
+}
+
+static void *
+nv3t_init(const device_t *info)
+{
+    return nv_device_init(info, &nv3t_chip);
+}
+
+static void *
+nv3_ct6730_init(const device_t *info)
+{
+    return nv_device_init(info, &nv3_ct6730_chip);
+}
+
+static int
+nv3_available(void)
+{
+    return rom_present(NV3_ROM);
+}
+
+static int
+nv3t_available(void)
+{
+    return rom_present(NV3T_ROM);
+}
+
+static int
+nv3_ct6730_available(void)
+{
+    return rom_present(CT6730_ROM);
+}
+
+static const device_config_t nv3_config[] = {
+    { .name = "gpu", .description = "Draw 3D on the host GPU", .type = CONFIG_BINARY, .default_int = 1 },
+    { .name = "", .description = "", .type = CONFIG_END }
+};
+
+const device_t nv3_pci_device = {
+    .name          = "NVIDIA RIVA 128 PCI (Gfx3D)",
+    .internal_name = "nv3_pci",
+    .flags         = DEVICE_PCI,
+    .init          = nv3_init,
+    .close         = nv_device_close,
+    .available     = nv3_available,
+    .speed_changed = nv_device_speed_changed,
+    .force_redraw  = nv_device_force_redraw,
+    .config        = nv3_config
+};
+
+const device_t nv3t_pci_device = {
+    .name          = "NVIDIA RIVA 128ZX PCI (Gfx3D)",
+    .internal_name = "nv3t_pci",
+    .flags         = DEVICE_PCI,
+    .local         = 1,
+    .init          = nv3t_init,
+    .close         = nv_device_close,
+    .available     = nv3t_available,
+    .speed_changed = nv_device_speed_changed,
+    .force_redraw  = nv_device_force_redraw,
+    .config        = nv3_config
+};
+
+const device_t nv3_ct6730_device = {
+    .name          = "Creative Graphics Blaster RIVA 128ZX (CT6730)",
+    .internal_name = "nv3_ct6730",
+    .flags         = DEVICE_AGP,
+    .local         = 1,
+    .init          = nv3_ct6730_init,
+    .close         = nv_device_close,
+    .available     = nv3_ct6730_available,
+    .speed_changed = nv_device_speed_changed,
+    .force_redraw  = nv_device_force_redraw,
+    .config        = nv3_config
+};

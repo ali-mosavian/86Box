@@ -96,13 +96,15 @@ nv_gfx3d_threads(void)
     return processors < 1 ? 1 : processors > 6 ? 6 : (int) processors;
 }
 
-/* Creates the chip's renderer over VRAM as PGRAPH addresses it, on the backend nv_gfx3d_backend picks: software
-   compiles its rows and draws on several threads, and draws give what they cover where PGRAPH charges for it. */
+/* Creates the chip's renderer over VRAM as PGRAPH addresses it, on the backend nv_gfx3d_backend picks, software
+   where NV15_GFX3D names none and the board's gpu option is off: software compiles its rows and draws on several
+   threads, and draws give what they cover where PGRAPH charges for it. */
 void
 nv_gfx3d_init(nv_t *d)
 {
     nv_gfx3d_t           *gfx3d   = &d->gfx3d;
-    const gfx3d_backend_t backend = nv_gfx3d_backend(d->inputs != NULL, getenv("NV15_GFX3D"));
+    const char           *setting = getenv("NV15_GFX3D");
+    const gfx3d_backend_t backend = nv_gfx3d_backend(d->inputs != NULL, setting || !d->software_3d ? setting : "software");
 
     gfx3d->vram = (gfx3d_memory_t) {
         .base         = d->svga.vram,

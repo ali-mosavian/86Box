@@ -130,7 +130,6 @@ add_library(vid OBJECT
     vid_ati_mach64_3d.c
     vid_ati_mach64_ragepro.c
     vid_ati_mach64_idct.c
-    vid_nv3.c
     vid_ati_rage128.c
     vid_ati_rage128_vga.c
     vid_ati_rage128_display.c
@@ -320,6 +319,5 @@ if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
     target_compile_options(voodoo PRIVATE "-msse2")
 endif()
 
-add_subdirectory(nv3)
 
 add_subdirectory(nvidia)

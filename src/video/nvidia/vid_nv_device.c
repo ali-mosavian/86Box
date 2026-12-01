@@ -461,6 +461,16 @@ nv_device_update_mappings(nv_t *d)
         io_sethandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
 }
 
+/* A binary option of the board's configuration, or `otherwise` where it has none. */
+static int
+nv_device_option(const device_t *info, const char *name, int otherwise)
+{
+    for (const device_config_t *option = info->config; option && option->type != CONFIG_END; option++)
+        if (!strcmp(option->name, name))
+            return device_get_config_int(name);
+    return otherwise;
+}
+
 void *
 nv_device_init(const device_t *info, const nv_chip_t *chip)
 {
@@ -550,6 +560,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
                                 nv4_vga_writew, nv4_vga_writel);
     if (chip->pvideo)
         nv10_pvideo_reset(d);
+    d->software_3d = !nv_device_option(info, "gpu", 1);
     nv_gfx3d_init(d);
     if (nv_gfx3d_deferred(d))
         d->svga.display_start_latched = nv10_pcrtc_sync_scanout;

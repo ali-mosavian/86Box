@@ -593,6 +593,7 @@ typedef struct nv_t {
     const nv_class_t *classes[256];
     nv_gfx3d_t gfx3d;
     nv_trace_t *inputs;
+    int         software_3d; /* the board's "gpu" option is off: 3D draws in software */
 } nv_t;
 
 enum {

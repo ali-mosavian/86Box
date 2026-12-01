@@ -333,6 +333,14 @@ rom_init(rom_t *rom, const char *fn, uint32_t address, int size, int mask, int f
     return 0;
 }
 
+/* A board's configuration: its options at their defaults. */
+int
+device_get_config_int(const char *name)
+{
+    (void) name;
+    return 1;
+}
+
 int
 rom_present(const char *fn)
 {

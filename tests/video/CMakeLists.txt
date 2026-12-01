@@ -243,45 +243,23 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    # The RIVA 128 at register level, through the rig: NV3.Core.* on the NV3 card core, NV3.* on the NVIDIA device
-    # with the NV3 descriptor.
-    add_library(nv3_rig OBJECT vid_nv3_rig_card.c
-        ../../src/video/nv3/nv3_card_api.cpp
-        ../../src/video/nv3/nv3_card.cpp
-        ../../src/video/nv3/nv3_pfifo.cpp
-        ../../src/video/nv3/nv3_pgraph.cpp
-        ../../src/video/nv3/nv3_pgraph_2d.cpp
-        ../../src/video/nv3/nv3_pgraph_d3d.cpp
-        ../../src/video/nv3/nv3_ramdac.cpp
-        ${GFX3D_TEST_SOURCES})
-    target_include_directories(nv3_rig PRIVATE
+    # The RIVA 128 at register level, through the rig on the NVIDIA device with the NV3 descriptor.
+    add_executable(nv3_tests vid_nv3_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
+        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv3_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
-
-    add_executable(nv3_tests vid_nv3_test.c $<TARGET_OBJECTS:nv3_rig>)
-    add_executable(nv3_vectors_tests vid_nv3_vectors_test.c $<TARGET_OBJECTS:nv3_rig>)
+    target_link_libraries(nv3_tests PRIVATE Threads::Threads gfx3d)
     foreach(group Card Ramdac Pfifo Pgraph D3D0)
         string(TOLOWER ${group} name)
-        add_test(NAME NV3.Core.${group} COMMAND nv3_tests ${name})
+        add_test(NAME NV3.${group} COMMAND nv3_tests ${name})
     endforeach()
-    add_test(NAME NV3.Core.Vectors2D COMMAND nv3_vectors_tests)
-    add_test(NAME NV3.Core.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
-
-    add_executable(nv3_device_tests vid_nv3_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
+    add_executable(nv3_vectors_tests vid_nv3_vectors_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
         $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
-    target_include_directories(nv3_device_tests PRIVATE
+    target_include_directories(nv3_vectors_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
-    target_link_libraries(nv3_device_tests PRIVATE Threads::Threads gfx3d)
-    foreach(group Card Ramdac Pfifo Pgraph D3D0)
-        string(TOLOWER ${group} name)
-        add_test(NAME NV3.${group} COMMAND nv3_device_tests ${name})
-    endforeach()
-    add_executable(nv3_device_vectors_tests vid_nv3_vectors_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
-        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
-    target_include_directories(nv3_device_vectors_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
-    target_link_libraries(nv3_device_vectors_tests PRIVATE Threads::Threads gfx3d)
-    add_test(NAME NV3.Vectors2D COMMAND nv3_device_vectors_tests)
-    add_test(NAME NV3.VectorsD3D0 COMMAND nv3_device_vectors_tests d3d0)
+    target_link_libraries(nv3_vectors_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV3.Vectors2D COMMAND nv3_vectors_tests)
+    add_test(NAME NV3.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
     set_tests_properties(NV3.Card NV3.Ramdac NV3.Pfifo NV3.Pgraph NV3.D3D0 NV3.Vectors2D NV3.VectorsD3D0
         PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
 endif()
