@@ -59,7 +59,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_XRGB8888_LOW2,
     /* planar 4:2:0, a blit source's: Y a byte a texel, U and V a byte each of 2 x 2 texels in planes of their own;
        converts to RGB as a 4:2:2 pixel does */
-    GFX3D_FMT_YUV420
+    GFX3D_FMT_YUV420,
+    /* alpha of 2 bits in 31-30, red, green and blue of 10 in 29-20, 19-10 and 9-0: as ARGB8888 the alpha times 55h and
+       each channel's top 8 bits, packed with zero low bits; all 10 in a blit at GFX3D_BLIT_RGB10 */
+    GFX3D_FMT_ARGB2101010
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {

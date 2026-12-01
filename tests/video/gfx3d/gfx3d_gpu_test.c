@@ -1690,18 +1690,18 @@ main(int argc, char **argv)
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
-    /* a target of 10 bits a channel, which the backend draws in memory, its low bits as software stores them */
-    reset_memory();
-    target(&st, GFX3D_FMT_XRGB8888_LOW2);
-    st.blend     = 1;
-    st.blend_src = GFX3D_BLEND_SRC_ALPHA;
-    st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
-    {
+    /* targets of 10 bits a channel, which the backend draws in memory, their low bits as software stores them */
+    for (int f = 0; f < 2; f++) {
         const gfx3d_transfers_t before = gfx3d_transfers(gpu);
 
+        reset_memory();
+        target(&st, f ? GFX3D_FMT_ARGB2101010 : GFX3D_FMT_XRGB8888_LOW2);
+        st.blend     = 1;
+        st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
         check(gpu, "10-bit target", &st, NULL, 0);
         if ((gfx3d_transfers(gpu).draws != before.draws) || memcmp(gpu_vram, cpu_vram, (size_t) WIDTH * HEIGHT * 4)) {
-            fprintf(stderr, "10-bit target: drawn by the device, or not as in memory\n");
+            fprintf(stderr, "10-bit target %d: drawn by the device, or not as in memory\n", f);
             failures++;
         }
     }
