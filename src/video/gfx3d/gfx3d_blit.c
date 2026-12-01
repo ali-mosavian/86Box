@@ -248,11 +248,19 @@ mono_pixel(uint32_t bit, uint32_t foreground, uint32_t background, int transpare
     return bit || !transparent;
 }
 
+/* Whether a mono pattern is 64 pixels in a row or a column, one string of rows[0] and rows[1]. */
+static int
+mono_string(const gfx3d_pattern_t *pat)
+{
+    return (pat->kind == GFX3D_PATTERN_MONO)
+        && (((pat->log2_width >= 6) && !pat->log2_height) || ((pat->log2_height >= 6) && !pat->log2_width));
+}
+
 /* log2 of a pattern's width, as far as its kind reaches. */
 static unsigned int
 pattern_log2_width(const gfx3d_pattern_t *pat)
 {
-    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? 6 : 5;
+    const unsigned int most = ((pat->kind == GFX3D_PATTERN_COLOR) || mono_string(pat)) ? 6 : 5;
 
     return (pat->log2_width < most) ? pat->log2_width : most;
 }
@@ -261,7 +269,7 @@ pattern_log2_width(const gfx3d_pattern_t *pat)
 static unsigned int
 pattern_log2_height(const gfx3d_pattern_t *pat)
 {
-    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? (6 - pattern_log2_width(pat)) : 5;
+    const unsigned int most = (pat->kind == GFX3D_PATTERN_COLOR) ? (6 - pattern_log2_width(pat)) : (mono_string(pat) ? 6 : 5);
 
     return (pat->log2_height < most) ? pat->log2_height : most;
 }
@@ -272,6 +280,9 @@ pattern_cell(const gfx3d_pattern_t *pat, uint32_t c, uint32_t r, uint32_t *p)
 {
     switch (pat->kind) {
         case GFX3D_PATTERN_MONO:
+            if (mono_string(pat)) /* pixel k = r + c of the string, one of them 0 */
+                return mono_pixel(mono_bit(pat->rows[(r + c) >> 5], (r + c) & 31, pat->lsb_first), pat->foreground,
+                                  pat->background, pat->transparent, p);
             return mono_pixel(mono_bit(pat->rows[r], c, pat->lsb_first), pat->foreground, pat->background,
                               pat->transparent, p);
         case GFX3D_PATTERN_COLOR:
