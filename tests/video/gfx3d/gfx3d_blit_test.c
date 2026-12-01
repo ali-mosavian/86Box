@@ -10,7 +10,9 @@
  *          and lines drawn by gfx3d_blit_memory, gfx3d_blit_line_memory
  *          and through a renderer, against a reference written pixel by
  *          pixel from what gfx3d.h says a blit does, byte for byte, and
- *          lines against transcriptions of the chips' own line walks.
+ *          lines against transcriptions of the chips' own line walks;
+ *          and blits among triangles a renderer's threads hold, against
+ *          the same on one thread.
  *
  * Authors: Ali Mosavian
  *
@@ -4144,8 +4146,9 @@ test_rage_scaler(void)
     summary("rage128 scaler");
 }
 
-/* gfx3d_blit_line and gfx3d_blit on a software renderer land at once, after the triangles the batch holds and before
-   the ones drawn after them, on one thread and on two; the line returns its pattern past it. */
+/* gfx3d_blit_line and gfx3d_blit on a software renderer land at once, after the triangles the batch holds whose bytes
+   they read or overwrite and before the ones drawn after them, on one thread and on two; the line returns its pattern
+   past it. */
 static void
 test_renderer(void)
 {
@@ -4247,6 +4250,377 @@ test_renderer(void)
     summary("renderer");
 }
 
+/* Triangles, blits and lines through renderers of one, two and four threads: a 64x64 RGB565 target in four bands of
+   16 rows, its 16-bit depth buffer and a 16x16 RGB565 texture in vram, another texture in other memory. */
+#define TARGET_W     64
+#define TARGET_PITCH (TARGET_W * 2)
+#define BAND_H       16
+#define DEPTH_AT     (TARGET_PITCH * TARGET_W)
+#define TEXTURE_AT   (2 * DEPTH_AT)
+#define TEXTURE_W    16
+
+/* Areas of 16 rows a triangle samples or a blit reads or writes. */
+enum {
+    AREA_TARGET  = 0, /* the target's bands 0 to 3 */
+    AREA_DEPTH   = 4, /* the depth buffer's */
+    AREA_TEXTURE = 8,
+    AREA_OTHER,   /* the texture in other memory */
+    AREA_ALIASED, /* the target's band 0 through a memory of its own over vram */
+    AREAS
+};
+
+static gfx3d_memory_t aliased_mem = { vram, VRAM };
+
+/* Pixels x0 <= x < x1 and y0 <= y < y1 of a buffer. */
+typedef struct area_t {
+    gfx3d_buffer_t buffer;
+    int            x0;
+    int            y0;
+    int            x1;
+    int            y1;
+} area_t;
+
+static area_t
+area_of(int at)
+{
+    area_t a;
+
+    memset(&a, 0, sizeof(a));
+    a.buffer.pitch = TARGET_PITCH;
+    a.x1           = TARGET_W;
+    if (at < AREA_TEXTURE) {
+        a.buffer.offset = (at >= AREA_DEPTH) ? DEPTH_AT : 0;
+        a.y0            = (at % 4) * BAND_H;
+    } else if (at == AREA_ALIASED)
+        a.buffer.memory = &aliased_mem;
+    else {
+        a.buffer.offset = (at == AREA_TEXTURE) ? TEXTURE_AT : 0;
+        a.buffer.pitch  = TEXTURE_W * 2;
+        a.buffer.memory = (at == AREA_OTHER) ? &other_mem : NULL;
+        a.x1            = TEXTURE_W;
+    }
+    a.y1 = a.y0 + BAND_H;
+    return a;
+}
+
+/* Pixels across both areas. */
+static int
+common_width(const area_t *a, const area_t *b)
+{
+    return ((a->x1 - a->x0) < (b->x1 - b->x0)) ? (a->x1 - a->x0) : (b->x1 - b->x0);
+}
+
+/* A triangle's place: rows y0 <= y < y1 of the target, depth 0 (off), 1 (tested) or 2 (tested and written), and the
+   area whose first 16x16 texels it samples, or -1 for none. */
+typedef struct placed_t {
+    int y0;
+    int y1;
+    int depth;
+    int texels;
+} placed_t;
+
+static void
+placed_state(gfx3d_state_t *st, const placed_t *p)
+{
+    const area_t texels = area_of((p->texels < 0) ? AREA_TEXTURE : p->texels);
+
+    gfx3d_state_reset(st);
+    st->color_buffer.pitch  = TARGET_PITCH;
+    st->depth_buffer.offset = DEPTH_AT;
+    st->depth_buffer.pitch  = TARGET_PITCH;
+    st->clip_right          = TARGET_W;
+    st->clip_bottom         = TARGET_W;
+    st->depth_test          = p->depth > 0;
+    st->depth_write         = p->depth > 1;
+    if (p->texels < 0)
+        return;
+    st->textures                   = 1;
+    st->texture[0].log2_width      = 4;
+    st->texture[0].log2_height     = 4;
+    st->texture[0].level_offset[0] = gfx3d_address(&texels.buffer, texels.x0, texels.y0, 2);
+    st->texture[0].level_pitch[0]  = texels.buffer.pitch / 2;
+    st->texture[0].memory          = texels.buffer.memory;
+}
+
+/* A vertex at (x, y) of random colour, depth and texture coordinates. */
+static gfx3d_vertex_t
+random_vertex(float x, float y)
+{
+    gfx3d_vertex_t v;
+
+    memset(&v, 0, sizeof(v));
+    v.x             = x;
+    v.y             = y;
+    v.attr.z        = (float) (next() % 256) / 255.0f;
+    v.attr.r        = (float) (next() % 256);
+    v.attr.g        = (float) (next() % 256);
+    v.attr.b        = (float) (next() % 256);
+    v.attr.a        = (float) (next() % 256);
+    v.attr.tex[0].s = (float) range(-8, 8) / 4.0f;
+    v.attr.tex[0].t = (float) range(-8, 8) / 4.0f;
+    v.attr.tex[0].w = 1.0f;
+    return v;
+}
+
+/* Draws a triangle with its corners at random in its rows, a little past the target's sides. */
+static void
+draw_placed(gfx3d_renderer_t *renderer, const placed_t *p)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    placed_state(&st, p);
+    for (int i = 0; i < 3; i++) {
+        const float x = (float) range(-8, 4 * TARGET_W + 8) / 4.0f;
+        const float y = (float) range(4 * p->y0, 4 * p->y1) / 4.0f;
+
+        v[i] = random_vertex(x, y);
+    }
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+}
+
+/* Draws two triangles that cover the place's rows of the target. */
+static void
+draw_covering(gfx3d_renderer_t *renderer, const placed_t *p)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[4];
+
+    placed_state(&st, p);
+    v[0] = random_vertex(0, (float) p->y0);
+    v[1] = random_vertex(TARGET_W, (float) p->y0);
+    v[2] = random_vertex(0, (float) p->y1);
+    v[3] = random_vertex(TARGET_W, (float) p->y1);
+    gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw(renderer, &st, &v[1], &v[3], &v[2], 0.5f);
+}
+
+/* A SRCCOPY blit of rect into dst from src, or of a solid source when src is NULL; for a line of it, from the
+   rectangle's top left to its bottom right, walk is set and the source read at rect's source texel. */
+static void
+area_blit(gfx3d_blit_t *op, const gfx3d_blit_rect_t *rect, const area_t *dst, const area_t *src,
+          gfx3d_line_walk_t *walk)
+{
+    gfx3d_blit_reset(op);
+    op->dst.buffer   = dst->buffer;
+    op->rects        = rect;
+    op->rect_count   = 1;
+    op->source.kind  = src ? GFX3D_BLIT_SRC_SURFACE : GFX3D_BLIT_SRC_SOLID;
+    op->source.value = next() & 0xffff;
+    if (src)
+        op->source.surface.buffer = src->buffer;
+    if (!walk)
+        return;
+    endpoint_walk(rect->left, rect->top, rect->right - 1, rect->bottom - 1, 1, walk);
+    op->source.x.phase = (uint32_t) rect->src_x;
+    op->source.y.phase = (uint32_t) rect->src_y;
+}
+
+/* Draws a blit, or its line when walk is not NULL; returns whether the renderer held draws before it and after it,
+   as bits 0 and 1. */
+static int
+draw_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+          gfx3d_line_pattern_t *pattern)
+{
+    const int before = gfx3d_deferred(renderer) ? 1 : 0;
+
+    if (walk)
+        gfx3d_blit_line(renderer, op, walk, pattern);
+    else
+        gfx3d_blit(renderer, op);
+    return before | (gfx3d_deferred(renderer) ? 2 : 0);
+}
+
+/* A random triangle, blit or line between random areas, of random ROP, pattern, source, order and direction;
+   counts in held the blits that came while the renderer held draws, in kept those after which it still held them. */
+static void
+interleave(gfx3d_renderer_t *renderer, int *held, int *kept)
+{
+    const int            what = (int) (next() % 8);
+    gfx3d_blit_t         op;
+    gfx3d_blit_rect_t    rect;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+    area_t               dst;
+    area_t               src;
+    placed_t             p;
+    int                  w;
+    int                  h;
+    int                  holding;
+
+    if (what < 4) {
+        static const int texels[] = { -1, AREA_TEXTURE, AREA_OTHER, AREA_TARGET + 3, AREA_DEPTH, AREA_ALIASED };
+        const int        band     = (int) (next() % 5); /* 4: anywhere */
+
+        p.y0     = (band < 4) ? (band * BAND_H) : 0;
+        p.y1     = (band < 4) ? (p.y0 + BAND_H) : TARGET_W;
+        p.depth  = (int) (next() % 3);
+        p.texels = texels[next() % 6];
+        draw_placed(renderer, &p);
+        return;
+    }
+    dst         = area_of((int) (next() % AREAS));
+    src         = area_of((int) (next() % AREAS));
+    w           = range(1, common_width(&dst, &src) + 1);
+    h           = range(1, BAND_H + 1);
+    rect.left   = range(dst.x0, dst.x1 - w + 1);
+    rect.top    = range(dst.y0, dst.y1 - h + 1);
+    rect.right  = rect.left + w;
+    rect.bottom = rect.top + h;
+    rect.src_x  = range(src.x0, src.x1 - w + 1);
+    rect.src_y  = range(src.y0, src.y1 - h + 1);
+    area_blit(&op, &rect, &dst, &src, (what == 7) ? &walk : NULL);
+    random_source(&op, (gfx3d_blit_source_kind_t) (next() % 5), 1);
+    if (op.source.kind == GFX3D_BLIT_SRC_SURFACE)
+        op.source.surface.buffer = src.buffer;
+    random_pattern(&op.pattern, (gfx3d_pattern_kind_t) (next() % 3), 2);
+    random_line_pattern(&pattern, 2);
+    op.outcome[0].rop = (uint8_t) next();
+    op.order          = (gfx3d_blit_order_t) (next() % 2);
+    op.x_reverse      = next() % 2;
+    op.y_reverse      = next() % 2;
+    holding           = draw_blit(renderer, &op, (what == 7) ? &walk : NULL, &pattern);
+    *held += holding & 1;
+    *kept += holding == 3;
+}
+
+/* Random interleavings of triangles, blits and lines over the same bytes and apart leave vram and other memory on
+   two and four threads as on one; some blits leave the draws held, some wait for them. */
+static void
+test_interleavings(void)
+{
+    static uint8_t    start_vram[VRAM];
+    static uint8_t    start_other[OTHER];
+    gfx3d_renderer_t *renderers[3];
+    int               held = 0;
+    int               kept = 0;
+
+    for (int r = 0; r < 3; r++) {
+        renderers[r] = gfx3d_renderer_create(&vram_mem, GFX3D_BACKEND_SOFTWARE);
+        CHECK(renderers[r] != NULL);
+        if (!renderers[r])
+            return;
+        gfx3d_renderer_set_threads(renderers[r], r ? (2 * r) : 1);
+    }
+    for (int n = 0; n < 40; n++) {
+        const uint32_t seed = next();
+
+        randomize(start_vram, VRAM);
+        randomize(start_other, OTHER);
+        for (int r = 0; r < 3; r++) {
+            memcpy(vram, start_vram, VRAM);
+            memcpy(other, start_other, OTHER);
+            rng = seed;
+            for (int i = 0; i < 48; i++)
+                interleave(renderers[r], &held, &kept);
+            gfx3d_synchronize(renderers[r]);
+            if (!r) {
+                memcpy(expected_vram, vram, VRAM);
+                memcpy(expected_other, other, OTHER);
+            } else if (memcmp(vram, expected_vram, VRAM) || memcmp(other, expected_other, OTHER)) {
+                fprintf(stderr, "interleaving %d on %d threads: not as on one\n", n, 2 * r);
+                failures++;
+            }
+        }
+        cases++;
+    }
+    for (int r = 0; r < 3; r++)
+        gfx3d_renderer_close(renderers[r]);
+    CHECK(kept > 0);
+    CHECK(kept < held);
+    summary("interleavings");
+}
+
+/* A blit, or its line, between two triangles: the first covers its rows and the batch holds it when the blit comes;
+   the second may sample bytes the blit wrote or draw over them. */
+typedef struct ordering_t {
+    const char *name;
+    int         dst;  /* the area the blit writes */
+    int         src;  /* the area it copies; -1: a solid fill */
+    int         line; /* a line of it */
+    placed_t    held;
+    placed_t    later;
+    int         waits; /* for the batch */
+} ordering_t;
+
+static const ordering_t orderings[] = {
+    /* writes bytes the held draws sample, write or test, or reads bytes they write */
+    { "into texels a held draw samples",            AREA_TEXTURE,    -1,              0, { 0, 16, 0, AREA_TEXTURE }, { 16, 32, 0, -1 },              1 },
+    { "into other memory a held draw samples",      AREA_OTHER,      -1,              0, { 0, 16, 0, AREA_OTHER },   { 16, 32, 0, -1 },              1 },
+    { "over bytes a held draw writes",              AREA_TARGET,     -1,              0, { 0, 16, 0, -1 },           { 16, 32, 0, -1 },              1 },
+    { "into depth a held draw tests",               AREA_DEPTH,      -1,              0, { 0, 16, 1, -1 },           { 16, 32, 0, -1 },              1 },
+    { "reading bytes a held draw writes",           AREA_TARGET + 2, AREA_TARGET,     0, { 0, 16, 0, -1 },           { 16, 32, 0, -1 },              1 },
+    { "a line reading bytes a held draw writes",    AREA_TARGET + 2, AREA_TARGET,     1, { 0, 16, 0, -1 },           { 16, 32, 0, -1 },              1 },
+    { "through a memory over vram",                 AREA_ALIASED,    AREA_TARGET + 2, 0, { 0, 16, 0, -1 },           { 16, 32, 0, -1 },              1 },
+    /* apart from them; the later draw samples what the blit wrote, or draws over it */
+    { "apart",                                      AREA_TARGET + 3, AREA_TARGET + 2, 0, { 0, 16, 2, AREA_TEXTURE }, { 16, 32, 2, AREA_TARGET + 3 }, 0 },
+    { "a line apart",                               AREA_TARGET + 2, AREA_TARGET + 3, 1, { 0, 16, 0, -1 },           { 32, 48, 0, -1 },              0 },
+    { "into depth apart",                           AREA_DEPTH + 2,  -1,              0, { 0, 16, 2, -1 },           { 32, 48, 1, -1 },              0 },
+    { "reading texels a held draw samples",         AREA_TARGET + 3, AREA_TEXTURE,    0, { 0, 16, 0, AREA_TEXTURE }, { 48, 64, 0, -1 },              0 },
+    { "into other memory a held draw does not use", AREA_OTHER,      AREA_TARGET + 2, 0, { 0, 16, 0, AREA_TEXTURE }, { 16, 32, 0, AREA_OTHER },      0 },
+    { "from other memory",                          AREA_TARGET + 2, AREA_OTHER,      0, { 0, 16, 0, -1 },           { 32, 48, 0, AREA_OTHER },      0 }
+};
+
+/* Each ordering on two and four threads leaves vram and other memory as on one, and its blit waits for the held
+   draws only when it must. */
+static void
+test_orderings(void)
+{
+    static uint8_t    start_vram[VRAM];
+    static uint8_t    start_other[OTHER];
+    gfx3d_renderer_t *renderers[3];
+
+    for (int r = 0; r < 3; r++) {
+        renderers[r] = gfx3d_renderer_create(&vram_mem, GFX3D_BACKEND_SOFTWARE);
+        CHECK(renderers[r] != NULL);
+        if (!renderers[r])
+            return;
+        gfx3d_renderer_set_threads(renderers[r], r ? (2 * r) : 1);
+    }
+    for (size_t n = 0; n < (sizeof(orderings) / sizeof(orderings[0])); n++) {
+        const ordering_t    *o    = &orderings[n];
+        const area_t         dst  = area_of(o->dst);
+        const area_t         src  = area_of((o->src < 0) ? o->dst : o->src);
+        const uint32_t       seed = next();
+        gfx3d_blit_rect_t    rect = { dst.x0, dst.y0, dst.x0 + common_width(&dst, &src), dst.y1, src.x0, src.y0 };
+        gfx3d_blit_t         op;
+        gfx3d_line_walk_t    walk;
+        gfx3d_line_pattern_t pattern;
+        int                  holding;
+
+        randomize(start_vram, VRAM);
+        randomize(start_other, OTHER);
+        for (int r = 0; r < 3; r++) {
+            memcpy(vram, start_vram, VRAM);
+            memcpy(other, start_other, OTHER);
+            rng = seed;
+            memset(&pattern, 0, sizeof(pattern));
+            area_blit(&op, &rect, &dst, (o->src < 0) ? NULL : &src, o->line ? &walk : NULL);
+            draw_covering(renderers[r], &o->held);
+            holding = draw_blit(renderers[r], &op, o->line ? &walk : NULL, &pattern);
+            draw_covering(renderers[r], &o->later);
+            gfx3d_synchronize(renderers[r]);
+            if (!r) {
+                memcpy(expected_vram, vram, VRAM);
+                memcpy(expected_other, other, OTHER);
+                continue;
+            }
+            if (holding != (o->waits ? 1 : 3)) {
+                fprintf(stderr, "blit %s on %d threads: %s\n", o->name, 2 * r, o->waits ? "did not wait" : "waited");
+                failures++;
+            }
+            if (memcmp(vram, expected_vram, VRAM) || memcmp(other, expected_other, OTHER)) {
+                fprintf(stderr, "blit %s on %d threads: not as on one\n", o->name, 2 * r);
+                failures++;
+            }
+        }
+        cases++;
+    }
+    for (int r = 0; r < 3; r++)
+        gfx3d_renderer_close(renderers[r]);
+    summary("orderings");
+}
+
 int
 main(void)
 {
@@ -4299,6 +4673,8 @@ main(void)
     test_line_positions();
     test_line_sources();
     test_renderer();
+    test_orderings();
+    test_interleavings();
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

@@ -216,7 +216,7 @@ extern int gfx3d_blit_stretch_vector(void);
 
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
-   other buffers) waits for the batch first. */
+   other buffers) waits for the batch first, as does work drawn at once that gfx3d_batch_conflicts names. */
 typedef struct gfx3d_batch_t gfx3d_batch_t;
 
 /* NULL when threads < 2 or the host cannot start them. */
@@ -231,6 +231,12 @@ extern void           gfx3d_batch_draw_line(gfx3d_batch_t *batch, const gfx3d_st
 /* Draws the batch into video memory and empties it. */
 extern void         gfx3d_batch_flush(gfx3d_batch_t *batch);
 extern unsigned int gfx3d_batch_pending(const gfx3d_batch_t *batch); /* draws waiting */
+/* Whether work drawn at once that writes bytes written and reads bytes read of video memory needs the batch drawn
+   first: it reads bytes the batch's draws write, or writes bytes they read or write. written_memory and read_memory:
+   the memories of their own of the buffers it writes and reads, NULL for none. */
+extern int gfx3d_batch_conflicts(const gfx3d_batch_t *batch, const gfx3d_extent_t *written,
+                                 const gfx3d_memory_t *written_memory, const gfx3d_extent_t *read,
+                                 const gfx3d_memory_t *read_memory);
 
 /* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
 extern const uint8_t gfx3d_bayer4[4][4];
