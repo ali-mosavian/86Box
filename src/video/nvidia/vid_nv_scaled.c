@@ -7,7 +7,6 @@
 #include <stdlib.h>
 
 #include <86box/86box.h>
-#include "../gfx3d/gfx3d_morton.h"
 #include "vid_nv.h"
 
 static uint32_t
@@ -151,7 +150,8 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
             const uint8_t *pixel = row + (sx - src_x) * bytes;
             uint32_t color = 0;
             if (swizzled) {
-                const uint32_t address = base + offset + gfx3d_morton_index(x, y, log_width, log_height) * bytes;
+                const uint32_t address = base + offset
+                    + gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, log_width, log_height) * bytes;
                 for (unsigned lane = 0; lane < bytes; lane++)
                     color |= (uint32_t) pixel[lane] << (lane * 8);
                 nv_pixel_write(d, address, bytes, color);

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vid_nv4_sdl3.h"
-#include "gfx3d/gfx3d_morton.h"
+#include "nvidia/vid_nv_combiner.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -12,12 +12,6 @@ extern "C" {
 
 namespace
 {
-uint32_t
-morton_texel_address(uint32_t x, uint32_t y, unsigned log_width, unsigned log_height, unsigned bytes)
-{
-    return gfx3d_morton_index(x, y, log_width, log_height) * bytes;
-}
-
 bool
 translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target, gfx3d_memory_t& memory)
 {
@@ -36,7 +30,7 @@ translate_texture(const Gfx3D::Texture& source, gfx3d_texture_t& target, gfx3d_m
     target.levels = source.levels;
     std::copy_n(source.level_offset, source.levels, target.level_offset);
     std::copy_n(source.level_pitch, source.levels, target.level_pitch);
-    target.layout = morton ? morton_texel_address : nullptr;
+    target.layout = morton ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_ROWS;
     target.palette = source.palette;
     target.wrap_s = static_cast<gfx3d_wrap_t>(source.wrap_s);
     target.wrap_t = static_cast<gfx3d_wrap_t>(source.wrap_t);
@@ -85,7 +79,9 @@ translate_state(const Gfx3D::State& source, gfx3d_state_t& target, gfx3d_memory_
     target.textures = source.second_textured ? 2 : source.textured;
     target.perspective = source.perspective;
     target.texture_function = static_cast<gfx3d_tex_func_t>(source.texture_function);
-    target.register_combiner = source.register_combiner;
+    target.register_combine = source.register_combiner.enabled != 0;
+    if (target.register_combine)
+        nv10_combiner_decode(&source.register_combiner, &target.register_combiner);
     target.fog = source.fog;
     target.fog_color = source.fog_color;
     target.alpha_test = source.alpha_test;
@@ -169,7 +165,7 @@ public:
 
     bool fill(const Gfx3D::Fill& fill) override
     {
-        const gfx3d_fill_t command { { fill.offset, fill.pitch, 0, 0, 0 }, fill.bytes,
+        const gfx3d_fill_t command { { fill.offset, fill.pitch, GFX3D_LAYOUT_ROWS }, fill.bytes,
                                      fill.left, fill.top, fill.right, fill.bottom, fill.value };
         return gfx3d_fill(renderer_, &command);
     }

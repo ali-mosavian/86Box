@@ -302,6 +302,9 @@ endif()
 # Triangle pipeline shared by the 3D engines, with its host backends
 add_subdirectory(gfx3d)
 
+# C++ triangle pipeline the NVIDIA renderers still draw through
+add_subdirectory(gfx3d_cpp)
+
 # 3Dfx Voodoo
 add_library(voodoo OBJECT
     vid_voodoo.c

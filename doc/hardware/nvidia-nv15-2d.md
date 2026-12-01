@@ -1506,4 +1506,4 @@ where no NV15 measurement exists.
 - [Nouveau M2MF copy](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/nouveau/nouveau_bo0039.c): M2MF usage.
 - [Nouveau NV04 console acceleration](https://sources.debian.org/src/linux/6.1.8-1/drivers/gpu/drm/nouveau/nv04_fbcon.c): GDI rectangle and bitmap usage.
 - [xf86-video-nouveau NV04 EXA](https://ftp.riken.jp/NetBSD/NetBSD-release-10/xsrc/external/mit/xf86-video-nouveau/dist/src/nv04_exa.c): IFC row padding.
-- [Emulator object dispatch and pixel logic](../../src/video/vid_nv4.c), [Morton index](../../src/video/gfx3d/gfx3d_morton.h): model behaviour.
+- [Emulator object dispatch and pixel logic](../../src/video/vid_nv4.c), [Morton index](../../src/include/86box/gfx3d.h): model behaviour.

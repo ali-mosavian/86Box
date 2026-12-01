@@ -35,11 +35,6 @@ add_library(gfx3d OBJECT
     gpu/gfx3d_atlas.c
     gpu/gfx3d_texcache.c
 )
-add_library(gfx3d_register_combiner STATIC gfx3d_register_combiner.cpp)
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(gfx3d_register_combiner PRIVATE -ffp-contract=off)
-endif()
-target_link_libraries(gfx3d PUBLIC gfx3d_register_combiner)
 target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders)
 
 # Every float operation rounds, no multiply fused into an add, so a draw is the same on arm64 (fused in hardware)
@@ -85,5 +80,3 @@ if(TARGET SDL3::SDL3)
 else()
     message(STATUS "gfx3d: SDL3 not found, software backend only")
 endif()
-
-include(gfx3d_cpp.cmake)

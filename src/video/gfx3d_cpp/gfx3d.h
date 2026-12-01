@@ -217,7 +217,7 @@ struct State
     uint32_t        combine_alpha[2] = {};
     uint32_t        combine_color[2] = {};
     uint32_t        combine_constant = 0;
-    gfx3d_register_combiner_t register_combiner = {};
+    nv10_combiner_t register_combiner = {};
 
     /* fog factor 1 keeps the colour, 0 gives fog_color */
     bool     fog       = false;

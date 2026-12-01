@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-
+/* The NV10 register combiners in the OpenGL renderer's fragment shader. */
+static const char gfx3d_register_combiner_glsl[] = R"glsl(
 vec4 CombinerInput(vec4 registers[16], uint field, bool alpha)
 {
     vec4 source = registers[int(field & 15u)];
@@ -90,3 +91,4 @@ uvec4 RegisterCombine(uvec4 primary, uvec3 secondary, uvec4 fog, uvec4 tex0, uve
     float alpha = CombinerInput(registers, (final1 >> 8u) & 255u, true).r;
     return uvec4(clamp(vec4(a * b + (1.0 - a) * c + d, alpha), 0.0, 1.0) * 255.0 + 0.5);
 }
+)glsl";

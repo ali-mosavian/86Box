@@ -1768,7 +1768,7 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   stored or refused, and state changes inside a primitive are accepted, except
   `96h:03ECh` and `96h:03F0h`, which are refused there. `96h:0110h` and
   `96h:0CF0h` accept only 0.
-- Sources: [Model rendering and legacy draws](../../src/video/vid_nv4_render.cpp) · [Combiner implementation and channel mapping](../../src/video/gfx3d/shaders/gfx3d_register_combiner.glsl) · [Celsius methods and PIPE map](../../src/video/vid_nv4.c)
+- Sources: [Model rendering and legacy draws](../../src/video/vid_nv4_render.cpp) · [Combiner register decoding](../../src/video/nvidia/vid_nv_combiner.c) · [Celsius methods and PIPE map](../../src/video/vid_nv4.c)
 
 ## Open hardware checks
 

@@ -446,7 +446,7 @@ nv10_celsius_texture_word(nv10_celsius_texture_t *texture, unsigned word, uint32
 }
 
 static uint32_t *
-nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask)
+nv10_celsius_combiner_word(nv10_combiner_t *combiner, unsigned word, uint32_t *mask)
 {
     const unsigned stage = word & 1;
 
@@ -489,7 +489,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         return 1;
     }
     if (method >= 0x260 && method < 0x290) {
-        gfx3d_register_combiner_t *combiner = &raster->combiner;
+        nv10_combiner_t *combiner = &raster->combiner;
         uint32_t mask;
         uint32_t *reg = nv10_celsius_combiner_word(combiner, (method - 0x260) >> 2, &mask);
         *reg = data & mask;
@@ -948,7 +948,7 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0xe40 && addr < 0xe70) {
-        gfx3d_register_combiner_t *combiner = &nv10_celsius_current(d)->raster.combiner;
+        nv10_combiner_t *combiner = &nv10_celsius_current(d)->raster.combiner;
         uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - 0xe40) >> 2, &mask);
         *reg = value & mask;
         if (*reg)

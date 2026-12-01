@@ -26,7 +26,7 @@
 #include <cmath>
 
 #include "nv3_pgraph.h"
-#include "../gfx3d/gfx3d.h"
+#include "../gfx3d_cpp/gfx3d.h"
 
 namespace Nv3 {
 

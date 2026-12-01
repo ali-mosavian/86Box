@@ -20,12 +20,4 @@ gfx3d_morton_axis(uint32_t coordinate, unsigned shared_bits, unsigned axis, int 
     return (coordinate << axis) | tail;
 }
 
-static inline uint32_t
-gfx3d_morton_index(uint32_t x, uint32_t y, unsigned log_width, unsigned log_height)
-{
-    const unsigned shared_bits = log_width < log_height ? log_width : log_height;
-    return gfx3d_morton_axis(x, shared_bits, 0, log_width > log_height) |
-           gfx3d_morton_axis(y, shared_bits, 1, log_height > log_width);
-}
-
 #endif

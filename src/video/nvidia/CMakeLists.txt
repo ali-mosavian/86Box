@@ -45,6 +45,7 @@ add_library(nvidia OBJECT
     vid_nv_target.c
     vid_nv_d3d.c
     vid_nv_celsius.c
+    vid_nv_combiner.c
     vid_nv_trace.c
 )
 

@@ -33,7 +33,7 @@
 #include "nv3_memory.h"
 #include "nv3_pfifo.h"
 #include "nv3_regs.h"
-#include "../gfx3d/gfx3d.h"
+#include "../gfx3d_cpp/gfx3d.h"
 
 namespace Nv3 {
 

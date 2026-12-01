@@ -4,7 +4,6 @@
  */
 #include <stdint.h>
 #include <stdio.h>
-#include "../gfx3d/gfx3d_morton.h"
 #include "vid_nv.h"
 
 static int
@@ -79,7 +78,8 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
             continue;
 
         const uint64_t texel = offset + (swizzled ?
-                               (uint64_t) gfx3d_morton_index(x, y, log_width, log_height) * dest_bytes :
+                               (uint64_t) gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, log_width,
+                                                             log_height) * dest_bytes :
                                (uint64_t) y * pitch + x * dest_bytes);
         if (texel + dest_bytes > end || base + texel + dest_bytes > (uint64_t) d->svga.vram_mask + 1)
             return 0;

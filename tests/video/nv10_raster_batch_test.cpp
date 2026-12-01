@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../../src/video/vid_nv4_render.h"
-#include "../../src/video/gfx3d/gfx3d.h"
+#include "../../src/video/gfx3d_cpp/gfx3d.h"
 
 #include <array>
 #include <cstdio>

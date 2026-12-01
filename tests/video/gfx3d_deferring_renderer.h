@@ -24,7 +24,7 @@
 #include <memory>
 #include <vector>
 
-#include "../../src/video/gfx3d/gfx3d.h"
+#include "../../src/video/gfx3d_cpp/gfx3d.h"
 
 namespace Gfx3D
 {

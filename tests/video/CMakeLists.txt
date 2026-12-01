@@ -114,27 +114,29 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Display COMMAND mach64_display_tests)
 
-    set(GFX3D_REGISTER_COMBINER ../../src/video/gfx3d/gfx3d_register_combiner.cpp)
+    set(GFX3D_REGISTER_COMBINER ../../src/video/gfx3d_cpp/gfx3d_register_combiner.cpp)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         set_source_files_properties(${GFX3D_REGISTER_COMBINER} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
     set(GFX3D_TEST_SOURCES
         ${GFX3D_REGISTER_COMBINER}
-        ../../src/video/gfx3d/gfx3d_raster.cpp
-        ../../src/video/gfx3d/gfx3d_renderer.cpp
-        ../../src/video/gfx3d/gfx3d_texture.cpp
-        ../../src/video/gfx3d/gfx3d_opengl.cpp
+        ../../src/video/gfx3d_cpp/gfx3d_raster.cpp
+        ../../src/video/gfx3d_cpp/gfx3d_renderer.cpp
+        ../../src/video/gfx3d_cpp/gfx3d_texture.cpp
+        ../../src/video/gfx3d_cpp/gfx3d_opengl.cpp
     )
 
     add_executable(gfx3d_combiner_tests gfx3d_combiner_test.cpp
-        ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp
+        ../../src/video/gfx3d_cpp/gfx3d_raster.cpp ../../src/video/gfx3d_cpp/gfx3d_texture.cpp
         ${GFX3D_REGISTER_COMBINER})
     target_include_directories(gfx3d_combiner_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
     add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
 
     find_package(Threads REQUIRED)
     add_executable(nv10_raster_batch_tests nv10_raster_batch_test.cpp
-        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp ${GFX3D_TEST_SOURCES})
+        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp
+        ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c
+        ${GFX3D_TEST_SOURCES})
     target_include_directories(nv10_raster_batch_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_BINARY_DIR}/src/include
@@ -143,13 +145,21 @@ if(BUILD_TESTING)
     add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
 
     add_executable(nv10_texture_levels_tests nv10_texture_levels_test.cpp
-        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp ${GFX3D_TEST_SOURCES})
+        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp
+        ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c
+        ${GFX3D_TEST_SOURCES})
     target_include_directories(nv10_texture_levels_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include
         ${PROJECT_BINARY_DIR}/src/include
     )
     target_link_libraries(nv10_texture_levels_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.TextureLevels COMMAND nv10_texture_levels_tests)
+
+    add_executable(nv_combiner_tests vid_nv_combiner_test.c ../../src/video/nvidia/vid_nv_combiner.c
+        ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv_combiner_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+    target_link_libraries(nv_combiner_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
@@ -159,7 +169,7 @@ if(BUILD_TESTING)
     )
     if(APPLE)
         find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)
-        target_sources(gfx3d_opengl_tests PRIVATE ../../src/video/gfx3d/gfx3d_gl_cgl.cpp)
+        target_sources(gfx3d_opengl_tests PRIVATE ../../src/video/gfx3d_cpp/gfx3d_gl_cgl.cpp)
         target_compile_definitions(gfx3d_opengl_tests PRIVATE USE_GFX3D_OPENGL)
         target_link_libraries(gfx3d_opengl_tests PRIVATE ${GFX3D_OPENGL_FRAMEWORK})
     endif()

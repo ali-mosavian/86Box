@@ -2,7 +2,7 @@
 #undef NDEBUG
 #include <assert.h>
 
-#include "../../src/video/gfx3d/gfx3d.h"
+#include "../../src/video/gfx3d_cpp/gfx3d.h"
 
 using namespace Gfx3D;
 

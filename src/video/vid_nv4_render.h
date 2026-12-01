@@ -3,7 +3,7 @@
 #define VID_NV4_RENDER_H
 
 #include <stdint.h>
-#include "gfx3d/gfx3d_register_combiner.h"
+#include "nvidia/vid_nv_combiner.h"
 
 #define NV10_TILE_BLOCK_SHIFT 8u
 
@@ -70,7 +70,7 @@ typedef struct {
     uint32_t texgen_mode[2][4], texgen_coeff[2][16];
     uint32_t texture_matrix_enable[2], texture_matrix[2][16];
     nv10_celsius_texture_t texture[2];
-    gfx3d_register_combiner_t combiner;
+    nv10_combiner_t combiner;
 } nv10_celsius_raster_t;
 
 #ifdef __cplusplus
