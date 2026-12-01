@@ -329,6 +329,27 @@ test_ramdac_planar_banks(void)
     nv3_rig_destroy(r);
 }
 
+/* The ELSA BIOS's VBE mode 146h (1600x1200) leaves the line compare at 3FFh, as vgaHWInit does, and its picture goes
+   past line 1023: a line compare of 3FFh never restarts the scanout. */
+static void
+test_ramdac_line_compare_off(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(0, MB4, 0);
+    nv3_rig_display_t display;
+
+    lock(r, 0x57);
+    crtc_write(r, 0x07, 0x10);
+    crtc_write(r, 0x09, 0x40);
+    crtc_write(r, 0x18, 0xff);
+    crtc_write(r, 0x25, 0x0f);
+    nv3_rig_display(r, &display);
+    CHECK(display.line_compare > display.vtotal, "the split at line %u of %u", display.line_compare, display.vtotal);
+    crtc_write(r, 0x18, 0x7f);
+    nv3_rig_display(r, &display);
+    CHECK(display.line_compare == 0x380, "a VGA split still at line %u", display.line_compare);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_ramdac_pixel_clock(void)
 {
@@ -1523,6 +1544,7 @@ static const test_t ramdac_tests[] = {
     { "start and offset", test_ramdac_start_and_offset },
     { "extended timing",  test_ramdac_extended_timing  },
     { "planar banks",     test_ramdac_planar_banks     },
+    { "line compare 3FFh", test_ramdac_line_compare_off },
     { "pixel clock",      test_ramdac_pixel_clock      },
     { "cursor",           test_ramdac_cursor           },
     { NULL,               NULL                         }

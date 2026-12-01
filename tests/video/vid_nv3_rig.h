@@ -57,6 +57,7 @@ typedef struct {
     /* added to the VGA timings: character clocks, then scan lines */
     unsigned htotal, hdisp;
     unsigned vtotal, dispend, vsyncstart, vblankstart;
+    unsigned line_compare; /* the scan line the VGA split restarts the scanout at; past vtotal for none */
 } nv3_rig_display_t;
 
 void     nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display);

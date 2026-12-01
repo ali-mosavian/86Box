@@ -39,7 +39,8 @@ nv10_scanout_address(svga_t *s, uint32_t address)
 }
 
 /* CR19 and CR2D hold start address bits 16-20 and 21-22, CR19 and CR25 offset bits 8-10 and 11, and CR25 and CR2D
-   a bit more of each timing. */
+   a bit more of each timing. A line compare of 3FFh never matches: the BIOS's and the X server's modes taller than 1024
+   lines leave it there. */
 static void
 nv_vga_extend_timing(svga_t *s)
 {
@@ -54,6 +55,8 @@ nv_vga_extend_timing(svga_t *s)
     s->dispend += (vertical & 2) << 9;
     s->vsyncstart += (vertical & 4) << 8;
     s->vblankstart += (vertical & 8) << 7;
+    if (s->split == 0x400)
+        s->split = 0xffffff;
 }
 
 /* The bytes a second scanout reads, which PGRAPH's memory shares, at `pixel_clock` Hz. */

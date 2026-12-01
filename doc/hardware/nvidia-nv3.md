@@ -57,6 +57,15 @@ plane address in every memory mode. The ELSA BIOS's write pixel
 from line 512, 64 KB into each plane. Found by a VBE probe that draws every
 mode, with `NV3_TRACE` logging the CRTC writes.
 
+## Line compare
+
+The BIOS's VBE modes `145h` and `146h` (1600×1200) leave the VGA line
+compare at `3FFh` (CR18 `FFh`, CR7 bit 4, CR9 bit 6) and set CR25 to `0Fh`
+for the vertical timings' bit 10; the X server's `vgaHWInit`, which
+xf86-video-nv uses, also sets the line compare to `3FFh` for every mode.
+Their pictures run past line 1023, so the split does not restart the scanout
+there.
+
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
@@ -78,6 +87,10 @@ mode, with `NV3_TRACE` logging the CRTC writes.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). The
   shared VGA core's 8 KB planar unit, NV4's, cut planar VBE modes off at
   64 KB a plane.
+- A line compare of `3FFh` never matches; any other value splits the screen
+  as on a VGA. Matching at line 1024 repeated the top of 1600×1200 modes
+  over their last 176 lines. No register is known to extend the line
+  compare past bit 9.
 - 2D pixels are gfx3d blits: colours at 10 bits a channel, dithered into
   15 bits with NV3's ordered dither, the ROP's result compared with the chroma
   key, and its high bit from `CTX_SWITCH` bit 9. Beta blends weigh at 5 bits.

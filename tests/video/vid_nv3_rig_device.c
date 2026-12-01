@@ -172,7 +172,8 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->vtotal      = (unsigned) s->vtotal;
     display->dispend     = (unsigned) s->dispend;
     display->vsyncstart  = (unsigned) s->vsyncstart;
-    display->vblankstart = (unsigned) s->vblankstart;
+    display->vblankstart  = (unsigned) s->vblankstart;
+    display->line_compare = (unsigned) s->split;
 }
 
 unsigned
