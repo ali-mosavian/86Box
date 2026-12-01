@@ -439,16 +439,18 @@ int      nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t 
 uint32_t nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes);
 void     nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value);
 
+/* vid_nv_target.c */
+int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
+                        const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds);
+void nv_target_dirty(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_bounds_t *bounds,
+                     int depth_write);
+int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
+                       uint32_t offset, nv4_triangle_target_t *target);
+
 /* vid_nv_d3d.c */
-int  nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
-int  nv_d3d_triangle_target(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
-                            const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds);
-void nv_d3d_dirty_triangle(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_bounds_t *bounds,
-                           int depth_write);
-int  nv_d3d_texture_target(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
-                           uint32_t offset, nv4_triangle_target_t *target);
-int  nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
-                   unsigned method, uint32_t data);
+int nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
+int nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
+                  unsigned method, uint32_t data);
 
 /* vid_nv_celsius.c */
 int      nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);

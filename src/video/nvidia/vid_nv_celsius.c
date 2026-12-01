@@ -45,7 +45,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
     nv4_triangle_target_t target;
     nv_triangle_bounds_t bounds;
-    const int ready = nv_d3d_triangle_target(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
+    const int ready = nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
     if (ready <= 0) {
         if (ready < 0 && d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
@@ -63,7 +63,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
             continue;
         /* The bundle keeps bit 1 of the method's one-hot DMA selector. */
         const unsigned binding = (texture->format & 2) ? 2 : 1;
-        if (!nv_d3d_texture_target(d, subchannel, unit, binding, texture->offset, &target)) {
+        if (!nv_target_texture(d, subchannel, unit, binding, texture->offset, &target)) {
             if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
                       unit, texture->format, texture->offset, nv_pgraph_object(d, subchannel)[2]);
@@ -107,7 +107,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
               pixels, target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);
     }
     if (pixels)
-        nv_d3d_dirty_triangle(d, &target, &bounds, depth_bytes && (raster->depth_write || stencil));
+        nv_target_dirty(d, &target, &bounds, depth_bytes && (raster->depth_write || stencil));
     return 1;
 }
 
