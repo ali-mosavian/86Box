@@ -205,6 +205,7 @@ typedef struct nv_chip_t {
     uint8_t  fifo_timeslices;      /* wait-retry and timeslice registers 2040h-204Ch */
     uint8_t  fifo_restore_full;    /* restoring GET to just behind PUT marks CACHE1 full */
     uint16_t fifo_ramfc_mask;      /* writable bits of the RAMFC register */
+    uint8_t  fifo_cache1_entries;  /* NV3's CACHE1: 32 entries, or 64 with 7-bit pointers */
 
     /* PGRAPH */
     uint8_t  graph_ctx_words;             /* words an object context holds: 4, or 5 */
@@ -235,6 +236,7 @@ typedef struct nv_chip_t {
     uint8_t  tiling;                      /* PFB and PGRAPH tile regions */
     uint8_t  celsius;                     /* Celsius PGRAPH registers */
     uint32_t celsius_blend_mask;          /* writable BLEND bits */
+    uint32_t graph_canvas_mask;           /* NV3's writable canvas bits: x in the low half, y in the high */
 } nv_chip_t;
 
 typedef struct {
@@ -673,6 +675,38 @@ void                             nv3_rma_out(nv_t *d, uint16_t port, uint8_t val
 extern const nv_register_block_t nv3_prm_registers;
 extern const nv_register_block_t nv3_prma_registers;
 extern const nv_register_block_t nv3_prmfb_registers;
+
+/* vid_nv3_pfifo.c */
+void                             nv3_pfifo_reset(nv_t *d);
+void                             nv3_pfifo_pull(nv_t *d);
+int                              nv3_pfifo_pending(const nv_t *d);
+extern const nv_register_block_t nv3_pfifo_registers;
+extern const nv_register_block_t nv3_user_registers;
+
+/* vid_nv3_pgraph.c */
+void                             nv3_pgraph_init(nv_t *d);
+void                             nv3_pgraph_reset(nv_t *d);
+int                              nv3_pgraph_accept(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t method,
+                                                   uint32_t data, uint32_t context);
+void                             nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t method,
+                                                   uint32_t data, uint32_t context);
+uint32_t                         nv3_pgraph_get(const nv_t *d, uint32_t reg);
+uint32_t                        *nv3_pgraph_reg(nv_t *d, uint32_t reg);
+void                             nv3_pgraph_raise(nv_t *d, uint32_t intr);
+void                             nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes,
+                                                   uint32_t unit);
+void                             nv3_pgraph_notify(nv_t *d, uint32_t instance, unsigned slot, int interrupt);
+uint64_t                         nv3_pgraph_now(nv_t *d);
+void                             nv3_pgraph_service(nv_t *d);
+void                             nv3_pgraph_timer(void *priv);
+void                             nv3_pgraph_vblank(nv_t *d);
+int                              nv3_pgraph_pending(const nv_t *d);
+int                              nv3_pgraph_dma_pending(const nv_t *d);
+int                              nv3_pgraph_vblank_pending(const nv_t *d);
+nv3_dma_t                        nv3_dma_object(nv_t *d, uint32_t instance);
+int                              nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write,
+                                                   uint32_t *address, int *vram);
+extern const nv_register_block_t nv3_pgraph_registers;
 
 /* vid_nv3_pme.c */
 int                              nv3_pme_pending(const nv_t *d);

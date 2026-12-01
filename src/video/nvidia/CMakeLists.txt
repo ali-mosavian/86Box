@@ -15,6 +15,8 @@ add_library(nvidia OBJECT
     vid_nv3.c
     vid_nv3_prm.c
     vid_nv3_pme.c
+    vid_nv3_pfifo.c
+    vid_nv3_pgraph.c
     vid_nv4.c
     vid_nv5.c
     vid_nv10.c

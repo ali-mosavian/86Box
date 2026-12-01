@@ -319,7 +319,8 @@ nv4_dma_timer(void *priv)
 {
     nv_t *d = priv;
     nv_trace_event(d->inputs, NV4_EVENT_DMA);
-    d->chip->engines->fifo_timer(d);
+    if (d->chip->engines->fifo_timer)
+        d->chip->engines->fifo_timer(d);
 }
 
 static void
@@ -400,7 +401,8 @@ nv4_replay_event(void *priv, unsigned id)
     switch (id) {
         case NV4_EVENT_DMA:
             timer_disable(&d->fifo.dma_timer);
-            d->chip->engines->fifo_timer(d);
+            if (d->chip->engines->fifo_timer)
+                d->chip->engines->fifo_timer(d);
             break;
         case NV4_EVENT_PTIMER:
             timer_disable(&d->ptimer_event);

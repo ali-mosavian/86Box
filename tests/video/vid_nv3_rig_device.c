@@ -34,7 +34,6 @@ nv3_rig_create(int zx, uint32_t vram_size, int timed)
     if (!rig)
         return NULL;
     (void) vram_size;
-    (void) timed;
     nv_test_reset();
     rig->info.name  = "RIVA 128";
     rig->info.flags = DEVICE_PCI;
@@ -43,6 +42,7 @@ nv3_rig_create(int zx, uint32_t vram_size, int timed)
         free(rig);
         return NULL;
     }
+    rig->d->nv3.graph.untimed = !timed;
     return rig;
 }
 

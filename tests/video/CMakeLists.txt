@@ -271,10 +271,18 @@ if(BUILD_TESTING)
     target_include_directories(nv3_device_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
     target_link_libraries(nv3_device_tests PRIVATE Threads::Threads gfx3d)
-    # PFIFO and PGRAPH; the cursor's XOR and colour widening, which gfx3d's cursor gains.
-    set(NV3_PENDING_CARD "driver init idle,vblank and soft interrupts,PMC resets PFIFO,byte writes clear their bits")
+    # The class methods; the cursor's XOR and colour widening, which gfx3d's cursor gains.
     set(NV3_PENDING_RAMDAC "cursor")
-    foreach(group Card Ramdac)
+    set(NV3_PENDING_PFIFO "free count while held,unknown handle,DMA pusher,CACHE0 recovery")
+    set(NV3_PENDING_PGRAPH "ROP truth tables,rect fill,user clip,LIN leaves its last pixel,blit,RGB555 overlapping copy,\
+invalid method traps,notify,timed fill holds the FIFO,alarm during work,reset cancels work,notifier pages,\
+M2MF readback,M2MF upload,M2MF limit fault,channel switch keeps the method,dither into 15 bits,beta blend,\
+chroma keys the result,context high bit,32 bpp keeps 10 bits")
+    set(NV3_PENDING_D3D0 "timed triangle,triangle,triangle reaches BAR1,vblank scanout,fog byte,Morton texels,\
+texture DMA pages,texel origin,coordinates weighted once,texture times vertex alpha,XRGB vertex,source alpha one,\
+screen depth,RGB555 blit keeps the triangle,system notifier keeps the triangle,raster state keeps the triangle,\
+solid fills keep the triangle")
+    foreach(group Card Ramdac Pfifo Pgraph D3D0)
         string(TOLOWER ${group} name)
         string(TOUPPER ${group} upper)
         if(DEFINED NV3_PENDING_${upper})
@@ -283,5 +291,5 @@ if(BUILD_TESTING)
             add_test(NAME NV3.${group} COMMAND nv3_device_tests ${name})
         endif()
     endforeach()
-    set_tests_properties(NV3.Card NV3.Ramdac PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
+    set_tests_properties(NV3.Card NV3.Ramdac NV3.Pfifo NV3.Pgraph NV3.D3D0 PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
 endif()

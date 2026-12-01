@@ -16,23 +16,28 @@
 
 /* NV3's PFIFO and PGRAPH. */
 static const nv_engines_t nv3_engines = {
-    .init         = NULL,
-    .fifo_reset   = NULL,
-    .fifo_service = NULL,
+    .init         = nv3_pgraph_init,
+    .fifo_reset   = nv3_pfifo_reset,
+    .fifo_service = nv3_pfifo_pull,
     .fifo_timer   = NULL,
-    .graph_reset  = NULL,
-    .graph_timer  = NULL,
-    .graph_vblank = NULL,
-    .service      = NULL
+    .graph_reset  = nv3_pgraph_reset,
+    .graph_timer  = nv3_pgraph_timer,
+    .graph_vblank = nv3_pgraph_vblank,
+    .service      = nv3_pgraph_service
 };
 
-/* PMC_INTR_0 on NV3: PME, the video interrupt, PTIMER and PBUS. */
+/* PMC_INTR_0 on NV3: PME, PFIFO, PGRAPH, PDMA, the video interrupt, PTIMER, the vertical blank PGRAPH raises, and
+   PBUS. */
 static const nv_interrupt_t nv3_pmc_interrupts[] = {
-    { 0x10,       0, nv3_pme_pending          },
-    { 0x10000,    0, nv_pramdac_video_pending },
-    { 0x100000,   0, nv_ptimer_pending        },
-    { 0x10000000, 0, nv_pbus_pending          },
-    { 0,          0, NULL                     }
+    { 0x10,       0, nv3_pme_pending           },
+    { 0x100,      0, nv3_pfifo_pending         },
+    { 0x1000,     0, nv3_pgraph_pending        },
+    { 0x2000,     0, nv3_pgraph_dma_pending    },
+    { 0x10000,    0, nv_pramdac_video_pending  },
+    { 0x100000,   0, nv_ptimer_pending         },
+    { 0x1000000,  0, nv3_pgraph_vblank_pending },
+    { 0x10000000, 0, nv_pbus_pending           },
+    { 0,          0, NULL                      }
 };
 
 /* The registers a write of 1 clears: PBUS, PFIFO, PTIMER, PME and PGRAPH interrupts, PGRAPH_INVALID and the video
@@ -52,6 +57,7 @@ static const uint32_t nv3_vga_aliases[][2] = {
 static const nv_register_block_t *const nv3_bar0[] = {
     &nv_pmc_registers,
     &nv_pbus_registers,
+    &nv3_pfifo_registers,
     &nv3_prm_registers,
     &nv3_prma_registers,
     &nv_ptimer_registers,
@@ -59,7 +65,9 @@ static const nv_register_block_t *const nv3_bar0[] = {
     &nv_pfb_registers,
     &nv_pextdev_registers,
     &nv3_pme_registers,
+    &nv3_pgraph_registers,
     &nv_pramdac_registers,
+    &nv3_user_registers,
     NULL
 };
 
@@ -129,37 +137,47 @@ static const nv_class_t *const nv3_classes[] = {
     .fifo_channels = 128
 
 /* The straps: a BIOS ROM, 128-bit memory, a 14.318 MHz crystal and PCI; bit 3 the RIVA 128ZX. PFB_BOOT_0: RAM_AMOUNT
-   2 for 4 MB and 0 for 8 MB, bit 2 a 128-bit bus. */
+   2 for 4 MB and 0 for 8 MB, bit 2 a 128-bit bus. The RIVA 128ZX has wider surface offsets and canvas, and a
+   64-entry CACHE1. */
 const nv_chip_t nv3_chip = {
     NV3_CHIP,
-    .pci_device   = 0x0018,
-    .pci_revision = 0x10,
-    .pmc_boot     = 0x00030110,
-    .pfb_boot     = 0x6,
-    .rom          = NV3_ROM,
-    .vram_size    = 0x400000,
-    .strap        = 0x52,
+    .pci_device          = 0x0018,
+    .pci_revision        = 0x10,
+    .pmc_boot            = 0x00030110,
+    .pfb_boot            = 0x6,
+    .rom                 = NV3_ROM,
+    .vram_size           = 0x400000,
+    .strap               = 0x52,
+    .surface_offset_mask = 0x3ffff0,
+    .graph_canvas_mask   = 0x3fff07ff,
+    .fifo_cache1_entries = 32,
 };
 
 const nv_chip_t nv3t_chip = {
     NV3_CHIP,
-    .pci_device   = 0x0019,
-    .pci_revision = 0x20,
-    .pmc_boot     = 0x00030120,
-    .pfb_boot     = 0x4,
-    .rom          = NV3T_ROM,
-    .vram_size    = 0x800000,
-    .strap        = 0x5a,
+    .pci_device          = 0x0019,
+    .pci_revision        = 0x20,
+    .pmc_boot            = 0x00030120,
+    .pfb_boot            = 0x4,
+    .rom                 = NV3T_ROM,
+    .vram_size           = 0x800000,
+    .strap               = 0x5a,
+    .surface_offset_mask = 0x7ffff0,
+    .graph_canvas_mask   = 0x7fff07ff,
+    .fifo_cache1_entries = 64,
 };
 
 /* Creative's AGP RIVA 128ZX keeps the RIVA 128's device ID. */
 const nv_chip_t nv3_ct6730_chip = {
     NV3_CHIP,
-    .pci_device   = 0x0018,
-    .pci_revision = 0x20,
-    .pmc_boot     = 0x00030120,
-    .pfb_boot     = 0x4,
-    .rom          = CT6730_ROM,
-    .vram_size    = 0x800000,
-    .strap        = 0x5a,
+    .pci_device          = 0x0018,
+    .pci_revision        = 0x20,
+    .pmc_boot            = 0x00030120,
+    .pfb_boot            = 0x4,
+    .rom                 = CT6730_ROM,
+    .vram_size           = 0x800000,
+    .strap               = 0x5a,
+    .surface_offset_mask = 0x7ffff0,
+    .graph_canvas_mask   = 0x7fff07ff,
+    .fifo_cache1_entries = 64,
 };
