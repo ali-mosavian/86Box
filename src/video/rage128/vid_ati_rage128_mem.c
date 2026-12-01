@@ -567,11 +567,7 @@ r128_surf_map(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *st,
     if ((uint64_t) off + len > 2u * R128_CARD_AGP_HALF)
         len = 2u * R128_CARD_AGP_HALF - off;
 
-    /* Local means the whole interval [off, off+len) lies below the 32 MB
-       boundary. The interval test, not bit 25 of the two end addresses:
-       a span longer than 32 MB can start and end with bit 25 clear and
-       still run through the AGP half in between. */
-    if (off < R128_CARD_AGP_HALF && off + len <= R128_CARD_AGP_HALF) {
+    if (r128_card_span_local(off, len)) {
         s->base = dev->svga.vram;
         s->rel  = 0;
         s->mask = dev->vram_mask;

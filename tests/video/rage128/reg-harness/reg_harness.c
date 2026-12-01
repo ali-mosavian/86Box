@@ -72,6 +72,7 @@ extern int   harness_root_fopen_count(void);
 extern void (*harness_bm_write_hook)(uint32_t addr, uint32_t len);
 extern unsigned int harness_gfx3d_mismatches;
 extern uint64_t     rage128_harness_gfx3d_draws(rage128_t *dev);
+extern uint64_t     rage128_harness_gfx3d_blits(rage128_t *dev);
 
 static int g_fail;
 static int g_pass;
@@ -21442,6 +21443,61 @@ vectors_2d_argb4444(rage128_t *dev)
 #undef ARGB4444_D16
 }
 
+/* The brush paint, the pipe's solid fill and its gradient fill each
+   draw as one blit of the gfx3d lane: started from the registers on an
+   8888 dst, a 4x1 row each, at (2, 2), (2, 3) and (2, 4). */
+static void
+vectors_2d_lane_fills(rage128_t *dev)
+{
+    /* solid brush, dst datatype 6, ROP F0 */
+    const uint32_t gmc = 0x00000002u | (13u << 4) | (6u << 8) | (0xf0u << 16);
+    uint64_t       n;
+#define LANE_FILL_PX(x, y) (*(uint32_t *) &dev->svga.vram[0x00300000 + ((y) * 64 + (x)) * 4])
+
+    flush_sync(dev);
+    memset(&dev->svga.vram[0x00300000], 0, 0x1000);
+    wr(dev, RAGE128_DP_WRITE_MASK, 0xffffffff);
+    wr(dev, RAGE128_SC_TOP_LEFT, 0);
+    wr(dev, RAGE128_SC_BOTTOM_RIGHT, 0x1fff1fff);
+    wr(dev, RAGE128_AUX_SC_CNTL, 0);
+    wr(dev, RAGE128_CLR_CMP_CNTL, 0);
+    wr(dev, RAGE128_DST_OFFSET, 0x00300000);
+    wr(dev, RAGE128_DST_PITCH, 8u);
+    wr(dev, RAGE128_DP_BRUSH_FRGD_CLR, 0xff102030u);
+    for (uint32_t r = 0x1a40; r <= 0x1a60; r += 4)
+        wr(dev, r, 0);
+
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
+    wr(dev, RAGE128_DST_Y_X, (2u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    flush_sync(dev);
+    check32("2d lane: a brush paint is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the brush paint landed", LANE_FILL_PX(5, 2), 0xff102030u);
+
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc | RAGE128_GMC_3D_FCN_EN | (2u << 24));
+    wr(dev, RAGE128_DST_Y_X, (3u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    flush_sync(dev);
+    check32("2d lane: a pipe solid fill is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the pipe solid fill landed", LANE_FILL_PX(5, 3), 0xff102030u);
+
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, 0x1a48, 128u << 16);
+    wr(dev, 0x1a40, 16u << 16); /* red rises 16 a pixel */
+    wr(dev, RAGE128_DST_Y_X, (4u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    flush_sync(dev);
+    check32("2d lane: a gradient fill is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the gradient fill landed", LANE_FILL_PX(5, 4), 0xffb00000u);
+
+    for (uint32_t r = 0x1a40; r <= 0x1a60; r += 4)
+        wr(dev, r, 0);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
+#undef LANE_FILL_PX
+}
+
 /* SCALE slot 7 is the source start in half-pixel units (y [29:16],
    x [13:0], 13.1), the way the W2K/XP GDI builder stores it (x<<1 |
    y<<17) and the Win98 D3D HAL's 0x10001 phase reads. A 4x2 copy
@@ -25876,6 +25932,7 @@ run_lanegap(void)
     vectors_ov0_end_inclusive(dev);
     vectors_rtt_staged(dev);
     vectors_2d_argb4444(dev);
+    vectors_2d_lane_fills(dev);
     vectors_scale_src_start_half_px(dev);
     vectors_ply_nextscan_height_dashes(dev);
     vectors_mono_stamp_leave_alone(dev);
