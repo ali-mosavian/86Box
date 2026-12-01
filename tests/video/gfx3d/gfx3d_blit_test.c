@@ -104,14 +104,28 @@ static const gfx3d_yuv_matrix_t banshee_yuv = {
     .shift  = 8
 };
 
+static int blit_logs; /* lines verify mode logged */
+
 void
 pclog(const char *fmt, ...)
 {
     va_list ap;
 
+    if (!strncmp(fmt, "gfx3d: blit", 11))
+        blit_logs++;
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
+}
+
+static void
+set_env(const char *name, const char *value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
 }
 
 static uint32_t
@@ -1713,8 +1727,6 @@ test_footprint(void)
               || ((touched_lo[1] >= src.offset) && (touched_hi[1] <= ((uint64_t) src.offset + src.size))));
         CHECK(((uint64_t) dst.offset + dst.size) <= VRAM);
         CHECK(((uint64_t) src.offset + src.size) <= VRAM);
-        if (op.dst.wrap && (touched_lo[0] < touched_hi[0]))
-            CHECK((dst.offset == 0) && (dst.size == VRAM));
         cases++;
     }
     /* none for memory of its own */
@@ -1743,6 +1755,816 @@ test_footprint(void)
         CHECK(!dst.size && !src.size);
     }
     summary("footprint");
+}
+
+/* A wrapping buffer's footprint is its bytes modulo the memory's size, or all of it when they cross its end. */
+static void
+test_wrapped_footprint(void)
+{
+    static const gfx3d_blit_rect_t r = { 2, 1, 12, 6, 3, 4 };
+    gfx3d_blit_t                   op;
+    gfx3d_extent_t                 dst;
+    gfx3d_extent_t                 src;
+
+    gfx3d_blit_reset(&op);
+    op.dst.format                  = GFX3D_FMT_ARGB8888;
+    op.dst.buffer.pitch            = 256;
+    op.dst.wrap                    = 1;
+    op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface              = op.dst;
+    op.source.surface.buffer.pitch = 512;
+    op.rects                       = &r;
+    op.rect_count                  = 1;
+    for (int k = 0; k < 4; k++) {
+        const uint32_t laps = (uint32_t) k * VRAM;
+
+        /* from the first byte of the first row to the last of the last, as unwrapped */
+        op.dst.buffer.offset            = laps + 1000;
+        op.source.surface.buffer.offset = laps + 3000;
+        gfx3d_blit_footprint(&op, NULL, VRAM, &dst, &src);
+        CHECK((dst.offset == (1000 + 1 * 256 + 2 * 4)) && (dst.size == (4 * 256 + 10 * 4)));
+        CHECK((src.offset == (3000 + 4 * 512 + 3 * 4)) && (src.size == (4 * 512 + 10 * 4)));
+        /* a last row past the end, and a pixel across it */
+        op.dst.buffer.offset            = laps + VRAM - 1000;
+        op.source.surface.buffer.offset = laps + VRAM - (8 * 512 + 13 * 4 - 2);
+        gfx3d_blit_footprint(&op, NULL, VRAM, &dst, &src);
+        CHECK((dst.offset == 0) && (dst.size == VRAM));
+        CHECK((src.offset == 0) && (src.size == VRAM));
+        /* ending on the last byte */
+        op.source.surface.buffer.offset = laps + VRAM - (8 * 512 + 13 * 4);
+        gfx3d_blit_footprint(&op, NULL, VRAM, &dst, &src);
+        CHECK((src.offset == (VRAM - (4 * 512 + 10 * 4))) && (src.size == (4 * 512 + 10 * 4)));
+        cases++;
+    }
+    /* a span as long as the memory covers it */
+    op.dst.buffer.pitch  = VRAM / 4;
+    op.dst.buffer.offset = 0;
+    gfx3d_blit_footprint(&op, NULL, VRAM, &dst, &src);
+    CHECK((dst.offset == 0) && (dst.size == VRAM));
+    summary("wrapped footprint");
+}
+
+/* The fast paths, each against the reference over random blits that take it and blits a step from it that must
+   not; then the stretch rows on the host's vector loops against the one-pixel loop. */
+
+/* A write mask open on a format's bytes, its bits above them at random. */
+static uint32_t
+open_mask(unsigned int bytes)
+{
+    return next() | ((bytes >= 4) ? 0xffffffff : ((1u << (8 * bytes)) - 1));
+}
+
+/* A raster operation that does not read D: each even bit of its code the odd one above it. */
+static uint8_t
+rop_without_d(void)
+{
+    const uint8_t r = (uint8_t) next();
+
+    return (uint8_t) ((r & 0xaa) | ((r & 0xaa) >> 1));
+}
+
+/* Raster operations whose result reads D, P ^ D, ~D, ~(S ^ D) or ~(P ^ D), which never store a value whatever D
+   holds, though they keep D for some P or S; ~D never keeps it. */
+static uint8_t
+rop_with_d(void)
+{
+    static const uint8_t rops[] = { 0x5a, 0x55, 0x99, 0xa5 };
+
+    return rops[next() % 4];
+}
+
+/* Whether a source kind reads memory. */
+static int
+reads_memory_kind(gfx3d_blit_source_kind_t kind)
+{
+    return (kind == GFX3D_BLIT_SRC_SURFACE) || (kind == GFX3D_BLIT_SRC_MONO);
+}
+
+/* Somewhere else for a surface at times: in tiles, near the end of memory wrapping or not, in other memory. */
+static void
+displace(gfx3d_surface_t *sf, int i)
+{
+    switch (i % 5) {
+        case 1:
+            place(sf, sf->format, 1 + (int) (next() % 2));
+            break;
+        case 2:
+            sf->buffer.offset = VRAM - (uint32_t) range(1, 4000);
+            sf->wrap          = next() % 2;
+            break;
+        case 3:
+            sf->buffer.memory = &other_mem;
+            sf->buffer.offset %= OTHER / 2;
+            break;
+        default:
+            break;
+    }
+}
+
+/* Clip rectangles at times. */
+static void
+random_clip_rects(gfx3d_blit_t *op)
+{
+    op->clip_rects = (next() % 3) ? 0 : (unsigned int) range(1, GFX3D_MAX_CLIP_RECTS + 1);
+    for (int c = 0; c < GFX3D_MAX_CLIP_RECTS; c++) {
+        op->clip_rect[c].left    = range(-8, CANVAS_W);
+        op->clip_rect[c].top     = range(-8, CANVAS_H);
+        op->clip_rect[c].right   = op->clip_rect[c].left + range(0, 40);
+        op->clip_rect[c].bottom  = op->clip_rect[c].top + range(0, 20);
+        op->clip_rect[c].exclude = next() % 2;
+    }
+}
+
+/* A paged copy of vram: its page p at paged_vram + page_at[p], the pages in another order, and the bytes the paged
+   memory was told were written, at their places in paged_vram. */
+#define PAGE_SHIFT 10
+#define PAGES      (VRAM >> PAGE_SHIFT)
+static uint8_t  paged_vram[VRAM];
+static uint8_t  paged_before[VRAM];
+static uint8_t  paged_told[VRAM];
+static uint32_t page_at[PAGES];
+
+static void
+note_written(void *priv, uint32_t offset, uint32_t size)
+{
+    (void) priv;
+    for (uint32_t i = 0; (i < size) && ((offset + i) < VRAM); i++)
+        paged_told[offset + i] = 1;
+}
+
+/* Draws a blit into a paged copy of vram as it now holds, before compare draws it into vram itself; paged_check
+   then compares the two, and that every byte the blit changed was told. Only a blit into vram of pixels a page
+   holds whole, and its rectangles, not a line. */
+static int
+paged_draw(const gfx3d_blit_t *op)
+{
+    const gfx3d_memory_t paged = { paged_vram, VRAM, page_at, PAGE_SHIFT, note_written, NULL };
+    const unsigned int   bytes = gfx3d_bytes_per_pixel(op->dst.format);
+
+    if (as_lines || op->dst.buffer.memory || (bytes == 3) || (op->source.surface.buffer.memory == NULL && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && (gfx3d_bytes_per_pixel(op->source.surface.format) == 3)))
+        return 0;
+    for (uint32_t p = 0; p < PAGES; p++)
+        page_at[p] = ((p * 7u) % PAGES) << PAGE_SHIFT; /* 7 is odd, so every page once */
+    memcpy(paged_before, vram, VRAM);
+    for (uint32_t a = 0; a < VRAM; a++)
+        paged_vram[page_at[a >> PAGE_SHIFT] + (a & ((1u << PAGE_SHIFT) - 1))] = vram[a];
+    memset(paged_told, 0, VRAM);
+    gfx3d_blit_memory(&paged, op);
+    return 1;
+}
+
+static void
+paged_check(const char *name)
+{
+    for (uint32_t a = 0; a < VRAM; a++) {
+        const uint32_t at = page_at[a >> PAGE_SHIFT] + (a & ((1u << PAGE_SHIFT) - 1));
+
+        if (paged_vram[at] != vram[a]) {
+            fprintf(stderr, "%s case %d: paged byte %05x is %02x, flat %02x\n", name, cases, a, paged_vram[at], vram[a]);
+            failures++;
+            return;
+        }
+        if ((paged_vram[at] != paged_before[a]) && !paged_told[at]) {
+            fprintf(stderr, "%s case %d: paged byte %05x changed untold\n", name, cases, a);
+            failures++;
+            return;
+        }
+    }
+}
+
+/* Checks the path a blit takes, NULL for the generic path, then draws it as compare does, and into a paged copy of
+   vram, which stores the same bytes and is told of them. */
+static void
+compare_path(const char *name, const gfx3d_blit_t *op, const char *path)
+{
+    const char *taken = gfx3d_blit_path(&vram_mem, op, NULL, NULL);
+    const int   paged = paged_draw(op);
+
+    if (path ? (!taken || strcmp(taken, path)) : (taken != NULL)) {
+        fprintf(stderr, "%s case %d: takes %s, not %s\n", name, cases + 1, taken ? taken : "the generic path",
+                path ? path : "the generic path");
+        failures++;
+    }
+    compare(name, op);
+    if (paged)
+        paged_check(name);
+}
+
+/* A source key, and an outcome for its match, at times. */
+static void
+random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop)
+{
+    if (next() % 3)
+        return;
+    op->source_key.mode   = GFX3D_KEY_EQUAL;
+    op->source_key.mask   = (1u << (next() % 16)) | (1u << (next() % 16));
+    op->source_key.key    = next();
+    op->outcome[2].action = action;
+    op->outcome[2].rop    = rop;
+}
+
+/* FILL: S fixed, an opaque pattern of any kind, a raster operation that does not read D, the mask open. */
+static void
+test_fill_path(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, (next() % 2) ? GFX3D_BLIT_SRC_SOLID : GFX3D_BLIT_SRC_NONE, 0);
+        op.pattern.transparent = 0;
+        op.outcome[0].rop      = rop_without_d();
+        op.write_mask          = open_mask(bytes);
+        random_source_key(&op, (next() % 2) ? GFX3D_BLIT_STORE_KEY_XOR : GFX3D_BLIT_STORE_ROP, rop_without_d());
+        op.xor_value = next();
+        displace(&op.dst, i / FORMATS);
+        random_clip_rects(&op);
+        compare_path("fill path", &op, "fill");
+
+        /* a step away: D read, the mask not open, a transparent pattern, a destination key telling outcomes apart */
+        switch (i % 4) {
+            case 0:
+                op.source_key.mode = GFX3D_KEY_OFF;
+                op.outcome[0].rop  = rop_with_d();
+                break;
+            case 1:
+                op.write_mask &= ~(1u << (next() % (8 * bytes)));
+                break;
+            case 2:
+                random_pattern(&op.pattern, GFX3D_PATTERN_MONO, bytes);
+                op.pattern.transparent = 1;
+                break;
+            default:
+                op.dest_key.mode     = GFX3D_KEY_EQUAL;
+                op.dest_key.mask     = 1;
+                op.outcome[1].action = GFX3D_BLIT_STORE_NOTHING;
+                op.source_key.mode   = GFX3D_KEY_OFF;
+                op.outcome[0].action = GFX3D_BLIT_STORE_ROP;
+                op.outcome[0].rop    = 0xf0;
+                op.pattern.kind      = GFX3D_PATTERN_SOLID;
+                break;
+        }
+        compare_path("fill path near", &op, NULL);
+    }
+    summary("fill path");
+}
+
+/* A buffer in a Morton order takes the generic path, whose pixels follow its order: the paths' rows follow rows of
+   pixels in memory, which it does not keep. */
+static void
+test_morton_generic(void)
+{
+    gfx3d_blit_t            op;
+    const gfx3d_blit_rect_t r = { 0, 0, 16, 8, 0, 0 };
+
+    gfx3d_blit_reset(&op);
+    op.dst.format       = GFX3D_FMT_RGB565;
+    op.dst.buffer.pitch = 64;
+    op.source.kind      = GFX3D_BLIT_SRC_SOLID;
+    op.rects            = &r;
+    op.rect_count       = 1;
+    CHECK(gfx3d_blit_path(&vram_mem, &op, NULL, NULL) != NULL); /* a fill in rows */
+    op.dst.buffer.layout      = GFX3D_LAYOUT_MORTON;
+    op.dst.buffer.log2_width  = 5;
+    op.dst.buffer.log2_height = 5;
+    CHECK(gfx3d_blit_path(&vram_mem, &op, NULL, NULL) == NULL);
+    op.dst.buffer.layout            = GFX3D_LAYOUT_ROWS;
+    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.format        = GFX3D_FMT_RGB565;
+    op.source.surface.buffer        = op.dst.buffer;
+    op.source.surface.buffer.offset = 0x4000;
+    CHECK(gfx3d_blit_path(&vram_mem, &op, NULL, NULL) != NULL); /* a copy in rows */
+    op.source.surface.buffer.layout      = GFX3D_LAYOUT_COMPACT_MORTON;
+    op.source.surface.buffer.log2_width  = 5;
+    op.source.surface.buffer.log2_height = 5;
+    CHECK(gfx3d_blit_path(&vram_mem, &op, NULL, NULL) == NULL);
+}
+
+/* COPY: the raw texels at unit steps along x, onto the source's own surface at times, either order and walk. */
+static void
+test_copy_path(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    randomize(host, HOST);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, GFX3D_BLIT_SRC_SURFACE, 0);
+        op.pattern.transparent = 0;
+        op.outcome[0].rop      = 0xcc;
+        op.write_mask          = open_mask(bytes);
+        displace(&op.dst, i / FORMATS);
+        displace(&op.source.surface, i / FORMATS / 5);
+        if ((i % 3) == 1)
+            op.source.surface = op.dst; /* onto itself */
+        if ((i % 7) == 3) {
+            op.source.surface.buffer.memory = &host_mem;
+            op.source.surface.buffer.offset = (uint32_t) range(0, 600);
+            op.source.surface.buffer.pitch  = (uint32_t) range(4, 24) * bytes;
+            op.source.bounded               = next() % 2;
+        }
+        if ((i % 4) == 2) {
+            random_step(&op.source.y);
+            op.source.x.phase = (uint32_t) range(0, 8);
+        }
+        if (((format == GFX3D_FMT_RGB565) || (format == GFX3D_FMT_ARGB8888) || (format == GFX3D_FMT_RGB888)) && (next() % 2))
+            op.source.convert = GFX3D_CONVERT_CHANNELS; /* which packs back to the texel */
+        random_clip_rects(&op);
+        compare_path("copy path", &op, "copy");
+
+        /* a step away: another ROP, the mask not open, linear, a transparent pattern, a blend, a format that does
+           not pack back, a texel of another size */
+        switch (i % 7) {
+            case 0:
+                op.outcome[0].rop = 0xcd;
+                break;
+            case 1:
+                op.write_mask &= ~(1u << (next() % (8 * bytes)));
+                break;
+            case 2:
+                op.source.filter = GFX3D_FILTER_LINEAR;
+                break;
+            case 3:
+                random_pattern(&op.pattern, GFX3D_PATTERN_MONO, bytes);
+                op.pattern.transparent = 1;
+                break;
+            case 4:
+                /* Y8 aside, whose packing gfx3d.h leaves unsaid */
+                op.blend.enable = format != GFX3D_FMT_Y8;
+                op.outcome[0].rop ^= (format == GFX3D_FMT_Y8);
+                break;
+            case 5:
+                op.dst.format            = GFX3D_FMT_XRGB8888;
+                op.source.surface.format = GFX3D_FMT_XRGB8888;
+                op.source.convert        = GFX3D_CONVERT_CHANNELS;
+                break;
+            default:
+                op.source.surface.format = (bytes == 2) ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
+                break;
+        }
+        compare_path("copy path near", &op, NULL);
+    }
+    summary("copy path");
+}
+
+/* KEY_COPY: a copy through equal or range keys whose every outcome stores the texel or nothing. */
+static void
+test_key_copy_path(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, GFX3D_BLIT_SRC_SURFACE, 0);
+        op.pattern.transparent = 0;
+        op.write_mask          = open_mask(bytes);
+        displace(&op.dst, i / FORMATS);
+        if ((i % 3) == 1)
+            op.source.surface = op.dst;
+        for (int k = 0; k < 4; k++) {
+            op.outcome[k].action = (next() % 2) ? GFX3D_BLIT_STORE_NOTHING : GFX3D_BLIT_STORE_ROP;
+            op.outcome[k].rop    = 0xcc;
+        }
+        op.source_key.mode = (gfx3d_key_mode_t) (next() % 3);
+        op.dest_key.mode   = (op.source_key.mode == GFX3D_KEY_OFF) ? (gfx3d_key_mode_t) range(1, 3) : (gfx3d_key_mode_t) (next() % 3);
+        op.source_key.mask = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+        op.source_key.key  = next();
+        op.dest_key.mask   = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+        op.dest_key.key    = next();
+        /* range keys over the formats the reference knows the channels of */
+        if ((op.source_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+            random_range(&op.source_key, format);
+        else if (op.source_key.mode == GFX3D_KEY_RANGE)
+            op.source_key.mode = GFX3D_KEY_EQUAL;
+        if ((op.dest_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+            random_range(&op.dest_key, format);
+        else if (op.dest_key.mode == GFX3D_KEY_RANGE)
+            op.dest_key.mode = GFX3D_KEY_EQUAL;
+        random_clip_rects(&op);
+        compare_path("key copy path", &op, "key copy");
+
+        /* a step away: an outcome that stores another value */
+        op.outcome[(op.source_key.mode != GFX3D_KEY_OFF) ? 2 : 1].action = GFX3D_BLIT_STORE_KEY_XOR;
+        compare_path("key copy path near", &op, NULL);
+    }
+    summary("key copy path");
+}
+
+/* MONO: host and video memory bits at unit steps along x, a solid pattern, each bit storing a value or keeping D:
+   SRCCOPY, PATCOPY, NOTSRCCOPY and any operation that does not read D, and of a foreground of set bits and a
+   background of clear ones, S ? D : P and S ? P : D. */
+static void
+test_mono_path(void)
+{
+    static const uint8_t rops[] = { 0xcc, 0xf0, 0x33 };
+    gfx3d_blit_t         op;
+
+    randomize(vram, VRAM);
+    randomize(host, HOST);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, GFX3D_BLIT_SRC_MONO, (i % 3) == 0);
+        for (int r = 0; r < RECTS; r++)
+            rects[r].src_x = range(-8, 64);
+        op.pattern.kind   = GFX3D_PATTERN_SOLID;
+        op.outcome[0].rop = (next() % 2) ? rops[next() % 3] : rop_without_d();
+        op.write_mask     = open_mask(bytes);
+        random_source_key(&op, GFX3D_BLIT_STORE_ROP, rops[next() % 3]);
+        if ((i % 4) == 3) {
+            op.outcome[0].rop    = (next() % 2) ? 0xb8 : 0xe2;
+            op.source.foreground = 0xffffffff;
+            op.source.background = 0;
+        }
+        displace(&op.dst, i / FORMATS);
+        if ((i % 4) == 1)
+            random_step(&op.source.y);
+        if ((i % 6) == 5) {
+            op.source.surface.buffer.offset = VRAM - (uint32_t) range(1, 200);
+            op.source.surface.wrap          = next() % 2;
+        }
+        random_clip_rects(&op);
+        compare_path("mono path", &op, "mono");
+
+        /* a step away: bits in tiles, a mono pattern, an operation of S and D, steps along x */
+        switch (i % 4) {
+            case 0:
+                place(&op.source.surface, GFX3D_FMT_ARGB8888, 1 + (int) (next() % 2));
+                op.source.bit_pitch = 0;
+                break;
+            case 1:
+                op.pattern.kind = GFX3D_PATTERN_MONO;
+                break;
+            case 2:
+                op.source_key.mode = GFX3D_KEY_OFF;
+                op.outcome[0].rop  = 0x55;
+                break;
+            default:
+                op.source.x.step = 2;
+                break;
+        }
+        compare_path("mono path near", &op, NULL);
+    }
+    summary("mono path");
+}
+
+/* STRETCH: same-format texels at 16.16 steps along x and any along y, nearest or linear, RGB 565 and four-byte
+   formats, wide enough for the vector loops. */
+static void
+test_stretch_path(void)
+{
+    static const struct {
+        gfx3d_format_t  format;
+        gfx3d_convert_t convert;
+        int             linear; /* 2: either */
+    } kinds[] = {
+        { GFX3D_FMT_RGB565,   GFX3D_CONVERT_CHANNELS, 2 },
+        { GFX3D_FMT_RGB565,   GFX3D_CONVERT_BYTES,    0 },
+        { GFX3D_FMT_ARGB1555, GFX3D_CONVERT_BYTES,    0 },
+        { GFX3D_FMT_ARGB8888, GFX3D_CONVERT_CHANNELS, 2 },
+        { GFX3D_FMT_ARGB8888, GFX3D_CONVERT_BYTES,    2 },
+        { GFX3D_FMT_XRGB8888, GFX3D_CONVERT_BYTES,    2 }
+    };
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 2400; i++) {
+        const int            kind   = i % 6;
+        const gfx3d_format_t format = kinds[kind].format;
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 120, 24);
+        random_stretch(&op, format);
+        place(&op.source.surface, format, 0);
+        op.source.x.denominator = 65536;
+        op.source.x.step        = (next() % 2) ? 32768 : (next() % (3u << 16));
+        op.source.convert       = kinds[kind].convert;
+        op.source.filter        = ((kinds[kind].linear == 1) || ((kinds[kind].linear == 2) && (next() % 2))) ? GFX3D_FILTER_LINEAR
+                                                                                                             : GFX3D_FILTER_NEAREST;
+        op.source.bounded       = (i % 5) == 0;
+        op.pattern.transparent  = 0;
+        op.outcome[0].rop       = 0xcc;
+        op.write_mask           = open_mask(bytes);
+        displace(&op.dst, i / 6);
+        if ((i % 9) == 4) {
+            op.source.surface.buffer.offset = VRAM - (uint32_t) range(1, 4000);
+            op.source.surface.wrap          = next() % 2;
+        }
+        if ((i % 8) == 3) {
+            op.clip_left = INT_MIN;
+            op.clip_top  = INT_MIN;
+        }
+        random_clip_rects(&op);
+        compare_path("stretch path", &op, "stretch");
+
+        /* a step away: x steps not 16.16, source tiles, a blend, a key, RGB 565 bytes filtered */
+        switch (i % 5) {
+            case 0:
+                op.source.x.denominator = 65535;
+                break;
+            case 1:
+                place(&op.source.surface, format, 1 + (int) (next() % 2));
+                break;
+            case 2:
+                op.blend.enable = 1;
+                break;
+            case 3:
+                op.dest_key.mode = GFX3D_KEY_EQUAL;
+                break;
+            default:
+                op.dst.format            = GFX3D_FMT_RGB565;
+                op.source.surface.format = GFX3D_FMT_RGB565;
+                op.source.convert        = GFX3D_CONVERT_BYTES;
+                op.source.filter         = GFX3D_FILTER_LINEAR;
+                break;
+        }
+        compare_path("stretch path near", &op, NULL);
+    }
+    summary("stretch path");
+}
+
+/* LINE: lines of fixed S, read once as copied, each P storing a value or keeping D. */
+static void
+test_line_path(void)
+{
+    static const uint8_t rops[] = { 0xcc, 0xf0, 0x33, 0xaa };
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+        const char          *taken;
+
+        random_blit(&op, format);
+        random_source(&op, (gfx3d_blit_source_kind_t) (next() % 5), next() % 2);
+        if (reads_memory_kind(op.source.kind))
+            op.order = GFX3D_BLIT_AS_COPIED;
+        op.outcome[0].rop = (next() % 2) ? rops[next() % 4] : rop_without_d();
+        op.write_mask     = open_mask(bytes);
+        random_source_key(&op, GFX3D_BLIT_STORE_KEY_XOR, 0);
+        displace(&op.dst, i / FORMATS);
+        random_clip_rects(&op);
+        random_walk(&walk);
+        random_line_pattern(&pattern, bytes);
+        taken = gfx3d_blit_path(&vram_mem, &op, &walk, &pattern);
+        CHECK(!walk.pixels || (taken && !strcmp(taken, "line")));
+        compare_draw("line path", &op, &walk, &pattern);
+
+        /* a step away: an operation of D, a source read at each pixel */
+        if (i % 2) {
+            random_source(&op, GFX3D_BLIT_SRC_SOLID, 0);
+            op.source_key.mode = GFX3D_KEY_OFF;
+            op.outcome[0].rop  = 0x55;
+        } else {
+            random_source(&op, GFX3D_BLIT_SRC_SURFACE, 0);
+            op.order = GFX3D_BLIT_WALKED;
+        }
+        CHECK(!gfx3d_blit_path(&vram_mem, &op, &walk, &pattern));
+        compare_draw("line path near", &op, &walk, &pattern);
+    }
+    summary("line path");
+}
+
+/* A surface copied onto itself a few pixels away in each direction, in either order and walk, through any ROP and
+   pattern, keys, rows of either pitch and tiles: the generic path without a copy of the source, and the copy paths,
+   keep the order the generic path reads and writes in. */
+static void
+test_overlap_paths(void)
+{
+    static const gfx3d_format_t overlapped[] = { GFX3D_FMT_RGB332, GFX3D_FMT_RGB565, GFX3D_FMT_RGB888, GFX3D_FMT_ARGB8888 };
+    gfx3d_blit_t                op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 3000; i++) {
+        const gfx3d_format_t format = overlapped[i % 4];
+        const int            dx     = range(-9, 10);
+        const int            dy     = range(-4, 5);
+
+        random_blit(&op, format);
+        op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+        switch ((i / 4) % 4) {
+            case 0: /* copy */
+                op.pattern.transparent = 0;
+                op.outcome[0].rop      = 0xcc;
+                break;
+            case 1: /* key copy */
+                op.pattern.transparent = 0;
+                op.source_key.mode     = GFX3D_KEY_EQUAL;
+                op.source_key.mask     = 3;
+                op.outcome[0].rop      = 0xcc;
+                op.outcome[2].action   = GFX3D_BLIT_STORE_NOTHING;
+                break;
+            default: /* any */
+                break;
+        }
+        if ((i % 9) == 0)
+            place(&op.dst, format, 1 + (int) (next() % 2));
+        op.source.surface = op.dst;
+        if ((i % 9) == 1)
+            op.source.surface.buffer.pitch += (uint32_t) gfx3d_bytes_per_pixel(format);
+        op.rect_count = (unsigned int) range(1, 3);
+        for (unsigned int r = 0; r < op.rect_count; r++) {
+            rects[r].src_x  = range(0, 40);
+            rects[r].src_y  = range(0, 20);
+            rects[r].left   = rects[r].src_x + dx;
+            rects[r].top    = rects[r].src_y + dy;
+            rects[r].right  = rects[r].left + range(1, 30);
+            rects[r].bottom = rects[r].top + range(1, 12);
+        }
+        random_clip_rects(&op);
+        compare("overlap paths", &op);
+    }
+    summary("overlap paths");
+}
+
+/* The vector loops against the one-pixel loop on the same rows, wide and narrow, the destination clear of the
+   source and over it. */
+static void
+test_stretch_rows(void)
+{
+    static const char  *units[] = { "no vector loops", "Advanced SIMD", "SSE2" };
+    static uint8_t      rows[2][4096];
+    static uint8_t      vector[4096 + 64];
+    static uint8_t      scalar[4096 + 64];
+    gfx3d_stretch_row_t row;
+    char                name[64];
+
+    for (int i = 0; i < 6000; i++) {
+        const int          over  = (i % 5) == 4; /* the destination over the first row */
+        const unsigned int bytes = (i % 2) ? 4 : 2;
+        uint32_t           texels;
+
+        memset(&row, 0, sizeof(row));
+        row.four   = bytes == 4;
+        row.linear = (i % 7) != 0;
+        row.w      = range(1, 140);
+        row.xskip  = (uint32_t) range(0, 40);
+        row.xinc   = next() % ((i % 3) ? (3u << 16) : (1u << 18));
+        row.xph    = next() % (4u << 16);
+        row.sx0    = -(int) ((row.xph + row.xskip * row.xinc) >> 16);
+        row.wy     = next() & 0xff;
+        texels     = (uint32_t) (row.sx0 + (int) ((row.xph + (row.xskip + (uint32_t) row.w - 1) * row.xinc) >> 16)) + 2;
+        row.sxlim  = (next() % 2) ? INT_MAX : range(-2, (int) texels + 2);
+        row.span   = (size_t) texels * bytes;
+        if ((row.span + (size_t) row.w * bytes) > sizeof(rows[0]))
+            continue;
+        randomize(rows[0], sizeof(rows[0]));
+        randomize(rows[1], sizeof(rows[1]));
+        randomize(vector, sizeof(vector));
+        memcpy(scalar, vector, sizeof(scalar));
+        if (over) {
+            /* both rows in the destination's buffer, the destination over the first */
+            memcpy(vector, rows[0], row.span);
+            memcpy(scalar, rows[0], row.span);
+        }
+        row.s0 = over ? vector : rows[0];
+        row.s1 = rows[1];
+        row.d  = over ? (vector + range(0, (int) row.span)) : (vector + 16);
+        gfx3d_blit_stretch_row(&row, 1);
+        row.s0 = over ? scalar : rows[0];
+        row.d  = scalar + (row.d - vector);
+        gfx3d_blit_stretch_row(&row, 0);
+        if (memcmp(vector, scalar, sizeof(vector))) {
+            fprintf(stderr, "stretch rows case %d: the vector loop differs from the one-pixel loop\n", i);
+            failures++;
+        }
+        cases++;
+    }
+    snprintf(name, sizeof(name), "stretch rows (%s)", units[gfx3d_blit_stretch_vector()]);
+    summary(name);
+}
+
+/* A fast path gone wrong: the generic path's bytes, then the first byte of the footprint flipped. */
+static void
+broken_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+            const gfx3d_line_pattern_t *pattern)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    gfx3d_blit_set_mode(GFX3D_BLIT_GENERIC);
+    if (walk)
+        gfx3d_blit_line_memory(mem, op, walk, pattern);
+    else
+        gfx3d_blit_memory(mem, op);
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+    gfx3d_blit_footprint(op, walk, mem->size, &dst, &src);
+    if (dst.size)
+        mem->base[dst.offset] ^= 0x5a;
+}
+
+static void
+fast_draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+          const gfx3d_line_pattern_t *pattern)
+{
+    if (walk)
+        gfx3d_blit_line_memory(mem, op, walk, pattern);
+    else
+        gfx3d_blit_memory(mem, op);
+}
+
+/* Verify mode: every fast path's cases again, each drawn by both paths, compared without a difference; and the
+   comparison of a path that differs, which logs one line and keeps the generic path's bytes. */
+static void
+test_verify(void)
+{
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pattern;
+
+    gfx3d_blit_set_mode(GFX3D_BLIT_VERIFY);
+    blit_logs = 0;
+    test_fill_path();
+    test_copy_path();
+    test_key_copy_path();
+    test_mono_path();
+    test_stretch_path();
+    test_line_path();
+    test_overlap_paths();
+    test_overlap();
+    CHECK(blit_logs == 0);
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 3; i++) {
+        const gfx3d_line_walk_t *line = NULL;
+
+        random_blit(&op, GFX3D_FMT_RGB565);
+        random_source(&op, (i == 1) ? GFX3D_BLIT_SRC_SURFACE : GFX3D_BLIT_SRC_SOLID, 0);
+        op.pattern.kind   = GFX3D_PATTERN_SOLID;
+        op.outcome[0].rop = 0xcc;
+        op.clip_left      = 0;
+        op.clip_top       = 0;
+        op.clip_right     = CANVAS_W;
+        op.clip_bottom    = CANVAS_H;
+        op.rect_count     = 1;
+        rects[0].left     = 4;
+        rects[0].top      = 4;
+        rects[0].right    = 10;
+        rects[0].bottom   = 10;
+        if (i == 2) {
+            memset(&walk, 0, sizeof(walk));
+            memset(&pattern, 0, sizeof(pattern));
+            walk.x      = 4;
+            walk.y      = 4;
+            walk.pixels = 10;
+            walk.x_step = 1;
+            line        = &walk;
+        }
+        memcpy(before_vram, vram, VRAM);
+        ref_draw(&vram_mem, &op, line, &pattern);
+        memcpy(expected_vram, vram, VRAM);
+        memcpy(vram, before_vram, VRAM);
+        CHECK(gfx3d_blit_path(&vram_mem, &op, line, &pattern) != NULL);
+        CHECK(gfx3d_blit_verify(fast_draw, &vram_mem, &op, line, &pattern));
+        CHECK(!memcmp(vram, expected_vram, VRAM) && (blit_logs == i));
+        memcpy(vram, before_vram, VRAM);
+        CHECK(!gfx3d_blit_verify(broken_draw, &vram_mem, &op, line, &pattern));
+        CHECK(!memcmp(vram, expected_vram, VRAM) && (blit_logs == (i + 1)));
+        cases++;
+    }
+
+    /* a wrapping run past 2^32 in memory whose size does not divide it: fast as generic, each byte wrapping */
+    gfx3d_blit_reset(&op);
+    op.dst.buffer.offset = 0xfffffff0;
+    op.dst.wrap          = 1;
+    op.source.kind       = GFX3D_BLIT_SRC_SOLID;
+    op.source.value      = 0x1234;
+    op.rect_count        = 1;
+    op.rects             = rects;
+    rects[0].left        = 0;
+    rects[0].top         = 0;
+    rects[0].right       = 16;
+    rects[0].bottom      = 1;
+    randomize(host, HOST);
+    CHECK(gfx3d_blit_verify(fast_draw, &host_mem, &op, NULL, NULL) && (blit_logs == 3));
+    summary("verify");
 }
 
 /* The defaults copy: a rectangle of a surface onto itself as memmove would. */
@@ -3428,6 +4250,13 @@ test_renderer(void)
 int
 main(void)
 {
+    /* GFX3D_BLIT is read once, at the first blit */
+    set_env("GFX3D_BLIT", "verify");
+    CHECK(gfx3d_blit_mode() == GFX3D_BLIT_VERIFY);
+    set_env("GFX3D_BLIT", "0");
+    CHECK(gfx3d_blit_mode() == GFX3D_BLIT_VERIFY);
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+
     /* the blits' tests, then the same with a random line of each blit */
     for (as_lines = 0; as_lines <= 1; as_lines++) {
         test_rops();
@@ -3450,6 +4279,17 @@ main(void)
     as_lines = 0;
     test_patterns();
     test_overlap();
+    test_wrapped_footprint();
+    test_morton_generic();
+    test_fill_path();
+    test_copy_path();
+    test_key_copy_path();
+    test_mono_path();
+    test_stretch_path();
+    test_line_path();
+    test_overlap_paths();
+    test_stretch_rows();
+    test_verify();
     test_reset();
     test_spelled();
     test_yuv_matrices();
