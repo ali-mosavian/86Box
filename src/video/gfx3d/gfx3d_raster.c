@@ -802,8 +802,7 @@ draw_init(draw_t *d, const gfx3d_memory_t *mem, const gfx3d_state_t *st, float p
             d->compiled.fn = paged_compiled(st) ? paged_span : NULL;
         }
     }
-    /* some rows of a draw, on a worker thread: the caller tells */
-    d->reports = (rows == 1) && (gfx3d_buffer_memory(mem, &st->color_buffer)->written || gfx3d_buffer_memory(mem, &st->depth_buffer)->written);
+    d->reports = gfx3d_buffer_memory(mem, &st->color_buffer)->written || gfx3d_buffer_memory(mem, &st->depth_buffer)->written;
 }
 
 /* The pixels of x0 <= x < x1 of row y the clip rectangles let through. */

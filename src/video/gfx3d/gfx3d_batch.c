@@ -28,8 +28,10 @@
  *          the bytes of a later row, which another worker draws: it is
  *          drawn at once, after the batch, as is a draw whose own
  *          buffers share bytes. A memory told of what drawing writes
- *          hears of the batch's ranges once it is drawn, on the
- *          caller's thread, never from a worker.
+ *          hears of the rows each draw of the batch writes, colour,
+ *          depth and stencil, ranges that touch joined, once the batch
+ *          is drawn, on the caller's thread: the workers draw in a copy
+ *          of it that tells no one.
  *
  *          Based on the ATI Rage 128's parallel rasterizer
  *          (src/video/vid_ati_rage128_raster.c),
@@ -50,6 +52,7 @@
 
 #define BATCH_MAX_WORKERS 16
 #define BATCH_MAX_DRAWS   8192 /* drawn when full, to bound the time a synchronize waits */
+#define BATCH_TOLD        16   /* ranges of written bytes kept apart for a memory told of them */
 
 typedef struct range_t {
     uint64_t lo; /* empty when lo >= hi */
@@ -81,6 +84,7 @@ typedef struct worker_t {
 
 struct gfx3d_batch_t {
     gfx3d_memory_t mem;
+    gfx3d_memory_t quiet; /* the same, telling no one: the workers' */
     unsigned int   workers;
     int            running; /* cleared to stop the workers */
 
@@ -100,6 +104,9 @@ struct gfx3d_batch_t {
     range_t        color_written;
     range_t        depth_written;
     range_t        sampled;
+    /* for a memory told of writes, the bytes each draw wrote, ranges that touch joined */
+    range_t      told[BATCH_TOLD];
+    unsigned int told_count;
 
     worker_t worker[BATCH_MAX_WORKERS];
 };
@@ -213,7 +220,7 @@ batch_run(gfx3d_batch_t *b, unsigned int row)
         const batch_draw_t   *d = &b->draws[i];
         const stored_state_t *s = &b->states[d->state];
 
-        draw_rows(&b->mem, &s->state, d, row, b->workers, &s->compiled);
+        draw_rows(&b->quiet, &s->state, d, row, b->workers, &s->compiled);
     }
 }
 
@@ -233,12 +240,43 @@ worker_thread(void *priv)
     }
 }
 
-/* Tells the memory of the bytes of a range written. */
+/* Keeps a range of bytes a draw writes, for the memory's written: joined to one it touches, else apart, or when
+   there is no room joined to the nearest. */
 static void
-tell_range(const gfx3d_memory_t *mem, const range_t *r)
+keep_told(gfx3d_batch_t *b, const range_t *r)
 {
-    if ((r->lo < r->hi) && (r->lo < mem->size))
-        gfx3d_memory_written(mem, (uint32_t) r->lo, (uint32_t) (((r->hi < mem->size) ? r->hi : mem->size) - r->lo));
+    unsigned int nearest = 0;
+    uint64_t     gap     = UINT64_MAX;
+
+    if (r->lo >= r->hi)
+        return;
+    for (unsigned int i = 0; i < b->told_count; i++) {
+        const range_t *t = &b->told[i];
+        const uint64_t g = (r->hi < t->lo) ? (t->lo - r->hi) : ((t->hi < r->lo) ? (r->lo - t->hi) : 0);
+
+        if (g < gap) {
+            gap     = g;
+            nearest = i;
+        }
+    }
+    if ((gap == 0) || (b->told_count == BATCH_TOLD)) {
+        widen(&b->told[nearest], r);
+        return;
+    }
+    b->told[b->told_count++] = *r;
+}
+
+/* Tells the memory of the ranges kept, on the caller's thread. */
+static void
+tell_kept(gfx3d_batch_t *b)
+{
+    for (unsigned int i = 0; i < b->told_count; i++) {
+        const range_t *r = &b->told[i];
+
+        if (r->lo < b->mem.size)
+            gfx3d_memory_written(&b->mem, (uint32_t) r->lo, (uint32_t) (((r->hi < b->mem.size) ? r->hi : b->mem.size) - r->lo));
+    }
+    b->told_count = 0;
 }
 
 void
@@ -251,9 +289,7 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
             thread_wait_event(b->worker[i].done, -1);
             thread_reset_event(b->worker[i].done);
         }
-        /* on the caller's thread, the rows the workers wrote */
-        tell_range(&b->mem, &b->color_written);
-        tell_range(&b->mem, &b->depth_written);
+        tell_kept(b);
     }
     b->draw_count  = 0;
     b->state_count = 0;
@@ -371,6 +407,11 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
     if (st->depth_write)
         widen(&b->depth_written, &depth);
     widen(&b->sampled, &sampled);
+    if (b->mem.written) {
+        keep_told(b, &color);
+        if (st->depth_write || (st->stencil_test && st->stencil_write_mask))
+            keep_told(b, &depth);
+    }
 
     d        = &b->draws[b->draw_count++];
     *d       = *draw;
@@ -440,8 +481,10 @@ gfx3d_batch_create(const gfx3d_memory_t *mem, int threads)
     b = (gfx3d_batch_t *) calloc(1, sizeof(gfx3d_batch_t));
     if (!b)
         return NULL;
-    b->mem     = *mem;
-    b->workers = (threads > BATCH_MAX_WORKERS) ? BATCH_MAX_WORKERS : (unsigned int) threads;
+    b->mem           = *mem;
+    b->quiet         = *mem;
+    b->quiet.written = NULL;
+    b->workers       = (threads > BATCH_MAX_WORKERS) ? BATCH_MAX_WORKERS : (unsigned int) threads;
     b->draws   = (batch_draw_t *) malloc(BATCH_MAX_DRAWS * sizeof(batch_draw_t));
     if (!b->draws) {
         free(b);
