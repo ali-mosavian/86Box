@@ -705,14 +705,15 @@ allocate(gpu_t *v, surface_t *s, const rect_t *r, int width, int height)
     return 1;
 }
 
-/* The bytes of each pixel the copy wrote, of those its write masks let through. */
+/* The bytes of each pixel the copy wrote, of those its write masks let through, the bits its format packs as 0
+   stored 0, as software stores them. */
 static void
 store_color_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t count, void *priv)
 {
     const image_t *im        = (const image_t *) priv;
     const uint8_t *color     = im->pixels + image_index(im, x, y);
     const uint8_t *written   = im->written + image_index(im, x, y);
-    const uint32_t keep_mask = gfx3d_pack_color(s->format, 0xffffffff) & s->write_mask;
+    const uint32_t keep_mask = ((s->bytes >= 4) ? 0xffffffff : ((1u << (8 * s->bytes)) - 1)) & s->write_mask;
 
     (void) v;
     for (size_t i = 0; (i + s->bytes) <= count; i += s->bytes, color += 4, written += 4) {
