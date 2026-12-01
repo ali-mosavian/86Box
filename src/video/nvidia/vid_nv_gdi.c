@@ -9,36 +9,36 @@
 #include "vid_nv.h"
 
 static void
-nv4_graph_object_clip(nv_graph_t *graph, uint32_t data)
+nv4_graph_object_clip(nv_gdi_state_t *gdi, uint32_t data)
 {
     for (unsigned axis = 0; axis < 2; axis++) {
         const int16_t point = data >> (axis * 16);
-        graph->object_clip_min[axis] = graph->object_clip_max[axis] & 0xffff;
-        graph->object_clip_max[axis] = (uint32_t) point & 0x3ffff;
+        gdi->clip_min[axis] = gdi->clip_max[axis] & 0xffff;
+        gdi->clip_max[axis] = (uint32_t) point & 0x3ffff;
     }
 }
 
 /* The clip rectangle the GDI object sets itself. */
 static nv_2d_rect_t
-nv4_graph_object_clip_rect(const nv_graph_t *graph)
+nv4_graph_object_clip_rect(const nv_gdi_state_t *gdi)
 {
     return (nv_2d_rect_t) {
-        .left   = (int16_t) graph->object_clip_min[0],
-        .top    = (int16_t) graph->object_clip_min[1],
-        .right  = (int32_t) (graph->object_clip_max[0] << 14) >> 14,
-        .bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14,
+        .left   = (int16_t) gdi->clip_min[0],
+        .top    = (int16_t) gdi->clip_min[1],
+        .right  = (int32_t) (gdi->clip_max[0] << 14) >> 14,
+        .bottom = (int32_t) (gdi->clip_max[1] << 14) >> 14,
     };
 }
 
 static int
 nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_gdi_state_t *gdi = &d->graph.gdi;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned bit_order = context_b & 3;
     const unsigned format = (context_b >> 8) & 0x3f;
-    const unsigned surface_format = graph->surface_format & 0xf;
+    const unsigned surface_format = nv_surface_formats(d) & 0xf;
     const unsigned operation = (context_a >> 15) & 7;
     const int formats = d->chip->graph_2d_formats;
     const int rgb32 = formats && format == 0xe && (surface_format == 7 || surface_format == 0xc);
@@ -47,42 +47,42 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (!y8 && !rgb32 && !convert && !(format == 0xc && surface_format == 5)) ||
         (bit_order != 1 && bit_order != 2) ||
-        (graph->context_valid & 0x101) != 0x101 ||
+        (nv_pgraph_valid(d) & 0x101) != 0x101 ||
         (operation != 0 && operation != 1 && operation != 3))
         return 0;
 
-    const unsigned width = graph->mono_size & 0xffff;
-    const unsigned height = graph->mono_size >> 16;
+    const unsigned width = gdi->size & 0xffff;
+    const unsigned height = gdi->size >> 16;
     nv_2d_combine_t combine;
     nv_2d_mono_t mono = {
-        .colors     = { graph->mono_background, graph->mono_color },
+        .colors     = { gdi->background, gdi->color },
         .opaque     = opaque,
         .msb_first  = bit_order == 1,
         .width      = width,
         .height     = height,
         .stride     = opaque ? (width + 7) & ~7u : width,
-        .out_width  = opaque ? graph->mono_out_size & 0xffff : width,
-        .out_height = opaque ? graph->mono_out_size >> 16 : height,
-        .x          = (int16_t) graph->mono_position,
-        .y          = (int16_t) (graph->mono_position >> 16),
-        .clip       = nv4_graph_object_clip_rect(graph),
+        .out_width  = opaque ? gdi->out_size & 0xffff : width,
+        .out_height = opaque ? gdi->out_size >> 16 : height,
+        .x          = (int16_t) gdi->position,
+        .y          = (int16_t) (gdi->position >> 16),
+        .clip       = nv4_graph_object_clip_rect(gdi),
     };
     nv_ctx_combine(d, context_a, &combine);
-    nv_surface_2d(d, 0, y8 ? 1 : rgb32 ? 4 : 2, &mono.surface);
+    nv_surface_linear(d, 0, y8 ? 1 : rgb32 ? 4 : 2, &mono.surface);
     mono.rop = combine.rop;
     mono.pattern = combine.pattern;
     for (unsigned i = 0; i < 2 && convert; i++)
         mono.colors[i] = nv_2d_rgb888_to_rgb565(mono.colors[i]);
-    nv_2d_mono(d, &mono, data, &graph->mono_bit);
+    nv_2d_mono(d, &mono, data, &gdi->bit);
     return 1;
 }
 
 static int
 nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_gdi_state_t *gdi = &d->graph.gdi;
     if (method == 0x3fc || method == 0x5fc) {
-        graph->solid_color = data;
+        nv_shape_set_color(d, data);
         return 1;
     }
     switch (method) {
@@ -94,27 +94,27 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         case 0xbe8:
         case 0xff4:
         case 0xff8:
-            nv4_graph_object_clip(graph, data);
+            nv4_graph_object_clip(gdi, data);
             return 1;
         case 0xbec:
-            graph->mono_background = data;
+            gdi->background = data;
             return 1;
         case 0x7f4:
         case 0xbf0:
         case 0xffc:
-            graph->mono_color = data;
+            gdi->color = data;
             return 1;
         case 0x7f8:
         case 0xbf4:
-            graph->mono_size = data;
-            graph->mono_bit = 0;
+            gdi->size = data;
+            gdi->bit = 0;
             return 1;
         case 0xbf8:
-            graph->mono_out_size = data;
+            gdi->out_size = data;
             return 1;
         case 0x7fc:
         case 0xbfc:
-            graph->mono_position = data;
+            gdi->position = data;
             return 1;
         default:
             break;
@@ -125,24 +125,25 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         return nv4_graph_gdi_mono(d, subchannel, data, 1);
     if (method >= 0x400 && method < 0x500) {
         if (method & 4) {
-            const int x = (int16_t) (graph->rectangle_position >> 16);
-            const int y = (int16_t) graph->rectangle_position;
+            const int x = (int16_t) (nv_shape_point(d) >> 16);
+            const int y = (int16_t) nv_shape_point(d);
             nv_2d_fill_t fill;
             nv_shape_fill(d, cls, subchannel, &fill);
             return nv_2d_fill(d, &fill, (nv_2d_rect_t) { x, y, x + (int) (data >> 16), y + (int) (data & 0xffff) });
         }
-        graph->rectangle_position = data;
+        nv_shape_set_point(d, data);
         return 1;
     }
     if (method >= 0x600 && method < 0x700) {
         if (!(method & 4)) {
-            graph->rectangle_position = data;
+            nv_shape_set_point(d, data);
             return 1;
         }
-        const nv_2d_rect_t clip = nv4_graph_object_clip_rect(graph);
+        const uint32_t point = nv_shape_point(d);
+        const nv_2d_rect_t clip = nv4_graph_object_clip_rect(gdi);
         const nv_2d_rect_t rect = {
-            MAX((int16_t) graph->rectangle_position, clip.left),
-            MAX((int16_t) (graph->rectangle_position >> 16), clip.top),
+            MAX((int16_t) point, clip.left),
+            MAX((int16_t) (point >> 16), clip.top),
             MIN((int16_t) data, clip.right),
             MIN((int16_t) (data >> 16), clip.bottom),
         };
@@ -151,6 +152,33 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         return nv_2d_fill(d, &fill, rect);
     }
     return 0;
+}
+
+/* The clip the GDI object sets, at 560h-56Ch. */
+uint32_t
+nv_gdi_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    const nv_gdi_state_t *gdi = &d->graph.gdi;
+    switch (addr) {
+        case 0x560: return gdi->clip_min[0];
+        case 0x564: return gdi->clip_min[1];
+        case 0x568: return gdi->clip_max[0];
+        case 0x56c: return gdi->clip_max[1];
+        default: return 0;
+    }
+}
+
+void
+nv_gdi_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_gdi_state_t *gdi = &d->graph.gdi;
+    switch (addr) {
+        case 0x560: gdi->clip_min[0] = value & 0xffff; return;
+        case 0x564: gdi->clip_min[1] = value & 0xffff; return;
+        case 0x568: gdi->clip_max[0] = value & 0x3ffff; return;
+        case 0x56c: gdi->clip_max[1] = value & 0x3ffff; return;
+        default: return;
+    }
 }
 
 const nv_class_t nv4_gdi_class = {

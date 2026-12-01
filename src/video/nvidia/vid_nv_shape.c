@@ -13,11 +13,11 @@
 void
 nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill)
 {
-    const nv_graph_t *graph = &d->graph;
+    const nv_shape_state_t *shape = &d->graph.shape;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
-    const unsigned destination_format = graph->surface_format & 0xf;
+    const unsigned destination_format = nv_surface_formats(d) & 0xf;
     const int formats = d->chip->graph_2d_formats;
     const int raw_y8 = destination_format == 1 && source_format == 0xe && (cls->solid & NV_SOLID_Y8);
     const int raw_y16 = destination_format == 6 && (cls->solid & NV_SOLID_Y16);
@@ -26,17 +26,52 @@ nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t 
     const int xrgb_to_565 = destination_format == 5 && source_format == 0xe && (cls->solid & NV_SOLID_RGB565);
     nv_2d_combine_t combine;
     nv_ctx_combine(d, context_a, &combine);
-    nv_surface_2d(d, 0, raw_y8 ? 1 : raw_y32 || xrgb_fill ? 4 : 2, &fill->surface);
-    fill->color = xrgb_to_565 ? nv_2d_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
+    nv_surface_linear(d, 0, raw_y8 ? 1 : raw_y32 || xrgb_fill ? 4 : 2, &fill->surface);
+    fill->color = xrgb_to_565 ? nv_2d_rgb888_to_rgb565(shape->color) : shape->color;
     fill->rop = combine.rop;
     fill->pattern = combine.pattern;
     fill->past_pitch = raw_y32 && (cls->solid & NV_SOLID_Y32_PITCH);
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) || !fill->surface.pitch ||
-        (graph->context_valid & 0x101) != 0x101 || (operation != 0 && operation != 1 && operation != 3) ||
+        (nv_pgraph_valid(d) & 0x101) != 0x101 || (operation != 0 && operation != 1 && operation != 3) ||
         (xrgb_fill && !d->chip->graph_2d_rop3 && fill->rop != 0 && fill->rop != 0xcc))
         fill->surface.bytes = 0;
+}
+
+/* The GDI class sets the solid color and the rectangle point it shares. */
+void
+nv_shape_set_color(nv_t *d, uint32_t color)
+{
+    d->graph.shape.color = color;
+}
+
+void
+nv_shape_set_point(nv_t *d, uint32_t point)
+{
+    d->graph.shape.point = point;
+}
+
+uint32_t
+nv_shape_point(const nv_t *d)
+{
+    return d->graph.shape.point;
+}
+
+/* SOLID_COLOR at 50Ch. */
+uint32_t
+nv_shape_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    return d->chip->graph_color_registers ? d->graph.shape.color : 0;
+}
+
+void
+nv_shape_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (d->chip->graph_color_registers) {
+        d->graph.shape.color = value;
+        nv_pgraph_set_vertex_valid(d, 0, 1u << 16);
+    }
 }
 
 /* Narrows `bounds` to the clip object's rectangle, if the object uses it. */
@@ -68,73 +103,73 @@ nv10_graph_draw_line(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_
 static int
 nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_shape_state_t *shape = &d->graph.shape;
     if (method == 0x304) {
-        graph->solid_color = data;
+        shape->color = data;
         return 1;
     }
     if (method >= 0x480 && method < 0x500) {
         const unsigned coordinate = (method >> 2) & 3;
         if (coordinate == 3)
-            return nv10_graph_draw_line(d, cls, subchannel, graph->line32[0], graph->line32[1], graph->line32[2], (int32_t) data);
-        graph->line32[coordinate] = data;
+            return nv10_graph_draw_line(d, cls, subchannel, shape->line[0], shape->line[1], shape->line[2], (int32_t) data);
+        shape->line[coordinate] = data;
         return 1;
     }
     if (method < 0x400 || method >= 0x480)
         return 0;
     if (!(method & 4)) {
-        graph->rectangle_position = data;
+        shape->point = data;
         return 1;
     }
-    return nv10_graph_draw_line(d, cls, subchannel, (int16_t) graph->rectangle_position,
-                               (int16_t) (graph->rectangle_position >> 16), (int16_t) data, (int16_t) (data >> 16));
+    return nv10_graph_draw_line(d, cls, subchannel, (int16_t) shape->point,
+                               (int16_t) (shape->point >> 16), (int16_t) data, (int16_t) (data >> 16));
 }
 
 static int
 nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_shape_state_t *shape = &d->graph.shape;
     if (method == 0x304) {
-        graph->solid_color = data;
+        shape->color = data;
         return 1;
     }
     const int mesh = method >= 0x400 && method < 0x480;
     if (!mesh && (method < 0x310 || method > 0x318))
         return 0;
-    const unsigned vertex = mesh ? graph->solid_next_vertex : (method - 0x310) >> 2;
+    const unsigned vertex = mesh ? shape->next_vertex : (method - 0x310) >> 2;
     if (method == 0x310)
-        graph->solid_vertices = 0;
-    graph->solid_x[vertex] = (int16_t) data;
-    graph->solid_y[vertex] = (int16_t) (data >> 16);
-    graph->solid_next_vertex = (vertex + 1) % 3;
-    graph->solid_vertices |= 1u << vertex;
+        shape->vertices = 0;
+    shape->x[vertex] = (int16_t) data;
+    shape->y[vertex] = (int16_t) (data >> 16);
+    shape->next_vertex = (vertex + 1) % 3;
+    shape->vertices |= 1u << vertex;
     // A mesh vertex replaces the oldest vertex and reuses the other two.
-    if (mesh ? graph->solid_vertices != 7 : vertex != 2)
+    if (mesh ? shape->vertices != 7 : vertex != 2)
         return 1;
 
     nv_2d_rect_t clip = { 0, 0, 0x8000, 0x8000 };
     nv_2d_fill_t fill;
     nv4_graph_solid_clip(d, subchannel, &clip);
     nv_shape_fill(d, cls, subchannel, &fill);
-    return nv_2d_triangle(d, &fill, graph->solid_x, graph->solid_y, &clip);
+    return nv_2d_triangle(d, &fill, shape->x, shape->y, &clip);
 }
 
 static int
 nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_shape_state_t *shape = &d->graph.shape;
     if (method == 0x304) {
-        graph->solid_color = data;
+        shape->color = data;
         return 1;
     }
     if (method < 0x400 || method >= 0x480 || (method & 8))
         return 0;
     if (!(method & 4)) {
-        graph->rectangle_position = data;
+        shape->point = data;
         return 1;
     }
-    const int left = (int16_t) graph->rectangle_position;
-    const int top = (int16_t) (graph->rectangle_position >> 16);
+    const int left = (int16_t) shape->point;
+    const int top = (int16_t) (shape->point >> 16);
     nv_2d_rect_t rect = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
     nv_2d_fill_t fill;
     nv4_graph_solid_clip(d, subchannel, &rect);

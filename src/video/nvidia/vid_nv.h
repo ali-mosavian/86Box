@@ -27,6 +27,9 @@ struct nv_class_t;
 typedef int (*nv_class_method_fn)(struct nv_t *d, const struct nv_class_t *cls, unsigned channel,
                                   unsigned subchannel, unsigned method, uint32_t data);
 
+/* Logs the class state a blocked `method` shows, under NV4_TRACE. */
+typedef void (*nv_class_report_fn)(struct nv_t *d, unsigned channel, unsigned method);
+
 /* What method 300h (3E8h for indexed images) of a 2D class sets. */
 enum {
     NV_FORMAT_NONE,
@@ -48,9 +51,8 @@ enum {
 #define NV_CLASS_INDEXED        (1u << 7)  /* image of 8- or 4-bit indices into a DMA palette */
 #define NV_CLASS_NATIVE_IFC     (1u << 8)  /* NV10 image formats and operations */
 #define NV_CLASS_IFC_XRGB       (1u << 9)  /* X8R8G8B8 into 32-bit and Y32 surfaces (NV10 class 61h) */
-#define NV_CLASS_SCALED         (1u << 10) /* scaled image, whose state a blocked method reports */
-#define NV_CLASS_SWIZZLED       (1u << 11) /* its 2D surface method also binds a swizzled surface */
-#define NV_CLASS_PAIRED         (1u << 12) /* image data arrives 64 bits at a time, in pairs of methods */
+#define NV_CLASS_SWIZZLED       (1u << 10) /* its 2D surface method also binds a swizzled surface */
+#define NV_CLASS_PAIRED         (1u << 11) /* image data arrives 64 bits at a time, in pairs of methods */
 
 /* What the solid fills of a class draw into, besides R5G6B5 from R5G6B5. */
 #define NV_SOLID_Y8         (1u << 0) /* Y8 surfaces, from X8R8G8B8 */
@@ -75,6 +77,7 @@ typedef struct nv_class_t {
     uint16_t           operation_method;  /* NV10 sets the operation with it */
     uint16_t           software[3][2];    /* method ranges trapped to the driver */
     nv_class_method_fn method;
+    nv_class_report_fn report;
 } nv_class_t;
 
 /* `completes` is set when a read reaches the register's last byte. */
@@ -189,21 +192,87 @@ typedef struct {
     unsigned target;
 } nv_dma_t;
 
+/* PGRAPH keeps the state of each engine and class module in its own
+   struct, which only that module touches; the others ask it through
+   functions. */
+
+/* vid_nv_surface.c: 0 is the 2D destination, 1 the 2D source, 2 and 3 the
+   3D color and zeta, 4 the DVD surface and 5 the swizzled one. */
+typedef struct {
+    uint32_t offset[6], base[6], pitch[5], limit[6];
+    uint32_t format; /* SURFACE_FORMAT */
+    uint32_t type;   /* SURFACE_TYPE, with the flip state */
+    uint32_t swizzle[2];
+} nv_surface_state_t;
+
+/* vid_nv_ctx.c: the clip, pattern, chroma, ROP and beta objects. */
+typedef struct {
+    uint32_t        clip_min[2], clip_max[2];
+    int32_t         clip_vertex[2];
+    nv_2d_pattern_t pattern;
+    uint32_t        context_format, chroma;
+    uint8_t         rop;
+    uint32_t        beta, beta4, mono_color0;
+} nv_ctx_state_t;
+
+/* vid_nv_shape.c: the solid color and the vertices of lines and triangles,
+   which the GDI class shares. */
+typedef struct {
+    uint32_t color, point;
+    int32_t  line[3];
+    int16_t  x[3], y[3];
+    unsigned next_vertex, vertices;
+} nv_shape_state_t;
+
+/* vid_nv_gdi.c */
+typedef struct {
+    uint32_t clip_min[2], clip_max[2];
+    uint32_t color, background, position, size, out_size;
+    unsigned bit;
+} nv_gdi_state_t;
+
+/* vid_nv_image.c: the stretched image of class 66h. */
+typedef struct {
+    nv_2d_cursor_t cursor; /* the point is in 12.4 fixed point, and out_size unused */
+    uint32_t       clip_point, clip_size;
+    int32_t        dx_du, dy_dv;
+} nv_stretched_image_t;
+
+/* vid_nv_image.c: the image cursor, which the texture upload shares. */
+typedef struct {
+    nv_2d_cursor_t       cursor;
+    uint32_t             low; /* the first word of a 64-bit pair */
+    uint32_t             palette_offset, index_format;
+    nv_stretched_image_t stretched;
+} nv_image_state_t;
+
+/* vid_nv_tfc.c */
+typedef struct {
+    uint32_t clip[2], low;
+} nv_tfc_state_t;
+
+/* vid_nv_blit.c: the destination's point, then the source's. */
+typedef struct {
+    uint32_t position[2];
+} nv_blit_state_t;
+
+/* vid_nv_scaled.c */
+typedef struct {
+    uint32_t clip_point, clip_size, output_point, output_size;
+    uint32_t du_dx, dv_dy, input_size, input_format, input_offset;
+} nv_scaled_state_t;
+
+/* vid_nv_m2mf.c */
 typedef struct {
     uint32_t offset[2], pitch[2], width, rows, format;
 } nv_m2mf_t;
 
+/* vid_nv_d3d.c */
 typedef struct {
-    uint32_t clip_point, clip_size, output_point, output_size;
-    uint32_t du_dx, dv_dy, input_size, input_format, input_offset;
-} nv_scaled_image_t;
+    nv4_triangle_state_t channel[32];
+} nv_d3d_state_t;
 
-typedef struct {
-    nv_2d_cursor_t cursor; /* the point is in 12.4 fixed point, and out_size unused */
-    uint32_t clip_point, clip_size;
-    int32_t dx_du, dy_dv;
-} nv_stretched_image_t;
-
+/* vid_nv_celsius.c: one per channel. */
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
@@ -218,6 +287,12 @@ typedef struct {
     unsigned inline_words, inline_vertex_words;
     uint32_t inline_data[32];
 } nv10_celsius_t;
+
+/* vid_nv_celsius.c */
+typedef struct {
+    nv10_celsius_t channel[32];
+    uint32_t       pipe_address;
+} nv10_celsius_state_t;
 
 typedef struct {
     uint32_t base, limit, pitch;
@@ -234,39 +309,28 @@ typedef struct {
 } nv_notifier_t;
 
 typedef struct {
+    /* vid_nv_pgraph.c */
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     nv_notifier_t deferred_notifier;
     int notify_deferred;
     uint32_t fifo_stage_method, fifo_stage_data;
-    uint32_t pipe_address;
     uint32_t current[5], context[8][5];
-    uint32_t surface_offset[6], surface_base[6], surface_pitch[5], surface_limit[6];
-    uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
-    uint32_t clip_min[2], clip_max[2], vertex_valid;
-    uint32_t object_clip_min[2], object_clip_max[2];
-    nv_2d_pattern_t pattern;
-    uint32_t context_format, chroma;
-    uint32_t solid_color, rectangle_position, blit_position[2];
-    int32_t line32[3];
-    int16_t solid_x[3], solid_y[3];
-    unsigned solid_next_vertex, solid_vertices;
-    nv_2d_cursor_t image;
-    uint32_t image_low;
-    uint32_t palette_offset, index_format;
-    uint32_t tfc_clip[2], tfc_low;
-    uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
-    unsigned mono_bit;
-    nv_m2mf_t m2mf;
-    nv_scaled_image_t scaled_image;
-    nv_stretched_image_t stretched_image;
-    nv10_tile_t tile[NV10_TILE_COUNT];
-    nv4_triangle_state_t triangles[32];
-    nv10_celsius_t celsius[32];
-    uint8_t rop;
-    uint32_t beta, beta4, mono_color0;
-    int32_t clip_vertex[2];
+    uint32_t context_valid, vertex_valid;
     uint32_t saved_words[NV10_GRAPH_SAVED_WORDS];
+
+    nv10_tile_t          tile[NV10_TILE_COUNT]; /* vid_nv_pfb.c */
+    nv_surface_state_t   surface;
+    nv_ctx_state_t       ctx;
+    nv_shape_state_t     shape;
+    nv_gdi_state_t       gdi;
+    nv_image_state_t     image;
+    nv_tfc_state_t       tfc;
+    nv_blit_state_t      blit;
+    nv_scaled_state_t    scaled;
+    nv_m2mf_t            m2mf;
+    nv_d3d_state_t       d3d;
+    nv10_celsius_state_t celsius;
 } nv_graph_t;
 
 enum {
@@ -290,7 +354,7 @@ typedef struct {
     int                  defer; /* the GPU lane keeps what it draws until a reader synchronizes */
 } nv_gfx3d_t;
 
-#define NV_PGRAPH_BLOCKS 6
+#define NV_PGRAPH_BLOCKS 17
 
 typedef struct nv_t {
     svga_t svga;
@@ -548,7 +612,14 @@ void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uin
 int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
 
 /* vid_nv_pgraph.c */
+uint32_t                        *nv_pgraph_context(nv_t *d, unsigned subchannel);
 uint32_t                        *nv_pgraph_object(nv_t *d, unsigned subchannel);
+uint32_t                         nv_pgraph_valid(const nv_t *d);
+void                             nv_pgraph_set_valid(nv_t *d, uint32_t clear, uint32_t set);
+uint32_t                         nv_pgraph_vertex_valid(const nv_t *d);
+void                             nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set);
+unsigned                         nv_pgraph_channel(const nv_t *d);
+void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);
 void                             nv_pgraph_init(nv_t *d);
 int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
 int                              nv10_pgraph_run_stage(nv_t *d);
@@ -563,9 +634,13 @@ extern const nv_register_block_t nv_pgraph_registers;
 /* vid_nv_ctx.c */
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
 void                    nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip);
+void                    nv_ctx_clip_3d(const nv_t *d, int32_t clip[4]);
+void                    nv_ctx_set_clip_size(nv_t *d, uint32_t data);
 void                    nv_ctx_combine(const nv_t *d, uint32_t context_a, nv_2d_combine_t *combine);
 void                    nv_ctx_color_key(const nv_t *d, uint32_t context_a, unsigned bytes, nv_2d_key_t *key);
 void                    nv_ctx_image(const nv_t *d, uint32_t context_a, nv_2d_image_t *image);
+uint32_t                nv_ctx_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv_ctx_clip_class;
 extern const nv_class_t nv_ctx_rop_class;
 extern const nv_class_t nv_ctx_pattern_class;
@@ -574,8 +649,16 @@ extern const nv_class_t nv_ctx_beta4_class;
 
 /* vid_nv_surface.c */
 uint32_t                nv_surface_2d_bound_mask(const nv_t *d);
-void                    nv_surface_2d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface);
+uint32_t                nv_surface_formats(const nv_t *d);
+uint32_t                nv_surface_type(const nv_t *d);
+void                    nv_surface_linear(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface);
 void                    nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface);
+void                    nv_surface_set_pitch(nv_t *d, unsigned index, uint32_t pitch);
+void                    nv_surface_set_offset(nv_t *d, unsigned index, uint32_t offset);
+int                     nv_surface_flip_method(nv_t *d, unsigned base, unsigned method, uint32_t data);
+void                    nv_surface_flip_increment(nv_t *d, uint32_t value);
+uint32_t                nv_surface_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_surface_register_write(nv_t *d, uint32_t addr, uint32_t value);
 int                     nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                                         unsigned alignment_mask, uint32_t instance);
 int                     nv_surface_3d_format(nv_t *d, uint32_t data);
@@ -587,6 +670,11 @@ extern const nv_class_t nv10_surface_3d_class;
 
 /* vid_nv_shape.c */
 void                    nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill);
+void                    nv_shape_set_color(nv_t *d, uint32_t color);
+void                    nv_shape_set_point(nv_t *d, uint32_t point);
+uint32_t                nv_shape_point(const nv_t *d);
+uint32_t                nv_shape_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_shape_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv4_line_class;
 extern const nv_class_t nv10_line_class;
 extern const nv_class_t nv4_triangle_class;
@@ -595,10 +683,13 @@ extern const nv_class_t nv4_rect_class;
 extern const nv_class_t nv10_rect_class;
 
 /* vid_nv_gdi.c */
+uint32_t                nv_gdi_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_gdi_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv4_gdi_class;
 extern const nv_class_t nv10_gdi_class;
 
 /* vid_nv_image.c */
+nv_2d_cursor_t         *nv_image_cursor(nv_t *d);
 extern const nv_class_t nv_iifc_class;
 extern const nv_class_t nv4_iifc64_class;
 extern const nv_class_t nv10_iifc64_class;

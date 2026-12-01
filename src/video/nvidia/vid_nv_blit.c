@@ -9,16 +9,16 @@
 static int
 nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    uint32_t *position = d->graph.blit.position;
     if (method == 0x300 || method == 0x304) {
-        graph->blit_position[method == 0x300 ? 1 : 0] = data;
+        position[method == 0x300 ? 1 : 0] = data;
         return 1;
     }
     if (method != 0x308)
         return 0;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned formats = graph->surface_format & 0xff;
+    const unsigned formats = nv_surface_formats(d) & 0xff;
     const int wide = d->chip->graph_2d_formats;
     const unsigned bytes_per_pixel = wide && formats == 0x11 ? 1 :
                                      wide && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
@@ -32,11 +32,11 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         (operation != 0 && operation != 1 && operation != 3) ||
         (!d->chip->graph_2d_rop3 && (rop >> 4) != (rop & 0xf)) ||
         (formats != 0x55 && bytes_per_pixel == 2 && !(formats == 0x66 && rop == 0xcc && !keyed)) ||
-        (graph->context_valid & 0x303) != 0x303)
+        (nv_pgraph_valid(d) & 0x303) != 0x303)
         return 0;
 
-    nv_surface_2d(d, 0, bytes_per_pixel, &blit.destination);
-    nv_surface_2d(d, 1, bytes_per_pixel, &blit.source);
+    nv_surface_linear(d, 0, bytes_per_pixel, &blit.destination);
+    nv_surface_linear(d, 1, bytes_per_pixel, &blit.source);
     nv_2d_rect_t clip;
     nv_ctx_clip(d, &clip);
     const nv_2d_surface_t *surfaces[2] = { &blit.destination, &blit.source };
@@ -47,7 +47,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         int first = 0;
         int end = (uint16_t) (data >> (axis * 16));
         for (unsigned surface = 0; surface < 2; surface++) {
-            const int coord = (int16_t) (graph->blit_position[surface] >> (axis * 16));
+            const int coord = (int16_t) (position[surface] >> (axis * 16));
             coords[surface][axis] = coord;
             if (coord < -first)
                 first = -coord;

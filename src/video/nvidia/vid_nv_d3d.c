@@ -29,19 +29,17 @@ nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t i
 static int
 nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
 {
-    const nv_graph_t *graph = &d->graph;
-    const nv4_triangle_state_t *state = &graph->triangles[channel];
+    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (!(nv_pgraph_object(d, subchannel)[0] & 0x02000000))
         return 0;
 
-    const unsigned format = (graph->surface_format >> 8) & 15;
+    const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
     const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
     nv4_triangle_target_t target;
     nv_triangle_bounds_t bounds;
-    const int32_t clip[4] = {
-        (int16_t) graph->clip_min[0], (int16_t) graph->clip_min[1], graph->clip_max[0], graph->clip_max[1],
-    };
+    int32_t clip[4];
+    nv_ctx_clip_3d(d, clip);
     const int ready = nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target, &bounds);
     if (ready <= 0)
         return ready == 0;
@@ -66,7 +64,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
 static int
 nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (method == 0x184 || method == 0x188 || method == 0x18c)
         return nv_d3d_texture_context(d, subchannel, method, data) ? 1 : -1;
     switch (method) {
@@ -96,7 +94,7 @@ nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 static int
 nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
     if (method == 0x184 || method == 0x188 || method == 0x18c)
         return nv_d3d_texture_context(d, subchannel, method, data) ? 1 : -1;
     switch (method) {

@@ -16,6 +16,14 @@ nv4_graph_subchannel(const nv_graph_t *graph)
     return (graph->ctx_user >> 13) & 7;
 }
 
+/* The context cache entry of `subchannel`. */
+uint32_t *
+nv_pgraph_context(nv_t *d, unsigned subchannel)
+{
+    return d->graph.context[subchannel];
+}
+
+/* The context words of the object bound to `subchannel`. */
 uint32_t *
 nv_pgraph_object(nv_t *d, unsigned subchannel)
 {
@@ -41,43 +49,6 @@ nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
         graph->intr |= NV4_PGRAPH_NOTIFY;
     }
     graph->notify &= ~NV4_NOTIFY_ARMED;
-}
-
-static void
-nv15_graph_flip_bump(nv_graph_t *graph, unsigned base, unsigned shift)
-{
-    const unsigned modulo = (graph->surface_type >> (base + 8)) & 7;
-    const unsigned next = ((graph->surface_type >> shift) & 7) + 1;
-    const unsigned index = next == modulo ? 0 : (next & 7);
-    graph->surface_type = (graph->surface_type & ~(7u << shift)) | (index << shift);
-}
-
-static int
-nv15_graph_flip_method(nv_graph_t *graph, unsigned base, unsigned method, uint32_t data)
-{
-    unsigned shift;
-    switch (method) {
-        case 0x120: shift = base + 4; break;
-        case 0x124: shift = base; break;
-        case 0x128: shift = base + 8; break;
-        case 0x12c:
-            nv15_graph_flip_bump(graph, base, base);
-            return 1;
-        case 0x130:
-            // PFIFO retries the method after the driver advances the display index.
-            return !data && ((graph->surface_type >> base) & 7) != ((graph->surface_type >> (base + 4)) & 7);
-        case 0x134:
-            // FLIP_HEAD_INCR_READ selects the NV15's single display head.
-            if (data)
-                return 0;
-            nv15_graph_flip_bump(graph, base, base + 4);
-            return 1;
-        default: return 0;
-    }
-    if (data > 7)
-        return 0;
-    graph->surface_type = (graph->surface_type & ~(7u << shift)) | (data << shift);
-    return 1;
 }
 
 /* PGRAPH forwards these methods to the driver's interrupt handler. */
@@ -154,7 +125,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         // Nop has no work. It still completes an armed notifier.
     } else if ((cls->flip_base && method >= 0x120 && method <= 0x130) ||
                ((cls->rules & NV_CLASS_FLIP_HEAD) && method == 0x134)) {
-        if (!nv15_graph_flip_method(graph, cls->flip_base, method, data))
+        if (!nv_surface_flip_method(d, cls->flip_base, method, data))
             return 0;
     } else if (method == 0x180 && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
         if (!nv_bind_dma(d, subchannel, NV_BIND_NOTIFIER, 3, data))
@@ -189,21 +160,10 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
                   "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
                   class_id, channel, subchannel, method, data, nv_pgraph_object(d, subchannel)[0],
-                  nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], graph->surface_format,
-                  graph->context_valid, graph->surface_type);
-            if ((cls->rules & NV_CLASS_SCALED) && method == 0x40c) {
-                const nv_scaled_image_t *image = &graph->scaled_image;
-                pclog("NV4 scaled image clip=%08x/%08x output=%08x/%08x step=%08x/%08x input=%08x/%08x/%08x\n",
-                      image->clip_point, image->clip_size, image->output_point, image->output_size,
-                      image->du_dx, image->dv_dy, image->input_size, image->input_format, image->input_offset);
-            }
-            if (celsius && method >= 0x1800) {
-                const nv10_celsius_t *state = &graph->celsius[channel];
-                const uint32_t *fmt = state->vertex_format;
-                pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
-                      state->primitive, state->inline_words, state->inline_vertex_words,
-                      fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
-            }
+                  nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], nv_surface_formats(d),
+                  graph->context_valid, nv_surface_type(d));
+            if (cls->report)
+                cls->report(d, channel, method);
             d->trace_method_blocked = 1;
         }
         return 0;
@@ -294,7 +254,7 @@ nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_register_read_fn 
 static const nv_class_t nv4_graph_no_class = { 0 };
 
 /* Maps class IDs to the chip's classes and lists the PGRAPH register
-   blocks other modules own. */
+   blocks other modules own: their ranges do not overlap. */
 void
 nv_pgraph_init(nv_t *d)
 {
@@ -304,6 +264,18 @@ nv_pgraph_init(nv_t *d)
         d->classes[(*cls)->id] = *cls;
 
     const uint16_t dma_pitch = d->chip->graph_dma_pitch;
+    const uint16_t status = d->chip->graph_status;
+    nv4_graph_add_block(d, 0x434, 0x434, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x4b4, 0x4b4, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x50c, 0x50c, nv_shape_register_read, nv_shape_register_write);
+    nv4_graph_add_block(d, 0x53c, 0x548, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x560, 0x56c, nv_gdi_register_read, nv_gdi_register_write);
+    nv4_graph_add_block(d, 0x600, 0x60c, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x640, 0x6a0, nv_surface_register_read, nv_surface_register_write);
+    nv4_graph_add_block(d, 0x724, 0x724, nv_surface_register_read, nv_surface_register_write);
+    nv4_graph_add_block(d, status, status, nv_surface_register_read, nv_surface_register_write);
+    nv4_graph_add_block(d, 0x800, 0x830, nv_ctx_register_read, nv_ctx_register_write);
+    nv4_graph_add_block(d, 0x900, 0x9ff, nv_ctx_register_read, nv_ctx_register_write);
     nv4_graph_add_block(d, dma_pitch, dma_pitch, nv_m2mf_register_read, nv_m2mf_register_write);
     nv4_graph_add_block(d, 0x1000, 0x100f, nv_m2mf_register_read, nv_m2mf_register_write);
     if (d->chip->tiling)
@@ -402,7 +374,6 @@ static uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_graph_t *graph = &d->graph;
-    const int color = d->chip->graph_color_registers;
     const int stage = d->chip->graph_fifo_stage;
     const nv_register_block_t *block = nv4_graph_block(d, addr);
     if (block)
@@ -411,18 +382,6 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
         return *context;
-    if (addr >= 0x640 && addr < 0x658)
-        return graph->surface_offset[(addr - 0x640) >> 2];
-    if (addr >= 0x658 && addr < 0x670)
-        return graph->surface_base[(addr - 0x658) >> 2];
-    if (addr >= 0x670 && addr < 0x684)
-        return graph->surface_pitch[(addr - 0x670) >> 2];
-    if (addr >= 0x684 && addr < 0x69c)
-        return graph->surface_limit[(addr - 0x684) >> 2];
-    if (addr >= 0x900 && addr < 0xa00)
-        return graph->pattern.colors[(addr - 0x900) >> 2];
-    if (addr == d->chip->graph_status)
-        return graph->surface_type;
     if (addr == d->chip->graph_status + 4)
         return graph->context_valid;
     if (addr == d->chip->graph_status + 8)
@@ -432,38 +391,13 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case 0x104: return graph->status;
         case 0x108: return graph->source;
         case 0x140: return graph->intr_enable;
-        case 0x434: return graph->clip_vertex[0];
-        case 0x4b4: return graph->clip_vertex[1];
         case 0x508: return graph->vertex_valid;
-        case 0x50c: return color ? graph->solid_color : 0;
-        case 0x53c: return graph->clip_min[0];
-        case 0x540: return graph->clip_min[1];
-        case 0x544: return graph->clip_max[0];
-        case 0x548: return graph->clip_max[1];
-        case 0x560: return graph->object_clip_min[0];
-        case 0x564: return graph->object_clip_min[1];
-        case 0x568: return graph->object_clip_max[0];
-        case 0x56c: return graph->object_clip_max[1];
-        case 0x600: return color ? graph->mono_color0 : 0;
-        case 0x604: return graph->rop;
-        case 0x608: return color ? graph->beta : 0;
-        case 0x60c: return graph->beta4;
-        case 0x69c: return graph->surface_swizzle[0];
-        case 0x6a0: return graph->surface_swizzle[1];
         case 0x700: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
         case 0x720: return graph->access;
-        case 0x724: return graph->surface_format;
         case 0x764: return stage ? graph->fifo_stage_method : 0;
         case 0x768: return stage ? graph->fifo_stage_data : 0;
-        case 0x800: return graph->pattern.color[0];
-        case 0x804: return graph->pattern.color[1];
-        case 0x808: return graph->pattern.bitmap[0];
-        case 0x80c: return graph->pattern.bitmap[1];
-        case 0x810: return graph->pattern.config;
-        case 0x814: return graph->chroma;
-        case 0x830: return graph->context_format;
         default: return 0;
     }
 }
@@ -486,32 +420,6 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_pfifo_service(d);
         return;
     }
-    if (addr >= 0x640 && addr < 0x658) {
-        graph->surface_offset[(addr - 0x640) >> 2] = value & d->chip->surface_offset_mask;
-        graph->vertex_valid |= 8;
-        return;
-    }
-    if (addr >= 0x658 && addr < 0x670) {
-        graph->surface_base[(addr - 0x658) >> 2] = value & d->chip->surface_offset_mask;
-        return;
-    }
-    if (addr >= 0x670 && addr < 0x684) {
-        graph->surface_pitch[(addr - 0x670) >> 2] = value & chip->graph_surface_pitch_mask;
-        graph->vertex_valid |= 4;
-        return;
-    }
-    if (addr >= 0x684 && addr < 0x69c) {
-        graph->surface_limit[(addr - 0x684) >> 2] = (value & (d->chip->surface_offset_mask | 0x80000000u)) | 0xf;
-        return;
-    }
-    if (addr >= 0x900 && addr < 0xa00) {
-        graph->pattern.colors[(addr - 0x900) >> 2] = value & 0xffffff;
-        return;
-    }
-    if (addr == chip->graph_status) {
-        graph->surface_type = value & chip->graph_surface_type_mask;
-        return;
-    }
     if (addr == chip->graph_status + 4) {
         graph->context_valid = value & 0x0f731f3f;
         return;
@@ -530,48 +438,13 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             }
             break;
         case 0x140: graph->intr_enable = value & chip->graph_intr_mask; break;
-        case 0x434: graph->clip_vertex[0] = value; return;
-        case 0x4b4: graph->clip_vertex[1] = value; return;
         case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
-        case 0x50c:
-            if (chip->graph_color_registers) {
-                graph->solid_color = value;
-                graph->vertex_valid |= 1u << 16;
-            }
-            return;
-        case 0x53c: graph->clip_min[0] = value & 0xffff; return;
-        case 0x540: graph->clip_min[1] = value & 0xffff; return;
-        case 0x544: graph->clip_max[0] = value & 0x3ffff; return;
-        case 0x548: graph->clip_max[1] = value & 0x3ffff; return;
-        case 0x560: graph->object_clip_min[0] = value & 0xffff; return;
-        case 0x564: graph->object_clip_min[1] = value & 0xffff; return;
-        case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
-        case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
-        case 0x600:
-            if (chip->graph_color_registers) {
-                graph->mono_color0 = value;
-                graph->vertex_valid |= 1u << 17;
-            }
-            return;
-        case 0x604: graph->rop = value; return;
-        case 0x608:
-            // BETA_AND keeps the beta factor in bits 30:23; a negative factor stores 0.
-            if (chip->graph_color_registers)
-                graph->beta = (value & 0x80000000u) ? 0 : value & 0x7f800000u;
-            return;
-        case 0x60c: graph->beta4 = value; return;
-        case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
-        case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;
         case 0x71c:
             if (!chip->graph_flip || !(value & 3))
                 return;
-            if (value & 1)
-                nv15_graph_flip_bump(graph, 8, 12);
-            if (value & 2)
-                nv15_graph_flip_bump(graph, 20, 24);
+            nv_surface_flip_increment(d, value);
             break;
         case 0x720: graph->access = value & 1; break;
-        case 0x724: graph->surface_format = value & 0xffffff; return;
         case 0x764:
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_method = value & 0x3ff71ffc;
@@ -580,16 +453,49 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_data = value;
             return;
-        case 0x800: graph->pattern.color[0] = value; return;
-        case 0x804: graph->pattern.color[1] = value; return;
-        case 0x808: graph->pattern.bitmap[0] = value; return;
-        case 0x80c: graph->pattern.bitmap[1] = value; return;
-        case 0x810: graph->pattern.config = value & 0x13; return;
-        case 0x814: graph->chroma = value; return;
-        case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         default: return;
     }
     nv_pfifo_service(d);
+}
+
+/* CTX_VALID: which surfaces and context objects are set. */
+uint32_t
+nv_pgraph_valid(const nv_t *d)
+{
+    return d->graph.context_valid;
+}
+
+void
+nv_pgraph_set_valid(nv_t *d, uint32_t clear, uint32_t set)
+{
+    d->graph.context_valid = (d->graph.context_valid & ~clear) | set;
+}
+
+/* VALID1: which clip, surface and color registers are set. */
+uint32_t
+nv_pgraph_vertex_valid(const nv_t *d)
+{
+    return d->graph.vertex_valid;
+}
+
+void
+nv_pgraph_set_vertex_valid(nv_t *d, uint32_t clear, uint32_t set)
+{
+    d->graph.vertex_valid = (d->graph.vertex_valid & ~clear) | set;
+}
+
+/* The channel whose context PGRAPH holds. */
+unsigned
+nv_pgraph_channel(const nv_t *d)
+{
+    return (d->graph.ctx_user >> 24) & d->channel_mask;
+}
+
+/* Raises PGRAPH interrupts `intr`. */
+void
+nv_pgraph_interrupt(nv_t *d, uint32_t intr)
+{
+    d->graph.intr |= intr;
 }
 
 void

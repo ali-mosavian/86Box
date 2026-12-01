@@ -8,16 +8,23 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
+/* The image cursor, which the texture upload class 7Bh moves too. */
+nv_2d_cursor_t *
+nv_image_cursor(nv_t *d)
+{
+    return &d->graph.image.cursor;
+}
+
 /* Resolves the 8- or 4-bit palette indices of `data` into A8R8G8B8 colors. */
 static int
 nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t data, uint32_t *colors)
 {
-    const nv_graph_t *graph = &d->graph;
+    const nv_image_state_t *state = &d->graph.image;
     nv_dma_t dma;
     if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
 
-    const unsigned bits = graph->index_format ? 4 : 8;
+    const unsigned bits = state->index_format ? 4 : 8;
     const unsigned pixels = 32 / bits;
     const unsigned index_mask = (1u << bits) - 1;
     const unsigned entry_bytes = format == 0xa ? 2 : 4;
@@ -25,7 +32,7 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
         // I4 consumes the high nibble of each little-endian byte first.
         const unsigned shift = bits == 4 ? (i * 4) ^ 4 : i * 8;
         const unsigned index = (data >> shift) & index_mask;
-        const uint64_t offset = (uint64_t) graph->palette_offset + index * entry_bytes;
+        const uint64_t offset = (uint64_t) state->palette_offset + index * entry_bytes;
         uint8_t entry[4];
         if (!nv_dma_read(d, &dma, offset, entry, entry_bytes))
             return 0;
@@ -41,27 +48,27 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
 static int
 nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
+    nv_image_state_t *state = &d->graph.image;
     const int indexed = cls->rules & NV_CLASS_INDEXED;
     const unsigned geometry = indexed ? 0x3f4 : 0x304;
     if (indexed && method == 0x3ec && data <= 1) {
-        graph->index_format = data;
+        state->index_format = data;
         return 1;
     }
     if (indexed && method == 0x3f0) {
-        graph->palette_offset = data;
+        state->palette_offset = data;
         return 1;
     }
     switch (method - geometry) {
         case 0:
-            graph->image.point = data;
+            state->cursor.point = data;
             return 1;
         case 4:
-            graph->image.out_size = data;
+            state->cursor.out_size = data;
             return 1;
         case 8:
-            graph->image.in_size = data;
-            graph->image.column = graph->image.row = 0;
+            state->cursor.in_size = data;
+            state->cursor.column = state->cursor.row = 0;
             return 1;
         default:
             if (method < 0x400)
@@ -71,8 +78,10 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
-    const unsigned surface_format = graph->surface_format & 0xf;
+    nv_2d_combine_t combine;
+    nv_ctx_combine(d, context_a, &combine);
+    const unsigned rop = combine.rop;
+    const unsigned surface_format = nv_surface_formats(d) & 0xf;
     const int raw_y32 = surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4;
     const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
                               ((cls->rules & NV_CLASS_IFC_XRGB) && ((format == 0xe && surface_format == 7) || raw_y32));
@@ -84,7 +93,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
                               (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
     if (!(context_a & nv_surface_2d_bound_mask(d)) || (context_a & 0x4000) ||
         (!legacy && !(native && (native_format || raw_y8) && operation <= 5 && operation != 2)) ||
-        (graph->context_valid & 0x101) != 0x101)
+        (nv_pgraph_valid(d) & 0x101) != 0x101)
         return 0;
 
     nv_2d_image_t image;
@@ -95,15 +104,15 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         if (!pixels)
             return 0;
         nv_ctx_image(d, context_a, &image);
-        nv_2d_upload(d, &image, &graph->image, colors, pixels);
+        nv_2d_upload(d, &image, &state->cursor, colors, pixels);
         return 1;
     }
     const int paired = cls->rules & NV_CLASS_PAIRED;
     if (paired && !(method & 4)) {
-        graph->image_low = data;
+        state->low = data;
         return 1;
     }
-    const uint32_t words[] = { graph->image_low, data };
+    const uint32_t words[] = { state->low, data };
     for (unsigned i = !paired; i < 2; i++) {
         if (raw_y8) {
             for (unsigned lane = 0; lane < 32; lane += 8)
@@ -116,15 +125,14 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         }
     }
     nv_ctx_image(d, context_a, &image);
-    nv_2d_upload(d, &image, &graph->image, colors, count);
+    nv_2d_upload(d, &image, &state->cursor, colors, count);
     return 1;
 }
 
 static int
 nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
-    nv_stretched_image_t *image = &graph->stretched_image;
+    nv_stretched_image_t *image = &d->graph.image.stretched;
     switch (method) {
         case 0x304: image->cursor.in_size = data; return 1;
         case 0x308: image->dx_du = data; return 1;
@@ -144,10 +152,12 @@ nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, un
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
-    const unsigned destination = graph->surface_format & 0xf;
-    const unsigned pitch = graph->surface_pitch[0];
+    const unsigned destination = nv_surface_formats(d) & 0xf;
     const unsigned bytes = destination == 5 ? 2 : 4;
-    if ((context_a & 0x02004000) != 0x02000000 || (graph->context_valid & 0x101) != 0x101 ||
+    nv_2d_surface_t surface;
+    nv_surface_linear(d, 0, bytes, &surface);
+    const unsigned pitch = surface.pitch;
+    if ((context_a & 0x02004000) != 0x02000000 || (nv_pgraph_valid(d) & 0x101) != 0x101 ||
         operation == 2 || operation > 5 || !pitch || image->dx_du <= 0 || image->dy_dv <= 0 ||
         (destination != 5 && destination != 7 && destination != 0xc) ||
         (format != 0xa && format != 0xd && format != 0xe))
@@ -155,11 +165,11 @@ nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, un
 
     const int clip_x = (int16_t) image->clip_point;
     const int clip_y = (int16_t) (image->clip_point >> 16);
-    const uint32_t base = graph->surface_base[0];
-    const uint32_t offset = graph->surface_offset[0];
+    const uint32_t base = surface.base;
+    const uint32_t offset = surface.offset;
     if (base > d->svga.vram_mask)
         return 0;
-    const uint32_t limit = MIN(graph->surface_limit[0], d->svga.vram_mask - base);
+    const uint32_t limit = MIN(surface.limit, d->svga.vram_mask - base);
     if (offset > limit)
         return 0;
     nv_2d_stretch_t stretch = {

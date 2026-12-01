@@ -9,10 +9,9 @@
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
 {
-    nv_graph_t *graph = &d->graph;
-    if (notify > 1 || graph->m2mf.format != 0x0101)
+    const nv_m2mf_t *m2mf = &d->graph.m2mf;
+    if (notify > 1 || m2mf->format != 0x0101)
         return 0;
-    const nv_m2mf_t *m2mf = &graph->m2mf;
     const uint32_t instances = nv_pgraph_object(d, subchannel)[2];
     const nv_2d_copy_t copy = {
         .input  = instances & 0xffff,
@@ -29,7 +28,7 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
                                copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT))
         return 0;
     if (notify)
-        graph->intr |= NV4_PGRAPH_BUFFER_NOTIFY;
+        nv_pgraph_interrupt(d, NV4_PGRAPH_BUFFER_NOTIFY);
     return 1;
 }
 

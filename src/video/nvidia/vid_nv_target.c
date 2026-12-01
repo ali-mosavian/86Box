@@ -14,16 +14,18 @@ int
 nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
                    const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds)
 {
-    const nv_graph_t *graph = &d->graph;
-    if ((graph->surface_type & 3) != 1 || !(graph->context_valid & 4) || !graph->surface_pitch[2])
+    nv_2d_surface_t color, depth;
+    nv_surface_linear(d, 2, color_bytes, &color);
+    nv_surface_linear(d, 3, depth_bytes, &depth);
+    if ((nv_surface_type(d) & 3) != 1 || !(nv_pgraph_valid(d) & 4) || !color.pitch)
         return -1;
 
     *target = (nv4_triangle_target_t) {
-        .color_offset = graph->surface_base[2] + graph->surface_offset[2],
-        .color_pitch = graph->surface_pitch[2],
-        .depth_offset = graph->surface_base[3] + graph->surface_offset[3],
-        .depth_pitch = graph->surface_pitch[3],
-        .color_format = (graph->surface_format >> 8) & 15,
+        .color_offset = color.base + color.offset,
+        .color_pitch = color.pitch,
+        .depth_offset = depth.base + depth.offset,
+        .depth_pitch = depth.pitch,
+        .color_format = (nv_surface_formats(d) >> 8) & 15,
         .left = clip[0],
         .top = clip[1],
         .right = clip[2],
@@ -39,21 +41,19 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
         return 0;
 
     const uint32_t memory_size = d->svga.vram_mask + 1;
-    const uint64_t color_end = graph->surface_offset[2] + (uint64_t) (target->bottom - 1) * target->color_pitch +
+    const uint64_t color_end = color.offset + (uint64_t) (target->bottom - 1) * target->color_pitch +
                                target->right * color_bytes;
-    if (color_end > (uint64_t) graph->surface_limit[2] + 1 ||
-        graph->surface_base[2] + color_end > memory_size)
+    if (color_end > (uint64_t) color.limit + 1 || color.base + color_end > memory_size)
         return -1;
-    bounds->color_end = graph->surface_base[2] + color_end;
+    bounds->color_end = color.base + color_end;
 
     if (depth_bytes) {
-        const uint64_t depth_end = graph->surface_offset[3] + (uint64_t) (target->bottom - 1) * target->depth_pitch +
+        const uint64_t depth_end = depth.offset + (uint64_t) (target->bottom - 1) * target->depth_pitch +
                                    target->right * depth_bytes;
-        if (!(graph->context_valid & 8) || target->depth_pitch < target->right * depth_bytes ||
-            depth_end > (uint64_t) graph->surface_limit[3] + 1 ||
-            graph->surface_base[3] + depth_end > memory_size)
+        if (!(nv_pgraph_valid(d) & 8) || target->depth_pitch < target->right * depth_bytes ||
+            depth_end > (uint64_t) depth.limit + 1 || depth.base + depth_end > memory_size)
             return -1;
-        bounds->depth_end = graph->surface_base[3] + depth_end;
+        bounds->depth_end = depth.base + depth_end;
     }
     return 1;
 }

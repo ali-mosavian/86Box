@@ -35,9 +35,8 @@ static int
 nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *celsius,
                           const nv10_celsius_vertex_t *vertices, unsigned count)
 {
-    const nv_graph_t *graph = &d->graph;
     const nv10_celsius_raster_t *raster = &celsius->raster;
-    const unsigned format = (graph->surface_format >> 8) & 15;
+    const unsigned format = (nv_surface_formats(d) >> 8) & 15;
     const unsigned color_bytes = format == 5 ? 2 : 4;
     // NV10 and NV15 derive depth precision from the color surface format.
     const unsigned depth_bits = color_bytes == 2 ? 16 : 24;
@@ -47,9 +46,13 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     nv_triangle_bounds_t bounds;
     const int ready = nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
     if (ready <= 0) {
-        if (ready < 0 && d->trace_errors && !d->trace_method_blocked)
+        if (ready < 0 && d->trace_errors && !d->trace_method_blocked) {
+            nv_2d_surface_t color, zeta;
+            nv_surface_linear(d, 2, color_bytes, &color);
+            nv_surface_linear(d, 3, depth_bytes, &zeta);
             pclog("NV10 CELSIUS TARGET format=%x valid=%x color_pitch=%x zeta_pitch=%x depth_bits=%u\n",
-                  format, graph->context_valid, graph->surface_pitch[2], graph->surface_pitch[3], depth_bits);
+                  format, nv_pgraph_valid(d), color.pitch, zeta.pitch, depth_bits);
+        }
         return ready == 0;
     }
 
@@ -443,8 +446,7 @@ nv10_celsius_combiner_word(nv10_combiner_t *combiner, unsigned word, uint32_t *m
 static int
 nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_graph_t *graph = &d->graph;
-    nv10_celsius_t *celsius = &graph->celsius[channel];
+    nv10_celsius_t *celsius = &d->graph.celsius.channel[channel];
     nv10_celsius_raster_t *raster = &celsius->raster;
 
     if (method >= 0x1800)
@@ -676,14 +678,14 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
         case 0x20c:
             if (data & 0x003f003f)
                 return 0;
-            graph->surface_pitch[2] = data & 0xffff;
-            graph->surface_pitch[3] = data >> 16;
+            nv_surface_set_pitch(d, 2, data & 0xffff);
+            nv_surface_set_pitch(d, 3, data >> 16);
             return 1;
         case 0x210:
         case 0x214:
             if (data & 63)
                 return 0;
-            graph->surface_offset[method == 0x210 ? 2 : 3] = data & d->chip->surface_offset_mask;
+            nv_surface_set_offset(d, method == 0x210 ? 2 : 3, data);
             return 1;
         case 0x290:
             celsius->config = data & 0x01111101;
@@ -814,8 +816,7 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
 static nv10_celsius_t *
 nv10_celsius_current(nv_t *d)
 {
-    const unsigned channel = (d->graph.ctx_user >> 24) & d->channel_mask;
-    return &d->graph.celsius[channel];
+    return &d->graph.celsius.channel[nv_pgraph_channel(d)];
 }
 
 static uint32_t *
@@ -829,7 +830,7 @@ static uint32_t *
 nv10_celsius_pipe_word(nv_t *d)
 {
     nv10_celsius_t *celsius = nv10_celsius_current(d);
-    const unsigned address = d->graph.pipe_address;
+    const unsigned address = d->graph.celsius.pipe_address;
     if (address < 0x40) {
         const unsigned attribute = address >> 3;
         return address & 4 ? &celsius->vertex_format[attribute] : &celsius->vertex_offset[attribute];
@@ -893,12 +894,12 @@ nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
             const nv10_celsius_t *state = nv10_celsius_current(d);
             return state->vertex_dma | ((uint32_t) state->state_dma << 16);
         }
-        case NV10_PGRAPH_PIPE_ADDRESS: return d->graph.pipe_address;
+        case NV10_PGRAPH_PIPE_ADDRESS: return d->graph.celsius.pipe_address;
         case NV10_PGRAPH_PIPE_DATA: {
             const uint32_t *word = nv10_celsius_pipe_word(d);
             const uint32_t value = word ? *word : 0;
             if (completes)
-                d->graph.pipe_address += 4;
+                d->graph.celsius.pipe_address += 4;
             return value;
         }
         default: return 0;
@@ -908,7 +909,7 @@ nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes)
 void
 nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    nv_graph_t *graph = &d->graph;
+    nv10_celsius_state_t *celsius = &d->graph.celsius;
     uint32_t mask;
     if (addr >= 0x550 && addr < 0x560) {
         uint32_t *word = nv10_celsius_clip_word(d, addr, &mask);
@@ -942,19 +943,31 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
             return;
         }
         case NV10_PGRAPH_PIPE_ADDRESS:
-            graph->pipe_address = value & ~3u;
+            celsius->pipe_address = value & ~3u;
             return;
         case NV10_PGRAPH_PIPE_DATA: {
             uint32_t *word = nv10_celsius_pipe_word(d);
             if (word)
                 *word = value;
-            if (graph->pipe_address < 0x40 && (graph->pipe_address & 4))
+            if (celsius->pipe_address < 0x40 && (celsius->pipe_address & 4))
                 nv10_celsius_vertex_layout(nv10_celsius_current(d));
-            graph->pipe_address += 4;
+            celsius->pipe_address += 4;
             return;
         }
         default: return;
     }
+}
+
+/* What a blocked inline vertex word shows under NV4_TRACE. */
+static void
+nv10_celsius_report(nv_t *d, unsigned channel, unsigned method)
+{
+    const nv10_celsius_t *state = &d->graph.celsius.channel[channel];
+    const uint32_t *fmt = state->vertex_format;
+    if (method >= 0x1800)
+        pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
+              state->primitive, state->inline_words, state->inline_vertex_words,
+              fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
 }
 
 const nv_class_t nv10_celsius_class = {
@@ -962,7 +975,8 @@ const nv_class_t nv10_celsius_class = {
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
     .gpu_safe = { 0x18c, 0x190 },
     .software = { { 0x72c, 0x734 }, { 0x1638, 0x1644 } },
-    .method   = nv10_celsius_method
+    .method   = nv10_celsius_method,
+    .report   = nv10_celsius_report
 };
 
 const nv_class_t nv15_celsius_class = {
@@ -971,5 +985,6 @@ const nv_class_t nv15_celsius_class = {
     .rules     = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
     .gpu_safe  = { 0x18c, 0x190 },
     .software  = { { 0x72c, 0x734 }, { 0x1638, 0x1644 } },
-    .method    = nv10_celsius_method
+    .method    = nv10_celsius_method,
+    .report    = nv10_celsius_report
 };

@@ -12,7 +12,7 @@ void
 nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data)
 {
     const uint32_t instance = (data & 0xffff) << 4;
-    uint32_t *context = d->graph.context[subchannel];
+    uint32_t *context = nv_pgraph_context(d, subchannel);
     context[0] = nv_ramin_readl(d, instance) & d->chip->graph_ctx_class_mask;
     context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
     context[2] = nv_ramin_readl(d, instance + 8);
@@ -29,7 +29,7 @@ nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint
     uint32_t *context = nv_pgraph_object(d, subchannel);
     context[field] = (context[field] & ~mask) | value;
     const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
-    d->graph.context[subchannel][field] = context[field];
+    nv_pgraph_context(d, subchannel)[field] = context[field];
     nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
 }
 

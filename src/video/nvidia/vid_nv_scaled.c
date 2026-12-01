@@ -11,8 +11,7 @@
 static int
 nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t point)
 {
-    nv_graph_t *graph = &d->graph;
-    const nv_scaled_image_t *image = &graph->scaled_image;
+    const nv_scaled_state_t *image = &d->graph.scaled;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned pitch = image->input_format & 0xffff;
@@ -20,7 +19,7 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
     const int native = cls->rules & NV_CLASS_NATIVE_IFC;
     const int swizzled = context_a & 0x4000;
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned dest_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
+    const unsigned dest_format = (nv_surface_formats(d) >> (swizzled ? 20 : 0)) & 0xf;
     const unsigned bytes = source_format == 0xa ? 2 : source_format == 0xd || source_format == 0xe ? 4 : 0;
     const uint32_t surface_bound = native ? 0x02000000 : 0x01000000;
     const unsigned origin = (image->input_format >> 16) & 0xff;
@@ -29,21 +28,24 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
         (origin != 1 && origin != 2) || filter > 1)
         return 0;
     if (swizzled) {
-        if (operation != 3 || !(graph->context_valid & 0x20) || filter || (point & 0x000f000f) ||
+        if (operation != 3 || !(nv_pgraph_valid(d) & 0x20) || filter || (point & 0x000f000f) ||
             image->du_dx != 0x100000 || image->dv_dy != 0x100000 ||
             !((source_format == 0xa && dest_format == 5) || (source_format == 0xd && dest_format == 0xc)))
             return 0;
     } else if (!native || (operation > 5 || operation == 2) ||
-               (graph->context_valid & 0x101) != 0x101 ||
+               (nv_pgraph_valid(d) & 0x101) != 0x101 ||
                (dest_format != 5 && dest_format != 7 && dest_format != 0xc)) {
         return 0;
     }
 
-    const unsigned log_width = (graph->surface_swizzle[1] >> 16) & 0xf;
-    const unsigned log_height = (graph->surface_swizzle[1] >> 24) & 0xf;
+    nv_2d_surface_t linear, swizzle;
+    nv_surface_linear(d, 0, dest_format == 5 ? 2 : 4, &linear);
+    nv_surface_swizzled(d, bytes, &swizzle);
+    const unsigned log_width = swizzle.log_width;
+    const unsigned log_height = swizzle.log_height;
     if (swizzled && (log_width > 11 || log_height > 11))
         return 0;
-    const unsigned width = swizzled ? 1u << log_width : graph->surface_pitch[0] / (dest_format == 5 ? 2 : 4);
+    const unsigned width = swizzled ? 1u << log_width : linear.pitch / linear.bytes;
     const unsigned height = swizzled ? 1u << log_height : 0x10000;
     const int out_x = (int16_t) image->output_point;
     const int out_y = (int16_t) (image->output_point >> 16);
@@ -73,11 +75,9 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
     // Bilinear interpolation is relative to texel centers. Point sampling
     // selects the nearest center with the configured coordinate origin.
     const int bias = filter ? (origin == 2 ? -0x80000 : 0) : (origin == 1 ? 0x80000 : 0);
-    const uint32_t offset = graph->surface_offset[5];
-    const uint32_t base = graph->surface_base[5];
     if (swizzled) {
-        const uint64_t last = offset + (uint64_t) width * height * bytes - 1;
-        if (last > graph->surface_limit[5] || base + last > d->svga.vram_mask)
+        const uint64_t last = swizzle.offset + (uint64_t) width * height * bytes - 1;
+        if (last > swizzle.limit || swizzle.base + last > d->svga.vram_mask)
             return 0;
     }
 
@@ -97,7 +97,7 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
         .rect   = { left, top, right, bottom },
     };
     if (swizzled)
-        nv_surface_swizzled(d, bytes, &scaled.image.surface);
+        scaled.image.surface = swizzle;
     else
         nv_ctx_image(d, context_a, &scaled.image);
     return nv_2d_scaled(d, &scaled);
@@ -106,7 +106,7 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
 static int
 nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_scaled_image_t *image = &d->graph.scaled_image;
+    nv_scaled_state_t *image = &d->graph.scaled;
     switch (method) {
         case 0x308: image->clip_point = data; return 1;
         case 0x30c: image->clip_size = data; return 1;
@@ -122,12 +122,24 @@ nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
     }
 }
 
+/* What a blocked upload shows under NV4_TRACE. */
+static void
+nv_scaled_report(nv_t *d, unsigned channel, unsigned method)
+{
+    const nv_scaled_state_t *image = &d->graph.scaled;
+    if (method == 0x40c)
+        pclog("NV4 scaled image clip=%08x/%08x output=%08x/%08x step=%08x/%08x input=%08x/%08x/%08x\n",
+              image->clip_point, image->clip_size, image->output_point, image->output_size,
+              image->du_dx, image->dv_dy, image->input_size, image->input_format, image->input_offset);
+}
+
 const nv_class_t nv_sifm_class = {
     .id       = 0x77,
     .format   = NV_FORMAT_SCALED,
-    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
     .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc }, { 0x304, 0x304 } },
-    .method   = nv_scaled_method
+    .method   = nv_scaled_method,
+    .report   = nv_scaled_report
 };
 
 /* NV4 and NV5 take only the format method of the NV10 class (current behaviour). */
@@ -139,12 +151,13 @@ const nv_class_t nv4_sifm89_class = {
 const nv_class_t nv10_sifm89_class = {
     .id                = 0x89,
     .format            = NV_FORMAT_SCALED,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED | NV_CLASS_WAIT_IDLE |
-                         NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_WAIT_IDLE | NV_CLASS_NATIVE_IFC |
+                         NV_CLASS_SWIZZLED,
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_image,
     .conversion_method = 0x2fc,
     .operation_method  = 0x304,
-    .method            = nv_scaled_method
+    .method            = nv_scaled_method,
+    .report            = nv_scaled_report
 };
