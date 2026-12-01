@@ -536,6 +536,8 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
         out->s = gfx3d_pack_color(format, c);
     else
         out->s = c & low_bytes(b->bytes);
+    if (src->key_converted)
+        out->k = out->s;
     if (b->blends) /* under BYTES, S as the destination format holds it */
         out->argb = blend_source(b, (src->convert == GFX3D_CONVERT_CHANNELS) ? c : gfx3d_unpack_color(format, out->s, NULL), i, j);
 }
