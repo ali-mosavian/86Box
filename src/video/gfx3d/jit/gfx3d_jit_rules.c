@@ -74,10 +74,10 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]))
             return 0;
     if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory
-        || st->color_buffer.layout)
+        || gfx3d_layout_morton(st->color_buffer.layout))
         return 0;
     if (depth
-        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || st->depth_buffer.layout
+        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || gfx3d_layout_morton(st->depth_buffer.layout)
             || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
         return 0;
     return 1;
@@ -136,9 +136,9 @@ gfx3d_jit_soa(const gfx3d_state_t *st)
 {
     gfx3d_combiner_t c;
 
-    if (st->textures || st->fog || st->color_buffer.tiled)
+    if (st->textures || st->fog || (st->color_buffer.layout == GFX3D_LAYOUT_TILES))
         return 0;
-    if ((st->depth_test || st->depth_write) && (st->depth_buffer.tiled || (st->depth_bits > 24) || st->depth_shift))
+    if ((st->depth_test || st->depth_write) && ((st->depth_buffer.layout == GFX3D_LAYOUT_TILES) || (st->depth_bits > 24) || st->depth_shift))
         return 0;
     gfx3d_combiner_of(st, &c);
     return gfx3d_jit_unit_passes(&c.color, GFX3D_SOURCE_ITERATED);
@@ -175,7 +175,7 @@ gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
     const gfx3d_texture_t *tex = &st->texture[i];
     gfx3d_jit_layout_t     layout;
 
-    return !tex->layout && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4)) && !(tex->memory && tex->memory->pages)
+    return !gfx3d_layout_morton(tex->layout) && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4)) && !(tex->memory && tex->memory->pages)
         && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
         && weighs_in_words(tex, tex->mag_filter);
 }

@@ -211,7 +211,7 @@ run_length(const gfx3d_buffer_t *buf, int x, uint32_t max, unsigned int bytes, i
     const uint32_t at     = in_row & (width - 1);
     uint32_t       n;
 
-    if (!buf->tiled)
+    if (buf->layout != GFX3D_LAYOUT_TILES)
         return max;
     n = reverse ? (at / bytes + 1) : ((width - at + bytes - 1) / bytes);
     return (n < max) ? n : max;
@@ -411,7 +411,7 @@ mono_byte(const blit_t *b, int u, int v, unsigned int *bit)
     uint64_t              k;
 
     *bit = (unsigned int) u & 7;
-    if (buf->tiled)
+    if (buf->layout == GFX3D_LAYOUT_TILES)
         return gfx3d_address(buf, mono_column(u), v, 1);
     k    = mono_index(b, u, v);
     *bit = (unsigned int) (k & 7);
@@ -716,12 +716,12 @@ box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1,
 {
     const unsigned int tile = buf->log2_tile_width + buf->log2_tile_height;
 
-    if (buf->layout != GFX3D_LAYOUT_ROWS) {
+    if (gfx3d_layout_morton(buf->layout)) {
         *first = buf->offset;
         *last  = (uint32_t) (buf->offset + gfx3d_morton_bytes(buf, bytes) - 1);
         return;
     }
-    if (!buf->tiled) {
+    if (buf->layout != GFX3D_LAYOUT_TILES) {
         *first = gfx3d_address(buf, x0, y0, bytes);
         *last  = gfx3d_address(buf, x1, y1, bytes) + bytes - 1;
         return;
@@ -799,7 +799,7 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
             u1 = (int) ((uint32_t) u1 | 1u);
         }
         box_bytes(&src->surface.buffer, b->src_bytes, u0, v0, u1, v1, &first, &last);
-    } else if (known && src->surface.buffer.tiled)
+    } else if (known && (src->surface.buffer.layout == GFX3D_LAYOUT_TILES))
         box_bytes(&src->surface.buffer, 1, mono_column(u0), v0, mono_column(u1), v1, &first, &last);
     else if (known) {
         first = mono_byte(b, u0, v0, &bit);
@@ -902,7 +902,7 @@ address_order(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x
     uint32_t                   s;
 
     if ((src->kind != GFX3D_BLIT_SRC_SURFACE) || reads_pairs(src) || !unit_step(&src->x) || !unit_step(&src->y)
-        || (b->src_mem->base != b->dst_mem->base) || (b->src_bytes != b->bytes) || db->tiled || sb->tiled
+        || (b->src_mem->base != b->dst_mem->base) || (b->src_bytes != b->bytes) || (db->layout == GFX3D_LAYOUT_TILES) || (sb->layout == GFX3D_LAYOUT_TILES)
         || (db->pitch != sb->pitch) || b->op->dst.wrap || src->surface.wrap || (row > db->pitch))
         return 0;
     d = gfx3d_address(db, x0, y0, b->bytes);
@@ -1038,7 +1038,7 @@ expands(blit_t *b)
     const gfx3d_blit_t        *op  = b->op;
     const gfx3d_blit_source_t *src = &op->source;
 
-    if (src->surface.buffer.tiled || !unit_step(&src->x) || (op->pattern.kind != GFX3D_PATTERN_SOLID))
+    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || !unit_step(&src->x) || (op->pattern.kind != GFX3D_PATTERN_SOLID))
         return 0;
     for (int bit = 0; bit < 2; bit++) {
         const uint32_t s = bit ? src->foreground : src->background;
@@ -1081,7 +1081,7 @@ stretches(const blit_t *b)
     const gfx3d_blit_t        *op  = b->op;
     const gfx3d_blit_source_t *src = &op->source;
 
-    if (src->surface.buffer.tiled || (src->x.denominator != 65536) || b->blends || !opaque(&op->pattern)
+    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || (src->x.denominator != 65536) || b->blends || !opaque(&op->pattern)
         || !keys_off(op) || !stores_source(b, &op->outcome[0]))
         return 0;
     if (src->filter != GFX3D_FILTER_LINEAR)
@@ -1124,7 +1124,7 @@ select_path(blit_t *b, const gfx3d_line_pattern_t *pattern)
     if (pattern)
         return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
     /* the rows' runs follow rows of pixels, which a Morton order does not keep */
-    if ((b->op->dst.buffer.layout != GFX3D_LAYOUT_ROWS) || (reads && (b->op->source.surface.buffer.layout != GFX3D_LAYOUT_ROWS)))
+    if (gfx3d_layout_morton(b->op->dst.buffer.layout) || (reads && gfx3d_layout_morton(b->op->source.surface.buffer.layout)))
         return PATH_GENERIC;
     switch (b->op->source.kind) {
         case GFX3D_BLIT_SRC_NONE:

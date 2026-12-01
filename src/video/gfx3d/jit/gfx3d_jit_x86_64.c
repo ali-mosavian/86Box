@@ -138,18 +138,18 @@ emit_row_range(x64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
                size_t *fallback)
 {
     x64_mov_rr(a, 0, X64_RCX, X64_RAX); /* y, zero-extended */
-    if (b->tiled) {
+    if (b->layout == GFX3D_LAYOUT_TILES) {
         x64_mov_rr(a, 0, X64_RDX, X64_RAX);
         x64_shr(a, 0, X64_RCX, (uint8_t) b->log2_tile_height);
         x64_alu_ri(a, X64_AND, 0, X64_RDX, (int32_t) ((1u << b->log2_tile_height) - 1));
         x64_shl(a, 1, X64_RDX, (uint8_t) b->log2_tile_width);
     }
     x64_imul_rri(a, 1, X64_RCX, X64_RCX, (int32_t) b->pitch);
-    if (b->tiled)
+    if (b->layout == GFX3D_LAYOUT_TILES)
         x64_alu_rr(a, X64_ADD, 1, X64_RCX, X64_RDX);
     x64_mov_ri32(a, X64_RDX, b->offset);
     x64_alu_rr(a, X64_ADD, 1, X64_RCX, X64_RDX); /* the row's address, 64 bits */
-    if (b->tiled) {
+    if (b->layout == GFX3D_LAYOUT_TILES) {
         x64_store(a, 64, frame(row), X64_RCX);
         x64_lea(a, X64_RDX, x64_at(X64_R13, -1));
         x64_imul_rri(a, 1, X64_RDX, X64_RDX, (int32_t) bytes);
@@ -571,9 +571,9 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         x64_patch(a, to_scalar[i], loop);
     x64_alu_rr(a, X64_CMP, 0, X64_R12, X64_R13);
     done = x64_jcc(a, X64_CC_GE);
-    if (st->color_buffer.tiled)
+    if (st->color_buffer.layout == GFX3D_LAYOUT_TILES)
         emit_tiled_address(a, &st->color_buffer, layout.bytes, X64_R14, ROWS);
-    if (depth && st->depth_buffer.tiled)
+    if (depth && (st->depth_buffer.layout == GFX3D_LAYOUT_TILES))
         emit_tiled_address(a, &st->depth_buffer, zbytes, X64_R15, ROWS + 8);
 
     if (depth) {
@@ -700,9 +700,9 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     /* the next pixel, as attr_step(&p, dx, 1.0f) does */
     for (size_t i = 0; i < nskip; i++)
         x64_patch(a, skips[i], a->pos);
-    if (!st->color_buffer.tiled)
+    if (st->color_buffer.layout != GFX3D_LAYOUT_TILES)
         x64_alu_ri(a, X64_ADD, 1, X64_R14, (int32_t) layout.bytes);
-    if (depth && !st->depth_buffer.tiled)
+    if (depth && (st->depth_buffer.layout != GFX3D_LAYOUT_TILES))
         x64_alu_ri(a, X64_ADD, 1, X64_R15, (int32_t) zbytes);
     x64_addps_mem(a, X_P0, frame(STEP));
     if (st->gouraud)

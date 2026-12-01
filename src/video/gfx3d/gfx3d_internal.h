@@ -379,10 +379,9 @@ gfx3d_triangle_area(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gf
 static inline int
 gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 {
-    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled) && (a->memory == b->memory)
-        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
-        && (a->layout == b->layout)
-        && ((a->layout == GFX3D_LAYOUT_ROWS) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
+    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->layout == b->layout) && (a->memory == b->memory)
+        && ((a->layout != GFX3D_LAYOUT_TILES) || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
+        && (!gfx3d_layout_morton(a->layout) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
 }
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */

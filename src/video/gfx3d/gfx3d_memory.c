@@ -72,12 +72,12 @@ void
 gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
                   uint64_t *end)
 {
-    if (b->layout != GFX3D_LAYOUT_ROWS) {
+    if (gfx3d_layout_morton(b->layout)) {
         *begin = b->offset;
         *end   = b->offset + gfx3d_morton_bytes(b, bytes);
         return;
     }
-    if (b->tiled) {
+    if (b->layout == GFX3D_LAYOUT_TILES) {
         *begin = b->offset + ((uint64_t) (uint32_t) y0 >> b->log2_tile_height) * b->pitch;
         *end   = b->offset + (((uint64_t) (uint32_t) y1 >> b->log2_tile_height) + 1) * b->pitch;
         return;
