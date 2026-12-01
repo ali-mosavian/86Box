@@ -43,6 +43,9 @@ typedef struct gfx3d_backend_ops_t {
     /* as blit, for a line; the pattern as the line starts, NULL for the blit's */
     int (*blit_line)(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                      const gfx3d_line_pattern_t *pattern);
+    /* as blit, for a triangle */
+    int (*blit_triangle)(void *priv, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                         const gfx3d_vertex_t *v2, float pixel_center);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
@@ -144,6 +147,11 @@ typedef struct gfx3d_extent_t {
    or all of it when they cross its end; none for one in memory of its own. */
 extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size,
                                  gfx3d_extent_t *dst, gfx3d_extent_t *src);
+
+/* As gfx3d_blit_footprint, of a triangle of the blit. */
+extern void gfx3d_blit_triangle_footprint(const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                                          const gfx3d_vertex_t *v2, float pixel_center, uint32_t size,
+                                          gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);

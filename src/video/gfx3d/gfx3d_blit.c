@@ -6,16 +6,16 @@
  *
  *          This file is part of the 86Box distribution.
  *
- *          Triangle pipeline: the 2D blitter, which draws rectangles and
- *          lines of pixels from a pattern, a source and the destination
- *          through keys, a raster operation and a write mask, pixel by
- *          pixel into memory.
+ *          Triangle pipeline: the 2D blitter, which draws rectangles,
+ *          lines and triangles of pixels from a pattern, a source and the
+ *          destination through keys, a raster operation and a write mask,
+ *          pixel by pixel into memory.
  *
  *          The generic path draws every pixel as gfx3d.h says. A blit
  *          whose descriptor shows that a whole row stores the same bytes
  *          another way takes a fast path for it: fills, copies, keyed
- *          copies, mono expansion and same-format stretches, and lines
- *          that need not read the destination. The GFX3D_BLIT
+ *          copies, mono expansion and same-format stretches, lines that
+ *          need not read the destination, and filled triangles. The GFX3D_BLIT
  *          environment variable (0, 1 or verify) picks the generic path
  *          alone, the fast paths, or both compared.
  *
@@ -1643,31 +1643,182 @@ blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_patte
     }
 }
 
-/* What a blit, or its line when walk is not NULL, draws with: the generic path alone, or with fast the paths its
-   descriptor allows; 0 when it draws nothing. */
-static int
-draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
-           const gfx3d_line_pattern_t *pattern, int fast, blit_t *b)
+/* What a blit draws: its rectangles, a line, or a triangle. */
+typedef struct shape_t {
+    const gfx3d_line_walk_t    *walk;    /* a line; NULL: none */
+    const gfx3d_line_pattern_t *pattern; /* the line's; NULL: the blit's */
+    const gfx3d_vertex_t       *v[3];    /* a triangle when v[0] is not NULL */
+    float                       pixel_center;
+} shape_t;
+
+static shape_t
+rects_or_line(const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
 {
-    if ((walk ? !walk->pixels : !op->rects) || !blit_setup(mem, op, b))
+    shape_t shape;
+
+    memset(&shape, 0, sizeof(shape));
+    shape.walk    = walk;
+    shape.pattern = pattern;
+    return shape;
+}
+
+static shape_t
+triangle_of(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    shape_t shape;
+
+    memset(&shape, 0, sizeof(shape));
+    shape.v[0]         = v0;
+    shape.v[1]         = v1;
+    shape.v[2]         = v2;
+    shape.pixel_center = pixel_center;
+    return shape;
+}
+
+/* A triangle's runs inside the clip bounds, each told to run(priv, y, x0, x1). */
+typedef struct triangle_t {
+    const gfx3d_blit_t *op;
+    void (*run)(void *priv, int y, int x0, int x1);
+    void *priv;
+} triangle_t;
+
+static void
+triangle_span(void *priv, int y, int x0, int x1)
+{
+    const triangle_t *t = (const triangle_t *) priv;
+
+    x0 = (x0 > t->op->clip_left) ? x0 : t->op->clip_left;
+    x1 = (x1 < t->op->clip_right) ? x1 : t->op->clip_right;
+    if (x0 < x1)
+        t->run(t->priv, y, x0, x1);
+}
+
+static void
+walk_triangle(const gfx3d_blit_t *op, const shape_t *shape, void (*run)(void *priv, int y, int x0, int x1), void *priv)
+{
+    triangle_t t = { op, run, priv };
+
+    gfx3d_walk_triangle(shape->v[0], shape->v[1], shape->v[2], op->clip_top, op->clip_bottom, shape->pixel_center,
+                        triangle_span, &t);
+}
+
+/* A triangle's pixels drawn, with the sample its pixels take. */
+typedef struct triangle_draw_t {
+    const blit_t *b;
+    sample_t      sample;
+} triangle_draw_t;
+
+/* Draws a triangle's run of row y, x0 <= x < x1, through the clip rectangles: by the fill path, or pixel by pixel. */
+static void
+triangle_run(void *priv, int y, int x0, int x1)
+{
+    triangle_draw_t    *t  = (triangle_draw_t *) priv;
+    const blit_t       *b  = t->b;
+    const gfx3d_blit_t *op = b->op;
+    gfx3d_clip_run_t    runs[2 * GFX3D_MAX_CLIP_RECTS];
+    const unsigned int  count = clip_runs(op, y, x0, x1, runs);
+
+    for (unsigned int k = 0; k < count; k++) {
+        if (b->path == PATH_FILL) {
+            run_fill(b, &line_source, y, runs[k].x0, runs[k].x1, 0);
+            row_written(b, y, runs[k].x0, runs[k].x1);
+            continue;
+        }
+        for (int x = runs[k].x0; x < runs[k].x1; x++) {
+            uint32_t p;
+
+            if (!pattern_at(&op->pattern, x, y, &p))
+                continue;
+            if (op->order == GFX3D_BLIT_WALKED)
+                source_at(b, &line_source, 0, 0, &t->sample);
+            blit_pixel(b, x, y, p, &t->sample);
+        }
+    }
+}
+
+/* Draws a triangle, its source as memory held it before the triangle, or walked as each pixel finds it. */
+static void
+blit_triangle(const blit_t *b, const shape_t *shape)
+{
+    triangle_draw_t t;
+
+    t.b = b;
+    source_at(b, &line_source, 0, 0, &t.sample);
+    walk_triangle(b->op, shape, triangle_run, &t);
+}
+
+/* The box about a triangle's runs, from its first pixel on. */
+typedef struct box_t {
+    int any;
+    int x0, y0, x1, y1;
+} box_t;
+
+static void
+box_run(void *priv, int y, int x0, int x1)
+{
+    box_t *box = (box_t *) priv;
+
+    box->x0  = (!box->any || (x0 < box->x0)) ? x0 : box->x0;
+    box->x1  = (!box->any || ((x1 - 1) > box->x1)) ? (x1 - 1) : box->x1;
+    box->y0  = box->any ? box->y0 : y;
+    box->y1  = y;
+    box->any = 1;
+}
+
+/* Grows d and s by the bytes a triangle's pixels inside the clip bounds write, a box about them, and read. */
+static void
+grow_triangle(span_t *d, span_t *s, const blit_t *b, const shape_t *shape, uint32_t size)
+{
+    box_t box;
+
+    memset(&box, 0, sizeof(box));
+    walk_triangle(b->op, shape, box_run, &box);
+    if (!box.any)
+        return;
+    grow_destination(d, b, box.x0, box.y0, box.x1, box.y1, size);
+    grow_source(s, b, &line_source, 0, 0, 0, 0, size);
+}
+
+/* Grows d and s by the bytes a blit's shape writes and reads. */
+static void
+grow_shape(span_t *d, span_t *s, const blit_t *b, const shape_t *shape, uint32_t size)
+{
+    if (shape->walk)
+        grow_line(d, s, b, shape->walk, size);
+    else if (shape->v[0])
+        grow_triangle(d, s, b, shape, size);
+    else
+        for (unsigned int i = 0; b->op->rects && (i < b->op->rect_count); i++)
+            grow_rect(d, s, b, &b->op->rects[i], size);
+}
+
+/* What a blit's shape draws with: the generic path alone, or with fast the paths its descriptor allows; 0 when it
+   draws nothing. A triangle's pixels take one sample, which the fill path stores or else the generic path. */
+static int
+draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *shape, int fast, blit_t *b)
+{
+    if ((shape->walk ? !shape->walk->pixels : (!shape->v[0] && !op->rects)) || !blit_setup(mem, op, b))
         return 0;
     b->fast = fast;
     if (fast)
-        b->path = select_path(b, walk != NULL, pattern);
+        b->path = select_path(b, shape->walk != NULL, shape->pattern);
+    if (shape->v[0] && (b->path != PATH_FILL))
+        b->path = PATH_GENERIC;
     return 1;
 }
 
-/* Draws a blit, or its line when walk is not NULL, as draw_setup sets it up. */
+/* Draws a blit's shape as draw_setup sets it up. */
 static void
-draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
-     const gfx3d_line_pattern_t *pattern, int fast)
+draw(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *shape, int fast)
 {
     blit_t b;
 
-    if (!draw_setup(mem, op, walk, pattern, fast, &b))
+    if (!draw_setup(mem, op, shape, fast, &b))
         return;
-    if (walk)
-        blit_line(&b, walk, pattern);
+    if (shape->walk)
+        blit_line(&b, shape->walk, shape->pattern);
+    else if (shape->v[0])
+        blit_triangle(&b, shape);
     else
         for (unsigned int i = 0; i < op->rect_count; i++)
             blit_rect(&b, &op->rects[i]);
@@ -1677,12 +1828,15 @@ static void
 draw_fast(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
           const gfx3d_line_pattern_t *pattern)
 {
-    draw(mem, op, walk, pattern, 1);
+    const shape_t shape = rects_or_line(walk, pattern);
+
+    draw(mem, op, &shape, 1);
 }
 
-int
-gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op,
-                  const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
+/* Draws a blit's shape with fast, or with the fast paths when fast is NULL, then by the generic path, as
+   gfx3d_blit_verify. */
+static int
+verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *shape)
 {
     span_t   d = no_span;
     span_t   s = no_span;
@@ -1691,27 +1845,26 @@ gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d
     uint8_t *before;
     uint8_t *base;
 
-    if (!draw_setup(mem, op, walk, pattern, 1, &b))
+    if (!draw_setup(mem, op, shape, 1, &b))
         return 1;
     /* every byte either path may write */
-    if (walk)
-        grow_line(&d, &s, &b, walk, b.dst_mem->size);
-    else
-        for (unsigned int i = 0; i < op->rect_count; i++)
-            grow_rect(&d, &s, &b, &op->rects[i], b.dst_mem->size);
+    grow_shape(&d, &s, &b, shape, b.dst_mem->size);
     size = (d.lo < d.hi) ? (size_t) (d.hi - d.lo) : 0;
     /* the bytes are compared as one run, which a paged memory does not hold */
     before = (size && !b.dst_mem->pages) ? (uint8_t *) malloc(2 * size) : NULL;
     if (!before) {
-        draw(mem, op, walk, pattern, 0);
+        draw(mem, op, shape, 0);
         return 1;
     }
     base = b.dst_mem->base + d.lo;
     memcpy(before, base, size);
-    fast(mem, op, walk, pattern);
+    if (fast)
+        fast(mem, op, shape->walk, shape->pattern);
+    else
+        draw(mem, op, shape, 1);
     memcpy(before + size, base, size);
     memcpy(base, before, size);
-    draw(mem, op, walk, pattern, 0);
+    draw(mem, op, shape, 0);
     for (size_t i = 0; i < size; i++)
         if (base[i] != before[size + i]) {
             if (++verify_mismatches <= VERIFY_LOG_LIMIT)
@@ -1723,6 +1876,15 @@ gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d
         }
     free(before);
     return 1;
+}
+
+int
+gfx3d_blit_verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op,
+                  const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
+{
+    const shape_t shape = rects_or_line(walk, pattern);
+
+    return verify(fast ? fast : draw_fast, mem, op, &shape);
 }
 
 gfx3d_blit_mode_t
@@ -1752,32 +1914,33 @@ const char *
 gfx3d_blit_path(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                 const gfx3d_line_pattern_t *pattern)
 {
-    blit_t b;
+    const shape_t shape = rects_or_line(walk, pattern);
+    blit_t        b;
 
-    return draw_setup(mem, op, walk, pattern, 1, &b) ? paths[b.path].name : NULL;
+    return draw_setup(mem, op, &shape, 1, &b) ? paths[b.path].name : NULL;
 }
 
-/* Draws a blit, or its line when walk is not NULL, as the mode says. */
+/* Draws a blit's shape as the mode says. */
 static void
-draw_as_set(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
-            const gfx3d_line_pattern_t *pattern)
+draw_as_set(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *shape)
 {
     blit_t b;
 
     switch (gfx3d_blit_mode()) {
         case GFX3D_BLIT_GENERIC:
-            draw(mem, op, walk, pattern, 0);
+            draw(mem, op, shape, 0);
             break;
         case GFX3D_BLIT_VERIFY:
             /* what a fast path or a walk without a copy of the source draws */
-            if (draw_setup(mem, op, walk, pattern, 1, &b)
-                && ((b.path != PATH_GENERIC) || (!walk && (op->order == GFX3D_BLIT_AS_COPIED) && reads_destination(&b))))
-                gfx3d_blit_verify(draw_fast, mem, op, walk, pattern);
+            if (draw_setup(mem, op, shape, 1, &b)
+                && ((b.path != PATH_GENERIC)
+                    || (!shape->walk && !shape->v[0] && (op->order == GFX3D_BLIT_AS_COPIED) && reads_destination(&b))))
+                verify(NULL, mem, op, shape);
             else
-                draw(mem, op, walk, pattern, 0);
+                draw(mem, op, shape, 0);
             break;
         default:
-            draw(mem, op, walk, pattern, 1);
+            draw(mem, op, shape, 1);
             break;
     }
 }
@@ -1785,14 +1948,27 @@ draw_as_set(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_
 void
 gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
 {
-    draw_as_set(mem, op, NULL, NULL);
+    const shape_t shape = rects_or_line(NULL, NULL);
+
+    draw_as_set(mem, op, &shape);
 }
 
 void
 gfx3d_blit_line_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                        const gfx3d_line_pattern_t *pattern)
 {
-    draw_as_set(mem, op, walk, pattern);
+    const shape_t shape = rects_or_line(walk, pattern);
+
+    draw_as_set(mem, op, &shape);
+}
+
+void
+gfx3d_blit_triangle_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0,
+                           const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
+{
+    const shape_t shape = triangle_of(v0, v1, v2, pixel_center);
+
+    draw_as_set(mem, op, &shape);
 }
 
 static gfx3d_extent_t
@@ -1807,21 +1983,16 @@ extent_of(const span_t *span)
     return e;
 }
 
-void
-gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size, gfx3d_extent_t *dst,
-                     gfx3d_extent_t *src)
+/* The bytes of the memory drawn to that a blit's shape writes and reads. */
+static void
+footprint(const gfx3d_blit_t *op, const shape_t *shape, uint32_t size, gfx3d_extent_t *dst, gfx3d_extent_t *src)
 {
     span_t d = no_span;
     span_t s = no_span;
     blit_t b;
 
-    if (blit_setup(NULL, op, &b)) {
-        if (walk)
-            grow_line(&d, &s, &b, walk, size);
-        else
-            for (unsigned int i = 0; op->rects && (i < op->rect_count); i++)
-                grow_rect(&d, &s, &b, &op->rects[i], size);
-    }
+    if (blit_setup(NULL, op, &b))
+        grow_shape(&d, &s, &b, shape, size);
     /* none of a buffer in memory of its own */
     if (op->dst.buffer.memory)
         d = no_span;
@@ -1829,4 +2000,23 @@ gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint
         s = no_span;
     *dst = extent_of(&d);
     *src = extent_of(&s);
+}
+
+void
+gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size, gfx3d_extent_t *dst,
+                     gfx3d_extent_t *src)
+{
+    const shape_t shape = rects_or_line(walk, NULL);
+
+    footprint(op, &shape, size, dst, src);
+}
+
+void
+gfx3d_blit_triangle_footprint(const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                              const gfx3d_vertex_t *v2, float pixel_center, uint32_t size, gfx3d_extent_t *dst,
+                              gfx3d_extent_t *src)
+{
+    const shape_t shape = triangle_of(v0, v1, v2, pixel_center);
+
+    footprint(op, &shape, size, dst, src);
 }
