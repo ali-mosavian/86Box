@@ -296,7 +296,8 @@ span_overlaps(const span_t *a, const span_t *b)
     return (a->begin < b->end) && (b->begin < a->end);
 }
 
-/* Bytes the rows of a rectangle cover in a buffer: for a tiled one, the bands of tiles they cross. */
+/* Bytes the rows of a rectangle cover in a buffer: for a tiled one, the bands of tiles they cross; for one in a
+   Morton order, all of it. */
 static span_t
 span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
 {
@@ -304,6 +305,11 @@ span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
 
     if (rect_empty(r))
         return s;
+    if (b->layout != GFX3D_LAYOUT_ROWS) {
+        s.begin = b->offset;
+        s.end   = b->offset + gfx3d_morton_bytes(b, bytes);
+        return s;
+    }
     if (b->tiled) {
         s.begin = b->offset + ((uint64_t) r->top >> b->log2_tile_height) * b->pitch;
         s.end   = b->offset + (((uint64_t) (r->bottom - 1) >> b->log2_tile_height) + 1) * b->pitch;
@@ -818,7 +824,9 @@ static int
 same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
 {
     return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled)
-        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)));
+        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
+        && (a->layout == b->layout)
+        && ((a->layout == GFX3D_LAYOUT_ROWS) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
 }
 
 static int

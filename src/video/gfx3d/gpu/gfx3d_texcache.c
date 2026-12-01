@@ -58,7 +58,7 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
     key[4] = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
     key[5] = gfx3d_level_count(tex) | ((uint64_t) tex->tiled_levels << 16) | ((uint64_t) tex->log2_tile_width << 32)
         | ((uint64_t) tex->log2_tile_height << 40);
-    key[6] = (uint64_t) (uintptr_t) tex->layout;
+    key[6] = (uint64_t) tex->layout;
     key[7] = tex->memory ? tex->memory_id : 0;
     key[8] = (uint64_t) gfx3d_texture_paletted(tex);
     for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {

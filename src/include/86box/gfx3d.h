@@ -344,22 +344,58 @@ typedef struct gfx3d_memory_t {
     void           *written_priv;
 } gfx3d_memory_t;
 
-/* Byte offset of texel (u, v) from the start of a level stored other than row by row. The level holds
-   2^log2_width x 2^log2_height texels of bytes_per_texel bytes and spans that many bytes. */
-typedef uint32_t (*gfx3d_texel_layout_t)(uint32_t u, uint32_t v, unsigned int log2_width, unsigned int log2_height,
-                                         unsigned int bytes_per_texel);
+/* How the pixels of a texture level or a buffer follow one another in memory. In Morton order the bits of x and y
+   interleave from x's lowest; compact, only the bits both axes have, the longer axis's others above them, so a
+   level that is not square lies without gaps. */
+typedef enum gfx3d_layout_t {
+    GFX3D_LAYOUT_ROWS,
+    GFX3D_LAYOUT_MORTON,
+    GFX3D_LAYOUT_COMPACT_MORTON
+} gfx3d_layout_t;
+
+/* The 16 low bits of v at the even bits. */
+static inline uint32_t
+gfx3d_morton_spread(uint32_t v)
+{
+    v &= 0xffff;
+    v = (v | (v << 8)) & 0x00ff00ff;
+    v = (v | (v << 4)) & 0x0f0f0f0f;
+    v = (v | (v << 2)) & 0x33333333;
+    return (v | (v << 1)) & 0x55555555;
+}
+
+/* The index of pixel (x, y) of 2^log2_width x 2^log2_height in a Morton order, each axis up to 16 bits; x and y
+   wrap at the size. */
+static inline uint32_t
+gfx3d_morton_index(gfx3d_layout_t layout, uint32_t x, uint32_t y, unsigned int log2_width, unsigned int log2_height)
+{
+    const unsigned int shared = (log2_width < log2_height) ? log2_width : log2_height;
+    uint32_t           above  = 0;
+
+    x &= (1u << log2_width) - 1;
+    y &= (1u << log2_height) - 1;
+    if (layout == GFX3D_LAYOUT_COMPACT_MORTON) {
+        above = ((log2_width > shared) ? (x >> shared) : (y >> shared)) << (2 * shared);
+        x &= (1u << shared) - 1;
+        y &= (1u << shared) - 1;
+    }
+    return above | gfx3d_morton_spread(x) | (gfx3d_morton_spread(y) << 1);
+}
 
 #define GFX3D_MAX_LEVELS 12
 
 /* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
-   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart. A tile row holds whole
-   pixels. */
+   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, or in a Morton order of
+   2^log2_width x 2^log2_height pixels. A tile row holds whole pixels. */
 typedef struct gfx3d_buffer_t {
-    uint32_t     offset; /* bytes of pixel (0, 0) */
-    uint32_t     pitch;  /* bytes */
-    int          tiled;
-    unsigned int log2_tile_width;
-    unsigned int log2_tile_height;
+    uint32_t       offset; /* bytes of pixel (0, 0) */
+    uint32_t       pitch;  /* bytes */
+    int            tiled;
+    unsigned int   log2_tile_width;
+    unsigned int   log2_tile_height;
+    gfx3d_layout_t layout; /* not tiled */
+    unsigned int   log2_width;
+    unsigned int   log2_height;
     /* the memory the buffer lies in; NULL: the memory drawn to. A draw to a buffer in other memory is drawn at once,
        on the caller's thread, by the interpreter. */
     const gfx3d_memory_t *memory;
@@ -372,6 +408,8 @@ gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
     const uint32_t in_row = (uint32_t) x * bytes;
     const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
 
+    if (b->layout != GFX3D_LAYOUT_ROWS)
+        return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
     if (!b->tiled)
         return b->offset + (uint32_t) y * b->pitch + in_row;
     return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
@@ -385,6 +423,8 @@ gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
     const uint32_t in_row = (uint32_t) x * bytes;
     int            n;
 
+    if (b->layout != GFX3D_LAYOUT_ROWS) /* an even pixel and the next */
+        return ((x & 1) || ((x_end - x) < 2)) ? 1 : 2;
     if (!b->tiled)
         return x_end - x;
     n = (int) ((((in_row >> b->log2_tile_width) + 1) << b->log2_tile_width) - in_row) / (int) bytes;
@@ -419,7 +459,7 @@ typedef struct gfx3d_texture_t {
     unsigned int         levels;
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
-    gfx3d_texel_layout_t layout;                        /* NULL: rows level_pitch apart; whole-byte texels only */
+    gfx3d_layout_t       layout;                        /* rows: level_pitch apart */
     /* the levels stored in tiles, bit l for level l: tiles of 2^log2_tile_width bytes by 2^log2_tile_height rows
        side by side along bands of rows, as gfx3d_buffer_t tiles a buffer; a level's rows hold whole tiles */
     uint32_t             tiled_levels;

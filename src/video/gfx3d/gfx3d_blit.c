@@ -422,13 +422,19 @@ gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
         blit_rect(&b, &op->rects[i], copy);
 }
 
-/* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer; for a tiled one, of their tiles. */
+/* The first and last bytes of pixels x0 to x1 of rows y0 to y1 of a buffer; for a tiled one, of their tiles; for
+   one in a Morton order, of all of it. */
 static void
 box_bytes(const gfx3d_buffer_t *buf, unsigned int bytes, int x0, int y0, int x1, int y1, uint32_t *first,
           uint32_t *last)
 {
     const unsigned int tile = buf->log2_tile_width + buf->log2_tile_height;
 
+    if (buf->layout != GFX3D_LAYOUT_ROWS) {
+        *first = buf->offset;
+        *last  = (uint32_t) (buf->offset + gfx3d_morton_bytes(buf, bytes) - 1);
+        return;
+    }
     if (!buf->tiled) {
         *first = gfx3d_address(buf, x0, y0, bytes);
         *last  = gfx3d_address(buf, x1, y1, bytes) + bytes - 1;

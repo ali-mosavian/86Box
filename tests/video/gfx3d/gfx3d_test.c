@@ -555,6 +555,156 @@ test_memory_written(void)
     gfx3d_jit_close(jit);
 }
 
+/* Morton orders: x's bit lowest, then y's; compact, a level that is not square packs its longer axis's bits
+   above the bits both have, so its last texel is its size less one. */
+static void
+test_morton_index(void)
+{
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 1, 0, 2, 2) == 1);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 0, 1, 2, 2) == 2);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 2, 1, 2, 2) == 6);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 3, 3, 2, 2) == 15);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 7, 1, 3, 1) == 23);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, 7, 1, 3, 1) == 15);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, 2, 0, 3, 1) == 4);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, 1, 5, 1, 3) == 11);
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, 3, 3, 2, 2) == gfx3d_morton_index(GFX3D_LAYOUT_MORTON, 3, 3, 2, 2));
+    CHECK(gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, 9, 1, 3, 1) == 3); /* x wraps at 8 */
+}
+
+/* Texels of a level in a Morton order, of whole bytes and of 4 bits, at each order and shape, as each was put. */
+static void
+test_morton_texture(void)
+{
+    static const unsigned int shapes[3][2] = {
+        { 3, 1 },
+        { 1, 3 },
+        { 2, 2 }
+    };
+    gfx3d_texture_t tex;
+
+    for (int k = 0; k < 2; k++)
+        for (int s = 0; s < 3; s++) {
+            const gfx3d_layout_t layout = k ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_MORTON;
+            const unsigned int   lw     = shapes[s][0];
+            const unsigned int   lh     = shapes[s][1];
+            uint64_t             begin;
+            uint64_t             end;
+
+            memset(vram, 0, sizeof(vram));
+            small_texture(&tex, 64);
+            tex.log2_width  = lw;
+            tex.log2_height = lh;
+            tex.layout      = layout;
+            for (uint32_t v = 0; v < (1u << lh); v++)
+                for (uint32_t u = 0; u < (1u << lw); u++)
+                    gfx3d_store_le(vram + 64 + gfx3d_morton_index(layout, u, v, lw, lh) * 2, 2, (v << 11) | (u << 5) | 1);
+            for (uint32_t v = 0; v < (1u << lh); v++)
+                for (uint32_t u = 0; u < (1u << lw); u++)
+                    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL) == gfx3d_unpack_color(GFX3D_FMT_RGB565, (v << 11) | (u << 5) | 1, NULL));
+            gfx3d_level_bytes(&tex, 0, &begin, &end);
+            CHECK(end == (64 + 2 * ((uint64_t) gfx3d_morton_index(layout, (1u << lw) - 1, (1u << lh) - 1, lw, lh) + 1)));
+
+            tex.format  = GFX3D_FMT_CI4;
+            tex.palette = NULL;
+            memset(vram + 64, 0, 64);
+            for (uint32_t v = 0; v < (1u << lh); v++)
+                for (uint32_t u = 0; u < (1u << lw); u++) {
+                    const uint32_t i = gfx3d_morton_index(layout, u, v, lw, lh);
+
+                    vram[64 + (i >> 1)] |= (uint8_t) (((u + 3 * v) & 15) << ((i & 1) * 4));
+                }
+            for (uint32_t v = 0; v < (1u << lh); v++)
+                for (uint32_t u = 0; u < (1u << lw); u++)
+                    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL) & 0xff) == ((u + 3 * v) & 15));
+        }
+}
+
+/* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
+   buffers in rows do, on the interpreter and on four threads. */
+static void
+test_morton_buffers(void)
+{
+    static uint8_t rows_ram[PAGED_SIZE];
+    static uint8_t morton_ram[PAGED_SIZE];
+    gfx3d_memory_t rows_mem   = { rows_ram, sizeof(rows_ram) };
+    gfx3d_memory_t morton_mem = { morton_ram, sizeof(morton_ram) };
+
+    for (int threads = 1; threads <= 4; threads += 3) {
+        gfx3d_batch_t    *batch = gfx3d_batch_create(&morton_mem, threads);
+        gfx3d_state_t     rows;
+        gfx3d_state_t     morton;
+        gfx3d_vertex_t    v[3];
+        gfx3d_fill_t      fill;
+        gfx3d_blit_t      op;
+        gfx3d_blit_rect_t rect = { 3, 40, 51, 60, 7, 2 };
+        uint32_t          seed = 13;
+
+        memset(rows_ram, 0x5a, sizeof(rows_ram));
+        memset(morton_ram, 0x5a, sizeof(morton_ram));
+        paged_state(&rows, &rows_mem);
+        morton = rows;
+        for (int b = 0; b < 2; b++) {
+            gfx3d_buffer_t *buf = b ? &morton.depth_buffer : &morton.color_buffer;
+
+            buf->layout      = b ? GFX3D_LAYOUT_COMPACT_MORTON : GFX3D_LAYOUT_MORTON;
+            buf->log2_width  = 6;
+            buf->log2_height = 6;
+        }
+        for (int i = 0; i < 30; i++) {
+            random_triangle(&seed, v);
+            for (int k = 0; k < 3; k++) {
+                v[k].x *= 2.0f;
+                v[k].y *= 2.0f;
+            }
+            gfx3d_draw_triangle(&rows_mem, &rows, &v[0], &v[1], &v[2], 0.5f);
+            if (batch)
+                gfx3d_batch_draw(batch, &morton, NULL, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&morton_mem, &morton, &v[0], &v[1], &v[2], 0.5f);
+        }
+        if (batch) {
+            gfx3d_batch_flush(batch);
+            gfx3d_batch_close(batch);
+        }
+        memset(&fill, 0, sizeof(fill));
+        fill.bytes  = 2;
+        fill.left   = 5;
+        fill.top    = 3;
+        fill.right  = 47;
+        fill.bottom = 9;
+        fill.value  = 0x1234;
+        fill.buffer = rows.color_buffer;
+        gfx3d_fill_memory(&rows_mem, &fill);
+        fill.buffer = morton.color_buffer;
+        gfx3d_fill_memory(&morton_mem, &fill);
+        gfx3d_blit_reset(&op);
+        op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+        op.outcome[0].rop        = 0x66;
+        op.rects                 = &rect;
+        op.rect_count            = 1;
+        op.dst.buffer            = rows.color_buffer;
+        op.source.surface.buffer = rows.depth_buffer;
+        gfx3d_blit_memory(&rows_mem, &op);
+        op.dst.buffer            = morton.color_buffer;
+        op.source.surface.buffer = morton.depth_buffer;
+        gfx3d_blit_memory(&morton_mem, &op);
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++) {
+                const uint32_t rc = gfx3d_address(&rows.color_buffer, x, y, 2);
+                const uint32_t mc = morton.color_buffer.offset + gfx3d_morton_index(GFX3D_LAYOUT_MORTON, x, y, 6, 6) * 2;
+                const uint32_t rz = gfx3d_address(&rows.depth_buffer, x, y, 2);
+                const uint32_t mz = morton.depth_buffer.offset + gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, 6, 6) * 2;
+
+                if (memcmp(rows_ram + rc, morton_ram + mc, 2) || memcmp(rows_ram + rz, morton_ram + mz, 2)) {
+                    CHECK(!"a pixel of the buffers in a Morton order differs");
+                    y = 64;
+                    break;
+                }
+            }
+    }
+}
+
 /* Many triangles drawn by four threads leave video memory exactly as drawing them one by one does. */
 static void
 test_batch_matches_serial(void)
@@ -3461,6 +3611,9 @@ main(void)
 {
     test_shared_edge_covers_once();
     test_paged_memory();
+    test_morton_index();
+    test_morton_texture();
+    test_morton_buffers();
     test_memory_written();
     test_nan_attributes_draw_zero();
     test_steps_are_not_fused();

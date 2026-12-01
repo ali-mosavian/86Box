@@ -111,6 +111,15 @@ tile(gfx3d_buffer_t *b, unsigned int bytes)
     b->pitch            = ((WIDTH * bytes + 127) / 128) * 128 * 32;
 }
 
+/* A buffer of 128 x 128 pixels in a Morton order. */
+static void
+morton(gfx3d_buffer_t *b, gfx3d_layout_t layout)
+{
+    b->layout      = layout;
+    b->log2_width  = 7;
+    b->log2_height = 7;
+}
+
 /* A square texture whose levels follow one another from at. */
 static void
 texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels, uint32_t at)
@@ -557,6 +566,40 @@ test_depth_above_a_byte(gfx3d_renderer_t *gpu)
     }
 }
 
+/* Synchronizing the bytes of one pixel of a buffer in a Morton order puts what was drawn there into video memory,
+   though the pixel lies past where the rows of a buffer of its pitch would end. */
+static void
+test_morton_synchronize_range(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t  st;
+    gfx3d_vertex_t a;
+    gfx3d_vertex_t b;
+    gfx3d_vertex_t c;
+    uint32_t       at;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    morton(&st.color_buffer, GFX3D_LAYOUT_MORTON);
+    st.gouraud = 0;
+    memset(&a, 0, sizeof(a));
+    a.attr.r = 255.0f;
+    a.x      = 60;
+    a.y      = 50;
+    b        = a;
+    c        = a;
+    b.x      = 96;
+    c.y      = 80;
+    c.x      = 96;
+    at       = gfx3d_address(&st.color_buffer, 94, 75, 2);
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize_range(gpu, at, 2);
+    if (load(gpu_vram + at, 2) != 0xf800) {
+        fprintf(stderr, "morton synchronize range: %04x, not red\n", load(gpu_vram + at, 2));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+}
+
 /* Texels in memory of the chip's own without a memory_id to name them are read anew by every draw: one draw takes
    them red, the next blue, with no synchronize or CPU write between. */
 static void
@@ -902,6 +945,19 @@ main(int argc, char **argv)
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
         check(gpu, "texture nearest", &st, NULL, 1);
 
+        /* a colour and a depth buffer in Morton orders, and a texture in a compact one that is not square */
+        reset_memory();
+        target(&st, format);
+        morton(&st.color_buffer, GFX3D_LAYOUT_MORTON);
+        morton(&st.depth_buffer, GFX3D_LAYOUT_COMPACT_MORTON);
+        st.depth_test  = 1;
+        st.depth_write = 1;
+        st.depth_func  = GFX3D_CMP_LESS;
+        texture(&st, GFX3D_FMT_ARGB4444, 5, 1, TEXELS);
+        st.texture[0].log2_height = 3;
+        st.texture[0].layout      = GFX3D_LAYOUT_COMPACT_MORTON;
+        check(gpu, "morton", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB4444, 4, 1, TEXELS);
@@ -1168,6 +1224,7 @@ main(int argc, char **argv)
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
     test_texels_without_identity(gpu);
+    test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
     test_blit_lands_between_draws(gpu, backend);
