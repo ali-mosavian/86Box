@@ -359,7 +359,8 @@ gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_
         taken = taken ? taken : blit_in_memory(renderer, op, walk, pattern);
     }
     /* from the walk's length alone, so it is known while the backend holds the pixels */
-    gfx3d_line_pattern_advance(pattern, walk->pixels);
+    if (pattern)
+        gfx3d_line_pattern_advance(pattern, walk->pixels);
     return taken;
 }
 

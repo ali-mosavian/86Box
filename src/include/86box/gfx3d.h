@@ -945,10 +945,11 @@ extern int gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill);
 extern int gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op);
 
 /* Draws a line as gfx3d_blit draws a blit: each pixel of the walk, in its order, that the clip bounds and clip
-   rectangles let through is drawn as a rectangle's pixel is, P from the line pattern at its position. S and K are
-   those of the top left pixel of a rectangle with src_x and src_y 0, the same all along the line, read as memory
-   held them before the line, or at each pixel under GFX3D_BLIT_WALKED. The rectangles and x_reverse and y_reverse
-   go unused. On return the pattern's position and repeated are those past the walk, held or not. */
+   rectangles let through is drawn as a rectangle's pixel is, P from the line pattern at its position, or with a
+   NULL pattern from the blit's at the pixel, as a rectangle's. S and K are those of the top left pixel of a rectangle
+   with src_x and src_y 0, the same all along the line, read as memory held them before the line, or at each pixel
+   under GFX3D_BLIT_WALKED. The rectangles and x_reverse and y_reverse go unused. On return the pattern's position and
+   repeated are those past the walk, held or not. */
 extern int gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                            gfx3d_line_pattern_t *pattern);
 

@@ -40,7 +40,7 @@ typedef struct gfx3d_backend_ops_t {
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot draw the blit, which the renderer draws
        in memory, that blit alone */
     int (*blit)(void *priv, const gfx3d_blit_t *op);
-    /* as blit, for a line; the pattern as the line starts */
+    /* as blit, for a line; the pattern as the line starts, NULL for the blit's */
     int (*blit_line)(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
                      const gfx3d_line_pattern_t *pattern);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
