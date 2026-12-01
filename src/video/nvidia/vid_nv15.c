@@ -51,18 +51,34 @@ static const nv_class_t *const nv15_classes[] = {
 };
 
 static const nv_chip_t nv15_chip = {
+    .id                  = 0x15,
+    .pci_device          = 0x0150,
+    .pci_revision        = 0xa3,
+    .pmc_boot            = 0x015000a3,
+    .pfb_boot            = 0x1c,
     .rom                 = NV15_ROM,
     .rom_size            = 0x10000,
     .vram_size           = 0x2000000,
     .bar1_size           = 0x8000000,
-    .pci_device          = 0x0150,
-    .pci_revision        = 0xa3,
-    .secondary_ddc       = 1,
-    .pmc_boot            = 0x015000a3,
-    .pfb_boot            = 0x1c,
     .surface_offset_mask = 0x07fffff0,
-    .chipset             = 0x15,
+    .secondary_ddc       = 1,
+    .gpu_lane            = NV_GPU_LANE_SDL3,
     .classes             = nv15_classes,
+
+    /* Bus, master control and memory */
+    .pci_capabilities = 1,
+    .pbus_mirror_size = 0x100,
+    .pmc_resets       = 1,
+    .pfb_cstatus      = 1,
+    .pfb_refctrl      = 1,
+
+    /* Display */
+    .pcrtc_config_mask = 3,
+    .pramdac_general   = 1,
+    .flat_panel        = 1,
+    .cursor            = 1,
+    .cursor_argb       = 1,
+    .pvideo            = 1,
 
     /* PFIFO */
     .fifo_channels        = 32,
@@ -98,28 +114,11 @@ static const nv_chip_t nv15_chip = {
     .graph_surface_pitch_mask    = 0xfff0,
     .graph_surface2d_bound       = 0x02000000,
     .graph_m2mf_fault_notify     = 1,
+    .graph_2d_formats            = 1,
+    .graph_2d_rop3               = 1,
     .tiling                      = 1,
     .celsius                     = 1,
     .celsius_blend_mask          = 0x1ffff,
-
-    /* 2D */
-    .graph_2d_formats = 1,
-    .graph_2d_rop3    = 1,
-
-    /* Display */
-    .pcrtc_config_mask = 3,
-    .pramdac_general   = 1,
-    .flat_panel        = 1,
-    .cursor            = 1,
-    .cursor_argb       = 1,
-    .pvideo            = 1,
-
-    /* Bus, master control and memory */
-    .pci_capabilities = 1,
-    .pbus_mirror_size = 0x100,
-    .pmc_resets       = 1,
-    .pfb_cstatus      = 1,
-    .pfb_refctrl      = 1,
 };
 
 static void *

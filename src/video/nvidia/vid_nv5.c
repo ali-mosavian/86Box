@@ -13,18 +13,34 @@
 #define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
 
 static const nv_chip_t nv5_chip = {
+    .id                  = 5,
+    .pci_device          = 0x0029,
+    .pci_revision        = 0x11,
+    .pmc_boot            = 0x00114000,
+    .pfb_boot            = 0x14,
     .rom                 = NV5_ROM,
     .rom_size            = 0x10000,
     .vram_size           = 0x2000000,
     .bar1_size           = 0x2000000,
-    .pci_device          = 0x0029,
-    .pci_revision        = 0x11,
-    .secondary_ddc       = 1,
-    .pmc_boot            = 0x00114000,
-    .pfb_boot            = 0x14,
     .surface_offset_mask = 0x01fffff0,
-    .chipset             = 5,
+    .secondary_ddc       = 1,
+    .gpu_lane            = NV_GPU_LANE_NONE,
     .classes             = nv4_classes,
+
+    /* Bus, master control and memory */
+    .pci_capabilities = 0,
+    .pbus_mirror_size = 0x40,
+    .pmc_resets       = 0,
+    .pfb_cstatus      = 0,
+    .pfb_refctrl      = 0,
+
+    /* Display */
+    .pcrtc_config_mask = 5,
+    .pramdac_general   = 0,
+    .flat_panel        = 0,
+    .cursor            = 0,
+    .cursor_argb       = 0,
+    .pvideo            = 0,
 
     /* PFIFO */
     .fifo_channels        = 16,
@@ -60,28 +76,11 @@ static const nv_chip_t nv5_chip = {
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x01000000,
     .graph_m2mf_fault_notify     = 0,
+    .graph_2d_formats            = 0,
+    .graph_2d_rop3               = 0,
     .tiling                      = 0,
     .celsius                     = 0,
     .celsius_blend_mask          = 0,
-
-    /* 2D */
-    .graph_2d_formats = 0,
-    .graph_2d_rop3    = 0,
-
-    /* Display */
-    .pcrtc_config_mask = 5,
-    .pramdac_general   = 0,
-    .flat_panel        = 0,
-    .cursor            = 0,
-    .cursor_argb       = 0,
-    .pvideo            = 0,
-
-    /* Bus, master control and memory */
-    .pci_capabilities = 0,
-    .pbus_mirror_size = 0x40,
-    .pmc_resets       = 0,
-    .pfb_cstatus      = 0,
-    .pfb_refctrl      = 0,
 };
 
 static void *

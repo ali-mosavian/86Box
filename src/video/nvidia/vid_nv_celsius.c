@@ -75,7 +75,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     nv10_raster_batch_t *batch = NULL;
     nv10_raster_gpu_t *gpu = NULL;
     const int dma_texture = target.texture_dma[0] || target.texture_dma[1];
-    const int host_dma = d->chip->chipset >= 0x15 && d->raster_gpu;
+    const int host_dma = d->chip->gpu_lane == NV_GPU_LANE_SDL3 && d->raster_gpu;
     if ((!dma_texture || host_dma) && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !d->graph_map.aliases)) {
         if (dma_texture) {
             /* System-memory snapshots are local to nv10_render_primitive. */

@@ -405,7 +405,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
               chip->cursor ? nv10_cursor_draw : NULL, chip->pvideo ? nv10_pvideo_draw : NULL);
     const nv_trace_device_t inputs = {
         .priv      = d,
-        .board     = ((uint32_t) chip->chipset << 16) | chip->pci_device,
+        .board     = ((uint32_t) chip->id << 16) | chip->pci_device,
         .read      = nv4_replay_read,
         .write     = nv4_replay_write,
         .event     = nv4_replay_event,
@@ -419,8 +419,8 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
                                 nv4_vga_writew, nv4_vga_writel);
     if (chip->pvideo)
         nv10_pvideo_reset(d);
-    if (chip->chipset >= 0x10) {
-        const int sdl3 = chip->chipset >= 0x15;
+    if (chip->gpu_lane != NV_GPU_LANE_NONE) {
+        const int sdl3 = chip->gpu_lane == NV_GPU_LANE_SDL3;
         const char *backend = getenv("NV15_GFX3D");
         /* Recordings and replays draw in software, which is deterministic. */
         if (!d->inputs && (sdl3 ? !backend || strcmp(backend, "software") : getenv("NV10_OPENGL") != NULL)) {

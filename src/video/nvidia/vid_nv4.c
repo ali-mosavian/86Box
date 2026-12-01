@@ -46,18 +46,34 @@ const nv_class_t *const nv4_classes[] = {
 };
 
 static const nv_chip_t nv4_chip = {
+    .id                  = 4,
+    .pci_device          = 0x0020,
+    .pci_revision        = 0x04,
+    .pmc_boot            = 0x00044000,
+    .pfb_boot            = 0x17,
     .rom                 = NV4_ROM,
     .rom_size            = 0x8000,
     .vram_size           = 0x1000000,
     .bar1_size           = 0x1000000,
-    .pci_device          = 0x0020,
-    .pci_revision        = 0x04,
-    .secondary_ddc       = 0,
-    .pmc_boot            = 0x00044000,
-    .pfb_boot            = 0x17,
     .surface_offset_mask = 0x00fffff0,
-    .chipset             = 4,
+    .secondary_ddc       = 0,
+    .gpu_lane            = NV_GPU_LANE_NONE,
     .classes             = nv4_classes,
+
+    /* Bus, master control and memory */
+    .pci_capabilities = 0,
+    .pbus_mirror_size = 0x40,
+    .pmc_resets       = 0,
+    .pfb_cstatus      = 0,
+    .pfb_refctrl      = 0,
+
+    /* Display */
+    .pcrtc_config_mask = 5,
+    .pramdac_general   = 0,
+    .flat_panel        = 0,
+    .cursor            = 0,
+    .cursor_argb       = 0,
+    .pvideo            = 0,
 
     /* PFIFO */
     .fifo_channels        = 16,
@@ -93,28 +109,11 @@ static const nv_chip_t nv4_chip = {
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x01000000,
     .graph_m2mf_fault_notify     = 0,
+    .graph_2d_formats            = 0,
+    .graph_2d_rop3               = 0,
     .tiling                      = 0,
     .celsius                     = 0,
     .celsius_blend_mask          = 0,
-
-    /* 2D */
-    .graph_2d_formats = 0,
-    .graph_2d_rop3    = 0,
-
-    /* Display */
-    .pcrtc_config_mask = 5,
-    .pramdac_general   = 0,
-    .flat_panel        = 0,
-    .cursor            = 0,
-    .cursor_argb       = 0,
-    .pvideo            = 0,
-
-    /* Bus, master control and memory */
-    .pci_capabilities = 0,
-    .pbus_mirror_size = 0x40,
-    .pmc_resets       = 0,
-    .pfb_cstatus      = 0,
-    .pfb_refctrl      = 0,
 };
 
 static void *

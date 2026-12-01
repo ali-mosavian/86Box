@@ -66,17 +66,29 @@ typedef struct nv_class_t {
     nv_class_method_fn method;
 } nv_class_t;
 
+/* The GPU lane that can run 2D fills, blits and Celsius drawing. */
+enum {
+    NV_GPU_LANE_NONE,
+    NV_GPU_LANE_OPENGL, /* opt-in with NV10_OPENGL; NV10_OPENGL_DEFER defers it */
+    NV_GPU_LANE_SDL3    /* on unless NV15_GFX3D=software; it also reads DMA textures */
+};
+
 /* What one chip is and supports; vid_nv4.c, vid_nv5.c, vid_nv10.c and
    vid_nv15.c each define one. */
 typedef struct nv_chip_t {
-    const char *rom;
-    unsigned rom_size, vram_size, bar1_size;
-    uint16_t pci_device;
-    uint8_t pci_revision;
-    uint8_t secondary_ddc;
-    uint32_t pmc_boot, pfb_boot, surface_offset_mask;
-    uint8_t chipset;
-    const nv_class_t *const *classes; /* the classes PGRAPH accepts, NULL-terminated */
+    uint8_t                  id; /* chip number recorded in input traces */
+    uint16_t                 pci_device;
+    uint8_t                  pci_revision;
+    uint32_t                 pmc_boot; /* PMC_BOOT_0 */
+    uint32_t                 pfb_boot; /* PFB_BOOT_0 */
+    const char              *rom;      /* video BIOS image */
+    unsigned                 rom_size;
+    unsigned                 vram_size;
+    unsigned                 bar1_size;
+    uint32_t                 surface_offset_mask; /* valid bits of surface offsets, bases and limits */
+    uint8_t                  secondary_ddc;       /* a second DDC bus on CRTC 36h and 37h */
+    uint8_t                  gpu_lane;            /* NV_GPU_LANE_* */
+    const nv_class_t *const *classes;             /* the classes PGRAPH accepts, NULL-terminated */
 
     /* Bus, master control and memory */
     uint8_t  pci_capabilities; /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
@@ -105,34 +117,34 @@ typedef struct nv_chip_t {
     uint16_t fifo_ramfc_mask;      /* writable bits of the RAMFC register */
 
     /* PGRAPH */
-    uint8_t  graph_ctx_words;            /* words an object context holds: 4, or 5 */
-    uint32_t graph_ctx_class_mask;       /* bits of an object's first instance word method 0 loads */
-    uint8_t  graph_current_object;       /* the active subchannel's object has its own context copy */
-    uint16_t graph_ctx_control;          /* CTX_CONTROL register */
-    uint16_t graph_ctx_user;             /* CTX_USER register */
-    uint16_t graph_ctx_current;          /* the current object's context words */
-    uint16_t graph_ctx_cache;            /* CTX_CACHE: the subchannels' context words, up to 200h */
-    uint8_t  graph_saved_words;          /* context words only the driver saves and restores */
-    uint8_t  graph_trap_channel_shift;   /* TRAP_ADDR: channel position */
+    uint8_t  graph_ctx_words;             /* words an object context holds: 4, or 5 */
+    uint32_t graph_ctx_class_mask;        /* bits of an object's first instance word method 0 loads */
+    uint8_t  graph_current_object;        /* the active subchannel's object has its own context copy */
+    uint16_t graph_ctx_control;           /* CTX_CONTROL register */
+    uint16_t graph_ctx_user;              /* CTX_USER register */
+    uint16_t graph_ctx_current;           /* the current object's context words */
+    uint16_t graph_ctx_cache;             /* CTX_CACHE: the subchannels' context words, up to 200h */
+    uint8_t  graph_saved_words;           /* context words only the driver saves and restores */
+    uint8_t  graph_trap_channel_shift;    /* TRAP_ADDR: channel position */
     uint8_t  graph_trap_subchannel_shift; /* TRAP_ADDR: subchannel position */
-    uint16_t graph_status;               /* SURFACE_TYPE; CTX_VALID and NOTIFY follow it */
-    uint32_t graph_notify_mask;          /* writable NOTIFY bits */
-    uint32_t graph_intr_mask;            /* writable INTR_EN bits */
-    uint16_t graph_dma_pitch;            /* M2MF DMA_PITCH register */
-    uint8_t  graph_color_registers;      /* SOLID_COLOR, MONO_COLOR0 and BETA_AND registers */
-    uint8_t  graph_busy;                 /* the STATUS busy bit and the busy time drawing takes */
-    uint8_t  graph_fifo_stage;           /* FIFO stage registers 764h and 768h */
-    uint8_t  graph_flip;                 /* SURFACE_FLIP increment register 71Ch */
-    uint32_t graph_surface_type_mask;    /* writable SURFACE_TYPE bits, with the flip state */
-    uint16_t graph_surface_pitch_mask;   /* surface pitch bits */
-    uint32_t graph_surface2d_bound;      /* object context bit: a 2D surface is bound */
-    uint8_t  graph_m2mf_fault_notify;    /* a refused M2MF copy still writes a fault notifier */
-    uint8_t  graph_2d_formats;           /* 2D draws X8R8G8B8 sources into Y8, R5G6B5 and 32-bit surfaces,
-                                            GDI fills Y16 and Y32, and blits move 8- and 32-bit pixels */
-    uint8_t  graph_2d_rop3;              /* pattern ROPs on 32-bit fills and on blits */
-    uint8_t  tiling;                     /* PFB and PGRAPH tile regions */
-    uint8_t  celsius;                    /* Celsius PGRAPH registers */
-    uint32_t celsius_blend_mask;         /* writable BLEND bits */
+    uint16_t graph_status;                /* SURFACE_TYPE; CTX_VALID and NOTIFY follow it */
+    uint32_t graph_notify_mask;           /* writable NOTIFY bits */
+    uint32_t graph_intr_mask;             /* writable INTR_EN bits */
+    uint16_t graph_dma_pitch;             /* M2MF DMA_PITCH register */
+    uint8_t  graph_color_registers;       /* SOLID_COLOR, MONO_COLOR0 and BETA_AND registers */
+    uint8_t  graph_busy;                  /* the STATUS busy bit and the busy time drawing takes */
+    uint8_t  graph_fifo_stage;            /* FIFO stage registers 764h and 768h */
+    uint8_t  graph_flip;                  /* SURFACE_FLIP increment register 71Ch */
+    uint32_t graph_surface_type_mask;     /* writable SURFACE_TYPE bits, with the flip state */
+    uint16_t graph_surface_pitch_mask;    /* surface pitch bits */
+    uint32_t graph_surface2d_bound;       /* object context bit: a 2D surface is bound */
+    uint8_t  graph_m2mf_fault_notify;     /* a refused M2MF copy still writes a fault notifier */
+    uint8_t  graph_2d_formats;            /* 2D draws X8R8G8B8 sources into Y8, R5G6B5 and 32-bit surfaces,
+                                             GDI fills Y16 and Y32, and blits move 8- and 32-bit pixels */
+    uint8_t  graph_2d_rop3;               /* pattern ROPs on 32-bit fills and on blits */
+    uint8_t  tiling;                      /* PFB and PGRAPH tile regions */
+    uint8_t  celsius;                     /* Celsius PGRAPH registers */
+    uint32_t celsius_blend_mask;          /* writable BLEND bits */
 } nv_chip_t;
 
 typedef struct {
