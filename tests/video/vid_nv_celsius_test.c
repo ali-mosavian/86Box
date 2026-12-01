@@ -126,11 +126,23 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, co
     return 1;
 }
 
+static unsigned begins;
+
+int
+nv_gfx3d_celsius_begin(nv_t *d, int dma)
+{
+    (void) d;
+    (void) dma;
+    begins++;
+    return 0;
+}
+
 uint64_t
-nv_gfx3d_celsius(nv_t *d, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
+nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
                  const nv10_celsius_primitive_t *primitive)
 {
     (void) d;
+    (void) batches;
     (void) texels;
     (void) primitive;
     drawn = *state;
@@ -300,9 +312,29 @@ test_translate_once(void)
     free(d);
 }
 
+/* A primitive its state refuses still starts on the bridge, which charges what was batched before it, as one drawn
+   does. */
+static void
+test_refused_starts(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    cls->method(d, cls, 0, 0, 0x304, 1);      /* blending */
+    cls->method(d, cls, 0, 0, 0x350, 0x800a); /* FUNC_SUBTRACT, which gfx3d is not given */
+    cls->method(d, cls, 0, 0, 0xdfc, 1);      /* points */
+    begins = draws = 0;
+    CHECK(!cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f)), "the refused point stalls the method");
+    CHECK(begins == 1 && draws == 0, "it started once and drew nothing: %u, %u", begins, draws);
+    free(d);
+}
+
 int
 main(void)
 {
+    test_refused_starts();
     test_translate();
     test_rectangular();
     test_levels();

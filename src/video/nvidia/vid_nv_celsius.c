@@ -259,7 +259,6 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
                 !nv_dma_read(d, &object, target->texture_offset[unit], fetch, bytes))
                 return NULL;
             texture->memory = nv_gfx3d_texture_staged(d, unit, bytes, &texture->memory_id);
-            texels->dma = 1;
             texels->apart = 0;
         } else if (texture->layout != GFX3D_LAYOUT_COMPACT_MORTON) {
             texels->apart = 0;
@@ -325,6 +324,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
     nv10_celsius_window_t window;
     nv_gfx3d_texels_t texels;
     nv10_celsius_primitive_t primitive;
+    const int batches = nv_gfx3d_celsius_begin(d, target.texture_dma[0] || target.texture_dma[1]);
     const gfx3d_state_t *state = nv10_celsius_state(d, celsius, &target, &window, &texels);
     if (!state || nv10_celsius_transform(raster, &window, vertices, count, &primitive) < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
@@ -332,7 +332,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
                   format, raster->texture[0].format, raster->texture[1].format, raster->blend);
         return 0;
     }
-    const uint64_t pixels = nv_gfx3d_celsius(d, state, &texels, &primitive);
+    const uint64_t pixels = nv_gfx3d_celsius(d, batches, state, &texels, &primitive);
     if (d->trace && d->trace_celsius_draws++ < 8) {
         pclog("NV10 CELSIUS DRAW pixels=%llu color=%08x scanout=%08x clip=%d,%d,%d,%d\n", (unsigned long long) pixels,
               target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);

@@ -321,6 +321,7 @@ nv4_replay_flush(void *priv)
 {
     nv_pgraph_settle(priv);
     nv_gfx3d_flush(priv);
+    nv_gfx3d_finish(priv);
 }
 
 static void

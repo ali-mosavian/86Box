@@ -145,7 +145,7 @@ test_charge_at_once(void)
     nv_test_dma_active = 0;
     charges = 0;
     charged_cycles = charged_bytes = 0;
-    const uint64_t fragments = nv_gfx3d_celsius(d, &st, &texels, &p);
+    const uint64_t fragments = nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     CHECK(fragments > 400 && fragments < 600, "a 32-pixel triangle covers %llu", (unsigned long long) fragments);
     CHECK(charges == 1 && charged_cycles == (fragments + 3) / 4 && charged_bytes == fragments * (2 + 2 * 2),
           "charged %u times, %llu cycles, %llu bytes", charges, (unsigned long long) charged_cycles,
@@ -168,7 +168,7 @@ test_batch(void)
     charged_cycles = charged_bytes = 0;
     uint64_t fragments = 0;
     for (unsigned i = 0; i < 3; i++)
-        fragments += nv_gfx3d_celsius(d, &st, &texels, &p);
+        fragments += nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
     CHECK(charges == 0 && nv_gfx3d_batching(d), "batched draws charge nothing yet");
     nv_gfx3d_read_pushbuffer(d, 200000, 4);
     CHECK(charges == 0, "a pushbuffer read past the batch's rows charges nothing");
@@ -180,8 +180,8 @@ test_batch(void)
     /* a texture over the color rows draws at once, and the draws before it charge at the next synchronization */
     const nv_gfx3d_texels_t aliased = { .apart = 1, .count = 1, .range = { { 0, 64 } } };
     charges = 0;
-    nv_gfx3d_celsius(d, &st, &texels, &p);
-    nv_gfx3d_celsius(d, &st, &aliased, &p);
+    nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
+    nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &aliased, &p);
     CHECK(charges == 1, "a draw reading what it writes charges at once");
     nv_gfx3d_flush(d);
     CHECK(charges == 2, "PGRAPH synchronizing charges the batch before it");
@@ -190,7 +190,7 @@ test_batch(void)
     charges = 0;
     const nv10_celsius_primitive_t small = triangle(2.0f);
     for (unsigned i = 0; i < 512; i++)
-        nv_gfx3d_celsius(d, &st, &texels, &small);
+        nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &small);
     nv_gfx3d_read_pushbuffer(d, 200000, 4);
     CHECK(charges == 1, "512 draws complete their batch");
 
@@ -201,8 +201,8 @@ test_batch(void)
     line.vertex[0][1].x = 30.0f;
     line.vertex[0][1].y = 5.0f;
     charges = 0;
-    nv_gfx3d_celsius(d, &st, &texels, &p);
-    nv_gfx3d_celsius(d, &st, &texels, &line);
+    nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &p);
+    nv_gfx3d_celsius(d, nv_gfx3d_celsius_begin(d, 0), &st, &texels, &line);
     CHECK(charges == 1, "the line charges at once");
     nv_gfx3d_read_pushbuffer(d, 200000, 4);
     CHECK(charges == 2, "the batch it completed charges at the next pushbuffer read");

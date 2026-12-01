@@ -418,7 +418,6 @@ typedef struct {
 
 /* What the textures of a Celsius draw read, for the batch its PGRAPH time joins. */
 typedef struct {
-    int      dma;   /* a DMA object holds one */
     int      apart; /* every one bound is Morton-ordered in VRAM, at a range */
     unsigned count;
     uint64_t range[2][2];
@@ -908,7 +907,8 @@ gfx3d_coverage_t nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const 
                                float pixel_center);
 uint8_t *nv_gfx3d_texture_fetch(nv_t *d, uint32_t size);
 const gfx3d_memory_t *nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id);
-uint64_t nv_gfx3d_celsius(nv_t *d, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
+int      nv_gfx3d_celsius_begin(nv_t *d, int dma);
+uint64_t nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
                           const nv10_celsius_primitive_t *primitive);
 void nv_gfx3d_write_frames(nv_t *d, const char *prefix);
 

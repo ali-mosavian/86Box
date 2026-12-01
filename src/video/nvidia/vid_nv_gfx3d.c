@@ -211,14 +211,12 @@ nv_gfx3d_charge_done(nv_t *d)
     d->gfx3d.run.done = (gfx3d_coverage_t) { 0, 0 };
 }
 
-/* Completes the batched Celsius drawing and charges its time; in software its pixels land in VRAM. */
+/* Completes the batched Celsius drawing and charges its time. */
 void
 nv_gfx3d_flush(nv_t *d)
 {
     nv_gfx3d_complete(&d->gfx3d);
     nv_gfx3d_charge_done(d);
-    if (!d->gfx3d.host)
-        gfx3d_guard_synchronize(d->gfx3d.guard);
 }
 
 /* Puts everything the renderer drew into VRAM. */
@@ -631,24 +629,32 @@ nv_gfx3d_run_add(nv_t *d, const gfx3d_state_t *state, gfx3d_coverage_t covered, 
         nv_gfx3d_complete(gfx3d);
 }
 
-/* Draws a Celsius primitive with `state`, its textures reading `texels`, and charges its PGRAPH time. On a DMA
-   pushbuffer, without DMA textures or aliased tiles, the time of draws that read none of the bytes they write is
-   charged by the batch: from 512 draws to the same buffers, it completes with a draw elsewhere, a line, or a read of
-   the VRAM it writes, and its time is charged when PGRAPH synchronizes or PFIFO reads a VRAM pushbuffer. Other draws
-   charge theirs at once. Returns the fragments the primitive covers. */
+/* A Celsius primitive starts, with DMA textures or not: whether its draws may join a batch, which the time of draws
+   that read none of the bytes they write is charged by. That holds on a DMA pushbuffer, without DMA textures or
+   aliased tiles: a batch of up to 512 draws to the same buffers completes with a draw elsewhere, a line, or a read of
+   the VRAM it writes, and its time is charged when PGRAPH synchronizes or PFIFO reads a VRAM pushbuffer. Without
+   batches, what was batched is charged first. */
+int
+nv_gfx3d_celsius_begin(nv_t *d, int dma)
+{
+    const uint32_t *blocks = nv_pfb_graph_blocks(d);
+    const int batches = !dma && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !nv10_pfb_graph_aliased(d));
+    if (batches)
+        d->gfx3d.run.exists = 1;
+    else
+        nv_gfx3d_flush(d);
+    return batches;
+}
+
+/* Draws a Celsius primitive with `state`, its textures reading `texels`, and charges its PGRAPH time: with the batch
+   when `batches` lets it join one, else at once. Returns the fragments it covers. */
 uint64_t
-nv_gfx3d_celsius(nv_t *d, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
+nv_gfx3d_celsius(nv_t *d, int batches, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
                  const nv10_celsius_primitive_t *primitive)
 {
     nv_gfx3d_t *gfx3d = &d->gfx3d;
-    const uint32_t *blocks = nv_pfb_graph_blocks(d);
-    const int batches = texels->dma ? 0 : !d->trace && nv_pfifo_dma_active(d) && (!blocks || !nv10_pfb_graph_aliased(d));
     gfx3d_coverage_t now = { 0, 0 }, covered;
     uint64_t fragments = 0;
-    if (batches)
-        gfx3d->run.exists = 1;
-    else
-        nv_gfx3d_flush(d);
     switch (primitive->kind) {
         case NV10_CELSIUS_POINT:
             if (!primitive->count)
