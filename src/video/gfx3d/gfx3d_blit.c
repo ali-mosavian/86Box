@@ -981,12 +981,12 @@ blended_at_destination(const blit_t *b, const sample_t *sample, uint32_t d, int 
 static uint32_t
 blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw)
 {
-    const gfx3d_blit_blend_t *bl   = &b->op->blend;
-    const unsigned int        n    = bl->factor_bits;
-    const uint32_t            one  = 1u << n;
-    const uint32_t            src  = (sample->argb & 0xff000000) | top8_of(sample->s);
-    const uint32_t            dst  = (gfx3d_unpack_color(b->op->dst.format, d, NULL) & 0xff000000) | top8_of(dw);
-    uint32_t                  out  = 0;
+    const gfx3d_blit_blend_t *bl  = &b->op->blend;
+    const unsigned int        n   = bl->factor_bits;
+    const uint32_t            one = 1u << n;
+    const uint32_t            src = (sample->argb & 0xff000000) | top8_of(sample->s);
+    const uint32_t            dst = (gfx3d_unpack_color(b->op->dst.format, d, NULL) & 0xff000000) | top8_of(dw);
+    uint32_t                  out = 0;
 
     for (unsigned int c = 0; c < 3; c++) {
         const unsigned int sh = 16 - 8 * c;  /* the channel in ARGB8888 */
