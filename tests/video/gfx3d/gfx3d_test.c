@@ -4339,7 +4339,9 @@ ref_overlay_texel(const gfx3d_step_t *s, int origin, int64_t i)
 
     if (!s->clamp)
         return (int) (uint32_t) ((int64_t) origin + (acc & 0xffffffffu) / s->denominator);
-    t = (int64_t) origin + (int64_t) (acc / s->denominator);
+    /* held: the step signed, the texel the floor */
+    t = (int64_t) s->phase + i * (int64_t) (int32_t) s->step;
+    t = (int64_t) origin + ((t >= 0) ? (t / s->denominator) : -((-t + s->denominator - 1) / s->denominator));
     return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
 }
 

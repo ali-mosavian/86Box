@@ -355,13 +355,30 @@ plain_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
-/* The texel a held axis places at distance i, its accumulator past 2^32, before it is held. */
+/* A held axis's accumulator at distance i: its step signed, in 64 bits. */
+static int64_t
+held_accumulated(const gfx3d_step_t *s, uint32_t i)
+{
+    return (int64_t) s->phase + (int64_t) i * (int32_t) s->step;
+}
+
+/* acc / den rounded down, and what is left, 0 to den - 1. */
+static int64_t
+floor_quotient(int64_t acc, int64_t den, int64_t *left)
+{
+    const int64_t q = (acc >= 0) ? (acc / den) : -((den - 1 - acc) / den);
+
+    *left = acc - q * den;
+    return q;
+}
+
+/* The texel a held axis places at distance i, before it is held. */
 static int64_t
 held_place(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
+    int64_t left;
 
-    return (int64_t) origin + (int64_t) ((s->denominator > 1) ? (acc / s->denominator) : acc);
+    return (int64_t) origin + floor_quotient(held_accumulated(s, i), s->denominator ? s->denominator : 1, &left);
 }
 
 /* Texel t held to 0 to the axis's limit. */
@@ -414,8 +431,10 @@ static uint32_t
 held_weight(const gfx3d_step_t *s, uint32_t i)
 {
     const uint32_t den = s->denominator ? s->denominator : 1;
+    int64_t        left;
 
-    return (uint32_t) (((((uint64_t) s->phase + (uint64_t) i * s->step) % den) << 8) / den);
+    floor_quotient(held_accumulated(s, i), den, &left);
+    return (uint32_t) (((uint64_t) left << 8) / den);
 }
 
 static inline uint32_t
@@ -428,10 +447,17 @@ weight_at(const gfx3d_step_t *s, uint32_t i)
 static int
 texel_range(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1, int *lo, int *hi)
 {
+    int t;
+
     if (!s->clamp && (((uint64_t) s->phase + (uint64_t) i1 * s->step) > UINT32_MAX))
         return 0;
     *lo = texel_at(s, origin, i0);
     *hi = texel_at(s, origin, i1);
+    if (*lo > *hi) { /* a held axis stepping back */
+        t   = *lo;
+        *lo = *hi;
+        *hi = t;
+    }
     return 1;
 }
 
