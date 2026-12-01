@@ -109,6 +109,57 @@ static const gfx3d_yuv_matrix_t banshee_yuv = {
     .shift  = 8
 };
 
+/* The RIVA 128's dither of a channel into 5 bits, as its 2D pipeline and its Z points dither one (nv3_pgraph.cpp's
+   dither10to5): whether a channel a fraction f of eighths of a step above its top 5 bits takes one more at (x, y),
+   green on patterns of its own. */
+static int
+riva_dither_bit(unsigned int f, int x, int y, int green)
+{
+    static const int blocks[4][4] = {
+        { 0, 1, 1, 0 },
+        { 0, 0, 1, 0 },
+        { 0, 0, 1, 1 },
+        { 1, 1, 1, 1 }
+    };
+    const int tx = x & 1;
+    const int ty = y & 1;
+    int       z  = blocks[(y >> 2) & 3][(x >> 2) & 3] ^ green;
+
+    if (f & 1)
+        z ^= ((x ^ y) >> 1) & 1;
+    switch (f) {
+        case 1:
+            return !tx && !ty && z;
+        case 2:
+            return !(tx ^ ty) && (tx ^ z);
+        case 3:
+            return !(tx ^ ty) && (!tx || z);
+        case 4:
+            return !(tx ^ ty);
+        case 5:
+            return !(tx ^ ty) || (tx && !ty && z);
+        case 6:
+            return !(tx ^ ty) || (ty ^ z);
+        case 7:
+            return tx || !ty || z;
+        default:
+            return 0;
+    }
+}
+
+static gfx3d_dither_t riva_dither;
+
+static void
+make_riva_dither(void)
+{
+    memset(&riva_dither, 0, sizeof(riva_dither));
+    for (int c = 0; c < 4; c++)
+        for (unsigned int f = 0; f < 8; f++)
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                    riva_dither.pattern[c][f][y] |= (uint16_t) (riva_dither_bit(f, x, y, c == 2) << x);
+}
+
 static int blit_logs; /* lines verify mode logged */
 
 void
@@ -334,17 +385,20 @@ ref_texel(const gfx3d_step_t *s, int origin, int64_t i)
     return ref_held(s, ref_placed(s, origin, i));
 }
 
+static uint32_t ref_rgb10(uint32_t argb);
+
 static uint32_t
-ref_gradient(const gfx3d_blit_source_t *src, gfx3d_format_t format, int64_t i, int64_t j)
+ref_gradient(const gfx3d_blit_t *op, int64_t i, int64_t j)
 {
-    uint32_t argb = 0;
+    const gfx3d_blit_source_t *src  = &op->source;
+    uint32_t                   argb = 0;
 
     for (int c = 0; c < 4; c++) {
         const int64_t v = floor_div(src->start[c] + (int64_t) src->slope_x[c] * i + (int64_t) src->slope_y[c] * j, 65536);
 
         argb |= (uint32_t) ((v < 0) ? 0 : ((v > 255) ? 255 : v)) << (8 * (3 - c));
     }
-    return gfx3d_pack_color(format, argb);
+    return (op->precision == GFX3D_BLIT_RGB10) ? ref_rgb10(argb) : gfx3d_pack_color(op->dst.format, argb);
 }
 
 static int
@@ -400,8 +454,9 @@ ref_widen(uint32_t v, unsigned int bits)
     return out & 0xff;
 }
 
+/* A pixel of a format as ARGB8888, its red, green and blue widened with zero low bits under zero. */
 static uint32_t
-ref_unpack(gfx3d_format_t format, uint32_t raw, const uint32_t *palette)
+ref_unpack_as(gfx3d_format_t format, uint32_t raw, const uint32_t *palette, int zero)
 {
     unsigned int shift[4];
     unsigned int bits[4];
@@ -413,9 +468,59 @@ ref_unpack(gfx3d_format_t format, uint32_t raw, const uint32_t *palette)
         return 0xff000000 | ((raw & 0xff) * 0x010101);
     if (!ref_layout(format, shift, bits))
         return 0;
-    for (int c = 0; c < 4; c++)
-        argb |= (bits[c] ? ref_widen((raw >> shift[c]) & ((1u << bits[c]) - 1), bits[c]) : 0xff) << (24 - 8 * c);
+    for (int c = 0; c < 4; c++) {
+        const uint32_t v = (raw >> shift[c]) & ((1u << bits[c]) - 1);
+
+        argb |= (!bits[c] ? 0xff : ((zero && c) ? (v << (8 - bits[c])) : ref_widen(v, bits[c]))) << (24 - 8 * c);
+    }
     return argb;
+}
+
+static uint32_t
+ref_unpack(gfx3d_format_t format, uint32_t raw, const uint32_t *palette)
+{
+    return ref_unpack_as(format, raw, palette, 0);
+}
+
+/* An ARGB8888 colour at RGB10: red, green and blue in bits 29-20, 19-10 and 9-0, each with two zero bits below. */
+static uint32_t
+ref_rgb10(uint32_t argb)
+{
+    return (((argb >> 16) & 0xff) << 22) | (((argb >> 8) & 0xff) << 12) | ((argb & 0xff) << 2);
+}
+
+/* A pixel of a format at RGB10, its channels widened with zero low bits. */
+static uint32_t
+ref_wide(gfx3d_format_t format, uint32_t raw)
+{
+    return ref_rgb10(ref_unpack_as(format, raw, NULL, 1));
+}
+
+/* A result at RGB10 stored at pixel (x, y) in the format: each channel's top 8 bits, the top n the format holds of
+   them, one more short of 2^n where the dither's pattern for the fraction below says, alpha 0. */
+static uint32_t
+ref_narrow(const gfx3d_blit_t *op, uint32_t w, int x, int y)
+{
+    unsigned int shift[4];
+    unsigned int bits[4];
+    uint32_t     raw = 0;
+
+    if (!ref_layout(op->dst.format, shift, bits))
+        return gfx3d_pack_color(op->dst.format, ((w >> 6) & 0xff0000) | ((w >> 4) & 0xff00) | ((w >> 2) & 0xff));
+    for (int c = 1; c < 4; c++) {
+        const uint32_t top = (w >> (2 + 10 * (3 - c))) & 0xff;
+        const uint32_t n   = bits[c];
+        uint32_t       v   = top >> (8 - n);
+
+        if (op->dither && (n < 8)) {
+            const uint32_t f = (n >= 5) ? ((top << (n - 5)) & 7) : ((top >> (5 - n)) & 7);
+
+            if ((v < ((1u << n) - 1)) && ((op->dither->pattern[c][f][y & 15] >> (x & 15)) & 1))
+                v++;
+        }
+        raw |= v << shift[c];
+    }
+    return raw;
 }
 
 /* ARGB8888 to an RGB format, each channel's top bits; 0 for another format. */
@@ -496,7 +601,7 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
         case GFX3D_FMT_AYUV8888:
             return ref_yuv(&src->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
         default:
-            return ref_unpack(sf->format, raw, src->palette);
+            return ref_unpack_as(sf->format, raw, src->palette, op->precision == GFX3D_BLIT_RGB10);
     }
 }
 
@@ -680,13 +785,15 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
                      ref_lerp(ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx, src->round),
                      ref_weight(&src->y, j), src->round);
     }
-    if (src->convert == GFX3D_CONVERT_CHANNELS)
-        out->s = ref_pack(op->dst.format, c);
+    if (src->convert != GFX3D_CONVERT_CHANNELS)
+        c = (dst >= 4) ? c : (c & ((1u << (8 * dst)) - 1));
+    if (op->precision == GFX3D_BLIT_RGB10)
+        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? ref_rgb10(c) : ref_wide(op->dst.format, c);
     else
-        out->s = (dst >= 4) ? c : (c & ((1u << (8 * dst)) - 1));
+        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? ref_pack(op->dst.format, c) : c;
     if (src->key_converted)
         out->k = out->s;
-    out->argb = (src->convert == GFX3D_CONVERT_CHANNELS) ? c : ref_unpack(op->dst.format, out->s, NULL);
+    out->argb = (src->convert == GFX3D_CONVERT_CHANNELS) ? c : ref_unpack(op->dst.format, c, NULL);
     out->argb = ref_source_color(op, out->argb, i, j);
     return 1;
 }
@@ -712,7 +819,7 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
             out->s = src->value;
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
-            out->s = ref_gradient(src, op->dst.format, i, j);
+            out->s = ref_gradient(op, i, j);
             break;
         case GFX3D_BLIT_SRC_SURFACE:
             return ref_surface(op, r, i, j, m, view, out);
@@ -746,19 +853,25 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     const unsigned int   bytes = gfx3d_bytes_per_pixel(op->dst.format);
     const uint32_t       a     = ref_address(&op->dst.buffer, x, y, bytes);
     const uint32_t       d     = ref_load(0, dst, dst, op->dst.wrap, a, bytes);
+    const int            wide  = op->precision == GFX3D_BLIT_RGB10;
+    const uint32_t       dw    = wide ? ref_wide(op->dst.format, d) : d;
     const int            match = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, sample->k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
     uint32_t             s = sample->s;
     uint32_t             result;
 
-    outcome = op->outcome[match + (ref_key(&op->dest_key, d) ? 1 : 0)];
+    outcome = op->outcome[match + (ref_key(&op->dest_key, dw) ? 1 : 0)];
     if (outcome.action == GFX3D_BLIT_STORE_NOTHING)
         return;
-    if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE))
-        s = ref_pack(op->dst.format, ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL)));
-    result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (sample->k ^ op->xor_value) : ref_rop(outcome.rop, p, s, d);
+    if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
+        s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
+        s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
+    }
+    result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (sample->k ^ op->xor_value) : ref_rop(outcome.rop, p, s, dw);
     if (ref_key(&op->result_key, result))
         return;
+    if (wide)
+        result = ref_narrow(op, result, x, y);
     result = (result & ~op->result_clear) | op->result_set;
     ref_store(dst, op->dst.wrap, a, bytes, (result & op->write_mask) | (d & ~op->write_mask));
 }
@@ -1786,6 +1899,55 @@ test_conversions(void)
     summary("conversions");
 }
 
+/* Blits at 10 bits a channel into every RGB format, of every source, through no dither, the RIVA 128's and random
+   ones, with keys and outcomes at times, P and S of any 30 bits. */
+static void
+test_rgb10(void)
+{
+    static gfx3d_dither_t random_dither;
+    gfx3d_blit_t          op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        const gfx3d_format_t     to   = rgb_formats[i % RGB_FORMATS];
+        const gfx3d_blit_source_kind_t kind = (gfx3d_blit_source_kind_t) ((i / RGB_FORMATS) % 5);
+
+        for (size_t k = 0; k < sizeof(random_dither.pattern) / 2; k++)
+            (&random_dither.pattern[0][0][0])[k] = (uint16_t) next();
+        random_blit(&op, to);
+        random_source(&op, kind, next() % 2);
+        if (kind == GFX3D_BLIT_SRC_SURFACE) {
+            random_stretch(&op, (next() % 2) ? to : rgb_formats[next() % RGB_FORMATS]);
+            op.source.convert = (op.source.surface.format != to) || (next() % 2) ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+            op.source.filter  = (next() % 4) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+        }
+        op.precision          = GFX3D_BLIT_RGB10;
+        op.dither             = (next() % 3) ? ((next() % 2) ? &riva_dither : &random_dither) : NULL;
+        op.source.value       = next() & 0x3fffffff;
+        op.source.foreground  = next() & 0x3fffffff;
+        op.source.background  = next() & 0x3fffffff;
+        op.pattern.foreground = next() & 0x3fffffff;
+        op.pattern.background = next() & 0x3fffffff;
+        for (int k = 0; k < 64; k++)
+            op.pattern.pixels[k] = next() & 0x3fffffff;
+        if (!(next() % 4)) {
+            op.dest_key.mode     = GFX3D_KEY_EQUAL;
+            op.dest_key.mask     = (1u << (next() % 30)) | (1u << (next() % 30));
+            op.dest_key.key      = next();
+            op.outcome[1].action = (gfx3d_blit_action_t) (next() % 3);
+            op.outcome[1].rop    = (uint8_t) next();
+        }
+        if (!(next() % 4)) {
+            op.result_key.mode = GFX3D_KEY_EQUAL;
+            op.result_key.mask = (1u << (next() % 30)) | (1u << (next() % 30));
+            op.result_key.key  = next();
+        }
+        random_result_bits(&op);
+        compare("rgb10", &op);
+    }
+    summary("rgb10");
+}
+
 /* Keys compare the raw nearest texel and the XOR outcome stores it, while the source converts, filters and
    blends. */
 static void
@@ -2236,7 +2398,10 @@ test_fill_path(void)
         random_clip_rects(&op);
         compare_path("fill path", &op, "fill");
 
-        /* a step away: D read, the mask not open, a transparent pattern, a destination key telling outcomes apart */
+        /* a step away: D read, the mask not open, a transparent pattern, a destination key telling outcomes apart;
+           without result bits, which may set or clear every bit D would give */
+        op.result_clear = 0;
+        op.result_set   = 0;
         switch (i % 4) {
             case 0:
                 op.source_key.mode = GFX3D_KEY_OFF;
@@ -3191,6 +3356,24 @@ test_result_bits(void)
         CHECK((gfx3d_load_le(vram, 2) == (high << 15)) && (gfx3d_load_le(vram + 2, 2) == (high << 15)));
     }
     summary("result bits");
+}
+
+/* X8R8G8B8 84h, 210h at 10 bits, dithered into 15 bits between 16 and 17 on a checkerboard. */
+static void
+test_dither_into_15_bits(void)
+{
+    static const uint16_t expected[2] = { 0x4631, 0x4210 };
+    gfx3d_blit_t          op;
+
+    chip_fill(&op, GFX3D_FMT_XRGB1555, 0x210u * 0x100401u, 8, 4);
+    op.precision = GFX3D_BLIT_RGB10;
+    op.dither    = &riva_dither;
+    memset(vram, 0, 256);
+    chip_draw(&op);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 8; x++)
+            CHECK(gfx3d_load_le(vram + y * 64 + x * 2, 2) == expected[(x ^ y) & 1]);
+    summary("dither into 15 bits");
 }
 
 /* The chroma key compares the raster operation's result: S xor D of 0Fh over 33h is the key, 3Ch, and stores
@@ -5205,6 +5388,7 @@ test_orderings(void)
 int
 main(void)
 {
+    make_riva_dither();
     /* GFX3D_BLIT is read once, at the first blit */
     set_env("GFX3D_BLIT", "verify");
     CHECK(gfx3d_blit_mode() == GFX3D_BLIT_VERIFY);
@@ -5229,6 +5413,7 @@ main(void)
         test_stretch();
         test_conversions();
         test_converted_keys();
+        test_rgb10();
         test_blend();
         test_other_memory();
         test_footprint();
@@ -5256,6 +5441,7 @@ main(void)
     test_spelled();
     test_result_bits();
     test_result_key();
+    test_dither_into_15_bits();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
