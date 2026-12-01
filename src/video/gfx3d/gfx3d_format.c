@@ -58,6 +58,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_ARGB4444:
         case GFX3D_FMT_YUYV:
         case GFX3D_FMT_UYVY:
+        case GFX3D_FMT_Y16:
             return 2;
         case GFX3D_FMT_RGB888:
             return 3;
@@ -105,6 +106,8 @@ gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
             return a;
         case GFX3D_FMT_Y8:
             return (r * 77 + g * 151 + b * 28) >> 8;
+        case GFX3D_FMT_Y16:
+            return ((r * 77 + g * 151 + b * 28) >> 8) * 0x101;
         default:
             return 0;
     }
@@ -144,6 +147,8 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return argb(p & 0xff, 0xff, 0xff, 0xff);
         case GFX3D_FMT_Y8:
             return argb(0xff, p & 0xff, p & 0xff, p & 0xff);
+        case GFX3D_FMT_Y16:
+            return argb(0xff, (p >> 8) & 0xff, (p >> 8) & 0xff, (p >> 8) & 0xff);
         case GFX3D_FMT_I8:
             return (p & 0xff) * 0x01010101u;
         case GFX3D_FMT_DXT1:
@@ -231,7 +236,7 @@ gfx3d_format_has_alpha(gfx3d_format_t format)
 int
 gfx3d_format_ten_bits(gfx3d_format_t format)
 {
-    return (format == GFX3D_FMT_XRGB8888_LOW2) || (format == GFX3D_FMT_ARGB2101010);
+    return (format == GFX3D_FMT_XRGB8888_LOW2) || (format == GFX3D_FMT_ARGB2101010) || (format == GFX3D_FMT_Y16);
 }
 
 int

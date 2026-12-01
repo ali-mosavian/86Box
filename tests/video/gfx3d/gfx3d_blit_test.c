@@ -492,6 +492,8 @@ ref_unpack_as(gfx3d_format_t format, uint32_t raw, const uint32_t *palette, int 
         return palette ? palette[raw & 0xff] : (0xff000000 | ((raw & 0xff) * 0x010101));
     if (format == GFX3D_FMT_Y8)
         return 0xff000000 | ((raw & 0xff) * 0x010101);
+    if (format == GFX3D_FMT_Y16)
+        return 0xff000000 | (((raw >> 8) & 0xff) * 0x010101);
     if (!ref_layout(format, shift, bits))
         return 0;
     for (int c = 0; c < 4; c++) {
@@ -523,6 +525,8 @@ ref_wide(gfx3d_format_t format, uint32_t raw)
 
     if (format == GFX3D_FMT_ARGB2101010)
         return raw & 0x3fffffff;
+    if (format == GFX3D_FMT_Y16) /* its top 10 bits on each channel */
+        return ((raw & 0xffff) >> 6) * 0x100401u;
     if (format != GFX3D_FMT_XRGB8888_LOW2)
         return ref_rgb10(ref_unpack_as(format, raw, NULL, 1));
     for (int c = 0; c < 3; c++) /* red, green, blue */
@@ -1016,7 +1020,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     if (src->convert != GFX3D_CONVERT_CHANNELS)
         c = (dst >= 4) ? c : (c & ((1u << (8 * dst)) - 1));
     if ((op->precision == GFX3D_BLIT_RGB10) && (src->convert == GFX3D_CONVERT_CHANNELS)
-        && ((src->surface.format == GFX3D_FMT_XRGB8888_LOW2) || (src->surface.format == GFX3D_FMT_ARGB2101010))
+        && ((src->surface.format == GFX3D_FMT_XRGB8888_LOW2) || (src->surface.format == GFX3D_FMT_ARGB2101010)
+            || (src->surface.format == GFX3D_FMT_Y16))
         && (src->filter != GFX3D_FILTER_LINEAR))
         out->s = ref_wide(src->surface.format, out->k);
     else if (op->precision == GFX3D_BLIT_RGB10)
@@ -2200,7 +2205,7 @@ test_rgb10(void)
         random_blit(&op, to);
         random_source(&op, kind, next() % 2);
         if (kind == GFX3D_BLIT_SRC_SURFACE) {
-            random_stretch(&op, (next() % 2) ? to : wide_formats[next() % 10]);
+            random_stretch(&op, (next() % 2) ? to : ((next() % 8) ? wide_formats[next() % 10] : GFX3D_FMT_Y16));
             op.source.convert = (op.source.surface.format != to) || (next() % 2) ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
             op.source.filter  = (next() % 4) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
         }
@@ -3640,6 +3645,8 @@ chip_fill(gfx3d_blit_t *op, gfx3d_format_t format, uint32_t color, int w, int h)
     rects[0].top          = 0;
     rects[0].right        = w;
     rects[0].bottom       = h;
+    rects[0].src_x        = 0;
+    rects[0].src_y        = 0;
     op->rects             = rects;
     op->rect_count        = 1;
 }
@@ -3936,6 +3943,36 @@ test_zpoints(void)
         }
     }
     summary("zpoints");
+}
+
+/* A Y16 image at 10 bits, its top 10 bits on every channel: into 15 bits through the chip's dither, into 32 whole. */
+static void
+test_y16_image(void)
+{
+    gfx3d_blit_t op;
+
+    chip_fill(&op, GFX3D_FMT_XRGB1555, 0, 16, 4);
+    op.precision                    = GFX3D_BLIT_RGB10;
+    op.dither                       = &riva_dither;
+    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+    op.source.convert               = GFX3D_CONVERT_CHANNELS;
+    op.source.surface.format        = GFX3D_FMT_Y16;
+    op.source.surface.buffer.offset = 0x2000;
+    op.source.surface.buffer.pitch  = 64;
+    for (int i = 0; i < 128; i++)
+        gfx3d_store_le(vram + 0x2000 + 2 * i, 2, 0x12f4 + 0x40 * (uint32_t) i);
+    chip_draw(&op);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 16; x++) {
+            const uint32_t v = (0x12f4 + 0x40 * (uint32_t) (y * 32 + x)) >> 6;
+
+            CHECK(gfx3d_load_le(vram + y * 64 + x * 2, 2)
+                  == ((riva_dither10to5(v, x, y, 0) << 10) | (riva_dither10to5(v, x, y, 1) << 5) | riva_dither10to5(v, x, y, 0)));
+        }
+    op.dst.format = GFX3D_FMT_XRGB8888_LOW2;
+    chip_draw(&op);
+    CHECK(gfx3d_load_le(vram, 4) == 0x3f121212); /* 4Bh: 12h on top, 3 below */
+    summary("y16 image");
 }
 
 /* The RIVA 128's patterns of 64 in a row and in a column, one of its colours of alpha 0, which stores nothing: P xor D
@@ -6117,6 +6154,7 @@ main(void)
     test_planar_yuv();
     test_zpoints();
     test_long_patterns();
+    test_y16_image();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();

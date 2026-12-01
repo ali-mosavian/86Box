@@ -592,6 +592,8 @@ widened(gfx3d_format_t format, uint32_t pixel)
 {
     if (format == GFX3D_FMT_ARGB2101010)
         return pixel & 0x3fffffff;
+    if (format == GFX3D_FMT_Y16) /* its top 10 bits on each channel */
+        return ((pixel & 0xffff) >> 6) * 0x100401u;
     if (format == GFX3D_FMT_XRGB8888_LOW2) /* each channel's low two bits from the top byte below its top 8 */
         return rgb10_of(pixel) | ((pixel >> 8) & 0x00300000u) | ((pixel >> 16) & 0xc00u) | ((pixel >> 24) & 3u);
     return rgb10_of(gfx3d_unpack_color(format, pixel, NULL) & gfx3d_zero_extend_mask(format));
