@@ -114,6 +114,14 @@ typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_INV_DST
 } gfx3d_dest_alpha_t;
 
+/* What a pixel's colour becomes after the alpha test, which sees it as it was, and before fog. */
+typedef enum gfx3d_color_op_t {
+    GFX3D_COLOR_AS_IS,
+    GFX3D_COLOR_INVERT,       /* every bit, alpha too */
+    GFX3D_COLOR_INVERT_ALPHA, /* the alpha's */
+    GFX3D_COLOR_OPAQUE        /* alpha FFh */
+} gfx3d_color_op_t;
+
 /* How the texel combines with the interpolated (diffuse) colour. */
 typedef enum gfx3d_tex_func_t {
     GFX3D_TEX_REPLACE,        /* texel colour and alpha */
@@ -494,6 +502,7 @@ typedef struct gfx3d_texture_t {
     gfx3d_filter_t     min_filter;
     gfx3d_mip_filter_t mip_filter;
     gfx3d_parity_t     level_parity;
+    float              texel_offset; /* added to a coordinate in texels of the level sampled, as NV3 samples */
     int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
     float              lod;
     float              lod_bias;
@@ -584,6 +593,7 @@ typedef struct gfx3d_state_t {
     gfx3d_compare_t     alpha_func;
     uint8_t             alpha_ref;
     gfx3d_alpha_input_t alpha_test_input;
+    gfx3d_color_op_t    color_op;
 
     int                blend;
     gfx3d_blend_t      blend_src;

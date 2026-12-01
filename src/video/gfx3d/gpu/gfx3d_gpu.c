@@ -1477,7 +1477,7 @@ passes_again(gfx3d_compare_t func)
 static int
 samplable(const gfx3d_texture_t *tex)
 {
-    return !(tex->key_nearest && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex);
+    return !(tex->key_nearest && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex) && (tex->texel_offset == 0.0f);
 }
 
 static int
@@ -1689,11 +1689,11 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap)
-        || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
+        || (st->color_op != GFX3D_COLOR_AS_IS) || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget)))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, blend the fixed function cannot do, nearest keys, split chains, buffers outside video memory or
-           pixels across pages */
+           fog table, blend the fixed function cannot do, a colour operation, nearest keys, split chains or texel
+           offsets, buffers outside video memory or pixels across pages */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */

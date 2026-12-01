@@ -303,6 +303,22 @@ combine_inputs(int flat, const gfx3d_state_t *st, const gfx3d_combiner_t *combin
     return gfx3d_combine_pixel(combiner, stages, in);
 }
 
+/* A colour after the state's colour operation. */
+static uint32_t
+color_op(gfx3d_color_op_t op, uint32_t color)
+{
+    switch (op) {
+        case GFX3D_COLOR_INVERT:
+            return ~color;
+        case GFX3D_COLOR_INVERT_ALPHA:
+            return color ^ 0xff000000u;
+        case GFX3D_COLOR_OPAQUE:
+            return color | 0xff000000u;
+        default:
+            return color;
+    }
+}
+
 static uint32_t
 alpha_test_value(gfx3d_alpha_input_t input, uint32_t color, uint32_t texel_alpha, uint32_t diffuse_alpha)
 {
@@ -438,6 +454,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         int                 z_pass  = 1;
         int                 s_pass  = 1;
         uint32_t            stencil = 0;
+        uint32_t            tested;
 
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
@@ -465,9 +482,17 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         color = combine_inputs(flat, st, &combiner, stage, &in, c);
         if (st->specular)
             color = apply_specular(color, c);
+        tested = color;
+        if (st->color_op != GFX3D_COLOR_AS_IS) {
+            /* the alpha test sees the colour as fog leaves it without the operation */
+            tested = st->fog ? gfx3d_fog_pixel(&combiner, &in, color) : color;
+            color  = color_op(st->color_op, color);
+        }
         if (st->fog)
             color = gfx3d_fog_pixel(&combiner, &in, color);
-        if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, color, texel_alpha, diffuse_a), st->alpha_ref))
+        if (st->color_op == GFX3D_COLOR_AS_IS)
+            tested = color;
+        if (st->alpha_test && !gfx3d_compare(st->alpha_func, alpha_test_value(st->alpha_test_input, tested, texel_alpha, diffuse_a), st->alpha_ref))
             continue;
         if (st->stencil_test) {
             const gfx3d_stencil_op_t op = !s_pass ? st->stencil_fail : (z_pass ? st->stencil_pass : st->stencil_depth_fail);
