@@ -342,21 +342,33 @@ gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
     pattern->repeated = (unsigned int) (pixels % repeat);
 }
 
+/* An axis's accumulator at distance i from the rectangle's edge: modulo 2^32, or past it when the axis is held. */
+static uint64_t
+accumulated(const gfx3d_step_t *s, uint32_t i)
+{
+    if (s->clamp)
+        return (uint64_t) s->phase + (uint64_t) i * s->step;
+    return s->phase + i * s->step;
+}
+
 /* The texel an axis's accumulator places at distance i from the rectangle's edge; a copy's steps divide by
    nothing. */
-static int
+static int64_t
 placed_texel(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    const uint32_t acc = s->phase + i * s->step;
+    const uint64_t acc = accumulated(s, i);
+    const uint64_t at  = (s->denominator > 1) ? (acc / s->denominator) : acc;
 
-    return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
+    if (s->clamp)
+        return (int64_t) origin + (int64_t) at;
+    return (int) ((uint32_t) origin + (uint32_t) at);
 }
 
 /* Texel t held to 0 to the axis's limit when it clamps. */
 static int
-held_texel(const gfx3d_step_t *s, int t)
+held_texel(const gfx3d_step_t *s, int64_t t)
 {
-    return !s->clamp ? t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : t));
+    return !s->clamp ? (int) t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t));
 }
 
 /* The texel an axis reads at distance i from the rectangle's edge. */
@@ -377,14 +389,16 @@ next_texel(const gfx3d_step_t *s, int t)
 static int
 next_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    return held_texel(s, next_texel(s, placed_texel(s, origin, i)));
+    const int64_t t = placed_texel(s, origin, i);
+
+    return held_texel(s, (t < s->limit) ? (t + 1) : t);
 }
 
 /* The weight of 256 a linear filter gives the next texel at distance i from the rectangle's edge. */
 static uint32_t
 weight_at(const gfx3d_step_t *s, uint32_t i)
 {
-    const uint32_t acc = s->phase + i * s->step;
+    const uint64_t acc = accumulated(s, i);
     const uint32_t den = s->denominator ? s->denominator : 1;
 
     return (uint32_t) (((uint64_t) (acc % den) << 8) / den);
@@ -394,7 +408,7 @@ weight_at(const gfx3d_step_t *s, uint32_t i)
 static int
 texel_range(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1, int *lo, int *hi)
 {
-    if (((uint64_t) s->phase + (uint64_t) i1 * s->step) > UINT32_MAX)
+    if (!s->clamp && (((uint64_t) s->phase + (uint64_t) i1 * s->step) > UINT32_MAX))
         return 0;
     *lo = texel_at(s, origin, i0);
     *hi = texel_at(s, origin, i1);

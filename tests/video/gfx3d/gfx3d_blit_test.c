@@ -311,18 +311,21 @@ ref_pattern(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
 }
 
 /* The texel of an axis at distance i before it is held to 0 to its limit, and after. */
-static int
+static int64_t
 ref_placed(const gfx3d_step_t *s, int origin, int64_t i)
 {
-    const uint32_t acc = (uint32_t) (((uint64_t) s->phase + (uint64_t) i * s->step) & 0xffffffffu);
+    const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
 
-    return (int) (uint32_t) ((int64_t) origin + acc / s->denominator);
+    /* a held axis's accumulator does not wrap */
+    if (s->clamp)
+        return (int64_t) origin + (int64_t) (acc / s->denominator);
+    return (int) (uint32_t) ((int64_t) origin + (acc & 0xffffffffu) / s->denominator);
 }
 
 static int
-ref_held(const gfx3d_step_t *s, int t)
+ref_held(const gfx3d_step_t *s, int64_t t)
 {
-    return !s->clamp ? t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : t));
+    return !s->clamp ? (int) t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t));
 }
 
 static int
@@ -512,13 +515,13 @@ ref_lerp(uint32_t a, uint32_t b, uint32_t w, int round)
 static uint32_t
 ref_weight(const gfx3d_step_t *s, int64_t i)
 {
-    const uint64_t acc = ((uint64_t) s->phase + (uint64_t) i * s->step) & 0xffffffffu;
+    const uint64_t acc = ((uint64_t) s->phase + (uint64_t) i * s->step) & (s->clamp ? UINT64_MAX : 0xffffffffu);
 
     return (uint32_t) ((acc % s->denominator) * 256 / s->denominator);
 }
 
-static int
-ref_next(const gfx3d_step_t *s, int t)
+static int64_t
+ref_next(const gfx3d_step_t *s, int64_t t)
 {
     return (t < s->limit) ? (t + 1) : t;
 }
