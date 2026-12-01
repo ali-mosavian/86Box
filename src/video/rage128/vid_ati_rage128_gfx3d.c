@@ -81,6 +81,7 @@ typedef struct rage128_gfx3d_t {
     /* the CPU's accesses to what the renderer holds, and the color bytes drawn */
     gfx3d_guard_t *guard;
     uint64_t       draws; /* primitives taken, for the log at close: triangles, lines and points */
+    uint64_t       blits; /* 2D operations taken */
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
     int staged;
@@ -147,10 +148,8 @@ color_format_of(uint32_t dst_dt)
     }
 }
 
-/* A surface rows pitch bytes apart, or tiled in 64-byte by 16-row tiles
-   (r128_tile_off). */
-static gfx3d_buffer_t
-buffer_of(uint32_t offset, uint32_t pitch, int tiled)
+gfx3d_buffer_t
+rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled)
 {
     gfx3d_buffer_t b;
 
@@ -595,8 +594,8 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     st->color_format     = color_format_of(ds->dst_dt);
     /* a target in AGP memory is drawn in its staging arena, which holds it
        from its first byte on, untiled (r3d_stage_surface) */
-    st->color_buffer = buffer_of(rs->c_staged ? 0 : (rs->dst_offset & dev->vram_mask), rs->dst_pitch * (uint32_t) ds->bpp,
-                                 ds->c_tiled);
+    st->color_buffer = rage128_gfx3d_buffer(rs->c_staged ? 0 : (rs->dst_offset & dev->vram_mask),
+                                            rs->dst_pitch * (uint32_t) ds->bpp, ds->c_tiled);
     if (rs->c_staged)
         st->color_buffer.memory = &g->color_arena;
     st->color_write_mask = (ds->bpp == 2) ? (ds->wmask & 0xffff) : ds->wmask; /* PLANE_3D_MASK_C, in pixel format */
@@ -611,8 +610,8 @@ translate(rage128_gfx3d_t *g, const rage128_t *dev, const rage128_raster_state_t
     /* Z_STEN_CNTL_C's cell: 16 bits of depth, or 24 below the stencil
        byte, or 24 in [31:8] above it; the stencil reads it with Z off */
     if (ds->z_en || ds->sten_on) {
-        st->depth_buffer = buffer_of(rs->z_staged ? 0 : (rs->t3d.z_offset & dev->vram_mask), ds->zrowpx * (uint32_t) ds->zbpp,
-                                     ds->z_tiled);
+        st->depth_buffer = rage128_gfx3d_buffer(rs->z_staged ? 0 : (rs->t3d.z_offset & dev->vram_mask),
+                                                ds->zrowpx * (uint32_t) ds->zbpp, ds->z_tiled);
         if (rs->z_staged)
             st->depth_buffer.memory = &g->depth_arena;
         st->depth_bits   = (ds->zbpp == 2) ? 16 : 24;
@@ -859,7 +858,8 @@ rage128_gfx3d_close(rage128_t *dev)
     if (!g)
         return;
     rage128_gfx3d_synchronize(dev);
-    rage128_log("RAGE128 gfx3d: close: draws=%llu\n", (unsigned long long) g->draws);
+    rage128_log("RAGE128 gfx3d: close: draws=%llu blits=%llu\n", (unsigned long long) g->draws,
+                (unsigned long long) g->blits);
     gfx3d_guard_close(g->guard);
     gfx3d_renderer_close(g->renderer);
     free(g);
@@ -1014,6 +1014,19 @@ rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_v
     gfx3d_guard_give(g->guard);
 }
 
+void
+rage128_gfx3d_blit(rage128_t *dev, const gfx3d_blit_t *op)
+{
+    rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
+
+    g->blits++;
+    gfx3d_guard_take(g->guard);
+    gfx3d_blit(g->renderer, op);
+    gfx3d_guard_blitted(g->guard, op, NULL);
+    atomic_store(&dev->cce_batch_pending, holds(g));
+    gfx3d_guard_give(g->guard);
+}
+
 int
 rage128_gfx3d_deferred(const rage128_t *dev)
 {
@@ -1072,5 +1085,14 @@ rage128_harness_gfx3d_draws(rage128_t *dev)
     const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
 
     return g ? g->draws : 0;
+}
+
+/* 2D operations the lane has taken, for the register harness. */
+uint64_t
+rage128_harness_gfx3d_blits(rage128_t *dev)
+{
+    const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
+
+    return g ? g->blits : 0;
 }
 #endif
