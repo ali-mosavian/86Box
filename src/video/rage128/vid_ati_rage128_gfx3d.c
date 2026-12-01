@@ -164,7 +164,7 @@ rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled)
     b.offset = offset;
     b.pitch  = tiled ? pitch * 16u : pitch;
     if (tiled) {
-        b.tiled            = 1;
+        b.layout           = GFX3D_LAYOUT_TILES;
         b.log2_tile_width  = 6;
         b.log2_tile_height = 4;
     }
