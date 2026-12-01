@@ -794,7 +794,14 @@ typedef struct gfx3d_blit_outcome_t {
    blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
    format under BYTES) through the rgb and alpha combines, and D unpacked, the result packed to the destination
    format (0 for one gfx3d_pack_color does not pack), or at RGB10 its channels widened with zero low bits. Other
-   sources do not blend. */
+   sources blend only at factor_bits.
+
+   At GFX3D_BLIT_RGB10 with factor_bits n, any source blends, each factor weighing by its top n bits f, of 2^n for
+   f = 2^n - 1 and 2^n - f inverse: S and D by their channels' top 8 bits, the source alpha the alpha combine's
+   through alpha_table, the sample of a source but a surface or a gradient S's top 8 bits, alpha FFh. A channel
+   weighed by 2^n alone is that channel, S's top 8 bits with their top two again below them or D as it is; another
+   ((S * fs) op (D * fd)) * 4 >> n, of S and D unweighed by min and max, held to 0-3FFh; the rgb combine and wrap
+   unused. */
 typedef struct gfx3d_blit_blend_t {
     int              enable;
     gfx3d_blend_t    src;
@@ -812,6 +819,8 @@ typedef struct gfx3d_blit_blend_t {
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
     int32_t         alpha_slope_y;
+    unsigned int    factor_bits; /* 1 to 8; 0: the factors as the 3D blend unit weighs them */
+    const uint8_t  *alpha_table; /* factor_bits: 256 entries, the alpha each source alpha weighs as; NULL: itself */
 } gfx3d_blit_blend_t;
 
 typedef enum gfx3d_blit_order_t {
