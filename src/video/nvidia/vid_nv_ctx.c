@@ -38,6 +38,75 @@ nv4_graph_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
     }
 }
 
+/* The clip rectangle of the clip object. */
+void
+nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip)
+{
+    const nv_graph_t *graph = &d->graph;
+    clip->left = (int16_t) graph->clip_min[0];
+    clip->top = (int16_t) graph->clip_min[1];
+    clip->right = (int32_t) (graph->clip_max[0] << 14) >> 14;
+    clip->bottom = (int32_t) (graph->clip_max[1] << 14) >> 14;
+}
+
+/* How an object whose first context word is `context_a` combines what it
+   draws: its operation, with the ROP, pattern and beta objects. */
+void
+nv_ctx_combine(const nv_t *d, uint32_t context_a, nv_2d_combine_t *combine)
+{
+    const nv_graph_t *graph = &d->graph;
+    const unsigned operation = (context_a >> 15) & 7;
+    combine->mode = operation < 4 ? NV_2D_ROP : operation == 5 ? NV_2D_BLEND : NV_2D_PREMULTIPLY;
+    combine->rop = operation == 1 ? graph->rop : 0xcc;
+    combine->beta4 = graph->beta4;
+    combine->pattern = &graph->pattern;
+}
+
+static int
+nv4_graph_color_key_565(const nv_graph_t *graph, uint16_t *key)
+{
+    const uint32_t color = graph->chroma;
+    switch ((graph->context_format >> 24) & 0x3f) {
+        case 0x8:
+            // Expand the five-bit green channel when converting A1RGB555 to RGB565.
+            *key = ((color & 0x7fe0) << 1) | ((color >> 4) & 0x20) | (color & 0x1f);
+            return !!(color & 0x8000);
+        case 0xb:
+            *key = color;
+            return !!(color >> 24);
+        default:
+            *key = nv_2d_rgb888_to_rgb565(color);
+            return !!(color >> 24);
+    }
+}
+
+/* The chroma key of an object whose first context word is `context_a`,
+   compared with `bytes`-per-pixel colors. */
+void
+nv_ctx_color_key(const nv_t *d, uint32_t context_a, unsigned bytes, nv_2d_key_t *key)
+{
+    const nv_graph_t *graph = &d->graph;
+    uint16_t key565 = 0;
+    key->enabled = (context_a & 0x1000) &&
+                   (bytes == 2 ? nv4_graph_color_key_565(graph, &key565) : !!(graph->chroma >> 24));
+    key->color = bytes == 2 ? key565 : graph->chroma;
+    key->mask = bytes == 2 ? 0xffff : bytes == 1 ? 0xff : 0xffffff;
+}
+
+/* Where an image object whose first context word is `context_a` draws:
+   surface 0 in its format, through the object's clip, key and operation. */
+void
+nv_ctx_image(const nv_t *d, uint32_t context_a, nv_2d_image_t *image)
+{
+    const unsigned format = d->graph.surface_format & 0xf;
+    const unsigned bytes = format == 1 ? 1 : format == 5 ? 2 : 4;
+    nv_surface_2d(d, 0, bytes, &image->surface);
+    nv_ctx_combine(d, context_a, &image->combine);
+    nv_ctx_color_key(d, context_a, bytes, &image->key);
+    image->clipped = (context_a & 0x2000) != 0;
+    nv_ctx_clip(d, &image->clip);
+}
+
 static void
 nv4_graph_set_object_format(nv_t *d, unsigned subchannel, uint32_t mask, uint32_t value)
 {
@@ -97,23 +166,23 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
     if (method >= 0x400 && method < 0x440) {
         const unsigned index = method - 0x400;
         for (unsigned i = 0; i < 4; i++)
-            graph->color_pattern[index + i] = ((data >> (i * 8)) & 0xff) * 0x010101;
+            graph->pattern.colors[index + i] = ((data >> (i * 8)) & 0xff) * 0x010101;
         return 1;
     }
     if (method >= 0x500 && method < 0x580) {
         const unsigned index = (method - 0x500) >> 1;
-        graph->color_pattern[index] = nv_pixel_rgb565_to_rgb888(data);
-        graph->color_pattern[index + 1] = nv_pixel_rgb565_to_rgb888(data >> 16);
+        graph->pattern.colors[index] = nv_2d_rgb565_to_rgb888(data);
+        graph->pattern.colors[index + 1] = nv_2d_rgb565_to_rgb888(data >> 16);
         return 1;
     }
     if (method >= 0x600 && method < 0x680) {
         const unsigned index = (method - 0x600) >> 1;
-        graph->color_pattern[index] = video_15to32[data & 0x7fff] & 0xffffff;
-        graph->color_pattern[index + 1] = video_15to32[(data >> 16) & 0x7fff] & 0xffffff;
+        graph->pattern.colors[index] = video_15to32[data & 0x7fff] & 0xffffff;
+        graph->pattern.colors[index + 1] = video_15to32[(data >> 16) & 0x7fff] & 0xffffff;
         return 1;
     }
     if (method >= 0x700 && method < 0x800) {
-        graph->color_pattern[(method - 0x700) >> 2] = data & 0xffffff;
+        graph->pattern.colors[(method - 0x700) >> 2] = data & 0xffffff;
         return 1;
     }
     switch (method) {
@@ -135,17 +204,17 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
         case 0x308:
             if (data > 2)
                 return 0;
-            graph->pattern_config = (graph->pattern_config & ~3u) | data;
+            graph->pattern.config = (graph->pattern.config & ~3u) | data;
             return 1;
         case 0x30c:
             if (data != 1 && data != 2)
                 return 0;
-            graph->pattern_config = (graph->pattern_config & ~0x10u) | ((data - 1) << 4);
+            graph->pattern.config = (graph->pattern.config & ~0x10u) | ((data - 1) << 4);
             graph->context_valid |= 0x400000;
             return 1;
         case 0x310:
         case 0x314:
-            graph->pattern_color[(method - 0x310) >> 2] = data;
+            graph->pattern.color[(method - 0x310) >> 2] = data;
             return 1;
         case 0x318:
         case 0x31c: {
@@ -157,7 +226,7 @@ nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned
                 data = ((data & 0x33333333u) << 2) | ((data >> 2) & 0x33333333u);
                 data = ((data & 0x0f0f0f0fu) << 4) | ((data >> 4) & 0x0f0f0f0fu);
             }
-            graph->pattern_bitmap[(method - 0x318) >> 2] = data;
+            graph->pattern.bitmap[(method - 0x318) >> 2] = data;
             return 1;
         }
         default:

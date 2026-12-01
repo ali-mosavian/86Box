@@ -4,38 +4,9 @@
  */
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include <86box/86box.h>
 #include "vid_nv.h"
-
-static uint32_t
-nv4_scaled_pixel(const uint8_t *pixel, unsigned format)
-{
-    const uint32_t low = pixel[0] | (uint32_t) pixel[1] << 8;
-    if (format == 0xa)
-        return nv_pixel_rgb565_to_rgb888(low) | 0xff000000u;
-    const uint32_t alpha = format == 0xe ? 255 : pixel[3];
-    return low | (uint32_t) pixel[2] << 16 | alpha << 24;
-}
-
-static unsigned
-nv4_scaled_sample(int64_t position, unsigned size)
-{
-    return MIN(MAX(position, 0) >> 20, (int64_t) size - 1);
-}
-
-static uint32_t
-nv4_scaled_lerp(uint32_t first, uint32_t second, unsigned fraction)
-{
-    uint32_t value = 0;
-    for (unsigned lane = 0; lane < 32; lane += 8) {
-        const unsigned a = (first >> lane) & 255;
-        const unsigned b = (second >> lane) & 255;
-        value |= ((a * (256 - fraction) + b * fraction + 128) >> 8) << lane;
-    }
-    return value;
-}
 
 static int
 nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t point)
@@ -102,20 +73,6 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
     // Bilinear interpolation is relative to texel centers. Point sampling
     // selects the nearest center with the configured coordinate origin.
     const int bias = filter ? (origin == 2 ? -0x80000 : 0) : (origin == 1 ? 0x80000 : 0);
-    const int64_t start_x = (int16_t) point * 0x10000ll + (int64_t) (left - out_x) * step_x + bias;
-    const int64_t start_y = (int16_t) (point >> 16) * 0x10000ll + (int64_t) (top - out_y) * step_y + bias;
-    const int64_t end_x = start_x + (int64_t) (right - left - 1) * step_x;
-    const int64_t end_y = start_y + (int64_t) (bottom - top - 1) * step_y;
-    const unsigned src_x = nv4_scaled_sample(MIN(start_x, end_x), input_width);
-    const unsigned src_y = nv4_scaled_sample(MIN(start_y, end_y), input_height);
-    const unsigned src_right = nv4_scaled_sample(MAX(start_x, end_x) + filter * 0x100000, input_width);
-    const unsigned src_bottom = nv4_scaled_sample(MAX(start_y, end_y) + filter * 0x100000, input_height);
-    if (swizzled && (start_x < 0 || start_y < 0 ||
-                     src_right - src_x + 1 != (unsigned) (right - left) ||
-                     src_bottom - src_y + 1 != (unsigned) (bottom - top)))
-        return 0;
-    const unsigned row_bytes = (src_right - src_x + 1) * bytes;
-    const unsigned rows = src_bottom - src_y + 1;
     const uint32_t offset = graph->surface_offset[5];
     const uint32_t base = graph->surface_base[5];
     if (swizzled) {
@@ -124,56 +81,26 @@ nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t 
             return 0;
     }
 
-    nv_dma_t dma;
-    if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
-        return 0;
-    const uint64_t image_bytes = (uint64_t) row_bytes * rows;
-    if (image_bytes > (uint64_t) d->svga.vram_mask + 1)
-        return 0;
-    uint8_t *pixels = malloc(image_bytes);
-    if (!pixels)
-        return 0;
-    for (unsigned row = 0; row < rows; row++) {
-        const uint64_t start = (uint64_t) image->input_offset + (src_y + row) * pitch + src_x * bytes;
-        if (!nv_dma_read(d, &dma, start, pixels + row * row_bytes, row_bytes)) {
-            free(pixels);
-            return 0;
-        }
-    }
-    for (int y = top; y < bottom; y++) {
-        const int64_t v = start_y + (int64_t) (y - top) * step_y;
-        const unsigned sy = nv4_scaled_sample(v, input_height);
-        const uint8_t *row = pixels + (sy - src_y) * row_bytes;
-        for (int x = left; x < right; x++) {
-            const int64_t u = start_x + (int64_t) (x - left) * step_x;
-            const unsigned sx = nv4_scaled_sample(u, input_width);
-            const uint8_t *pixel = row + (sx - src_x) * bytes;
-            uint32_t color = 0;
-            if (swizzled) {
-                const uint32_t address = base + offset
-                    + gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, log_width, log_height) * bytes;
-                for (unsigned lane = 0; lane < bytes; lane++)
-                    color |= (uint32_t) pixel[lane] << (lane * 8);
-                nv_pixel_write(d, address, bytes, color);
-            } else {
-                color = nv4_scaled_pixel(pixel, source_format);
-                if (filter) {
-                    const unsigned nx = nv4_scaled_sample(u + 0x100000, input_width);
-                    const unsigned ny = nv4_scaled_sample(v + 0x100000, input_height);
-                    const uint8_t *next = pixels + (ny - src_y) * row_bytes;
-                    const unsigned fx = (u >> 12) & 255;
-                    const unsigned fy = (v >> 12) & 255;
-                    const uint32_t a = nv4_scaled_lerp(color, nv4_scaled_pixel(row + (nx - src_x) * bytes, source_format), fx);
-                    const uint32_t b = nv4_scaled_lerp(nv4_scaled_pixel(next + (sx - src_x) * bytes, source_format),
-                                                     nv4_scaled_pixel(next + (nx - src_x) * bytes, source_format), fx);
-                    color = nv4_scaled_lerp(a, b, fy);
-                }
-                nv_pixel_write_image(d, context_a, x, y, color, operation == 1 ? graph->rop : 0xcc);
-            }
-        }
-    }
-    free(pixels);
-    return 1;
+    nv_2d_scaled_t scaled = {
+        .dma    = nv_pgraph_object(d, subchannel)[2] & 0xffff,
+        .offset = image->input_offset,
+        .pitch  = pitch,
+        .format = source_format,
+        .bytes  = bytes,
+        .width  = input_width,
+        .height = input_height,
+        .filter = filter,
+        .u      = (int16_t) point * 0x10000ll + (int64_t) (left - out_x) * step_x + bias,
+        .v      = (int16_t) (point >> 16) * 0x10000ll + (int64_t) (top - out_y) * step_y + bias,
+        .du     = step_x,
+        .dv     = step_y,
+        .rect   = { left, top, right, bottom },
+    };
+    if (swizzled)
+        nv_surface_swizzled(d, bytes, &scaled.image.surface);
+    else
+        nv_ctx_image(d, context_a, &scaled.image);
+    return nv_2d_scaled(d, &scaled);
 }
 
 static int

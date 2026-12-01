@@ -1,0 +1,161 @@
+/*
+ * 86Box NVIDIA NV4 to NV15 2D operations: what the 2D classes decode their
+ * methods into, and the executor in vid_nv_2d.c that draws them.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef VIDEO_NV_2D_H
+#define VIDEO_NV_2D_H
+
+#include <stdint.h>
+
+struct nv_t;
+
+/* The pattern a ROP3 combines: 8x8 or 64x1 monochrome, or 64 colors. */
+typedef struct {
+    uint32_t config;     /* bits 1:0 the shape (8x8, 64x1, 1x64), bit 4 color */
+    uint32_t color[2];   /* monochrome colors */
+    uint32_t bitmap[2];  /* monochrome bits, 8x8 row by row */
+    uint32_t colors[64]; /* X8R8G8B8 color pattern */
+} nv_2d_pattern_t;
+
+/* A surface of `bytes`-per-pixel pixels from VRAM `base` + `offset`, valid up
+   to offset `limit`. A linear surface has rows `pitch` bytes apart; a
+   swizzled one has 2^log_width x 2^log_height pixels in Morton order. */
+typedef struct {
+    uint32_t base, offset, pitch, limit;
+    unsigned bytes;
+    int      swizzled;
+    unsigned log_width, log_height;
+} nv_2d_surface_t;
+
+/* Pixels whose `mask` bits equal `color` are not drawn. */
+typedef struct {
+    int      enabled;
+    uint32_t color, mask;
+} nv_2d_key_t;
+
+/* Pixels with left <= x < right and top <= y < bottom. */
+typedef struct {
+    int left, top, right, bottom;
+} nv_2d_rect_t;
+
+/* How drawn pixels combine with the surface. */
+enum {
+    NV_2D_ROP,         /* the ROP3 `rop` of source, pattern and destination */
+    NV_2D_PREMULTIPLY, /* the source scaled by beta4 */
+    NV_2D_BLEND        /* the source scaled by beta4, over the destination */
+};
+
+typedef struct {
+    unsigned               mode; /* NV_2D_ROP, NV_2D_PREMULTIPLY or NV_2D_BLEND */
+    uint8_t                rop;  /* 0xcc copies the source */
+    uint32_t               beta4;
+    const nv_2d_pattern_t *pattern;
+} nv_2d_combine_t;
+
+/* A solid fill of `color`, already in the surface's format. A surface
+   without bytes per pixel refuses every fill. */
+typedef struct {
+    nv_2d_surface_t        surface;
+    uint32_t               color;
+    uint8_t                rop;
+    const nv_2d_pattern_t *pattern;
+    int                    past_pitch; /* fills run past the surface pitch */
+} nv_2d_fill_t;
+
+/* A copy of `width` x `height` pixels from (source_x, source_y) of `source`
+   to (x, y) of `destination`, both of destination.bytes per pixel. */
+typedef struct {
+    nv_2d_surface_t        source, destination;
+    int                    source_x, source_y, x, y, width, height;
+    uint8_t                rop;
+    const nv_2d_pattern_t *pattern;
+    nv_2d_key_t            key;    /* keyed source pixels are not copied */
+    int                    rgb565; /* both surfaces are R5G6B5, which the GPU lane copies */
+} nv_2d_blit_t;
+
+/* A monochrome bitmap of `width` x `height` bits, rows `stride` bits apart,
+   expanded at (x, y) into `colors`: [0] for clear bits, [1] for set ones,
+   both already in the surface's format. */
+typedef struct {
+    nv_2d_surface_t        surface;
+    uint8_t                rop;
+    const nv_2d_pattern_t *pattern;
+    uint32_t               colors[2];
+    int                    opaque;    /* clear bits draw too */
+    int                    msb_first; /* bit 7 of each byte comes first */
+    unsigned               width, height, stride;
+    unsigned               out_width, out_height; /* bits past these are skipped */
+    int                    x, y;
+    nv_2d_rect_t           clip;
+} nv_2d_mono_t;
+
+/* Where image pixels land: a linear surface, through an optional clip,
+   color key and combine. */
+typedef struct {
+    nv_2d_surface_t surface;
+    nv_2d_combine_t combine;
+    nv_2d_key_t     key;
+    int             clipped;
+    nv_2d_rect_t    clip;
+} nv_2d_image_t;
+
+/* The pixel stream of an image: pixel (column, row) of an `in_size` image
+   lands at `point`, and only those inside `out_size` are drawn. */
+typedef struct {
+    uint32_t point, out_size, in_size;
+    unsigned column, row;
+} nv_2d_cursor_t;
+
+/* A stretched image: pixel (column, row) of the cursor's `in_size` covers
+   the pixels from point + (column * dx_du, row * dy_dv) inside `clip`, with
+   `point` in 12.4 and the steps in 12.20 fixed point. */
+typedef struct {
+    nv_2d_image_t image;
+    nv_2d_rect_t  clip;
+    int32_t       dx_du, dy_dv;
+} nv_2d_stretch_t;
+
+/* A scaled image read from DMA object `dma`: `width` x `height` pixels in
+   `format` (0Ah R5G6B5, 0Dh A8R8G8B8, 0Eh X8R8G8B8, `bytes` each), rows
+   `pitch` apart from `offset`. Destination pixel (x, y) of `rect` samples the
+   source at (u + (x - left) * du, v + (y - top) * dv), in 12.20 fixed point.
+   A swizzled destination takes the source pixels one to one, as they are. */
+typedef struct {
+    uint16_t      dma;
+    uint32_t      offset, pitch;
+    unsigned      format, bytes, width, height;
+    unsigned      filter; /* 1 bilinear, 0 nearest */
+    int64_t       u, v;
+    int32_t       du, dv;
+    nv_2d_rect_t  rect;
+    nv_2d_image_t image;
+} nv_2d_scaled_t;
+
+/* Texels packed into 64-bit words of `source_bytes` texels, written as they
+   are at the cursor into a linear or swizzled surface, inside `clip`. */
+typedef struct {
+    nv_2d_surface_t surface;
+    unsigned        source_bytes;
+    nv_2d_rect_t    clip;
+} nv_2d_texels_t;
+
+/* 2D drawing. The functions returning int return 1 when done and 0 when
+   the operation is refused, which may come after part of it was drawn. */
+uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
+uint16_t nv_2d_rgb888_to_rgb565(uint32_t color);
+int      nv_2d_fill(struct nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect);
+int      nv_2d_line(struct nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32_t to[2],
+                    const nv_2d_rect_t *clip);
+int      nv_2d_triangle(struct nv_t *d, const nv_2d_fill_t *fill, const int16_t x[3], const int16_t y[3],
+                        const nv_2d_rect_t *clip);
+int      nv_2d_blit(struct nv_t *d, const nv_2d_blit_t *blit);
+void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, uint32_t bits, unsigned *next_bit);
+void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor,
+                      const uint32_t *colors, unsigned count);
+void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor,
+                       const uint32_t *colors, unsigned count);
+int      nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
+int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, uint64_t packet);
+
+#endif

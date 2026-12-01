@@ -4,6 +4,8 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+
+#include <86box/86box.h>
 #include "vid_nv.h"
 
 static void
@@ -16,6 +18,18 @@ nv4_graph_object_clip(nv_graph_t *graph, uint32_t data)
     }
 }
 
+/* The clip rectangle the GDI object sets itself. */
+static nv_2d_rect_t
+nv4_graph_object_clip_rect(const nv_graph_t *graph)
+{
+    return (nv_2d_rect_t) {
+        .left   = (int16_t) graph->object_clip_min[0],
+        .top    = (int16_t) graph->object_clip_min[1],
+        .right  = (int32_t) (graph->object_clip_max[0] << 14) >> 14,
+        .bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14,
+    };
+}
+
 static int
 nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
@@ -26,7 +40,6 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
     const unsigned format = (context_b >> 8) & 0x3f;
     const unsigned surface_format = graph->surface_format & 0xf;
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int formats = d->chip->graph_2d_formats;
     const int rgb32 = formats && format == 0xe && (surface_format == 7 || surface_format == 0xc);
     const int y8 = formats && format == 0xe && surface_format == 1;
@@ -40,31 +53,27 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 
     const unsigned width = graph->mono_size & 0xffff;
     const unsigned height = graph->mono_size >> 16;
-    const unsigned out_width = opaque ? graph->mono_out_size & 0xffff : width;
-    const unsigned out_height = opaque ? graph->mono_out_size >> 16 : height;
-    const unsigned stride = opaque ? (width + 7) & ~7u : width;
-    const uint64_t bitmap_bits = (uint64_t) stride * height;
-    const int left = (int16_t) graph->object_clip_min[0];
-    const int top = (int16_t) graph->object_clip_min[1];
-    const int right = (int32_t) (graph->object_clip_max[0] << 14) >> 14;
-    const int bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14;
-    for (unsigned bit = 0; bit < 32 && graph->mono_bit < bitmap_bits; bit++, graph->mono_bit++) {
-        const unsigned lane = bit_order == 1 ? bit ^ 7 : bit;
-        const int foreground = (data >> lane) & 1;
-        if (!foreground && !opaque)
-            continue;
-        const unsigned column = graph->mono_bit % stride;
-        const unsigned row = graph->mono_bit / stride;
-        if (column >= width || column >= out_width || row >= out_height)
-            continue;
-        const int x = (int16_t) graph->mono_position + (int) column;
-        const int y = (int16_t) (graph->mono_position >> 16) + (int) row;
-        if (x >= left && x < right && y >= top && y < bottom) {
-            const uint32_t color = foreground ? graph->mono_color : graph->mono_background;
-            nv_pixel_write_rop(d, x, y, y8 ? 1 : rgb32 ? 4 : 2,
-                               convert ? nv_pixel_rgb888_to_rgb565(color) : color, rop);
-        }
-    }
+    nv_2d_combine_t combine;
+    nv_2d_mono_t mono = {
+        .colors     = { graph->mono_background, graph->mono_color },
+        .opaque     = opaque,
+        .msb_first  = bit_order == 1,
+        .width      = width,
+        .height     = height,
+        .stride     = opaque ? (width + 7) & ~7u : width,
+        .out_width  = opaque ? graph->mono_out_size & 0xffff : width,
+        .out_height = opaque ? graph->mono_out_size >> 16 : height,
+        .x          = (int16_t) graph->mono_position,
+        .y          = (int16_t) (graph->mono_position >> 16),
+        .clip       = nv4_graph_object_clip_rect(graph),
+    };
+    nv_ctx_combine(d, context_a, &combine);
+    nv_surface_2d(d, 0, y8 ? 1 : rgb32 ? 4 : 2, &mono.surface);
+    mono.rop = combine.rop;
+    mono.pattern = combine.pattern;
+    for (unsigned i = 0; i < 2 && convert; i++)
+        mono.colors[i] = nv_2d_rgb888_to_rgb565(mono.colors[i]);
+    nv_2d_mono(d, &mono, data, &graph->mono_bit);
     return 1;
 }
 
@@ -118,7 +127,9 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         if (method & 4) {
             const int x = (int16_t) (graph->rectangle_position >> 16);
             const int y = (int16_t) graph->rectangle_position;
-            return nv_shape_solid_rectangle(d, cls, subchannel, x, y, x + (int) (data >> 16), y + (int) (data & 0xffff));
+            nv_2d_fill_t fill;
+            nv_shape_fill(d, cls, subchannel, &fill);
+            return nv_2d_fill(d, &fill, (nv_2d_rect_t) { x, y, x + (int) (data >> 16), y + (int) (data & 0xffff) });
         }
         graph->rectangle_position = data;
         return 1;
@@ -128,18 +139,16 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
             graph->rectangle_position = data;
             return 1;
         }
-        const int x0 = (int16_t) graph->rectangle_position;
-        const int y0 = (int16_t) (graph->rectangle_position >> 16);
-        const int x1 = (int16_t) data;
-        const int y1 = (int16_t) (data >> 16);
-        const int clip_left = (int16_t) graph->object_clip_min[0];
-        const int clip_top = (int16_t) graph->object_clip_min[1];
-        const int clip_right = (int32_t) (graph->object_clip_max[0] << 14) >> 14;
-        const int clip_bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14;
-        return nv_shape_solid_rectangle(d, cls, subchannel, x0 > clip_left ? x0 : clip_left,
-                                        y0 > clip_top ? y0 : clip_top,
-                                        x1 < clip_right ? x1 : clip_right,
-                                        y1 < clip_bottom ? y1 : clip_bottom);
+        const nv_2d_rect_t clip = nv4_graph_object_clip_rect(graph);
+        const nv_2d_rect_t rect = {
+            MAX((int16_t) graph->rectangle_position, clip.left),
+            MAX((int16_t) (graph->rectangle_position >> 16), clip.top),
+            MIN((int16_t) data, clip.right),
+            MIN((int16_t) (data >> 16), clip.bottom),
+        };
+        nv_2d_fill_t fill;
+        nv_shape_fill(d, cls, subchannel, &fill);
+        return nv_2d_fill(d, &fill, rect);
     }
     return 0;
 }

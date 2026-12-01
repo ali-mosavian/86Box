@@ -12,11 +12,11 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     nv_graph_t *graph = &d->graph;
     switch (method) {
         case 0x304:
-            graph->image_position = data;
+            graph->image.point = data;
             return 1;
         case 0x308:
-            graph->image_in_size = data;
-            graph->image_column = graph->image_row = 0;
+            graph->image.in_size = data;
+            graph->image.column = graph->image.row = 0;
             return 1;
         case 0x30c:
         case 0x310:
@@ -31,7 +31,6 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const int swizzled = (context_a & 0x4000) != 0;
-    const unsigned surface = swizzled ? 5 : 0;
     const unsigned surface_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
     const unsigned source_bytes = format == 0xa ? 2 : format == 0xe ? 4 : 0;
     const unsigned dest_bytes = surface_format == 1 ? 1 : surface_format == 5 ? 2 : surface_format == 7 ? 4 : 0;
@@ -44,51 +43,29 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         graph->tfc_low = data;
         return 1;
     }
-    const unsigned log_width = (graph->surface_swizzle[1] >> 16) & 0xf;
-    const unsigned log_height = (graph->surface_swizzle[1] >> 24) & 0xf;
-    const unsigned pitch = graph->surface_pitch[0];
-    const unsigned width = swizzled ? 1u << log_width : pitch / dest_bytes;
-    const unsigned image_width = graph->image_in_size & 0xffff;
-    const unsigned image_height = graph->image_in_size >> 16;
-    const unsigned pixels = 8 / source_bytes;
-    const uint64_t packet = graph->tfc_low | ((uint64_t) data << 32);
-    const uint32_t base = graph->surface_base[surface];
-    const uint32_t offset = graph->surface_offset[surface];
-    const uint64_t end = (uint64_t) graph->surface_limit[surface] + 1;
-    if (base > d->svga.vram_mask || offset >= end ||
-        (swizzled && (offset + ((uint64_t) width << log_height) * dest_bytes > end ||
-                      base + offset + ((uint64_t) width << log_height) * dest_bytes > (uint64_t) d->svga.vram_mask + 1)))
+    nv_2d_texels_t texels = {
+        .source_bytes = source_bytes,
+        .clip         = {
+            .left   = graph->tfc_clip[0] & 0xffff,
+            .top    = graph->tfc_clip[1] & 0xffff,
+            .right  = (graph->tfc_clip[0] & 0xffff) + (graph->tfc_clip[0] >> 16),
+            .bottom = (graph->tfc_clip[1] & 0xffff) + (graph->tfc_clip[1] >> 16),
+        },
+    };
+    if (swizzled)
+        nv_surface_swizzled(d, dest_bytes, &texels.surface);
+    else
+        nv_surface_2d(d, 0, dest_bytes, &texels.surface);
+    const nv_2d_surface_t *surface = &texels.surface;
+    const uint64_t texels_bytes = ((uint64_t) 1 << surface->log_width << surface->log_height) * dest_bytes;
+    const uint64_t end = (uint64_t) surface->limit + 1;
+    if (surface->base > d->svga.vram_mask || surface->offset >= end ||
+        (swizzled && (surface->offset + texels_bytes > end ||
+                      surface->base + surface->offset + texels_bytes > (uint64_t) d->svga.vram_mask + 1)))
         return 0;
-    if (!image_width)
+    if (!(graph->image.in_size & 0xffff))
         return 1;
-
-    const int left = graph->tfc_clip[0] & 0xffff;
-    const int top = graph->tfc_clip[1] & 0xffff;
-    const int right = left + (graph->tfc_clip[0] >> 16);
-    const int bottom = top + (graph->tfc_clip[1] >> 16);
-    for (unsigned i = 0; i < pixels && graph->image_row < image_height; i++) {
-        const int x = (int16_t) graph->image_position + (int) graph->image_column;
-        const int y = (int16_t) (graph->image_position >> 16) + (int) graph->image_row;
-        if (++graph->image_column == image_width) {
-            graph->image_column = 0;
-            graph->image_row++;
-        }
-        if (x < left || x >= right || y < top || y >= bottom || x >= (int) width ||
-            (swizzled && y >= (int) (1u << log_height)))
-            continue;
-
-        const uint64_t texel = offset + (swizzled ?
-                               (uint64_t) gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, log_width,
-                                                             log_height) * dest_bytes :
-                               (uint64_t) y * pitch + x * dest_bytes);
-        if (texel + dest_bytes > end || base + texel + dest_bytes > (uint64_t) d->svga.vram_mask + 1)
-            return 0;
-        const uint32_t address = base + texel;
-        const uint32_t color = packet >> (i * source_bytes * 8);
-        for (unsigned lane = 0; lane < dest_bytes; lane++)
-            nv_pfb_graph_writeb(d, address + lane, color >> (lane * 8));
-    }
-    return 1;
+    return nv_2d_texels(d, &texels, &graph->image, graph->tfc_low | ((uint64_t) data << 32));
 }
 
 /* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */

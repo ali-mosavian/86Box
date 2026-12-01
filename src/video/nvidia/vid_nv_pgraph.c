@@ -420,7 +420,7 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
     if (addr >= 0x684 && addr < 0x69c)
         return graph->surface_limit[(addr - 0x684) >> 2];
     if (addr >= 0x900 && addr < 0xa00)
-        return graph->color_pattern[(addr - 0x900) >> 2];
+        return graph->pattern.colors[(addr - 0x900) >> 2];
     if (addr == d->chip->graph_status)
         return graph->surface_type;
     if (addr == d->chip->graph_status + 4)
@@ -457,11 +457,11 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case 0x724: return graph->surface_format;
         case 0x764: return stage ? graph->fifo_stage_method : 0;
         case 0x768: return stage ? graph->fifo_stage_data : 0;
-        case 0x800: return graph->pattern_color[0];
-        case 0x804: return graph->pattern_color[1];
-        case 0x808: return graph->pattern_bitmap[0];
-        case 0x80c: return graph->pattern_bitmap[1];
-        case 0x810: return graph->pattern_config;
+        case 0x800: return graph->pattern.color[0];
+        case 0x804: return graph->pattern.color[1];
+        case 0x808: return graph->pattern.bitmap[0];
+        case 0x80c: return graph->pattern.bitmap[1];
+        case 0x810: return graph->pattern.config;
         case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
         default: return 0;
@@ -505,7 +505,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x900 && addr < 0xa00) {
-        graph->color_pattern[(addr - 0x900) >> 2] = value & 0xffffff;
+        graph->pattern.colors[(addr - 0x900) >> 2] = value & 0xffffff;
         return;
     }
     if (addr == chip->graph_status) {
@@ -580,11 +580,11 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             if (chip->graph_fifo_stage)
                 graph->fifo_stage_data = value;
             return;
-        case 0x800: graph->pattern_color[0] = value; return;
-        case 0x804: graph->pattern_color[1] = value; return;
-        case 0x808: graph->pattern_bitmap[0] = value; return;
-        case 0x80c: graph->pattern_bitmap[1] = value; return;
-        case 0x810: graph->pattern_config = value & 0x13; return;
+        case 0x800: graph->pattern.color[0] = value; return;
+        case 0x804: graph->pattern.color[1] = value; return;
+        case 0x808: graph->pattern.bitmap[0] = value; return;
+        case 0x80c: graph->pattern.bitmap[1] = value; return;
+        case 0x810: graph->pattern.config = value & 0x13; return;
         case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         default: return;

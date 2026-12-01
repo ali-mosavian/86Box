@@ -12,6 +12,36 @@ nv_surface_2d_bound_mask(const nv_t *d)
     return d->chip->graph_surface2d_bound;
 }
 
+/* Linear 2D surface `index`, 0 the destination and 1 the source, at `bytes` per pixel. */
+void
+nv_surface_2d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface)
+{
+    const nv_graph_t *graph = &d->graph;
+    *surface = (nv_2d_surface_t) {
+        .base   = graph->surface_base[index],
+        .offset = graph->surface_offset[index],
+        .pitch  = graph->surface_pitch[index],
+        .limit  = graph->surface_limit[index],
+        .bytes  = bytes
+    };
+}
+
+/* The swizzled surface at `bytes` per pixel. */
+void
+nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface)
+{
+    const nv_graph_t *graph = &d->graph;
+    *surface = (nv_2d_surface_t) {
+        .base       = graph->surface_base[5],
+        .offset     = graph->surface_offset[5],
+        .limit      = graph->surface_limit[5],
+        .bytes      = bytes,
+        .swizzled   = 1,
+        .log_width  = (graph->surface_swizzle[1] >> 16) & 0xf,
+        .log_height = (graph->surface_swizzle[1] >> 24) & 0xf
+    };
+}
+
 int
 nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                 unsigned alignment_mask, uint32_t instance)

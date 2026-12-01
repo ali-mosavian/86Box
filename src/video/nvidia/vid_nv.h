@@ -14,6 +14,7 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include "../vid_nv4_render.h"
+#include "vid_nv_2d.h"
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
 
@@ -198,9 +199,9 @@ typedef struct {
 } nv_scaled_image_t;
 
 typedef struct {
-    uint32_t size, point, clip_point, clip_size;
+    nv_2d_cursor_t cursor; /* the point is in 12.4 fixed point, and out_size unused */
+    uint32_t clip_point, clip_size;
     int32_t dx_du, dy_dv;
-    unsigned column, row;
 } nv_stretched_image_t;
 
 typedef struct {
@@ -244,12 +245,14 @@ typedef struct {
     uint32_t surface_format, surface_type, surface_swizzle[2], context_valid;
     uint32_t clip_min[2], clip_max[2], vertex_valid;
     uint32_t object_clip_min[2], object_clip_max[2];
-    uint32_t pattern_color[2], pattern_bitmap[2], color_pattern[64], pattern_config, context_format, chroma;
+    nv_2d_pattern_t pattern;
+    uint32_t context_format, chroma;
     uint32_t solid_color, rectangle_position, blit_position[2];
     int32_t line32[3];
     int16_t solid_x[3], solid_y[3];
     unsigned solid_next_vertex, solid_vertices;
-    uint32_t image_position, image_out_size, image_in_size, image_low;
+    nv_2d_cursor_t image;
+    uint32_t image_low;
     uint32_t palette_offset, index_format;
     uint32_t tfc_clip[2], tfc_low;
     uint32_t mono_color, mono_background, mono_position, mono_size, mono_out_size;
@@ -260,7 +263,6 @@ typedef struct {
     nv10_tile_t tile[NV10_TILE_COUNT];
     nv4_triangle_state_t triangles[32];
     nv10_celsius_t celsius[32];
-    unsigned image_row, image_column;
     uint8_t rop;
     uint32_t beta, beta4, mono_color0;
     int32_t clip_vertex[2];
@@ -560,6 +562,10 @@ extern const nv_register_block_t nv_pgraph_registers;
 
 /* vid_nv_ctx.c */
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
+void                    nv_ctx_clip(const nv_t *d, nv_2d_rect_t *clip);
+void                    nv_ctx_combine(const nv_t *d, uint32_t context_a, nv_2d_combine_t *combine);
+void                    nv_ctx_color_key(const nv_t *d, uint32_t context_a, unsigned bytes, nv_2d_key_t *key);
+void                    nv_ctx_image(const nv_t *d, uint32_t context_a, nv_2d_image_t *image);
 extern const nv_class_t nv_ctx_clip_class;
 extern const nv_class_t nv_ctx_rop_class;
 extern const nv_class_t nv_ctx_pattern_class;
@@ -568,6 +574,8 @@ extern const nv_class_t nv_ctx_beta4_class;
 
 /* vid_nv_surface.c */
 uint32_t                nv_surface_2d_bound_mask(const nv_t *d);
+void                    nv_surface_2d(const nv_t *d, unsigned index, unsigned bytes, nv_2d_surface_t *surface);
+void                    nv_surface_swizzled(const nv_t *d, unsigned bytes, nv_2d_surface_t *surface);
 int                     nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                                         unsigned alignment_mask, uint32_t instance);
 int                     nv_surface_3d_format(nv_t *d, uint32_t data);
@@ -577,20 +585,8 @@ extern const nv_class_t nv_surface_swizzled_class;
 extern const nv_class_t nv_surface_3d_class;
 extern const nv_class_t nv10_surface_3d_class;
 
-/* vid_nv_pixel.c */
-uint32_t nv_pixel_rgb565_to_rgb888(uint16_t color);
-uint16_t nv_pixel_rgb888_to_rgb565(uint32_t color);
-uint32_t nv_pixel_pattern(const nv_graph_t *graph, unsigned x, unsigned y, unsigned bytes);
-uint32_t nv_pixel_read(nv_t *d, uint32_t address, unsigned bytes);
-void     nv_pixel_write(nv_t *d, uint32_t address, unsigned bytes, uint32_t value);
-uint32_t nv_pixel_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, uint32_t destination, unsigned rop);
-void     nv_pixel_write_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, unsigned rop);
-void     nv_pixel_write_image(nv_t *d, uint32_t context_a, int x, int y, uint32_t color, unsigned rop);
-int      nv_pixel_color_key(const nv_graph_t *graph, uint16_t *key);
-
 /* vid_nv_shape.c */
-int                     nv_shape_solid_rectangle(nv_t *d, const nv_class_t *cls, unsigned subchannel,
-                                                 int left, int top, int right, int bottom);
+void                    nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill);
 extern const nv_class_t nv4_line_class;
 extern const nv_class_t nv10_line_class;
 extern const nv_class_t nv4_triangle_class;
