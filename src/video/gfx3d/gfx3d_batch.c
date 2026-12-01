@@ -34,6 +34,15 @@
  *          is drawn, on the caller's thread: the workers draw in a copy
  *          of it that tells no one.
  *
+ *          Work drawn at once while the batch holds draws, as a blit,
+ *          waits for the batch when it reads bytes the batch writes or
+ *          writes bytes the batch reads or writes. Otherwise it lands
+ *          before them to the same bytes: the draws read memory only as
+ *          they are drawn, and it changed none they read or write. The
+ *          batch draws only to video memory but may sample textures in
+ *          other memory, which it keeps no account of: work writing other
+ *          memory waits for a batch that samples any.
+ *
  *          Based on the ATI Rage 128's parallel rasterizer
  *          (src/video/vid_ati_rage128_raster.c),
  *          written by skiretic; refactored into gfx3d by Ali Mosavian.
@@ -96,16 +105,17 @@ struct gfx3d_batch_t {
     uint32_t        state_count;
     uint32_t        state_cap;
 
-    /* the buffers the batch draws to, and the bytes it wrote and sampled */
+    /* the buffers the batch draws to, and the bytes of video memory it reads and writes */
     gfx3d_buffer_t color_buffer;
     gfx3d_format_t color_format;
     int            depth_valid;
     gfx3d_buffer_t depth_buffer;
     unsigned int   depth_bits;
-    range_t        color_written;
-    range_t        depth_used; /* read or written */
+    range_t        color_written; /* read too, by blending and masks */
+    range_t        depth_used;    /* read or written */
     range_t        depth_written; /* by depth writes or the stencil test */
     range_t        sampled;
+    int            sampled_other; /* a texture in other memory */
     /* for a memory told of writes, the bytes each draw wrote, ranges that touch joined */
     range_t      told[BATCH_TOLD];
     unsigned int told_count;
@@ -178,10 +188,29 @@ walk_column(float x, double pixel_center)
     return ceil(((x < -1e9f) ? -1e9 : ((x > 1e9f) ? 1e9 : x)) - pixel_center);
 }
 
-/* The bytes a texture's levels span, but for those in other memory, and all of the memory for those it reads through
-   other pages. */
+/* The range of an extent of memory. */
 static range_t
-texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
+extent_range(const gfx3d_extent_t *e)
+{
+    const range_t r = { e->offset, (uint64_t) e->offset + e->size };
+
+    return r;
+}
+
+/* Whether two memories share bytes. */
+static int
+shares_bytes(const gfx3d_memory_t *a, const gfx3d_memory_t *b)
+{
+    const uintptr_t pa = (uintptr_t) a->base;
+    const uintptr_t pb = (uintptr_t) b->base;
+
+    return (pa < (pb + b->size)) && (pb < (pa + a->size));
+}
+
+/* The bytes a texture's levels span, but for those in other memory, which set other, and all of the memory for those
+   it reads through other pages. */
+static range_t
+texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, int *other)
 {
     const unsigned int    levels = tex->levels ? tex->levels : 1;
     const gfx3d_memory_t *tmem   = tex->memory ? tex->memory : mem;
@@ -191,8 +220,10 @@ texture_range(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex)
         const gfx3d_memory_t *lmem = gfx3d_level_memory(tmem, tex, l);
         range_t               level;
 
-        if (lmem->base != mem->base)
+        if (lmem->base != mem->base) {
+            *other = 1;
             continue;
+        }
         if ((lmem->pages != mem->pages) || (lmem->page_shift != mem->page_shift)) {
             /* the same bytes through other pages: any of them */
             level.lo = 0;
@@ -293,9 +324,10 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
         }
         tell_kept(b);
     }
-    b->draw_count  = 0;
-    b->state_count = 0;
-    b->depth_valid = 0;
+    b->draw_count    = 0;
+    b->state_count   = 0;
+    b->depth_valid   = 0;
+    b->sampled_other = 0;
     memset(&b->color_written, 0, sizeof(b->color_written));
     memset(&b->depth_used, 0, sizeof(b->depth_used));
     memset(&b->depth_written, 0, sizeof(b->depth_written));
@@ -355,25 +387,58 @@ intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32
     return 1;
 }
 
+/* Whether work that reads bytes read and writes bytes written of video memory needs the batch drawn first: it reads
+   bytes the batch writes, or writes bytes the batch reads or writes. color and depth are bytes it reads and writes as
+   rows of the batch's own colour and depth buffers, which the workers draw after the batch's rows of the same
+   buffer, but not of the other. */
+static int
+conflicts(const gfx3d_batch_t *b, const range_t *read, const range_t *written, const range_t *color,
+          const range_t *depth)
+{
+    return overlap(read, &b->color_written) || overlap(read, &b->depth_written) || overlap(written, &b->color_written)
+        || overlap(written, &b->depth_used) || overlap(written, &b->sampled) || overlap(color, &b->depth_used)
+        || overlap(color, &b->sampled) || overlap(depth, &b->color_written) || overlap(depth, &b->sampled);
+}
+
+int
+gfx3d_batch_conflicts(const gfx3d_batch_t *b, const gfx3d_extent_t *written, const gfx3d_memory_t *written_memory,
+                      const gfx3d_extent_t *read, const gfx3d_memory_t *read_memory)
+{
+    const range_t none = { 0, 0 };
+    const range_t w    = extent_range(written);
+    const range_t r    = extent_range(read);
+
+    if (!b->draw_count)
+        return 0;
+    /* other memory the batch only samples, and keeps no account of; one over video memory's bytes holds bytes the
+       extents leave out */
+    if ((written_memory && (b->sampled_other || shares_bytes(written_memory, &b->mem)))
+        || (read_memory && shares_bytes(read_memory, &b->mem)))
+        return 1;
+    return conflicts(b, &r, &w, &none, &none);
+}
+
 /* Adds a draw whose pixels lie in columns x0 to x1 and rows y0 to y1 of the clip, or draws it on the caller's thread
    when the batch cannot hold it. */
 static void
 batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const batch_draw_t *draw, int x0, int x1, int y0,
           int y1)
 {
-    const int     uses_depth = st->depth_test || st->depth_write || st->stencil_test;
+    const int          uses_depth = st->depth_test || st->depth_write || st->stencil_test;
     const unsigned int cbytes     = gfx3d_bytes_per_pixel(st->color_format);
     const unsigned int zbytes     = gfx3d_depth_bytes(st);
     const range_t      color      = rows_range(&st->color_buffer, cbytes, y0, y1);
     const range_t      depth      = uses_depth ? rows_range(&st->depth_buffer, zbytes, y0, y1) : (range_t) { 0, 0 };
     const int          past       = (x0 <= x1)
         && (passes_row(&st->color_buffer, x0, x1, y0, y1, cbytes) || (uses_depth && passes_row(&st->depth_buffer, x0, x1, y0, y1, zbytes)));
-    range_t       sampled = { 0, 0 };
+    const range_t none          = { 0, 0 };
+    range_t       sampled       = { 0, 0 };
+    int           sampled_other = 0;
     uint32_t      index;
     batch_draw_t *d;
 
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
-        const range_t t = texture_range(&b->mem, &st->texture[i]);
+        const range_t t = texture_range(&b->mem, &st->texture[i], &sampled_other);
 
         widen(&sampled, &t);
     }
@@ -382,11 +447,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
         && (!gfx3d_same_buffer(&b->color_buffer, &st->color_buffer) || (b->color_format != st->color_format)
             || (uses_depth && b->depth_valid
                 && (!gfx3d_same_buffer(&b->depth_buffer, &st->depth_buffer) || (b->depth_bits != st->depth_bits)))
-            || overlap(&sampled, &b->color_written) || overlap(&sampled, &b->depth_written)
-            || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled)
-            /* another worker draws those bytes as the other buffer's rows */
-            || overlap(&color, &b->depth_used) || overlap(&depth, &b->color_written)
-            || (b->draw_count == BATCH_MAX_DRAWS)))
+            || conflicts(b, &sampled, &none, &color, &depth) || (b->draw_count == BATCH_MAX_DRAWS)))
         gfx3d_batch_flush(b);
 
     /* a draw past its rows, or whose own buffers share bytes, would have two workers write the same bytes, and the
@@ -414,6 +475,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
     if (st->depth_write || st->stencil_test)
         widen(&b->depth_written, &depth);
     widen(&b->sampled, &sampled);
+    b->sampled_other |= sampled_other;
     if (b->mem.written) {
         keep_told(b, &color);
         if (st->depth_write || (st->stencil_test && st->stencil_write_mask))

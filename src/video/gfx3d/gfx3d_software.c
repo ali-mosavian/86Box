@@ -10,7 +10,9 @@
  *          triangle into video memory as it comes, or with more than one
  *          thread batches triangles and draws them on that many threads
  *          (gfx3d_batch.c). A blit or a line of one goes into memory at
- *          once, after the batch.
+ *          once, after the batch when it reads bytes the batch writes or
+ *          writes bytes the batch reads or writes, else while the batch
+ *          holds its triangles.
  *
  * Authors: Ali Mosavian
  *
@@ -105,12 +107,29 @@ software_synchronize_range(void *priv, uint32_t offset, uint32_t size)
     return 0;
 }
 
+/* Draws the triangles the batch holds before a blit, or its line when walk is not NULL, that needs them first. */
+static void
+order_blit(software_t *sw, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
+{
+    const gfx3d_blit_source_kind_t kind  = op->source.kind;
+    const int                      reads = (kind == GFX3D_BLIT_SRC_SURFACE) || (kind == GFX3D_BLIT_SRC_MONO);
+    gfx3d_extent_t                 dst;
+    gfx3d_extent_t                 src;
+
+    if (!sw->batch || !gfx3d_batch_pending(sw->batch))
+        return;
+    gfx3d_blit_footprint(op, walk, sw->mem.size, &dst, &src);
+    if (gfx3d_batch_conflicts(sw->batch, &dst, op->dst.buffer.memory, &src,
+                              reads ? op->source.surface.buffer.memory : NULL))
+        gfx3d_batch_flush(sw->batch);
+}
+
 static int
 software_blit(void *priv, const gfx3d_blit_t *op)
 {
     software_t *sw = (software_t *) priv;
 
-    software_synchronize(priv); /* after the triangles the batch holds */
+    order_blit(sw, op, NULL);
     gfx3d_blit_memory(&sw->mem, op);
     return GFX3D_BLIT_LANDED;
 }
@@ -121,7 +140,7 @@ software_blit_line(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *
 {
     software_t *sw = (software_t *) priv;
 
-    software_synchronize(priv); /* after the triangles the batch holds */
+    order_blit(sw, op, walk);
     gfx3d_blit_line_memory(&sw->mem, op, walk, pattern);
     return GFX3D_BLIT_LANDED;
 }
