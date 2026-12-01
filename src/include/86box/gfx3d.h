@@ -636,8 +636,26 @@ typedef struct gfx3d_fill_t {
     uint32_t     value;                    /* the pixel as video memory holds it */
 } gfx3d_fill_t;
 
+/* An ordered dither of 8-bit channels into fewer bits: a channel c that a format stores in n bits takes c >> (8 - n),
+   or one more, short of 2^n, where bit x & 15 of pattern[channel][f][y & 15] is set, f the fraction of a step c lies
+   above that in eighths: the top three bits c drops, 0 below them. */
+typedef struct gfx3d_dither_t {
+    uint16_t pattern[4][8][16]; /* alpha, red, green, blue */
+} gfx3d_dither_t;
+
 /* 2D blits. P (the pattern), S (the source) and D (the destination) are pixels as the destination format stores
-   them, of its bytes per pixel, and the raster operation, the keys and the write mask work on their bits. */
+   them, of its bytes per pixel, or at the blit's precision, and the raster operation and the keys work on their bits,
+   the write mask on the destination's. */
+
+/* The pixels a blit's raster operation and keys work on. */
+typedef enum gfx3d_blit_precision_t {
+    GFX3D_BLIT_STORED, /* as the destination format stores them */
+    /* red, green and blue of 10 bits, in bits 29-20, 19-10 and 9-0: P, S, the keys and xor_value as given, but S of a
+       gradient and of a surface, and D, each channel widened to 10 bits with zero low bits, a surface's texel
+       converted by bytes as a destination pixel; the result stored in the destination format, alpha 0, each channel
+       from its top 8 bits, through the blit's dither where the format holds fewer */
+    GFX3D_BLIT_RGB10
+} gfx3d_blit_precision_t;
 
 /* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing. */
 typedef struct gfx3d_surface_t {
@@ -772,7 +790,8 @@ typedef struct gfx3d_blit_outcome_t {
 /* A surface source's S blended with D under a GFX3D_BLIT_STORE_ROP outcome, before the raster operation, as the 3D
    blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
    format under BYTES) through the rgb and alpha combines, and D unpacked, the result packed to the destination
-   format (0 for one gfx3d_pack_color does not pack). Other sources do not blend. */
+   format (0 for one gfx3d_pack_color does not pack), or at RGB10 its channels widened with zero low bits. Other
+   sources do not blend. */
 typedef struct gfx3d_blit_blend_t {
     int              enable;
     gfx3d_blend_t    src;
@@ -811,6 +830,8 @@ typedef struct gfx3d_blit_rect_t {
 typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
+    gfx3d_blit_precision_t   precision;
+    const gfx3d_dither_t    *dither; /* RGB10: of the result into the destination format; NULL: truncated */
     int                      clip_left;  /* inclusive */
     int                      clip_top;
     int                      clip_right; /* exclusive */

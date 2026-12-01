@@ -60,6 +60,7 @@ typedef struct blit_t {
     int                       blends;    /* S blends with D */
     int                       weighs;    /* the blend's rgb combine changes the sample's colour */
     int                       plain;     /* a surface of steps not held, rounding down, K its raw texel */
+    int                       wide;      /* at GFX3D_BLIT_RGB10 */
     /* BLEND: how the combines make the colour and the alpha (blend_mode_t), and whether the blend is S over D by
        the rest of its alpha or S alone, adding, clamped */
     int                       blend_rgb;
@@ -559,15 +560,60 @@ iterated(int64_t start, int32_t slope_x, int32_t slope_y, uint32_t i, uint32_t j
     return (uint32_t) ((v > 255) ? 255 : v);
 }
 
-/* A gradient's pixel i, j of its rectangle, packed. */
+/* A colour's red, green and blue at RGB10, each widened with zero low bits. */
 static uint32_t
-gradient_at(const gfx3d_blit_source_t *src, gfx3d_format_t format, uint32_t i, uint32_t j)
+rgb10_of(uint32_t argb)
 {
-    uint32_t argb = 0;
+    return (((argb >> 16) & 0xff) << 22) | (((argb >> 8) & 0xff) << 12) | ((argb & 0xff) << 2);
+}
+
+/* A pixel of a format at RGB10, its channels widened with zero low bits. */
+static uint32_t
+widened(gfx3d_format_t format, uint32_t pixel)
+{
+    return rgb10_of(gfx3d_unpack_color(format, pixel, NULL) & gfx3d_zero_extend_mask(format));
+}
+
+/* A channel c of 8 bits in n bits through the dither at (x, y), as the top n of 8 bits. */
+static uint32_t
+dithered(const gfx3d_dither_t *dither, unsigned int channel, uint32_t c, unsigned int n, int x, int y)
+{
+    const uint32_t v = c >> (8 - n);
+    const uint32_t f = ((c << n) & 0xff) >> 5;
+
+    if ((v < ((1u << n) - 1)) && ((dither->pattern[channel][f][y & 15] >> (x & 15)) & 1))
+        return (v + 1) << (8 - n);
+    return v << (8 - n);
+}
+
+/* A result at RGB10 in the destination format at pixel (x, y): each channel from its top 8 bits, through the dither
+   where the format holds fewer, alpha 0. */
+static uint32_t
+narrowed(const blit_t *b, uint32_t w, int x, int y)
+{
+    const gfx3d_format_t format = b->op->dst.format;
+    unsigned int         bits[3];
+    const int            dither = b->op->dither && gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]);
+    uint32_t             argb   = 0;
+
+    for (unsigned int c = 0; c < 3; c++) {
+        const uint32_t v = (w >> (22 - 10 * c)) & 0xff;
+
+        argb |= (dither ? dithered(b->op->dither, 1 + c, v, bits[c], x, y) : v) << (16 - 8 * c);
+    }
+    return gfx3d_pack_color(format, argb);
+}
+
+/* A gradient's pixel i, j of its rectangle, packed, or at RGB10 widened. */
+static uint32_t
+gradient_at(const blit_t *b, uint32_t i, uint32_t j)
+{
+    const gfx3d_blit_source_t *src  = &b->op->source;
+    uint32_t                   argb = 0;
 
     for (unsigned int c = 0; c < 4; c++)
         argb |= iterated(src->start[c], src->slope_x[c], src->slope_y[c], i, j) << (24 - 8 * c);
-    return gfx3d_pack_color(format, argb);
+    return b->wide ? rgb10_of(argb) : gfx3d_pack_color(b->op->dst.format, argb);
 }
 
 /* Texel (u, v) of a surface as its conversion takes it, raw its bits: those, or under CHANNELS its colour. */
@@ -591,8 +637,9 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
             return gfx3d_yuv_argb(b->yuv, 0xff, gfx3d_pair_luma(sf->format, pair, (unsigned int) u & 1), uv & 0xff, uv >> 8);
         case GFX3D_FMT_AYUV8888:
             return gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
-        default:
-            return gfx3d_unpack_color(sf->format, raw, src->palette);
+        default: /* at RGB10, the channels widen with zero low bits */
+            return gfx3d_unpack_color(sf->format, raw, src->palette)
+                & (b->wide ? gfx3d_zero_extend_mask(sf->format) : 0xffffffff);
     }
 }
 
@@ -680,14 +727,16 @@ sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t
             c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx),
                                weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx), wy);
     }
-    if (src->convert == GFX3D_CONVERT_CHANNELS)
-        out->s = gfx3d_pack_color(format, c);
+    if (src->convert != GFX3D_CONVERT_CHANNELS)
+        c &= low_bytes(b->bytes); /* the texel's bytes as the destination format holds them */
+    if (b->wide)
+        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? rgb10_of(c) : widened(format, c);
     else
-        out->s = c & low_bytes(b->bytes);
+        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_pack_color(format, c) : c;
     if (!plain && src->key_converted)
         out->k = out->s;
-    if (b->blends) /* under BYTES, S as the destination format holds it */
-        out->argb = blend_source(b, (src->convert == GFX3D_CONVERT_CHANNELS) ? c : gfx3d_unpack_color(format, out->s, NULL), i, j);
+    if (b->blends)
+        out->argb = blend_source(b, (src->convert == GFX3D_CONVERT_CHANNELS) ? c : gfx3d_unpack_color(format, c, NULL), i, j);
 }
 
 static void
@@ -723,7 +772,7 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
                                      src->foreground, src->background, src->transparent, &out->s);
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
-            out->s = gradient_at(src, b->op->dst.format, i, j);
+            out->s = gradient_at(b, i, j);
             break;
         default:
             out->s = 0;
@@ -757,15 +806,17 @@ key_matches(const gfx3d_color_key_t *key, uint32_t v)
     }
 }
 
-/* S blended with D, as the 3D blend unit blends a pixel with the destination, packed. */
+/* S blended with D as stored, as the 3D blend unit blends a pixel with the destination, packed, or at RGB10
+   widened. */
 static uint32_t
 blended(const blit_t *b, const sample_t *sample, uint32_t d)
 {
     const gfx3d_blit_blend_t *bl     = &b->op->blend;
     const gfx3d_format_t      format = b->op->dst.format;
-    const uint32_t            dst    = gfx3d_unpack_color(format, d, NULL);
+    const uint32_t            argb   = gfx3d_blend_color(bl->src, bl->dst, bl->op, bl->wrap, sample->argb,
+                                                         gfx3d_unpack_color(format, d, NULL));
 
-    return gfx3d_pack_color(format, gfx3d_blend_color(bl->src, bl->dst, bl->op, bl->wrap, sample->argb, dst));
+    return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
 /* Draws pixel (x, y) with its P, S and K. */
@@ -777,6 +828,7 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
     const gfx3d_blit_outcome_t *outcome;
     uint32_t                    addr;
     uint32_t                    d;
+    uint32_t                    dw; /* D at the blit's precision */
     uint32_t                    r;
     int                         source_match;
 
@@ -784,8 +836,9 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
         return;
     addr         = gfx3d_address(&op->dst.buffer, x, y, b->bytes);
     d            = read_pixel(b->dst_mem, wrap, addr, b->bytes);
+    dw           = b->wide ? widened(op->dst.format, d) : d;
     source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && key_matches(&op->source_key, sample->k);
-    outcome      = &op->outcome[source_match * 2 + key_matches(&op->dest_key, d)];
+    outcome      = &op->outcome[source_match * 2 + key_matches(&op->dest_key, dw)];
     switch (outcome->action) {
         case GFX3D_BLIT_STORE_NOTHING:
             return;
@@ -793,11 +846,13 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
             r = sample->k ^ op->xor_value;
             break;
         default:
-            r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d) : sample->s, d);
+            r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d) : sample->s, dw);
             break;
     }
     if (key_matches(&op->result_key, r))
         return;
+    if (b->wide)
+        r = narrowed(b, r, x, y);
     r = (r & ~op->result_clear) | op->result_set;
     write_pixel(b->dst_mem, wrap, addr, b->bytes, (r & op->write_mask) | (d & ~op->write_mask));
 }
@@ -848,6 +903,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
     b->weighs    = b->blends && !passes_texel(&op->blend.rgb);
     b->plain     = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted;
+    b->wide      = op->precision == GFX3D_BLIT_RGB10;
     b->path      = PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE));
 }
@@ -1369,6 +1425,8 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
 {
     const int reads = (b->op->source.kind == GFX3D_BLIT_SRC_SURFACE) || (b->op->source.kind == GFX3D_BLIT_SRC_MONO);
 
+    if (b->wide) /* each pixel's store narrows through the dither at its place */
+        return PATH_GENERIC;
     if (line)
         return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
     /* the rows' runs follow rows of pixels, which a Morton order does not keep */
