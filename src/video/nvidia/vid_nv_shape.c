@@ -9,7 +9,7 @@
 #include "vid_nv.h"
 
 /* The solid fill of an object of class `cls` on `subchannel`: its color in
-   surface 0's format, and no bytes per pixel when the object cannot fill. */
+   surface 0's format, refused when the object cannot fill. */
 void
 nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t *fill)
 {
@@ -31,12 +31,12 @@ nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t 
     fill->rop = combine.rop;
     fill->pattern = combine.pattern;
     fill->past_pitch = raw_y32 && (cls->solid & NV_SOLID_Y32_PITCH);
-    if (!(context_a & nv_surface_2d_bound_mask(d)) ||
+    fill->refused = !(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
-        (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) || !fill->surface.pitch ||
+        (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) ||
+        !fill->surface.pitch ||
         (nv_pgraph_valid(d) & 0x101) != 0x101 || (operation != 0 && operation != 1 && operation != 3) ||
-        (xrgb_fill && !d->chip->graph_2d_rop3 && fill->rop != 0 && fill->rop != 0xcc))
-        fill->surface.bytes = 0;
+        (xrgb_fill && !d->chip->graph_2d_rop3 && fill->rop != 0 && fill->rop != 0xcc);
 }
 
 /* The GDI class sets the solid color and the rectangle point it shares. */

@@ -278,13 +278,65 @@ nv_gfx3d_tiling_changed(nv_t *d)
     gfx3d_cpu_written(d->gfx3d.renderer, 0, d->gfx3d.vram.size);
 }
 
-/* A solid fill on the GPU lane: `bytes` per pixel, rows of `pitch` bytes from
-   `offset`. Returns 0 when the lane cannot take it. */
-int
-nv_gfx3d_fill(const nv_t *d, uint32_t offset, unsigned pitch, unsigned bytes,
-              int left, int top, int right, int bottom, uint32_t value)
+/* Before a 2D operation on the renderer, the C++ OpenGL lane's drawing lands; after it, the lane reloads what it
+   reads next. */
+static void
+nv_gfx3d_begin_2d(const nv_t *d)
 {
-    return nv10_raster_gpu_fill(d->gfx3d.gpu, offset, pitch, bytes, left, top, right, bottom, value);
+    nv10_raster_gpu_t *opengl = nv_gfx3d_opengl(d);
+
+    if (opengl)
+        nv10_raster_gpu_flush(opengl);
+}
+
+static void
+nv_gfx3d_end_2d(const nv_t *d)
+{
+    nv10_raster_gpu_t *opengl = nv_gfx3d_opengl(d);
+
+    if (opengl)
+        nv10_raster_gpu_memory_changed(opengl, d->svga.vram_mask + 1);
+}
+
+/* 2D operations, drawn by the renderer in order with each other and with Celsius on a host GPU. */
+void
+nv_gfx3d_fill(const nv_t *d, const gfx3d_fill_t *fill)
+{
+    nv_gfx3d_begin_2d(d);
+    gfx3d_fill(d->gfx3d.renderer, fill);
+    if (d->gfx3d.host)
+        gfx3d_guard_filled(d->gfx3d.guard, fill);
+    nv_gfx3d_end_2d(d);
+}
+
+void
+nv_gfx3d_blit(const nv_t *d, const gfx3d_blit_t *op)
+{
+    nv_gfx3d_begin_2d(d);
+    gfx3d_blit(d->gfx3d.renderer, op);
+    if (d->gfx3d.host)
+        gfx3d_guard_blitted(d->gfx3d.guard, op, NULL);
+    nv_gfx3d_end_2d(d);
+}
+
+void
+nv_gfx3d_blit_line(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk)
+{
+    nv_gfx3d_begin_2d(d);
+    gfx3d_blit_line(d->gfx3d.renderer, op, walk, NULL);
+    if (d->gfx3d.host)
+        gfx3d_guard_blitted(d->gfx3d.guard, op, walk);
+    nv_gfx3d_end_2d(d);
+}
+
+void
+nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex_t vertices[3])
+{
+    nv_gfx3d_begin_2d(d);
+    gfx3d_blit_triangle(d->gfx3d.renderer, op, &vertices[0], &vertices[1], &vertices[2], 0.0f);
+    if (d->gfx3d.host)
+        gfx3d_guard_blitted_triangle(d->gfx3d.guard, op, &vertices[0], &vertices[1], &vertices[2], 0.0f);
+    nv_gfx3d_end_2d(d);
 }
 
 /* A 16-bit copy on the GPU lane. Returns 0 when the lane cannot take it. */
@@ -294,14 +346,6 @@ nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination,
 {
     return nv10_raster_gpu_copy(d->gfx3d.gpu, source, destination, source_pitch, destination_pitch,
                                 width, height);
-}
-
-/* Calls `span` for each row of a solid triangle inside `clip`. */
-int
-nv_gfx3d_triangle_spans(const int16_t x[3], const int16_t y[3], const int clip[4],
-                        nv4_solid_span_fn span, void *data)
-{
-    return nv4_walk_solid_triangle(x, y, clip, span, data);
 }
 
 /* Draws NV4 Direct3D triangles. Returns the pixels written, or -1. */

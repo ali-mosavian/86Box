@@ -53,14 +53,16 @@ typedef struct {
     const nv_2d_pattern_t *pattern;
 } nv_2d_combine_t;
 
-/* A solid fill of `color`, already in the surface's format. A surface
-   without bytes per pixel refuses every fill. */
+/* A solid fill of `color`, already in the surface's format. */
 typedef struct {
     nv_2d_surface_t        surface;
     uint32_t               color;
     uint8_t                rop;
     const nv_2d_pattern_t *pattern;
     int                    past_pitch; /* fills run past the surface pitch */
+    /* the object cannot fill: a rectangle is refused, and so is a line or a
+       triangle with a pixel inside its bounds (current behaviour) */
+    int refused;
 } nv_2d_fill_t;
 
 /* A copy of `width` x `height` pixels from (source_x, source_y) of `source`
@@ -151,7 +153,9 @@ typedef struct {
 /* 2D drawing. The functions returning int return 1 when done and 0 when
    the operation is refused, which may come after part of it was drawn.
    Lines and triangles draw only inside `bounds`; a line leaves out its
-   last pixel. */
+   last pixel. A line or a triangle reaching past the surface's limit or the
+   end of VRAM draws its pixels, or its rows, up to the first that does and
+   is refused there. */
 uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
 uint16_t nv_2d_rgb888_to_rgb565(uint32_t color);
 int      nv_2d_fill(struct nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect);

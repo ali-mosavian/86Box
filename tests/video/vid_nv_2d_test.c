@@ -173,15 +173,23 @@ digest(void)
 
 /* The engines the executor reaches, over the seeded memory. */
 
+/* Each piece of PGRAPH time charged goes into the hash in turn. */
 void
-nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes, uint64_t count)
 {
     const uint64_t words[2] = { core_cycles, bytes };
 
     (void) d;
-    for (unsigned i = 0; i < 2; i++)
-        for (unsigned b = 0; b < 64; b += 8)
-            charges = (charges ^ (uint8_t) (words[i] >> b)) * 0x01000193u;
+    while (count--)
+        for (unsigned i = 0; i < 2; i++)
+            for (unsigned b = 0; b < 64; b += 8)
+                charges = (charges ^ (uint8_t) (words[i] >> b)) * 0x01000193u;
+}
+
+void
+nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+{
+    nv10_pgraph_charge_each(d, core_cycles, bytes, 1);
 }
 
 unsigned
@@ -263,58 +271,91 @@ nv_dma_read(const nv_t *d, const nv_dma_t *object, uint64_t offset, uint8_t *des
     return 1;
 }
 
-/* The renderer bridge as the CPU executor sees it without a GPU lane. */
+/* What the renderer bridge reaches besides gfx3d: no Celsius batch, GPU lane or 3D renderer. */
+
+void
+fatal(const char *fmt, ...)
+{
+    fprintf(stderr, "fatal: %s", fmt);
+    exit(EXIT_FAILURE);
+}
 
 int
-nv_gfx3d_deferred(const nv_t *d)
+nv_pfifo_dma_active(const nv_t *d)
 {
     (void) d;
     return 0;
 }
 
-void
-nv_gfx3d_release(const nv_t *d)
-{
-    (void) d;
-}
-
-void
-nv_gfx3d_sync(const nv_t *d, uint32_t address, uint32_t size)
-{
-    (void) d;
-    (void) address;
-    (void) size;
-}
-
-void
-nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size)
-{
-    (void) d;
-    (void) address;
-    (void) size;
-}
-
 int
-nv_gfx3d_fill(const nv_t *d, uint32_t offset, unsigned pitch, unsigned bytes, int left, int top, int right, int bottom,
-              uint32_t value)
+nv10_pfb_graph_aliased(const nv_t *d)
 {
     (void) d;
-    (void) offset;
-    (void) pitch;
-    (void) bytes;
-    (void) left;
-    (void) top;
-    (void) right;
-    (void) bottom;
-    (void) value;
     return 0;
 }
 
-int
-nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination, unsigned source_pitch, unsigned destination_pitch,
-              int width, int height)
+nv10_raster_gpu_t *
+nv10_raster_gpu_create(gfx3d_renderer_t *host, gfx3d_guard_t *guard)
 {
-    (void) d;
+    (void) host;
+    (void) guard;
+    return NULL;
+}
+
+void
+nv10_raster_gpu_destroy(nv10_raster_gpu_t *gpu)
+{
+    (void) gpu;
+}
+
+void
+nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu)
+{
+    (void) gpu;
+}
+
+void
+nv10_raster_gpu_memory_changed(nv10_raster_gpu_t *gpu, uint32_t size)
+{
+    (void) gpu;
+    (void) size;
+}
+
+void
+nv10_raster_gpu_synchronize(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    (void) gpu;
+    (void) address;
+    (void) size;
+}
+
+void
+nv10_raster_gpu_written(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    (void) gpu;
+    (void) address;
+    (void) size;
+}
+
+void
+nv10_raster_gpu_flush_read(nv10_raster_gpu_t *gpu, uint32_t address, uint32_t size)
+{
+    (void) gpu;
+    (void) address;
+    (void) size;
+}
+
+void
+nv10_raster_gpu_reset(nv10_raster_gpu_t *gpu)
+{
+    (void) gpu;
+}
+
+int
+nv10_raster_gpu_copy(nv10_raster_gpu_t *gpu, uint32_t source, uint32_t destination, unsigned source_pitch,
+                     unsigned destination_pitch, int width, int height)
+{
+    (void) gpu;
     (void) source;
     (void) destination;
     (void) source_pitch;
@@ -324,38 +365,68 @@ nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination, unsigned sou
     return 0;
 }
 
-typedef struct {
-    nv4_solid_span_fn span;
-    void             *data;
-    int               clip_left;
-    int               clip_right;
-    int               completed;
-} triangle_spans_t;
-
-static void
-triangle_span(void *priv, int y, int x0, int x1)
+nv10_raster_batch_t *
+nv10_raster_batch_create(void)
 {
-    triangle_spans_t *t = (triangle_spans_t *) priv;
+    return NULL;
+}
 
-    x0 = MAX(x0, t->clip_left);
-    x1 = MIN(x1, t->clip_right);
-    if (t->completed && (x0 < x1))
-        t->completed = t->span(t->data, y, x0, x1);
+void
+nv10_raster_batch_destroy(nv10_raster_batch_t *batch)
+{
+    (void) batch;
+}
+
+void
+nv10_raster_batch_flush(nv10_raster_batch_t *batch)
+{
+    (void) batch;
+}
+
+nv10_raster_work_t
+nv10_raster_batch_take_work(nv10_raster_batch_t *batch)
+{
+    (void) batch;
+    return (nv10_raster_work_t) { 0, 0 };
+}
+
+void
+nv10_raster_batch_flush_for_read(nv10_raster_batch_t *batch, uint32_t address, unsigned bytes)
+{
+    (void) batch;
+    (void) address;
+    (void) bytes;
 }
 
 int
-nv_gfx3d_triangle_spans(const int16_t x[3], const int16_t y[3], const int clip[4], nv4_solid_span_fn span, void *data)
+nv4_render_triangles(uint8_t *memory, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
+                     const nv4_triangle_target_t *target, uint32_t indices)
 {
-    triangle_spans_t spans = { span, data, clip[0], clip[2], 1 };
-    gfx3d_vertex_t   v[3];
+    (void) memory;
+    (void) size;
+    (void) tiled_blocks;
+    (void) state;
+    (void) target;
+    (void) indices;
+    return -1;
+}
 
-    memset(v, 0, sizeof(v));
-    for (int i = 0; i < 3; i++) {
-        v[i].x = x[i];
-        v[i].y = y[i];
-    }
-    gfx3d_walk_triangle(&v[0], &v[1], &v[2], clip[1], clip[3], 0.0f, triangle_span, &spans);
-    return spans.completed;
+int
+nv10_render_primitive(uint8_t *memory, uint32_t size, const uint32_t *tiled_blocks, const nv10_celsius_raster_t *state,
+                      const nv4_triangle_target_t *target, const nv10_celsius_vertex_t *vertices, unsigned count,
+                      nv10_raster_batch_t *batch, nv10_raster_gpu_t *gpu, nv10_raster_work_t *work)
+{
+    (void) memory;
+    (void) size;
+    (void) tiled_blocks;
+    (void) state;
+    (void) target;
+    (void) vertices;
+    (void) count;
+    (void) batch;
+    (void) gpu;
+    (void) work;
+    return -1;
 }
 
 /* The operations, from their parameters and the data seed. */
@@ -409,6 +480,7 @@ fill_at(const int64_t *p, uint64_t *state, nv_2d_pattern_t *pattern, nv_2d_fill_
     pattern_of((uint32_t) p[10], state, pattern);
     fill->pattern    = pattern;
     fill->past_pitch = (int) p[11];
+    fill->refused    = !fill->surface.bytes; /* a surface without bytes stands for an object that cannot fill */
 }
 
 /* surface 0-7, mode 8, rop 9, beta4 10, pattern 11, key 12-14, clipped 15, clip 16-19 */
@@ -627,25 +699,32 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
     }
 }
 
+static const nv_chip_t chip = { .gpu_lane = NV_GPU_LANE_NONE };
+
+/* The device the executor draws for, its renderer over VRAM paged through the tile map as on a chip that tiles, or
+   over plain VRAM. */
 static void
-attach(void)
+attach(int tiles)
 {
+    nv.chip             = &chip;
     nv.svga.vram        = vram;
     nv.svga.vram_mask   = VRAM_SIZE - 1;
     nv.svga.changedvram = changed;
     nv.svga.monitor     = &monitor;
-    nv.graph_map.blocks = blocks;
+    nv.graph_map.blocks = tiles ? blocks : NULL;
+    nv_gfx3d_init(&nv);
 }
 
-int
-main(void)
+/* Runs the vectors, on a chip that does not tile those of untiled memory; returns how many failed. */
+static unsigned
+run_all(int tiles)
 {
     const unsigned count         = sizeof(nv_2d_vectors) / sizeof(nv_2d_vectors[0]);
     unsigned       cases[OPS]    = { 0 };
     unsigned       failures[OPS] = { 0 };
     unsigned       failed        = 0;
 
-    attach();
+    attach(tiles);
     for (unsigned i = 0; i < count; i++) {
         const nv_2d_vector_t *v = &nv_2d_vectors[i];
         int32_t               result;
@@ -654,6 +733,8 @@ main(void)
         uint64_t              after;
 
         seed_world(v->world);
+        if (!tiles && nv.graph_map.active)
+            continue;
         before = digest();
         run(v, &result, &cursor);
         after = digest();
@@ -671,7 +752,17 @@ main(void)
             failed++;
         }
     }
+    nv_gfx3d_close(&nv);
     for (unsigned op = 0; op < OPS; op++)
-        printf("%-8s %4u vectors, %u failed\n", op_names[op], cases[op], failures[op]);
+        printf("%-8s %4u vectors %s, %u failed\n", op_names[op], cases[op], tiles ? "through tiles" : "untiled",
+               failures[op]);
+    return failed;
+}
+
+int
+main(void)
+{
+    const unsigned failed = run_all(1) + run_all(0);
+
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

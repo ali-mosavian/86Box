@@ -636,6 +636,8 @@ void                             nv_pgraph_reset(nv_t *d);
 int                              nv_pgraph_pending(const nv_t *d);
 void                             nv_pgraph_finish_work(void *priv);
 void                             nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
+void                             nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes,
+                                                         uint64_t count);
 extern const nv_register_block_t nv_pgraph_registers;
 
 /* vid_nv_ctx.c */
@@ -764,12 +766,12 @@ void nv_gfx3d_read_instance(const nv_t *d, uint32_t address);
 void nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size);
 void nv_gfx3d_tiling_changing(const nv_t *d);
 void nv_gfx3d_tiling_changed(nv_t *d);
-int  nv_gfx3d_fill(const nv_t *d, uint32_t offset, unsigned pitch, unsigned bytes,
-                   int left, int top, int right, int bottom, uint32_t value);
+void nv_gfx3d_fill(const nv_t *d, const gfx3d_fill_t *fill);
+void nv_gfx3d_blit(const nv_t *d, const gfx3d_blit_t *op);
+void nv_gfx3d_blit_line(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
+void nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex_t vertices[3]);
 int  nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination,
                    unsigned source_pitch, unsigned destination_pitch, int width, int height);
-int  nv_gfx3d_triangle_spans(const int16_t x[3], const int16_t y[3], const int clip[4],
-                             nv4_solid_span_fn span, void *data);
 int  nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
                         uint32_t indices);
 int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,

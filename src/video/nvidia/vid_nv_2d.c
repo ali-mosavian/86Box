@@ -4,6 +4,7 @@
  * memory-to-memory copies.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,17 @@ nv_2d_rgb888_to_rgb565(uint32_t color)
     return ((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 0x001f);
 }
 
+/* Pixel `bit` of a pattern: its colors in 8x8, 64x1 or 1x64, or its two monochrome colors. */
+static uint32_t
+nv_2d_pattern_bit(const nv_2d_pattern_t *pattern, unsigned bit, unsigned bytes)
+{
+    if (pattern->config & 0x10) {
+        const uint32_t color = pattern->colors[bit];
+        return bytes == 2 ? nv_2d_rgb888_to_rgb565(color) : color;
+    }
+    return pattern->color[(pattern->bitmap[bit >> 5] >> (bit & 31)) & 1];
+}
+
 static uint32_t
 nv_2d_pattern(const nv_2d_pattern_t *pattern, unsigned x, unsigned y, unsigned bytes)
 {
@@ -37,11 +49,63 @@ nv_2d_pattern(const nv_2d_pattern_t *pattern, unsigned x, unsigned y, unsigned b
         bit = x & 63;
     else if ((pattern->config & 3) == 2)
         bit = y & 63;
-    if (pattern->config & 0x10) {
-        const uint32_t color = pattern->colors[bit];
-        return bytes == 2 ? nv_2d_rgb888_to_rgb565(color) : color;
+    return nv_2d_pattern_bit(pattern, bit, bytes);
+}
+
+/* The gfx3d format of 2D pixels of `bytes`, which ROPs, keys and copies take as raw bits. */
+static gfx3d_format_t
+nv_2d_format(unsigned bytes)
+{
+    return bytes == 1 ? GFX3D_FMT_Y8 : bytes == 2 ? GFX3D_FMT_RGB565 : GFX3D_FMT_ARGB8888;
+}
+
+/* A surface in the renderer's memory, VRAM as PGRAPH addresses it. */
+static void
+nv_2d_gfx3d_surface(const nv_2d_surface_t *surface, gfx3d_surface_t *target)
+{
+    memset(target, 0, sizeof(*target));
+    target->format = nv_2d_format(surface->bytes);
+    target->buffer.offset = surface->base + surface->offset;
+    target->buffer.pitch = surface->pitch;
+    if (surface->swizzled) {
+        target->buffer.layout = GFX3D_LAYOUT_COMPACT_MORTON;
+        target->buffer.log2_width = surface->log_width;
+        target->buffer.log2_height = surface->log_height;
     }
-    return pattern->color[(pattern->bitmap[bit >> 5] >> (bit & 31)) & 1];
+}
+
+/* A pattern as gfx3d repeats it from the surface's origin: 8x8 monochrome, or 64 pixels in 8x8, 64x1 or 1x64. */
+static void
+nv_2d_gfx3d_pattern(const nv_2d_pattern_t *pattern, unsigned bytes, gfx3d_pattern_t *target)
+{
+    const unsigned shape = pattern->config & 3;
+    if (!(pattern->config & 0x10) && shape != 1 && shape != 2) {
+        target->kind = GFX3D_PATTERN_MONO;
+        target->log2_width = target->log2_height = 3;
+        target->lsb_first = 1;
+        target->foreground = pattern->color[1];
+        target->background = pattern->color[0];
+        for (unsigned row = 0; row < 8; row++)
+            target->rows[row] = (pattern->bitmap[row >> 2] >> ((row & 3) * 8)) & 0xff;
+        return;
+    }
+    target->kind = GFX3D_PATTERN_COLOR;
+    target->log2_width = shape == 1 ? 6 : shape == 2 ? 0 : 3;
+    target->log2_height = shape == 1 ? 0 : shape == 2 ? 6 : 3;
+    for (unsigned bit = 0; bit < 64; bit++)
+        target->pixels[bit] = nv_2d_pattern_bit(pattern, bit, bytes);
+}
+
+/* A blit onto `surface` through `rop` and, when the ROP reads one, `pattern`; unclipped, without rectangles. */
+static void
+nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, const nv_2d_pattern_t *pattern)
+{
+    gfx3d_blit_reset(op);
+    nv_2d_gfx3d_surface(surface, &op->dst);
+    if ((rop >> 4) != (rop & 0xf))
+        nv_2d_gfx3d_pattern(pattern, surface->bytes, &op->pattern);
+    for (unsigned i = 0; i < 4; i++)
+        op->outcome[i].rop = rop;
 }
 
 static uint32_t
@@ -159,109 +223,122 @@ nv_2d_write_image(nv_t *d, const nv_2d_image_t *image, int x, int y, uint32_t co
     nv_2d_write(d, address, bytes, result);
 }
 
-static void
-nv4_graph_copy_solid_rows(nv_t *d, uint32_t start, unsigned pitch, unsigned row_bytes, unsigned rows,
-                          unsigned bytes_per_pixel, uint32_t value)
+/* Whether an object cannot fill; a surface without bytes per pixel cannot either. */
+static int
+nv_2d_fill_refused(const nv_2d_fill_t *fill)
 {
-    uint8_t pattern[NV10_TILE_BLOCK];
-    for (unsigned i = 0; i < bytes_per_pixel; ++i)
-        pattern[i] = value >> (i * 8);
-    for (unsigned length = bytes_per_pixel; length < sizeof(pattern); length *= 2)
-        memcpy(pattern + length, pattern, length);
+    return fill->refused || !fill->surface.bytes;
+}
 
-    const int uniform = value == 0 || (bytes_per_pixel == 2 ? (uint16_t) value == 0xffff : value == 0xffffffff);
-    const uint8_t frame = d->svga.monitor->mon_changeframecount;
-    for (unsigned row = 0; row < rows; ++row) {
-        const uint32_t first = start + row * pitch;
-        for (unsigned written = 0; written < row_bytes;) {
-            uint32_t address = first + written;
-            const unsigned span = nv_pfb_graph_span(d, &address, row_bytes - written);
-            const unsigned count = uniform ? span : MIN(span, sizeof(pattern));
-            uint8_t *dest = d->svga.vram + address;
-            if (uniform)
-                memset(dest, value & 0xff, count);
-            else
-                memcpy(dest, pattern, count);
-            const unsigned first_page = address >> 12;
-            const unsigned last_page = (address + count - 1) >> 12;
-            memset(d->svga.changedvram + first_page, frame, last_page - first_page + 1);
-            written += count;
+/* Keeps PGRAPH busy for `count` fills of `pixels` pixels each: the writes, and the reads of the destination where
+   the ROP takes them with this color. */
+static void
+nv_2d_charge_fill(nv_t *d, const nv_2d_fill_t *fill, uint64_t pixels, uint64_t count)
+{
+    const uint32_t source = fill->color;
+    const unsigned rop = fill->rop;
+    int use_destination = 0;
+    if (rop != 0 && rop != 0xcc) {
+        uint32_t truth[4];
+        for (unsigned i = 0; i < 4; i++) {
+            // ROP index order is pattern, source, destination.
+            const unsigned entry = (i / 2) * 4 + (i % 2);
+            truth[i] = ((rop & (1u << entry)) ? ~source : 0) | ((rop & (4u << entry)) ? source : 0);
         }
+        use_destination = truth[0] != truth[1] || truth[2] != truth[3];
     }
+    nv10_pgraph_charge_each(d, pixels, pixels * fill->surface.bytes * (1 + use_destination), count);
+}
+
+/* Whether the last byte of pixel (x, y) of a fill's surface is past its limit or the end of VRAM. */
+static int
+nv_2d_fill_past(const nv_t *d, const nv_2d_surface_t *surface, int64_t x, int64_t y)
+{
+    const uint64_t last = surface->offset + (uint64_t) y * surface->pitch + (uint64_t) (x + 1) * surface->bytes - 1;
+    return last > surface->limit || last + surface->base > d->svga.vram_mask;
+}
+
+/* Where a fill's pixels are drawn: inside `bounds` and, for an object that can fill, inside the surface's columns
+   and from its first row. */
+static nv_2d_rect_t
+nv_2d_fill_box(const nv_2d_fill_t *fill, nv_2d_rect_t bounds)
+{
+    if (nv_2d_fill_refused(fill))
+        return bounds;
+    bounds.left = MAX(bounds.left, 0);
+    bounds.top = MAX(bounds.top, 0);
+    if (!fill->past_pitch)
+        bounds.right = MIN(bounds.right, (int) (fill->surface.pitch / fill->surface.bytes));
+    return bounds;
+}
+
+/* A blit of a fill's color onto its surface. */
+static void
+nv_2d_fill_blit(gfx3d_blit_t *op, const nv_2d_fill_t *fill, nv_2d_rect_t clip)
+{
+    nv_2d_blit_onto(op, &fill->surface, fill->rop, fill->pattern);
+    op->source.kind = GFX3D_BLIT_SRC_SOLID;
+    op->source.value = fill->color;
+    op->clip_left = clip.left;
+    op->clip_top = clip.top;
+    op->clip_right = clip.right;
+    op->clip_bottom = clip.bottom;
 }
 
 int
 nv_2d_fill(nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect)
 {
     const nv_2d_surface_t *surface = &fill->surface;
-    const unsigned bytes_per_pixel = surface->bytes;
-    if (!bytes_per_pixel)
+    if (nv_2d_fill_refused(fill))
         return 0;
-    const unsigned pitch = surface->pitch;
-    const uint32_t source = fill->color;
-    const unsigned rop = fill->rop;
-    const int use_pattern = (rop >> 4) != (rop & 0xf);
-    const int left = MAX(rect.left, 0);
-    const int top = MAX(rect.top, 0);
-    const int bottom = rect.bottom;
-    int right = rect.right;
-    if (!fill->past_pitch && right > (int) (pitch / bytes_per_pixel))
-        right = pitch / bytes_per_pixel;
-    if (left >= right || top >= bottom)
+    const nv_2d_rect_t box = nv_2d_fill_box(fill, rect);
+    if (box.left >= box.right || box.top >= box.bottom)
         return 1;
-
-    const uint32_t offset = surface->offset;
-    const uint32_t base = surface->base;
-    const uint64_t last = offset + (uint64_t) (bottom - 1) * pitch + right * bytes_per_pixel - 1;
-    if (last > surface->limit || last + base > d->svga.vram_mask)
+    if (nv_2d_fill_past(d, surface, box.right - 1, box.bottom - 1))
         return 0;
 
-    const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
-    if (nv_gfx3d_deferred(d)) {
-        if ((rop == 0 || rop == 0xcc) &&
-            nv_gfx3d_fill(d, base + offset, pitch, bytes_per_pixel, left, top, right, bottom, rop ? source : 0)) {
-            nv10_pgraph_charge(d, pixels, pixels * bytes_per_pixel);
-            d->svga.fullchange = d->svga.monitor->mon_changeframecount;
-            return 1;
-        }
-        nv_gfx3d_release(d);
-    }
-    if (rop == 0 || rop == 0xcc) {
-        nv10_pgraph_charge(d, pixels, bytes_per_pixel * pixels);
-        nv4_graph_copy_solid_rows(d, base + offset + top * pitch + left * bytes_per_pixel, pitch,
-                                  (right - left) * bytes_per_pixel, bottom - top,
-                                  bytes_per_pixel, rop ? source : 0);
+    nv_2d_charge_fill(d, fill, (uint64_t) (box.right - box.left) * (box.bottom - box.top), 1);
+    if (fill->rop == 0 || fill->rop == 0xcc) {
+        const gfx3d_fill_t solid = {
+            .buffer = { .offset = surface->base + surface->offset, .pitch = surface->pitch },
+            .bytes  = surface->bytes,
+            .left   = box.left,
+            .top    = box.top,
+            .right  = box.right,
+            .bottom = box.bottom,
+            .value  = fill->rop ? fill->color : 0,
+        };
+        nv_gfx3d_fill(d, &solid);
         return 1;
     }
-
-    uint32_t truth[4];
-    for (unsigned i = 0; i < 4; i++) {
-        // ROP index order is pattern, source, destination.
-        const unsigned entry = (i / 2) * 4 + (i % 2);
-        truth[i] = ((rop & (1u << entry)) ? ~source : 0) |
-                   ((rop & (4u << entry)) ? source : 0);
-    }
-    const int use_destination = truth[0] != truth[1] || truth[2] != truth[3];
-    nv10_pgraph_charge(d, pixels, pixels * bytes_per_pixel * (1 + use_destination));
-    for (int row = top; row < bottom; row++) {
-        uint32_t addr = base + offset + row * pitch + left * bytes_per_pixel;
-        for (int col = left; col < right; col++, addr += bytes_per_pixel) {
-            uint32_t old = 0;
-            if (use_destination) {
-                for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
-                    old |= (uint32_t) nv_pfb_graph_readb(d, addr + lane) << (lane * 8);
-            }
-            uint32_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
-            if (use_pattern) {
-                const uint32_t pattern = nv_2d_pattern(fill->pattern, col, row, bytes_per_pixel);
-                const uint32_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
-                value ^= (value ^ high) & pattern;
-            }
-            for (unsigned lane = 0; lane < bytes_per_pixel; lane++)
-                nv_pfb_graph_writeb(d, addr + lane, value >> (lane * 8));
-        }
-    }
+    gfx3d_blit_t op;
+    const gfx3d_blit_rect_t pixels = { box.left, box.top, box.right, box.bottom, 0, 0 };
+    nv_2d_fill_blit(&op, fill, box);
+    op.rects = &pixels;
+    op.rect_count = 1;
+    nv_gfx3d_blit(d, &op);
     return 1;
+}
+
+/* The minor-axis steps a line has taken at pixel i of its walk, as NV rounds them. */
+static int64_t
+nv_2d_line_steps(uint64_t rise, uint64_t length, int64_t i)
+{
+    return (int64_t) ((rise * i + length / 2) / length);
+}
+
+/* The first pixel from `first` to before `end` of a line's walk that has taken `steps` minor steps, or `end`. */
+static int64_t
+nv_2d_line_reaching(uint64_t rise, uint64_t length, int64_t first, int64_t end, int64_t steps)
+{
+    while (first < end) {
+        const int64_t middle = first + (end - first) / 2;
+        if (nv_2d_line_steps(rise, length, middle) >= steps)
+            end = middle;
+        else
+            first = middle + 1;
+    }
+    return first;
 }
 
 int
@@ -291,6 +368,8 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
         return nv_2d_fill(d, fill, rect);
     }
 
+    const nv_2d_rect_t box = nv_2d_fill_box(fill, *bounds);
+    const int edges[] = { box.left, box.top, box.right, box.bottom };
     const unsigned axis = dy > dx;
     const int64_t major = axis ? y : x;
     const int64_t minor = axis ? x : y;
@@ -298,40 +377,121 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
     const int step_minor = axis ? step_x : step_y;
     const int64_t length = axis ? dy : dx;
     const uint64_t rise = axis ? dx : dy;
-    // Evaluate the Bresenham sequence only where the major axis meets the clip.
-    const int64_t first = step_major > 0 ? clip[axis] - major : major - clip[axis + 2] + 1;
-    const int64_t end = step_major > 0 ? clip[axis + 2] - major : major - clip[axis] + 1;
-    for (int64_t i = MAX(0, first); i < MIN(length, end); i++) {
-        const int64_t current_minor = minor + step_minor * (int64_t) ((rise * i + length / 2) / length);
-        if (current_minor < clip[axis ^ 1] || current_minor >= clip[(axis ^ 1) + 2])
-            continue;
-        const int current_major = major + step_major * i;
-        const int px = axis ? current_minor : current_major;
-        const int py = axis ? current_major : current_minor;
-        if (!nv_2d_fill(d, fill, (nv_2d_rect_t) { px, py, px + 1, py + 1 }))
-            return 0;
+    // The pixels inside the box follow one another along the walk: those the major axis puts inside, from the first
+    // with the minor axis inside to the first past it.
+    const int64_t first = step_major > 0 ? edges[axis] - major : major - edges[axis + 2] + 1;
+    const int64_t end = MIN(length, step_major > 0 ? edges[axis + 2] - major : major - edges[axis] + 1);
+    const int64_t low = step_minor > 0 ? edges[axis ^ 1] - minor : minor - edges[(axis ^ 1) + 2] + 1;
+    const int64_t high = step_minor > 0 ? edges[(axis ^ 1) + 2] - minor : minor - edges[axis ^ 1] + 1;
+    const int64_t begin = nv_2d_line_reaching(rise, length, MAX(0, first), end, low);
+    int64_t stop = nv_2d_line_reaching(rise, length, begin, end, high);
+    if (begin >= stop)
+        return 1;
+    if (nv_2d_fill_refused(fill))
+        return 0;
+
+    // A pixel past the surface's limit or VRAM ends the line there.
+    int refused = 0;
+#define NV_2D_LINE_X(i) (axis ? minor + step_minor * nv_2d_line_steps(rise, length, i) : major + step_major * (i))
+#define NV_2D_LINE_Y(i) (axis ? major + step_major * (i) : minor + step_minor * nv_2d_line_steps(rise, length, i))
+    if (nv_2d_fill_past(d, &fill->surface, MAX(NV_2D_LINE_X(begin), NV_2D_LINE_X(stop - 1)),
+                        MAX(NV_2D_LINE_Y(begin), NV_2D_LINE_Y(stop - 1)))) {
+        for (int64_t i = begin; i < stop; i++)
+            if (nv_2d_fill_past(d, &fill->surface, NV_2D_LINE_X(i), NV_2D_LINE_Y(i))) {
+                stop = i;
+                refused = 1;
+                break;
+            }
     }
-    return 1;
+    nv_2d_charge_fill(d, fill, 1, stop - begin);
+    if (begin == stop)
+        return !refused;
+
+    gfx3d_blit_t op;
+    nv_2d_fill_blit(&op, fill, box);
+    if (length < INT32_MAX) {
+        const uint64_t at = rise * begin + length / 2;
+        const gfx3d_line_walk_t walk = {
+            .x            = NV_2D_LINE_X(begin),
+            .y            = NV_2D_LINE_Y(begin),
+            .pixels       = stop - begin,
+            .y_major      = axis,
+            .x_step       = step_x,
+            .y_step       = step_y,
+            .error        = (int32_t) ((int64_t) (at % length) + (int64_t) rise - length),
+            .increment    = (int32_t) rise,
+            .decrement    = (int32_t) -length,
+            .step_on_zero = 1,
+        };
+        nv_gfx3d_blit_line(d, &op, &walk);
+    } else {
+        // A walk too long for gfx3d's 32-bit error term: its runs along the major axis, one rectangle each.
+        const int64_t steps = nv_2d_line_steps(rise, length, stop - 1) - nv_2d_line_steps(rise, length, begin) + 1;
+        gfx3d_blit_rect_t *runs = malloc(steps * sizeof(*runs));
+        if (!runs)
+            return 0;
+        int64_t i = begin;
+        for (int64_t run = 0; run < steps; run++) {
+            const int64_t next = nv_2d_line_reaching(rise, length, i, stop, nv_2d_line_steps(rise, length, i) + 1);
+            const int64_t x0 = NV_2D_LINE_X(i), x1 = NV_2D_LINE_X(next - 1);
+            const int64_t y0 = NV_2D_LINE_Y(i), y1 = NV_2D_LINE_Y(next - 1);
+            runs[run] = (gfx3d_blit_rect_t) { MIN(x0, x1), MIN(y0, y1), MAX(x0, x1) + 1, MAX(y0, y1) + 1, 0, 0 };
+            i = next;
+        }
+        op.rects = runs;
+        op.rect_count = steps;
+        nv_gfx3d_blit(d, &op);
+        free(runs);
+    }
+#undef NV_2D_LINE_X
+#undef NV_2D_LINE_Y
+    return !refused;
 }
 
+/* The rows of a triangle a fill draws: each charged, up to the first refused. */
 typedef struct {
     nv_t               *device;
     const nv_2d_fill_t *fill;
-} nv_2d_triangle_fill_t;
+    nv_2d_rect_t        box;
+    int                 rows;    /* rows drawn */
+    int                 refused; /* the first row refused, or INT_MAX */
+} nv_2d_triangle_rows_t;
 
-static int
-nv_2d_triangle_span(void *data, int row, int left, int right)
+static void
+nv_2d_triangle_row(void *data, int row, int left, int right)
 {
-    const nv_2d_triangle_fill_t *triangle = data;
-    return nv_2d_fill(triangle->device, triangle->fill, (nv_2d_rect_t) { left, row, right, row + 1 });
+    nv_2d_triangle_rows_t *triangle = data;
+    left = MAX(left, triangle->box.left);
+    right = MIN(right, triangle->box.right);
+    if (row >= triangle->refused || left >= right)
+        return;
+    if (nv_2d_fill_refused(triangle->fill) || nv_2d_fill_past(triangle->device, &triangle->fill->surface, right - 1, row)) {
+        triangle->refused = row;
+        return;
+    }
+    nv_2d_charge_fill(triangle->device, triangle->fill, right - left, 1);
+    triangle->rows++;
 }
 
 int
 nv_2d_triangle(nv_t *d, const nv_2d_fill_t *fill, const int16_t x[3], const int16_t y[3], const nv_2d_rect_t *bounds)
 {
-    const int clip[] = { bounds->left, bounds->top, bounds->right, bounds->bottom };
-    nv_2d_triangle_fill_t triangle = { d, fill };
-    return nv_gfx3d_triangle_spans(x, y, clip, nv_2d_triangle_span, &triangle);
+    gfx3d_vertex_t vertices[3];
+    memset(vertices, 0, sizeof(vertices));
+    for (unsigned i = 0; i < 3; i++) {
+        vertices[i].x = x[i];
+        vertices[i].y = y[i];
+    }
+    nv_2d_triangle_rows_t triangle = { d, fill, nv_2d_fill_box(fill, *bounds), 0, INT_MAX };
+    gfx3d_walk_triangle(&vertices[0], &vertices[1], &vertices[2], triangle.box.top, triangle.box.bottom, 0.0f,
+                        nv_2d_triangle_row, &triangle);
+    if (triangle.rows) {
+        gfx3d_blit_t op;
+        triangle.box.bottom = MIN(triangle.box.bottom, triangle.refused);
+        nv_2d_fill_blit(&op, fill, triangle.box);
+        nv_gfx3d_blit_triangle(d, &op, vertices);
+    }
+    return triangle.refused == INT_MAX;
 }
 
 int

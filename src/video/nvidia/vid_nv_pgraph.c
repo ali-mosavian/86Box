@@ -498,10 +498,12 @@ nv_pgraph_interrupt(nv_t *d, uint32_t intr)
     d->graph.intr |= intr;
 }
 
+/* Keeps PGRAPH busy for `count` pieces of drawing, one after another, each
+   of `core_cycles` and of `bytes` of memory traffic. */
 void
-nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+nv10_pgraph_charge_each(nv_t *d, uint64_t core_cycles, uint64_t bytes, uint64_t count)
 {
-    if (!d->chip->graph_busy || !core_cycles)
+    if (!d->chip->graph_busy || !core_cycles || !count)
         return;
     const double core = nv_pramdac_core_clock(d);
     const double memory = nv_pramdac_memory_clock(d) * 16;
@@ -515,10 +517,22 @@ nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
     const double memory_us = (double) bytes * 1000000.0 / available;
     // Each relative timer delay is a signed 32:32 count of guest CPU cycles.
     const uint64_t delay = (uint64_t) MIN(MAX(core_us, memory_us) * TIMER_USEC, (double) (1ull << 62)) + 1;
-    if (timer_is_enabled(&d->graph_event))
-        timer_advance_u64(&d->graph_event, delay);
-    else
-        timer_set_delay_u64(&d->graph_event, delay);
+    // The pieces in one delay while their sum stays a positive delay.
+    const uint64_t together = MIN(count, (1ull << 62) / delay);
+    uint64_t pieces = together ? together : 1;
+    for (uint64_t charged = 0; charged < count; charged += pieces) {
+        pieces = MIN(pieces, count - charged);
+        if (timer_is_enabled(&d->graph_event))
+            timer_advance_u64(&d->graph_event, delay * pieces);
+        else
+            timer_set_delay_u64(&d->graph_event, delay * pieces);
+    }
+}
+
+void
+nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+{
+    nv10_pgraph_charge_each(d, core_cycles, bytes, 1);
 }
 
 static uint32_t

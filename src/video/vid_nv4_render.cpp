@@ -408,24 +408,6 @@ blend_factor(unsigned value)
 }
 
 extern "C" int
-nv4_walk_solid_triangle(const int16_t x[3], const int16_t y[3], const int clip[4],
-                        nv4_solid_span_fn span, void *data)
-{
-    Gfx3D::Vertex vertices[3] = {};
-    for (unsigned i = 0; i < 3; i++) {
-        vertices[i].x = x[i];
-        vertices[i].y = y[i];
-    }
-    int completed = 1;
-    Gfx3D::WalkTriangle(vertices[0], vertices[1], vertices[2], clip[0], clip[1], clip[2], clip[3], 0.0f,
-                        [&](int row, int left, int right) {
-        if (completed)
-            completed = span(data, row, left, right);
-    });
-    return completed;
-}
-
-extern "C" int
 nv4_render_triangles(uint8_t *vram, uint32_t size, const uint32_t *tiled_blocks, const nv4_triangle_state_t *state,
                      const nv4_triangle_target_t *target, uint32_t indices)
 {
@@ -921,24 +903,6 @@ nv10_raster_gpu_flush(nv10_raster_gpu_t *gpu)
 {
     if (gpu && gpu->renderer)
         gpu->renderer->synchronize();
-}
-
-extern "C" int
-nv10_raster_gpu_fill(nv10_raster_gpu_t *gpu, uint32_t offset, unsigned pitch, unsigned bytes,
-                     int left, int top, int right, int bottom, uint32_t value)
-{
-    if (!gpu || !gpu->renderer)
-        return 0;
-    Gfx3D::Fill fill;
-    fill.offset = offset;
-    fill.pitch = pitch;
-    fill.bytes = bytes;
-    fill.left = left;
-    fill.top = top;
-    fill.right = right;
-    fill.bottom = bottom;
-    fill.value = value;
-    return gpu->renderer->fill(fill);
 }
 
 extern "C" void

@@ -159,15 +159,6 @@ public:
 
     void cpuMemoryWritten(uint32_t offset, uint32_t size) override { gfx3d_cpu_written(renderer_, offset, size); }
 
-    bool fill(const Gfx3D::Fill& fill) override
-    {
-        const gfx3d_fill_t command { { fill.offset, fill.pitch, GFX3D_LAYOUT_ROWS }, fill.bytes,
-                                     fill.left, fill.top, fill.right, fill.bottom, fill.value };
-        gfx3d_fill(renderer_, &command);
-        gfx3d_guard_filled(guard_, &command);
-        return true;
-    }
-
     bool deferred() const override { return gfx3d_deferred(renderer_); }
 
 private:
