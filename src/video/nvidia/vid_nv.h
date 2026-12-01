@@ -278,6 +278,7 @@ void     nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv_ptimer_update(nv_t *d);
 void     nv_ptimer_schedule(nv_t *d);
 void     nv_ptimer_fire(void *priv);
+uint64_t nv_ptimer_time(nv_t *d);
 int      nv_ptimer_pending(const nv_t *d);
 uint32_t nv_ptimer_read(nv_t *d, uint32_t addr);
 void     nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);

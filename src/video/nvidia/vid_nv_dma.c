@@ -185,8 +185,7 @@ nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t
 void
 nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
 {
-    nv_ptimer_update(d);
-    const uint64_t timestamp = d->ptimer_ticks << 5;
+    const uint64_t timestamp = nv_ptimer_time(d);
     for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
         const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
         if (notifier->target)

@@ -66,6 +66,14 @@ nv_ptimer_fire(void *priv)
     nv_ptimer_schedule(d);
 }
 
+/* The current time as PTIMER_TIME reads it: nanoseconds with bits 4:0 clear. */
+uint64_t
+nv_ptimer_time(nv_t *d)
+{
+    nv_ptimer_update(d);
+    return d->ptimer_ticks << 5;
+}
+
 int
 nv_ptimer_pending(const nv_t *d)
 {
