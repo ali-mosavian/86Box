@@ -18,12 +18,13 @@
  *
  *          That holds only while no draw reads bytes another worker
  *          writes. A draw whose textures overlap bytes the batch wrote,
- *          or that writes bytes the batch's textures cover, waits for the
- *          batch to be drawn first; so does a draw to other buffers,
- *          whose rows could lie in the bytes of the batch's rows. Bytes
- *          are tracked as one range for the colour buffer, one for the
- *          depth buffer and one for the textures, each a whole number of
- *          the rows a draw can reach. Only the clip bounds a draw, not
+ *          or that writes bytes the batch's textures cover, or whose
+ *          colour rows lie in the batch's depth rows or depth rows in its
+ *          colour rows, waits for the batch to be drawn first; so does a
+ *          draw to other buffers, whose rows could lie in the bytes of
+ *          the batch's rows. Bytes are tracked as ranges of the colour
+ *          buffer, of the depth buffer and of the textures, each a whole
+ *          number of the rows a draw can reach. Only the clip bounds a draw, not
  *          its rows, so a draw whose columns pass the end of a row writes
  *          the bytes of a later row, which another worker draws: it is
  *          drawn at once, after the batch, as is a draw whose own
@@ -102,6 +103,7 @@ struct gfx3d_batch_t {
     gfx3d_buffer_t depth_buffer;
     unsigned int   depth_bits;
     range_t        color_written;
+    range_t        depth_used; /* read or written */
     range_t        depth_written;
     range_t        sampled;
     /* for a memory told of writes, the bytes each draw wrote, ranges that touch joined */
@@ -295,6 +297,7 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
     b->state_count = 0;
     b->depth_valid = 0;
     memset(&b->color_written, 0, sizeof(b->color_written));
+    memset(&b->depth_used, 0, sizeof(b->depth_used));
     memset(&b->depth_written, 0, sizeof(b->depth_written));
     memset(&b->sampled, 0, sizeof(b->sampled));
 }
@@ -380,7 +383,10 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
             || (uses_depth && b->depth_valid
                 && (!gfx3d_same_buffer(&b->depth_buffer, &st->depth_buffer) || (b->depth_bits != st->depth_bits)))
             || overlap(&sampled, &b->color_written) || overlap(&sampled, &b->depth_written)
-            || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled) || (b->draw_count == BATCH_MAX_DRAWS)))
+            || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled)
+            /* another worker draws those bytes as the other buffer's rows */
+            || overlap(&color, &b->depth_used) || overlap(&depth, &b->color_written)
+            || (b->draw_count == BATCH_MAX_DRAWS)))
         gfx3d_batch_flush(b);
 
     /* a draw past its rows, or whose own buffers share bytes, would have two workers write the same bytes, and the
@@ -404,6 +410,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
         b->depth_bits   = st->depth_bits;
     }
     widen(&b->color_written, &color);
+    widen(&b->depth_used, &depth);
     if (st->depth_write)
         widen(&b->depth_written, &depth);
     widen(&b->sampled, &sampled);

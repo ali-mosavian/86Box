@@ -1264,6 +1264,35 @@ test_batch_flushes_before_overlap(void)
     gfx3d_batch_close(batch);
 }
 
+/* A draw whose colour rows lie in the depth rows the batch tests, or whose depth rows lie in the colour rows it draws,
+   waits for the batch: other workers draw those bytes as the other buffer's rows. */
+static void
+test_batch_flushes_across_buffers(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        plain;
+    gfx3d_state_t        tested;
+    const gfx3d_vertex_t top[3] = { vertex(0, 0, 0, 0xffffffff), vertex(32, 0, 0, 0xffffffff), vertex(0, 6, 0, 0xffffffff) };
+    const gfx3d_vertex_t low[3] = { vertex(0, 16, 0, 0xffffffff), vertex(32, 16, 0, 0xffffffff), vertex(0, 22, 0, 0xffffffff) };
+
+    CHECK(batch != NULL);
+    if (!batch)
+        return;
+    state_rgb565(&plain);
+    plain.depth_buffer.offset = PITCH * 16; /* depth row y is colour row y + 16 */
+    tested                    = plain;
+    tested.depth_test         = 1;
+    tested.depth_func         = GFX3D_CMP_ALWAYS;
+
+    gfx3d_batch_draw(batch, &tested, NULL, &top[0], &top[1], &top[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &plain, NULL, &low[0], &low[1], &low[2], 0.5f); /* colour over the depth tested */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &tested, NULL, &top[0], &top[1], &top[2], 0.5f); /* depth under the colour drawn */
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_close(batch);
+}
+
 /* A level stored in tiles spans whole bands of rows: a draw into its band's rows below its own waits for the batch
    that samples it. */
 static void
@@ -3901,6 +3930,7 @@ main(void)
     test_renderer_software();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
+    test_batch_flushes_across_buffers();
     test_buffer_memory();
     test_line_walk();
     test_line_attributes();
