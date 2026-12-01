@@ -27,7 +27,9 @@
  *          its rows, so a draw whose columns pass the end of a row writes
  *          the bytes of a later row, which another worker draws: it is
  *          drawn at once, after the batch, as is a draw whose own
- *          buffers share bytes.
+ *          buffers share bytes. A memory told of what drawing writes
+ *          hears of the batch's ranges once it is drawn, on the
+ *          caller's thread, never from a worker.
  *
  *          Based on the ATI Rage 128's parallel rasterizer
  *          (src/video/vid_ati_rage128_raster.c),
@@ -224,6 +226,14 @@ worker_thread(void *priv)
     }
 }
 
+/* Tells the memory of the bytes of a range written. */
+static void
+tell_range(const gfx3d_memory_t *mem, const range_t *r)
+{
+    if ((r->lo < r->hi) && (r->lo < mem->size))
+        gfx3d_memory_written(mem, (uint32_t) r->lo, (uint32_t) (((r->hi < mem->size) ? r->hi : mem->size) - r->lo));
+}
+
 void
 gfx3d_batch_flush(gfx3d_batch_t *b)
 {
@@ -234,6 +244,9 @@ gfx3d_batch_flush(gfx3d_batch_t *b)
             thread_wait_event(b->worker[i].done, -1);
             thread_reset_event(b->worker[i].done);
         }
+        /* on the caller's thread, the rows the workers wrote */
+        tell_range(&b->mem, &b->color_written);
+        tell_range(&b->mem, &b->depth_written);
     }
     b->draw_count  = 0;
     b->state_count = 0;
