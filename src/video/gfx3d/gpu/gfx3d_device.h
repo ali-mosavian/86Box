@@ -26,24 +26,29 @@
 #define GFX3D_VERTEX_FLOATS   25   /* x y z, r g b a, specular r g b, fog, each stage's s t w, each stage's texture */
 
 typedef enum gfx3d_image_kind_t {
-    GFX3D_IMAGE_COLOR, /* RGBA, 8 bits a channel; drawn into */
-    GFX3D_IMAGE_DEPTH, /* 32-bit float; drawn into */
-    GFX3D_IMAGE_TEXELS /* RGBA, 16-bit unsigned a channel; sampled */
+    GFX3D_IMAGE_COLOR,         /* RGBA, 8 bits a channel; drawn into */
+    GFX3D_IMAGE_DEPTH,         /* 32-bit float; drawn into */
+    GFX3D_IMAGE_DEPTH_STENCIL, /* 32-bit float depth and an 8-bit stencil; drawn into */
+    GFX3D_IMAGE_TEXELS         /* RGBA, 16-bit unsigned a channel; sampled */
 } gfx3d_image_kind_t;
 
 typedef struct gfx3d_rect_t {
     int left, top, right, bottom; /* right and bottom exclusive */
 } gfx3d_rect_t;
 
-/* Fixed-function state of a draw: a gfx3d_compare_t, gfx3d_blend_t factors, gfx3d_blend_op_t operations, and write
-   masks of bit 0 to 3 for red, green, blue and alpha. */
+/* Fixed-function state of a draw: gfx3d_compare_t functions, gfx3d_blend_t factors, gfx3d_blend_op_t operations,
+   write masks of bit 0 to 3 for red, green, blue and alpha, and the stencil test of gfx3d_state_t with its
+   gfx3d_stencil_op_t operations, which only a depth and stencil image takes. */
 typedef struct gfx3d_pipeline_t {
     uint8_t depth_test, depth_func, depth_write;
     uint8_t blend, src_color, dst_color, src_alpha, dst_alpha, color_op, alpha_op;
     uint8_t color_mask, written_mask;
+    uint8_t stencil_test, stencil_func, stencil_ref, stencil_mask, stencil_write_mask;
+    uint8_t stencil_fail, stencil_depth_fail, stencil_pass;
 } gfx3d_pipeline_t;
 
-/* Triangles into a colour image, the image recording what they wrote, and a depth image or NULL, all one size. */
+/* Triangles into a colour image, the image recording what they wrote, and a depth image, with or without a stencil,
+   or NULL, all one size. */
 typedef struct gfx3d_batch_t {
     void            *color, *written, *depth;
     gfx3d_rect_t     clip;
@@ -62,14 +67,22 @@ typedef struct gfx3d_device_t {
     void (*close)(void *dev);
     void *(*image)(void *dev, gfx3d_image_kind_t kind, int width, int height);
     void (*release)(void *dev, void *image);
-    /* Pixels row after row, 4 bytes each, 8 for texels, float for depth. Upload takes them at once. */
+    /* Pixels row after row, 4 bytes each, 8 for texels, float for depth, and for depth and stencil a float and a
+       32-bit word with the stencil in its low byte. Upload takes them at once. */
     void (*upload)(void *dev, void *image, const gfx3d_rect_t *r, const void *pixels);
     void (*download)(void *dev, void *image, const gfx3d_rect_t *r, void *pixels);
-    /* Red, green, blue and alpha from 0 to 1, or depth. */
+    /* Red, green, blue and alpha from 0 to 1, or depth, or depth and stencil. */
     void (*clear)(void *dev, void *image, const gfx3d_rect_t *r, const float value[4]);
     void (*draw)(void *dev, const gfx3d_batch_t *batch);
     void (*finish)(void *dev);
 } gfx3d_device_t;
+
+/* Bytes of a pixel of an image as upload and download take it. */
+static inline size_t
+gfx3d_pixel_bytes(gfx3d_image_kind_t kind)
+{
+    return ((kind == GFX3D_IMAGE_TEXELS) || (kind == GFX3D_IMAGE_DEPTH_STENCIL)) ? 8 : 4;
+}
 
 extern const gfx3d_device_t gfx3d_sdl_gpu_device; /* Vulkan and Metal, by the driver SDL_gpu opens */
 extern const gfx3d_device_t gfx3d_gl_device;      /* OpenGL, in a context SDL makes */

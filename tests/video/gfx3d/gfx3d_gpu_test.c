@@ -101,6 +101,26 @@ target(gfx3d_state_t *st, gfx3d_format_t format)
     st->depth_buffer.pitch  = WIDTH * 2;
 }
 
+/* A 24-bit depth, tested and written, beside a stencil byte in 32-bit words: the stencil below the depth in [31:8],
+   or above it in [23:0]. */
+static void
+depth_stencil(gfx3d_state_t *st, int below)
+{
+    st->depth_bits         = 24;
+    st->depth_shift        = below ? 8 : 0;
+    st->stencil_shift      = below ? 0 : 24;
+    st->depth_buffer.pitch = WIDTH * 4;
+    st->depth_test         = 1;
+    st->depth_write        = 1;
+    st->depth_func         = GFX3D_CMP_LESS;
+}
+
+static unsigned int
+depth_bytes(const gfx3d_state_t *st)
+{
+    return (st->depth_bits == 16) ? 2 : 4;
+}
+
 /* Tiles of 128 bytes by 32 rows, as the Voodoo 3 keeps them. */
 static void
 tile(gfx3d_buffer_t *b, unsigned int bytes)
@@ -293,9 +313,10 @@ load(const uint8_t *p, unsigned int bytes)
     return v;
 }
 
-/* Pixels whose depth differs by more than 1, or whose colour differs by more than steps in a channel at the format's
-   precision. The GPU interpolates in single precision where the software pipeline sets up its planes in double, so
-   values right on a step may round the other way. */
+/* Pixels whose depth differs by more than 1 at 16 bits, whose depth word differs in any other bit, as a stencil's, or
+   whose colour differs by more than steps in a channel at the format's precision. The GPU interpolates in single
+   precision where the software pipeline sets up its planes in double, so values right on a step may round the other
+   way. */
 static int
 differences(const gfx3d_state_t *st, int steps)
 {
@@ -303,16 +324,22 @@ differences(const gfx3d_state_t *st, int steps)
     const unsigned int   bpp     = gfx3d_bytes_per_pixel(format);
     const int            bits[4] = { 8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 8 - ((format == GFX3D_FMT_RGB565) ? 6 : 8),
                                      8 - ((format == GFX3D_FMT_RGB565) ? 5 : 8), 0 }; /* dropped bits of b g r a */
+    const unsigned int   zbytes  = depth_bytes(st);
+    const uint32_t       zmax    = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
+    const uint32_t       zmask   = zmax << st->depth_shift;
+    const unsigned int   zdrop   = st->depth_bits - 16;
     int                  count   = 0;
 
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++) {
-            const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, 2);
+            const uint32_t za  = gfx3d_address(&st->depth_buffer, x, y, zbytes);
             const uint32_t ca  = gfx3d_address(&st->color_buffer, x, y, bpp);
-            const int      d   = (int) load(gpu_vram + za, 2) - (int) load(cpu_vram + za, 2);
+            const uint32_t gz  = load(gpu_vram + za, zbytes);
+            const uint32_t cz  = load(cpu_vram + za, zbytes);
+            const int      d   = (int) (((gz & zmask) >> st->depth_shift) >> zdrop) - (int) (((cz & zmask) >> st->depth_shift) >> zdrop);
             const uint32_t g   = gfx3d_unpack_color(format, load(gpu_vram + ca, bpp), NULL);
             const uint32_t c   = gfx3d_unpack_color(format, load(cpu_vram + ca, bpp), NULL);
-            int            off = (d > 1) || (d < -1);
+            int            off = (d > 1) || (d < -1) || (((gz ^ cz) & ~zmask) != 0);
 
             for (unsigned int i = 0; i < 4; i++) {
                 const int e = (int) (((g >> (8 * i)) & 0xff) >> bits[i]) - (int) (((c >> (8 * i)) & 0xff) >> bits[i]);
@@ -359,6 +386,15 @@ fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, co
     }
 }
 
+/* A depth fill's word, a step deeper each round: a 16-bit depth, or a 24-bit one beside a stencil byte. */
+static uint32_t
+depth_fill(const gfx3d_state_t *st, int round)
+{
+    if (depth_bytes(st) == 2)
+        return 0x4000u + (uint32_t) round * 0x1000u;
+    return ((0x400000u + (uint32_t) round * 0x100000u) << st->depth_shift) | ((0x5au + (uint32_t) round) << st->stencil_shift);
+}
+
 /* Changes the texels a state draws with, as the CPU or the chip would between draws. */
 static void
 touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
@@ -399,7 +435,7 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
         /* CPU writes, after the last round's synchronize, which the copies must pick up: past the first tile and
            band, where draws read */
         cpu_write(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), 40 + round);
-        cpu_write(gpu, &st->depth_buffer, 2, 40 + round);
+        cpu_write(gpu, &st->depth_buffer, depth_bytes(st), 40 + round);
         for (int i = 0; i < 24; i++) {
             const gfx3d_vertex_t a = random_vertex();
             const gfx3d_vertex_t b = random_vertex();
@@ -407,7 +443,7 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
             gfx3d_state_t       *s = (other && (i & 1)) ? other : st;
 
             static const int color_fill[4] = { 8, 4, 40, 30 };
-            static const int depth_fill[4] = { 20, 10, 90, 70 };
+            static const int depth_rect[4] = { 20, 10, 90, 70 };
 
             if (i == 6)
                 fill_both(gpu, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), color_fill,
@@ -415,7 +451,7 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
             if (i == 12)
                 touch(gpu, st, round);
             if (i == 18)
-                fill_both(gpu, &st->depth_buffer, 2, depth_fill, 0x4000u + (uint32_t) round * 0x1000u);
+                fill_both(gpu, &st->depth_buffer, depth_bytes(st), depth_rect, depth_fill(st, round));
             gfx3d_draw(gpu, s, &a, &b, &c, 0.5f);
             gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
         }
@@ -424,6 +460,19 @@ check(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t 
     diff = differences(st, steps);
     if (diff > OUTLIERS) {
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
+        failures++;
+    }
+}
+
+/* check, of draws the device must run: one it refused would be drawn in memory, as software draws it. */
+static void
+check_on_device(gfx3d_renderer_t *gpu, const char *name, gfx3d_state_t *st, gfx3d_state_t *other, int steps)
+{
+    const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+
+    check(gpu, name, st, other, steps);
+    if (gfx3d_transfers(gpu).draws == before.draws) {
+        fprintf(stderr, "%s: not drawn by the device\n", name);
         failures++;
     }
 }
@@ -963,8 +1012,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
    and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
-   texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil, and
-   a line. */
+   texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
+   its destination alpha in a draw of its own, and a line. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -1039,17 +1088,20 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.color_buffer.memory = &other_mem;
     refused_draw_lands_in_memory(backend, "refused other memory", &st, &refused, 0);
 
+    /* the stencil would count twice in two draws */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
-    st.depth_bits              = 24;
-    st.depth_shift             = 8;
-    st.depth_buffer.pitch      = WIDTH * 4;
+    depth_stencil(&st, 1);
     refused                    = st;
     refused.stencil_test       = 1;
     refused.stencil_func       = GFX3D_CMP_ALWAYS;
     refused.stencil_pass       = GFX3D_STENCIL_INCR_WRAP;
     refused.stencil_write_mask = 0xff;
-    refused_draw_lands_in_memory(backend, "refused stencil", &st, &refused, 0);
+    refused.blend              = 1;
+    refused.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+    refused.dest_alpha         = GFX3D_DEST_ALPHA_ONE;
+    refused_draw_lands_in_memory(backend, "refused stencil with alpha apart", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -1264,8 +1316,8 @@ main(int argc, char **argv)
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
-        st.texture[0].mag_filter = GFX3D_FILTER_LINEAR;
-        st.texture[0].min_filter = GFX3D_FILTER_LINEAR;
+        st.texture[0].mag_filter  = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter  = GFX3D_FILTER_LINEAR;
         st.texture[0].key[0].func = GFX3D_CMP_EQUAL;
         st.texture[0].key[0].key  = 0x40;
         st.texture[0].key[0].mask = 0xc0;
@@ -1439,15 +1491,45 @@ main(int argc, char **argv)
         st.blend_wrap       = 0;
         st.blend_op         = GFX3D_BLEND_OP_ADD;
         st.dest_zero_extend = 1;
-        {
-            const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+        check_on_device(gpu, "blend zero-extended destination", &st, NULL, 1);
 
-            check(gpu, "blend zero-extended destination", &st, NULL, 1);
-            if (gfx3d_transfers(gpu).draws == before.draws) {
-                fprintf(stderr, "blend zero-extended destination: not drawn by the device\n");
-                failures++;
-            }
+        /* a stencil above a 24-bit depth and below one: draws that count where both tests pass and put the
+           reference where the depth test fails, between draws that test the stencil through a mask, invert it
+           where that fails and count down where both pass, through a write mask */
+        for (int below = 0; below < 2; below++) {
+            reset_memory();
+            target(&st, format);
+            depth_stencil(&st, below);
+            st.stencil_test          = 1;
+            st.stencil_func          = GFX3D_CMP_ALWAYS;
+            st.stencil_ref           = 0x3c;
+            st.stencil_mask          = 0xff;
+            st.stencil_write_mask    = 0xff;
+            st.stencil_depth_fail    = GFX3D_STENCIL_REPLACE;
+            st.stencil_pass          = GFX3D_STENCIL_INCR_WRAP;
+            other                    = st;
+            other.stencil_func       = GFX3D_CMP_LESS;
+            other.stencil_ref        = 0x80;
+            other.stencil_mask       = 0xf0;
+            other.stencil_write_mask = 0x7e;
+            other.stencil_fail       = GFX3D_STENCIL_INVERT;
+            other.stencil_depth_fail = GFX3D_STENCIL_KEEP;
+            other.stencil_pass       = GFX3D_STENCIL_DECR_SAT;
+            check_on_device(gpu, below ? "stencil below depth" : "stencil above depth", &st, &other, 1);
         }
+
+        /* the depth alone, which keeps the stencil, between draws that test the stencil and zero it where they pass */
+        reset_memory();
+        target(&st, format);
+        depth_stencil(&st, 1);
+        other                    = st;
+        other.stencil_test       = 1;
+        other.stencil_func       = GFX3D_CMP_GREATER;
+        other.stencil_ref        = 0x90;
+        other.stencil_mask       = 0xff;
+        other.stencil_write_mask = 0xff;
+        other.stencil_pass       = GFX3D_STENCIL_ZERO;
+        check_on_device(gpu, "stencil and depth alone", &st, &other, 1);
 
         /* alpha and intensity, opaque in every other draw */
         reset_memory();

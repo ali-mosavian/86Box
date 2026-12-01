@@ -18,7 +18,8 @@ trap 'rm -rf "$WORK" "$NEW"' EXIT
 # name, source, stage; the draw shaders are also OpenGL's
 SHADERS="draw_vert:gfx3d_draw.vert:vertex draw_frag:gfx3d_draw.frag:fragment
 clear_vert:gfx3d_clear.vert:vertex clear_color_frag:gfx3d_clear_color.frag:fragment
-clear_depth_frag:gfx3d_clear_depth.frag:fragment"
+clear_depth_frag:gfx3d_clear_depth.frag:fragment ds_upload_frag:gfx3d_ds_upload.frag:fragment
+ds_download_frag:gfx3d_ds_download.frag:fragment"
 
 # a C array of the bytes of a file
 array() {

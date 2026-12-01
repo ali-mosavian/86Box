@@ -17,6 +17,7 @@
 
 GFX3D_UNIFORMS uniform Clear {
     vec4 rect;  /* left, top, right, bottom in clip space */
-    vec4 value; /* red, green, blue, alpha, or depth */
+    vec4 value; /* red, green, blue, alpha, or depth and stencil; for depth and stencil moving through a texture,
+                   the rectangle's first pixel and the stencil bit */
 }
 c;
