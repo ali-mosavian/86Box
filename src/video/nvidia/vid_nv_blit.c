@@ -23,7 +23,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     const unsigned bytes_per_pixel = wide && formats == 0x11 ? 1 :
                                      wide && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
     nv_2d_combine_t combine;
-    nv_2d_blit_t blit;
+    nv_2d_blit_t blit = { .pixel = NULL, .as_copied = 0 };
     nv_ctx_combine(d, context_a, &combine);
     nv_ctx_color_key(d, context_a, bytes_per_pixel, &blit.key);
     const unsigned rop = combine.rop;

@@ -359,6 +359,8 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
     nv_2d_pattern_t pattern;
     nv_2d_fill_t    fill;
 
+    memset(&pattern, 0, sizeof(pattern));
+    memset(&fill, 0, sizeof(fill));
     *result = 1;
     *cursor = 0;
     switch (v->op) {
@@ -393,7 +395,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
             {
                 /* destination 0-7, source 8-15, source x 16, y 17, x 18, y 19, width 20, height 21, rop 22,
                    pattern 23, key 24-26; 27 unused */
-                nv_2d_blit_t blit;
+                nv_2d_blit_t blit = { 0 };
 
                 surface_at(p, &blit.destination);
                 surface_at(p + 8, &blit.source);
@@ -415,7 +417,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 /* surface 0-7, rop 8, pattern 9, colors 10-11, opaque 12, MSB first 13, width 14, height 15, stride 16,
                    out width 17, out height 18, x 19, y 20, clip 21-24; the bitmap's words from the seed, drawn in runs
                    of 1 to 8 */
-                nv_2d_mono_t mono;
+                nv_2d_mono_t mono = { 0 };
                 unsigned     words;
                 unsigned     bits;
                 uint32_t    *bitmap;
@@ -455,7 +457,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
             {
                 /* image 0-19, point 20, out size 21, in size 22, color mask 23; the colors from the seed, in runs of 1
                    to 8 */
-                nv_2d_image_t  image;
+                nv_2d_image_t  image  = { 0 };
                 nv_2d_cursor_t at     = cursor_of((uint32_t) p[20], (uint32_t) p[21], (uint32_t) p[22]);
                 const unsigned pixels = (at.in_size & 0xffff) * (at.in_size >> 16);
                 uint32_t      *colors = malloc((pixels + 8) * sizeof(uint32_t));
@@ -477,11 +479,11 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
             {
                 /* image 0-19, clip 20-23, dx/du 24, dy/dv 25, point 26, in size 27, colors a call 28; the colors from
                    the seed */
-                nv_2d_stretch_t stretch;
-                nv_2d_cursor_t  at     = cursor_of((uint32_t) p[26], 0, (uint32_t) p[27]);
-                const unsigned  per    = (unsigned) p[28];
-                const unsigned  pixels = (at.in_size & 0xffff) * (at.in_size >> 16) * per;
-                uint32_t       *colors = malloc((pixels + 2) * sizeof(uint32_t));
+                nv_2d_stretch_t stretch = { 0 };
+                nv_2d_cursor_t  at      = cursor_of((uint32_t) p[26], 0, (uint32_t) p[27]);
+                const unsigned  per     = (unsigned) p[28];
+                const unsigned  pixels  = (at.in_size & 0xffff) * (at.in_size >> 16) * per;
+                uint32_t       *colors  = malloc((pixels + 2) * sizeof(uint32_t));
 
                 image_at(p, &state, &pattern, &stretch.image);
                 stretch.clip  = rect_at(p + 20);
@@ -499,7 +501,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
             {
                 /* DMA object 0, offset 1, pitch 2, format 3, bytes 4, width 5, height 6, filter 7, u 8, v 9, du 10,
                    dv 11, rect 12-15, image 16-35 */
-                nv_2d_scaled_t scaled;
+                nv_2d_scaled_t scaled = { 0 };
 
                 scaled.dma    = (uint16_t) p[0];
                 scaled.offset = (uint32_t) p[1];
@@ -521,8 +523,8 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
         case OP_TEXELS:
             {
                 /* surface 0-7, source bytes 8, clip 9-12, point 13, in size 14; the packets from the seed */
-                nv_2d_texels_t texels;
-                nv_2d_cursor_t at = cursor_of((uint32_t) p[13], 0, (uint32_t) p[14]);
+                nv_2d_texels_t texels = { 0 };
+                nv_2d_cursor_t at     = cursor_of((uint32_t) p[13], 0, (uint32_t) p[14]);
                 unsigned       packets;
 
                 surface_at(p, &texels.surface);

@@ -31,6 +31,7 @@ nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t 
     fill->rop = combine.rop;
     fill->pattern = combine.pattern;
     fill->past_pitch = raw_y32 && (cls->solid & NV_SOLID_Y32_PITCH);
+    fill->pixel = NULL;
     fill->refused = !(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) ||

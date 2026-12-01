@@ -1,8 +1,8 @@
 /*
- * 86Box NVIDIA NV4 to NV15 2D executor: fills, lines, triangles, blits,
- * monochrome expansion, image and texel uploads, scaled images and
- * memory-to-memory copies, each drawn as gfx3d fills and blits on the
- * chip's renderer, with NV's refusals and PGRAPH time.
+ * 86Box NVIDIA NV3 to NV15 2D executor: fills, lines, triangles, blits,
+ * monochrome expansion, image and texel uploads, scaled and resampled
+ * images and memory-to-memory copies, each drawn as gfx3d fills and blits
+ * on the chip's renderer, with NV's refusals and PGRAPH time.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <limits.h>
@@ -57,6 +57,7 @@ nv_2d_gfx3d_surface(const nv_2d_surface_t *surface, gfx3d_surface_t *target)
     target->format = nv_2d_format(surface->bytes);
     target->buffer.offset = surface->base + surface->offset;
     target->buffer.pitch = surface->pitch;
+    target->wrap = surface->wrap;
     if (surface->swizzled) {
         target->buffer.layout = GFX3D_LAYOUT_COMPACT_MORTON;
         target->buffer.log2_width = surface->log_width;
@@ -70,13 +71,16 @@ nv_2d_gfx3d_pattern(const nv_2d_pattern_t *pattern, unsigned bytes, gfx3d_patter
 {
     const unsigned shape = pattern->config & 3;
     if (!(pattern->config & 0x10) && shape != 1 && shape != 2) {
+        // A pattern whose set bits store nothing is the turned one whose clear bits do not.
+        const unsigned turned = pattern->transparent == 2 ? 0xff : 0;
         target->kind = GFX3D_PATTERN_MONO;
         target->log2_width = target->log2_height = 3;
         target->lsb_first = 1;
-        target->foreground = pattern->color[1];
-        target->background = pattern->color[0];
+        target->transparent = pattern->transparent != 0;
+        target->foreground = pattern->color[turned ? 0 : 1];
+        target->background = pattern->color[turned ? 1 : 0];
         for (unsigned row = 0; row < 8; row++)
-            target->rows[row] = (pattern->bitmap[row >> 2] >> ((row & 3) * 8)) & 0xff;
+            target->rows[row] = ((pattern->bitmap[row >> 2] >> ((row & 3) * 8)) & 0xff) ^ turned;
         return;
     }
     target->kind = GFX3D_PATTERN_COLOR;
@@ -86,9 +90,11 @@ nv_2d_gfx3d_pattern(const nv_2d_pattern_t *pattern, unsigned bytes, gfx3d_patter
         target->pixels[bit] = nv_2d_pattern_bit(pattern, bit, bytes);
 }
 
-/* A blit onto `surface` through `rop` and, when the ROP reads one, `pattern`; unclipped, without rectangles. */
+/* A blit onto `surface` through `rop` and, when the ROP reads one, `pattern`, and through NV3's pixel pipeline when
+   `pixel` is set; unclipped, without rectangles. */
 static void
-nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, const nv_2d_pattern_t *pattern)
+nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, const nv_2d_pattern_t *pattern,
+                const nv_2d_pixel_t *pixel)
 {
     gfx3d_blit_reset(op);
     nv_2d_gfx3d_surface(surface, &op->dst);
@@ -96,6 +102,19 @@ nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, c
         nv_2d_gfx3d_pattern(pattern, surface->bytes, &op->pattern);
     for (unsigned i = 0; i < 4; i++)
         op->outcome[i].rop = rop;
+    if (!pixel)
+        return;
+    op->dst.format = pixel->format;
+    op->precision = pixel->precision;
+    op->dither = pixel->dither;
+    op->result_key = pixel->result_key;
+    op->result_clear = pixel->result_clear;
+    op->result_set = pixel->result_set;
+    for (unsigned i = 0; i < pixel->clip_rects; i++)
+        op->clip_rect[op->clip_rects++] = pixel->clip_rect[i];
+    if (pixel->blend.enable)
+        op->blend = pixel->blend;
+    op->depth = pixel->depth;
 }
 
 /* Whether an object cannot fill; a surface without bytes per pixel cannot either. */
@@ -129,6 +148,8 @@ nv_2d_charge_fill(nv_t *d, const nv_2d_fill_t *fill, uint64_t pixels, uint64_t c
 static int
 nv_2d_fill_past(const nv_t *d, const nv_2d_surface_t *surface, int64_t x, int64_t y)
 {
+    if (surface->wrap)
+        return 0;
     const uint64_t last = surface->offset + (uint64_t) y * surface->pitch + (uint64_t) (x + 1) * surface->bytes - 1;
     return last > surface->limit || last + surface->base > d->svga.vram_mask;
 }
@@ -151,7 +172,7 @@ nv_2d_fill_box(const nv_2d_fill_t *fill, nv_2d_rect_t bounds)
 static void
 nv_2d_fill_blit(gfx3d_blit_t *op, const nv_2d_fill_t *fill, nv_2d_rect_t clip)
 {
-    nv_2d_blit_onto(op, &fill->surface, fill->rop, fill->pattern);
+    nv_2d_blit_onto(op, &fill->surface, fill->rop, fill->pattern, fill->pixel);
     op->source.kind = GFX3D_BLIT_SRC_SOLID;
     op->source.value = fill->color;
     op->clip_left = clip.left;
@@ -173,7 +194,7 @@ nv_2d_fill(nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect)
         return 0;
 
     nv_2d_charge_fill(d, fill, (uint64_t) (box.right - box.left) * (box.bottom - box.top), 1);
-    if (fill->rop == 0 || fill->rop == 0xcc) {
+    if ((fill->rop == 0 || fill->rop == 0xcc) && !fill->pixel && !fill->surface.wrap) {
         const gfx3d_fill_t solid = {
             .buffer = { .offset = surface->base + surface->offset, .pitch = surface->pitch },
             .bytes  = surface->bytes,
@@ -283,7 +304,6 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
         return !refused;
 
     gfx3d_blit_t op;
-    nv_2d_fill_blit(&op, fill, box);
     if (length < INT32_MAX) {
         const uint64_t at = rise * begin + length / 2;
         const gfx3d_line_walk_t walk = {
@@ -298,7 +318,7 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
             .decrement    = (int32_t) -length,
             .step_on_zero = 1,
         };
-        nv_gfx3d_blit_line(d, &op, &walk);
+        nv_2d_walk(d, fill, &walk, box);
     } else {
         // A walk too long for gfx3d's 32-bit error term: its runs along the major axis, one rectangle each.
         const int64_t steps = nv_2d_line_steps(rise, length, stop - 1) - nv_2d_line_steps(rise, length, begin) + 1;
@@ -306,6 +326,7 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
         if (!runs)
             return 0;
         int64_t i = begin;
+        nv_2d_fill_blit(&op, fill, box);
         for (int64_t run = 0; run < steps; run++) {
             const int64_t next = nv_2d_line_reaching(rise, length, i, stop, nv_2d_line_steps(rise, length, i) + 1);
             const int64_t x0 = NV_2D_LINE_X(i), x1 = NV_2D_LINE_X(next - 1);
@@ -321,6 +342,14 @@ nv_2d_line(nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32
 #undef NV_2D_LINE_X
 #undef NV_2D_LINE_Y
     return !refused;
+}
+
+void
+nv_2d_walk(nv_t *d, const nv_2d_fill_t *fill, const gfx3d_line_walk_t *walk, nv_2d_rect_t bounds)
+{
+    gfx3d_blit_t op;
+    nv_2d_fill_blit(&op, fill, bounds);
+    nv_gfx3d_blit_line(d, &op, walk);
 }
 
 /* The rows of a triangle a fill draws: each charged, up to the first refused. */
@@ -382,19 +411,19 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
         const uint64_t offset = current->offset + (uint64_t) coords[surface][1] * current->pitch +
                                 coords[surface][0] * bytes_per_pixel;
         const uint64_t limit = offset + (uint64_t) (blit->height - 1) * current->pitch + bytes - 1;
-        if (limit > current->limit || limit + current->base > d->svga.vram_mask)
+        if (!current->wrap && (limit > current->limit || limit + current->base > d->svga.vram_mask))
             return 0;
         address[surface] = current->base + offset;
         last[surface] = current->base + limit;
     }
-    const int overlap = address[0] <= last[1] && address[1] <= last[0];
+    const int overlap = address[0] <= last[1] && address[1] <= last[0] && !blit->as_copied;
     if (overlap && blit->destination.pitch != blit->source.pitch)
         return 0;
 
     gfx3d_blit_t op;
     const gfx3d_blit_rect_t pixels = { blit->x, blit->y, blit->x + blit->width, blit->y + blit->height,
                                        blit->source_x, blit->source_y };
-    nv_2d_blit_onto(&op, &blit->destination, blit->rop, blit->pattern);
+    nv_2d_blit_onto(&op, &blit->destination, blit->rop, blit->pattern, blit->pixel);
     nv_2d_gfx3d_surface(&blit->source, &op.source.surface);
     op.source.kind = GFX3D_BLIT_SRC_SURFACE;
     op.source.surface.format = op.dst.format;
@@ -476,6 +505,11 @@ nv_2d_texels_bytes(const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor, u
 static int
 nv_2d_clip_surface(const nv_t *d, const nv_2d_surface_t *surface, gfx3d_blit_t *op)
 {
+    if (surface->wrap) {
+        op->clip_left = MAX(op->clip_left, 0);
+        op->clip_top = MAX(op->clip_top, 0);
+        return 1;
+    }
     const int64_t bytes = surface->bytes;
     const int64_t pitch = surface->pitch;
     const int64_t width = pitch / bytes;
@@ -533,7 +567,7 @@ nv_2d_mono(nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned fr
     const gfx3d_memory_t bits = { (uint8_t *) words, (uint32_t) ((end + 31) / 32 - base / 32) * 4 };
     gfx3d_blit_t op;
     gfx3d_blit_rect_t rects[3];
-    nv_2d_blit_onto(&op, &mono->surface, mono->rop, mono->pattern);
+    nv_2d_blit_onto(&op, &mono->surface, mono->rop, mono->pattern, mono->pixel);
     op.source.kind = GFX3D_BLIT_SRC_MONO;
     op.source.surface.format = GFX3D_FMT_Y8;
     op.source.surface.buffer.memory = &bits;
@@ -561,18 +595,29 @@ static int
 nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t *pixels, gfx3d_blit_t *op)
 {
     static const gfx3d_format_t formats[] = {
-        [NV_2D_PIXELS_Y8]       = GFX3D_FMT_Y8,
-        [NV_2D_PIXELS_R5G6B5]   = GFX3D_FMT_RGB565,
-        [NV_2D_PIXELS_X8R8G8B8] = GFX3D_FMT_XRGB8888,
-        [NV_2D_PIXELS_A8R8G8B8] = GFX3D_FMT_ARGB8888,
+        [NV_2D_PIXELS_Y8]          = GFX3D_FMT_Y8,
+        [NV_2D_PIXELS_R5G6B5]      = GFX3D_FMT_RGB565,
+        [NV_2D_PIXELS_X8R8G8B8]    = GFX3D_FMT_XRGB8888,
+        [NV_2D_PIXELS_A8R8G8B8]    = GFX3D_FMT_ARGB8888,
+        [NV_2D_PIXELS_A1R5G5B5]    = GFX3D_FMT_ARGB1555,
+        [NV_2D_PIXELS_X1R5G5B5]    = GFX3D_FMT_XRGB1555,
+        [NV_2D_PIXELS_A2R10G10B10] = GFX3D_FMT_ARGB2101010,
     };
     const nv_2d_combine_t *combine = &image->combine;
     const int raw = image->pixels == NV_2D_PIXELS_Y8 || image->pixels == NV_2D_PIXELS_A8R8G8B8;
-    nv_2d_blit_onto(op, &image->surface, combine->mode == NV_2D_ROP ? combine->rop : 0xcc, combine->pattern);
+    nv_2d_blit_onto(op, &image->surface, combine->mode == NV_2D_ROP ? combine->rop : 0xcc, combine->pattern,
+                    image->pixel);
     op->source.kind = GFX3D_BLIT_SRC_SURFACE;
     op->source.surface.format = formats[image->pixels];
     op->source.surface.buffer.memory = pixels;
     op->source.convert = raw && image->surface.bytes != 2 ? GFX3D_CONVERT_BYTES : GFX3D_CONVERT_CHANNELS;
+    if (image->pixel) {
+        op->source.convert = image->pixel->convert;
+        if (image->pixel->source_key.mode != GFX3D_KEY_OFF) {
+            op->source_key = image->pixel->source_key;
+            op->outcome[2].action = op->outcome[3].action = GFX3D_BLIT_STORE_NOTHING;
+        }
+    }
     if (image->key.enabled) {
         op->source_key.mode = GFX3D_KEY_EQUAL;
         op->source_key.key = image->key.color;
@@ -737,7 +782,7 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
     gfx3d_blit_rect_t pixels_drawn = { rect->left, rect->top, rect->right, rect->bottom, 0, 0 };
     gfx3d_blit_t op;
     if (surface->swizzled) {
-        nv_2d_blit_onto(&op, surface, 0xcc, NULL);
+        nv_2d_blit_onto(&op, surface, 0xcc, NULL, NULL);
         op.source.kind = GFX3D_BLIT_SRC_SURFACE;
         op.source.surface.format = op.dst.format;
         op.source.surface.buffer.memory = &texels;
@@ -745,24 +790,48 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
         op.rects = &pixels_drawn;
         op.rect_count = 1;
         nv_gfx3d_blit(d, &op);
-    } else if (nv_2d_image_blit(d, &scaled->image, &texels, &op)) {
-        op.source.surface.format = format == 0xa ? GFX3D_FMT_RGB565 : format == 0xe ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_ARGB8888;
-        op.source.surface.buffer.pitch = row_bytes;
-        op.source.convert = GFX3D_CONVERT_CHANNELS;
-        op.source.filter = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
-        op.source.round = 1;
-        op.source.x = (gfx3d_step_t) { (uint32_t) (scaled->u & 0xfffff), (uint32_t) scaled->du, 0x100000,
-                                       (int32_t) (src_right - src_x), 1 };
-        op.source.y = (gfx3d_step_t) { (uint32_t) (scaled->v & 0xfffff), (uint32_t) scaled->dv, 0x100000,
-                                       (int32_t) (src_bottom - src_y), 1 };
-        pixels_drawn.src_x = (int) ((scaled->u >> 20) - src_x);
-        pixels_drawn.src_y = (int) ((scaled->v >> 20) - src_y);
-        op.rects = &pixels_drawn;
-        op.rect_count = 1;
-        nv_gfx3d_blit(d, &op);
+    } else {
+        const nv_2d_resample_t resample = {
+            .image   = scaled->image,
+            .texels  = &texels,
+            .pitch   = row_bytes,
+            .format  = format == 0xa ? GFX3D_FMT_RGB565 : format == 0xe ? GFX3D_FMT_XRGB8888 : GFX3D_FMT_ARGB8888,
+            .convert = GFX3D_CONVERT_CHANNELS,
+            .filter  = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST,
+            .round   = 1,
+            .rect    = *rect,
+            .src_x   = (int) ((scaled->u >> 20) - src_x),
+            .src_y   = (int) ((scaled->v >> 20) - src_y),
+            .x       = { (uint32_t) (scaled->u & 0xfffff), (uint32_t) scaled->du, 0x100000, (int32_t) (src_right - src_x), 1 },
+            .y       = { (uint32_t) (scaled->v & 0xfffff), (uint32_t) scaled->dv, 0x100000, (int32_t) (src_bottom - src_y), 1 },
+        };
+        nv_2d_resample(d, &resample);
     }
     free(pixels);
     return 1;
+}
+
+void
+nv_2d_resample(nv_t *d, const nv_2d_resample_t *resample)
+{
+    const nv_2d_rect_t *rect = &resample->rect;
+    const gfx3d_blit_rect_t pixels_drawn = { rect->left, rect->top, rect->right, rect->bottom, resample->src_x,
+                                             resample->src_y };
+    gfx3d_blit_t op;
+    if (!nv_2d_image_blit(d, &resample->image, resample->texels, &op))
+        return;
+    op.source.surface.format = resample->format;
+    op.source.surface.buffer.pitch = resample->pitch;
+    op.source.convert = resample->image.pixel ? resample->image.pixel->convert : resample->convert;
+    op.source.chroma[0] = resample->chroma[0];
+    op.source.chroma[1] = resample->chroma[1];
+    op.source.filter = resample->filter;
+    op.source.round = resample->round;
+    op.source.x = resample->x;
+    op.source.y = resample->y;
+    op.rects = &pixels_drawn;
+    op.rect_count = 1;
+    nv_gfx3d_blit(d, &op);
 }
 
 void
@@ -859,7 +928,7 @@ nv_2d_texels_draw(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor,
     gfx3d_blit_t op;
     gfx3d_blit_rect_t rects[3];
     nv_2d_cursor_advance(cursor, count);
-    nv_2d_blit_onto(&op, &texels->surface, 0xcc, NULL);
+    nv_2d_blit_onto(&op, &texels->surface, 0xcc, NULL, NULL);
     op.source.kind = GFX3D_BLIT_SRC_SURFACE;
     op.source.surface.format = nv_2d_format(texels->source_bytes);
     op.source.surface.buffer.memory = &data;
@@ -895,7 +964,7 @@ nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, cons
     return inside;
 }
 
-/* Pieces of an M2MF copy, each `length` bytes from `source` to `destination`: a system memory address, or a PGRAPH
+/* Pieces of a byte copy, each `length` bytes from `source` to `destination`: a system memory address, or a PGRAPH
    address in VRAM. Those of a group are staged `at` their offset in a buffer of system memory bytes. */
 #define NV_2D_COPY_PIECES 256
 #define NV_2D_COPY_BYTES  65536
@@ -904,21 +973,21 @@ typedef struct {
     uint32_t source, destination, length, at;
 } nv_2d_copy_piece_t;
 
-typedef struct {
-    const nv_dma_t    *input, *output;
+struct nv_2d_copier_t {
+    int                from_system, to_system;
     nv_2d_copy_piece_t pieces[NV_2D_COPY_PIECES];
     unsigned           count, bytes;
     uint8_t            buffer[NV_2D_COPY_BYTES];
-} nv_2d_copy_group_t;
+};
 
 /* Moves a group of pieces: system memory bytes through the bus as before, and VRAM bytes as one gfx3d copy of bytes,
    a rectangle a piece, each reading what the ones before it wrote. */
 static void
-nv_2d_copy_pieces(nv_t *d, nv_2d_copy_group_t *group)
+nv_2d_copy_pieces(nv_t *d, nv_2d_copier_t *group)
 {
     const nv_2d_copy_piece_t *pieces = group->pieces;
-    const int from_system = group->input->target != 0;
-    const int to_system = group->output->target != 0;
+    const int from_system = group->from_system;
+    const int to_system = group->to_system;
     if (from_system)
         for (unsigned i = 0; i < group->count; i++)
             nv_dma_bus_read(d, pieces[i].source, group->buffer + pieces[i].at, pieces[i].length);
@@ -947,17 +1016,37 @@ nv_2d_copy_pieces(nv_t *d, nv_2d_copy_group_t *group)
     group->count = group->bytes = 0;
 }
 
+nv_2d_copier_t *
+nv_2d_copier_open(int from_system, int to_system)
+{
+    nv_2d_copier_t *copier = malloc(sizeof(*copier));
+    if (!copier)
+        return NULL;
+    copier->from_system = from_system;
+    copier->to_system = to_system;
+    copier->count = copier->bytes = 0;
+    return copier;
+}
+
 /* Adds a piece to a group, moving the group first when it is full. System memory to system memory goes through the
    bus a piece at a time, as one piece may read what another wrote. */
-static void
-nv_2d_copy_piece(nv_t *d, nv_2d_copy_group_t *group, uint32_t source, uint32_t destination, uint32_t length)
+void
+nv_2d_copier_add(nv_t *d, nv_2d_copier_t *group, uint32_t source, uint32_t destination, uint32_t length)
 {
     if (group->count == NV_2D_COPY_PIECES || group->bytes + length > NV_2D_COPY_BYTES)
         nv_2d_copy_pieces(d, group);
     group->pieces[group->count++] = (nv_2d_copy_piece_t) { source, destination, length, group->bytes };
     group->bytes += length;
-    if (group->input->target && group->output->target)
+    if (group->from_system && group->to_system)
         nv_2d_copy_pieces(d, group);
+}
+
+void
+nv_2d_copier_close(nv_t *d, nv_2d_copier_t *copier)
+{
+    if (copier->count)
+        nv_2d_copy_pieces(d, copier);
+    free(copier);
 }
 
 int
@@ -974,12 +1063,9 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             return 0;
     }
 
-    nv_2d_copy_group_t *group = malloc(sizeof(*group));
+    nv_2d_copier_t *group = nv_2d_copier_open(input.target != 0, output.target != 0);
     if (!group)
         return 0;
-    group->input = &input;
-    group->output = &output;
-    group->count = group->bytes = 0;
     int copied = 1;
     for (unsigned row = 0; row < rows && copied; row++) {
         const uint64_t src_row = (uint64_t) copy->offset[0] + (uint64_t) row * copy->pitch[0];
@@ -1000,12 +1086,10 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             tiled = dst;
             if (!output.target)
                 length = nv_pfb_graph_span(d, &tiled, length);
-            nv_2d_copy_piece(d, group, src, dst, length);
+            nv_2d_copier_add(d, group, src, dst, length);
             done += length;
         }
     }
-    if (group->count)
-        nv_2d_copy_pieces(d, group);
-    free(group);
+    nv_2d_copier_close(d, group);
     return copied;
 }

@@ -128,6 +128,7 @@ nv_ctx_image(const nv_t *d, uint32_t context_a, nv_2d_image_t *image)
     nv_ctx_color_key(d, context_a, bytes, &image->key);
     image->clipped = (context_a & 0x2000) != 0;
     nv_ctx_clip(d, &image->clip);
+    image->pixel = NULL;
 }
 
 static void
