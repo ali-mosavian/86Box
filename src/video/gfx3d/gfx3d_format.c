@@ -156,8 +156,17 @@ const gfx3d_yuv_matrix_t gfx3d_bt601 = {
     .shift  = 8
 };
 
+const gfx3d_yuv_matrix_t *
+gfx3d_yuv_matrix_of(const gfx3d_yuv_matrix_t *m)
+{
+    for (unsigned int c = 0; c < 3; c++)
+        if (m->coef[c][0] || m->coef[c][1] || m->coef[c][2] || m->offset[c])
+            return m;
+    return m->shift ? m : &gfx3d_bt601;
+}
+
 uint32_t
-gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, uint32_t y, uint32_t u, uint32_t v)
+gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, int32_t y, int32_t u, int32_t v)
 {
     uint32_t out = a << 24;
 

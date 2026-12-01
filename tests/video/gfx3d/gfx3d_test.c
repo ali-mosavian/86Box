@@ -3986,6 +3986,260 @@ test_atlas_packs_and_merges(void)
     gfx3d_atlas_close(&atlas);
 }
 
+/* The scanout composite against a reference from gfx3d.h's words: cursors of each kind and overlays, over a line
+   with a border, random sources in a memory of their own, at random rows. */
+#define SCAN      (1 << 16)
+#define SCAN_LINE 160
+#define SCAN_EDGE 16 /* border pixels before screen column 0 */
+static uint8_t  scan[SCAN];
+static uint32_t scan_seed = 0x9e3779b9;
+
+static uint32_t
+scan_next(void)
+{
+    scan_seed ^= scan_seed << 13;
+    scan_seed ^= scan_seed >> 17;
+    scan_seed ^= scan_seed << 5;
+    return scan_seed;
+}
+
+static int
+scan_range(int lo, int hi)
+{
+    return lo + (int) (scan_next() % (uint32_t) (hi - lo));
+}
+
+static uint32_t
+scan_load(uint32_t a, unsigned int bytes)
+{
+    uint32_t v = 0;
+
+    for (unsigned int i = 0; i < bytes; i++)
+        v |= (uint32_t) scan[(a + i) % SCAN] << (8 * i);
+    return v;
+}
+
+static uint32_t
+ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
+{
+    const uint32_t row = c->buffer.offset + (uint32_t) j * c->buffer.pitch;
+    uint32_t       v;
+    uint32_t       out = 0;
+    int            and_bit;
+    int            xor_bit;
+
+    switch (c->kind) {
+        case GFX3D_CURSOR_PREMULTIPLIED:
+            v = scan_load(row + (uint32_t) i * 4, 4);
+            for (int sh = 0; sh < 24; sh += 8) {
+                const uint32_t ch = ((v >> sh) & 0xff) + ((d >> sh) & 0xff) * (255 - (v >> 24)) / 255;
+
+                out |= ((ch > 255) ? 255 : ch) << sh;
+            }
+            return (d & 0xff000000) | out;
+        case GFX3D_CURSOR_MASKED:
+            v = scan_load(row + (uint32_t) i * 2, 2);
+            if (!(v & 0x8000))
+                return d;
+            return (d & 0xff000000) | ((((v >> 10) & 31) * 255 / 31) << 16) | ((((v >> 5) & 31) * 255 / 31) << 8) | ((v & 31) * 255 / 31);
+        default:
+            and_bit = (scan_load(row + (uint32_t) i / 8, 1) >> (7 - i % 8)) & 1;
+            xor_bit = (scan_load(row + (c->width + (uint32_t) i) / 8, 1) >> (7 - (c->width + (uint32_t) i) % 8)) & 1;
+            if (!and_bit)
+                return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
+            return xor_bit ? (d ^ 0xffffff) : d;
+    }
+}
+
+static void
+test_compose_cursor(void)
+{
+    static const unsigned int sizes[]  = { 32, 64 };
+    gfx3d_memory_t            scan_mem = { scan, SCAN };
+    uint32_t                  line[SCAN_LINE];
+    uint32_t                  expected[SCAN_LINE];
+
+    for (int n = 0; n < 3000; n++) {
+        gfx3d_cursor_t c;
+        const int      left  = scan_range(-SCAN_EDGE, 1);
+        const int      right = scan_range(left, SCAN_LINE - SCAN_EDGE);
+        int            y;
+
+        memset(&c, 0, sizeof(c));
+        for (size_t i = 0; i < SCAN; i++)
+            scan[i] = (uint8_t) scan_next();
+        c.kind          = (gfx3d_cursor_kind_t) (n % 3);
+        c.width         = sizes[scan_next() % 2];
+        c.height        = sizes[scan_next() % 2];
+        c.x             = scan_range(-70, 150);
+        c.y             = scan_range(-70, 100);
+        c.buffer.pitch  = (c.kind == GFX3D_CURSOR_AND_XOR) ? (c.width / 4) : (c.width * ((c.kind == GFX3D_CURSOR_MASKED) ? 2 : 4));
+        c.buffer.offset = (uint32_t) scan_range(0, SCAN - 64 * 256);
+        c.colors[0]     = scan_next();
+        c.colors[1]     = scan_next();
+        y               = scan_range(c.y - 4, c.y + (int) c.height + 4);
+        for (int x = 0; x < SCAN_LINE; x++)
+            line[x] = expected[x] = scan_next();
+        for (int x = left; x < right; x++) {
+            const int i = x - c.x;
+            const int j = y - c.y;
+
+            if ((i >= 0) && (i < (int) c.width) && (j >= 0) && (j < (int) c.height))
+                expected[x + SCAN_EDGE] = ref_cursor_pixel(&c, i, j, line[x + SCAN_EDGE]);
+        }
+        gfx3d_compose_cursor(&scan_mem, &c, y, line + SCAN_EDGE, left, right);
+        if (memcmp(line, expected, sizeof(line))) {
+            fprintf(stderr, "compose cursor case %d: kind %d not as the reference\n", n, c.kind);
+            failures++;
+        }
+    }
+}
+
+/* The texel an overlay's axis reads at distance i, as gfx3d.h steps a blit source. */
+static int
+ref_overlay_texel(const gfx3d_step_t *s, int origin, int64_t i)
+{
+    const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
+    int64_t        t;
+
+    if (!s->clamp)
+        return (int) (uint32_t) ((int64_t) origin + (acc & 0xffffffffu) / s->denominator);
+    t = (int64_t) origin + (int64_t) (acc / s->denominator);
+    return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
+}
+
+static int64_t
+ref_trunc(int64_t a, int64_t b)
+{
+    return a / b; /* C rounds towards 0 */
+}
+
+static uint32_t
+ref_overlay_pixel(const gfx3d_overlay_t *o, int i, int j, uint32_t d, int *stores)
+{
+    const gfx3d_surface_t *sf   = &o->source;
+    const int              u    = ref_overlay_texel(&o->step_x, o->src_x, i);
+    const int              v    = ref_overlay_texel(&o->step_y, o->src_y, j);
+    const uint32_t         pair = sf->buffer.offset + (uint32_t) v * sf->buffer.pitch + (uint32_t) (u & ~1) * 2;
+    const int              yuyv = sf->format == GFX3D_FMT_YUYV;
+    int64_t                yy;
+    int64_t                uu;
+    int64_t                vv;
+    int64_t                rgb[3];
+    uint8_t                b[4];
+
+    *stores = 0;
+    if ((o->key.mode == GFX3D_KEY_EQUAL) && ((d ^ o->key.key) & o->key.mask))
+        return d;
+    if (((uint64_t) pair + 4) > SCAN)
+        return d;
+    for (int k = 0; k < 4; k++)
+        b[k] = scan[pair + k];
+    yy = b[(yuyv ? 0 : 1) + 2 * (u & 1)];
+    uu = b[yuyv ? 1 : 0];
+    vv = b[yuyv ? 3 : 2];
+    if (o->controls.enable) {
+        const int64_t cb = uu - 128;
+        const int64_t cr = vv - 128;
+
+        yy = ref_trunc((yy - 16) * o->controls.contrast, 4096) + o->controls.brightness;
+        uu = ref_trunc(cb * o->controls.cosine - cr * o->controls.sine, 4096);
+        vv = ref_trunc(cr * o->controls.cosine + cb * o->controls.sine, 4096);
+        for (int c = 0; c < 3; c++)
+            rgb[c] = o->yuv.coef[c][0] * yy + o->yuv.coef[c][1] * uu + o->yuv.coef[c][2] * vv + o->yuv.offset[c];
+    } else {
+        rgb[0] = 298 * (yy - 16) + 409 * (vv - 128) + 128;
+        rgb[1] = 298 * (yy - 16) - 100 * (uu - 128) - 208 * (vv - 128) + 128;
+        rgb[2] = 298 * (yy - 16) + 516 * (uu - 128) + 128;
+    }
+    *stores = 1;
+    for (int c = 0; c < 3; c++) {
+        const int64_t shift = o->controls.enable ? o->yuv.shift : 8;
+        const int64_t x     = (rgb[c] < 0) ? 0 : (rgb[c] >> shift);
+
+        rgb[c] = (x > 255) ? 255 : x;
+    }
+    return (d & 0xff000000) | ((uint32_t) rgb[0] << 16) | ((uint32_t) rgb[1] << 8) | (uint32_t) rgb[2];
+}
+
+static void
+test_compose_overlay(void)
+{
+    gfx3d_memory_t scan_mem = { scan, SCAN };
+    uint32_t       line[SCAN_LINE];
+    uint32_t       expected[SCAN_LINE];
+
+    for (int n = 0; n < 3000; n++) {
+        gfx3d_overlay_t o;
+        const int       left  = scan_range(-SCAN_EDGE, 1);
+        const int       right = scan_range(left, SCAN_LINE - SCAN_EDGE);
+        int             y;
+
+        memset(&o, 0, sizeof(o));
+        for (size_t i = 0; i < SCAN; i++)
+            scan[i] = (uint8_t) scan_next();
+        o.x                    = scan_range(-30, 120);
+        o.y                    = scan_range(-30, 100);
+        o.width                = (unsigned int) scan_range(1, 200);
+        o.height               = (unsigned int) scan_range(1, 100);
+        o.source.format        = (n % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
+        o.source.buffer.pitch  = (uint32_t) scan_range(1, 200) * 4;
+        o.source.buffer.offset = (uint32_t) scan_range(0, SCAN);
+        o.src_x                = scan_range(0, 8);
+        o.src_y                = scan_range(0, 8);
+        o.step_x.denominator = o.step_y.denominator = 1u << 20;
+        o.step_x.phase                              = scan_next() & 0xfffff;
+        o.step_y.phase                              = scan_next() % (1u << 22);
+        o.step_x.step                               = (uint32_t) scan_range(1 << 17, 1 << 22);
+        o.step_y.step                               = (scan_next() % 4) ? (uint32_t) scan_range(1 << 17, 1 << 22) : (scan_next() | 0x80000000u);
+        o.step_x.limit                              = (scan_next() % 3) ? scan_range(0, 100) : INT32_MAX;
+        o.step_y.limit                              = scan_range(0, 100);
+        o.step_x.clamp                              = o.step_x.limit != INT32_MAX;
+        o.step_y.clamp                              = 1;
+        if (scan_next() % 2) {
+            o.controls.enable     = 1;
+            o.controls.contrast   = scan_range(0, 0x2000);
+            o.controls.brightness = (int16_t) scan_next() % 64;
+            o.controls.cosine     = (int16_t) scan_range(-0x1800, 0x1800);
+            o.controls.sine       = (int16_t) scan_range(-0x1800, 0x1800);
+            o.yuv                 = (gfx3d_yuv_matrix_t) {
+                { { 298, 0, 459 }, { 298, -55, -136 }, { 298, 541, 0 } },
+                { 128,             128,                128             },
+                8
+            };
+        }
+        y = scan_range(o.y - 4, o.y + (int) o.height + 4);
+        for (int x = 0; x < SCAN_LINE; x++)
+            line[x] = scan_next();
+        if (scan_next() % 2) {
+            o.key.mode = GFX3D_KEY_EQUAL;
+            o.key.mask = 0xffffff;
+            o.key.key  = 0x123456;
+            for (int x = 0; x < SCAN_LINE; x++)
+                if (scan_next() % 2)
+                    line[x] = (line[x] & 0xff000000) | 0x123456;
+        }
+        memcpy(expected, line, sizeof(line));
+        for (int x = left; x < right; x++) {
+            const int i = x - o.x;
+            const int j = y - o.y;
+            int       stores;
+
+            if ((i >= 0) && (i < (int) o.width) && (j >= 0) && (j < (int) o.height)) {
+                const uint32_t p = ref_overlay_pixel(&o, i, j, line[x + SCAN_EDGE], &stores);
+
+                if (stores)
+                    expected[x + SCAN_EDGE] = p;
+            }
+        }
+        gfx3d_compose_overlay(&scan_mem, &o, y, line + SCAN_EDGE, left, right);
+        if (memcmp(line, expected, sizeof(line))) {
+            fprintf(stderr, "compose overlay case %d: not as the reference\n", n);
+            failures++;
+        }
+    }
+}
+
 int
 main(void)
 {
@@ -4009,6 +4263,8 @@ main(void)
     test_tiled_buffer();
     test_renderer_software();
     test_renderer_fill();
+    test_compose_cursor();
+    test_compose_overlay();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();

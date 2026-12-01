@@ -378,6 +378,12 @@ texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
     return held_texel(s, placed_texel(s, origin, i));
 }
 
+int
+gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i)
+{
+    return texel_at(s, origin, i);
+}
+
 /* The texel a linear filter weighs in after texel t of an axis. */
 static int
 next_texel(const gfx3d_step_t *s, int t)
@@ -732,16 +738,6 @@ walk(int lo, int hi, int64_t n, int reverse)
     return (int) (reverse ? ((int64_t) hi - 1 - n) : ((int64_t) lo + n));
 }
 
-/* Whether a YUV matrix is all zero. */
-static int
-yuv_unset(const gfx3d_yuv_matrix_t *m)
-{
-    for (unsigned int c = 0; c < 3; c++)
-        if (m->coef[c][0] || m->coef[c][1] || m->coef[c][2] || m->offset[c])
-            return 0;
-    return !m->shift;
-}
-
 /* What a blit draws with, into mem (NULL: none yet), on the generic path; 0 when its formats draw nothing. */
 static int
 blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
@@ -755,7 +751,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bytes     = gfx3d_bytes_per_pixel(op->dst.format);
     b->src_bytes = gfx3d_bytes_per_pixel(src->surface.format);
     b->bit_pitch = src->bit_pitch ? src->bit_pitch : ((uint64_t) src->surface.buffer.pitch * 8);
-    b->yuv       = yuv_unset(&src->yuv) ? &gfx3d_bt601 : &src->yuv;
+    b->yuv       = gfx3d_yuv_matrix_of(&src->yuv);
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
     b->weighs    = b->blends && !passes_texel(&op->blend.rgb);
     b->path      = PATH_GENERIC;

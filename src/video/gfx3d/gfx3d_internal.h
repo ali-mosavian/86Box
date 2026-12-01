@@ -155,6 +155,9 @@ extern void gfx3d_blit_triangle_footprint(const gfx3d_blit_t *op, const gfx3d_ve
                                           const gfx3d_vertex_t *v2, float pixel_center, uint32_t size,
                                           gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
+/* The texel a blit source's axis reads at distance i from its rectangle's edge, from texel origin. */
+extern int gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i);
+
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
 
@@ -575,8 +578,11 @@ gfx3d_lerp_argb(uint32_t a, uint32_t b, uint32_t f)
 /* ITU-R BT.601 as a YUV matrix: Y 16-235, U and V 16-240 about 128. */
 extern const gfx3d_yuv_matrix_t gfx3d_bt601;
 
-/* Y, U and V of 0 to 255 through a matrix to ARGB8888 of alpha a. */
-extern uint32_t gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, uint32_t y, uint32_t u, uint32_t v);
+/* Y, U and V through a matrix to ARGB8888 of alpha a. */
+extern uint32_t gfx3d_yuv_argb(const gfx3d_yuv_matrix_t *m, uint32_t a, int32_t y, int32_t u, int32_t v);
+
+/* The matrix a YUV conversion takes: m, or BT.601 when m is all zero. */
+extern const gfx3d_yuv_matrix_t *gfx3d_yuv_matrix_of(const gfx3d_yuv_matrix_t *m);
 
 /* Of a 4:2:2 pair of YUYV or UYVY pixels, the even one in 15:0: the luma of pixel odd (0 or 1), and the chroma, U in
    7:0 and V in 15:8. */
