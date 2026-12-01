@@ -96,6 +96,10 @@ static const nv_chip_t nv4_chip = {
     .tiling                      = 0,
     .celsius                     = 0,
     .celsius_blend_mask          = 0,
+
+    /* 2D */
+    .graph_2d_formats = 0,
+    .graph_2d_rop3    = 0,
 };
 
 static void *

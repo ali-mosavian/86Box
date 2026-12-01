@@ -99,6 +99,10 @@ static const nv_chip_t nv10_chip = {
     .tiling                      = 1,
     .celsius                     = 1,
     .celsius_blend_mask          = 0xfff,
+
+    /* 2D */
+    .graph_2d_formats = 1,
+    .graph_2d_rop3    = 1,
 };
 
 static void *

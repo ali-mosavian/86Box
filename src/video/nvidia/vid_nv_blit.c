@@ -22,15 +22,15 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
-    const int nv10 = d->chip->chipset >= 0x10;
-    const unsigned bytes_per_pixel = nv10 && formats == 0x11 ? 1 :
-                                     nv10 && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
+    const int wide = d->chip->graph_2d_formats;
+    const unsigned bytes_per_pixel = wide && formats == 0x11 ? 1 :
+                                     wide && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
     uint16_t key565 = 0;
     const int keyed = (context_a & 0x1000) && (bytes_per_pixel == 2 ?
                       nv_pixel_color_key(graph, &key565) : !!(graph->chroma >> 24));
     if (!(context_a & nv_surface_2d_bound_mask(d)) || (context_a & 0x4000) ||
         (operation != 0 && operation != 1 && operation != 3) ||
-        (!nv10 && (rop >> 4) != (rop & 0xf)) ||
+        (!d->chip->graph_2d_rop3 && (rop >> 4) != (rop & 0xf)) ||
         (formats != 0x55 && bytes_per_pixel == 2 && !(formats == 0x66 && rop == 0xcc && !keyed)) ||
         (graph->context_valid & 0x303) != 0x303)
         return 0;

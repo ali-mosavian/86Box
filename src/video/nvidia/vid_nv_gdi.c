@@ -27,10 +27,10 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
     const unsigned surface_format = graph->surface_format & 0xf;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
-    const int rgb32 = d->chip->chipset >= 0x10 && format == 0xe &&
-                      (surface_format == 7 || surface_format == 0xc);
-    const int y8 = d->chip->chipset >= 0x10 && format == 0xe && surface_format == 1;
-    const int convert = d->chip->chipset >= 0x10 && format == 0xe && surface_format == 5;
+    const int formats = d->chip->graph_2d_formats;
+    const int rgb32 = formats && format == 0xe && (surface_format == 7 || surface_format == 0xc);
+    const int y8 = formats && format == 0xe && surface_format == 1;
+    const int convert = formats && format == 0xe && surface_format == 5;
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (!y8 && !rgb32 && !convert && !(format == 0xc && surface_format == 5)) ||
         (bit_order != 1 && bit_order != 2) ||

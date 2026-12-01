@@ -112,6 +112,9 @@ typedef struct nv_chip_t {
     uint16_t graph_surface_pitch_mask;   /* surface pitch bits */
     uint32_t graph_surface2d_bound;      /* object context bit: a 2D surface is bound */
     uint8_t  graph_m2mf_fault_notify;    /* a refused M2MF copy still writes a fault notifier */
+    uint8_t  graph_2d_formats;           /* 2D draws X8R8G8B8 sources into Y8, R5G6B5 and 32-bit surfaces,
+                                            GDI fills Y16 and Y32, and blits move 8- and 32-bit pixels */
+    uint8_t  graph_2d_rop3;              /* pattern ROPs on 32-bit fills and on blits */
     uint8_t  tiling;                     /* PFB and PGRAPH tile regions */
     uint8_t  celsius;                    /* Celsius PGRAPH registers */
     uint32_t celsius_blend_mask;         /* writable BLEND bits */

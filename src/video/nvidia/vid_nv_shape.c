@@ -51,16 +51,13 @@ nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int ri
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const unsigned class_id = context_a & 0xff;
-    const int raw_y8 = destination_format == 1 && source_format == 0xe &&
-                        class_id == 0x4a && d->chip->chipset >= 0x10;
-    const int raw_y16 = destination_format == 6 &&
-                         (class_id == 0x5e || (class_id == 0x4a && d->chip->chipset >= 0x10));
-    const int raw_y32 = destination_format == 0xd &&
-                         (class_id == 0x5e || (class_id == 0x4a && d->chip->chipset >= 0x10));
-    const int xrgb_fill = (destination_format == 7 ||
-                           (destination_format == 0xc && d->chip->chipset >= 0x10)) && source_format == 0xe;
+    const int formats = d->chip->graph_2d_formats;
+    const int raw_y8 = destination_format == 1 && source_format == 0xe && class_id == 0x4a && formats;
+    const int raw_y16 = destination_format == 6 && (class_id == 0x5e || (class_id == 0x4a && formats));
+    const int raw_y32 = destination_format == 0xd && (class_id == 0x5e || (class_id == 0x4a && formats));
+    const int xrgb_fill = (destination_format == 7 || (destination_format == 0xc && formats)) && source_format == 0xe;
     const int xrgb_to_565 = destination_format == 5 && source_format == 0xe &&
-                            (class_id == 0x4a || (class_id == 0x5c && d->chip->chipset >= 0x10));
+                            (class_id == 0x4a || (class_id == 0x5c && formats));
     const uint32_t source = xrgb_to_565 ? nv_pixel_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
@@ -72,7 +69,7 @@ nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int ri
         return 0;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const int use_pattern = (rop >> 4) != (rop & 0xf);
-    if (xrgb_fill && d->chip->chipset < 0x10 && rop != 0 && rop != 0xcc)
+    if (xrgb_fill && !d->chip->graph_2d_rop3 && rop != 0 && rop != 0xcc)
         return 0;
 
     if (left < 0)
