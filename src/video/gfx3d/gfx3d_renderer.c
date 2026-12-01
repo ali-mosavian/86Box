@@ -33,6 +33,7 @@ struct gfx3d_renderer_t {
     gfx3d_backend_t            backend;
     void                      *priv;
     gfx3d_memory_t             mem;
+    int                        coverage; /* draws count what they cover */
 };
 
 static const struct {
@@ -116,6 +117,45 @@ gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 }
 
 void
+gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count)
+{
+    renderer->coverage = count;
+}
+
+gfx3d_coverage_t
+gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments)
+{
+    const unsigned int written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
+    const unsigned int color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
+    const unsigned int depth   = (state->depth_bits == 16) ? 2 : 4;
+    const unsigned int reads   = state->depth_test || state->stencil_test;
+    const unsigned int writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
+    gfx3d_coverage_t   c;
+    uint64_t           bytes = (uint64_t) color * (1 + (state->blend != 0)) + (uint64_t) depth * (reads + writes);
+
+    for (unsigned int i = 0; (i < state->textures) && (i < GFX3D_MAX_TEXTURES); i++) {
+        const unsigned int texel = gfx3d_bytes_per_pixel(state->texture[i].format);
+
+        bytes += texel ? texel : 1;
+    }
+    c.fragments = fragments;
+    c.bytes     = fragments * bytes;
+    return c;
+}
+
+gfx3d_coverage_t
+gfx3d_fill_coverage(const gfx3d_fill_t *fill)
+{
+    gfx3d_coverage_t c = { 0, 0 };
+
+    if ((fill->right > fill->left) && (fill->bottom > fill->top)) {
+        c.fragments = (uint64_t) (fill->right - fill->left) * (uint64_t) (fill->bottom - fill->top);
+        c.bytes     = c.fragments * fill->bytes;
+    }
+    return c;
+}
+
+void
 gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t mode)
 {
     if (renderer->ops->set_jit)
@@ -174,40 +214,48 @@ bound(float v, int past, int whole)
     return (past < 0) ? ((int) floorf(v) - 1) : ((int) ceilf(v) + 1);
 }
 
-void
+gfx3d_coverage_t
 gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            const gfx3d_vertex_t *v2, float pixel_center)
 {
-    gfx3d_extent_t writes[2];
-    unsigned int   nwrites;
+    gfx3d_coverage_t covered = { 0, 0 };
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
 
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, gfx3d_count_triangle(state, v0, v1, v2, pixel_center));
     if (renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
-        return;
+        return covered;
     nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, fminf(v1->x, v2->x)), -1, state->clip_left),
                              bound(fminf(v0->y, fminf(v1->y, v2->y)), -1, state->clip_top),
                              bound(fmaxf(v0->x, fmaxf(v1->x, v2->x)), 1, state->clip_right),
                              bound(fmaxf(v0->y, fmaxf(v1->y, v2->y)), 1, state->clip_bottom), writes);
     gfx3d_draw_triangle(&renderer->mem, state, v0, v1, v2, pixel_center);
     after_memory(renderer, writes, nwrites);
+    return covered;
 }
 
-void
+gfx3d_coverage_t
 gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            int last_pixel, float pixel_center)
 {
-    gfx3d_extent_t writes[2];
-    unsigned int   nwrites;
-    int            x0;
-    int            y0;
-    int            x1;
-    int            y1;
+    gfx3d_coverage_t covered = { 0, 0 };
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
+    int              x0;
+    int              y0;
+    int              x1;
+    int              y1;
 
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center));
     if ((renderer->ops->draw_line && renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
         || !gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
-        return;
+        return covered;
     nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
     gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
     after_memory(renderer, writes, nwrites);
+    return covered;
 }
 
 void

@@ -178,6 +178,41 @@ test_steps_are_not_fused(void)
     CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + 7 * 4, 4) == (uint32_t) ((double) z * 4294967295.0));
 }
 
+/* A triangle far larger than the clip covers just the clip's pixels, and one wholly past it none; the renderer
+   counts them so, on one thread and four, and leaves them uncounted unless asked. */
+static void
+test_huge_triangle_covers_the_clip(void)
+{
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    a        = vertex(-1.0e10f, -1.0e10f, 0.0f, 0xff00ff00);
+    gfx3d_vertex_t    b        = vertex(1.0e10f, -1.0e10f, 0.0f, 0xff00ff00);
+    gfx3d_vertex_t    c        = vertex(0.0f, 1.0e10f, 0.0f, 0xff00ff00);
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+
+    memset(vram, 0, sizeof(vram));
+    state_rgb565(&st);
+    st.clip_left   = 2;
+    st.clip_top    = 3;
+    st.clip_right  = 6;
+    st.clip_bottom = 7;
+    CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 16);
+    CHECK(pixel(2, 3) == 0x07e0);
+    CHECK(pixel(5, 6) == 0x07e0);
+    CHECK(pixel(1, 3) == 0);
+    CHECK(pixel(2, 7) == 0);
+    CHECK(renderer && (gfx3d_draw(renderer, &st, &a, &b, &c, 0.5f).fragments == 0));
+    for (int threads = 1; renderer && (threads <= 4); threads += 3) {
+        gfx3d_renderer_set_threads(renderer, threads);
+        gfx3d_renderer_set_coverage(renderer, 1);
+        CHECK(gfx3d_draw(renderer, &st, &a, &b, &c, 0.5f).fragments == 16);
+    }
+    gfx3d_renderer_close(renderer);
+
+    a.y = b.y = 1.0e10f;
+    c.y       = 2.0e10f;
+    CHECK(gfx3d_draw_triangle(&mem, &st, &a, &b, &c, 0.5f) == 0);
+}
+
 /* Two triangles sharing the diagonal of a square: the fill rule draws every pixel of it once. */
 static void
 test_shared_edge_covers_once(void)
@@ -359,6 +394,62 @@ textured_state(gfx3d_state_t *st, uint32_t offset)
     st->texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
     st->texture[0].min_filter      = GFX3D_FILTER_LINEAR;
     st->texture_function           = GFX3D_TEX_MODULATE;
+}
+
+/* What a draw covers, counted without drawing, is what drawing it covers: random triangles and lines, with and
+   without clip rectangles; and its bytes are its fragments' reads and writes as its state has them. */
+static void
+test_coverage(void)
+{
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    v[3];
+    gfx3d_fill_t      fill;
+    uint32_t          seed = 21;
+
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_coverage(renderer, 1);
+    textured_state(&st, sizeof(vram) - 32);
+    for (int i = 0; i < 200; i++) {
+        gfx3d_coverage_t c;
+
+        st.clip_rects           = (i & 1) ? 2 : 0;
+        st.clip_rect[0].left    = 4;
+        st.clip_rect[0].top     = 2;
+        st.clip_rect[0].right   = 24;
+        st.clip_rect[0].bottom  = 30;
+        st.clip_rect[1].left    = 10;
+        st.clip_rect[1].top     = 8;
+        st.clip_rect[1].right   = 14;
+        st.clip_rect[1].bottom  = 12;
+        st.clip_rect[1].exclude = 1;
+        random_triangle(&seed, v);
+        c = gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        if (c.fragments != gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f)) {
+            CHECK(!"a triangle's coverage differs from what it draws");
+            break;
+        }
+        CHECK(c.bytes == c.fragments * (2 + 2 * 2 + 2)); /* colour, depth read and written, a texel */
+        c = gfx3d_line(renderer, &st, &v[0], &v[1], i & 2, 0.5f);
+        if (c.fragments != gfx3d_draw_line(&mem, &st, &v[0], &v[1], i & 2, 0.5f)) {
+            CHECK(!"a line's coverage differs from what it draws");
+            break;
+        }
+    }
+    gfx3d_renderer_close(renderer);
+
+    st.blend       = 1;
+    st.depth_write = 0;
+    st.textures    = 0;
+    CHECK(gfx3d_coverage_of(&st, 10).bytes == 10 * (2 * 2 + 2));
+    memset(&fill, 0, sizeof(fill));
+    fill.bytes  = 4;
+    fill.left   = 2;
+    fill.top    = 3;
+    fill.right  = 12;
+    fill.bottom = 5;
+    CHECK((gfx3d_fill_coverage(&fill).fragments == 20) && (gfx3d_fill_coverage(&fill).bytes == 80));
 }
 
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
@@ -3610,6 +3701,8 @@ int
 main(void)
 {
     test_shared_edge_covers_once();
+    test_huge_triangle_covers_the_clip();
+    test_coverage();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
