@@ -518,9 +518,9 @@ test_guard(void)
             continue;
         }
         CHECK(log.holding == (mode != GFX3D_GUARD_UNTRACKED));
-        gfx3d_guard_cpu_reads(guard, 20 * PITCH, 2); /* row 20, past the clip */
+        gfx3d_guard_cpu_access(guard, 20 * PITCH, 2); /* row 20, past the clip */
         CHECK(gfx3d_guard_holds(guard) && !log.told);
-        gfx3d_guard_cpu_reads(guard, 8 * PITCH + 8, 2);
+        gfx3d_guard_cpu_access(guard, 8 * PITCH + 8, 2);
         if (mode == GFX3D_GUARD_UNTRACKED) {
             CHECK(gfx3d_guard_holds(guard) && !log.told);
             gfx3d_guard_synchronize(guard);

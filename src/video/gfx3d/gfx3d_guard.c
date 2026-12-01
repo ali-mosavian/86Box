@@ -9,14 +9,17 @@
  *          Triangle pipeline: the guard of the CPU's access to memory a
  *          renderer may hold drawing of outside it.
  *
- *          After each draw the guard learns the rows the draw changed
- *          and, while the renderer holds drawing back, the bytes it may
- *          hold: those of the clip rows of the draws' colour and depth
- *          buffers since the renderer last held nothing. A CPU access
- *          outside them costs two compares; one inside synchronizes
- *          just its bytes. The colour rows drawn are told to the owner
- *          once they are in memory: all of them when nothing is held any
- *          more, and those a read synchronized while the rest wait.
+ *          After each draw, fill or blit the guard learns the bytes it
+ *          changed and, while the renderer holds drawing back, the bytes
+ *          it may hold: the clip rows of a draw's colour and depth
+ *          buffers, a fill's or blit's own, since the renderer last held
+ *          nothing. A CPU access outside them costs two compares; one
+ *          inside, before a read or a store, synchronizes just its
+ *          bytes, so a store lands after the drawing over them and a
+ *          GPU copy's write-back does not put the old bytes back. The
+ *          colour drawn is told to the owner once it is in memory: all
+ *          of it when nothing is held any more, and the bytes an access
+ *          synchronized while the rest wait.
  *
  *          Based on the ATI Rage 128's gfx3d lane
  *          (src/video/rage128/vid_ati_rage128_gfx3d.c); moved into gfx3d
@@ -139,37 +142,35 @@ widen(uint32_t *lo, uint32_t *hi, uint64_t begin, uint64_t end)
     *hi = (e > *hi) ? e : *hi;
 }
 
-/* Widens the guarded bytes by rows y0 to y1 of a buffer of pixels of bytes, whole rows. */
+/* Widens the guarded bytes by [begin, end) of the memory; the renderer holds drawing. */
 static void
-guard_rows(gfx3d_guard_t *g, const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
+guard_bytes(gfx3d_guard_t *g, uint64_t begin, uint64_t end)
 {
     uint32_t lo = atomic_load(&g->begin);
     uint32_t hi = atomic_load(&g->end);
-    uint64_t begin;
-    uint64_t end;
 
-    if (b->memory || !bytes)
-        return;
-    gfx3d_buffer_span(b, bytes, 0, y0, (b->pitch / bytes) - 1, y1, &begin, &end);
     widen(&lo, &hi, begin, end);
     atomic_store(&g->begin, lo);
     atomic_store(&g->end, hi);
 }
 
-void
-gfx3d_guard_drew(gfx3d_guard_t *g, const gfx3d_state_t *st, int y0, int y1)
+/* Whole rows y0 to y1 of a buffer of pixels of bytes in the memory drawn to; 0 for one in memory of its own. */
+static int
+rows_of(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1, uint64_t *begin, uint64_t *end)
 {
-    const gfx3d_buffer_t *b      = &st->color_buffer;
-    const unsigned int    cbytes = gfx3d_bytes_per_pixel(st->color_format);
-    uint64_t              begin;
-    uint64_t              end;
+    if (b->memory || !bytes || (y0 > y1) || (y0 < 0))
+        return 0;
+    gfx3d_buffer_span(b, bytes, 0, y0, (b->pitch / bytes) - 1, y1, begin, end);
+    return 1;
+}
 
-    y0 = (y0 > st->clip_top) ? y0 : st->clip_top;
-    y1 = (y1 < (st->clip_bottom - 1)) ? y1 : (st->clip_bottom - 1);
-    if ((y0 <= y1) && (y0 >= 0) && !b->memory && cbytes) {
-        gfx3d_buffer_span(b, cbytes, 0, y0, (b->pitch / cbytes) - 1, y1, &begin, &end);
+/* After an operation that changed [begin, end), shown when color, and may hold [hold_begin, hold_end) back: the
+   bytes told drawn once in memory, and while the renderer holds drawing those the CPU's accesses wait for. */
+static void
+wrote(gfx3d_guard_t *g, uint64_t begin, uint64_t end, int color, uint64_t hold_begin, uint64_t hold_end)
+{
+    if (color && (begin < end))
         widen(&g->dirty_lo, &g->dirty_hi, begin, end);
-    }
     if (!gfx3d_deferred(g->renderer)) {
         tell_all(g);
         set_live(g, 0);
@@ -181,12 +182,60 @@ gfx3d_guard_drew(gfx3d_guard_t *g, const gfx3d_state_t *st, int y0, int y1)
         atomic_store(&g->begin, 0xffffffffu);
         atomic_store(&g->end, 0);
     }
-    if ((st->clip_top < st->clip_bottom) && (st->clip_top >= 0)) {
-        guard_rows(g, b, cbytes, st->clip_top, st->clip_bottom - 1);
-        if (st->depth_test || st->depth_write || st->stencil_test)
-            guard_rows(g, &st->depth_buffer, (st->depth_bits == 16) ? 2 : 4, st->clip_top, st->clip_bottom - 1);
-    }
+    if (hold_begin < hold_end)
+        guard_bytes(g, hold_begin, hold_end);
     set_live(g, 1);
+}
+
+void
+gfx3d_guard_wrote(gfx3d_guard_t *g, uint32_t offset, uint32_t size, int color)
+{
+    wrote(g, offset, (uint64_t) offset + size, color, offset, (uint64_t) offset + size);
+}
+
+void
+gfx3d_guard_drew(gfx3d_guard_t *g, const gfx3d_state_t *st, int y0, int y1)
+{
+    const unsigned int cbytes = gfx3d_bytes_per_pixel(st->color_format);
+    uint64_t           begin  = 0;
+    uint64_t           end    = 0;
+    uint64_t           hold_begin;
+    uint64_t           hold_end;
+
+    y0 = (y0 > st->clip_top) ? y0 : st->clip_top;
+    y1 = (y1 < (st->clip_bottom - 1)) ? y1 : (st->clip_bottom - 1);
+    rows_of(&st->color_buffer, cbytes, y0, y1, &begin, &end);
+    /* held: the clip rows of its buffers, which a renderer's copies of them cover */
+    if (rows_of(&st->color_buffer, cbytes, st->clip_top, st->clip_bottom - 1, &hold_begin, &hold_end))
+        wrote(g, begin, end, 1, hold_begin, hold_end);
+    else
+        wrote(g, begin, end, 1, 0, 0);
+    if ((st->depth_test || st->depth_write || st->stencil_test)
+        && rows_of(&st->depth_buffer, gfx3d_depth_bytes(st), st->clip_top, st->clip_bottom - 1, &hold_begin, &hold_end))
+        wrote(g, 0, 0, 0, hold_begin, hold_end);
+}
+
+void
+gfx3d_guard_filled(gfx3d_guard_t *g, const gfx3d_fill_t *fill)
+{
+    uint64_t begin;
+    uint64_t end;
+
+    if (fill->buffer.memory || (fill->left >= fill->right) || (fill->top >= fill->bottom) || (fill->left < 0) || (fill->top < 0))
+        return;
+    gfx3d_buffer_span(&fill->buffer, fill->bytes, fill->left, fill->top, fill->right - 1, fill->bottom - 1, &begin, &end);
+    wrote(g, begin, end, 1, begin, end);
+}
+
+void
+gfx3d_guard_blitted(gfx3d_guard_t *g, const gfx3d_blit_t *op, uint32_t size)
+{
+    gfx3d_extent_t dst;
+    gfx3d_extent_t src;
+
+    gfx3d_blit_footprint(op, size, &dst, &src);
+    if (dst.size)
+        gfx3d_guard_wrote(g, dst.offset, dst.size, 1);
 }
 
 int
@@ -213,7 +262,7 @@ guarded(const gfx3d_guard_t *g, uint32_t offset, uint32_t size)
 }
 
 void
-gfx3d_guard_cpu_reads(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+gfx3d_guard_cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
 {
     int live;
 
