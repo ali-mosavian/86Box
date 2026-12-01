@@ -84,6 +84,7 @@ static const struct {
     { GFX3D_FMT_RGB888,   3, { 16, 8, 0 },     { 8, 8, 8 }    },
     { GFX3D_FMT_XRGB8888, 3, { 16, 8, 0 },     { 8, 8, 8 }    },
     { GFX3D_FMT_XRGB8888_LOW2, 3, { 16, 8, 0 }, { 8, 8, 8 }   }, /* its top 8 bits; at RGB10 all 10 */
+    { GFX3D_FMT_ARGB2101010, 4, { 30, 22, 12, 2 }, { 2, 8, 8, 8 } }, /* and its */
     { GFX3D_FMT_ARGB8888, 4, { 24, 16, 8, 0 }, { 8, 8, 8, 8 } },
     { GFX3D_FMT_CI8,      1, { 0 },            { 8 }          },
     { GFX3D_FMT_Y8,       1, { 0 },            { 8 }          }
@@ -511,6 +512,8 @@ ref_wide(gfx3d_format_t format, uint32_t raw)
 {
     uint32_t w = 0;
 
+    if (format == GFX3D_FMT_ARGB2101010)
+        return raw & 0x3fffffff;
     if (format != GFX3D_FMT_XRGB8888_LOW2)
         return ref_rgb10(ref_unpack_as(format, raw, NULL, 1));
     for (int c = 0; c < 3; c++) /* red, green, blue */
@@ -543,6 +546,8 @@ ref_narrow(const gfx3d_blit_t *op, uint32_t w, int x, int y)
     unsigned int bits[4];
     uint32_t     raw = 0;
 
+    if (op->dst.format == GFX3D_FMT_ARGB2101010)
+        return w & 0x3fffffff;
     if (op->dst.format == GFX3D_FMT_XRGB8888_LOW2) {
         for (int c = 0; c < 3; c++)
             raw |= (((w >> (22 - 10 * c)) & 0xff) << (16 - 8 * c)) | (((w >> (20 - 10 * c)) & 3) << (28 - 2 * c));
@@ -1002,7 +1007,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     if (src->convert != GFX3D_CONVERT_CHANNELS)
         c = (dst >= 4) ? c : (c & ((1u << (8 * dst)) - 1));
     if ((op->precision == GFX3D_BLIT_RGB10) && (src->convert == GFX3D_CONVERT_CHANNELS)
-        && (src->surface.format == GFX3D_FMT_XRGB8888_LOW2) && (src->filter != GFX3D_FILTER_LINEAR))
+        && ((src->surface.format == GFX3D_FMT_XRGB8888_LOW2) || (src->surface.format == GFX3D_FMT_ARGB2101010))
+        && (src->filter != GFX3D_FILTER_LINEAR))
         out->s = ref_wide(src->surface.format, out->k);
     else if (op->precision == GFX3D_BLIT_RGB10)
         out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? ref_rgb10(c) : ref_wide(op->dst.format, c);
@@ -2156,7 +2162,7 @@ test_conversions(void)
     summary("conversions");
 }
 
-/* Blits at 10 bits a channel into every RGB format and the one of 10 bits, of every source, through no dither, the
+/* Blits at 10 bits a channel into every RGB format and those of 10 bits, of every source, through no dither, the
    RIVA 128's and random ones, with keys and outcomes at times, P and S of any 30 bits, blended at factor bits at
    times. */
 static void
@@ -2164,23 +2170,24 @@ test_rgb10(void)
 {
     static const gfx3d_format_t wide_formats[] = { GFX3D_FMT_RGB332,   GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555,
                                                    GFX3D_FMT_RGB565,   GFX3D_FMT_ARGB4444, GFX3D_FMT_RGB888,
-                                                   GFX3D_FMT_ARGB8888, GFX3D_FMT_XRGB8888, GFX3D_FMT_XRGB8888_LOW2 };
+                                                   GFX3D_FMT_ARGB8888, GFX3D_FMT_XRGB8888, GFX3D_FMT_XRGB8888_LOW2,
+                                                   GFX3D_FMT_ARGB2101010 };
     static gfx3d_dither_t       random_dither;
     static uint8_t              alpha_table[256];
     gfx3d_blit_t                op;
 
     randomize(vram, VRAM);
     randomize(alpha_table, sizeof(alpha_table));
-    for (int i = 0; i < 1350; i++) {
-        const gfx3d_format_t           to   = wide_formats[i % 9];
-        const gfx3d_blit_source_kind_t kind = (gfx3d_blit_source_kind_t) ((i / 9) % 5);
+    for (int i = 0; i < 1500; i++) {
+        const gfx3d_format_t           to   = wide_formats[i % 10];
+        const gfx3d_blit_source_kind_t kind = (gfx3d_blit_source_kind_t) ((i / 10) % 5);
 
         for (size_t k = 0; k < sizeof(random_dither.pattern) / 2; k++)
             (&random_dither.pattern[0][0][0])[k] = (uint16_t) next();
         random_blit(&op, to);
         random_source(&op, kind, next() % 2);
         if (kind == GFX3D_BLIT_SRC_SURFACE) {
-            random_stretch(&op, (next() % 2) ? to : wide_formats[next() % 9]);
+            random_stretch(&op, (next() % 2) ? to : wide_formats[next() % 10]);
             op.source.convert = (op.source.surface.format != to) || (next() % 2) ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
             op.source.filter  = (next() % 4) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
         }
@@ -3968,6 +3975,20 @@ test_32_bpp_keeps_10_bits(void)
         chip_draw(&op);
         CHECK((gfx3d_load_le(vram + 8, 4) == 0x35ff0000) && (gfx3d_load_le(vram + 12, 4) == 0x15c0ffee));
     }
+    /* and an A2R10G10B10 image of the colour, by channels, keeps them too, or dithers them into 15 bits */
+    op.source.surface.format = GFX3D_FMT_ARGB2101010;
+    op.source.convert        = GFX3D_CONVERT_CHANNELS;
+    op.outcome[0].rop        = 0xcc;
+    gfx3d_store_le(vram, 4, 0xfff00401);
+    chip_draw(&op);
+    CHECK(gfx3d_load_le(vram + 8, 4) == 0x35ff0000);
+    op.dst.format = GFX3D_FMT_XRGB1555;
+    memset(vram + 4, 0, 4);
+    chip_draw(&op);
+    CHECK((gfx3d_load_le(vram + 4, 2) == 0x7c00) && (gfx3d_load_le(vram + 6, 2) == 0x0000));
+    /* as ARGB8888, the alpha times 55h and the top 8 bits, and back with zero low bits */
+    CHECK(gfx3d_unpack_color(GFX3D_FMT_ARGB2101010, 0x7ff00401, NULL) == 0x55ff0000);
+    CHECK(gfx3d_pack_color(GFX3D_FMT_ARGB2101010, 0x80ff0102) == 0xbfc01008);
     summary("32 bpp keeps 10 bits");
 }
 

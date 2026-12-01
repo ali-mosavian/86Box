@@ -1697,7 +1697,7 @@ begin(gpu_t *v, const gfx3d_state_t *st)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
-        || (st->color_format == GFX3D_FMT_XRGB8888_LOW2))
+        || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
            fog table, blend the fixed function cannot do, nearest keys, split chains, buffers outside video memory,
            pixels across pages, or a target of 10 bits a channel, whose low bits software clears */
