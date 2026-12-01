@@ -231,6 +231,13 @@ extern void gfx3d_memory_written(const gfx3d_memory_t *mem, uint32_t addr, uint3
 extern void gfx3d_row_written(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b, int y, int x0, int x1,
                               unsigned int bytes);
 
+/* Bytes a buffer in a Morton order spans, from its offset. */
+static inline uint64_t
+gfx3d_morton_bytes(const gfx3d_buffer_t *b, unsigned int bytes)
+{
+    return ((uint64_t) gfx3d_morton_index(b->layout, ~0u, ~0u, b->log2_width, b->log2_height) + 1) * bytes;
+}
+
 /* The memory a buffer lies in: its own, or the memory drawn to. */
 static inline const gfx3d_memory_t *
 gfx3d_buffer_memory(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b)

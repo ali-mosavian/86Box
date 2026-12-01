@@ -73,10 +73,11 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
     for (unsigned int i = 0; i < st->textures; i++)
         if (!keys_compiled(&st->texture[i]) || gfx3d_texture_split(&st->texture[i]))
             return 0;
-    if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory)
+    if (!gfx3d_jit_layout_of(st->color_format, layout) || (st->color_buffer.pitch > 0x7fffffff) || st->color_buffer.memory
+        || st->color_buffer.layout)
         return 0;
     if (depth
-        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory
+        && ((st->depth_buffer.pitch > 0x7fffffff) || st->depth_buffer.memory || st->depth_buffer.layout
             || ((st->depth_bits != 16) && (st->depth_bits != 24) && (st->depth_bits != 32))))
         return 0;
     return 1;

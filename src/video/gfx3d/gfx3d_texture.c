@@ -70,6 +70,9 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 static uint32_t
 texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
+    if (tex->layout != GFX3D_LAYOUT_ROWS)
+        return gfx3d_morton_index(tex->layout, (uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level),
+                                  gfx3d_level_log2(tex->log2_height, level));
     return (uint32_t) v * gfx3d_level_pitch(tex, level) + (uint32_t) u;
 }
 
@@ -104,10 +107,7 @@ texel_address(const gfx3d_texture_t *tex, unsigned int level, int u, int v, unsi
 
         return gfx3d_address(&b, u, v, bpp);
     }
-    if (!tex->layout)
-        return tex->level_offset[level] + texel_index(tex, level, u, v) * bpp;
-    return tex->level_offset[level]
-        + tex->layout((uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level), gfx3d_level_log2(tex->log2_height, level), bpp);
+    return tex->level_offset[level] + texel_index(tex, level, u, v) * bpp;
 }
 
 /* A channel of 5 or 6 bits widened as S3TC widens it, by 255/31 or 255/63, rounding down. */
@@ -255,7 +255,7 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     const uint64_t w     = (uint64_t) 1 << gfx3d_level_log2(tex->log2_width, level);
     const uint64_t h     = (uint64_t) 1 << gfx3d_level_log2(tex->log2_height, level);
     const uint64_t bpp   = ci4 ? 1 : gfx3d_bytes_per_pixel(tex->format);
-    const uint64_t pitch = (tex->layout && !ci4) ? w : gfx3d_level_pitch(tex, level); /* a layout's texels lie together */
+    const uint64_t pitch = gfx3d_level_pitch(tex, level);
     uint64_t       last;
 
     *begin = tex->level_offset[level];
@@ -270,7 +270,11 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         *end = *begin + bands * (row << tex->log2_tile_height);
         return;
     }
-    last = (h - 1) * pitch + (w - 1);
+    if (tex->layout != GFX3D_LAYOUT_ROWS) /* the last texel's index is the largest */
+        last = gfx3d_morton_index(tex->layout, (uint32_t) w - 1, (uint32_t) h - 1, gfx3d_level_log2(tex->log2_width, level),
+                                  gfx3d_level_log2(tex->log2_height, level));
+    else
+        last = (h - 1) * pitch + (w - 1);
     *end = *begin + (ci4 ? ((last >> 1) + 1) : ((last + 1) * bpp));
 }
 

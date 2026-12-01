@@ -123,14 +123,20 @@ widen(range_t *r, const range_t *by)
         r->hi = by->hi;
 }
 
-/* The bytes of rows y0 to y1 of a buffer: whole rows, or whole rows of tiles. */
+/* The bytes of rows y0 to y1 of a buffer of pixels of bytes: whole rows, whole rows of tiles, or all of a buffer in
+   a Morton order. */
 static range_t
-rows_range(const gfx3d_buffer_t *b, int y0, int y1)
+rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
 {
     range_t r = { 0, 0 };
 
     if (y0 > y1)
         return r;
+    if (b->layout != GFX3D_LAYOUT_ROWS) { /* rows interleave: all of it */
+        r.lo = b->offset;
+        r.hi = b->offset + gfx3d_morton_bytes(b, bytes);
+        return r;
+    }
     if (b->log2_tile_height) {
         y0 >>= b->log2_tile_height;
         y1 >>= b->log2_tile_height;
@@ -140,13 +146,16 @@ rows_range(const gfx3d_buffer_t *b, int y0, int y1)
     return r;
 }
 
-/* Whether columns x0 to x1 of a buffer's rows, pixels of bytes each, reach past the bytes of their row: before its
-   start, or past its end into the next row, or the next row of tiles. */
+/* Whether columns x0 to x1 of rows y0 to y1 of a buffer, pixels of bytes each, reach past the bytes of their row:
+   before its start, or past its end into the next row, or the next row of tiles; or of a buffer in a Morton order,
+   past its size, where they wrap to other rows. */
 static int
-passes_row(const gfx3d_buffer_t *b, int x0, int x1, unsigned int bytes)
+passes_row(const gfx3d_buffer_t *b, int x0, int x1, int y0, int y1, unsigned int bytes)
 {
     const uint32_t row = b->tiled ? (b->pitch >> b->log2_tile_height) : b->pitch;
 
+    if (b->layout != GFX3D_LAYOUT_ROWS)
+        return (x0 < 0) || (y0 < 0) || ((uint32_t) x1 >> b->log2_width) || ((uint32_t) y1 >> b->log2_height);
     return (x0 < 0) || (((uint64_t) (uint32_t) x1 + 1) * bytes > row);
 }
 
@@ -300,11 +309,12 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
           int y1)
 {
     const int     uses_depth = st->depth_test || st->depth_write || st->stencil_test;
-    const range_t color      = rows_range(&st->color_buffer, y0, y1);
-    const range_t depth      = uses_depth ? rows_range(&st->depth_buffer, y0, y1) : (range_t) { 0, 0 };
-    const int     past       = (x0 <= x1)
-        && (passes_row(&st->color_buffer, x0, x1, gfx3d_bytes_per_pixel(st->color_format))
-            || (uses_depth && passes_row(&st->depth_buffer, x0, x1, (st->depth_bits == 16) ? 2 : 4)));
+    const unsigned int cbytes     = gfx3d_bytes_per_pixel(st->color_format);
+    const unsigned int zbytes     = (st->depth_bits == 16) ? 2 : 4;
+    const range_t      color      = rows_range(&st->color_buffer, cbytes, y0, y1);
+    const range_t      depth      = uses_depth ? rows_range(&st->depth_buffer, zbytes, y0, y1) : (range_t) { 0, 0 };
+    const int          past       = (x0 <= x1)
+        && (passes_row(&st->color_buffer, x0, x1, y0, y1, cbytes) || (uses_depth && passes_row(&st->depth_buffer, x0, x1, y0, y1, zbytes)));
     range_t       sampled = { 0, 0 };
     uint32_t      index;
     batch_draw_t *d;
