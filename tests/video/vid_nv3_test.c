@@ -318,6 +318,11 @@ test_ramdac_cursor(void)
         line[i] = 0x11111111;
     nv3_rig_cursor_line(r, 9, line, 16);
     CHECK(line[4] == 0x11111111, "row 0 is empty: %08x", line[4]);
+
+    /* 5-bit channels widen by repeating their top bits */
+    nv3_rig_bar1_write(r, RAMIN_IN_BAR1 + 0x7800 + 64 * 1 + 0, 0x8000 | (16u << 10) | (1u << 5) | 30u, 2);
+    nv3_rig_cursor_line(r, 10, line, 16);
+    CHECK((line[4] & 0xffffff) == 0x8408f7, "(16, 1, 30): %06x", line[4] & 0xffffff);
     nv3_rig_destroy(r);
 }
 
@@ -981,6 +986,97 @@ test_pgraph_channel_switch_keeps_method(void)
     nv3_rig_destroy(r);
 }
 
+/* The 2D pixel pipeline: colours at 10 bits a channel, dithered into 15 bits, beta blends, the chroma key on the
+   result and the context's high bit. */
+
+static void
+solid_fill(nv3_rig_t *r, uint32_t context, uint32_t color, int x, int y, unsigned w, unsigned h)
+{
+    object(r, 0x80000040, CLASS_RECT, 0x354, context, 0);
+    method(r, 0, 0, 0x80000040);
+    method(r, 0, 0x304, color);
+    rect(r, 0, x, y, w, h);
+}
+
+static void
+test_pgraph_dither_into_15_bits(void)
+{
+    static const uint16_t expected[2] = { 0x4631, 0x4210 };
+    nv3_rig_t            *r           = driven(0, MB4, 0, 2);
+
+    /* X8R8G8B8 84h: 210h at 10 bits, between 5-bit 16 and 17 on a checkerboard */
+    solid_fill(r, 0x17100001, 0x00848484, 0, 0, 8, 4);
+    for (unsigned y = 0; y < 4; y++)
+        for (unsigned x = 0; x < 8; x++)
+            CHECK(px16(r, x, y) == expected[(x ^ y) & 1], "pixel %u,%u: %04x", x, y, px16(r, x, y));
+    nv3_rig_destroy(r);
+}
+
+static void
+test_pgraph_beta_blend(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 2);
+
+    for (unsigned x = 0; x < 4; x++)
+        vram16_write(r, 2 * x, 0x001f);
+    object(r, 0x80000041, CLASS_BETA, 0x355, 0, 0);
+    method(r, 1, 0, 0x80000041);
+    method(r, 1, 0x300, 0x40000000);                   /* beta one half */
+    solid_fill(r, 0x19100001, 0x00ff0000, 0, 0, 4, 1); /* operation 19h: blend by alpha times beta */
+    for (unsigned x = 0; x < 4; x++)
+        CHECK(px16(r, x, 0) == ((x & 1) ? 0x400f : 0x4010), "red half over blue, pixel %u: %04x", x, px16(r, x, 0));
+    nv3_rig_destroy(r);
+}
+
+static void
+test_pgraph_chroma_keys_the_result(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 1);
+
+    vram(r)[0] = 0x33;
+    vram(r)[1] = 0x44;
+    object(r, 0x80000041, CLASS_CHROMA, 0x355, 3, 0);
+    method(r, 1, 0, 0x80000041);
+    method(r, 1, 0x304, 0xff3c); /* Y8 3Ch, alpha FFh: the key is on */
+    method(r, 2, 0, H_ROP);
+    method(r, 2, 0x300, 0x66);                   /* S xor D */
+    solid_fill(r, 0x16102003, 0x0f, 0, 0, 2, 1); /* bit 13: the chroma key */
+    CHECK(px8(r, 0, 0) == 0x33, "0Fh xor 33h is the key 3Ch: %02x", px8(r, 0, 0));
+    CHECK(px8(r, 1, 0) == 0x4b, "0Fh xor 44h: %02x", px8(r, 1, 0));
+    nv3_rig_destroy(r);
+}
+
+static void
+test_pgraph_context_high_bit(void)
+{
+    for (unsigned high = 0; high < 2; high++) {
+        nv3_rig_t     *r        = driven(0, MB4, 0, 2);
+        const uint16_t expected = high ? 0x8000 : 0;
+
+        vram16_write(r, 0, 0x8000);
+        vram16_write(r, 2, 0x0000);
+        wr(r, PGRAPH_PATT_MONO_A0, 0xff);
+        wr(r, PGRAPH_PATT_MONO_A1, 0xff);
+        method(r, 2, 0, H_ROP);
+        method(r, 2, 0x300, 0x5a); /* P xor D, the pattern 0 */
+        solid_fill(r, 0x16100000 | (high << 9), 0x1234, 0, 0, 2, 1);
+        CHECK(px16(r, 0, 0) == expected && px16(r, 1, 0) == expected,
+              "bit 15 is context bit 9 (%u), not the destination's: %04x %04x", high, px16(r, 0, 0), px16(r, 1, 0));
+        nv3_rig_destroy(r);
+    }
+}
+
+static void
+test_pgraph_32_bpp_keeps_10_bits(void)
+{
+    nv3_rig_t *r = driven(0, MB4, 0, 3);
+
+    /* A2R10G10B10: red 3FFh, green and blue 1; their low two bits go to bits 29-24 */
+    solid_fill(r, 0x17100002, 0x3ff00401, 0, 0, 1, 1);
+    CHECK(nv3_rig_bar1_read(r, 0, 4) == 0x35ff0000, "%08x", nv3_rig_bar1_read(r, 0, 4));
+    nv3_rig_destroy(r);
+}
+
 /* D3D0 */
 
 static uint32_t
@@ -1412,6 +1508,11 @@ static const test_t pgraph_tests[] = {
     { "M2MF limit fault",                test_pgraph_m2mf_limit_fault            },
     { "invalid channel context",         test_pgraph_invalid_channel_context     },
     { "channel switch keeps the method", test_pgraph_channel_switch_keeps_method },
+    { "dither into 15 bits",             test_pgraph_dither_into_15_bits         },
+    { "beta blend",                      test_pgraph_beta_blend                  },
+    { "chroma keys the result",          test_pgraph_chroma_keys_the_result      },
+    { "context high bit",                test_pgraph_context_high_bit            },
+    { "32 bpp keeps 10 bits",            test_pgraph_32_bpp_keeps_10_bits        },
     { NULL,                              NULL                                    }
 };
 
