@@ -828,42 +828,134 @@ nv_2d_scaled(nv_t *d, const nv_2d_scaled_t *scaled)
     return 1;
 }
 
-int
-nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, uint64_t packet)
+void
+nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count)
+{
+    const unsigned width = cursor->in_size & 0xffff;
+    const unsigned height = cursor->in_size >> 16;
+    if (!width || cursor->row >= height)
+        return;
+    const uint64_t at = MIN((uint64_t) cursor->row * width + cursor->column + count, (uint64_t) width * height);
+    cursor->row = at / width;
+    cursor->column = at % width;
+}
+
+/* The columns and rows of a texel upload's surface its texels land in: its clip, the surface's width, and the rows of a
+   swizzled surface. */
+static nv_2d_rect_t
+nv_2d_texels_box(const nv_2d_texels_t *texels)
 {
     const nv_2d_surface_t *surface = &texels->surface;
-    const nv_2d_rect_t *clip = &texels->clip;
-    const int swizzled = surface->swizzled;
-    const unsigned dest_bytes = surface->bytes;
-    const unsigned source_bytes = texels->source_bytes;
-    const unsigned width = swizzled ? 1u << surface->log_width : surface->pitch / dest_bytes;
-    const unsigned image_width = cursor->in_size & 0xffff;
-    const unsigned image_height = cursor->in_size >> 16;
-    const unsigned pixels = 8 / source_bytes;
-    const uint64_t end = (uint64_t) surface->limit + 1;
-    for (unsigned i = 0; i < pixels && cursor->row < image_height; i++) {
-        const int x = (int16_t) cursor->point + (int) cursor->column;
-        const int y = (int16_t) (cursor->point >> 16) + (int) cursor->row;
-        if (++cursor->column == image_width) {
-            cursor->column = 0;
-            cursor->row++;
-        }
-        if (x < clip->left || x >= clip->right || y < clip->top || y >= clip->bottom || x >= (int) width ||
-            (swizzled && y >= (int) (1u << surface->log_height)))
-            continue;
+    nv_2d_rect_t box = texels->clip;
+    box.right = MIN(box.right, (int) (surface->swizzled ? 1u << surface->log_width : surface->pitch / surface->bytes));
+    if (surface->swizzled)
+        box.bottom = MIN(box.bottom, (int) (1u << surface->log_height));
+    return box;
+}
 
-        const uint64_t texel = surface->offset + (swizzled ?
-                               (uint64_t) gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, surface->log_width,
-                                                             surface->log_height) * dest_bytes :
-                               (uint64_t) y * surface->pitch + x * dest_bytes);
-        if (texel + dest_bytes > end || surface->base + texel + dest_bytes > (uint64_t) d->svga.vram_mask + 1)
-            return 0;
-        const uint32_t address = surface->base + texel;
-        const uint32_t color = packet >> (i * source_bytes * 8);
-        for (unsigned lane = 0; lane < dest_bytes; lane++)
-            nv_pfb_graph_writeb(d, address + lane, color >> (lane * 8));
+/* Whether texel (x, y) of a texel upload lies past its surface's limit or the end of VRAM. */
+static int
+nv_2d_texel_past(const nv_t *d, const nv_2d_surface_t *surface, int x, int y)
+{
+    const unsigned bytes = surface->bytes;
+    const uint64_t texel = surface->offset + (surface->swizzled ?
+                           (uint64_t) gfx3d_morton_index(GFX3D_LAYOUT_COMPACT_MORTON, x, y, surface->log_width,
+                                                         surface->log_height) * bytes :
+                           (uint64_t) y * surface->pitch + x * bytes);
+    return texel + bytes > (uint64_t) surface->limit + 1 || surface->base + texel + bytes > (uint64_t) d->svga.vram_mask + 1;
+}
+
+int
+nv_2d_texels_inside(const nv_t *d, const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor, uint64_t count)
+{
+    const unsigned width = cursor->in_size & 0xffff;
+    const unsigned height = cursor->in_size >> 16;
+    if (!width || cursor->row >= height || !count)
+        return 1;
+    const uint64_t first = (uint64_t) cursor->row * width + cursor->column;
+    const uint64_t last = MIN(first + count, (uint64_t) width * height) - 1;
+    const int one_row = first / width == last / width;
+    const nv_2d_rect_t box = nv_2d_texels_box(texels);
+    const int left = MAX(box.left, (int16_t) cursor->point + (one_row ? (int) (first % width) : 0));
+    const int right = MIN(box.right, (int16_t) cursor->point + (one_row ? (int) (last % width) + 1 : (int) width));
+    const int top = MAX(box.top, (int16_t) (cursor->point >> 16) + (int) (first / width));
+    const int bottom = MIN(box.bottom, (int16_t) (cursor->point >> 16) + (int) (last / width) + 1);
+    if (left >= right || top >= bottom)
+        return 1;
+    // A swizzled surface's texels lie anywhere in it, a linear one's up to the last of its last row.
+    if (texels->surface.swizzled)
+        return left >= 0 && top >= 0 &&
+               !nv_2d_texel_past(d, &texels->surface, (1 << texels->surface.log_width) - 1,
+                                 (1 << texels->surface.log_height) - 1);
+    return left >= 0 && top >= 0 && !nv_2d_texel_past(d, &texels->surface, right - 1, bottom - 1);
+}
+
+/* The texels of a packet at the cursor drawn before the first that lies past the surface's limit or VRAM: all of
+   them, `per`, when none does. */
+static unsigned
+nv_2d_texels_before_past(const nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t cursor, unsigned per)
+{
+    const nv_2d_rect_t box = nv_2d_texels_box(texels);
+    for (unsigned i = 0; i < per && cursor.row < (cursor.in_size >> 16); i++) {
+        const int x = (int16_t) cursor.point + (int) cursor.column;
+        const int y = (int16_t) (cursor.point >> 16) + (int) cursor.row;
+        nv_2d_cursor_advance(&cursor, 1);
+        if (x >= box.left && x < box.right && y >= box.top && y < box.bottom &&
+            nv_2d_texel_past(d, &texels->surface, x, y))
+            return i;
     }
-    return 1;
+    return per;
+}
+
+/* Draws `count` texels of `bytes` at the cursor, as they are, moving it. */
+static void
+nv_2d_texels_draw(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint8_t *bytes, unsigned count)
+{
+    const unsigned width = cursor->in_size & 0xffff;
+    const unsigned height = cursor->in_size >> 16;
+    if (!width || cursor->row >= height || !count)
+        return;
+    const uint64_t first = (uint64_t) cursor->row * width + cursor->column;
+    const uint64_t end = MIN(first + count, (uint64_t) width * height);
+    const nv_2d_rect_t box = nv_2d_texels_box(texels);
+    const gfx3d_memory_t data = { (uint8_t *) bytes, count * texels->source_bytes };
+    gfx3d_blit_t op;
+    gfx3d_blit_rect_t rects[3];
+    nv_2d_cursor_advance(cursor, count);
+    nv_2d_blit_onto(&op, &texels->surface, 0xcc, NULL);
+    op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.format = nv_2d_format(texels->source_bytes);
+    op.source.surface.buffer.memory = &data;
+    op.source.surface.buffer.pitch = width * texels->source_bytes;
+    op.clip_left = box.left;
+    op.clip_top = box.top;
+    op.clip_right = box.right;
+    op.clip_bottom = box.bottom;
+    op.rects = rects;
+    op.rect_count = nv_2d_stream_rects(first, end, width, width, height, (int16_t) cursor->point,
+                                       (int16_t) (cursor->point >> 16), first, rects);
+    nv_gfx3d_blit(d, &op);
+}
+
+int
+nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint64_t *packets, unsigned count)
+{
+    const unsigned per = 8 / texels->source_bytes;
+    if (nv_2d_texels_inside(d, texels, cursor, (uint64_t) count * per)) {
+        nv_2d_texels_draw(d, texels, cursor, (const uint8_t *) packets, count * per);
+        return 1;
+    }
+    // Each packet stops at its first texel past the surface, which still moves the cursor.
+    int inside = 1;
+    for (unsigned i = 0; i < count; i++) {
+        const unsigned drawn = nv_2d_texels_before_past(d, texels, *cursor, per);
+        nv_2d_texels_draw(d, texels, cursor, (const uint8_t *) &packets[i], drawn);
+        if (drawn < per) {
+            nv_2d_cursor_advance(cursor, 1);
+            inside = 0;
+        }
+    }
+    return inside;
 }
 
 int

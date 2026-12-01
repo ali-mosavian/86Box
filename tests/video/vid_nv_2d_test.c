@@ -529,8 +529,11 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 texels.clip         = rect_at(p + 9);
                 packets             = ((at.in_size & 0xffff) * (at.in_size >> 16) * texels.source_bytes + 7) / 8;
                 *result             = 0;
-                for (unsigned i = 0; i < packets; i++)
-                    *result += !nv_2d_texels(&nv, &texels, &at, next64(&state));
+                for (unsigned i = 0; i < packets; i++) {
+                    const uint64_t packet = next64(&state);
+
+                    *result += !nv_2d_texels(&nv, &texels, &at, &packet, 1);
+                }
                 *cursor = at.column | (at.row << 16);
                 break;
             }

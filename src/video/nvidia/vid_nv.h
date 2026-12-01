@@ -260,9 +260,15 @@ typedef struct {
     unsigned             held;
 } nv_image_state_t;
 
-/* vid_nv_tfc.c */
+/* vid_nv_tfc.c: texels stream in 64-bit packets, which the class holds
+   until they complete a row. */
+#define NV_TFC_HELD_PACKETS 512
+
 typedef struct {
-    uint32_t clip[2], low;
+    uint32_t       clip[2], low;
+    nv_2d_texels_t held; /* the upload the packets held belong to */
+    uint64_t       packets[NV_TFC_HELD_PACKETS];
+    unsigned       held_packets;
 } nv_tfc_state_t;
 
 /* vid_nv_blit.c: the destination's point, then the source's. */

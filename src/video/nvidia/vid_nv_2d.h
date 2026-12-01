@@ -135,7 +135,10 @@ typedef struct {
 } nv_2d_scaled_t;
 
 /* Texels packed into 64-bit words of `source_bytes` texels, written as they
-   are at the cursor into a linear or swizzled surface, inside `clip`. */
+   are at the cursor into a linear or swizzled surface, inside `clip`. A
+   texel past the surface's limit or the end of VRAM refuses its packet: the
+   texels before it are drawn, and the cursor moves past it.
+   nv_2d_texels_inside says whether `count` texels at the cursor lie inside. */
 typedef struct {
     nv_2d_surface_t surface;
     unsigned        source_bytes;
@@ -170,7 +173,11 @@ void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t
 void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor,
                        const uint32_t *colors, unsigned count);
 int      nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
-int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, uint64_t packet);
+int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, const uint64_t *packets,
+                      unsigned count);
+int      nv_2d_texels_inside(const struct nv_t *d, const nv_2d_texels_t *texels, const nv_2d_cursor_t *cursor,
+                             uint64_t count);
+void     nv_2d_cursor_advance(nv_2d_cursor_t *cursor, uint64_t count);
 int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
 
 #endif

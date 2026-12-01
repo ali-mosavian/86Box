@@ -6,11 +6,50 @@
 #include <stdio.h>
 #include "vid_nv.h"
 
+/* Draws the packets held. */
+static void
+nv10_tfc_settle(nv_t *d)
+{
+    nv_tfc_state_t *tfc = &d->graph.tfc;
+    if (tfc->held_packets) {
+        nv_2d_texels(d, &tfc->held, nv_image_cursor(d), tfc->packets, tfc->held_packets);
+        tfc->held_packets = 0;
+    }
+}
+
+/* Holds a packet, and draws the packets held once they complete a row. A packet with a texel past the surface is
+   drawn alone, after those held, and refused there. */
+static int
+nv10_tfc_hold(nv_t *d, uint64_t packet)
+{
+    nv_tfc_state_t *tfc = &d->graph.tfc;
+    nv_2d_cursor_t *cursor = nv_image_cursor(d);
+    const unsigned per = 8 / tfc->held.source_bytes;
+    nv_2d_cursor_t at = *cursor;
+    nv_2d_cursor_advance(&at, (uint64_t) tfc->held_packets * per);
+    if (!nv_2d_texels_inside(d, &tfc->held, &at, per)) {
+        nv10_tfc_settle(d);
+        return nv_2d_texels(d, &tfc->held, cursor, &packet, 1);
+    }
+    tfc->packets[tfc->held_packets++] = packet;
+    if (at.column + per >= (at.in_size & 0xffff) || tfc->held_packets == NV_TFC_HELD_PACKETS)
+        nv10_tfc_settle(d);
+    return 1;
+}
+
 static int
 nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_tfc_state_t *tfc = &d->graph.tfc;
     nv_2d_cursor_t *cursor = nv_image_cursor(d);
+    // The class's state cannot change while it holds packets: anything else settles them first.
+    if (method >= 0x400 && tfc->held_packets) {
+        if (!(method & 4)) {
+            tfc->low = data;
+            return 1;
+        }
+        return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
+    }
     switch (method) {
         case 0x304:
             cursor->point = data;
@@ -44,7 +83,8 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         tfc->low = data;
         return 1;
     }
-    nv_2d_texels_t texels = {
+    nv_2d_texels_t *texels = &tfc->held;
+    *texels = (nv_2d_texels_t) {
         .source_bytes = source_bytes,
         .clip         = {
             .left   = tfc->clip[0] & 0xffff,
@@ -54,10 +94,10 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         },
     };
     if (swizzled)
-        nv_surface_swizzled(d, dest_bytes, &texels.surface);
+        nv_surface_swizzled(d, dest_bytes, &texels->surface);
     else
-        nv_surface_linear(d, 0, dest_bytes, &texels.surface);
-    const nv_2d_surface_t *surface = &texels.surface;
+        nv_surface_linear(d, 0, dest_bytes, &texels->surface);
+    const nv_2d_surface_t *surface = &texels->surface;
     const uint64_t texels_bytes = ((uint64_t) 1 << surface->log_width << surface->log_height) * dest_bytes;
     const uint64_t end = (uint64_t) surface->limit + 1;
     if (surface->base > d->svga.vram_mask || surface->offset >= end ||
@@ -66,7 +106,8 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         return 0;
     if (!(cursor->in_size & 0xffff))
         return 1;
-    return nv_2d_texels(d, &texels, cursor, tfc->low | ((uint64_t) data << 32));
+    nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv10_tfc_settle);
+    return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
 }
 
 /* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
