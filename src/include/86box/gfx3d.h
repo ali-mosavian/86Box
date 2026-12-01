@@ -831,10 +831,12 @@ typedef struct gfx3d_blit_blend_t {
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
     int32_t         alpha_slope_y;
-    unsigned int          factor_bits; /* 1 to 8; 0: the factors as the 3D blend unit weighs them */
-    const uint8_t        *alpha_table; /* factor_bits: 256 entries, the alpha each source alpha weighs as; NULL: itself */
-    int                   at_destination;
-    const gfx3d_dither_t *alpha_dither;
+
+    /* at GFX3D_BLIT_RGB10, the factors' bits, 1 to 8; 0: the factors as the 3D blend unit weighs them */
+    unsigned int          factor_bits;
+    const uint8_t        *alpha_table;    /* 256 entries, the alpha each source alpha weighs as; NULL: itself */
+    int                   at_destination; /* weighing at the bits the destination format stores */
+    const gfx3d_dither_t *alpha_dither;   /* at_destination: of the source alpha; NULL: its top bits */
 } gfx3d_blit_blend_t;
 
 /* A depth test of a blit's pixels, before their keys: the 16-bit word of the pixel's place in buffer, in the
@@ -843,10 +845,10 @@ typedef struct gfx3d_blit_blend_t {
    writes says, and the pixel goes on to its keys where stores says, else stores nothing. */
 typedef struct gfx3d_blit_depth_t {
     int             enable;
-    gfx3d_buffer_t  buffer;
+    gfx3d_buffer_t  buffer; /* its memory unused */
     gfx3d_compare_t func;
     uint16_t        value;
-    uint8_t         writes[4];
+    uint8_t         writes[4]; /* [passed * 2 + lit] */
     uint8_t         stores[4];
 } gfx3d_blit_depth_t;
 
@@ -870,7 +872,7 @@ typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
     gfx3d_blit_precision_t   precision;
-    const gfx3d_dither_t    *dither; /* RGB10: of the result into the destination format; NULL: truncated */
+    const gfx3d_dither_t    *dither;     /* RGB10: of the result into the destination format; NULL: truncated */
     int                      clip_left;  /* inclusive */
     int                      clip_top;
     int                      clip_right; /* exclusive */
