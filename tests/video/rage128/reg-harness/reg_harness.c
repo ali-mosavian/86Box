@@ -21443,10 +21443,11 @@ vectors_2d_argb4444(rage128_t *dev)
 #undef ARGB4444_D16
 }
 
-/* The brush paint, the pipe's solid fill, its gradient fill and a
-   screen copy each draw as one blit of the gfx3d lane: started from the
-   registers on an 8888 dst, a 4x1 row each, at (2, 2), (2, 3), (2, 4)
-   and, copied from the paint's row, (2, 5). */
+/* The brush paint, the pipe's solid fill, its gradient fill, a screen
+   copy, and mono and color host data each draw as one blit of the gfx3d
+   lane: started from the registers on an 8888 dst, a 4x1 row each, at
+   (2, 2), (2, 3), (2, 4), copied from the paint's row (2, 5), (2, 6)
+   and (2, 7). */
 static void
 vectors_2d_lane_fills(rage128_t *dev)
 {
@@ -21507,6 +21508,28 @@ vectors_2d_lane_fills(rage128_t *dev)
     flush_sync(dev);
     check32("2d lane: a screen copy is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
     check32("2d lane: the screen copy landed", LANE_FILL_PX(5, 5), 0xff102030u);
+
+    /* host data, mono foreground and background, then color */
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_SRC_FRGD_CLR, 0xff405060u);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, (gmc & ~(0xffu << 16)) | (0xccu << 16) | (3u << 24));
+    wr(dev, RAGE128_DST_Y_X, (6u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    wr(dev, RAGE128_HOST_DATA_LAST, 0xffffffffu);
+    flush_sync(dev);
+    check32("2d lane: mono host data is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the mono host data landed", LANE_FILL_PX(5, 6), 0xff405060u);
+
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, (gmc & ~(0xffu << 16)) | (0xccu << 16) | (3u << 24) | (3u << 12));
+    wr(dev, RAGE128_DST_Y_X, (7u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    for (int i = 0; i < 3; i++)
+        wr(dev, RAGE128_HOST_DATA0, 0xff708090u);
+    wr(dev, RAGE128_HOST_DATA_LAST, 0xff708090u);
+    flush_sync(dev);
+    check32("2d lane: color host data is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the color host data landed", LANE_FILL_PX(5, 7), 0xff708090u);
 
     wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
 #undef LANE_FILL_PX
