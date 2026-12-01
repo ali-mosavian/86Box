@@ -371,11 +371,17 @@ held_texel(const gfx3d_step_t *s, int64_t t)
     return !s->clamp ? (int) t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t));
 }
 
-/* The texel an axis reads at distance i from the rectangle's edge. */
-static int
+/* The texel an axis reads at distance i from the rectangle's edge: as placed_texel and held_texel say, an axis that
+   is not held in 32 bits at once, as its every row's texels are looked up. */
+static inline int
 texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    return held_texel(s, placed_texel(s, origin, i));
+    uint32_t acc;
+
+    if (s->clamp)
+        return held_texel(s, placed_texel(s, origin, i));
+    acc = s->phase + i * s->step;
+    return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
 int
@@ -392,11 +398,14 @@ next_texel(const gfx3d_step_t *s, int t)
 }
 
 /* The texel a linear filter weighs in at distance i: after the placed one, held as the axis holds it. */
-static int
+static inline int
 next_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    const int64_t t = placed_texel(s, origin, i);
+    int64_t t;
 
+    if (!s->clamp)
+        return next_texel(s, texel_at(s, origin, i));
+    t = placed_texel(s, origin, i);
     return held_texel(s, (t < s->limit) ? (t + 1) : t);
 }
 
@@ -404,10 +413,10 @@ next_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 static uint32_t
 weight_at(const gfx3d_step_t *s, uint32_t i)
 {
-    const uint64_t acc = accumulated(s, i);
     const uint32_t den = s->denominator ? s->denominator : 1;
+    const uint32_t at  = s->clamp ? (uint32_t) (accumulated(s, i) % den) : ((s->phase + i * s->step) % den);
 
-    return (uint32_t) (((uint64_t) (acc % den) << 8) / den);
+    return (uint32_t) (((uint64_t) at << 8) / den);
 }
 
 /* The texels an axis reads from i0 to i1, lo to hi; 0 when its accumulator wraps between, so it may read any. */
@@ -565,7 +574,7 @@ passes_texel(const gfx3d_combine_t *c)
 }
 
 /* Each byte of a and b weighed, b by f of 256 and a by the rest, as the source's filter weighs them. */
-static uint32_t
+static inline uint32_t
 weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f)
 {
     uint32_t out = 0;
@@ -592,8 +601,8 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
     out->stores = !src->bounded || inside(b->src_mem, src->surface.wrap, addr, b->src_bytes);
     c           = converted(b, u, v, out->k);
     if (src->filter == GFX3D_FILTER_LINEAR) { /* along x on both rows, then between them */
-        const int      u1 = next_texel_at(&src->x, r->src_x, i);
-        const int      v1 = next_texel_at(&src->y, r->src_y, j);
+        const int      u1 = src->x.clamp ? next_texel_at(&src->x, r->src_x, i) : next_texel(&src->x, u);
+        const int      v1 = src->y.clamp ? next_texel_at(&src->y, r->src_y, j) : next_texel(&src->y, v);
         const uint32_t wx = weight_at(&src->x, i);
 
         c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx), weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx),
@@ -603,8 +612,7 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
         out->s = gfx3d_pack_color(format, c);
     else
         out->s = c & low_bytes(b->bytes);
-    if (src->key_converted)
-        out->k = out->s;
+    out->k = src->key_converted ? out->s : out->k;
     if (b->blends) /* under BYTES, S as the destination format holds it */
         out->argb = blend_source(b, (src->convert == GFX3D_CONVERT_CHANNELS) ? c : gfx3d_unpack_color(format, out->s, NULL), i, j);
 }
@@ -751,7 +759,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bytes     = gfx3d_bytes_per_pixel(op->dst.format);
     b->src_bytes = gfx3d_bytes_per_pixel(src->surface.format);
     b->bit_pitch = src->bit_pitch ? src->bit_pitch : ((uint64_t) src->surface.buffer.pitch * 8);
-    b->yuv       = gfx3d_yuv_matrix_of(&src->yuv);
+    b->yuv       = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
     b->weighs    = b->blends && !passes_texel(&op->blend.rgb);
     b->path      = PATH_GENERIC;
@@ -1662,7 +1670,7 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
             const gfx3d_clip_run_t *run = &runs[x_reverse ? (count - 1 - k) : k];
 
             paths[path].run(b, r, y, run->x0, run->x1, x_reverse);
-            if (path != PATH_GENERIC)
+            if ((path != PATH_GENERIC) && b->dst_mem->written)
                 row_written(b, y, run->x0, run->x1);
         }
     }
