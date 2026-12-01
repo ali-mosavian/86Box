@@ -1110,34 +1110,49 @@ stretches(const blit_t *b)
             || ((src->surface.format == GFX3D_FMT_ARGB8888) && (op->dst.format == GFX3D_FMT_ARGB8888)));
 }
 
-/* LINE: S and K fixed along the line, and each P of the pattern storing a value or nothing whatever D holds. */
+/* Whether a line without a pattern of its own takes one P all along it from the blit's: a solid one, or one no
+   outcome's ROP reads that stores at every pixel. */
+static int
+one_pattern_value(const gfx3d_blit_t *op)
+{
+    if (op->pattern.kind == GFX3D_PATTERN_SOLID)
+        return 1;
+    for (int k = 0; k < 4; k++)
+        if ((op->outcome[k].action == GFX3D_BLIT_STORE_ROP) && (gfx3d_rop_operands(op->outcome[k].rop) & GFX3D_ROP_P))
+            return 0;
+    return opaque(&op->pattern);
+}
+
+/* LINE: S and K fixed along the line, and each P of the pattern storing a value or nothing whatever D holds; without
+   a pattern, the blit's one P. */
 static int
 line_values(blit_t *b, const gfx3d_line_pattern_t *pat)
 {
-    const unsigned int count = (pat->kind == GFX3D_PATTERN_COLOR) ? 8 : ((pat->kind == GFX3D_PATTERN_MONO) ? 2 : 1);
+    const unsigned int count = !pat ? 1 : ((pat->kind == GFX3D_PATTERN_COLOR) ? 8 : ((pat->kind == GFX3D_PATTERN_MONO) ? 2 : 1));
     sample_t           sample;
 
-    if ((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source))
+    if (((b->op->order == GFX3D_BLIT_WALKED) && reads_memory(&b->op->source)) || (!pat && !one_pattern_value(b->op)))
         return 0;
     /* the source as memory holds it before the line, which is how the line reads it */
     source_at(b, &line_source, 0, 0, &sample);
     for (unsigned int i = 0; i < count; i++) {
-        uint32_t p;
+        uint32_t  p  = b->op->pattern.foreground;
+        const int at = pat ? line_pattern_value(pat, i, &p) : 1;
 
-        b->stores[i] = (sample.stores && line_pattern_value(pat, i, &p)) ? fixed_store(b, p, sample.s, sample.k, &b->value[i]) : 0;
+        b->stores[i] = (sample.stores && at) ? fixed_store(b, p, sample.s, sample.k, &b->value[i]) : 0;
         if (b->stores[i] < 0)
             return 0;
     }
     return 1;
 }
 
-/* The path a blit takes, or its line when pattern is not NULL. */
+/* The path a blit takes, or its line when line is set, with its pattern. */
 static path_t
-select_path(blit_t *b, const gfx3d_line_pattern_t *pattern)
+select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
 {
     const int reads = (b->op->source.kind == GFX3D_BLIT_SRC_SURFACE) || (b->op->source.kind == GFX3D_BLIT_SRC_MONO);
 
-    if (pattern)
+    if (line)
         return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
     /* the rows' runs follow rows of pixels, which a Morton order does not keep */
     if (gfx3d_layout_morton(b->op->dst.buffer.layout) || (reads && gfx3d_layout_morton(b->op->source.surface.buffer.layout)))
@@ -1591,35 +1606,39 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
     }
 }
 
-/* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE. */
+/* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE; P from its pattern, or without
+   one from the blit's at the pixel. */
 static void
 blit_line(const blit_t *b, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
 {
-    const gfx3d_blit_t  *op  = b->op;
-    gfx3d_line_walk_t    w   = *walk;
-    gfx3d_line_pattern_t pat = *pattern;
+    const gfx3d_blit_t  *op = b->op;
+    gfx3d_line_walk_t    w  = *walk;
+    gfx3d_line_pattern_t pat;
     gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
     sample_t             sample;
     uint32_t             p;
 
+    if (pattern)
+        pat = *pattern;
     /* the source as memory held it before the line; walked, as each pixel finds it */
     if (b->path != PATH_LINE)
         source_at(b, &line_source, 0, 0, &sample);
     for (unsigned int n = 0; n < walk->pixels; n++) {
         if (inside_bounds(op, w.x, w.y) && clip_runs(op, w.y, w.x, w.x + 1, runs)) {
-            const unsigned int i = line_index(&pat);
+            const unsigned int i = pattern ? line_index(&pat) : 0;
 
             if (b->path == PATH_LINE) {
                 if (b->stores[i])
                     write_pixel(b->dst_mem, op->dst.wrap, gfx3d_address(&op->dst.buffer, w.x, w.y, b->bytes), b->bytes,
                                 b->value[i]);
-            } else if (line_pattern_value(&pat, i, &p)) {
+            } else if (pattern ? line_pattern_value(&pat, i, &p) : pattern_at(&op->pattern, w.x, w.y, &p)) {
                 if (op->order == GFX3D_BLIT_WALKED)
                     source_at(b, &line_source, 0, 0, &sample);
                 blit_pixel(b, w.x, w.y, p, &sample);
             }
         }
-        gfx3d_line_pattern_advance(&pat, 1);
+        if (pattern)
+            gfx3d_line_pattern_advance(&pat, 1);
         walk_step(&w);
     }
 }
@@ -1634,7 +1653,7 @@ draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_w
         return 0;
     b->fast = fast;
     if (fast)
-        b->path = select_path(b, walk ? pattern : NULL);
+        b->path = select_path(b, walk != NULL, pattern);
     return 1;
 }
 

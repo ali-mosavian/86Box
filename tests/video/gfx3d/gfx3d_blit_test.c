@@ -786,7 +786,7 @@ ref_line_step(gfx3d_line_pattern_t *pat)
 }
 
 /* A line's pixels in walk order, each read from the source as the top left pixel of a rectangle at texel (0, 0);
-   leaves the pattern past the walk. */
+   leaves the pattern past the walk. Without a pattern, P is the blit's at each pixel. */
 static void
 ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
               gfx3d_line_pattern_t *pattern)
@@ -807,9 +807,12 @@ ref_blit_line(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_lin
         uint32_t     p;
         ref_sample_t s;
 
-        if (ref_covered(op, (int) x, (int) y) && ref_line_pattern(pattern, &p) && ref_source(op, &origin, 0, 0, src, view, &s))
+        if (ref_covered(op, (int) x, (int) y)
+            && (pattern ? ref_line_pattern(pattern, &p) : ref_pattern(&op->pattern, (int) x, (int) y, &p))
+            && ref_source(op, &origin, 0, 0, src, view, &s))
             ref_pixel(op, dst, (int) x, (int) y, p, &s);
-        ref_line_step(pattern);
+        if (pattern)
+            ref_line_step(pattern);
         if ((error > 0) || (!error && walk->step_on_zero)) {
             if (walk->y_major)
                 x += walk->x_step;
@@ -847,20 +850,22 @@ compare_draw(const char *name, const gfx3d_blit_t *op, const gfx3d_line_walk_t *
     gfx3d_line_pattern_t expected;
 
     memset(&expected, 0, sizeof(expected));
-    if (walk)
+    if (walk && pattern)
         expected = *pattern;
     memcpy(before_vram, vram, VRAM);
     memcpy(before_other, other, OTHER);
-    ref_draw(&vram_mem, op, walk, &expected);
+    ref_draw(&vram_mem, op, walk, pattern ? &expected : NULL);
     memcpy(expected_vram, vram, VRAM);
     memcpy(expected_other, other, OTHER);
     memcpy(vram, before_vram, VRAM);
     memcpy(other, before_other, OTHER);
     if (walk) {
         gfx3d_blit_line_memory(&vram_mem, op, walk, pattern);
-        past = *pattern;
-        gfx3d_line_pattern_advance(&past, walk->pixels);
-        CHECK((past.position == expected.position) && (past.repeated == expected.repeated));
+        if (pattern) {
+            past = *pattern;
+            gfx3d_line_pattern_advance(&past, walk->pixels);
+            CHECK((past.position == expected.position) && (past.repeated == expected.repeated));
+        }
     } else
         gfx3d_blit_memory(&vram_mem, op);
     cases++;
@@ -1075,7 +1080,10 @@ compare(const char *name, const gfx3d_blit_t *op)
     gfx3d_line_walk_t    walk;
     gfx3d_line_pattern_t pattern;
 
-    compare_draw(name, op, random_line_of(op, &walk, &pattern), &pattern);
+    const gfx3d_line_walk_t *line = random_line_of(op, &walk, &pattern);
+
+    /* at times a line without a pattern of its own, which takes the blit's at each pixel */
+    compare_draw(name, op, line, (line && !(next() % 4)) ? NULL : &pattern);
 }
 
 /* A range key over the stored channels of a format, each channel's range at random about the middle. */
@@ -2346,6 +2354,16 @@ test_line_path(void)
         taken = gfx3d_blit_path(&vram_mem, &op, &walk, &pattern);
         CHECK(!walk.pixels || (taken && !strcmp(taken, "line")));
         compare_draw("line path", &op, &walk, &pattern);
+
+        /* without a pattern of its own, the blit's: one P, unless an operation of P reads a mono or colour one */
+        random_pattern(&op.pattern, (gfx3d_pattern_kind_t) (next() % 3), bytes);
+        op.pattern.transparent = 0;
+        taken                  = gfx3d_blit_path(&vram_mem, &op, &walk, NULL);
+        CHECK(!walk.pixels
+              || (((op.pattern.kind == GFX3D_PATTERN_SOLID) || !(gfx3d_rop_operands(op.outcome[0].rop) & GFX3D_ROP_P))
+                      ? (taken && !strcmp(taken, "line"))
+                      : !taken));
+        compare_draw("line path", &op, &walk, NULL);
 
         /* a step away: an operation of D, a source read at each pixel */
         if (i % 2) {
