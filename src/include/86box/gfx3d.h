@@ -805,8 +805,9 @@ typedef struct gfx3d_blit_rect_t {
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then the outcome of whether the source key matches K
-   and the destination key D, a raster operation's S blended first under blend, whose result it stores with the bits
-   of result_clear cleared and those of result_set set, through the write mask, D keeping the bits outside it. */
+   and the destination key D, a raster operation's S blended first under blend, whose result, unless the result key
+   matches it, it stores with the bits of result_clear cleared and those of result_set set, through the write mask, D
+   keeping the bits outside it. */
 typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
@@ -820,6 +821,7 @@ typedef struct gfx3d_blit_t {
     gfx3d_blit_source_t      source;
     gfx3d_color_key_t        source_key; /* compares K */
     gfx3d_color_key_t        dest_key;   /* compares D */
+    gfx3d_color_key_t        result_key; /* compares the outcome's result: a match stores nothing */
     gfx3d_blit_outcome_t     outcome[4]; /* [source key matched * 2 + destination key matched] */
     uint32_t                 xor_value;
     uint32_t                 result_clear; /* destination format, whatever D holds */
@@ -1117,8 +1119,8 @@ extern const char     *gfx3d_backend_name(gfx3d_backend_t backend);
 extern void gfx3d_state_reset(gfx3d_state_t *state);
 extern void gfx3d_texture_reset(gfx3d_texture_t *texture);
 /* A copy: write mask all ones, clip unbounded, every outcome GFX3D_BLIT_STORE_ROP 0xCC, steps 0, 1, 1, INT32_MAX,
-   nearest, bytes, keys off with masks all ones, an 8x8 pattern, RGB565; blend off, set to ONE, ZERO, ADD with the
-   texel's own colour and alpha. */
+   nearest, bytes, keys off with masks all ones, an 8x8 pattern, RGB565, no result bits; blend off, set to ONE, ZERO,
+   ADD with the texel's own colour and alpha. */
 extern void gfx3d_blit_reset(gfx3d_blit_t *op);
 
 /* The software pipeline. */

@@ -140,6 +140,8 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->source_key.mask       = 0xffffffff;
     op->dest_key.format       = GFX3D_FMT_RGB565;
     op->dest_key.mask         = 0xffffffff;
+    op->result_key.format     = GFX3D_FMT_RGB565;
+    op->result_key.mask       = 0xffffffff;
     for (int i = 0; i < 4; i++) {
         op->outcome[i].action = GFX3D_BLIT_STORE_ROP;
         op->outcome[i].rop    = 0xcc;
@@ -794,6 +796,8 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d) : sample->s, d);
             break;
     }
+    if (key_matches(&op->result_key, r))
+        return;
     r = (r & ~op->result_clear) | op->result_set;
     write_pixel(b->dst_mem, wrap, addr, b->bytes, (r & op->write_mask) | (d & ~op->write_mask));
 }
@@ -1098,13 +1102,16 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
             r = gfx3d_rop3(outcome->rop, p, s, d);
             break;
     }
+    if (key_matches(&b->op->result_key, r))
+        return d;
     r = (r & ~b->op->result_clear) | b->op->result_set;
     return (r & mask) | (d & ~mask);
 }
 
 /* What a pixel of P, S and K leaves whatever D holds: 1 when it stores *v, 0 when it keeps D, -1 when that depends
    on D. The outcomes and the mask work bit by bit, so D all clear and all set tell every bit's case; a destination
-   key may pick either of two outcomes, which must then agree. */
+   key may pick either of two outcomes, which must then agree, and the result key sees a result only as a whole, so
+   it may not read D. */
 static int
 fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
 {
@@ -1117,9 +1124,11 @@ fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
     if (b->blends)
         return -1;
     for (int i = first; i <= last; i++) {
-        const uint32_t lo = outcome_store(b, &op->outcome[i], p, s, k, 0) & ones;
-        const uint32_t hi = outcome_store(b, &op->outcome[i], p, s, k, ones) & ones;
-        const int      is = (lo == hi) ? 1 : ((!lo && (hi == ones)) ? 0 : -1);
+        const uint32_t lo    = outcome_store(b, &op->outcome[i], p, s, k, 0) & ones;
+        const uint32_t hi    = outcome_store(b, &op->outcome[i], p, s, k, ones) & ones;
+        const int      whole = (op->result_key.mode == GFX3D_KEY_OFF) || (op->outcome[i].action != GFX3D_BLIT_STORE_ROP)
+            || !(gfx3d_rop_operands(op->outcome[i].rop) & GFX3D_ROP_D);
+        const int      is    = !whole ? -1 : ((lo == hi) ? 1 : ((!lo && (hi == ones)) ? 0 : -1));
 
         if ((is < 0) || ((i > first) && ((is != kind) || (is && (lo != *v)))))
             return -1;
@@ -1144,7 +1153,7 @@ stores_source(const blit_t *b, const gfx3d_blit_outcome_t *outcome)
     const uint32_t      ones = low_bytes(b->bytes);
 
     return (outcome->action == GFX3D_BLIT_STORE_ROP) && (outcome->rop == 0xcc) && ((op->write_mask & ones) == ones)
-        && !((op->result_clear | op->result_set) & ones);
+        && !((op->result_clear | op->result_set) & ones) && (op->result_key.mode == GFX3D_KEY_OFF);
 }
 
 /* Whether both keys are off, so that outcome[0] decides every pixel. */
@@ -1189,8 +1198,16 @@ fills(blit_t *b)
     const gfx3d_blit_t *op = b->op;
     const uint32_t      s  = (op->source.kind == GFX3D_BLIT_SRC_SOLID) ? op->source.value : 0;
 
-    if (!opaque(&op->pattern) || (fixed_store(b, 0, s, s, &b->value[0]) != 1)
-        || (fixed_store(b, 0xffffffff, s, s, &b->value[1]) != 1))
+    if (!opaque(&op->pattern))
+        return 0;
+    if (op->result_key.mode != GFX3D_KEY_OFF) { /* the key sees each P whole: a solid pattern's foreground alone */
+        if ((op->pattern.kind != GFX3D_PATTERN_SOLID) || (fixed_store(b, op->pattern.foreground, s, s, &b->value[0]) != 1))
+            return 0;
+        b->value[1] = b->value[0];
+        b->period   = 1;
+        return 1;
+    }
+    if ((fixed_store(b, 0, s, s, &b->value[0]) != 1) || (fixed_store(b, 0xffffffff, s, s, &b->value[1]) != 1))
         return 0;
     /* bit by bit, a P's set bits store as P all set does and its clear bits as P all clear */
     b->period = ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]))

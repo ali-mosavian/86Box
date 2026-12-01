@@ -757,6 +757,8 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE))
         s = ref_pack(op->dst.format, ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL)));
     result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (sample->k ^ op->xor_value) : ref_rop(outcome.rop, p, s, d);
+    if (ref_key(&op->result_key, result))
+        return;
     result = (result & ~op->result_clear) | op->result_set;
     ref_store(dst, op->dst.wrap, a, bytes, (result & op->write_mask) | (d & ~op->write_mask));
 }
@@ -1139,6 +1141,7 @@ random_result_bits(gfx3d_blit_t *op)
     op->result_set   = next() & next() & ~op->result_clear;
 }
 
+
 /* A walk through the canvas and about it: of a line between two points as Bresenham walks it, or of any error
    terms. */
 static void
@@ -1243,6 +1246,25 @@ random_range(gfx3d_color_key_t *key, gfx3d_format_t format)
                 key->low |= (next() % (top / 3 + 1)) << fields[f].shift[c];
                 key->high |= (top - next() % (top / 3 + 1)) << fields[f].shift[c];
             }
+}
+
+/* A key on the result at times: of two bits, a quarter of results matching, or of a range of the format's
+   channels. */
+static void
+random_result_key(gfx3d_blit_t *op, gfx3d_format_t format)
+{
+    switch (next() % 3) {
+        case 0:
+            op->result_key.mode = GFX3D_KEY_EQUAL;
+            op->result_key.mask = (1u << (next() % 16)) | (1u << (next() % 16));
+            op->result_key.key  = next();
+            break;
+        case 1:
+            random_range(&op->result_key, format);
+            break;
+        default:
+            break;
+    }
 }
 
 /* Steps of a stretch: 16.16 at times with an accumulator that wraps past 2^32 inside a rectangle, or any
@@ -1425,6 +1447,7 @@ test_outcomes(void)
                 }
                 op.xor_value = next();
                 random_result_bits(&op);
+                random_result_key(&op, format);
                 if (mode == GFX3D_KEY_EQUAL) {
                     /* two bits compared: about a quarter match */
                     op.source_key.mode = GFX3D_KEY_EQUAL;
@@ -3168,6 +3191,25 @@ test_result_bits(void)
         CHECK((gfx3d_load_le(vram, 2) == (high << 15)) && (gfx3d_load_le(vram + 2, 2) == (high << 15)));
     }
     summary("result bits");
+}
+
+/* The chroma key compares the raster operation's result: S xor D of 0Fh over 33h is the key, 3Ch, and stores
+   nothing; over 44h it stores 4Bh. */
+static void
+test_result_key(void)
+{
+    gfx3d_blit_t op;
+
+    chip_fill(&op, GFX3D_FMT_Y8, 0x0f, 2, 1);
+    op.outcome[0].rop   = 0x66;
+    op.result_key.mode  = GFX3D_KEY_EQUAL;
+    op.result_key.mask  = 0xff;
+    op.result_key.key   = 0x3c;
+    vram[0]             = 0x33;
+    vram[1]             = 0x44;
+    chip_draw(&op);
+    CHECK((vram[0] == 0x33) && (vram[1] == 0x4b));
+    summary("result key");
 }
 
 /* Values worked out by hand: linear weights, limits, a wrapping accumulator, bytes and channels filtered, a pair's
@@ -5213,6 +5255,7 @@ main(void)
     test_reset();
     test_spelled();
     test_result_bits();
+    test_result_key();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
