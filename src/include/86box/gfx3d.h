@@ -754,6 +754,41 @@ typedef struct gfx3d_blit_t {
     unsigned int             rect_count;
 } gfx3d_blit_t;
 
+/* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the
+   minor axis (x when y_major, else y) steps and error takes decrement; then error takes increment, in 32 bits
+   wrapping, and the major axis steps. */
+typedef struct gfx3d_line_walk_t {
+    int          x;
+    int          y;
+    unsigned int pixels;
+    int          y_major;
+    int          x_step; /* +1 or -1 */
+    int          y_step;
+    int32_t      error;
+    int32_t      increment;
+    int32_t      decrement;
+    int          step_on_zero;
+} gfx3d_line_walk_t;
+
+/* P along a line, at position: SOLID the foreground; MONO bit c of bits, c = position mod 32 when lsb_first, else
+   c ^ 7 (bytes MSB first), a set bit the foreground, a clear one the background or no store when transparent;
+   COLOR colors[position mod 8]. Every walked pixel, clipped or not, counts in repeated; once that reaches repeat
+   or more, repeated goes back to 0 and position on by one, back to 0 once it reaches length or more. A repeat or
+   length of 0 counts as 1. */
+typedef struct gfx3d_line_pattern_t {
+    gfx3d_pattern_kind_t kind;
+    uint32_t             bits;   /* MONO */
+    unsigned int         length; /* positions, the last length - 1 */
+    unsigned int         repeat; /* pixels at each position */
+    int                  lsb_first;
+    int                  transparent;
+    uint32_t             foreground; /* destination format */
+    uint32_t             background;
+    uint32_t             colors[8]; /* COLOR */
+    unsigned int         position;
+    unsigned int         repeated; /* pixels position has had */
+} gfx3d_line_pattern_t;
+
 #define GFX3D_BLIT_HELD   1 /* the pixels reach video memory at a synchronize */
 #define GFX3D_BLIT_LANDED 2 /* the pixels are in memory on return */
 
@@ -852,6 +887,14 @@ extern int gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill);
    read at the call. A blit the backend cannot draw is drawn in memory, that blit alone. */
 extern int gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op);
 
+/* Draws a line as gfx3d_blit draws a blit: each pixel of the walk, in its order, that the clip bounds and clip
+   rectangles let through is drawn as a rectangle's pixel is, P from the line pattern at its position. S and K are
+   those of the top left pixel of a rectangle with src_x and src_y 0, the same all along the line, read as memory
+   held them before the line, or at each pixel under GFX3D_BLIT_WALKED. The rectangles and x_reverse and y_reverse
+   go unused. On return the pattern's position and repeated are those past the walk, held or not. */
+extern int gfx3d_blit_line(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                           gfx3d_line_pattern_t *pattern);
+
 /* Non-zero while drawing waits outside video memory. */
 extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
@@ -892,9 +935,10 @@ extern void gfx3d_guard_wrote(gfx3d_guard_t *guard, uint32_t offset, uint32_t si
    renderer's copies of them cover; */
 extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, int y0, int y1);
 
-/* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, what it wrote of the memory drawn to. */
+/* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, or a gfx3d_blit_line of the walk when walk
+   is not NULL, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
-extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op);
+extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
 
 /* Whether the renderer holds drawing outside memory. */
 extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);
@@ -955,6 +999,10 @@ extern void gfx3d_fill_memory(const gfx3d_memory_t *mem, const gfx3d_fill_t *fil
 
 /* Draws a blit into memory at once. */
 extern void gfx3d_blit_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op);
+
+/* Draws a line into memory at once, as gfx3d_blit_line; the pattern stays as it was. */
+extern void gfx3d_blit_line_memory(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                                   const gfx3d_line_pattern_t *pattern);
 
 /* A raster operation of three operands (a Windows ROP3) on each bit: bit (p << 2 | s << 1 | d) of rop. */
 extern uint32_t gfx3d_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d);

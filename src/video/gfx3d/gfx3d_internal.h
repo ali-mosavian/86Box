@@ -39,6 +39,9 @@ typedef struct gfx3d_backend_ops_t {
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot draw the blit, which the renderer draws
        in memory, that blit alone */
     int (*blit)(void *priv, const gfx3d_blit_t *op);
+    /* as blit, for a line; the pattern as the line starts */
+    int (*blit_line)(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                     const gfx3d_line_pattern_t *pattern);
     int (*deferred)(const void *priv);                                     /* NULL: draws immediately */
     void (*transfers)(const void *priv, gfx3d_transfers_t *transfers);     /* NULL: costs nothing */
     void (*set_threads)(void *priv, int threads);                          /* NULL: one thread */
@@ -136,8 +139,13 @@ typedef struct gfx3d_extent_t {
 } gfx3d_extent_t;
 
 /* The bytes of the memory drawn to, of size bytes, that a blit writes (dst) and reads of its source (src), within
-   the clip bounds: all of it for a buffer that wraps, none for one in memory of its own. */
-extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, uint32_t size, gfx3d_extent_t *dst, gfx3d_extent_t *src);
+   the clip bounds: its rectangles', or its line's when walk is not NULL; all of it for a buffer that wraps, none
+   for one in memory of its own. */
+extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, uint32_t size,
+                                 gfx3d_extent_t *dst, gfx3d_extent_t *src);
+
+/* Moves a line pattern on past pixels walked pixels. */
+extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
 
 /* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
    whole bands of tiles of a tiled buffer, all of one in a Morton order. */

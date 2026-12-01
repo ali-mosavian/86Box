@@ -541,7 +541,7 @@ test_guard(void)
             op.rect_count     = 1;
             memset(&log, 0, sizeof(log));
             gfx3d_blit(renderer, &op);
-            gfx3d_guard_blitted(guard, &op);
+            gfx3d_guard_blitted(guard, &op, NULL);
             CHECK(log.told && (log.lo == (20 * PITCH + 4)) && (log.hi == (23 * PITCH + 60)));
         }
         gfx3d_guard_close(guard);
