@@ -249,6 +249,27 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
     return covered;
 }
 
+gfx3d_coverage_t
+gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v, float size,
+            float pixel_center)
+{
+    const float      half = size * 0.5f;
+    gfx3d_vertex_t   c[4];
+    gfx3d_coverage_t first;
+    gfx3d_coverage_t second;
+
+    for (int i = 0; i < 4; i++) {
+        c[i]   = *v;
+        c[i].x = (i & 1) ? (v->x + half) : (v->x - half);
+        c[i].y = (i & 2) ? (v->y + half) : (v->y - half);
+    }
+    first  = gfx3d_draw(renderer, state, &c[0], &c[1], &c[2], pixel_center);
+    second = gfx3d_draw(renderer, state, &c[1], &c[3], &c[2], pixel_center);
+    first.fragments += second.fragments;
+    first.bytes += second.bytes;
+    return first;
+}
+
 /* A line the backend refused, drawn in memory, as draw_refused draws a triangle. */
 __attribute__((noinline)) static void
 line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,

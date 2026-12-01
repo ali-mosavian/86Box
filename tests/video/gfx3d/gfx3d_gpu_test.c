@@ -757,6 +757,45 @@ test_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* Points of a size drawn on the backend as software draws them, their two triangles each, among triangles of the
+   same state, depth-tested. */
+static void
+test_points(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+    int           diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    for (int i = 0; i < 50; i++) {
+        const gfx3d_vertex_t a    = random_vertex();
+        const gfx3d_vertex_t b    = random_vertex();
+        const gfx3d_vertex_t c    = random_vertex();
+        const float          size = (float) (1 + i % 6) * ((i % 3) ? 1.0f : 1.25f);
+        const float          half = size * 0.5f;
+        gfx3d_vertex_t       q[4] = { a, a, a, a };
+
+        for (int k = 0; k < 4; k++) {
+            q[k].x += (k & 1) ? half : -half;
+            q[k].y += (k & 2) ? half : -half;
+        }
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        gfx3d_point(gpu, &st, &a, size, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &q[0], &q[1], &q[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &q[1], &q[3], &q[2], 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "points: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -1570,6 +1609,7 @@ main(int argc, char **argv)
     test_texels_without_identity(gpu);
     test_coverage(gpu);
     test_lines(gpu);
+    test_points(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);

@@ -926,6 +926,12 @@ extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state
 extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
 
+/* Draws a point of a size as Celsius and Direct3D draw one: the square of side size about v, as gfx3d_draw draws the
+   triangle of its top left, top right and bottom left corners and that of its top right, bottom right and bottom
+   left, every corner v's attributes. */
+extern gfx3d_coverage_t gfx3d_point(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v,
+                                    float size, float pixel_center);
+
 /* The coverage of a draw of the state that covers fragments pixels; of a fill. */
 extern gfx3d_coverage_t gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments);
 extern gfx3d_coverage_t gfx3d_fill_coverage(const gfx3d_fill_t *fill);
