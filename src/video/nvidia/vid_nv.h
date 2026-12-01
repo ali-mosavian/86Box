@@ -202,6 +202,13 @@ typedef struct {
 void nv10_pvideo_reset(nv_t *d);
 void nv_pfifo_reset(nv_fifo_t *fifo);
 void nv_pfifo_service(nv_t *d);
+void nv_device_update_mappings(nv_t *d);
+
+/* vid_nv_pci.c */
+uint8_t  nv_pci_read(int func, int addr, int len, void *priv);
+uint32_t nv_pbus_read(nv_t *d, uint32_t addr);
+void     nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value);
+void     nv_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 
 /* vid_nv_pmc.c */
 void     nv_pmc_update_irq(nv_t *d);

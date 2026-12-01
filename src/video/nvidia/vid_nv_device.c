@@ -36,7 +36,6 @@ static void nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work);
 static uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
 static uint8_t nv4_in(uint16_t port, void *priv);
-static void nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 
 static const nv_board_t nv4_boards[] = {
     [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
@@ -341,51 +340,6 @@ nv10_pvideo_draw(svga_t *svga, int displine)
         if (address + 3 <= limit)
             *pixel = nv10_pvideo_rgb(buffer, &svga->vram[nv_pfb_aperture_address(d, address)], sample);
     }
-}
-
-static uint8_t
-nv4_pci_read(int func, int addr, int len, void *priv)
-{
-    nv_t *d = priv;
-    if (func)
-        return 0xff;
-    return d->pci[addr];
-}
-
-/* PBUS mirrors PCI configuration space at MMIO 1800h; NV4 mirrors the header
-   and the ROM shadow control. NVIDIA's drivers write COMMAND, the ROM BAR and
-   ROM_SHADOW_ENABLE only through the mirror. */
-static int
-nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
-{
-    const uint32_t offset = addr - NV4_PBUS_PCI_MIRROR;
-    return offset < (d->board->chipset >= 0x10 ? 0x100u : 0x40u) || offset == NV4_PCI_ROM_SHADOW;
-}
-
-static uint32_t
-nv_pbus_read(nv_t *d, uint32_t addr)
-{
-    if (nv4_pbus_pci_mirror(d, addr)) {
-        uint32_t data = 0;
-        for (unsigned i = 0; i < 4; i++)
-            data |= (uint32_t) nv4_pci_read(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, d) << (i * 8);
-        return data;
-    }
-    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
-        return d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2];
-    return 0;
-}
-
-static void
-nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
-{
-    if (nv4_pbus_pci_mirror(d, addr)) {
-        for (unsigned i = 0; i < 4; i++)
-            nv4_pci_write(0, addr - NV4_PBUS_PCI_MIRROR + i, 1, value >> (i * 8), d);
-        return;
-    }
-    if (addr - NV4_PBUS_POST_BASE < NV4_PBUS_POST_COUNT * 4)
-        d->pbus_post[(addr - NV4_PBUS_POST_BASE) >> 2] = value;
 }
 
 static unsigned
@@ -5030,7 +4984,7 @@ static uint8_t
 nv4_config_read(int func, int addr, int len, void *priv)
 {
     nv_t *d = priv;
-    const uint8_t value = nv4_pci_read(func, addr, len, d);
+    const uint8_t value = nv_pci_read(func, addr, len, d);
     nv_trace_access(d->inputs, NV_TRACE_PCI, 0, ((uint32_t) func << 8) | addr, 1, value);
     return value;
 }
@@ -5040,7 +4994,7 @@ nv4_config_write(int func, int addr, int len, uint8_t value, void *priv)
 {
     nv_t *d = priv;
     nv_trace_access(d->inputs, NV_TRACE_PCI, 1, ((uint32_t) func << 8) | addr, 1, value);
-    nv4_pci_write(func, addr, len, value, d);
+    nv_pci_write(func, addr, len, value, d);
 }
 
 static uint8_t
@@ -5135,7 +5089,7 @@ nv4_replay_read(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size
         case NV_TRACE_BAR0: return size == 4 ? nv4_bar0_readl(d->bar[0] + addr, d) : nv4_bar0_readb(d->bar[0] + addr, d);
         case NV_TRACE_BAR1: return nv4_bar1_readb(d->bar[1] + addr, d);
         case NV_TRACE_PORT: return nv4_in(addr, d);
-        case NV_TRACE_PCI: return nv4_pci_read(addr >> 8, addr & 0xff, 1, d);
+        case NV_TRACE_PCI: return nv_pci_read(addr >> 8, addr & 0xff, 1, d);
         case NV_TRACE_VGA: return size == 4 ? s->readl(addr, s) : size == 2 ? s->readw(addr, s) : s->read(addr, s);
     }
     return 0;
@@ -5155,7 +5109,7 @@ nv4_replay_write(void *priv, nv_trace_space_t space, uint32_t addr, unsigned siz
             break;
         case NV_TRACE_BAR1: nv4_bar1_writeb(d->bar[1] + addr, value, d); break;
         case NV_TRACE_PORT: nv4_out(addr, value, d); break;
-        case NV_TRACE_PCI: nv4_pci_write(addr >> 8, addr & 0xff, 1, value, d); break;
+        case NV_TRACE_PCI: nv_pci_write(addr >> 8, addr & 0xff, 1, value, d); break;
         case NV_TRACE_VGA:
             if (size == 4)
                 s->writel(addr, value, s);
@@ -5195,8 +5149,8 @@ nv4_replay_flush(void *priv)
     nv10_graph_flush_raster(priv);
 }
 
-static void
-nv4_update_mappings(nv_t *d)
+void
+nv_device_update_mappings(nv_t *d)
 {
     const int powered = !d->pci[NV10_PCI_PM_CONTROL];
     const int memory = powered && (d->pci[4] & PCI_COMMAND_MEM);
@@ -5224,44 +5178,6 @@ nv4_update_mappings(nv_t *d)
     io_removehandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
     if (powered && (d->pci[4] & PCI_COMMAND_IO))
         io_sethandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
-}
-
-static void
-nv4_pci_write(int func, int addr, int len, uint8_t value, void *priv)
-{
-    nv_t *d = priv;
-    if (func)
-        return;
-    if (d->board->chipset >= 0x10 && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
-        static const uint8_t mask[] = { 0x17, 1, 0, 0xff };
-        d->pci[addr] = value & mask[addr - NV10_PCI_AGP_COMMAND];
-        return;
-    }
-    switch (addr) {
-        case 0x04: value &= 0x07; break;
-        case 0x13: d->bar[0] = (uint32_t) value << 24; break;
-        case 0x17:
-            value &= (uint8_t) (~(d->board->bar1_size - 1u) >> 24);
-            d->bar[1] = (uint32_t) value << 24;
-            break;
-        case 0x30: value &= 1; break;
-        case 0x31: value &= (uint8_t) (~(d->board->rom_size - 1u) >> 8); break;
-        case NV4_PCI_ROM_SHADOW: value &= 1; break;
-        case NV10_PCI_PM_CONTROL:
-            if (d->board->chipset < 0x10 || ((value & 3) != 0 && (value & 3) != 3))
-                return;
-            value &= 3;
-            break;
-        case 0x0c:
-        case 0x0d:
-        case 0x32:
-        case 0x33:
-        case 0x3c:
-            break;
-        default: return;
-    }
-    d->pci[addr] = value;
-    nv4_update_mappings(d);
 }
 
 static void *
@@ -5365,7 +5281,7 @@ nv4_init(const device_t *info)
     mem_mapping_add(&d->linear, 0, 0, nv4_bar1_readb, NULL, NULL, nv4_bar1_writeb, NULL, NULL,
                     NULL, MEM_MAPPING_EXTERNAL, d);
     pci_add_card(PCI_ADD_AGP, nv4_config_read, nv4_config_write, d, &d->slot);
-    nv4_update_mappings(d);
+    nv_device_update_mappings(d);
     if (nv_trace_replaying(d->inputs))
         exit(nv_trace_replay(d->inputs) ? EXIT_FAILURE : EXIT_SUCCESS);
     return d;
