@@ -18,13 +18,6 @@
 #include <string.h>
 #include "gfx3d_internal.h"
 
-/* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
-#define GFX3D_ATTR_FIELDS(X)                                                                                 \
-    X(z)                                                                                                     \
-    X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
-        X(tex[1].w)
-#define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
-
 /* Attribute plane: value(x, y) = base + dx * x + dy * y, in screen space. */
 typedef struct planes_t {
     gfx3d_attr_t base;
@@ -1044,20 +1037,19 @@ gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_p
     return 1;
 }
 
-/* Draws pixels x0 <= x < x1 of row y of a line, inside the clip rows. */
+/* Calls span for pixels x0 <= x < x1 of row y of a line inside the clip rows. */
 static void
-line_span(draw_t *d, int64_t y, int64_t x0, int64_t x1)
+line_span(const gfx3d_state_t *st, int64_t y, int64_t x0, int64_t x1, gfx3d_span_t span, void *priv)
 {
-    if ((y >= d->state->clip_top) && (y < d->state->clip_bottom))
-        draw_span(d, (int) y, (int) x0, (int) x1);
+    if ((y >= st->clip_top) && (y < st->clip_bottom))
+        span(priv, (int) y, (int) x0, (int) x1);
 }
 
-/* Draws the pixels of a line inside the clip: the major pixels inside it, then a pixel a row, or the run of a
-   row. */
+/* Calls span for the pixels of a line inside the clip: the major pixels inside it, then a pixel a row, or the run
+   of a row. */
 static void
-walk_line(draw_t *d, const line_t *ln)
+walk_line(const gfx3d_state_t *st, const line_t *ln, gfx3d_span_t span, void *priv)
 {
-    const gfx3d_state_t *st = d->state;
     int64_t              lo = ln->p_lo;
     int64_t              hi = ln->p_hi;
 
@@ -1073,12 +1065,41 @@ walk_line(draw_t *d, const line_t *ln)
 
         end = p;
         if (ln->ymajor) {
-            line_span(d, p, q, q + 1);
+            line_span(st, p, q, q + 1, span, priv);
             continue;
         }
         while ((end < hi) && (line_minor(ln, end + 1) == q))
             end++;
-        line_span(d, q, p, end + 1);
+        line_span(st, q, p, end + 1, span, priv);
+    }
+}
+
+/* The attribute planes of a line: along its major axis from v0's at the centre of its first pixel to v1's at the
+   pixel that holds v1, flat across it; a flat colour is v0's. */
+static void
+line_planes(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const line_t *ln,
+            float pixel_center, planes_t *planes)
+{
+    const gfx3d_attr_t a0    = prepare(st, &v0->attr);
+    const gfx3d_attr_t a1    = prepare(st, &v1->attr);
+    gfx3d_attr_t      *along = ln->ymajor ? &planes->dy : &planes->dx;
+    const double       step  = ln->len ? ((double) ln->mstep / (double) ln->len) : 0.0;
+    const double       first = (double) ln->m0 + pixel_center;
+
+    memset(planes, 0, sizeof(*planes));
+#define LINE_PLANE(f)                                         \
+    along->f       = (float) (((double) a1.f - a0.f) * step); \
+    planes->base.f = (float) ((double) a0.f - ((double) a1.f - a0.f) * step * first);
+    GFX3D_ATTR_FIELDS(LINE_PLANE)
+#undef LINE_PLANE
+    if (!st->gouraud) {
+        /* flat shading takes the colour of the first vertex */
+#define FLAT(f)            \
+    planes->base.f = a0.f; \
+    planes->dx.f   = 0.0f; \
+    planes->dy.f   = 0.0f;
+        GFX3D_COLOR_FIELDS(FLAT)
+#undef FLAT
     }
 }
 
@@ -1094,42 +1115,33 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
                      const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row, unsigned int rows,
                      const gfx3d_compiled_t *compiled)
 {
-    line_t        ln;
-    draw_t        d;
-    gfx3d_attr_t  a0;
-    gfx3d_attr_t  a1;
-    gfx3d_attr_t *along;
-    double        step;
-    double        first;
+    line_t ln;
+    draw_t d;
 
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
-    a0 = prepare(st, &v0->attr);
-    a1 = prepare(st, &v1->attr);
     memset(&d, 0, sizeof(d));
-
-    /* along the major axis, from a0 at the centre of pixel m0 to a1 len pixels on; flat across it */
-    along = ln.ymajor ? &d.planes.dy : &d.planes.dx;
-    step  = ln.len ? ((double) ln.mstep / (double) ln.len) : 0.0;
-    first = (double) ln.m0 + pixel_center;
-#define LINE_PLANE(f)                                          \
-    along->f        = (float) (((double) a1.f - a0.f) * step); \
-    d.planes.base.f = (float) ((double) a0.f - ((double) a1.f - a0.f) * step * first);
-    GFX3D_ATTR_FIELDS(LINE_PLANE)
-#undef LINE_PLANE
-    if (!st->gouraud) {
-        /* flat shading takes the colour of the first vertex */
-#define FLAT(f)             \
-    d.planes.base.f = a0.f; \
-    d.planes.dx.f   = 0.0f; \
-    d.planes.dy.f   = 0.0f;
-        GFX3D_COLOR_FIELDS(FLAT)
-#undef FLAT
-    }
-
+    line_planes(st, v0, v1, &ln, pixel_center, &d.planes);
     draw_init(&d, mem, st, pixel_center, row, rows, compiled);
-    walk_line(&d, &ln);
+    walk_line(st, &ln, draw_span, &d);
     return d.covered;
+}
+
+int
+gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                float pixel_center, gfx3d_attr_t planes[3], gfx3d_span_t span, void *priv)
+{
+    line_t   ln;
+    planes_t p;
+
+    if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
+        return 0;
+    line_planes(st, v0, v1, &ln, pixel_center, &p);
+    planes[0] = p.base;
+    planes[1] = p.dx;
+    planes[2] = p.dy;
+    walk_line(st, &ln, span, priv);
+    return 1;
 }
 
 unsigned int
@@ -1145,7 +1157,7 @@ gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_
     d.state  = st;
     d.rows   = 1;
     d.counts = 1;
-    walk_line(&d, &ln);
+    walk_line(st, &ln, draw_span, &d);
     return d.covered;
 }
 

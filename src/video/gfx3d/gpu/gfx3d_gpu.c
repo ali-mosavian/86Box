@@ -34,15 +34,17 @@
  *          memory of the chip's own on every draw, unless its memory_id
  *          names its texels.
  *
- *          Every draw runs on the device. A draw that samples what it
- *          writes goes one triangle at a time, each put into video memory
+ *          Every draw runs on the device. A line is the runs of pixels
+ *          gfx3d_draw_line draws, each a rectangle with the line's
+ *          attributes at its corners. A draw that samples what it writes
+ *          goes one triangle at a time, each put into video memory
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil, a stipple or a fog table, is refused,
- *          and the renderer draws it in memory, that draw alone. A depth above other bits
- *          of its word, as 24 bits over a stencil byte, is written back
- *          into its bits alone.
+ *          and the renderer draws it in memory, that draw alone. A depth
+ *          above other bits of its word, as 24 bits over a stencil byte,
+ *          is written back into its bits alone.
  *
  *          Approximate: blending is fixed function at 8 bits a channel,
  *          so a wrapped blend clamps and the destination widens as the
@@ -1773,6 +1775,23 @@ append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices,
     v->batch_floats += 3 * GFX3D_VERTEX_FLOATS;
 }
 
+/* Readies the batch for a draw of the state: PATH_GPU, or PATH_NOTHING or PATH_REFUSED as begin says. */
+static path_t
+ready(gpu_t *v, const gfx3d_state_t *st)
+{
+    return continues_batch(v, st) ? PATH_GPU : begin(v, st);
+}
+
+/* After the triangles of a draw: one that samples what it writes goes into video memory before the next. */
+static void
+drawn(gpu_t *v)
+{
+    if (v->setup.feedback)
+        synchronize_all(v, 1);
+    else if (v->batch_floats >= GPU_BATCH_FLOATS)
+        flush(v);
+}
+
 static int
 gpu_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2,
          float pixel_center)
@@ -1780,24 +1799,110 @@ gpu_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     gpu_t                      *v           = (gpu_t *) priv;
     const gfx3d_vertex_t *const vertices[3] = { v0, v1, v2 };
     const double                area        = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+    path_t                      path;
 
     if ((area == 0.0) || !isfinite(area))
         return 1;
-    if (!continues_batch(v, st)) {
-        switch (begin(v, st)) {
-            case PATH_NOTHING:
-                return 1;
-            case PATH_REFUSED:
-                return 0;
-            default:
-                break;
-        }
+    path = ready(v, st);
+    if (path == PATH_GPU) {
+        append(v, st, vertices, pixel_center);
+        drawn(v);
     }
-    append(v, st, vertices, pixel_center);
-    if (v->setup.feedback)
-        synchronize_all(v, 1);
-    else if (v->batch_floats >= GPU_BATCH_FLOATS)
-        flush(v);
+    return path != PATH_REFUSED;
+}
+
+/* A line drawn as the runs of pixels gfx3d_draw_line draws, rectangles of two triangles whose corners take the line's
+   attribute planes, so the device shades just those pixels with the attributes software gives them. A run directly
+   below the one before it, as a steep line's are, joins its rectangle. */
+typedef struct line_draw_t {
+    gpu_t               *v;
+    const gfx3d_state_t *st;
+    gfx3d_attr_t         planes[3];
+    float                pixel_center;
+    int                  x0, x1, y0, y1; /* the rectangle not yet drawn: columns x0 to x1, rows y0 to y1, exclusive */
+} line_draw_t;
+
+/* A corner (x, y) of a run, in the line's coordinates, with the planes' attributes there. */
+static gfx3d_vertex_t
+line_corner(const line_draw_t *l, float x, float y)
+{
+    const gfx3d_attr_t *p = l->planes;
+    gfx3d_vertex_t      c;
+
+    c.x = x;
+    c.y = y;
+#define CORNER(f) c.attr.f = p[0].f + p[1].f * x + p[2].f * y;
+    GFX3D_ATTR_FIELDS(CORNER)
+#undef CORNER
+    for (int k = 0; (k < GFX3D_MAX_TEXTURES) && l->st->perspective; k++)
+        if (c.attr.tex[k].w != 0.0f) { /* the planes hold s * w and t * w */
+            c.attr.tex[k].s /= c.attr.tex[k].w;
+            c.attr.tex[k].t /= c.attr.tex[k].w;
+        }
+    return c;
+}
+
+/* Draws the rectangle not yet drawn, its edges between pixel centres. */
+static void
+line_rectangle(line_draw_t *l)
+{
+    const float                 left      = (float) l->x0 - 0.5f + l->pixel_center;
+    const float                 right     = (float) l->x1 - 0.5f + l->pixel_center;
+    const float                 top       = (float) l->y0 - 0.5f + l->pixel_center;
+    const float                 bottom    = (float) l->y1 - 0.5f + l->pixel_center;
+    const gfx3d_vertex_t        c[4]      = { line_corner(l, left, top), line_corner(l, right, top), line_corner(l, left, bottom),
+                                              line_corner(l, right, bottom) };
+    const gfx3d_vertex_t *const first[3]  = { &c[0], &c[1], &c[2] };
+    const gfx3d_vertex_t *const second[3] = { &c[1], &c[3], &c[2] };
+
+    if (l->y0 >= l->y1)
+        return;
+    if ((l->v->batch_floats + 6 * GFX3D_VERTEX_FLOATS) > GPU_BATCH_FLOATS)
+        flush(l->v);
+    append(l->v, l->st, first, l->pixel_center);
+    append(l->v, l->st, second, l->pixel_center);
+}
+
+static void
+line_run(void *priv, int y, int x0, int x1)
+{
+    line_draw_t *l = (line_draw_t *) priv;
+
+    if ((x0 == l->x0) && (x1 == l->x1) && (y == l->y1)) {
+        l->y1++;
+        return;
+    }
+    line_rectangle(l);
+    l->x0 = x0;
+    l->x1 = x1;
+    l->y0 = y;
+    l->y1 = y + 1;
+}
+
+static int
+gpu_draw_line(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+              float pixel_center)
+{
+    gpu_t      *v = (gpu_t *) priv;
+    line_draw_t l;
+    path_t      path;
+    int         x0;
+    int         y0;
+    int         x1;
+    int         y1;
+
+    if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
+        return 1;
+    path = ready(v, st);
+    if (path != PATH_GPU)
+        return path != PATH_REFUSED;
+    memset(&l, 0, sizeof(l));
+    l.v            = v;
+    l.st           = st;
+    l.pixel_center = pixel_center;
+    gfx3d_line_runs(st, v0, v1, last_pixel, pixel_center, l.planes, line_run, &l);
+    line_rectangle(&l);
+    drawn(v);
     return 1;
 }
 
@@ -1984,6 +2089,7 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
         .init              = init_fn,               \
         .close             = gpu_close,             \
         .draw              = gpu_draw,              \
+        .draw_line         = gpu_draw_line,         \
         .synchronize       = gpu_synchronize,       \
         .synchronize_range = gpu_synchronize_range, \
         .cpu_written       = gpu_cpu_written,       \
