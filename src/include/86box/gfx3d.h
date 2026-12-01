@@ -645,11 +645,11 @@ typedef enum gfx3d_pattern_kind_t {
 /* P at (x, y) is the pattern's pixel ((x + origin_x) mod width, (y + origin_y) mod height), width and height
    2^log2_width and 2^log2_height. A mono row's pixel c is bit c when lsb_first, else bit c ^ 7 (bytes MSB first);
    a set bit is the foreground, a clear one the background, or no store when transparent. A colour pattern's pixel
-   in row r and column c is pixels[r * 8 + c]. */
+   in row r and column c is pixels[r * width + c], 64 pixels at most: 8 by 8, or 64 in a row or a column. */
 typedef struct gfx3d_pattern_t {
     gfx3d_pattern_kind_t kind;
-    unsigned int         log2_width; /* mono up to 5, colour up to 3 */
-    unsigned int         log2_height;
+    unsigned int         log2_width;  /* mono up to 5, colour up to 6 */
+    unsigned int         log2_height; /* mono up to 5, colour up to 6 less log2_width */
     int                  lsb_first;
     int                  transparent;
     int                  origin_x;
