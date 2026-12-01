@@ -342,13 +342,28 @@ gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
     pattern->repeated = (unsigned int) (pixels % repeat);
 }
 
-/* The texel an axis reads at distance i from the rectangle's edge; a copy's steps divide by nothing. */
+/* The texel an axis's accumulator places at distance i from the rectangle's edge; a copy's steps divide by
+   nothing. */
 static int
-texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+placed_texel(const gfx3d_step_t *s, int origin, uint32_t i)
 {
     const uint32_t acc = s->phase + i * s->step;
 
     return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
+}
+
+/* Texel t held to 0 to the axis's limit when it clamps. */
+static int
+held_texel(const gfx3d_step_t *s, int t)
+{
+    return !s->clamp ? t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : t));
+}
+
+/* The texel an axis reads at distance i from the rectangle's edge. */
+static int
+texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+{
+    return held_texel(s, placed_texel(s, origin, i));
 }
 
 /* The texel a linear filter weighs in after texel t of an axis. */
@@ -356,6 +371,13 @@ static int
 next_texel(const gfx3d_step_t *s, int t)
 {
     return (t < s->limit) ? (t + 1) : t;
+}
+
+/* The texel a linear filter weighs in at distance i: after the placed one, held as the axis holds it. */
+static int
+next_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+{
+    return held_texel(s, next_texel(s, placed_texel(s, origin, i)));
 }
 
 /* The weight of 256 a linear filter gives the next texel at distance i from the rectangle's edge. */
@@ -383,7 +405,7 @@ texel_range(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1, int *lo
 static int
 unit_step(const gfx3d_step_t *s)
 {
-    return (s->step == 1) && (s->denominator <= 1);
+    return (s->step == 1) && (s->denominator <= 1) && !s->clamp;
 }
 
 /* The texel column the source reads for pixel x of rectangle r. */
@@ -550,8 +572,8 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
     out->stores = !src->bounded || inside(b->src_mem, src->surface.wrap, addr, b->src_bytes);
     c           = converted(b, u, v, out->k);
     if (src->filter == GFX3D_FILTER_LINEAR) { /* along x on both rows, then between them */
-        const int      u1 = next_texel(&src->x, u);
-        const int      v1 = next_texel(&src->y, v);
+        const int      u1 = next_texel_at(&src->x, r->src_x, i);
+        const int      v1 = next_texel_at(&src->y, r->src_y, j);
         const uint32_t wx = weight_at(&src->x, i);
 
         c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx), weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx),
@@ -1125,7 +1147,7 @@ stretches(const blit_t *b)
     const gfx3d_blit_t        *op  = b->op;
     const gfx3d_blit_source_t *src = &op->source;
 
-    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || (src->x.denominator != 65536) || b->blends || !opaque(&op->pattern)
+    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || (src->x.denominator != 65536) || src->x.clamp || b->blends || !opaque(&op->pattern)
         || !keys_off(op) || !stores_source(b, &op->outcome[0]))
         return 0;
     if (src->filter != GFX3D_FILTER_LINEAR)
@@ -1487,7 +1509,7 @@ run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
             row.sx0   = -(int) (acc0 >> 16);
             row.sxlim = (limit > INT_MAX) ? INT_MAX : ((limit < INT_MIN) ? INT_MIN : (int) limit);
             row.s0    = src_run(b, u0, v, (uint64_t) end - (uint64_t) u0 + 1);
-            row.s1    = row.linear ? src_run(b, u0, next_texel(&src->y, v), (uint64_t) end - (uint64_t) u0 + 1) : row.s0;
+            row.s1    = row.linear ? src_run(b, u0, next_texel_at(&src->y, r->src_y, j), (uint64_t) end - (uint64_t) u0 + 1) : row.s0;
             row.d     = (row.s0 && row.s1) ? dst_run(b, x0, y, n) : NULL;
         }
         if (row.d)
