@@ -52,8 +52,11 @@ typedef enum gfx3d_format_t {
        selectors of them and two colours between, (2 c0 + c1) / 3 and (c0 + 2 c1) / 3; never stored in tiles */
     GFX3D_FMT_DXT1, /* 8 bytes; with c0 not above c1, (c0 + c1) / 2 and transparent black for the last two */
     GFX3D_FMT_DXT3, /* 16 bytes: a 4-bit alpha a texel, then the colours */
-    GFX3D_FMT_DXT5  /* 16 bytes: alphas a0 and a1 and a 3-bit selector a texel of them and those between, then the
+    GFX3D_FMT_DXT5, /* 16 bytes: alphas a0 and a1 and a 3-bit selector a texel of them and those between, then the
                        colours */
+    /* red, green and blue of 10 bits: their top 8 bits as XRGB8888 holds them, their low 2 in bits 29-28, 27-26 and
+       25-24; as XRGB8888 but in a blit at GFX3D_BLIT_RGB10 */
+    GFX3D_FMT_XRGB8888_LOW2
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
