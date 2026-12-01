@@ -675,6 +675,48 @@ test_guard(gfx3d_renderer_t *gpu)
     gfx3d_guard_close(guard);
 }
 
+/* Lines drawn on the backend as software draws them: Gouraud, perspective-textured and depth-tested, one in every
+   pair beside a triangle of the same state, all in one batch with no upload after the first. */
+static void
+test_lines(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    gfx3d_synchronize(gpu);
+    before = gfx3d_transfers(gpu);
+    for (int i = 0; i < 50; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        gfx3d_line(gpu, &st, &a, &b, i & 1, 0.5f);
+        gfx3d_draw_line(&cpu_mem, &st, &a, &b, i & 1, 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    if (((after.draws - before.draws) != 1) || ((after.uploaded - before.uploaded) > (WIDTH * HEIGHT * 4))) {
+        fprintf(stderr, "lines: %d draws and %d bytes uploaded\n", (int) (after.draws - before.draws),
+                (int) (after.uploaded - before.uploaded));
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "lines: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -1379,6 +1421,7 @@ main(int argc, char **argv)
 
     test_texels_without_identity(gpu);
     test_coverage(gpu);
+    test_lines(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);

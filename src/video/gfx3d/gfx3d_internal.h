@@ -105,6 +105,12 @@ extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,
                                          unsigned int rows, const gfx3d_compiled_t *compiled);
 
+/* A line as gfx3d_draw_line draws it: its attribute planes, the value at (x, y) planes[0] + planes[1] * x +
+   planes[2] * y of the attributes perspective takes as s * w and t * w, and span(priv, y, x0, x1) for each run of
+   pixels it draws inside the clip rows; 0 when it draws none. */
+extern int gfx3d_line_runs(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                           float pixel_center, gfx3d_attr_t planes[3], gfx3d_span_t span, void *priv);
+
 /* The columns x0 to x1 and rows y0 to y1 of the pixels a line draws, unclipped; 0 when it draws none. */
 extern int gfx3d_line_bounds(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel, float pixel_center,
                              int *x0, int *y0, int *x1, int *y1);
@@ -282,6 +288,16 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
 {
     return (st->depth_bits == 16) ? 2 : 4;
 }
+
+/* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
+#define GFX3D_ATTR_FIELDS(X)                                                                  \
+    X(z)                                                                                      \
+    X(r)                                                                                      \
+    X(g)                                                                                      \
+    X(b)                                                                                      \
+    X(a) X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
+        X(tex[1].w)
+#define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* The memory a buffer lies in: its own, or the memory drawn to. */
 static inline const gfx3d_memory_t *
