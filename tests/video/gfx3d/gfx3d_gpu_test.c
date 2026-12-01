@@ -1690,6 +1690,25 @@ main(int argc, char **argv)
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
+    /* the bits a target's format packs as 0, XRGB8888's top byte and XRGB1555's bit 15, which the device stores as
+       software stores them: 0 where drawn */
+    for (int f = 0; f < 2; f++) {
+        const gfx3d_format_t format = f ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_XRGB8888;
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+        const uint32_t       unused = ~gfx3d_pack_color(format, 0xffffffff) & ((bytes == 4) ? 0xffffffff : 0xffff);
+        int                  off    = 0;
+
+        reset_memory();
+        target(&st, format);
+        check_on_device(gpu, "unused bits", &st, NULL, 1);
+        for (uint32_t a = 0; a < (uint32_t) (WIDTH * HEIGHT) * bytes; a += bytes)
+            off += ((load(gpu_vram + a, bytes) ^ load(cpu_vram + a, bytes)) & unused) != 0;
+        if (off > OUTLIERS) {
+            fprintf(stderr, "unused bits of format %d: %d pixels differ\n", format, off);
+            failures++;
+        }
+    }
+
     /* targets of 10 bits a channel, which the backend draws in memory, their low bits as software stores them */
     for (int f = 0; f < 2; f++) {
         const gfx3d_transfers_t before = gfx3d_transfers(gpu);
