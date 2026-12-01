@@ -78,9 +78,9 @@ extern int gfx3d_jit_indexed(gfx3d_format_t format);
 /* How the texture's texels decode in a span; layout for GFX3D_JIT_DECODE_LAYOUT. */
 extern gfx3d_jit_decode_t gfx3d_jit_decode_of(const gfx3d_texture_t *tex, gfx3d_jit_layout_t *layout);
 
-/* Stage i is sampled in the span: its texels lie in rows, or in tiles but for 4-bit texels, its format decodes, and
-   a bilinear weighing has up to 7 fraction bits, so its sums fit signed words; else the span calls
-   gfx3d_sample_stage. */
+/* Stage i is sampled in the span: its texels lie in rows, or in tiles but for 4-bit texels, in a memory of their own
+   that is not paged, which a memory stays for good, its format decodes, and a bilinear weighing has up to 7 fraction
+   bits, so its sums fit signed words; else the span calls gfx3d_sample_stage. */
 extern int gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i);
 
 /* How a span finds the texels of a level of a texture with levels stored in tiles: the rows of a band of tiles less

@@ -175,7 +175,7 @@ gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
     const gfx3d_texture_t *tex = &st->texture[i];
     gfx3d_jit_layout_t     layout;
 
-    return !tex->layout && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4))
+    return !tex->layout && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4)) && !(tex->memory && tex->memory->pages)
         && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
         && weighs_in_words(tex, tex->mag_filter);
 }

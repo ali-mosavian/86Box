@@ -603,7 +603,7 @@ paged_state(gfx3d_state_t *st, const gfx3d_memory_t *texels)
 
 /* A paged memory draws, fills and blits where its pages put the bytes, as the same memory unpaged does, on the
    interpreter, on four threads and in compiled spans, which run a page at a time; textures read it through its
-   pages, from it or a memory of their own. */
+   pages, from it or a memory of their own, and read a paged memory of their own through its pages. */
 static void
 test_paged_memory(void)
 {
@@ -625,22 +625,25 @@ test_paged_memory(void)
         batch = (mode == 1) ? gfx3d_batch_create(&paged, 4) : NULL;
         seed  = 9;
         for (int i = 0; i < 40; i++) {
-            const gfx3d_memory_t *texels = (i & 1) ? NULL : &unpaged;
+            /* texels in a memory of their own unpaged, in the memory drawn to, or in a paged memory of their own */
+            const int     where = i % 3;
+            gfx3d_state_t ref;
 
-            paged_state(&st, texels);
+            paged_state(&st, (where == 0) ? &unpaged : ((where == 1) ? NULL : &paged));
+            paged_state(&ref, (where == 1) ? NULL : &unpaged);
             random_triangle(&seed, v);
             for (int k = 0; k < 3; k++) {
                 v[k].x *= 2.0f;
                 v[k].y *= 2.0f;
             }
             code.fn = ((mode >= 2) && jit) ? gfx3d_jit_span(jit, &st) : NULL;
-            gfx3d_draw_triangle(&unpaged, &st, &v[0], &v[1], &v[2], 0.5f);
+            gfx3d_draw_triangle(&unpaged, &ref, &v[0], &v[1], &v[2], 0.5f);
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
             else
                 gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
             if (i == 20) {
-                gfx3d_draw_line(&unpaged, &st, &v[0], &v[1], 1, 0.5f);
+                gfx3d_draw_line(&unpaged, &ref, &v[0], &v[1], 1, 0.5f);
                 if (batch)
                     gfx3d_batch_draw_line(batch, &st, NULL, &v[0], &v[1], 1, 0.5f);
                 else
