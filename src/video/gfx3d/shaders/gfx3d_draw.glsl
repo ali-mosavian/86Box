@@ -50,6 +50,7 @@ GFX3D_UNIFORMS uniform Draw {
     int   dither;
     int   round_half;
     int   quantize;
+    uint  zero_extend; /* ARGB8888 bits a target that widens with zero bits keeps of its unpacked colour; else all */
     int   register_combine;
     int   rc_stage_count;
     int   rc_precision;

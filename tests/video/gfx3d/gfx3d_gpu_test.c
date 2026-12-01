@@ -1426,8 +1426,8 @@ main(int argc, char **argv)
             check(gpu, names[op], &st, NULL, 2);
         }
 
-        /* a subtraction that wraps modulo 256, and a destination widened with zero bits, which the device's
-           fixed-function blend cannot do: drawn in memory, as software draws them */
+        /* a subtraction that wraps modulo 256, which the device's fixed-function blend cannot do, drawn in memory;
+           a destination widened with zero bits, which a copy of its own holds so, drawn by the device */
         reset_memory();
         target(&st, format);
         st.blend      = 1;
@@ -1439,7 +1439,15 @@ main(int argc, char **argv)
         st.blend_wrap       = 0;
         st.blend_op         = GFX3D_BLEND_OP_ADD;
         st.dest_zero_extend = 1;
-        check(gpu, "blend zero-extended destination", &st, NULL, 1);
+        {
+            const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+
+            check(gpu, "blend zero-extended destination", &st, NULL, 1);
+            if (gfx3d_transfers(gpu).draws == before.draws) {
+                fprintf(stderr, "blend zero-extended destination: not drawn by the device\n");
+                failures++;
+            }
+        }
 
         /* alpha and intensity, opaque in every other draw */
         reset_memory();
