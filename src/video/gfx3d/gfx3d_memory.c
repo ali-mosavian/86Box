@@ -114,7 +114,7 @@ gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int
     gfx3d_buffer_span(&st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), x0, y0, x1, y1, &begin, &end);
     if (!st->color_buffer.memory)
         nwrites += (unsigned int) extent_of(begin, end, size, &writes[nwrites]);
-    gfx3d_buffer_span(&st->depth_buffer, (st->depth_bits == 16) ? 2 : 4, x0, y0, x1, y1, &begin, &end);
+    gfx3d_buffer_span(&st->depth_buffer, gfx3d_depth_bytes(st), x0, y0, x1, y1, &begin, &end);
     if (depth && !st->depth_buffer.memory)
         nwrites += (unsigned int) extent_of(begin, end, size, &writes[nwrites]);
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++) {

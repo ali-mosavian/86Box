@@ -219,7 +219,7 @@ static void
 span_bytes(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int xs, int xe, uint8_t *save, int restore)
 {
     const unsigned int cbytes = gfx3d_bytes_per_pixel(st->color_format);
-    const unsigned int zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const unsigned int zbytes = gfx3d_depth_bytes(st);
 
     row_bytes(mem, &st->color_buffer, y, xs, xe, cbytes, save, restore);
     row_bytes(mem, &st->depth_buffer, y, xs, xe, zbytes, save + (size_t) (xe - xs) * cbytes, restore);
