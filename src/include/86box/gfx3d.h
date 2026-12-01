@@ -261,9 +261,9 @@ typedef enum gfx3d_rc_mapping_t {
 /* An input: a register's colour or its alpha on every channel; in an alpha, the alpha or the blue, which alpha
    names here too. */
 typedef struct gfx3d_rc_input_t {
-    gfx3d_rc_register_t reg;
-    uint8_t             alpha;   /* the alpha in a colour; the alpha, not the blue, in an alpha */
-    uint8_t             mapping; /* gfx3d_rc_mapping_t */
+    uint8_t reg;     /* gfx3d_rc_register_t; past the last, ZERO */
+    uint8_t alpha;   /* the alpha in a colour; the alpha, not the blue, in an alpha */
+    uint8_t mapping; /* gfx3d_rc_mapping_t */
 } gfx3d_rc_input_t;
 
 typedef enum gfx3d_rc_scale_t {
@@ -278,11 +278,11 @@ typedef enum gfx3d_rc_scale_t {
    a * b where not. Each is rounded to 255ths, less 128/255 with bias, scaled, held to the precision's range, and
    written to its register; ZERO writes none. The stage reads every register before it writes any. */
 typedef struct gfx3d_rc_half_t {
-    gfx3d_rc_input_t    a, b, c, d;
-    gfx3d_rc_register_t ab_out, cd_out, sum_out;
-    uint8_t             ab_dot, cd_dot, mux;
-    uint8_t             scale; /* gfx3d_rc_scale_t */
-    uint8_t             bias;
+    gfx3d_rc_input_t a, b, c, d;
+    uint8_t          ab_out, cd_out, sum_out; /* gfx3d_rc_register_t */
+    uint8_t          ab_dot, cd_dot, mux;
+    uint8_t          scale; /* gfx3d_rc_scale_t */
+    uint8_t          bias;
 } gfx3d_rc_half_t;
 
 typedef struct gfx3d_rc_stage_t {
@@ -304,12 +304,13 @@ typedef enum gfx3d_rc_precision_t {
     GFX3D_RC_UNSIGNED
 } gfx3d_rc_precision_t;
 
+/* Bytes, so the states that carry one stay small to compare. */
 typedef struct gfx3d_register_combiner_t {
-    gfx3d_rc_precision_t precision;
-    unsigned int         stages; /* the general stages that run, from stage 0 */
-    gfx3d_rc_stage_t     stage[GFX3D_RC_STAGES];
-    gfx3d_rc_final_t     final;
-    uint32_t             constant[2]; /* ARGB8888 */
+    uint8_t          precision; /* gfx3d_rc_precision_t */
+    uint8_t          stages;    /* the general stages that run, from stage 0 */
+    gfx3d_rc_stage_t stage[GFX3D_RC_STAGES];
+    gfx3d_rc_final_t final;
+    uint32_t         constant[2]; /* ARGB8888 */
 } gfx3d_register_combiner_t;
 
 /* The levels of a texture that hold texels. A level of detail on one that does not takes the next one, as a Voodoo
