@@ -388,18 +388,33 @@ ref_texel(const gfx3d_step_t *s, int origin, int64_t i)
 
 static uint32_t ref_rgb10(uint32_t argb);
 
+/* A gradient's colour at pixel i, j, as ARGB8888. */
 static uint32_t
-ref_gradient(const gfx3d_blit_t *op, int64_t i, int64_t j)
+ref_gradient_argb(const gfx3d_blit_source_t *src, int64_t i, int64_t j)
 {
-    const gfx3d_blit_source_t *src  = &op->source;
-    uint32_t                   argb = 0;
+    uint32_t argb = 0;
 
     for (int c = 0; c < 4; c++) {
         const int64_t v = floor_div(src->start[c] + (int64_t) src->slope_x[c] * i + (int64_t) src->slope_y[c] * j, 65536);
 
         argb |= (uint32_t) ((v < 0) ? 0 : ((v > 255) ? 255 : v)) << (8 * (3 - c));
     }
+    return argb;
+}
+
+static uint32_t
+ref_gradient(const gfx3d_blit_t *op, int64_t i, int64_t j)
+{
+    const uint32_t argb = ref_gradient_argb(&op->source, i, j);
+
     return (op->precision == GFX3D_BLIT_RGB10) ? ref_rgb10(argb) : gfx3d_pack_color(op->dst.format, argb);
+}
+
+/* The top 8 bits of each channel of a colour at 10 bits, as RGB888. */
+static uint32_t
+ref_top8(uint32_t w)
+{
+    return (((w >> 22) & 0xff) << 16) | (((w >> 12) & 0xff) << 8) | ((w >> 2) & 0xff);
 }
 
 static int
@@ -764,6 +779,71 @@ ref_blend(const gfx3d_blit_blend_t *bl, uint32_t src, uint32_t dst)
     return out;
 }
 
+/* A factor of n bits, 2^n for one, on channel c (24 the alpha) of the source s and destination d as ARGB8888: its
+   top n bits, all ones counting one, an inverse one less them. */
+static int64_t
+ref_factor_bits(gfx3d_blend_t f, uint32_t s, uint32_t d, int c, unsigned int n)
+{
+    static const gfx3d_blend_t plain[] = {
+        [GFX3D_BLEND_INV_SRC_COLOR] = GFX3D_BLEND_SRC_COLOR, [GFX3D_BLEND_INV_SRC_ALPHA] = GFX3D_BLEND_SRC_ALPHA,
+        [GFX3D_BLEND_INV_DST_ALPHA] = GFX3D_BLEND_DST_ALPHA, [GFX3D_BLEND_INV_DST_COLOR] = GFX3D_BLEND_DST_COLOR
+    };
+    const int64_t one     = (int64_t) 1 << n;
+    const int     inverse = (f < (int) (sizeof(plain) / sizeof(plain[0]))) && plain[f];
+    int64_t       x;
+
+    if ((f == GFX3D_BLEND_ZERO) || (f == GFX3D_BLEND_ONE))
+        return (f == GFX3D_BLEND_ONE) ? one : 0;
+    x = ref_factor(inverse ? plain[f] : f, s, d, c) >> (8 - n);
+    x = (x == (one - 1)) ? one : x;
+    return inverse ? (one - x) : x;
+}
+
+/* S at 10 bits a channel blended with D at 10 bits, weighed at the blend's factor bits by the factors of the source
+   sample s and D's ARGB8888 d. */
+static uint32_t
+ref_blend_bits(const gfx3d_blit_blend_t *bl, uint32_t s, uint32_t s10, uint32_t d, uint32_t d10)
+{
+    const unsigned int n   = bl->factor_bits;
+    const int64_t      one = (int64_t) 1 << n;
+    uint32_t           out = 0;
+
+    for (int k = 0; k < 3; k++) { /* red, green, blue */
+        const int     c  = 16 - 8 * k;  /* the channel in ARGB8888 */
+        const int     at = 20 - 10 * k; /* and at 10 bits */
+        const int64_t s8 = (s10 >> (at + 2)) & 0xff;
+        const int64_t d8 = (d10 >> (at + 2)) & 0xff;
+        const int64_t fs = ref_factor_bits(bl->src, s, d, c, n);
+        const int64_t fd = ref_factor_bits(bl->dst, s, d, c, n);
+        int64_t       v;
+
+        if ((fs == one) && !fd)
+            v = (s8 << 2) | (s8 >> 6);
+        else if (!fs && (fd == one))
+            v = (d10 >> at) & 0x3ff;
+        else
+            switch (bl->op) {
+                case GFX3D_BLEND_OP_SUBTRACT:
+                    v = floor_div((s8 * fs - d8 * fd) * 4, one);
+                    break;
+                case GFX3D_BLEND_OP_REVERSE_SUBTRACT:
+                    v = floor_div((d8 * fd - s8 * fs) * 4, one);
+                    break;
+                case GFX3D_BLEND_OP_MIN:
+                    v = ((s8 < d8) ? s8 : d8) * 4;
+                    break;
+                case GFX3D_BLEND_OP_MAX:
+                    v = ((s8 > d8) ? s8 : d8) * 4;
+                    break;
+                default:
+                    v = floor_div((s8 * fs + d8 * fd) * 4, one);
+                    break;
+            }
+        out |= (uint32_t) ((v < 0) ? 0 : ((v > 0x3ff) ? 0x3ff : v)) << at;
+    }
+    return out;
+}
+
 /* A pixel's S, K and, for a blend, S as ARGB8888 with the source alpha. */
 typedef struct ref_sample_t {
     uint32_t s;
@@ -849,15 +929,17 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
                 a   = buf->offset + (uint32_t) floor_div(k, 8);
                 bit = k - floor_div(k, 8) * 8;
             }
-            set    = (ref_load(1, m, view, src->surface.wrap, a, 1) >> (src->lsb_first ? bit : (7 - bit))) & 1;
-            out->s = set ? src->foreground : src->background;
-            out->k = out->s;
+            set       = (ref_load(1, m, view, src->surface.wrap, a, 1) >> (src->lsb_first ? bit : (7 - bit))) & 1;
+            out->s    = set ? src->foreground : src->background;
+            out->k    = out->s;
+            out->argb = ref_source_color(op, 0xff000000 | ref_top8(out->s), i, j);
             return set || !src->transparent;
         default:
             out->s = 0;
             break;
     }
-    out->k = out->s;
+    out->k    = out->s;
+    out->argb = ref_source_color(op, (src->kind == GFX3D_BLIT_SRC_GRADIENT) ? ref_gradient_argb(src, i, j) : (0xff000000 | ref_top8(out->s)), i, j);
     return 1;
 }
 
@@ -878,7 +960,12 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     outcome = op->outcome[match + (ref_key(&op->dest_key, dw) ? 1 : 0)];
     if (outcome.action == GFX3D_BLIT_STORE_NOTHING)
         return;
-    if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
+    if (op->blend.enable && wide && op->blend.factor_bits) {
+        const uint32_t a = op->blend.alpha_table ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
+
+        s = ref_blend_bits(&op->blend, (a << 24) | ref_top8(sample->s), sample->s,
+                           (ref_unpack(op->dst.format, d, NULL) & 0xff000000) | ref_top8(dw), dw);
+    } else if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
@@ -1914,8 +2001,9 @@ test_conversions(void)
     summary("conversions");
 }
 
-/* Blits at 10 bits a channel into every RGB format and the one of 10 bits, of every source, through no dither, the RIVA 128's and random
-   ones, with keys and outcomes at times, P and S of any 30 bits. */
+/* Blits at 10 bits a channel into every RGB format and the one of 10 bits, of every source, through no dither, the
+   RIVA 128's and random ones, with keys and outcomes at times, P and S of any 30 bits, blended at factor bits at
+   times. */
 static void
 test_rgb10(void)
 {
@@ -1923,9 +2011,11 @@ test_rgb10(void)
                                                    GFX3D_FMT_RGB565,   GFX3D_FMT_ARGB4444, GFX3D_FMT_RGB888,
                                                    GFX3D_FMT_ARGB8888, GFX3D_FMT_XRGB8888, GFX3D_FMT_XRGB8888_LOW2 };
     static gfx3d_dither_t       random_dither;
+    static uint8_t              alpha_table[256];
     gfx3d_blit_t                op;
 
     randomize(vram, VRAM);
+    randomize(alpha_table, sizeof(alpha_table));
     for (int i = 0; i < 1350; i++) {
         const gfx3d_format_t           to   = wide_formats[i % 9];
         const gfx3d_blit_source_kind_t kind = (gfx3d_blit_source_kind_t) ((i / 9) % 5);
@@ -1961,6 +2051,11 @@ test_rgb10(void)
             op.result_key.key  = next();
         }
         random_result_bits(&op);
+        if (next() % 2) { /* weighed at factor bits, of the source alpha through a table at times */
+            random_blend(&op.blend);
+            op.blend.factor_bits = 1 + next() % 8;
+            op.blend.alpha_table = (next() % 2) ? alpha_table : NULL;
+        }
         compare("rgb10", &op);
     }
     summary("rgb10");
@@ -3392,6 +3487,30 @@ test_dither_into_15_bits(void)
         for (int x = 0; x < 8; x++)
             CHECK(gfx3d_load_le(vram + y * 64 + x * 2, 2) == expected[(x ^ y) & 1]);
     summary("dither into 15 bits");
+}
+
+/* Beta one half: X8R8G8B8 red over X1R5G5B5 blue, weighed at 5 bits, red and blue 16 and 15 or 16 at 10 bits
+   dithered into 15 bits. */
+static void
+test_beta_blend(void)
+{
+    gfx3d_blit_t op;
+
+    chip_fill(&op, GFX3D_FMT_XRGB1555, 0x3fcu << 20, 4, 1);
+    op.precision            = GFX3D_BLIT_RGB10;
+    op.dither               = &riva_dither;
+    op.blend.enable         = 1;
+    op.blend.factor_bits    = 5;
+    op.blend.src            = GFX3D_BLEND_SRC_ALPHA;
+    op.blend.dst            = GFX3D_BLEND_INV_SRC_ALPHA;
+    op.blend.alpha.a.source = GFX3D_SOURCE_COLOR0; /* alpha FFh times beta 80h */
+    op.blend.color0         = 0x80000000;
+    for (int x = 0; x < 4; x++)
+        gfx3d_store_le(vram + 2 * x, 2, 0x001f);
+    chip_draw(&op);
+    for (int x = 0; x < 4; x++)
+        CHECK(gfx3d_load_le(vram + 2 * x, 2) == ((x & 1) ? 0x400f : 0x4010));
+    summary("beta blend");
 }
 
 /* A2R10G10B10 red 3FFh, green and blue 1 into 32 bits: the low two bits of each go to bits 29-24. */
@@ -5490,6 +5609,7 @@ main(void)
     test_result_key();
     test_dither_into_15_bits();
     test_32_bpp_keeps_10_bits();
+    test_beta_blend();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
