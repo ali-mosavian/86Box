@@ -334,21 +334,30 @@ ref_covered(const gfx3d_blit_t *op, int x, int y)
 static int
 ref_pattern(const gfx3d_pattern_t *pat, int x, int y, uint32_t *p)
 {
-    /* as far as the kind reaches: mono 32 by 32, colour 64 pixels, its rows w pixels apart */
+    /* as far as the kind reaches: mono 32 by 32 or 64 in a row or a column, colour 64 pixels, its rows w pixels
+       apart */
     const int     color = pat->kind == GFX3D_PATTERN_COLOR;
-    const int64_t lw    = (pat->log2_width < (color ? 6u : 5u)) ? pat->log2_width : (color ? 6 : 5);
-    const int64_t lh    = (pat->log2_height < (color ? (6u - lw) : 5u)) ? pat->log2_height : (color ? (6 - lw) : 5);
+    const int     row64 = !color && (pat->log2_width >= 6) && !pat->log2_height;
+    const int     col64 = !color && (pat->log2_height >= 6) && !pat->log2_width;
+    const int64_t lw    = row64 ? 6 : ((pat->log2_width < (color ? 6u : 5u)) ? pat->log2_width : (color ? 6 : 5));
+    const int64_t lh    = col64 ? 6 : ((pat->log2_height < (color ? (6u - lw) : 5u)) ? pat->log2_height : (color ? (6 - lw) : 5));
     const int64_t w     = (int64_t) 1 << lw;
     const int64_t h     = (int64_t) 1 << lh;
     const int64_t c = ((int64_t) x + pat->origin_x) - floor_div((int64_t) x + pat->origin_x, w) * w;
     const int64_t r = ((int64_t) y + pat->origin_y) - floor_div((int64_t) y + pat->origin_y, h) * h;
+    int64_t       k = c; /* the pixel in its word, the word rows[r], or of 64 in one string rows[k / 32] */
+    uint32_t      word;
     int           bit;
 
     switch (pat->kind) {
         case GFX3D_PATTERN_MONO:
-            /* MSB first: pixel c is bit 7 - c % 8 of byte c / 8 */
-            bit = pat->lsb_first ? (int) c : (int) ((c / 8) * 8 + 7 - c % 8);
-            if ((pat->rows[r] >> bit) & 1) {
+            if (row64 || col64)
+                k = r * w + c;
+            word = (row64 || col64) ? pat->rows[k / 32] : pat->rows[r];
+            k %= 32;
+            /* MSB first: pixel k is bit 7 - k % 8 of byte k / 8 */
+            bit = pat->lsb_first ? (int) k : (int) ((k / 8) * 8 + 7 - k % 8);
+            if ((word >> bit) & 1) {
                 *p = pat->foreground;
                 return 1;
             }
@@ -1429,6 +1438,10 @@ random_pattern(gfx3d_pattern_t *pat, gfx3d_pattern_kind_t kind, unsigned int byt
     pat->kind        = kind;
     pat->log2_width  = (kind == GFX3D_PATTERN_COLOR) ? widths[shape] : ((next() % 2) ? 5 : 3);
     pat->log2_height = (kind == GFX3D_PATTERN_COLOR) ? heights[shape] : (next() % 6);
+    if ((kind == GFX3D_PATTERN_MONO) && ((shape == 2) || (shape == 3))) { /* mono of 64 in a row or a column */
+        pat->log2_width  = widths[shape];
+        pat->log2_height = heights[shape];
+    }
     pat->lsb_first   = next() % 2;
     pat->transparent = next() % 2;
     pat->origin_x    = range(-40, 40);
@@ -3925,6 +3938,47 @@ test_zpoints(void)
     summary("zpoints");
 }
 
+/* The RIVA 128's patterns of 64 in a row and in a column, one of its colours of alpha 0, which stores nothing: P xor D
+   over random pixels, the pattern of x & 63 or y & 63, its colour 0 or 1 transparent as a port maps them, the set
+   bits turned and the colours swapped for colour 1. */
+static void
+test_long_patterns(void)
+{
+    gfx3d_blit_t op;
+
+    for (int n = 0; n < 4; n++) {
+        const int      column = n & 1;
+        const int      clear1 = n >> 1; /* colour 1 transparent, else colour 0 */
+        const uint64_t bits   = ((uint64_t) next() << 32) | next();
+        const uint64_t stored = clear1 ? ~bits : bits;
+        const uint32_t p[2]   = { next() & 0x7fff, next() & 0x7fff };
+
+        randomize(vram, VRAM);
+        memcpy(before_vram, vram, VRAM);
+        chip_fill(&op, GFX3D_FMT_XRGB1555, 0, 70, 70);
+        op.dst.buffer.pitch    = 256;
+        op.outcome[0].rop      = 0x5a;
+        op.pattern.kind        = GFX3D_PATTERN_MONO;
+        op.pattern.log2_width  = column ? 0 : 6;
+        op.pattern.log2_height = column ? 6 : 0;
+        op.pattern.lsb_first   = 1;
+        op.pattern.transparent = 1;
+        op.pattern.foreground  = clear1 ? p[0] : p[1];
+        op.pattern.background  = clear1 ? p[1] : p[0];
+        op.pattern.rows[0]     = (uint32_t) stored;
+        op.pattern.rows[1]     = (uint32_t) (stored >> 32);
+        chip_draw(&op);
+        for (int y = 0; y < 70; y++)
+            for (int x = 0; x < 70; x++) {
+                const unsigned int bit = (unsigned int) (bits >> ((column ? y : x) & 63)) & 1;
+                const uint32_t     d   = gfx3d_load_le(before_vram + y * 256 + x * 2, 2);
+
+                CHECK(gfx3d_load_le(vram + y * 256 + x * 2, 2) == ((bit == (unsigned int) clear1) ? d : (p[bit] ^ d)));
+            }
+    }
+    summary("long patterns");
+}
+
 /* Beta one half: X8R8G8B8 red over X1R5G5B5 blue, weighed at 5 bits, red and blue 16 and 15 or 16 at 10 bits
    dithered into 15 bits. */
 static void
@@ -6062,6 +6116,7 @@ main(void)
     test_beta_blend();
     test_planar_yuv();
     test_zpoints();
+    test_long_patterns();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
