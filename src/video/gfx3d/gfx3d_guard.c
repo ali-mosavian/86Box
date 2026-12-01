@@ -228,12 +228,12 @@ gfx3d_guard_filled(gfx3d_guard_t *g, const gfx3d_fill_t *fill)
 }
 
 void
-gfx3d_guard_blitted(gfx3d_guard_t *g, const gfx3d_blit_t *op, uint32_t size)
+gfx3d_guard_blitted(gfx3d_guard_t *g, const gfx3d_blit_t *op)
 {
     gfx3d_extent_t dst;
     gfx3d_extent_t src;
 
-    gfx3d_blit_footprint(op, size, &dst, &src);
+    gfx3d_blit_footprint(op, gfx3d_renderer_memory(g->renderer)->size, &dst, &src);
     if (dst.size)
         gfx3d_guard_wrote(g, dst.offset, dst.size, 1);
 }

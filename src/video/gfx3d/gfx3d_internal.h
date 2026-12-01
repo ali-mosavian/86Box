@@ -126,6 +126,9 @@ typedef struct gfx3d_clip_run_t {
 extern unsigned int gfx3d_clip_runs(const gfx3d_clip_rect_t *rects, unsigned int count, int y, int x0, int x1,
                                     gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS]);
 
+/* The memory a renderer draws in. */
+extern const gfx3d_memory_t *gfx3d_renderer_memory(const gfx3d_renderer_t *renderer);
+
 /* Bytes of memory from offset on. */
 typedef struct gfx3d_extent_t {
     uint32_t offset;

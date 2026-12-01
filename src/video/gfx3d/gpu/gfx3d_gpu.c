@@ -1622,9 +1622,9 @@ begin(gpu_t *v, const gfx3d_state_t *st)
         || st->stipple || st->fog_from_table || (st->blend && (st->blend_wrap || st->dest_zero_extend)) || !textures_samplable(st)
         || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory) || !pages_hold(&v->mem, &ctarget)
         || (uses_depth && !pages_hold(&v->mem, &dtarget)))
-        return PATH_REFUSED; /* no stencil, stipple, fog table, blend the fixed function cannot do, nearest keys, split
-                                chains, buffers outside video
-                                memory or pixels across pages */
+        /* no stencil, stipple, fog table, blend the fixed function cannot do, nearest keys, split chains, buffers
+           outside video memory or pixels across pages */
+        return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
     cspan = surface_span(&ctarget, &clip);

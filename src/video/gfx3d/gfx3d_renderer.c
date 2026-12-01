@@ -109,6 +109,12 @@ gfx3d_renderer_backend(const gfx3d_renderer_t *renderer)
     return renderer->backend;
 }
 
+const gfx3d_memory_t *
+gfx3d_renderer_memory(const gfx3d_renderer_t *renderer)
+{
+    return &renderer->mem;
+}
+
 void
 gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 {
