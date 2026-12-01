@@ -199,8 +199,6 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void    nv10_pvideo_reset(nv_t *d);
-void    nv10_pvideo_latch(nv_t *d);
 void    nv_pfifo_reset(nv_fifo_t *fifo);
 void    nv_pfifo_service(nv_t *d);
 void    nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -262,6 +260,13 @@ void nv10_cursor_update(nv_t *d);
 void nv10_cursor_draw(svga_t *svga, int displine);
 int  nv10_cursor_read(const nv_t *d, uint32_t addr, uint32_t *value);
 int  nv10_cursor_write(nv_t *d, uint32_t addr, uint32_t value);
+
+/* vid_nv_pvideo.c */
+uint32_t nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr);
+void     nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value);
+void     nv10_pvideo_reset(nv_t *d);
+void     nv10_pvideo_latch(nv_t *d);
+void     nv10_pvideo_draw(svga_t *svga, int displine);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
