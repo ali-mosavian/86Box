@@ -38,7 +38,6 @@ typedef struct {
     uint32_t dma_limit, dma_tlb_pte;
     uint32_t put, get, ref;
     int cache_full;
-    unsigned channel_mask;
     struct {
         uint32_t method, data;
     } cache[NV4_PFIFO_CACHE_ENTRIES];
@@ -164,6 +163,7 @@ typedef struct nv_t {
     mem_mapping_t linear;
     uint8_t pci[256];
     uint8_t slot, irq;
+    unsigned channel_mask; /* PFIFO and PGRAPH channel IDs */
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_config[2], fb_refctrl;
@@ -332,12 +332,13 @@ void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
 uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
 void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv_pfifo_reset(nv_t *d);
+int      nv_pfifo_dma_active(const nv_t *d);
 int      nv_pfifo_pending(const nv_t *d);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
 uint32_t nv_ramin_readl(const nv_t *d, uint32_t offset);
-uint32_t nv_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle);
+uint32_t nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
 
 /* vid_nv_dma.c */
 int            nv_dma_bind(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
@@ -361,6 +362,10 @@ void      nv_pgraph_init(nv_t *d);
 int       nv_pgraph_indexed_class(unsigned class_id);
 int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
 int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+int       nv10_pgraph_run_stage(nv_t *d);
+int       nv_pgraph_notify_armed(const nv_t *d);
+int       nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);
+void      nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size);
 void      nv_pgraph_reset(nv_t *d);
 int       nv_pgraph_pending(const nv_t *d);
 void      nv_pgraph_finish_work(void *priv);

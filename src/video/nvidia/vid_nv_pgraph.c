@@ -171,7 +171,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);
     graph->trap_data = data;
     const unsigned subchannel = (entry >> 13) & 7;
-    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & d->fifo.channel_mask) != channel) {
+    if (!(graph->ctx_control & 0x10000) || ((graph->ctx_user >> 24) & d->channel_mask) != channel) {
         graph->intr |= NV4_PGRAPH_CONTEXT_SWITCH;
         graph->access = 0;
         if (d->trace)
@@ -381,6 +381,47 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     return 1;
 }
 
+/* Runs the method held in the FIFO stage, if any, and says whether one was held. */
+int
+nv10_pgraph_run_stage(nv_t *d)
+{
+    nv_graph_t *graph = &d->graph;
+    if (!(graph->fifo_stage_method & NV10_PGRAPH_FIFO_STAGE_VALID))
+        return 0;
+    const unsigned channel = (graph->fifo_stage_method >> 20) & d->channel_mask;
+    const unsigned subchannel = (graph->fifo_stage_method >> 16) & 7;
+    const uint32_t entry = (subchannel << 13) | (graph->fifo_stage_method & 0x1ffc);
+    // Stage 2 already contains a resolved method and bypasses the PFIFO puller.
+    if (nv_pgraph_method(d, channel, entry, graph->fifo_stage_data))
+        graph->fifo_stage_method &= ~NV10_PGRAPH_FIFO_STAGE_VALID;
+    return 1;
+}
+
+int
+nv_pgraph_notify_armed(const nv_t *d)
+{
+    return (d->graph.notify & NV4_NOTIFY_ARMED) != 0;
+}
+
+/* Whether a FIFO entry is an inline vertex word for a Celsius object. */
+int
+nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
+{
+    const unsigned subchannel = (entry >> 13) & 7;
+    return (entry & 0x1ffc) >= 0x1800 && nv_pgraph_is_celsius(d, nv_pgraph_object(d, subchannel)[0] & 0xff);
+}
+
+/* Completes the drawing a reader of VRAM is about to see, charging its time. */
+void
+nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size)
+{
+    if (d->raster_batch) {
+        nv10_raster_batch_flush_for_read(d->raster_batch, addr, size);
+        nv10_pgraph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
+    }
+    nv10_raster_gpu_flush_read(d->raster_gpu, addr, size);
+}
+
 void
 nv_pgraph_reset(nv_t *d)
 {
@@ -495,7 +536,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
         return &graph->ctx_control;
     }
     if (addr == (nv10 ? 0x148 : 0x174)) {
-        *mask = (d->fifo.channel_mask << 24) | 0xe000;
+        *mask = (d->channel_mask << 24) | 0xe000;
         return &graph->ctx_user;
     }
     if (addr >= current && addr < current + (nv10 ? 20 : 16)) {

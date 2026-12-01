@@ -24,9 +24,8 @@ nv_ramin_readl(const nv_t *d, uint32_t offset)
 }
 
 uint32_t
-nv_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle)
+nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle)
 {
-    const uint32_t ramht = d->fifo.ramht;
     const unsigned bits = 9 + ((ramht >> 16) & 3);
     const unsigned mask = (1u << bits) - 1;
     const unsigned base = (ramht & 0x1f0) << 8;
@@ -37,7 +36,7 @@ nv_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle)
     for (unsigned n = 0; n < search; n++) {
         const unsigned entry = base + ((index + n) & mask) * 8;
         const uint32_t context = nv_ramin_readl(d, entry + 4);
-        if ((context & 0x80000000u) && ((context >> 24) & d->fifo.channel_mask) == channel &&
+        if ((context & 0x80000000u) && ((context >> 24) & d->channel_mask) == channel &&
             nv_ramin_readl(d, entry) == handle)
             return context;
     }

@@ -23,7 +23,7 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
         return nv_pgraph_read(d, addr - 0x400000, completes);
     if (addr >= 0x2000 && addr < 0x4000)
         return nv_pfifo_read(d, addr);
-    if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16))
+    if (addr >= 0x800000 && addr < 0x800000 + ((d->channel_mask + 1) << 16))
         return nv_pfifo_user_read(d, addr);
     if (addr < 0x1000)
         return nv_pmc_read(d, addr);
@@ -55,7 +55,7 @@ nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
         nv_pgraph_write(d, addr - 0x400000, value);
     else if (addr >= 0x2000 && addr < 0x4000)
         nv_pfifo_write(d, addr, value);
-    else if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16))
+    else if (addr >= 0x800000 && addr < 0x800000 + ((d->channel_mask + 1) << 16))
         nv_pfifo_user_write(d, addr, value);
     else if (addr < 0x1000)
         nv_pmc_write(d, addr, value);
