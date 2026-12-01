@@ -610,27 +610,74 @@ nv_2d_mono(nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned fr
     nv_gfx3d_blit(d, &op);
 }
 
+/* A blit of A8R8G8B8 colors, or raw Y8 or Y32 values, in `colors` onto an image's surface: through its clip, color
+   key and combine, at the pixels a 2D write reaches. Returns 0 when it reaches none. */
+static int
+nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t *colors, gfx3d_blit_t *op)
+{
+    const nv_2d_combine_t *combine = &image->combine;
+    nv_2d_blit_onto(op, &image->surface, combine->mode == NV_2D_ROP ? combine->rop : 0xcc, combine->pattern);
+    op->source.kind = GFX3D_BLIT_SRC_SURFACE;
+    op->source.surface.format = GFX3D_FMT_ARGB8888;
+    op->source.surface.buffer.memory = colors;
+    op->source.convert = image->surface.bytes == 2 ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+    if (image->key.enabled) {
+        op->source_key.mode = GFX3D_KEY_EQUAL;
+        op->source_key.key = image->key.color;
+        op->source_key.mask = image->key.mask;
+        op->source.key_converted = 1;
+        op->outcome[2].action = op->outcome[3].action = GFX3D_BLIT_STORE_NOTHING;
+    }
+    if (combine->mode != NV_2D_ROP) {
+        // The source scaled by beta4 on each channel, over the destination less the scaled alpha.
+        op->blend.enable = 1;
+        op->blend.src = GFX3D_BLEND_ONE;
+        op->blend.dst = combine->mode == NV_2D_BLEND ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_ZERO;
+        op->blend.color0 = combine->beta4;
+        op->blend.rgb.c.source = GFX3D_SOURCE_COLOR0;
+        op->blend.rgb.c.complement = 0;
+        op->blend.alpha.c.source = GFX3D_SOURCE_COLOR0;
+        op->blend.alpha.c.complement = 0;
+    }
+    if (image->clipped) {
+        op->clip_left = image->clip.left;
+        op->clip_top = image->clip.top;
+        op->clip_right = image->clip.right;
+        op->clip_bottom = image->clip.bottom;
+    }
+    return nv_2d_clip_surface(d, &image->surface, op);
+}
+
 void
 nv_2d_upload(nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor, const uint32_t *colors, unsigned count)
 {
     const unsigned width = cursor->in_size & 0xffff;
     const unsigned height = cursor->in_size >> 16;
-    for (unsigned i = 0; i < count; i++) {
-        if (!width || cursor->row >= height)
-            continue;
+    if (!width || cursor->row >= height || !count)
+        return;
+    const uint64_t first = (uint64_t) cursor->row * width + cursor->column;
+    const uint64_t end = MIN(first + count, (uint64_t) width * height);
+    cursor->row = end / width;
+    cursor->column = end % width;
 
-        const unsigned column = cursor->column;
-        const unsigned row = cursor->row;
-        if (++cursor->column == width) {
-            cursor->column = 0;
-            cursor->row++;
-        }
+    const gfx3d_memory_t pixels = { (uint8_t *) colors, (uint32_t) (end - first) * 4 };
+    gfx3d_blit_t op;
+    gfx3d_blit_rect_t rects[3];
+    if (!nv_2d_image_blit(d, image, &pixels, &op))
+        return;
+    op.source.surface.buffer.pitch = width * 4;
+    op.rects = rects;
+    op.rect_count = nv_2d_stream_rects(first, end, width, MIN(width, cursor->out_size & 0xffff),
+                                       MIN(height, cursor->out_size >> 16), (int16_t) cursor->point,
+                                       (int16_t) (cursor->point >> 16), first, rects);
+    nv_gfx3d_blit(d, &op);
+}
 
-        const int x = (int16_t) cursor->point + (int) column;
-        const int y = (int16_t) (cursor->point >> 16) + (int) row;
-        if (column < (cursor->out_size & 0xffff) && row < (cursor->out_size >> 16))
-            nv_2d_write_image(d, image, x, y, colors[i]);
-    }
+/* The first pixel at or after a 12.20 position. */
+static int64_t
+nv_2d_pixel_at(int64_t position)
+{
+    return (position + 0xfffff) >> 20;
 }
 
 void
@@ -639,24 +686,44 @@ nv_2d_stretch(nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor, c
 {
     const unsigned width = cursor->in_size & 0xffff;
     const unsigned height = cursor->in_size >> 16;
-    const nv_2d_rect_t *clip = &stretch->clip;
-    const int64_t origin_x = (int16_t) cursor->point * 0x10000ll;
-    const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll;
-    for (unsigned i = 0; i < count && width && cursor->row < height; i++) {
-        const int64_t x = origin_x + (int64_t) cursor->column * stretch->dx_du;
-        const int64_t y = origin_y + (int64_t) cursor->row * stretch->dy_dv;
-        const int left = MAX(clip->left, (x + 0xfffff) >> 20);
-        const int top = MAX(clip->top, (y + 0xfffff) >> 20);
-        const int right = MIN(clip->right, (x + stretch->dx_du + 0xfffff) >> 20);
-        const int bottom = MIN(clip->bottom, (y + stretch->dy_dv + 0xfffff) >> 20);
-        for (int py = top; py < bottom; py++)
-            for (int px = left; px < right; px++)
-                nv_2d_write_image(d, &stretch->image, px, py, colors[i]);
-        if (++cursor->column == width) {
-            cursor->column = 0;
-            cursor->row++;
-            break;
-        }
+    if (!width || cursor->row >= height || !count)
+        return;
+    // A row's last pixel ends the call: the colors after it are dropped.
+    const unsigned column = cursor->column;
+    const unsigned row = cursor->row;
+    const unsigned pixels = MIN(count, width - column);
+    cursor->column += pixels;
+    if (cursor->column == width) {
+        cursor->column = 0;
+        cursor->row++;
+    }
+
+    // Each pixel covers the destination pixels from its position on, to the next pixel's.
+    const int64_t origin_x = (int16_t) cursor->point * 0x10000ll + (int64_t) column * stretch->dx_du;
+    const int64_t origin_y = (int16_t) (cursor->point >> 16) * 0x10000ll + (int64_t) row * stretch->dy_dv;
+    const int64_t left = nv_2d_pixel_at(origin_x);
+    const int64_t right = nv_2d_pixel_at(origin_x + (int64_t) pixels * stretch->dx_du);
+    const int64_t top = nv_2d_pixel_at(origin_y);
+    const int64_t bottom = nv_2d_pixel_at(origin_y + stretch->dy_dv);
+    const gfx3d_memory_t texels = { (uint8_t *) colors, pixels * 4 };
+    gfx3d_blit_t op;
+    if (left >= right || top >= bottom || !nv_2d_image_blit(d, &stretch->image, &texels, &op))
+        return;
+    op.clip_left = MAX(op.clip_left, stretch->clip.left);
+    op.clip_top = MAX(op.clip_top, stretch->clip.top);
+    op.clip_right = MIN(op.clip_right, stretch->clip.right);
+    op.clip_bottom = MIN(op.clip_bottom, stretch->clip.bottom);
+    op.source.y = (gfx3d_step_t) { 0, 0, 1, INT32_MAX };
+    // Destination pixel x takes texel (x * 2^20 - origin) / dx_du, in pieces short enough for the 32-bit step.
+    for (int64_t piece = left; piece < right; piece += 4096) {
+        const int64_t phase = piece * 0x100000 - origin_x;
+        const gfx3d_blit_rect_t rect = { (int) piece, (int) top, (int) MIN(right, piece + 4096), (int) bottom,
+                                         (int) (phase / stretch->dx_du), 0 };
+        op.source.x = (gfx3d_step_t) { (uint32_t) (phase % stretch->dx_du), 0x100000, (uint32_t) stretch->dx_du,
+                                       INT32_MAX };
+        op.rects = &rect;
+        op.rect_count = 1;
+        nv_gfx3d_blit(d, &op);
     }
 }
 

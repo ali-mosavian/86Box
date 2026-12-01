@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <86box/86box.h>
 #include "vid_nv.h"
@@ -43,6 +44,62 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, unsigned format, uint32_t
                     format == 0xe ? color | 0xff000000u : color;
     }
     return pixels;
+}
+
+/* Draws the colors held of an image. */
+static void
+nv_image_settle(nv_t *d)
+{
+    nv_image_state_t *state = &d->graph.image;
+    if (state->held) {
+        nv_2d_upload(d, &state->held_image, &state->cursor, state->colors, state->held);
+        state->held = 0;
+    }
+}
+
+/* Holds `count` colors of an image drawn into `image`, and draws them once they complete a row. */
+static void
+nv_image_hold(nv_t *d, unsigned subchannel, const nv_2d_image_t *image, const uint32_t *colors, unsigned count)
+{
+    nv_image_state_t *state = &d->graph.image;
+    if (!state->held) {
+        state->held_image = *image;
+        nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle);
+    }
+    memcpy(state->colors + state->held, colors, count * sizeof(*colors));
+    state->held += count;
+    if (state->cursor.column + state->held >= (state->cursor.in_size & 0xffff) ||
+        state->held > NV_IMAGE_HELD_COLORS - 8)
+        nv_image_settle(d);
+}
+
+/* Draws the colors held of a stretched image. */
+static void
+nv_image_settle_stretched(nv_t *d)
+{
+    nv_image_state_t *state = &d->graph.image;
+    if (state->held) {
+        nv_2d_stretch(d, &state->held_stretch, &state->stretched.cursor, state->colors, state->held);
+        state->held = 0;
+    }
+}
+
+/* Holds `count` colors of a stretched image, and draws them once they complete a row; the colors of a word past the
+   end of its row are dropped there. */
+static void
+nv_image_hold_stretched(nv_t *d, unsigned subchannel, const nv_2d_stretch_t *stretch, const uint32_t *colors,
+                        unsigned count)
+{
+    nv_image_state_t *state = &d->graph.image;
+    const nv_2d_cursor_t *cursor = &state->stretched.cursor;
+    if (!state->held) {
+        state->held_stretch = *stretch;
+        nv_pgraph_hold(d, subchannel, 0x400, 0x1ffc, nv_image_settle_stretched);
+    }
+    memcpy(state->colors + state->held, colors, count * sizeof(*colors));
+    state->held += count;
+    if (cursor->column + state->held >= (cursor->in_size & 0xffff) || state->held > NV_IMAGE_HELD_COLORS - 2)
+        nv_image_settle_stretched(d);
 }
 
 static int
@@ -101,10 +158,12 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     unsigned count = 0;
     if (indexed) {
         const int pixels = nv4_graph_upload_indexed(d, subchannel, format, data, colors);
-        if (!pixels)
+        if (!pixels) {
+            nv_pgraph_settle(d);
             return 0;
+        }
         nv_ctx_image(d, context_a, &image);
-        nv_2d_upload(d, &image, &state->cursor, colors, pixels);
+        nv_image_hold(d, subchannel, &image, colors, pixels);
         return 1;
     }
     const int paired = cls->rules & NV_CLASS_PAIRED;
@@ -125,7 +184,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
         }
     }
     nv_ctx_image(d, context_a, &image);
-    nv_2d_upload(d, &image, &state->cursor, colors, count);
+    nv_image_hold(d, subchannel, &image, colors, count);
     return 1;
 }
 
@@ -187,7 +246,7 @@ nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, un
         nv_2d_rgb565_to_rgb888(data >> 16) | 0xff000000u
     };
     nv_ctx_image(d, context_a, &stretch.image);
-    nv_2d_stretch(d, &stretch, &image->cursor, colors, format == 0xa ? 2 : 1);
+    nv_image_hold_stretched(d, subchannel, &stretch, colors, format == 0xa ? 2 : 1);
     return 1;
 }
 
