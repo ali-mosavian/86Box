@@ -867,7 +867,7 @@ typedef enum gfx3d_guard_mode_t {
 
 /* Told of colour bytes drawn, once they are in memory, as the display refreshes them; told when the renderer starts
    (1) or stops (0) holding drawing the CPU's accesses wait for, as a chip swaps in memory handlers that call
-   gfx3d_guard_cpu_reads and gfx3d_guard_cpu_written, so that while nothing is held they cost nothing. Each comes on
+   gfx3d_guard_cpu_access and gfx3d_guard_cpu_written, so that while nothing is held they cost nothing. Each comes on
    the thread that draws, or on the CPU's thread from those calls, under the guard. */
 typedef void (*gfx3d_drawn_t)(void *priv, uint32_t offset, uint32_t size);
 typedef void (*gfx3d_holding_t)(void *priv, int holding);
@@ -882,9 +882,18 @@ extern void           gfx3d_guard_close(gfx3d_guard_t *guard);
 extern void gfx3d_guard_take(gfx3d_guard_t *guard);
 extern void gfx3d_guard_give(gfx3d_guard_t *guard);
 
-/* After a draw of the state over rows y0 to y1: the colour rows it changed, and the bytes the renderer may now hold
-   back, its buffers' clip rows. */
+/* After an operation that wrote [offset, offset + size) of the memory drawn to, which the renderer may hold back;
+   color: bytes the display shows, told drawn once in memory. A draw, a fill and a blit tell it so: */
+extern void gfx3d_guard_wrote(gfx3d_guard_t *guard, uint32_t offset, uint32_t size, int color);
+
+/* after a draw of the state over rows y0 to y1, the colour rows it changed and its buffers' clip rows, which the
+   renderer's copies of them cover; */
 extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, int y0, int y1);
+
+/* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, what it wrote of the memory drawn to, of
+   size bytes. */
+extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
+extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op, uint32_t size);
 
 /* Whether the renderer holds drawing outside memory. */
 extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);
@@ -892,12 +901,12 @@ extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);
 /* Puts every draw into memory and tells every colour byte drawn. */
 extern void gfx3d_guard_synchronize(gfx3d_guard_t *guard);
 
-/* The CPU reads [offset, offset + size): what is held over those bytes goes into memory first; two compares where
-   nothing is. */
-extern void gfx3d_guard_cpu_reads(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
+/* Before the CPU reads or writes [offset, offset + size): what is held over those bytes goes into memory first, so a
+   read sees it and a store lands after it; two compares where nothing is. */
+extern void gfx3d_guard_cpu_access(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
 
-/* The CPU wrote [offset, offset + size), told to the renderer while it holds drawing: a later draw may sample those
-   bytes, which a renderer holding nothing compares by itself before its next draw. */
+/* After the CPU wrote [offset, offset + size), told to the renderer while it holds drawing: a later draw may sample
+   those bytes, which a renderer holding nothing compares by itself before its next draw. */
 extern void gfx3d_guard_cpu_written(gfx3d_guard_t *guard, uint32_t offset, uint32_t size);
 
 /* The backend a renderer setting names: "auto", "metal", "vulkan", "opengl" or "software"; auto for anything else. */

@@ -379,6 +379,8 @@ touch(gfx3d_renderer_t *gpu, gfx3d_state_t *st, int round)
         tex->memory_id++;
         return;
     }
+    /* as the CPU writes: after what is drawn over the bytes, which the renderer is told of after */
+    gfx3d_synchronize_range(gpu, at, 64);
     for (uint32_t i = 0; i < 64; i++) {
         gpu_vram[at + i] ^= 0x5a;
         cpu_vram[at + i] ^= 0x5a;
@@ -590,7 +592,8 @@ guard_holding(void *priv, int holding)
 }
 
 /* A guard over a GPU backend holding draws to two buffers: a CPU read of one buffer's pixel puts that buffer's
-   drawing in memory and tells just the bytes read drawn while the other's waits; a synchronize tells the rest. */
+   drawing in memory and tells just the bytes read drawn while the other's waits; a synchronize tells the rest; a
+   held fill lands before a read; a CPU store over held drawing stays. */
 static void
 test_guard(gfx3d_renderer_t *gpu)
 {
@@ -618,7 +621,7 @@ test_guard(gfx3d_renderer_t *gpu)
         gfx3d_guard_give(guard);
     }
     at = gfx3d_address(&st[0].color_buffer, 4, 4, 2);
-    gfx3d_guard_cpu_reads(guard, at, 2);
+    gfx3d_guard_cpu_access(guard, at, 2);
     if (!log.holding || (log.told != 1) || (log.offset != at) || (log.size != 2) || (load(gpu_vram + at, 2) != 0x001f)) {
         fprintf(stderr, "guard: told %d times of %x+%x, holding %d, pixel %04x\n", log.told, log.offset, log.size,
                 log.holding, load(gpu_vram + at, 2));
@@ -627,6 +630,46 @@ test_guard(gfx3d_renderer_t *gpu)
     gfx3d_guard_synchronize(guard);
     if (log.holding || (log.offset != 0) || (log.size != (TEXELS + 41 * WIDTH * 2))) {
         fprintf(stderr, "guard: synchronized, told %x+%x, holding %d\n", log.offset, log.size, log.holding);
+        failures++;
+    }
+
+    /* a fill into the copy the backend keeps of the first buffer is held, and lands before a read of its bytes */
+    {
+        gfx3d_fill_t fill;
+
+        memset(&fill, 0, sizeof(fill));
+        fill.buffer = st[0].color_buffer;
+        fill.bytes  = 2;
+        fill.left   = 2;
+        fill.top    = 2;
+        fill.right  = 8;
+        fill.bottom = 8;
+        fill.value  = 0x1234;
+        gfx3d_guard_take(guard);
+        if (gfx3d_fill(gpu, &fill))
+            gfx3d_guard_filled(guard, &fill);
+        else
+            gfx3d_fill_memory(&gpu_mem, &fill);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, at, 2);
+        if (load(gpu_vram + at, 2) != 0x1234) {
+            fprintf(stderr, "guard: a held fill read %04x\n", load(gpu_vram + at, 2));
+            failures++;
+        }
+    }
+
+    /* a CPU store over drawing the backend holds lands after it, and the backend's write-back keeps it */
+    gfx3d_guard_take(guard);
+    gfx3d_draw(gpu, &st[0], &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew(guard, &st[0], 0, 40);
+    gfx3d_guard_give(guard);
+    at = gfx3d_address(&st[0].color_buffer, 6, 6, 2);
+    gfx3d_guard_cpu_access(guard, at, 2);
+    gpu_vram[at] ^= 0xff;
+    gfx3d_guard_cpu_written(guard, at, 2);
+    gfx3d_guard_synchronize(guard);
+    if (load(gpu_vram + at, 2) != (0x001f ^ 0xff)) {
+        fprintf(stderr, "guard: a CPU store over held drawing read back %04x\n", load(gpu_vram + at, 2));
         failures++;
     }
     gfx3d_guard_close(guard);
