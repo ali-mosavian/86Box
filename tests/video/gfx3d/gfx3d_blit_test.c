@@ -2405,6 +2405,50 @@ test_overlap_paths(void)
     summary("overlap paths");
 }
 
+/* A copy from a memory over vram's own bytes, its pages turned by some, onto the rows above those it reads: the
+   rectangle reads its source as memory held it before it, though the addresses of the two memories do not compare. */
+static void
+test_aliased_memories(void)
+{
+    static uint8_t       generic[VRAM];
+    static uint32_t      turned[PAGES];
+    const gfx3d_memory_t aliased = { vram, VRAM, turned, PAGE_SHIFT, NULL, NULL };
+    gfx3d_blit_t         op;
+
+    for (int i = 0; i < 200; i++) {
+        const uint32_t turn = (uint32_t) range(1, PAGES);
+
+        for (uint32_t p = 0; p < PAGES; p++)
+            turned[p] = ((p + turn) % PAGES) << PAGE_SHIFT;
+        randomize(vram, VRAM);
+        random_blit(&op, formats[i % FORMATS]);
+        op.pattern.kind   = GFX3D_PATTERN_SOLID;
+        op.outcome[0].rop = 0xcc;
+        op.order          = GFX3D_BLIT_AS_COPIED;
+        op.source.kind    = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface = op.dst;
+        op.dst.buffer.offset %= VRAM / 2;
+        /* source row r is destination row r - 1 in vram */
+        op.source.surface.buffer.memory = &aliased;
+        op.source.surface.buffer.offset = (op.dst.buffer.offset - op.dst.buffer.pitch - (turn << PAGE_SHIFT)) % VRAM;
+        op.rect_count                   = 1;
+        rects[0]                        = (gfx3d_blit_rect_t) { 0, 1, range(1, CANVAS_W), range(2, CANVAS_H), 0, 1 };
+        gfx3d_blit_set_mode(GFX3D_BLIT_GENERIC);
+        memcpy(before_vram, vram, VRAM);
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(generic, vram, VRAM);
+        memcpy(vram, before_vram, VRAM);
+        gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+        gfx3d_blit_memory(&vram_mem, &op);
+        if (memcmp(vram, generic, VRAM)) {
+            fprintf(stderr, "aliased memories case %d: not as the generic path draws\n", i);
+            failures++;
+        }
+        cases++;
+    }
+    summary("aliased memories");
+}
+
 /* The vector loops against the one-pixel loop on the same rows, wide and narrow, the destination clear of the
    source and over it. */
 static void
@@ -4662,6 +4706,7 @@ main(void)
     test_stretch_path();
     test_line_path();
     test_overlap_paths();
+    test_aliased_memories();
     test_stretch_rows();
     test_verify();
     test_reset();

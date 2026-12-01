@@ -696,6 +696,13 @@ reads_memory(const gfx3d_blit_source_t *src)
     return (src->kind == GFX3D_BLIT_SRC_SURFACE) || (src->kind == GFX3D_BLIT_SRC_MONO);
 }
 
+/* Whether two memories hold each address at the same byte, so that their addresses compare. */
+static int
+same_places(const gfx3d_memory_t *a, const gfx3d_memory_t *b)
+{
+    return (a->base == b->base) && (a->pages == b->pages) && (!a->pages || (a->page_shift == b->page_shift));
+}
+
 /* Whether the source reads memory the destination lies in. */
 static int
 reads_destination(const blit_t *b)
@@ -880,8 +887,8 @@ reads_written(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x
     span_t d = no_span;
     span_t s = no_span;
 
-    if (b->src_mem->base != b->dst_mem->base)
-        return 1; /* other memories over the same bytes */
+    if (!same_places(b->src_mem, b->dst_mem))
+        return 1; /* other memories over the same bytes, or the same bytes in other places */
     grow_destination(&d, b, x0, y0, x1 - 1, y1 - 1, b->dst_mem->size);
     grow_source(&s, b, r, x0, y0, x1 - 1, y1 - 1, b->src_mem->size);
     return (d.lo < s.hi) && (s.lo < d.hi);
@@ -902,7 +909,7 @@ address_order(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, int x
     uint32_t                   s;
 
     if ((src->kind != GFX3D_BLIT_SRC_SURFACE) || reads_pairs(src) || !unit_step(&src->x) || !unit_step(&src->y)
-        || (b->src_mem->base != b->dst_mem->base) || (b->src_bytes != b->bytes) || (db->layout == GFX3D_LAYOUT_TILES) || (sb->layout == GFX3D_LAYOUT_TILES)
+        || !same_places(b->src_mem, b->dst_mem) || (b->src_bytes != b->bytes) || (db->layout == GFX3D_LAYOUT_TILES) || (sb->layout == GFX3D_LAYOUT_TILES)
         || (db->pitch != sb->pitch) || b->op->dst.wrap || src->surface.wrap || (row > db->pitch))
         return 0;
     d = gfx3d_address(db, x0, y0, b->bytes);
