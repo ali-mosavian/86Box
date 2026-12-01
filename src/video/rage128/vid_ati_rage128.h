@@ -1286,6 +1286,18 @@ r128_card_is_agp(uint32_t card_addr)
     return (card_addr & R128_CARD_AGP_HALF) != 0;
 }
 
+/* Whether card bytes [lo, lo + len) lie wholly in local memory, below
+   the 32 MB boundary of the 64 MB card space: the interval test, not
+   bit 25 of its two ends, since a span longer than 32 MB can start and
+   end with the bit clear and still run through the AGP half. */
+static inline int
+r128_card_span_local(uint32_t lo, uint32_t len)
+{
+    const uint32_t off = lo & (2u * R128_CARD_AGP_HALF - 1u);
+
+    return (off < R128_CARD_AGP_HALF) && (((uint64_t) off + len) <= R128_CARD_AGP_HALF);
+}
+
 /* Column rule for compositing when a 320-pixel mode is shown doubled.
    Graphics, hardware cursor and overlay leave the chip as one pixel
    stream to the DAC (RRG: DAC_CNTL, p. 3-125 / PDF 143, DAC_CRC_EN), and
@@ -2183,6 +2195,16 @@ extern void rage128_gfx3d_point(rage128_t *dev, const rage128_raster_state_t *rs
 extern int  rage128_gfx3d_deferred(const rage128_t *dev);
 extern int  rage128_gfx3d_defers(const rage128_t *dev);
 extern void rage128_gfx3d_synchronize(rage128_t *dev);
+/* A 2D operation (vid_ati_rage128_2d.c) drawn by the lane's renderer, in
+   order with its draws: the color bytes it changes in video memory are
+   marked for the display once they are there, and the engine reads busy
+   while the lane holds it. */
+struct gfx3d_blit_t;
+struct gfx3d_buffer_t;
+extern void rage128_gfx3d_blit(rage128_t *dev, const struct gfx3d_blit_t *op);
+/* A surface pitch bytes a row apart, or tiled in 64-byte by 16-row tiles
+   (r128_tile_off), at offset in the memory it lies in. */
+extern struct gfx3d_buffer_t rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled);
 /* The CPU, the scanout, the 2D engine or a bus master reads [offset,
    offset + size) of video memory next, or writes it: what the lane drew
    over it on a host GPU goes into video memory first. Any thread. */
