@@ -522,6 +522,19 @@ passes_texel(const gfx3d_combine_t *c)
         && !c->d.complement && !c->signed_add && !c->scale && !c->invert;
 }
 
+/* Each byte of a and b weighed, b by f of 256 and a by the rest, as the source's filter weighs them. */
+static uint32_t
+weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f)
+{
+    uint32_t out = 0;
+
+    if (!src->round)
+        return gfx3d_lerp_argb(a, b, f);
+    for (unsigned int sh = 0; sh < 32; sh += 8)
+        out |= ((((a >> sh) & 0xff) * (256 - f) + ((b >> sh) & 0xff) * f + 128) >> 8) << sh;
+    return out;
+}
+
 /* S and K of a surface at pixel i, j of rectangle r. */
 static void
 surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
@@ -541,8 +554,8 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
         const int      v1 = next_texel(&src->y, v);
         const uint32_t wx = weight_at(&src->x, i);
 
-        c = gfx3d_lerp_argb(gfx3d_lerp_argb(c, texel(b, u1, v), wx), gfx3d_lerp_argb(texel(b, u, v1), texel(b, u1, v1), wx),
-                            weight_at(&src->y, j));
+        c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx), weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx),
+                           weight_at(&src->y, j));
     }
     if (src->convert == GFX3D_CONVERT_CHANNELS)
         out->s = gfx3d_pack_color(format, c);
@@ -1117,6 +1130,8 @@ stretches(const blit_t *b)
         return 0;
     if (src->filter != GFX3D_FILTER_LINEAR)
         return raw_texels(b) && ((b->bytes == 2) || (b->bytes == 4));
+    if (src->round)
+        return 0;
     if (b->bytes == 2)
         return (src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == GFX3D_FMT_RGB565)
             && (op->dst.format == GFX3D_FMT_RGB565);
