@@ -796,6 +796,52 @@ test_points(gfx3d_renderer_t *gpu)
     }
 }
 
+/* NV3's colour operation and texel offset drawn by the backend itself, as software draws them: each operation, with
+   fog and without, the alpha test reading the colour, nearest and linear texels half a texel on. */
+static void
+test_color_op_and_texel_offset(gfx3d_renderer_t *gpu)
+{
+    for (int op = GFX3D_COLOR_AS_IS; op <= GFX3D_COLOR_OPAQUE; op++)
+        for (int k = 0; k < 4; k++) {
+            gfx3d_state_t     st;
+            gfx3d_transfers_t before;
+            gfx3d_transfers_t after;
+            int               diff;
+
+            reset_memory();
+            target(&st, GFX3D_FMT_ARGB8888);
+            texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+            st.texture_function        = GFX3D_TEX_MODULATE;
+            st.texture[0].texel_offset = 0.5f;
+            st.texture[0].mag_filter   = (k & 1) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+            st.texture[0].min_filter   = st.texture[0].mag_filter;
+            st.color_op                = (gfx3d_color_op_t) op;
+            st.fog                     = k >> 1;
+            st.fog_color               = 0x3060a0;
+            st.alpha_test              = 1;
+            st.alpha_func              = GFX3D_CMP_GREATER_EQUAL;
+            st.alpha_ref               = 0x60;
+            gfx3d_synchronize(gpu);
+            before = gfx3d_transfers(gpu);
+            for (int i = 0; i < 20; i++) {
+                const gfx3d_vertex_t a = random_vertex();
+                const gfx3d_vertex_t b = random_vertex();
+                const gfx3d_vertex_t c = random_vertex();
+
+                gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+                gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+            }
+            gfx3d_synchronize(gpu);
+            after = gfx3d_transfers(gpu);
+            diff  = differences(&st, 1);
+            if ((after.draws == before.draws) || (diff > OUTLIERS)) {
+                fprintf(stderr, "colour operation %d, fog %d, filter %d: %d draws, %d pixels differ\n", op, k >> 1, k & 1,
+                        (int) (after.draws - before.draws), diff);
+                failures++;
+            }
+        }
+}
+
 /* Wide lines, which every backend draws in memory, land between the triangles the backend draws as on software. */
 static void
 test_wide_lines(gfx3d_renderer_t *gpu)
@@ -1649,6 +1695,7 @@ main(int argc, char **argv)
     test_lines(gpu);
     test_points(gpu);
     test_wide_lines(gpu);
+    test_color_op_and_texel_offset(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);

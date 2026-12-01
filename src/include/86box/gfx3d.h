@@ -933,7 +933,8 @@ extern void gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count);
 extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                    const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
 
-/* As gfx3d_draw_wide_line, in memory on every backend, that line alone, after what was drawn over its bytes. */
+/* As gfx3d_draw_wide_line, in memory on every backend, that line alone, after what was drawn over its bytes: such
+   lines are rare, and a GPU rasterizer does not cover their pixels bit for bit. */
 extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                         const gfx3d_vertex_t *v1, float width, float pixel_center);
 

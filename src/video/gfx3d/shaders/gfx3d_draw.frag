@@ -208,7 +208,7 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
         return uvec4(0u);
     }
     size = level_size(stage, level);
-    f    = st * vec2(size);
+    f    = st * vec2(size) + vec2(u.stage_lod[stage].z); /* the texel offset */
     if (mode == SH_FILTER_NEAREST)
         return fetch(stage, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
 
@@ -674,6 +674,7 @@ main()
     vec3     dx[SH_MAX_TEXTURES] = vec3[SH_MAX_TEXTURES](dFdx(v_coord0), dFdx(v_coord1));
     vec3     dy[SH_MAX_TEXTURES] = vec3[SH_MAX_TEXTURES](dFdy(v_coord0), dFdy(v_coord1));
     uvec4    color               = clamp255((u.gouraud != 0) ? v_color : v_flat_color);
+    uvec4    tested; /* what the alpha test sees */
     vec3     specular            = (u.gouraud != 0) ? v_specular.rgb : v_flat_specular.rgb;
     uint     diffuse_alpha       = color.a;
     uint     texel_alpha         = 255u;
@@ -731,11 +732,27 @@ main()
 
     if (u.specular != 0)
         color.rgb = min(color.rgb + clamp255(vec4(specular, 0.0)).rgb, uvec3(255u));
+    /* a colour operation before fog, the alpha test seeing the colour as fog leaves it without the operation */
+    tested = color;
+    if (u.color_op != SH_COLOR_AS_IS) {
+        if (u.fog != 0) {
+            v.color = color;
+            tested  = unit(u.units_rgb.w, u.units_alpha.w, false, v);
+        }
+        if (u.color_op == SH_COLOR_INVERT)
+            color = uvec4(255u) - color;
+        else if (u.color_op == SH_COLOR_INVERT_ALPHA)
+            color.a = 255u - color.a;
+        else
+            color.a = 255u;
+    }
     if (u.fog != 0) {
         v.color = color;
         color   = unit(u.units_rgb.w, u.units_alpha.w, false, v);
+        if (u.color_op == SH_COLOR_AS_IS)
+            tested = color;
     }
-    if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(color, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
+    if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(tested, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
         discard;
     if (u.alpha_out == SH_ALPHA_OUT_ONE)
         color.a = 255u;
