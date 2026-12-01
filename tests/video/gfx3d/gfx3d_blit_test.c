@@ -2227,6 +2227,51 @@ test_fill_path(void)
     summary("fill path");
 }
 
+/* A fast path's row whose addresses wrap past 2^32 to the memory's start, as a row above a buffer's top does, tells
+   the bytes it stores there: a fill, a copy and a mono expansion into paged memory, in rows and in tiles. */
+static void
+test_told_past_wrap(void)
+{
+    static const char *paths[] = { "fill", "copy", "mono" };
+    gfx3d_blit_t       op;
+
+    for (int tiled = 0; tiled < 2; tiled++)
+        for (int k = 0; k < 3; k++) {
+            randomize(vram, VRAM);
+            randomize(other, OTHER);
+            gfx3d_blit_reset(&op);
+            op.dst.format       = GFX3D_FMT_RGB565;
+            op.dst.buffer.pitch = 256;
+            /* row -1: from 0xFFFFFF00 in rows, pixels 120 to 135 from 2^32 - 16; in 64-byte tiles of 16 rows, bands
+               8192 bytes apart, pixels 96 to 127 in the tile at 0xFFFFEFC0 + offset, 2^32 - 32 */
+            if (tiled) {
+                op.dst.buffer.layout           = GFX3D_LAYOUT_TILES;
+                op.dst.buffer.log2_tile_width  = 6;
+                op.dst.buffer.log2_tile_height = 4;
+                op.dst.buffer.pitch            = 8192;
+                op.dst.buffer.offset           = 0x1020;
+            }
+            op.source.kind                  = (k == 0) ? GFX3D_BLIT_SRC_SOLID : ((k == 1) ? GFX3D_BLIT_SRC_SURFACE : GFX3D_BLIT_SRC_MONO);
+            op.source.value                 = 0x1234;
+            op.source.foreground            = 0x5678;
+            op.source.background            = 0x9abc;
+            op.source.surface.format        = GFX3D_FMT_RGB565;
+            op.source.surface.buffer.pitch  = 256;
+            op.source.surface.buffer.memory = &other_mem;
+            op.pattern.kind                 = GFX3D_PATTERN_SOLID;
+            rects[0].left                   = tiled ? 96 : 120;
+            rects[0].top                    = -1;
+            rects[0].right                  = tiled ? 128 : 136;
+            rects[0].bottom                 = 0;
+            rects[0].src_x                  = 0;
+            rects[0].src_y                  = 0;
+            op.rects      = rects;
+            op.rect_count = 1;
+            compare_path("told past 2^32", &op, paths[k]);
+        }
+    summary("told past 2^32");
+}
+
 /* A buffer in a Morton order takes the generic path, whose pixels follow its order: the paths' rows follow rows of
    pixels in memory, which it does not keep. */
 static void
@@ -5093,6 +5138,7 @@ main(void)
     test_line_path();
     test_overlap_paths();
     test_aliased_memories();
+    test_told_past_wrap();
     test_held_paths();
     test_blend_path();
     test_stretch_rows();

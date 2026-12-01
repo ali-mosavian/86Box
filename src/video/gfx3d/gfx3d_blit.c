@@ -1995,7 +1995,7 @@ run_blend(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, in
 }
 
 /* Tells the destination's memory of the bytes of pixels x0 <= x < x1 of row y, which a path stored straight into
-   it, wrapping as the destination does; the generic path tells its pixels itself. */
+   it, wrapping as the destination does, or past 2^32 as addresses do; the generic path tells its pixels itself. */
 static void
 row_written(const blit_t *b, int y, int x0, int x1)
 {
@@ -2017,6 +2017,9 @@ row_written(const blit_t *b, int y, int x0, int x1)
                 gfx3d_memory_written(mem, 0, (uint32_t) (addr + len - mem->size));
                 len = mem->size - addr;
             }
+        } else if ((addr + len) > ((uint64_t) 1 << 32)) { /* on from the memory's start, as the addresses wrap */
+            gfx3d_memory_written(mem, 0, (uint32_t) (addr + len - ((uint64_t) 1 << 32)));
+            len = ((uint64_t) 1 << 32) - addr;
         }
         gfx3d_memory_written(mem, addr, (uint32_t) len);
     }
