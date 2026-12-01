@@ -129,6 +129,12 @@
 #define SH_MAX_PAGES       16 /* the pages of the texture atlas */
 
 /* What the shader makes of its alpha before the blend. */
+/* gfx3d_color_op_t */
+#define SH_COLOR_AS_IS        0
+#define SH_COLOR_INVERT       1
+#define SH_COLOR_INVERT_ALPHA 2
+#define SH_COLOR_OPAQUE       3
+
 #define SH_ALPHA_OUT_KEEP   0
 #define SH_ALPHA_OUT_ONE    1
 #define SH_ALPHA_OUT_INVERT 2

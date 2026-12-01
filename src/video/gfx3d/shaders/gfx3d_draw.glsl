@@ -22,7 +22,7 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 fog_color;                      /* r g b */
     ivec4 sampling[SH_MAX_TEXTURES];      /* a stage's wrap s, wrap t, magnification, minification */
     ivec4 stage_mode[SH_MAX_TEXTURES];    /* its mip filter, derive_lod, fixed_lod, weight_bits */
-    vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod and lod_bias */
+    vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod, lod_bias and texel_offset */
     ivec4 stage_levels[SH_MAX_TEXTURES];  /* the parity of its levels that hold texels */
     ivec4 units_rgb;                      /* the colour unit's, stage 0's, stage 1's and the fog unit's colour combine */
     ivec4 units_alpha;                    /* their alpha combines */
@@ -58,5 +58,6 @@ GFX3D_UNIFORMS uniform Draw {
     float depth_unit;  /* 2^-depth_bits */
     int   depth_max;
     float y_dir; /* -1 where clip space y runs up from the last row */
+    int   color_op;
 }
 u;

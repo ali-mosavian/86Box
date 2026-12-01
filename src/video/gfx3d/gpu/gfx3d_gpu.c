@@ -89,6 +89,9 @@ GPU_SAME(SH_MASK_CUT, GFX3D_TEXEL_ALPHA_CUT);
 GPU_SAME(SH_MASK_EDGE, GFX3D_TEXEL_ALPHA_EDGE);
 GPU_SAME(SH_MASK_MSB, GFX3D_TEXEL_ALPHA_MSB);
 GPU_SAME(SH_ALPHA_TEXEL, GFX3D_ALPHA_TEXEL);
+GPU_SAME(SH_COLOR_INVERT, GFX3D_COLOR_INVERT);
+GPU_SAME(SH_COLOR_INVERT_ALPHA, GFX3D_COLOR_INVERT_ALPHA);
+GPU_SAME(SH_COLOR_OPAQUE, GFX3D_COLOR_OPAQUE);
 GPU_SAME(SH_ALPHA_DIFFUSE, GFX3D_ALPHA_DIFFUSE);
 GPU_SAME(SH_FILTER_NEAREST, GFX3D_FILTER_NEAREST);
 GPU_SAME(SH_FILTER_DISCARD, GFX3D_FILTER_DISCARD);
@@ -211,6 +214,7 @@ typedef struct draw_t {
     float    depth_scale, depth_unit;
     int32_t  depth_max;
     float    y_dir;
+    int32_t  color_op;
 } draw_t;
 
 /* How the GPU writes the destination's alpha: the alpha blend factors and operation, and the shader's alpha. */
@@ -1326,6 +1330,7 @@ fill_stage(const gfx3d_texture_t *tex, unsigned int i, draw_t *d)
     d->stage_mode[i][3]   = (int32_t) tex->weight_bits;
     d->stage_lod[i][0]    = tex->lod;
     d->stage_lod[i][1]    = tex->lod_bias;
+    d->stage_lod[i][2]    = tex->texel_offset;
     d->stage_levels[i][0] = (int32_t) tex->level_parity;
 }
 
@@ -1456,6 +1461,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->depth_unit  = 1.0f / scale;
     d->depth_max   = (int32_t) (setup->depth ? depth_max(setup->depth->bits) : 0xffff);
     d->y_dir       = v->device->y_up ? -1.0f : 1.0f;
+    d->color_op    = (int32_t) st->color_op;
 }
 
 /* Whether a blend factor reads the destination's alpha. */
@@ -1477,7 +1483,7 @@ passes_again(gfx3d_compare_t func)
 static int
 samplable(const gfx3d_texture_t *tex)
 {
-    return !(tex->key_nearest && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex) && (tex->texel_offset == 0.0f);
+    return !(tex->key_nearest && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex);
 }
 
 static int
@@ -1689,11 +1695,11 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap)
-        || (st->color_op != GFX3D_COLOR_AS_IS) || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
+        || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget)))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, blend the fixed function cannot do, a colour operation, nearest keys, split chains or texel
-           offsets, buffers outside video memory or pixels across pages */
+           fog table, blend the fixed function cannot do, nearest keys, split chains, buffers outside video memory or
+           pixels across pages */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
