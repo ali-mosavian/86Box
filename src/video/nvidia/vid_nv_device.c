@@ -20,7 +20,6 @@
 #include <86box/video.h>
 #include <86box/vid_ddc.h>
 #include <86box/vid_svga.h>
-#include <86box/vid_svga_render.h>
 #include "cpu.h"
 #include "../gfx3d/gfx3d_morton.h"
 #include "vid_nv.h"
@@ -35,7 +34,6 @@ static nv10_celsius_t *nv10_graph_current_celsius(nv_t *d);
 static void nv10_graph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 static void nv10_graph_charge_raster(nv_t *d, nv10_raster_work_t work);
 static uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
-static uint8_t nv4_in(uint16_t port, void *priv);
 
 static const nv_board_t nv4_boards[] = {
     [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
@@ -202,7 +200,7 @@ nv10_pvideo_rgb(const uint32_t *buffer, const uint8_t *pair, unsigned x)
     return (MAX(0, MIN(r, 255)) << 16) | (MAX(0, MIN(g, 255)) << 8) | MAX(0, MIN(b, 255));
 }
 
-static void
+void
 nv10_cursor_update(nv_t *d)
 {
     svga_t *svga = &d->svga;
@@ -4573,8 +4571,8 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr)
     return 0;
 }
 
-static void
-nv4_scanout_latch(nv_t *d)
+void
+nv_pcrtc_scanout_latch(nv_t *d)
 {
     svga_t *svga = &d->svga;
     if (d->pcrtc_config)
@@ -4616,21 +4614,21 @@ nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x600800:
             d->pcrtc_start = value & d->svga.vram_mask & ~3u;
             if (d->pcrtc_config)
-                nv4_scanout_latch(d);
+                nv_pcrtc_scanout_latch(d);
             nv_trace_checkpoint(d->inputs);
             break;
         case 0x600804:
             // Celsius moves the HSYNC start-address selection from bit 2 to bit 1.
             d->pcrtc_config = value & (d->board->chipset >= 0x10 ? 3u : 5u);
             d->svga.display_start_at_frame = d->board->chipset >= 0x10 && (d->pcrtc_config & 2);
-            nv4_scanout_latch(d);
+            nv_pcrtc_scanout_latch(d);
             break;
         default: break;
     }
 }
 
-static void
-nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
+void
+nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (d->board->chipset >= 0x10 && nv10_cursor_write(d, addr, value))
         return;
@@ -4660,16 +4658,6 @@ nv4_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
         nv_pramdac_write(d, addr, value);
 }
 
-static uint16_t
-nv4_vga_alias(uint32_t addr)
-{
-    if ((addr >= 0x6013b0 && addr <= 0x6013df) ||
-        (addr >= 0x0c03c0 && addr <= 0x0c03cf) ||
-        (addr >= 0x6813c6 && addr <= 0x6813c9))
-        return addr & 0xfff;
-    return 0;
-}
-
 static uint32_t
 nv4_mmio_read(nv_t *d, uint32_t addr, unsigned size)
 {
@@ -4685,16 +4673,16 @@ nv4_mmio_read(nv_t *d, uint32_t addr, unsigned size)
     return value;
 }
 
-static uint8_t
-nv4_read_register(nv_t *d, uint32_t addr)
+uint8_t
+nv_mmio_read_register(nv_t *d, uint32_t addr)
 {
     if (addr >= 0x300000 && addr < 0x300000 + d->board->rom_size)
         return d->rom.rom[addr - 0x300000];
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
         return d->svga.vram[nv_ramin_address(d, addr - NV4_PRAMIN_BASE)];
-    const uint16_t port = nv4_vga_alias(addr);
+    const uint16_t port = nv_vga_alias(addr);
     if (port)
-        return nv4_in(port, d);
+        return nv_vga_in(port, d);
     return nv4_mmio_read(d, addr, 1) >> ((addr & 3) * 8);
 }
 
@@ -4739,138 +4727,12 @@ nv4_vblank(svga_t *s)
     }
 }
 
-static uint32_t
-nv10_scanout_address(svga_t *s, uint32_t address)
-{
-    return nv_pfb_aperture_address(s->priv, address);
-}
-
-static void
-nv4_recalc(svga_t *s)
-{
-    nv_t *d = s->priv;
-    if (d->pcrtc_config)
-        nv4_scanout_latch(d);
-    const unsigned bank_shift = s->chain4 ? 15 : 13;
-    s->read_bank = (uint32_t) s->crtc[0x1e] << bank_shift;
-    s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
-    const unsigned pixel_format = s->crtc[0x28] & 3;
-    s->remap_scanout = pixel_format && d->fb_map.active ? nv10_scanout_address : NULL;
-    if (pixel_format) {
-        const int rgb555 = d->board->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
-        s->lowres = 0;
-        s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16) : 32;
-        s->render = pixel_format == 1 ? svga_render_8bpp_highres :
-                    pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
-                    svga_render_32bpp_highres;
-        s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
-    }
-    const double frequency = nv_pramdac_pll_frequency(d->pll[2]);
-    if ((s->miscout & 8) && frequency > 0.0)
-        s->clock = cpuclock * (double) (1ULL << 32) / frequency;
-}
-
-static uint8_t
-nv4_in(uint16_t port, void *priv)
-{
-    nv_t *d = priv;
-    svga_t *s = &d->svga;
-    if (port >= 0x3d0 && port <= 0x3d3) {
-        const unsigned window = s->crtc[0x38] & 0xf;
-        const unsigned lane = port & 3;
-        if (window == 1)
-            return 0x2b16d065u >> (lane * 8);
-        if (window == 3)
-            return d->rma_address >> (lane * 8);
-        if (window == 5) {
-            const uint32_t address = (d->rma_address & ~3u) + lane;
-            const uint8_t value = address < NV4_APERTURE_SIZE ? nv4_read_register(d, address) :
-                                  s->vram[nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE)];
-            if (d->trace_bus)
-                always_log("NV MMIO R RMA off=%08x size=1 value=%02x\n", address, value);
-            return value;
-        }
-        return 0;
-    }
-    if ((port & 0xfff0) == 0x3b0 || (port & 0xfff0) == 0x3d0) {
-        if (((port & 0xfff0) == 0x3d0) != !!(s->miscout & 1))
-            return 0xff;
-        if (!(s->miscout & 1))
-            port ^= 0x60;
-    }
-    if (port == 0x3d4)
-        return s->crtcreg;
-    if (port == 0x3d5) {
-        void *ddc_gpio = s->crtcreg == 0x3e ? d->ddc_gpio : s->crtcreg == 0x36 ? d->secondary_ddc_gpio : NULL;
-        if (ddc_gpio)
-            return (i2c_gpio_get_scl(ddc_gpio) << 2) | (i2c_gpio_get_sda(ddc_gpio) << 3);
-        return s->crtcreg >= 0x19 ? s->crtc[s->crtcreg] : svga_crtc_read(s);
-    }
-    return svga_in(port, s);
-}
-
-static void
-nv4_out(uint16_t port, uint8_t value, void *priv)
-{
-    nv_t *d = priv;
-    svga_t *s = &d->svga;
-    if (port >= 0x3d0 && port <= 0x3d3) {
-        const unsigned window = s->crtc[0x38] & 0xf;
-        const unsigned lane = port & 3;
-        const unsigned shift = lane * 8;
-        if (window == 3)
-            d->rma_address = (d->rma_address & ~(0xffu << shift)) | ((uint32_t) value << shift);
-        else if (window == 7) {
-            d->rma_data = (d->rma_data & ~(0xffu << shift)) | ((uint32_t) value << shift);
-            if (lane == 3) {
-                const uint32_t address = d->rma_address & ~3u;
-                if (d->trace)
-                    pclog("NV4 RMA WRITE %08x %08x\n", address, d->rma_data);
-                if (d->trace_bus)
-                    always_log("NV MMIO W RMA off=%08x size=4 value=%08x\n", address, d->rma_data);
-                if (address < NV4_APERTURE_SIZE)
-                    nv4_mmio_write(d, address, d->rma_data);
-                else
-                    nv_pfb_vram_writel(d, nv_pfb_aperture_address(d, address - NV4_APERTURE_SIZE), d->rma_data);
-            }
-        }
-        return;
-    }
-    if ((port & 0xfff0) == 0x3b0 || (port & 0xfff0) == 0x3d0) {
-        if (((port & 0xfff0) == 0x3d0) != !!(s->miscout & 1))
-            return;
-        if (!(s->miscout & 1))
-            port ^= 0x60;
-    }
-    if (port == 0x3d4)
-        s->crtcreg = value;
-    else if (port == 0x3d5) {
-        if (s->crtcreg < 0x19) {
-            svga_crtc_write(s, value);
-            if ((s->crtcreg == 0x0c || s->crtcreg == 0x0d) && d->pcrtc_config)
-                nv4_scanout_latch(d);
-        } else {
-            s->crtc[s->crtcreg] = value;
-            if (d->board->chipset >= 0x10 && s->crtcreg == 0x31) {
-                nv10_cursor_update(d);
-                return;
-            }
-            void *ddc_gpio = s->crtcreg == 0x3f ? d->ddc_gpio : s->crtcreg == 0x37 ? d->secondary_ddc_gpio : NULL;
-            if (ddc_gpio)
-                i2c_gpio_set(ddc_gpio, !!(value & 0x20), !!(value & 0x10));
-            else if (s->crtcreg != 0x38 && s->crtcreg != 0x3e)
-                svga_recalctimings(s);
-        }
-    } else
-        svga_out(port, value, s);
-}
-
 static uint8_t
 nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv_t *d = priv;
     const uint32_t offset = addr - d->bar[0];
-    const uint8_t value = nv4_read_register(d, offset);
+    const uint8_t value = nv_mmio_read_register(d, offset);
     if (d->trace_bus)
         always_log("NV MMIO R BAR0 off=%08x size=1 value=%02x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 0, offset, 1, value);
@@ -4885,9 +4747,9 @@ nv4_bar0_readl(uint32_t addr, void *priv)
     // The byte-addressed mirrors and unaligned accesses retain lane semantics.
     uint32_t value = 0;
     if ((offset & 3) || offset - 0x300000u < d->board->rom_size ||
-        offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv4_vga_alias(offset) || nv4_vga_alias(offset + 3)) {
+        offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv_vga_alias(offset) || nv_vga_alias(offset + 3)) {
         for (unsigned i = 0; i < 4; i++)
-            value |= (uint32_t) nv4_read_register(d, offset + i) << (8 * i);
+            value |= (uint32_t) nv_mmio_read_register(d, offset + i) << (8 * i);
     } else
         value = nv4_mmio_read(d, offset, 4);
     if (d->trace_bus)
@@ -4908,9 +4770,9 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
         nv_pfb_vram_writeb(d, nv_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
     }
-    const uint16_t port = nv4_vga_alias(offset);
+    const uint16_t port = nv_vga_alias(offset);
     if (port)
-        nv4_out(port, value, d);
+        nv_vga_out(port, value, d);
 }
 
 static void
@@ -4923,7 +4785,7 @@ nv4_bar0_writel(uint32_t addr, uint32_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR0 off=%08x size=4 value=%08x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, 4, value);
-    nv4_mmio_write(d, offset, value);
+    nv_mmio_write(d, offset, value);
 }
 
 static uint8_t
@@ -4967,7 +4829,7 @@ static uint8_t
 nv4_port_in(uint16_t port, void *priv)
 {
     nv_t *d = priv;
-    const uint8_t value = nv4_in(port, d);
+    const uint8_t value = nv_vga_in(port, d);
     nv_trace_access(d->inputs, NV_TRACE_PORT, 0, port, 1, value);
     return value;
 }
@@ -4977,7 +4839,7 @@ nv4_port_out(uint16_t port, uint8_t value, void *priv)
 {
     nv_t *d = priv;
     nv_trace_access(d->inputs, NV_TRACE_PORT, 1, port, 1, value);
-    nv4_out(port, value, d);
+    nv_vga_out(port, value, d);
 }
 
 static uint8_t
@@ -5088,7 +4950,7 @@ nv4_replay_read(void *priv, nv_trace_space_t space, uint32_t addr, unsigned size
     switch (space) {
         case NV_TRACE_BAR0: return size == 4 ? nv4_bar0_readl(d->bar[0] + addr, d) : nv4_bar0_readb(d->bar[0] + addr, d);
         case NV_TRACE_BAR1: return nv4_bar1_readb(d->bar[1] + addr, d);
-        case NV_TRACE_PORT: return nv4_in(addr, d);
+        case NV_TRACE_PORT: return nv_vga_in(addr, d);
         case NV_TRACE_PCI: return nv_pci_read(addr >> 8, addr & 0xff, 1, d);
         case NV_TRACE_VGA: return size == 4 ? s->readl(addr, s) : size == 2 ? s->readw(addr, s) : s->read(addr, s);
     }
@@ -5108,7 +4970,7 @@ nv4_replay_write(void *priv, nv_trace_space_t space, uint32_t addr, unsigned siz
                 nv4_bar0_writeb(d->bar[0] + addr, value, d);
             break;
         case NV_TRACE_BAR1: nv4_bar1_writeb(d->bar[1] + addr, value, d); break;
-        case NV_TRACE_PORT: nv4_out(addr, value, d); break;
+        case NV_TRACE_PORT: nv_vga_out(addr, value, d); break;
         case NV_TRACE_PCI: nv_pci_write(addr >> 8, addr & 0xff, 1, value, d); break;
         case NV_TRACE_VGA:
             if (size == 4)
@@ -5242,7 +5104,7 @@ nv4_init(const device_t *info)
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
     if (board->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
-    svga_init(info, &d->svga, d, board->vram_size, nv4_recalc, nv4_port_in, nv4_port_out,
+    svga_init(info, &d->svga, d, board->vram_size, nv_vga_recalc, nv4_port_in, nv4_port_out,
               board->chipset >= 0x10 ? nv10_cursor_draw : NULL,
               board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
     const nv_trace_device_t inputs = {

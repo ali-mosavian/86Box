@@ -199,10 +199,14 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void nv10_pvideo_reset(nv_t *d);
-void nv_pfifo_reset(nv_fifo_t *fifo);
-void nv_pfifo_service(nv_t *d);
-void nv_device_update_mappings(nv_t *d);
+void    nv10_pvideo_reset(nv_t *d);
+void    nv10_cursor_update(nv_t *d);
+void    nv_pfifo_reset(nv_fifo_t *fifo);
+void    nv_pfifo_service(nv_t *d);
+void    nv_pcrtc_scanout_latch(nv_t *d);
+void    nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
+uint8_t nv_mmio_read_register(nv_t *d, uint32_t addr);
+void    nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_pci.c */
 uint8_t  nv_pci_read(int func, int addr, int len, void *priv);
@@ -235,6 +239,12 @@ uint32_t nv_pfb_aperture_address(const nv_t *d, uint32_t address);
 void     nv10_pfb_update_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
+
+/* vid_nv_vga.c */
+uint16_t nv_vga_alias(uint32_t addr);
+void     nv_vga_recalc(svga_t *s);
+uint8_t  nv_vga_in(uint16_t port, void *priv);
+void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
 
 /* vid_nv_pramdac.c */
 double   nv_pramdac_pll_frequency(uint32_t coefficients);
