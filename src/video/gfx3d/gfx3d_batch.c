@@ -104,7 +104,7 @@ struct gfx3d_batch_t {
     unsigned int   depth_bits;
     range_t        color_written;
     range_t        depth_used; /* read or written */
-    range_t        depth_written;
+    range_t        depth_written; /* by depth writes or the stencil test */
     range_t        sampled;
     /* for a memory told of writes, the bytes each draw wrote, ranges that touch joined */
     range_t      told[BATCH_TOLD];
@@ -411,7 +411,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
     }
     widen(&b->color_written, &color);
     widen(&b->depth_used, &depth);
-    if (st->depth_write)
+    if (st->depth_write || st->stencil_test)
         widen(&b->depth_written, &depth);
     widen(&b->sampled, &sampled);
     if (b->mem.written) {
