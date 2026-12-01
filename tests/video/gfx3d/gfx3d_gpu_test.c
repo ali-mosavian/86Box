@@ -796,6 +796,36 @@ test_points(gfx3d_renderer_t *gpu)
     }
 }
 
+/* Wide lines, which every backend draws in memory, land between the triangles the backend draws as on software. */
+static void
+test_wide_lines(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+    int           diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    for (int i = 0; i < 30; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        gfx3d_wide_line(gpu, &st, &b, &c, (float) (1 + i % 5), 0.5f);
+        gfx3d_draw_wide_line(&cpu_mem, &st, &b, &c, (float) (1 + i % 5), 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "wide lines: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -1618,6 +1648,7 @@ main(int argc, char **argv)
     test_coverage(gpu);
     test_lines(gpu);
     test_points(gpu);
+    test_wide_lines(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
