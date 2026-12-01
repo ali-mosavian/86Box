@@ -161,6 +161,12 @@ if(BUILD_TESTING)
     target_link_libraries(nv_combiner_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
+    add_executable(nv_2d_tests vid_nv_2d_test.c ../../src/video/nvidia/vid_nv_2d.c ../../src/thread.cpp
+        gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv_2d_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_2d_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV.2D COMMAND nv_2d_tests)
+
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
     target_include_directories(gfx3d_opengl_tests PRIVATE
