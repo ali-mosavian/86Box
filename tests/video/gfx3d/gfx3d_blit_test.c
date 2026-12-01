@@ -2150,6 +2150,18 @@ compare_path(const char *name, const gfx3d_blit_t *op, const char *path)
         paged_check(name);
 }
 
+/* The path a step away from a copy or stretch path takes: the blend path for a blend of nearest texels in rows into
+   rows, without a destination key; else the generic path. */
+static const char *
+blend_or_generic(const gfx3d_blit_t *op)
+{
+    return (op->blend.enable && (op->source.filter != GFX3D_FILTER_LINEAR) && !op->source.bounded
+            && (op->dst.buffer.layout == GFX3D_LAYOUT_ROWS) && (op->source.surface.buffer.layout == GFX3D_LAYOUT_ROWS)
+            && (op->dest_key.mode == GFX3D_KEY_OFF))
+        ? "blend"
+        : NULL;
+}
+
 /* A source key, and an outcome for its match, at times. */
 static void
 random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop)
@@ -2316,7 +2328,7 @@ test_copy_path(void)
                 op.source.surface.format = (bytes == 2) ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
                 break;
         }
-        compare_path("copy path near", &op, NULL);
+        compare_path("copy path near", &op, blend_or_generic(&op));
     }
     summary("copy path");
 }
@@ -2514,7 +2526,7 @@ test_stretch_path(void)
                 op.source.filter         = GFX3D_FILTER_LINEAR;
                 break;
         }
-        compare_path("stretch path near", &op, NULL);
+        compare_path("stretch path near", &op, blend_or_generic(&op));
     }
     summary("stretch path");
 }
@@ -2705,6 +2717,65 @@ test_held_paths(void)
         compare_path("held paths", &op, stretch ? "stretch" : "copy");
     }
     summary("held paths");
+}
+
+/* Blended copies and nearest stretches take the blend path and draw as the reference: every factor, operation and
+   wrap, the colour passed or weighed by a constant colour or any combine, of every format that packs, through a
+   source key at times, held steps at times, into paged memory too. */
+static void
+test_blend_path(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 3000; i++) {
+        const gfx3d_format_t to   = rgb_formats[i % RGB_FORMATS];
+        const gfx3d_format_t from = (next() % 2) ? to : rgb_formats[next() % RGB_FORMATS];
+
+        random_blit(&op, to);
+        random_rects(&op, range(1, RECTS + 1), 60, 12);
+        random_source(&op, GFX3D_BLIT_SRC_SURFACE, 0);
+        place(&op.source.surface, from, 0);
+        op.source.convert      = ((from == to) && (next() % 2)) ? GFX3D_CONVERT_BYTES : GFX3D_CONVERT_CHANNELS;
+        op.pattern.transparent = 0;
+        op.outcome[0].rop      = 0xcc;
+        op.write_mask          = open_mask(gfx3d_bytes_per_pixel(to));
+        random_blend(&op.blend);
+        switch ((i / RGB_FORMATS) % 3) {
+            case 0: /* as NVIDIA's beta: the colour weighed by a constant, over the destination by its alpha or alone */
+                op.blend.src  = GFX3D_BLEND_ONE;
+                op.blend.dst  = (next() % 2) ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_ZERO;
+                op.blend.op   = GFX3D_BLEND_OP_ADD;
+                op.blend.wrap = 0;
+                memset(&op.blend.rgb, 0, sizeof(op.blend.rgb));
+                memset(&op.blend.alpha, 0, sizeof(op.blend.alpha));
+                op.blend.rgb.a.source       = GFX3D_SOURCE_TEXEL;
+                op.blend.rgb.c.source       = GFX3D_SOURCE_COLOR0;
+                op.blend.alpha.a.source     = GFX3D_SOURCE_TEXEL;
+                op.blend.alpha.c.source     = (next() % 2) ? GFX3D_SOURCE_COLOR0 : GFX3D_SOURCE_ZERO;
+                op.blend.alpha.c.complement = op.blend.alpha.c.source == GFX3D_SOURCE_ZERO;
+                break;
+            case 1: /* the colour passed */
+                memset(&op.blend.rgb, 0, sizeof(op.blend.rgb));
+                op.blend.rgb.a.source     = GFX3D_SOURCE_TEXEL;
+                op.blend.rgb.c.complement = 1;
+                break;
+            default:
+                break;
+        }
+        if (next() % 3) { /* nearest steps of a stretch */
+            random_step(&op.source.x);
+            random_step(&op.source.y);
+        }
+        if (!(next() % 4)) {
+            op.source_key.mode   = GFX3D_KEY_EQUAL;
+            op.source_key.mask   = 3;
+            op.source_key.key    = next();
+            op.outcome[2].action = GFX3D_BLIT_STORE_NOTHING;
+        }
+        compare_path("blend path", &op, "blend");
+    }
+    summary("blend path");
 }
 
 /* The vector loops against the one-pixel loop on the same rows, wide and narrow, the destination clear of the
@@ -5023,6 +5094,7 @@ main(void)
     test_overlap_paths();
     test_aliased_memories();
     test_held_paths();
+    test_blend_path();
     test_stretch_rows();
     test_verify();
     test_reset();

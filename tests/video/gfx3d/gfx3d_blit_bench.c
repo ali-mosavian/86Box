@@ -372,6 +372,32 @@ cases(void)
                    rate(&bench, raw_stretch_scalar));
     }
 
+    /* NVIDIA's scaled images with beta4: the source weighed by a constant colour, alone or over the destination by
+       the rest of its alpha, its steps held at one texel in 12.20 */
+    for (int k = 0; k < 4; k++) {
+        static const char   *names[] = { "beta premultiply 565 over 565", "beta blend 565 over 565",
+                                         "beta premultiply 8888 over 8888", "beta blend 8888 over 8888" };
+        const gfx3d_format_t format  = (k < 2) ? GFX3D_FMT_RGB565 : GFX3D_FMT_ARGB8888;
+
+        setup(&bench, names[k], format);
+        bench.op.source.kind              = GFX3D_BLIT_SRC_SURFACE;
+        bench.op.source.convert           = GFX3D_CONVERT_CHANNELS;
+        bench.op.source.x.step            = 1u << 20;
+        bench.op.source.x.denominator     = 1u << 20;
+        bench.op.source.x.limit           = WIDTH - 1;
+        bench.op.source.x.clamp           = 1;
+        bench.op.source.y                 = bench.op.source.x;
+        bench.op.source.y.limit           = HEIGHT - 1;
+        bench.op.blend.enable             = 1;
+        bench.op.blend.dst                = (k & 1) ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_ZERO;
+        bench.op.blend.color0             = 0x80c08040;
+        bench.op.blend.rgb.c.source       = GFX3D_SOURCE_COLOR0;
+        bench.op.blend.rgb.c.complement   = 0;
+        bench.op.blend.alpha.c.source     = GFX3D_SOURCE_COLOR0;
+        bench.op.blend.alpha.c.complement = 0;
+        report(&bench);
+    }
+
     /* the same, its steps held to the source, as NVIDIA's scaled images hold theirs */
     setup(&bench, "2x bilinear stretch 565, held", GFX3D_FMT_RGB565);
     bench.op.source.kind          = GFX3D_BLIT_SRC_SURFACE;
