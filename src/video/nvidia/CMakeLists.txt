@@ -31,6 +31,7 @@ add_library(nvidia OBJECT
     vid_nv_pixel.c
     vid_nv_shape.c
     vid_nv_gdi.c
+    vid_nv_image.c
     vid_nv_trace.c
 )
 
