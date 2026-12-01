@@ -8,8 +8,9 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
+/* `completes` is set when the access reads the register's last byte. */
 static uint32_t
-nv4_mmio_read_value(nv_t *d, uint32_t addr)
+nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
 {
     uint32_t value;
     if (d->chip->chipset >= 0x10 && nv10_cursor_read(d, addr, &value))
@@ -19,7 +20,7 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr)
     if (addr >= 0x1000 && addr < 0x2000)
         return nv_pbus_read(d, addr);
     if (addr >= 0x400000 && addr < 0x401010)
-        return nv_pgraph_read(d, addr - 0x400000);
+        return nv_pgraph_read(d, addr - 0x400000, completes);
     if (addr >= 0x2000 && addr < 0x4000)
         return nv_pfifo_read(d, addr);
     if (addr >= 0x800000 && addr < 0x800000 + ((d->fifo.channel_mask + 1) << 16))
@@ -74,10 +75,7 @@ uint32_t
 nv_mmio_read(nv_t *d, uint32_t addr, unsigned size)
 {
     const uint32_t aligned = addr & ~3u;
-    const uint32_t value = nv4_mmio_read_value(d, aligned);
-    if (d->chip->chipset >= 0x10 && aligned == 0x400000 + NV10_PGRAPH_PIPE_DATA &&
-        (addr & 3) + size == 4)
-        d->graph.pipe_address += 4;
+    const uint32_t value = nv4_mmio_read_value(d, aligned, (addr & 3) + size == 4);
     if (d->trace && !(addr & 3) && d->trace_reads < 256) {
         pclog("NV4 REG READ %08x %08x\n", addr, value);
         d->trace_reads++;

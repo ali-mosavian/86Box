@@ -348,7 +348,7 @@ int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t d
 void      nv_pgraph_reset(nv_t *d);
 int       nv_pgraph_pending(const nv_t *d);
 void      nv_pgraph_finish_work(void *priv);
-uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
+uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr, int completes);
 void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
 void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);

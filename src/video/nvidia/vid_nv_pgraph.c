@@ -482,8 +482,9 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
     return nv10_graph_saved_word(graph, addr, mask);
 }
 
+/* A read that `completes` the register advances PIPE_ADDRESS past PIPE_DATA. */
 uint32_t
-nv_pgraph_read(nv_t *d, uint32_t addr)
+nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_graph_t *graph = &d->graph;
     const int nv10 = d->chip->chipset >= 0x10;
@@ -567,8 +568,13 @@ nv_pgraph_read(nv_t *d, uint32_t addr)
         }
         case NV10_PGRAPH_PIPE_ADDRESS: return nv10 ? graph->pipe_address : 0;
         case NV10_PGRAPH_PIPE_DATA: {
-            const uint32_t *word = nv10 ? nv10_celsius_pipe_word(d) : NULL;
-            return word ? *word : 0;
+            if (!nv10)
+                return 0;
+            const uint32_t *word = nv10_celsius_pipe_word(d);
+            const uint32_t value = word ? *word : 0;
+            if (completes)
+                d->graph.pipe_address += 4;
+            return value;
         }
         default: return 0;
     }
