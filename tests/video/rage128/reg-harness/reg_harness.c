@@ -9709,6 +9709,8 @@ vectors_ck_aen(rage128_t *dev)
 /* Discriminator: cce_batch_pending after the submit (0 = drawn       */
 /* inline, 1 = queued) -- deterministic, where "who won the bytes" is */
 /* a race that the earlier draw won 512 of 1024 px in 4 of 6 runs.    */
+/* A host GPU runs its draws in order, and one it refuses is drawn in */
+/* memory in its place, so there only the result is checked.          */
 /* ------------------------------------------------------------------ */
 
 /* Two triangles (one rectangle) of width w and 16 rows at (x0, y0). */
@@ -9763,11 +9765,15 @@ rr_leg(rage128_t *dev, const char *leg, const rage128_raster_state_t *rs,
     for (uint32_t i = 0; i < 64u * 40u; i++)
         *(uint32_t *) &dev->svga.vram[HZ_A + i * 4u] = HZ_MARK;
     rr_quad(dev, rs, 64.0f, 0.0f, 64.0f, 0xffa00000u, 0.25f);
-    snprintf(nm, sizeof(nm), "raster row-alias %s: the draw past the pitch is drawn inline", leg);
-    check32(nm, (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
+    if (!dev->gfx3d_gpu) {
+        snprintf(nm, sizeof(nm), "raster row-alias %s: the draw past the pitch is drawn inline", leg);
+        check32(nm, (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
+    }
     rr_quad(dev, rs, 0.0f, (float) dy, 64.0f, 0xff00b000u, 0.25f);
-    snprintf(nm, sizeof(nm), "raster row-alias %s: the draw within the pitch is queued", leg);
-    check32(nm, (uint32_t) atomic_load(&dev->cce_batch_pending), 1);
+    if (!dev->gfx3d_gpu) {
+        snprintf(nm, sizeof(nm), "raster row-alias %s: the draw within the pitch is queued", leg);
+        check32(nm, (uint32_t) atomic_load(&dev->cce_batch_pending), 1);
+    }
     rage128_raster_flush(dev);
     nb  = rr_count(dev, dy, tiled, 0xff00b000u);
     na  = rr_count(dev, dy, tiled, 0xffa00000u);
@@ -9848,11 +9854,13 @@ vectors_raster_rowalias(rage128_t *dev)
     for (uint32_t i = 0; i < 512u * 20u; i++)
         *(uint32_t *) &dev->svga.vram[HZ_A + i * 4u] = HZ_MARK;
     rr_quad(dev, &rs, 64.0f, 0.0f, 64.0f, 0xffa00000u, 0.25f);
-    check32("raster row-alias Z: the draw past the Z pitch is drawn inline",
-            (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
+    if (!dev->gfx3d_gpu)
+        check32("raster row-alias Z: the draw past the Z pitch is drawn inline",
+                (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
     rr_quad(dev, &rs, 0.0f, 1.0f, 64.0f, 0xff00b000u, 0.5f);
-    check32("raster row-alias Z: the draw within the Z pitch is queued",
-            (uint32_t) atomic_load(&dev->cce_batch_pending), 1);
+    if (!dev->gfx3d_gpu)
+        check32("raster row-alias Z: the draw within the Z pitch is queued",
+                (uint32_t) atomic_load(&dev->cce_batch_pending), 1);
     rage128_raster_flush(dev);
     nb = 0;
     for (uint32_t y = 1; y < 17; y++)
@@ -10073,7 +10081,8 @@ vectors_stage_enqueue_flush_restage(rage128_t *dev)
 /* 64-pixel pitch (inline), triangle Q stays inside it (queued).       */
 /* Packet 2 samples texture 2 (0xff445566) in other rows of the same   */
 /* target, staging after Q is queued. Q must keep texture 1's color.   */
-/* Needs a lane that batches.                                          */
+/* Needs a lane that batches. A host GPU runs P in order with the      */
+/* rest, so there P's inline draw is not checked.                      */
 /* ------------------------------------------------------------------ */
 static void
 vectors_stage_inline_fallback(rage128_t *dev)
@@ -10124,7 +10133,8 @@ vectors_stage_inline_fallback(rage128_t *dev)
     rage128_on_cce_thread = old_cce;
     flush_sync(dev);
 
-    check_true("stage inline fallback: P ran past the pitch and was drawn inline", p_inline);
+    if (!dev->gfx3d_gpu)
+        check_true("stage inline fallback: P ran past the pitch and was drawn inline", p_inline);
     check_true("stage inline fallback: Q was queued", q_queued);
     check32("stage inline fallback: P, drawn inline, sampled texture 1",
             *(uint32_t *) &dev->svga.vram[HZ_A + (1 * 64 + 2) * 4], 0xff112233u);
@@ -28406,12 +28416,15 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
 
     /* L5 -- the soft reset's abandon cannot drop what the lane holds: it
        is drawn, so no pixel lands after the engine reads idle (verify
-       draws with one thread, holding nothing) */
+       draws with one thread, holding nothing). A scissor on the 64x16
+       surface keeps its rows off the Z buffer's, so a host GPU holds the
+       draw rather than drawing it in memory. */
     if ((threads > 1) && rage128_gfx3d_defers(dev)) {
         static rage128_raster_state_t rs;
         r3d_vtx_t                     v[3];
 
         prep_surfaces(dev);
+        wr(dev, 0x16f0, (15u << 16) | 63u);
         memset(v, 0, sizeof(v));
         for (int k = 0; k < 3; k++) {
             v[k].z       = 0.25f;
@@ -28428,6 +28441,7 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
         check32("gfx3d lane: an abandon draws what the lane held", *(uint32_t *) &dev->svga.vram[GL_PIX], GL_GREEN);
         check32("gfx3d lane: the engine reads idle after the abandon",
                 (uint32_t) atomic_load(&dev->cce_batch_pending), 0);
+        wr(dev, 0x16f0, 0x1fff1fff);
     }
 
     /* L6 -- the auxiliary scissors, bounds inclusive: AUX1 adds x 0..7,
@@ -28902,17 +28916,14 @@ vectors_gfx3d_lane(rage128_t *dev, int threads)
        the second samples the new texels, magenta, on a host GPU as well,
        where the lane still holds the first draw when the store comes.
        The first draws rows 0-7 and the second rows 8-15, every pixel at
-       texel (1, 1). A fresh renderer, which no leg above has moved to
-       software and no leg below uses, a scissor on the 64x16 surface, so that a host GPU holds
-       the first draw, and the executor held off, so that its
+       texel (1, 1). A scissor on the 64x16 surface, so that a host GPU
+       holds the first draw, and the executor held off, so that its
        out-of-work flush does not come between the draws (tk_hold). */
     {
         static rage128_raster_state_t rs;
         r3d_vtx_t                     v[3];
 
         flush_sync(dev);
-        rage128_gfx3d_close(dev);
-        rage128_gfx3d_init(dev);
         prep_surfaces(dev);
         wr(dev, 0x16f0, (15u << 16) | 63u);
         for (int i = 0; i < 64; i++)
