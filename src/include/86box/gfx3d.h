@@ -56,7 +56,10 @@ typedef enum gfx3d_format_t {
                        colours */
     /* red, green and blue of 10 bits: their top 8 bits as XRGB8888 holds them, their low 2 in bits 29-28, 27-26 and
        25-24; as XRGB8888 but in a blit at GFX3D_BLIT_RGB10 */
-    GFX3D_FMT_XRGB8888_LOW2
+    GFX3D_FMT_XRGB8888_LOW2,
+    /* planar 4:2:0, a blit source's: Y a byte a texel, U and V a byte each of 2 x 2 texels in planes of their own;
+       converts to RGB as a 4:2:2 pixel does */
+    GFX3D_FMT_YUV420
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -725,8 +728,9 @@ typedef enum gfx3d_convert_t {
 } gfx3d_convert_t;
 
 /* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,
-   0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1.
-   All zero: ITU-R BT.601, as gfx3d_fetch_texel converts. */
+   0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1; a
+   4:2:0 texel (u, v) the chroma at (u >> 1, v >> 1) of its planes. All zero: ITU-R BT.601, as gfx3d_fetch_texel
+   converts. */
 typedef struct gfx3d_yuv_matrix_t {
     int32_t      coef[3][3];
     int32_t      offset[3];
@@ -746,7 +750,8 @@ typedef struct gfx3d_blit_source_t {
     int                      round;   /* SURFACE, LINEAR: each weighing rounds to the nearest */
     gfx3d_convert_t          convert; /* SURFACE */
     const uint32_t          *palette; /* CHANNELS: a CI8 texel's 256 ARGB8888 entries; NULL: grey */
-    gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY or AYUV8888 texel */
+    gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY, AYUV8888 or YUV420 texel */
+    gfx3d_buffer_t           chroma[2]; /* YUV420: its U and V planes of a byte a texel, in the surface's memory */
     int                      bounded; /* SURFACE: a nearest texel not wholly inside its memory stores nothing */
     int                      key_converted; /* SURFACE: K is S, as the destination format holds it */
     /* MONO: texel (u, v) is bit k = v * bit_pitch + u from buffer.offset (bit_pitch 0: pitch * 8), or in a tiled
