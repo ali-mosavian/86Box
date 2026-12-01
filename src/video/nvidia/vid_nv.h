@@ -369,12 +369,22 @@ enum {
     PVIDEO_REG_COUNT
 };
 
+/* vid_nv_pvideo.c: the overlay's registers, and the active buffer as scanout composes it. */
 typedef struct {
     uint32_t buffer[2][PVIDEO_REG_COUNT], active[PVIDEO_REG_COUNT];
     uint32_t intr, intr_enable, pending, scanning, stop, key, active_key;
     unsigned slot;
     int display, dirty;
+    gfx3d_overlay_t composite;
+    uint32_t        limit;    /* the last byte of the source it reads */
+    int             drawable; /* the format and sizes show anything */
 } nv10_pvideo_t;
+
+/* vid_nv_cursor.c: the cursor as scanout composes it, and the svga cursor it describes. */
+typedef struct {
+    gfx3d_cursor_t composite;
+    hwcursor_t     described;
+} nv10_cursor_t;
 
 /* The renderers behind vid_nv_gfx3d.c. */
 typedef struct {
@@ -412,6 +422,7 @@ typedef struct nv_t {
     uint32_t pcrtc_intr, pcrtc_intr_enable;
     uint32_t pcrtc_start, pcrtc_config;
     uint32_t cursor_offset, cursor_config, cursor_position;
+    nv10_cursor_t cursor;
     uint16_t ptimer_div, ptimer_mul;
     uint64_t ptimer_tsc, ptimer_ticks;
     double ptimer_fraction;
@@ -798,6 +809,10 @@ void nv_gfx3d_release(const nv_t *d);
 void nv_gfx3d_sync(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size);
+void nv_gfx3d_compose_cursor(const nv_t *d, const gfx3d_cursor_t *cursor, int row, uint32_t *line, int left,
+                             int right);
+void nv_gfx3d_compose_overlay(const nv_t *d, const gfx3d_overlay_t *overlay, uint32_t limit, int y, uint32_t *line,
+                              int left, int right);
 void nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_read_instance(nv_t *d, uint32_t address);

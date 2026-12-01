@@ -9,6 +9,28 @@
 #include <86box/video.h>
 #include "vid_nv.h"
 
+/* The composite of an svga cursor: ARGB8888 premultiplied or A1R5G5B5, its rows from `addr` on; scanout gives the
+   row. */
+static void
+nv10_cursor_describe(const hwcursor_t *cursor, gfx3d_cursor_t *composite)
+{
+    *composite = (gfx3d_cursor_t) {
+        .kind   = cursor->pitch == (uint32_t) cursor->cur_xsize * 4 ? GFX3D_CURSOR_PREMULTIPLIED : GFX3D_CURSOR_MASKED,
+        .x      = cursor->x,
+        .width  = cursor->cur_xsize,
+        .height = cursor->cur_ysize,
+        .buffer = { .offset = cursor->addr, .pitch = cursor->pitch },
+    };
+}
+
+/* Whether two svga cursors compose alike. */
+static int
+nv10_cursor_alike(const hwcursor_t *a, const hwcursor_t *b)
+{
+    return a->x == b->x && a->cur_xsize == b->cur_xsize && a->cur_ysize == b->cur_ysize && a->addr == b->addr &&
+           a->pitch == b->pitch;
+}
+
 void
 nv10_cursor_update(nv_t *d)
 {
@@ -32,51 +54,29 @@ nv10_cursor_update(nv_t *d)
                   (config & NV10_CURSOR_VRAM) && (bpp32 || !(config & NV10_CURSOR_BPP32));
     if (cursor->ena || was_enabled)
         svga->fullchange = svga->monitor->mon_changeframecount;
-}
-
-/* Composites a premultiplied ARGB8888 cursor pixel over the screen. */
-static uint32_t
-nv10_cursor_blend(uint32_t screen, uint32_t cursor)
-{
-    const unsigned keep = 255 - (cursor >> 24);
-    uint32_t result = 0;
-    for (unsigned shift = 0; shift < 24; shift += 8) {
-        const unsigned color = ((cursor >> shift) & 255) + ((screen >> shift) & 255) * keep / 255;
-        result |= MIN(color, 255u) << shift;
-    }
-    return result;
+    d->cursor.described = *cursor;
+    nv10_cursor_describe(cursor, &d->cursor.composite);
 }
 
 void
 nv10_cursor_draw(svga_t *svga, int displine)
 {
     const nv_t *d = svga->priv;
-    const hwcursor_t *cursor = &svga->hwcursor_latch;
+    const hwcursor_t *latch = &svga->hwcursor_latch;
     bitmap_t *target = svga->monitor->target_buffer;
-    const int line = cursor->cur_ysize - svga->hwcursor_on;
     // The shared cursor hook subtracts the hidden rows from the output line.
-    const int target_y = (displine + cursor->yoff) & 2047;
+    const int target_y = (displine + latch->yoff) & 2047;
     if (target_y >= target->h)
         return;
-
-    const int start = MAX(cursor->x, MAX(0, -svga->x_add));
-    const int end = MIN(cursor->x + cursor->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
-    const uint32_t row = cursor->addr + line * cursor->pitch;
-    const unsigned bytes = cursor->pitch / cursor->cur_xsize;
-    uint32_t *pixels = target->line[target_y];
-    for (int x = start; x < end; x++) {
-        const uint32_t addr = nv_pfb_aperture_address(d, row + (x - cursor->x) * bytes);
-        uint32_t *screen = &pixels[x + svga->x_add];
-        if (bytes == 4) {
-            const uint8_t *argb = &svga->vram[addr];
-            *screen = nv10_cursor_blend(*screen, argb[0] | ((uint32_t) argb[1] << 8) |
-                                                 ((uint32_t) argb[2] << 16) | ((uint32_t) argb[3] << 24));
-            continue;
-        }
-        const uint16_t pixel = svga->vram[addr] | ((uint16_t) svga->vram[addr + 1] << 8);
-        if (pixel & 0x8000)
-            *screen = video_15to32[pixel & 0x7fff];
+    // A cursor latched before its registers changed composes as it was.
+    gfx3d_cursor_t latched;
+    const gfx3d_cursor_t *cursor = &d->cursor.composite;
+    if (!nv10_cursor_alike(latch, &d->cursor.described)) {
+        nv10_cursor_describe(latch, &latched);
+        cursor = &latched;
     }
+    nv_gfx3d_compose_cursor(d, cursor, latch->cur_ysize - svga->hwcursor_on, target->line[target_y] + svga->x_add,
+                            MAX(0, -svga->x_add), MIN(svga->hdisp, target->w - svga->x_add));
 }
 
 int

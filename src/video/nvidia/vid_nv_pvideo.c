@@ -97,6 +97,51 @@ nv10_pvideo_reset(nv_t *d)
     video->dirty = 1;
 }
 
+/* The composite of the active buffer, shown in the svga overlay window `window`: YUYV or UYVY texels at its steps
+   from its source point, through its video controls, BT.601 or BT.709 matrix and color key. */
+static void
+nv10_pvideo_describe(nv_t *d, const hwcursor_t *window, gfx3d_overlay_t *overlay)
+{
+    const uint32_t *buffer = d->pvideo.active;
+    const unsigned width = buffer[PVIDEO_SIZE_IN] & 0xffff;
+    const unsigned height = buffer[PVIDEO_SIZE_IN] >> 16;
+    const unsigned pitch = buffer[PVIDEO_FORMAT] & 0xfffc;
+    const uint32_t format = buffer[PVIDEO_FORMAT];
+    // The source point takes the increments' 20 fractional bits.
+    const uint64_t start_x = (uint64_t) (buffer[PVIDEO_POINT_IN] & 0xffff) << 16;
+    const uint64_t start_y = (uint64_t) (buffer[PVIDEO_POINT_IN] >> 16) << 17;
+    const int bt709 = (format & NV10_PVIDEO_FORMAT_BT709) != 0;
+    // The window's rows end where scanout stops composing them.
+    *overlay = (gfx3d_overlay_t) {
+        .x      = window->x,
+        .y      = window->y,
+        .width  = window->cur_xsize,
+        .height = UINT16_MAX,
+        .source = {
+            .buffer = { .offset = buffer[PVIDEO_BASE] + buffer[PVIDEO_OFFSET], .pitch = pitch },
+            .format = (format & NV10_PVIDEO_FORMAT_YUYV) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY,
+        },
+        .src_x    = (int) (start_x >> 20),
+        .src_y    = (int) (start_y >> 20),
+        .step_x   = { (uint32_t) (start_x & 0xfffff), buffer[PVIDEO_DS_DX], 1u << 20,
+                      (int32_t) MIN(width - 1, pitch / 2 - 1), 1 },
+        .step_y   = { (uint32_t) (start_y & 0xfffff), buffer[PVIDEO_DT_DY], 1u << 20, (int32_t) height - 1, 1 },
+        .controls = {
+            .enable     = 1,
+            .contrast   = (int32_t) (buffer[PVIDEO_LUMINANCE] & 0xffff),
+            .brightness = (int16_t) (buffer[PVIDEO_LUMINANCE] >> 16),
+            .cosine     = (int16_t) buffer[PVIDEO_CHROMINANCE],
+            .sine       = (int16_t) (buffer[PVIDEO_CHROMINANCE] >> 16),
+        },
+        .yuv = { { { 298, 0, bt709 ? 459 : 409 }, { 298, bt709 ? -55 : -100, bt709 ? -136 : -208 },
+                   { 298, bt709 ? 541 : 516, 0 } }, { 128, 128, 128 }, 8 },
+    };
+    if (format & NV10_PVIDEO_FORMAT_KEY)
+        overlay->key = (gfx3d_color_key_t) { .mode = GFX3D_KEY_EQUAL, .mask = 0xffffff, .key = d->pvideo.active_key };
+    d->pvideo.limit = MIN(buffer[PVIDEO_LIMIT], d->svga.vram_mask);
+    d->pvideo.drawable = !(format & NV10_PVIDEO_FORMAT_PLANAR) && width >= 2 && height && pitch >= 4;
+}
+
 void
 nv10_pvideo_latch(nv_t *d)
 {
@@ -132,67 +177,31 @@ nv10_pvideo_latch(nv_t *d)
     svga->overlay.cur_ysize = size >> 16;
     svga->overlay.ena = video->display && nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) &&
                         (size & 0xffff) && (size >> 16);
+    nv10_pvideo_describe(d, &svga->overlay, &video->composite);
     video->dirty = 0;
-}
-
-static uint32_t
-nv10_pvideo_rgb(const uint32_t *buffer, const uint8_t *pair, unsigned x)
-{
-    const unsigned yuyv = !!(buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_YUYV);
-    const uint32_t lum = buffer[PVIDEO_LUMINANCE];
-    const uint32_t chroma = buffer[PVIDEO_CHROMINANCE];
-    const int cb = pair[yuyv] - 128;
-    const int cr = pair[2 + yuyv] - 128;
-    const int cosine = (int16_t) chroma;
-    const int sine = (int16_t) (chroma >> 16);
-    const int u = (cb * cosine - cr * sine) / 4096;
-    const int v = (cr * cosine + cb * sine) / 4096;
-    const int luma = (pair[(x & 1) * 2 + !yuyv] - 16) * (int) (lum & 0xffff) / 4096;
-    const int y = 298 * (luma + (int16_t) (lum >> 16));
-    const int bt709 = buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_BT709;
-    const int r = (y + (bt709 ? 459 : 409) * v + 128) >> 8;
-    const int g = (y - (bt709 ? 55 : 100) * u - (bt709 ? 136 : 208) * v + 128) >> 8;
-    const int b = (y + (bt709 ? 541 : 516) * u + 128) >> 8;
-    return (MAX(0, MIN(r, 255)) << 16) | (MAX(0, MIN(g, 255)) << 8) | MAX(0, MIN(b, 255));
 }
 
 void
 nv10_pvideo_draw(svga_t *svga, int displine)
 {
     const nv_t *d = svga->priv;
-    const uint32_t *buffer = d->pvideo.active;
-    const hwcursor_t *overlay = &svga->overlay_latch;
-    const unsigned width = buffer[PVIDEO_SIZE_IN] & 0xffff;
-    const unsigned height = buffer[PVIDEO_SIZE_IN] >> 16;
-    const unsigned pitch = buffer[PVIDEO_FORMAT] & 0xfffc;
+    const hwcursor_t *window = &svga->overlay_latch;
+    const gfx3d_overlay_t *overlay = &d->pvideo.composite;
     bitmap_t *target = svga->monitor->target_buffer;
-    const int line = displine - svga->y_add - overlay->y;
-    if (buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_PLANAR)
+    const int y = displine - svga->y_add;
+    if (!d->pvideo.drawable || y < window->y || displine < 0 || displine >= target->h)
         return;
-    if (width < 2 || !height || pitch < 4 || line < 0 || displine < 0 || displine >= target->h)
-        return;
-
-    // Convert the source point to the same 20 fractional bits as the increments.
-    const uint32_t point = buffer[PVIDEO_POINT_IN];
-    const uint64_t start_x = (uint64_t) (point & 0xffff) << 16;
-    const uint64_t start_y = (uint64_t) (point >> 16) << 17;
-    const uint64_t y = (start_y + (uint64_t) line * buffer[PVIDEO_DT_DY]) >> 20;
-    const uint64_t row = (uint64_t) buffer[PVIDEO_BASE] + buffer[PVIDEO_OFFSET] + MIN(y, height - 1) * pitch;
-    const uint32_t limit = MIN(buffer[PVIDEO_LIMIT], svga->vram_mask);
-    const int start = overlay->x;
-    const int end = MIN(start + overlay->cur_xsize, MIN(svga->hdisp, target->w - svga->x_add));
-    uint32_t *pixels = target->line[displine];
-    for (int x = MAX(start, -svga->x_add); x < end; x++) {
-        uint32_t *pixel = &pixels[x + svga->x_add];
-        if ((buffer[PVIDEO_FORMAT] & NV10_PVIDEO_FORMAT_KEY) &&
-            ((*pixel & 0xffffff) != d->pvideo.active_key))
-            continue;
-        const uint64_t s = (start_x + (uint64_t) (x - start) * buffer[PVIDEO_DS_DX]) >> 20;
-        const unsigned sample = MIN(s, MIN(width - 1, pitch / 2 - 1));
-        const uint64_t address = row + (sample & ~1u) * 2;
-        if (address + 3 <= limit)
-            *pixel = nv10_pvideo_rgb(buffer, &svga->vram[nv_pfb_aperture_address(d, address)], sample);
+    // A window latched apart from the active buffer's composes where it lies.
+    gfx3d_overlay_t latched;
+    if (window->x != overlay->x || window->y != overlay->y || window->cur_xsize != (int) overlay->width) {
+        latched = *overlay;
+        latched.x = window->x;
+        latched.y = window->y;
+        latched.width = window->cur_xsize;
+        overlay = &latched;
     }
+    nv_gfx3d_compose_overlay(d, overlay, d->pvideo.limit, y, target->line[displine] + svga->x_add, -svga->x_add,
+                             MIN(svga->hdisp, target->w - svga->x_add));
 }
 
 const nv_register_block_t nv10_pvideo_registers = { 0x008000, 0x008fff, nv10_pvideo_read, nv10_pvideo_write };

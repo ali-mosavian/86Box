@@ -76,6 +76,21 @@ nv_pmc_update_irq(nv_t *d)
     (void) d;
 }
 
+void
+nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
+{
+    (void) d;
+    (void) core_cycles;
+    (void) bytes;
+}
+
+int
+nv10_pfb_graph_aliased(const nv_t *d)
+{
+    (void) d;
+    return 0;
+}
+
 static uint64_t
 next64(uint64_t *state)
 {

@@ -213,6 +213,35 @@ nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size)
     nv10_raster_gpu_synchronize(nv_gfx3d_opengl(d), start, size);
 }
 
+/* VRAM as scanout reads it, through the aperture's tile map, up to byte `limit`. */
+static gfx3d_memory_t
+nv_gfx3d_aperture(const nv_t *d, uint32_t limit)
+{
+    return (gfx3d_memory_t) {
+        .base       = d->svga.vram,
+        .size       = limit + 1,
+        .pages      = d->fb_map.active ? d->fb_map.blocks : NULL,
+        .page_shift = NV10_TILE_BLOCK_SHIFT,
+    };
+}
+
+/* Composes row `row` of a cursor, or screen row `y` of an overlay reading up to byte `limit`, onto a display line,
+   pixel x at line[x] for left <= x < right. Their sources are synchronized once a frame. */
+void
+nv_gfx3d_compose_cursor(const nv_t *d, const gfx3d_cursor_t *cursor, int row, uint32_t *line, int left, int right)
+{
+    const gfx3d_memory_t aperture = nv_gfx3d_aperture(d, d->svga.vram_mask);
+    gfx3d_compose_cursor(&aperture, cursor, row, line, left, right);
+}
+
+void
+nv_gfx3d_compose_overlay(const nv_t *d, const gfx3d_overlay_t *overlay, uint32_t limit, int y, uint32_t *line,
+                         int left, int right)
+{
+    const gfx3d_memory_t aperture = nv_gfx3d_aperture(d, limit);
+    gfx3d_compose_overlay(&aperture, overlay, y, line, left, right);
+}
+
 /* Runs `pgraph` on the PGRAPH addresses of `size` VRAM bytes at `address`, after tiling, a tile block at a time. */
 static void
 nv_gfx3d_pgraph_addresses(const nv_t *d, uint32_t address, uint32_t size, void *priv,

@@ -189,9 +189,11 @@ if(BUILD_TESTING)
     target_link_libraries(nv_image_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.Image COMMAND nv_image_tests)
 
-    add_executable(nv_scanout_tests vid_nv_scanout_test.c ../../src/video/nvidia/vid_nv_cursor.c
-        ../../src/video/nvidia/vid_nv_pvideo.c)
+    add_executable(nv_scanout_tests vid_nv_scanout_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_cursor.c
+        ../../src/video/nvidia/vid_nv_pvideo.c ../../src/video/nvidia/vid_nv_gfx3d.c
+        ../../src/video/nvidia/vid_nv_held.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_include_directories(nv_scanout_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_scanout_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.Scanout COMMAND nv_scanout_tests)
 
     # Skips itself where no OpenGL context can be made.
