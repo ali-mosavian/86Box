@@ -365,7 +365,7 @@ nv3_blend_factor(uint32_t a, uint32_t b)
 
 /* The bounds an object draws in: the destination canvas, or with CTX_SWITCH bit 15 the user clip, or for GDI, SIFC
    and SIFM the object clip but where only the canvas counts; right and bottom exclusive. */
-static nv_2d_rect_t
+nv_2d_rect_t
 nv3_clip_bounds(const nv_t *d, int canvas_only)
 {
     const uint32_t cls    = nv3_current_class(d);
@@ -442,7 +442,7 @@ nv3_charge_each(nv_t *d, unsigned pixels)
 /* The checks before a draw, which raise the interrupts that suppress it: a software clip, coordinates past 16 bits,
    a missing clip or VALID bit, and with DEBUG_3 bit 22 formats that do not go together. A draw clears `clear_after`
    of VALID. */
-static int
+int
 nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after)
 {
     const uint32_t cls   = nv3_current_class(d);
@@ -1912,8 +1912,8 @@ nv3_sifc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 /* Memory: DMA objects read and written in runs that stay inside a page. */
 
 /* The bytes [offset, offset + size) of a DMA object into `dest`, those it faults on 0. */
-static void
-nv3_dma_read_bytes(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size)
+void
+nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size)
 {
     for (uint32_t done = 0; done < size;) {
         uint32_t address;
@@ -2002,7 +2002,7 @@ nv3_scaled_from_memory(nv_t *d)
             if (!seen[at]) {
                 uint8_t texel[4] = { 0 };
                 seen[at]         = 1;
-                nv3_dma_read_bytes(d, &dma, t->src_offset[0] + (uint32_t) sv * t->src_pitch + (uint32_t) su * bytes,
+                nv3_dma_read(d, &dma, t->src_offset[0] + (uint32_t) sv * t->src_pitch + (uint32_t) su * bytes,
                                    texel, bytes);
                 values[at] = (uint32_t) texel[0] | ((uint32_t) texel[1] << 8) | ((uint32_t) texel[2] << 16) | ((uint32_t) texel[3] << 24);
             }
@@ -2011,8 +2011,8 @@ nv3_scaled_from_memory(nv_t *d)
                 if (!seen[texels + c]) {
                     const uint32_t from = (uint32_t) (sv / 2) * (t->src_pitch / 2) + (uint32_t) (su / 2);
                     seen[texels + c]    = 1;
-                    nv3_dma_read_bytes(d, &dma, t->src_offset[1] + from, planes + texels + c, 1);
-                    nv3_dma_read_bytes(d, &dma, t->src_offset[2] + from, planes + texels + chroma + c, 1);
+                    nv3_dma_read(d, &dma, t->src_offset[1] + from, planes + texels + c, 1);
+                    nv3_dma_read(d, &dma, t->src_offset[2] + from, planes + texels + chroma + c, 1);
                 }
             }
         }

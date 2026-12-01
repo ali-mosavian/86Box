@@ -145,6 +145,96 @@ nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t ve
     return none;
 }
 
+/* NV3's class 17h shares the file; these tests do not draw with it. */
+static uint32_t nv3_registers[0x800];
+
+uint32_t
+nv3_pgraph_get(const nv_t *d, uint32_t reg)
+{
+    (void) d;
+    return nv3_registers[(reg & 0x1fff) >> 2];
+}
+
+uint32_t *
+nv3_pgraph_reg(nv_t *d, uint32_t reg)
+{
+    (void) d;
+    return &nv3_registers[(reg & 0x1fff) >> 2];
+}
+
+int
+nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after)
+{
+    (void) d;
+    (void) required;
+    (void) noclip;
+    (void) clear_after;
+    return 0;
+}
+
+nv_2d_rect_t
+nv3_clip_bounds(const nv_t *d, int canvas_only)
+{
+    (void) d;
+    (void) canvas_only;
+    return (nv_2d_rect_t) { 0, 0, 0, 0 };
+}
+
+nv3_dma_t
+nv3_dma_object(nv_t *d, uint32_t instance)
+{
+    (void) d;
+    return (nv3_dma_t) { .instance = instance };
+}
+
+int
+nv3_dma_translate(nv_t *d, const nv3_dma_t *dma, uint32_t offset, int write, uint32_t *address, int *vram)
+{
+    (void) d;
+    (void) dma;
+    (void) offset;
+    (void) write;
+    (void) address;
+    (void) vram;
+    return 0;
+}
+
+void
+nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size)
+{
+    (void) d;
+    (void) dma;
+    (void) offset;
+    memset(dest, 0, size);
+}
+
+void
+nv3_pgraph_charge(nv_t *d, uint64_t engine_cycles, uint64_t vram_bytes, uint32_t unit)
+{
+    (void) d;
+    (void) engine_cycles;
+    (void) vram_bytes;
+    (void) unit;
+}
+
+uint8_t *
+nv_gfx3d_texture_fetch(nv_t *d, uint32_t size)
+{
+    (void) d;
+    (void) size;
+    return NULL;
+}
+
+const gfx3d_memory_t *
+nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
+{
+    (void) d;
+    (void) unit;
+    (void) size;
+    *id = 0;
+    return NULL;
+}
+
 static uint32_t
 float_word(float value)
 {

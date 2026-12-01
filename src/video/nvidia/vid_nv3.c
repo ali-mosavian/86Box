@@ -76,7 +76,7 @@ static const nv_class_t *const nv3_classes[] = {
     &nv3_beta_class, &nv3_rop_class, &nv3_chroma_class, &nv3_plane_class, &nv3_clip_class, &nv3_pattern_class,
     &nv3_rect_class, &nv3_point_class, &nv3_line_class, &nv3_lin_class, &nv3_triangle_class, &nv3_gdi_class,
     &nv3_m2mf_class, &nv3_sifm_class, &nv3_blit_class, &nv3_ifc_class, &nv3_bitmap_class, &nv3_itm_class,
-    &nv3_sifc_class, &nv3_zpoint_class, &nv3_surface_class,
+    &nv3_sifc_class, &nv3_d3d0_class, &nv3_zpoint_class, &nv3_surface_class,
     NULL
 };
 

@@ -10,7 +10,8 @@
 #include "vid_nv.h"
 
 /* The composite of an svga cursor: ARGB8888 premultiplied or A1R5G5B5, its rows from `addr` on, or from the start of
-   the instance memory pages of a cursor there; scanout gives the row. */
+   the instance memory pages of a cursor there, whose clear alpha bit XORs its colour and whose channels widen by
+   repeating their top bits; scanout gives the row. */
 static void
 nv10_cursor_describe(const nv_t *d, const hwcursor_t *cursor, gfx3d_cursor_t *composite)
 {
@@ -24,6 +25,8 @@ nv10_cursor_describe(const nv_t *d, const hwcursor_t *cursor, gfx3d_cursor_t *co
     if (d->chip->cursor_ramin) {
         composite->buffer.offset = 0;
         composite->buffer.memory = &d->cursor.ramin;
+        composite->inverts       = 1;
+        composite->widen_repeat  = 1;
     }
 }
 

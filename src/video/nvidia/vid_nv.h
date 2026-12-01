@@ -192,7 +192,8 @@ typedef struct nv_chip_t {
     uint8_t  pramdac_video_intr;      /* the video interrupt at 680100h-680140h, on PMC_INTR_0 bit 16 */
     uint8_t  flat_panel;              /* flat-panel TG_CONTROL and DEBUG_0 registers */
     uint8_t  cursor;                  /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
-    uint8_t  cursor_ramin;            /* a 32x32 A1R5G5B5 cursor in instance memory at CR30-31, at 680300h */
+    uint8_t  cursor_ramin;            /* a 32x32 A1R5G5B5 cursor in instance memory at CR30-31, at 680300h: a clear
+                                         alpha bit XORs its colour, channels widen by repeating their top bits */
     uint8_t  cursor_argb;             /* ARGB8888 cursor images */
     uint8_t  pvideo;                  /* video overlay */
 
@@ -717,6 +718,9 @@ extern const nv_register_block_t nv3_pme_registers;
 void             nv3_classes_init(nv_t *d);
 void             nv3_classes_reset(nv_t *d, int full);
 void             nv3_classes_close(nv_t *d);
+int              nv3_prep_draw(nv_t *d, uint32_t required, int noclip, uint32_t clear_after);
+nv_2d_rect_t     nv3_clip_bounds(const nv_t *d, int canvas_only);
+void             nv3_dma_read(nv_t *d, const nv3_dma_t *dma, uint32_t offset, uint8_t *dest, uint32_t size);
 extern const nv_class_t nv3_beta_class, nv3_rop_class, nv3_chroma_class, nv3_plane_class, nv3_clip_class,
     nv3_pattern_class, nv3_rect_class, nv3_point_class, nv3_line_class, nv3_lin_class, nv3_triangle_class,
     nv3_gdi_class, nv3_m2mf_class, nv3_sifm_class, nv3_blit_class, nv3_ifc_class, nv3_bitmap_class, nv3_itm_class,
@@ -1023,6 +1027,7 @@ int                     nv_d3d_translate(const nv4_triangle_state_t *state, uint
                                          int multitexture, nv_d3d_draw_t *draw);
 extern const nv_class_t nv_d3d5_class;
 extern const nv_class_t nv_d3d6_class;
+extern const nv_class_t nv3_d3d0_class;
 
 /* vid_nv_celsius.c */
 int                     nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_format,

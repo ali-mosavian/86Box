@@ -6,6 +6,7 @@
 #define VIDEO_NV3_H
 
 #include <stdint.h>
+#include <86box/gfx3d.h>
 
 struct nv_t;
 
@@ -54,7 +55,11 @@ enum {
     NV3_OCLIP_YMAX       = 0x56c,
     NV3_MISC24_1         = 0x570,
     NV3_TLV_XY           = 0x5c0,
+    NV3_TLV_UV           = 0x5c4,
     NV3_TLV_Z            = 0x5c8,
+    NV3_TLV_COLOR        = 0x5cc,
+    NV3_TLV_FOG_TRI      = 0x5d0,
+    NV3_TLV_RHW          = 0x5d4,
     NV3_PATT_MONO_RGB0   = 0x600,
     NV3_PATT_MONO_A0     = 0x604,
     NV3_PATT_MONO_RGB1   = 0x608,
@@ -205,6 +210,16 @@ typedef struct {
     uint32_t itm_point, itm_size, itm_pitch;
 } nv3_transfer_t;
 
+/* vid_nv_d3d.c: the gfx3d state of D3D0 (class 17h) but for its surfaces and texels, translated again when a
+   register it comes from changes. */
+typedef struct {
+    gfx3d_state_t state;
+    uint32_t      source[6]; /* D3D0_CONFIG, D3D0_ALPHA, the texture format, the fog colour, DEBUG_3, CTX_SWITCH */
+    int           current;
+    uint32_t      texture_bytes;
+    uint32_t      level_offset[GFX3D_MAX_LEVELS]; /* from the texture's first texel */
+} nv3_d3d_t;
+
 typedef struct {
     uint32_t       color0; /* the bitmap and GDI colour 0 as written */
     nv3_image_t    image;
@@ -218,6 +233,7 @@ typedef struct {
     nv3_fifo_t    fifo;
     nv3_graph_t   graph;
     nv3_classes_t classes;
+    nv3_d3d_t     d3d;
 } nv3_state_t;
 
 #endif
