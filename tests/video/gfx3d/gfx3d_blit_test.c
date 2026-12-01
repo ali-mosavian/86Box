@@ -517,28 +517,48 @@ ref_scale(int64_t x, int64_t f)
     return -floor_div(-(2 * x * f - 255), 510);
 }
 
+/* An operand of a blend's combine on channel at shift (24 the alpha) of a texel of alpha ta and of color0, the
+   iterated alpha ai on every channel. */
 static int64_t
-ref_operand(const gfx3d_operand_t *o, int64_t texel, int64_t iterated)
+ref_operand(const gfx3d_operand_t *o, uint32_t texel, int64_t ta, int64_t ai, uint32_t color0, int shift)
 {
-    const int64_t x = (o->source == GFX3D_SOURCE_TEXEL) ? texel : ((o->source == GFX3D_SOURCE_ITERATED) ? iterated : 0);
+    const int at = o->alpha || (shift == 24);
+    int64_t   x  = 0;
 
+    if (o->source == GFX3D_SOURCE_TEXEL)
+        x = at ? ta : ((texel >> shift) & 0xff);
+    else if (o->source == GFX3D_SOURCE_ITERATED)
+        x = ai;
+    else if (o->source == GFX3D_SOURCE_COLOR0)
+        x = (color0 >> (at ? 24 : shift)) & 0xff;
     return o->complement ? (255 - x) : x;
 }
 
-/* The blend's source alpha at pixel i, j of a sample of alpha at. */
 static uint32_t
-ref_source_alpha(const gfx3d_blit_t *op, uint32_t at, int64_t i, int64_t j)
+ref_combine(const gfx3d_combine_t *c, uint32_t texel, int64_t ta, int64_t ai, uint32_t color0, int shift)
 {
-    const gfx3d_blit_blend_t *bl = &op->blend;
-    const gfx3d_combine_t    *c  = &bl->alpha;
-    const int64_t             ai = ref_clamp255(floor_div(bl->alpha_start + (int64_t) bl->alpha_slope_x * i + (int64_t) bl->alpha_slope_y * j, 65536));
-    const int64_t             ta = bl->texel_alpha ? at : 255;
-    int64_t                   x;
+    int64_t x;
 
-    x = ref_scale(ref_operand(&c->a, ta, ai) - ref_operand(&c->b, ta, ai), ref_operand(&c->c, ta, ai))
-        + ref_operand(&c->d, ta, ai) - (c->signed_add ? 128 : 0);
+    x = ref_scale(ref_operand(&c->a, texel, ta, ai, color0, shift) - ref_operand(&c->b, texel, ta, ai, color0, shift),
+                  ref_operand(&c->c, texel, ta, ai, color0, shift))
+        + ref_operand(&c->d, texel, ta, ai, color0, shift) - (c->signed_add ? 128 : 0);
     x = ref_clamp255(x * ((int64_t) 1 << c->scale));
     return (uint32_t) (c->invert ? (255 - x) : x);
+}
+
+/* The blend's source colour and alpha at pixel i, j of a sample of colour argb. */
+static uint32_t
+ref_source_color(const gfx3d_blit_t *op, uint32_t argb, int64_t i, int64_t j)
+{
+    const gfx3d_blit_blend_t *bl = &op->blend;
+    const int64_t             ai = ref_clamp255(floor_div(bl->alpha_start + (int64_t) bl->alpha_slope_x * i + (int64_t) bl->alpha_slope_y * j, 65536));
+    const int64_t             ta = bl->texel_alpha ? (argb >> 24) : 255;
+    uint32_t                  out;
+
+    out = ref_combine(&bl->alpha, argb, ta, ai, bl->color0, 24) << 24;
+    for (int shift = 0; shift < 24; shift += 8)
+        out |= ref_combine(&bl->rgb, argb, ta, ai, bl->color0, shift) << shift;
+    return out;
 }
 
 static int64_t
@@ -648,7 +668,7 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     if (src->key_converted)
         out->k = out->s;
     out->argb = (src->convert == GFX3D_CONVERT_CHANNELS) ? c : ref_unpack(op->dst.format, out->s, NULL);
-    out->argb = (out->argb & 0xffffff) | (ref_source_alpha(op, out->argb >> 24, i, j) << 24);
+    out->argb = ref_source_color(op, out->argb, i, j);
     return 1;
 }
 
@@ -1253,6 +1273,19 @@ random_blend(gfx3d_blit_blend_t *bl)
     bl->alpha.signed_add = next() % 2;
     bl->alpha.scale      = next() % 3;
     bl->alpha.invert     = next() % 2;
+    /* the colour as the sample has it at times, else weighed */
+    bl->rgb.a.source     = GFX3D_SOURCE_TEXEL;
+    bl->rgb.c.complement = 1;
+    if (next() % 2) {
+        bl->rgb.a          = random_operand();
+        bl->rgb.b          = random_operand();
+        bl->rgb.c          = random_operand();
+        bl->rgb.d          = random_operand();
+        bl->rgb.signed_add = next() % 2;
+        bl->rgb.scale      = next() % 3;
+        bl->rgb.invert     = next() % 2;
+    }
+    bl->color0           = next();
     bl->texel_alpha      = next() % 2;
     bl->alpha_start      = range(-0x400000, 0x1400000);
     bl->alpha_slope_x    = range(-0x100000, 0x100000);
@@ -1762,6 +1795,23 @@ test_blend(void)
                         op.outcome[0].rop = 0xcc;
                     compare("blend", &op);
                 }
+    for (int i = 0; i < 600; i++) {
+        /* a source weighed by a constant colour, then over the destination by the rest of its alpha, or alone */
+        const gfx3d_format_t to = rgb_formats[i % RGB_FORMATS];
+
+        random_blit(&op, to);
+        random_stretch(&op, (next() % 2) ? GFX3D_FMT_ARGB8888 : to);
+        op.source.convert           = GFX3D_CONVERT_CHANNELS;
+        op.outcome[0].rop           = 0xcc;
+        op.blend.enable             = 1;
+        op.blend.dst                = (i % 2) ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_ZERO;
+        op.blend.color0             = (i % 5) ? next() : 0xffffffff;
+        op.blend.rgb.c.source       = GFX3D_SOURCE_COLOR0;
+        op.blend.rgb.c.complement   = 0;
+        op.blend.alpha.c.source     = GFX3D_SOURCE_COLOR0;
+        op.blend.alpha.c.complement = 0;
+        compare("blend", &op);
+    }
     for (int i = 0; i < 300; i++) {
         /* Y8 aside, whose packing gfx3d.h leaves unsaid */
         random_blit(&op, (formats[i % FORMATS] == GFX3D_FMT_Y8) ? GFX3D_FMT_CI8 : formats[i % FORMATS]);
@@ -2758,6 +2808,8 @@ test_reset(void)
     CHECK((op.source.x.step == 1) && (op.source.y.denominator == 1));
     CHECK((op.source.x.limit == INT32_MAX) && (op.source.y.limit == INT32_MAX));
     CHECK((op.source.filter == GFX3D_FILTER_NEAREST) && (op.source.convert == GFX3D_CONVERT_BYTES) && !op.blend.enable);
+    CHECK((op.blend.rgb.a.source == GFX3D_SOURCE_TEXEL) && (op.blend.rgb.c.source == GFX3D_SOURCE_ZERO) && op.blend.rgb.c.complement
+          && !op.blend.color0);
     for (int k = 0; k < 4; k++)
         CHECK((op.outcome[k].action == GFX3D_BLIT_STORE_ROP) && (op.outcome[k].rop == 0xcc));
     CHECK((op.source_key.mode == GFX3D_KEY_OFF) && (op.dest_key.mode == GFX3D_KEY_OFF));

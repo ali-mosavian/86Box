@@ -546,10 +546,10 @@ extern uint32_t gfx3d_register_combine_pixel(const gfx3d_register_combiner_t *rc
 /* A pixel's colour through the fog unit. */
 extern uint32_t gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t *in, uint32_t color);
 
-/* The alpha of a combine whose texel is texel and iterated colour iterated, both ARGB8888; every other source
-   reads 0. */
-extern uint32_t gfx3d_combine_alpha(const gfx3d_combine_t *c, gfx3d_product_t product, uint32_t texel,
-                                    uint32_t iterated);
+/* The colour of an rgb and an alpha combine whose texel is texel, iterated colour iterated and GFX3D_SOURCE_COLOR0
+   color0, all ARGB8888; every other source reads 0. rgb NULL: the texel's colour. */
+extern uint32_t gfx3d_combine_color(const gfx3d_combine_t *rgb, const gfx3d_combine_t *alpha, gfx3d_product_t product,
+                                    uint32_t texel, uint32_t iterated, uint32_t color0);
 
 /* A source colour blended with a destination colour, both ARGB8888, by the factors and operation of the 3D blend
    unit, each channel wrapping or clamped. */

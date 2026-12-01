@@ -756,7 +756,7 @@ typedef struct gfx3d_blit_outcome_t {
 
 /* A surface source's S blended with D under a GFX3D_BLIT_STORE_ROP outcome, before the raster operation, as the 3D
    blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
-   format under BYTES) with the alpha of the alpha combine, and D unpacked, the result packed to the destination
+   format under BYTES) through the rgb and alpha combines, and D unpacked, the result packed to the destination
    format (0 for one gfx3d_pack_color does not pack). Other sources do not blend. */
 typedef struct gfx3d_blit_blend_t {
     int              enable;
@@ -764,10 +764,13 @@ typedef struct gfx3d_blit_blend_t {
     gfx3d_blend_t    dst;
     gfx3d_blend_op_t op;
     int              wrap; /* a channel wraps modulo 256 instead of clamping to 0-255 */
-    /* the source alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the sample's alpha, or FFh without
-       texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i + alpha_slope_y * j) >> 16, 0,
-       255) in 64 bits wrapping (i, j 0 along a line), and every other source 0 */
+    /* the source colour on each channel and its alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the
+       sample, its alpha FFh without texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i +
+       alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line) on every channel,
+       GFX3D_SOURCE_COLOR0 color0, and every other source 0 */
+    gfx3d_combine_t rgb;
     gfx3d_combine_t alpha;
+    uint32_t        color0; /* ARGB8888 */
     int             texel_alpha;
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
@@ -1031,7 +1034,7 @@ extern void gfx3d_state_reset(gfx3d_state_t *state);
 extern void gfx3d_texture_reset(gfx3d_texture_t *texture);
 /* A copy: write mask all ones, clip unbounded, every outcome GFX3D_BLIT_STORE_ROP 0xCC, steps 0, 1, 1, INT32_MAX,
    nearest, bytes, keys off with masks all ones, an 8x8 pattern, RGB565; blend off, set to ONE, ZERO, ADD with the
-   texel's own alpha. */
+   texel's own colour and alpha. */
 extern void gfx3d_blit_reset(gfx3d_blit_t *op);
 
 /* The software pipeline. */
