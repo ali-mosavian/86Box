@@ -46,9 +46,15 @@ add_library(nvidia OBJECT
     vid_nv_target.c
     vid_nv_d3d.c
     vid_nv_celsius.c
+    vid_nv_celsius_xf.c
     vid_nv_gfx3d.c
     vid_nv_combiner.c
     vid_nv_trace.c
 )
+
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    # The vertex pipeline computes each vertex in the order of its float operations, never fused.
+    set_source_files_properties(vid_nv_celsius_xf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 
 target_link_libraries(86Box nvidia)

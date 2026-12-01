@@ -79,4 +79,34 @@ typedef struct {
     nv10_combiner_t combiner;
 } nv10_celsius_raster_t;
 
+/* How Celsius vertices reach the window of a draw. */
+typedef struct {
+    int32_t clip[4];            /* the target's left, top, right and bottom, right and bottom past it */
+    float   depth_max;          /* the largest depth: 65535, or 16777215 */
+    float   texture_size[2][2]; /* each unit's s and t divided by it: a rectangular texture's power of two, else 1 */
+} nv10_celsius_window_t;
+
+/* A triangle clipped by the four target planes is a fan of up to seven vertices. */
+#define NV10_CELSIUS_TRIANGLES 5
+
+enum {
+    NV10_CELSIUS_NOTHING,
+    NV10_CELSIUS_POINT,
+    NV10_CELSIUS_LINE,
+    NV10_CELSIUS_TRIANGLE
+};
+
+/* A primitive in window coordinates: what it reached the window as, and the points, lines or triangles of it left
+   to draw. A point's vertex is vertex[0][0], a line's vertex[0][0] and vertex[0][1]. */
+typedef struct {
+    unsigned       kind;  /* NV10_CELSIUS_* */
+    unsigned       count; /* points, lines or triangles to draw */
+    float          size;  /* a point's size or a line's width, in pixels */
+    gfx3d_vertex_t vertex[NV10_CELSIUS_TRIANGLES][3];
+} nv10_celsius_primitive_t;
+
+/* vid_nv_celsius_xf.c */
+int nv10_celsius_transform(const nv10_celsius_raster_t *state, const nv10_celsius_window_t *window,
+                           const nv10_celsius_vertex_t *vertices, unsigned count, nv10_celsius_primitive_t *out);
+
 #endif

@@ -161,6 +161,16 @@ if(BUILD_TESTING)
     target_link_libraries(nv_combiner_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV10.Combiner COMMAND nv_combiner_tests)
 
+    add_executable(nv_celsius_xf_tests vid_nv_celsius_xf_test.c ../../src/video/nvidia/vid_nv_celsius_xf.c)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        set_source_files_properties(../../src/video/nvidia/vid_nv_celsius_xf.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
+    target_include_directories(nv_celsius_xf_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
+    if(NOT MSVC)
+        target_link_libraries(nv_celsius_xf_tests PRIVATE m)
+    endif()
+    add_test(NAME NV.CelsiusXf COMMAND nv_celsius_xf_tests)
+
     add_executable(nv_2d_tests vid_nv_2d_test.c vid_nv_test_stubs.c ../../src/video/nvidia/vid_nv_2d.c
         ../../src/video/nvidia/vid_nv_gfx3d.c ../../src/video/nvidia/vid_nv_held.c ../../src/thread.cpp
         gfx3d/gfx3d_test_host.c)
