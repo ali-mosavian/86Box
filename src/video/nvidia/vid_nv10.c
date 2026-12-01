@@ -77,7 +77,6 @@ static const nv_chip_t nv10_chip = {
     .bar1_size           = 0x8000000,
     .surface_offset_mask = 0x07fffff0,
     .secondary_ddc       = 1,
-    .gpu_lane            = NV_GPU_LANE_OPENGL,
     .classes             = nv10_classes,
     .bar0                = nv10_bar0,
 

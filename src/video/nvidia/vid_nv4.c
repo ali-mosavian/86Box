@@ -73,7 +73,6 @@ static const nv_chip_t nv4_chip = {
     .bar1_size           = 0x1000000,
     .surface_offset_mask = 0x00fffff0,
     .secondary_ddc       = 0,
-    .gpu_lane            = NV_GPU_LANE_NONE,
     .classes             = nv4_classes,
     .bar0                = nv4_bar0,
 

@@ -40,7 +40,7 @@ static monitor_t monitor;
 static nv_t      nv;
 static uint32_t  object[5];
 
-static const nv_chip_t chip = { .vram_size = VRAM_SIZE, .gpu_lane = NV_GPU_LANE_NONE };
+static const nv_chip_t chip = { .vram_size = VRAM_SIZE };
 
 const uint8_t nv10_context_slots_ifc[6];
 const uint8_t nv10_context_slots_image[5];

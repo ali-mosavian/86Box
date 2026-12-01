@@ -36,7 +36,7 @@ static uint8_t   changed[VRAM_SIZE >> 12];
 static monitor_t monitor;
 static nv_t      nv;
 
-static const nv_chip_t chip = { .vram_size = VRAM_SIZE, .tiling = 1, .gpu_lane = NV_GPU_LANE_NONE };
+static const nv_chip_t chip = { .vram_size = VRAM_SIZE, .tiling = 1 };
 
 void
 svga_recalctimings(svga_t *svga)

@@ -558,7 +558,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
     }
 }
 
-static const nv_chip_t chip = { .gpu_lane = NV_GPU_LANE_NONE };
+static const nv_chip_t chip = { 0 };
 
 /* The device the executor draws for, its renderer over VRAM paged through the tile map as on a chip that tiles, or
    over plain VRAM. */

@@ -69,7 +69,7 @@ typedef struct nv_class_t {
     uint8_t            flip_base;         /* SURFACE_TYPE bit of its flip state, with methods 120h-130h */
     uint16_t           rules;             /* NV_CLASS_* */
     uint8_t            solid;             /* NV_SOLID_* */
-    uint16_t           gpu_safe[2];       /* methods the GPU lane runs without a VRAM sync */
+    uint16_t           gpu_safe[2];       /* methods a host GPU runs without giving VRAM back to the CPU */
     uint16_t           surface2d_method;  /* NV10 rebinds the 2D surface with it */
     uint16_t           context[2];        /* NV10 methods that bind 2D context objects */
     const uint8_t     *context_slots;     /* NV10_2D_* object each context method binds */
@@ -91,13 +91,6 @@ typedef struct nv_register_block_t {
     nv_register_write_fn write; /* NULL ignores writes */
 } nv_register_block_t;
 
-/* The GPU lane that can run 2D fills, blits and Celsius drawing. */
-enum {
-    NV_GPU_LANE_NONE,
-    NV_GPU_LANE_OPENGL, /* opt-in with NV10_OPENGL; NV10_OPENGL_DEFER defers it */
-    NV_GPU_LANE_SDL3    /* on unless NV15_GFX3D=software; it also reads DMA textures */
-};
-
 /* What one chip is and supports; vid_nv4.c, vid_nv5.c, vid_nv10.c and
    vid_nv15.c each define one. */
 typedef struct nv_chip_t {
@@ -112,7 +105,6 @@ typedef struct nv_chip_t {
     unsigned                 bar1_size;
     uint32_t                 surface_offset_mask; /* valid bits of surface offsets, bases and limits */
     uint8_t                  secondary_ddc;       /* a second DDC bus on CRTC 36h and 37h */
-    uint8_t                  gpu_lane;            /* NV_GPU_LANE_* */
     const nv_class_t *const *classes;             /* the classes PGRAPH accepts, NULL-terminated */
     const nv_register_block_t *const *bar0;       /* the engines BAR0 reaches, NULL-terminated */
 
@@ -885,7 +877,7 @@ extern const nv_class_t nv10_celsius_class;
 extern const nv_class_t nv15_celsius_class;
 
 /* vid_nv_gfx3d.c */
-gfx3d_backend_t nv_gfx3d_backend(const nv_chip_t *chip, int inputs, const char *setting);
+gfx3d_backend_t nv_gfx3d_backend(int inputs, const char *setting);
 void nv_gfx3d_init(nv_t *d);
 void nv_gfx3d_close(nv_t *d);
 int  nv_gfx3d_active(const nv_t *d);

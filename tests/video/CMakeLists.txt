@@ -196,6 +196,8 @@ if(BUILD_TESTING)
     target_include_directories(nv_scanout_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
     target_link_libraries(nv_scanout_tests PRIVATE Threads::Threads gfx3d)
     add_test(NAME NV.Scanout COMMAND nv_scanout_tests)
+    # The bridge's renderer draws in software for the tests, as it does for recorded inputs.
+    set_tests_properties(NV.2D NV.PFB NV.Bridge NV.Image NV.Scanout PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
 
     # Skips itself where no OpenGL context can be made.
     add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})

@@ -54,34 +54,27 @@ nv10_pfb_graph_aliased(const nv_t *d)
     return 0;
 }
 
-/* The SDL3 lane chip draws where NV15_GFX3D says, on the host GPU gfx3d picks when it is unset; recorded or
-   replayed inputs, and chips without the lane, draw in software. */
+/* Every chip draws where NV15_GFX3D says, on the host GPU gfx3d picks when it is unset; recorded or replayed inputs
+   draw in software. */
 static void
 test_backend(void)
 {
-    static const nv_chip_t sdl3   = { .gpu_lane = NV_GPU_LANE_SDL3 };
-    static const nv_chip_t opengl = { .gpu_lane = NV_GPU_LANE_OPENGL };
-    static const nv_chip_t none   = { .gpu_lane = NV_GPU_LANE_NONE };
     static const struct {
-        const nv_chip_t *chip;
-        int              inputs;
-        const char      *setting;
-        gfx3d_backend_t  backend;
+        int             inputs;
+        const char     *setting;
+        gfx3d_backend_t backend;
     } cases[] = {
-        { &sdl3,   0, NULL,       GFX3D_BACKEND_AUTO     },
-        { &sdl3,   0, "auto",     GFX3D_BACKEND_AUTO     },
-        { &sdl3,   0, "vulkan",   GFX3D_BACKEND_VULKAN   },
-        { &sdl3,   0, "opengl",   GFX3D_BACKEND_OPENGL   },
-        { &sdl3,   0, "software", GFX3D_BACKEND_SOFTWARE },
-        { &sdl3,   1, NULL,       GFX3D_BACKEND_SOFTWARE },
-        { &sdl3,   1, "vulkan",   GFX3D_BACKEND_SOFTWARE },
-        { &opengl, 0, NULL,       GFX3D_BACKEND_SOFTWARE },
-        { &opengl, 0, "vulkan",   GFX3D_BACKEND_SOFTWARE },
-        { &none,   0, NULL,       GFX3D_BACKEND_SOFTWARE },
+        { 0, NULL,       GFX3D_BACKEND_AUTO     },
+        { 0, "auto",     GFX3D_BACKEND_AUTO     },
+        { 0, "vulkan",   GFX3D_BACKEND_VULKAN   },
+        { 0, "opengl",   GFX3D_BACKEND_OPENGL   },
+        { 0, "software", GFX3D_BACKEND_SOFTWARE },
+        { 1, NULL,       GFX3D_BACKEND_SOFTWARE },
+        { 1, "vulkan",   GFX3D_BACKEND_SOFTWARE },
     };
 
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        const gfx3d_backend_t backend = nv_gfx3d_backend(cases[i].chip, cases[i].inputs, cases[i].setting);
+        const gfx3d_backend_t backend = nv_gfx3d_backend(cases[i].inputs, cases[i].setting);
 
         CHECK(backend == cases[i].backend, "case %u: %s, expected %s", i, gfx3d_backend_name(backend),
               gfx3d_backend_name(cases[i].backend));
@@ -94,7 +87,7 @@ test_backend(void)
 static nv_t *
 open_chip(void)
 {
-    static const nv_chip_t chip = { .gpu_lane = NV_GPU_LANE_NONE, .graph_busy = 1 };
+    static const nv_chip_t chip = { .graph_busy = 1 };
     static monitor_t monitor;
     nv_t *d = calloc(1, sizeof(nv_t));
     d->chip = &chip;

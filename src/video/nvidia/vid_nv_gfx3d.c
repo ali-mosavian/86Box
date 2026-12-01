@@ -72,13 +72,12 @@ nv_gfx3d_map_logical(nv_gfx3d_t *gfx3d)
         gfx3d->logical[vram->pages[block] >> NV10_TILE_BLOCK_SHIFT] = block << NV10_TILE_BLOCK_SHIFT;
 }
 
-/* The backend of a chip's renderer, `setting` the NV15_GFX3D setting. An SDL3 lane chip draws on the one it names,
-   on the host GPU gfx3d picks when it names none, or in software for "software"; recorded or replayed inputs draw
-   in software for determinism, as do chips without the lane. */
+/* The backend of a chip's renderer, `setting` the NV15_GFX3D setting: the one it names, "software" included, or the
+   host GPU gfx3d picks when it names none; recorded or replayed inputs draw in software for determinism. */
 gfx3d_backend_t
-nv_gfx3d_backend(const nv_chip_t *chip, int inputs, const char *setting)
+nv_gfx3d_backend(int inputs, const char *setting)
 {
-    if (chip->gpu_lane != NV_GPU_LANE_SDL3 || inputs)
+    if (inputs)
         return GFX3D_BACKEND_SOFTWARE;
     return gfx3d_backend_named(setting);
 }
@@ -103,7 +102,7 @@ void
 nv_gfx3d_init(nv_t *d)
 {
     nv_gfx3d_t           *gfx3d   = &d->gfx3d;
-    const gfx3d_backend_t backend = nv_gfx3d_backend(d->chip, d->inputs != NULL, getenv("NV15_GFX3D"));
+    const gfx3d_backend_t backend = nv_gfx3d_backend(d->inputs != NULL, getenv("NV15_GFX3D"));
 
     gfx3d->vram = (gfx3d_memory_t) {
         .base         = d->svga.vram,
