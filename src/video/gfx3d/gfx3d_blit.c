@@ -388,11 +388,19 @@ held_texel(const gfx3d_step_t *s, int64_t t)
     return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
 }
 
+/* The texel a held axis reads at distance i, out of line, so the paths that look a row's texel up keep their code as
+   small as an axis that is not held makes it. */
+__attribute__((noinline)) static int
+held_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+{
+    return held_texel(s, held_place(s, origin, i));
+}
+
 /* The texel an axis reads at distance i from the rectangle's edge. */
 static inline int
 texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    return s->clamp ? held_texel(s, held_place(s, origin, i)) : plain_texel(s, origin, i);
+    return s->clamp ? held_texel_at(s, origin, i) : plain_texel(s, origin, i);
 }
 
 int
@@ -468,11 +476,12 @@ unit_step(const gfx3d_step_t *s)
     return (s->step == 1) && (s->denominator <= 1) && !s->clamp;
 }
 
-/* The texel column the source reads for pixel x of rectangle r. */
+/* The texel column the source reads for pixel x of rectangle r, on the paths that take it: their x steps one texel,
+   never held. */
 static int
 column_of(const blit_t *b, const gfx3d_blit_rect_t *r, int x)
 {
-    return texel_at(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left);
+    return plain_texel(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left);
 }
 
 /* The texel row the source reads for pixel row y of rectangle r. */
