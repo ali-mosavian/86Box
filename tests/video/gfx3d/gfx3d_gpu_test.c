@@ -324,15 +324,15 @@ differences(const gfx3d_state_t *st, int steps)
     return count;
 }
 
-/* Changes the top byte of 16 pixels of row y of a buffer, as the CPU would. */
+/* Stores a value in the top byte of 16 pixels of row y of a buffer, as the CPU would: the same in both memories,
+   which may hold a step apart where the draws rounded apart. */
 static void
 cpu_write(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, int y)
 {
     for (int x = 66; x < 82; x++) {
         const uint32_t at = gfx3d_address(b, x, y, bytes) + bytes - 1;
 
-        gpu_vram[at] ^= 0x5a;
-        cpu_vram[at] ^= 0x5a;
+        gpu_vram[at] = cpu_vram[at] = (uint8_t) (0x5a + y);
         gfx3d_cpu_written(gpu, at, 1);
     }
 }
@@ -1255,7 +1255,8 @@ main(int argc, char **argv)
         texture(&other, GFX3D_FMT_ARGB4444, 4, 1, TEXELS + 0x4000);
         check(gpu, "texture switch", &st, &other, 1);
 
-        /* a texture that other draws into */
+        /* a texture that other draws into: a texel's Gouraud colour may round a step of RGB565 the other way on the
+           GPU, which every pixel it magnifies into takes, 8 steps of an ARGB8888 target */
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
@@ -1264,7 +1265,7 @@ main(int argc, char **argv)
         other.color_buffer.pitch  = 64;
         other.clip_right          = 32;
         other.clip_bottom         = 32;
-        check(gpu, "texture drawn into", &st, &other, 1);
+        check(gpu, "texture drawn into", &st, &other, f ? 8 : 1);
 
         /* stage 0 times stage 1, times the iterated colour */
         reset_memory();
@@ -1291,7 +1292,9 @@ main(int argc, char **argv)
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
         second_texture(&st, GFX3D_FMT_ARGB4444, 4, 1);
         nv4_combiners(&st);
-        check(gpu, "register combiner as NV4's", &st, NULL, 1);
+        /* its stage 1 doubles: an interpolated colour the GPU rounds a level apart comes out two apart, four through
+           both stages, of an ARGB8888 target */
+        check(gpu, "register combiner as NV4's", &st, NULL, f ? 4 : 1);
 
         /* registers past the last read 0 and take no writes, here and in software: 13 in the final colour, 17 written
            by stage 1 */
