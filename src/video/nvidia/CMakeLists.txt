@@ -27,6 +27,7 @@ add_library(nvidia OBJECT
     vid_nv_dma.c
     vid_nv_pgraph.c
     vid_nv_ctx.c
+    vid_nv_surface.c
     vid_nv_trace.c
 )
 

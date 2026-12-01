@@ -199,14 +199,8 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-int             nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
 int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 uint32_t        nv_pixel_rgb565_to_rgb888(uint16_t color);
-int             nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
-                                unsigned alignment_mask, uint32_t instance);
-int             nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
-int             nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native);
-int             nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data);
 int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
 int             nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
@@ -342,5 +336,14 @@ int  nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, u
 void nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
 int  nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
 int  nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+
+/* vid_nv_surface.c */
+int      nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
+uint32_t nv_surface_2d_bound_mask(const nv_t *d);
+int      nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
+                         unsigned alignment_mask, uint32_t instance);
+int      nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
+int      nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native);
+int      nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data);
 
 #endif

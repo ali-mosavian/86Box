@@ -53,30 +53,6 @@ enum {
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
                                       .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
-int
-nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance)
-{
-    const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int swizzled = (class_id == 0x64 || class_id == 0x7b || class_id == 0x89) && surface_class == 0x52;
-    if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
-        return 0;
-
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
-    *context &= ~0x02004000u;
-    if (surface_class != 0x30)
-        *context |= 0x02000000u;
-    if (swizzled)
-        *context |= 0x4000;
-    nv_pgraph_write_object(d, subchannel, 0);
-    return 1;
-}
-
-static uint32_t
-nv4_graph_surface2d_bound_mask(const nv_t *d)
-{
-    return d->board->chipset >= 0x10 ? 0x02000000 : 0x01000000;
-}
-
 static int
 nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
 {
@@ -178,139 +154,6 @@ nv4_rgb888_to_rgb565(uint32_t color)
 }
 
 int
-nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
-                unsigned alignment_mask, uint32_t instance)
-{
-    nv_graph_t *graph = &d->graph;
-    const uint32_t offset_mask = d->board->surface_offset_mask;
-    const unsigned object = instance << 4;
-    const uint32_t flags = nv_ramin_readl(d, object);
-    const unsigned dma_class = flags & 0xfff;
-    const uint32_t base = (nv_ramin_readl(d, object + 8) & ~0xfffu) | (flags >> 20);
-    if (dma_class != 0x30 && dma_class != 0x3d && (!expected || dma_class != expected))
-        return 0;
-    if ((base & alignment_mask) || ((flags >> 16) & 3))
-        return 0;
-
-    const uint32_t limit = nv_ramin_readl(d, object + 4);
-    graph->surface_base[surface] = base & offset_mask;
-    graph->surface_limit[surface] = (limit & offset_mask) | 0xf;
-    graph->context_valid &= ~(1u << surface);
-    if (dma_class == 0x30)
-        graph->surface_limit[surface] |= 0x80000000u;
-    else
-        graph->context_valid |= 1u << surface;
-    return 1;
-}
-
-int
-nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data)
-{
-    nv_graph_t *graph = &d->graph;
-    const unsigned alignment_mask = class_id == 0x62 ? 63 : 31;
-    const uint32_t pitch_mask = d->board->chipset >= 0x10 ? 0xfff0 : 0x1ff0;
-    switch (method) {
-        case 0x184:
-            return nv_surface_bind(d, 1, 2, alignment_mask, data);
-        case 0x188:
-            return nv_surface_bind(d, 0, 0, alignment_mask, data);
-        case 0x300: {
-            static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd };
-            if (!data || data >= sizeof(formats))
-                return 0;
-            const uint32_t format = formats[data];
-            graph->surface_format = (graph->surface_format & ~0xffu) | (format * 0x11);
-            return 1;
-        }
-        case 0x304:
-            if (!(data & 0xffff) || !(data >> 16) ||
-                (data & (class_id == 0x62 ? 0x003f003f : 0xe01fe01f)))
-                return 0;
-            graph->surface_pitch[0] = (data >> 16) & pitch_mask;
-            graph->surface_pitch[1] = data & pitch_mask;
-            graph->context_valid |= 0x300;
-            return 1;
-        case 0x308:
-        case 0x30c:
-            if (data & alignment_mask)
-                return 0;
-            graph->surface_offset[method == 0x308 ? 1 : 0] = data & d->board->surface_offset_mask;
-            return 1;
-        default:
-            return 0;
-    }
-}
-
-int
-nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native)
-{
-    nv_graph_t *graph = &d->graph;
-    switch (method) {
-        case 0x300: {
-            static const uint8_t formats[] = { 0, 2, 3, 5, 7, 0xb, 9, 0xa, 0xc };
-            const unsigned color = data & 0xff;
-            const unsigned type = (data >> 8) & 0xff;
-            const unsigned width_shift = (data >> 16) & 0xff;
-            const unsigned height_shift = data >> 24;
-            if (!color || color >= sizeof(formats) || (type != 1 && type != 2) ||
-                width_shift > 11 || height_shift > 11)
-                return 0;
-            graph->surface_format = (graph->surface_format & ~0xf00u) | ((uint32_t) formats[color] << 8);
-            graph->surface_type = (graph->surface_type & ~3u) | type;
-            graph->surface_swizzle[0] = data & 0x0f0f0000;
-            return 1;
-        }
-        case 0x304:
-            graph->clip_min[0] = graph->clip_min[1] = 0;
-            graph->clip_vertex[0] = graph->clip_max[0] = data & 0xffff;
-            graph->clip_vertex[1] = graph->clip_max[1] = data >> 16;
-            graph->vertex_valid &= ~0x50000000u;
-            return 1;
-        case 0x308:
-            if (!(data & 0xffff) || !(data >> 16) || (data & (native ? 0x003f003f : 0xe01fe01f)))
-                return 0;
-            graph->surface_pitch[2] = data & 0xffff;
-            graph->surface_pitch[3] = data >> 16;
-            graph->vertex_valid |= 4;
-            graph->context_valid |= 0xc00;
-            return 1;
-        case 0x30c:
-        case 0x310:
-            if (data & (native ? 63 : 31))
-                return 0;
-            graph->surface_offset[method == 0x30c ? 2 : 3] = data & d->board->surface_offset_mask;
-            graph->vertex_valid |= 8;
-            return 1;
-        default:
-            return 0;
-    }
-}
-
-int
-nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data)
-{
-    nv_graph_t *graph = &d->graph;
-    if (method == 0x300) {
-        static const uint8_t formats[] = { 0, 1, 2, 3, 5, 6, 7, 0xb, 9, 0xa, 0xc, 0xd, 0, 0 };
-        const unsigned color = data & 0xffff;
-        const unsigned width_shift = (data >> 16) & 0xff;
-        const unsigned height_shift = data >> 24;
-        if (!color || color >= sizeof(formats) || !width_shift || width_shift > 11 ||
-            !height_shift || height_shift > 11)
-            return 0;
-        graph->surface_format = (graph->surface_format & ~0xf00000u) | ((uint32_t) formats[color] << 20);
-        graph->surface_swizzle[1] = data & 0x0f0f0000;
-        return 1;
-    }
-    if (method == 0x304 && !(data & 31)) {
-        graph->surface_offset[5] = data & d->board->surface_offset_mask;
-        graph->vertex_valid |= 8;
-        return 1;
-    }
-    return 0;
-}
-
-int
 nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance)
 {
     const unsigned object = instance << 4;
@@ -399,7 +242,7 @@ nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int r
     const int xrgb_to_565 = destination_format == 5 && source_format == 0xe &&
                             (class_id == 0x4a || (class_id == 0x5c && d->board->chipset >= 0x10));
     const uint32_t source = xrgb_to_565 ? nv4_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) ||
+    if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) || !pitch ||
         (graph->context_valid & 0x101) != 0x101)
@@ -709,7 +552,7 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
                       (surface_format == 7 || surface_format == 0xc);
     const int y8 = d->board->chipset >= 0x10 && format == 0xe && surface_format == 1;
     const int convert = d->board->chipset >= 0x10 && format == 0xe && surface_format == 5;
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) ||
+    if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (!y8 && !rgb32 && !convert && !(format == 0xc && surface_format == 5)) ||
         (bit_order != 1 && bit_order != 2) ||
         (graph->context_valid & 0x101) != 0x101 ||
@@ -972,7 +815,7 @@ nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;
     const int native_format = raw_y32 || ((format == 0xa || format == 0xd || format == 0xe) &&
                               (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x4000) ||
+    if (!(context_a & nv_surface_2d_bound_mask(d)) || (context_a & 0x4000) ||
         (!legacy && !(native && (native_format || raw_y8) && operation <= 5 && operation != 2)) ||
         (graph->context_valid & 0x101) != 0x101)
         return 0;
@@ -1111,7 +954,7 @@ nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     uint16_t key565 = 0;
     const int keyed = (context_a & 0x1000) && (bytes_per_pixel == 2 ?
                       nv4_blit_color_key(graph, &key565) : !!(graph->chroma >> 24));
-    if (!(context_a & nv4_graph_surface2d_bound_mask(d)) || (context_a & 0x4000) ||
+    if (!(context_a & nv_surface_2d_bound_mask(d)) || (context_a & 0x4000) ||
         (operation != 0 && operation != 1 && operation != 3) ||
         (!nv10 && (rop >> 4) != (rop & 0xf)) ||
         (formats != 0x55 && bytes_per_pixel == 2 && !(formats == 0x66 && rop == 0xcc && !keyed)) ||
