@@ -699,8 +699,8 @@ typedef struct gfx3d_yuv_matrix_t {
 } gfx3d_yuv_matrix_t;
 
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
-   K is the nearest texel at the steps as the source format stores it, and its S that texel, filtered, as convert
-   makes it. */
+   K is the nearest texel at the steps as the source format stores it, or with key_converted its S, and its S that
+   texel, filtered, as convert makes it. */
 typedef struct gfx3d_blit_source_t {
     gfx3d_blit_source_kind_t kind;
     uint32_t                 value;   /* SOLID, destination format */
@@ -712,6 +712,7 @@ typedef struct gfx3d_blit_source_t {
     const uint32_t          *palette; /* CHANNELS: a CI8 texel's 256 ARGB8888 entries; NULL: grey */
     gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY or AYUV8888 texel */
     int                      bounded; /* SURFACE: a nearest texel not wholly inside its memory stores nothing */
+    int                      key_converted; /* SURFACE: K is S, as the destination format holds it */
     /* MONO: texel (u, v) is bit k = v * bit_pitch + u from buffer.offset (bit_pitch 0: pitch * 8), or in a tiled
        buffer bit k = u of row v's bytes through its tiles; byte k / 8 holds it as its bit k % 8 when lsb_first, else
        7 - k % 8. A set bit is the foreground, a clear one the background, or no store when transparent. */

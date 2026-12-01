@@ -645,6 +645,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
         out->s = ref_pack(op->dst.format, c);
     else
         out->s = (dst >= 4) ? c : (c & ((1u << (8 * dst)) - 1));
+    if (src->key_converted)
+        out->k = out->s;
     out->argb = (src->convert == GFX3D_CONVERT_CHANNELS) ? c : ref_unpack(op->dst.format, out->s, NULL);
     out->argb = (out->argb & 0xffffff) | (ref_source_alpha(op, out->argb >> 24, i, j) << 24);
     return 1;
@@ -1720,6 +1722,13 @@ test_converted_keys(void)
         op.source_key.key  = next();
         if (next() % 2)
             random_range(&op.dest_key, to);
+        compare("converted keys", &op);
+
+        /* the key comparing S, filtered and converted, at times all of it */
+        op.source.key_converted = 1;
+        op.source_key.mask      = (next() % 2) ? 0xffffffff : ((1u << (next() % (8 * gfx3d_bytes_per_pixel(to)))) | (1u << (next() % 8)));
+        if (op.source_key.mask == 0xffffffff)
+            op.source_key.key = gfx3d_pack_color(to, next() & 0xff808080); /* an S of few colours */
         compare("converted keys", &op);
     }
     summary("converted keys");
