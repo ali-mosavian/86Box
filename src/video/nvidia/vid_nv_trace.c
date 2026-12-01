@@ -6,6 +6,10 @@
  * vblank events in the order the device saw them, each with its TSC. The
  * device stream holds what the device itself asked for, in its own order:
  * DMA read data and digests.
+ *
+ * NV_TRACE_REBASELINE=<prefix> replays a recording and writes its device
+ * stream anew as <prefix>.device.gz: the DMA reads as recorded, and the
+ * digests this device takes in place of the recorded ones.
  */
 #include <stdarg.h>
 #include <stdint.h>
@@ -57,6 +61,9 @@ struct nv_trace {
     uint64_t    frames_at[NV_TRACE_FRAMES_AT];
     unsigned    frames_at_count;
     uint64_t    differ, differ_vram, differ_dma, differ_time;
+    /* NV_TRACE_REBASELINE: the device stream written anew */
+    int               rebaseline;
+    nv_trace_stream_t rebaselined;
 };
 
 static uint64_t
@@ -159,6 +166,16 @@ nv_trace_get_byte(nv_trace_stream_t *stream, uint8_t *value)
     return nv_trace_get(stream, value, 1);
 }
 
+/* The next byte of a stream, left to read. */
+static int
+nv_trace_peek_byte(nv_trace_stream_t *stream, uint8_t *value)
+{
+    if (!nv_trace_get_byte(stream, value))
+        return 0;
+    stream->used--;
+    return 1;
+}
+
 static int
 nv_trace_get_varint(nv_trace_stream_t *stream, uint64_t *value)
 {
@@ -224,6 +241,15 @@ nv_trace_open(const nv_trace_device_t *device)
             nv_trace_close(trace);
             return NULL;
         }
+        const char *rebaseline = getenv("NV_TRACE_REBASELINE");
+        if (rebaseline) {
+            if (!nv_trace_stream_open(&trace->rebaselined, rebaseline, "device", "wb1")) {
+                nv_trace_close(trace);
+                return NULL;
+            }
+            trace->rebaseline = 1;
+            nv_trace_header(trace, &trace->rebaselined);
+        }
         trace->frames = getenv("NV_TRACE_FRAMES");
         for (const char *at = getenv("NV_TRACE_FRAMES_AT"); at && *at && trace->frames_at_count < NV_TRACE_FRAMES_AT;) {
             char *end;
@@ -236,6 +262,20 @@ nv_trace_open(const nv_trace_device_t *device)
     }
     trace->last_tsc = trace->last_digest = tsc;
     return trace;
+}
+
+/* Reads past a recorded digest, if one comes next, which a rebaseline replaces. */
+static void
+nv_trace_skip_digest(nv_trace_t *trace)
+{
+    uint8_t  kind;
+    uint64_t when;
+    uint8_t  digests[16];
+    if (nv_trace_peek_byte(&trace->dma, &kind) && kind == NV_TRACE_DIGEST) {
+        nv_trace_get_byte(&trace->dma, &kind);
+        nv_trace_get_varint(&trace->dma, &when);
+        nv_trace_get(&trace->dma, digests, sizeof(digests));
+    }
 }
 
 /* Whether NV_TRACE_FRAMES_AT names digest `digest`. */
@@ -268,11 +308,14 @@ nv_trace_digest(nv_trace_t *trace, int force)
     trace->device.flush(trace->device.priv);
     const uint64_t vram = nv_trace_vram_digest(trace);
     trace->digests++;
-    if (!trace->replaying) {
-        nv_trace_put_byte(&trace->dma, NV_TRACE_DIGEST);
-        nv_trace_put_varint(&trace->dma, tsc);
-        nv_trace_put(&trace->dma, &vram, sizeof(vram));
-        nv_trace_put(&trace->dma, &trace->dma_digest, sizeof(trace->dma_digest));
+    if (!trace->replaying || trace->rebaseline) {
+        nv_trace_stream_t *stream = trace->replaying ? &trace->rebaselined : &trace->dma;
+        nv_trace_put_byte(stream, NV_TRACE_DIGEST);
+        nv_trace_put_varint(stream, tsc);
+        nv_trace_put(stream, &vram, sizeof(vram));
+        nv_trace_put(stream, &trace->dma_digest, sizeof(trace->dma_digest));
+        if (trace->replaying)
+            nv_trace_skip_digest(trace);
         return;
     }
     uint8_t  kind;
@@ -315,6 +358,8 @@ nv_trace_close(nv_trace_t *trace)
         nv_trace_flush_stream(&trace->host);
         nv_trace_flush_stream(&trace->dma);
     }
+    if (trace->rebaselined.file)
+        gzclose(trace->rebaselined.file);
     if (trace->host.file)
         gzclose(trace->host.file);
     if (trace->dma.file)
@@ -381,6 +426,8 @@ nv_trace_replay_dma(nv_trace_t *trace, uint32_t addr, void *data, unsigned lengt
         return 0;
     uint8_t  kind;
     uint64_t recorded_addr, recorded_length;
+    if (trace->rebaseline)
+        nv_trace_skip_digest(trace);
     if (trace->failed || !nv_trace_get_byte(&trace->dma, &kind) || kind != NV_TRACE_DMA_READ ||
         !nv_trace_get_varint(&trace->dma, &recorded_addr) || !nv_trace_get_varint(&trace->dma, &recorded_length) ||
         recorded_addr != addr || recorded_length != length || !nv_trace_get(&trace->dma, data, length)) {
@@ -389,6 +436,11 @@ nv_trace_replay_dma(nv_trace_t *trace, uint32_t addr, void *data, unsigned lengt
                        (unsigned long long) trace->events);
         trace->failed = 1;
         memset(data, 0, length);
+    } else if (trace->rebaseline) {
+        nv_trace_put_byte(&trace->rebaselined, NV_TRACE_DMA_READ);
+        nv_trace_put_varint(&trace->rebaselined, addr);
+        nv_trace_put_varint(&trace->rebaselined, length);
+        nv_trace_put(&trace->rebaselined, data, length);
     }
     return 1;
 }
@@ -452,6 +504,14 @@ nv_trace_replay(nv_trace_t *trace)
     }
     if (!trace->failed)
         nv_trace_digest(trace, 1);
+    if (trace->rebaseline) {
+        /* the emulator exits after a replay without closing the trace */
+        nv_trace_put_byte(&trace->rebaselined, NV_TRACE_END);
+        nv_trace_flush_stream(&trace->rebaselined);
+        gzclose(trace->rebaselined.file);
+        trace->rebaselined.file = NULL;
+        trace->rebaseline = 0;
+    }
     char differ[128] = "";
     if (trace->frames)
         snprintf(differ, sizeof(differ), ", %llu digests differ (VRAM %llu, system memory %llu, time %llu)",

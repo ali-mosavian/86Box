@@ -18,12 +18,17 @@ NNNNN-target.png for digest NNNNN: the frame scanout shows and the color
 surface 3D drew to last. --frames-at OTHER also writes them at the digests
 OTHER holds images of, as a replay on another emulator wrote them, so the
 two can be compared frame by frame.
+
+--rebaseline writes the recording's device stream anew: its DMA reads as
+recorded and the digests this emulator takes. The old stream is kept as
+<prefix>.device.gz.orig.
 """
 import argparse
 import configparser
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -79,6 +84,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=3600.0)
     parser.add_argument("--frames", type=Path, help="write the frames of digests that differ here, and go on")
     parser.add_argument("--frames-at", type=Path, help="with --frames, also at the digests this directory has")
+    parser.add_argument("--rebaseline", action="store_true", help="write the digests anew from this emulator")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="nv-replay-") as directory:
@@ -92,6 +98,8 @@ def main() -> int:
             environment["NV_TRACE_FRAMES"] = str(args.frames.resolve())
             if args.frames_at:
                 environment["NV_TRACE_FRAMES_AT"] = frame_digests(args.frames_at)
+        if args.rebaseline:
+            environment["NV_TRACE_REBASELINE"] = str(root / "rebaselined")
         command = [str(args.emulator.resolve()), "--vm", str(root), "--roms", str(args.roms.resolve()),
                    "--socket", str(root / "control.sock"), "--unthrottled"]
         with log_path.open("wb") as log:
@@ -101,6 +109,14 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 raise SystemExit(f"FAIL: replay did not finish within {args.timeout:.0f} s")
         output = log_path.read_text(errors="replace")
+        passed = re.findall(r"^NV TRACE (?:PASS|FAIL).*$", output, re.M)
+        rebaselined = root / "rebaselined.device.gz"
+        if (args.rebaseline and passed and passed[-1].startswith("NV TRACE PASS") and code == 0 and
+                rebaselined.exists() and rebaselined.stat().st_size):
+            device = Path(f"{args.recording}.device.gz")
+            shutil.copy2(device, Path(f"{device}.orig"))
+            shutil.move(str(rebaselined), device)
+            print(f"NV TRACE REBASELINED: {device}")
 
     if args.frames:
         for ppm in sorted(args.frames.glob("*.ppm")):
