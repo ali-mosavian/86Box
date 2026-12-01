@@ -199,9 +199,6 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
-int             nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
-                              unsigned method, uint32_t data);
 void            nv10_celsius_vertex_layout(nv10_celsius_t *celsius);
 uint32_t       *nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask);
 int             nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
@@ -370,5 +367,16 @@ int nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t dat
 
 /* vid_nv_m2mf.c */
 int nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+
+/* vid_nv_d3d.c */
+int  nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
+int  nv_d3d_triangle_target(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
+                            const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds);
+void nv_d3d_dirty_triangle(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_bounds_t *bounds,
+                           int depth_write);
+int  nv_d3d_texture_target(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
+                           uint32_t offset, nv4_triangle_target_t *target);
+int  nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
+                   unsigned method, uint32_t data);
 
 #endif
