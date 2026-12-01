@@ -762,13 +762,13 @@ nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {
     if (d->chip->chipset < 0x10 || !core_cycles)
         return;
-    const double core = nv_pramdac_pll_frequency(d->pll[0]);
-    const double memory = nv_pramdac_pll_frequency(d->pll[1]) * 16;
+    const double core = nv_pramdac_core_clock(d);
+    const double memory = nv_pramdac_memory_clock(d) * 16;
     if (!core || !memory)
         return;
 
     // The SDR profile transfers up to 16 bytes per memory clock.
-    const double scanout = nv_pramdac_pll_frequency(d->pll[2]) * ((d->svga.bpp + 7) / 8);
+    const double scanout = nv_pramdac_pixel_clock(d) * ((d->svga.bpp + 7) / 8);
     const double available = scanout < memory ? memory - scanout : memory;
     const double core_us = (double) core_cycles * 1000000.0 / core;
     const double memory_us = (double) bytes * 1000000.0 / available;

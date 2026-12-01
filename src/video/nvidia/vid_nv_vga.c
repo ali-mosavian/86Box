@@ -35,15 +35,14 @@ void
 nv_vga_recalc(svga_t *s)
 {
     nv_t *d = s->priv;
-    if (d->pcrtc_config)
-        nv_pcrtc_scanout_latch(d);
+    nv_pcrtc_start_changed(d);
     const unsigned bank_shift = s->chain4 ? 15 : 13;
     s->read_bank = (uint32_t) s->crtc[0x1e] << bank_shift;
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
-    s->remap_scanout = pixel_format && d->fb_map.active ? nv10_scanout_address : NULL;
+    s->remap_scanout = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
     if (pixel_format) {
-        const int rgb555 = d->chip->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
+        const int rgb555 = nv_pramdac_rgb555(d);
         s->lowres = 0;
         s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16) : 32;
         s->render = pixel_format == 1 ? svga_render_8bpp_highres :
@@ -51,7 +50,7 @@ nv_vga_recalc(svga_t *s)
                     svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
     }
-    const double frequency = nv_pramdac_pll_frequency(d->pll[2]);
+    const double frequency = nv_pramdac_pixel_clock(d);
     if ((s->miscout & 8) && frequency > 0.0)
         s->clock = cpuclock * (double) (1ULL << 32) / frequency;
 }
@@ -133,8 +132,8 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
     else if (port == 0x3d5) {
         if (s->crtcreg < 0x19) {
             svga_crtc_write(s, value);
-            if ((s->crtcreg == 0x0c || s->crtcreg == 0x0d) && d->pcrtc_config)
-                nv_pcrtc_scanout_latch(d);
+            if (s->crtcreg == 0x0c || s->crtcreg == 0x0d)
+                nv_pcrtc_start_changed(d);
         } else {
             s->crtc[s->crtcreg] = value;
             if (d->chip->chipset >= 0x10 && s->crtcreg == 0x31) {

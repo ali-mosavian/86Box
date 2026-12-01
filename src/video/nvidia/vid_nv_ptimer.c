@@ -15,7 +15,7 @@ nv4_ptimer_frequency(const nv_t *d)
 {
     if (!d->ptimer_div)
         return 0.0;
-    return nv_pramdac_pll_frequency(d->pll[0]) * d->ptimer_mul / d->ptimer_div;
+    return nv_pramdac_core_clock(d) * d->ptimer_mul / d->ptimer_div;
 }
 
 static uint32_t

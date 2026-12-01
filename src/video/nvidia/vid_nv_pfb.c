@@ -169,6 +169,13 @@ nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value)
         nv10_pfb_update_graph_map(d);
 }
 
+/* Whether the aperture, and so scanout, goes through the tile map. */
+int
+nv10_pfb_aperture_tiled(const nv_t *d)
+{
+    return d->fb_map.active;
+}
+
 void
 nv10_pfb_clear_graph_map(nv_t *d)
 {

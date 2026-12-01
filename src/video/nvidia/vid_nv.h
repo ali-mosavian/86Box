@@ -288,6 +288,7 @@ void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
 unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
 uint32_t nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
 void     nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
+int      nv10_pfb_aperture_tiled(const nv_t *d);
 void     nv10_pfb_clear_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -300,6 +301,7 @@ void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
 
 /* vid_nv_pcrtc.c */
 void     nv_pcrtc_scanout_latch(nv_t *d);
+void     nv_pcrtc_start_changed(nv_t *d);
 int      nv_pcrtc_pending(const nv_t *d);
 uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
 void     nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -307,9 +309,12 @@ void     nv10_pcrtc_sync_scanout(svga_t *s);
 void     nv_pcrtc_vblank(svga_t *s);
 
 /* vid_nv_pramdac.c */
-double   nv_pramdac_pll_frequency(uint32_t coefficients);
 uint32_t nv_pramdac_read(const nv_t *d, uint32_t addr);
 void     nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value);
+double   nv_pramdac_core_clock(const nv_t *d);
+double   nv_pramdac_memory_clock(const nv_t *d);
+double   nv_pramdac_pixel_clock(const nv_t *d);
+int      nv_pramdac_rgb555(const nv_t *d);
 
 /* vid_nv_cursor.c */
 void nv10_cursor_update(nv_t *d);

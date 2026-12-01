@@ -18,6 +18,14 @@ nv_pcrtc_scanout_latch(nv_t *d)
     svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
+/* The VGA or PCRTC start address changed: PCRTC_CONFIG says whether scanout latches it now. */
+void
+nv_pcrtc_start_changed(nv_t *d)
+{
+    if (d->pcrtc_config)
+        nv_pcrtc_scanout_latch(d);
+}
+
 int
 nv_pcrtc_pending(const nv_t *d)
 {

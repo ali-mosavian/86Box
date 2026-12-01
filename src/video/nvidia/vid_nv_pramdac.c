@@ -12,12 +12,40 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
-double
+static double
 nv_pramdac_pll_frequency(uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
     const unsigned p = (coefficients >> 16) & 7;
     return m ? 13500000.0 * n / (m << p) : 0.0;
+}
+
+/* NVPLL: the core clock in Hz, or 0 while the PLL is unset. */
+double
+nv_pramdac_core_clock(const nv_t *d)
+{
+    return nv_pramdac_pll_frequency(d->pll[0]);
+}
+
+/* MPLL: the memory clock in Hz. */
+double
+nv_pramdac_memory_clock(const nv_t *d)
+{
+    return nv_pramdac_pll_frequency(d->pll[1]);
+}
+
+/* VPLL: the pixel clock in Hz. */
+double
+nv_pramdac_pixel_clock(const nv_t *d)
+{
+    return nv_pramdac_pll_frequency(d->pll[2]);
+}
+
+/* Whether 16-bit scanout reads X1R5G5B5 rather than R5G6B5. */
+int
+nv_pramdac_rgb555(const nv_t *d)
+{
+    return d->chip->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
 }
 
 uint32_t
