@@ -201,9 +201,6 @@ typedef struct {
 /* vid_nv_device.c */
 int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
-int             nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-int             nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-int             nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
 int             nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
@@ -355,5 +352,11 @@ uint32_t nv_pixel_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, ui
 void     nv_pixel_write_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, unsigned rop);
 void     nv_pixel_write_image(nv_t *d, uint32_t context_a, int x, int y, uint32_t color, unsigned rop);
 int      nv_pixel_color_key(const nv_graph_t *graph, uint16_t *key);
+
+/* vid_nv_shape.c */
+int nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom);
+int nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 #endif
