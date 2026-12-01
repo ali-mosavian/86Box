@@ -121,6 +121,21 @@ typedef struct gfx3d_extent_t {
    the clip bounds: all of it for a buffer that wraps, none for one in memory of its own. */
 extern void gfx3d_blit_footprint(const gfx3d_blit_t *op, uint32_t size, gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
+/* Bytes [begin, end) that pixels x0 to x1 of rows y0 to y1 of a buffer, inclusive, span: from the first to the last,
+   whole bands of tiles of a tiled buffer, all of one in a Morton order. */
+extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
+                              uint64_t *end);
+
+#define GFX3D_DRAW_READS (GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS)
+
+/* The bytes of the memory drawn to, of size bytes, that a draw of the state over columns x0 to x1 and rows y0 to y1,
+   inclusive and inside its clip, writes, its colour and depth buffers, and reads besides, its textures' levels; none
+   of those in memory of their own. Returns the writes, up to 2, and puts the reads, up to GFX3D_DRAW_READS, in
+   *nreads. */
+extern unsigned int gfx3d_draw_footprint(const gfx3d_state_t *st, uint32_t size, int x0, int y0, int x1, int y1,
+                                         gfx3d_extent_t writes[2], gfx3d_extent_t reads[GFX3D_DRAW_READS],
+                                         unsigned int *nreads);
+
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
    other buffers) waits for the batch first. */

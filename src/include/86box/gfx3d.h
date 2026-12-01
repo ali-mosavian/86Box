@@ -776,8 +776,8 @@ typedef enum gfx3d_backend_t {
 typedef struct gfx3d_renderer_t gfx3d_renderer_t;
 
 /* A renderer over the memory on the backend, or on the first after it in the order of GFX3D_BACKEND_AUTO that the
-   build has and the host runs. A backend that meets a draw it cannot run hands over to software for good. The memory
-   must outlive the renderer. */
+   build has and the host runs. A draw the backend cannot run is drawn in memory, that draw alone, between what the
+   backend draws before and after it. The memory must outlive the renderer. */
 extern gfx3d_renderer_t *gfx3d_renderer_create(const gfx3d_memory_t *mem, gfx3d_backend_t backend);
 extern void              gfx3d_renderer_close(gfx3d_renderer_t *renderer);
 extern gfx3d_backend_t   gfx3d_renderer_backend(const gfx3d_renderer_t *renderer);

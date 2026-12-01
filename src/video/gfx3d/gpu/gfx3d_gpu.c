@@ -40,7 +40,7 @@
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil, a stipple or a fog table, is refused,
- *          and the renderer moves to software. A depth above other bits
+ *          and the renderer draws it in memory, that draw alone. A depth above other bits
  *          of its word, as 24 bits over a stencil byte, is written back
  *          into its bits alone.
  *
@@ -303,20 +303,8 @@ span_of(const gfx3d_buffer_t *b, unsigned int bytes, const rect_t *r)
 {
     span_t s = { 0, 0 };
 
-    if (rect_empty(r))
-        return s;
-    if (b->layout != GFX3D_LAYOUT_ROWS) {
-        s.begin = b->offset;
-        s.end   = b->offset + gfx3d_morton_bytes(b, bytes);
-        return s;
-    }
-    if (b->tiled) {
-        s.begin = b->offset + ((uint64_t) r->top >> b->log2_tile_height) * b->pitch;
-        s.end   = b->offset + (((uint64_t) (r->bottom - 1) >> b->log2_tile_height) + 1) * b->pitch;
-        return s;
-    }
-    s.begin = b->offset + (uint64_t) r->top * b->pitch + (uint64_t) r->left * bytes;
-    s.end   = b->offset + (uint64_t) (r->bottom - 1) * b->pitch + (uint64_t) r->right * bytes;
+    if (!rect_empty(r))
+        gfx3d_buffer_span(b, bytes, r->left, r->top, r->right - 1, r->bottom - 1, &s.begin, &s.end);
     return s;
 }
 

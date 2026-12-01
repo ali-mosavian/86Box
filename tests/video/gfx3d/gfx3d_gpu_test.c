@@ -740,23 +740,24 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* A draw no device runs hands the renderer over to software for good, what was drawn before it in video memory:
-   one with its colour and depth in the same bytes, one keyed on the nearest texel, one sampling a level in a memory
-   of its own, one to a buffer outside video memory, and a line. */
+/* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
+   and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
+   texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil, and
+   a line. */
 static void
-refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
-                              const gfx3d_state_t *refused, int line)
+refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
+                             const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
     int               diff;
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         const gfx3d_vertex_t a = random_vertex();
         const gfx3d_vertex_t b = random_vertex();
         const gfx3d_vertex_t c = random_vertex();
-        const gfx3d_state_t *s = i ? refused : st;
+        const gfx3d_state_t *s = (i == 1) ? refused : st;
 
-        if (i && line) {
+        if ((i == 1) && line) {
             gfx3d_line(gpu, s, &a, &b, 1, 0.5f);
             gfx3d_draw_line(&cpu_mem, s, &a, &b, 1, 0.5f);
             continue;
@@ -765,8 +766,8 @@ refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const g
         gfx3d_draw_triangle(&cpu_mem, s, &a, &b, &c, 0.5f);
     }
     gfx3d_synchronize(gpu);
-    if (gfx3d_renderer_backend(gpu) != GFX3D_BACKEND_SOFTWARE) {
-        fprintf(stderr, "%s: still drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+    if (gfx3d_renderer_backend(gpu) != backend) {
+        fprintf(stderr, "%s: now drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
         failures++;
     }
     diff = differences(st, 1);
@@ -778,7 +779,7 @@ refused_draw_goes_to_software(gfx3d_backend_t backend, const char *name, const g
 }
 
 static void
-test_refused_draws_go_to_software(gfx3d_backend_t backend)
+test_refused_draws_land_in_memory(gfx3d_backend_t backend)
 {
     gfx3d_state_t st;
     gfx3d_state_t refused;
@@ -790,7 +791,7 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     refused.depth_write         = 1;
     refused.depth_func          = GFX3D_CMP_ALWAYS;
     refused.depth_buffer.offset = st.color_buffer.offset;
-    refused_draw_goes_to_software(backend, "refused overlap", &st, &refused, 0);
+    refused_draw_lands_in_memory(backend, "refused overlap", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -802,24 +803,36 @@ test_refused_draws_go_to_software(gfx3d_backend_t backend)
     st.texture[0].key[0].mask      = 0xc0;
     refused                        = st;
     refused.texture[0].key_nearest = 1;
-    refused_draw_goes_to_software(backend, "refused nearest key", &st, &refused, 0);
+    refused_draw_lands_in_memory(backend, "refused nearest key", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
     refused                            = st;
     refused.texture[0].level_memory[0] = &texture_mem;
-    refused_draw_goes_to_software(backend, "refused split chain", &st, &refused, 0);
+    refused_draw_lands_in_memory(backend, "refused split chain", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused                     = st;
     refused.color_buffer.memory = &other_mem;
-    refused_draw_goes_to_software(backend, "refused other memory", &st, &refused, 0);
+    refused_draw_lands_in_memory(backend, "refused other memory", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
-    refused_draw_goes_to_software(backend, "line", &st, &st, 1);
+    st.depth_bits              = 24;
+    st.depth_shift             = 8;
+    st.depth_buffer.pitch      = WIDTH * 4;
+    refused                    = st;
+    refused.stencil_test       = 1;
+    refused.stencil_func       = GFX3D_CMP_ALWAYS;
+    refused.stencil_pass       = GFX3D_STENCIL_INCR_WRAP;
+    refused.stencil_write_mask = 0xff;
+    refused_draw_lands_in_memory(backend, "refused stencil", &st, &refused, 0);
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
 }
 
 /* A fill outside video memory is the caller's to write. */
@@ -1230,7 +1243,7 @@ main(int argc, char **argv)
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     gfx3d_renderer_close(gpu);
-    test_refused_draws_go_to_software(backend);
+    test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);
 
     if (failures) {

@@ -9,14 +9,16 @@
  *          Triangle pipeline: the renderer, which runs one backend out
  *          of the table of those built in: the one asked for, or the
  *          first after it in the order of GFX3D_BACKEND_AUTO that the
- *          host runs. Every draw goes to that one backend; one that
- *          refuses a draw hands over to software for good. A blit it
- *          refuses is drawn in memory, that blit alone.
+ *          host runs. Every draw goes to that one backend. A draw or
+ *          blit it refuses is drawn in memory, that one alone, once
+ *          what the backend drew over the bytes it reads and writes is
+ *          there, and the backend is told of the bytes it wrote.
  *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,8 +33,6 @@ struct gfx3d_renderer_t {
     gfx3d_backend_t            backend;
     void                      *priv;
     gfx3d_memory_t             mem;
-    int                        threads; /* asked for with gfx3d_renderer_set_threads */
-    gfx3d_jit_mode_t           jit;     /* asked for with gfx3d_renderer_set_jit */
 };
 
 static const struct {
@@ -111,7 +111,6 @@ gfx3d_renderer_backend(const gfx3d_renderer_t *renderer)
 void
 gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 {
-    renderer->threads = threads;
     if (renderer->ops->set_threads)
         renderer->ops->set_threads(renderer->priv, threads);
 }
@@ -119,46 +118,96 @@ gfx3d_renderer_set_threads(gfx3d_renderer_t *renderer, int threads)
 void
 gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t mode)
 {
-    renderer->jit = mode;
     if (renderer->ops->set_jit)
         renderer->ops->set_jit(renderer->priv, mode);
 }
 
-/* Hands the renderer over to software for good, for a primitive its backend cannot draw; 0 when software cannot
-   start. What the backend drew goes to video memory, where software goes on. */
-static int
-to_software(gfx3d_renderer_t *renderer, const char *primitive)
+/* Readies the memory for an operation drawn in it, that one alone: what the backend drew over the bytes it reads and
+   writes goes there first. */
+static void
+before_memory(gfx3d_renderer_t *renderer, const gfx3d_extent_t *reads, unsigned int nreads, const gfx3d_extent_t *writes,
+              unsigned int nwrites)
 {
-    void *software = gfx3d_software_ops.init(&renderer->mem);
+    for (unsigned int i = 0; i < nreads; i++)
+        gfx3d_synchronize_range(renderer, reads[i].offset, reads[i].size);
+    for (unsigned int i = 0; i < nwrites; i++)
+        gfx3d_synchronize_range(renderer, writes[i].offset, writes[i].size);
+}
 
-    if (!software)
-        return 0;
-    pclog("gfx3d: %s cannot draw a %s, software from here on\n", backends[renderer->backend].name, primitive);
-    renderer->ops->synchronize(renderer->priv);
-    renderer->ops->close(renderer->priv);
-    renderer->priv    = software;
-    renderer->ops     = &gfx3d_software_ops;
-    renderer->backend = GFX3D_BACKEND_SOFTWARE;
-    renderer->ops->set_threads(renderer->priv, renderer->threads);
-    renderer->ops->set_jit(renderer->priv, renderer->jit);
-    return 1;
+/* Tells the backend of the bytes an operation drawn in memory wrote, before its copies of them are used again. */
+static void
+after_memory(gfx3d_renderer_t *renderer, const gfx3d_extent_t *writes, unsigned int nwrites)
+{
+    for (unsigned int i = 0; i < nwrites; i++)
+        gfx3d_cpu_written(renderer, writes[i].offset, writes[i].size);
+}
+
+/* The bytes a draw over columns x0 to x1 and rows y0 to y1 reads and writes, inside its clip, readied for drawing it
+   in memory; returns the writes. */
+static unsigned int
+draw_in_memory(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, int x0, int y0, int x1, int y1,
+               gfx3d_extent_t writes[2])
+{
+    gfx3d_extent_t reads[GFX3D_DRAW_READS];
+    unsigned int   nreads;
+    unsigned int   nwrites;
+
+    x0      = (x0 > state->clip_left) ? x0 : state->clip_left;
+    y0      = (y0 > state->clip_top) ? y0 : state->clip_top;
+    x1      = (x1 < (state->clip_right - 1)) ? x1 : (state->clip_right - 1);
+    y1      = (y1 < (state->clip_bottom - 1)) ? y1 : (state->clip_bottom - 1);
+    nwrites = gfx3d_draw_footprint(state, renderer->mem.size, x0, y0, x1, y1, writes, reads, &nreads);
+    before_memory(renderer, reads, nreads, writes, nwrites);
+    return nwrites;
+}
+
+/* A float bound of a draw as a pixel a step past it, held to int's range; NaN takes the whole clip. */
+static int
+bound(float v, int past, int whole)
+{
+    if (!(v == v))
+        return whole;
+    if (v < -1e9f)
+        return -1000000000;
+    if (v > 1e9f)
+        return 1000000000;
+    return (past < 0) ? ((int) floorf(v) - 1) : ((int) ceilf(v) + 1);
 }
 
 void
 gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            const gfx3d_vertex_t *v2, float pixel_center)
 {
-    if (!renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center) && to_software(renderer, "triangle"))
-        renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center);
+    gfx3d_extent_t writes[2];
+    unsigned int   nwrites;
+
+    if (renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
+        return;
+    nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, fminf(v1->x, v2->x)), -1, state->clip_left),
+                             bound(fminf(v0->y, fminf(v1->y, v2->y)), -1, state->clip_top),
+                             bound(fmaxf(v0->x, fmaxf(v1->x, v2->x)), 1, state->clip_right),
+                             bound(fmaxf(v0->y, fmaxf(v1->y, v2->y)), 1, state->clip_bottom), writes);
+    gfx3d_draw_triangle(&renderer->mem, state, v0, v1, v2, pixel_center);
+    after_memory(renderer, writes, nwrites);
 }
 
 void
 gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            int last_pixel, float pixel_center)
 {
-    if ((!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
-        && to_software(renderer, "line"))
-        renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center);
+    gfx3d_extent_t writes[2];
+    unsigned int   nwrites;
+    int            x0;
+    int            y0;
+    int            x1;
+    int            y1;
+
+    if ((renderer->ops->draw_line && renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
+        || !gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
+        return;
+    nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
+    gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
+    after_memory(renderer, writes, nwrites);
 }
 
 void
@@ -210,16 +259,10 @@ gfx3d_blit(gfx3d_renderer_t *renderer, const gfx3d_blit_t *op)
     taken = renderer->ops->blit ? renderer->ops->blit(renderer->priv, op) : 0;
     if (taken)
         return taken;
-    /* in memory, after what was drawn over the bytes it reads and writes, and before the backend's copies of those
-       are used again */
     gfx3d_blit_footprint(op, renderer->mem.size, &dst, &src);
-    if (src.size)
-        gfx3d_synchronize_range(renderer, src.offset, src.size);
-    if (dst.size)
-        gfx3d_synchronize_range(renderer, dst.offset, dst.size);
+    before_memory(renderer, &src, src.size != 0, &dst, dst.size != 0);
     gfx3d_blit_memory(&renderer->mem, op);
-    if (dst.size)
-        gfx3d_cpu_written(renderer, dst.offset, dst.size);
+    after_memory(renderer, &dst, dst.size != 0);
     return GFX3D_BLIT_LANDED;
 }
 
