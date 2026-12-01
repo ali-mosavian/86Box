@@ -1,5 +1,6 @@
 /*
- * 86Box NVIDIA NV10 and NV15 Celsius 3D (classes 56h and 96h).
+ * 86Box NVIDIA NV10 and NV15 Celsius 3D (classes 56h and 96h): the methods' state, the gfx3d state it translates
+ * to, and the assembly of the primitives it draws through the vertex pipeline (vid_nv_celsius_xf.c).
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stddef.h>
@@ -9,6 +10,10 @@
 
 #include <86box/86box.h>
 #include "vid_nv.h"
+
+/* Texture unit 0 when the combiners read unit 1 alone: its texel is 0. */
+static uint8_t              nv10_celsius_zero_texel[4];
+static const gfx3d_memory_t nv10_celsius_zero_texture = { nv10_celsius_zero_texel, sizeof(nv10_celsius_zero_texel) };
 
 enum {
     NV10_PRIMITIVE_POINTS = 1,
@@ -23,16 +28,261 @@ enum {
     NV10_PRIMITIVE_POLYGON = 10
 };
 
-static int
-nv10_graph_read_texture_dma(void *device, unsigned instance, uint32_t offset, uint8_t *dest, uint32_t size)
+static gfx3d_wrap_t
+nv10_celsius_wrap(unsigned mode)
 {
-    nv_t *d = device;
-    nv_dma_t dma;
-    return nv_dma_load(d, instance, &dma) && nv_dma_read(d, &dma, offset, dest, size);
+    switch (mode) {
+        case 2: return GFX3D_WRAP_MIRROR;
+        case 3:
+        case 4: return GFX3D_WRAP_CLAMP;
+        default: return GFX3D_WRAP_REPEAT;
+    }
+}
+
+static gfx3d_stencil_op_t
+nv10_celsius_stencil_op(uint32_t value)
+{
+    switch (value) {
+        case 0: return GFX3D_STENCIL_ZERO;
+        case 0x150a: return GFX3D_STENCIL_INVERT;
+        case 0x1e01: return GFX3D_STENCIL_REPLACE;
+        case 0x1e02: return GFX3D_STENCIL_INCR_SAT;
+        case 0x1e03: return GFX3D_STENCIL_DECR_SAT;
+        case 0x8507: return GFX3D_STENCIL_INCR_WRAP;
+        case 0x8508: return GFX3D_STENCIL_DECR_WRAP;
+        default: return GFX3D_STENCIL_KEEP;
+    }
+}
+
+/* A blend factor as BLEND holds it: zero, one, then the source and destination colors and alphas, as GL lists them;
+   the constant color factors draw as one. */
+static gfx3d_blend_t
+nv10_celsius_blend(unsigned value)
+{
+    return value <= 10 ? (gfx3d_blend_t) value : GFX3D_BLEND_ONE;
+}
+
+/* A texture unit's registers into `out`, and in `offsets` each level's offset from its first texel, in `bytes` the
+   bytes it reads, and in `size` what the pipeline divides its coordinates by: a rectangular texture's rows by their
+   power-of-two size, a Morton-ordered one's levels one after another by 1. Returns 0 for a format or size gfx3d
+   cannot draw. */
+static int
+nv10_celsius_texture(const nv10_celsius_texture_t *texture, gfx3d_texture_t *out, uint32_t offsets[GFX3D_MAX_LEVELS],
+                     uint64_t *bytes, float size[2])
+{
+    const unsigned format = (texture->format >> 7) & 31;
+    gfx3d_texture_reset(out);
+    switch (format) {
+        case 0:
+        case 1:
+        case 0x13: out->format = GFX3D_FMT_Y8; break;
+        case 2:
+        case 0x10: out->format = GFX3D_FMT_ARGB1555; break;
+        case 3: out->format = GFX3D_FMT_XRGB1555; break;
+        case 4: out->format = GFX3D_FMT_ARGB4444; break;
+        case 5:
+        case 0x11: out->format = GFX3D_FMT_RGB565; break;
+        case 6:
+        case 0x12: out->format = GFX3D_FMT_ARGB8888; break;
+        case 7: out->format = GFX3D_FMT_XRGB8888; break;
+        default: return 0;
+    }
+    out->log2_width = (texture->format >> 16) & 15;
+    out->log2_height = (texture->format >> 20) & 15;
+    if (out->log2_width > 11 || out->log2_height > 11)
+        return 0;
+    out->wrap_s = nv10_celsius_wrap((texture->format >> 24) & 7);
+    out->wrap_t = nv10_celsius_wrap((texture->format >> 28) & 7);
+    const unsigned minify = (texture->filter >> 24) & 15;
+    out->min_filter = minify == 2 || minify == 4 || minify == 6 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    out->mag_filter = ((texture->filter >> 28) & 15) == 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    out->mip_filter = minify >= 5 ? GFX3D_MIP_LINEAR : minify >= 3 ? GFX3D_MIP_NEAREST : GFX3D_MIP_NONE;
+    out->lod_bias = (int8_t) (texture->filter >> 8) / 16.0f;
+    const unsigned texel = gfx3d_bytes_per_pixel(out->format);
+    size[0] = size[1] = 1.0f;
+    if (format >= 0x10) {
+        const unsigned pitch = texture->control_b >> 16;
+        out->clamp_width = texture->size >> 16;
+        out->clamp_height = texture->size & 0xffff;
+        out->log2_width = out->log2_height = 0;
+        while ((1u << out->log2_width) < out->clamp_width)
+            out->log2_width++;
+        while ((1u << out->log2_height) < out->clamp_height)
+            out->log2_height++;
+        out->level_pitch[0] = pitch / texel;
+        offsets[0] = 0;
+        if (!out->clamp_width || !out->clamp_height || pitch % texel || out->level_pitch[0] < out->clamp_width)
+            return 0;
+        *bytes = (uint64_t) (out->clamp_height - 1) * pitch + out->clamp_width * texel;
+        size[0] = (float) (1u << out->log2_width);
+        size[1] = (float) (1u << out->log2_height);
+        return 1;
+    }
+    out->layout = GFX3D_LAYOUT_COMPACT_MORTON;
+    // TEX_FORMAT bits 15:12 hold the level count; MAX_LOD in TEX_ENABLE bounds it.
+    out->levels = MIN(MIN(MAX(1u, (texture->format >> 12) & 15), 1 + MAX(out->log2_width, out->log2_height)),
+                      1 + ((texture->control_a >> 14) & 15));
+    uint32_t used = 0;
+    for (unsigned level = 0; level < out->levels; level++) {
+        const unsigned width = out->log2_width - MIN(out->log2_width, level);
+        const unsigned height = out->log2_height - MIN(out->log2_height, level);
+        offsets[level] = used;
+        used += (1u << (width + height)) * texel;
+    }
+    *bytes = used;
+    return 1;
+}
+
+/* Translates a channel's Celsius state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
+   `color_format` with a depth of `depth_bits`, the textures bound that `units` has a bit for. Returns 0 for a state
+   that draws nothing gfx3d can; a texture it cannot draw leaves texture_ok clear. */
+int
+nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_format, unsigned depth_bits, unsigned units,
+                       nv10_celsius_draw_t *draw)
+{
+    gfx3d_state_t *st = &draw->state;
+    gfx3d_state_reset(st);
+    switch (color_format) {
+        case 5: st->color_format = GFX3D_FMT_RGB565; break;
+        case 7:
+        case 0xb: st->color_format = GFX3D_FMT_XRGB8888; break;
+        case 0xc: st->color_format = GFX3D_FMT_ARGB8888; break;
+        default: return 0;
+    }
+    st->depth_test = raster->depth_enable != 0;
+    st->depth_write = st->depth_test && raster->depth_write;
+    st->depth_func = (gfx3d_compare_t) (raster->depth_func & 7);
+    st->depth_bits = depth_bits;
+    st->depth_shift = depth_bits == 24 ? 8 : 0;
+    if (depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE)) {
+        st->stencil_test = 1;
+        st->stencil_write_mask = raster->stencil[0];
+        st->stencil_func = (gfx3d_compare_t) (raster->stencil[1] & 7);
+        st->stencil_ref = raster->stencil[2];
+        st->stencil_mask = raster->stencil[3];
+        st->stencil_fail = nv10_celsius_stencil_op(raster->stencil[4]);
+        st->stencil_depth_fail = nv10_celsius_stencil_op(raster->stencil[5]);
+        st->stencil_pass = nv10_celsius_stencil_op(raster->stencil[6]);
+    }
+    st->alpha_test = raster->alpha_enable != 0;
+    st->alpha_func = (gfx3d_compare_t) (raster->alpha_func & 7);
+    st->alpha_ref = raster->alpha_ref;
+    st->blend = (raster->blend & NV10_CELSIUS_BLEND_ENABLE) != 0;
+    if (st->blend && (raster->blend & 7) != NV10_CELSIUS_BLEND_ADD)
+        return 0;
+    st->blend_src = nv10_celsius_blend((raster->blend >> 4) & 15);
+    st->blend_dst = nv10_celsius_blend((raster->blend >> 8) & 15);
+    st->dither = raster->dither != 0;
+    st->specular = raster->specular != 0;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        draw->texture_size[unit][0] = draw->texture_size[unit][1] = 1.0f;
+        draw->texture_ok[unit] = (units & (1u << unit)) &&
+                                 nv10_celsius_texture(&raster->texture[unit], &st->texture[unit],
+                                                      draw->texture_offset[unit], &draw->texture_bytes[unit],
+                                                      draw->texture_size[unit]);
+    }
+    st->fog_color = ((raster->fog_color & 255) << 16) | (raster->fog_color & 0xff00) |
+                    ((raster->fog_color >> 16) & 255);
+    st->fog = raster->fog_enable && !raster->combiner.enabled;
+    if (raster->combiner.enabled) {
+        st->register_combine = 1;
+        nv10_combiner_decode(&raster->combiner, &st->register_combiner);
+        st->specular = 0;
+        st->textures = (units & 2) ? 2 : (units & 1);
+        if ((units & 2) && !(units & 1)) {
+            /* the combiner sees zero for the disabled unit, and texture 1 keeps its own slot */
+            st->texture[0].format = GFX3D_FMT_ARGB8888;
+            st->texture[0].memory = &nv10_celsius_zero_texture;
+        }
+    } else {
+        st->textures = units & 1;
+    }
+    if (st->color_format == GFX3D_FMT_RGB565) {
+        st->color_write_mask = ((raster->color_mask & 0x10000) ? 0xf800 : 0) | ((raster->color_mask & 0x100) ? 0x07e0 : 0) |
+                               ((raster->color_mask & 1) ? 0x001f : 0);
+    } else {
+        st->color_write_mask = ((raster->color_mask & 0x1000000) ? 0xff000000 : 0) |
+                               ((raster->color_mask & 0x10000) ? 0x00ff0000 : 0) |
+                               ((raster->color_mask & 0x100) ? 0x0000ff00 : 0) | ((raster->color_mask & 1) ? 0x000000ff : 0);
+    }
+    return 1;
+}
+
+/* The channel's gfx3d state for a draw to `target`: translated again when a method or what it was translated for
+   changed, and pointed at the target's surfaces and texels, those of DMA textures fetched for it; the window its
+   vertices reach and what its textures read with it. NULL when it cannot draw there. */
+static const gfx3d_state_t *
+nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t *target,
+                   nv10_celsius_window_t *window, nv_gfx3d_texels_t *texels)
+{
+    nv10_celsius_draw_t *draw = &celsius->draw;
+    const unsigned units = (target->texture_bytes[0] ? 1 : 0) | (target->texture_bytes[1] ? 2 : 0);
+    if (!draw->current || draw->color_format != target->color_format || draw->depth_bits != target->depth_bits ||
+        draw->units != units) {
+        draw->drawable = nv10_celsius_translate(&celsius->raster, target->color_format, target->depth_bits, units, draw);
+        draw->color_format = target->color_format;
+        draw->depth_bits = target->depth_bits;
+        draw->units = units;
+        draw->current = 1;
+    }
+    if (!draw->drawable)
+        return NULL;
+    gfx3d_state_t *st = &draw->state;
+    st->color_buffer.offset = target->color_offset;
+    st->color_buffer.pitch = target->color_pitch;
+    st->depth_buffer.offset = target->depth_offset;
+    st->depth_buffer.pitch = target->depth_pitch;
+    st->clip_left = target->left;
+    st->clip_top = target->top;
+    st->clip_right = target->right;
+    st->clip_bottom = target->bottom;
+    memset(texels, 0, sizeof(*texels));
+    texels->apart = 1;
+    for (unsigned unit = 0; unit < 2; unit++) {
+        gfx3d_texture_t *texture = &st->texture[unit];
+        window->texture_size[unit][0] = draw->texture_size[unit][0];
+        window->texture_size[unit][1] = draw->texture_size[unit][1];
+        if (!(units & (1u << unit)))
+            continue;
+        if (!draw->texture_ok[unit] || draw->texture_bytes[unit] > target->texture_bytes[unit])
+            return NULL;
+        const int dma = target->texture_dma[unit] != 0;
+        const uint32_t base = dma ? 0 : target->texture_offset[unit];
+        for (unsigned level = 0; level < texture->levels; level++)
+            texture->level_offset[level] = base + draw->texture_offset[unit][level];
+        if (dma) {
+            /* fetched through the DMA engine for each draw */
+            const uint32_t bytes = draw->texture_bytes[unit];
+            uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
+            nv_dma_t object;
+            if (!fetch || !nv_dma_load(d, target->texture_dma[unit], &object) ||
+                !nv_dma_read(d, &object, target->texture_offset[unit], fetch, bytes))
+                return NULL;
+            texture->memory = nv_gfx3d_texture_staged(d, unit, bytes, &texture->memory_id);
+            texels->dma = 1;
+            texels->apart = 0;
+        } else if (texture->layout != GFX3D_LAYOUT_COMPACT_MORTON) {
+            texels->apart = 0;
+        } else {
+            const unsigned last = texture->levels - 1;
+            const unsigned width = texture->log2_width - MIN(texture->log2_width, last);
+            const unsigned height = texture->log2_height - MIN(texture->log2_height, last);
+            texels->range[texels->count][0] = texture->level_offset[0];
+            texels->range[texels->count][1] = (uint64_t) texture->level_offset[last] +
+                                              ((uint64_t) 1 << (width + height)) * gfx3d_bytes_per_pixel(texture->format);
+            texels->count++;
+        }
+    }
+    window->clip[0] = target->left;
+    window->clip[1] = target->top;
+    window->clip[2] = target->right;
+    window->clip[3] = target->bottom;
+    window->depth_max = target->depth_bits == 16 ? 65535.0f : 16777215.0f;
+    return st;
 }
 
 static int
-nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *celsius,
+nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, nv10_celsius_t *celsius,
                           const nv10_celsius_vertex_t *vertices, unsigned count)
 {
     const nv10_celsius_raster_t *raster = &celsius->raster;
@@ -43,8 +293,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     const int stencil = depth_bits == 24 && (raster->raster_enables & NV10_CELSIUS_STENCIL_ENABLE);
     const unsigned depth_bytes = (raster->depth_enable || stencil) ? color_bytes : 0;
     nv4_triangle_target_t target;
-    nv_triangle_bounds_t bounds;
-    const int ready = nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target, &bounds);
+    const int ready = nv_target_surfaces(d, color_bytes, depth_bytes, celsius->target_clip, &target);
     if (ready <= 0) {
         if (ready < 0 && d->trace_errors && !d->trace_method_blocked) {
             nv_2d_surface_t color, zeta;
@@ -57,8 +306,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     }
 
     target.depth_bits = depth_bits;
-    target.texture_dma_read = nv10_graph_read_texture_dma;
-    target.texture_device = d;
+    target.dma_textures = 1;
     for (unsigned unit = 0; unit < 2; unit++) {
         const nv10_celsius_texture_t *texture = &raster->texture[unit];
         if (!(texture->control_a & 0x40000000))
@@ -73,19 +321,22 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
         }
     }
 
-    const int pixels = nv_gfx3d_celsius(d, raster, &target, vertices, count);
-    if (pixels < 0) {
+    nv_gfx3d_note_target(d, &target);
+    nv10_celsius_window_t window;
+    nv_gfx3d_texels_t texels;
+    nv10_celsius_primitive_t primitive;
+    const gfx3d_state_t *state = nv10_celsius_state(d, celsius, &target, &window, &texels);
+    if (!state || nv10_celsius_transform(raster, &window, vertices, count, &primitive) < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
                   format, raster->texture[0].format, raster->texture[1].format, raster->blend);
         return 0;
     }
+    const uint64_t pixels = nv_gfx3d_celsius(d, state, &texels, &primitive);
     if (d->trace && d->trace_celsius_draws++ < 8) {
-        pclog("NV10 CELSIUS DRAW pixels=%d color=%08x scanout=%08x clip=%d,%d,%d,%d\n",
-              pixels, target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);
+        pclog("NV10 CELSIUS DRAW pixels=%llu color=%08x scanout=%08x clip=%d,%d,%d,%d\n", (unsigned long long) pixels,
+              target.color_offset, d->pcrtc_start, target.left, target.top, target.right, target.bottom);
     }
-    if (pixels)
-        nv_target_dirty(d, &target, &bounds, depth_bytes && (raster->depth_write || stencil));
     return 1;
 }
 
@@ -451,6 +702,8 @@ nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned s
 
     if (method >= 0x1800)
         return nv10_graph_celsius_inline(d, subchannel, celsius, data);
+    if (method >= 0x200 && method < 0x400)
+        celsius->draw.current = 0;
 
     if (method >= 0x218 && method < 0x258) {
         static const uint8_t bundle_word[] = { 0, 2, 3, 4, 5, 6, 7, 1 };
@@ -911,6 +1164,7 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv10_celsius_state_t *celsius = &d->graph.celsius;
     uint32_t mask;
+    nv10_celsius_current(d)->draw.current = 0;
     if (addr >= 0x550 && addr < 0x560) {
         uint32_t *word = nv10_celsius_clip_word(d, addr, &mask);
         *word = value & mask;

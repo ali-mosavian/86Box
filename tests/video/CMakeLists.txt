@@ -133,28 +133,6 @@ if(BUILD_TESTING)
     add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
 
     find_package(Threads REQUIRED)
-    add_executable(nv10_raster_batch_tests nv10_raster_batch_test.cpp
-        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp
-        ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c
-        ${GFX3D_TEST_SOURCES})
-    target_include_directories(nv10_raster_batch_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    target_link_libraries(nv10_raster_batch_tests PRIVATE Threads::Threads gfx3d)
-    add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
-
-    add_executable(nv10_texture_levels_tests nv10_texture_levels_test.cpp
-        ../../src/video/vid_nv4_render.cpp ../../src/video/vid_nv4_sdl3.cpp
-        ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c
-        ${GFX3D_TEST_SOURCES})
-    target_include_directories(nv10_texture_levels_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    target_link_libraries(nv10_texture_levels_tests PRIVATE Threads::Threads gfx3d)
-    add_test(NAME NV10.TextureLevels COMMAND nv10_texture_levels_tests)
-
     add_executable(nv_combiner_tests vid_nv_combiner_test.c ../../src/video/nvidia/vid_nv_combiner.c
         ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
     target_include_directories(nv_combiner_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
@@ -170,6 +148,13 @@ if(BUILD_TESTING)
         target_link_libraries(nv_celsius_xf_tests PRIVATE m)
     endif()
     add_test(NAME NV.CelsiusXf COMMAND nv_celsius_xf_tests)
+
+    add_executable(nv_celsius_tests vid_nv_celsius_test.c ../../src/video/nvidia/vid_nv_celsius.c
+        ../../src/video/nvidia/vid_nv_celsius_xf.c ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp
+        gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv_celsius_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv_celsius_tests PRIVATE Threads::Threads gfx3d)
+    add_test(NAME NV.Celsius COMMAND nv_celsius_tests)
 
     add_executable(nv_d3d_tests vid_nv_d3d_test.c ../../src/video/nvidia/vid_nv_d3d.c
         ../../src/video/nvidia/vid_nv_combiner.c ../../src/thread.cpp gfx3d/gfx3d_test_host.c)

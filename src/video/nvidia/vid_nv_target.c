@@ -11,8 +11,8 @@
 /* Fills the color and depth targets of the 3D surfaces, clipped to `clip`.
    Returns 1 when ready, 0 when nothing is visible and -1 when a surface is unusable. */
 int
-nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
-                   const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds)
+nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+                   nv4_triangle_target_t *target)
 {
     nv_2d_surface_t color, depth;
     nv_surface_linear(d, 2, color_bytes, &color);
@@ -45,7 +45,6 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
                                target->right * color_bytes;
     if (color_end > (uint64_t) color.limit + 1 || color.base + color_end > memory_size)
         return -1;
-    bounds->color_end = color.base + color_end;
 
     if (depth_bytes) {
         const uint64_t depth_end = depth.offset + (uint64_t) (target->bottom - 1) * target->depth_pitch +
@@ -53,27 +52,8 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
         if (!(nv_pgraph_valid(d) & 8) || target->depth_pitch < target->right * depth_bytes ||
             depth_end > (uint64_t) depth.limit + 1 || depth.base + depth_end > memory_size)
             return -1;
-        bounds->depth_end = depth.base + depth_end;
     }
     return 1;
-}
-
-/* Marks the pages a draw wrote for scanout. */
-void
-nv_target_dirty(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_bounds_t *bounds,
-                int depth_write)
-{
-    const unsigned frame = d->svga.monitor->mon_changeframecount;
-    if (nv_pfb_graph_blocks(d)) {
-        d->svga.fullchange = frame;
-        return;
-    }
-    for (unsigned page = target->color_offset >> 12; page <= ((bounds->color_end - 1) >> 12); page++)
-        d->svga.changedvram[page] = frame;
-    if (depth_write) {
-        for (unsigned page = target->depth_offset >> 12; page <= ((bounds->depth_end - 1) >> 12); page++)
-            d->svga.changedvram[page] = frame;
-    }
 }
 
 /* Points texture `unit` at `offset` in the DMA object `binding` selects. */
@@ -90,7 +70,7 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
 
     const uint64_t available = (uint64_t) dma.limit + 1 - offset;
     if (dma.target || !(dma.flags & 0x2000)) {
-        if (!target->texture_dma_read)
+        if (!target->dma_textures)
             return 0;
         target->texture_offset[unit] = offset;
         target->texture_bytes[unit] = MIN(available, UINT32_MAX);

@@ -13,9 +13,6 @@ typedef struct {
     uint32_t offset, format, filter;
 } nv4_texture_state_t;
 
-typedef int (*nv10_texture_dma_read_fn)(void *device, unsigned instance, uint32_t offset, uint8_t *dest,
-                                        uint32_t size);
-
 /* The Direct3D state of one channel, as classes 54h and 55h hold it, and the vertices it draws. */
 typedef struct {
     nv4_texture_state_t texture[2];
@@ -31,8 +28,7 @@ typedef struct {
     uint32_t color_format, depth_bits;
     uint32_t texture_offset[2], texture_bytes[2];
     uint16_t texture_dma[2];
-    nv10_texture_dma_read_fn texture_dma_read;
-    void *texture_device;
+    int dma_textures; /* DMA objects outside VRAM's linear map may hold its textures */
     int multitexture;
     int left, top, right, bottom;
 } nv4_triangle_target_t;

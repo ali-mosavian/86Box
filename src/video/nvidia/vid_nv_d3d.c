@@ -288,10 +288,9 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
     const unsigned pixel_bytes = format == 2 || format == 3 || format == 5 ? 2 : 4;
     const unsigned depth_bytes = state->control & 0x01004000 ? pixel_bytes : 0;
     nv4_triangle_target_t target;
-    nv_triangle_bounds_t bounds;
     int32_t clip[4];
     nv_ctx_clip_3d(d, clip);
-    const int ready = nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target, &bounds);
+    const int ready = nv_target_surfaces(d, pixel_bytes, depth_bytes, clip, &target);
     if (ready <= 0)
         return ready == 0;
 

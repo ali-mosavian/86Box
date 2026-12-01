@@ -13,7 +13,6 @@
 #include <86box/timer.h>
 #include <86box/video.h>
 #include <86box/vid_svga.h>
-#include "../vid_nv4_render.h"
 #include "vid_nv_3d.h"
 #include "vid_nv_2d.h"
 #include "vid_nv_regs.h"
@@ -307,6 +306,22 @@ typedef struct {
     nv_d3d_draw_t        draw[32];
 } nv_d3d_state_t;
 
+/* vid_nv_celsius.c: the gfx3d state a channel's Celsius state translates to, but for the surfaces and texels a draw
+   reaches, which each draw fills in, and what it was translated for. */
+typedef struct {
+    gfx3d_state_t state;
+    uint32_t      texture_offset[2][GFX3D_MAX_LEVELS]; /* each level's from the texture's first texel */
+    uint64_t      texture_bytes[2];                    /* the bytes a texture reads */
+    float         texture_size[2][2];                  /* what its coordinates are divided by */
+    uint32_t      color_format;                        /* SURFACE_FORMAT color format */
+    uint8_t       depth_bits;
+    uint8_t       units;    /* the textures bound, a bit each */
+    uint8_t       dma;      /* those of them DMA objects hold */
+    uint8_t       texture_ok[2];
+    uint8_t       drawable; /* 0: the state draws nothing gfx3d can */
+    uint8_t       current;  /* no method changed the state since */
+} nv10_celsius_draw_t;
+
 /* vid_nv_celsius.c: the Celsius state of one channel. */
 typedef struct {
     uint16_t vertex_dma, state_dma;
@@ -321,6 +336,7 @@ typedef struct {
     unsigned vertex_count, odd_triangle;
     unsigned inline_words, inline_vertex_words;
     uint32_t inline_data[32];
+    nv10_celsius_draw_t draw;
 } nv10_celsius_t;
 
 /* vid_nv_celsius.c */
@@ -408,17 +424,53 @@ typedef struct {
     unsigned format; /* SURFACE_FORMAT color format; 0: nothing drawn */
 } nv_gfx3d_frame_t;
 
-/* The renderers behind vid_nv_gfx3d.c. */
+/* What the textures of a Celsius draw read, for the batch its PGRAPH time joins. */
 typedef struct {
-    gfx3d_memory_t       vram;     /* VRAM as PGRAPH addresses it, through the tile map of a chip that tiles */
-    gfx3d_renderer_t    *renderer; /* draws the 2D operations, and on a host GPU Celsius too */
-    gfx3d_guard_t       *guard;    /* the CPU's accesses to VRAM the renderer may hold drawing over */
-    uint32_t            *logical;  /* host GPU over tiled VRAM: the PGRAPH address of each VRAM block */
-    int                  host;     /* the renderer runs on a host GPU */
-    nv10_raster_batch_t *batch;    /* Celsius drawing batched for a worker thread */
-    nv10_raster_gpu_t   *gpu;      /* the GPU lane: Celsius through the host GPU renderer, or C++ OpenGL */
-    int                  defer;    /* the GPU lane keeps what it draws until a reader synchronizes */
-    nv_gfx3d_frame_t     target;   /* the last 3D color target */
+    int      dma;   /* a DMA object holds one */
+    int      apart; /* every one bound is Morton-ordered in VRAM, at a range */
+    unsigned count;
+    uint64_t range[2][2];
+} nv_gfx3d_texels_t;
+
+/* The PGRAPH time of batched Celsius drawing: the batch's draws, what they cover, and their buffers, and what the
+   batches completed cover, charged at the next synchronization. */
+typedef struct {
+    int              exists; /* Celsius drew in batches since the device started */
+    unsigned         draws;
+    gfx3d_coverage_t queued, done;
+    const uint32_t  *pages; /* the tile map it draws through */
+    gfx3d_buffer_t   color_buffer, depth_buffer;
+    gfx3d_format_t   color_format;
+    unsigned         depth_bits, depth_shift;
+    int              depth_test, depth_write, stencil;
+    uint8_t          stencil_write_mask;
+    int              clip[4];
+    uint64_t         color[2], depth[2]; /* the VRAM its colour and depth writes reach */
+} nv_gfx3d_run_t;
+
+/* A texture fetched from a DMA object for Celsius draws, in memory of its own. */
+typedef struct {
+    uint8_t       *bytes;
+    uint32_t       size, capacity;
+    uint64_t       id; /* names its bytes for a renderer that keeps copies */
+    gfx3d_memory_t memory;
+} nv_gfx3d_staged_t;
+
+/* The renderer behind vid_nv_gfx3d.c. */
+typedef struct {
+    gfx3d_memory_t    vram;     /* VRAM as PGRAPH addresses it, through the tile map of a chip that tiles */
+    gfx3d_renderer_t *renderer; /* draws everything: 2D, Direct3D and Celsius */
+    gfx3d_guard_t    *guard;    /* the CPU's accesses to VRAM the renderer may hold drawing over */
+    uint32_t         *logical;  /* over tiled VRAM: the PGRAPH address of each VRAM block */
+    int               host;     /* the renderer runs on a host GPU */
+    int               holds;    /* it may hold drawing outside VRAM: on a host GPU, or on several threads */
+    nv_gfx3d_run_t    run;
+    nv_gfx3d_staged_t staged[2], fetch; /* each texture unit's DMA texture, and the bytes fetched last */
+    uint64_t          staged_id;
+    uint8_t         **retired; /* DMA textures that held draws may still sample */
+    unsigned          retired_count, retired_capacity;
+    size_t            retired_bytes;
+    nv_gfx3d_frame_t  target; /* the last 3D color target */
 } nv_gfx3d_t;
 
 #define NV_PGRAPH_BLOCKS 17
@@ -486,10 +538,6 @@ enum {
     NV_BIND_DMA_B,     /* high half of context word 2 */
     NV_BIND_DMA_A_WORD /* all of context word 2, as M2MF binds its input (current behaviour) */
 };
-
-typedef struct {
-    uint32_t color_end, depth_end;
-} nv_triangle_bounds_t;
 
 /* PFB: the VRAM accesses drawing loops make per byte (vid_nv_pfb.c has the rest). */
 static inline uint32_t
@@ -817,10 +865,8 @@ void                    nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t 
 extern const nv_class_t nv_m2mf_class;
 
 /* vid_nv_target.c */
-int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
-                        const int32_t clip[4], nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds);
-void nv_target_dirty(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_bounds_t *bounds,
-                     int depth_write);
+int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
+                        nv4_triangle_target_t *target);
 int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
                        uint32_t offset, nv4_triangle_target_t *target);
 
@@ -831,6 +877,8 @@ extern const nv_class_t nv_d3d5_class;
 extern const nv_class_t nv_d3d6_class;
 
 /* vid_nv_celsius.c */
+int                     nv10_celsius_translate(const nv10_celsius_raster_t *raster, uint32_t color_format,
+                                               unsigned depth_bits, unsigned units, nv10_celsius_draw_t *draw);
 uint32_t                nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
 void                    nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv10_celsius_class;
@@ -866,19 +914,21 @@ void nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_v
 void nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target);
 gfx3d_coverage_t nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t vertices[3],
                                float pixel_center);
-int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,
-                      const nv10_celsius_vertex_t *vertices, unsigned count);
+uint8_t *nv_gfx3d_texture_fetch(nv_t *d, uint32_t size);
+const gfx3d_memory_t *nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id);
+uint64_t nv_gfx3d_celsius(nv_t *d, const gfx3d_state_t *state, const nv_gfx3d_texels_t *texels,
+                          const nv10_celsius_primitive_t *primitive);
 void nv_gfx3d_write_frames(nv_t *d, const char *prefix);
 
-/* Whether anything may hold drawing over VRAM the CPU accesses: a host GPU renderer or the C++ OpenGL lane. */
+/* Whether the renderer may hold drawing over VRAM the CPU accesses. */
 static inline int
 nv_gfx3d_holds_vram(const nv_t *d)
 {
-    return d->gfx3d.host || d->gfx3d.gpu;
+    return d->gfx3d.holds;
 }
 
 /* The CPU is about to read or write `size` bytes of VRAM at `address`, after tiling, as the host does through BAR1:
-   what the renderer and the GPU lane drew there lands first. */
+   what the renderer drew there lands first. */
 static inline void
 nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size)
 {

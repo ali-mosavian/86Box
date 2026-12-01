@@ -99,11 +99,10 @@ nv_ctx_clip_3d(const nv_t *d, int32_t clip[4])
 
 int
 nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, const int32_t clip[4],
-                   nv4_triangle_target_t *target, nv_triangle_bounds_t *bounds)
+                   nv4_triangle_target_t *target)
 {
     (void) d;
     (void) depth_bytes;
-    (void) bounds;
     memset(target, 0, sizeof(*target));
     target->color_pitch = 64 * color_bytes;
     target->depth_offset = 32768;

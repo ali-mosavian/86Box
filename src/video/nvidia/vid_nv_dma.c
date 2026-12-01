@@ -139,6 +139,7 @@ nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsign
             nv_dma_bus_read(d, address, dest + copied, length);
         } else {
             nv_pgraph_settle_over(d, address, length);
+            nv_gfx3d_sync(d, address, length);
             length = nv_pfb_graph_span(d, &address, length);
             memcpy(dest + copied, d->svga.vram + address, length);
         }
