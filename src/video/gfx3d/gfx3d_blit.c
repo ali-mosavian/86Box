@@ -1959,6 +1959,24 @@ draw_fast(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const gfx3d_line_wa
     draw(mem, op, &shape, 1);
 }
 
+/* Copies len bytes of a memory from at on into buf, or with back from buf into the memory, page by page. */
+static void
+copy_bytes(const gfx3d_memory_t *mem, uint64_t at, uint8_t *buf, size_t len, int back)
+{
+    while (len) {
+        const uint32_t n = gfx3d_memory_run(mem, (uint32_t) at, (uint32_t) ((len < UINT32_MAX) ? len : UINT32_MAX));
+        uint8_t       *p = gfx3d_memory_ptr(mem, (uint32_t) at);
+
+        if (back)
+            memcpy(p, buf, n);
+        else
+            memcpy(buf, p, n);
+        at += n;
+        buf += n;
+        len -= n;
+    }
+}
+
 /* Draws a blit's shape with fast, or with the fast paths when fast is NULL, then by the generic path, as
    gfx3d_blit_verify. */
 static int
@@ -1969,34 +1987,34 @@ verify(gfx3d_blit_draw_t fast, const gfx3d_memory_t *mem, const gfx3d_blit_t *op
     blit_t   b;
     size_t   size;
     uint8_t *before;
-    uint8_t *base;
+    uint8_t *after;
 
     if (!draw_setup(mem, op, shape, 1, &b))
         return 1;
-    /* every byte either path may write */
+    /* every byte either path may write, the memory's page by page: before, after the fast draw, after the generic */
     grow_shape(&d, &s, &b, shape, b.dst_mem->size);
-    size = (d.lo < d.hi) ? (size_t) (d.hi - d.lo) : 0;
-    /* the bytes are compared as one run, which a paged memory does not hold */
-    before = (size && !b.dst_mem->pages) ? (uint8_t *) malloc(2 * size) : NULL;
+    size   = (d.lo < d.hi) ? (size_t) (d.hi - d.lo) : 0;
+    before = size ? (uint8_t *) malloc(3 * size) : NULL;
     if (!before) {
         draw(mem, op, shape, 0);
         return 1;
     }
-    base = b.dst_mem->base + d.lo;
-    memcpy(before, base, size);
+    after = before + size;
+    copy_bytes(b.dst_mem, d.lo, before, size, 0);
     if (fast)
         fast(mem, op, shape->walk, shape->pattern);
     else
         draw(mem, op, shape, 1);
-    memcpy(before + size, base, size);
-    memcpy(base, before, size);
+    copy_bytes(b.dst_mem, d.lo, after, size, 0);
+    copy_bytes(b.dst_mem, d.lo, before, size, 1);
     draw(mem, op, shape, 0);
+    copy_bytes(b.dst_mem, d.lo, after + size, size, 0);
     for (size_t i = 0; i < size; i++)
-        if (base[i] != before[size + i]) {
+        if (after[size + i] != after[i]) {
             if (++verify_mismatches <= VERIFY_LOG_LIMIT)
                 pclog("gfx3d: blit %s path stores %02x at byte %08x, the generic path %02x\n",
-                      paths[b.path].name ? paths[b.path].name : "generic", before[size + i], (unsigned int) (d.lo + i),
-                      base[i]);
+                      paths[b.path].name ? paths[b.path].name : "generic", after[i], (unsigned int) (d.lo + i),
+                      after[size + i]);
             free(before);
             return 0;
         }
