@@ -56,6 +56,7 @@
 #include <86box/thread.h>
 #include <86box/timer.h>
 #include <86box/vid_svga.h>
+#include <86box/gfx3d.h>
 
 /* The emulator's render thread option supports counts from 1 to 4. */
 #define RAGE128_MAX_RENDER_THREADS 4
@@ -2199,17 +2200,23 @@ extern void rage128_gfx3d_synchronize(rage128_t *dev);
    order with its draws: the color bytes it changes in video memory are
    marked for the display once they are there, and the engine reads busy
    while the lane holds it. */
-struct gfx3d_blit_t;
-struct gfx3d_buffer_t;
-struct gfx3d_line_walk_t;
-struct gfx3d_line_pattern_t;
-extern void rage128_gfx3d_blit(rage128_t *dev, const struct gfx3d_blit_t *op);
+extern void rage128_gfx3d_blit(rage128_t *dev, const gfx3d_blit_t *op);
+/* ALPHA_BLND_SRC, ALPHA_BLND_DST and ALPHA_COMB_FCN as gfx3d's blend
+   (SDK: Table 6-17, p. 6-49 / PDF 161), for the 3D raster and the
+   scaler alike: a channel wraps without the clamp. */
+extern void rage128_gfx3d_blend(uint32_t bsrc, uint32_t bdst, uint32_t bfcn, gfx3d_blend_t *src, gfx3d_blend_t *dst,
+                                gfx3d_blend_op_t *op, int *wrap);
+/* The texture lighting alpha function ALPHA_LIGHT_FN of the texel alpha
+   At and the input alpha Ai, whose codes 0-7 are COMB_FCN_ALPHA's
+   (CCE 3D supplement, TEX_CNTL_C): 0 and 1 At, 2 Ai, 3 Ai * At, 4 and 5
+   that times 2 and 4, 6 Ai + At, 7 Ai + At less a half. */
+extern gfx3d_combine_t rage128_gfx3d_light_alpha(uint32_t code);
 /* A 2D line drawn so, its pattern's position left past the walk. */
-extern void rage128_gfx3d_blit_line(rage128_t *dev, const struct gfx3d_blit_t *op,
-                                    const struct gfx3d_line_walk_t *walk, struct gfx3d_line_pattern_t *pattern);
+extern void rage128_gfx3d_blit_line(rage128_t *dev, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                                    gfx3d_line_pattern_t *pattern);
 /* A surface pitch bytes a row apart, or tiled in 64-byte by 16-row tiles
    (r128_tile_off), at offset in the memory it lies in. */
-extern struct gfx3d_buffer_t rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled);
+extern gfx3d_buffer_t rage128_gfx3d_buffer(uint32_t offset, uint32_t pitch, int tiled);
 /* The CPU, the scanout, the 2D engine or a bus master reads [offset,
    offset + size) of video memory next, or writes it: what the lane drew
    over it on a host GPU goes into video memory first. Any thread. */
