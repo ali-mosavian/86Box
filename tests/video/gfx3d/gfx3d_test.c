@@ -4373,9 +4373,14 @@ ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
             return (d & 0xff000000) | out;
         case GFX3D_CURSOR_MASKED:
             v = scan_load(row + (uint32_t) i * 2, 2);
-            if (!(v & 0x8000))
-                return d;
-            return (d & 0xff000000) | ((((v >> 10) & 31) * 255 / 31) << 16) | ((((v >> 5) & 31) * 255 / 31) << 8) | ((v & 31) * 255 / 31);
+            for (int sh = 0; sh < 15; sh += 5) {
+                const uint32_t ch = (v >> sh) & 31;
+
+                out |= (c->widen_repeat ? ((ch << 3) | (ch >> 2)) : (ch * 255 / 31)) << (sh / 5 * 8);
+            }
+            if (v & 0x8000)
+                return (d & 0xff000000) | out;
+            return (c->inverts && (v & 0x7fff)) ? (d ^ out) : d;
         default:
             and_bit = (scan_load(row + (uint32_t) i / 8, 1) >> (7 - i % 8)) & 1;
             xor_bit = (scan_load(row + (c->width + (uint32_t) i) / 8, 1) >> (7 - (c->width + (uint32_t) i) % 8)) & 1;
@@ -4403,6 +4408,8 @@ test_compose_cursor(void)
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
         c.kind          = (gfx3d_cursor_kind_t) (n % 3);
+        c.inverts       = scan_next() % 2;
+        c.widen_repeat  = scan_next() % 2;
         c.width         = sizes[scan_next() % 2];
         c.height        = sizes[scan_next() % 2];
         c.x             = scan_range(-70, 150);
@@ -4427,6 +4434,45 @@ test_compose_cursor(void)
             failures++;
         }
     }
+}
+
+/* A masked cursor that inverts and widens by repeating bits, at values a RIVA 128 shows: an opaque blue, a red
+   XORed over 111111h, a clear pixel, and channels of 16, 1 and 30. */
+static void
+test_cursor_inverts_and_repeats(void)
+{
+    static const uint16_t texels[4] = { 0x801f, 0x7c00, 0x0000, 0x8000 | (16 << 10) | (1 << 5) | 30 };
+    static const uint32_t shown[4]  = { 0x110000ff, 0x11ee1111, 0x11111111, 0x118408f7 };
+    gfx3d_memory_t        scan_mem  = { scan, SCAN };
+    gfx3d_cursor_t        c;
+    uint32_t              line[8];
+
+    memset(&c, 0, sizeof(c));
+    memset(scan, 0, 64);
+    for (int i = 0; i < 4; i++) {
+        scan[2 * i]     = (uint8_t) texels[i];
+        scan[2 * i + 1] = (uint8_t) (texels[i] >> 8);
+    }
+    c.kind         = GFX3D_CURSOR_MASKED;
+    c.x            = 2;
+    c.width        = 4;
+    c.height       = 1;
+    c.buffer.pitch = 8;
+    c.inverts      = 1;
+    c.widen_repeat = 1;
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11111111;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    for (int i = 0; i < 4; i++)
+        CHECK(line[2 + i] == shown[i]);
+    CHECK((line[1] == 0x11111111) && (line[6] == 0x11111111));
+    /* without the options the red leaves the screen as it was, and the channels widen as v * 255 / 31 */
+    c.inverts      = 0;
+    c.widen_repeat = 0;
+    for (int x = 0; x < 8; x++)
+        line[x] = 0x11111111;
+    gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+    CHECK((line[3] == 0x11111111) && (line[5] == 0x118308f6));
 }
 
 /* The texel an overlay's axis reads at distance i, as gfx3d.h steps a blit source. */
@@ -4601,6 +4647,7 @@ main(void)
     test_renderer_software();
     test_renderer_fill();
     test_compose_cursor();
+    test_cursor_inverts_and_repeats();
     test_compose_overlay();
     test_point();
     test_color_op_and_texel_offset();

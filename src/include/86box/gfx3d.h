@@ -1013,8 +1013,10 @@ typedef struct gfx3d_cursor_t {
     gfx3d_cursor_kind_t kind;
     int                 x, y;
     unsigned int        width, height;
-    gfx3d_buffer_t      buffer;    /* rows; memory NULL: the memory composed from */
-    uint32_t            colors[2]; /* AND_XOR, XRGB8888 */
+    gfx3d_buffer_t      buffer;       /* rows; memory NULL: the memory composed from */
+    uint32_t            colors[2];    /* AND_XOR, XRGB8888 */
+    int                 inverts;      /* MASKED: a clear alpha bit with a colour not 0 XORs the colour onto d */
+    int                 widen_repeat; /* MASKED: each channel (v << 3) | (v >> 2), its top bits repeated below it */
 } gfx3d_cursor_t;
 
 /* Video controls of a 4:2:2 overlay ahead of its matrix, in 4096ths: Y' = (Y - 16) * contrast / 4096 +
