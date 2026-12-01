@@ -1297,11 +1297,18 @@ fill_clip_rects(const gfx3d_state_t *st, draw_t *d)
     }
 }
 
+/* A register as the shader takes it: one past the last ZERO, as gfx3d_register_combine_pixel takes it. */
+static uint32_t
+rc_register_bits(unsigned int reg)
+{
+    return (reg < GFX3D_RC_REGISTERS) ? reg : GFX3D_RC_ZERO;
+}
+
 /* A register combiner input as SH_RC_INPUT_* lay it out. */
 static uint32_t
 rc_input_bits(const gfx3d_rc_input_t *in)
 {
-    return ((uint32_t) in->reg & 15) | ((uint32_t) (in->alpha != 0) << SH_RC_INPUT_ALPHA)
+    return rc_register_bits(in->reg) | ((uint32_t) (in->alpha != 0) << SH_RC_INPUT_ALPHA)
         | (((uint32_t) in->mapping & 7) << SH_RC_INPUT_MAPPING);
 }
 
@@ -1316,7 +1323,7 @@ rc_inputs_bits(const gfx3d_rc_input_t *a, const gfx3d_rc_input_t *b, const gfx3d
 static uint32_t
 rc_outputs_bits(const gfx3d_rc_half_t *h)
 {
-    return ((uint32_t) h->ab_out & 15) | (((uint32_t) h->cd_out & 15) << SH_RC_OUT_CD) | (((uint32_t) h->sum_out & 15) << SH_RC_OUT_SUM)
+    return rc_register_bits(h->ab_out) | (rc_register_bits(h->cd_out) << SH_RC_OUT_CD) | (rc_register_bits(h->sum_out) << SH_RC_OUT_SUM)
         | ((uint32_t) (h->ab_dot != 0) << SH_RC_AB_DOT) | ((uint32_t) (h->cd_dot != 0) << SH_RC_CD_DOT)
         | ((uint32_t) (h->mux != 0) << SH_RC_MUX) | (((uint32_t) h->scale & 3) << SH_RC_SCALE) | ((uint32_t) (h->bias != 0) << SH_RC_BIAS);
 }

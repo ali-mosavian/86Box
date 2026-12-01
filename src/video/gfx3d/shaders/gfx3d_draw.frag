@@ -495,7 +495,7 @@ rc_map(uint mapping, ivec4 x)
 ivec4
 rc_input(ivec4 reg[SH_RC_REGISTERS], uint bits, bool alpha_half)
 {
-    ivec4 r     = reg[min(bits & 15u, uint(SH_RC_REGISTERS - 1))];
+    ivec4 r     = ((bits & 15u) < uint(SH_RC_REGISTERS)) ? reg[bits & 15u] : ivec4(0);
     bool  alpha = ((bits >> SH_RC_INPUT_ALPHA) & 1u) != 0u;
     ivec4 x     = alpha ? ivec4(r.a) : (alpha_half ? ivec4(r.b) : r);
 

@@ -1293,6 +1293,16 @@ main(int argc, char **argv)
         nv4_combiners(&st);
         check(gpu, "register combiner as NV4's", &st, NULL, 1);
 
+        /* registers past the last read 0 and take no writes, here and in software: 13 in the final colour, 17 written
+           by stage 1 */
+        st.register_combiner.final.a             = rc_in(GFX3D_RC_TEXTURE1, 1, GFX3D_RC_UNSIGNED_IDENTITY);
+        st.register_combiner.final.b             = rc_in(GFX3D_RC_CONSTANT0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+        st.register_combiner.final.c             = rc_in(13, 0, GFX3D_RC_UNSIGNED_INVERT);
+        st.register_combiner.final.e             = rc_in(GFX3D_RC_PRIMARY, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+        st.register_combiner.final.f             = rc_in(GFX3D_RC_TEXTURE0, 0, GFX3D_RC_UNSIGNED_IDENTITY);
+        st.register_combiner.stage[1].rgb.ab_out = 17;
+        check(gpu, "register combiner past its registers", &st, NULL, 1);
+
         /* stage 1 blended into stage 0 by the fraction of the level of detail, the other way at odd levels */
         reset_memory();
         target(&st, format);
