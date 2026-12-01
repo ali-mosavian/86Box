@@ -326,6 +326,53 @@ test_tiled_buffer(void)
     CHECK(count == (2 * 10 * 4));
 }
 
+/* A fill in a memory of 256-byte pages in a shuffled order stores what it stores in flat memory, page by page, pixels
+   of 3 bytes across the pages' edges too, and nothing past the memory's end. */
+/* The seeded steps of test_fill_paged. */
+static uint32_t
+fill_random(uint32_t *seed)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return *seed >> 8;
+}
+
+static void
+test_fill_paged(void)
+{
+    static uint8_t       flat[1 << 14];
+    static uint8_t       paged[1 << 14];
+    static uint32_t      page_at[(1 << 14) >> 8];
+    const gfx3d_memory_t flat_mem  = { flat, sizeof(flat) - 100 };
+    const gfx3d_memory_t paged_mem = { paged, sizeof(paged) - 100, page_at, 8, NULL, NULL };
+    uint32_t             seed      = 77;
+
+    for (uint32_t p = 0; p < ((1 << 14) >> 8); p++)
+        page_at[p] = ((p * 37u) % ((1 << 14) >> 8)) << 8;
+    for (int n = 0; n < 200; n++) {
+        gfx3d_fill_t fill;
+        int          same = 1;
+
+        memset(&fill, 0, sizeof(fill));
+        fill.bytes         = 1 + fill_random(&seed) % 4;
+        fill.buffer.pitch  = 200 + fill_random(&seed) % 300;
+        fill.buffer.offset = fill_random(&seed) % 512;
+        fill.left          = (int) (fill_random(&seed) % 40);
+        fill.top           = (int) (fill_random(&seed) % 20);
+        fill.right         = fill.left + (int) (fill_random(&seed) % 60);
+        fill.bottom        = fill.top + (int) (fill_random(&seed) % 50);
+        fill.value         = fill_random(&seed);
+        for (size_t i = 0; i < sizeof(flat); i++)
+            flat[i] = (uint8_t) (i * 13);
+        for (uint32_t a = 0; a < sizeof(flat); a++)
+            paged[page_at[a >> 8] + (a & 255)] = flat[a];
+        gfx3d_fill_memory(&flat_mem, &fill);
+        gfx3d_fill_memory(&paged_mem, &fill);
+        for (uint32_t a = 0; a < sizeof(flat); a++)
+            same = same && (paged[page_at[a >> 8] + (a & 255)] == flat[a]);
+        CHECK(same);
+    }
+}
+
 /* A fill past the end of the memory writes nothing beyond it. */
 static void
 test_fill_stays_in_memory(void)
@@ -4549,6 +4596,7 @@ main(void)
     test_rgb565_round_trip();
     test_fill();
     test_fill_stays_in_memory();
+    test_fill_paged();
     test_tiled_buffer();
     test_renderer_software();
     test_renderer_fill();
