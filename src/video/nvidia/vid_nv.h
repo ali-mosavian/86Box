@@ -199,15 +199,37 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void      nv10_pgraph_flush_raster(nv_t *d);
-uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
-void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
-int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
-int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
-uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
-void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
-void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
-void      nv_device_update_mappings(nv_t *d);
+int             nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
+int             nv10_ctx_bind(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
+int             nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+void            nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
+int             nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+int             nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
+                                unsigned alignment_mask, uint32_t instance);
+int             nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
+int             nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native);
+int             nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data);
+int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
+int             nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+int             nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int             nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
+                              unsigned method, uint32_t data);
+void            nv10_celsius_vertex_layout(nv10_celsius_t *celsius);
+uint32_t       *nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask);
+int             nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
+nv10_celsius_t *nv10_celsius_current(nv_t *d);
+uint32_t       *nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask);
+uint32_t       *nv10_celsius_pipe_word(nv_t *d);
+void            nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
 void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -304,5 +326,18 @@ int            nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, 
 int            nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t *notifier);
 void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion);
 int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
+
+/* vid_nv_pgraph.c */
+void      nv10_pgraph_flush_raster(nv_t *d);
+uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
+void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
+int       nv_pgraph_indexed_class(unsigned class_id);
+int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
+int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+void      nv_pgraph_finish_work(void *priv);
+uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
+void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
+void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
+void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
 
 #endif
