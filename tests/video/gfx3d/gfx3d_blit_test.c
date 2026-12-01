@@ -1223,7 +1223,8 @@ compare_triangle(const char *name, const gfx3d_blit_t *op)
 /* Random descriptors. */
 
 /* A canvas of the format somewhere in vram: in rows, or in tiles of 64 bytes by 16 rows (tiling 1) or of 128 by 32
-   (tiling 2), the bands a tile wider than the canvas at random. */
+   (tiling 2), the bands a tile wider than the canvas at random; in rows a format of 3 bytes, which a tile row does not
+   hold whole. */
 static void
 place(gfx3d_surface_t *sf, gfx3d_format_t format, int tiling)
 {
@@ -1232,7 +1233,7 @@ place(gfx3d_surface_t *sf, gfx3d_format_t format, int tiling)
 
     memset(sf, 0, sizeof(gfx3d_surface_t));
     sf->format = format;
-    if (tiling) {
+    if (tiling && (bytes != 3)) {
         const unsigned int lw    = (tiling == 1) ? 6 : 7;
         const unsigned int lh    = (tiling == 1) ? 4 : 5;
         const uint32_t     tiles = ((CANVAS_W * bytes + (1u << lw) - 1) >> lw) + (next() % 2);
