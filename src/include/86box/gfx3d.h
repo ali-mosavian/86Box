@@ -974,6 +974,59 @@ extern int gfx3d_deferred(const gfx3d_renderer_t *renderer);
 
 extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 
+/* Scanout composite: a video overlay and a hardware cursor over a line of a display as scanout shows it. The line's
+   pixels are XRGB8888, line[x] the one at screen column x for left <= x < right, left at or below 0 where the line
+   has a border; each layer stores their low three bytes, keeping the top one. The sources are read from memory as it
+   holds them, which their owner synchronizes once a frame (gfx3d_synchronize_begin, or a guard's CPU access). */
+
+typedef enum gfx3d_cursor_kind_t {
+    GFX3D_CURSOR_PREMULTIPLIED, /* ARGB8888: each channel c + d * (255 - a) / 255, rounding down, held to 255 */
+    GFX3D_CURSOR_MASKED,        /* A1R5G5B5: a set alpha bit stores the colour, each channel v * 255 / 31 rounded down */
+    GFX3D_CURSOR_AND_XOR        /* AND and XOR bits: AND 0 stores colors[XOR], AND 1 keeps d (XOR 0) or inverts it */
+} gfx3d_cursor_kind_t;
+
+/* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR rows of
+   width AND bits then width XOR bits, each byte's bit 7 first. Pixel (i, j) covers screen pixel (x + i, y + j). */
+typedef struct gfx3d_cursor_t {
+    gfx3d_cursor_kind_t kind;
+    int                 x, y;
+    unsigned int        width, height;
+    gfx3d_buffer_t      buffer;    /* rows; memory NULL: the memory composed from */
+    uint32_t            colors[2]; /* AND_XOR, XRGB8888 */
+} gfx3d_cursor_t;
+
+/* Video controls of a 4:2:2 overlay ahead of its matrix, in 4096ths: Y' = (Y - 16) * contrast / 4096 +
+   brightness, U' = ((U - 128) * cosine - (V - 128) * sine) / 4096, V' = ((V - 128) * cosine + (U - 128) * sine) /
+   4096, each quotient rounding towards 0; the matrix takes Y', U' and V' about 0 as they are, all zero giving 0. */
+typedef struct gfx3d_video_controls_t {
+    int     enable;
+    int32_t contrast;
+    int32_t brightness;
+    int32_t cosine; /* the saturation times the hue's cosine */
+    int32_t sine;
+} gfx3d_video_controls_t;
+
+/* An overlay window of width x height pixels at screen pixel (x, y). Its pixel (i, j) shows the source's texel
+   (src_x + x step at i, src_y + y step at j), steps as a blit source's, through the controls and matrix (Y, U and V
+   of a 4:2:2 source as a blit converts them, the pair texels u & ~1 and u | 1), where the key matches the line's
+   pixel (OFF: everywhere) and the pair lies wholly inside the source's memory. */
+typedef struct gfx3d_overlay_t {
+    int                    x, y;
+    unsigned int           width, height;
+    gfx3d_surface_t        source; /* YUYV or UYVY */
+    int                    src_x, src_y;
+    gfx3d_step_t           step_x, step_y;
+    gfx3d_video_controls_t controls;
+    gfx3d_yuv_matrix_t     yuv;
+    gfx3d_color_key_t      key; /* compares the line's XRGB8888 pixel */
+} gfx3d_overlay_t;
+
+/* Composes a cursor, or an overlay, onto screen row y of a display, from mem. */
+extern void gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, int y, uint32_t *line,
+                                 int left, int right);
+extern void gfx3d_compose_overlay(const gfx3d_memory_t *mem, const gfx3d_overlay_t *overlay, int y, uint32_t *line,
+                                  int left, int right);
+
 /* A guard of the CPU's access to memory a renderer may hold drawing of outside it, for a chip's draws and its
    CPU-side memory handlers to share. */
 typedef struct gfx3d_guard_t gfx3d_guard_t;
