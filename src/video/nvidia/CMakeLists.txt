@@ -22,6 +22,7 @@ add_library(nvidia OBJECT
     vid_nv_pramdac.c
     vid_nv_cursor.c
     vid_nv_pvideo.c
+    vid_nv_pfifo.c
     vid_nv_ramht.c
     vid_nv_dma.c
     vid_nv_trace.c

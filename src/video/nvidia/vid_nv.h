@@ -199,16 +199,14 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
+void      nv10_pgraph_flush_raster(nv_t *d);
 uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
 void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
-void      nv_pfifo_reset(nv_fifo_t *fifo);
-void      nv_pfifo_service(nv_t *d);
-uint32_t  nv_pfifo_read(nv_t *d, uint32_t addr);
-void      nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t  nv_pfifo_user_read(const nv_t *d, uint32_t addr);
-void      nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
+int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
+int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
 uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
 void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
+void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
 void      nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
@@ -278,6 +276,15 @@ void     nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv10_pvideo_reset(nv_t *d);
 void     nv10_pvideo_latch(nv_t *d);
 void     nv10_pvideo_draw(svga_t *svga, int displine);
+
+/* vid_nv_pfifo.c */
+void     nv_pfifo_reset(nv_fifo_t *fifo);
+void     nv_pfifo_service(nv_t *d);
+void     nv_pfifo_dma_start(void *priv);
+uint32_t nv_pfifo_read(nv_t *d, uint32_t addr);
+void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
+void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
