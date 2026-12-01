@@ -306,7 +306,7 @@ test_tiled_buffer(void)
 {
     static uint8_t       tiled[3 * 8192];
     const gfx3d_memory_t tmem  = { tiled, sizeof(tiled) };
-    const gfx3d_buffer_t b     = { .offset = 16, .pitch = 8192, .tiled = 1, .log2_tile_width = 7, .log2_tile_height = 5 };
+    const gfx3d_buffer_t b     = { .offset = 16, .pitch = 8192, .layout = GFX3D_LAYOUT_TILES, .log2_tile_width = 7, .log2_tile_height = 5 };
     const gfx3d_fill_t   fill  = { .buffer = b, .bytes = 2, .left = 60, .top = 30, .right = 70, .bottom = 34, .value = 0x5a5a };
     int                  count = 0;
 
@@ -1413,7 +1413,7 @@ test_batch_draws_past_the_row_at_once(void)
     CHECK(gfx3d_batch_pending(batch) == 1);
 
     /* tiled rows: a tile row of 8 lines, 8 pixels to a tile */
-    st.color_buffer.tiled            = 1;
+    st.color_buffer.layout           = GFX3D_LAYOUT_TILES;
     st.color_buffer.log2_tile_width  = 4;
     st.color_buffer.log2_tile_height = 3;
     st.color_buffer.pitch            = PITCH * 8;
@@ -1757,7 +1757,7 @@ random_tiles(uint32_t *seed, gfx3d_buffer_t *b)
 {
     if (next_random(seed) % 4)
         return;
-    b->tiled            = 1;
+    b->layout           = GFX3D_LAYOUT_TILES;
     b->log2_tile_width  = 4 + next_random(seed) % 4;
     b->log2_tile_height = next_random(seed) % 4;
     b->pitch <<= b->log2_tile_height;

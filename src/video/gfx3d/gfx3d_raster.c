@@ -505,8 +505,8 @@ gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int 
                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
     const int flat = !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages
-        && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages && (st->color_buffer.layout == GFX3D_LAYOUT_ROWS)
-        && (st->depth_buffer.layout == GFX3D_LAYOUT_ROWS) && !st->register_combine;
+        && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages && !gfx3d_layout_morton(st->color_buffer.layout)
+        && !gfx3d_layout_morton(st->depth_buffer.layout) && !st->register_combine;
 
     if (flat)
         shade_flat(mem, st, y, x0, x1, start, dx, dy);
@@ -776,7 +776,7 @@ shade_run(const draw_t *d, int y, int x0, int x1, int x_start, const gfx3d_attr_
 static int
 paged_compiled(const gfx3d_state_t *st)
 {
-    if (st->color_buffer.tiled || ((st->depth_test || st->depth_write) && st->depth_buffer.tiled))
+    if ((st->color_buffer.layout == GFX3D_LAYOUT_TILES) || ((st->depth_test || st->depth_write) && (st->depth_buffer.layout == GFX3D_LAYOUT_TILES)))
         return 0;
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
         if (!st->texture[i].memory)

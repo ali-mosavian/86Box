@@ -119,7 +119,7 @@ emit_row_range(a64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
                size_t *fallback)
 {
     a64_mov(a, 0, 8, 2); /* y, zero-extended */
-    if (b->tiled) {
+    if (b->layout == GFX3D_LAYOUT_TILES) {
         a64_mov_imm(a, 9, 0);
         if (b->log2_tile_height) { /* a ubfx takes a bit or more */
             a64_ubfx(a, 0, 9, 2, 0, b->log2_tile_height);
@@ -129,12 +129,12 @@ emit_row_range(a64_t *a, const gfx3d_buffer_t *b, unsigned int bytes, int dst, i
     }
     a64_mov_imm(a, 7, b->pitch);
     a64_mul(a, 1, 8, 8, 7);
-    if (b->tiled)
+    if (b->layout == GFX3D_LAYOUT_TILES)
         a64_add(a, 1, 8, 8, 9);
     a64_mov_imm(a, 7, b->offset);
     a64_add(a, 1, 8, 8, 7); /* the row's address, 64 bits */
     a64_mov_imm(a, 7, bytes);
-    if (b->tiled) {
+    if (b->layout == GFX3D_LAYOUT_TILES) {
         a64_str(a, 64, 8, FRAME_AT(row));
         a64_sub_imm(a, 0, 6, R_END, 1);
         a64_mul(a, 1, 6, 6, 7);
@@ -476,9 +476,9 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
         a64_patch(a, to_scalar[i], loop);
     a64_cmp(a, 0, R_X, R_END);
     done = a64_bcc(a, A64_GE);
-    if (st->color_buffer.tiled)
+    if (st->color_buffer.layout == GFX3D_LAYOUT_TILES)
         emit_tiled_address(a, &st->color_buffer, layout.bytes, R_COLOR, ROWS);
-    if (depth && st->depth_buffer.tiled)
+    if (depth && (st->depth_buffer.layout == GFX3D_LAYOUT_TILES))
         emit_tiled_address(a, &st->depth_buffer, zbytes, R_DEPTH, ROWS + 8);
 
     if (depth) {
@@ -599,9 +599,9 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
     /* the next pixel, as attr_step(&p, dx, 1.0f) does */
     for (size_t i = 0; i < nskip; i++)
         a64_patch(a, skips[i], a->pos);
-    if (!st->color_buffer.tiled)
+    if (st->color_buffer.layout != GFX3D_LAYOUT_TILES)
         a64_add_imm(a, 1, R_COLOR, R_COLOR, layout.bytes);
-    if (depth && !st->depth_buffer.tiled)
+    if (depth && (st->depth_buffer.layout != GFX3D_LAYOUT_TILES))
         a64_add_imm(a, 1, R_DEPTH, R_DEPTH, zbytes);
     a64_vop(a, A64_V_FADD, V_P0, V_P0, V_STEP0);
     if (st->gouraud)

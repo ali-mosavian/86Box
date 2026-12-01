@@ -201,7 +201,7 @@ ref_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
     const uint32_t tw = 1u << b->log2_tile_width;
     const uint32_t th = 1u << b->log2_tile_height;
 
-    if (!b->tiled)
+    if (b->layout != GFX3D_LAYOUT_TILES)
         return b->offset + (uint32_t) y * b->pitch + xb;
     return b->offset + ((uint32_t) y / th) * b->pitch + (xb / tw) * tw * th + ((uint32_t) y % th) * tw + xb % tw;
 }
@@ -671,7 +671,7 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
         case GFX3D_BLIT_SRC_MONO:
             u = ref_texel(&src->x, r->src_x, i);
             v = ref_texel(&src->y, r->src_y, j);
-            if (buf->tiled) {
+            if (buf->layout == GFX3D_LAYOUT_TILES) {
                 a   = ref_address(buf, (int) floor_div(u, 8), v, 1);
                 bit = u - floor_div(u, 8) * 8;
             } else {
@@ -894,7 +894,7 @@ place(gfx3d_surface_t *sf, gfx3d_format_t format, int tiling)
         const unsigned int lh    = (tiling == 1) ? 4 : 5;
         const uint32_t     tiles = ((CANVAS_W * bytes + (1u << lw) - 1) >> lw) + (next() % 2);
 
-        sf->buffer.tiled            = 1;
+        sf->buffer.layout           = GFX3D_LAYOUT_TILES;
         sf->buffer.log2_tile_width  = lw;
         sf->buffer.log2_tile_height = lh;
         sf->buffer.pitch            = tiles << (lw + lh);

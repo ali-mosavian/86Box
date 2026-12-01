@@ -105,7 +105,7 @@ target(gfx3d_state_t *st, gfx3d_format_t format)
 static void
 tile(gfx3d_buffer_t *b, unsigned int bytes)
 {
-    b->tiled            = 1;
+    b->layout           = GFX3D_LAYOUT_TILES;
     b->log2_tile_width  = 7;
     b->log2_tile_height = 5;
     b->pitch            = ((WIDTH * bytes + 127) / 128) * 128 * 32;

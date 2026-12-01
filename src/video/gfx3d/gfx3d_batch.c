@@ -153,7 +153,7 @@ rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
 
     if (y0 > y1)
         return r;
-    if (b->layout != GFX3D_LAYOUT_ROWS) { /* rows interleave: all of it */
+    if (gfx3d_layout_morton(b->layout)) { /* rows interleave: all of it */
         r.lo = b->offset;
         r.hi = b->offset + gfx3d_morton_bytes(b, bytes);
         return r;
@@ -173,9 +173,9 @@ rows_range(const gfx3d_buffer_t *b, unsigned int bytes, int y0, int y1)
 static int
 passes_row(const gfx3d_buffer_t *b, int x0, int x1, int y0, int y1, unsigned int bytes)
 {
-    const uint32_t row = b->tiled ? (b->pitch >> b->log2_tile_height) : b->pitch;
+    const uint32_t row = (b->layout == GFX3D_LAYOUT_TILES) ? (b->pitch >> b->log2_tile_height) : b->pitch;
 
-    if (b->layout != GFX3D_LAYOUT_ROWS)
+    if (gfx3d_layout_morton(b->layout))
         return (x0 < 0) || (y0 < 0) || ((uint32_t) x1 >> b->log2_width) || ((uint32_t) y1 >> b->log2_height);
     return (x0 < 0) || (((uint64_t) (uint32_t) x1 + 1) * bytes > row);
 }

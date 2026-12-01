@@ -346,14 +346,23 @@ typedef struct gfx3d_memory_t {
     void           *written_priv;
 } gfx3d_memory_t;
 
-/* How the pixels of a texture level or a buffer follow one another in memory. In Morton order the bits of x and y
-   interleave from x's lowest; compact, only the bits both axes have, the longer axis's others above them, so a
-   level that is not square lies without gaps. */
+/* How the pixels of a buffer or a texture level follow one another in memory: in rows; in tiles side by side along
+   bands of rows (a buffer's; a texture's levels take theirs from tiled_levels); or in a Morton order, the bits of x
+   and y interleaved from x's lowest, or compact, only the bits both axes have, the longer axis's others above them,
+   so a level that is not square lies without gaps. */
 typedef enum gfx3d_layout_t {
     GFX3D_LAYOUT_ROWS,
+    GFX3D_LAYOUT_TILES,
     GFX3D_LAYOUT_MORTON,
     GFX3D_LAYOUT_COMPACT_MORTON
 } gfx3d_layout_t;
+
+/* Whether a layout is a Morton order. */
+static inline int
+gfx3d_layout_morton(gfx3d_layout_t layout)
+{
+    return layout >= GFX3D_LAYOUT_MORTON;
+}
 
 /* The 16 low bits of v at the even bits. */
 static inline uint32_t
@@ -386,17 +395,16 @@ gfx3d_morton_index(gfx3d_layout_t layout, uint32_t x, uint32_t y, unsigned int l
 
 #define GFX3D_MAX_LEVELS 12
 
-/* Where a buffer keeps its pixels: rows pitch bytes apart, or when tiled, tiles of 2^log2_tile_width bytes by
-   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, or in a Morton order of
-   2^log2_width x 2^log2_height pixels. A tile row holds whole pixels. */
+/* Where a buffer keeps its pixels, as its layout says: rows pitch bytes apart; tiles of 2^log2_tile_width bytes by
+   2^log2_tile_height rows side by side along bands of rows, the bands pitch bytes apart, a tile row holding whole
+   pixels; or a Morton order of 2^log2_width x 2^log2_height pixels. */
 typedef struct gfx3d_buffer_t {
     uint32_t       offset; /* bytes of pixel (0, 0) */
     uint32_t       pitch;  /* bytes */
-    int            tiled;
-    unsigned int   log2_tile_width;
+    gfx3d_layout_t layout;
+    unsigned int   log2_tile_width; /* tiles */
     unsigned int   log2_tile_height;
-    gfx3d_layout_t layout; /* not tiled */
-    unsigned int   log2_width;
+    unsigned int   log2_width; /* Morton */
     unsigned int   log2_height;
     /* the memory the buffer lies in; NULL: the memory drawn to. A draw to a buffer in other memory is drawn at once,
        on the caller's thread, by the interpreter. */
@@ -410,7 +418,7 @@ gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
     const uint32_t in_row = (uint32_t) x * bytes;
     const uint32_t row    = (uint32_t) y & ((1u << b->log2_tile_height) - 1);
 
-    if (!b->tiled)
+    if (b->layout != GFX3D_LAYOUT_TILES)
         return b->offset + (uint32_t) y * b->pitch + in_row;
     return b->offset + ((uint32_t) y >> b->log2_tile_height) * b->pitch + (row << b->log2_tile_width)
         + ((in_row >> b->log2_tile_width) << (b->log2_tile_width + b->log2_tile_height)) + (in_row & ((1u << b->log2_tile_width) - 1));
@@ -420,7 +428,7 @@ gfx3d_address_rows(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 static inline uint32_t
 gfx3d_address(const gfx3d_buffer_t *b, int x, int y, unsigned int bytes)
 {
-    if (b->layout != GFX3D_LAYOUT_ROWS)
+    if (gfx3d_layout_morton(b->layout))
         return b->offset + gfx3d_morton_index(b->layout, (uint32_t) x, (uint32_t) y, b->log2_width, b->log2_height) * bytes;
     return gfx3d_address_rows(b, x, y, bytes);
 }
@@ -432,9 +440,9 @@ gfx3d_run(const gfx3d_buffer_t *b, int x, int x_end, unsigned int bytes)
     const uint32_t in_row = (uint32_t) x * bytes;
     int            n;
 
-    if (b->layout != GFX3D_LAYOUT_ROWS) /* an even pixel and the next */
+    if (gfx3d_layout_morton(b->layout)) /* an even pixel and the next */
         return ((x & 1) || ((x_end - x) < 2)) ? 1 : 2;
-    if (!b->tiled)
+    if (b->layout != GFX3D_LAYOUT_TILES)
         return x_end - x;
     n = (int) ((((in_row >> b->log2_tile_width) + 1) << b->log2_tile_width) - in_row) / (int) bytes;
     return (n < (x_end - x)) ? n : (x_end - x);
