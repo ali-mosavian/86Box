@@ -28,8 +28,6 @@
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 #define NV15_ROM "roms/video/nvidia/nv15/asus-v7700-tvr.rom"
 
-static int nv4_blit_color_key(const nv_graph_t *graph, uint16_t *key);
-
 static const nv_board_t nv4_boards[] = {
     [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
     [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
@@ -136,23 +134,6 @@ nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     }
 }
 
-uint32_t
-nv_pixel_rgb565_to_rgb888(uint16_t color)
-{
-    const unsigned red = color >> 11;
-    const unsigned green = (color >> 5) & 63;
-    const unsigned blue = color & 31;
-    return ((red << 3) | (red >> 2)) << 16 |
-           ((green << 2) | (green >> 4)) << 8 |
-           (blue << 3) | (blue >> 2);
-}
-
-static uint16_t
-nv4_rgb888_to_rgb565(uint32_t color)
-{
-    return ((color >> 8) & 0xf800) | ((color >> 5) & 0x07e0) | ((color >> 3) & 0x001f);
-}
-
 int
 nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance)
 {
@@ -173,21 +154,6 @@ nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t i
         *context |= 0x02000000u;
     nv_pgraph_write_object(d, subchannel, 0);
     return 1;
-}
-
-static uint32_t
-nv4_graph_pattern_pixel(const nv_graph_t *graph, unsigned x, unsigned y, unsigned bytes)
-{
-    unsigned bit = ((y & 7) << 3) | (x & 7);
-    if ((graph->pattern_config & 3) == 1)
-        bit = x & 63;
-    else if ((graph->pattern_config & 3) == 2)
-        bit = y & 63;
-    if (graph->pattern_config & 0x10) {
-        const uint32_t color = graph->color_pattern[bit];
-        return bytes == 2 ? nv4_rgb888_to_rgb565(color) : color;
-    }
-    return graph->pattern_color[(graph->pattern_bitmap[bit >> 5] >> (bit & 31)) & 1];
 }
 
 static void
@@ -241,7 +207,7 @@ nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int r
                            (destination_format == 0xc && d->board->chipset >= 0x10)) && source_format == 0xe;
     const int xrgb_to_565 = destination_format == 5 && source_format == 0xe &&
                             (class_id == 0x4a || (class_id == 0x5c && d->board->chipset >= 0x10));
-    const uint32_t source = xrgb_to_565 ? nv4_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
+    const uint32_t source = xrgb_to_565 ? nv_pixel_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
         (destination_format != 5 && !raw_y8 && !raw_y16 && !raw_y32 && !xrgb_fill) || !pitch ||
@@ -310,7 +276,7 @@ nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int r
             }
             uint32_t value = truth[0] ^ ((truth[0] ^ truth[1]) & old);
             if (use_pattern) {
-                const uint32_t pattern = nv4_graph_pattern_pixel(graph, col, row, bytes_per_pixel);
+                const uint32_t pattern = nv_pixel_pattern(graph, col, row, bytes_per_pixel);
                 const uint32_t high = truth[2] ^ ((truth[2] ^ truth[3]) & old);
                 value ^= (value ^ high) & pattern;
             }
@@ -474,69 +440,6 @@ nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_
     return nv4_graph_solid_rectangle(d, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
 }
 
-static uint32_t
-nv4_rop2(unsigned rop, uint32_t source, uint32_t destination)
-{
-    return ((rop & 1) ? ~source & ~destination : 0) |
-           ((rop & 2) ? ~source &  destination : 0) |
-           ((rop & 4) ?  source & ~destination : 0) |
-           ((rop & 8) ?  source &  destination : 0);
-}
-
-static int
-nv4_graph_linear_pixel_address(const nv_t *d, int x, int y, unsigned bytes, uint32_t *address)
-{
-    const nv_graph_t *graph = &d->graph;
-    const unsigned pitch = graph->surface_pitch[0];
-    if (x < 0 || y < 0 || x >= (int) (pitch / bytes))
-        return 0;
-    const uint64_t offset = graph->surface_offset[0] + (uint64_t) y * pitch + x * bytes;
-    const uint64_t base = graph->surface_base[0] + offset;
-    if (offset + bytes - 1 > graph->surface_limit[0] || base + bytes - 1 > d->svga.vram_mask)
-        return 0;
-    *address = base;
-    return 1;
-}
-
-static uint32_t
-nv4_graph_read_pixel(nv_t *d, uint32_t address, unsigned bytes)
-{
-    uint32_t value = 0;
-    for (unsigned lane = 0; lane < bytes; lane++)
-        value |= (uint32_t) nv_pfb_graph_readb(d, address + lane) << (lane * 8);
-    return value;
-}
-
-static void
-nv4_graph_write_pixel(nv_t *d, uint32_t address, unsigned bytes, uint32_t value)
-{
-    for (unsigned lane = 0; lane < bytes; lane++)
-        nv_pfb_graph_writeb(d, address + lane, value >> (lane * 8));
-}
-
-static uint32_t
-nv4_graph_pixel_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, uint32_t destination, unsigned rop)
-{
-    uint32_t value = nv4_rop2(rop, source, destination);
-    if ((rop >> 4) != (rop & 0xf)) {
-        const uint32_t pattern = nv4_graph_pattern_pixel(&d->graph, x, y, bytes);
-        value ^= (value ^ nv4_rop2(rop >> 4, source, destination)) & pattern;
-    }
-    return value;
-}
-
-static void
-nv4_graph_write_rop_pixel(nv_t *d, int x, int y, unsigned bytes, uint32_t source, unsigned rop)
-{
-    uint32_t address;
-    if (!nv4_graph_linear_pixel_address(d, x, y, bytes, &address))
-        return;
-    uint32_t value = source;
-    if (rop != 0xcc)
-        value = nv4_graph_pixel_rop(d, x, y, bytes, source, nv4_graph_read_pixel(d, address, bytes), rop);
-    nv4_graph_write_pixel(d, address, bytes, value);
-}
-
 static int
 nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
@@ -582,8 +485,8 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
         const int y = (int16_t) (graph->mono_position >> 16) + (int) row;
         if (x >= left && x < right && y >= top && y < bottom) {
             const uint32_t color = foreground ? graph->mono_color : graph->mono_background;
-            nv4_graph_write_rop_pixel(d, x, y, y8 ? 1 : rgb32 ? 4 : 2,
-                                      convert ? nv4_rgb888_to_rgb565(color) : color, rop);
+            nv_pixel_write_rop(d, x, y, y8 ? 1 : rgb32 ? 4 : 2,
+                               convert ? nv_pixel_rgb888_to_rgb565(color) : color, rop);
         }
     }
     return 1;
@@ -666,56 +569,6 @@ nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     return 0;
 }
 
-static uint32_t
-nv10_graph_premultiplied_pixel(uint32_t source, uint32_t factor, uint32_t destination, int blend)
-{
-    const unsigned alpha = ((source >> 24) * (factor >> 24) + 127) / 255;
-    uint32_t result = 0;
-    for (unsigned lane = 0; lane < 32; lane += 8) {
-        unsigned value = (((source >> lane) & 255) * ((factor >> lane) & 255) + 127) / 255;
-        if (blend)
-            value += (((destination >> lane) & 255) * (255 - alpha) + 127) / 255;
-        result |= (uint32_t) MIN(value, 255u) << lane;
-    }
-    return result;
-}
-
-static void
-nv4_graph_write_image_pixel(nv_t *d, uint32_t context_a, int x, int y, uint32_t color, unsigned rop)
-{
-    nv_graph_t *graph = &d->graph;
-    if ((context_a & 0x2000) &&
-        (x < (int16_t) graph->clip_min[0] || y < (int16_t) graph->clip_min[1] ||
-         (int32_t) (graph->clip_max[0] << 14) >> 14 <= x ||
-         (int32_t) (graph->clip_max[1] << 14) >> 14 <= y))
-        return;
-    const unsigned operation = (context_a >> 15) & 7;
-    const unsigned format = graph->surface_format & 0xf;
-    const unsigned bytes = format == 1 ? 1 : format == 5 ? 2 : 4;
-    uint32_t address;
-    if (!nv4_graph_linear_pixel_address(d, x, y, bytes, &address))
-        return;
-    const uint32_t rgb = bytes == 2 ? nv4_rgb888_to_rgb565(color) : color;
-    if (context_a & 0x1000) {
-        uint16_t key;
-        if (bytes == 2 ? nv4_blit_color_key(graph, &key) && rgb == key :
-                         (graph->chroma >> 24) && !((color ^ graph->chroma) & (bytes == 1 ? 0xff : 0xffffff)))
-            return;
-    }
-    uint32_t result = rgb;
-    if (operation >= 4) {
-        const unsigned blend = operation == 5;
-        const uint32_t dest = blend ? nv4_graph_read_pixel(d, address, bytes) : 0;
-        const uint32_t old = bytes == 2 ? nv_pixel_rgb565_to_rgb888(dest) | 0xff000000u : dest;
-        result = nv10_graph_premultiplied_pixel(color, graph->beta4, old, blend);
-        if (bytes == 2)
-            result = nv4_rgb888_to_rgb565(result);
-    } else if (rop != 0xcc) {
-        result = nv4_graph_pixel_rop(d, x, y, bytes, rgb, nv4_graph_read_pixel(d, address, bytes), rop);
-    }
-    nv4_graph_write_pixel(d, address, bytes, result);
-}
-
 static void
 nv4_graph_upload_pixel(nv_t *d, uint32_t context_a, uint32_t color, unsigned rop)
 {
@@ -735,7 +588,7 @@ nv4_graph_upload_pixel(nv_t *d, uint32_t context_a, uint32_t color, unsigned rop
     const int x = (int16_t) graph->image_position + (int) column;
     const int y = (int16_t) (graph->image_position >> 16) + (int) row;
     if (column < (graph->image_out_size & 0xffff) && row < (graph->image_out_size >> 16))
-        nv4_graph_write_image_pixel(d, context_a, x, y, color, rop);
+        nv_pixel_write_image(d, context_a, x, y, color, rop);
 }
 
 static int
@@ -906,7 +759,7 @@ nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint3
                                format == 0xe ? data | 0xff000000u : data;
         for (int py = top; py < bottom; py++)
             for (int px = left; px < right; px++)
-                nv4_graph_write_image_pixel(d, context_a, px, py, color, rop);
+                nv_pixel_write_image(d, context_a, px, py, color, rop);
         if (++image->column == width) {
             image->column = 0;
             image->row++;
@@ -914,24 +767,6 @@ nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint3
         }
     }
     return 1;
-}
-
-static int
-nv4_blit_color_key(const nv_graph_t *graph, uint16_t *key)
-{
-    const uint32_t color = graph->chroma;
-    switch ((graph->context_format >> 24) & 0x3f) {
-        case 0x8:
-            // Expand the five-bit green channel when converting A1RGB555 to RGB565.
-            *key = ((color & 0x7fe0) << 1) | ((color >> 4) & 0x20) | (color & 0x1f);
-            return !!(color & 0x8000);
-        case 0xb:
-            *key = color;
-            return !!(color >> 24);
-        default:
-            *key = nv4_rgb888_to_rgb565(color);
-            return !!(color >> 24);
-    }
 }
 
 int
@@ -953,7 +788,7 @@ nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
                                      nv10 && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
     uint16_t key565 = 0;
     const int keyed = (context_a & 0x1000) && (bytes_per_pixel == 2 ?
-                      nv4_blit_color_key(graph, &key565) : !!(graph->chroma >> 24));
+                      nv_pixel_color_key(graph, &key565) : !!(graph->chroma >> 24));
     if (!(context_a & nv_surface_2d_bound_mask(d)) || (context_a & 0x4000) ||
         (operation != 0 && operation != 1 && operation != 3) ||
         (!nv10 && (rop >> 4) != (rop & 0xf)) ||
@@ -1049,14 +884,14 @@ nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
                 const uint32_t shift = backwards ? bytes - bytes_per_pixel - x : x;
                 const uint32_t src = in + shift;
                 const uint32_t dst = out + shift;
-                const uint32_t a = nv4_graph_read_pixel(d, src, bytes_per_pixel);
+                const uint32_t a = nv_pixel_read(d, src, bytes_per_pixel);
                 if (keyed && (bytes_per_pixel == 2 ? a == key565 :
                              !((a ^ graph->chroma) & (bytes_per_pixel == 1 ? 0xff : 0xffffff))))
                     continue;
-                const uint32_t b = nv4_graph_read_pixel(d, dst, bytes_per_pixel);
-                const uint32_t color = nv4_graph_pixel_rop(d, coords[0][0] + shift / bytes_per_pixel,
-                                                           coords[0][1] + row, bytes_per_pixel, a, b, rop);
-                nv4_graph_write_pixel(d, dst, bytes_per_pixel, color);
+                const uint32_t b = nv_pixel_read(d, dst, bytes_per_pixel);
+                const uint32_t color = nv_pixel_rop(d, coords[0][0] + shift / bytes_per_pixel,
+                                                    coords[0][1] + row, bytes_per_pixel, a, b, rop);
+                nv_pixel_write(d, dst, bytes_per_pixel, color);
             }
         }
         for (uint32_t page = out >> 12; page <= ((out + bytes - 1) >> 12); page++)
@@ -1296,7 +1131,7 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
                 const uint32_t address = base + offset + gfx3d_morton_index(x, y, log_width, log_height) * bytes;
                 for (unsigned lane = 0; lane < bytes; lane++)
                     color |= (uint32_t) pixel[lane] << (lane * 8);
-                nv4_graph_write_pixel(d, address, bytes, color);
+                nv_pixel_write(d, address, bytes, color);
             } else {
                 color = nv4_scaled_pixel(pixel, source_format);
                 if (filter) {
@@ -1310,7 +1145,7 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
                                                      nv4_scaled_pixel(next + (nx - src_x) * bytes, source_format), fx);
                     color = nv4_scaled_lerp(a, b, fy);
                 }
-                nv4_graph_write_image_pixel(d, context_a, x, y, color, operation == 1 ? graph->rop : 0xcc);
+                nv_pixel_write_image(d, context_a, x, y, color, operation == 1 ? graph->rop : 0xcc);
             }
         }
     }

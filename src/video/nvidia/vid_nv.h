@@ -200,7 +200,6 @@ typedef struct {
 
 /* vid_nv_device.c */
 int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-uint32_t        nv_pixel_rgb565_to_rgb888(uint16_t color);
 int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
 int             nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
@@ -345,5 +344,16 @@ int      nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
 int      nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
 int      nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native);
 int      nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data);
+
+/* vid_nv_pixel.c */
+uint32_t nv_pixel_rgb565_to_rgb888(uint16_t color);
+uint16_t nv_pixel_rgb888_to_rgb565(uint32_t color);
+uint32_t nv_pixel_pattern(const nv_graph_t *graph, unsigned x, unsigned y, unsigned bytes);
+uint32_t nv_pixel_read(nv_t *d, uint32_t address, unsigned bytes);
+void     nv_pixel_write(nv_t *d, uint32_t address, unsigned bytes, uint32_t value);
+uint32_t nv_pixel_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, uint32_t destination, unsigned rop);
+void     nv_pixel_write_rop(nv_t *d, int x, int y, unsigned bytes, uint32_t source, unsigned rop);
+void     nv_pixel_write_image(nv_t *d, uint32_t context_a, int x, int y, uint32_t color, unsigned rop);
+int      nv_pixel_color_key(const nv_graph_t *graph, uint16_t *key);
 
 #endif
