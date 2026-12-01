@@ -9,7 +9,7 @@
 uint32_t
 nv_surface_2d_bound_mask(const nv_t *d)
 {
-    return d->chip->chipset >= 0x10 ? 0x02000000 : 0x01000000;
+    return d->chip->graph_surface2d_bound;
 }
 
 int
@@ -44,7 +44,7 @@ nv_surface_2d_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned 
     nv_graph_t *graph = &d->graph;
     const int align64 = cls->rules & NV_CLASS_ALIGN64;
     const unsigned alignment_mask = align64 ? 63 : 31;
-    const uint32_t pitch_mask = d->chip->chipset >= 0x10 ? 0xfff0 : 0x1ff0;
+    const uint32_t pitch_mask = d->chip->graph_surface_pitch_mask;
     switch (method) {
         case 0x184:
             return nv_surface_bind(d, 1, 2, alignment_mask, data);

@@ -13,12 +13,11 @@ nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data)
 {
     const uint32_t instance = (data & 0xffff) << 4;
     uint32_t *context = d->graph.context[subchannel];
-    const int nv10 = d->chip->chipset >= 0x10;
-    context[0] = nv_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
+    context[0] = nv_ramin_readl(d, instance) & d->chip->graph_ctx_class_mask;
     context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
     context[2] = nv_ramin_readl(d, instance + 8);
     context[3] = data & 0xffff;
-    if (nv10)
+    if (d->chip->graph_ctx_words > 4)
         context[4] = nv_ramin_readl(d, instance + 12);
 }
 

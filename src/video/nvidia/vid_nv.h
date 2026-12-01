@@ -88,6 +88,33 @@ typedef struct nv_chip_t {
     uint8_t  fifo_timeslices;      /* wait-retry and timeslice registers 2040h-204Ch */
     uint8_t  fifo_restore_full;    /* restoring GET to just behind PUT marks CACHE1 full */
     uint16_t fifo_ramfc_mask;      /* writable bits of the RAMFC register */
+
+    /* PGRAPH */
+    uint8_t  graph_ctx_words;            /* words an object context holds: 4, or 5 */
+    uint32_t graph_ctx_class_mask;       /* bits of an object's first instance word method 0 loads */
+    uint8_t  graph_current_object;       /* the active subchannel's object has its own context copy */
+    uint16_t graph_ctx_control;          /* CTX_CONTROL register */
+    uint16_t graph_ctx_user;             /* CTX_USER register */
+    uint16_t graph_ctx_current;          /* the current object's context words */
+    uint16_t graph_ctx_cache;            /* CTX_CACHE: the subchannels' context words, up to 200h */
+    uint8_t  graph_saved_words;          /* context words only the driver saves and restores */
+    uint8_t  graph_trap_channel_shift;   /* TRAP_ADDR: channel position */
+    uint8_t  graph_trap_subchannel_shift; /* TRAP_ADDR: subchannel position */
+    uint16_t graph_status;               /* SURFACE_TYPE; CTX_VALID and NOTIFY follow it */
+    uint32_t graph_notify_mask;          /* writable NOTIFY bits */
+    uint32_t graph_intr_mask;            /* writable INTR_EN bits */
+    uint16_t graph_dma_pitch;            /* M2MF DMA_PITCH register */
+    uint8_t  graph_color_registers;      /* SOLID_COLOR, MONO_COLOR0 and BETA_AND registers */
+    uint8_t  graph_busy;                 /* the STATUS busy bit and the busy time drawing takes */
+    uint8_t  graph_fifo_stage;           /* FIFO stage registers 764h and 768h */
+    uint8_t  graph_flip;                 /* SURFACE_FLIP increment register 71Ch */
+    uint32_t graph_surface_type_mask;    /* writable SURFACE_TYPE bits, with the flip state */
+    uint16_t graph_surface_pitch_mask;   /* surface pitch bits */
+    uint32_t graph_surface2d_bound;      /* object context bit: a 2D surface is bound */
+    uint8_t  graph_m2mf_fault_notify;    /* a refused M2MF copy still writes a fault notifier */
+    uint8_t  tiling;                     /* PFB and PGRAPH tile regions */
+    uint8_t  celsius;                    /* Celsius PGRAPH registers */
+    uint32_t celsius_blend_mask;         /* writable BLEND bits */
 } nv_chip_t;
 
 typedef struct {

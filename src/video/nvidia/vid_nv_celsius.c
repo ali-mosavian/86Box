@@ -957,7 +957,7 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     switch (addr) {
         case 0xe80:
-            nv10_celsius_current(d)->raster.blend = value & (d->chip->chipset >= 0x15 ? 0x1ffff : 0xfff);
+            nv10_celsius_current(d)->raster.blend = value & d->chip->celsius_blend_mask;
             return;
         case 0xe84:
             nv10_celsius_current(d)->raster.blend_color = value;

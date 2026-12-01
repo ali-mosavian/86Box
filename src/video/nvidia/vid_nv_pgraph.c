@@ -29,7 +29,7 @@ uint32_t *
 nv_pgraph_object(nv_t *d, unsigned subchannel)
 {
     nv_graph_t *graph = &d->graph;
-    if (d->chip->chipset >= 0x10 && subchannel == nv4_graph_subchannel(graph))
+    if (d->chip->graph_current_object && subchannel == nv4_graph_subchannel(graph))
         return graph->current;
     return graph->context[subchannel];
 }
@@ -103,9 +103,8 @@ nv4_graph_software_method(const nv_class_t *cls, unsigned method)
 static int
 nv4_graph_trap_address(const nv_t *d, unsigned channel, uint32_t entry)
 {
-    if (d->chip->chipset >= 0x10)
-        return (channel << 20) | ((entry & 0xe000) << 3) | (entry & 0x1ffc);
-    return (channel << 24) | (entry & 0xfffc);
+    return (channel << d->chip->graph_trap_channel_shift) |
+           (((entry >> 13) & 7) << d->chip->graph_trap_subchannel_shift) | (entry & 0x1ffc);
 }
 
 int
@@ -221,7 +220,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         return 0;
     }
     d->trace_method_blocked = 0;
-    if (d->chip->chipset < 0x10 || !method || subchannel != nv4_graph_subchannel(graph))
+    if (!d->chip->graph_current_object || !method || subchannel != nv4_graph_subchannel(graph))
         memcpy(graph->current, graph->context[subchannel], sizeof(graph->current));
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     if (complete_notify && !graph->intr) {
@@ -326,14 +325,14 @@ nv_pgraph_init(nv_t *d)
     for (const nv_class_t *const *cls = d->chip->classes; *cls; cls++)
         d->classes[(*cls)->id] = *cls;
 
-    const int nv10 = d->chip->chipset >= 0x10;
-    const uint16_t dma_pitch = nv10 ? 0x770 : 0x760;
+    const uint16_t dma_pitch = d->chip->graph_dma_pitch;
     nv4_graph_add_block(d, dma_pitch, dma_pitch, nv_m2mf_register_read, nv_m2mf_register_write);
     nv4_graph_add_block(d, 0x1000, 0x100f, nv_m2mf_register_read, nv_m2mf_register_write);
-    if (!nv10)
+    if (d->chip->tiling)
+        nv4_graph_add_block(d, NV10_PGRAPH_TILE_BASE, NV10_PGRAPH_TILE_BASE + NV10_TILE_COUNT * 16 - 1,
+                            nv10_pfb_graph_tile_read, nv10_pfb_graph_tile_write);
+    if (!d->chip->celsius)
         return;
-    nv4_graph_add_block(d, NV10_PGRAPH_TILE_BASE, NV10_PGRAPH_TILE_BASE + NV10_TILE_COUNT * 16 - 1,
-                        nv10_pfb_graph_tile_read, nv10_pfb_graph_tile_write);
     nv4_graph_add_block(d, 0x550, 0x55f, nv10_celsius_register_read, nv10_celsius_register_write);
     nv4_graph_add_block(d, 0xe00, 0xe87, nv10_celsius_register_read, nv10_celsius_register_write);
     nv4_graph_add_block(d, NV10_PGRAPH_CELSIUS_DMA, NV10_PGRAPH_PIPE_DATA + 3, nv10_celsius_register_read,
@@ -391,19 +390,19 @@ static uint32_t *
 nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 {
     nv_graph_t *graph = &d->graph;
-    const int nv10 = d->chip->chipset >= 0x10;
-    const unsigned current = nv10 ? 0x14c : 0x160;
-    const unsigned cache = nv10 ? 0x160 : 0x180;
+    const nv_chip_t *chip = d->chip;
+    const unsigned current = chip->graph_ctx_current;
+    const unsigned cache = chip->graph_ctx_cache;
     *mask = UINT32_MAX;
-    if (addr == (nv10 ? 0x144 : 0x170)) {
+    if (addr == chip->graph_ctx_control) {
         *mask = 0x11010103;
         return &graph->ctx_control;
     }
-    if (addr == (nv10 ? 0x148 : 0x174)) {
+    if (addr == chip->graph_ctx_user) {
         *mask = (d->channel_mask << 24) | 0xe000;
         return &graph->ctx_user;
     }
-    if (addr >= current && addr < current + (nv10 ? 20 : 16)) {
+    if (addr >= current && addr < current + chip->graph_ctx_words * 4) {
         const unsigned field = (addr - current) >> 2;
         if (field == 3)
             *mask = 0xffff;
@@ -415,7 +414,7 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
             *mask = 0xffff;
         return &graph->context[(addr >> 2) & 7][field];
     }
-    if (!nv10)
+    if (!chip->graph_saved_words)
         return NULL;
     return nv10_graph_saved_word(graph, addr, mask);
 }
@@ -425,7 +424,8 @@ uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_graph_t *graph = &d->graph;
-    const int nv10 = d->chip->chipset >= 0x10;
+    const int color = d->chip->graph_color_registers;
+    const int stage = d->chip->graph_fifo_stage;
     const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
     if (block)
         return block->read(d, addr, completes);
@@ -443,6 +443,12 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         return graph->surface_limit[(addr - 0x684) >> 2];
     if (addr >= 0x900 && addr < 0xa00)
         return graph->color_pattern[(addr - 0x900) >> 2];
+    if (addr == d->chip->graph_status)
+        return graph->surface_type;
+    if (addr == d->chip->graph_status + 4)
+        return graph->context_valid;
+    if (addr == d->chip->graph_status + 8)
+        return graph->notify;
     switch (addr) {
         case 0x100: return graph->intr;
         case 0x104: return graph->status;
@@ -451,7 +457,7 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case 0x434: return graph->clip_vertex[0];
         case 0x4b4: return graph->clip_vertex[1];
         case 0x508: return graph->vertex_valid;
-        case 0x50c: return nv10 ? graph->solid_color : 0;
+        case 0x50c: return color ? graph->solid_color : 0;
         case 0x53c: return graph->clip_min[0];
         case 0x540: return graph->clip_min[1];
         case 0x544: return graph->clip_max[0];
@@ -460,23 +466,19 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case 0x564: return graph->object_clip_min[1];
         case 0x568: return graph->object_clip_max[0];
         case 0x56c: return graph->object_clip_max[1];
-        case 0x600: return nv10 ? graph->mono_color0 : 0;
+        case 0x600: return color ? graph->mono_color0 : 0;
         case 0x604: return graph->rop;
-        case 0x608: return nv10 ? graph->beta : 0;
+        case 0x608: return color ? graph->beta : 0;
         case 0x60c: return graph->beta4;
         case 0x69c: return graph->surface_swizzle[0];
         case 0x6a0: return graph->surface_swizzle[1];
-        case 0x700: return nv10 && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
+        case 0x700: return d->chip->graph_busy && timer_is_enabled(&d->graph_event) ? NV10_PGRAPH_BUSY : 0;
         case 0x704: return graph->trap_addr;
         case 0x708: return graph->trap_data;
-        case 0x70c: return nv10 ? 0 : graph->surface_type;
-        case 0x710: return nv10 ? graph->surface_type : graph->context_valid;
-        case 0x714: return nv10 ? graph->context_valid : graph->notify;
-        case 0x718: return nv10 ? graph->notify : 0;
         case 0x720: return graph->access;
         case 0x724: return graph->surface_format;
-        case 0x764: return nv10 ? graph->fifo_stage_method : 0;
-        case 0x768: return nv10 ? graph->fifo_stage_data : 0;
+        case 0x764: return stage ? graph->fifo_stage_method : 0;
+        case 0x768: return stage ? graph->fifo_stage_data : 0;
         case 0x800: return graph->pattern_color[0];
         case 0x804: return graph->pattern_color[1];
         case 0x808: return graph->pattern_bitmap[0];
@@ -492,7 +494,7 @@ void
 nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_graph_t *graph = &d->graph;
-    const int nv10 = d->chip->chipset >= 0x10;
+    const nv_chip_t *chip = d->chip;
     const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
     if (block) {
         block->write(d, addr, value);
@@ -516,7 +518,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x670 && addr < 0x684) {
-        graph->surface_pitch[(addr - 0x670) >> 2] = value & (nv10 ? 0xfff0 : 0x1ff0);
+        graph->surface_pitch[(addr - 0x670) >> 2] = value & chip->graph_surface_pitch_mask;
         graph->vertex_valid |= 4;
         return;
     }
@@ -528,6 +530,19 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         graph->color_pattern[(addr - 0x900) >> 2] = value & 0xffffff;
         return;
     }
+    if (addr == chip->graph_status) {
+        graph->surface_type = value & chip->graph_surface_type_mask;
+        return;
+    }
+    if (addr == chip->graph_status + 4) {
+        graph->context_valid = value & 0x0f731f3f;
+        return;
+    }
+    if (addr == chip->graph_status + 8) {
+        graph->notify = value & chip->graph_notify_mask;
+        nv_pfifo_service(d);
+        return;
+    }
     switch (addr) {
         case 0x100:
             graph->intr &= ~value;
@@ -536,12 +551,12 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
                 graph->source = 0;
             }
             break;
-        case 0x140: graph->intr_enable = value & (nv10 ? 0x01113711 : 0x00011311); break;
+        case 0x140: graph->intr_enable = value & chip->graph_intr_mask; break;
         case 0x434: graph->clip_vertex[0] = value; return;
         case 0x4b4: graph->clip_vertex[1] = value; return;
         case 0x508: graph->vertex_valid = value & 0xf07fffff; return;
         case 0x50c:
-            if (nv10) {
+            if (chip->graph_color_registers) {
                 graph->solid_color = value;
                 graph->vertex_valid |= 1u << 16;
             }
@@ -555,7 +570,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x568: graph->object_clip_max[0] = value & 0x3ffff; return;
         case 0x56c: graph->object_clip_max[1] = value & 0x3ffff; return;
         case 0x600:
-            if (nv10) {
+            if (chip->graph_color_registers) {
                 graph->mono_color0 = value;
                 graph->vertex_valid |= 1u << 17;
             }
@@ -563,36 +578,14 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x604: graph->rop = value; return;
         case 0x608:
             // BETA_AND keeps the beta factor in bits 30:23; a negative factor stores 0.
-            if (nv10)
+            if (chip->graph_color_registers)
                 graph->beta = (value & 0x80000000u) ? 0 : value & 0x7f800000u;
             return;
         case 0x60c: graph->beta4 = value; return;
         case 0x69c: graph->surface_swizzle[0] = value & 0x0f0f0000; return;
         case 0x6a0: graph->surface_swizzle[1] = value & 0x0f0f0000; return;
-        case 0x70c:
-            if (!nv10)
-                graph->surface_type = value & 3;
-            return;
-        case 0x710:
-            if (nv10)
-                graph->surface_type = value & (d->chip->chipset >= 0x15 ? NV15_SURFACE_FLIP_MASK | 3 : 3);
-            else
-                graph->context_valid = value & 0x0f731f3f;
-            return;
-        case 0x714:
-            if (nv10) {
-                graph->context_valid = value & 0x0f731f3f;
-                return;
-            }
-            graph->notify = value & 0x110101;
-            break;
-        case 0x718:
-            if (!nv10)
-                return;
-            graph->notify = value & 0x73110101;
-            break;
         case 0x71c:
-            if (d->chip->chipset < 0x15 || !(value & 3))
+            if (!chip->graph_flip || !(value & 3))
                 return;
             if (value & 1)
                 nv15_graph_flip_bump(graph, 8, 12);
@@ -602,11 +595,11 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x720: graph->access = value & 1; break;
         case 0x724: graph->surface_format = value & 0xffffff; return;
         case 0x764:
-            if (nv10)
+            if (chip->graph_fifo_stage)
                 graph->fifo_stage_method = value & 0x3ff71ffc;
             return;
         case 0x768:
-            if (nv10)
+            if (chip->graph_fifo_stage)
                 graph->fifo_stage_data = value;
             return;
         case 0x800: graph->pattern_color[0] = value; return;
@@ -624,7 +617,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 void
 nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {
-    if (d->chip->chipset < 0x10 || !core_cycles)
+    if (!d->chip->graph_busy || !core_cycles)
         return;
     const double core = nv_pramdac_core_clock(d);
     const double memory = nv_pramdac_memory_clock(d) * 16;

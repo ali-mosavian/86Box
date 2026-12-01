@@ -74,6 +74,33 @@ static const nv_chip_t nv15_chip = {
     .fifo_timeslices      = 1,
     .fifo_restore_full    = 1,
     .fifo_ramfc_mask      = 0x1fc,
+
+    /* PGRAPH */
+    .graph_ctx_words             = 5,
+    .graph_ctx_class_mask        = 0x7f33f0ff,
+    .graph_current_object        = 1,
+    .graph_ctx_control           = 0x144,
+    .graph_ctx_user              = 0x148,
+    .graph_ctx_current           = 0x14c,
+    .graph_ctx_cache             = 0x160,
+    .graph_saved_words           = 1,
+    .graph_trap_channel_shift    = 20,
+    .graph_trap_subchannel_shift = 16,
+    .graph_status                = 0x710,
+    .graph_notify_mask           = 0x73110101,
+    .graph_intr_mask             = 0x01113711,
+    .graph_dma_pitch             = 0x770,
+    .graph_color_registers       = 1,
+    .graph_busy                  = 1,
+    .graph_fifo_stage            = 1,
+    .graph_flip                  = 1,
+    .graph_surface_type_mask     = NV15_SURFACE_FLIP_MASK | 3,
+    .graph_surface_pitch_mask    = 0xfff0,
+    .graph_surface2d_bound       = 0x02000000,
+    .graph_m2mf_fault_notify     = 1,
+    .tiling                      = 1,
+    .celsius                     = 1,
+    .celsius_blend_mask          = 0x1ffff,
 };
 
 static void *
