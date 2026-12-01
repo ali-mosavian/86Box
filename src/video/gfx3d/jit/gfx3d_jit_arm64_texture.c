@@ -615,6 +615,15 @@ emit_level(a64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t 
     a64_fop(a, A64_FMUL, 4, V_S, 5);
     a64_ldr_v(a, 32, 6, R_ENTRY, ENTRY_SCALE_T);
     a64_fop(a, A64_FMUL, 5, V_T, 6);
+    if (tex->texel_offset != 0.0f) { /* level_texels' offset, an add after the multiply */
+        uint32_t bits;
+
+        memcpy(&bits, &tex->texel_offset, sizeof(bits));
+        a64_mov_imm(a, 2, bits);
+        a64_fmov_from_w(a, 6, 2);
+        a64_fop(a, A64_FADD, 4, 4, 6);
+        a64_fop(a, A64_FADD, 5, 5, 6);
+    }
     if (filter == GFX3D_FILTER_NEAREST) {
         emit_floor(a, 4, 0);
         emit_floor(a, 5, 1);

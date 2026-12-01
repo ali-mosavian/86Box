@@ -69,6 +69,7 @@ enum {
 #define V_FLAT    (V_FOGC + 4)      /* a flat colour */
 #define V_Z       (V_FLAT + 4)      /* the depth to write, across the stage calls */
 #define V_STAGE   (V_Z + 4)         /* each texture stage's output, a dword each */
+#define V_TESTED  (V_STAGE + 8)     /* under a colour operation, the colour the alpha test sees */
 #define ATTR      (V_ITER + 48)     /* the pixel's attributes as gfx3d_attr_t, for the stage calls */
 #define INPUTS    (ATTR + 64)       /* the pixel's gfx3d_inputs_t, for the stage calls */
 #define FLIP      (INPUTS + 48)     /* where a stage's factors flip, see x64jit_unit */

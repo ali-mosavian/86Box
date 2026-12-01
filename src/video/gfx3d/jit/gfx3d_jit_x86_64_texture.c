@@ -669,6 +669,11 @@ emit_level(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t 
     x64_sse_rm(a, X64_SS, 0, 0x59, 4, x64_at(X64_RDI, ENTRY_SCALE_S)); /* mulss */
     x64_movaps(a, 5, X_T3);
     x64_sse_rm(a, X64_SS, 0, 0x59, 5, x64_at(X64_RDI, ENTRY_SCALE_T));
+    if (tex->texel_offset != 0.0f) { /* level_texels' offset, an add after the multiply */
+        x64_load_float(a, 6, tex->texel_offset, X64_R11);
+        x64_sse_rr(a, X64_SS, 0, 0x58, 4, 6); /* addss */
+        x64_sse_rr(a, X64_SS, 0, 0x58, 5, 6);
+    }
     if (filter == GFX3D_FILTER_NEAREST) {
         emit_floor(a, 4, X64_RAX);
         emit_floor(a, 5, X64_RCX);
