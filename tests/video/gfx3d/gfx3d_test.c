@@ -452,6 +452,84 @@ test_coverage(void)
     CHECK((gfx3d_fill_coverage(&fill).fragments == 20) && (gfx3d_fill_coverage(&fill).bytes == 80));
 }
 
+/* What a guard told its owner. */
+typedef struct guard_log_t {
+    uint32_t lo, hi; /* the colour bytes told drawn, together */
+    int      told;
+    int      holding;
+    int      changes;
+} guard_log_t;
+
+static void
+guard_drawn(void *priv, uint32_t offset, uint32_t size)
+{
+    guard_log_t *log = (guard_log_t *) priv;
+
+    log->lo = (!log->told || (offset < log->lo)) ? offset : log->lo;
+    log->hi = (!log->told || ((offset + size) > log->hi)) ? (offset + size) : log->hi;
+    log->told++;
+}
+
+static void
+guard_holding(void *priv, int holding)
+{
+    guard_log_t *log = (guard_log_t *) priv;
+
+    log->holding = holding;
+    log->changes++;
+}
+
+/* A guard over a renderer drawing on four threads: a draw it holds back makes the CPU's accesses wait, and an
+   access outside its buffers' clip rows passes; one inside puts it in memory and tells its rows drawn; untracked,
+   accesses pass and a synchronize tells; with a lock, the same. */
+static void
+test_guard(void)
+{
+    const gfx3d_vertex_t v[3] = { vertex(2, 4, 0.0f, 0xffffffff), vertex(28, 4, 0.0f, 0xffffffff),
+                                  vertex(2, 12, 0.0f, 0xffffffff) };
+
+    for (int mode = GFX3D_GUARD_UNTRACKED; mode <= GFX3D_GUARD_OTHER_THREAD; mode++) {
+        gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+        guard_log_t       log;
+        gfx3d_guard_t    *guard;
+        gfx3d_state_t     st;
+
+        if (!renderer)
+            continue;
+        gfx3d_renderer_set_threads(renderer, 4);
+        guard = gfx3d_guard_create(renderer, (gfx3d_guard_mode_t) mode, guard_drawn, guard_holding, &log);
+        CHECK(guard != NULL);
+        if (!guard)
+            continue;
+        memset(&log, 0, sizeof(log));
+        memset(vram, 0, sizeof(vram));
+        state_rgb565(&st);
+        st.clip_bottom = 16;
+        gfx3d_guard_take(guard);
+        gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_guard_drew(guard, &st, 3, 13);
+        gfx3d_guard_give(guard);
+        if (!gfx3d_guard_holds(guard)) { /* no worker threads on this host */
+            gfx3d_guard_close(guard);
+            gfx3d_renderer_close(renderer);
+            continue;
+        }
+        CHECK(log.holding == (mode != GFX3D_GUARD_UNTRACKED));
+        gfx3d_guard_cpu_reads(guard, 20 * PITCH, 2); /* row 20, past the clip */
+        CHECK(gfx3d_guard_holds(guard) && !log.told);
+        gfx3d_guard_cpu_reads(guard, 8 * PITCH + 8, 2);
+        if (mode == GFX3D_GUARD_UNTRACKED) {
+            CHECK(gfx3d_guard_holds(guard) && !log.told);
+            gfx3d_guard_synchronize(guard);
+        }
+        CHECK(!gfx3d_guard_holds(guard) && (pixel(4, 8) == 0xffff));
+        CHECK(log.told && (log.lo == 3 * PITCH) && (log.hi == 14 * PITCH));
+        CHECK(!log.holding && (log.changes == ((mode == GFX3D_GUARD_UNTRACKED) ? 0 : 2)));
+        gfx3d_guard_close(guard);
+        gfx3d_renderer_close(renderer);
+    }
+}
+
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
    pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
@@ -3703,6 +3781,7 @@ main(void)
     test_shared_edge_covers_once();
     test_huge_triangle_covers_the_clip();
     test_coverage();
+    test_guard();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

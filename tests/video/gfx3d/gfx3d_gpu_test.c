@@ -566,6 +566,72 @@ test_depth_above_a_byte(gfx3d_renderer_t *gpu)
     }
 }
 
+/* What a guard told: the colour bytes drawn of its last telling, and whether drawing is held. */
+typedef struct guard_log_t {
+    uint32_t offset, size;
+    int      told;
+    int      holding;
+} guard_log_t;
+
+static void
+guard_drawn(void *priv, uint32_t offset, uint32_t size)
+{
+    guard_log_t *log = (guard_log_t *) priv;
+
+    log->offset = offset;
+    log->size   = size;
+    log->told++;
+}
+
+static void
+guard_holding(void *priv, int holding)
+{
+    ((guard_log_t *) priv)->holding = holding;
+}
+
+/* A guard over a GPU backend holding draws to two buffers: a CPU read of one buffer's pixel puts that buffer's
+   drawing in memory and tells just the bytes read drawn while the other's waits; a synchronize tells the rest. */
+static void
+test_guard(gfx3d_renderer_t *gpu)
+{
+    guard_log_t    log;
+    gfx3d_guard_t *guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, guard_drawn, guard_holding, &log);
+    gfx3d_state_t  st[2];
+    gfx3d_vertex_t v[3];
+    uint32_t       at;
+
+    if (!guard)
+        return;
+    memset(&log, 0, sizeof(log));
+    reset_memory();
+    memset(v, 0, sizeof(v));
+    v[1].x = 40;
+    v[2].y = 40;
+    for (int i = 0; i < 2; i++) {
+        target(&st[i], GFX3D_FMT_RGB565);
+        st[i].gouraud             = 0;
+        st[i].color_buffer.offset = i ? TEXELS : 0;
+        v[0].attr.b = v[1].attr.b = v[2].attr.b = 255.0f;
+        gfx3d_guard_take(guard);
+        gfx3d_draw(gpu, &st[i], &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_guard_drew(guard, &st[i], 0, 40);
+        gfx3d_guard_give(guard);
+    }
+    at = gfx3d_address(&st[0].color_buffer, 4, 4, 2);
+    gfx3d_guard_cpu_reads(guard, at, 2);
+    if (!log.holding || (log.told != 1) || (log.offset != at) || (log.size != 2) || (load(gpu_vram + at, 2) != 0x001f)) {
+        fprintf(stderr, "guard: told %d times of %x+%x, holding %d, pixel %04x\n", log.told, log.offset, log.size,
+                log.holding, load(gpu_vram + at, 2));
+        failures++;
+    }
+    gfx3d_guard_synchronize(guard);
+    if (log.holding || (log.offset != 0) || (log.size != (TEXELS + 41 * WIDTH * 2))) {
+        fprintf(stderr, "guard: synchronized, told %x+%x, holding %d\n", log.offset, log.size, log.holding);
+        failures++;
+    }
+    gfx3d_guard_close(guard);
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -1270,6 +1336,7 @@ main(int argc, char **argv)
 
     test_texels_without_identity(gpu);
     test_coverage(gpu);
+    test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
