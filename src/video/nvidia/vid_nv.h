@@ -684,10 +684,24 @@ extern const nv_register_block_t nv_pgraph_registers;
 /* vid_nv_held.c */
 void nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last, void (*settle)(nv_t *d));
 void nv_pgraph_hold_bytes(nv_t *d, uint32_t begin, uint32_t end);
-int  nv_pgraph_holding(const nv_t *d);
 int  nv_pgraph_held_continues(const nv_t *d, unsigned channel, uint32_t entry);
-void nv_pgraph_settle(nv_t *d);
+void nv_pgraph_draw_held(nv_t *d);
 void nv_pgraph_settle_over(nv_t *d, uint32_t address, uint32_t size);
+
+/* Whether a class module holds streamed data. */
+static inline int
+nv_pgraph_holding(const nv_t *d)
+{
+    return d->graph.held.settle != NULL;
+}
+
+/* Draws the streamed data a class module holds, if any: what each host access and engine read checks first. */
+static inline void
+nv_pgraph_settle(nv_t *d)
+{
+    if (nv_pgraph_holding(d))
+        nv_pgraph_draw_held(d);
+}
 
 /* vid_nv_ctx.c */
 int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
@@ -814,8 +828,8 @@ void nv_gfx3d_compose_cursor(const nv_t *d, const gfx3d_cursor_t *cursor, int ro
                              int right);
 void nv_gfx3d_compose_overlay(const nv_t *d, const gfx3d_overlay_t *overlay, uint32_t limit, int y, uint32_t *line,
                               int left, int right);
-void nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size);
-void nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_cpu_access_held(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_cpu_written_held(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_read_instance(nv_t *d, uint32_t address);
 void nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size);
 void nv_gfx3d_tiling_changing(const nv_t *d);
@@ -828,6 +842,30 @@ int  nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_tr
                         uint32_t indices);
 int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,
                       const nv10_celsius_vertex_t *vertices, unsigned count);
+
+/* Whether anything may hold drawing over VRAM the CPU accesses: a host GPU renderer or the C++ OpenGL lane. */
+static inline int
+nv_gfx3d_holds_vram(const nv_t *d)
+{
+    return d->gfx3d.host || d->gfx3d.gpu;
+}
+
+/* The CPU is about to read or write `size` bytes of VRAM at `address`, after tiling, as the host does through BAR1:
+   what the renderer and the GPU lane drew there lands first. */
+static inline void
+nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size)
+{
+    if (nv_gfx3d_holds_vram(d))
+        nv_gfx3d_cpu_access_held(d, address, size);
+}
+
+/* The CPU wrote `size` bytes of VRAM at `address`, after tiling. */
+static inline void
+nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size)
+{
+    if (nv_gfx3d_holds_vram(d))
+        nv_gfx3d_cpu_written_held(d, address, size);
+}
 
 /* vid_nv_dvd.c */
 extern const nv_class_t nv_dvd_class;

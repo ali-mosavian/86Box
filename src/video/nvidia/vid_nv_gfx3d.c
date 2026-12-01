@@ -293,19 +293,17 @@ nv_gfx3d_settle_read(nv_t *d, uint32_t address, uint32_t size)
         nv_gfx3d_pgraph_addresses(d, address, size, d, nv_gfx3d_settle_pgraph);
 }
 
-/* The CPU is about to read or write `size` bytes of VRAM at `address`, after tiling, as the host does through BAR1:
-   what the renderer and the GPU lane drew there lands first. */
+/* nv_gfx3d_cpu_access and nv_gfx3d_cpu_written while a renderer or lane may hold drawing over VRAM. */
 void
-nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size)
+nv_gfx3d_cpu_access_held(const nv_t *d, uint32_t address, uint32_t size)
 {
     if (d->gfx3d.host)
         nv_gfx3d_pgraph_addresses(d, address, size, d->gfx3d.guard, nv_gfx3d_guard_access);
     nv10_raster_gpu_flush_read(nv_gfx3d_opengl(d), address, size);
 }
 
-/* The CPU wrote `size` bytes of VRAM at `address`, after tiling. */
 void
-nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size)
+nv_gfx3d_cpu_written_held(const nv_t *d, uint32_t address, uint32_t size)
 {
     if (d->gfx3d.host)
         nv_gfx3d_pgraph_addresses(d, address, size, d->gfx3d.guard, nv_gfx3d_guard_written);
