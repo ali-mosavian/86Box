@@ -136,7 +136,7 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
                 nv_pcrtc_start_changed(d);
         } else {
             s->crtc[s->crtcreg] = value;
-            if (d->chip->chipset >= 0x10 && s->crtcreg == 0x31) {
+            if (d->chip->cursor && s->crtcreg == 0x31) {
                 nv10_cursor_update(d);
                 return;
             }

@@ -13,9 +13,9 @@ static uint32_t
 nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
 {
     uint32_t value;
-    if (d->chip->chipset >= 0x10 && nv10_cursor_read(d, addr, &value))
+    if (d->chip->cursor && nv10_cursor_read(d, addr, &value))
         return value;
-    if (d->chip->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+    if (d->chip->pvideo && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
     if (addr >= 0x1000 && addr < 0x2000)
         return nv_pbus_read(d, addr);
@@ -43,9 +43,9 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
 void
 nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (d->chip->chipset >= 0x10 && nv10_cursor_write(d, addr, value))
+    if (d->chip->cursor && nv10_cursor_write(d, addr, value))
         return;
-    if (d->chip->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+    if (d->chip->pvideo && addr >= 0x8000 && addr < 0x9000)
         nv10_pvideo_write(d, addr, value);
     else if (addr >= 0x1000 && addr < 0x2000)
         nv_pbus_write(d, addr, value);

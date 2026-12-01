@@ -100,6 +100,14 @@ static const nv_chip_t nv4_chip = {
     /* 2D */
     .graph_2d_formats = 0,
     .graph_2d_rop3    = 0,
+
+    /* Display */
+    .pcrtc_config_mask = 5,
+    .pramdac_general   = 0,
+    .flat_panel        = 0,
+    .cursor            = 0,
+    .cursor_argb       = 0,
+    .pvideo            = 0,
 };
 
 static void *

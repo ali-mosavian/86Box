@@ -45,7 +45,7 @@ nv_pramdac_pixel_clock(const nv_t *d)
 int
 nv_pramdac_rgb555(const nv_t *d)
 {
-    return d->chip->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
+    return d->chip->pramdac_general && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
 }
 
 uint32_t
@@ -75,18 +75,18 @@ nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
     }
     switch (addr) {
         case NV10_PRAMDAC_GENERAL:
-            if (d->chip->chipset >= 0x10) {
+            if (d->chip->pramdac_general) {
                 d->ramdac_general = value & 0x201f1130u;
                 svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 svga_recalctimings(&d->svga);
             }
             break;
         case NV10_PRAMDAC_FP_TG_CONTROL:
-            if (d->chip->chipset >= 0x10)
+            if (d->chip->flat_panel)
                 d->fp_tg_control = value & NV10_PRAMDAC_FP_TG_CONTROL_MASK;
             break;
         case NV10_PRAMDAC_FP_DEBUG_0:
-            if (d->chip->chipset >= 0x10)
+            if (d->chip->flat_panel)
                 d->fp_debug_0 = value & NV10_PRAMDAC_FP_DEBUG_0_MASK;
             break;
         default: break;

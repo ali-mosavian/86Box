@@ -402,8 +402,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     if (chip->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
     svga_init(info, &d->svga, d, chip->vram_size, nv_vga_recalc, nv4_port_in, nv4_port_out,
-              chip->chipset >= 0x10 ? nv10_cursor_draw : NULL,
-              chip->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
+              chip->cursor ? nv10_cursor_draw : NULL, chip->pvideo ? nv10_pvideo_draw : NULL);
     const nv_trace_device_t inputs = {
         .priv      = d,
         .board     = ((uint32_t) chip->chipset << 16) | chip->pci_device,
@@ -418,8 +417,9 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     if (d->inputs)
         mem_mapping_set_handler(&d->svga.mapping, nv4_vga_readb, nv4_vga_readw, nv4_vga_readl, nv4_vga_writeb,
                                 nv4_vga_writew, nv4_vga_writel);
-    if (chip->chipset >= 0x10) {
+    if (chip->pvideo)
         nv10_pvideo_reset(d);
+    if (chip->chipset >= 0x10) {
         const int sdl3 = chip->chipset >= 0x15;
         const char *backend = getenv("NV15_GFX3D");
         /* Recordings and replays draw in software, which is deterministic. */

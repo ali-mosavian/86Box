@@ -78,6 +78,14 @@ typedef struct nv_chip_t {
     uint8_t chipset;
     const nv_class_t *const *classes; /* the classes PGRAPH accepts, NULL-terminated */
 
+    /* Display */
+    uint8_t pcrtc_config_mask; /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
+    uint8_t pramdac_general;   /* PRAMDAC_GENERAL_CONTROL: DAC width and the 16-bit scanout format */
+    uint8_t flat_panel;        /* flat-panel TG_CONTROL and DEBUG_0 registers */
+    uint8_t cursor;            /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
+    uint8_t cursor_argb;       /* ARGB8888 cursor images */
+    uint8_t pvideo;            /* video overlay */
+
     /* PFIFO */
     uint8_t  fifo_channels;        /* 16 or 32 */
     uint8_t  fifo_vram_pushbuffer; /* DMA pushbuffers can live in VRAM */

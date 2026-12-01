@@ -103,6 +103,14 @@ static const nv_chip_t nv10_chip = {
     /* 2D */
     .graph_2d_formats = 1,
     .graph_2d_rop3    = 1,
+
+    /* Display */
+    .pcrtc_config_mask = 3,
+    .pramdac_general   = 1,
+    .flat_panel        = 1,
+    .cursor            = 1,
+    .cursor_argb       = 0,
+    .pvideo            = 1,
 };
 
 static void *
