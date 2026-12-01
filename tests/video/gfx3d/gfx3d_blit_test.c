@@ -518,6 +518,22 @@ ref_wide(gfx3d_format_t format, uint32_t raw)
     return w;
 }
 
+/* Channel c (0 alpha, 1 red, 2 green, 3 blue) of 8 bits, top, at n bits at pixel (x, y): its top n bits, one more
+   short of 2^n where the dither's pattern for the fraction below says. */
+static uint32_t
+ref_dither(const gfx3d_dither_t *dither, int c, uint32_t top, unsigned int n, int x, int y)
+{
+    uint32_t v = top >> (8 - n);
+
+    if (dither && (n < 8)) {
+        const uint32_t f = (n >= 5) ? ((top << (n - 5)) & 7) : ((top >> (5 - n)) & 7);
+
+        if ((v < ((1u << n) - 1)) && ((dither->pattern[c][f][y & 15] >> (x & 15)) & 1))
+            v++;
+    }
+    return v;
+}
+
 /* A result at RGB10 stored at pixel (x, y) in the format: each channel's top 8 bits, the top n the format holds of
    them, one more short of 2^n where the dither's pattern for the fraction below says, alpha 0. */
 static uint32_t
@@ -534,19 +550,8 @@ ref_narrow(const gfx3d_blit_t *op, uint32_t w, int x, int y)
     }
     if (!ref_layout(op->dst.format, shift, bits))
         return gfx3d_pack_color(op->dst.format, ((w >> 6) & 0xff0000) | ((w >> 4) & 0xff00) | ((w >> 2) & 0xff));
-    for (int c = 1; c < 4; c++) {
-        const uint32_t top = (w >> (2 + 10 * (3 - c))) & 0xff;
-        const uint32_t n   = bits[c];
-        uint32_t       v   = top >> (8 - n);
-
-        if (op->dither && (n < 8)) {
-            const uint32_t f = (n >= 5) ? ((top << (n - 5)) & 7) : ((top >> (5 - n)) & 7);
-
-            if ((v < ((1u << n) - 1)) && ((op->dither->pattern[c][f][y & 15] >> (x & 15)) & 1))
-                v++;
-        }
-        raw |= v << shift[c];
-    }
+    for (int c = 1; c < 4; c++)
+        raw |= ref_dither(op->dither, c, (w >> (2 + 10 * (3 - c))) & 0xff, bits[c], x, y) << shift[c];
     return raw;
 }
 
@@ -848,6 +853,119 @@ ref_blend_bits(const gfx3d_blit_blend_t *bl, uint32_t s, uint32_t s10, uint32_t 
     return out;
 }
 
+/* The bits the destination format stores red, green and blue in, [1] to [3], 8 for 8 or more. */
+static void
+ref_channel_bits(gfx3d_format_t format, unsigned int bits[4])
+{
+    unsigned int shift[4];
+
+    if (!ref_layout(format, shift, bits))
+        bits[1] = bits[2] = bits[3] = 8;
+    for (int c = 1; c < 4; c++)
+        bits[c] = (bits[c] > 8) ? 8 : bits[c];
+}
+
+/* The source alpha a, as a blend at factor bits weighs by it at pixel (x, y): where it weighs at the destination's
+   bits narrowed into red's through the alpha dither, which *top keeps as the top bits of 8, then its top factor bits;
+   a blend without them weighs by a as it is. */
+static uint32_t
+ref_weighed_alpha(const gfx3d_blit_t *op, uint32_t a, int x, int y, uint32_t *top)
+{
+    const gfx3d_blit_blend_t *bl   = &op->blend;
+    const int                 bits = (op->precision == GFX3D_BLIT_RGB10) && bl->factor_bits;
+    unsigned int              channel[4];
+
+    ref_channel_bits(op->dst.format, channel);
+    if (bits && bl->at_destination && (channel[1] < 8))
+        a = ref_dither(bl->alpha_dither, 0, a, channel[1], x, y) << (8 - channel[1]);
+    if (top)
+        *top = a;
+    return bits ? (a >> (8 - bl->factor_bits)) : a;
+}
+
+/* S at 10 bits a channel narrowed into the destination format at pixel (x, y) and blended with D as stored, d, at
+   the blend's factor bits, the source alpha a: what the destination format stores. */
+static uint32_t
+ref_blend_destination(const gfx3d_blit_t *op, uint32_t a, uint32_t s10, uint32_t d, int x, int y)
+{
+    const gfx3d_blit_blend_t *bl  = &op->blend;
+    const unsigned int        n   = bl->factor_bits;
+    const int64_t             one = (int64_t) 1 << n;
+    const uint32_t            du  = ref_unpack(op->dst.format, d, NULL);
+    unsigned int              bits[4];
+    uint32_t                  src;
+    uint32_t                  dst = du & 0xff000000;
+    uint32_t                  out = 0;
+
+    ref_channel_bits(op->dst.format, bits);
+    ref_weighed_alpha(op, a, x, y, &src);
+    src <<= 24;
+    for (int k = 1; k < 4; k++) { /* each channel at its bits, as the top bits of 8 */
+        const int c = 24 - 8 * k;
+
+        src |= (ref_dither(op->dither, k, (ref_top8(s10) >> c) & 0xff, bits[k], x, y) << (8 - bits[k])) << c;
+        dst |= ((((du >> c) & 0xff) >> (8 - bits[k])) << (8 - bits[k])) << c;
+    }
+    for (int k = 1; k < 4; k++) {
+        const int     c  = 24 - 8 * k;
+        const int64_t sv = ((src >> c) & 0xff) >> (8 - bits[k]);
+        const int64_t dv = ((dst >> c) & 0xff) >> (8 - bits[k]);
+        const int64_t fs = ref_factor_bits(bl->src, src, dst, c, n);
+        const int64_t fd = ref_factor_bits(bl->dst, src, dst, c, n);
+        int64_t       v;
+
+        if ((fs == one) && !fd)
+            v = sv;
+        else if (!fs && (fd == one))
+            v = dv;
+        else {
+            switch (bl->op) {
+                case GFX3D_BLEND_OP_SUBTRACT:
+                    v = floor_div(sv * fs - dv * fd, one);
+                    break;
+                case GFX3D_BLEND_OP_REVERSE_SUBTRACT:
+                    v = floor_div(dv * fd - sv * fs, one);
+                    break;
+                case GFX3D_BLEND_OP_MIN:
+                    v = (sv < dv) ? sv : dv;
+                    break;
+                case GFX3D_BLEND_OP_MAX:
+                    v = (sv > dv) ? sv : dv;
+                    break;
+                default:
+                    v = floor_div(sv * fs + dv * fd, one);
+                    break;
+            }
+            v = (v < 0) ? 0 : ((v > ((1 << bits[k]) - 1)) ? ((1 << bits[k]) - 1) : v);
+        }
+        out |= (uint32_t) (v << (8 - bits[k])) << c;
+    }
+    return ref_pack(op->dst.format, out);
+}
+
+static int
+ref_compare(gfx3d_compare_t f, uint32_t a, uint32_t b)
+{
+    switch (f) {
+        case GFX3D_CMP_NEVER:
+            return 0;
+        case GFX3D_CMP_LESS:
+            return a < b;
+        case GFX3D_CMP_EQUAL:
+            return a == b;
+        case GFX3D_CMP_LESS_EQUAL:
+            return a <= b;
+        case GFX3D_CMP_GREATER:
+            return a > b;
+        case GFX3D_CMP_NOT_EQUAL:
+            return a != b;
+        case GFX3D_CMP_GREATER_EQUAL:
+            return a >= b;
+        default:
+            return 1;
+    }
+}
+
 /* A pixel's S, K and, for a blend, S as ARGB8888 with the source alpha. */
 typedef struct ref_sample_t {
     uint32_t s;
@@ -951,25 +1069,41 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
 static void
 ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint32_t p, const ref_sample_t *sample)
 {
-    const unsigned int   bytes = gfx3d_bytes_per_pixel(op->dst.format);
-    const uint32_t       a     = ref_address(&op->dst.buffer, x, y, bytes);
-    const uint32_t       d     = ref_load(0, dst, dst, op->dst.wrap, a, bytes);
-    const int            wide  = op->precision == GFX3D_BLIT_RGB10;
-    const uint32_t       dw    = wide ? ref_wide(op->dst.format, d) : d;
-    const int            match = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, sample->k)) ? 2 : 0;
+    const unsigned int   bytes  = gfx3d_bytes_per_pixel(op->dst.format);
+    const uint32_t       a      = ref_address(&op->dst.buffer, x, y, bytes);
+    const int            wide   = op->precision == GFX3D_BLIT_RGB10;
+    const int            bits   = wide && op->blend.factor_bits;
+    const int            blends = op->blend.enable && ((op->source.kind == GFX3D_BLIT_SRC_SURFACE) || bits);
+    const uint32_t       alpha  = (bits && op->blend.alpha_table) ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
+    const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, sample->k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
+    uint32_t             d;
+    uint32_t             dw;
     uint32_t             s = sample->s;
     uint32_t             result;
+
+    if (op->depth.enable) {
+        const uint32_t za = ref_address(&op->depth.buffer, x, y, 2);
+        const int      k  = 2 * ref_compare(op->depth.func, op->depth.value, ref_load(0, dst, dst, op->dst.wrap, za, 2))
+            + (!blends || ref_weighed_alpha(op, alpha, x, y, NULL));
+
+        if (op->depth.writes[k])
+            ref_store(dst, op->dst.wrap, za, 2, op->depth.value);
+        if (!op->depth.stores[k])
+            return;
+    }
+    d  = ref_load(0, dst, dst, op->dst.wrap, a, bytes);
+    dw = wide ? ref_wide(op->dst.format, d) : d;
 
     outcome = op->outcome[match + (ref_key(&op->dest_key, dw) ? 1 : 0)];
     if (outcome.action == GFX3D_BLIT_STORE_NOTHING)
         return;
-    if (op->blend.enable && wide && op->blend.factor_bits) {
-        const uint32_t a = op->blend.alpha_table ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
-
-        s = ref_blend_bits(&op->blend, (a << 24) | ref_top8(sample->s), sample->s,
+    if (op->blend.enable && bits && op->blend.at_destination)
+        s = ref_wide(op->dst.format, ref_blend_destination(op, alpha, sample->s, d, x, y));
+    else if (op->blend.enable && bits)
+        s = ref_blend_bits(&op->blend, (alpha << 24) | ref_top8(sample->s), sample->s,
                            (ref_unpack(op->dst.format, d, NULL) & 0xff000000) | ref_top8(dw), dw);
-    } else if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
+    else if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
@@ -2072,10 +2206,25 @@ test_rgb10(void)
             op.result_key.key  = next();
         }
         random_result_bits(&op);
-        if (next() % 2) { /* weighed at factor bits, of the source alpha through a table at times */
+        if (next() % 2) { /* weighed at factor bits, of the source alpha through a table at times, at the destination's */
             random_blend(&op.blend);
-            op.blend.factor_bits = 1 + next() % 8;
-            op.blend.alpha_table = (next() % 2) ? alpha_table : NULL;
+            op.blend.factor_bits    = 1 + next() % 8;
+            op.blend.alpha_table    = (next() % 2) ? alpha_table : NULL;
+            op.blend.at_destination = next() % 2;
+            op.blend.alpha_dither   = (next() % 3) ? ((next() % 2) ? &riva_dither : &random_dither) : NULL;
+        }
+        if (!(next() % 3)) { /* a depth test, its words in a canvas of their own or over the destination's */
+            gfx3d_surface_t words;
+
+            place(&words, GFX3D_FMT_RGB565, (int) (next() % 3));
+            op.depth.enable = 1;
+            op.depth.buffer = (next() % 4) ? words.buffer : op.dst.buffer;
+            op.depth.func   = (gfx3d_compare_t) (next() % 8);
+            op.depth.value  = (uint16_t) next();
+            for (int k = 0; k < 4; k++) {
+                op.depth.writes[k] = (uint8_t) (next() % 2);
+                op.depth.stores[k] = (uint8_t) (next() % 2);
+            }
         }
         compare("rgb10", &op);
     }
@@ -2243,6 +2392,19 @@ test_footprint(void)
                 else
                     place_planar(&op, (int) (next() % 3)); /* and its chroma planes */
                 op.source.convert = GFX3D_CONVERT_CHANNELS;
+            }
+        }
+        if ((i % 13) == 0) { /* a depth test, whose words count as written */
+            gfx3d_surface_t words;
+
+            place(&words, GFX3D_FMT_RGB565, (int) (next() % 3));
+            op.depth.enable = 1;
+            op.depth.buffer = words.buffer;
+            op.depth.func   = (gfx3d_compare_t) (next() % 8);
+            op.depth.value  = (uint16_t) next();
+            for (int k = 0; k < 4; k++) {
+                op.depth.writes[k] = (uint8_t) (next() % 2);
+                op.depth.stores[k] = (uint8_t) (next() % 2);
             }
         }
         line          = random_line_of(&op, &walk, &pattern);
@@ -3566,6 +3728,194 @@ test_planar_yuv(void)
             CHECK(gfx3d_load_le(vram + y * 64 + x * 4, 4) == expected);
         }
     summary("planar yuv");
+}
+
+/* The RIVA 128's Z points (nv3_pgraph_d3d.cpp's zpoint), transcribed: its compare, write enables, dither of a 10-bit
+   channel into 5 bits and blend of 5-bit channels by a 4-bit factor. */
+static int
+riva_compare(unsigned int func, uint32_t a, uint32_t b)
+{
+    switch (func) {
+        case 1:
+            return 0;
+        case 2:
+            return a < b;
+        case 3:
+            return a == b;
+        case 0:
+        case 4:
+            return a <= b;
+        case 5:
+            return a > b;
+        case 6:
+            return a != b;
+        case 7:
+            return a >= b;
+        default:
+            return 1;
+    }
+}
+
+static int
+riva_write_enable(unsigned int func, int zeta, int alpha)
+{
+    switch (func) {
+        case 1:
+            return alpha;
+        case 2:
+            return alpha && zeta;
+        case 3:
+            return zeta;
+        case 4:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static uint32_t
+riva_dither10to5(uint32_t v, int x, int y, int green)
+{
+    const uint32_t top = v >> 5;
+
+    return top + ((top < 31) && riva_dither_bit((v >> 2) & 7, x, y, green));
+}
+
+static uint32_t
+riva_zblend(uint32_t f, uint32_t d, uint32_t s)
+{
+    if (f >= 15)
+        return s;
+    return f ? ((d * (16 - f) + s * f) >> 4) : d;
+}
+
+/* A Z point at (x, y) of an A8R8G8B8 colour, its alpha enabled or not, with zeta, the configuration and alpha
+   registers and the dither bit, over a colour pixel and a zeta word, which may be one. */
+typedef struct riva_zpoint_t {
+    uint32_t color;
+    int      alpha_on;
+    int      zeta_on;
+    uint32_t config;
+    uint32_t alpha;
+    int      dither;
+    uint16_t zeta;
+} riva_zpoint_t;
+
+static void
+riva_zpoint(const riva_zpoint_t *zp, int x, int y, uint16_t *z, uint16_t *pixel)
+{
+    const uint32_t sa      = zp->alpha_on ? (zp->color >> 24) : 0xff;
+    const uint32_t chan[3] = { ((zp->color >> 16) & 0xff) << 2, ((zp->color >> 8) & 0xff) << 2, (zp->color & 0xff) << 2 };
+    const int      zt      = zp->zeta_on ? riva_compare((zp->config >> 16) & 15, zp->zeta, *z) : 1;
+    const int      at      = riva_compare((zp->alpha >> 8) & 15, zp->color >> 24, zp->alpha & 0xff);
+    const uint32_t bf      = riva_dither10to5(sa << 2, x, y, 0);
+    const int      lit     = (bf >> 1) != 0;
+    uint32_t       out     = 0;
+
+    if (!at)
+        return;
+    if (zp->zeta_on && riva_write_enable((zp->config >> 20) & 7, zt, lit))
+        *z = zp->zeta;
+    if (!riva_write_enable((zp->config >> 24) & 7, zt, lit))
+        return;
+    for (int i = 0; i < 3; i++) {
+        const uint32_t sc = zp->dither ? riva_dither10to5(chan[i], x, y, i == 1) : (chan[i] >> 5);
+        const uint32_t d  = (*pixel >> (10 - 5 * i)) & 31;
+        uint32_t       v;
+
+        if ((zp->config >> 28) & 1)
+            v = (d + sc > 31) ? 31 : (d + sc);
+        else
+            v = riva_zblend((((zp->config >> 29) & 1) ? d : bf) >> 1, ((zp->config >> 30) & 1) ? 0 : d,
+                            ((zp->config >> 31) & 1) ? 0 : sc);
+        out |= v << (10 - 5 * i);
+    }
+    *pixel = (uint16_t) out;
+}
+
+/* The blit of a Z point, as a chip maps one: its colour pixel at 64 bytes a row from 0, its zeta words from zeta; 0
+   when the alpha test fails, which draws nothing. */
+static int
+zpoint_blit(gfx3d_blit_t *op, const riva_zpoint_t *zp, int x, int y, uint32_t zeta)
+{
+    static const gfx3d_compare_t compares[16] = {
+        GFX3D_CMP_LESS_EQUAL, GFX3D_CMP_NEVER, GFX3D_CMP_LESS, GFX3D_CMP_EQUAL, GFX3D_CMP_LESS_EQUAL, GFX3D_CMP_GREATER,
+        GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_GREATER_EQUAL, GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS,
+        GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS, GFX3D_CMP_ALWAYS
+    };
+    const uint32_t c = zp->config;
+
+    if (!riva_compare((zp->alpha >> 8) & 15, zp->color >> 24, zp->alpha & 0xff))
+        return 0;
+    chip_fill(op, GFX3D_FMT_XRGB1555, ((((zp->color >> 16) & 0xff) << 22) | (((zp->color >> 8) & 0xff) << 12) | ((zp->color & 0xff) << 2)), 1, 1);
+    rects[0].left             = x;
+    rects[0].top              = y;
+    rects[0].right            = x + 1;
+    rects[0].bottom           = y + 1;
+    op->precision             = GFX3D_BLIT_RGB10;
+    op->dither                = zp->dither ? &riva_dither : NULL;
+    op->blend.enable          = 1;
+    op->blend.factor_bits     = 4;
+    op->blend.at_destination  = 1;
+    op->blend.alpha_dither    = &riva_dither;
+    op->blend.alpha.a.source  = GFX3D_SOURCE_COLOR0;
+    op->blend.color0          = (zp->alpha_on ? (zp->color >> 24) : 0xff) << 24;
+    op->blend.src             = ((c >> 28) & 1) ? GFX3D_BLEND_ONE
+                              : (((c >> 31) & 1) ? GFX3D_BLEND_ZERO : (((c >> 29) & 1) ? GFX3D_BLEND_DST_COLOR : GFX3D_BLEND_SRC_ALPHA));
+    op->blend.dst             = ((c >> 28) & 1) ? GFX3D_BLEND_ONE
+                              : (((c >> 30) & 1) ? GFX3D_BLEND_ZERO : (((c >> 29) & 1) ? GFX3D_BLEND_INV_DST_COLOR : GFX3D_BLEND_INV_SRC_ALPHA));
+    op->depth.enable          = 1;
+    op->depth.buffer.offset   = zeta;
+    op->depth.buffer.pitch    = 64;
+    op->depth.func            = zp->zeta_on ? compares[(c >> 16) & 15] : GFX3D_CMP_ALWAYS;
+    op->depth.value           = zp->zeta;
+    for (int k = 0; k < 4; k++) {
+        op->depth.writes[k] = (uint8_t) (zp->zeta_on && riva_write_enable((c >> 20) & 7, k >> 1, k & 1));
+        op->depth.stores[k] = (uint8_t) riva_write_enable((c >> 24) & 7, k >> 1, k & 1);
+    }
+    return 1;
+}
+
+/* Z points of random colours, alphas, zetas, configurations and pixels against the chip's, their zeta words apart
+   from the colour and, at times, the same. */
+static void
+test_zpoints(void)
+{
+    gfx3d_blit_t op;
+
+    for (int n = 0; n < 20000; n++) {
+        riva_zpoint_t  zp;
+        const int      x     = range(0, 32);
+        const int      y     = range(0, 32);
+        const uint32_t zeta  = (n % 8) ? 0x4000 : 0; /* the zeta words over the colour pixels at times */
+        uint16_t       z     = (uint16_t) next();
+        uint16_t       pixel = (uint16_t) next();
+
+        zp.color    = next();
+        zp.alpha_on = next() % 2;
+        zp.zeta_on  = (next() % 4) != 0;
+        zp.config   = next();
+        zp.alpha    = next() % 4 ? (0x800 | (next() & 0xff)) : next();
+        zp.dither   = next() % 2;
+        zp.zeta     = (uint16_t) ((next() % 4) ? next() : z);
+        if (!zeta)
+            z = pixel;
+        gfx3d_store_le(vram + y * 64 + x * 2, 2, pixel);
+        gfx3d_store_le(vram + zeta + y * 64 + x * 2, 2, z);
+        if (zeta)
+            riva_zpoint(&zp, x, y, &z, &pixel);
+        else
+            riva_zpoint(&zp, x, y, &pixel, &pixel);
+        if (zpoint_blit(&op, &zp, x, y, zeta))
+            chip_draw(&op);
+        if ((gfx3d_load_le(vram + y * 64 + x * 2, 2) != pixel) || (gfx3d_load_le(vram + zeta + y * 64 + x * 2, 2) != (zeta ? z : pixel))) {
+            fprintf(stderr, "zpoint case %d: %04x %04x, the chip %04x %04x\n", n, gfx3d_load_le(vram + y * 64 + x * 2, 2),
+                    gfx3d_load_le(vram + zeta + y * 64 + x * 2, 2), pixel, zeta ? z : pixel);
+            failures++;
+            break;
+        }
+    }
+    summary("zpoints");
 }
 
 /* Beta one half: X8R8G8B8 red over X1R5G5B5 blue, weighed at 5 bits, red and blue 16 and 15 or 16 at 10 bits
@@ -5690,6 +6040,7 @@ main(void)
     test_32_bpp_keeps_10_bits();
     test_beta_blend();
     test_planar_yuv();
+    test_zpoints();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
