@@ -29,11 +29,11 @@ columns(int at, unsigned int width, int left, int right, int *x0, int *x1)
     return *x0 < *x1;
 }
 
-/* Channel v of bits widened to 8 as v * 255 / (2^bits - 1), rounding down. */
+/* A 5-bit channel v widened to 8 as v * 255 / 31, rounding down, or with repeat its top bits repeated below it. */
 static uint32_t
-widen_down(uint32_t v, unsigned int bits)
+widen5(uint32_t v, int repeat)
 {
-    return v * 255 / ((1u << bits) - 1);
+    return repeat ? ((v << 3) | (v >> 2)) : (v * 255 / 31);
 }
 
 /* A cursor's pixel (i, j) over d. */
@@ -58,9 +58,11 @@ cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, u
             return (d & 0xff000000) | out;
         case GFX3D_CURSOR_MASKED:
             v = gfx3d_read_mem(mem, gfx3d_address(&c->buffer, i, j, 2), 2);
-            if (!(v & 0x8000))
-                return d;
-            return (d & 0xff000000) | (widen_down((v >> 10) & 31, 5) << 16) | (widen_down((v >> 5) & 31, 5) << 8) | widen_down(v & 31, 5);
+            for (unsigned int sh = 0; sh < 3; sh++)
+                out |= widen5((v >> (5 * sh)) & 31, c->widen_repeat) << (8 * sh);
+            if (v & 0x8000)
+                return (d & 0xff000000) | out;
+            return (c->inverts && (v & 0x7fff)) ? (d ^ out) : d;
         default:
             bit     = (unsigned int) i;
             and_bit = (gfx3d_read_mem(mem, row + bit / 8, 1) >> (7 - bit % 8)) & 1;
