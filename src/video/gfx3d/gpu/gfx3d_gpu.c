@@ -41,15 +41,15 @@
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
  *          A draw the device cannot run at all, colour and depth in the
- *          same bytes, a stencil, a stipple or a fog table, is refused,
+ *          same bytes, a stencil, a stipple, a fog table or a blend that
+ *          wraps or widens its destination with zero bits, is refused,
  *          and the renderer draws it in memory, that draw alone. A depth
  *          above other bits of its word, as 24 bits over a stencil byte,
  *          is written back into its bits alone.
  *
- *          Approximate: blending is fixed function at 8 bits a channel,
- *          so a wrapped blend clamps and the destination widens as the
- *          copy holds it; dithering comes before the blend, and 32-bit
- *          depth keeps 24 bits.
+ *          Approximate: dithering comes before the blend, which is
+ *          fixed function at 8 bits a channel, and 32-bit depth keeps 24
+ *          bits.
  *
  * Authors: Ali Mosavian
  *
@@ -1619,9 +1619,11 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && !splits_alpha(st)) || (st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test
-        || st->stipple || st->fog_from_table || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
-        || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget)))
-        return PATH_REFUSED; /* no stencil, stipple, fog table, nearest keys, split chains, buffers outside video
+        || st->stipple || st->fog_from_table || (st->blend && (st->blend_wrap || st->dest_zero_extend)) || !textures_samplable(st)
+        || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory) || !pages_hold(&v->mem, &ctarget)
+        || (uses_depth && !pages_hold(&v->mem, &dtarget)))
+        return PATH_REFUSED; /* no stencil, stipple, fog table, blend the fixed function cannot do, nearest keys, split
+                                chains, buffers outside video
                                 memory or pixels across pages */
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */

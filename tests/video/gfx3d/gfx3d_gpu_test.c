@@ -1385,6 +1385,21 @@ main(int argc, char **argv)
             check(gpu, names[op], &st, NULL, 2);
         }
 
+        /* a subtraction that wraps modulo 256, and a destination widened with zero bits, which the device's
+           fixed-function blend cannot do: drawn in memory, as software draws them */
+        reset_memory();
+        target(&st, format);
+        st.blend      = 1;
+        st.blend_src  = GFX3D_BLEND_ONE;
+        st.blend_dst  = GFX3D_BLEND_ONE;
+        st.blend_op   = GFX3D_BLEND_OP_SUBTRACT;
+        st.blend_wrap = 1;
+        check(gpu, "blend wrap", &st, NULL, 1);
+        st.blend_wrap       = 0;
+        st.blend_op         = GFX3D_BLEND_OP_ADD;
+        st.dest_zero_extend = 1;
+        check(gpu, "blend zero-extended destination", &st, NULL, 1);
+
         /* alpha and intensity, opaque in every other draw */
         reset_memory();
         target(&st, format);
