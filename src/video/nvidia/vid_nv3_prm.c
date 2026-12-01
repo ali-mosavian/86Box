@@ -23,7 +23,7 @@
 enum {
     NV3_RMA_SIG,       /* the signature */
     NV3_RMA_ADDRESS,   /* below 16 MB BAR0, above BAR1 */
-    NV3_RMA_DATA,      /* a dword there, fetched at its first byte and stored at its last */
+    NV3_RMA_DATA,      /* a dword there, read at each byte and stored at its last */
     NV3_RMA_PART,      /* a byte there */
     NV3_RMA_DATA_NEXT, /* as DATA, the address moving on by 4 after the last byte */
     NV3_RMA_PART_NEXT  /* as PART */
@@ -81,8 +81,7 @@ nv3_rma_read(nv_t *d, unsigned offset)
         case NV3_RMA_DATA:
         case NV3_RMA_DATA_NEXT:
             {
-                if (!lane)
-                    d->rma_data = nv3_rma_target_read(d, d->rma_address, 4);
+                d->rma_data         = nv3_rma_target_read(d, d->rma_address, 4);
                 const uint8_t value = (uint8_t) (d->rma_data >> shift);
                 if (lane == 3 && (offset >> 2) == NV3_RMA_DATA_NEXT)
                     d->rma_address += 4;

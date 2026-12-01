@@ -33,8 +33,40 @@ blocks only NV3 has are in their own files:
   `01h`–`1Ch` but `17h`, decoded into the 2D operations NV4 and later use;
   class `17h` (Direct3D 5) is in [`vid_nv_d3d.c`](../../src/video/nvidia/vid_nv_d3d.c).
 
+## Real mode access
+
+Ports `3D0h`–`3D3h` show four bytes of an RMA register, picked by CR38 bits
+3–1; CR38 bit 0 lets writes through. The registers are SIG (`2B16D065h`),
+ADDR (below 16 MB BAR0, above it BAR1), DATA, DATA_PARTIAL and their
+auto-incrementing forms. The BIOS reaches BAR0 this way:
+
+- Its dword read sets ADDR, picks DATA (CR38 5) and reads `3D2h` before
+  `3D0h`, so every DATA read reaches the address.
+- Around every access it saves ADDR and DATA's low half, read at the old
+  address, and puts them back through DATA_PARTIAL (CR38 7, `3D0h` only).
+- VBE `PhysBasePtr` comes from BAR1's mirror at `1814h` read this way.
+
+Found by tracing XP's boot (`BOX_VIDEO_TRACE`, `NV3_TRACE`) and reading the
+ELSA BIOS's helpers at `C000:3663h`–`3736h`.
+
+## Driver behaviour
+
+- **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
+  unlocks the extended CRTC with SR6 = `57h`, after reading `3D0h` (it writes
+  `5706h` there instead when that read is not `FFFFh`). It probes
+  `PMC_BOOT_0` and `PFB_BOOT_0` through RMA on every VBE call.
+- **XP `vga.sys`** (VgaSave, used during boot, in Safe Mode and until the
+  board's driver loads): VBE `4F00h`, `4F01h` for every mode, then `4F02h`
+  with `4112h` (640×480, 32 bpp, linear), `4F03h` and `4F01h` `4112h`, and
+  draws at `PhysBasePtr`. With a wrong `PhysBasePtr` it clears physical
+  memory and the machine resets.
+
 ## Model choices
 
+- A DATA read reaches the address at each byte, for both orders the BIOS
+  reads in. A latch filled at `3D0h` gave the high half the previous
+  address's (`PMC_BOOT_0`'s): `PhysBasePtr` read `30000h` on both boards,
+  and XP's `vga.sys` cleared memory from there and reset the machine.
 - 2D pixels are gfx3d blits: colours at 10 bits a channel, dithered into
   15 bits with NV3's ordered dither, the ROP's result compared with the chroma
   key, and its high bit from `CTX_SWITCH` bit 9. Beta blends weigh at 5 bits.

@@ -177,6 +177,30 @@ test_card_real_mode_access(void)
     nv3_rig_destroy(r);
 }
 
+/* The ELSA and Creative BIOSes save the window by reading DATA's low half at the old address, then read a dword
+   high half first (3D2h, then 3D0h): each read reaches the address, or VBE PhysBasePtr gets PMC_BOOT_0's high half. */
+static void
+test_card_real_mode_access_high_half_first(void)
+{
+    nv3_rig_t *r = nv3_rig_create(0, MB4, 0);
+
+    wr(r, PBUS_PCI + 0x14, 0xe5000000);
+    lock(r, 0x57);
+    rma_put(r, 0x03, PMC_BOOT_0);
+    crtc_write(r, 0x38, 0x05);
+    (void) nv3_rig_in(r, 0x3d0);
+    (void) nv3_rig_in(r, 0x3d1);
+    rma_put(r, 0x03, PBUS_PCI + 0x14);
+    crtc_write(r, 0x38, 0x05);
+    uint32_t value = (uint32_t) nv3_rig_in(r, 0x3d2) << 16;
+    value |= (uint32_t) nv3_rig_in(r, 0x3d3) << 24;
+    value |= nv3_rig_in(r, 0x3d0);
+    value |= (uint32_t) nv3_rig_in(r, 0x3d1) << 8;
+    CHECK(value == nv3_rig_config_read(r, 0x14, 4), "BAR1 %08x read as %08x", nv3_rig_config_read(r, 0x14, 4),
+          value);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_instance_memory(void)
 {
@@ -1462,7 +1486,8 @@ static const test_t card_tests[] = {
     { "vblank and soft interrupts",   test_card_vblank_and_soft_interrupts        },
     { "PMC resets PFIFO",             test_card_pmc_resets_pfifo                  },
     { "real mode access",             test_card_real_mode_access                  },
-    { "instance memory",              test_card_instance_memory                   },
+    { "real mode access high half",   test_card_real_mode_access_high_half_first  },
+    { "instance memory",             test_card_instance_memory                   },
     { "PBUS mirror",                  test_card_pbus_mirror                       },
     { "byte writes clear their bits", test_card_byte_writes_clear_only_their_bits },
     { "cursor position",              test_card_cursor_position_changes_display   },
