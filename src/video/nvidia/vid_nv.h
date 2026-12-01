@@ -199,15 +199,17 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void     nv_pfifo_reset(nv_fifo_t *fifo);
-void     nv_pfifo_service(nv_t *d);
-uint32_t nv_pfifo_read(nv_t *d, uint32_t addr);
-void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
-void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
-uint32_t nv_pgraph_read(nv_t *d, uint32_t addr);
-void     nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
-void     nv_device_update_mappings(nv_t *d);
+uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
+void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
+void      nv_pfifo_reset(nv_fifo_t *fifo);
+void      nv_pfifo_service(nv_t *d);
+uint32_t  nv_pfifo_read(nv_t *d, uint32_t addr);
+void      nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t  nv_pfifo_user_read(const nv_t *d, uint32_t addr);
+void      nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
+void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
+void      nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
 void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -281,5 +283,19 @@ void     nv10_pvideo_draw(svga_t *svga, int displine);
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
 uint32_t nv_ramin_readl(const nv_t *d, uint32_t offset);
 uint32_t nv_ramht_lookup(const nv_t *d, unsigned channel, uint32_t handle);
+
+/* vid_nv_dma.c */
+int            nv_dma_bind(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
+int            nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma);
+unsigned       nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address);
+uint8_t        nv_dma_bus_readb(const nv_t *d, uint32_t address);
+uint32_t       nv_dma_bus_readl(const nv_t *d, uint32_t address);
+const uint8_t *nv_dma_system_ptr(const nv_t *d, uint32_t address, unsigned length);
+void           nv_dma_bus_read(const nv_t *d, uint32_t address, uint8_t *dest, unsigned length);
+void           nv_dma_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned length);
+int            nv_dma_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size);
+int            nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t *notifier);
+void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion);
+int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
 
 #endif

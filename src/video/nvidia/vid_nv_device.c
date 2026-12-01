@@ -13,7 +13,6 @@
 #include <86box/io.h>
 #include <86box/i2c.h>
 #include <86box/mem.h>
-#include <86box/agpgart.h>
 #include <86box/pci.h>
 #include <86box/rom.h>
 #include <86box/timer.h>
@@ -72,8 +71,8 @@ nv4_graph_subchannel(const nv_graph_t *graph)
     return (graph->ctx_user >> 13) & 7;
 }
 
-static uint32_t *
-nv4_graph_object(nv_t *d, unsigned subchannel)
+uint32_t *
+nv_pgraph_object(nv_t *d, unsigned subchannel)
 {
     nv_graph_t *graph = &d->graph;
     if (d->board->chipset >= 0x10 && subchannel == nv4_graph_subchannel(graph))
@@ -81,35 +80,13 @@ nv4_graph_object(nv_t *d, unsigned subchannel)
     return graph->context[subchannel];
 }
 
-static void
-nv4_graph_write_object(nv_t *d, unsigned subchannel, unsigned field)
+void
+nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field)
 {
-    const uint32_t *context = nv4_graph_object(d, subchannel);
+    const uint32_t *context = nv_pgraph_object(d, subchannel);
     const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
     d->graph.context[subchannel][field] = context[field];
     nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
-}
-
-static int
-nv4_graph_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
-{
-    const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
-        return 0;
-    if (dma_class == 0x30)
-        instance = 0;
-
-    const unsigned field = slot == 0 ? 1 : 2;
-    uint32_t *context = nv4_graph_object(d, subchannel);
-    if (slot == 1) {
-        const int m2mf_input = (context[0] & 0xff) == 0x39;
-        context[field] = (m2mf_input ? 0 : context[field] & 0xffff0000) | instance;
-    } else {
-        context[field] = (context[field] & 0xffff) | (instance << 16);
-    }
-
-    nv4_graph_write_object(d, subchannel, field);
-    return 1;
 }
 
 static int
@@ -120,13 +97,13 @@ nv10_graph_bind_surface2d(nv_t *d, unsigned subchannel, unsigned class_id, uint3
     if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
         return 0;
 
-    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
+    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
     *context &= ~0x02004000u;
     if (surface_class != 0x30)
         *context |= 0x02000000u;
     if (swizzled)
         *context |= 0x4000;
-    nv4_graph_write_object(d, subchannel, 0);
+    nv_pgraph_write_object(d, subchannel, 0);
     return 1;
 }
 
@@ -139,11 +116,11 @@ nv10_graph_bind_2d_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t
     if (object_class != 0x30 && object_class != classes[slot])
         return 0;
 
-    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
+    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
     *context &= ~masks[slot];
     if (object_class != 0x30)
         *context |= masks[slot];
-    nv4_graph_write_object(d, subchannel, 0);
+    nv_pgraph_write_object(d, subchannel, 0);
     return 1;
 }
 
@@ -157,9 +134,9 @@ nv10_graph_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsi
     if (data >= (operation ? 6u : 3u))
         return 0;
 
-    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
+    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
     *context = (*context & ~mask) | ((data + !operation) << shift);
-    nv4_graph_write_object(d, subchannel, 0);
+    nv_pgraph_write_object(d, subchannel, 0);
     return 1;
 }
 
@@ -167,179 +144,6 @@ static uint32_t
 nv4_graph_surface2d_bound_mask(const nv_t *d)
 {
     return d->board->chipset >= 0x10 ? 0x02000000 : 0x01000000;
-}
-
-static int
-nv4_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
-{
-    dma->object = instance << 4;
-    dma->flags = nv_ramin_readl(d, dma->object);
-    dma->limit = nv_ramin_readl(d, dma->object + 4);
-    dma->target = (dma->flags >> 16) & 3;
-    return instance && (dma->flags & 0x1000) && dma->target != 1 &&
-           (!dma->target || (d->pci[4] & PCI_COMMAND_L_BM));
-}
-
-static unsigned
-nv4_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address)
-{
-    const uint64_t adjusted = offset + (dma->flags >> 20);
-    if (offset > dma->limit || adjusted > UINT32_MAX)
-        return 0;
-
-    const int linear = dma->flags & 0x2000;
-    const uint32_t pte_address = dma->object + 8 + (linear ? 0 : (adjusted >> 12) * 4);
-    const uint32_t pte = pte_address < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, pte_address) : 0;
-    const uint64_t physical = (pte & ~0xfffu) + (linear ? adjusted : adjusted & 0xfff);
-    if (!(pte & 1) || (write && !(pte & 2)) ||
-        physical > (dma->target ? UINT32_MAX : d->svga.vram_mask))
-        return 0;
-
-    *address = physical;
-    const unsigned page_remaining = 4096 - (*address & 0xfff);
-    const uint64_t object_remaining = (uint64_t) dma->limit - offset + 1;
-    return object_remaining < page_remaining ? object_remaining : page_remaining;
-}
-
-static uint8_t
-nv4_bus_fetchb(const nv_t *d, uint32_t address)
-{
-    const uint8_t value = mem_readb_phys(address);
-    if (d->trace_bus)
-        always_log("NV DMA R addr=%08x size=1 value=%02x\n", address, value);
-    return value;
-}
-
-static uint8_t
-nv4_bus_readb(const nv_t *d, uint32_t address)
-{
-    uint8_t value;
-    if (nv_trace_dma_replay(d->inputs, address, &value, 1))
-        return value;
-    value = nv4_bus_fetchb(d, address);
-    nv_trace_dma_record(d->inputs, address, &value, 1);
-    return value;
-}
-
-static uint32_t
-nv4_bus_readl(const nv_t *d, uint32_t address)
-{
-    uint32_t value;
-    if (nv_trace_dma_replay(d->inputs, address, &value, sizeof(value)))
-        return value;
-    value = mem_readl_phys(address);
-    nv_trace_dma_record(d->inputs, address, &value, sizeof(value));
-    if (d->trace_bus)
-        always_log("NV DMA R addr=%08x size=4 value=%08x\n", address, value);
-    return value;
-}
-
-static void
-nv4_bus_writeb(const nv_t *d, uint32_t address, uint8_t value)
-{
-    if (d->trace_bus)
-        always_log("NV DMA W addr=%08x size=1 value=%02x\n", address, value);
-    nv_trace_dma_write(d->inputs, address, &value, 1);
-    mem_writeb_phys(address, value);
-}
-
-static const uint8_t *
-nv4_dma_system_ptr(const nv_t *d, uint32_t address, unsigned length)
-{
-    if (d->trace_bus || d->inputs)
-        return NULL;
-    const uint8_t *memory = agpgart_bus_ptr(address, length);
-    const uintptr_t offset = (uintptr_t) memory - (uintptr_t) d->svga.vram;
-    if (!memory || offset <= d->svga.vram_mask || offset + length - 1 <= d->svga.vram_mask)
-        return NULL;
-    return memory;
-}
-
-static void
-nv4_bus_read(const nv_t *d, uint32_t address, uint8_t *dest, unsigned length)
-{
-    if (nv_trace_dma_replay(d->inputs, address, dest, length))
-        return;
-    const uint8_t *memory = nv4_dma_system_ptr(d, address, length);
-    if (memory) {
-        memcpy(dest, memory, length);
-        return;
-    }
-    const unsigned copied = d->trace_bus ? 0 : mem_read_phys_block(dest, address, length);
-    for (unsigned i = copied; i < length; i++)
-        dest[i] = nv4_bus_fetchb(d, address + i);
-    nv_trace_dma_record(d->inputs, address, dest, length);
-}
-
-static void
-nv4_bus_write(const nv_t *d, uint32_t address, const uint8_t *src, unsigned length)
-{
-    nv_trace_dma_write(d->inputs, address, src, length);
-    const unsigned written = d->trace_bus ? 0 : mem_write_phys_block(src, address, length);
-    for (unsigned i = written; i < length; i++) {
-        if (d->trace_bus)
-            always_log("NV DMA W addr=%08x size=1 value=%02x\n", address + i, src[i]);
-        mem_writeb_phys(address + i, src[i]);
-    }
-}
-
-static int
-nv4_graph_read_dma(const nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
-{
-    for (unsigned copied = 0; copied < size;) {
-        uint32_t address;
-        unsigned length = nv4_dma_span(d, dma, offset + copied, 0, &address);
-        if (!length)
-            return 0;
-        length = MIN(length, size - copied);
-        if (dma->target) {
-            nv4_bus_read(d, address, dest + copied, length);
-        } else {
-            length = nv_pfb_graph_span(d, &address, length);
-            memcpy(dest + copied, d->svga.vram + address, length);
-        }
-        copied += length;
-    }
-    return 1;
-}
-
-static int
-nv4_graph_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t *notifier)
-{
-    nv_dma_t dma;
-    if (!nv4_dma_load(d, instance, &dma))
-        return 0;
-
-    for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
-        if (!nv4_dma_span(d, &dma, slot * 16 + i, 1, &notifier->address[i]))
-            return 0;
-    notifier->target = dma.target;
-    return 1;
-}
-
-static void
-nv4_graph_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
-{
-    nv_ptimer_update(d);
-    const uint64_t timestamp = d->ptimer_ticks << 5;
-    for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
-        const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
-        if (notifier->target)
-            nv4_bus_writeb(d, notifier->address[i], value);
-        else
-            nv_pfb_graph_writeb(d, notifier->address[i], value);
-    }
-    nv_trace_checkpoint(d->inputs);
-}
-
-static int
-nv4_graph_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion)
-{
-    nv_notifier_t notifier;
-    if (!nv4_graph_notifier_address(d, instance, slot, &notifier))
-        return 0;
-    nv4_graph_store_notifier(d, &notifier, completion);
-    return 1;
 }
 
 static void
@@ -350,7 +154,7 @@ nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
         for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
             nv10_raster_gpu_synchronize(d->raster_gpu, notifier->address[i], 1);
     }
-    nv4_graph_store_notifier(d, notifier, 0);
+    nv_dma_store_notifier(d, notifier, 0);
     if (!notifier->target && d->raster_gpu_defer)
         nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
     if (graph->notify & NV4_NOTIFY_AWAKEN) {
@@ -365,7 +169,7 @@ nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
 {
     const unsigned rows = copy->rows & 0x7ff;
     nv_dma_t input, output;
-    if (!nv4_dma_load(d, instances & 0xffff, &input) || !nv4_dma_load(d, instances >> 16, &output))
+    if (!nv_dma_load(d, instances & 0xffff, &input) || !nv_dma_load(d, instances >> 16, &output))
         return 0;
     if (copy->width && rows) {
         const uint64_t last_input = (uint64_t) copy->offset[0] + (uint64_t) (rows - 1) * copy->pitch[0] + copy->width - 1;
@@ -380,8 +184,8 @@ nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
         const uint64_t dst_row = (uint64_t) copy->offset[1] + (uint64_t) row * copy->pitch[1];
         for (unsigned copied = 0; copied < copy->width;) {
             uint32_t src, dst;
-            const unsigned src_span = nv4_dma_span(d, &input, src_row + copied, 0, &src);
-            const unsigned dst_span = nv4_dma_span(d, &output, dst_row + copied, 1, &dst);
+            const unsigned src_span = nv_dma_span(d, &input, src_row + copied, 0, &src);
+            const unsigned dst_span = nv_dma_span(d, &output, dst_row + copied, 1, &dst);
             unsigned length = src_span < dst_span ? src_span : dst_span;
             if (!length)
                 return 0;
@@ -393,12 +197,12 @@ nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
                 length = nv_pfb_graph_span(d, &dst, length);
 
             if (input.target) {
-                nv4_bus_read(d, src, buffer, length);
+                nv_dma_bus_read(d, src, buffer, length);
             } else {
                 memcpy(buffer, &d->svga.vram[src], length);
             }
             if (output.target) {
-                nv4_bus_write(d, dst, buffer, length);
+                nv_dma_bus_write(d, dst, buffer, length);
             } else {
                 memcpy(&d->svga.vram[dst], buffer, length);
                 d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
@@ -415,11 +219,11 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
     nv_graph_t *graph = &d->graph;
     if (notify > 1 || graph->m2mf.format != 0x0101)
         return 0;
-    const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, nv4_graph_object(d, subchannel)[2]);
+    const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, nv_pgraph_object(d, subchannel)[2]);
     if (!copied && d->board->chipset < 0x10)
         return 0;
-    if (!nv4_graph_write_notifier(d, nv4_graph_object(d, subchannel)[1] >> 16, 1,
-                                  copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT))
+    if (!nv_dma_write_notifier(d, nv_pgraph_object(d, subchannel)[1] >> 16, 1,
+                               copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT))
         return 0;
     if (notify)
         graph->intr |= NV4_PGRAPH_BUFFER_NOTIFY;
@@ -466,9 +270,9 @@ nv4_graph_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
 static void
 nv4_graph_set_object_format(nv_t *d, unsigned subchannel, uint32_t mask, uint32_t value)
 {
-    uint32_t *context = &nv4_graph_object(d, subchannel)[1];
+    uint32_t *context = &nv_pgraph_object(d, subchannel)[1];
     *context = (*context & ~mask) | value;
-    nv4_graph_write_object(d, subchannel, 1);
+    nv_pgraph_write_object(d, subchannel, 1);
 }
 
 static const uint8_t nv4_context_color_formats[] = { 0, 0xb, 8, 0xd };
@@ -600,7 +404,7 @@ nv4_graph_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t
             return 1;
         case 0x318:
         case 0x31c: {
-            const uint32_t bit_order = nv4_graph_object(d, subchannel)[1] & 3;
+            const uint32_t bit_order = nv_pgraph_object(d, subchannel)[1] & 3;
             if (bit_order != 1 && bit_order != 2)
                 return 0;
             if (bit_order == 1) {
@@ -759,15 +563,15 @@ nv4_graph_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_
         if (class_id != 0x30 &&
             ((flags & 0x0ff00000) || (nv_ramin_readl(d, object + 4) & 0xff) != 0xff))
             return 0;
-        return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
+        return nv_dma_bind(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
     }
     if (class_id != 0x53 && class_id != 0x30)
         return 0;
-    uint32_t *context = &nv4_graph_object(d, subchannel)[0];
+    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
     *context &= ~0x02000000u;
     if (class_id == 0x53)
         *context |= 0x02000000u;
-    nv4_graph_write_object(d, subchannel, 0);
+    nv_pgraph_write_object(d, subchannel, 0);
     return 1;
 }
 
@@ -821,9 +625,9 @@ static int
 nv4_graph_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom)
 {
     nv_graph_t *graph = &d->graph;
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned source_format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const unsigned class_id = context_a & 0xff;
@@ -931,7 +735,7 @@ static void
 nv4_graph_solid_clip(nv_t *d, unsigned subchannel, int bounds[4])
 {
     const nv_graph_t *graph = &d->graph;
-    if (nv4_graph_object(d, subchannel)[0] & 0x2000) {
+    if (nv_pgraph_object(d, subchannel)[0] & 0x2000) {
         bounds[0] = MAX(bounds[0], (int16_t) graph->clip_min[0]);
         bounds[1] = MAX(bounds[1], (int16_t) graph->clip_min[1]);
         bounds[2] = MIN(bounds[2], (int32_t) (graph->clip_max[0] << 14) >> 14);
@@ -1137,8 +941,8 @@ static int
 nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
     nv_graph_t *graph = &d->graph;
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
-    const uint32_t context_b = nv4_graph_object(d, subchannel)[1];
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned bit_order = context_b & 3;
     const unsigned format = (context_b >> 8) & 0x3f;
     const unsigned surface_format = graph->surface_format & 0xf;
@@ -1339,7 +1143,7 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, uint32_t context_a, unsig
 {
     nv_graph_t *graph = &d->graph;
     nv_dma_t dma;
-    if (!nv4_dma_load(d, nv4_graph_object(d, subchannel)[2] & 0xffff, &dma))
+    if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
 
     const unsigned bits = graph->index_format ? 4 : 8;
@@ -1353,7 +1157,7 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, uint32_t context_a, unsig
         const unsigned index = (data >> shift) & index_mask;
         const uint64_t offset = (uint64_t) graph->palette_offset + index * entry_bytes;
         uint8_t entry[4];
-        if (!nv4_graph_read_dma(d, &dma, offset, entry, entry_bytes))
+        if (!nv_dma_read(d, &dma, offset, entry, entry_bytes))
             return 0;
         uint32_t color = 0;
         for (unsigned lane = 0; lane < entry_bytes; lane++)
@@ -1396,8 +1200,8 @@ nv4_graph_cpu_upload(nv_t *d, unsigned subchannel, unsigned class_id, unsigned m
                 return 0;
             break;
     }
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
-    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
@@ -1460,9 +1264,9 @@ nv10_graph_stretched_image(nv_t *d, unsigned subchannel, unsigned method, uint32
             break;
     }
 
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
-    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
     const unsigned bytes = destination == 5 ? 2 : 4;
@@ -1540,7 +1344,7 @@ nv4_graph_blit(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     }
     if (method != 0x308)
         return 0;
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
@@ -1686,8 +1490,8 @@ nv10_graph_texture_upload(nv_t *d, unsigned subchannel, unsigned method, uint32_
             break;
     }
 
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
-    const unsigned format = (nv4_graph_object(d, subchannel)[1] >> 8) & 0x3f;
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    const unsigned format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const int swizzled = (context_a & 0x4000) != 0;
     const unsigned surface = swizzled ? 5 : 0;
     const unsigned surface_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
@@ -1781,8 +1585,8 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
 {
     nv_graph_t *graph = &d->graph;
     const nv_scaled_image_t *image = &graph->scaled_image;
-    const uint32_t context_a = nv4_graph_object(d, subchannel)[0];
-    const uint32_t context_b = nv4_graph_object(d, subchannel)[1];
+    const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
+    const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned pitch = image->input_format & 0xffff;
     const unsigned source_format = (context_b >> 8) & 0x3f;
     const int native = (context_a & 0xff) == 0x89;
@@ -1864,7 +1668,7 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
     }
 
     nv_dma_t dma;
-    if (!nv4_dma_load(d, nv4_graph_object(d, subchannel)[2] & 0xffff, &dma))
+    if (!nv_dma_load(d, nv_pgraph_object(d, subchannel)[2] & 0xffff, &dma))
         return 0;
     const uint64_t image_bytes = (uint64_t) row_bytes * rows;
     if (image_bytes > (uint64_t) d->svga.vram_mask + 1)
@@ -1874,7 +1678,7 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
         return 0;
     for (unsigned row = 0; row < rows; row++) {
         const uint64_t start = (uint64_t) image->input_offset + (src_y + row) * pitch + src_x * bytes;
-        if (!nv4_graph_read_dma(d, &dma, start, pixels + row * row_bytes, row_bytes)) {
+        if (!nv_dma_read(d, &dma, start, pixels + row * row_bytes, row_bytes)) {
             free(pixels);
             return 0;
         }
@@ -2003,10 +1807,10 @@ nv4_graph_texture_target(nv_t *d, unsigned subchannel, unsigned unit, unsigned b
                          uint32_t offset, nv4_triangle_target_t *target)
 {
     const unsigned slot = (binding & 1) ? 0 : 1;
-    const unsigned instance = (nv4_graph_object(d, subchannel)[2] >> (slot * 16)) & 0xffff;
+    const unsigned instance = (nv_pgraph_object(d, subchannel)[2] >> (slot * 16)) & 0xffff;
     nv_dma_t dma;
-    if (!binding || !nv4_dma_load(d, instance, &dma) ||
-        !nv4_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
+    if (!binding || !nv_dma_load(d, instance, &dma) ||
+        !nv_dma_span(d, &dma, offset, 0, &target->texture_offset[unit]))
         return 0;
 
     const uint64_t available = (uint64_t) dma.limit + 1 - offset;
@@ -2029,7 +1833,7 @@ nv10_graph_read_texture_dma(void *device, unsigned instance, uint32_t offset, ui
 {
     nv_t *d = device;
     nv_dma_t dma;
-    return nv4_dma_load(d, instance, &dma) && nv4_graph_read_dma(d, &dma, offset, dest, size);
+    return nv_dma_load(d, instance, &dma) && nv_dma_read(d, &dma, offset, dest, size);
 }
 
 static int
@@ -2037,7 +1841,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
 {
     const nv_graph_t *graph = &d->graph;
     const nv4_triangle_state_t *state = &graph->triangles[channel];
-    if (!(nv4_graph_object(d, subchannel)[0] & 0x02000000))
+    if (!(nv_pgraph_object(d, subchannel)[0] & 0x02000000))
         return 0;
 
     const unsigned format = (graph->surface_format >> 8) & 15;
@@ -2165,7 +1969,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
         if (!nv4_graph_texture_target(d, subchannel, unit, binding, texture->offset, &target)) {
             if (d->trace_errors && !d->trace_method_blocked)
                 pclog("NV10 CELSIUS TEXTURE unit=%u format=%08x offset=%08x context_c=%08x\n",
-                      unit, texture->format, texture->offset, nv4_graph_object(d, subchannel)[2]);
+                      unit, texture->format, texture->offset, nv_pgraph_object(d, subchannel)[2]);
             return 0;
         }
     }
@@ -2334,12 +2138,12 @@ nv10_graph_vertex_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset,
     memset(result, 0, fields * sizeof(*result));
     for (unsigned i = 0; i < bytes;) {
         uint32_t address;
-        unsigned length = nv4_dma_span(d, dma, offset + i, 0, &address);
+        unsigned length = nv_dma_span(d, dma, offset + i, 0, &address);
         if (!length)
             return 0;
         if (length > bytes - i)
             length = bytes - i;
-        const uint8_t *memory = dma->target ? nv4_dma_system_ptr(d, address, length) : NULL;
+        const uint8_t *memory = dma->target ? nv_dma_system_ptr(d, address, length) : NULL;
         if (d->raster_gpu_defer) {
             if (!dma->target)
                 nv10_raster_gpu_synchronize(d->raster_gpu, address, length);
@@ -2348,7 +2152,7 @@ nv10_graph_vertex_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset,
         }
         for (unsigned lane = 0; lane < length; lane++) {
             const uint32_t value = memory ? memory[lane] :
-                                   dma->target ? nv4_bus_readb(d, address + lane) : nv_pfb_graph_readb(d, address + lane);
+                                   dma->target ? nv_dma_bus_readb(d, address + lane) : nv_pfb_graph_readb(d, address + lane);
             const unsigned byte = i + lane;
             result[byte >> field_shift] |= value << ((byte & (field_bytes - 1)) * 8);
         }
@@ -2411,7 +2215,7 @@ static int
 nv10_graph_fetch_vertex(nv_t *d, const nv10_celsius_t *celsius, uint32_t index, nv10_celsius_vertex_t *vertex)
 {
     nv_dma_t dma;
-    if (!nv4_dma_load(d, celsius->vertex_dma, &dma))
+    if (!nv_dma_load(d, celsius->vertex_dma, &dma))
         return 0;
 
     *vertex = celsius->vertex;
@@ -2775,7 +2579,7 @@ nv10_graph_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsign
             return data == 0;
         case 0x184:
         case 0x188:
-            return nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
+            return nv_dma_bind(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
         case 0x18c:
         case 0x190: {
             const unsigned dma_class = nv_ramin_readl(d, data << 4) & 0xfff;
@@ -3055,11 +2859,11 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if (complete_notify) {
         nv10_graph_flush_raster(d);
         if (timer_is_enabled(&d->graph_event) ||
-            !nv4_graph_notifier_address(d, nv4_graph_object(d, subchannel)[1] >> 16, 0, &notifier))
+            !nv_dma_notifier_address(d, nv_pgraph_object(d, subchannel)[1] >> 16, 0, &notifier))
             return 0;
     }
     const int notify_method = method == 0x104 || method == 0x100;
-    const unsigned bound_class = nv4_graph_object(d, subchannel)[0] & 0xff;
+    const unsigned bound_class = nv_pgraph_object(d, subchannel)[0] & 0xff;
     const int celsius = nv4_graph_is_celsius(d, bound_class);
     const int blit = nv4_graph_is_blit(d, bound_class);
     const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
@@ -3091,7 +2895,7 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         if (nv10)
             context[4] = nv_ramin_readl(d, instance + 12);
     } else {
-        const unsigned class_id = nv4_graph_object(d, subchannel)[0] & 0xff;
+        const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
         const int nv10 = d->board->chipset >= 0x10;
         const int native_surface3d = nv10 && class_id == 0x93;
         const int surface3d = class_id == 0x53 || native_surface3d;
@@ -3102,7 +2906,7 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         const int ifc = class_id == 0x61 || native_ifc;
         const int nv15_blit = blit && class_id == 0x9f;
         if (method == 0x104 && class_id) {
-            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(nv4_graph_object(d, subchannel)[1] >> 16))
+            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(nv_pgraph_object(d, subchannel)[1] >> 16))
                 return 0;
             graph->notify = (graph->notify & ~NV4_NOTIFY_AWAKEN) |
                             NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
@@ -3118,17 +2922,17 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
                     blit || nv4_graph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
-            if (!nv4_graph_bind_dma(d, subchannel, 0, 3, data))
+            if (!nv_dma_bind(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
                    (class_id == 0x39 || class_id == 0x4a || nv4_graph_indexed_class(class_id) || scaled)) {
-            if (!nv4_graph_bind_dma(d, subchannel, 1, 2, data))
+            if (!nv_dma_bind(d, subchannel, 1, 2, data))
                 return 0;
         } else if (class_id == 0x39 && method == 0x188) {
-            if (!nv4_graph_bind_dma(d, subchannel, 2, 3, data))
+            if (!nv_dma_bind(d, subchannel, 2, 3, data))
                 return 0;
         } else if (dvd && (method == 0x184 || method == 0x188)) {
-            if (!nv4_graph_bind_dma(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
+            if (!nv_dma_bind(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
                 return 0;
         } else if (dvd && method == 0x18c) {
             if (!nv4_graph_bind_surface(d, 4, 3, class_id == 0x88 ? 63 : 31, data))
@@ -3215,8 +3019,8 @@ nv4_graph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             if (d->trace_errors && !d->trace_method_blocked) {
                 pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
                       "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
-                      class_id, channel, subchannel, method, data, nv4_graph_object(d, subchannel)[0],
-                      nv4_graph_object(d, subchannel)[1], nv4_graph_object(d, subchannel)[2], graph->surface_format,
+                      class_id, channel, subchannel, method, data, nv_pgraph_object(d, subchannel)[0],
+                      nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], graph->surface_format,
                       graph->context_valid, graph->surface_type);
                 if (scaled && method == 0x40c) {
                     const nv_scaled_image_t *image = &graph->scaled_image;
@@ -3403,7 +3207,7 @@ nv4_fifo_pump(nv_t *d)
             word = nv_pfb_vram_readl(d, addr);
         } else if (d->raster_batch) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
-            const uint8_t *data = nv4_dma_system_ptr(d, addr, sizeof(word));
+            const uint8_t *data = nv_dma_system_ptr(d, addr, sizeof(word));
             if (data) {
                 word = (uint32_t) data[0] |
                        ((uint32_t) data[1] << 8) |
@@ -3412,10 +3216,10 @@ nv4_fifo_pump(nv_t *d)
             } else {
                 nv10_graph_flush_raster(d);
                 nv10_raster_gpu_flush(d->raster_gpu);
-                word = nv4_bus_readl(d, addr);
+                word = nv_dma_bus_readl(d, addr);
             }
         } else {
-            word = nv4_bus_readl(d, addr);
+            word = nv_dma_bus_readl(d, addr);
         }
         const uint32_t count = (fifo->dma_state >> 18) & 0x7ff;
         if (count) {
@@ -3509,7 +3313,7 @@ nv10_fifo_inline_method(nv_t *d)
     const unsigned method = fifo->cache[fifo->get].method;
     const unsigned subchannel = (method >> 13) & 7;
     return (method & 0x1ffc) >= 0x1800 &&
-           nv4_graph_is_celsius(d, nv4_graph_object(d, subchannel)[0] & 0xff);
+           nv4_graph_is_celsius(d, nv_pgraph_object(d, subchannel)[0] & 0xff);
 }
 
 static unsigned
@@ -3525,11 +3329,11 @@ nv10_fifo_inline_budget(nv_t *d)
     // Celsius inline methods only write VRAM. Refill within a verified system RAM span after draining them.
     nv_dma_t dma;
     uint32_t address;
-    if (!nv4_dma_load(d, fifo->dma_instance, &dma) || !dma.target)
+    if (!nv_dma_load(d, fifo->dma_instance, &dma) || !dma.target)
         return 0;
-    const unsigned span = nv4_dma_span(d, &dma, fifo->dma_get, 0, &address);
+    const unsigned span = nv_dma_span(d, &dma, fifo->dma_get, 0, &address);
     const unsigned length = MIN(span, MIN(count * 4, fifo->dma_put - fifo->dma_get)) & ~3u;
-    return length && nv4_dma_system_ptr(d, address, length) ? length / 4 : 0;
+    return length && nv_dma_system_ptr(d, address, length) ? length / 4 : 0;
 }
 
 static void
