@@ -64,6 +64,28 @@ _Static_assert(V_STAGE + 4 * GFX3D_MAX_TEXTURES <= ATTR, "the values fit before 
 _Static_assert(FRAME < 4096, "the frame is one sub");
 
 /* x19-x30, in pairs */
+
+/* w0 = w0 after a colour operation. Uses w5. */
+static void
+emit_color_op(a64_t *a, gfx3d_color_op_t op)
+{
+    switch (op) {
+        case GFX3D_COLOR_INVERT:
+            a64_mvn(a, 0, 0, 0);
+            break;
+        case GFX3D_COLOR_INVERT_ALPHA:
+            a64_mov_imm(a, 5, 0xff000000u);
+            a64_eor(a, 0, 0, 0, 5);
+            break;
+        case GFX3D_COLOR_OPAQUE:
+            a64_mov_imm(a, 5, 0xff000000u);
+            a64_orr(a, 0, 0, 0, 5);
+            break;
+        default:
+            break;
+    }
+}
+
 static void
 emit_saves(a64_t *a, int load)
 {
@@ -540,6 +562,19 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             a64_ldr(a, 32, 1, FRAME_AT(V_SPEC));
         a64jit_add_specular(a);
     }
+    if (st->color_op != GFX3D_COLOR_AS_IS) {
+        /* the alpha test sees the colour as fog leaves it without the operation */
+        if (st->alpha_test && (st->alpha_test_input == GFX3D_ALPHA_FRAGMENT)) {
+            if (st->fog) {
+                a64_str(a, 32, 0, FRAME_AT(V_COLOR));
+                a64jit_unit(a, &comb, &comb.fog, &fog_values);
+                a64_str(a, 32, 0, FRAME_AT(V_TESTED));
+                a64_ldr(a, 32, 0, FRAME_AT(V_COLOR));
+            } else
+                a64_str(a, 32, 0, FRAME_AT(V_TESTED));
+        }
+        emit_color_op(a, st->color_op);
+    }
     if (st->fog) {
         a64_str(a, 32, 0, FRAME_AT(V_COLOR));
         a64jit_unit(a, &comb, &comb.fog, &fog_values);
@@ -556,6 +591,8 @@ compile_arm64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
                 a64_ldr(a, 32, 0, FRAME_AT(V_ITER));
             else if (st->alpha_test_input == GFX3D_ALPHA_TEXEL)
                 a64_ldr(a, 32, 0, FRAME_AT(IN_TEXEL(0)));
+            else if (st->color_op != GFX3D_COLOR_AS_IS)
+                a64_ldr(a, 32, 0, FRAME_AT(V_TESTED));
             a64_lsr(a, 0, 0, 0, 24);
             a64_mov_imm(a, 1, st->alpha_ref);
             nskip += (size_t) a64jit_compare_fail(a, st->alpha_func, &skips[nskip]);

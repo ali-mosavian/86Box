@@ -2089,6 +2089,58 @@ test_jit_tiled_levels_inline(void)
    4-bit weights, under every wrap; from the memory drawn to, or from a texture's own memory that ends at the
    texture's last byte or within its last texel; with zero extension and a key on the index or the colour, without
    a palette; from a level stored in tiles; and every texel made opaque. */
+/* NV3's colour operation and texel offset compiled as the interpreter draws them: each operation, with fog and
+   without, the alpha test reading the colour or not, nearest and linear texels at offsets of 0, 0.5 and 0.25. */
+static void
+test_jit_color_op_and_texel_offset(void)
+{
+    static const float offsets[] = { 0.0f, 0.5f, 0.25f };
+    gfx3d_jit_t       *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t     v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x80ff8000);
+    v[1] = vertex(48, 0, 0.5f, 0x7f20ff40);
+    v[2] = vertex(0, 48, 0.8f, 0x8140a0ff);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
+        v[k].attr.fog      = (float) k * 0.4f;
+    }
+    for (int op = GFX3D_COLOR_AS_IS; op <= GFX3D_COLOR_OPAQUE; op++)
+        for (int fog = 0; fog < 2; fog++)
+            for (int test = 0; test < 3; test++)
+                for (int filter = 0; filter < 2; filter++)
+                    for (size_t o = 0; o < (sizeof(offsets) / sizeof(offsets[0])); o++) {
+                        gfx3d_state_t st;
+
+                        compiled_texture_state(&st);
+                        st.gouraud                 = 1;
+                        st.texture_function        = GFX3D_TEX_MODULATE;
+                        st.color_op                = (gfx3d_color_op_t) op;
+                        st.fog                     = fog;
+                        st.fog_color               = 0x3060a0;
+                        st.alpha_test              = test != 0;
+                        st.alpha_func              = GFX3D_CMP_GREATER_EQUAL;
+                        st.alpha_ref               = 0x40;
+                        st.alpha_test_input        = (test == 2) ? GFX3D_ALPHA_DIFFUSE : GFX3D_ALPHA_FRAGMENT;
+                        st.texture[0].mag_filter   = filter ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+                        st.texture[0].min_filter   = st.texture[0].mag_filter;
+                        st.texture[0].texel_offset = offsets[o];
+                        if (compiled_draw_matches(jit, &st, v) != 1) {
+                            fprintf(stderr, "compiled colour operation %d fog %d test %d filter %d offset %g: not as the interpreter\n",
+                                    op, fog, test, filter, offsets[o]);
+                            failures++;
+                        }
+                    }
+    gfx3d_jit_close(jit);
+}
+
 static void
 test_jit_texture_formats(void)
 {
@@ -4525,6 +4577,7 @@ main(void)
     test_jit_tiled_levels_inline();
 #endif
     test_jit_texture_formats();
+    test_jit_color_op_and_texel_offset();
     test_jit_texel_keys();
     test_jit_buffer_memory();
     test_jit_level_memory();

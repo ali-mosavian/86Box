@@ -17,7 +17,8 @@
  *          refused and stay on the interpreter.
  *
  *          Covered: rows flat or Gouraud, with up to GFX3D_MAX_TEXTURES
- *          texture stages, every combiner, specular, fog, alpha test,
+ *          texture stages, every combiner, specular, a colour operation,
+ *          fog, alpha test,
  *          depth test and write (16, 24 or 32 bits), blending with every
  *          factor, every destination alpha, dither and rounding, into
  *          RGB565, ARGB1555, XRGB1555, ARGB4444, XRGB8888 or ARGB8888
@@ -240,6 +241,25 @@ emit_depth_source(x64_t *a)
     x64_patch(a, small, a->pos);
     x64_imul_rri(a, 0, X64_R11, X64_R11, 0x01010101);
     x64_store(a, 32, frame(V_DEPTH), X64_R11);
+}
+
+/* eax = eax after a colour operation. */
+static void
+emit_color_op(x64_t *a, gfx3d_color_op_t op)
+{
+    switch (op) {
+        case GFX3D_COLOR_INVERT:
+            x64_alu_ri(a, X64_XOR, 0, X64_RAX, -1);
+            break;
+        case GFX3D_COLOR_INVERT_ALPHA:
+            x64_alu_ri(a, X64_XOR, 0, X64_RAX, (int32_t) 0xff000000u);
+            break;
+        case GFX3D_COLOR_OPAQUE:
+            x64_alu_ri(a, X64_OR, 0, X64_RAX, (int32_t) 0xff000000u);
+            break;
+        default:
+            break;
+    }
 }
 
 /* V_FOG = clamp255(p.fog * 255.0f). Uses ecx and xmm4, xmm6, xmm7. */
@@ -640,6 +660,19 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
             x64_load(a, 32, X64_RCX, frame(V_SPEC));
         x64jit_add_specular(a);
     }
+    if (st->color_op != GFX3D_COLOR_AS_IS) {
+        /* the alpha test sees the colour as fog leaves it without the operation */
+        if (st->alpha_test && (st->alpha_test_input == GFX3D_ALPHA_FRAGMENT)) {
+            if (st->fog) {
+                x64_store(a, 32, frame(V_COLOR), X64_RAX);
+                x64jit_unit(a, &comb, &comb.fog, &fog_values);
+                x64_store(a, 32, frame(V_TESTED), X64_RAX);
+                x64_load(a, 32, X64_RAX, frame(V_COLOR));
+            } else
+                x64_store(a, 32, frame(V_TESTED), X64_RAX);
+        }
+        emit_color_op(a, st->color_op);
+    }
     if (st->fog) {
         x64_store(a, 32, frame(V_COLOR), X64_RAX);
         x64jit_unit(a, &comb, &comb.fog, &fog_values);
@@ -656,6 +689,8 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
                 x64_load(a, 32, X64_RAX, frame(V_ITER));
             else if (st->alpha_test_input == GFX3D_ALPHA_TEXEL)
                 x64_load(a, 32, X64_RAX, frame(IN_TEXEL(0)));
+            else if (st->color_op != GFX3D_COLOR_AS_IS)
+                x64_load(a, 32, X64_RAX, frame(V_TESTED));
             x64_shr(a, 0, X64_RAX, 24);
             x64_mov_ri32(a, X64_RCX, st->alpha_ref);
             nskip += (size_t) x64jit_compare_fail(a, st->alpha_func, &skips[nskip]);
