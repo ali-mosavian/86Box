@@ -199,13 +199,7 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void            nv10_celsius_vertex_layout(nv10_celsius_t *celsius);
-uint32_t       *nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask);
-int             nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
-nv10_celsius_t *nv10_celsius_current(nv_t *d);
-uint32_t       *nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask);
-uint32_t       *nv10_celsius_pipe_word(nv_t *d);
-void            nv_device_update_mappings(nv_t *d);
+void nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
 void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -378,5 +372,13 @@ int  nv_d3d_texture_target(nv_t *d, unsigned subchannel, unsigned unit, unsigned
                            uint32_t offset, nv4_triangle_target_t *target);
 int  nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
                    unsigned method, uint32_t data);
+
+/* vid_nv_celsius.c */
+void            nv10_celsius_vertex_layout(nv10_celsius_t *celsius);
+uint32_t       *nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask);
+int             nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
+nv10_celsius_t *nv10_celsius_current(nv_t *d);
+uint32_t       *nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask);
+uint32_t       *nv10_celsius_pipe_word(nv_t *d);
 
 #endif
