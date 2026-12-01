@@ -200,10 +200,10 @@ typedef struct {
 
 /* vid_nv_device.c */
 void    nv10_pvideo_reset(nv_t *d);
+void    nv10_pvideo_latch(nv_t *d);
 void    nv10_cursor_update(nv_t *d);
 void    nv_pfifo_reset(nv_fifo_t *fifo);
 void    nv_pfifo_service(nv_t *d);
-void    nv_pcrtc_scanout_latch(nv_t *d);
 void    nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
 uint8_t nv_mmio_read_register(nv_t *d, uint32_t addr);
 void    nv_device_update_mappings(nv_t *d);
@@ -245,6 +245,13 @@ uint16_t nv_vga_alias(uint32_t addr);
 void     nv_vga_recalc(svga_t *s);
 uint8_t  nv_vga_in(uint16_t port, void *priv);
 void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
+
+/* vid_nv_pcrtc.c */
+void     nv_pcrtc_scanout_latch(nv_t *d);
+uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
+void     nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value);
+void     nv10_pcrtc_sync_scanout(svga_t *s);
+void     nv_pcrtc_vblank(svga_t *s);
 
 /* vid_nv_pramdac.c */
 double   nv_pramdac_pll_frequency(uint32_t coefficients);
