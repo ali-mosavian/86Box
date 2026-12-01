@@ -33,6 +33,11 @@
 
 static uint8_t       *vram;
 static gfx3d_memory_t vram_mem;
+/* the same bytes in 256-byte pages in a shuffled order, as a PGRAPH tile map remaps NVIDIA's video memory, and the
+   memory the cases draw in */
+static uint32_t              pages[VRAM >> 8];
+static gfx3d_memory_t        paged_mem;
+static const gfx3d_memory_t *drawn = &vram_mem;
 static uint8_t        font[GLYPHS * 16];
 static uint8_t        row_buffer[WIDTH * 4];
 static const char    *only; /* the cases whose names hold it, or all */
@@ -75,7 +80,7 @@ frame(const bench_t *bench)
     for (unsigned int i = 0; i < bench->blits; i++) {
         op.rects                        = &rects[i];
         op.source.surface.buffer.offset = bench->op.source.surface.buffer.offset + ((op.source.kind == GFX3D_BLIT_SRC_MONO) ? i * 16 : 0);
-        gfx3d_blit_memory(&vram_mem, &op);
+        gfx3d_blit_memory(drawn, &op);
     }
 }
 
@@ -209,8 +214,11 @@ setup(bench_t *bench, const char *name, gfx3d_format_t format)
 {
     const unsigned int bytes = gfx3d_bytes_per_pixel(format);
 
+    static char named[64];
+
     memset(bench, 0, sizeof(bench_t));
-    bench->name = name;
+    snprintf(named, sizeof(named), "%s%s", name, (drawn == &paged_mem) ? ", paged" : "");
+    bench->name = named;
     gfx3d_blit_reset(&bench->op);
     bench->op.dst.format                   = format;
     bench->op.dst.buffer.offset            = 1 << 20;
@@ -241,30 +249,18 @@ report(const bench_t *bench)
     generic = rate(bench, frame);
     gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
     fast = rate(bench, frame);
-    if (bench->raw)
+    /* a chip's own rows read flat memory */
+    if (bench->raw && (drawn == &vram_mem))
         snprintf(raw, sizeof(raw), "%10.0f", rate(bench, bench->raw));
-    printf("%-34s %-9s %10.1f %10.0f %10s\n", bench->name, gfx3d_blit_path(&vram_mem, &bench->op, NULL, NULL) ? gfx3d_blit_path(&vram_mem, &bench->op, NULL, NULL) : "generic",
+    printf("%-42s %-9s %10.1f %10.0f %10s\n", bench->name, gfx3d_blit_path(drawn, &bench->op, NULL, NULL) ? gfx3d_blit_path(drawn, &bench->op, NULL, NULL) : "generic",
            generic, fast, raw);
 }
 
-int
-main(int argc, char **argv)
+/* Every case, in the memory drawn. */
+static void
+cases(void)
 {
-    static const char *units[] = { "none", "Advanced SIMD", "SSE2" };
-    bench_t            bench;
-
-    only = (argc > 1) ? argv[1] : NULL;
-    vram = (uint8_t *) malloc(VRAM);
-    if (!vram)
-        return 1;
-    for (size_t i = 0; i < VRAM; i++)
-        vram[i] = (uint8_t) (i * 2654435761u >> 13);
-    for (size_t i = 0; i < sizeof(font); i++)
-        font[i] = (uint8_t) (i * 40503u >> 7);
-    vram_mem.base = vram;
-    vram_mem.size = VRAM;
-    printf("vector loops: %s\n", units[gfx3d_blit_stretch_vector()]);
-    printf("%-34s %-9s %10s %10s %10s\n", "Mpixel/s", "path", "generic", "fast", "raw rows");
+    bench_t bench;
 
     /* PATCOPY of a solid brush */
     setup(&bench, "solid fill 640x480 16 bpp", GFX3D_FMT_RGB565);
@@ -358,10 +354,58 @@ main(int argc, char **argv)
         bench.op.source.y.limit       = HEIGHT / 2 - 1;
         bench.raw                     = raw_stretch_vector;
         report(&bench);
-        if (!only || strstr(bench.name, only))
-            printf("%-34s %-9s %10s %10s %10.0f\n", "  its rows on the one-pixel loop", "", "", "",
+        if ((!only || strstr(bench.name, only)) && (drawn == &vram_mem))
+            printf("%-42s %-9s %10s %10s %10.0f\n", "  its rows on the one-pixel loop", "", "", "",
                    rate(&bench, raw_stretch_scalar));
     }
+
+    /* the same, its steps held to the source, as NVIDIA's scaled images hold theirs */
+    setup(&bench, "2x bilinear stretch 565, held", GFX3D_FMT_RGB565);
+    bench.op.source.kind          = GFX3D_BLIT_SRC_SURFACE;
+    bench.op.source.convert       = GFX3D_CONVERT_CHANNELS;
+    bench.op.source.filter        = GFX3D_FILTER_LINEAR;
+    bench.op.source.x.step        = 32768;
+    bench.op.source.x.denominator = 65536;
+    bench.op.source.x.limit       = WIDTH / 2 - 1;
+    bench.op.source.x.clamp       = 1;
+    bench.op.source.y             = bench.op.source.x;
+    bench.op.source.y.limit       = HEIGHT / 2 - 1;
+    report(&bench);
+}
+
+int
+main(int argc, char **argv)
+{
+    static const char *units[] = { "none", "Advanced SIMD", "SSE2" };
+
+    only = (argc > 1) ? argv[1] : NULL;
+    vram = (uint8_t *) malloc(VRAM);
+    if (!vram)
+        return 1;
+    for (size_t i = 0; i < VRAM; i++)
+        vram[i] = (uint8_t) (i * 2654435761u >> 13);
+    for (size_t i = 0; i < sizeof(font); i++)
+        font[i] = (uint8_t) (i * 40503u >> 7);
+    vram_mem.base = vram;
+    vram_mem.size = VRAM;
+    /* the pages in a shuffled order, a fixed one */
+    for (uint32_t p = 0; p < (VRAM >> 8); p++)
+        pages[p] = p << 8;
+    for (uint32_t p = (VRAM >> 8) - 1, seed = 1; p > 0; p--) {
+        const uint32_t q = (seed = seed * 1103515245u + 12345u) % (p + 1);
+        const uint32_t t = pages[p];
+
+        pages[p] = pages[q];
+        pages[q] = t;
+    }
+    paged_mem            = vram_mem;
+    paged_mem.pages      = pages;
+    paged_mem.page_shift = 8;
+    printf("vector loops: %s\n", units[gfx3d_blit_stretch_vector()]);
+    printf("%-42s %-9s %10s %10s %10s\n", "Mpixel/s", "path", "generic", "fast", "raw rows");
+    cases();
+    drawn = &paged_mem;
+    cases();
     free(vram);
     return 0;
 }
