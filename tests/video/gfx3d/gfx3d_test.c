@@ -542,19 +542,28 @@ static uint32_t paged_table[PAGED_PAGES];
 static uint8_t  paged_ram[PAGED_SIZE];
 static uint8_t  unpaged_ram[PAGED_SIZE];
 
-/* Pages are tested: those told of bytes written. */
+/* Pages are tested: those told of bytes written, and the tellings on a thread other than the test's. */
 typedef struct told_t {
     uint32_t offset[4096];
     uint32_t size[4096];
     int      count;
+    int      elsewhere;
 } told_t;
 static told_t told;
+
+#ifdef _MSC_VER
+#    define TEST_THREAD_LOCAL __declspec(thread)
+#else
+#    define TEST_THREAD_LOCAL _Thread_local
+#endif
+static TEST_THREAD_LOCAL int on_test_thread; /* set on the test's thread alone */
 
 static void
 tell(void *priv, uint32_t offset, uint32_t size)
 {
     told_t *t = (told_t *) priv;
 
+    t->elsewhere += !on_test_thread;
     if (t->count < 4096) {
         t->offset[t->count] = offset;
         t->size[t->count++] = size;
@@ -683,8 +692,9 @@ test_paged_memory(void)
     gfx3d_jit_close(jit);
 }
 
-/* A memory with written is told of every byte drawing changes, at the offsets its pages put them, a page at a time;
-   on the interpreter and in compiled spans. */
+/* A memory with written is told of every byte drawing changes, at the offsets its pages put them, a page at a time,
+   on the thread that draws: on the interpreter, in compiled spans, and on four worker threads, whose batch tells
+   when it is drawn. */
 static void
 test_memory_written(void)
 {
@@ -697,26 +707,36 @@ test_memory_written(void)
     gfx3d_vertex_t v[3];
     uint32_t       seed = 4;
 
-    for (int mode = 0; mode < 2; mode++) {
+    on_test_thread = 1;
+    for (int mode = 0; mode < 3; mode++) {
         gfx3d_compiled_t code = { NULL, 0 };
+        gfx3d_batch_t   *batch;
 
         paged_init(&paged, &unpaged);
         paged.written      = tell;
         paged.written_priv = &told;
         paged_state(&st, &unpaged);
-        code.fn = (mode && jit) ? gfx3d_jit_span(jit, &st) : NULL;
+        code.fn = ((mode == 1) && jit) ? gfx3d_jit_span(jit, &st) : NULL;
+        batch   = (mode == 2) ? gfx3d_batch_create(&paged, 4) : NULL;
         memcpy(before, paged_ram, sizeof(before));
         memset(covered, 0, sizeof(covered));
-        told.count = 0;
+        memset(&told, 0, sizeof(told));
         for (int i = 0; i < 8; i++) {
             random_triangle(&seed, v);
             for (int k = 0; k < 3; k++) {
                 v[k].x *= 2.0f;
                 v[k].y *= 2.0f;
             }
-            gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
+            if (batch)
+                gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle_rows(&paged, &st, &v[0], &v[1], &v[2], 0.5f, 0, 1, &code);
         }
-        CHECK(told.count > 0);
+        if (batch) {
+            gfx3d_batch_flush(batch);
+            gfx3d_batch_close(batch);
+        }
+        CHECK((told.count > 0) && !told.elsewhere);
         for (int i = 0; i < told.count; i++) {
             CHECK((told.offset[i] >> PAGED_LOG2) == ((told.offset[i] + told.size[i] - 1) >> PAGED_LOG2));
             memset(covered + told.offset[i], 1, told.size[i]);

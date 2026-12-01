@@ -339,7 +339,8 @@ typedef struct gfx3d_memory_t {
     uint32_t        size;
     const uint32_t *pages; /* byte offsets of the pages from base; NULL: not paged */
     unsigned int    page_shift;
-    /* told of the bytes drawing writes, as for memory the CPU runs code from; NULL: nothing told */
+    /* told of the bytes drawing writes, on the thread that draws, by the time they are in memory, as for memory the
+       CPU runs code from; NULL: nothing told */
     gfx3d_written_t written;
     void           *written_priv;
 } gfx3d_memory_t;
