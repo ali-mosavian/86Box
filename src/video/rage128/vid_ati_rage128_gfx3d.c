@@ -114,21 +114,28 @@ static const gfx3d_blend_t blend_factor_of[16] = {
 #define BLEND_BOTH_SRC_ALPHA     0xb /* source alpha, destination its inverse */
 #define BLEND_BOTH_INV_SRC_ALPHA 0xc /* the other way round */
 
+void
+rage128_gfx3d_blend(uint32_t bsrc, uint32_t bdst, uint32_t bfcn, gfx3d_blend_t *src, gfx3d_blend_t *dst,
+                    gfx3d_blend_op_t *op, int *wrap)
+{
+    *op   = (bfcn & 2) ? GFX3D_BLEND_OP_SUBTRACT : GFX3D_BLEND_OP_ADD; /* ALPHA_COMB_FCN */
+    *wrap = bfcn & 1;
+    if ((bsrc == BLEND_BOTH_SRC_ALPHA) || (bsrc == BLEND_BOTH_INV_SRC_ALPHA)) {
+        const int inv = bsrc == BLEND_BOTH_INV_SRC_ALPHA;
+
+        *src = inv ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_SRC_ALPHA;
+        *dst = inv ? GFX3D_BLEND_SRC_ALPHA : GFX3D_BLEND_INV_SRC_ALPHA;
+    } else {
+        *src = blend_factor_of[bsrc & 0xf];
+        *dst = blend_factor_of[bdst & 0xf];
+    }
+}
+
 static void
 blend_of(const rage128_draw_state_t *ds, gfx3d_state_t *st)
 {
-    st->blend      = 1;
-    st->blend_op   = (ds->bfcn & 2) ? GFX3D_BLEND_OP_SUBTRACT : GFX3D_BLEND_OP_ADD; /* ALPHA_COMB_FCN */
-    st->blend_wrap = ds->bfcn & 1;
-    if ((ds->bsrc == BLEND_BOTH_SRC_ALPHA) || (ds->bsrc == BLEND_BOTH_INV_SRC_ALPHA)) {
-        const int inv = ds->bsrc == BLEND_BOTH_INV_SRC_ALPHA;
-
-        st->blend_src = inv ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_SRC_ALPHA;
-        st->blend_dst = inv ? GFX3D_BLEND_SRC_ALPHA : GFX3D_BLEND_INV_SRC_ALPHA;
-    } else {
-        st->blend_src = blend_factor_of[ds->bsrc & 0xf];
-        st->blend_dst = blend_factor_of[ds->bdst & 0xf];
-    }
+    st->blend = 1;
+    rage128_gfx3d_blend(ds->bsrc, ds->bdst, ds->bfcn, &st->blend_src, &st->blend_dst, &st->blend_op, &st->blend_wrap);
 }
 
 /* The destination datatypes the 3D engine draws to (RRG: DP_DATATYPE,
@@ -417,6 +424,18 @@ alpha_function(uint32_t code, int first, const operands_t *o)
         default:
             return combine(ai, zero, af, zero, 0, 0);
     }
+}
+
+gfx3d_combine_t
+rage128_gfx3d_light_alpha(uint32_t code)
+{
+    operands_t o;
+
+    memset(&o, 0, sizeof(o));
+    o.factor = operand(GFX3D_SOURCE_TEXEL, 1, 0);
+    o.input  = operand(GFX3D_SOURCE_ITERATED, 1, 0);
+    o.texel  = GFX3D_SOURCE_TEXEL;
+    return alpha_function(code & 7, 1, &o);
 }
 
 /* A combine of the Rage 128 as a unit of the pipeline's combiner: texel is what the combine reads as the texture

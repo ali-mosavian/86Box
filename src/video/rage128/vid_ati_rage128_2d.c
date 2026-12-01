@@ -55,25 +55,6 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
-/* The blended stretch has a row loop that works on several pixels at a
-   time with the host's vector instructions (rage128_2d_stretch_row_v565
-   and rage128_2d_stretch_row_v8888). It is built for a little-endian
-   64-bit Arm host, where Advanced SIMD is part of the base instruction
-   set, and for an x86-64 host, where SSE2 is; the x86-64 loops use no
-   later instruction set, so neither host needs a run-time test. Any
-   other host, and a build that defines R128_STRETCH_NOVEC, has only the
-   one-pixel loop. */
-#if !defined(R128_STRETCH_NOVEC) && (defined(__aarch64__) || defined(_M_ARM64)) \
-    && !defined(__AARCH64EB__)
-#    include <arm_neon.h>
-#    define R128_STRETCH_VEC 1
-#elif !defined(R128_STRETCH_NOVEC) && (defined(__x86_64__) || defined(_M_X64))
-#    include <emmintrin.h>
-#    define R128_STRETCH_VEC 2
-#else
-#    define R128_STRETCH_VEC 0
-#endif
-
 /* The executors read the datapath registers DP_MIX and DP_DATATYPE, not
    DP_GUI_MASTER_CNTL. Several GMC fields are documented as "Mapped to"
    a DP_MIX or DP_DATATYPE field (RRG: DP_GUI_MASTER_CNTL,
@@ -183,43 +164,6 @@ rage128_2d_stride(uint32_t pitch, int bpp)
     return (bpp == 3) ? pitch : pitch * (uint32_t) bpp;
 }
 
-/* ROP3: evaluate any of the 256 ternary raster ops bitwise on 32-bit
-   values. The DP_ROP3 field holds a "Windows 3.1 ROP3 code" (RRG:
-   DP_MIX, p. 3-171 / PDF 189), which is the truth table itself: bit
-   (p << 2 | s << 1 | d) of the code is the result for that pattern,
-   source and destination bit. */
-static uint32_t
-rage128_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
-{
-    uint32_t r = 0;
-
-    /* clang-format off */
-    if (rop & 0x01) r |= ~p & ~s & ~d;
-    if (rop & 0x02) r |= ~p & ~s &  d;
-    if (rop & 0x04) r |= ~p &  s & ~d;
-    if (rop & 0x08) r |= ~p &  s &  d;
-    if (rop & 0x10) r |=  p & ~s & ~d;
-    if (rop & 0x20) r |=  p & ~s &  d;
-    if (rop & 0x40) r |=  p &  s & ~d;
-    if (rop & 0x80) r |=  p &  s &  d;
-    /* clang-format on */
-    return r;
-}
-
-/* Output stage: DP_WRITE_MSK selects which destination bits a 2D op may
-   change (RRG: DP_WRITE_MSK, p. 3-171 / PDF 189). The guide does not
-   say how the 32-bit mask lines up with pixels narrower than 32 bits.
-   The code applies it per pixel: byte b of a pixel uses mask byte
-   b & 3, so an 8 bpp pixel always uses the low byte. That matches the X
-   driver, which writes the X planemask as is, without repeating it
-   across the dword (xf86-video-r128 r128_exa.c R128PrepareSolid), and
-   matches the 3D path. */
-static inline void
-rage128_2d_store(uint8_t *dp, uint8_t v, uint8_t mb)
-{
-    *dp = (uint8_t) ((v & mb) | (*dp & ~mb));
-}
-
 /* Color compare, tested per pixel at the output stage (RRG:
    CLR_CMP_CNTL, pp. 3-178-3-179 / PDF 196-197). CLR_CMP_SRC picks the
    comparators that take part: 0 the destination, 1 the source, 2 both.
@@ -294,13 +238,6 @@ rage128_2d_ccmp_decide(const struct r128_ccmp *cc, int s_eq, int d_eq)
             return 0;
     }
     return flip ? 2 : 1;
-}
-
-static inline int
-rage128_2d_ccmp_px(const struct r128_ccmp *cc, uint32_t s, uint32_t d)
-{
-    return rage128_2d_ccmp_decide(cc, (s & cc->smask) == cc->key_src,
-                                  (d & cc->dmask) == cc->key_dst);
 }
 
 void
@@ -490,19 +427,6 @@ rage128_2d_clip(rage128_t *dev, int *x0, int *y0, int *x1, int *y1)
     *y1 = rage128_sx14(dev->sc_bottom_right >> 16);
 }
 
-static void
-rage128_2d_mark_dirty(rage128_t *dev, const r128_surf_t *s, uint32_t addr, uint32_t len)
-{
-    svga_t *svga = &dev->svga;
-
-    if (s->st)
-        return; /* staged AGP window -- no local VRAM page was touched */
-    /* Walk BY LENGTH, masking each page (aliased/wrapping runs). */
-    for (uint32_t o = 0; o < len; o += 0x1000u)
-        svga->changedvram[((addr + o) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
-    svga->changedvram[((addr + len - 1u) & dev->vram_mask) >> 12] = svga->monitor->mon_changeframecount;
-}
-
 /* Row stride of the latched destination or source surface: the
    programmed pitch, or that pitch cut to whole tile columns when the
    surface is tiled (r128_tile_stride). Every address the executors form
@@ -570,86 +494,6 @@ rage128_2d_span_stride(rage128_t *dev, const struct rage128_span_stage *st,
                                                   pitch_px, bpp));
 }
 
-/* Map the destination or source window for a 2D op that touches rows
-   [y0..y1] and columns [x0..x1] (inclusive, after clipping). A local
-   surface maps straight onto vram[a & vram_mask]; a surface with bit 25
-   set lives in AGP memory and its span is staged (vid_ati_rage128_mem.c).
-   A tiled surface stages an untiled copy of the window, so the
-   executor's linear row math works unchanged, and the commit writes it
-   back through the tile transform. Returns 0 when the span cannot be
-   staged: the caller must skip the op, never redirect it onto local
-   VRAM. An empty rect maps the local window; it is never read or
-   written (the per-pixel clip rejects every pixel), but the caller's
-   pattern and phase bookkeeping still runs.
-   With a negative scissor a rect can start left of column 0 or above
-   row 0. The walk addresses the surface base plus the signed offset, so
-   the window opens there. That is modeled: the guide does not say what
-   is stored at a negative coordinate. A tiled surface has no transform
-   above its origin, so such an op cannot be staged. */
-static int
-rage128_2d_map_span(rage128_t *dev, r128_surf_t *s, struct rage128_span_stage *st,
-                    uint32_t surf_base, uint32_t pitch_px, int bpp,
-                    int x0, int y0, int y1, int x1)
-{
-    uint32_t lo, len, pb;
-    int64_t  start;
-    int      tiled = rage128_2d_span_tiled(dev, st, surf_base, pitch_px, bpp);
-
-    /* A tiled window is addressed at the truncated stride, so its linear
-       image rows are that long too. */
-    pb = rage128_2d_span_stride(dev, st, surf_base, pitch_px, bpp);
-    if (y1 < y0 || x1 < x0) {
-        s->base = dev->svga.vram;
-        s->rel  = 0;
-        s->mask = dev->vram_mask;
-        s->st   = NULL;
-        s->wlo  = 0;
-        s->wlen = 0;
-        return 1;
-    }
-    start = (int64_t) y0 * pb + (int64_t) (x0 < 0 ? x0 : 0) * bpp;
-    len   = (uint32_t) ((int64_t) y1 * pb + ((int64_t) x1 + 1) * bpp - start);
-    if (tiled && start < 0)
-        return 0;
-    if ((int64_t) surf_base + start < 0) {
-        /* The window starts below card address 0. For a local surface
-           the walk's stores wrap to the top of local VRAM, so all of
-           VRAM is fenced. An AGP surface would wrap onto local VRAM, so
-           it cannot be staged. */
-        if (r128_card_is_agp(surf_base))
-            return 0;
-        rage128_vram_reads(dev, 0, dev->vram_size);
-        s->base = dev->svga.vram;
-        s->rel  = 0;
-        s->mask = dev->vram_mask;
-        s->st   = NULL;
-        s->wlo  = 0;
-        s->wlen = dev->vram_size;
-        return 1;
-    }
-    lo = surf_base + (uint32_t) start;
-    if (tiled) {
-        /* The lane's synchronization covers the card bytes the tile
-           transform can touch (whole tile rows), not the linear copy. The last row comes from the mapped length, not
-           from y1: a rect whose right edge runs past the stride spills
-           into the next row, which the transform places in a later band
-           of tiles. */
-        uint32_t yfirst = (uint32_t) start / pb;
-        uint32_t ylast  = (uint32_t) ((lo - surf_base + len - 1u) / pb);
-        uint32_t tlo    = surf_base + r128_tile_row_start(yfirst, pb);
-        uint32_t tlen   = r128_tile_rows_bytes(ylast, pb)
-            - r128_tile_row_start(yfirst, pb);
-
-        rage128_vram_reads(dev, tlo, tlen);
-        return r128_surf_map_tiled(dev, s, st, surf_base, pb, lo, len);
-    }
-    /* The op's CPU walk is about to touch this window: what the gfx3d
-       lane drew over it on a host GPU goes into VRAM first. An AGP window
-       never needs it, because the lane draws AGP targets on the CPU. */
-    rage128_vram_reads(dev, lo, len);
-    return r128_surf_map(dev, s, st, lo, len);
-}
-
 /* The coordinate fields are signed 14 bits, range -8192 to 8191 (RRG:
    DST_X_Y, pp. 3-138-3-139 / PDF 156-157). rage128_sx14, in
    vid_ati_rage128.h, sign-extends them for the 2D and 3D code alike. */
@@ -687,29 +531,6 @@ rage128_aux_sc_pass(uint32_t cntl, const uint32_t rect[3][4], int x, int y)
     return have_add ? in_add : 1;
 }
 
-/* The same test for the 2D engine. An additive aux rect combines "with
-   other destination SCISSORs with 'OR'" (RRG: AUX_SC_CNTL,
-   pp. 3-156-3-157 / PDF 174-175), so it can only add to the area the
-   main scissor allows; it never clips a 2D op. Only subtractive rects
-   cut. The code does not let an additive rect widen the area past the
-   main scissor either. In captured Windows traffic the OpenGL driver
-   clears the Z buffer of each Quake 3 frame with an 801x609 2D paint
-   while an additive AUX3 rect covering the screen is still enabled;
-   rows 600-608 of the paint lie outside that rect and must still be
-   cleared. */
-static int
-rage128_aux_sc_pass_2d(uint32_t cntl, const uint32_t rect[3][4], int x, int y)
-{
-    for (int i = 0; i < 3; i++) {
-        if (!(cntl & (1u << (i * 2))) || !(cntl & (2u << (i * 2))))
-            continue;
-        if (x >= rage128_sx14(rect[i][0]) && x <= rage128_sx14(rect[i][1])
-            && y >= rage128_sx14(rect[i][2]) && y <= rage128_sx14(rect[i][3]))
-            return 0; /* inside an enabled subtractive rect */
-    }
-    return 1;
-}
-
 /* A ROP3 that does not depend on the destination: for every pattern and
    source bit pair the result is the same whether the destination bit is
    0 or 1 (each even bit of the code equals the odd bit above it): the
@@ -720,19 +541,6 @@ rage128_2d_rop_dindep(uint8_t rop)
     return ((rop ^ (rop >> 1)) & 0x55) == 0;
 }
 
-/* Whether the write mask leaves every byte of a pixel open. The per-byte
-   walks mask byte b of a pixel with mask byte (b & 3), so a pixel of bpp
-   bytes sees only the low bpp bytes of DP_WRITE_MASK: at 16 bpp a mask
-   of 0x0000FFFF stores exactly what 0xFFFFFFFF stores. A fast path that
-   assumes an open mask is therefore valid whenever this returns 1. */
-static inline int
-rage128_2d_wmask_full(uint32_t wmask, int bpp)
-{
-    uint32_t m = (bpp >= 4) ? 0xffffffffu : ((1u << (bpp * 8)) - 1u);
-
-    return (wmask & m) == m;
-}
-
 /* The mask of a pixel's bytes. */
 static inline uint32_t
 rage128_2d_pixel_mask(int bpp)
@@ -740,10 +548,11 @@ rage128_2d_pixel_mask(int bpp)
     return (bpp >= 4) ? 0xffffffffu : ((1u << (bpp * 8)) - 1u);
 }
 
-/* A destination datatype (RRG: DP_GUI_MASTER_CNTL, p. 3-173 / PDF 191)
-   as gfx3d stores it, of the bytes a pixel rage128_2d_bpp gives. gfx3d
-   has no VYUY or YVYU, so datatypes 11 and 12 take a 4:2:2 format of
-   the same size, and the 8 bpp types it has no format for take CI8. */
+/* A datatype (RRG: DP_GUI_MASTER_CNTL, p. 3-173 / PDF 191) as gfx3d
+   stores it, of the bytes a pixel rage128_2d_bpp gives. The scaler's
+   YUV to RGB path reads the packed 4:2:2 types' bytes as 11 Y0 U Y1 V
+   and 12 U Y0 V Y1, which is modeled. The 8 bpp types gfx3d has no
+   format for take CI8. */
 static gfx3d_format_t
 rage128_2d_format(uint32_t dst_datatype)
 {
@@ -761,9 +570,9 @@ rage128_2d_format(uint32_t dst_datatype)
         case 8:
             return GFX3D_FMT_Y8;
         case 11:
-            return GFX3D_FMT_UYVY;
-        case 12:
             return GFX3D_FMT_YUYV;
+        case 12:
+            return GFX3D_FMT_UYVY;
         case 14:
             return GFX3D_FMT_AYUV8888;
         case 15:
@@ -908,10 +717,19 @@ rage128_2d_pattern(const rage128_t *dev, int bpp, const uint8_t *mono, const uin
 }
 
 /* The state of a 2D operation in the latched destination's format: the
-   scissor and the subtractive auxiliary scissors (rage128_aux_sc_pass_2d)
-   as its clip, the write mask, and the color compare with rop where the
-   datapath stores, has_src whether the op has a source the compare can
-   see. The destination, pattern and source are the caller's. */
+   scissor and the subtractive auxiliary scissors as its clip, the write
+   mask, and the color compare with rop where the datapath stores,
+   has_src whether the op has a source the compare can see. The
+   destination, pattern and source are the caller's.
+   An additive aux rect combines "with other destination SCISSORs with
+   'OR'" (RRG: AUX_SC_CNTL, pp. 3-156-3-157 / PDF 174-175), so it can
+   only add to the area the main scissor allows; it never clips a 2D op,
+   and the code does not let it widen the area past the main scissor
+   either. In captured Windows traffic the OpenGL driver clears the Z
+   buffer of each Quake 3 frame with an 801x609 2D paint while an
+   additive AUX3 rect covering the screen is still enabled; rows 600-608
+   of the paint lie outside that rect and must still be cleared. Only
+   the subtractive rects cut, bounds inclusive. */
 static void
 rage128_2d_blit_state(rage128_t *dev, int has_src, uint8_t rop, gfx3d_blit_t *op)
 {
@@ -1372,928 +1190,6 @@ rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, 
     rage128_2d_blit_end(dev, &dst, &src, &op);
 }
 
-/* aRGB4444 (datatype 15, "intermediate format only. Not understood by
-   the Display Controller", RRG: DP_DATATYPE, p. 3-168 / PDF 186) to and
-   from ARGB8888: each nibble is repeated on the way out and truncated on
-   the way back, so a round trip in the same format is exact. */
-static uint32_t
-rage128_2d_argb4444_expand(uint32_t v)
-{
-    uint32_t a = (v >> 12) & 0xf, r = (v >> 8) & 0xf, g = (v >> 4) & 0xf, b = v & 0xf;
-
-    return (a * 0x11u << 24) | (r * 0x11u << 16) | (g * 0x11u << 8) | (b * 0x11u);
-}
-
-static uint32_t
-rage128_2d_argb4444_pack(uint32_t argb)
-{
-    return ((argb >> 16) & 0xf000) | ((argb >> 12) & 0x0f00)
-        | ((argb >> 8) & 0x00f0) | ((argb >> 4) & 0x000f);
-}
-
-/* Scaler texel fetch: expand one source pixel of datatype dt to ARGB8888
-   by repeating each channel's top bits into its low bits. RGB 565 and
-   24 bpp RGB have no alpha, so alpha is 0xff; aRGB 1555 expands bit 15.
-   An 8 bpp value v becomes a = r = g = b = v, so packing it back to
-   8 bpp gives v again. */
-static uint32_t
-rage128_2d_texel_argb(const r128_surf_t *s, uint32_t addr, int dt)
-{
-    uint32_t v, r, g, b;
-
-    switch (dt) {
-        case 15: /* aRGB 4444 */
-            v = *r128_surf_at((r128_surf_t *) s, addr)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8);
-            return rage128_2d_argb4444_expand(v);
-        case 3: /* aRGB 1555 */
-            v = *r128_surf_at((r128_surf_t *) s, addr)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8);
-            r = (v >> 10) & 0x1f;
-            g = (v >> 5) & 0x1f;
-            b = v & 0x1f;
-            return ((v & 0x8000) ? 0xff000000u : 0)
-                | (((r << 3) | (r >> 2)) << 16)
-                | (((g << 3) | (g >> 2)) << 8)
-                | ((b << 3) | (b >> 2));
-        case 4: /* RGB 565 */
-            v = *r128_surf_at((r128_surf_t *) s, addr)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8);
-            r = (v >> 11) & 0x1f;
-            g = (v >> 5) & 0x3f;
-            b = v & 0x1f;
-            return 0xff000000u
-                | (((r << 3) | (r >> 2)) << 16)
-                | (((g << 2) | (g >> 4)) << 8)
-                | ((b << 3) | (b >> 2));
-        case 5: /* 24 bpp RGB */
-            return 0xff000000u
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 2) << 16)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8)
-                | *r128_surf_at((r128_surf_t *) s, addr);
-        case 6:  /* aRGB 8888 */
-        case 14: /* aYUV 8888, raw same-format resample only */
-            return *r128_surf_at((r128_surf_t *) s, addr)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 2) << 16)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 3) << 24);
-        case 11: /* YUV422 raw 16-bit unit (convert path bypasses here) */
-        case 12:
-            return *r128_surf_at((r128_surf_t *) s, addr)
-                | ((uint32_t) *r128_surf_at((r128_surf_t *) s, addr + 1) << 8);
-        default: /* 8 bpp raw */
-            v = *r128_surf_at((r128_surf_t *) s, addr);
-            return (v << 24) | (v << 16) | (v << 8) | v;
-    }
-}
-
-/* Truncating pack of ARGB8888 into GMC datatype dt (lossless round-trip
-   with the replicated expand above, so same-format scaling is bit-exact). */
-static uint32_t
-rage128_2d_argb_pack(uint32_t argb, int dt)
-{
-    switch (dt) {
-        case 15:
-            return rage128_2d_argb4444_pack(argb);
-        case 3:
-            return ((argb >> 16) & 0x8000)
-                | ((argb >> 9) & 0x7c00)
-                | ((argb >> 6) & 0x03e0)
-                | ((argb >> 3) & 0x001f);
-        case 4:
-            return ((argb >> 8) & 0xf800)
-                | ((argb >> 5) & 0x07e0)
-                | ((argb >> 3) & 0x001f);
-        case 5:
-            return argb & 0x00ffffff;
-        case 6:
-        case 14: /* raw same-format resample, value already the unit */
-            return argb;
-        case 11: /* YUV422 raw unit passthrough */
-        case 12:
-            return argb & 0xffff;
-        default: /* 8 bpp raw */
-            return argb & 0xff;
-    }
-}
-
-/* Expand a raw pixel value already packed in GMC datatype dt to ARGB8888
-   (same channel-replication rules as rage128_2d_texel_argb). */
-static uint32_t
-rage128_2d_val_argb(uint32_t v, int dt)
-{
-    uint32_t r, g, b;
-
-    switch (dt) {
-        case 15:
-            return rage128_2d_argb4444_expand(v);
-        case 3:
-            r = (v >> 10) & 0x1f;
-            g = (v >> 5) & 0x1f;
-            b = v & 0x1f;
-            return ((v & 0x8000) ? 0xff000000u : 0)
-                | (((r << 3) | (r >> 2)) << 16)
-                | (((g << 3) | (g >> 2)) << 8)
-                | ((b << 3) | (b >> 2));
-        case 4:
-            r = (v >> 11) & 0x1f;
-            g = (v >> 5) & 0x3f;
-            b = v & 0x1f;
-            return 0xff000000u
-                | (((r << 3) | (r >> 2)) << 16)
-                | (((g << 2) | (g >> 4)) << 8)
-                | ((b << 3) | (b >> 2));
-        case 5:
-            return 0xff000000u | (v & 0x00ffffff);
-        case 6:
-            return v;
-        default: /* 8 bpp raw */
-            v &= 0xff;
-            return (v << 24) | (v << 16) | (v << 8) | v;
-    }
-}
-
-/* A packed YUV 4:2:2 texel (datatype 11 or 12) through the YUV to RGB
-   converter, ARGB8888 out. The chroma comes from the aligned pair of
-   pixels that share it (this assumes the source lines are a whole
-   number of qwords, as SECONDARY_SCALE_PITCH requires; RRG:
-   SECONDARY_SCALE_PITCH, p. 3-160 / PDF 178). The bytes of a pair are
-   Y0 U Y1 V for datatype 11 (VYUY) and U Y0 V Y1 for datatype 12 (YVYU)
-   (Rage Pro guide, sec. 8.5, the packed pixel table). The equations are
-   the CCIR-601 ones of the Rage Pro guide, sec. 8.4.5, scaled by 128.
-   DP_CONVERSION_TEMP picks the red equation: 0 = red at 6500 K, green
-   and blue at 9300 K; 1 = all at 9300 K (RRG: DP_DATATYPE, p. 3-170 /
-   PDF 188). The result is clamped to 0..255. The rounding (here
-   rounding down) is not documented. */
-static uint32_t
-rage128_2d_yuv_texel_argb(const rage128_t *dev, const r128_surf_t *s,
-                          uint32_t addr, int sdt)
-{
-    uint32_t pa  = addr & ~3u;
-    int      odd = (int) (addr >> 1) & 1;
-    uint8_t  p0  = *r128_surf_at((r128_surf_t *) s, pa);
-    uint8_t  p1  = *r128_surf_at((r128_surf_t *) s, pa + 1);
-    uint8_t  p2  = *r128_surf_at((r128_surf_t *) s, pa + 2);
-    uint8_t  p3  = *r128_surf_at((r128_surf_t *) s, pa + 3);
-    int      y, u, v, r, g, b;
-
-    if (sdt == 11) {
-        y = odd ? p2 : p0;
-        u = p1;
-        v = p3;
-    } else {
-        y = odd ? p3 : p1;
-        u = p0;
-        v = p2;
-    }
-    if (dev->dp_datatype & 0x80000000u)
-        r = (144 * y + 200 * v - 27904) >> 7;
-    else
-        r = (144 * y + 400 * v - 53504) >> 7;
-    g = (144 * y - 104 * v - 50 * u + 17408) >> 7;
-    b = (144 * y + 256 * u - 35072) >> 7;
-    if (r < 0)
-        r = 0;
-    else if (r > 255)
-        r = 255;
-    if (g < 0)
-        g = 0;
-    else if (g > 255)
-        g = 255;
-    if (b < 0)
-        b = 0;
-    else if (b > 255)
-        b = 255;
-    return 0xff000000u | ((uint32_t) r << 16) | ((uint32_t) g << 8)
-        | (uint32_t) b;
-}
-
-/* One stretch-source texel. An 8 bpp palette-index source going to a
-   wider destination is looked up in the scaler palette. The
-   LOAD_PALETTE packet loads its entries with blue in [7:0], green in
-   [15:8] and red in [23:16] (SDK: Table F-39, p. F-46 / PDF 336); they
-   are read here as 24 bpp RGB, alpha ignored, and the pack converts
-   them to the destination format. A packed YUV 4:2:2 source going to an
-   RGB destination goes through the YUV to RGB converter. Everything
-   else converts directly (a YUV source going to the same YUV format
-   stays a raw unit, through the 11, 12 and 14 cases of the texel and
-   pack helpers). */
-static uint32_t
-rage128_2d_stretch_texel(const rage128_t *dev, const r128_surf_t *s,
-                         uint32_t addr, int sdt, int ddt, int usepal)
-{
-    if (usepal) {
-        uint32_t idx = *r128_surf_at((r128_surf_t *) s, addr);
-
-        return rage128_2d_val_argb(dev->scl_palette[idx], 5);
-    }
-    if ((sdt == 11 || sdt == 12) && sdt != ddt)
-        return rage128_2d_yuv_texel_argb(dev, s, addr, sdt);
-    return rage128_2d_texel_argb(s, addr, sdt);
-}
-
-/* Per-channel lerp of two ARGB8888 values, weight w in [0,256]. */
-static uint32_t
-rage128_2d_lerp_argb(uint32_t c0, uint32_t c1, uint32_t w)
-{
-    uint32_t iw = 256 - w;
-    uint32_t rb = (((c0 & 0x00ff00ffu) * iw + (c1 & 0x00ff00ffu) * w) >> 8) & 0x00ff00ffu;
-    uint32_t ag = ((((c0 >> 8) & 0x00ff00ffu) * iw + ((c1 >> 8) & 0x00ff00ffu) * w)) & 0xff00ff00u;
-
-    return rb | ag;
-}
-
-/* Work out one destination pixel of the stretch walk (the row values
-   are computed by the caller): key test on the raw texel, texel fetch,
-   optional bilinear blend, pack to the destination format. Returns 1 =
-   store *out, 0 = keyed out. xph is the 16.16 fraction the
-   accumulator starts at. argb, when not NULL, also gets the texel as
-   ARGB8888 before the pack, for the scaler alpha blend. */
-static int
-rage128_2d_stretch_resolve(rage128_t *dev, const r128_surf_t *ssrc,
-                           int sbpp, int sdt, int ddt, int usepal,
-                           int blend, int sx0, uint32_t xph, uint32_t xinc,
-                           int xskip, int col, uint32_t saddr, uint32_t sbddr,
-                           uint32_t wy, int sxlim, uint32_t key,
-                           uint32_t kmask, int key_skip, uint32_t *out,
-                           uint32_t *argb)
-{
-    uint32_t xacc = xph + (uint32_t) (col + xskip) * xinc;
-    int      sx   = sx0 + (int) (xacc >> 16);
-    uint32_t a    = saddr + (uint32_t) sx * (uint32_t) sbpp;
-    uint32_t c;
-
-    if (key_skip >= 0) {
-        uint32_t raw = 0;
-
-        for (int b = 0; b < sbpp; b++)
-            raw |= (uint32_t) *r128_surf_at((r128_surf_t *) ssrc,
-                                            a + (uint32_t) b)
-                << (b * 8);
-        if (((raw & kmask) == key) == key_skip)
-            return 0; /* keyed out: transparent texel */
-    }
-    c = rage128_2d_stretch_texel(dev, ssrc, a, sdt, ddt, usepal);
-    if (blend) {
-        int      sxb = (sx < sxlim) ? sx + 1 : sx;
-        uint32_t wx  = (xacc & 0xffff) >> 8;
-        uint32_t xb  = (uint32_t) sxb * (uint32_t) sbpp;
-        uint32_t top = rage128_2d_lerp_argb(c,
-                                            rage128_2d_stretch_texel(dev, ssrc, saddr + xb, sdt, ddt, usepal), wx);
-        uint32_t bot = rage128_2d_lerp_argb(
-            rage128_2d_stretch_texel(dev, ssrc, sbddr + (uint32_t) sx * (uint32_t) sbpp, sdt, ddt, usepal),
-            rage128_2d_stretch_texel(dev, ssrc, sbddr + xb, sdt, ddt, usepal), wx);
-
-        c = rage128_2d_lerp_argb(top, bot, wy);
-    }
-    if (argb)
-        *argb = c;
-    *out = rage128_2d_argb_pack(c, ddt);
-    return 1;
-}
-
-/* A 16- or 32-bit pixel read from or stored to video memory as one
-   unit, low byte first, which is the card's byte order. A run of pixels
-   can start at any byte address, so the access goes through memcpy,
-   which has no alignment requirement and which the compiler turns into
-   a single load or store. A host whose own byte order is not
-   little-endian assembles the bytes one at a time instead. */
-static inline uint32_t
-rage128_2d_get_px(const uint8_t *p, size_t bpp)
-{
-#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) \
-    && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-    return (bpp == 4) ? ((uint32_t) p[0] | ((uint32_t) p[1] << 8)
-                         | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24))
-                      : ((uint32_t) p[0] | ((uint32_t) p[1] << 8));
-#else
-    if (bpp == 4) {
-        uint32_t v;
-
-        memcpy(&v, p, 4);
-        return v;
-    } else {
-        uint16_t v;
-
-        memcpy(&v, p, 2);
-        return v;
-    }
-#endif
-}
-
-static inline void
-rage128_2d_put_px(uint8_t *p, uint32_t c, size_t bpp)
-{
-#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) \
-    && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-    p[0] = (uint8_t) c;
-    p[1] = (uint8_t) (c >> 8);
-    if (bpp == 4) {
-        p[2] = (uint8_t) (c >> 16);
-        p[3] = (uint8_t) (c >> 24);
-    }
-#else
-    if (bpp == 4)
-        memcpy(p, &c, 4);
-    else {
-        uint16_t v = (uint16_t) c;
-
-        memcpy(p, &v, 2);
-    }
-#endif
-}
-
-/* The row loop of the stretch blends with the four channels of a pixel
-   side by side in one 64-bit word, each in the low byte of its own
-   16-bit lane: blue in bits [7:0], red in [23:16], green in [39:32],
-   alpha in [55:48]. This packing is the emulator's own; it gives the
-   same pixel as rage128_2d_lerp_argb, which blends the channels two at
-   a time in 32 bits. The three helpers below convert to the lanes,
-   blend, and convert back. */
-static inline uint64_t
-rage128_2d_lanes(uint32_t argb)
-{
-    return (uint64_t) (argb & 0x00ff00ffu) | ((uint64_t) (argb & 0xff00ff00u) << 24);
-}
-
-static inline uint32_t
-rage128_2d_unlanes(uint64_t x)
-{
-    return (uint32_t) (x & 0x00ff00ffu) | (uint32_t) ((x >> 24) & 0xff00ff00u);
-}
-
-/* Blend two pixels held in lanes, weight w in [0,255] on x1 and
-   256 - w on x0. One 64-bit multiply scales all four channels: a lane
-   holds c0 * (256 - w) + c1 * w, which is at most 255 * 256 = 65280
-   and so fits its 16 bits; no lane carries into the next. The shift by
-   8 leaves each channel's result in the low byte of its lane, with the
-   low byte of the lane above shifted into the byte over it; the mask
-   clears that. Each channel is therefore
-   (c0 * (256 - w) + c1 * w) >> 8, the value rage128_2d_lerp_argb
-   gives for it. */
-static inline uint64_t
-rage128_2d_lerp_lanes(uint64_t x0, uint64_t x1, uint32_t w)
-{
-    return ((x0 * (uint64_t) (256 - w) + x1 * (uint64_t) w) >> 8) & 0x00ff00ff00ff00ffull;
-}
-
-/* An RGB 565 pixel expanded to aRGB 8888 and laid out in lanes, as two
-   table lookups ORed together: one indexed by the pixel's low byte, one
-   by its high byte. It equals the lanes of rage128_2d_val_argb's
-   result because every bit of that result comes from one byte of the
-   pixel alone. Blue is the low byte's bits [4:0] with their top three
-   bits repeated below them. Red is the high byte's bits [7:3], likewise.
-   Green is the six bits made of the high byte's [2:0] above the low
-   byte's [7:5]; its expansion is those six bits shifted up two places,
-   to which each byte contributes its own bits at fixed positions, and
-   the top two green bits repeated at the bottom, which are the high
-   byte's bits [2:1]. Alpha is the constant 0xff. The two contributions
-   never set the same bit, so the OR joins them. */
-#define R128_LANES565_LO(l)                                                      \
-    ((uint64_t) ((((l) & 31) << 3) | (((l) & 31) >> 2)) | ((uint64_t) (((l) >> 5) << 2) << 32))
-#define R128_LANES565_HI(h)                                                      \
-    (((uint64_t) 0xff << 48) | ((uint64_t) ((((h) >> 3) << 3) | ((h) >> 5)) << 16) \
-     | ((uint64_t) ((((h) & 7) << 5) | (((h) & 7) >> 1)) << 32))
-#define R128_TAB4(f, n)   f(n), f((n) + 1), f((n) + 2), f((n) + 3)
-#define R128_TAB16(f, n)  R128_TAB4(f, n), R128_TAB4(f, (n) + 4), R128_TAB4(f, (n) + 8), R128_TAB4(f, (n) + 12)
-#define R128_TAB64(f, n)  R128_TAB16(f, n), R128_TAB16(f, (n) + 16), R128_TAB16(f, (n) + 32), R128_TAB16(f, (n) + 48)
-#define R128_TAB256(f)    R128_TAB64(f, 0), R128_TAB64(f, 64), R128_TAB64(f, 128), R128_TAB64(f, 192)
-static const uint64_t rage128_2d_lanes565[2][256] = {
-    { R128_TAB256(R128_LANES565_LO) },
-    { R128_TAB256(R128_LANES565_HI) }
-};
-#undef R128_TAB256
-#undef R128_TAB64
-#undef R128_TAB16
-#undef R128_TAB4
-#undef R128_LANES565_HI
-#undef R128_LANES565_LO
-
-/* One destination row of a same-format stretch, source and destination
-   both RGB 565 (datatype 4) or both aRGB 8888 (datatype 6), stored as
-   whole pixels. s0 is the source row the walk is on, s1 the blend's
-   second row: the row below it, or the same row again where the walk
-   is on the last row of the source extent (unused without a blend), d
-   the first destination pixel; all three are contiguous runs. The
-   texel positions, the blend weights, the neighbor clamp at sxlim and
-   the order of the three blends are those of
-   rage128_2d_stretch_resolve. A blended pixel is worked out in lanes:
-   the four texels are expanded straight into lanes (a 565 texel
-   through the tables, an 8888 texel by rage128_2d_lanes), blended by
-   rage128_2d_lerp_lanes, and converted back for the pack; each step
-   gives the value of the 32-bit form it stands for, so the pixel is
-   the same. A pixel that is not blended goes through the expand and
-   the pack as before. Every texel of a pixel is read before that pixel
-   is stored, as the per-pixel walk does, so a source that overlaps the
-   destination behaves the same too. Texels are read and pixels stored
-   through rage128_2d_get_px and rage128_2d_put_px (a 565 texel that is
-   blended is read as its two bytes, which index the tables), so no
-   access depends on the host's byte order or on the alignment of a
-   run. dt and blend are constants at each call, which lets the
-   compiler drop the format switches and the blend test. */
-static inline __attribute__((always_inline)) void
-rage128_2d_stretch_row(uint8_t *d, const uint8_t *s0, const uint8_t *s1,
-                       int dt, int blend, int w, int xskip, int sx0,
-                       uint32_t xph, uint32_t xinc, uint32_t wy, int sxlim)
-{
-    const size_t bpp = (dt == 6) ? 4 : 2;
-
-#define R128_STRETCH_LANES(p)                                                   \
-    ((dt == 6) ? rage128_2d_lanes(rage128_2d_get_px(p, 4))                      \
-               : (rage128_2d_lanes565[0][(p)[0]] | rage128_2d_lanes565[1][(p)[1]]))
-    for (int col = 0; col < w; col++) {
-        uint32_t xacc = xph + (uint32_t) (col + xskip) * xinc;
-        size_t   sx   = (size_t) (sx0 + (int) (xacc >> 16));
-        uint8_t *dp   = d + (size_t) col * bpp;
-        uint32_t c;
-
-        if (blend) {
-            size_t   sxb = ((int) sx < sxlim) ? sx + 1 : sx;
-            uint32_t wx  = (xacc & 0xffff) >> 8;
-            uint64_t top = rage128_2d_lerp_lanes(R128_STRETCH_LANES(s0 + sx * bpp),
-                                                 R128_STRETCH_LANES(s0 + sxb * bpp), wx);
-            uint64_t bot = rage128_2d_lerp_lanes(R128_STRETCH_LANES(s1 + sx * bpp),
-                                                 R128_STRETCH_LANES(s1 + sxb * bpp), wx);
-
-            c = rage128_2d_unlanes(rage128_2d_lerp_lanes(top, bot, wy));
-        } else
-            c = rage128_2d_val_argb(rage128_2d_get_px(s0 + sx * bpp, bpp), dt);
-        rage128_2d_put_px(dp, rage128_2d_argb_pack(c, dt), bpp);
-    }
-#undef R128_STRETCH_LANES
-}
-
-#if R128_STRETCH_VEC
-/* The number of leading columns of a blended stretch row whose right
-   neighbor texel is not clamped, out of w columns. Column col reads
-   texel sx0 + (xacc >> 16), xacc = xph + (col + xskip) * xinc, and its
-   neighbor is clamped once that index reaches sxlim. The caller has
-   checked that xacc does not wrap along the row, so the index never
-   decreases and the unclamped columns are a prefix of the row: those
-   with xacc below t = (sxlim - sx0) << 16. The positions j = col + xskip
-   with xph + j * xinc < t number ceil((t - xph) / xinc), counted from
-   j = 0; the first xskip of them lie left of the row. The count is the
-   same for every row of a stretch. */
-static int
-rage128_2d_stretch_unclamped(int w, int xskip, int sx0, uint32_t xph,
-                             uint32_t xinc, int sxlim)
-{
-    int64_t  k = (int64_t) sxlim - (int64_t) sx0;
-    uint64_t t, j;
-
-    if (k <= 0)
-        return 0;
-    t = (uint64_t) k << 16;
-    if ((uint64_t) xph >= t)
-        return 0;
-    if (!xinc)
-        return w;
-    j = (t - xph + xinc - 1) / xinc;
-    if (j <= (uint64_t) xskip)
-        return 0;
-    j -= (uint64_t) xskip;
-    return (j < (uint64_t) w) ? (int) j : w;
-}
-
-/* 1 = the an bytes at a and the bn bytes at b share no byte. */
-static inline int
-rage128_2d_stretch_disjoint(const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
-{
-    uintptr_t ua = (uintptr_t) a;
-    uintptr_t ub = (uintptr_t) b;
-
-    return ua + an <= ub || ub + bn <= ua;
-}
-#endif
-
-#if R128_STRETCH_VEC == 1
-/* The vector row loops below produce the pixels of
-   rage128_2d_stretch_row for a blended row, several pixels a step. The
-   packing into vector lanes is the emulator's own. They rest on three
-   identities with the one-pixel helpers.
-
-   Blend. Each channel is an 8-bit lane, widened to 16 bits for the
-   arithmetic: t = (c0 << 8) + c1 * w - c0 * w, result t >> 8. The exact
-   value of t is c0 * (256 - w) + c1 * w, a weighted sum of two bytes
-   whose weights add to 256, so it lies in 0..65280 and fits 16 bits.
-   Sixteen-bit addition, subtraction and multiplication wrap modulo
-   65536, and the wrapped result of the whole expression equals its
-   exact value modulo 65536, which is the exact value itself; the
-   intermediate sum (c0 << 8) + c1 * w may wrap on the way. Each product
-   alone fits 16 bits (255 * 255), which the widening multiply needs.
-   The result is (c0 * (256 - w) + c1 * w) >> 8, the value
-   rage128_2d_lerp_lanes and rage128_2d_lerp_argb give for a channel.
-   The weights are 8-bit fields of the walk, 0..255.
-
-   RGB 565 expand. For a texel v with red in [15:11], green in [10:5]
-   and blue in [4:0], rage128_2d_val_argb gives red (r << 3) | (r >> 2),
-   green (g << 2) | (g >> 4), blue (b << 3) | (b >> 2). Here the byte
-   v >> 8 holds red in its top five bits; inserting that byte shifted
-   right by 5 into its own low three bits keeps r << 3 and adds r >> 2.
-   The byte (v >> 3) & 0xff holds green in its top six bits; inserting
-   it shifted right by 6 into its low two bits gives (g << 2) | (g >> 4).
-   The byte (v << 3) & 0xff is b << 3; inserting it shifted right by 5
-   adds b >> 2. Alpha is not carried: every expanded 565 texel has alpha
-   0xff, the blend of 0xff with 0xff is 0xff, and the 565 pack drops it.
-
-   RGB 565 pack. rage128_2d_argb_pack keeps the top five bits of red at
-   [15:11], the top six of green at [10:5] and the top five of blue at
-   [4:0]. Here red is placed in the high byte of a 16-bit lane; green,
-   placed likewise, is inserted shifted right by 5, which keeps red's
-   top five bits and writes green's eight bits at [10:3]; blue is
-   inserted shifted right by 11, which keeps [15:5] and writes blue's
-   top five bits at [4:0], leaving green's top six at [10:5].
-
-   An aRGB 8888 pixel is four independent bytes for the expand, the
-   blend and the pack (those helpers are the identity for that format,
-   and the blend treats alpha like a color), so its loop blends the
-   sixteen bytes of four pixels in place.
-
-   Texels are gathered with one small load per pixel per source row,
-   which reads the texel and its right neighbor together: exactly the
-   bytes the one-pixel loop reads for a column whose neighbor is not
-   clamped. No wider load touches a source row, and each step stores
-   exactly its own pixels, so the loops read and write nothing beyond
-   the runs the caller holds. Loads and stores have no alignment
-   requirement. The texel position is kept twice: as the scalar 16.16
-   value the indexes come from, and as a vector of its low 16 bits, one
-   lane per pixel, which a wrapping 16-bit add steps exactly and whose
-   high byte is the horizontal weight.
-
-   A step reads the texels of all its pixels before it stores any of
-   them, where the one-pixel loop stores each pixel before it reads the
-   next one's texels. The caller therefore uses these loops only for a
-   row whose destination bytes are disjoint from both source runs. n is
-   a multiple of the step, and every one of the n columns has an
-   unclamped neighbor. */
-static inline uint8x8_t
-rage128_2d_vlerp(uint8x8_t c0, uint8x8_t c1, uint8x8_t w)
-{
-    uint16x8_t t = vshll_n_u8(c0, 8);
-
-    t = vmlal_u8(t, c1, w);
-    t = vmlsl_u8(t, c0, w);
-    return vshrn_n_u16(t, 8);
-}
-
-static inline uint8x16_t
-rage128_2d_vlerp16(uint8x16_t c0, uint8x16_t c1, uint8x16_t w)
-{
-    uint16x8_t lo = vshll_n_u8(vget_low_u8(c0), 8);
-    uint16x8_t hi = vshll_high_n_u8(c0, 8);
-
-    lo = vmlal_u8(lo, vget_low_u8(c1), vget_low_u8(w));
-    lo = vmlsl_u8(lo, vget_low_u8(c0), vget_low_u8(w));
-    hi = vmlal_high_u8(hi, c1, w);
-    hi = vmlsl_high_u8(hi, c0, w);
-    return vshrn_high_n_u16(vshrn_n_u16(lo, 8), hi, 8);
-}
-
-/* Eight RGB 565 texels expanded to three vectors of 8-bit channels. */
-static inline void
-rage128_2d_vexpand565(uint16x8_t v, uint8x8_t *r, uint8x8_t *g, uint8x8_t *b)
-{
-    uint8x8_t r5 = vshrn_n_u16(v, 8);
-    uint8x8_t g6 = vshrn_n_u16(v, 3);
-    uint8x8_t b5 = vshl_n_u8(vmovn_u16(v), 3);
-
-    *r = vsri_n_u8(r5, r5, 5);
-    *g = vsri_n_u8(g6, g6, 6);
-    *b = vsri_n_u8(b5, b5, 5);
-}
-
-/* Eight pixels of 8-bit channels packed to RGB 565. */
-static inline uint16x8_t
-rage128_2d_vpack565(uint8x8_t r, uint8x8_t g, uint8x8_t b)
-{
-    uint16x8_t t = vshll_n_u8(r, 8);
-
-    t = vsriq_n_u16(t, vshll_n_u8(g, 8), 5);
-    return vsriq_n_u16(t, vshll_n_u8(b, 8), 11);
-}
-
-/* Two RGB 565 texel pairs (a texel and its right neighbor each) as one
-   64-bit value: the first pair in the low half. */
-static inline uint64_t
-rage128_2d_pair565(const uint8_t *p0, const uint8_t *p1)
-{
-    uint32_t a, b;
-
-    memcpy(&a, p0, 4);
-    memcpy(&b, p1, 4);
-    return (uint64_t) a | ((uint64_t) b << 32);
-}
-
-/* n columns of a blended RGB 565 row, 8 a step. */
-static inline void
-rage128_2d_stretch_row_v565(uint8_t *d, const uint8_t *s0, const uint8_t *s1,
-                            int n, int xskip, int sx0, uint32_t xph,
-                            uint32_t xinc, uint32_t wy)
-{
-    uint32_t         xa = xph + (uint32_t) xskip * xinc;
-    uint16_t         f[8];
-    uint16x8_t       xf;
-    const uint16x8_t xstep = vdupq_n_u16((uint16_t) (xinc * 8u));
-    const uint8x8_t  wyv   = vdup_n_u8((uint8_t) wy);
-
-    for (int i = 0; i < 8; i++)
-        f[i] = (uint16_t) (xa + (uint32_t) i * xinc);
-    xf = vld1q_u16(f);
-    for (int col = 0; col < n; col += 8, d += 16) {
-        uint64_t   p[4], q[4];
-        uint16x8_t a0, a1, b0, b1;
-        uint8x8_t  tlr, tlg, tlb, trr, trg, trb, blr, blg, blb, brr, brg, brb;
-        uint8x8_t  wx;
-
-        for (int i = 0; i < 4; i++) {
-            size_t o0, o1;
-
-            o0 = (size_t) (sx0 + (int) (xa >> 16)) * 2;
-            xa += xinc;
-            o1 = (size_t) (sx0 + (int) (xa >> 16)) * 2;
-            xa += xinc;
-            p[i] = rage128_2d_pair565(s0 + o0, s0 + o1);
-            q[i] = rage128_2d_pair565(s1 + o0, s1 + o1);
-        }
-        /* lanes: left 0, right 0, left 1, right 1, ...; the unzips
-           separate the eight left texels from the eight right ones */
-        a0 = vreinterpretq_u16_u64(vcombine_u64(vcreate_u64(p[0]), vcreate_u64(p[1])));
-        a1 = vreinterpretq_u16_u64(vcombine_u64(vcreate_u64(p[2]), vcreate_u64(p[3])));
-        b0 = vreinterpretq_u16_u64(vcombine_u64(vcreate_u64(q[0]), vcreate_u64(q[1])));
-        b1 = vreinterpretq_u16_u64(vcombine_u64(vcreate_u64(q[2]), vcreate_u64(q[3])));
-        rage128_2d_vexpand565(vuzp1q_u16(a0, a1), &tlr, &tlg, &tlb);
-        rage128_2d_vexpand565(vuzp2q_u16(a0, a1), &trr, &trg, &trb);
-        rage128_2d_vexpand565(vuzp1q_u16(b0, b1), &blr, &blg, &blb);
-        rage128_2d_vexpand565(vuzp2q_u16(b0, b1), &brr, &brg, &brb);
-        wx = vshrn_n_u16(xf, 8);
-        xf = vaddq_u16(xf, xstep);
-        tlr = rage128_2d_vlerp(rage128_2d_vlerp(tlr, trr, wx), rage128_2d_vlerp(blr, brr, wx), wyv);
-        tlg = rage128_2d_vlerp(rage128_2d_vlerp(tlg, trg, wx), rage128_2d_vlerp(blg, brg, wx), wyv);
-        tlb = rage128_2d_vlerp(rage128_2d_vlerp(tlb, trb, wx), rage128_2d_vlerp(blb, brb, wx), wyv);
-        vst1q_u8(d, vreinterpretq_u8_u16(rage128_2d_vpack565(tlr, tlg, tlb)));
-    }
-}
-
-/* n columns of a blended aRGB 8888 row, 4 a step. */
-static inline void
-rage128_2d_stretch_row_v8888(uint8_t *d, const uint8_t *s0, const uint8_t *s1,
-                             int n, int xskip, int sx0, uint32_t xph,
-                             uint32_t xinc, uint32_t wy)
-{
-    /* the high byte of each pixel's 16-bit position lane, on that
-       pixel's four bytes */
-    static const uint8_t wsel[16] = { 1, 1, 1, 1, 3, 3, 3, 3, 5, 5, 5, 5, 7, 7, 7, 7 };
-    uint32_t             xa       = xph + (uint32_t) xskip * xinc;
-    uint16_t             f[8];
-    uint16x8_t           xf;
-    const uint16x8_t     xstep = vdupq_n_u16((uint16_t) (xinc * 4u));
-    const uint8x16_t     wyv   = vdupq_n_u8((uint8_t) wy);
-    const uint8x16_t     sel   = vld1q_u8(wsel);
-
-    for (int i = 0; i < 8; i++)
-        f[i] = (uint16_t) (xa + (uint32_t) (i & 3) * xinc);
-    xf = vld1q_u16(f);
-    for (int col = 0; col < n; col += 4, d += 16) {
-        uint8x8_t  p[4], q[4];
-        uint32x4_t a0, a1, b0, b1;
-        uint8x16_t wx, top, bot;
-
-        for (int i = 0; i < 4; i++) {
-            size_t o = (size_t) (sx0 + (int) (xa >> 16)) * 4;
-
-            xa += xinc;
-            p[i] = vld1_u8(s0 + o);
-            q[i] = vld1_u8(s1 + o);
-        }
-        /* lanes: left 0, right 0, left 1, right 1; the unzips separate
-           the four left texels from the four right ones */
-        a0  = vreinterpretq_u32_u8(vcombine_u8(p[0], p[1]));
-        a1  = vreinterpretq_u32_u8(vcombine_u8(p[2], p[3]));
-        b0  = vreinterpretq_u32_u8(vcombine_u8(q[0], q[1]));
-        b1  = vreinterpretq_u32_u8(vcombine_u8(q[2], q[3]));
-        wx  = vqtbl1q_u8(vreinterpretq_u8_u16(xf), sel);
-        xf  = vaddq_u16(xf, xstep);
-        top = rage128_2d_vlerp16(vreinterpretq_u8_u32(vuzp1q_u32(a0, a1)),
-                                 vreinterpretq_u8_u32(vuzp2q_u32(a0, a1)), wx);
-        bot = rage128_2d_vlerp16(vreinterpretq_u8_u32(vuzp1q_u32(b0, b1)),
-                                 vreinterpretq_u8_u32(vuzp2q_u32(b0, b1)), wx);
-        vst1q_u8(d, rage128_2d_vlerp16(top, bot, wyv));
-    }
-}
-#endif
-
-#if R128_STRETCH_VEC == 2
-/* The same two row loops for an x86-64 host, written with SSE2
-   instructions only. The contract is the one stated for the Arm loops:
-   n is a multiple of the step, every one of the n columns has an
-   unclamped neighbor, and the row's destination bytes are disjoint from
-   both source runs. The texel gather is the same too: one 4-byte or
-   8-byte load per pixel per source row, the bytes the one-pixel loop
-   reads for that column, and one 16-byte store per step; no load or
-   store has an alignment requirement. The packing into vector lanes is
-   the emulator's own. What follows is how each step is computed here and
-   why it gives the one-pixel helpers' values.
-
-   Lanes. From the expand to the pack every channel sits in a 16-bit
-   lane with its value, 0..255, in the low byte.
-
-   Blend. t = (c0 << 8) + (c1 - c0) * w, result t >> 8 with a logical
-   shift. The subtraction, the multiply and the addition each keep the
-   low 16 bits of their result: c1 - c0 wraps when it is negative, and
-   the multiply returns the low half of the product, which is the same
-   whether the operands are read as signed or as unsigned. Arithmetic
-   modulo 65536 commutes with reduction, so t is
-   c0 * 256 + (c1 - c0) * w = c0 * (256 - w) + c1 * w modulo 65536. That
-   exact value is a weighted sum of two bytes whose weights add to 256,
-   so it lies in 0..65280, and t is the exact value itself. t >> 8 is
-   (c0 * (256 - w) + c1 * w) >> 8, the value rage128_2d_lerp_lanes and
-   rage128_2d_lerp_argb give for a channel. The weights are 8-bit fields
-   of the walk, 0..255. One multiply serves a blend.
-
-   RGB 565 expand, on a texel v in a 16-bit lane with red r in [15:11],
-   green g in [10:5] and blue b in [4:0]. Red is
-   ((v >> 8) & 0xf8) | (v >> 13): the first term is r << 3, the second
-   r >> 2. Green is ((v >> 3) & 0xfc) | ((v >> 9) & 0x03): g << 2 and
-   g >> 4. Blue is ((v << 3) & 0xf8) | ((v >> 2) & 0x07): b << 3 and
-   b >> 2. These are the channels of rage128_2d_val_argb. Alpha is not
-   carried, for the reason given above the Arm loops.
-
-   RGB 565 pack. ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3) puts
-   the top five bits of red at [15:11], the top six of green at [10:5]
-   and the top five of blue at [4:0], as rage128_2d_argb_pack does.
-
-   Left and right texels. The gathered pairs lie in a vector as left,
-   right, left, right. Interleaving the low halves and the high halves
-   of two vectors, three times over for 16-bit lanes and twice for
-   32-bit lanes, brings the even lanes of the two together in one vector
-   and the odd lanes in another, each in its original order. Lanes are
-   only moved, so no value changes.
-
-   aRGB 8888. The sixteen bytes of four pixels are widened to 16-bit
-   lanes by interleaving them with zero bytes, low eight and high eight
-   apart, blended, and narrowed again with the unsigned saturating pack.
-   That pack reads a lane as a signed 16-bit value and clamps it to
-   0..255; every blend result is already in 0..255, so it never
-   saturates and returns the low byte of each lane, in lane order. The
-   four bytes of a pixel take the same weight.
-
-   Position. The low 16 bits of each pixel's 16.16 texel position sit in
-   a 16-bit lane, stepped by a wrapping 16-bit add, which is exact; a
-   logical shift right by 8 leaves the horizontal weight in the lane.
-   The 8888 loop keeps two such vectors, each pixel's position repeated
-   on the four lanes of its four bytes. */
-static inline __m128i
-rage128_2d_vlerp(__m128i c0, __m128i c1, __m128i w)
-{
-    __m128i t = _mm_mullo_epi16(_mm_sub_epi16(c1, c0), w);
-
-    return _mm_srli_epi16(_mm_add_epi16(_mm_slli_epi16(c0, 8), t), 8);
-}
-
-/* Eight RGB 565 texels expanded to three vectors of channels. */
-static inline void
-rage128_2d_vexpand565(__m128i v, __m128i *r, __m128i *g, __m128i *b)
-{
-    *r = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(v, 8), _mm_set1_epi16(0xf8)),
-                      _mm_srli_epi16(v, 13));
-    *g = _mm_or_si128(_mm_and_si128(_mm_srli_epi16(v, 3), _mm_set1_epi16(0xfc)),
-                      _mm_and_si128(_mm_srli_epi16(v, 9), _mm_set1_epi16(0x03)));
-    *b = _mm_or_si128(_mm_and_si128(_mm_slli_epi16(v, 3), _mm_set1_epi16(0xf8)),
-                      _mm_and_si128(_mm_srli_epi16(v, 2), _mm_set1_epi16(0x07)));
-}
-
-/* Eight pixels of channels packed to RGB 565. */
-static inline __m128i
-rage128_2d_vpack565(__m128i r, __m128i g, __m128i b)
-{
-    __m128i hi = _mm_slli_epi16(_mm_and_si128(r, _mm_set1_epi16(0xf8)), 8);
-    __m128i mid = _mm_slli_epi16(_mm_and_si128(g, _mm_set1_epi16(0xfc)), 3);
-
-    return _mm_or_si128(_mm_or_si128(hi, mid), _mm_srli_epi16(b, 3));
-}
-
-/* Four RGB 565 texel pairs (a texel and its right neighbor each), at
-   the byte offsets o[0..3] of the source row s, as one vector: 16-bit
-   lanes left 0, right 0, left 1, right 1, and so on. */
-static inline __m128i
-rage128_2d_quad565(const uint8_t *s, const size_t *o)
-{
-    int32_t v[4];
-
-    for (int i = 0; i < 4; i++)
-        memcpy(&v[i], s + o[i], 4);
-    return _mm_unpacklo_epi64(_mm_unpacklo_epi32(_mm_cvtsi32_si128(v[0]), _mm_cvtsi32_si128(v[1])),
-                              _mm_unpacklo_epi32(_mm_cvtsi32_si128(v[2]), _mm_cvtsi32_si128(v[3])));
-}
-
-/* The sixteen 16-bit lanes of a0 then a1, split into the eight even
-   ones and the eight odd ones. */
-static inline void
-rage128_2d_vunzip16(__m128i a0, __m128i a1, __m128i *even, __m128i *odd)
-{
-    __m128i t0 = _mm_unpacklo_epi16(a0, a1); /* 0 8 1 9 2 10 3 11 */
-    __m128i t1 = _mm_unpackhi_epi16(a0, a1); /* 4 12 5 13 6 14 7 15 */
-    __m128i u0 = _mm_unpacklo_epi16(t0, t1); /* 0 4 8 12 1 5 9 13 */
-    __m128i u1 = _mm_unpackhi_epi16(t0, t1); /* 2 6 10 14 3 7 11 15 */
-
-    *even = _mm_unpacklo_epi16(u0, u1);
-    *odd  = _mm_unpackhi_epi16(u0, u1);
-}
-
-/* The eight 32-bit lanes of a0 then a1, split likewise. */
-static inline void
-rage128_2d_vunzip32(__m128i a0, __m128i a1, __m128i *even, __m128i *odd)
-{
-    __m128i t0 = _mm_unpacklo_epi32(a0, a1); /* 0 4 1 5 */
-    __m128i t1 = _mm_unpackhi_epi32(a0, a1); /* 2 6 3 7 */
-
-    *even = _mm_unpacklo_epi32(t0, t1);
-    *odd  = _mm_unpackhi_epi32(t0, t1);
-}
-
-/* n columns of a blended RGB 565 row, 8 a step. */
-static inline void
-rage128_2d_stretch_row_v565(uint8_t *d, const uint8_t *s0, const uint8_t *s1,
-                            int n, int xskip, int sx0, uint32_t xph,
-                            uint32_t xinc, uint32_t wy)
-{
-    uint32_t      xa = xph + (uint32_t) xskip * xinc;
-    uint16_t      pos[8];
-    __m128i       xf;
-    const __m128i xstep = _mm_set1_epi16((short) (uint16_t) (xinc * 8u));
-    const __m128i wyv   = _mm_set1_epi16((short) wy);
-
-    for (int i = 0; i < 8; i++)
-        pos[i] = (uint16_t) (xa + (uint32_t) i * xinc);
-    xf = _mm_loadu_si128((const __m128i *) pos);
-    for (int col = 0; col < n; col += 8, d += 16) {
-        size_t  o[8];
-        __m128i tl, tr, bl, br, wx;
-        __m128i tlr, tlg, tlb, trr, trg, trb, blr, blg, blb, brr, brg, brb;
-
-        for (int i = 0; i < 8; i++) {
-            o[i] = (size_t) (sx0 + (int) (xa >> 16)) * 2;
-            xa += xinc;
-        }
-        rage128_2d_vunzip16(rage128_2d_quad565(s0, o), rage128_2d_quad565(s0, o + 4), &tl, &tr);
-        rage128_2d_vunzip16(rage128_2d_quad565(s1, o), rage128_2d_quad565(s1, o + 4), &bl, &br);
-        rage128_2d_vexpand565(tl, &tlr, &tlg, &tlb);
-        rage128_2d_vexpand565(tr, &trr, &trg, &trb);
-        rage128_2d_vexpand565(bl, &blr, &blg, &blb);
-        rage128_2d_vexpand565(br, &brr, &brg, &brb);
-        wx  = _mm_srli_epi16(xf, 8);
-        xf  = _mm_add_epi16(xf, xstep);
-        tlr = rage128_2d_vlerp(rage128_2d_vlerp(tlr, trr, wx), rage128_2d_vlerp(blr, brr, wx), wyv);
-        tlg = rage128_2d_vlerp(rage128_2d_vlerp(tlg, trg, wx), rage128_2d_vlerp(blg, brg, wx), wyv);
-        tlb = rage128_2d_vlerp(rage128_2d_vlerp(tlb, trb, wx), rage128_2d_vlerp(blb, brb, wx), wyv);
-        _mm_storeu_si128((__m128i *) d, rage128_2d_vpack565(tlr, tlg, tlb));
-    }
-}
-
-/* n columns of a blended aRGB 8888 row, 4 a step. */
-static inline void
-rage128_2d_stretch_row_v8888(uint8_t *d, const uint8_t *s0, const uint8_t *s1,
-                             int n, int xskip, int sx0, uint32_t xph,
-                             uint32_t xinc, uint32_t wy)
-{
-    uint32_t      xa = xph + (uint32_t) xskip * xinc;
-    uint16_t      pos[16];
-    __m128i       xlo, xhi;
-    const __m128i xstep = _mm_set1_epi16((short) (uint16_t) (xinc * 4u));
-    const __m128i wyv   = _mm_set1_epi16((short) wy);
-    const __m128i zero  = _mm_setzero_si128();
-
-    for (int i = 0; i < 16; i++)
-        pos[i] = (uint16_t) (xa + (uint32_t) (i >> 2) * xinc);
-    xlo = _mm_loadu_si128((const __m128i *) pos);
-    xhi = _mm_loadu_si128((const __m128i *) (pos + 8));
-    for (int col = 0; col < n; col += 4, d += 16) {
-        __m128i p[4], q[4];
-        __m128i tl, tr, bl, br, wlo, whi, lo, hi;
-
-        for (int i = 0; i < 4; i++) {
-            size_t o = (size_t) (sx0 + (int) (xa >> 16)) * 4;
-
-            xa += xinc;
-            p[i] = _mm_loadl_epi64((const __m128i *) (s0 + o));
-            q[i] = _mm_loadl_epi64((const __m128i *) (s1 + o));
-        }
-        /* 32-bit lanes: left 0, right 0, left 1, right 1 in each vector */
-        rage128_2d_vunzip32(_mm_unpacklo_epi64(p[0], p[1]), _mm_unpacklo_epi64(p[2], p[3]), &tl, &tr);
-        rage128_2d_vunzip32(_mm_unpacklo_epi64(q[0], q[1]), _mm_unpacklo_epi64(q[2], q[3]), &bl, &br);
-        wlo = _mm_srli_epi16(xlo, 8);
-        whi = _mm_srli_epi16(xhi, 8);
-        xlo = _mm_add_epi16(xlo, xstep);
-        xhi = _mm_add_epi16(xhi, xstep);
-        lo  = rage128_2d_vlerp(rage128_2d_vlerp(_mm_unpacklo_epi8(tl, zero), _mm_unpacklo_epi8(tr, zero), wlo),
-                               rage128_2d_vlerp(_mm_unpacklo_epi8(bl, zero), _mm_unpacklo_epi8(br, zero), wlo), wyv);
-        hi  = rage128_2d_vlerp(rage128_2d_vlerp(_mm_unpackhi_epi8(tl, zero), _mm_unpackhi_epi8(tr, zero), whi),
-                               rage128_2d_vlerp(_mm_unpackhi_epi8(bl, zero), _mm_unpackhi_epi8(br, zero), whi), wyv);
-        _mm_storeu_si128((__m128i *) d, _mm_packus_epi16(lo, hi));
-    }
-}
-#endif
-
 /* Alpha blend state of one scaler block (packets 0x96 and 0x97), taken
    when the block's TEX_CNTL sets ALPHA_EN, bit 9 (SDK: Table F-19,
    p. F-31 / PDF 321). misc is the block's MISC_3D_STATE: ALPHA_COMB_FCN
@@ -2310,178 +1206,6 @@ typedef struct r128_sblend_t {
     int      tex_aen;
 } r128_sblend_t;
 
-/* Blend factor for an ALPHA_BLND_SRC or ALPHA_BLND_DST code as four
-   floats 0..1 in R, G, B, A order, the scaler's copy of the 3D raster's
-   table (SDK: Table F-18, pp. F-29-F-30 / PDF 319-320). sc and dc are
-   the source and destination colors with alpha in [3]. Codes 11 and 12,
-   which set both factors, are done by the caller; the reserved codes
-   are taken as ONE. */
-static void
-rage128_2d_scale_bfactor(uint32_t code, const float sc[4], const float dc[4],
-                         float out[4])
-{
-    float f;
-
-    switch (code & 0xf) {
-        case 0x0:
-            out[0] = out[1] = out[2] = out[3] = 0.0f;
-            return;
-        case 0x2:
-            for (int c = 0; c < 4; c++)
-                out[c] = sc[c];
-            return;
-        case 0x3:
-            for (int c = 0; c < 4; c++)
-                out[c] = 1.0f - sc[c];
-            return;
-        case 0x4:
-            out[0] = out[1] = out[2] = out[3] = sc[3];
-            return;
-        case 0x5:
-            out[0] = out[1] = out[2] = out[3] = 1.0f - sc[3];
-            return;
-        case 0x6:
-            out[0] = out[1] = out[2] = out[3] = dc[3];
-            return;
-        case 0x7:
-            out[0] = out[1] = out[2] = out[3] = 1.0f - dc[3];
-            return;
-        case 0x8:
-            for (int c = 0; c < 4; c++)
-                out[c] = dc[c];
-            return;
-        case 0x9:
-            for (int c = 0; c < 4; c++)
-                out[c] = 1.0f - dc[c];
-            return;
-        case 0xa: /* SRCALPHASAT: (f, f, f, 1), f = min(As, 1 - Ad) */
-            f      = sc[3] < 1.0f - dc[3] ? sc[3] : 1.0f - dc[3];
-            out[0] = out[1] = out[2] = f;
-            out[3]                   = 1.0f;
-            return;
-        default:
-            out[0] = out[1] = out[2] = out[3] = 1.0f;
-            return;
-    }
-}
-
-/* One pixel of a scaler alpha blend. texel is the stretched source and
-   dst the destination pixel, both ARGB8888; the result is ARGB8888.
-   The source alpha As comes from ALPHA_LIGHT_FN, with the codes and
-   operations of the texture-lighting alpha function (CCE 3D supplement,
-   TEX_CNTL_C): the texel alpha At, and the input alpha Ai, the
-   interpolator alpha at 0x1a88-0x1a90 (start plus slope times the pixel's
-   distance from the destination rectangle's top-left, as for the color
-   gradient; the slopes are modeled, every captured write of them is 0).
-   The Windows 2000 display driver's AlphaBlend selects copy input with
-   the constant alpha in the interpolator start, so the blend ignores
-   the texel alpha, as AlphaBlend without per-pixel alpha must. The
-   blend equation, the factors and ALPHA_COMB_FCN are those of the 3D
-   raster; channel precision and rounding inside the chip are not
-   documented, and the result is rounded to nearest here. */
-static uint32_t
-rage128_2d_scale_blend_px(const rage128_t *dev, const r128_sblend_t *ab,
-                          uint32_t texel, uint32_t dst, int kx, int ky)
-{
-    float    sc[4], dc[4], fs[4], fd[4];
-    float    ta = ab->tex_aen ? (float) (texel >> 24) / 255.0f : 1.0f;
-    /* the start is 8.16 in [23:0]; [31:24] are not part of the field */
-    int64_t  acc = (int64_t) (dev->alpha_start & 0x00ffffffu)
-        + (int64_t) dev->alpha_slope_x * kx + (int64_t) dev->alpha_slope_y * ky;
-    int      ai8 = (int) (acc >> 16);
-    float    ia  = (float) (ai8 < 0 ? 0 : (ai8 > 255 ? 255 : ai8)) / 255.0f;
-    uint32_t bsrc = (ab->misc >> 16) & 0xf;
-    uint32_t bdst = (ab->misc >> 20) & 0xf;
-    uint32_t bfcn = (ab->misc >> 12) & 3;
-    uint32_t out  = 0;
-
-    sc[0] = (float) ((texel >> 16) & 0xff) / 255.0f;
-    sc[1] = (float) ((texel >> 8) & 0xff) / 255.0f;
-    sc[2] = (float) (texel & 0xff) / 255.0f;
-    dc[0] = (float) ((dst >> 16) & 0xff) / 255.0f;
-    dc[1] = (float) ((dst >> 8) & 0xff) / 255.0f;
-    dc[2] = (float) (dst & 0xff) / 255.0f;
-    dc[3] = (float) (dst >> 24) / 255.0f;
-    /* ALPHA_LIGHT_FN: 0 disable and 1 copy give At, 2 copy input Ai,
-       3 Ai * At, 4 and 5 that times 2 and 4, 6 Ai + At, 7 Ai + At - 0.5,
-       each clamped to [0, 1]. */
-    switch (ab->afn & 7) {
-        case 0:
-        case 1:
-            sc[3] = ta;
-            break;
-        case 2:
-            sc[3] = ia;
-            break;
-        case 4:
-            sc[3] = ia * ta * 2.0f;
-            break;
-        case 5:
-            sc[3] = ia * ta * 4.0f;
-            break;
-        case 6:
-            sc[3] = ia + ta;
-            break;
-        case 7:
-            sc[3] = ia + ta - 0.5f;
-            break;
-        default: /* 3 */
-            sc[3] = ia * ta;
-            break;
-    }
-    sc[3] = sc[3] < 0.0f ? 0.0f : (sc[3] > 1.0f ? 1.0f : sc[3]);
-    if (bsrc == 0xb || bsrc == 0xc) { /* BOTHSRCALPHA, BOTHINVSRCALPHA */
-        float sa = (bsrc == 0xb) ? sc[3] : 1.0f - sc[3];
-
-        fs[0] = fs[1] = fs[2] = fs[3] = sa;
-        fd[0] = fd[1] = fd[2] = fd[3] = 1.0f - sa;
-    } else {
-        rage128_2d_scale_bfactor(bsrc, sc, dc, fs);
-        rage128_2d_scale_bfactor(bdst, sc, dc, fd);
-    }
-    /* ALPHA_COMB_FCN: 0 add and clamp, 1 add, 2 source minus destination
-       and clamp, 3 the same without the clamp; without the clamp the
-       8-bit result wraps (modeled, as in the 3D raster). */
-    for (int c = 0; c < 4; c++) {
-        float    v = (bfcn & 2) ? sc[c] * fs[c] - dc[c] * fd[c]
-                                : sc[c] * fs[c] + dc[c] * fd[c];
-        uint32_t v8;
-
-        if (bfcn & 1)
-            v8 = (uint32_t) (int32_t) (v * 255.0f + (v < 0.0f ? -0.5f : 0.5f)) & 0xff;
-        else
-            v8 = (uint32_t) ((v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v)) * 255.0f + 0.5f);
-        out |= v8 << ((c == 3) ? 24 : (16 - 8 * c));
-    }
-    return out;
-}
-
-/* RGB 332 (datatype 7, "8 bpp RGB 332"; SDK: Table F-20, p. F-32 /
-   PDF 322) to ARGB8888 for the scaler alpha blend, alpha 0xff. The
-   guides name the format but not its bit order; red [7:5], green [4:2]
-   and blue [1:0] is modeled, the order the 3D texture decode uses. Each
-   channel is widened by repeating its top bits, as the other scaler
-   expands do, so the pack below gives the byte back. The stretch itself
-   copies 8 bpp sources as raw bytes; only the blend needs the channels
-   apart. */
-static uint32_t
-rage128_2d_rgb332_argb(uint32_t v)
-{
-    uint32_t r = (v >> 5) & 7;
-    uint32_t g = (v >> 2) & 7;
-    uint32_t b = v & 3;
-
-    return 0xff000000u | (((r << 5) | (r << 2) | (r >> 1)) << 16)
-        | (((g << 5) | (g << 2) | (g >> 1)) << 8) | (b * 0x55u);
-}
-
-/* ARGB8888 to RGB 332, truncating, the inverse of the expand above. */
-static uint32_t
-rage128_2d_argb_rgb332(uint32_t argb)
-{
-    return ((argb >> 16) & 0xe0) | ((argb >> 11) & 0x1c) | ((argb >> 6) & 0x03);
-}
-
 /* Stretch blit (packet 0x96, R128_CCE_PACKET3_CNTL_SCALING). The walk
    runs over the destination and steps the source by 16.16 increments
    from (sx0, sy0), starting at the 16.16 fractions (xph, yph).
@@ -2496,11 +1220,19 @@ rage128_2d_argb_rgb332(uint32_t argb)
    R128_CCE_PACKET3_CNTL_TRANS_SCALING): the raw source texel under the
    mask is compared to the key, and the nearest texel decides even when
    blending. Captured Windows 98 traffic sends 0x97 only with
-   replication, so blend plus key has not been observed. key_skip 1 = skip
-   when equal (CLR_CMP_FN_SRC 5, draw when not equal), 0 = skip when not
-   equal (CLR_CMP_FN_SRC 4), -1 = no key.
+   replication, so blend plus key has not been observed.
    ab, when not NULL, blends each stretched pixel with the destination
-   (the scaler alpha blend above) before the ROP3 and write mask stage. */
+   before the ROP3 and write mask stage, with the factors, equation and
+   ALPHA_COMB_FCN of the 3D raster and the source alpha of ALPHA_LIGHT_FN
+   (rage128_gfx3d_light_alpha). Its input alpha Ai is the interpolator
+   alpha at 0x1a88-0x1a90: start plus slope times the pixel's distance
+   from the destination rect's top left, as for the color gradient (the
+   slopes are modeled, every captured write of them is 0). The Windows
+   2000 display driver's AlphaBlend selects copy input with the constant
+   alpha in the interpolator start, so the blend ignores the texel alpha,
+   as AlphaBlend without per-pixel alpha must. The chip's channel
+   precision and rounding are not documented; gfx3d's blend unit rounds
+   each product. */
 static void
 rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
                         int sx0, int sy0, uint32_t xph, uint32_t yph,
@@ -2508,243 +1240,116 @@ rage128_2d_stretch_rect(rage128_t *dev, uint32_t soff, uint32_t spitch_px,
                         int dx, int dy, int w, int h, int sdt, int blend,
                         const r128_sblend_t *ab)
 {
-    int         ddt    = rage128_dp_dst_dt(dev);
-    int         bpp    = rage128_2d_bpp(ddt);
-    int         sbpp   = rage128_2d_bpp(sdt);
-    uint8_t     rop    = rage128_dp_rop3(dev);
-    uint32_t    pat    = dev->dp_brush_frgd_clr;
-    uint32_t    wmask  = dev->dp_write_mask;
-    int         aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    r128_surf_t sdst, ssrc;
-    int         cx0, cy0, cx1, cy1;
-    int         xskip = 0;
-    int         yskip = 0;
-    int         symax, sxmax, sxlim, sylim;
-    int         usepal = (sdt == 2 && bpp != 1);
+    const int           ddt  = rage128_dp_dst_dt(dev);
+    const int           bpp  = rage128_2d_bpp(ddt);
+    const int           sbpp = rage128_2d_bpp(sdt);
+    const int           yuv  = ((sdt == 11) || (sdt == 12)) && (sdt != ddt);
+    const int           pal  = (sdt == 2) && (bpp != 1);
+    rage128_2d_window_t dst;
+    rage128_2d_window_t src;
+    gfx3d_blit_t        op;
+    gfx3d_blit_rect_t   rect;
+    uint32_t            palette[256];
+    int                 xskip, yskip, cw, ch;
+    int                 symax, sxmax, sxlim, sylim, sxmap;
 
-    /* The scaler keys on the raw source texel, before conversion. In
+    if (!rage128_2d_blit_begin(dev, dx, dy, w, h, 1, rage128_dp_rop3(dev), &dst, &op, &rect))
+        return;
+    /* the compare sees the raw source texel, of the source's size: in
        captured Windows 98 traffic (Age of Empires II, packet 0x97) an
        8 bpp palette index is keyed against an 8 bpp key while being
-       converted to a wider format. A source-only function 4 or 5 uses
-       the key path; any other active
-       compare state takes the general per-pixel test in the CPU walk
-       below. */
-    struct r128_ccmp cc;
-    int              cca  = rage128_2d_ccmp_setup(dev, 1, sbpp, bpp, &cc);
-    int              keyq = cca && cc.src_on && (cc.fn_src == 4 || cc.fn_src == 5)
-        && (!cc.dst_on || cc.fn_dst == 0);
-    int      cgen     = cca && !keyq;
-    int      key_skip = keyq ? (cc.fn_src == 5) : -1;
-    uint32_t key      = keyq ? cc.key_src : 0;
-    uint32_t kmask    = keyq ? cc.smask : 0;
+       converted to a wider format */
+    rage128_2d_compare(dev, 1, sbpp, bpp, rage128_dp_rop3(dev), &op);
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    if (dx < cx0) {
-        xskip = cx0 - dx;
-        w -= xskip;
-        dx = cx0;
-    }
-    if (dy < cy0) {
-        yskip = cy0 - dy;
-        h -= yskip;
-        dy = cy0;
-    }
-    if (dx + w - 1 > cx1)
-        w = cx1 - dx + 1;
-    if (dy + h - 1 > cy1)
-        h = cy1 - dy + 1;
-    if (w <= 0 || h <= 0)
-        return;
-    /* The rightmost and bottom source texels the 16.16 walk can reach
-       (the increments are never negative, so the maxima are at the last
-       column and row). A blend reads one texel further, limited by the
-       source extent in SCALE_SCR_HEIGHT_WIDTH. */
-    symax = sy0 + (int) ((yph + (uint32_t) (h - 1 + yskip) * yinc) >> 16);
-    sxmax = sx0 + (int) ((xph + (uint32_t) (w - 1 + xskip) * xinc) >> 16);
-    sxlim = (dev->scale_scr_height_width & 0xffff)
-        ? (int) (dev->scale_scr_height_width & 0xffff) - 1
-        : sxmax;
-    sylim = (dev->scale_scr_height_width >> 16)
-        ? (int) (dev->scale_scr_height_width >> 16) - 1
-        : symax;
-
-    if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
+    /* The rightmost and bottom source texels the 16.16 walk over the
+       clipped rect can reach (the increments are never negative, so the
+       maxima are at its last column and row). A blend reads one texel
+       further, limited by the source extent in SCALE_SCR_HEIGHT_WIDTH.
+       The YUV to RGB path reads the chroma from the aligned pixel pair,
+       so the rightmost texel is rounded up to the odd one of its pair. */
+    xskip = ((op.clip_left > dx) ? op.clip_left : dx) - dx;
+    yskip = ((op.clip_top > dy) ? op.clip_top : dy) - dy;
+    cw    = (((op.clip_right < (dx + w)) ? op.clip_right : (dx + w)) - dx) - xskip;
+    ch    = (((op.clip_bottom < (dy + h)) ? op.clip_bottom : (dy + h)) - dy) - yskip;
+    symax = sy0 + (int) ((yph + (uint32_t) (ch - 1 + yskip) * yinc) >> 16);
+    sxmax = sx0 + (int) ((xph + (uint32_t) (cw - 1 + xskip) * xinc) >> 16);
+    sxlim = (dev->scale_scr_height_width & 0xffff) ? (int) (dev->scale_scr_height_width & 0xffff) - 1 : sxmax;
+    sylim = (dev->scale_scr_height_width >> 16) ? (int) (dev->scale_scr_height_width >> 16) - 1 : symax;
+    sxmap = (blend && (sxmax < sxlim)) ? (sxmax + 1) : ((sxmax < 0) ? 0 : sxmax);
+    if (yuv)
+        sxmap |= 1;
+    /* The source window opens at column 0 of the first row, as the
+       chip's walk addresses it; a negative texel column wraps inside it. */
+    if (!rage128_2d_window(dev, &dev->s2d_src, soff, spitch_px, sbpp, rage128_2d_format((uint32_t) sdt), 0,
+                           (sy0 < 0) ? 0 : sy0, sxmap,
+                           (blend && (symax < sylim)) ? (symax + 1) : ((symax < 0) ? 0 : symax), &src)) {
+        rage128_2d_window_release(&dst); /* nothing written yet */
         return;
     }
-    {
-        /* The YUV to RGB path reads the chroma from the aligned pixel
-           pair, so the rightmost mapped pixel is rounded up to the odd
-           pixel of its pair. */
-        int sxmap = (blend && sxmax < sxlim) ? sxmax + 1
-                                             : (sxmax < 0 ? 0 : sxmax);
 
-        if ((sdt == 11 || sdt == 12) && sdt != ddt)
-            sxmap |= 1;
-        if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, soff, spitch_px,
-                                 sbpp, 0, sy0 < 0 ? 0 : sy0,
-                                 (blend && symax < sylim) ? symax + 1
-                                                          : (symax < 0 ? 0 : symax),
-                                 sxmap)) {
-            r128_surf_release(&sdst); /* nothing written yet */
-            return;
-        }
+    /* The walk steps the source by 16.16 increments from (sx0, sy0),
+       starting at the 16.16 fractions (xph, yph); SCALE_PIX_REP picks
+       the nearest texel or a bilinear blend, whose weights are the
+       fractions of the same walk and whose neighbor texels stop at the
+       SCALE_SCR_HEIGHT_WIDTH extent. A texel converts to the destination
+       format through ARGB8888, each channel widened by repeating its top
+       bits and packed back by truncation, except one copied as it is: an
+       8 bpp source into an 8 bpp destination, and a YUV source into its
+       own format. A palette index into a wider format takes the scaler
+       palette (loaded by the LOAD_PALETTE packet, 0x2c) as opaque RGB,
+       and packed YUV 4:2:2 into RGB the YUV to RGB converter. */
+    op.source.kind                = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface             = src.surface;
+    op.source.x.phase             = xph;
+    op.source.x.step              = xinc;
+    op.source.x.denominator       = 0x10000;
+    op.source.x.limit             = sxlim;
+    op.source.y.phase             = yph;
+    op.source.y.step              = yinc;
+    op.source.y.denominator       = 0x10000;
+    op.source.y.limit             = sylim;
+    op.source.filter              = blend ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+    op.source.convert             = ((bpp == 1) || (sdt == 14) || ((sdt == ddt) && ((sdt == 11) || (sdt == 12))))
+                                        ? GFX3D_CONVERT_BYTES
+                                        : GFX3D_CONVERT_CHANNELS;
+    if (pal) {
+        for (int i = 0; i < 256; i++)
+            palette[i] = 0xff000000u | (dev->scl_palette[i] & 0x00ffffffu);
+        op.source.palette = palette;
     }
+    if (yuv) {
+        /* R = (144 Y + 400 V - 53504) >> 7, or with DP_DATATYPE [31]
+           (144 Y + 200 V - 27904) >> 7; G = (144 Y - 50 U - 104 V +
+           17408) >> 7; B = (144 Y + 256 U - 35072) >> 7 */
+        const int half = (dev->dp_datatype & 0x80000000u) != 0;
 
-    /* The source stride, worked out once for the whole walk: the same
-       one the window above was mapped with. */
-    uint32_t spb = rage128_2d_span_stride(dev, &dev->s2d_src, soff,
-                                          spitch_px, sbpp);
-
-    /* The common stretch takes a row loop that produces the same bytes as
-       the per-pixel walk below (this split is the emulator's, not the
-       chip's). It applies when nothing but the texel decides a stored
-       pixel: no color compare or key, no aux scissor, the write mask
-       open, a ROP3 of 0xCC (the source as it is), no palette lookup, and
-       source and destination both RGB 565 or both aRGB 8888. With those
-       the per-byte ROP and mask stage stores the packed pixel unchanged,
-       so the row loop stores it whole. The source origin must not be
-       negative and the X accumulator must not wrap, so the texel index
-       only grows along a row and the last texel a row can read is known:
-       it ends srun bytes from the start of the source row. A row is
-       taken only when that source span and the destination row are each
-       one contiguous run of the mapped surface.
-       Any other row, and any other stretch, goes through the walk. */
-    int      fast = !ab && !cca && !aux_on && !usepal && rop == 0xcc
-        && rage128_2d_wmask_full(wmask, bpp) && sdt == ddt && (ddt == 4 || ddt == 6)
-        && sx0 >= 0 && sy0 >= 0
-        && (uint64_t) xph + (uint64_t) (uint32_t) (w - 1 + xskip) * xinc <= 0xffffffffu;
-    uint32_t srun = (uint32_t) (((blend && sxmax < sxlim) ? sxmax + 1 : sxmax) + 1)
-        * (uint32_t) sbpp;
-#if R128_STRETCH_VEC
-    /* A blended row's leading columns with an unclamped neighbor, rounded
-       down to whole steps of the vector loop (8 pixels for 565, 4 for
-       8888), go to that loop when the row's destination bytes are
-       disjoint from both of its source runs; the one-pixel loop then
-       draws the rest of the row, starting after the columns the vector
-       loop drew on that row: nvec of them, or none when the row
-       overlaps its source. Such a row keeps the one-pixel loop for
-       every column, because that loop stores each pixel before it reads
-       the next one's texels. */
-    int nvec = (fast && blend)
-        ? (rage128_2d_stretch_unclamped(w, xskip, sx0, xph, xinc, sxlim) & ((ddt == 6) ? ~3 : ~7))
-        : 0;
-#endif
-
-    for (int row = 0; row < h; row++) {
-        uint32_t yacc  = yph + (uint32_t) (row + yskip) * yinc;
-        int      sy    = sy0 + (int) (yacc >> 16);
-        int      syb   = (sy < sylim) ? sy + 1 : sy;
-        uint32_t wy    = (yacc & 0xffff) >> 8;
-        uint32_t saddr = soff + (uint32_t) sy * spb;
-        uint32_t sbddr = soff + (uint32_t) syb * spb;
-        uint32_t daddr = dev->dst_offset + ((uint32_t) (dy + row) * rage128_2d_dst_stride(dev, bpp) + (uint32_t) dx * (uint32_t) bpp);
-
-        if (fast) {
-            const uint8_t *s0 = r128_surf_run(&ssrc, saddr, srun);
-            const uint8_t *s1 = blend ? r128_surf_run(&ssrc, sbddr, srun) : s0;
-            uint8_t       *d  = r128_surf_run(&sdst, daddr, (uint32_t) w * (uint32_t) bpp);
-
-            if (s0 && s1 && d) {
-                int nv = 0; /* columns the vector loop has drawn */
-
-#if R128_STRETCH_VEC
-                if (nvec && rage128_2d_stretch_disjoint(d, (size_t) w * (size_t) bpp, s0, srun)
-                    && rage128_2d_stretch_disjoint(d, (size_t) w * (size_t) bpp, s1, srun)) {
-                    nv = nvec;
-                    if (ddt == 6)
-                        rage128_2d_stretch_row_v8888(d, s0, s1, nv, xskip, sx0, xph, xinc, wy);
-                    else
-                        rage128_2d_stretch_row_v565(d, s0, s1, nv, xskip, sx0, xph, xinc, wy);
-                }
-#endif
-                if (ddt == 6 && blend)
-                    rage128_2d_stretch_row(d + (size_t) nv * 4, s0, s1, 6, 1, w - nv,
-                                           xskip + nv, sx0, xph, xinc, wy, sxlim);
-                else if (ddt == 6)
-                    rage128_2d_stretch_row(d, s0, s1, 6, 0, w, xskip, sx0, xph,
-                                           xinc, wy, sxlim);
-                else if (blend)
-                    rage128_2d_stretch_row(d + (size_t) nv * 2, s0, s1, 4, 1, w - nv,
-                                           xskip + nv, sx0, xph, xinc, wy, sxlim);
-                else
-                    rage128_2d_stretch_row(d, s0, s1, 4, 0, w, xskip, sx0, xph,
-                                           xinc, wy, sxlim);
-                rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
-                continue;
-            }
-        }
-        for (int col = 0; col < w; col++) {
-            uint32_t da = daddr + (uint32_t) col * (uint32_t) bpp;
-            uint32_t spx;
-
-            if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, dx + col, dy + row))
-                continue;
-            if (cgen) {
-                /* the same nearest texel the resolve key path tests */
-                uint32_t xacc = xph + (uint32_t) (col + xskip) * xinc;
-                int      rsx  = sx0 + (int) (xacc >> 16);
-                uint32_t ra   = saddr + (uint32_t) rsx * (uint32_t) sbpp;
-                uint32_t raw = 0, dpx = 0;
-                int      cr;
-
-                for (int b = 0; b < sbpp; b++)
-                    raw |= (uint32_t) *r128_surf_at(&ssrc, ra + (uint32_t) b)
-                        << (b * 8);
-                for (int b = 0; b < bpp; b++)
-                    dpx |= (uint32_t) *r128_surf_at(&sdst, da + (uint32_t) b)
-                        << (b * 8);
-                cr = rage128_2d_ccmp_px(&cc, raw, dpx);
-                if (!cr)
-                    continue;
-                if (cr == 2) {
-                    for (int b = 0; b < bpp; b++)
-                        rage128_2d_store(r128_surf_at(&sdst, da + (uint32_t) b),
-                                         (uint8_t) ((raw ^ cc.flip) >> (b * 8)),
-                                         (uint8_t) (wmask >> ((b & 3) * 8)));
-                    continue;
-                }
-            }
-            uint32_t sargb;
-
-            if (!rage128_2d_stretch_resolve(dev, &ssrc, sbpp, sdt, ddt,
-                                            usepal, blend, sx0, xph, xinc,
-                                            xskip, col, saddr, sbddr, wy,
-                                            sxlim, key, kmask, key_skip, &spx,
-                                            &sargb))
-                continue; /* keyed out: transparent pixel */
-            if (ab) {
-                uint32_t dpx = 0;
-
-                for (int b = 0; b < bpp; b++)
-                    dpx |= (uint32_t) *r128_surf_at(&sdst, da + (uint32_t) b)
-                        << (b * 8);
-                if (ddt == 7) /* RGB 332: blend the channels, not the byte */
-                    spx = rage128_2d_argb_rgb332(
-                        rage128_2d_scale_blend_px(dev, ab,
-                                                  rage128_2d_rgb332_argb(spx & 0xff),
-                                                  rage128_2d_rgb332_argb(dpx & 0xff),
-                                                  col + xskip, row + yskip));
-                else
-                    spx = rage128_2d_argb_pack(
-                        rage128_2d_scale_blend_px(dev, ab, sargb,
-                                                  rage128_2d_val_argb(dpx, ddt),
-                                                  col + xskip, row + yskip),
-                        ddt);
-            }
-            for (int b = 0; b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sdst, da + (uint32_t) b);
-                uint8_t  s  = (uint8_t) (spx >> (b * 8));
-                uint8_t  pb = (pat >> ((b & 3) * 8)) & 0xff;
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, s, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-        }
-        rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
+        op.source.yuv.coef[0][0] = 144;
+        op.source.yuv.coef[0][2] = half ? 200 : 400;
+        op.source.yuv.offset[0]  = half ? -27904 : -53504;
+        op.source.yuv.coef[1][0] = 144;
+        op.source.yuv.coef[1][1] = -50;
+        op.source.yuv.coef[1][2] = -104;
+        op.source.yuv.offset[1]  = 17408;
+        op.source.yuv.coef[2][0] = 144;
+        op.source.yuv.coef[2][1] = 256;
+        op.source.yuv.offset[2]  = -35072;
+        op.source.yuv.shift      = 7;
     }
-    r128_surf_release(&ssrc);
-    r128_surf_commit(dev, &sdst);
+    rect.src_x = sx0;
+    rect.src_y = sy0;
+    if (ab) {
+        op.blend.enable = 1;
+        rage128_gfx3d_blend((ab->misc >> 16) & 0xf, (ab->misc >> 20) & 0xf, (ab->misc >> 12) & 3, &op.blend.src,
+                            &op.blend.dst, &op.blend.op, &op.blend.wrap);
+        op.blend.alpha         = rage128_gfx3d_light_alpha(ab->afn);
+        op.blend.texel_alpha   = ab->tex_aen;
+        op.blend.alpha_start   = dev->alpha_start & 0x00ffffffu; /* 8.16 in [23:0] */
+        op.blend.alpha_slope_x = dev->alpha_slope_x;
+        op.blend.alpha_slope_y = dev->alpha_slope_y;
+    }
+    rage128_2d_pattern(dev, bpp, NULL, NULL, 0, &op.pattern);
+    op.order = GFX3D_BLIT_WALKED; /* the source is read as the walk stores */
+    rage128_2d_blit_end(dev, &dst, &src, &op);
 }
 
 /* The source pitch in pixels from a SCALE_PITCH value: [8:0] in units of
