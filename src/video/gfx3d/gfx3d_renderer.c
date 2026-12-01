@@ -214,25 +214,51 @@ bound(float v, int past, int whole)
     return (past < 0) ? ((int) floorf(v) - 1) : ((int) ceilf(v) + 1);
 }
 
+/* A triangle the backend refused, drawn in memory: out of line, so a draw the backend takes pays nothing for it. */
+__attribute__((noinline)) static void
+draw_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+             const gfx3d_vertex_t *v2, float pixel_center)
+{
+    gfx3d_extent_t     writes[2];
+    const unsigned int nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, fminf(v1->x, v2->x)), -1, state->clip_left),
+                                                bound(fminf(v0->y, fminf(v1->y, v2->y)), -1, state->clip_top),
+                                                bound(fmaxf(v0->x, fmaxf(v1->x, v2->x)), 1, state->clip_right),
+                                                bound(fmaxf(v0->y, fmaxf(v1->y, v2->y)), 1, state->clip_bottom), writes);
+
+    gfx3d_draw_triangle(&renderer->mem, state, v0, v1, v2, pixel_center);
+    after_memory(renderer, writes, nwrites);
+}
+
 gfx3d_coverage_t
 gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
            const gfx3d_vertex_t *v2, float pixel_center)
 {
     gfx3d_coverage_t covered = { 0, 0 };
-    gfx3d_extent_t   writes[2];
-    unsigned int     nwrites;
 
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, gfx3d_count_triangle(state, v0, v1, v2, pixel_center));
-    if (renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
-        return covered;
-    nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, fminf(v1->x, v2->x)), -1, state->clip_left),
-                             bound(fminf(v0->y, fminf(v1->y, v2->y)), -1, state->clip_top),
-                             bound(fmaxf(v0->x, fmaxf(v1->x, v2->x)), 1, state->clip_right),
-                             bound(fmaxf(v0->y, fmaxf(v1->y, v2->y)), 1, state->clip_bottom), writes);
-    gfx3d_draw_triangle(&renderer->mem, state, v0, v1, v2, pixel_center);
-    after_memory(renderer, writes, nwrites);
+    if (!renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
+        draw_refused(renderer, state, v0, v1, v2, pixel_center);
     return covered;
+}
+
+/* A line the backend refused, drawn in memory, as draw_refused draws a triangle. */
+__attribute__((noinline)) static void
+line_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+             int last_pixel, float pixel_center)
+{
+    gfx3d_extent_t writes[2];
+    unsigned int   nwrites;
+    int            x0;
+    int            y0;
+    int            x1;
+    int            y1;
+
+    if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
+        return;
+    nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
+    gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
+    after_memory(renderer, writes, nwrites);
 }
 
 gfx3d_coverage_t
@@ -240,21 +266,11 @@ gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
            int last_pixel, float pixel_center)
 {
     gfx3d_coverage_t covered = { 0, 0 };
-    gfx3d_extent_t   writes[2];
-    unsigned int     nwrites;
-    int              x0;
-    int              y0;
-    int              x1;
-    int              y1;
 
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center));
-    if ((renderer->ops->draw_line && renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
-        || !gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
-        return covered;
-    nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
-    gfx3d_draw_line(&renderer->mem, state, v0, v1, last_pixel, pixel_center);
-    after_memory(renderer, writes, nwrites);
+    if (!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
+        line_refused(renderer, state, v0, v1, last_pixel, pixel_center);
     return covered;
 }
 

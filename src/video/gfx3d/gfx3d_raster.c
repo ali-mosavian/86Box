@@ -14,6 +14,7 @@
  *          Copyright 2026 Ali Mosavian.
  */
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "gfx3d_internal.h"
@@ -34,10 +35,13 @@ typedef struct draw_t {
     unsigned int          row; /* the rows drawn: y % rows == row */
     unsigned int          rows;
     gfx3d_compiled_t      compiled;
-    gfx3d_span_memory_t   span;    /* the memory the compiled span reads */
     int                   reports; /* a buffer's memory is told of the bytes written */
     int                   counts;  /* covered is counted and nothing drawn */
+    gfx3d_span_memory_t   span;    /* last, set only for a compiled span: the memory it draws in */
 } draw_t;
+
+/* A draw with nothing set, but for its span memory. */
+#define DRAW_CLEAR(d) memset((d), 0, offsetof(draw_t, span))
 
 const uint8_t gfx3d_bayer4[4][4] = {
     { 0,  8,  2,  10 },
@@ -790,6 +794,7 @@ draw_init(draw_t *d, const gfx3d_memory_t *mem, const gfx3d_state_t *st, float p
     d->row          = row;
     d->rows         = rows;
     if (compiled && compiled->fn) {
+        memset(&d->span, 0, sizeof(d->span));
         d->span.mem = *mem;
         d->compiled = *compiled;
         if (mem->pages) {
@@ -870,7 +875,7 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
 
     if (!has_area(v0, v1, v2))
         return 0;
-    memset(&d, 0, sizeof(d));
+    DRAW_CLEAR(&d);
     d.state  = st;
     d.rows   = 1;
     d.counts = 1;
@@ -901,7 +906,7 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     a0 = prepare(st, &v0->attr);
     a1 = prepare(st, &v1->attr);
     a2 = prepare(st, &v2->attr);
-    memset(&d, 0, sizeof(d));
+    DRAW_CLEAR(&d);
 #define PLANE(f) setup_plane(a0.f, a1.f, a2.f, v0->x, v0->y, ex1, ey1, ex2, ey2, inv_area, &d.planes.base.f, &d.planes.dx.f, &d.planes.dy.f);
     GFX3D_ATTR_FIELDS(PLANE)
 #undef PLANE
@@ -1120,7 +1125,7 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
 
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
-    memset(&d, 0, sizeof(d));
+    DRAW_CLEAR(&d);
     line_planes(st, v0, v1, &ln, pixel_center, &d.planes);
     draw_init(&d, mem, st, pixel_center, row, rows, compiled);
     walk_line(st, &ln, draw_span, &d);
@@ -1153,7 +1158,7 @@ gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_
 
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
-    memset(&d, 0, sizeof(d));
+    DRAW_CLEAR(&d);
     d.state  = st;
     d.rows   = 1;
     d.counts = 1;
