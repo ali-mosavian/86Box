@@ -155,6 +155,12 @@ nv10_pfb_update_graph_map(nv_t *d)
     free(seen);
 }
 
+void
+nv10_pfb_clear_graph_map(nv_t *d)
+{
+    d->graph_map.active = 0;
+}
+
 uint32_t
 nv_pfb_read(const nv_t *d, uint32_t addr)
 {

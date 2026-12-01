@@ -18,6 +18,12 @@ nv_pcrtc_scanout_latch(nv_t *d)
     svga->fullchange = svga->monitor->mon_changeframecount;
 }
 
+int
+nv_pcrtc_pending(const nv_t *d)
+{
+    return (d->pcrtc_intr & d->pcrtc_intr_enable) != 0;
+}
+
 uint32_t
 nv_pcrtc_read(const nv_t *d, uint32_t addr)
 {

@@ -4,23 +4,19 @@
  */
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 
 #include <86box/86box.h>
 #include <86box/pci.h>
-#include <86box/timer.h>
 #include "vid_nv.h"
 
 static uint32_t
 nv4_pmc_intr(const nv_t *d)
 {
-    const uint32_t fifo = (d->fifo.intr & d->fifo.intr_enable) ? 0x100 : 0;
-    const uint32_t graph = (d->graph.intr & d->graph.intr_enable) ? 0x1000 : 0;
-    const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) &&
-                           (d->ptimer_intr & d->ptimer_intr_enable) ? NV4_PTIMER_IRQ : 0;
-    const uint32_t crtc = (d->pcrtc_intr & d->pcrtc_intr_enable) ? NV4_PCRTC_ENABLE : 0;
-    const uint32_t video = (d->pmc_enable & NV10_PVIDEO_ENABLE) &&
-                           (d->pvideo.intr & d->pvideo.intr_enable) ? NV10_PVIDEO_IRQ : 0;
+    const uint32_t fifo = nv_pfifo_pending(d) ? 0x100 : 0;
+    const uint32_t graph = nv_pgraph_pending(d) ? 0x1000 : 0;
+    const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) && nv_ptimer_pending(d) ? NV4_PTIMER_IRQ : 0;
+    const uint32_t crtc = nv_pcrtc_pending(d) ? NV4_PCRTC_ENABLE : 0;
+    const uint32_t video = (d->pmc_enable & NV10_PVIDEO_ENABLE) && nv10_pvideo_pending(d) ? NV10_PVIDEO_IRQ : 0;
     return fifo | graph | timer | crtc | video;
 }
 
@@ -66,15 +62,11 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_ptimer_schedule(d);
             if (d->chip->chipset >= 0x10) {
                 if (disabled & NV4_PFIFO_ENABLE)
-                    nv_pfifo_reset(&d->fifo);
+                    nv_pfifo_reset(d);
                 if (disabled & NV10_PVIDEO_ENABLE)
                     nv10_pvideo_reset(d);
-                if (disabled & NV4_PGRAPH_ENABLE) {
-                    timer_disable(&d->graph_event);
-                    memset(&d->graph, 0, sizeof(d->graph));
-                    d->graph_map.active = 0;
-                    d->trace_method_blocked = 0;
-                }
+                if (disabled & NV4_PGRAPH_ENABLE)
+                    nv_pgraph_reset(d);
             }
             nv_pfifo_service(d);
             break;

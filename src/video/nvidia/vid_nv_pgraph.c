@@ -382,6 +382,21 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 }
 
 void
+nv_pgraph_reset(nv_t *d)
+{
+    timer_disable(&d->graph_event);
+    memset(&d->graph, 0, sizeof(d->graph));
+    nv10_pfb_clear_graph_map(d);
+    d->trace_method_blocked = 0;
+}
+
+int
+nv_pgraph_pending(const nv_t *d)
+{
+    return (d->graph.intr & d->graph.intr_enable) != 0;
+}
+
+void
 nv_pgraph_finish_work(void *priv)
 {
     nv_t *d = priv;

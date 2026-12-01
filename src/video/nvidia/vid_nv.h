@@ -262,6 +262,7 @@ void     nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv_ptimer_update(nv_t *d);
 void     nv_ptimer_schedule(nv_t *d);
 void     nv_ptimer_fire(void *priv);
+int      nv_ptimer_pending(const nv_t *d);
 uint32_t nv_ptimer_read(nv_t *d, uint32_t addr);
 void     nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);
 
@@ -271,6 +272,7 @@ unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
 uint32_t nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset);
 int      nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value);
 void     nv10_pfb_update_graph_map(nv_t *d);
+void     nv10_pfb_clear_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
 
@@ -282,6 +284,7 @@ void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
 
 /* vid_nv_pcrtc.c */
 void     nv_pcrtc_scanout_latch(nv_t *d);
+int      nv_pcrtc_pending(const nv_t *d);
 uint32_t nv_pcrtc_read(const nv_t *d, uint32_t addr);
 void     nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv10_pcrtc_sync_scanout(svga_t *s);
@@ -304,15 +307,17 @@ void     nv10_pvideo_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv10_pvideo_reset(nv_t *d);
 void     nv10_pvideo_latch(nv_t *d);
 void     nv10_pvideo_draw(svga_t *svga, int displine);
+int      nv10_pvideo_pending(const nv_t *d);
 
 /* vid_nv_pfifo.c */
-void     nv_pfifo_reset(nv_fifo_t *fifo);
 void     nv_pfifo_service(nv_t *d);
 void     nv_pfifo_dma_start(void *priv);
 uint32_t nv_pfifo_read(nv_t *d, uint32_t addr);
 void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
 uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
 void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
+void     nv_pfifo_reset(nv_t *d);
+int      nv_pfifo_pending(const nv_t *d);
 
 /* vid_nv_ramht.c */
 uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
@@ -340,6 +345,8 @@ void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
 int       nv_pgraph_indexed_class(unsigned class_id);
 int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
 int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+void      nv_pgraph_reset(nv_t *d);
+int       nv_pgraph_pending(const nv_t *d);
 void      nv_pgraph_finish_work(void *priv);
 uint32_t  nv_pgraph_read(nv_t *d, uint32_t addr);
 void      nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);

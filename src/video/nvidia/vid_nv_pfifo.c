@@ -249,8 +249,9 @@ nv4_fifo_switch(nv_t *d, unsigned channel)
 }
 
 void
-nv_pfifo_reset(nv_fifo_t *fifo)
+nv_pfifo_reset(nv_t *d)
 {
+    nv_fifo_t *fifo = &d->fifo;
     timer_disable(&fifo->dma_timer);
     const nv_fifo_t reset = {
         .dma_timer = fifo->dma_timer,
@@ -259,6 +260,12 @@ nv_pfifo_reset(nv_fifo_t *fifo)
         .dma_ctl = NV4_PFIFO_DMA_CTL_VALID,
     };
     *fifo = reset;
+}
+
+int
+nv_pfifo_pending(const nv_t *d)
+{
+    return (d->fifo.intr & d->fifo.intr_enable) != 0;
 }
 
 static int

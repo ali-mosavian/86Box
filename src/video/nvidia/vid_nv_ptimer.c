@@ -66,6 +66,12 @@ nv_ptimer_fire(void *priv)
     nv_ptimer_schedule(d);
 }
 
+int
+nv_ptimer_pending(const nv_t *d)
+{
+    return (d->ptimer_intr & d->ptimer_intr_enable) != 0;
+}
+
 uint32_t
 nv_ptimer_read(nv_t *d, uint32_t addr)
 {
