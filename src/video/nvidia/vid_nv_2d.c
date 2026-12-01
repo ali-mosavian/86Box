@@ -1,7 +1,8 @@
 /*
  * 86Box NVIDIA NV4 to NV15 2D executor: fills, lines, triangles, blits,
  * monochrome expansion, image and texel uploads, scaled images and
- * memory-to-memory copies.
+ * memory-to-memory copies, each drawn as gfx3d fills and blits on the
+ * chip's renderer, with NV's refusals and PGRAPH time.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <limits.h>
@@ -822,6 +823,71 @@ nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, cons
     return inside;
 }
 
+/* Pieces of an M2MF copy, each `length` bytes from `source` to `destination`: a system memory address, or a PGRAPH
+   address in VRAM. Those of a group are staged `at` their offset in a buffer of system memory bytes. */
+#define NV_2D_COPY_PIECES 256
+#define NV_2D_COPY_BYTES  65536
+
+typedef struct {
+    uint32_t source, destination, length, at;
+} nv_2d_copy_piece_t;
+
+typedef struct {
+    const nv_dma_t    *input, *output;
+    nv_2d_copy_piece_t pieces[NV_2D_COPY_PIECES];
+    unsigned           count, bytes;
+    uint8_t            buffer[NV_2D_COPY_BYTES];
+} nv_2d_copy_group_t;
+
+/* Moves a group of pieces: system memory bytes through the bus as before, and VRAM bytes as one gfx3d copy of bytes,
+   a rectangle a piece, each reading what the ones before it wrote. */
+static void
+nv_2d_copy_pieces(nv_t *d, nv_2d_copy_group_t *group)
+{
+    const nv_2d_copy_piece_t *pieces = group->pieces;
+    const int from_system = group->input->target != 0;
+    const int to_system = group->output->target != 0;
+    if (from_system)
+        for (unsigned i = 0; i < group->count; i++)
+            nv_dma_bus_read(d, pieces[i].source, group->buffer + pieces[i].at, pieces[i].length);
+    if (!from_system || !to_system) {
+        const gfx3d_memory_t staged = { group->buffer, group->bytes };
+        gfx3d_blit_rect_t rects[NV_2D_COPY_PIECES];
+        gfx3d_blit_t op;
+        gfx3d_blit_reset(&op);
+        op.dst.format = GFX3D_FMT_Y8;
+        op.dst.buffer.memory = to_system ? &staged : NULL;
+        op.source.kind = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format = GFX3D_FMT_Y8;
+        op.source.surface.buffer.memory = from_system ? &staged : NULL;
+        for (unsigned i = 0; i < group->count; i++) {
+            const int x = to_system ? (int) pieces[i].at : (int) pieces[i].destination;
+            rects[i] = (gfx3d_blit_rect_t) { x, 0, x + (int) pieces[i].length, 1,
+                                             from_system ? (int) pieces[i].at : (int) pieces[i].source, 0 };
+        }
+        op.rects = rects;
+        op.rect_count = group->count;
+        nv_gfx3d_blit(d, &op);
+    }
+    if (to_system)
+        for (unsigned i = 0; i < group->count; i++)
+            nv_dma_bus_write(d, pieces[i].destination, group->buffer + pieces[i].at, pieces[i].length);
+    group->count = group->bytes = 0;
+}
+
+/* Adds a piece to a group, moving the group first when it is full. System memory to system memory goes through the
+   bus a piece at a time, as one piece may read what another wrote. */
+static void
+nv_2d_copy_piece(nv_t *d, nv_2d_copy_group_t *group, uint32_t source, uint32_t destination, uint32_t length)
+{
+    if (group->count == NV_2D_COPY_PIECES || group->bytes + length > NV_2D_COPY_BYTES)
+        nv_2d_copy_pieces(d, group);
+    group->pieces[group->count++] = (nv_2d_copy_piece_t) { source, destination, length, group->bytes };
+    group->bytes += length;
+    if (group->input->target && group->output->target)
+        nv_2d_copy_pieces(d, group);
+}
+
 int
 nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
 {
@@ -836,37 +902,38 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
             return 0;
     }
 
-    uint8_t buffer[4096];
-    for (unsigned row = 0; row < rows; row++) {
+    nv_2d_copy_group_t *group = malloc(sizeof(*group));
+    if (!group)
+        return 0;
+    group->input = &input;
+    group->output = &output;
+    group->count = group->bytes = 0;
+    int copied = 1;
+    for (unsigned row = 0; row < rows && copied; row++) {
         const uint64_t src_row = (uint64_t) copy->offset[0] + (uint64_t) row * copy->pitch[0];
         const uint64_t dst_row = (uint64_t) copy->offset[1] + (uint64_t) row * copy->pitch[1];
-        for (unsigned copied = 0; copied < copy->width;) {
+        for (unsigned done = 0; done < copy->width;) {
             uint32_t src, dst;
-            const unsigned src_span = nv_dma_span(d, &input, src_row + copied, 0, &src);
-            const unsigned dst_span = nv_dma_span(d, &output, dst_row + copied, 1, &dst);
-            unsigned length = src_span < dst_span ? src_span : dst_span;
-            if (!length)
-                return 0;
-            if (length > copy->width - copied)
-                length = copy->width - copied;
+            const unsigned src_span = nv_dma_span(d, &input, src_row + done, 0, &src);
+            const unsigned dst_span = nv_dma_span(d, &output, dst_row + done, 1, &dst);
+            unsigned length = MIN(MIN(src_span, dst_span), copy->width - done);
+            if (!length) {
+                copied = 0;
+                break;
+            }
+            // A piece in VRAM stays inside a tile block, which keeps its PGRAPH addresses in a row.
+            uint32_t tiled = src;
             if (!input.target)
-                length = nv_pfb_graph_span(d, &src, length);
+                length = nv_pfb_graph_span(d, &tiled, length);
+            tiled = dst;
             if (!output.target)
-                length = nv_pfb_graph_span(d, &dst, length);
-
-            if (input.target) {
-                nv_dma_bus_read(d, src, buffer, length);
-            } else {
-                memcpy(buffer, &d->svga.vram[src], length);
-            }
-            if (output.target) {
-                nv_dma_bus_write(d, dst, buffer, length);
-            } else {
-                memcpy(&d->svga.vram[dst], buffer, length);
-                d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
-            }
-            copied += length;
+                length = nv_pfb_graph_span(d, &tiled, length);
+            nv_2d_copy_piece(d, group, src, dst, length);
+            done += length;
         }
     }
-    return 1;
+    if (group->count)
+        nv_2d_copy_pieces(d, group);
+    free(group);
+    return copied;
 }

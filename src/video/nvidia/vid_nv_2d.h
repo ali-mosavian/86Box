@@ -1,6 +1,7 @@
 /*
  * 86Box NVIDIA NV4 to NV15 2D operations: what the 2D classes decode their
- * methods into, and the executor in vid_nv_2d.c that draws them.
+ * methods into, and the executor in vid_nv_2d.c that draws them through
+ * gfx3d.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef VIDEO_NV_2D_H
