@@ -17,9 +17,7 @@ uint32_t
 nv_ramin_readl(const nv_t *d, uint32_t offset)
 {
     const uint32_t address = nv_ramin_address(d, offset & (NV4_PRAMIN_SIZE - 4));
-    if (d->raster_batch)
-        nv10_raster_batch_flush_for_read(d->raster_batch, address, 4);
-    nv10_raster_gpu_flush_read(d->raster_gpu, address, 4);
+    nv_gfx3d_read_instance(d, address);
     return nv_pfb_vram_readl(d, address);
 }
 

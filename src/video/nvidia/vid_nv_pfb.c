@@ -132,7 +132,7 @@ nv10_update_fb_map(nv_t *d)
 static void
 nv10_pfb_update_graph_map(nv_t *d)
 {
-    nv10_raster_gpu_reset(d->raster_gpu);
+    nv_gfx3d_tiling_changed(d);
     nv10_tile_map_t *map = &d->graph_map;
     nv10_update_tile_map(d, d->graph.tile, map);
     if (!map->active)
@@ -168,6 +168,13 @@ nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (nv10_pfb_tile_write(d->graph.tile, addr - NV10_PGRAPH_TILE_BASE, value))
         nv10_pfb_update_graph_map(d);
+}
+
+/* Whether two 256-byte blocks of PGRAPH addresses reach the same VRAM block. */
+int
+nv10_pfb_graph_aliased(const nv_t *d)
+{
+    return d->graph_map.aliases;
 }
 
 /* Whether the aperture, and so scanout, goes through the tile map. */

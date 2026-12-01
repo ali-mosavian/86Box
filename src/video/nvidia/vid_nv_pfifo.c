@@ -154,9 +154,9 @@ nv4_fifo_pump(nv_t *d)
         const uint32_t addr = base + displacement;
         uint32_t word;
         if (local) {
-            nv10_pgraph_sync_read(d, addr, sizeof(word));
+            nv_gfx3d_read_pushbuffer(d, addr, sizeof(word));
             word = nv_pfb_vram_readl(d, addr);
-        } else if (d->raster_batch) {
+        } else if (nv_gfx3d_batching(d)) {
             // A DMA pushbuffer can live in the host bridge's AGP aperture.
             const uint8_t *data = nv_dma_system_ptr(d, addr, sizeof(word));
             if (data) {
@@ -165,8 +165,8 @@ nv4_fifo_pump(nv_t *d)
                        ((uint32_t) data[2] << 16) |
                        ((uint32_t) data[3] << 24);
             } else {
-                nv10_pgraph_flush_raster(d);
-                nv10_raster_gpu_flush(d->raster_gpu);
+                nv_gfx3d_flush(d);
+                nv_gfx3d_finish(d);
                 word = nv_dma_bus_readl(d, addr);
             }
         } else {
@@ -344,7 +344,7 @@ nv_pfifo_service(nv_t *d)
             unsigned channel = (active + 1) & d->channel_mask;
             while (!(pending & (1u << channel)))
                 channel = (channel + 1) & d->channel_mask;
-            nv10_pgraph_flush_raster(d);
+            nv_gfx3d_flush(d);
             nv4_fifo_switch(d, channel);
             nv4_fifo_retire_cache(d);
             if (fifo->dma_get == fifo->dma_put)
@@ -352,11 +352,9 @@ nv_pfifo_service(nv_t *d)
         }
     }
     // Publish all writes before guest CPU or scanout can observe VRAM.
-    nv10_pgraph_flush_raster(d);
-    if (!d->raster_gpu_defer) {
-        nv10_raster_gpu_flush(d->raster_gpu);
-        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
-    }
+    nv_gfx3d_flush(d);
+    if (!nv_gfx3d_deferred(d))
+        nv_gfx3d_release(d);
     nv_pmc_update_irq(d);
 }
 

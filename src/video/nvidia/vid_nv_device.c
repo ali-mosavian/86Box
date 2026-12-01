@@ -91,7 +91,7 @@ nv4_bar1_readb(uint32_t addr, void *priv)
     nv_t *d = priv;
     const uint32_t bar_offset = addr - d->bar[1];
     const uint32_t offset = nv_pfb_aperture_address(d, bar_offset);
-    nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
+    nv_gfx3d_read_aperture(d, offset, 1);
     const uint8_t value = d->svga.vram[offset];
     if (d->trace_bus)
         always_log("NV MMIO R BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
@@ -108,10 +108,9 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 1, bar_offset, 1, value);
-    nv10_raster_gpu_flush_read(d->raster_gpu, offset, 1);
+    nv_gfx3d_read_aperture(d, offset, 1);
     nv_pfb_vram_writeb(d, offset, value);
-    if (d->raster_gpu_defer)
-        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+    nv_gfx3d_written(d, 0, d->svga.vram_mask + 1);
 }
 
 /* Every host-side input recorded with NV_TRACE_RECORD enters through these. */
@@ -305,7 +304,7 @@ nv4_replay_event(void *priv, unsigned id)
 static void
 nv4_replay_flush(void *priv)
 {
-    nv10_pgraph_flush_raster(priv);
+    nv_gfx3d_flush(priv);
 }
 
 void
@@ -420,17 +419,9 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
                                 nv4_vga_writew, nv4_vga_writel);
     if (chip->pvideo)
         nv10_pvideo_reset(d);
-    if (chip->gpu_lane != NV_GPU_LANE_NONE) {
-        const int sdl3 = chip->gpu_lane == NV_GPU_LANE_SDL3;
-        const char *backend = getenv("NV15_GFX3D");
-        /* Recordings and replays draw in software, which is deterministic. */
-        if (!d->inputs && (sdl3 ? !backend || strcmp(backend, "software") : getenv("NV10_OPENGL") != NULL)) {
-            d->raster_gpu = nv10_raster_gpu_create(sdl3);
-            d->raster_gpu_defer = d->raster_gpu && (sdl3 || getenv("NV10_OPENGL_DEFER"));
-            if (d->raster_gpu_defer)
-                d->svga.display_start_latched = nv10_pcrtc_sync_scanout;
-        }
-    }
+    nv_gfx3d_init(d);
+    if (nv_gfx3d_deferred(d))
+        d->svga.display_start_latched = nv10_pcrtc_sync_scanout;
     d->svga.vblank_start = nv4_vblank_event;
     timer_add(&d->fifo.dma_timer, nv4_dma_timer, d, 0);
     timer_add(&d->ptimer_event, nv4_ptimer_timer, d, 0);
@@ -460,8 +451,7 @@ nv_device_close(void *priv)
     if (d->secondary_ddc_gpio)
         i2c_gpio_close(d->secondary_ddc_gpio);
     i2c_gpio_close(d->ddc_gpio);
-    nv10_raster_batch_destroy(d->raster_batch);
-    nv10_raster_gpu_destroy(d->raster_gpu);
+    nv_gfx3d_close(d);
     svga_close(&d->svga);
     free(d->rom.rom);
     free(d->fb_map.blocks);

@@ -271,6 +271,13 @@ typedef struct {
     int display, dirty;
 } nv10_pvideo_t;
 
+/* The renderers behind vid_nv_gfx3d.c. */
+typedef struct {
+    nv10_raster_batch_t *batch; /* Celsius drawing batched for a worker thread */
+    nv10_raster_gpu_t   *gpu;   /* the GPU lane */
+    int                  defer; /* the GPU lane keeps what it draws until a reader synchronizes */
+} nv_gfx3d_t;
+
 #define NV_PGRAPH_BLOCKS 6
 
 typedef struct nv_t {
@@ -310,9 +317,7 @@ typedef struct nv_t {
     const nv_register_block_t *bar0[NV4_APERTURE_SIZE >> 12]; /* engine of each 4 KB BAR0 page */
     unsigned graph_block_count;
     const nv_class_t *classes[256];
-    nv10_raster_batch_t *raster_batch;
-    nv10_raster_gpu_t *raster_gpu;
-    int raster_gpu_defer;
+    nv_gfx3d_t gfx3d;
     nv_trace_t *inputs;
 } nv_t;
 
@@ -376,6 +381,13 @@ nv_pfb_aperture_address(const nv_t *d, uint32_t address)
     return nv10_pfb_map_address(&d->fb_map, address & d->svga.vram_mask);
 }
 
+/* The VRAM block each 256-byte block of a PGRAPH address reaches, or NULL without tiling. */
+static inline const uint32_t *
+nv_pfb_graph_blocks(const nv_t *d)
+{
+    return d->graph_map.active ? d->graph_map.blocks : NULL;
+}
+
 /* vid_nv4.c */
 extern const nv_class_t *const nv4_classes[];
 extern const nv_register_block_t *const nv4_bar0[];
@@ -428,6 +440,7 @@ uint32_t                         nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr
 void                             nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
 int                              nv10_pfb_aperture_tiled(const nv_t *d);
 int                              nv10_pfb_graph_map_matches(const nv_t *d);
+int                              nv10_pfb_graph_aliased(const nv_t *d);
 void                             nv10_pfb_clear_graph_map(nv_t *d);
 uint32_t                         nv_pfb_read(nv_t *d, uint32_t addr, int completes);
 void                             nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -515,19 +528,16 @@ void           nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uin
 int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, uint16_t completion);
 
 /* vid_nv_pgraph.c */
-void                             nv10_pgraph_flush_raster(nv_t *d);
 uint32_t                        *nv_pgraph_object(nv_t *d, unsigned subchannel);
 void                             nv_pgraph_init(nv_t *d);
 int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
 int                              nv10_pgraph_run_stage(nv_t *d);
 int                              nv_pgraph_notify_armed(const nv_t *d);
 int                              nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);
-void                             nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size);
 void                             nv_pgraph_reset(nv_t *d);
 int                              nv_pgraph_pending(const nv_t *d);
 void                             nv_pgraph_finish_work(void *priv);
 void                             nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
-void                             nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
 extern const nv_register_block_t nv_pgraph_registers;
 
 /* vid_nv_ctx.c */
@@ -622,6 +632,33 @@ uint32_t                nv10_celsius_register_read(nv_t *d, uint32_t addr, int c
 void                    nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv10_celsius_class;
 extern const nv_class_t nv15_celsius_class;
+
+/* vid_nv_gfx3d.c */
+void nv_gfx3d_init(nv_t *d);
+void nv_gfx3d_close(nv_t *d);
+int  nv_gfx3d_active(const nv_t *d);
+int  nv_gfx3d_batching(const nv_t *d);
+int  nv_gfx3d_deferred(const nv_t *d);
+void nv_gfx3d_flush(nv_t *d);
+void nv_gfx3d_finish(const nv_t *d);
+void nv_gfx3d_release(const nv_t *d);
+void nv_gfx3d_sync(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size);
+void nv_gfx3d_read_aperture(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_read_instance(const nv_t *d, uint32_t address);
+void nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size);
+void nv_gfx3d_tiling_changed(const nv_t *d);
+int  nv_gfx3d_fill(const nv_t *d, uint32_t offset, unsigned pitch, unsigned bytes,
+                   int left, int top, int right, int bottom, uint32_t value);
+int  nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination,
+                   unsigned source_pitch, unsigned destination_pitch, int width, int height);
+int  nv_gfx3d_triangle_spans(const int16_t x[3], const int16_t y[3], const int clip[4],
+                             nv4_solid_span_fn span, void *data);
+int  nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
+                        uint32_t indices);
+int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,
+                      const nv10_celsius_vertex_t *vertices, unsigned count);
 
 /* vid_nv_dvd.c */
 extern const nv_class_t nv_dvd_class;

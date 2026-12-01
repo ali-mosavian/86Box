@@ -77,22 +77,20 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         address[surface] = graph->surface_base[surface] + offset;
         last[surface] = graph->surface_base[surface] + limit;
     }
-    if (d->raster_gpu_defer && rop == 0xcc && formats == 0x55 && !keyed &&
-        nv10_raster_gpu_copy(d->raster_gpu, address[1], address[0], graph->surface_pitch[1],
-                            graph->surface_pitch[0], lengths[0], lengths[1])) {
+    if (nv_gfx3d_deferred(d) && rop == 0xcc && formats == 0x55 && !keyed &&
+        nv_gfx3d_copy(d, address[1], address[0], graph->surface_pitch[1], graph->surface_pitch[0],
+                      lengths[0], lengths[1])) {
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
         return 1;
     }
-    if (d->raster_gpu_defer) {
-        for (unsigned surface = 0; surface < 2; ++surface)
-            nv10_raster_gpu_synchronize(d->raster_gpu, address[surface], last[surface] - address[surface] + 1);
-    }
+    for (unsigned surface = 0; surface < 2; ++surface)
+        nv_gfx3d_sync(d, address[surface], last[surface] - address[surface] + 1);
     const int overlap = address[0] <= last[1] && address[1] <= last[0];
     if (overlap && graph->surface_pitch[0] != graph->surface_pitch[1])
         return 0;
     const int backwards = overlap && address[0] > address[1];
     uint8_t *tiled_row = NULL;
-    if (d->graph_map.active && rop == 0xcc && !keyed) {
+    if (nv_pfb_graph_blocks(d) && rop == 0xcc && !keyed) {
         tiled_row = malloc(bytes);
         if (!tiled_row)
             return 0;
@@ -137,8 +135,7 @@ nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
             d->svga.changedvram[page] = d->svga.monitor->mon_changeframecount;
     }
     free(tiled_row);
-    if (d->raster_gpu_defer)
-        nv10_raster_gpu_written(d->raster_gpu, address[0], last[0] - address[0] + 1);
+    nv_gfx3d_written(d, address[0], last[0] - address[0] + 1);
     return 1;
 }
 

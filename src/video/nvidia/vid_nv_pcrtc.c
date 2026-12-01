@@ -87,7 +87,7 @@ nv10_pcrtc_sync_scanout(svga_t *s)
         s->overlay.ena || nv10_pvideo_queued(d) || s->hwcursor.ena || s->dac_hwcursor.ena ||
         (s->adv_flags & FLAG_NO_SHIFT3) || s->hblank_sub || s->scrollcache ||
         (s->remap_required && !s->remap_scanout && !s->force_old_addr)) {
-        nv10_raster_gpu_flush(d->raster_gpu);
+        nv_gfx3d_finish(d);
         return;
     }
 
@@ -96,10 +96,10 @@ nv10_pcrtc_sync_scanout(svga_t *s)
     const uint64_t extent = (uint64_t) (s->dispend - 1) * pitch + (s->hdisp + 8) * ((s->bpp + 7) / 8);
     const uint64_t start = (uint64_t) s->memaddr_latch << 2;
     if (start + extent > (uint64_t) s->vram_display_mask + 1) {
-        nv10_raster_gpu_flush(d->raster_gpu);
+        nv_gfx3d_finish(d);
         return;
     }
-    nv10_raster_gpu_synchronize(d->raster_gpu, start, extent);
+    nv_gfx3d_scanout(d, start, extent);
 }
 
 void

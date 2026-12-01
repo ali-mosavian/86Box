@@ -46,7 +46,6 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
     if (ready <= 0)
         return ready == 0;
 
-    const uint32_t memory_size = d->svga.vram_mask + 1;
     target.multitexture = class_id == 0x55;
     for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
         const nv4_texture_state_t *texture = &state->texture[unit];
@@ -55,8 +54,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
         if (!nv_target_texture(d, subchannel, unit, texture->format & 3, texture->offset, &target))
             return 0;
     }
-    const uint32_t *blocks = d->graph_map.active ? d->graph_map.blocks : NULL;
-    const int pixels = nv4_render_triangles(d->svga.vram, memory_size, blocks, state, &target, indices);
+    const int pixels = nv_gfx3d_triangles(d, state, &target, indices);
     if (pixels < 0)
         return 0;
     if (pixels)

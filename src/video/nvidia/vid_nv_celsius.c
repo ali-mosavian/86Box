@@ -53,7 +53,6 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
         return ready == 0;
     }
 
-    const uint32_t memory_size = d->svga.vram_mask + 1;
     target.depth_bits = depth_bits;
     target.texture_dma_read = nv10_graph_read_texture_dma;
     target.texture_device = d;
@@ -71,31 +70,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
         }
     }
 
-    const uint32_t *blocks = d->graph_map.active ? d->graph_map.blocks : NULL;
-    nv10_raster_batch_t *batch = NULL;
-    nv10_raster_gpu_t *gpu = NULL;
-    const int dma_texture = target.texture_dma[0] || target.texture_dma[1];
-    const int host_dma = d->chip->gpu_lane == NV_GPU_LANE_SDL3 && d->raster_gpu;
-    if ((!dma_texture || host_dma) && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !d->graph_map.aliases)) {
-        if (dma_texture) {
-            /* System-memory snapshots are local to nv10_render_primitive. */
-            nv10_pgraph_flush_raster(d);
-        } else {
-            if (!d->raster_batch)
-                d->raster_batch = nv10_raster_batch_create();
-            batch = d->raster_batch;
-        }
-        gpu = d->raster_gpu;
-    } else {
-        nv10_pgraph_flush_raster(d);
-        nv10_raster_gpu_flush(d->raster_gpu);
-        if (dma_texture && d->raster_gpu_defer)
-            nv10_raster_gpu_memory_changed(d->raster_gpu, memory_size);
-    }
-    nv10_raster_work_t work = { 0, 0 };
-    const int pixels = nv10_render_primitive(d->svga.vram, memory_size, blocks, raster, &target, vertices,
-                                            count, batch, gpu, &work);
-    nv10_pgraph_charge_raster(d, work);
+    const int pixels = nv_gfx3d_celsius(d, raster, &target, vertices, count);
     if (pixels < 0) {
         if (d->trace_errors && !d->trace_method_blocked)
             pclog("NV10 CELSIUS RASTER format=%x texture_formats=%08x,%08x blend=%08x\n",
@@ -241,12 +216,10 @@ nv10_graph_vertex_read(const nv_t *d, const nv_dma_t *dma, uint64_t offset,
         if (length > bytes - i)
             length = bytes - i;
         const uint8_t *memory = dma->target ? nv_dma_system_ptr(d, address, length) : NULL;
-        if (d->raster_gpu_defer) {
-            if (!dma->target)
-                nv10_raster_gpu_synchronize(d->raster_gpu, address, length);
-            else if (!memory)
-                nv10_raster_gpu_flush(d->raster_gpu);
-        }
+        if (!dma->target)
+            nv_gfx3d_sync(d, address, length);
+        else if (!memory && nv_gfx3d_deferred(d))
+            nv_gfx3d_finish(d);
         for (unsigned lane = 0; lane < length; lane++) {
             const uint32_t value = memory ? memory[lane] :
                                    dma->target ? nv_dma_bus_readb(d, address + lane) : nv_pfb_graph_readb(d, address + lane);

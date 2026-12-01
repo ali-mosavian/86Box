@@ -64,7 +64,7 @@ nv_target_dirty(nv_t *d, const nv4_triangle_target_t *target, const nv_triangle_
                 int depth_write)
 {
     const unsigned frame = d->svga.monitor->mon_changeframecount;
-    if (d->graph_map.active) {
+    if (nv_pfb_graph_blocks(d)) {
         d->svga.fullchange = frame;
         return;
     }

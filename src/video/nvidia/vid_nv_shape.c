@@ -89,16 +89,14 @@ nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int ri
         return 0;
 
     const uint64_t pixels = (uint64_t) (right - left) * (bottom - top);
-    if (d->raster_gpu_defer) {
+    if (nv_gfx3d_deferred(d)) {
         if ((rop == 0 || rop == 0xcc) &&
-            nv10_raster_gpu_fill(d->raster_gpu, base + offset, pitch, bytes_per_pixel,
-                                 left, top, right, bottom, rop ? source : 0)) {
+            nv_gfx3d_fill(d, base + offset, pitch, bytes_per_pixel, left, top, right, bottom, rop ? source : 0)) {
             nv10_pgraph_charge(d, pixels, pixels * bytes_per_pixel);
             d->svga.fullchange = d->svga.monitor->mon_changeframecount;
             return 1;
         }
-        nv10_raster_gpu_flush(d->raster_gpu);
-        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+        nv_gfx3d_release(d);
     }
     if (rop == 0 || rop == 0xcc) {
         nv10_pgraph_charge(d, pixels, bytes_per_pixel * pixels);
@@ -257,7 +255,7 @@ nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsig
     int clip[] = { 0, 0, 0x8000, 0x8000 };
     nv4_graph_solid_clip(d, subchannel, clip);
     nv4_solid_triangle_t triangle = { d, subchannel };
-    return nv4_walk_solid_triangle(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
+    return nv_gfx3d_triangle_spans(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
 }
 
 static int

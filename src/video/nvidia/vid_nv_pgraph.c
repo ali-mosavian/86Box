@@ -10,15 +10,6 @@
 #include <86box/timer.h>
 #include "vid_nv.h"
 
-void
-nv10_pgraph_flush_raster(nv_t *d)
-{
-    if (d->raster_batch) {
-        nv10_raster_batch_flush(d->raster_batch);
-        nv10_pgraph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
-    }
-}
-
 static unsigned
 nv4_graph_subchannel(const nv_graph_t *graph)
 {
@@ -38,13 +29,13 @@ static void
 nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
 {
     nv_graph_t *graph = &d->graph;
-    if (!notifier->target && d->raster_gpu_defer) {
+    if (!notifier->target) {
         for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
-            nv10_raster_gpu_synchronize(d->raster_gpu, notifier->address[i], 1);
+            nv_gfx3d_sync(d, notifier->address[i], 1);
     }
     nv_dma_store_notifier(d, notifier, 0);
-    if (!notifier->target && d->raster_gpu_defer)
-        nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
+    if (!notifier->target)
+        nv_gfx3d_written(d, 0, d->svga.vram_mask + 1);
     if (graph->notify & NV4_NOTIFY_AWAKEN) {
         graph->source |= NV4_PGRAPH_NOTIFICATION;
         graph->intr |= NV4_PGRAPH_NOTIFY;
@@ -130,7 +121,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     nv_notifier_t notifier;
     int handled;
     if (complete_notify) {
-        nv10_pgraph_flush_raster(d);
+        nv_gfx3d_flush(d);
         if (timer_is_enabled(&d->graph_event) ||
             !nv_dma_notifier_address(d, nv_pgraph_object(d, subchannel)[1] >> 16, 0, &notifier))
             return 0;
@@ -141,18 +132,16 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     const int celsius = cls->rules & NV_CLASS_CELSIUS;
     const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
                          (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
-    if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || !celsius || array_read)) {
+    if (nv_gfx3d_active(d) && (method < 0x200 || !celsius || array_read)) {
         if (!complete_notify && !notify_method)
-            nv10_pgraph_flush_raster(d);
+            nv_gfx3d_flush(d);
         const int bind = method == 0;
         // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
         // Celsius vertex and state DMA binds only read a descriptor through the RAMIN barrier.
         const int gpu_safe = bind || notify_method || array_read ||
                              (method >= cls->gpu_safe[0] && method <= cls->gpu_safe[1]);
-        if (!d->raster_gpu_defer || !gpu_safe) {
-            nv10_raster_gpu_flush(d->raster_gpu);
-            nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
-        }
+        if (!nv_gfx3d_deferred(d) || !gpu_safe)
+            nv_gfx3d_release(d);
     }
     if (method == 0) {
         nv_bind_load(d, subchannel, data);
@@ -224,7 +213,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         memcpy(graph->current, graph->context[subchannel], sizeof(graph->current));
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     if (complete_notify && !graph->intr) {
-        nv10_pgraph_flush_raster(d);
+        nv_gfx3d_flush(d);
         if (timer_is_enabled(&d->graph_event)) {
             graph->deferred_notifier = notifier;
             graph->notify_deferred = 1;
@@ -263,17 +252,6 @@ nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
     const unsigned subchannel = (entry >> 13) & 7;
     return (entry & 0x1ffc) >= 0x1800 &&
            (d->classes[nv_pgraph_object(d, subchannel)[0] & 0xff]->rules & NV_CLASS_CELSIUS);
-}
-
-/* Completes the drawing a reader of VRAM is about to see, charging its time. */
-void
-nv10_pgraph_sync_read(nv_t *d, uint32_t addr, unsigned size)
-{
-    if (d->raster_batch) {
-        nv10_raster_batch_flush_for_read(d->raster_batch, addr, size);
-        nv10_pgraph_charge_raster(d, nv10_raster_batch_take_work(d->raster_batch));
-    }
-    nv10_raster_gpu_flush_read(d->raster_gpu, addr, size);
 }
 
 void
@@ -635,13 +613,6 @@ nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
         timer_advance_u64(&d->graph_event, delay);
     else
         timer_set_delay_u64(&d->graph_event, delay);
-}
-
-void
-nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work)
-{
-    // NV10 has four pixel pipelines. Color, depth and texture traffic share SDRAM.
-    nv10_pgraph_charge(d, (work.fragments + 3) / 4, work.bytes);
 }
 
 static uint32_t
