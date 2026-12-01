@@ -694,7 +694,8 @@ test_paged_memory(void)
 
 /* A memory with written is told of every byte drawing changes, at the offsets its pages put them, a page at a time,
    on the thread that draws: on the interpreter, in compiled spans, and on four worker threads, whose batch tells
-   when it is drawn. */
+   when it is drawn, a stencil it writes without a depth too, and the bytes of each draw apart from another's far off,
+   not everything between them. */
 static void
 test_memory_written(void)
 {
@@ -708,24 +709,38 @@ test_memory_written(void)
     uint32_t       seed = 4;
 
     on_test_thread = 1;
-    for (int mode = 0; mode < 3; mode++) {
+    for (int mode = 0; mode < 5; mode++) {
         gfx3d_compiled_t code = { NULL, 0 };
         gfx3d_batch_t   *batch;
 
         paged_init(&paged, &unpaged);
         paged.written      = tell;
         paged.written_priv = &told;
+        batch              = (mode >= 2) ? gfx3d_batch_create(&paged, 4) : NULL;
         paged_state(&st, &unpaged);
+        if (mode == 3) {
+            /* a stencil in bits 7:0 of 32-bit words, no depth test or write: 24 rows of them */
+            st.depth_test         = 0;
+            st.depth_write        = 0;
+            st.depth_bits         = 24;
+            st.depth_shift        = 8;
+            st.depth_buffer.pitch = 256;
+            st.clip_bottom        = 24;
+            st.stencil_test       = 1;
+            st.stencil_func       = GFX3D_CMP_ALWAYS;
+            st.stencil_ref        = 0x5a;
+            st.stencil_write_mask = 0xff;
+            st.stencil_pass       = GFX3D_STENCIL_REPLACE;
+        }
         code.fn = ((mode == 1) && jit) ? gfx3d_jit_span(jit, &st) : NULL;
-        batch   = (mode == 2) ? gfx3d_batch_create(&paged, 4) : NULL;
         memcpy(before, paged_ram, sizeof(before));
         memset(covered, 0, sizeof(covered));
         memset(&told, 0, sizeof(told));
         for (int i = 0; i < 8; i++) {
             random_triangle(&seed, v);
             for (int k = 0; k < 3; k++) {
-                v[k].x *= 2.0f;
-                v[k].y *= 2.0f;
+                v[k].x *= (mode == 4) ? 0.1f : 2.0f;
+                v[k].y = (mode == 4) ? (v[k].y * 0.1f + ((i & 1) ? 60.0f : 0.0f)) : (v[k].y * 2.0f);
             }
             if (batch)
                 gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
@@ -744,6 +759,12 @@ test_memory_written(void)
         for (uint32_t a = 0; a < PAGED_SIZE; a++)
             if ((paged_ram[a] != before[a]) && !covered[a]) {
                 CHECK(!"a changed byte was not told");
+                break;
+            }
+        /* the colour of row 30, which neither group of draws reaches, is not told */
+        for (uint32_t a = 30 * 128; (mode == 4) && (a < (31 * 128)); a++)
+            if (covered[paged_table[a >> PAGED_LOG2] + (a & ((1u << PAGED_LOG2) - 1))]) {
+                CHECK(!"bytes between two draws were told");
                 break;
             }
     }

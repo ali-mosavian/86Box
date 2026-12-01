@@ -87,8 +87,8 @@ extern int gfx3d_jit_verify_row(gfx3d_span_fn fn, const gfx3d_span_memory_t *mem
 
 /* As gfx3d_draw_triangle, drawing only the rows y with y % rows == row, each with the compiled span (NULL: the
    interpreter). A row's pixels do not depend on the rows drawn before it, so the rows' owners together draw what
-   one caller does. Some of the rows, more than one owner, tell no memory what they wrote: the caller does, on the
-   thread that draws. */
+   one caller does. A row tells its memory what it wrote; rows drawn on other threads draw in a copy whose written
+   is NULL, the caller telling on the thread that draws. */
 extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st,
                                              const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
