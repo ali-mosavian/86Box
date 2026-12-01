@@ -47,7 +47,7 @@ nv10_tile_status(const nv10_tile_t *tile)
     return (tile->base & NV10_TILE_ENABLE) | (shift << 4) | (pitch >> 1);
 }
 
-uint32_t
+static uint32_t
 nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset)
 {
     const nv10_tile_t *tile = &tiles[offset >> 4];
@@ -59,7 +59,7 @@ nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset)
     }
 }
 
-int
+static int
 nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
 {
     nv10_tile_t *tile = &tiles[offset >> 4];
@@ -128,7 +128,7 @@ nv10_update_fb_map(nv_t *d)
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
 
-void
+static void
 nv10_pfb_update_graph_map(nv_t *d)
 {
     nv10_raster_gpu_reset(d->raster_gpu);
@@ -153,6 +153,20 @@ nv10_pfb_update_graph_map(nv_t *d)
         seen[mapped] = 1;
     }
     free(seen);
+}
+
+/* PGRAPH's copy of the tile regions, which maps PGRAPH's own accesses. */
+uint32_t
+nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes)
+{
+    return nv10_pfb_tile_read(d->graph.tile, addr - NV10_PGRAPH_TILE_BASE);
+}
+
+void
+nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    if (nv10_pfb_tile_write(d->graph.tile, addr - NV10_PGRAPH_TILE_BASE, value))
+        nv10_pfb_update_graph_map(d);
 }
 
 void

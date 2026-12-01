@@ -73,6 +73,43 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
     return 1;
 }
 
+/* DMA_PITCH, whose offset differs by chip, and the 1000h block. */
+uint32_t
+nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
+{
+    const nv_m2mf_t *copy = &d->graph.m2mf;
+    if (addr < 0x1000)
+        return copy->pitch[0] | (copy->pitch[1] << 16);
+    switch (addr) {
+        case 0x1000: return copy->offset[0];
+        case 0x1004: return copy->offset[1];
+        case 0x1008: return copy->width;
+        case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
+        default: return 0;
+    }
+}
+
+void
+nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
+{
+    nv_m2mf_t *copy = &d->graph.m2mf;
+    if (addr < 0x1000) {
+        copy->pitch[0] = value & 0xffff;
+        copy->pitch[1] = value >> 16;
+        return;
+    }
+    switch (addr) {
+        case 0x1000: copy->offset[0] = value; return;
+        case 0x1004: copy->offset[1] = value; return;
+        case 0x1008: copy->width = value & 0x3fffff; return;
+        case 0x100c:
+            copy->rows = value & 0xffff;
+            copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
+            return;
+        default: return;
+    }
+}
+
 int
 nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
 {

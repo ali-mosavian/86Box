@@ -407,6 +407,45 @@ nv_pgraph_finish_work(void *priv)
     nv_pfifo_service(d);
 }
 
+static void
+nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_pgraph_read_fn read, nv_pgraph_write_fn write)
+{
+    nv_pgraph_block_t *block = &d->graph_blocks[d->graph_block_count++];
+    block->first = first;
+    block->last = last;
+    block->read = read;
+    block->write = write;
+}
+
+/* Lists the PGRAPH register blocks other modules own. */
+void
+nv_pgraph_init(nv_t *d)
+{
+    const int nv10 = d->chip->chipset >= 0x10;
+    const uint16_t dma_pitch = nv10 ? 0x770 : 0x760;
+    nv4_graph_add_block(d, dma_pitch, dma_pitch, nv_m2mf_register_read, nv_m2mf_register_write);
+    nv4_graph_add_block(d, 0x1000, 0x100f, nv_m2mf_register_read, nv_m2mf_register_write);
+    if (!nv10)
+        return;
+    nv4_graph_add_block(d, NV10_PGRAPH_TILE_BASE, NV10_PGRAPH_TILE_BASE + NV10_TILE_COUNT * 16 - 1,
+                        nv10_pfb_graph_tile_read, nv10_pfb_graph_tile_write);
+    nv4_graph_add_block(d, 0x550, 0x55f, nv10_celsius_register_read, nv10_celsius_register_write);
+    nv4_graph_add_block(d, 0xe00, 0xe87, nv10_celsius_register_read, nv10_celsius_register_write);
+    nv4_graph_add_block(d, NV10_PGRAPH_CELSIUS_DMA, NV10_PGRAPH_PIPE_DATA + 3, nv10_celsius_register_read,
+                        nv10_celsius_register_write);
+}
+
+static const nv_pgraph_block_t *
+nv4_graph_block(const nv_t *d, uint32_t addr)
+{
+    for (unsigned i = 0; i < d->graph_block_count; i++) {
+        const nv_pgraph_block_t *block = &d->graph_blocks[i];
+        if (addr >= block->first && addr <= block->last)
+            return block;
+    }
+    return NULL;
+}
+
 /* Context words that only the driver's channel save and restore use. NVIDIA's
    resource manager reads each one on save and writes it back on restore. */
 static uint32_t *
@@ -473,36 +512,22 @@ nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
     }
     if (!nv10)
         return NULL;
-    if (addr >= 0x550 && addr < 0x560) {
-        // Celsius 0200h/0204h keep the target clip here: X and Y minimum, then maximum.
-        const unsigned field = (addr - 0x550) >> 2;
-        *mask = field < 2 ? 0xffff : 0x3ffff;
-        return (uint32_t *) &nv10_celsius_current(d)->target_clip[field];
-    }
     return nv10_graph_saved_word(graph, addr, mask);
 }
 
-/* A read that `completes` the register advances PIPE_ADDRESS past PIPE_DATA. */
+/* `completes` is set when the access reads the register's last byte. */
 uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
 {
     const nv_graph_t *graph = &d->graph;
     const int nv10 = d->chip->chipset >= 0x10;
-    const nv_m2mf_t *copy = &graph->m2mf;
-    if (addr == (nv10 ? 0x770 : 0x760))
-        return copy->pitch[0] | (copy->pitch[1] << 16);
-    const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
-    if (nv10 && tile_offset < NV10_TILE_COUNT * 16)
-        return nv10_pfb_tile_read(graph->tile, tile_offset);
+    const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
+    if (block)
+        return block->read(d, addr, completes);
     uint32_t mask;
     const uint32_t *context = nv4_graph_context_register(d, addr, &mask);
     if (context)
         return *context;
-    if (nv10 && addr >= 0xe00 && addr < 0xe40)
-        return *nv10_celsius_texture_register(d, addr, &mask);
-    if (nv10 && addr >= 0xe40 && addr < 0xe70)
-        return *nv10_celsius_combiner_word(&nv10_celsius_current(d)->raster.combiner,
-                                         (addr - 0xe40) >> 2, &mask);
     if (addr >= 0x640 && addr < 0x658)
         return graph->surface_offset[(addr - 0x640) >> 2];
     if (addr >= 0x658 && addr < 0x670)
@@ -554,28 +579,6 @@ nv_pgraph_read(nv_t *d, uint32_t addr, int completes)
         case 0x810: return graph->pattern_config;
         case 0x814: return graph->chroma;
         case 0x830: return graph->context_format;
-        case 0xe80: return nv10 ? nv10_celsius_current(d)->raster.blend : 0;
-        case 0xe84: return nv10 ? nv10_celsius_current(d)->raster.blend_color : 0;
-        case 0x1000: return copy->offset[0];
-        case 0x1004: return copy->offset[1];
-        case 0x1008: return copy->width;
-        case 0x100c: return copy->rows | ((copy->format & 7) << 16) | ((copy->format & 0x700) << 12);
-        case NV10_PGRAPH_CELSIUS_DMA: {
-            if (!nv10)
-                return 0;
-            const nv10_celsius_t *state = nv10_celsius_current(d);
-            return state->vertex_dma | ((uint32_t) state->state_dma << 16);
-        }
-        case NV10_PGRAPH_PIPE_ADDRESS: return nv10 ? graph->pipe_address : 0;
-        case NV10_PGRAPH_PIPE_DATA: {
-            if (!nv10)
-                return 0;
-            const uint32_t *word = nv10_celsius_pipe_word(d);
-            const uint32_t value = word ? *word : 0;
-            if (completes)
-                d->graph.pipe_address += 4;
-            return value;
-        }
         default: return 0;
     }
 }
@@ -585,16 +588,9 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_graph_t *graph = &d->graph;
     const int nv10 = d->chip->chipset >= 0x10;
-    nv_m2mf_t *copy = &graph->m2mf;
-    if (addr == (nv10 ? 0x770 : 0x760)) {
-        copy->pitch[0] = value & 0xffff;
-        copy->pitch[1] = value >> 16;
-        return;
-    }
-    const unsigned tile_offset = addr - NV10_PGRAPH_TILE_BASE;
-    if (nv10 && tile_offset < NV10_TILE_COUNT * 16) {
-        if (nv10_pfb_tile_write(graph->tile, tile_offset, value))
-            nv10_pfb_update_graph_map(d);
+    const nv_pgraph_block_t *block = nv4_graph_block(d, addr);
+    if (block) {
+        block->write(d, addr, value);
         return;
     }
     uint32_t mask;
@@ -603,19 +599,6 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         *context = value & mask;
         if (context == &graph->ctx_control || context == &graph->ctx_user)
             nv_pfifo_service(d);
-        return;
-    }
-    if (nv10 && addr >= 0xe00 && addr < 0xe40) {
-        uint32_t *reg = nv10_celsius_texture_register(d, addr, &mask);
-        *reg = value & mask;
-        return;
-    }
-    if (nv10 && addr >= 0xe40 && addr < 0xe70) {
-        gfx3d_register_combiner_t *combiner = &nv10_celsius_current(d)->raster.combiner;
-        uint32_t *reg = nv10_celsius_combiner_word(combiner, (addr - 0xe40) >> 2, &mask);
-        *reg = value & mask;
-        if (*reg)
-            combiner->enabled = 1;
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {
@@ -728,42 +711,6 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x810: graph->pattern_config = value & 0x13; return;
         case 0x814: graph->chroma = value; return;
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
-        case 0xe80:
-            if (nv10)
-                nv10_celsius_current(d)->raster.blend = value & (d->chip->chipset >= 0x15 ? 0x1ffff : 0xfff);
-            return;
-        case 0xe84:
-            if (nv10)
-                nv10_celsius_current(d)->raster.blend_color = value;
-            return;
-        case 0x1000: copy->offset[0] = value; return;
-        case 0x1004: copy->offset[1] = value; return;
-        case 0x1008: copy->width = value & 0x3fffff; return;
-        case 0x100c:
-            copy->rows = value & 0xffff;
-            copy->format = ((value >> 16) & 7) | ((value >> 12) & 0x700);
-            return;
-        case NV10_PGRAPH_CELSIUS_DMA:
-            if (nv10) {
-                nv10_celsius_t *state = nv10_celsius_current(d);
-                state->vertex_dma = value & 0xffff;
-                state->state_dma = value >> 16;
-            }
-            return;
-        case NV10_PGRAPH_PIPE_ADDRESS:
-            if (nv10)
-                graph->pipe_address = value & ~3u;
-            return;
-        case NV10_PGRAPH_PIPE_DATA:
-            if (nv10) {
-                uint32_t *word = nv10_celsius_pipe_word(d);
-                if (word)
-                    *word = value;
-                if (graph->pipe_address < 0x40 && (graph->pipe_address & 4))
-                    nv10_celsius_vertex_layout(nv10_celsius_current(d));
-                graph->pipe_address += 4;
-            }
-            return;
         default: return;
     }
     nv_pfifo_service(d);

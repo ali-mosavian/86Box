@@ -142,7 +142,21 @@ typedef struct {
     int display, dirty;
 } nv10_pvideo_t;
 
+struct nv_t;
+
+typedef uint32_t (*nv_pgraph_read_fn)(struct nv_t *d, uint32_t addr, int completes);
+typedef void (*nv_pgraph_write_fn)(struct nv_t *d, uint32_t addr, uint32_t value);
+
+/* A block of PGRAPH registers that another module owns. */
 typedef struct {
+    uint16_t first, last;
+    nv_pgraph_read_fn read;
+    nv_pgraph_write_fn write;
+} nv_pgraph_block_t;
+
+#define NV_PGRAPH_BLOCKS 6
+
+typedef struct nv_t {
     svga_t svga;
     rom_t rom;
     const nv_chip_t *chip;
@@ -174,6 +188,8 @@ typedef struct {
     void *ddc_gpio, *secondary_ddc_gpio, *ddc;
     nv_fifo_t fifo;
     nv_graph_t graph;
+    nv_pgraph_block_t graph_blocks[NV_PGRAPH_BLOCKS];
+    unsigned graph_block_count;
     nv10_raster_batch_t *raster_batch;
     nv10_raster_gpu_t *raster_gpu;
     int raster_gpu_defer;
@@ -269,9 +285,8 @@ void     nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value);
 /* vid_nv_pfb.c */
 void     nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
 unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
-uint32_t nv10_pfb_tile_read(const nv10_tile_t *tiles, unsigned offset);
-int      nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value);
-void     nv10_pfb_update_graph_map(nv_t *d);
+uint32_t nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
+void     nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
 void     nv10_pfb_clear_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -342,6 +357,7 @@ int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, 
 void      nv10_pgraph_flush_raster(nv_t *d);
 uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
 void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
+void      nv_pgraph_init(nv_t *d);
 int       nv_pgraph_indexed_class(unsigned class_id);
 int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
 int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
@@ -403,7 +419,9 @@ int nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data
 int nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 /* vid_nv_m2mf.c */
-int nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int      nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+uint32_t nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes);
+void     nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value);
 
 /* vid_nv_d3d.c */
 int  nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
@@ -417,11 +435,8 @@ int  nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned clas
                    unsigned method, uint32_t data);
 
 /* vid_nv_celsius.c */
-void            nv10_celsius_vertex_layout(nv10_celsius_t *celsius);
-uint32_t       *nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, uint32_t *mask);
-int             nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
-nv10_celsius_t *nv10_celsius_current(nv_t *d);
-uint32_t       *nv10_celsius_texture_register(nv_t *d, uint32_t addr, uint32_t *mask);
-uint32_t       *nv10_celsius_pipe_word(nv_t *d);
+int      nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
+uint32_t nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
+void     nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
 
 #endif
