@@ -316,12 +316,6 @@ intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32
     return 1;
 }
 
-static int
-same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
-{
-    return !memcmp(a, b, sizeof(*a));
-}
-
 /* Adds a draw whose pixels lie in columns x0 to x1 and rows y0 to y1 of the clip, or draws it on the caller's thread
    when the batch cannot hold it. */
 static void
@@ -330,7 +324,7 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
 {
     const int     uses_depth = st->depth_test || st->depth_write || st->stencil_test;
     const unsigned int cbytes     = gfx3d_bytes_per_pixel(st->color_format);
-    const unsigned int zbytes     = (st->depth_bits == 16) ? 2 : 4;
+    const unsigned int zbytes     = gfx3d_depth_bytes(st);
     const range_t      color      = rows_range(&st->color_buffer, cbytes, y0, y1);
     const range_t      depth      = uses_depth ? rows_range(&st->depth_buffer, zbytes, y0, y1) : (range_t) { 0, 0 };
     const int          past       = (x0 <= x1)
@@ -346,9 +340,9 @@ batch_add(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, const bat
     }
 
     if (b->draw_count
-        && (!same_buffer(&b->color_buffer, &st->color_buffer) || (b->color_format != st->color_format)
+        && (!gfx3d_same_buffer(&b->color_buffer, &st->color_buffer) || (b->color_format != st->color_format)
             || (uses_depth && b->depth_valid
-                && (!same_buffer(&b->depth_buffer, &st->depth_buffer) || (b->depth_bits != st->depth_bits)))
+                && (!gfx3d_same_buffer(&b->depth_buffer, &st->depth_buffer) || (b->depth_bits != st->depth_bits)))
             || overlap(&sampled, &b->color_written) || overlap(&sampled, &b->depth_written)
             || overlap(&color, &b->sampled) || overlap(&depth, &b->sampled) || (b->draw_count == BATCH_MAX_DRAWS)))
         gfx3d_batch_flush(b);

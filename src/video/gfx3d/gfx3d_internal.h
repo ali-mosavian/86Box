@@ -299,6 +299,23 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
         X(tex[1].w)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
+/* Twice a triangle's signed area; one of 0, or not finite, draws nothing. */
+static inline double
+gfx3d_triangle_area(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2)
+{
+    return ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+}
+
+/* Whether two buffers keep the same pixels in the same bytes, whatever fields their layouts leave unused. */
+static inline int
+gfx3d_same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
+{
+    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled) && (a->memory == b->memory)
+        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
+        && (a->layout == b->layout)
+        && ((a->layout == GFX3D_LAYOUT_ROWS) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
+}
+
 /* The memory a buffer lies in: its own, or the memory drawn to. */
 static inline const gfx3d_memory_t *
 gfx3d_buffer_memory(const gfx3d_memory_t *mem, const gfx3d_buffer_t *b)

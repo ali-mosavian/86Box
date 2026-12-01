@@ -811,18 +811,9 @@ conflicts(const gpu_t *v, const span_t *span, const surface_t *self)
 }
 
 static int
-same_buffer(const gfx3d_buffer_t *a, const gfx3d_buffer_t *b)
-{
-    return (a->offset == b->offset) && (a->pitch == b->pitch) && (a->tiled == b->tiled)
-        && (!a->tiled || ((a->log2_tile_width == b->log2_tile_width) && (a->log2_tile_height == b->log2_tile_height)))
-        && (a->layout == b->layout)
-        && ((a->layout == GFX3D_LAYOUT_ROWS) || ((a->log2_width == b->log2_width) && (a->log2_height == b->log2_height)));
-}
-
-static int
 same_target(const surface_t *a, const surface_t *b)
 {
-    return (a->is_depth == b->is_depth) && same_buffer(&a->buffer, &b->buffer)
+    return (a->is_depth == b->is_depth) && gfx3d_same_buffer(&a->buffer, &b->buffer)
         && (a->is_depth ? ((a->bits == b->bits) && (a->shift == b->shift)) : (a->format == b->format));
 }
 
@@ -1569,7 +1560,7 @@ depth_target(const gfx3d_state_t *st)
     t.buffer   = st->depth_buffer;
     t.bits     = (st->depth_bits < 1) ? 1 : ((st->depth_bits > 32) ? 32 : st->depth_bits);
     t.shift    = st->depth_shift;
-    t.bytes    = (st->depth_bits == 16) ? 2 : 4;
+    t.bytes    = gfx3d_depth_bytes(st);
     return t;
 }
 
@@ -1805,7 +1796,7 @@ gpu_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
 {
     gpu_t                      *v           = (gpu_t *) priv;
     const gfx3d_vertex_t *const vertices[3] = { v0, v1, v2 };
-    const double                area        = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+    const double                area        = gfx3d_triangle_area(v0, v1, v2);
     path_t                      path;
 
     if ((area == 0.0) || !isfinite(area))
@@ -1994,7 +1985,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
         if (!s->in_use || rect_empty(&s->valid) || !span_overlaps(&ss, &span))
             continue;
-        if (copy || !same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes) || !holds_exactly(s, fill->value))
+        if (copy || !gfx3d_same_buffer(&s->buffer, &fill->buffer) || (s->bytes != fill->bytes) || !holds_exactly(s, fill->value))
             return 0;
         copy = s;
     }

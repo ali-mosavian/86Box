@@ -376,7 +376,7 @@ compile_x86_64(uint8_t *code, size_t cap, size_t *used, const gfx3d_state_t *st)
 {
     const int             depth  = st->depth_test || st->depth_write;
     const int             reads  = st->blend || (st->dest_alpha != GFX3D_DEST_ALPHA_RESULT);
-    const unsigned int    zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
     gfx3d_jit_layout_t    layout;
     gfx3d_combiner_t      comb;

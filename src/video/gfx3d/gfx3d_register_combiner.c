@@ -7,8 +7,9 @@
  *          This file is part of the 86Box distribution.
  *
  *          Triangle pipeline: the register combiner, which makes a
- *          pixel's colour from its inputs as NVIDIA's NV10 does, in
- *          integers of 255ths so that every backend computes the same.
+ *          pixel's colour from its inputs through general stages and a
+ *          final stage, in integers of 255ths so that every backend
+ *          computes the same.
  *
  *          The shaders' version is in shaders/gfx3d_draw.frag.
  *

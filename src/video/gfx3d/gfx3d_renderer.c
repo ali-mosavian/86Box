@@ -127,7 +127,7 @@ gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments)
 {
     const unsigned int written = (state->color_write_mask & gfx3d_pack_color(state->color_format, 0xffffffff)) != 0;
     const unsigned int color   = written ? gfx3d_bytes_per_pixel(state->color_format) : 0;
-    const unsigned int depth   = (state->depth_bits == 16) ? 2 : 4;
+    const unsigned int depth   = gfx3d_depth_bytes(state);
     const unsigned int reads   = state->depth_test || state->stencil_test;
     const unsigned int writes  = state->depth_write || (state->stencil_test && state->stencil_write_mask);
     gfx3d_coverage_t   c;

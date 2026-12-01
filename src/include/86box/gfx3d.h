@@ -222,8 +222,8 @@ typedef struct gfx3d_combiner_t {
     uint32_t        color1;
 } gfx3d_combiner_t;
 
-/* Register combiners, as NVIDIA's NV10 has them: general stages that compute products of registers into registers,
-   then a final stage that makes the colour. Values are integers in 255ths of 1, so 8-bit channels are their own
+/* Register combiners: general stages that compute products of registers into registers, then a final stage that
+   makes the colour. Values are integers in 255ths of 1, so 8-bit channels are their own
    values. */
 
 #define GFX3D_RC_STAGES 2
@@ -297,8 +297,8 @@ typedef struct gfx3d_rc_final_t {
     uint8_t          clamp_sum;
 } gfx3d_rc_final_t;
 
-/* The range a general stage holds its outputs to: NV10's -1 to 1, or 0 to 1, as the 8-bit combiner of NV4's
-   multitexture triangles (class 55h) whose stage is a * b + c * d into one register. */
+/* The range a general stage holds its outputs to: -1 to 1, or 0 to 1, as an 8-bit combiner whose stage is
+   a * b + c * d into one register holds them. */
 typedef enum gfx3d_rc_precision_t {
     GFX3D_RC_SIGNED,
     GFX3D_RC_UNSIGNED
@@ -332,7 +332,7 @@ typedef enum gfx3d_wrap_t {
 typedef void (*gfx3d_written_t)(void *priv, uint32_t offset, uint32_t size);
 
 /* Emulated memory: byte a at base + a, or in a paged memory at base + pages[a >> page_shift] + (a % 2^page_shift),
-   as a chip's tile regions remap video memory or a DMA object's page table maps system memory. Reads at a beyond
+   as tile regions remap video memory in blocks or a page table maps system memory. Reads at a beyond
    size return 0, writes there are dropped. Every page holds whole pixels of each buffer drawn into it. A memory is
    paged or not for good; its pages change only while nothing draws, after a synchronize. */
 typedef struct gfx3d_memory_t {
@@ -504,8 +504,9 @@ typedef struct gfx3d_texture_t {
     gfx3d_texel_key_t     key[GFX3D_TEXEL_KEYS];
     int                   key_nearest;
     const gfx3d_memory_t *memory;    /* texel memory; NULL: the memory drawn to */
-    /* identity of the texels in memory of their own, for a backend that keeps copies; 0: none, read anew by every
-       draw */
+    /* identity of the texels in memory of their own, for a backend that keeps copies, as long as they stay as they
+       are: an owner that counts the writes to the memory names them cheaply by that count; 0: none, compared with
+       the copy on every draw, a pass over every texel */
     uint64_t memory_id;
     /* a level's texel memory in place of memory, for a chain split between memories; NULL: memory. A texture with
        one is sampled by the interpreter. */

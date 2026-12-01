@@ -705,7 +705,7 @@ paged_span(const gfx3d_span_memory_t *at, const gfx3d_state_t *st, int y, int x0
 {
     const gfx3d_memory_t *mem    = &at->mem;
     const unsigned int  cbytes = gfx3d_bytes_per_pixel(st->color_format);
-    const unsigned int  zbytes = (st->depth_bits == 16) ? 2 : 4;
+    const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const int           depth  = st->depth_test || st->depth_write;
     const int           xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int           xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
@@ -748,7 +748,7 @@ report_row(const draw_t *d, int y, int x0, int x1)
                       gfx3d_bytes_per_pixel(st->color_format));
     if (st->depth_write || st->stencil_test)
         gfx3d_row_written(gfx3d_buffer_memory(d->mem, &st->depth_buffer), &st->depth_buffer, y, xs, xe,
-                          (st->depth_bits == 16) ? 2 : 4);
+                          gfx3d_depth_bytes(st));
 }
 
 /* Shades pixels x0 <= x < x1 of row y, start holding the attributes at x_start. */
@@ -860,10 +860,8 @@ gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gf
 
 /* Whether a triangle has an area, as gfx3d_draw_triangle draws only one that has. */
 static int
-has_area(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2)
+has_area(double area)
 {
-    const double area = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
-
     return (area != 0.0) && isfinite(area);
 }
 
@@ -873,7 +871,7 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
 {
     draw_t d;
 
-    if (!has_area(v0, v1, v2))
+    if (!has_area(gfx3d_triangle_area(v0, v1, v2)))
         return 0;
     DRAW_CLEAR(&d);
     d.state  = st;
@@ -892,14 +890,14 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     const double ey1  = (double) v1->y - v0->y;
     const double ex2  = (double) v2->x - v0->x;
     const double ey2  = (double) v2->y - v0->y;
-    const double area = ex1 * ey2 - ex2 * ey1;
+    const double area = gfx3d_triangle_area(v0, v1, v2);
     gfx3d_attr_t a0;
     gfx3d_attr_t a1;
     gfx3d_attr_t a2;
     draw_t       d;
     double       inv_area;
 
-    if ((area == 0.0) || !isfinite(area))
+    if (!has_area(area))
         return 0;
     inv_area = 1.0 / area;
 
