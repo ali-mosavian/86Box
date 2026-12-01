@@ -1,0 +1,228 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          The NV3 test rig on the NVIDIA device (vid_nv_device.c) with
+ *          the RIVA 128 descriptor, over the 86Box services of
+ *          vid_nv_device_stubs.c: the guest's accesses go through the
+ *          device's BAR handlers, ports and PCI configuration space.
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <86box/86box.h>
+#include "../../src/video/nvidia/vid_nv.h"
+#include "vid_nv_device_stubs.h"
+#include "vid_nv3_rig.h"
+
+struct nv3_rig_t {
+    nv_t    *d;
+    device_t info;
+};
+
+nv3_rig_t *
+nv3_rig_create(int zx, uint32_t vram_size, int timed)
+{
+    nv3_rig_t       *rig  = calloc(1, sizeof(*rig));
+    const nv_chip_t *chip = zx ? &nv3t_chip : &nv3_chip;
+
+    if (!rig)
+        return NULL;
+    (void) vram_size;
+    (void) timed;
+    nv_test_reset();
+    rig->info.name  = "RIVA 128";
+    rig->info.flags = DEVICE_PCI;
+    rig->d          = nv_device_init(&rig->info, chip);
+    if (!rig->d) {
+        free(rig);
+        return NULL;
+    }
+    return rig;
+}
+
+void
+nv3_rig_destroy(nv3_rig_t *rig)
+{
+    nv_device_close(rig->d);
+    free(rig);
+}
+
+uint32_t
+nv3_rig_read(nv3_rig_t *rig, uint32_t offset, unsigned size)
+{
+    mem_mapping_t *map  = &rig->d->mmio;
+    const uint32_t addr = rig->d->bar[0] + offset;
+
+    return size == 4 ? map->read_l(addr, map->priv) : size == 2 ? map->read_w(addr, map->priv)
+                                                                : map->read_b(addr, map->priv);
+}
+
+void
+nv3_rig_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size)
+{
+    mem_mapping_t *map  = &rig->d->mmio;
+    const uint32_t addr = rig->d->bar[0] + offset;
+
+    if (size == 4)
+        map->write_l(addr, value, map->priv);
+    else if (size == 2)
+        map->write_w(addr, (uint16_t) value, map->priv);
+    else
+        map->write_b(addr, (uint8_t) value, map->priv);
+}
+
+/* BAR1 takes bytes; wider accesses are their bytes in order. */
+uint32_t
+nv3_rig_bar1_read(nv3_rig_t *rig, uint32_t offset, unsigned size)
+{
+    mem_mapping_t *map   = &rig->d->linear;
+    uint32_t       value = 0;
+
+    for (unsigned i = 0; i < size; i++)
+        value |= (uint32_t) map->read_b(rig->d->bar[1] + offset + i, map->priv) << (8 * i);
+    return value;
+}
+
+void
+nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, unsigned size)
+{
+    mem_mapping_t *map = &rig->d->linear;
+
+    for (unsigned i = 0; i < size; i++)
+        map->write_b(rig->d->bar[1] + offset + i, (uint8_t) (value >> (8 * i)), map->priv);
+}
+
+uint8_t
+nv3_rig_in(nv3_rig_t *rig, uint16_t port)
+{
+    return nv_vga_in(port, rig->d);
+}
+
+void
+nv3_rig_out(nv3_rig_t *rig, uint16_t port, uint8_t value)
+{
+    nv_vga_out(port, value, rig->d);
+}
+
+uint32_t
+nv3_rig_config_read(nv3_rig_t *rig, uint8_t reg, unsigned size)
+{
+    uint32_t value = 0;
+
+    for (unsigned i = 0; i < size; i++)
+        value |= (uint32_t) nv_pci_read(0, (uint8_t) (reg + i), 1, rig->d) << (8 * i);
+    return value;
+}
+
+uint64_t
+nv3_rig_now(const nv3_rig_t *rig)
+{
+    (void) rig;
+    return tsc;
+}
+
+void
+nv3_rig_run_to(nv3_rig_t *rig, uint64_t ns)
+{
+    (void) rig;
+    nv_test_run_to(ns);
+}
+
+uint64_t
+nv3_rig_wakeup(const nv3_rig_t *rig)
+{
+    (void) rig;
+    return nv_test_wakeup();
+}
+
+void
+nv3_rig_vblank(nv3_rig_t *rig, uint32_t scanout_offset, uint32_t scanout_size)
+{
+    (void) scanout_offset;
+    (void) scanout_size;
+    rig->d->svga.vblank_start(&rig->d->svga);
+}
+
+void
+nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
+{
+    svga_t *s = &rig->d->svga;
+
+    nv_test_recompute(s);
+    memset(display, 0, sizeof(*display));
+    display->start_high  = s->memaddr_latch & ~0xffffu;
+    display->offset_high = (uint32_t) s->rowoffset & ~0xffu;
+    display->pixel_clock = (uint32_t) (cpuclock * (double) (1ull << 32) / s->clock + 0.5);
+    display->depth       = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2
+              : s->bpp == 32                                                ? 3
+                                                                            : 0;
+    display->rgb565      = !nv_pramdac_rgb555(rig->d);
+    display->dac8        = (rig->d->ramdac_general & NV10_PRAMDAC_DAC_8BIT) != 0;
+    display->cursor      = s->hwcursor.ena;
+    display->htotal      = (unsigned) s->htotal;
+    display->hdisp       = (unsigned) s->hdisp_time;
+    display->vtotal      = (unsigned) s->vtotal;
+    display->dispend     = (unsigned) s->dispend;
+    display->vsyncstart  = (unsigned) s->vsyncstart;
+    display->vblankstart = (unsigned) s->vblankstart;
+}
+
+unsigned
+nv3_rig_display_changes(const nv3_rig_t *rig)
+{
+    (void) rig;
+    return nv_test_recalcs;
+}
+
+void
+nv3_rig_scanout_bandwidth(nv3_rig_t *rig, uint32_t bytes_per_second)
+{
+    rig->d->scanout_bandwidth = bytes_per_second;
+}
+
+void
+nv3_rig_cursor_line(nv3_rig_t *rig, int y, uint32_t *line, unsigned width)
+{
+    const hwcursor_t *cursor = &rig->d->svga.hwcursor;
+    const int         row    = y - cursor->y;
+
+    if (cursor->ena && row >= 0 && row < cursor->cur_ysize)
+        nv_gfx3d_compose_cursor(rig->d, &rig->d->cursor.composite, row, line, 0, (int) width);
+}
+
+int
+nv3_rig_irq(const nv3_rig_t *rig)
+{
+    (void) rig;
+    return nv_test_irq;
+}
+
+uint8_t *
+nv3_rig_vram(nv3_rig_t *rig)
+{
+    nv_gfx3d_finish(rig->d);
+    return rig->d->svga.vram;
+}
+
+uint8_t *
+nv3_rig_system(nv3_rig_t *rig)
+{
+    (void) rig;
+    return nv_test_system;
+}
+
+unsigned
+nv3_rig_bus_reads(const nv3_rig_t *rig, uint32_t reads[][2], unsigned max)
+{
+    const unsigned count = nv_test_bus_read_count < max ? nv_test_bus_read_count : max;
+
+    (void) rig;
+    memcpy(reads, nv_test_bus_reads, count * sizeof(reads[0]));
+    return nv_test_bus_read_count;
+}

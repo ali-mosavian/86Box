@@ -16,7 +16,9 @@
  *          driver (riva_hw.c, LoadStateExt) sets them up.
  *
  *          Run with a group name (card, ramdac, pfifo, pgraph, d3d0) for
- *          one group, or without for all of them.
+ *          one group, or without for all of them; after a group,
+ *          --pending names the tests the code under test does not pass
+ *          yet, which are skipped.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -1548,10 +1550,30 @@ static const struct {
     { "d3d0",   d3d0_tests   }
 };
 
+/* Whether `name` is in the comma-separated `list`. */
+static int
+listed(const char *list, const char *name)
+{
+    const size_t length = strlen(name);
+
+    for (const char *item = list; item && *item;) {
+        const char  *end  = strchr(item, ',');
+        const size_t size = end ? (size_t) (end - item) : strlen(item);
+
+        if (size == length && !strncmp(item, name, length))
+            return 1;
+        item = end ? end + 1 : NULL;
+    }
+    return 0;
+}
+
+/* nv3_tests [group [--pending test,test,...]]: the pending tests of the group, which the code under test does not
+   do yet, are named and skipped. */
 int
 main(int argc, char **argv)
 {
-    int ran = 0;
+    const char *pending = argc > 3 && !strcmp(argv[2], "--pending") ? argv[3] : NULL;
+    int         ran     = 0;
 
     for (unsigned g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
         if (argc > 1 && strcmp(argv[1], groups[g].name))
@@ -1559,13 +1581,17 @@ main(int argc, char **argv)
         for (const test_t *t = groups[g].tests; t->name; t++) {
             const int before = failures;
 
+            if (listed(pending, t->name)) {
+                fprintf(stderr, "pending: %s: %s\n", groups[g].name, t->name);
+                continue;
+            }
             t->run();
             if (failures != before)
                 fprintf(stderr, "FAILED: %s: %s\n", groups[g].name, t->name);
             ran++;
         }
     }
-    if (!ran) {
+    if (!ran && !pending) {
         fprintf(stderr, "no test group %s\n", argc > 1 ? argv[1] : "");
         return EXIT_FAILURE;
     }

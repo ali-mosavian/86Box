@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 to NV15 master control (PMC): enables and interrupts.
+ * 86Box NVIDIA NV3 to NV15 master control (PMC): enables and interrupts.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -19,21 +19,29 @@ nv_pmc_enabled(const nv_t *d, uint32_t engine)
 static uint32_t
 nv4_pmc_intr(const nv_t *d)
 {
-    const uint32_t fifo = nv_pfifo_pending(d) ? 0x100 : 0;
-    const uint32_t graph = nv_pgraph_pending(d) ? 0x1000 : 0;
-    const uint32_t timer = nv_pmc_enabled(d, NV4_PTIMER_ENABLE) && nv_ptimer_pending(d) ? NV4_PTIMER_IRQ : 0;
-    const uint32_t crtc = nv_pcrtc_pending(d) ? NV4_PCRTC_ENABLE : 0;
-    const uint32_t video = nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) && nv10_pvideo_pending(d) ? NV10_PVIDEO_IRQ : 0;
-    return fifo | graph | timer | crtc | video;
+    uint32_t pending = d->pmc_soft_intr;
+
+    for (const nv_interrupt_t *source = d->chip->pmc_interrupts; source->mask; source++)
+        if ((!source->gate || nv_pmc_enabled(d, source->gate)) && source->pending(d))
+            pending |= source->mask;
+    return pending;
+}
+
+/* INTA: INTR_EN_0 bit 0 lets the engines' interrupts through, bit 1 the software one. */
+static int
+nv4_pmc_asserted(const nv_t *d)
+{
+    const uint32_t pending = nv4_pmc_intr(d);
+
+    return ((d->pmc_intr_enable & 1) && (pending & 0x7fffffff)) || ((d->pmc_intr_enable & 2) && (pending >> 31));
 }
 
 void
 nv_pmc_update_irq(nv_t *d)
 {
-    const uint32_t pending = nv4_pmc_intr(d);
-    const int asserted = (d->pmc_intr_enable & 1) && pending;
+    const int asserted = nv4_pmc_asserted(d);
     if (d->trace_bus && d->trace_irq_level != asserted) {
-        always_log("NV IRQ INTA level=%d pending=%08x\n", asserted, pending);
+        always_log("NV IRQ INTA level=%d pending=%08x\n", asserted, nv4_pmc_intr(d));
         d->trace_irq_level = asserted;
     }
     if (asserted)
@@ -49,6 +57,7 @@ nv_pmc_read(nv_t *d, uint32_t addr, int completes)
         case 0: return d->chip->pmc_boot;
         case 0x0100: return nv4_pmc_intr(d);
         case 0x0140: return d->pmc_intr_enable;
+        case 0x0160: return d->chip->pmc_intr_line ? !nv4_pmc_asserted(d) : 0;
         case 0x0200: return d->pmc_enable;
         default: return 0;
     }
@@ -57,7 +66,14 @@ nv_pmc_read(nv_t *d, uint32_t addr, int completes)
 void
 nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
 {
+    const nv_engines_t *engines = d->chip->engines;
     switch (addr) {
+        case 0x0100:
+            if (d->chip->pmc_soft_intr) {
+                d->pmc_soft_intr = value & 0x80000000u;
+                nv_pmc_update_irq(d);
+            }
+            break;
         case 0x0140:
             d->pmc_intr_enable = value & 3;
             nv_pmc_update_irq(d);
@@ -68,14 +84,15 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
             d->pmc_enable = value;
             nv_ptimer_schedule(d);
             if (d->chip->pmc_resets) {
-                if (disabled & NV4_PFIFO_ENABLE)
-                    nv_pfifo_reset(d);
-                if (disabled & NV10_PVIDEO_ENABLE)
+                if ((disabled & NV4_PFIFO_ENABLE) && engines->fifo_reset)
+                    engines->fifo_reset(d);
+                if ((disabled & NV10_PVIDEO_ENABLE) && d->chip->pvideo)
                     nv10_pvideo_reset(d);
-                if (disabled & NV4_PGRAPH_ENABLE)
-                    nv_pgraph_reset(d);
+                if ((disabled & NV4_PGRAPH_ENABLE) && engines->graph_reset)
+                    engines->graph_reset(d);
             }
-            nv_pfifo_service(d);
+            if (engines->fifo_service)
+                engines->fifo_service(d);
             break;
         }
         default: break;

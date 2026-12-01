@@ -17,12 +17,14 @@ nv4_pextdev_read(nv_t *d, uint32_t addr, int completes)
 static void
 nv4_pextdev_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (addr == 0x101000)
+    if (addr == 0x101000 && d->chip->strap_override)
         d->strap = value;
 }
 
 /* PEXTDEV: only the boot straps. */
 const nv_register_block_t nv_pextdev_registers = { 0x101000, 0x101fff, nv4_pextdev_read, nv4_pextdev_write };
+
+static const nv_register_block_t *nv4_mmio_block(const nv_t *d, uint32_t addr);
 
 /* Maps each 4 KB page of BAR0 to the engine the chip has there. */
 void
@@ -37,6 +39,8 @@ nv_mmio_init(nv_t *d)
 static const nv_register_block_t *
 nv4_mmio_block(const nv_t *d, uint32_t addr)
 {
+    if (addr >= NV4_APERTURE_SIZE)
+        return NULL;
     const nv_register_block_t *block = d->bar0[(addr >> 12) & ((NV4_APERTURE_SIZE >> 12) - 1)];
     return block && addr >= block->first && addr <= block->last ? block : NULL;
 }
@@ -46,7 +50,7 @@ static uint32_t
 nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
 {
     uint32_t value;
-    if (d->chip->cursor && nv10_cursor_read(d, addr, &value))
+    if ((d->chip->cursor || d->chip->cursor_ramin) && nv10_cursor_read(d, addr, &value))
         return value;
     const nv_register_block_t *block = nv4_mmio_block(d, addr);
     return block && block->read ? block->read(d, addr, completes) : 0;
@@ -55,7 +59,7 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr, int completes)
 void
 nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (d->chip->cursor && nv10_cursor_write(d, addr, value))
+    if ((d->chip->cursor || d->chip->cursor_ramin) && nv10_cursor_write(d, addr, value))
         return;
     const nv_register_block_t *block = nv4_mmio_block(d, addr);
     if (block && block->write)
@@ -74,15 +78,102 @@ nv_mmio_read(nv_t *d, uint32_t addr, unsigned size)
     return value;
 }
 
+/* Whether a BAR0 byte reads as a byte of its own: the video BIOS, instance memory, a VGA port or a byte-wide
+   block. */
+int
+nv_mmio_bytewise(const nv_t *d, uint32_t addr)
+{
+    const nv_register_block_t *block = nv4_mmio_block(d, addr);
+
+    return addr - d->chip->prom_base < d->chip->prom_window || block == &nv_ramin_registers ||
+           (block && block->bytes) || nv_vga_alias(d, addr);
+}
+
 uint8_t
 nv_mmio_read_register(nv_t *d, uint32_t addr)
 {
-    if (addr >= 0x300000 && addr < 0x300000 + d->chip->rom_size)
-        return d->rom.rom[addr - 0x300000];
-    if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
+    if (addr - d->chip->prom_base < d->chip->prom_window)
+        return d->rom.rom[(addr - d->chip->prom_base) & (d->chip->rom_size - 1)];
+    const nv_register_block_t *block = nv4_mmio_block(d, addr);
+    if (block == &nv_ramin_registers)
         return d->svga.vram[nv_ramin_address(d, addr - NV4_PRAMIN_BASE)];
-    const uint16_t port = nv_vga_alias(addr);
+    if (block && block->bytes)
+        return block->read ? block->read(d, addr, 1) : 0;
+    const uint16_t port = nv_vga_alias(d, addr);
     if (port)
         return nv_vga_in(port, d);
     return nv_mmio_read(d, addr, 1) >> ((addr & 3) * 8);
+}
+
+/* A byte write to a register that takes bytes of its own; whether it does. */
+static int
+nv_mmio_write_byte(nv_t *d, uint32_t addr, uint8_t value)
+{
+    const nv_register_block_t *block = nv4_mmio_block(d, addr);
+    if (block && block->bytes) {
+        if (block->write)
+            block->write(d, addr, value);
+        return 1;
+    }
+    const uint16_t port = nv_vga_alias(d, addr);
+    if (port) {
+        nv_vga_out(port, value, d);
+        return 1;
+    }
+    return 0;
+}
+
+static int
+nv_mmio_clears_on_write(const nv_t *d, uint32_t addr)
+{
+    for (const uint32_t *reg = d->chip->bar0_clear_on_write; reg && *reg; reg++)
+        if (*reg == addr)
+            return 1;
+    return 0;
+}
+
+/* A BAR0 read of size 1, 2 or 4 bytes on a chip whose every register takes byte and word accesses. */
+uint32_t
+nv_mmio_read_lanes(nv_t *d, uint32_t addr, unsigned size)
+{
+    uint32_t value = 0;
+
+    if (nv_mmio_bytewise(d, addr)) {
+        for (unsigned i = 0; i < size; i++)
+            value |= (uint32_t) nv_mmio_read_register(d, addr + i) << (8 * i);
+        return value;
+    }
+    value = nv_mmio_read(d, addr, size) >> ((addr & 3) * 8);
+    return size == 4 ? value : value & ((1u << (8 * size)) - 1);
+}
+
+/* A BAR0 write of size 1, 2 or 4 bytes on such a chip: a write of some bytes of a register merges them into it,
+   but for a register a write of 1 clears, and a block may take them as they are. */
+void
+nv_mmio_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned size)
+{
+    if (nv_mmio_bytewise(d, addr)) {
+        for (unsigned i = 0; i < size; i++)
+            nv_mmio_write_byte(d, addr + i, (uint8_t) (value >> (8 * i)));
+        return;
+    }
+    if (size == 4) {
+        nv_mmio_write(d, addr, value);
+        return;
+    }
+    const uint32_t             aligned = addr & ~3u;
+    const unsigned             shift   = (addr & 3) * 8;
+    const uint32_t             mask    = ((1u << (8 * size)) - 1) << shift;
+    const nv_register_block_t *block   = nv4_mmio_block(d, aligned);
+    value                              = (value << shift) & mask;
+    if (block && block->partial) {
+        block->partial(d, aligned, value, ((1u << size) - 1) << (addr & 3));
+        return;
+    }
+    if (!block || !block->write)
+        return;
+    if (nv_mmio_clears_on_write(d, aligned))
+        block->write(d, aligned, value);
+    else
+        block->write(d, aligned, ((block->read ? block->read(d, aligned, 1) : 0) & ~mask) | value);
 }

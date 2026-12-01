@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 to NV15 timer (PTIMER).
+ * 86Box NVIDIA NV3 to NV15 timer (PTIMER).
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -15,7 +15,15 @@ nv4_ptimer_frequency(const nv_t *d)
 {
     if (!d->ptimer_div)
         return 0.0;
-    return nv_pramdac_core_clock(d) * d->ptimer_mul / d->ptimer_div;
+    const double clock = d->chip->ptimer_memory_clock ? nv_pramdac_memory_clock(d) : nv_pramdac_core_clock(d);
+    return clock * d->ptimer_mul / d->ptimer_div;
+}
+
+/* Whether PTIMER counts and interrupts, as PMC_ENABLE gates it. */
+static int
+nv4_ptimer_running(const nv_t *d)
+{
+    return d->chip->ptimer_ungated || nv_pmc_enabled(d, NV4_PTIMER_ENABLE);
 }
 
 static uint32_t
@@ -34,7 +42,7 @@ nv_ptimer_update(nv_t *d)
         const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
         const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
         const uint64_t whole_ticks = (uint64_t) accumulated;
-        if (nv_pmc_enabled(d, NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
+        if (nv4_ptimer_running(d) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
             d->ptimer_intr = 1;
             nv_pmc_update_irq(d);
         }
@@ -48,7 +56,8 @@ void
 nv_ptimer_schedule(nv_t *d)
 {
     const double frequency = nv4_ptimer_frequency(d);
-    if (!frequency || !nv_pmc_enabled(d, NV4_PTIMER_ENABLE) || d->ptimer_intr) {
+    if (!frequency || !nv4_ptimer_running(d) || d->ptimer_intr ||
+        (d->chip->ptimer_wake_on_enable && !(d->ptimer_intr_enable & 1))) {
         timer_disable(&d->ptimer_event);
         return;
     }
@@ -84,7 +93,11 @@ uint32_t
 nv_ptimer_read(nv_t *d, uint32_t addr, int completes)
 {
     switch (addr) {
-        case 0x9100: return d->ptimer_intr;
+        case 0x9100:
+            // A timer that wakes only for an enabled interrupt sees a passed alarm when read.
+            if (d->chip->ptimer_wake_on_enable)
+                nv_ptimer_update(d);
+            return d->ptimer_intr;
         case 0x9140: return d->ptimer_intr_enable;
         case 0x9200: return d->ptimer_div;
         case 0x9210: return d->ptimer_mul;
@@ -110,7 +123,11 @@ nv_ptimer_write(nv_t *d, uint32_t addr, uint32_t value)
             nv_pmc_update_irq(d);
             break;
         case 0x9140:
+            if (d->chip->ptimer_wake_on_enable)
+                nv_ptimer_update(d);
             d->ptimer_intr_enable = value & 1;
+            if (d->chip->ptimer_wake_on_enable)
+                nv_ptimer_schedule(d);
             nv_pmc_update_irq(d);
             break;
         case 0x9200:

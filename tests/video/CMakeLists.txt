@@ -243,7 +243,8 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    # The RIVA 128 at register level, through the rig on the NV3 card core.
+    # The RIVA 128 at register level, through the rig: NV3.Core.* on the NV3 card core, NV3.* on the NVIDIA device
+    # with the NV3 descriptor, each test naming the device's pending ones.
     add_library(nv3_rig OBJECT vid_nv3_rig_card.c
         ../../src/video/nv3/nv3_card_api.cpp
         ../../src/video/nv3/nv3_card.cpp
@@ -257,13 +258,30 @@ if(BUILD_TESTING)
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
 
     add_executable(nv3_tests vid_nv3_test.c $<TARGET_OBJECTS:nv3_rig>)
-    add_test(NAME NV3.Card COMMAND nv3_tests card)
-    add_test(NAME NV3.Ramdac COMMAND nv3_tests ramdac)
-    add_test(NAME NV3.Pfifo COMMAND nv3_tests pfifo)
-    add_test(NAME NV3.Pgraph COMMAND nv3_tests pgraph)
-    add_test(NAME NV3.D3D0 COMMAND nv3_tests d3d0)
-
     add_executable(nv3_vectors_tests vid_nv3_vectors_test.c $<TARGET_OBJECTS:nv3_rig>)
-    add_test(NAME NV3.Vectors2D COMMAND nv3_vectors_tests)
-    add_test(NAME NV3.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
+    foreach(group Card Ramdac Pfifo Pgraph D3D0)
+        string(TOLOWER ${group} name)
+        add_test(NAME NV3.Core.${group} COMMAND nv3_tests ${name})
+    endforeach()
+    add_test(NAME NV3.Core.Vectors2D COMMAND nv3_vectors_tests)
+    add_test(NAME NV3.Core.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
+
+    add_executable(nv3_device_tests vid_nv3_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
+        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
+    target_include_directories(nv3_device_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv3_device_tests PRIVATE Threads::Threads gfx3d)
+    # PFIFO and PGRAPH; the cursor's XOR and colour widening, which gfx3d's cursor gains.
+    set(NV3_PENDING_CARD "driver init idle,vblank and soft interrupts,PMC resets PFIFO,byte writes clear their bits")
+    set(NV3_PENDING_RAMDAC "cursor")
+    foreach(group Card Ramdac)
+        string(TOLOWER ${group} name)
+        string(TOUPPER ${group} upper)
+        if(DEFINED NV3_PENDING_${upper})
+            add_test(NAME NV3.${group} COMMAND nv3_device_tests ${name} --pending "${NV3_PENDING_${upper}}")
+        else()
+            add_test(NAME NV3.${group} COMMAND nv3_device_tests ${name})
+        endif()
+    endforeach()
+    set_tests_properties(NV3.Card NV3.Ramdac PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
 endif()

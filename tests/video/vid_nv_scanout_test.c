@@ -84,6 +84,20 @@ nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
     (void) bytes;
 }
 
+/* The NV10 cursor neither lies in instance memory nor redraws on a move. */
+uint32_t
+nv_ramin_address(const nv_t *d, uint32_t offset)
+{
+    (void) d;
+    return offset;
+}
+
+void
+svga_recalctimings(svga_t *svga)
+{
+    (void) svga;
+}
+
 int
 nv10_pfb_graph_aliased(const nv_t *d)
 {

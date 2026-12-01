@@ -12,6 +12,28 @@
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 
+/* NV4's PFIFO and PGRAPH, which NV5 to NV15 share. */
+const nv_engines_t nv4_engines = {
+    .init         = nv_pgraph_init,
+    .fifo_reset   = nv_pfifo_reset,
+    .fifo_service = nv_pfifo_service,
+    .fifo_timer   = nv_pfifo_dma_start,
+    .graph_reset  = nv_pgraph_reset,
+    .graph_timer  = nv_pgraph_finish_work,
+    .graph_vblank = NULL,
+    .service      = NULL
+};
+
+/* PMC_INTR_0 on NV4 to NV15: PFIFO, PGRAPH, PTIMER, PCRTC and the video overlay. */
+const nv_interrupt_t nv4_pmc_interrupts[] = {
+    { 0x100,            0,                  nv_pfifo_pending    },
+    { 0x1000,           0,                  nv_pgraph_pending   },
+    { NV4_PTIMER_IRQ,   NV4_PTIMER_ENABLE,  nv_ptimer_pending   },
+    { NV4_PCRTC_ENABLE, 0,                  nv_pcrtc_pending    },
+    { NV10_PVIDEO_IRQ,  NV10_PVIDEO_ENABLE, nv10_pvideo_pending },
+    { 0,                0,                  NULL                }
+};
+
 /* NV4 BAR0 engines, which NV5 shares. */
 const nv_register_block_t *const nv4_bar0[] = {
     &nv_pmc_registers,
@@ -75,21 +97,61 @@ static const nv_chip_t nv4_chip = {
     .secondary_ddc       = 0,
     .classes             = nv4_classes,
     .bar0                = nv4_bar0,
+    .engines             = &nv4_engines,
 
-    /* Bus, master control and memory */
-    .pci_capabilities = 0,
-    .pbus_mirror_size = 0x40,
-    .pmc_resets       = 0,
-    .pfb_cstatus      = 0,
-    .pfb_refctrl      = 0,
+    /* Bus */
+    .pci_vendor          = 0x10de,
+    .pci_command_mask    = 0x07,
+    .pci_latency_timer   = 1,
+    .pci_min_grant       = 0,
+    .pci_max_latency     = 0,
+    .pci_subsystem_alias = 0,
+    .pci_rom_shadow      = 1,
+    .pci_capabilities    = 0,
+    .pbus_mirror_size    = 0x40,
+    .pbus_post           = 1,
+    .pbus_intr           = 0,
+    .prom_base           = 0x300000,
+    .prom_window         = 0x8000,
+    .bar1_ramin          = 0,
+    .bar0_lanes          = 0,
+    .bar0_clear_on_write = NULL,
+    .vga_aliases         = nv4_vga_aliases,
+
+    /* Master control, straps, timer and memory */
+    .pmc_interrupts        = nv4_pmc_interrupts,
+    .pmc_soft_intr         = 0,
+    .pmc_intr_line         = 0,
+    .pmc_enable_reset      = 0,
+    .pmc_resets            = 0,
+    .strap                 = 0,
+    .strap_override        = 1,
+    .ptimer_memory_clock   = 0,
+    .ptimer_ungated        = 0,
+    .ptimer_wake_on_enable = 0,
+    .ptimer_divider        = 0,
+    .ptimer_multiplier     = 0,
+    .pfb_config_reset      = 0,
+    .pfb_cstatus           = 0,
+    .pfb_refctrl           = 0,
 
     /* Display */
-    .pcrtc_config_mask = 5,
-    .pramdac_general   = 0,
-    .flat_panel        = 0,
-    .cursor            = 0,
-    .cursor_argb       = 0,
-    .pvideo            = 0,
+    .crtc_lock              = 0,
+    .crtc_timing_extensions = 0,
+    .ddc                    = 1,
+    .rma_in                 = nv4_rma_in,
+    .rma_out                = nv4_rma_out,
+    .pcrtc_config_mask      = 5,
+    .crystal                = 13500000,
+    .pll_reset              = { 0, 0, 0, 0 },
+    .pll_select_vpll        = 0,
+    .pramdac_general        = 0,
+    .pramdac_video_intr     = 0,
+    .flat_panel             = 0,
+    .cursor                 = 0,
+    .cursor_ramin           = 0,
+    .cursor_argb            = 0,
+    .pvideo                 = 0,
 
     /* PFIFO */
     .fifo_channels        = 16,

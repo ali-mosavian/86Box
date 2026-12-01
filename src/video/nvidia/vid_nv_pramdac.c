@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 to NV15 RAMDAC (PRAMDAC): PLLs and general control.
+ * 86Box NVIDIA NV3 to NV15 RAMDAC (PRAMDAC): PLLs, general control and NV3's video interrupt.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -13,32 +13,32 @@
 #include "vid_nv.h"
 
 static double
-nv_pramdac_pll_frequency(uint32_t coefficients)
+nv_pramdac_pll_frequency(const nv_t *d, uint32_t coefficients)
 {
     const unsigned m = coefficients & 0xff, n = (coefficients >> 8) & 0xff;
     const unsigned p = (coefficients >> 16) & 7;
-    return m ? 13500000.0 * n / (m << p) : 0.0;
+    return m ? (double) d->chip->crystal * n / (m << p) : 0.0;
 }
 
 /* NVPLL: the core clock in Hz, or 0 while the PLL is unset. */
 double
 nv_pramdac_core_clock(const nv_t *d)
 {
-    return nv_pramdac_pll_frequency(d->pll[0]);
+    return nv_pramdac_pll_frequency(d, d->pll[0]);
 }
 
 /* MPLL: the memory clock in Hz. */
 double
 nv_pramdac_memory_clock(const nv_t *d)
 {
-    return nv_pramdac_pll_frequency(d->pll[1]);
+    return nv_pramdac_pll_frequency(d, d->pll[1]);
 }
 
 /* VPLL: the pixel clock in Hz. */
 double
 nv_pramdac_pixel_clock(const nv_t *d)
 {
-    return nv_pramdac_pll_frequency(d->pll[2]);
+    return nv_pramdac_pll_frequency(d, d->pll[2]);
 }
 
 /* Whether 16-bit scanout reads X1R5G5B5 rather than R5G6B5. */
@@ -48,11 +48,21 @@ nv_pramdac_rgb555(const nv_t *d)
     return d->chip->pramdac_general && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
 }
 
+int
+nv_pramdac_video_pending(const nv_t *d)
+{
+    return (d->pramdac_video_intr & d->pramdac_video_intr_enable) != 0;
+}
+
 uint32_t
 nv_pramdac_read(nv_t *d, uint32_t addr, int completes)
 {
     if (addr >= 0x680500 && addr < 0x680510)
         return d->pll[(addr - 0x680500) / 4];
+    if (d->chip->pramdac_video_intr && addr == NV3_PRAMDAC_VIDEO_INTR)
+        return d->pramdac_video_intr;
+    if (d->chip->pramdac_video_intr && addr == NV3_PRAMDAC_VIDEO_INTR_ENABLE)
+        return d->pramdac_video_intr_enable;
     switch (addr) {
         case NV10_PRAMDAC_GENERAL: return d->ramdac_general;
         case NV10_PRAMDAC_FP_TG_CONTROL: return d->fp_tg_control;
@@ -65,18 +75,28 @@ void
 nv_pramdac_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     if (addr >= 0x680500 && addr < 0x680510) {
-        if (addr == 0x680500)
+        // PTIMER counts the PLL of NVCLK, or of MCLK.
+        const uint32_t timer_pll = 0x680500 + (d->chip->ptimer_memory_clock ? 4 : 0);
+        if (addr == timer_pll)
             nv_ptimer_update(d);
         d->pll[(addr - 0x680500) / 4] = value;
-        if (addr == 0x680500)
+        if (addr == timer_pll)
             nv_ptimer_schedule(d);
         svga_recalctimings(&d->svga);
+        return;
+    }
+    if (d->chip->pramdac_video_intr && (addr == NV3_PRAMDAC_VIDEO_INTR || addr == NV3_PRAMDAC_VIDEO_INTR_ENABLE)) {
+        if (addr == NV3_PRAMDAC_VIDEO_INTR)
+            d->pramdac_video_intr &= ~value;
+        else
+            d->pramdac_video_intr_enable = value;
+        nv_pmc_update_irq(d);
         return;
     }
     switch (addr) {
         case NV10_PRAMDAC_GENERAL:
             if (d->chip->pramdac_general) {
-                d->ramdac_general = value & 0x201f1130u;
+                d->ramdac_general = value & d->chip->pramdac_general;
                 svga_set_ramdac_type(&d->svga, (value & NV10_PRAMDAC_DAC_8BIT) ? RAMDAC_8BIT : RAMDAC_6BIT);
                 svga_recalctimings(&d->svga);
             }

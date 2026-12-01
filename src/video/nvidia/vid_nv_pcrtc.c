@@ -121,6 +121,8 @@ nv_pcrtc_vblank(svga_t *s)
         d->pcrtc_intr = 1;
         nv_pmc_update_irq(d);
     }
+    if (d->chip->engines->graph_vblank)
+        d->chip->engines->graph_vblank(d);
 }
 
 const nv_register_block_t nv_pcrtc_registers = { 0x600000, 0x600fff, nv_pcrtc_read, nv_pcrtc_write };

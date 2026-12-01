@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 to NV15 shared state and prototypes.
+ * 86Box NVIDIA NV3 to NV15 shared state and prototypes.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef VIDEO_NV_H
@@ -17,6 +17,7 @@
 #include "vid_nv_2d.h"
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
+#include "vid_nv3.h"
 
 struct nv_t;
 struct nv_class_t;
@@ -83,16 +84,44 @@ typedef struct nv_class_t {
 /* `completes` is set when a read reaches the register's last byte. */
 typedef uint32_t (*nv_register_read_fn)(struct nv_t *d, uint32_t addr, int completes);
 typedef void (*nv_register_write_fn)(struct nv_t *d, uint32_t addr, uint32_t value);
+/* A write of some bytes of a dword: `lanes` holds a bit for each byte written, bit 0 the lowest, and `value` the
+   bytes at their places. */
+typedef void (*nv_register_partial_fn)(struct nv_t *d, uint32_t addr, uint32_t value, unsigned lanes);
 
 /* Registers one engine owns: a BAR0 range, or a block inside PGRAPH. */
 typedef struct nv_register_block_t {
-    uint32_t             first, last;
-    nv_register_read_fn  read;  /* NULL reads 0 */
-    nv_register_write_fn write; /* NULL ignores writes */
+    uint32_t               first, last;
+    nv_register_read_fn    read;    /* NULL reads 0 */
+    nv_register_write_fn   write;   /* NULL ignores writes */
+    nv_register_partial_fn partial; /* writes of some bytes of a dword, where they are more than a merge; NULL */
+    uint8_t                bytes;   /* read and written a byte at a time, at the byte's address */
 } nv_register_block_t;
 
-/* What one chip is and supports; vid_nv4.c, vid_nv5.c, vid_nv10.c and
-   vid_nv15.c each define one. */
+/* A PMC interrupt source: PMC_INTR_0 has `mask` set while `pending` says so and PMC_ENABLE has `gate` (0: always). */
+typedef struct nv_interrupt_t {
+    uint32_t mask;
+    uint32_t gate;
+    int (*pending)(const struct nv_t *d);
+} nv_interrupt_t;
+
+/* A chip's PFIFO and PGRAPH as PMC, scanout and the device reach them; NULL: nothing to do. */
+typedef struct nv_engines_t {
+    void (*init)(struct nv_t *d);
+    void (*fifo_reset)(struct nv_t *d);
+    void (*fifo_service)(struct nv_t *d);  /* runs what PFIFO can after a register changed */
+    void (*fifo_timer)(void *priv);        /* the DMA timer expired */
+    void (*graph_reset)(struct nv_t *d);
+    void (*graph_timer)(void *priv);       /* the PGRAPH timer expired */
+    void (*graph_vblank)(struct nv_t *d);  /* the start of vertical blank */
+    void (*service)(struct nv_t *d);       /* before each host access to BAR0 */
+} nv_engines_t;
+
+/* Real mode access: the window CR38 opens on ports 3D0h-3D3h. */
+typedef uint8_t (*nv_rma_in_fn)(struct nv_t *d, uint16_t port);
+typedef void (*nv_rma_out_fn)(struct nv_t *d, uint16_t port, uint8_t value);
+
+/* What one chip is and supports; vid_nv3.c, vid_nv4.c, vid_nv5.c, vid_nv10.c
+   and vid_nv15.c define them. */
 typedef struct nv_chip_t {
     uint8_t                  id; /* chip number recorded in input traces */
     uint16_t                 pci_device;
@@ -107,21 +136,64 @@ typedef struct nv_chip_t {
     uint8_t                  secondary_ddc;       /* a second DDC bus on CRTC 36h and 37h */
     const nv_class_t *const *classes;             /* the classes PGRAPH accepts, NULL-terminated */
     const nv_register_block_t *const *bar0;       /* the engines BAR0 reaches, NULL-terminated */
+    const nv_engines_t *engines;
 
-    /* Bus, master control and memory */
-    uint8_t  pci_capabilities; /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
-    uint16_t pbus_mirror_size; /* bytes of PCI configuration space PBUS mirrors at 1800h */
-    uint8_t  pmc_resets;       /* disabling an engine in PMC_ENABLE resets it */
-    uint8_t  pfb_cstatus;      /* PFB_CSTATUS reports the VRAM size */
-    uint8_t  pfb_refctrl;      /* PFB_REFCTRL keeps its auto-refresh bit */
+    /* Bus */
+    uint16_t pci_vendor;
+    uint8_t  pci_command_mask;    /* writable PCI_COMMAND bits */
+    uint8_t  pci_latency_timer;   /* the cache line size and latency timer at 0Ch-0Dh are writable */
+    uint8_t  pci_min_grant;       /* 3Eh */
+    uint8_t  pci_max_latency;     /* 3Fh */
+    uint8_t  pci_subsystem_alias; /* the subsystem IDs at 2Ch are written through these four bytes; 0: none */
+    uint8_t  pci_rom_shadow;      /* ROM_SHADOW_ENABLE at 50h */
+    uint8_t  pci_capabilities;    /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
+    uint16_t pbus_mirror_size;    /* bytes of PCI configuration space PBUS mirrors at 1800h */
+    uint8_t  pbus_post;           /* the BIOS POST scratch registers at 1080h-10FFh */
+    uint8_t  pbus_intr;           /* PBUS_INTR (1100h) and PBUS_INTR_EN (1140h), on PMC_INTR_0 bit 28 */
+    uint32_t prom_base;           /* the video BIOS in BAR0 */
+    uint32_t prom_window;         /* the bytes it spans there, the BIOS repeated */
+    uint32_t bar1_ramin;          /* instance memory from this BAR1 offset on; 0: none */
+    uint8_t  bar0_lanes;          /* byte and word accesses reach every BAR0 register, a write merging into it */
+    const uint32_t *bar0_clear_on_write; /* registers a write of 1 clears, which a byte write does not merge;
+                                            0-terminated */
+    const uint32_t (*vga_aliases)[2];    /* the BAR0 ranges that reach the VGA ports; {0, 0}-terminated */
+
+    /* Master control, straps, timer and memory */
+    const nv_interrupt_t *pmc_interrupts; /* PMC_INTR_0's sources; mask 0 ends them */
+    uint8_t  pmc_soft_intr;               /* PMC_INTR_0 bit 31 is written, and asserts INTA under INTR_EN bit 1 */
+    uint8_t  pmc_intr_line;               /* PMC_INTR_LINE (160h) reads 0 while INTA is asserted */
+    uint32_t pmc_enable_reset;            /* PMC_ENABLE at reset */
+    uint8_t  pmc_resets;                  /* disabling an engine in PMC_ENABLE resets it */
+    uint32_t strap;                       /* PEXTDEV_BOOT_0 at reset */
+    uint8_t  strap_override;              /* writes replace the straps */
+    uint8_t  ptimer_memory_clock;         /* PTIMER counts MPLL, not NVPLL, times its ratio */
+    uint8_t  ptimer_ungated;              /* PTIMER runs and interrupts whatever PMC_ENABLE holds */
+    uint8_t  ptimer_wake_on_enable;       /* the alarm wakes the host only while its interrupt is enabled */
+    uint16_t ptimer_divider, ptimer_multiplier; /* at reset */
+    uint32_t pfb_config_reset;            /* PFB_CONFIG_0 at reset */
+    uint8_t  pfb_cstatus;                 /* PFB_CSTATUS reports the VRAM size */
+    uint8_t  pfb_refctrl;                 /* PFB_REFCTRL keeps its auto-refresh bit */
 
     /* Display */
-    uint8_t pcrtc_config_mask; /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
-    uint8_t pramdac_general;   /* PRAMDAC_GENERAL_CONTROL: DAC width and the 16-bit scanout format */
-    uint8_t flat_panel;        /* flat-panel TG_CONTROL and DEBUG_0 registers */
-    uint8_t cursor;            /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
-    uint8_t cursor_argb;       /* ARGB8888 cursor images */
-    uint8_t pvideo;            /* video overlay */
+    uint8_t  crtc_lock;               /* SR06 locks CR19 and up: 57h unlocks them, locked they read 0 */
+    uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings, and
+                                         CR34-35 read the scan line */
+    uint8_t  ddc;                     /* DDC on CR3E-3F; without, CR3E reads back the lines CR3F drives */
+    nv_rma_in_fn  rma_in;             /* real mode access on ports 3D0h-3D3h */
+    nv_rma_out_fn rma_out;
+    uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
+    uint32_t crystal;                 /* the PLLs' reference, Hz */
+    uint32_t pll_reset[4];            /* NVPLL, MPLL, VPLL and PLL_SELECT at reset */
+    uint8_t  pll_select_vpll;         /* PLL_SELECT bit 16 picks VPLL for the pixel clock, else the VGA clock of
+                                         MISC bit 2; without, MISC bit 3 picks VPLL */
+    uint32_t pramdac_general;         /* writable PRAMDAC_GENERAL_CONTROL bits: DAC width and the 16-bit scanout
+                                         format; 0: none */
+    uint8_t  pramdac_video_intr;      /* the video interrupt at 680100h-680140h, on PMC_INTR_0 bit 16 */
+    uint8_t  flat_panel;              /* flat-panel TG_CONTROL and DEBUG_0 registers */
+    uint8_t  cursor;                  /* hardware cursor: CRTC 31h, 60080Ch, 600810h and 680300h */
+    uint8_t  cursor_ramin;            /* a 32x32 A1R5G5B5 cursor in instance memory at CR30-31, at 680300h */
+    uint8_t  cursor_argb;             /* ARGB8888 cursor images */
+    uint8_t  pvideo;                  /* video overlay */
 
     /* PFIFO */
     uint8_t  fifo_channels;        /* 16 or 32 */
@@ -403,10 +475,15 @@ typedef struct {
     int             drawable; /* the format and sizes show anything */
 } nv10_pvideo_t;
 
-/* vid_nv_cursor.c: the cursor as scanout composes it, and the svga cursor it describes. */
+/* vid_nv_cursor.c: the cursor as scanout composes it, and the svga cursor it describes. A cursor in instance memory
+   reads its rows through `ramin`, whose 16-byte pages run down video memory. */
+#define NV_CURSOR_RAMIN_PAGES 128
+
 typedef struct {
     gfx3d_cursor_t composite;
     hwcursor_t     described;
+    gfx3d_memory_t ramin;
+    uint32_t       ramin_pages[NV_CURSOR_RAMIN_PAGES];
 } nv10_cursor_t;
 
 /* The color surface a 3D draw went to last, for a replay's frames. */
@@ -478,6 +555,12 @@ typedef struct nv_t {
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
     uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_config[2], fb_refctrl;
+    uint32_t pbus_intr, pbus_intr_enable;
+    uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
+    int      crtc_unlocked;       /* SR06 */
+    uint32_t pramdac_video_intr, pramdac_video_intr_enable;
+    uint32_t scanout_bandwidth;   /* the bytes a second scanout reads */
+    nv3_state_t nv3;
     nv10_tile_t fb_tile[NV10_TILE_COUNT];
     nv10_tile_map_t fb_map, graph_map;
     nv10_pvideo_t pvideo;
@@ -579,9 +662,27 @@ nv_pfb_graph_blocks(const nv_t *d)
     return d->graph_map.active ? d->graph_map.blocks : NULL;
 }
 
+/* vid_nv3.c */
+extern const nv_chip_t nv3_chip;
+extern const nv_chip_t nv3t_chip;
+extern const nv_chip_t nv3_ct6730_chip;
+
+/* vid_nv3_prm.c */
+uint8_t                          nv3_rma_in(nv_t *d, uint16_t port);
+void                             nv3_rma_out(nv_t *d, uint16_t port, uint8_t value);
+extern const nv_register_block_t nv3_prm_registers;
+extern const nv_register_block_t nv3_prma_registers;
+extern const nv_register_block_t nv3_prmfb_registers;
+
+/* vid_nv3_pme.c */
+int                              nv3_pme_pending(const nv_t *d);
+extern const nv_register_block_t nv3_pme_registers;
+
 /* vid_nv4.c */
 extern const nv_class_t *const nv4_classes[];
 extern const nv_register_block_t *const nv4_bar0[];
+extern const nv_engines_t nv4_engines;
+extern const nv_interrupt_t nv4_pmc_interrupts[];
 
 /* vid_nv10.c */
 extern const nv_register_block_t *const nv10_bar0[];
@@ -592,17 +693,25 @@ void  nv_device_close(void *priv);
 void  nv_device_speed_changed(void *priv);
 void  nv_device_force_redraw(void *priv);
 void  nv_device_update_mappings(nv_t *d);
+uint32_t nv_bar0_read(nv_t *d, uint32_t offset, unsigned size);
+void     nv_bar0_write(nv_t *d, uint32_t offset, uint32_t value, unsigned size);
+uint8_t  nv_bar1_read(nv_t *d, uint32_t offset);
+void     nv_bar1_write(nv_t *d, uint32_t offset, uint8_t value);
 
 /* vid_nv_mmio.c */
 void                             nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
 uint32_t                         nv_mmio_read(nv_t *d, uint32_t addr, unsigned size);
 uint8_t                          nv_mmio_read_register(nv_t *d, uint32_t addr);
+int                              nv_mmio_bytewise(const nv_t *d, uint32_t addr);
+uint32_t                         nv_mmio_read_lanes(nv_t *d, uint32_t addr, unsigned size);
+void                             nv_mmio_write_lanes(nv_t *d, uint32_t addr, uint32_t value, unsigned size);
 void                             nv_mmio_init(nv_t *d);
 extern const nv_register_block_t nv_pextdev_registers;
 
 /* vid_nv_pci.c */
 uint8_t                          nv_pci_read(int func, int addr, int len, void *priv);
 uint32_t                         nv_pbus_read(nv_t *d, uint32_t addr, int completes);
+int                              nv_pbus_pending(const nv_t *d);
 void                             nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value);
 void                             nv_pci_write(int func, int addr, int len, uint8_t value, void *priv);
 extern const nv_register_block_t nv_pbus_registers;
@@ -640,7 +749,10 @@ void                             nv_pfb_write(nv_t *d, uint32_t addr, uint32_t v
 extern const nv_register_block_t nv_pfb_registers;
 
 /* vid_nv_vga.c */
-uint16_t nv_vga_alias(uint32_t addr);
+extern const uint32_t nv4_vga_aliases[][2];
+uint16_t nv_vga_alias(const nv_t *d, uint32_t addr);
+uint8_t  nv4_rma_in(nv_t *d, uint16_t port);
+void     nv4_rma_out(nv_t *d, uint16_t port, uint8_t value);
 void     nv_vga_recalc(svga_t *s);
 uint8_t  nv_vga_in(uint16_t port, void *priv);
 void     nv_vga_out(uint16_t port, uint8_t value, void *priv);
@@ -662,6 +774,7 @@ double                           nv_pramdac_core_clock(const nv_t *d);
 double                           nv_pramdac_memory_clock(const nv_t *d);
 double                           nv_pramdac_pixel_clock(const nv_t *d);
 int                              nv_pramdac_rgb555(const nv_t *d);
+int                              nv_pramdac_video_pending(const nv_t *d);
 extern const nv_register_block_t nv_pramdac_registers;
 
 /* vid_nv_cursor.c */

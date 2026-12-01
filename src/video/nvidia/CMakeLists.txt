@@ -9,9 +9,12 @@
 #          CMake build script.
 #
 
-# NVIDIA RIVA TNT to GeForce2 (NV4 to NV15)
+# NVIDIA RIVA 128 to GeForce2 (NV3 to NV15)
 add_library(nvidia OBJECT
     vid_nv_device.c
+    vid_nv3.c
+    vid_nv3_prm.c
+    vid_nv3_pme.c
     vid_nv4.c
     vid_nv5.c
     vid_nv10.c

@@ -1,0 +1,165 @@
+/*
+ * 86Box NVIDIA RIVA 128 and RIVA 128ZX (NV3).
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdint.h>
+#include <stdio.h>
+
+#include <86box/device.h>
+#include <86box/mem.h>
+#include <86box/rom.h>
+#include "vid_nv.h"
+
+#define NV3_ROM    "roms/video/nvidia/nv3/ver15500._rv"
+#define NV3T_ROM   "roms/video/nvidia/nv3/nv3t182b.rom"
+#define CT6730_ROM "roms/video/nvidia/nv3/creative-ct6730.vbi"
+
+/* NV3's PFIFO and PGRAPH. */
+static const nv_engines_t nv3_engines = {
+    .init         = NULL,
+    .fifo_reset   = NULL,
+    .fifo_service = NULL,
+    .fifo_timer   = NULL,
+    .graph_reset  = NULL,
+    .graph_timer  = NULL,
+    .graph_vblank = NULL,
+    .service      = NULL
+};
+
+/* PMC_INTR_0 on NV3: PME, the video interrupt, PTIMER and PBUS. */
+static const nv_interrupt_t nv3_pmc_interrupts[] = {
+    { 0x10,       0, nv3_pme_pending          },
+    { 0x10000,    0, nv_pramdac_video_pending },
+    { 0x100000,   0, nv_ptimer_pending        },
+    { 0x10000000, 0, nv_pbus_pending          },
+    { 0,          0, NULL                     }
+};
+
+/* The registers a write of 1 clears: PBUS, PFIFO, PTIMER, PME and PGRAPH interrupts, PGRAPH_INVALID and the video
+   interrupt. */
+static const uint32_t nv3_clear_on_write[] = {
+    0x1100, 0x2100, 0x9100, 0x200100, 0x400100, 0x400104, 0x401100, 0x680100, 0
+};
+
+/* Each of PRMVIO, PRMCIO and PRMDIO reaches every VGA port from 3B0h to 3DFh. */
+static const uint32_t nv3_vga_aliases[][2] = {
+    { 0x0c03b0, 0x0c03df },
+    { 0x6013b0, 0x6013df },
+    { 0x6813b0, 0x6813df },
+    { 0,        0        }
+};
+
+static const nv_register_block_t *const nv3_bar0[] = {
+    &nv_pmc_registers,
+    &nv_pbus_registers,
+    &nv3_prm_registers,
+    &nv3_prma_registers,
+    &nv_ptimer_registers,
+    &nv3_prmfb_registers,
+    &nv_pfb_registers,
+    &nv_pextdev_registers,
+    &nv3_pme_registers,
+    &nv_pramdac_registers,
+    NULL
+};
+
+static const nv_class_t *const nv3_classes[] = {
+    NULL
+};
+
+/* What the three boards share; each sets its PCI ID, revision, PMC_BOOT_0, memory, straps and BIOS. */
+#define NV3_CHIP                                          \
+    .id        = 3,                                       \
+    .rom_size  = 0x8000,                                  \
+    .bar1_size = 0x1000000,                               \
+    .classes   = nv3_classes,                             \
+    .bar0      = nv3_bar0,                                \
+    .engines   = &nv3_engines,                            \
+                                                          \
+    .pci_vendor          = 0x12d2,                        \
+    .pci_command_mask    = 0x27,                          \
+    .pci_latency_timer   = 0,                             \
+    .pci_min_grant       = 3,                             \
+    .pci_max_latency     = 1,                             \
+    .pci_subsystem_alias = 0x40,                          \
+    .pci_rom_shadow      = 0,                             \
+    .pci_capabilities    = 0,                             \
+    .pbus_mirror_size    = 0x100,                         \
+    .pbus_post           = 0,                             \
+    .pbus_intr           = 1,                             \
+    .prom_base           = 0x110000,                      \
+    .prom_window         = 0x10000,                       \
+    .bar1_ramin          = NV3_BAR1_RAMIN,                \
+    .bar0_lanes          = 1,                             \
+    .bar0_clear_on_write = nv3_clear_on_write,            \
+    .vga_aliases         = nv3_vga_aliases,               \
+                                                          \
+    .pmc_interrupts        = nv3_pmc_interrupts,          \
+    .pmc_soft_intr         = 1,                           \
+    .pmc_intr_line         = 1,                           \
+    .pmc_enable_reset      = 0x11111111,                  \
+    .pmc_resets            = 1,                           \
+    .strap_override        = 0,                           \
+    .ptimer_memory_clock   = 1,                           \
+    .ptimer_ungated        = 1,                           \
+    .ptimer_wake_on_enable = 1,                           \
+    .ptimer_divider        = 8,                           \
+    .ptimer_multiplier     = 3,                           \
+    .pfb_config_reset      = 0x1114,                      \
+    .pfb_cstatus           = 0,                           \
+    .pfb_refctrl           = 0,                           \
+                                                          \
+    .crtc_lock              = 1,                          \
+    .crtc_timing_extensions = 1,                          \
+    .ddc                    = 0,                          \
+    .rma_in                 = nv3_rma_in,                 \
+    .rma_out                = nv3_rma_out,                \
+    .pcrtc_config_mask      = 0,                          \
+    .crystal                = 14318180,                   \
+    .pll_reset              = { 0, 0x17e09, 0x23f09, 0 }, \
+    .pll_select_vpll        = 1,                          \
+    .pramdac_general        = 0x11131113,                 \
+    .pramdac_video_intr     = 1,                          \
+    .flat_panel             = 0,                          \
+    .cursor                 = 0,                          \
+    .cursor_ramin           = 1,                          \
+    .cursor_argb            = 0,                          \
+    .pvideo                 = 0,                          \
+                                                          \
+    .fifo_channels = 128
+
+/* The straps: a BIOS ROM, 128-bit memory, a 14.318 MHz crystal and PCI; bit 3 the RIVA 128ZX. PFB_BOOT_0: RAM_AMOUNT
+   2 for 4 MB and 0 for 8 MB, bit 2 a 128-bit bus. */
+const nv_chip_t nv3_chip = {
+    NV3_CHIP,
+    .pci_device   = 0x0018,
+    .pci_revision = 0x10,
+    .pmc_boot     = 0x00030110,
+    .pfb_boot     = 0x6,
+    .rom          = NV3_ROM,
+    .vram_size    = 0x400000,
+    .strap        = 0x52,
+};
+
+const nv_chip_t nv3t_chip = {
+    NV3_CHIP,
+    .pci_device   = 0x0019,
+    .pci_revision = 0x20,
+    .pmc_boot     = 0x00030120,
+    .pfb_boot     = 0x4,
+    .rom          = NV3T_ROM,
+    .vram_size    = 0x800000,
+    .strap        = 0x5a,
+};
+
+/* Creative's AGP RIVA 128ZX keeps the RIVA 128's device ID. */
+const nv_chip_t nv3_ct6730_chip = {
+    NV3_CHIP,
+    .pci_device   = 0x0018,
+    .pci_revision = 0x20,
+    .pmc_boot     = 0x00030120,
+    .pfb_boot     = 0x4,
+    .rom          = CT6730_ROM,
+    .vram_size    = 0x800000,
+    .strap        = 0x5a,
+};
