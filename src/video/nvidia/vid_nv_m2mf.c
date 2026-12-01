@@ -9,7 +9,7 @@
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
 {
-    const nv_m2mf_t *m2mf = &d->graph.m2mf;
+    const nv_m2mf_state_t *m2mf = &d->graph.m2mf;
     if (notify > 1 || m2mf->format != 0x0101)
         return 0;
     const uint32_t instances = nv_pgraph_object(d, subchannel)[2];
@@ -36,7 +36,7 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
 uint32_t
 nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
 {
-    const nv_m2mf_t *copy = &d->graph.m2mf;
+    const nv_m2mf_state_t *copy = &d->graph.m2mf;
     if (addr < 0x1000)
         return copy->pitch[0] | (copy->pitch[1] << 16);
     switch (addr) {
@@ -51,7 +51,7 @@ nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes)
 void
 nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    nv_m2mf_t *copy = &d->graph.m2mf;
+    nv_m2mf_state_t *copy = &d->graph.m2mf;
     if (addr < 0x1000) {
         copy->pitch[0] = value & 0xffff;
         copy->pitch[1] = value >> 16;
@@ -72,7 +72,7 @@ nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value)
 static int
 nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
-    nv_m2mf_t *copy = &d->graph.m2mf;
+    nv_m2mf_state_t *copy = &d->graph.m2mf;
     switch (method) {
         case 0x184: return nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data) ? 1 : -1;
         case 0x188: return nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data) ? 1 : -1;

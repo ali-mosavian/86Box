@@ -149,14 +149,16 @@ typedef struct {
 } nv_2d_copy_t;
 
 /* 2D drawing. The functions returning int return 1 when done and 0 when
-   the operation is refused, which may come after part of it was drawn. */
+   the operation is refused, which may come after part of it was drawn.
+   Lines and triangles draw only inside `bounds`; a line leaves out its
+   last pixel. */
 uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
 uint16_t nv_2d_rgb888_to_rgb565(uint32_t color);
 int      nv_2d_fill(struct nv_t *d, const nv_2d_fill_t *fill, nv_2d_rect_t rect);
 int      nv_2d_line(struct nv_t *d, const nv_2d_fill_t *fill, const int32_t from[2], const int32_t to[2],
-                    const nv_2d_rect_t *clip);
+                    const nv_2d_rect_t *bounds);
 int      nv_2d_triangle(struct nv_t *d, const nv_2d_fill_t *fill, const int16_t x[3], const int16_t y[3],
-                        const nv_2d_rect_t *clip);
+                        const nv_2d_rect_t *bounds);
 int      nv_2d_blit(struct nv_t *d, const nv_2d_blit_t *blit);
 void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, uint32_t bits, unsigned *next_bit);
 void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor,

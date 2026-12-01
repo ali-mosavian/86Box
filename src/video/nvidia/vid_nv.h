@@ -265,14 +265,14 @@ typedef struct {
 /* vid_nv_m2mf.c */
 typedef struct {
     uint32_t offset[2], pitch[2], width, rows, format;
-} nv_m2mf_t;
+} nv_m2mf_state_t;
 
 /* vid_nv_d3d.c */
 typedef struct {
     nv4_triangle_state_t channel[32];
 } nv_d3d_state_t;
 
-/* vid_nv_celsius.c: one per channel. */
+/* vid_nv_celsius.c: the Celsius state of one channel. */
 typedef struct {
     uint16_t vertex_dma, state_dma;
     uint32_t viewport_clip[2][8], viewport_clip_mode;
@@ -328,7 +328,7 @@ typedef struct {
     nv_tfc_state_t       tfc;
     nv_blit_state_t      blit;
     nv_scaled_state_t    scaled;
-    nv_m2mf_t            m2mf;
+    nv_m2mf_state_t      m2mf;
     nv_d3d_state_t       d3d;
     nv10_celsius_state_t celsius;
 } nv_graph_t;
