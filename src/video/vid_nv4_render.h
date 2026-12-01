@@ -3,75 +3,8 @@
 #define VID_NV4_RENDER_H
 
 #include <stdint.h>
-#include "nvidia/vid_nv_combiner.h"
-
-#define NV10_TILE_BLOCK_SHIFT 8u
-
-typedef struct {
-    uint32_t offset, format, filter;
-} nv4_texture_state_t;
-
-typedef int (*nv10_texture_dma_read_fn)(void *device, unsigned instance, uint32_t offset,
-                                       uint8_t *dest, uint32_t size);
-
-typedef struct {
-    nv4_texture_state_t texture[2];
-    uint32_t key, blend, control, fog;
-    uint32_t combine_alpha[2], combine_color[2], combine_constant;
-    uint32_t stencil_func, stencil_operation;
-    uint32_t vertex[16][10];
-} nv4_triangle_state_t;
-
-typedef struct {
-    uint32_t color_offset, color_pitch, depth_offset, depth_pitch;
-    uint32_t color_format, depth_bits;
-    uint32_t texture_offset[2], texture_bytes[2];
-    uint16_t texture_dma[2];
-    nv10_texture_dma_read_fn texture_dma_read;
-    void *texture_device;
-    int multitexture;
-    int left, top, right, bottom;
-} nv4_triangle_target_t;
-
-typedef struct {
-    uint32_t position[4], normal[3];
-    uint32_t color, secondary, texture[2][4], weight, fog;
-} nv10_celsius_vertex_t;
-
-typedef struct {
-    uint32_t ambient[3], diffuse[3], specular[3], half_vector[3], direction[3];
-    uint32_t position[3];
-    uint32_t local_range;
-} nv10_celsius_light_t;
-
-typedef struct {
-    uint32_t offset, palette, format, control_a, control_b, control_c, size, filter;
-} nv10_celsius_texture_t;
-
-enum { NV10_CELSIUS_STENCIL_ENABLE = 1 << 5 };
-enum { NV10_CELSIUS_BLEND_ADD = 2, NV10_CELSIUS_BLEND_ENABLE = 1 << 3 };
-
-typedef struct {
-    uint32_t projection[16], viewport_translate[4], tl_mode;
-    uint32_t inverse_modelview[2][16], modelview[2][16];
-    uint32_t lighting, light_model, color_material, normalize, lights;
-    uint32_t scene_ambient[3], material_factor[4], shininess[6];
-    uint32_t light_range_scale;
-    uint32_t distant_eye[3];
-    nv10_celsius_light_t light[8];
-    uint32_t color_mask, shade_model, provoking_vertex;
-    uint32_t alpha_enable, alpha_func, alpha_ref;
-    uint32_t depth_enable, depth_func, depth_write;
-    uint32_t cull_enable, cull_face, front_face;
-    uint32_t blend, blend_color, dither;
-    uint32_t fog_mode, fog_source, fog_enable, fog_color, fog_coeff[3], fog_plane[4];
-    uint32_t depth_range[2], raster_enables;
-    uint32_t stencil[7], polygon_offset[2], polygon_mode[2], line_width, point_size, specular;
-    uint32_t texgen_mode[2][4], texgen_coeff[2][16];
-    uint32_t texture_matrix_enable[2], texture_matrix[2][16];
-    nv10_celsius_texture_t texture[2];
-    nv10_combiner_t combiner;
-} nv10_celsius_raster_t;
+#include "nvidia/vid_nv_3d.h"
+#include "nvidia/vid_nv_regs.h"
 
 #ifdef __cplusplus
 extern "C" {

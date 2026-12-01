@@ -14,6 +14,7 @@
 #include <86box/video.h>
 #include <86box/vid_svga.h>
 #include "../vid_nv4_render.h"
+#include "vid_nv_3d.h"
 #include "vid_nv_2d.h"
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
