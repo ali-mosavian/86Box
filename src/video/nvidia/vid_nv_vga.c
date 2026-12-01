@@ -77,7 +77,7 @@ nv_vga_recalc(svga_t *s)
 {
     nv_t *d = s->priv;
     nv_pcrtc_start_changed(d);
-    const unsigned bank_shift = s->chain4 ? 15 : 13;
+    const unsigned bank_shift = s->chain4 || d->chip->vga_bank_planar_32k ? 15 : 13;
     s->read_bank = (uint32_t) s->crtc[0x1e] << bank_shift;
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;

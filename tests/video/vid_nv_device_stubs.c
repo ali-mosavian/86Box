@@ -503,6 +503,8 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
             break;
         case 0x3c5:
             svga->seqregs[svga->seqaddr] = val;
+            if (svga->seqaddr == 4) /* as svga_out */
+                svga->chain4 = val & 8;
             break;
         default:
             break;

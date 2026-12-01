@@ -157,6 +157,8 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     nv_test_recompute(s);
     memset(display, 0, sizeof(*display));
     display->start_high  = s->memaddr_latch & ~0xffffu;
+    display->read_bank   = s->read_bank;
+    display->write_bank  = s->write_bank;
     display->offset_high = (uint32_t) s->rowoffset & ~0xffu;
     display->pixel_clock = (uint32_t) (cpuclock * (double) (1ull << 32) / s->clock + 0.5);
     display->depth       = s->bpp == 8 ? 1 : (s->bpp == 15 || s->bpp == 16) ? 2

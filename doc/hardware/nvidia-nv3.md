@@ -49,6 +49,14 @@ auto-incrementing forms. The BIOS reaches BAR0 this way:
 Found by tracing XP's boot (`BOX_VIDEO_TRACE`, `NV3_TRACE`) and reading the
 ELSA BIOS's helpers at `C000:3663h`–`3736h`.
 
+## VGA window banks
+
+CR1D (writes) and CR1E (reads) move the `A0000h` window in 32 KB steps of
+plane address in every memory mode. The ELSA BIOS's write pixel
+(INT 10h `0Ch`) in VBE mode `104h` (1024×768, 4 bpp planar) sets both to 2
+from line 512, 64 KB into each plane. Found by a VBE probe that draws every
+mode, with `NV3_TRACE` logging the CRTC writes.
+
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
@@ -67,6 +75,9 @@ ELSA BIOS's helpers at `C000:3663h`–`3736h`.
   reads in. A latch filled at `3D0h` gave the high half the previous
   address's (`PMC_BOOT_0`'s): `PhysBasePtr` read `30000h` on both boards,
   and XP's `vga.sys` cleared memory from there and reset the machine.
+- CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). The
+  shared VGA core's 8 KB planar unit, NV4's, cut planar VBE modes off at
+  64 KB a plane.
 - 2D pixels are gfx3d blits: colours at 10 bits a channel, dithered into
   15 bits with NV3's ordered dither, the ROP's result compared with the chroma
   key, and its high bit from `CTX_SWITCH` bit 9. Beta blends weigh at 5 bits.

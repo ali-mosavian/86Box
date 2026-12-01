@@ -305,6 +305,30 @@ test_ramdac_extended_timing(void)
     nv3_rig_destroy(r);
 }
 
+/* The ELSA BIOS's write pixel (INT 10h 0Ch) in VBE mode 104h (1024x768, 4 bpp planar) sets CR1D-1E to 2 from line
+   512, 64 KB into each plane: the banks count 32 KB of plane address in planar modes too. */
+static void
+test_ramdac_planar_banks(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(0, MB4, 0);
+    nv3_rig_display_t display;
+
+    lock(r, 0x57);
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x06); /* chain 4 off */
+    crtc_write(r, 0x1d, 2);
+    crtc_write(r, 0x1e, 3);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x10000 && display.read_bank == 0x18000, "planar banks at %x and %x",
+          display.write_bank, display.read_bank);
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x0e); /* chain 4 */
+    crtc_write(r, 0x1d, 1);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x8000, "chained bank at %x", display.write_bank);
+    nv3_rig_destroy(r);
+}
+
 static void
 test_ramdac_pixel_clock(void)
 {
@@ -1498,6 +1522,7 @@ static const test_t ramdac_tests[] = {
     { "lock",             test_ramdac_lock             },
     { "start and offset", test_ramdac_start_and_offset },
     { "extended timing",  test_ramdac_extended_timing  },
+    { "planar banks",     test_ramdac_planar_banks     },
     { "pixel clock",      test_ramdac_pixel_clock      },
     { "cursor",           test_ramdac_cursor           },
     { NULL,               NULL                         }

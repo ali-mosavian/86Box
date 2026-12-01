@@ -180,6 +180,8 @@ typedef struct nv_chip_t {
     uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings, and
                                          CR34-35 read the scan line */
     uint8_t  ddc;                     /* DDC on CR3E-3F; without, CR3E reads back the lines CR3F drives */
+    uint8_t  vga_bank_planar_32k;     /* CR1D-1E count 32 KB of plane address in planar modes, as in chained ones;
+                                         without, 8 KB */
     nv_rma_in_fn  rma_in;             /* real mode access on ports 3D0h-3D3h */
     nv_rma_out_fn rma_out;
     uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
