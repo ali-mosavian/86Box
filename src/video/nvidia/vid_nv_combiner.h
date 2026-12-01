@@ -20,10 +20,6 @@ typedef struct nv10_combiner_t {
     unsigned int enabled; /* the combiners make the colour */
 } nv10_combiner_t;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* The gfx3d register combiner that computes what the registers say. */
 extern void nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_combiner_t *rc);
 
@@ -34,9 +30,5 @@ extern void nv10_combiner_decode(const nv10_combiner_t *regs, gfx3d_register_com
    (2), times 4 (3), less one half (4), or less one half times 2 (7). A stage holds each channel to 0 to 1. */
 extern void nv4_combiner_decode(const uint32_t alpha[2], const uint32_t color[2], uint32_t constant,
                                 gfx3d_register_combiner_t *rc);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif
