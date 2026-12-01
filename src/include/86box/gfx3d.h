@@ -805,8 +805,8 @@ typedef struct gfx3d_blit_rect_t {
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then the outcome of whether the source key matches K
-   and the destination key D, a raster operation's S blended first under blend, whose result it stores through the
-   write mask, D keeping the bits outside it. */
+   and the destination key D, a raster operation's S blended first under blend, whose result it stores with the bits
+   of result_clear cleared and those of result_set set, through the write mask, D keeping the bits outside it. */
 typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
@@ -822,6 +822,8 @@ typedef struct gfx3d_blit_t {
     gfx3d_color_key_t        dest_key;   /* compares D */
     gfx3d_blit_outcome_t     outcome[4]; /* [source key matched * 2 + destination key matched] */
     uint32_t                 xor_value;
+    uint32_t                 result_clear; /* destination format, whatever D holds */
+    uint32_t                 result_set;
     gfx3d_blit_blend_t       blend;
     gfx3d_blit_order_t       order;
     int                      x_reverse; /* the walk order, which reads see under WALKED */
