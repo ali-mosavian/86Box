@@ -244,7 +244,7 @@ endif()
 
 if(BUILD_TESTING)
     # The RIVA 128 at register level, through the rig on the NV3 card core.
-    add_executable(nv3_tests vid_nv3_test.c vid_nv3_rig_card.c
+    add_library(nv3_rig OBJECT vid_nv3_rig_card.c
         ../../src/video/nv3/nv3_card_api.cpp
         ../../src/video/nv3/nv3_card.cpp
         ../../src/video/nv3/nv3_pfifo.cpp
@@ -253,11 +253,17 @@ if(BUILD_TESTING)
         ../../src/video/nv3/nv3_pgraph_d3d.cpp
         ../../src/video/nv3/nv3_ramdac.cpp
         ${GFX3D_TEST_SOURCES})
-    target_include_directories(nv3_tests PRIVATE
+    target_include_directories(nv3_rig PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+
+    add_executable(nv3_tests vid_nv3_test.c $<TARGET_OBJECTS:nv3_rig>)
     add_test(NAME NV3.Card COMMAND nv3_tests card)
     add_test(NAME NV3.Ramdac COMMAND nv3_tests ramdac)
     add_test(NAME NV3.Pfifo COMMAND nv3_tests pfifo)
     add_test(NAME NV3.Pgraph COMMAND nv3_tests pgraph)
     add_test(NAME NV3.D3D0 COMMAND nv3_tests d3d0)
+
+    add_executable(nv3_vectors_tests vid_nv3_vectors_test.c $<TARGET_OBJECTS:nv3_rig>)
+    add_test(NAME NV3.Vectors2D COMMAND nv3_vectors_tests)
+    add_test(NAME NV3.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
 endif()
