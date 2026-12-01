@@ -43,7 +43,9 @@
  *          more than one thread, or on a GPU, it batches, and the batch
  *          reaches video memory at rage128_gfx3d_synchronize, which
  *          every barrier runs (rage128_raster_flush), so the guest sees
- *          its draws in order.
+ *          its draws in order. On a host GPU a guard (gfx3d_guard_t)
+ *          puts what it holds over the bytes a CPU access touches into
+ *          video memory first.
  *
  * Authors: Ali Mosavian
  *
@@ -76,10 +78,9 @@ typedef struct rage128_gfx3d_t {
     int                    key_valid;
     int                    drawless; /* covered, and draws nothing: a destination the 3D engine does not draw */
     gfx3d_state_t          state;
-    /* color bytes drawn and not yet marked changed for the display */
-    uint32_t dirty_lo;
-    uint32_t dirty_hi;
-    uint64_t draws; /* primitives taken, for the log at close: triangles, lines and points */
+    /* the CPU's accesses to what the renderer holds, and the color bytes drawn */
+    gfx3d_guard_t *guard;
+    uint64_t       draws; /* primitives taken, for the log at close: triangles, lines and points */
     /* a draw into a staged target, whose bytes reach the guest only at the
        flush's write-back */
     int staged;
@@ -87,14 +88,6 @@ typedef struct rage128_gfx3d_t {
        than one thread, which the software backend does not use in verify
        mode. */
     int batches;
-    /* On a host GPU: the lock the CCE thread draws under and the CPU
-       thread synchronizes under, and the bytes the renderer may hold
-       outside video memory, [guard_begin, guard_end) while live. NULL
-       on the software backend, which the CPU thread never calls. */
-    mutex_t    *lock;
-    atomic_int  live;
-    atomic_uint guard_begin;
-    atomic_uint guard_end;
     /* the one texel of datatype 10, which the Rage 128 reads as opaque white whatever memory holds */
     uint8_t        white[4];
     gfx3d_memory_t white_memory;
@@ -786,107 +779,20 @@ cylinder_wrap(const rage128_draw_state_t *ds, gfx3d_vertex_t v[3])
     }
 }
 
-/* Mark the color bytes drawn so far changed for the display. */
+/* The color bytes the guard tells drawn, now in video memory, changed
+   for the display. */
 static void
-mark_drawn(rage128_t *dev, rage128_gfx3d_t *g)
+mark_drawn(void *priv, uint32_t offset, uint32_t size)
 {
-    if (g->dirty_hi > g->dirty_lo)
-        rage128_3d_mark_dirty(dev, g->dirty_lo, g->dirty_hi - g->dirty_lo);
-    g->dirty_lo = g->dirty_hi = 0;
-}
-
-/* Mark the color bytes drawn in [lo, hi) changed for the display, once
-   they are in video memory while others are not yet; all of them stay
-   owed, so their own marks come with the rest. */
-static void
-mark_landed(rage128_t *dev, const rage128_gfx3d_t *g, uint32_t lo, uint32_t hi)
-{
-    lo = (lo > g->dirty_lo) ? lo : g->dirty_lo;
-    hi = (hi < g->dirty_hi) ? hi : g->dirty_hi;
-    if (hi > lo)
-        rage128_3d_mark_dirty(dev, lo, hi - lo);
-}
-
-/* The renderer's lock, on a host GPU. */
-static void
-take(rage128_gfx3d_t *g)
-{
-    if (g->lock)
-        thread_wait_mutex(g->lock);
-}
-
-static void
-give(rage128_gfx3d_t *g)
-{
-    if (g->lock)
-        thread_release_mutex(g->lock);
-}
-
-/* Widens the guard over the rows clip_top to clip_bottom of a buffer in
-   video memory. */
-static void
-guard_buffer(rage128_gfx3d_t *g, const gfx3d_buffer_t *b, const gfx3d_state_t *st)
-{
-    const uint32_t rows  = (st->clip_bottom > 0) ? (uint32_t) st->clip_bottom : 0;
-    const uint32_t bands = (b->layout == GFX3D_LAYOUT_TILES) ? ((rows + (1u << b->log2_tile_height) - 1u) >> b->log2_tile_height) : rows;
-    const uint64_t end   = (uint64_t) b->offset + (uint64_t) bands * b->pitch;
-
-    if (b->memory)
-        return;
-    if (b->offset < atomic_load(&g->guard_begin))
-        atomic_store(&g->guard_begin, b->offset);
-    if (end > atomic_load(&g->guard_end))
-        atomic_store(&g->guard_end, (end < 0xffffffffull) ? (uint32_t) end : 0xffffffffu);
-}
-
-/* Whether the CPU touching [offset, offset + size) needs the renderer. */
-static int
-guarded(const rage128_gfx3d_t *g, uint32_t offset, uint32_t size)
-{
-    return atomic_load(&g->live) && (offset < atomic_load(&g->guard_end))
-        && (((uint64_t) offset + size) > atomic_load(&g->guard_begin));
+    rage128_3d_mark_dirty((rage128_t *) priv, offset, size);
 }
 
 /* Whether the lane holds draws not yet where the guest reads them: in the
-   pipeline's batch, or in a staged target the flush writes back. */
+   renderer, or in a staged target the flush writes back. */
 static int
 holds(const rage128_gfx3d_t *g)
 {
-    return gfx3d_deferred(g->renderer) || g->staged;
-}
-
-/* Add the color rows a triangle can touch, within the scissor, to the
-   bytes drawn. */
-static void
-add_drawn(rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
-{
-    const gfx3d_buffer_t *b    = &st->color_buffer;
-    float                 ymin = v[0].y;
-    float                 ymax = v[0].y;
-    int                   y0;
-    int                   y1;
-    uint64_t              lo;
-    uint64_t              hi;
-
-    for (int i = 1; i < 3; i++) {
-        ymin = (v[i].y < ymin) ? v[i].y : ymin;
-        ymax = (v[i].y > ymax) ? v[i].y : ymax;
-    }
-    y0 = (int) floorf(ymin);
-    y1 = (int) ceilf(ymax);
-    y0 = (y0 > st->clip_top) ? y0 : st->clip_top;
-    y1 = (y1 < st->clip_bottom - 1) ? y1 : st->clip_bottom - 1;
-    if ((y0 > y1) || b->memory) /* a staged target is not video memory */
-        return;
-    r128_rows_bytes64(b->offset, b->pitch >> b->log2_tile_height, (b->layout == GFX3D_LAYOUT_TILES), (uint32_t) y0, (uint32_t) y1, &lo, &hi);
-    hi = (hi < 0xffffffffull) ? hi : 0xffffffffull;
-    if (g->dirty_hi <= g->dirty_lo) {
-        g->dirty_lo = (uint32_t) lo;
-        g->dirty_hi = (uint32_t) hi;
-        return;
-    }
-    g->dirty_lo = ((uint32_t) lo < g->dirty_lo) ? (uint32_t) lo : g->dirty_lo;
-    g->dirty_hi = ((uint32_t) hi > g->dirty_hi) ? (uint32_t) hi : g->dirty_hi;
+    return gfx3d_guard_holds(g->guard) || g->staged;
 }
 
 /* The span compiler's mode: the per-VM "recompiler" option, which the
@@ -919,6 +825,7 @@ rage128_gfx3d_init(rage128_t *dev)
 {
     rage128_gfx3d_t       *g   = (rage128_gfx3d_t *) calloc(1, sizeof(rage128_gfx3d_t));
     const gfx3d_jit_mode_t jit = jit_mode(dev);
+    int                    gpu;
 
     dev->gfx3d = NULL;
     if (!g)
@@ -933,12 +840,15 @@ rage128_gfx3d_init(rage128_t *dev)
         fatal("RAGE128: out of memory for the 3D engine\n");
     gfx3d_renderer_set_threads(g->renderer, dev->render_threads);
     gfx3d_renderer_set_jit(g->renderer, jit);
-    if (gfx3d_renderer_backend(g->renderer) != GFX3D_BACKEND_SOFTWARE) {
-        g->lock        = thread_create_mutex();
-        dev->gfx3d_gpu = 1;
-    }
-    g->batches = (g->lock != NULL) || ((dev->render_threads > 1) && (jit != GFX3D_JIT_VERIFY));
-    dev->gfx3d = g;
+    /* the CPU thread waits for a host GPU's draws; the software backend's
+       reach video memory at the flush, which the CPU side waits for */
+    gpu      = gfx3d_renderer_backend(g->renderer) != GFX3D_BACKEND_SOFTWARE;
+    g->guard = gfx3d_guard_create(g->renderer, gpu ? GFX3D_GUARD_OTHER_THREAD : GFX3D_GUARD_UNTRACKED, mark_drawn, NULL, dev);
+    if (!g->guard)
+        fatal("RAGE128: out of memory for the 3D engine\n");
+    dev->gfx3d_gpu = gpu;
+    g->batches     = gpu || ((dev->render_threads > 1) && (jit != GFX3D_JIT_VERIFY));
+    dev->gfx3d     = g;
 }
 
 void
@@ -950,9 +860,8 @@ rage128_gfx3d_close(rage128_t *dev)
         return;
     rage128_gfx3d_synchronize(dev);
     rage128_log("RAGE128 gfx3d: close: draws=%llu\n", (unsigned long long) g->draws);
+    gfx3d_guard_close(g->guard);
     gfx3d_renderer_close(g->renderer);
-    if (g->lock)
-        thread_close_mutex(g->lock);
     free(g);
     dev->gfx3d     = NULL;
     dev->gfx3d_gpu = 0;
@@ -991,30 +900,22 @@ arenas_at_draw(const rage128_t *dev, rage128_gfx3d_t *g)
     g->depth_arena.size = dev->z_stage.len;
 }
 
-/* After a draw: the rows it changed, a staged target it drew into, and
+/* After a draw: the rows it can touch, a staged target it drew into, and
    the engine's busy flag. The raster batch is empty (the submit drew it
    first), so the engine reads busy just while the lane holds draws. */
 static void
 drawn(rage128_t *dev, rage128_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3])
 {
-    add_drawn(g, st, v);
+    float ymin = v[0].y;
+    float ymax = v[0].y;
+
+    for (int i = 1; i < 3; i++) {
+        ymin = (v[i].y < ymin) ? v[i].y : ymin;
+        ymax = (v[i].y > ymax) ? v[i].y : ymax;
+    }
+    gfx3d_guard_drew(g->guard, st, (int) floorf(ymin), (int) ceilf(ymax));
     g->staged |= (st->color_buffer.memory != NULL) || (st->depth_buffer.memory != NULL);
     atomic_store(&dev->cce_batch_pending, holds(g));
-    if (!gfx3d_deferred(g->renderer)) {
-        mark_drawn(dev, g);
-        atomic_store(&g->live, 0);
-        return;
-    }
-    if (!g->lock)
-        return;
-    if (!atomic_load(&g->live)) {
-        atomic_store(&g->guard_begin, 0xffffffffu);
-        atomic_store(&g->guard_end, 0);
-    }
-    guard_buffer(g, &st->color_buffer, st);
-    if (st->depth_test || st->depth_write || st->stencil_test)
-        guard_buffer(g, &st->depth_buffer, st);
-    atomic_store(&g->live, 1);
 }
 
 static void
@@ -1025,11 +926,11 @@ draw_tri(rage128_t *dev, rage128_gfx3d_t *g, const rage128_raster_state_t *rs, c
     gfx3d_vertex_t         v[3];
 
     vertices_of(rs, vv, v);
-    take(g);
+    gfx3d_guard_take(g->guard);
     arenas_at_draw(dev, g);
     gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
     drawn(dev, g, st, v);
-    give(g);
+    gfx3d_guard_give(g->guard);
 }
 
 void
@@ -1106,11 +1007,11 @@ rage128_gfx3d_line(rage128_t *dev, const rage128_raster_state_t *rs, const r3d_v
     if (g->drawless || ((a->x == b->x) && (a->y == b->y)))
         return;
     vertices_of(rs, vv, v);
-    take(g);
+    gfx3d_guard_take(g->guard);
     arenas_at_draw(dev, g);
     gfx3d_line(g->renderer, st, &v[0], &v[1], !(rs->t3d.setup_cntl & (1u << 18)), 0.5f);
     drawn(dev, g, st, v);
-    give(g);
+    gfx3d_guard_give(g->guard);
 }
 
 int
@@ -1136,32 +1037,17 @@ rage128_gfx3d_synchronize(rage128_t *dev)
 
     if (!g || !holds(g))
         return;
-    take(g);
-    gfx3d_synchronize(g->renderer);
-    mark_drawn(dev, g);
+    gfx3d_guard_synchronize(g->guard);
     g->staged = 0; /* the flush that runs this writes the staged targets back next */
-    atomic_store(&g->live, 0);
-    give(g);
 }
 
 void
-rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t size)
+rage128_gfx3d_cpu_access(rage128_t *dev, uint32_t offset, uint32_t size)
 {
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
-    int              live;
 
-    if (!g || !guarded(g, offset, size))
-        return;
-    take(g);
-    if (atomic_load(&g->live)) {
-        live = gfx3d_synchronize_range(g->renderer, offset, size);
-        if (live)
-            mark_landed(dev, g, offset, (uint32_t) (((uint64_t) offset + size < 0xffffffffull) ? (offset + size) : 0xffffffffu));
-        else
-            mark_drawn(dev, g);
-        atomic_store(&g->live, live);
-    }
-    give(g);
+    if (g)
+        gfx3d_guard_cpu_access(g->guard, offset, size);
 }
 
 /* While the lane holds draws every store is told: not only one into
@@ -1174,11 +1060,8 @@ rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size)
 {
     rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
 
-    if (!g || !atomic_load(&g->live))
-        return;
-    take(g);
-    gfx3d_cpu_written(g->renderer, offset, size);
-    give(g);
+    if (g)
+        gfx3d_guard_cpu_written(g->guard, offset, size);
 }
 
 #ifdef REG_HARNESS

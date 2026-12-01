@@ -1361,23 +1361,6 @@ r128_tile_rows_bytes(uint32_t y1, uint32_t pitch_b)
     return (uint32_t) r128_tile_rows_bytes64(y1, pitch_b);
 }
 
-/* Byte range [lo, hi) of rows [y0, y1] (inclusive) of a linear or tiled
-   surface at base, in 64 bits. The rasterizer and the GPU backend use it
-   for their overlap checks and clamp or truncate it to their own address
-   width. */
-static inline void
-r128_rows_bytes64(uint32_t base, uint32_t stride, int tiled,
-                  uint32_t y0, uint32_t y1, uint64_t *lo, uint64_t *hi)
-{
-    if (tiled) {
-        *lo = (uint64_t) base + r128_tile_row_start64(y0, stride);
-        *hi = (uint64_t) base + r128_tile_rows_bytes64(y1, stride);
-    } else {
-        *lo = (uint64_t) base + (uint64_t) y0 * stride;
-        *hi = (uint64_t) base + ((uint64_t) y1 + 1u) * stride;
-    }
-}
-
 /* Row stride of a surface whose tile bit is honored: whole 64-byte tile
    columns, with any remainder below one column dropped. The Windows 98
    Direct3D driver (version 4.12) tiles its Z surface with pitch field
@@ -2203,7 +2186,7 @@ extern void rage128_gfx3d_synchronize(rage128_t *dev);
 /* The CPU, the scanout, the 2D engine or a bus master reads [offset,
    offset + size) of video memory next, or writes it: what the lane drew
    over it on a host GPU goes into video memory first. Any thread. */
-extern void rage128_gfx3d_cpu_reads(rage128_t *dev, uint32_t offset, uint32_t size);
+extern void rage128_gfx3d_cpu_access(rage128_t *dev, uint32_t offset, uint32_t size);
 /* Video memory [offset, offset + size) changed other than by the lane;
    called after the store. Any thread. */
 extern void rage128_gfx3d_cpu_written(rage128_t *dev, uint32_t offset, uint32_t size);
@@ -2216,12 +2199,12 @@ extern int rage128_gpu_mode(void);
 
 /* The CPU side reads or writes video memory [addr, addr + len) next:
    what the gfx3d lane drew over it on a host GPU goes into video memory
-   first (rage128_gfx3d_cpu_reads). */
+   first (rage128_gfx3d_cpu_access). */
 static inline void
 rage128_vram_reads(rage128_t *dev, uint32_t addr, uint32_t len)
 {
     if (dev->gfx3d_gpu)
-        rage128_gfx3d_cpu_reads(dev, addr, len);
+        rage128_gfx3d_cpu_access(dev, addr, len);
 }
 
 /* Local bytes [lo, lo+len) of svga.vram have been stored to by something
