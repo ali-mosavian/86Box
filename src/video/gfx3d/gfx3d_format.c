@@ -49,6 +49,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_A8:
         case GFX3D_FMT_Y8:
         case GFX3D_FMT_I8:
+        case GFX3D_FMT_YUV420: /* its Y */
             return 1;
         case GFX3D_FMT_AI88:
         case GFX3D_FMT_ARGB1555:

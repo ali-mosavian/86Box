@@ -627,6 +627,10 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
             return ref_yuv(&src->yuv, 0xff, b[(yuyv ? 0 : 1) + 2 * (u - even)], b[yuyv ? 1 : 0], b[yuyv ? 3 : 2]);
         case GFX3D_FMT_AYUV8888:
             return ref_yuv(&src->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
+        case GFX3D_FMT_YUV420: /* the chroma of the 2 x 2 texels about it */
+            lo = ref_load(1, m, view, sf->wrap, ref_address(&src->chroma[0], (int) floor_div(u, 2), (int) floor_div(v, 2), 1), 1);
+            hi = ref_load(1, m, view, sf->wrap, ref_address(&src->chroma[1], (int) floor_div(u, 2), (int) floor_div(v, 2), 1), 1);
+            return ref_yuv(&src->yuv, 0xff, raw & 0xff, lo, hi);
         default:
             return ref_unpack_as(sf->format, raw, src->palette, op->precision == GFX3D_BLIT_RGB10);
     }
@@ -1243,6 +1247,19 @@ place(gfx3d_surface_t *sf, gfx3d_format_t format, int tiling)
         span             = sf->buffer.pitch * CANVAS_H;
     }
     sf->buffer.offset = next() % (VRAM - span);
+}
+
+/* A planar 4:2:0 source: its Y plane as place puts a canvas, its U and V planes in rows of half the canvas, each
+   somewhere in vram. */
+static void
+place_planar(gfx3d_blit_t *op, int tiling)
+{
+    place(&op->source.surface, GFX3D_FMT_YUV420, tiling);
+    for (int k = 0; k < 2; k++) {
+        memset(&op->source.chroma[k], 0, sizeof(gfx3d_buffer_t));
+        op->source.chroma[k].pitch  = CANVAS_W / 2 + (next() % 3) * 4;
+        op->source.chroma[k].offset = next() % (VRAM - op->source.chroma[k].pitch * (CANVAS_H / 2 + 1));
+    }
 }
 
 static void
@@ -1970,7 +1987,8 @@ test_stretch(void)
 static void
 test_conversions(void)
 {
-    static const gfx3d_format_t indexed[] = { GFX3D_FMT_CI8, GFX3D_FMT_YUYV, GFX3D_FMT_UYVY, GFX3D_FMT_AYUV8888 };
+    static const gfx3d_format_t indexed[] = { GFX3D_FMT_CI8, GFX3D_FMT_YUYV, GFX3D_FMT_UYVY, GFX3D_FMT_AYUV8888,
+                                              GFX3D_FMT_YUV420 };
     static uint32_t             palette[256];
     gfx3d_blit_t                op;
 
@@ -1988,9 +2006,11 @@ test_conversions(void)
                     op.outcome[0].rop = 0xcc;
                 compare("conversions", &op);
             }
-    for (int i = 0; i < 640; i++) {
+    for (int i = 0; i < 800; i++) {
         random_blit(&op, rgb_formats[i % RGB_FORMATS]);
-        random_stretch(&op, indexed[(i / RGB_FORMATS) % 4]);
+        random_stretch(&op, indexed[(i / RGB_FORMATS) % 5]);
+        if (op.source.surface.format == GFX3D_FMT_YUV420)
+            place_planar(&op, (next() % 4) ? 0 : (int) (1 + next() % 2));
         op.source.convert = GFX3D_CONVERT_CHANNELS;
         op.source.palette = (next() % 4) ? palette : NULL;
         random_matrix(&op.source.yuv);
@@ -2217,7 +2237,10 @@ test_footprint(void)
             random_step(&op.source.y);
             op.source.filter = GFX3D_FILTER_LINEAR;
             if (((i % 6) == 0) && (op.source.kind == GFX3D_BLIT_SRC_SURFACE)) {
-                place(&op.source.surface, (next() % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY, (int) (next() % 3));
+                if (next() % 3)
+                    place(&op.source.surface, (next() % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY, (int) (next() % 3));
+                else
+                    place_planar(&op, (int) (next() % 3)); /* and its chroma planes */
                 op.source.convert = GFX3D_CONVERT_CHANNELS;
             }
         }
@@ -3487,6 +3510,61 @@ test_dither_into_15_bits(void)
         for (int x = 0; x < 8; x++)
             CHECK(gfx3d_load_le(vram + y * 64 + x * 2, 2) == expected[(x ^ y) & 1]);
     summary("dither into 15 bits");
+}
+
+/* A scaled image from planar 4:2:0 memory as the RIVA 128 scales one (nv3_pgraph_2d.cpp's scaledFromMemory): the
+   texel at 12.20 steps from -0.5, held to the image, its chroma at half, through BT.601 as the chip rounds it. */
+static void
+test_planar_yuv(void)
+{
+    const int    sw = 6;
+    const int    sh = 4;
+    const int    u0 = -0x80000;
+    const int    v0 = 0x40000;
+    const int    du = 0x9999a;
+    const int    dv = 0xb0000;
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    chip_fill(&op, GFX3D_FMT_XRGB8888, 0, 10, 6);
+    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+    op.source.convert               = GFX3D_CONVERT_CHANNELS;
+    op.source.surface.format        = GFX3D_FMT_YUV420;
+    op.source.surface.buffer.offset = 0x1000;
+    op.source.surface.buffer.pitch  = 8;
+    op.source.chroma[0].offset      = 0x1100;
+    op.source.chroma[0].pitch       = 4;
+    op.source.chroma[1].offset      = 0x1200;
+    op.source.chroma[1].pitch       = 4;
+    for (int a = 0; a < 2; a++) {
+        gfx3d_step_t *s = a ? &op.source.y : &op.source.x;
+
+        s->phase       = (uint32_t) ((a ? v0 : u0) & 0xfffff);
+        s->step        = (uint32_t) (a ? dv : du);
+        s->denominator = 1u << 20;
+        s->clamp       = 1;
+        s->limit       = (a ? sh : sw) - 1;
+    }
+    rects[0].src_x = u0 >> 20; /* the floor */
+    rects[0].src_y = v0 >> 20;
+    chip_draw(&op);
+    for (int y = 0; y < 6; y++)
+        for (int x = 0; x < 10; x++) {
+            const int64_t su  = ((int64_t) u0 + (int64_t) du * x) >> 20;
+            const int64_t sv  = ((int64_t) v0 + (int64_t) dv * y) >> 20;
+            const int     tu  = (int) ((su < 0) ? 0 : ((su > sw - 1) ? sw - 1 : su));
+            const int     tv  = (int) ((sv < 0) ? 0 : ((sv > sh - 1) ? sh - 1 : sv));
+            const int     yy  = 298 * (vram[0x1000 + tv * 8 + tu] - 16);
+            const int     cu  = vram[0x1100 + (tv / 2) * 4 + tu / 2] - 128;
+            const int     cv  = vram[0x1200 + (tv / 2) * 4 + tu / 2] - 128;
+            const int     rgb[3] = { (yy + 409 * cv + 128) >> 8, (yy - 100 * cu - 208 * cv + 128) >> 8, (yy + 516 * cu + 128) >> 8 };
+            uint32_t      expected = 0;
+
+            for (int c = 0; c < 3; c++)
+                expected |= (uint32_t) ((rgb[c] < 0) ? 0 : ((rgb[c] > 255) ? 255 : rgb[c])) << (16 - 8 * c);
+            CHECK(gfx3d_load_le(vram + y * 64 + x * 4, 4) == expected);
+        }
+    summary("planar yuv");
 }
 
 /* Beta one half: X8R8G8B8 red over X1R5G5B5 blue, weighed at 5 bits, red and blue 16 and 15 or 16 at 10 bits
@@ -5610,6 +5688,7 @@ main(void)
     test_dither_into_15_bits();
     test_32_bpp_keeps_10_bits();
     test_beta_blend();
+    test_planar_yuv();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();

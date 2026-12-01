@@ -627,6 +627,13 @@ gradient_at(const gfx3d_blit_source_t *src, uint32_t i, uint32_t j)
     return argb;
 }
 
+/* Half of a texel coordinate, rounding down: where a 4:2:0 texel's chroma lies. */
+static int
+half(int u)
+{
+    return (int) (((int64_t) u - (u & 1)) / 2);
+}
+
 /* Texel (u, v) of a surface as its conversion takes it, raw its bits: those, or under CHANNELS its colour. */
 static uint32_t
 converted(const blit_t *b, int u, int v, uint32_t raw)
@@ -648,6 +655,10 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
             return gfx3d_yuv_argb(b->yuv, 0xff, gfx3d_pair_luma(sf->format, pair, (unsigned int) u & 1), uv & 0xff, uv >> 8);
         case GFX3D_FMT_AYUV8888:
             return gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
+        case GFX3D_FMT_YUV420:
+            return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
+                                  read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
+                                  read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[1], half(u), half(v), 1), 1));
         default: /* at RGB10, the colour's channels widen with zero low bits */
             return gfx3d_unpack_color(sf->format, raw, src->palette)
                 & (b->wide ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
@@ -1138,6 +1149,11 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
             u0 = (int) ((uint32_t) u0 & ~1u);
             u1 = (int) ((uint32_t) u1 | 1u);
         }
+        if ((src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == GFX3D_FMT_YUV420))
+            for (int k = 0; k < 2; k++) { /* and its chroma's */
+                box_bytes(&src->chroma[k], 1, half(u0), half(v0), half(u1), half(v1), &first, &last);
+                grow(span, &src->surface, 0, first, last, size);
+            }
         box_bytes(&src->surface.buffer, b->src_bytes, u0, v0, u1, v1, &first, &last);
     } else if (known && (src->surface.buffer.layout == GFX3D_LAYOUT_TILES))
         box_bytes(&src->surface.buffer, 1, mono_column(u0), v0, mono_column(u1), v1, &first, &last);
@@ -2056,7 +2072,7 @@ static int
 unpacks_plainly(gfx3d_format_t format)
 {
     return (format != GFX3D_FMT_CI8) && (format != GFX3D_FMT_CI4) && (format != GFX3D_FMT_YUYV) && (format != GFX3D_FMT_UYVY)
-        && (format != GFX3D_FMT_AYUV8888);
+        && (format != GFX3D_FMT_AYUV8888) && (format != GFX3D_FMT_YUV420);
 }
 
 /* (x * f + 127) / 255, as the blend unit and the combines weigh. */
