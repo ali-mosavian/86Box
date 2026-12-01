@@ -199,7 +199,6 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
 int             nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
                               unsigned method, uint32_t data);
@@ -368,5 +367,8 @@ int nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data
 
 /* vid_nv_scaled.c */
 int nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+
+/* vid_nv_m2mf.c */
+int nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 #endif
