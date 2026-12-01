@@ -750,6 +750,37 @@ test_memory_written(void)
     gfx3d_jit_close(jit);
 }
 
+/* A draw sampling the bytes of a paged memory through other pages, here none, waits for the batch drawing into it:
+   its texels lie at an address the batch's rows do not reach, but in a page they do. */
+static void
+test_batch_other_pages(void)
+{
+    gfx3d_memory_t paged;
+    gfx3d_memory_t unpaged;
+    gfx3d_memory_t view;
+    gfx3d_batch_t *batch;
+    gfx3d_state_t  writer;
+    gfx3d_state_t  reader;
+    gfx3d_vertex_t top[3]    = { vertex(0, 0, 0.5f, 0xffffffff), vertex(64, 0, 0.5f, 0xffffffff), vertex(0, 4, 0.5f, 0xffffffff) };
+    gfx3d_vertex_t bottom[3] = { vertex(0, 40, 0.5f, 0xffffffff), vertex(64, 40, 0.5f, 0xffffffff), vertex(0, 50, 0.5f, 0xffffffff) };
+
+    paged_init(&paged, &unpaged);
+    view       = paged;
+    view.pages = NULL;
+    batch      = gfx3d_batch_create(&paged, 4);
+    if (!batch)
+        return;
+    paged_state(&writer, &unpaged);
+    paged_state(&reader, &view);
+    /* logical page 1 of the rows the writer draws, which the paged memory keeps at byte 1536 */
+    reader.texture[0].level_offset[0] = paged_table[1];
+    CHECK(paged_table[1] >= 4 * 128);
+    gfx3d_batch_draw(batch, &writer, NULL, &top[0], &top[1], &top[2], 0.5f);
+    gfx3d_batch_draw(batch, &reader, NULL, &bottom[0], &bottom[1], &bottom[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) < 2); /* not in a batch with the writer */
+    gfx3d_batch_close(batch);
+}
+
 /* Morton orders: x's bit lowest, then y's; compact, a level that is not square packs its longer axis's bits
    above the bits both have, so its last texel is its size less one. */
 static void
@@ -3821,6 +3852,7 @@ main(void)
     test_morton_texture();
     test_morton_buffers();
     test_memory_written();
+    test_batch_other_pages();
     test_nan_attributes_draw_zero();
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
