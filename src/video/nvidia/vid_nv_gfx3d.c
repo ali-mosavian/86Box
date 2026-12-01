@@ -57,18 +57,25 @@ nv_gfx3d_map_logical(nv_gfx3d_t *gfx3d)
         gfx3d->logical[vram->pages[block] >> NV10_TILE_BLOCK_SHIFT] = block << NV10_TILE_BLOCK_SHIFT;
 }
 
-/* Creates the chip's renderer over VRAM as PGRAPH addresses it: software, or with NV15_GFX3D naming one the host GPU
-   backend of an SDL3 lane chip, unless inputs are recorded or replayed, which draw in software for determinism.
-   A host GPU also draws Celsius through the GPU lane; NV10_OPENGL opens the C++ OpenGL lane instead. */
+/* The backend of a chip's renderer, `setting` the NV15_GFX3D setting. An SDL3 lane chip draws on the one it names,
+   on the host GPU gfx3d picks when it names none, or in software for "software"; recorded or replayed inputs draw
+   in software for determinism, as do chips without the lane. */
+gfx3d_backend_t
+nv_gfx3d_backend(const nv_chip_t *chip, int inputs, const char *setting)
+{
+    if (chip->gpu_lane != NV_GPU_LANE_SDL3 || inputs)
+        return GFX3D_BACKEND_SOFTWARE;
+    return gfx3d_backend_named(setting);
+}
+
+/* Creates the chip's renderer over VRAM as PGRAPH addresses it, on the backend nv_gfx3d_backend picks. A host GPU
+   also draws Celsius through the GPU lane; NV10_OPENGL opens the C++ OpenGL lane instead. */
 void
 nv_gfx3d_init(nv_t *d)
 {
-    nv_gfx3d_t     *gfx3d   = &d->gfx3d;
-    const char     *setting = getenv("NV15_GFX3D");
-    gfx3d_backend_t backend = GFX3D_BACKEND_SOFTWARE;
+    nv_gfx3d_t           *gfx3d   = &d->gfx3d;
+    const gfx3d_backend_t backend = nv_gfx3d_backend(d->chip, d->inputs != NULL, getenv("NV15_GFX3D"));
 
-    if (d->chip->gpu_lane == NV_GPU_LANE_SDL3 && !d->inputs && setting && strcmp(setting, "software"))
-        backend = gfx3d_backend_named(setting);
     gfx3d->vram = (gfx3d_memory_t) {
         .base         = d->svga.vram,
         .size         = d->svga.vram_mask + 1,

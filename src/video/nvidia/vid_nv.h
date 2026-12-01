@@ -780,6 +780,7 @@ extern const nv_class_t nv10_celsius_class;
 extern const nv_class_t nv15_celsius_class;
 
 /* vid_nv_gfx3d.c */
+gfx3d_backend_t nv_gfx3d_backend(const nv_chip_t *chip, int inputs, const char *setting);
 void nv_gfx3d_init(nv_t *d);
 void nv_gfx3d_close(nv_t *d);
 int  nv_gfx3d_active(const nv_t *d);
