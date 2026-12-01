@@ -3032,101 +3032,32 @@ rage128_2d_mono_rect(rage128_t *dev, int x, int y, int w, int h,
                      const uint8_t *bits, uint32_t bitpitch,
                      const uint8_t *pat8x8, const uint8_t *patcol, int pat_la)
 {
-    int              bpp       = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t          rop       = rage128_dp_rop3(dev);
-    int              use_bkgd  = (rage128_dp_src_dt(dev) == 0);
-    int              lsb_first = rage128_dp_lsb_first(dev);
-    uint32_t         wmask     = dev->dp_write_mask;
-    int              aux_on    = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    struct r128_ccmp cc;
-    int              cca = rage128_2d_ccmp_setup(dev, 1, bpp, bpp, &cc);
-    r128_surf_t      sd;
-    int              cx0, cy0, cx1, cy1;
+    const int           bpp = rage128_2d_bpp(rage128_dp_dst_dt(dev));
+    const uint32_t      pm  = rage128_2d_pixel_mask(bpp);
+    rage128_2d_window_t dst;
+    gfx3d_memory_t      host;
+    gfx3d_blit_t        op;
+    gfx3d_blit_rect_t   rect;
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-
-    /* The window covers the part inside the scissor (rows and columns
-       outside it are skipped per pixel below; if nothing is inside, the
-       empty window is mapped). */
-    if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp,
-                             x < cx0 ? cx0 : x,
-                             y < cy0 ? cy0 : y,
-                             y + h - 1 > cy1 ? cy1 : y + h - 1,
-                             x + w - 1 > cx1 ? cx1 : x + w - 1)) {
+    if (!rage128_2d_blit_begin(dev, x, y, w, h, 1, rage128_dp_rop3(dev), &dst, &op, &rect))
         return;
-    }
-
-    for (int row = 0; row < h; row++) {
-        if (y + row < cy0 || y + row > cy1)
-            continue;
-        uint32_t addr = dev->dst_offset + ((uint32_t) (y + row) * rage128_2d_dst_stride(dev, bpp) + x * bpp);
-
-        for (int col = 0; col < w; col++) {
-            uint32_t bit = (uint32_t) row * bitpitch + col;
-            int      set;
-
-            if (x + col < cx0 || x + col > cx1)
-                continue;
-            if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x + col, y + row))
-                continue;
-            if (lsb_first)
-                set = (bits[bit >> 3] >> (bit & 7)) & 1;
-            else
-                set = (bits[bit >> 3] >> (7 - (bit & 7))) & 1;
-            if (!set && !use_bkgd)
-                continue;
-            uint32_t       fg    = set ? dev->dp_src_frgd_clr : dev->dp_src_bkgd_clr;
-            uint32_t       a     = addr + (uint32_t) col * bpp;
-            uint32_t       pat   = dev->dp_brush_frgd_clr;
-            const uint8_t *patpx = NULL;
-
-            if (pat8x8) {
-                int pset = rage128_2d_mono_bit(dev, pat8x8, x + col, y + row);
-
-                if (!pset && pat_la)
-                    continue;
-                pat = pset ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr;
-            } else if (patcol)
-                patpx = &patcol[(rage128_2d_pat_row(dev, y + row) * 8
-                                 + rage128_2d_pat_col(dev, x + col))
-                                * bpp];
-            if (cca) {
-                uint32_t dpx = 0;
-                int      cr;
-
-                for (int b = 0; b < bpp; b++)
-                    dpx |= (uint32_t) *r128_surf_at(&sd, a + (uint32_t) b)
-                        << (b * 8);
-                /* the compared source color is the expanded mono color */
-                cr = rage128_2d_ccmp_px(&cc, fg, dpx);
-                if (!cr)
-                    continue;
-                if (cr == 2) {
-                    for (int b = 0; b < bpp; b++)
-                        rage128_2d_store(r128_surf_at(&sd, a + (uint32_t) b),
-                                         (uint8_t) ((fg ^ cc.flip) >> (b * 8)),
-                                         (uint8_t) (wmask >> ((b & 3) * 8)));
-                    continue;
-                }
-            }
-            for (int b = 0; b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sd, a + (uint32_t) b);
-                uint8_t  sb = (fg >> ((b & 3) * 8)) & 0xff;
-                uint8_t  pb = patpx ? patpx[b] : ((pat >> ((b & 3) * 8)) & 0xff);
-
-                /* The expanded mono is the source operand and the brush
-                   the pattern operand. They must stay separate for
-                   ROP 0xB8 (S ? D : P), which in captured traffic draws
-                   transparent stamps through packet 0x94 with GMC
-                   0x74b802d8. */
-                rage128_2d_store(dp, rage128_rop3(rop, pb, sb, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-        }
-        rage128_2d_mark_dirty(dev, &sd, addr, (uint32_t) w * bpp);
-    }
-    r128_surf_commit(dev, &sd);
+    /* The expanded mono is the source operand and the brush the pattern
+       operand. They must stay separate for ROP 0xB8 (S ? D : P), which
+       in captured traffic draws transparent stamps through packet 0x94
+       with GMC 0x74b802d8. */
+    memset(&host, 0, sizeof(host));
+    host.base                       = (uint8_t *) bits;
+    host.size                       = (uint32_t) (((uint64_t) (h - 1) * bitpitch + (uint64_t) w + 7) >> 3);
+    op.source.kind                  = GFX3D_BLIT_SRC_MONO;
+    op.source.surface.buffer.memory = &host;
+    op.source.surface.format        = op.dst.format;
+    op.source.bit_pitch             = bitpitch;
+    op.source.lsb_first             = rage128_dp_lsb_first(dev);
+    op.source.transparent           = rage128_dp_src_dt(dev) != 0;
+    op.source.foreground            = dev->dp_src_frgd_clr & pm;
+    op.source.background            = dev->dp_src_bkgd_clr & pm;
+    rage128_2d_pattern(dev, bpp, pat8x8, patcol, pat_la, &op.pattern);
+    rage128_2d_blit_end(dev, &dst, NULL, &op);
 }
 
 /* Color host data: the source pixels come inline in the packet, in the
@@ -3148,87 +3079,24 @@ rage128_2d_host_color_rect(rage128_t *dev, int x, int y, int w, int h,
                            const uint8_t *pat8x8, const uint8_t *patcol,
                            int pat_la)
 {
-    int              bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t          rop    = rage128_dp_rop3(dev);
-    uint32_t         wmask  = dev->dp_write_mask;
-    int              aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t         stride = (uint32_t) w * (uint32_t) bpp;
-    struct r128_ccmp cc;
-    int              cca = rage128_2d_ccmp_setup(dev, 1, bpp, bpp, &cc);
-    r128_surf_t      sd;
-    int              cx0, cy0, cx1, cy1;
+    const int           bpp = rage128_2d_bpp(rage128_dp_dst_dt(dev));
+    rage128_2d_window_t dst;
+    gfx3d_memory_t      host;
+    gfx3d_blit_t        op;
+    gfx3d_blit_rect_t   rect;
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-
-    if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp,
-                             x < cx0 ? cx0 : x,
-                             y < cy0 ? cy0 : y,
-                             y + h - 1 > cy1 ? cy1 : y + h - 1,
-                             x + w - 1 > cx1 ? cx1 : x + w - 1)) {
+    if (!rage128_2d_blit_begin(dev, x, y, w, h, 1, rage128_dp_rop3(dev), &dst, &op, &rect))
         return;
-    }
-
-    for (int row = 0; row < h; row++) {
-        if (y + row < cy0 || y + row > cy1)
-            continue;
-        uint32_t       addr = dev->dst_offset + ((uint32_t) (y + row) * rage128_2d_dst_stride(dev, bpp) + x * bpp);
-        const uint8_t *srow = px + (uint32_t) row * stride;
-
-        for (int col = 0; col < w; col++) {
-            if (x + col < cx0 || x + col > cx1)
-                continue;
-            if ((uint32_t) row * stride + ((uint32_t) col + 1) * bpp > avail)
-                goto done; /* payload exhausted: source rows are back-to-back */
-            if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x + col, y + row))
-                continue;
-            uint32_t       a     = addr + (uint32_t) col * bpp;
-            uint32_t       pat   = dev->dp_brush_frgd_clr;
-            const uint8_t *patpx = NULL;
-
-            if (pat8x8) {
-                int pset = rage128_2d_mono_bit(dev, pat8x8, x + col, y + row);
-
-                if (!pset && pat_la)
-                    continue;
-                pat = pset ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr;
-            } else if (patcol)
-                patpx = &patcol[(rage128_2d_pat_row(dev, y + row) * 8
-                                 + rage128_2d_pat_col(dev, x + col))
-                                * bpp];
-            if (cca) {
-                uint32_t spx = 0, dpx = 0;
-                int      cr;
-
-                for (int b = 0; b < bpp; b++) {
-                    spx |= (uint32_t) srow[(uint32_t) col * bpp + b] << (b * 8);
-                    dpx |= (uint32_t) *r128_surf_at(&sd, a + (uint32_t) b)
-                        << (b * 8);
-                }
-                cr = rage128_2d_ccmp_px(&cc, spx, dpx);
-                if (!cr)
-                    continue;
-                if (cr == 2) {
-                    for (int b = 0; b < bpp; b++)
-                        rage128_2d_store(r128_surf_at(&sd, a + (uint32_t) b),
-                                         (uint8_t) ((spx ^ cc.flip) >> (b * 8)),
-                                         (uint8_t) (wmask >> ((b & 3) * 8)));
-                    continue;
-                }
-            }
-            for (int b = 0; b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sd, a + (uint32_t) b);
-                uint8_t  s  = srow[(uint32_t) col * bpp + b];
-                uint8_t  pb = patpx ? patpx[b] : ((pat >> ((b & 3) * 8)) & 0xff);
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, s, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-        }
-        rage128_2d_mark_dirty(dev, &sd, addr, (uint32_t) w * bpp);
-    }
-done:
-    r128_surf_commit(dev, &sd);
+    memset(&host, 0, sizeof(host));
+    host.base                       = (uint8_t *) px;
+    host.size                       = avail;
+    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.buffer        = rage128_gfx3d_buffer(0, (uint32_t) w * (uint32_t) bpp, 0);
+    op.source.surface.buffer.memory = &host;
+    op.source.surface.format        = op.dst.format;
+    op.source.bounded               = 1; /* the payload's length clips */
+    rage128_2d_pattern(dev, bpp, pat8x8, patcol, pat_la, &op.pattern);
+    rage128_2d_blit_end(dev, &dst, NULL, &op);
 }
 
 /* Span fill for packet 0x98 (R128_CCE_PACKET3_CNTL_POLYSCANLINES): rows
