@@ -15,6 +15,13 @@ nv10_pvideo_pending(const nv_t *d)
     return (d->pvideo.intr & d->pvideo.intr_enable) != 0;
 }
 
+/* Whether a buffer waits for the next vblank. */
+int
+nv10_pvideo_queued(const nv_t *d)
+{
+    return d->pvideo.pending != 0;
+}
+
 uint32_t
 nv10_pvideo_read(const nv10_pvideo_t *video, uint32_t addr)
 {

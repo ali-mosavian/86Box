@@ -4,7 +4,6 @@
  */
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include "vid_nv.h"
 
 void
@@ -81,12 +80,11 @@ void
 nv10_pcrtc_sync_scanout(svga_t *s)
 {
     nv_t *d = s->priv;
-    const int matching_map = d->fb_map.active == d->graph_map.active &&
-                             (!d->fb_map.active || (s->remap_scanout && !s->force_old_addr &&
-                              !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile))));
+    const int matching_map = nv10_pfb_graph_map_matches(d) &&
+                             (!nv10_pfb_aperture_tiled(d) || (s->remap_scanout && !s->force_old_addr));
     if (s->bpp < 15 || !matching_map || s->rowoffset <= 0 || s->dispend <= 0 || s->hdisp <= 0 ||
         s->interlace || !(s->crtc[0x28] & 3) || (s->split > 0 && s->split < s->dispend) ||
-        s->overlay.ena || d->pvideo.pending || s->hwcursor.ena || s->dac_hwcursor.ena ||
+        s->overlay.ena || nv10_pvideo_queued(d) || s->hwcursor.ena || s->dac_hwcursor.ena ||
         (s->adv_flags & FLAG_NO_SHIFT3) || s->hblank_sub || s->scrollcache ||
         (s->remap_required && !s->remap_scanout && !s->force_old_addr)) {
         nv10_raster_gpu_flush(d->raster_gpu);

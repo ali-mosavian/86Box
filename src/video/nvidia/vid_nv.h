@@ -289,6 +289,7 @@ unsigned nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
 uint32_t nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
 void     nv10_pfb_graph_tile_write(nv_t *d, uint32_t addr, uint32_t value);
 int      nv10_pfb_aperture_tiled(const nv_t *d);
+int      nv10_pfb_graph_map_matches(const nv_t *d);
 void     nv10_pfb_clear_graph_map(nv_t *d);
 uint32_t nv_pfb_read(const nv_t *d, uint32_t addr);
 void     nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value);
@@ -329,6 +330,7 @@ void     nv10_pvideo_reset(nv_t *d);
 void     nv10_pvideo_latch(nv_t *d);
 void     nv10_pvideo_draw(svga_t *svga, int displine);
 int      nv10_pvideo_pending(const nv_t *d);
+int      nv10_pvideo_queued(const nv_t *d);
 
 /* vid_nv_pfifo.c */
 void     nv_pfifo_service(nv_t *d);

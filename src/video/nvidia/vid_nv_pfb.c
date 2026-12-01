@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <86box/86box.h>
 #include <86box/device.h>
@@ -174,6 +175,14 @@ int
 nv10_pfb_aperture_tiled(const nv_t *d)
 {
     return d->fb_map.active;
+}
+
+/* Whether PGRAPH draws through the same tile map that scanout reads. */
+int
+nv10_pfb_graph_map_matches(const nv_t *d)
+{
+    return d->fb_map.active == d->graph_map.active &&
+           (!d->fb_map.active || !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile)));
 }
 
 void
