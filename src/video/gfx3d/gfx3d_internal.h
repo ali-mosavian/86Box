@@ -592,7 +592,7 @@ extern uint32_t gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair);
 /* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
 extern int gfx3d_format_has_alpha(gfx3d_format_t format);
 
-/* Whether a format keeps red, green and blue of 10 bits, which a blit at GFX3D_BLIT_RGB10 takes whole. */
+/* Whether a format keeps red, green and blue of 10 bits or more, which a blit at GFX3D_BLIT_RGB10 takes whole. */
 extern int gfx3d_format_ten_bits(gfx3d_format_t format);
 
 /* Red, green and blue widths a dithered target rounds to; 0 when the format is not dithered. */
