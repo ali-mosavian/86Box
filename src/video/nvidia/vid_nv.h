@@ -199,11 +199,20 @@ typedef struct {
 } nv_triangle_bounds_t;
 
 /* vid_nv_device.c */
-void    nv_pfifo_reset(nv_fifo_t *fifo);
-void    nv_pfifo_service(nv_t *d);
-void    nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
-uint8_t nv_mmio_read_register(nv_t *d, uint32_t addr);
-void    nv_device_update_mappings(nv_t *d);
+void     nv_pfifo_reset(nv_fifo_t *fifo);
+void     nv_pfifo_service(nv_t *d);
+uint32_t nv_pfifo_read(nv_t *d, uint32_t addr);
+void     nv_pfifo_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t nv_pfifo_user_read(const nv_t *d, uint32_t addr);
+void     nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t nv_pgraph_read(nv_t *d, uint32_t addr);
+void     nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value);
+void     nv_device_update_mappings(nv_t *d);
+
+/* vid_nv_mmio.c */
+void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t nv_mmio_read(nv_t *d, uint32_t addr, unsigned size);
+uint8_t  nv_mmio_read_register(nv_t *d, uint32_t addr);
 
 /* vid_nv_pci.c */
 uint8_t  nv_pci_read(int func, int addr, int len, void *priv);
