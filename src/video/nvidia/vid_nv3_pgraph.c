@@ -220,6 +220,7 @@ nv3_pgraph_reset(nv_t *d)
     *nv3_reg(d, NV3_D3D0_ALPHA) = 0x800;
     for (unsigned i = 0; i < 4; i++)
         *nv3_reg(d, NV3_XY_CLIP + 4 * i) = 0x55555555u;
+    nv3_classes_reset(d, 1);
     timer_disable(&d->graph_event);
 }
 
@@ -243,6 +244,7 @@ nv3_reset_state(nv_t *d)
     *nv3_reg(d, NV3_MISC24_0)    = 0;
     *nv3_reg(d, NV3_MISC24_1)    = 0;
     *nv3_reg(d, NV3_VALID)       = 0;
+    nv3_classes_reset(d, 0);
 }
 
 /* An object switch with DEBUG_2 bit 28, or a CTX_SWITCH write with bit 31, resets what does not outlive an object. */
@@ -685,6 +687,7 @@ nv3_pgraph_init(nv_t *d)
     for (const nv_class_t *const *cls = d->chip->classes; *cls; cls++)
         d->classes[(*cls)->id] = *cls;
     d->nv3.graph.now_tsc = tsc;
+    nv3_classes_init(d);
     nv3_pfifo_reset(d);
     nv3_pgraph_reset(d);
 }

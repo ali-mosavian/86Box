@@ -65,22 +65,31 @@ nv_2d_gfx3d_surface(const nv_2d_surface_t *surface, gfx3d_surface_t *target)
     }
 }
 
-/* A pattern as gfx3d repeats it from the surface's origin: 8x8 monochrome, or 64 pixels in 8x8, 64x1 or 1x64. */
+/* A pattern as gfx3d repeats it from the surface's origin: 8x8 monochrome, or 64 pixels in 8x8, 64x1 or 1x64;
+   monochrome 64x1 and 1x64 whose clear or set bits store nothing. */
 static void
 nv_2d_gfx3d_pattern(const nv_2d_pattern_t *pattern, unsigned bytes, gfx3d_pattern_t *target)
 {
     const unsigned shape = pattern->config & 3;
-    if (!(pattern->config & 0x10) && shape != 1 && shape != 2) {
+    const int      mono = !(pattern->config & 0x10);
+    if (mono && (pattern->transparent || (shape != 1 && shape != 2))) {
         // A pattern whose set bits store nothing is the turned one whose clear bits do not.
-        const unsigned turned = pattern->transparent == 2 ? 0xff : 0;
+        const uint32_t turned = pattern->transparent == 2 ? 0xffffffffu : 0;
         target->kind = GFX3D_PATTERN_MONO;
-        target->log2_width = target->log2_height = 3;
         target->lsb_first = 1;
         target->transparent = pattern->transparent != 0;
         target->foreground = pattern->color[turned ? 0 : 1];
         target->background = pattern->color[turned ? 1 : 0];
+        if (shape == 1 || shape == 2) {
+            target->log2_width = shape == 1 ? 6 : 0;
+            target->log2_height = shape == 1 ? 0 : 6;
+            target->rows[0] = pattern->bitmap[0] ^ turned;
+            target->rows[1] = pattern->bitmap[1] ^ turned;
+            return;
+        }
+        target->log2_width = target->log2_height = 3;
         for (unsigned row = 0; row < 8; row++)
-            target->rows[row] = ((pattern->bitmap[row >> 2] >> ((row & 3) * 8)) & 0xff) ^ turned;
+            target->rows[row] = ((pattern->bitmap[row >> 2] >> ((row & 3) * 8)) & 0xff) ^ (turned & 0xff);
         return;
     }
     target->kind = GFX3D_PATTERN_COLOR;
@@ -98,7 +107,8 @@ nv_2d_blit_onto(gfx3d_blit_t *op, const nv_2d_surface_t *surface, uint8_t rop, c
 {
     gfx3d_blit_reset(op);
     nv_2d_gfx3d_surface(surface, &op->dst);
-    if ((rop >> 4) != (rop & 0xf))
+    // A transparent pattern keeps its pixels from being stored whether or not the ROP reads it.
+    if ((rop >> 4) != (rop & 0xf) || (pattern && pattern->transparent))
         nv_2d_gfx3d_pattern(pattern, surface->bytes, &op->pattern);
     for (unsigned i = 0; i < 4; i++)
         op->outcome[i].rop = rop;
@@ -406,7 +416,7 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
     const unsigned bytes_per_pixel = blit->destination.bytes;
     const uint32_t bytes = blit->width * bytes_per_pixel;
     uint32_t address[2], last[2];
-    for (unsigned surface = 0; surface < 2; surface++) {
+    for (unsigned surface = 0; surface < (blit->source_memory ? 1u : 2u); surface++) {
         const nv_2d_surface_t *current = surfaces[surface];
         const uint64_t offset = current->offset + (uint64_t) coords[surface][1] * current->pitch +
                                 coords[surface][0] * bytes_per_pixel;
@@ -416,7 +426,7 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
         address[surface] = current->base + offset;
         last[surface] = current->base + limit;
     }
-    const int overlap = address[0] <= last[1] && address[1] <= last[0] && !blit->as_copied;
+    const int overlap = !blit->source_memory && address[0] <= last[1] && address[1] <= last[0] && !blit->as_copied;
     if (overlap && blit->destination.pitch != blit->source.pitch)
         return 0;
 
@@ -427,6 +437,10 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
     nv_2d_gfx3d_surface(&blit->source, &op.source.surface);
     op.source.kind = GFX3D_BLIT_SRC_SURFACE;
     op.source.surface.format = op.dst.format;
+    if (blit->source_memory) {
+        op.source.surface.buffer.memory = blit->source_memory;
+        op.source.surface.wrap = 0;
+    }
     if (blit->key.enabled) {
         op.source_key.mode = GFX3D_KEY_EQUAL;
         op.source_key.key = blit->key.color;
@@ -602,6 +616,7 @@ nv_2d_image_blit(const nv_t *d, const nv_2d_image_t *image, const gfx3d_memory_t
         [NV_2D_PIXELS_A1R5G5B5]    = GFX3D_FMT_ARGB1555,
         [NV_2D_PIXELS_X1R5G5B5]    = GFX3D_FMT_XRGB1555,
         [NV_2D_PIXELS_A2R10G10B10] = GFX3D_FMT_ARGB2101010,
+        [NV_2D_PIXELS_Y16]         = GFX3D_FMT_Y16,
     };
     const nv_2d_combine_t *combine = &image->combine;
     const int raw = image->pixels == NV_2D_PIXELS_Y8 || image->pixels == NV_2D_PIXELS_A8R8G8B8;

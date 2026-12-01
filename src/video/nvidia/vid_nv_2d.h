@@ -98,6 +98,7 @@ typedef struct {
     nv_2d_key_t            key; /* keyed source pixels are not copied */
     const nv_2d_pixel_t   *pixel;
     int                    as_copied; /* it reads all its source before it writes; else overlapping rows walk */
+    const gfx3d_memory_t  *source_memory; /* the source's pixels in caller memory from its offset; NULL: VRAM */
 } nv_2d_blit_t;
 
 /* A monochrome bitmap of `width` x `height` bits, rows `stride` bits apart,
@@ -119,8 +120,8 @@ typedef struct {
 } nv_2d_mono_t;
 
 /* How the pixels of an image arrive: bytes of Y8, or R5G6B5, X8R8G8B8,
-   A8R8G8B8, A1R5G5B5, X1R5G5B5 or A2R10G10B10 pixels, as a class receives
-   them or fetches them through DMA. */
+   A8R8G8B8, A1R5G5B5, X1R5G5B5, A2R10G10B10 or Y16 pixels, as a class
+   receives them or fetches them through DMA. */
 enum {
     NV_2D_PIXELS_Y8,
     NV_2D_PIXELS_R5G6B5,
@@ -128,7 +129,8 @@ enum {
     NV_2D_PIXELS_A8R8G8B8,
     NV_2D_PIXELS_A1R5G5B5,
     NV_2D_PIXELS_X1R5G5B5,
-    NV_2D_PIXELS_A2R10G10B10
+    NV_2D_PIXELS_A2R10G10B10,
+    NV_2D_PIXELS_Y16
 };
 
 static inline unsigned
@@ -140,6 +142,7 @@ nv_2d_pixel_bytes(unsigned pixels)
         case NV_2D_PIXELS_R5G6B5:
         case NV_2D_PIXELS_A1R5G5B5:
         case NV_2D_PIXELS_X1R5G5B5:
+        case NV_2D_PIXELS_Y16:
             return 2;
         default:
             return 4;

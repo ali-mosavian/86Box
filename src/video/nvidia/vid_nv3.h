@@ -26,6 +26,7 @@ enum {
     NV3_CTX_USER         = 0x194,
     NV3_CTX_CACHE        = 0x1a0,
     NV3_VTX_X            = 0x400,
+    NV3_VTX_Y            = 0x480,
     NV3_VTX_Z            = 0x580,
     NV3_X_MISC           = 0x500,
     NV3_Y_MISC           = 0x504,
@@ -42,6 +43,7 @@ enum {
     NV3_UCLIP_YMIN       = 0x540,
     NV3_UCLIP_XMAX       = 0x544,
     NV3_UCLIP_YMAX       = 0x548,
+    NV3_MISC32_1         = 0x54c,
     NV3_SRC_CANVAS_MIN   = 0x550,
     NV3_SRC_CANVAS_MAX   = 0x554,
     NV3_DST_CANVAS_MIN   = 0x558,
@@ -57,6 +59,8 @@ enum {
     NV3_PATT_MONO_A0     = 0x604,
     NV3_PATT_MONO_RGB1   = 0x608,
     NV3_PATT_MONO_A1     = 0x60c,
+    NV3_PATT_MONO_BMP0   = 0x610,
+    NV3_PATT_MONO_BMP1   = 0x614,
     NV3_PATTERN_SHAPE    = 0x618,
     NV3_BITMAP_COLOR_0   = 0x61c,
     NV3_ROP              = 0x624,
@@ -70,6 +74,7 @@ enum {
     NV3_CTX_SWITCH_I     = 0x688,
     NV3_CTX_SWITCH_C     = 0x68c,
     NV3_CLIPRECT_MIN0    = 0x690,
+    NV3_CLIPRECT_MAX0    = 0x694,
     NV3_CLIPRECT_CTRL    = 0x6a0,
     NV3_FIFO             = 0x6a4,
     NV3_SURF_FORMAT      = 0x6a8,
@@ -86,6 +91,8 @@ enum {
     NV3_DMA_INST         = 0x1280,
     NV3_M2MF_LINE_COUNT  = 0x1290,
     NV3_DMA_LINEAR_LIMIT = 0x1400,
+    NV3_DMA_OFFSET       = 0x1800, /* three, 10h apart */
+    NV3_DMA_PITCH        = 0x1830,
     NV3_M2MF_FORMAT      = 0x1840
 };
 

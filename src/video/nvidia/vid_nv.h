@@ -114,6 +114,7 @@ typedef struct nv_engines_t {
     void (*graph_timer)(void *priv);       /* the PGRAPH timer expired */
     void (*graph_vblank)(struct nv_t *d);  /* the start of vertical blank */
     void (*service)(struct nv_t *d);       /* before each host access to BAR0 */
+    void (*close)(struct nv_t *d);         /* frees what the engines hold */
 } nv_engines_t;
 
 /* Real mode access: the window CR38 opens on ports 3D0h-3D3h. */
@@ -711,6 +712,15 @@ extern const nv_register_block_t nv3_pgraph_registers;
 /* vid_nv3_pme.c */
 int                              nv3_pme_pending(const nv_t *d);
 extern const nv_register_block_t nv3_pme_registers;
+
+/* vid_nv3_classes.c */
+void             nv3_classes_init(nv_t *d);
+void             nv3_classes_reset(nv_t *d, int full);
+void             nv3_classes_close(nv_t *d);
+extern const nv_class_t nv3_beta_class, nv3_rop_class, nv3_chroma_class, nv3_plane_class, nv3_clip_class,
+    nv3_pattern_class, nv3_rect_class, nv3_point_class, nv3_line_class, nv3_lin_class, nv3_triangle_class,
+    nv3_gdi_class, nv3_m2mf_class, nv3_sifm_class, nv3_blit_class, nv3_ifc_class, nv3_bitmap_class, nv3_itm_class,
+    nv3_sifc_class, nv3_zpoint_class, nv3_surface_class;
 
 /* vid_nv4.c */
 extern const nv_class_t *const nv4_classes[];

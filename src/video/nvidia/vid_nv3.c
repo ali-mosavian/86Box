@@ -23,7 +23,8 @@ static const nv_engines_t nv3_engines = {
     .graph_reset  = nv3_pgraph_reset,
     .graph_timer  = nv3_pgraph_timer,
     .graph_vblank = nv3_pgraph_vblank,
-    .service      = nv3_pgraph_service
+    .service      = nv3_pgraph_service,
+    .close        = nv3_classes_close
 };
 
 /* PMC_INTR_0 on NV3: PME, PFIFO, PGRAPH, PDMA, the video interrupt, PTIMER, the vertical blank PGRAPH raises, and
@@ -72,6 +73,10 @@ static const nv_register_block_t *const nv3_bar0[] = {
 };
 
 static const nv_class_t *const nv3_classes[] = {
+    &nv3_beta_class, &nv3_rop_class, &nv3_chroma_class, &nv3_plane_class, &nv3_clip_class, &nv3_pattern_class,
+    &nv3_rect_class, &nv3_point_class, &nv3_line_class, &nv3_lin_class, &nv3_triangle_class, &nv3_gdi_class,
+    &nv3_m2mf_class, &nv3_sifm_class, &nv3_blit_class, &nv3_ifc_class, &nv3_bitmap_class, &nv3_itm_class,
+    &nv3_sifc_class, &nv3_zpoint_class, &nv3_surface_class,
     NULL
 };
 

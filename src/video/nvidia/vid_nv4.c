@@ -21,7 +21,8 @@ const nv_engines_t nv4_engines = {
     .graph_reset  = nv_pgraph_reset,
     .graph_timer  = nv_pgraph_finish_work,
     .graph_vblank = NULL,
-    .service      = NULL
+    .service      = NULL,
+    .close        = NULL
 };
 
 /* PMC_INTR_0 on NV4 to NV15: PFIFO, PGRAPH, PTIMER, PCRTC and the video overlay. */

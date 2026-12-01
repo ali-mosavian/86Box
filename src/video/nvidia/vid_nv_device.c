@@ -590,6 +590,8 @@ nv_device_close(void *priv)
         i2c_gpio_close(d->secondary_ddc_gpio);
     if (d->ddc_gpio)
         i2c_gpio_close(d->ddc_gpio);
+    if (d->chip->engines->close)
+        d->chip->engines->close(d);
     nv_gfx3d_close(d);
     svga_close(&d->svga);
     free(d->rom.rom);
