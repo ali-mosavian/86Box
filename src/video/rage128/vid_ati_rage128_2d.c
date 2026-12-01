@@ -123,59 +123,6 @@ rage128_dp_src_source(const rage128_t *dev)
     return (dev->dp_mix >> 8) & 7;
 }
 
-/* BRUSH_Y_X sets where the screen-aligned 8x8 pattern starts: x [4:0]
-   and y [12:8] are the brush alignment, and [20:16] is the start of the
-   line pattern pointer (SDK: Table F-1, p. F-16 / PDF 306; the RRG
-   names the register only through GMC_LD_BRUSH_Y_X). The X driver
-   writes it the same way (xf86-video-r128 r128_accel.c, XAA version,
-   R128SubsequentMono8x8PatternFillRect and
-   R128SubsequentDashedBresenhamLine). The code adds the alignment to
-   the screen coordinate before the mod 8; that direction is modeled,
-   not documented. In captured Windows 2000 traffic the display driver
-   writes 8 - (origin & 7), always 1..8, so 8 acts as 0. A packet loads
-   the register from the dword that follows the brush data when its GMC
-   has bit 31 set. */
-static inline int
-rage128_2d_pat_col(const rage128_t *dev, int x)
-{
-    return (x + (int) (dev->brush_yx & 0x1f)) & 7;
-}
-
-static inline int
-rage128_2d_pat_row(const rage128_t *dev, int y)
-{
-    return (y + (int) ((dev->brush_yx >> 8) & 0x1f)) & 7;
-}
-
-/* One pixel of a mono pattern at screen column x. DP_BYTE_PIX_ORDER
-   "reverses the pixel order within each byte in monochrome modes"
-   (RRG: DP_DATATYPE, p. 3-170 / PDF 188). The code applies it to the
-   brush as well as the source: the X driver sets the bit for its
-   stipples and dashes and passes the pattern bits LSB-first. So the 8x8
-   row byte reads bit c instead of bit 7 - c. A 32-pixel row (the 32x1
-   pattern of brush types 6 and 7, and each row of the 32x32 pattern of
-   types 8 and 9) is four such bytes in memory order: pixels 0-7 come
-   from the low byte of the dword, pixels 24-31 from the high byte. The
-   bit flips the order only inside each byte, so with the bit clear
-   pixel c is bit 7 - (c mod 8) of byte c / 8, which is bit c XOR 7 of
-   the dword, and with the bit set it is bit c. With the bit set that
-   is what the X driver's dashed line expects (xf86-video-r128
-   r128_accel.c, XAA version, R128SetupForDashedLine). */
-static inline int
-rage128_2d_pat8_bit(const rage128_t *dev, uint8_t row, int x)
-{
-    int c = rage128_2d_pat_col(dev, x);
-
-    return rage128_dp_lsb_first(dev) ? (row >> c) & 1 : (row >> (7 - c)) & 1;
-}
-
-static inline int
-rage128_2d_pat32_bit(const rage128_t *dev, uint32_t pat32, int phase)
-{
-    return rage128_dp_lsb_first(dev) ? (pat32 >> (phase & 31)) & 1
-                                     : (pat32 >> ((phase & 31) ^ 7)) & 1;
-}
-
 /* Brush types 8 and 9 are the 32x32 mono pattern (RRG: DP_DATATYPE,
    p. 3-169 / PDF 187). The mono pointer then points at 32 dwords, one
    per row, each read like the 32x1 line pattern, with BRUSH_Y_X taken
@@ -198,25 +145,6 @@ rage128_2d_brush_mono32(const rage128_t *dev)
     int bt = rage128_dp_brush_dt(dev);
 
     return bt >= 6 && bt <= 9;
-}
-
-/* One mono brush pixel at screen (x, y). The 32x1 pattern is the first
-   dword of the mono pointer, the same on every row; as a fill pattern
-   it lines up with the screen column offset by the BRUSH_Y_X x
-   alignment, mod 32, which is modeled, not documented. */
-static inline int
-rage128_2d_mono_bit(const rage128_t *dev, const uint8_t *mono, int x, int y)
-{
-    if (rage128_2d_brush_mono32(dev)) {
-        const uint32_t *rows = (const uint32_t *) (const void *) mono;
-        int             row  = rage128_2d_brush_32x32(dev)
-                       ? (y + (int) ((dev->brush_yx >> 8) & 0x1f)) & 31
-                       : 0;
-
-        return rage128_2d_pat32_bit(dev, rows[row],
-                                    x + (int) (dev->brush_yx & 0x1f));
-    }
-    return rage128_2d_pat8_bit(dev, mono[rage128_2d_pat_row(dev, y)], x);
 }
 
 /* Bytes per pixel of a destination datatype (GMC_DST_DATATYPE values,
@@ -792,37 +720,6 @@ rage128_2d_rop_dindep(uint8_t rop)
     return ((rop ^ (rop >> 1)) & 0x55) == 0;
 }
 
-/* The destination-format value of one mono-expanded pixel at screen
-   (sx, sy). The source comes from the mono bit, the pattern from the
-   brush: solid foreground, or the screen-aligned 8x8 mono or color
-   tile, read as rage128_2d_mono_rect's walk reads it (a clear mono cell
-   reads the brush background; this path has no pattern leave-alone).
-   The destination does not matter: the caller checked that the ROP
-   does not use it. */
-static inline uint32_t
-rage128_2d_mono_pat_v(const rage128_t *dev, uint8_t rop, int bpp, int set,
-                      int sx, int sy, const uint8_t *pat8x8,
-                      const uint8_t *patcol)
-{
-    uint32_t s = set ? dev->dp_src_frgd_clr : dev->dp_src_bkgd_clr;
-    uint32_t pd;
-
-    if (pat8x8)
-        pd = rage128_2d_pat8_bit(dev, pat8x8[rage128_2d_pat_row(dev, sy)], sx)
-            ? dev->dp_brush_frgd_clr
-            : dev->dp_brush_bkgd_clr;
-    else if (patcol) {
-        pd = 0;
-        memcpy(&pd,
-               &patcol[(uint32_t) (rage128_2d_pat_row(dev, sy) * 8
-                                   + rage128_2d_pat_col(dev, sx))
-                       * (uint32_t) bpp],
-               (size_t) bpp);
-    } else
-        pd = dev->dp_brush_frgd_clr;
-    return rage128_rop3(rop, pd, s, 0);
-}
-
 /* Whether the write mask leaves every byte of a pixel open. The per-byte
    walks mask byte b of a pixel with mask byte (b & 3), so a pixel of bpp
    bytes sees only the low bpp bytes of DP_WRITE_MASK: at 16 bpp a mask
@@ -953,10 +850,30 @@ rage128_2d_compare(const rage128_t *dev, int has_src, int sbpp, int dbpp, uint8_
     }
 }
 
-/* The brush of rage128_2d_brush_regs as gfx3d's pattern, lined up with
-   the screen by BRUSH_Y_X (rage128_2d_pat_col): an 8x8 mono tile, the
-   32x1 or 32x32 mono pattern (rage128_2d_mono_bit), an 8x8 color tile
-   of destination pixels, or the solid foreground when both are NULL. */
+/* The brush of rage128_2d_brush_regs as gfx3d's pattern: an 8x8 mono
+   tile, the 32x1 or 32x32 mono pattern, an 8x8 color tile of
+   destination pixels, or the solid foreground when both are NULL.
+   BRUSH_Y_X sets where it starts: x [4:0] and y [12:8] are the brush
+   alignment, and [20:16] is the start of the line pattern pointer (SDK:
+   Table F-1, p. F-16 / PDF 306; the RRG names the register only through
+   GMC_LD_BRUSH_Y_X). The X driver writes it the same way
+   (xf86-video-r128 r128_accel.c, XAA version,
+   R128SubsequentMono8x8PatternFillRect and
+   R128SubsequentDashedBresenhamLine). The alignment is added to the
+   screen coordinate before the mod 8 (mod 32 for the 32-pixel
+   patterns); that direction is modeled, not documented. In captured
+   Windows 2000 traffic the display driver writes 8 - (origin & 7),
+   always 1..8, so 8 acts as 0. The 32x1 pattern is the same on every
+   row.
+   DP_BYTE_PIX_ORDER "reverses the pixel order within each byte in
+   monochrome modes" (RRG: DP_DATATYPE, p. 3-170 / PDF 188). The code
+   applies it to the brush as well as the source: the X driver sets the
+   bit for its stipples and dashes and passes the pattern bits
+   LSB-first. So a row byte reads bit c instead of bit 7 - c, and a
+   32-pixel row is four such bytes in memory order, pixels 0-7 from the
+   low byte of the dword. With the bit set that is what the X driver's
+   dashed line expects (xf86-video-r128 r128_accel.c, XAA version,
+   R128SetupForDashedLine). */
 static void
 rage128_2d_pattern(const rage128_t *dev, int bpp, const uint8_t *mono, const uint8_t *col, int mono_la,
                    gfx3d_pattern_t *p)
@@ -990,35 +907,21 @@ rage128_2d_pattern(const rage128_t *dev, int bpp, const uint8_t *mono, const uin
     }
 }
 
-/* The blit of a 2D operation over the rect at (x, y), w by h, in the
-   latched destination: its window over the part the scissor leaves, the
+/* The state of a 2D operation in the latched destination's format: the
    scissor and the subtractive auxiliary scissors (rage128_aux_sc_pass_2d)
    as its clip, the write mask, and the color compare with rop where the
-   datapath stores. The pattern and the source are the caller's, has_src
-   whether it has one the compare can see. Returns 0 when nothing is
-   drawn. */
-static int
-rage128_2d_blit_begin(rage128_t *dev, int x, int y, int w, int h, int has_src, uint8_t rop,
-                      rage128_2d_window_t *win, gfx3d_blit_t *op, gfx3d_blit_rect_t *rect)
+   datapath stores, has_src whether the op has a source the compare can
+   see. The destination, pattern and source are the caller's. */
+static void
+rage128_2d_blit_state(rage128_t *dev, int has_src, uint8_t rop, gfx3d_blit_t *op)
 {
     const uint32_t dt  = (uint32_t) rage128_dp_dst_dt(dev);
     const int      bpp = rage128_2d_bpp(dt);
     int            cx0, cy0, cx1, cy1;
-    int            x0, y0, x1, y1;
 
-    if ((w <= 0) || (h <= 0))
-        return 0;
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    x0 = (x > cx0) ? x : cx0;
-    y0 = (y > cy0) ? y : cy0;
-    x1 = ((x + w - 1) < cx1) ? (x + w - 1) : cx1;
-    y1 = ((y + h - 1) < cy1) ? (y + h - 1) : cy1;
-    if ((x0 > x1) || (y0 > y1)
-        || !rage128_2d_window(dev, &dev->s2d_dst, dev->dst_offset, dev->dst_pitch, bpp, rage128_2d_format(dt), x0, y0,
-                              x1, y1, win))
-        return 0;
     gfx3d_blit_reset(op);
-    op->dst         = win->surface;
+    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
+    op->dst.format  = rage128_2d_format(dt);
     op->write_mask  = dev->dp_write_mask & rage128_2d_pixel_mask(bpp);
     op->clip_left   = cx0;
     op->clip_top    = cy0;
@@ -1038,13 +941,94 @@ rage128_2d_blit_begin(rage128_t *dev, int x, int y, int w, int h, int has_src, u
             op->clip_rects++;
         }
     rage128_2d_compare(dev, has_src, bpp, bpp, rop, op);
+}
+
+/* Cuts the pixels x0 to x1, y0 to y1 (inclusive) to the op's clip
+   bounds; 0 when none are left. */
+static int
+rage128_2d_clip_box(const gfx3d_blit_t *op, int *x0, int *y0, int *x1, int *y1)
+{
+    *x0 = (*x0 > op->clip_left) ? *x0 : op->clip_left;
+    *y0 = (*y0 > op->clip_top) ? *y0 : op->clip_top;
+    *x1 = (*x1 < (op->clip_right - 1)) ? *x1 : (op->clip_right - 1);
+    *y1 = (*y1 < (op->clip_bottom - 1)) ? *y1 : (op->clip_bottom - 1);
+    return (*x0 <= *x1) && (*y0 <= *y1);
+}
+
+/* The op's destination: the window of the latched destination over the
+   pixels x0 to x1, y0 to y1 (clipped). Returns 0 when the op cannot be
+   drawn there. */
+static int
+rage128_2d_blit_dst(rage128_t *dev, int x0, int y0, int x1, int y1, rage128_2d_window_t *win, gfx3d_blit_t *op)
+{
+    if (!rage128_2d_window(dev, &dev->s2d_dst, dev->dst_offset, dev->dst_pitch,
+                           rage128_2d_bpp(rage128_dp_dst_dt(dev)), op->dst.format, x0, y0, x1, y1, win))
+        return 0;
+    op->dst = win->surface;
+    return 1;
+}
+
+/* The blit of a 2D operation over the rect at (x, y), w by h: its state
+   (rage128_2d_blit_state) and its destination over the part the clip
+   leaves. Returns 0 when nothing is drawn. */
+static int
+rage128_2d_blit_begin(rage128_t *dev, int x, int y, int w, int h, int has_src, uint8_t rop,
+                      rage128_2d_window_t *win, gfx3d_blit_t *op, gfx3d_blit_rect_t *rect)
+{
+    int x0 = x;
+    int y0 = y;
+    int x1 = x + w - 1;
+    int y1 = y + h - 1;
+
+    if ((w <= 0) || (h <= 0))
+        return 0;
+    rage128_2d_blit_state(dev, has_src, rop, op);
+    if (!rage128_2d_clip_box(op, &x0, &y0, &x1, &y1) || !rage128_2d_blit_dst(dev, x0, y0, x1, y1, win, op))
+        return 0;
     memset(rect, 0, sizeof(gfx3d_blit_rect_t));
-    rect->left      = x;
-    rect->top       = y;
-    rect->right     = x + w;
-    rect->bottom    = y + h;
-    op->rects       = rect;
-    op->rect_count  = 1;
+    rect->left     = x;
+    rect->top      = y;
+    rect->right    = x + w;
+    rect->bottom   = y + h;
+    op->rects      = rect;
+    op->rect_count = 1;
+    return 1;
+}
+
+/* A line's pattern from position phase (mod 32), one pixel a position,
+   of 32 positions: the brush pointer's range (BRUSH_Y_X [20:16]). Solid
+   foreground until the caller picks a kind. */
+static void
+rage128_2d_line_pattern(const rage128_t *dev, int bpp, int phase, gfx3d_line_pattern_t *p)
+{
+    const uint32_t pm = rage128_2d_pixel_mask(bpp);
+
+    memset(p, 0, sizeof(gfx3d_line_pattern_t));
+    p->kind       = GFX3D_PATTERN_SOLID;
+    p->length     = 32;
+    p->repeat     = 1;
+    p->position   = (unsigned int) phase & 31u;
+    p->lsb_first  = rage128_dp_lsb_first(dev);
+    p->foreground = dev->dp_brush_frgd_clr & pm;
+    p->background = dev->dp_brush_bkgd_clr & pm;
+}
+
+/* Draws a line's walk through the lane; 0 when its window cannot be
+   mapped or the clip leaves none of its box x0 to x1, y0 to y1, in which
+   case nothing is drawn. The pattern's position is then the caller's to
+   advance. */
+static int
+rage128_2d_line_draw(rage128_t *dev, gfx3d_blit_t *op, int x0, int y0, int x1, int y1, const gfx3d_line_walk_t *walk,
+                     gfx3d_line_pattern_t *pat)
+{
+    rage128_2d_window_t win;
+
+    op->source.kind = GFX3D_BLIT_SRC_NONE;
+    if (!rage128_2d_clip_box(op, &x0, &y0, &x1, &y1) || !rage128_2d_blit_dst(dev, x0, y0, x1, y1, &win, op))
+        return 0;
+    rage128_gfx3d_blit_line(dev, op, walk, pat);
+    if (win.staged.st)
+        r128_surf_commit(dev, &win.staged);
     return 1;
 }
 
@@ -1137,90 +1121,39 @@ static void
 rage128_2d_line(rage128_t *dev, int x0, int y0, int x1, int y1,
                 uint32_t pat32, int pat_en, int pat_la, int *phase)
 {
-    int              bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t          rop    = rage128_dp_rop3(dev);
-    uint32_t         wmask  = dev->dp_write_mask;
-    int              aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    struct r128_ccmp cc;
-    int              cca = rage128_2d_ccmp_setup(dev, 0, bpp, bpp, &cc);
-    r128_surf_t      sd;
-    int              cx0, cy0, cx1, cy1;
-    int              dx  = x1 > x0 ? x1 - x0 : x0 - x1;
-    int              dy  = y1 > y0 ? y1 - y0 : y0 - y1;
-    int              sx  = x0 < x1 ? 1 : -1;
-    int              sy  = y0 < y1 ? 1 : -1;
-    int              err = dx - dy;
-    int              bx1, by0, by1;
+    const int            dx     = (x1 > x0) ? (x1 - x0) : (x0 - x1);
+    const int            dy     = (y1 > y0) ? (y1 - y0) : (y0 - y1);
+    const int            ymajor = dy > dx;
+    const int            major  = ymajor ? dy : dx;
+    const int            minor  = ymajor ? dx : dy;
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pat;
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    /* The window is the segment's bounding box cut by the scissor. If
-       they do not overlap, the empty window is mapped and the walk still
-       runs, so the pattern position advances over a segment that is
-       clipped away completely. */
-    by0 = (y0 < y1 ? y0 : y1);
-    if (by0 < cy0)
-        by0 = cy0;
-    by1 = (y0 > y1 ? y0 : y1);
-    if (by1 > cy1)
-        by1 = cy1;
-    bx1 = (x0 > x1 ? x0 : x1);
-    if (bx1 > cx1)
-        bx1 = cx1;
-
-    if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp,
-                             (x0 < x1 ? x0 : x1) < cx0 ? cx0 : (x0 < x1 ? x0 : x1),
-                             by0, by1, bx1)) {
-        return;
+    /* The walk in major-axis form: the minor axis steps when the error
+       is positive, from 2m - M, by 2m a pixel and -2M a step. */
+    memset(&walk, 0, sizeof(walk));
+    walk.x         = x0;
+    walk.y         = y0;
+    walk.pixels    = (unsigned int) major + ((dev->dp_cntl & RAGE128_DP_CNTL_DST_LAST_PEL) ? 1u : 0u);
+    walk.y_major   = ymajor;
+    walk.x_step    = (x0 < x1) ? 1 : -1;
+    walk.y_step    = (y0 < y1) ? 1 : -1;
+    walk.error     = 2 * minor - major;
+    walk.increment = 2 * minor;
+    walk.decrement = -2 * major;
+    rage128_2d_line_pattern(dev, rage128_2d_bpp(rage128_dp_dst_dt(dev)), *phase, &pat);
+    if (pat_en) {
+        pat.kind        = GFX3D_PATTERN_MONO;
+        pat.bits        = pat32;
+        pat.transparent = pat_la;
     }
-
-    for (;;) {
-        int set    = 1;
-        int at_end = (x0 == x1 && y0 == y1);
-
-        if (at_end && !(dev->dp_cntl & RAGE128_DP_CNTL_DST_LAST_PEL))
-            break; /* DST_LAST_PEL 0: last pixel not drawn */
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, *phase);
-            (*phase)++;
-        }
-        if ((set || !pat_la)
-            && x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x0, y0))) {
-            uint32_t a   = dev->dst_offset + ((uint32_t) y0 * rage128_2d_dst_stride(dev, bpp) + x0 * bpp);
-            uint32_t pat = set ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr;
-            int      cok = 1;
-
-            if (cca) {
-                uint32_t dpx = 0;
-
-                for (int b = 0; b < bpp; b++)
-                    dpx |= (uint32_t) *r128_surf_at(&sd, a + (uint32_t) b)
-                        << (b * 8);
-                cok = rage128_2d_ccmp_px(&cc, 0, dpx);
-            }
-            for (int b = 0; cok && b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sd, a + (uint32_t) b);
-                uint8_t  pb = (pat >> ((b & 3) * 8)) & 0xff;
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, 0, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-            rage128_2d_mark_dirty(dev, &sd, a, bpp);
-        }
-        if (at_end)
-            break;
-        int e2 = err * 2;
-        if (e2 > -dy) {
-            err -= dy;
-            x0 += sx;
-        }
-        if (e2 < dx) {
-            err += dx;
-            y0 += sy;
-        }
-    }
-    r128_surf_commit(dev, &sd);
+    rage128_2d_blit_state(dev, 0, rage128_dp_rop3(dev), &op);
+    if (!rage128_2d_line_draw(dev, &op, (x0 < x1) ? x0 : x1, (y0 < y1) ? y0 : y1, (x0 > x1) ? x0 : x1,
+                              (y0 > y1) ? y0 : y1, &walk, &pat))
+        pat.position += walk.pixels; /* the walk still uses up its pattern bits */
+    if (pat_en)
+        *phase = (int) pat.position;
 }
 
 /* Bresenham line started by register writes, as the X server's 2D
@@ -1277,156 +1210,94 @@ rage128_2d_line_phase_done(rage128_t *dev, int pat_en, int phase)
 static void
 rage128_2d_bres_line(rage128_t *dev, uint32_t dir)
 {
-    int      bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t  rop    = rage128_dp_rop3(dev);
-    uint32_t wmask  = dev->dp_write_mask;
-    int      aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    int      bt     = rage128_dp_brush_dt(dev);
-    int      pat_en = (bt == 2 || bt == 3 || bt == 6 || bt == 7);
-    int      pat_la = (bt == 3 || bt == 7);
-    int      col_en = (bt == 11);
-    int      ptr_en = pat_en || col_en; /* the line pointer is in use */
-    /* The 8x1 mono row is the low byte of BRUSH_DATA0. Repeated in all
-       four bytes it reads, through the 32-pixel reader, as pixel
-       (pointer mod 8) of that byte under either byte order, so types 2
-       and 3 share the 32x1 walk. */
-    uint32_t pat32 = (bt == 2 || bt == 3) ? (dev->brush_data[0] & 0xffu) * 0x01010101u
-                                          : dev->brush_data[0];
-    int      phase = (int) ((dev->brush_yx >> 16) & 0x1f);
-    int      ymajor = (dir & RAGE128_DP_LINE_Y_MAJOR) != 0;
-    int      xstep  = (dir & RAGE128_DP_LINE_X_DIR) ? 1 : -1;
-    int      ystep  = (dir & RAGE128_DP_LINE_Y_DIR) ? 1 : -1;
+    const int bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
+    const int bt     = rage128_dp_brush_dt(dev);
+    const int pat_en = (bt == 2 || bt == 3 || bt == 6 || bt == 7);
+    const int col_en = (bt == 11);
+    const int ptr_en = pat_en || col_en; /* the line pointer is in use */
+    const int phase  = (int) ((dev->brush_yx >> 16) & 0x1f);
+    const int n      = (int) (dev->bres_lnth & 0x3fff);
+    /* The error, increment and decrement fields are [19:0] (RRG:
+       DST_BRES_ERR, pp. 3-142-3-143 / PDF 160-161); << 12 then >> 12
+       keeps the field and sign-extends it. */
+    const int32_t        inc = (int32_t) (dev->bres_inc << 12) >> 12;
+    const int32_t        dec = (int32_t) (dev->bres_dec << 12) >> 12;
+    gfx3d_blit_t         op;
+    gfx3d_line_walk_t    walk;
+    gfx3d_line_pattern_t pat;
+    int                  xa, ya, xb, yb;
+
+    if (n <= 0)
+        return;
+    memset(&walk, 0, sizeof(walk));
+    walk.x         = dev->gui_dst_x;
+    walk.y         = dev->gui_dst_y;
+    walk.pixels    = (unsigned int) n;
+    walk.y_major   = (dir & RAGE128_DP_LINE_Y_MAJOR) != 0;
+    walk.x_step    = (dir & RAGE128_DP_LINE_X_DIR) ? 1 : -1;
+    walk.y_step    = (dir & RAGE128_DP_LINE_Y_DIR) ? 1 : -1;
+    walk.error     = (int32_t) (dev->bres_err << 12) >> 12;
+    walk.increment = inc;
+    walk.decrement = dec;
     /* BRES_SIGN (RRG: DP_CNTL, p. 3-166 / PDF 184) lists two cases in
        which a zero error term counts as positive: an X-major line with
        DST_Y_DIR 0 and a Y-major line with DST_X_DIR 0. The code applies
        that rule from the direction bits; in every other case a zero
        error term does not step the minor axis. This makes a line and
        its reverse plot the same pixels, so closed outlines meet. */
-    int zero_pos = (!ymajor && ystep < 0) || (ymajor && xstep < 0);
-    int n        = (int) (dev->bres_lnth & 0x3fff);
-    /* The error, increment and decrement fields are [19:0] (RRG:
-       DST_BRES_ERR, pp. 3-142-3-143 / PDF 160-161); << 12 then >> 12
-       keeps the field and sign-extends it. */
-    int32_t          inc = (int32_t) (dev->bres_inc << 12) >> 12;
-    int32_t          dec = (int32_t) (dev->bres_dec << 12) >> 12;
-    int32_t          e   = (int32_t) (dev->bres_err << 12) >> 12;
-    int              x   = dev->gui_dst_x;
-    int              y   = dev->gui_dst_y;
-    struct r128_ccmp cc;
-    int              cca = rage128_2d_ccmp_setup(dev, 0, bpp, bpp, &cc);
-    r128_surf_t      sd;
-    int              cx0, cy0, cx1, cy1;
-    int              xa, ya, xb, yb;
+    walk.step_on_zero = (!walk.y_major && (walk.y_step < 0)) || (walk.y_major && (walk.x_step < 0));
 
-    if (n <= 0)
-        return;
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-
-    /* Pass 1: the bounding box of the walk, so a destination that may
-       live in AGP memory is mapped once for the whole line. */
+    /* The bounding box of the walk, so a destination that may live in
+       AGP memory is mapped once for the whole line. */
     {
-        int     px = x, py = y;
-        int32_t pe = e;
+        int     px = walk.x;
+        int     py = walk.y;
+        int32_t pe = walk.error;
 
         xa = xb = px;
         ya = yb = py;
         for (int i = 0; i < n; i++) {
-            if (px < xa)
-                xa = px;
-            if (px > xb)
-                xb = px;
-            if (py < ya)
-                ya = py;
-            if (py > yb)
-                yb = py;
-            if (zero_pos ? pe >= 0 : pe > 0) {
-                if (ymajor)
-                    px += xstep;
+            xa = (px < xa) ? px : xa;
+            xb = (px > xb) ? px : xb;
+            ya = (py < ya) ? py : ya;
+            yb = (py > yb) ? py : yb;
+            if (walk.step_on_zero ? (pe >= 0) : (pe > 0)) {
+                if (walk.y_major)
+                    px += walk.x_step;
                 else
-                    py += ystep;
+                    py += walk.y_step;
                 pe += dec;
             }
             pe += inc;
-            if (ymajor)
-                py += ystep;
+            if (walk.y_major)
+                py += walk.y_step;
             else
-                px += xstep;
+                px += walk.x_step;
         }
     }
-    if (ya < cy0)
-        ya = cy0;
-    if (yb > cy1)
-        yb = cy1;
-    if (xb > cx1)
-        xb = cx1;
-    if (ya > yb) { /* entirely outside the scissor in Y */
-        rage128_2d_line_phase_done(dev, ptr_en, phase + n);
-        return;
+
+    /* The pattern is read along the line: types 2 and 3 the 8x1 mono row
+       in the low byte of BRUSH_DATA0, which repeated in all four bytes
+       reads through the 32-pixel reader as pixel (pointer mod 8) of that
+       byte under either byte order; 6 and 7 the 32x1 pattern; 11 the 8x1
+       color pattern, 8 destination-format pixels packed from BRUSH_DATA0
+       on, the packet layout (SDK: Table F-2, pp. F-16-F-17 / PDF
+       306-307), the pointer mod 8 picking one, which is modeled, not
+       documented. */
+    rage128_2d_line_pattern(dev, bpp, phase, &pat);
+    if (pat_en) {
+        pat.kind        = GFX3D_PATTERN_MONO;
+        pat.bits        = (bt == 2 || bt == 3) ? (dev->brush_data[0] & 0xffu) * 0x01010101u : dev->brush_data[0];
+        pat.transparent = (bt == 3 || bt == 7);
+    } else if (col_en) {
+        pat.kind = GFX3D_PATTERN_COLOR;
+        for (int i = 0; i < 8; i++)
+            memcpy(&pat.colors[i], (const uint8_t *) dev->brush_data + i * bpp, (size_t) bpp);
     }
-
-    if (!rage128_2d_map_span(dev, &sd, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp, xa < cx0 ? cx0 : xa, ya, yb, xb)) {
-        rage128_2d_line_phase_done(dev, ptr_en, phase + n);
-        return;
-    }
-
-    /* Pass 2: plot DST_BRES_LNTH pixels. */
-    for (int i = 0; i < n; i++) {
-        int      set   = 1;
-        uint32_t colpx = 0;
-
-        if (pat_en) {
-            set = rage128_2d_pat32_bit(dev, pat32, phase);
-            phase++;
-        } else if (col_en) {
-            /* 8x1 color: 8 destination-format pixels packed from
-               BRUSH_DATA0 on, the packet layout (SDK: Table F-2,
-               pp. F-16-F-17 / PDF 306-307); the pointer mod 8 picks
-               one, which is modeled, not documented */
-            memcpy(&colpx, (const uint8_t *) dev->brush_data + (phase & 7) * bpp,
-                   (size_t) bpp);
-            phase++;
-        }
-        if ((set || !pat_la)
-            && x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1
-            && (!aux_on || rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, x, y))) {
-            uint32_t a   = dev->dst_offset + ((uint32_t) y * rage128_2d_dst_stride(dev, bpp) + x * bpp);
-            uint32_t pat = col_en ? colpx
-                                  : (set ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr);
-            int      cok = 1;
-
-            if (cca) {
-                uint32_t dpx = 0;
-
-                for (int b = 0; b < bpp; b++)
-                    dpx |= (uint32_t) *r128_surf_at(&sd, a + (uint32_t) b)
-                        << (b * 8);
-                cok = rage128_2d_ccmp_px(&cc, 0, dpx);
-            }
-            for (int b = 0; cok && b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sd, a + (uint32_t) b);
-                uint8_t  pb = (pat >> ((b & 3) * 8)) & 0xff;
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, 0, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-            rage128_2d_mark_dirty(dev, &sd, a, bpp);
-        }
-        if (zero_pos ? e >= 0 : e > 0) {
-            if (ymajor)
-                x += xstep;
-            else
-                y += ystep;
-            e += dec;
-        }
-        e += inc;
-        if (ymajor)
-            y += ystep;
-        else
-            x += xstep;
-    }
-    r128_surf_commit(dev, &sd);
-    rage128_2d_line_phase_done(dev, ptr_en, phase);
+    rage128_2d_blit_state(dev, 0, rage128_dp_rop3(dev), &op);
+    if (!rage128_2d_line_draw(dev, &op, xa, ya, xb, yb, &walk, &pat))
+        pat.position += walk.pixels; /* the walk still uses up its pattern bits */
+    rage128_2d_line_phase_done(dev, ptr_en, (int) pat.position);
 }
 
 /* Screen-to-screen blit through the ROP3, with the source read from

@@ -1027,6 +1027,20 @@ rage128_gfx3d_blit(rage128_t *dev, const gfx3d_blit_t *op)
     gfx3d_guard_give(g->guard);
 }
 
+void
+rage128_gfx3d_blit_line(rage128_t *dev, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk,
+                        gfx3d_line_pattern_t *pattern)
+{
+    rage128_gfx3d_t *g = (rage128_gfx3d_t *) dev->gfx3d;
+
+    g->blits++;
+    gfx3d_guard_take(g->guard);
+    gfx3d_blit_line(g->renderer, op, walk, pattern);
+    gfx3d_guard_blitted(g->guard, op, walk);
+    atomic_store(&dev->cce_batch_pending, holds(g));
+    gfx3d_guard_give(g->guard);
+}
+
 int
 rage128_gfx3d_deferred(const rage128_t *dev)
 {
