@@ -1293,6 +1293,39 @@ test_batch_flushes_across_buffers(void)
     gfx3d_batch_close(batch);
 }
 
+/* The stencil test writes the depth buffer's words without depth writes: a draw sampling them waits for the batch. */
+static void
+test_batch_flushes_after_stencil(void)
+{
+    gfx3d_batch_t       *batch = gfx3d_batch_create(&mem, 4);
+    gfx3d_state_t        stencil;
+    gfx3d_state_t        reader;
+    const gfx3d_vertex_t top[3]    = { vertex(0, 0, 0, 0xffffffff), vertex(32, 0, 0, 0xffffffff), vertex(0, 6, 0, 0xffffffff) };
+    const gfx3d_vertex_t bottom[3] = { vertex(0, 16, 0, 0xffffffff), vertex(32, 16, 0, 0xffffffff), vertex(0, 31, 0, 0xffffffff) };
+
+    CHECK(batch != NULL);
+    if (!batch)
+        return;
+    state_rgb565(&stencil);
+    stencil.depth_bits         = 24;
+    stencil.depth_shift        = 8;
+    stencil.depth_buffer.pitch = PITCH * 2;
+    stencil.stencil_test       = 1;
+    stencil.stencil_func       = GFX3D_CMP_ALWAYS;
+    stencil.stencil_pass       = GFX3D_STENCIL_INCR_WRAP;
+    stencil.stencil_mask       = 0xff;
+    stencil.stencil_write_mask = 0xff;
+    textured_state(&reader, PITCH * HEIGHT); /* the texture is the depth buffer's first words */
+    reader.depth_test  = 0;
+    reader.depth_write = 0;
+
+    gfx3d_batch_draw(batch, &stencil, NULL, &top[0], &top[1], &top[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_draw(batch, &reader, NULL, &bottom[0], &bottom[1], &bottom[2], 0.5f);
+    CHECK(gfx3d_batch_pending(batch) == 1);
+    gfx3d_batch_close(batch);
+}
+
 /* A level stored in tiles spans whole bands of rows: a draw into its band's rows below its own waits for the batch
    that samples it. */
 static void
@@ -3931,6 +3964,7 @@ main(void)
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();
+    test_batch_flushes_after_stencil();
     test_buffer_memory();
     test_line_walk();
     test_line_attributes();
