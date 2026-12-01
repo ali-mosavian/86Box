@@ -794,6 +794,7 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d) : sample->s, d);
             break;
     }
+    r = (r & ~op->result_clear) | op->result_set;
     write_pixel(b->dst_mem, wrap, addr, b->bytes, (r & op->write_mask) | (d & ~op->write_mask));
 }
 
@@ -1097,6 +1098,7 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
             r = gfx3d_rop3(outcome->rop, p, s, d);
             break;
     }
+    r = (r & ~b->op->result_clear) | b->op->result_set;
     return (r & mask) | (d & ~mask);
 }
 
@@ -1138,9 +1140,11 @@ opaque(const gfx3d_pattern_t *pat)
 static int
 stores_source(const blit_t *b, const gfx3d_blit_outcome_t *outcome)
 {
-    const uint32_t ones = low_bytes(b->bytes);
+    const gfx3d_blit_t *op   = b->op;
+    const uint32_t      ones = low_bytes(b->bytes);
 
-    return (outcome->action == GFX3D_BLIT_STORE_ROP) && (outcome->rop == 0xcc) && ((b->op->write_mask & ones) == ones);
+    return (outcome->action == GFX3D_BLIT_STORE_ROP) && (outcome->rop == 0xcc) && ((op->write_mask & ones) == ones)
+        && !((op->result_clear | op->result_set) & ones);
 }
 
 /* Whether both keys are off, so that outcome[0] decides every pixel. */

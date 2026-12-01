@@ -757,6 +757,7 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     if (op->blend.enable && (op->source.kind == GFX3D_BLIT_SRC_SURFACE))
         s = ref_pack(op->dst.format, ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL)));
     result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (sample->k ^ op->xor_value) : ref_rop(outcome.rop, p, s, d);
+    result = (result & ~op->result_clear) | op->result_set;
     ref_store(dst, op->dst.wrap, a, bytes, (result & op->write_mask) | (d & ~op->write_mask));
 }
 
@@ -1128,6 +1129,16 @@ random_blit(gfx3d_blit_t *op, gfx3d_format_t format)
     }
 }
 
+/* Bits of the result set and cleared, at times. */
+static void
+random_result_bits(gfx3d_blit_t *op)
+{
+    if (next() % 2)
+        return;
+    op->result_clear = next() & next();
+    op->result_set   = next() & next() & ~op->result_clear;
+}
+
 /* A walk through the canvas and about it: of a line between two points as Bresenham walks it, or of any error
    terms. */
 static void
@@ -1413,6 +1424,7 @@ test_outcomes(void)
                     op.outcome[k].rop    = (uint8_t) next();
                 }
                 op.xor_value = next();
+                random_result_bits(&op);
                 if (mode == GFX3D_KEY_EQUAL) {
                     /* two bits compared: about a quarter match */
                     op.source_key.mode = GFX3D_KEY_EQUAL;
@@ -1441,6 +1453,7 @@ test_formats_and_masks(void)
         for (int i = 0; i < 60; i++) {
             random_blit(&op, formats[f]);
             op.write_mask = (i % 3) ? next() : (0xffu << (8 * (next() % 4)));
+            random_result_bits(&op);
             compare("formats and masks", &op);
         }
     summary("formats and masks");
@@ -2195,6 +2208,7 @@ test_fill_path(void)
         op.write_mask          = open_mask(bytes);
         random_source_key(&op, (next() % 2) ? GFX3D_BLIT_STORE_KEY_XOR : GFX3D_BLIT_STORE_ROP, rop_without_d());
         op.xor_value = next();
+        random_result_bits(&op);
         displace(&op.dst, i / FORMATS);
         random_clip_rects(&op);
         compare_path("fill path", &op, "fill");
@@ -3101,6 +3115,59 @@ spelled_pixel(const gfx3d_blit_t *op, int x, int y)
     gfx3d_blit_memory(&vram_mem, op);
     cases++;
     return gfx3d_load_le(vram + gfx3d_address(&op->dst.buffer, x, y, bytes), bytes);
+}
+
+/* Values a RIVA 128 stores, drawn as its 2D pipeline would draw them: a solid fill of colour at w x h pixels from
+   (0, 0) of a surface of a format at 0, 64 bytes a row, ROP 0xCC; drawn under verify, so a fast path stores what the
+   generic path does. */
+static void
+chip_fill(gfx3d_blit_t *op, gfx3d_format_t format, uint32_t color, int w, int h)
+{
+    gfx3d_blit_reset(op);
+    op->dst.format        = format;
+    op->dst.buffer.pitch  = 64;
+    op->source.kind       = GFX3D_BLIT_SRC_SOLID;
+    op->source.value      = color;
+    op->pattern.kind      = GFX3D_PATTERN_SOLID;
+    rects[0].left         = 0;
+    rects[0].top          = 0;
+    rects[0].right        = w;
+    rects[0].bottom       = h;
+    op->rects             = rects;
+    op->rect_count        = 1;
+}
+
+static void
+chip_draw(const gfx3d_blit_t *op)
+{
+    const int before = blit_logs;
+
+    gfx3d_blit_set_mode(GFX3D_BLIT_VERIFY);
+    gfx3d_blit_memory(&vram_mem, op);
+    gfx3d_blit_set_mode(GFX3D_BLIT_FAST);
+    CHECK(blit_logs == before);
+    cases++;
+}
+
+/* The high bit of a 15-bit pixel is the context's, whatever D held: P xor D of a pattern of 0 over 8000h and 0. */
+static void
+test_result_bits(void)
+{
+    gfx3d_blit_t op;
+
+    for (uint32_t high = 0; high < 2; high++) {
+        chip_fill(&op, GFX3D_FMT_XRGB1555, 0x1234, 2, 1);
+        op.outcome[0].rop = 0x5a;
+        op.result_clear   = 0x8000;
+        op.result_set     = high << 15;
+        vram[0]           = 0x00;
+        vram[1]           = 0x80;
+        vram[2]           = 0x00;
+        vram[3]           = 0x00;
+        chip_draw(&op);
+        CHECK((gfx3d_load_le(vram, 2) == (high << 15)) && (gfx3d_load_le(vram + 2, 2) == (high << 15)));
+    }
+    summary("result bits");
 }
 
 /* Values worked out by hand: linear weights, limits, a wrapping accumulator, bytes and channels filtered, a pair's
@@ -5145,6 +5212,7 @@ main(void)
     test_verify();
     test_reset();
     test_spelled();
+    test_result_bits();
     test_yuv_matrices();
     test_rage_scaler();
     test_line_walks();
