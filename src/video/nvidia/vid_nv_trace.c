@@ -42,6 +42,8 @@ typedef struct {
     unsigned used, size;
 } nv_trace_stream_t;
 
+#define NV_TRACE_FRAMES_AT 4096
+
 struct nv_trace {
     nv_trace_device_t device;
     int               replaying, failed;
@@ -49,6 +51,12 @@ struct nv_trace {
     uint64_t          last_tsc, last_digest;
     uint64_t          dma_digest;
     uint64_t          events, digests, read_mismatches;
+    /* NV_TRACE_FRAMES: where frames go, the digests that write them besides those that differ, and the digests that
+       differed in VRAM, system memory and time */
+    const char *frames;
+    uint64_t    frames_at[NV_TRACE_FRAMES_AT];
+    unsigned    frames_at_count;
+    uint64_t    differ, differ_vram, differ_dma, differ_time;
 };
 
 static uint64_t
@@ -216,12 +224,38 @@ nv_trace_open(const nv_trace_device_t *device)
             nv_trace_close(trace);
             return NULL;
         }
+        trace->frames = getenv("NV_TRACE_FRAMES");
+        for (const char *at = getenv("NV_TRACE_FRAMES_AT"); at && *at && trace->frames_at_count < NV_TRACE_FRAMES_AT;) {
+            char *end;
+            trace->frames_at[trace->frames_at_count++] = strtoull(at, &end, 10);
+            at = *end ? end + 1 : end;
+        }
     } else {
         nv_trace_header(trace, &trace->host);
         nv_trace_header(trace, &trace->dma);
     }
     trace->last_tsc = trace->last_digest = tsc;
     return trace;
+}
+
+/* Whether NV_TRACE_FRAMES_AT names digest `digest`. */
+static int
+nv_trace_frames_at(const nv_trace_t *trace, uint64_t digest)
+{
+    for (unsigned i = 0; i < trace->frames_at_count; i++)
+        if (trace->frames_at[i] == digest)
+            return 1;
+    return 0;
+}
+
+/* Writes the frames of the current digest into the NV_TRACE_FRAMES directory. */
+static void
+nv_trace_write_frames(nv_trace_t *trace)
+{
+    char prefix[1024];
+    snprintf(prefix, sizeof(prefix), "%s/%05llu", trace->frames, (unsigned long long) trace->digests);
+    if (trace->device.frame)
+        trace->device.frame(trace->device.priv, prefix);
 }
 
 static void
@@ -251,13 +285,21 @@ nv_trace_digest(nv_trace_t *trace, int force)
         trace->failed = 1;
         return;
     }
-    if (recorded_vram != vram || recorded_dma != trace->dma_digest || when != tsc) {
-        always_log("NV TRACE FAIL: digest %llu at event %llu (tsc %llu, recorded %llu): VRAM %s, system memory %s\n",
-                   (unsigned long long) trace->digests, (unsigned long long) trace->events,
-                   (unsigned long long) tsc, (unsigned long long) when, recorded_vram == vram ? "same" : "differs",
-                   recorded_dma == trace->dma_digest ? "same" : "differs");
-        trace->failed = 1;
+    const int differs = recorded_vram != vram || recorded_dma != trace->dma_digest || when != tsc;
+    if (differs) {
+        always_log("NV TRACE %s: digest %llu at event %llu (tsc %llu, recorded %llu): VRAM %s, system memory %s\n",
+                   trace->frames ? "DIFFERS" : "FAIL", (unsigned long long) trace->digests,
+                   (unsigned long long) trace->events, (unsigned long long) tsc, (unsigned long long) when,
+                   recorded_vram == vram ? "same" : "differs", recorded_dma == trace->dma_digest ? "same" : "differs");
+        if (!trace->frames)
+            trace->failed = 1;
+        trace->differ++;
+        trace->differ_vram += recorded_vram != vram;
+        trace->differ_dma += recorded_dma != trace->dma_digest;
+        trace->differ_time += when != tsc;
     }
+    if (trace->frames && (differs || nv_trace_frames_at(trace, trace->digests)))
+        nv_trace_write_frames(trace);
 }
 
 void
@@ -410,8 +452,13 @@ nv_trace_replay(nv_trace_t *trace)
     }
     if (!trace->failed)
         nv_trace_digest(trace, 1);
-    always_log("NV TRACE %s: %llu events, %llu digests, %llu read mismatches, %u ms\n", trace->failed ? "FAIL" : "PASS",
+    char differ[128] = "";
+    if (trace->frames)
+        snprintf(differ, sizeof(differ), ", %llu digests differ (VRAM %llu, system memory %llu, time %llu)",
+                 (unsigned long long) trace->differ, (unsigned long long) trace->differ_vram,
+                 (unsigned long long) trace->differ_dma, (unsigned long long) trace->differ_time);
+    always_log("NV TRACE %s: %llu events, %llu digests, %llu read mismatches%s, %u ms\n", trace->failed ? "FAIL" : "PASS",
                (unsigned long long) trace->events, (unsigned long long) trace->digests,
-               (unsigned long long) trace->read_mismatches, plat_get_ticks() - start);
+               (unsigned long long) trace->read_mismatches, differ, plat_get_ticks() - start);
     return trace->failed;
 }

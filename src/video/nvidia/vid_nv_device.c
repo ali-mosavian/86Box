@@ -323,6 +323,12 @@ nv4_replay_flush(void *priv)
     nv_gfx3d_flush(priv);
 }
 
+static void
+nv4_replay_frame(void *priv, const char *prefix)
+{
+    nv_gfx3d_write_frames(priv, prefix);
+}
+
 void
 nv_device_update_mappings(nv_t *d)
 {
@@ -421,6 +427,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         .write     = nv4_replay_write,
         .event     = nv4_replay_event,
         .flush     = nv4_replay_flush,
+        .frame     = nv4_replay_frame,
         .vram      = d->svga.vram,
         .vram_size = d->svga.vram_mask + 1
     };

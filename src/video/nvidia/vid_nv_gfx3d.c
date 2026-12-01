@@ -412,11 +412,25 @@ nv_gfx3d_blit_triangle(const nv_t *d, const gfx3d_blit_t *op, const gfx3d_vertex
     nv_gfx3d_end_2d(d);
 }
 
+/* A 3D draw goes to `target`. */
+static void
+nv_gfx3d_note_target(nv_t *d, const nv4_triangle_target_t *target)
+{
+    d->gfx3d.target = (nv_gfx3d_frame_t) {
+        .offset = target->color_offset,
+        .pitch  = target->color_pitch,
+        .width  = target->right,
+        .height = target->bottom,
+        .format = target->color_format,
+    };
+}
+
 /* Draws NV4 Direct3D triangles. Returns the pixels written, or -1. */
 int
 nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_triangle_target_t *target,
                    uint32_t indices)
 {
+    nv_gfx3d_note_target(d, target);
     return nv4_render_triangles(d->svga.vram, d->svga.vram_mask + 1, nv_pfb_graph_blocks(d), state, target,
                                 indices);
 }
@@ -430,6 +444,7 @@ nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangl
     nv_gfx3d_t *gfx3d = &d->gfx3d;
     const uint32_t memory_size = d->svga.vram_mask + 1;
     const uint32_t *blocks = nv_pfb_graph_blocks(d);
+    nv_gfx3d_note_target(d, target);
     nv10_raster_batch_t *batch = NULL;
     nv10_raster_gpu_t *gpu = NULL;
     const int dma_texture = target->texture_dma[0] || target->texture_dma[1];
@@ -455,4 +470,68 @@ nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangl
                                              count, batch, gpu, &work);
     nv_gfx3d_charge(d, work);
     return pixels;
+}
+
+/* The gfx3d format of SURFACE_FORMAT color format `format`, or -1. */
+static int
+nv_gfx3d_surface_format(unsigned format)
+{
+    switch (format) {
+        case 2:
+        case 3: return GFX3D_FMT_XRGB1555;
+        case 5: return GFX3D_FMT_RGB565;
+        case 7:
+        case 0xb: return GFX3D_FMT_XRGB8888;
+        case 0xc: return GFX3D_FMT_ARGB8888;
+        default: return -1;
+    }
+}
+
+/* Writes `width` x `height` pixels of `format`, `pitch` bytes a row from `offset`, as a PPM image at `path`: through
+   the PGRAPH tile map, or with `scanout` through the aperture's. 8-bit pixels go through the display palette. */
+static void
+nv_gfx3d_write_image(const nv_t *d, const char *path, int scanout, uint32_t offset, uint32_t pitch, int width,
+                     int height, int format)
+{
+    const unsigned bytes = format < 0 ? 1 : gfx3d_bytes_per_pixel(format);
+    FILE *file;
+    if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || !bytes || !(file = fopen(path, "wb")))
+        return;
+    fprintf(file, "P6\n%d %d\n255\n", width, height);
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            uint32_t pixel = 0;
+            for (unsigned i = 0; i < bytes; i++) {
+                const uint32_t address = (offset + (uint32_t) y * pitch + (uint32_t) x * bytes + i) & d->svga.vram_mask;
+                const uint32_t mapped = scanout ? nv_pfb_aperture_address(d, address) :
+                                                  nv10_pfb_map_address(&d->graph_map, address);
+                pixel |= (uint32_t) d->svga.vram[mapped] << (8 * i);
+            }
+            const uint32_t argb = format < 0 ? d->svga.map8[pixel & 0xff] : gfx3d_unpack_color(format, pixel, NULL);
+            const uint8_t rgb[3] = { argb >> 16, argb >> 8, argb };
+            fwrite(rgb, 1, sizeof(rgb), file);
+        }
+    fclose(file);
+}
+
+/* Writes the frame scanout shows as `prefix`-scanout.ppm, and the color target 3D drew to last as
+   `prefix`-target.ppm, once every draw is in VRAM. */
+void
+nv_gfx3d_write_frames(nv_t *d, const char *prefix)
+{
+    const svga_t *s = &d->svga;
+    char path[1100];
+    nv_gfx3d_finish(d);
+    if (s->crtc[0x28] & 3) {
+        const int format = s->bpp == 15 ? GFX3D_FMT_XRGB1555 : s->bpp == 16 ? GFX3D_FMT_RGB565 :
+                           s->bpp == 24 ? GFX3D_FMT_RGB888 : s->bpp == 32 ? GFX3D_FMT_XRGB8888 : -1;
+        snprintf(path, sizeof(path), "%s-scanout.ppm", prefix);
+        nv_gfx3d_write_image(d, path, 1, s->memaddr_latch << 2, s->rowoffset << 3, s->hdisp, s->dispend, format);
+    }
+    const nv_gfx3d_frame_t *target = &d->gfx3d.target;
+    if (target->format && nv_gfx3d_surface_format(target->format) >= 0) {
+        snprintf(path, sizeof(path), "%s-target.ppm", prefix);
+        nv_gfx3d_write_image(d, path, 0, target->offset, target->pitch, target->width, target->height,
+                             nv_gfx3d_surface_format(target->format));
+    }
 }

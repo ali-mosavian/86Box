@@ -11,6 +11,11 @@
  * initialized device with the same board and machine, without running the
  * guest, and compares every digest. It reports PASS or FAIL with the host
  * time it took, then exits the emulator.
+ *
+ * With NV_TRACE_FRAMES=<directory> a replay goes on past a digest that does
+ * not match: it writes the frames there, named by the digest's number, and
+ * reports how many differed. NV_TRACE_FRAMES_AT=<n>,<n>,... writes them at
+ * those digests too.
  */
 #ifndef VIDEO_NV_TRACE_H
 #define VIDEO_NV_TRACE_H
@@ -34,6 +39,8 @@ typedef struct {
     void (*event)(void *priv, unsigned id);
     /* Completes rendering that is still in flight. */
     void (*flush)(void *priv);
+    /* Writes the frames a digest shows as images whose paths start with `prefix`. */
+    void (*frame)(void *priv, const char *prefix);
     const uint8_t *vram;
     uint32_t vram_size;
 } nv_trace_device_t;

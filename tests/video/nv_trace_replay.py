@@ -11,15 +11,24 @@ The replay copies the [Machine] and [Video] sections of the recorded VM's
 configuration, attaches no disks, and feeds the recording to the device
 without running the guest. It passes when every VRAM and system-memory
 digest matches, and reports the host time the replay took.
+
+With --frames DIR the replay goes on past a digest that does not match and
+writes what it shows into DIR as PNG images, NNNNN-scanout.png and
+NNNNN-target.png for digest NNNNN: the frame scanout shows and the color
+surface 3D drew to last. --frames-at OTHER also writes them at the digests
+OTHER holds images of, as a replay on another emulator wrote them, so the
+two can be compared frame by frame.
 """
 import argparse
 import configparser
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 SECTIONS = ("Machine", "Video")
 
@@ -38,6 +47,29 @@ def replay_config(recorded: Path) -> str:
     return "\n".join(lines)
 
 
+def ppm_to_png(ppm: Path) -> None:
+    """Rewrites a binary PPM image as a PNG beside it."""
+    data = ppm.read_bytes()
+    fields = data.split(maxsplit=4)
+    width, height = int(fields[1]), int(fields[2])
+    pixels = fields[4][: width * height * 3]
+    rows = b"".join(b"\0" + pixels[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+    ppm.with_suffix(".png").write_bytes(png)
+    ppm.unlink()
+
+
+def frame_digests(directory: Path) -> str:
+    """The digests a --frames directory holds images of, as NV_TRACE_FRAMES_AT lists them."""
+    numbers = {int(path.name.split("-")[0]) for path in directory.glob("*.png") if path.name[:5].isdigit()}
+    return ",".join(str(number) for number in sorted(numbers))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--emulator", type=Path, required=True)
@@ -45,6 +77,8 @@ def main() -> int:
     parser.add_argument("--config", type=Path, required=True, help="86box.cfg of the recorded VM")
     parser.add_argument("--recording", type=Path, required=True, help="NV_TRACE_RECORD prefix")
     parser.add_argument("--timeout", type=float, default=3600.0)
+    parser.add_argument("--frames", type=Path, help="write the frames of digests that differ here, and go on")
+    parser.add_argument("--frames-at", type=Path, help="with --frames, also at the digests this directory has")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="nv-replay-") as directory:
@@ -53,6 +87,11 @@ def main() -> int:
         log_path = root / "replay.log"
         environment = dict(os.environ, NV_TRACE_REPLAY=str(args.recording.resolve()))
         environment.pop("NV_TRACE_RECORD", None)
+        if args.frames:
+            args.frames.mkdir(parents=True, exist_ok=True)
+            environment["NV_TRACE_FRAMES"] = str(args.frames.resolve())
+            if args.frames_at:
+                environment["NV_TRACE_FRAMES_AT"] = frame_digests(args.frames_at)
         command = [str(args.emulator.resolve()), "--vm", str(root), "--roms", str(args.roms.resolve()),
                    "--socket", str(root / "control.sock"), "--unthrottled"]
         with log_path.open("wb") as log:
@@ -63,6 +102,9 @@ def main() -> int:
                 raise SystemExit(f"FAIL: replay did not finish within {args.timeout:.0f} s")
         output = log_path.read_text(errors="replace")
 
+    if args.frames:
+        for ppm in sorted(args.frames.glob("*.ppm")):
+            ppm_to_png(ppm)
     verdicts = re.findall(r"^NV TRACE (?:PASS|FAIL).*$", output, re.M)
     for line in re.findall(r"^NV TRACE .*$", output, re.M):
         print(line)

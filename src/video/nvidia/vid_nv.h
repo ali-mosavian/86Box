@@ -387,6 +387,13 @@ typedef struct {
     hwcursor_t     described;
 } nv10_cursor_t;
 
+/* The color surface a 3D draw went to last, for a replay's frames. */
+typedef struct {
+    uint32_t offset, pitch;
+    int      width, height;
+    unsigned format; /* SURFACE_FORMAT color format; 0: nothing drawn */
+} nv_gfx3d_frame_t;
+
 /* The renderers behind vid_nv_gfx3d.c. */
 typedef struct {
     gfx3d_memory_t       vram;     /* VRAM as PGRAPH addresses it, through the tile map of a chip that tiles */
@@ -397,6 +404,7 @@ typedef struct {
     nv10_raster_batch_t *batch;    /* Celsius drawing batched for a worker thread */
     nv10_raster_gpu_t   *gpu;      /* the GPU lane: Celsius through the host GPU renderer, or C++ OpenGL */
     int                  defer;    /* the GPU lane keeps what it draws until a reader synchronizes */
+    nv_gfx3d_frame_t     target;   /* the last 3D color target */
 } nv_gfx3d_t;
 
 #define NV_PGRAPH_BLOCKS 17
@@ -843,6 +851,7 @@ int  nv_gfx3d_triangles(nv_t *d, const nv4_triangle_state_t *state, const nv4_tr
                         uint32_t indices);
 int  nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangle_target_t *target,
                       const nv10_celsius_vertex_t *vertices, unsigned count);
+void nv_gfx3d_write_frames(nv_t *d, const char *prefix);
 
 /* Whether anything may hold drawing over VRAM the CPU accesses: a host GPU renderer or the C++ OpenGL lane. */
 static inline int
