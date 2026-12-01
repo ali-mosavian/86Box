@@ -49,13 +49,24 @@ pclog(const char *fmt, ...)
     }
 STUB(int, nv_bind_dma, (nv_t * d, unsigned s, unsigned slot, unsigned e, uint32_t i), 1)
 STUB(uint8_t, nv_dma_bus_readb, (const nv_t *d, uint32_t a), 0)
-STUB(int, nv_dma_load, (nv_t * d, unsigned i, nv_dma_t *dma), 0)
-STUB(int, nv_dma_read, (nv_t * d, const nv_dma_t *dma, uint64_t o, uint8_t *dest, unsigned size), 0)
+STUB(int, nv_dma_load, (nv_t * d, unsigned i, nv_dma_t *dma), 1)
+STUB(int, nv_dma_read, (nv_t * d, const nv_dma_t *dma, uint64_t o, uint8_t *dest, unsigned size), 1)
 STUB(unsigned, nv_dma_span, (nv_t * d, const nv_dma_t *dma, uint64_t o, int w, uint32_t *a), 0)
 STUB(const uint8_t *, nv_dma_system_ptr, (const nv_t *d, uint32_t a, unsigned l), NULL)
 STUB(int, nv_gfx3d_deferred, (const nv_t *d), 0)
-STUB(uint8_t *, nv_gfx3d_texture_fetch, (nv_t * d, uint32_t size), NULL)
-STUB(const gfx3d_memory_t *, nv_gfx3d_texture_staged, (nv_t * d, unsigned u, uint32_t s, uint64_t *id), NULL)
+static uint8_t        fetched[65536];
+static gfx3d_memory_t staged = { fetched, sizeof(fetched) };
+STUB(uint8_t *, nv_gfx3d_texture_fetch, (nv_t * d, uint32_t size), fetched)
+
+const gfx3d_memory_t *
+nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
+{
+    (void) d;
+    (void) unit;
+    (void) size;
+    *id = 7;
+    return &staged;
+}
 STUB(unsigned, nv_pgraph_channel, (const nv_t *d), 0)
 STUB(uint32_t *, nv_pgraph_object, (nv_t * d, unsigned s), object)
 STUB(uint32_t, nv_pgraph_valid, (const nv_t *d), 0xc)
@@ -63,7 +74,22 @@ STUB(uint32_t, nv_ramin_readl, (nv_t * d, uint32_t o), 0)
 STUB(int, nv_surface_3d_format, (nv_t * d, uint32_t data), 1)
 STUB(int, nv_surface_bind, (nv_t * d, unsigned s, unsigned e, unsigned m, uint32_t i), 1)
 STUB(uint32_t, nv_surface_formats, (const nv_t *d), 5 << 8)
-STUB(int, nv_target_texture, (nv_t * d, unsigned s, unsigned u, unsigned b, uint32_t o, nv4_triangle_target_t *t), 0)
+/* Bound textures are at 4 KB in VRAM, or in DMA object texture_dma when it is set. */
+static unsigned texture_dma;
+
+int
+nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding, uint32_t offset,
+                  nv4_triangle_target_t *target)
+{
+    (void) d;
+    (void) subchannel;
+    (void) binding;
+    (void) offset;
+    target->texture_offset[unit] = 4096;
+    target->texture_bytes[unit] = 65536;
+    target->texture_dma[unit] = texture_dma;
+    return 1;
+}
 
 void
 nv_gfx3d_finish(const nv_t *d)
@@ -331,10 +357,36 @@ test_refused_starts(void)
     free(d);
 }
 
+/* A texture in VRAM after one a DMA object held samples VRAM, not the texels fetched for the other. */
+static void
+test_texture_memory(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv10_celsius_class;
+    static const nv_chip_t chip = { .celsius_blend_mask = 0xffffffff };
+    d->chip = &chip;
+    cls->method(d, cls, 0, 0, 0x3e8, 1);
+    cls->method(d, cls, 0, 0, 0x220, (6u << 7) | (1u << 12) | (1u << 16) | (1u << 20)); /* 2x2 A8R8G8B8 */
+    cls->method(d, cls, 0, 0, 0x228, 0x40000000);                                     /* enabled */
+    cls->method(d, cls, 0, 0, 0xdfc, 1);                                              /* points */
+    texture_dma = 5;
+    cls->method(d, cls, 0, 0, 0xc18, float_word(4.0f));
+    cls->method(d, cls, 0, 0, 0xc1c, float_word(4.0f));
+    cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    CHECK(drawn.textures == 1 && drawn.texture[0].memory == &staged && drawn.texture[0].memory_id == 7 &&
+          drawn.texture[0].level_offset[0] == 0, "a DMA texture samples the texels fetched");
+    texture_dma = 0;
+    cls->method(d, cls, 0, 0, 0xc24, float_word(1.0f));
+    CHECK(!drawn.texture[0].memory && !drawn.texture[0].memory_id && drawn.texture[0].level_offset[0] == 4096,
+          "a VRAM texture samples VRAM at its offset");
+    free(d);
+}
+
 int
 main(void)
 {
     test_refused_starts();
+    test_texture_memory();
     test_translate();
     test_rectangular();
     test_levels();

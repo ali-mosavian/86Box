@@ -250,6 +250,8 @@ nv10_celsius_state(nv_t *d, nv10_celsius_t *celsius, const nv4_triangle_target_t
         const uint32_t base = dma ? 0 : target->texture_offset[unit];
         for (unsigned level = 0; level < texture->levels; level++)
             texture->level_offset[level] = base + draw->texture_offset[unit][level];
+        texture->memory = NULL;
+        texture->memory_id = 0;
         if (dma) {
             /* fetched through the DMA engine for each draw */
             const uint32_t bytes = draw->texture_bytes[unit];
