@@ -42,7 +42,7 @@ nv4_graph_copy_solid_rows(nv_t *d, uint32_t start, unsigned pitch, unsigned row_
 }
 
 int
-nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom)
+nv_shape_solid_rectangle(nv_t *d, const nv_class_t *cls, unsigned subchannel, int left, int top, int right, int bottom)
 {
     nv_graph_t *graph = &d->graph;
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
@@ -50,14 +50,12 @@ nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int ri
     const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination_format = graph->surface_format & 0xf;
     const unsigned pitch = graph->surface_pitch[0];
-    const unsigned class_id = context_a & 0xff;
     const int formats = d->chip->graph_2d_formats;
-    const int raw_y8 = destination_format == 1 && source_format == 0xe && class_id == 0x4a && formats;
-    const int raw_y16 = destination_format == 6 && (class_id == 0x5e || (class_id == 0x4a && formats));
-    const int raw_y32 = destination_format == 0xd && (class_id == 0x5e || (class_id == 0x4a && formats));
+    const int raw_y8 = destination_format == 1 && source_format == 0xe && (cls->solid & NV_SOLID_Y8);
+    const int raw_y16 = destination_format == 6 && (cls->solid & NV_SOLID_Y16);
+    const int raw_y32 = destination_format == 0xd && (cls->solid & NV_SOLID_Y32);
     const int xrgb_fill = (destination_format == 7 || (destination_format == 0xc && formats)) && source_format == 0xe;
-    const int xrgb_to_565 = destination_format == 5 && source_format == 0xe &&
-                            (class_id == 0x4a || (class_id == 0x5c && formats));
+    const int xrgb_to_565 = destination_format == 5 && source_format == 0xe && (cls->solid & NV_SOLID_RGB565);
     const uint32_t source = xrgb_to_565 ? nv_pixel_rgb888_to_rgb565(graph->solid_color) : graph->solid_color;
     if (!(context_a & nv_surface_2d_bound_mask(d)) ||
         (source_format != 0xc && !raw_y8 && !xrgb_fill && !xrgb_to_565 && !(raw_y32 && source_format == 0xe)) ||
@@ -77,7 +75,7 @@ nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int ri
     if (top < 0)
         top = 0;
     const unsigned bytes_per_pixel = raw_y8 ? 1 : raw_y32 || xrgb_fill ? 4 : 2;
-    if (!(raw_y32 && class_id == 0x5e) && right > (int) (pitch / bytes_per_pixel))
+    if (!(raw_y32 && (cls->solid & NV_SOLID_Y32_PITCH)) && right > (int) (pitch / bytes_per_pixel))
         right = pitch / bytes_per_pixel;
     if (left >= right || top >= bottom)
         return 1;
@@ -149,7 +147,7 @@ nv4_graph_solid_clip(nv_t *d, unsigned subchannel, int bounds[4])
 }
 
 static int
-nv10_graph_draw_line(nv_t *d, unsigned subchannel, int32_t x, int32_t y, int32_t end_x, int32_t end_y)
+nv10_graph_draw_line(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_t x, int32_t y, int32_t end_x, int32_t end_y)
 {
     const uint64_t dx = llabs((int64_t) end_x - x);
     const uint64_t dy = llabs((int64_t) end_y - y);
@@ -167,7 +165,7 @@ nv10_graph_draw_line(nv_t *d, unsigned subchannel, int32_t x, int32_t y, int32_t
         const int top = MAX(clip[1], MIN(y, last_y));
         const int right = MIN(clip[2], MAX(x, last_x) + 1);
         const int bottom = MIN(clip[3], MAX(y, last_y) + 1);
-        return nv_shape_solid_rectangle(d, subchannel, left, top, right, bottom);
+        return nv_shape_solid_rectangle(d, cls, subchannel, left, top, right, bottom);
     }
 
     const unsigned axis = dy > dx;
@@ -187,7 +185,7 @@ nv10_graph_draw_line(nv_t *d, unsigned subchannel, int32_t x, int32_t y, int32_t
         const int current_major = major + step_major * i;
         const int px = axis ? current_minor : current_major;
         const int py = axis ? current_major : current_minor;
-        if (!nv_shape_solid_rectangle(d, subchannel, px, py, px + 1, py + 1))
+        if (!nv_shape_solid_rectangle(d, cls, subchannel, px, py, px + 1, py + 1))
             return 0;
     }
     return 1;
@@ -204,7 +202,7 @@ nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigne
     if (method >= 0x480 && method < 0x500) {
         const unsigned coordinate = (method >> 2) & 3;
         if (coordinate == 3)
-            return nv10_graph_draw_line(d, subchannel, graph->line32[0], graph->line32[1], graph->line32[2], (int32_t) data);
+            return nv10_graph_draw_line(d, cls, subchannel, graph->line32[0], graph->line32[1], graph->line32[2], (int32_t) data);
         graph->line32[coordinate] = data;
         return 1;
     }
@@ -214,12 +212,13 @@ nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigne
         graph->rectangle_position = data;
         return 1;
     }
-    return nv10_graph_draw_line(d, subchannel, (int16_t) graph->rectangle_position,
+    return nv10_graph_draw_line(d, cls, subchannel, (int16_t) graph->rectangle_position,
                                (int16_t) (graph->rectangle_position >> 16), (int16_t) data, (int16_t) (data >> 16));
 }
 
 typedef struct {
     nv_t *device;
+    const nv_class_t *cls;
     unsigned subchannel;
 } nv4_solid_triangle_t;
 
@@ -227,7 +226,7 @@ static int
 nv4_graph_triangle_span(void *data, int row, int left, int right)
 {
     const nv4_solid_triangle_t *triangle = data;
-    return nv_shape_solid_rectangle(triangle->device, triangle->subchannel, left, row, right, row + 1);
+    return nv_shape_solid_rectangle(triangle->device, triangle->cls, triangle->subchannel, left, row, right, row + 1);
 }
 
 static int
@@ -254,7 +253,7 @@ nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsig
 
     int clip[] = { 0, 0, 0x8000, 0x8000 };
     nv4_graph_solid_clip(d, subchannel, clip);
-    nv4_solid_triangle_t triangle = { d, subchannel };
+    nv4_solid_triangle_t triangle = { d, cls, subchannel };
     return nv_gfx3d_triangle_spans(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
 }
 
@@ -276,7 +275,7 @@ nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
     const int top = (int16_t) (graph->rectangle_position >> 16);
     int bounds[] = { left, top, left + (int) (data & 0xffff), top + (int) (data >> 16) };
     nv4_graph_solid_clip(d, subchannel, bounds);
-    return nv_shape_solid_rectangle(d, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
+    return nv_shape_solid_rectangle(d, cls, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
 }
 
 const nv_class_t nv4_line_class = {
@@ -290,6 +289,7 @@ const nv_class_t nv10_line_class = {
     .id                = 0x5c,
     .format            = NV_FORMAT_SOLID,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_SURFACE2D_SOFT,
+    .solid             = NV_SOLID_RGB565,
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_solid,
@@ -322,6 +322,7 @@ const nv_class_t nv4_rect_class = {
     .id       = 0x5e,
     .format   = NV_FORMAT_SOLID,
     .rules    = NV_CLASS_NOTIFY_DMA,
+    .solid    = NV_SOLID_Y16 | NV_SOLID_Y32 | NV_SOLID_Y32_PITCH,
     .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
     .method   = nv_shape_rectangle_method
@@ -331,6 +332,7 @@ const nv_class_t nv10_rect_class = {
     .id                = 0x5e,
     .format            = NV_FORMAT_SOLID,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_SURFACE2D_SOFT,
+    .solid             = NV_SOLID_Y16 | NV_SOLID_Y32 | NV_SOLID_Y32_PITCH,
     .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },

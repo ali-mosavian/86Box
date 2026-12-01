@@ -113,7 +113,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
 
     if (indexed)
         return nv4_graph_upload_indexed(d, subchannel, context_a, format, data, rop);
-    const int paired = cls->id == 0x8a;
+    const int paired = cls->rules & NV_CLASS_PAIRED;
     if (paired && !(method & 4)) {
         graph->image_low = data;
         return 1;
@@ -227,7 +227,7 @@ const nv_class_t nv4_iifc64_class = {
 const nv_class_t nv10_iifc64_class = {
     .id                = 0x64,
     .format            = NV_FORMAT_INDEXED,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
     .surface2d_method  = 0x1a0,
     .context           = { 0x188, 0x19c },
     .context_slots     = nv10_context_slots_ifc,
@@ -275,7 +275,7 @@ const nv_class_t nv10_ifc65_class = {
 const nv_class_t nv10_ifc8a_class = {
     .id                = 0x8a,
     .format            = NV_FORMAT_UPLOAD,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE | NV_CLASS_PAIRED,
     .surface2d_method  = 0x19c,
     .context           = { 0x184, 0x198 },
     .context_slots     = nv10_context_slots_ifc,

@@ -18,7 +18,7 @@ nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t i
         if (class_id != 0x30 &&
             ((flags & 0x0ff00000) || (nv_ramin_readl(d, object + 4) & 0xff) != 0xff))
             return 0;
-        return nv_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
+        return nv_bind_dma(d, subchannel, method == 0x184 ? NV_BIND_DMA_A : NV_BIND_DMA_B, 2, instance);
     }
     if (class_id != 0x53 && class_id != 0x30)
         return 0;
@@ -27,7 +27,7 @@ nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t i
 }
 
 static int
-nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id, uint32_t indices)
+nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int multitexture, uint32_t indices)
 {
     const nv_graph_t *graph = &d->graph;
     const nv4_triangle_state_t *state = &graph->triangles[channel];
@@ -46,7 +46,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
     if (ready <= 0)
         return ready == 0;
 
-    target.multitexture = class_id == 0x55;
+    target.multitexture = multitexture;
     for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
         const nv4_texture_state_t *texture = &state->texture[unit];
         if (!(texture->format & 3))
@@ -62,45 +62,13 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
     return 1;
 }
 
+/* Class 54h: one texture, eight-word vertices. */
 static int
-nv_d3d_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+nv_d3d5_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_triangle_state_t *state = &d->graph.triangles[channel];
-    const unsigned class_id = cls->id;
     if (method == 0x184 || method == 0x188 || method == 0x18c)
         return nv_d3d_texture_context(d, subchannel, method, data) ? 1 : -1;
-    if (class_id == 0x55) {
-        switch (method) {
-            case 0x308:
-            case 0x30c:
-                if (data & 0xff)
-                    return 0;
-                state->texture[(method - 0x308) >> 2].offset = data;
-                return 1;
-            case 0x310:
-            case 0x314: state->texture[(method - 0x310) >> 2].format = data; return 1;
-            case 0x318:
-            case 0x31c: state->texture[(method - 0x318) >> 2].filter = data; return 1;
-            case 0x320: state->combine_alpha[0] = data; return 1;
-            case 0x324: state->combine_color[0] = data; return 1;
-            case 0x32c: state->combine_alpha[1] = data; return 1;
-            case 0x330: state->combine_color[1] = data; return 1;
-            case 0x334: state->combine_constant = data; return 1;
-            case 0x338: state->blend = data; return 1;
-            case 0x33c: state->control = data; return 1;
-            case 0x340: state->stencil_func = data; return 1;
-            case 0x344: state->stencil_operation = data; return 1;
-            case 0x348: state->fog = data; return 1;
-            default: break;
-        }
-        if (method >= 0x400 && method < 0x540) {
-            const unsigned word = (method - 0x400) >> 2;
-            state->vertex[word / 10][word % 10] = data;
-            return 1;
-        }
-        return method >= 0x540 && method < 0x600 &&
-               nv4_graph_draw_triangles(d, channel, subchannel, class_id, data);
-    }
     switch (method) {
         case 0x300: state->key = data; return 1;
         case 0x304:
@@ -120,18 +88,56 @@ nv_d3d_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         return 1;
     }
     if (method >= 0x600 && method < 0x700)
-        return nv4_graph_draw_triangles(d, channel, subchannel, class_id, data);
+        return nv4_graph_draw_triangles(d, channel, subchannel, 0, data);
     return 0;
+}
+
+/* Class 55h: two textures and their combiners, ten-word vertices. */
+static int
+nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    if (method == 0x184 || method == 0x188 || method == 0x18c)
+        return nv_d3d_texture_context(d, subchannel, method, data) ? 1 : -1;
+    switch (method) {
+        case 0x308:
+        case 0x30c:
+            if (data & 0xff)
+                return 0;
+            state->texture[(method - 0x308) >> 2].offset = data;
+            return 1;
+        case 0x310:
+        case 0x314: state->texture[(method - 0x310) >> 2].format = data; return 1;
+        case 0x318:
+        case 0x31c: state->texture[(method - 0x318) >> 2].filter = data; return 1;
+        case 0x320: state->combine_alpha[0] = data; return 1;
+        case 0x324: state->combine_color[0] = data; return 1;
+        case 0x32c: state->combine_alpha[1] = data; return 1;
+        case 0x330: state->combine_color[1] = data; return 1;
+        case 0x334: state->combine_constant = data; return 1;
+        case 0x338: state->blend = data; return 1;
+        case 0x33c: state->control = data; return 1;
+        case 0x340: state->stencil_func = data; return 1;
+        case 0x344: state->stencil_operation = data; return 1;
+        case 0x348: state->fog = data; return 1;
+        default: break;
+    }
+    if (method >= 0x400 && method < 0x540) {
+        const unsigned word = (method - 0x400) >> 2;
+        state->vertex[word / 10][word % 10] = data;
+        return 1;
+    }
+    return method >= 0x540 && method < 0x600 && nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
 }
 
 const nv_class_t nv_d3d5_class = {
     .id     = 0x54,
     .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d_method
+    .method = nv_d3d5_method
 };
 
 const nv_class_t nv_d3d6_class = {
     .id     = 0x55,
     .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d_method
+    .method = nv_d3d6_method
 };

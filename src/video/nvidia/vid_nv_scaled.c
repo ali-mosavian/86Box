@@ -38,7 +38,7 @@ nv4_scaled_lerp(uint32_t first, uint32_t second, unsigned fraction)
 }
 
 static int
-nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
+nv4_scaled_upload(nv_t *d, const nv_class_t *cls, unsigned subchannel, uint32_t point)
 {
     nv_graph_t *graph = &d->graph;
     const nv_scaled_image_t *image = &graph->scaled_image;
@@ -46,7 +46,7 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
     const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned pitch = image->input_format & 0xffff;
     const unsigned source_format = (context_b >> 8) & 0x3f;
-    const int native = (context_a & 0xff) == 0x89;
+    const int native = cls->rules & NV_CLASS_NATIVE_IFC;
     const int swizzled = context_a & 0x4000;
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned dest_format = (graph->surface_format >> (swizzled ? 20 : 0)) & 0xf;
@@ -190,7 +190,7 @@ nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
         case 0x400: image->input_size = data; return 1;
         case 0x404: image->input_format = data; return 1;
         case 0x408: image->input_offset = data; return 1;
-        case 0x40c: return nv4_scaled_upload(d, subchannel, data);
+        case 0x40c: return nv4_scaled_upload(d, cls, subchannel, data);
         default: return 0;
     }
 }
@@ -212,7 +212,8 @@ const nv_class_t nv4_sifm89_class = {
 const nv_class_t nv10_sifm89_class = {
     .id                = 0x89,
     .format            = NV_FORMAT_SCALED,
-    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED | NV_CLASS_WAIT_IDLE,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED | NV_CLASS_WAIT_IDLE |
+                         NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_image,

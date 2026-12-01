@@ -157,15 +157,15 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         if (!nv15_graph_flip_method(graph, cls->flip_base, method, data))
             return 0;
     } else if (method == 0x180 && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
-        if (!nv_bind_dma(d, subchannel, 0, 3, data))
+        if (!nv_bind_dma(d, subchannel, NV_BIND_NOTIFIER, 3, data))
             return 0;
     } else if (method == 0x184 && (cls->rules & NV_CLASS_DMA_A)) {
-        if (!nv_bind_dma(d, subchannel, 1, 2, data))
+        if (!nv_bind_dma(d, subchannel, NV_BIND_DMA_A, 2, data))
             return 0;
     } else if ((cls->rules & NV_CLASS_WAIT_IDLE) && method == 0x108 && !data) {
         if (timer_is_enabled(&d->graph_event))
             return 0;
-    } else if (method == cls->surface2d_method && nv10_bind_surface_2d(d, subchannel, class_id, data)) {
+    } else if (method == cls->surface2d_method && nv10_bind_surface_2d(d, subchannel, cls->rules & NV_CLASS_SWIZZLED, data)) {
         // NV10 patches the 2D surface the object draws to.
     } else if (method == cls->surface2d_method && !(cls->rules & NV_CLASS_SURFACE2D_SOFT)) {
         return 0;

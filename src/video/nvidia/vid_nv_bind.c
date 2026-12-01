@@ -33,7 +33,7 @@ nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint
     nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
 }
 
-/* Binds DMA object `instance` to `slot`: 0 is the notifier, 1 and 2 are DMA A and B. */
+/* Binds DMA object `instance` to `slot`, an NV_BIND_* value. */
 int
 nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
 {
@@ -43,22 +43,22 @@ nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint
     if (dma_class == 0x30)
         instance = 0;
 
-    const unsigned field = slot == 0 ? 1 : 2;
-    if (slot == 1) {
-        const int m2mf_input = (nv_pgraph_object(d, subchannel)[0] & 0xff) == 0x39;
-        nv_bind_update(d, subchannel, field, m2mf_input ? UINT32_MAX : 0xffff, instance);
-    } else {
-        nv_bind_update(d, subchannel, field, 0xffff0000u, instance << 16);
+    switch (slot) {
+        case NV_BIND_NOTIFIER: nv_bind_update(d, subchannel, 1, 0xffff0000u, instance << 16); break;
+        case NV_BIND_DMA_A: nv_bind_update(d, subchannel, 2, 0xffff, instance); break;
+        case NV_BIND_DMA_B: nv_bind_update(d, subchannel, 2, 0xffff0000u, instance << 16); break;
+        default: nv_bind_update(d, subchannel, 2, UINT32_MAX, instance); break;
     }
     return 1;
 }
 
-/* NV10 patches the 2D surface an object draws to, or a swizzled one for texture uploads. */
+/* NV10 patches the 2D surface an object draws to, or, when `swizzled` allows
+   it, a swizzled one for texture uploads. */
 int
-nv10_bind_surface_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance)
+nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instance)
 {
     const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int swizzled = (class_id == 0x64 || class_id == 0x7b || class_id == 0x89) && surface_class == 0x52;
+    swizzled = swizzled && surface_class == 0x52;
     if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
         return 0;
 

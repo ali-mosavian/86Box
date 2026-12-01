@@ -115,7 +115,8 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 {
     nv_m2mf_t *copy = &d->graph.m2mf;
     switch (method) {
-        case 0x188: return nv_bind_dma(d, subchannel, 2, 3, data) ? 1 : -1;
+        case 0x184: return nv_bind_dma(d, subchannel, NV_BIND_DMA_A_WORD, 2, data) ? 1 : -1;
+        case 0x188: return nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data) ? 1 : -1;
         case 0x30c: copy->offset[0] = data; return 1;
         case 0x310: copy->offset[1] = data; return 1;
         case 0x314: copy->pitch[0] = data & 0x7fff; return 1;
@@ -130,6 +131,6 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
 
 const nv_class_t nv_m2mf_class = {
     .id     = 0x39,
-    .rules  = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .rules  = NV_CLASS_NOTIFY_DMA,
     .method = nv_m2mf_method
 };

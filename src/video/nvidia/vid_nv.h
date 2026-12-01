@@ -48,6 +48,15 @@ enum {
 #define NV_CLASS_NATIVE_IFC     (1u << 8)  /* NV10 image formats and operations */
 #define NV_CLASS_IFC_XRGB       (1u << 9)  /* X8R8G8B8 into 32-bit and Y32 surfaces (NV10 class 61h) */
 #define NV_CLASS_SCALED         (1u << 10) /* scaled image, whose state a blocked method reports */
+#define NV_CLASS_SWIZZLED       (1u << 11) /* its 2D surface method also binds a swizzled surface */
+#define NV_CLASS_PAIRED         (1u << 12) /* image data arrives 64 bits at a time, in pairs of methods */
+
+/* What the solid fills of a class draw into, besides R5G6B5 from R5G6B5. */
+#define NV_SOLID_Y8         (1u << 0) /* Y8 surfaces, from X8R8G8B8 */
+#define NV_SOLID_Y16        (1u << 1) /* Y16 surfaces */
+#define NV_SOLID_Y32        (1u << 2) /* Y32 surfaces */
+#define NV_SOLID_Y32_PITCH  (1u << 3) /* Y32 fills run past the surface pitch */
+#define NV_SOLID_RGB565     (1u << 4) /* R5G6B5 surfaces, from X8R8G8B8 */
 
 /* How PGRAPH takes one class on one chip. Each chip lists the classes it
    accepts; any other class only takes NOP, NOTIFY and method 0. */
@@ -56,6 +65,7 @@ typedef struct nv_class_t {
     uint8_t            format;            /* NV_FORMAT_* */
     uint8_t            flip_base;         /* SURFACE_TYPE bit of its flip state, with methods 120h-130h */
     uint16_t           rules;             /* NV_CLASS_* */
+    uint8_t            solid;             /* NV_SOLID_* */
     uint16_t           gpu_safe[2];       /* methods the GPU lane runs without a VRAM sync */
     uint16_t           surface2d_method;  /* NV10 rebinds the 2D surface with it */
     uint16_t           context[2];        /* NV10 methods that bind 2D context objects */
@@ -335,6 +345,14 @@ extern const uint8_t nv10_context_slots_ifc[6];   /* chroma, clip, pattern, ROP,
 extern const uint8_t nv10_context_slots_image[5]; /* chroma, pattern, ROP, beta, beta4 */
 extern const uint8_t nv10_context_slots_solid[5]; /* clip, pattern, ROP, beta, beta4 */
 
+/* The DMA objects nv_bind_dma binds. */
+enum {
+    NV_BIND_NOTIFIER,  /* high half of context word 1 */
+    NV_BIND_DMA_A,     /* low half of context word 2 */
+    NV_BIND_DMA_B,     /* high half of context word 2 */
+    NV_BIND_DMA_A_WORD /* all of context word 2, as M2MF binds its input (current behaviour) */
+};
+
 typedef struct {
     uint32_t color_end, depth_end;
 } nv_triangle_bounds_t;
@@ -510,7 +528,7 @@ extern const nv_register_block_t nv_ramin_registers;
 void nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data);
 void nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint32_t value);
 int  nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
-int  nv10_bind_surface_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
+int  nv10_bind_surface_2d(nv_t *d, unsigned subchannel, int swizzled, uint32_t instance);
 int  nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
 int  nv10_bind_operation(nv_t *d, unsigned subchannel, int operation, uint32_t data);
 
@@ -571,7 +589,8 @@ void     nv_pixel_write_image(nv_t *d, uint32_t context_a, int x, int y, uint32_
 int      nv_pixel_color_key(const nv_graph_t *graph, uint16_t *key);
 
 /* vid_nv_shape.c */
-int                     nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom);
+int                     nv_shape_solid_rectangle(nv_t *d, const nv_class_t *cls, unsigned subchannel,
+                                                 int left, int top, int right, int bottom);
 extern const nv_class_t nv4_line_class;
 extern const nv_class_t nv10_line_class;
 extern const nv_class_t nv4_triangle_class;

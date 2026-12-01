@@ -118,8 +118,7 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         if (method & 4) {
             const int x = (int16_t) (graph->rectangle_position >> 16);
             const int y = (int16_t) graph->rectangle_position;
-            return nv_shape_solid_rectangle(d, subchannel, x, y,
-                                              x + (int) (data >> 16), y + (int) (data & 0xffff));
+            return nv_shape_solid_rectangle(d, cls, subchannel, x, y, x + (int) (data >> 16), y + (int) (data & 0xffff));
         }
         graph->rectangle_position = data;
         return 1;
@@ -137,10 +136,10 @@ nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchan
         const int clip_top = (int16_t) graph->object_clip_min[1];
         const int clip_right = (int32_t) (graph->object_clip_max[0] << 14) >> 14;
         const int clip_bottom = (int32_t) (graph->object_clip_max[1] << 14) >> 14;
-        return nv_shape_solid_rectangle(d, subchannel, x0 > clip_left ? x0 : clip_left,
-                                          y0 > clip_top ? y0 : clip_top,
-                                          x1 < clip_right ? x1 : clip_right,
-                                          y1 < clip_bottom ? y1 : clip_bottom);
+        return nv_shape_solid_rectangle(d, cls, subchannel, x0 > clip_left ? x0 : clip_left,
+                                        y0 > clip_top ? y0 : clip_top,
+                                        x1 < clip_right ? x1 : clip_right,
+                                        y1 < clip_bottom ? y1 : clip_bottom);
     }
     return 0;
 }
@@ -149,6 +148,7 @@ const nv_class_t nv4_gdi_class = {
     .id       = 0x4a,
     .format   = NV_FORMAT_GDI,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .solid    = NV_SOLID_RGB565,
     .gpu_safe = { 0, 0x7e8 },
     .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc } },
     .method   = nv_gdi_method
@@ -158,6 +158,7 @@ const nv_class_t nv10_gdi_class = {
     .id               = 0x4a,
     .format           = NV_FORMAT_GDI,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .solid            = NV_SOLID_Y8 | NV_SOLID_Y16 | NV_SOLID_Y32 | NV_SOLID_RGB565,
     .gpu_safe         = { 0, 0x7e8 },
     .surface2d_method = 0x198,
     .software         = { { 0x188, 0x198 }, { 0x2fc, 0x2fc } },
