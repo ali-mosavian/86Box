@@ -806,7 +806,11 @@ typedef struct gfx3d_blit_outcome_t {
    through alpha_table, the sample of a source but a surface or a gradient S's top 8 bits, alpha FFh. A channel
    weighed by 2^n alone is that channel, S's top 8 bits with their top two again below them or D as it is; another
    ((S * fs) op (D * fd)) * 4 >> n, of S and D unweighed by min and max, held to 0-3FFh; the rgb combine and wrap
-   unused. */
+   unused. With at_destination it weighs at the bits the destination format stores each channel in instead (8 for
+   8 or more): S narrowed into them first through the blit's dither, the source alpha into the red channel's through
+   alpha_dither (NULL: their top bits), D as stored, each factor the top n bits of those; a channel weighed by 2^n
+   alone is that channel, another ((S * fs) op (D * fd)) >> n held to the channel's bits, the result as the
+   destination stores it, at RGB10 widened. */
 typedef struct gfx3d_blit_blend_t {
     int              enable;
     gfx3d_blend_t    src;
@@ -824,9 +828,24 @@ typedef struct gfx3d_blit_blend_t {
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
     int32_t         alpha_slope_y;
-    unsigned int    factor_bits; /* 1 to 8; 0: the factors as the 3D blend unit weighs them */
-    const uint8_t  *alpha_table; /* factor_bits: 256 entries, the alpha each source alpha weighs as; NULL: itself */
+    unsigned int          factor_bits; /* 1 to 8; 0: the factors as the 3D blend unit weighs them */
+    const uint8_t        *alpha_table; /* factor_bits: 256 entries, the alpha each source alpha weighs as; NULL: itself */
+    int                   at_destination;
+    const gfx3d_dither_t *alpha_dither;
 } gfx3d_blit_blend_t;
+
+/* A depth test of a blit's pixels, before their keys: the 16-bit word of the pixel's place in buffer, in the
+   destination's memory, passes where func(value, word) holds. By [passed * 2 + lit], lit whether the source alpha
+   the blend weighs by, at its factor bits where it has them, is not 0 (with no blend 1), the word takes value where
+   writes says, and the pixel goes on to its keys where stores says, else stores nothing. */
+typedef struct gfx3d_blit_depth_t {
+    int             enable;
+    gfx3d_buffer_t  buffer;
+    gfx3d_compare_t func;
+    uint16_t        value;
+    uint8_t         writes[4];
+    uint8_t         stores[4];
+} gfx3d_blit_depth_t;
 
 typedef enum gfx3d_blit_order_t {
     GFX3D_BLIT_AS_COPIED, /* each rectangle reads its source as memory held it before the rectangle */
@@ -840,10 +859,10 @@ typedef struct gfx3d_blit_rect_t {
 
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
-   through takes P and S, either of which may store nothing, then the outcome of whether the source key matches K
-   and the destination key D, a raster operation's S blended first under blend, whose result, unless the result key
-   matches it, it stores with the bits of result_clear cleared and those of result_set set, through the write mask, D
-   keeping the bits outside it. */
+   through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
+   source key matches K and the destination key D, a raster operation's S blended first under blend, whose result,
+   unless the result key matches it, it stores with the bits of result_clear cleared and those of result_set set,
+   through the write mask, D keeping the bits outside it. */
 typedef struct gfx3d_blit_t {
     gfx3d_surface_t          dst;
     uint32_t                 write_mask; /* destination format */
@@ -865,6 +884,7 @@ typedef struct gfx3d_blit_t {
     uint32_t                 result_clear; /* destination format, whatever D holds */
     uint32_t                 result_set;
     gfx3d_blit_blend_t       blend;
+    gfx3d_blit_depth_t       depth;
     gfx3d_blit_order_t       order;
     int                      x_reverse; /* the walk order, which reads see under WALKED */
     int                      y_reverse;

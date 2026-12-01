@@ -878,6 +878,101 @@ factor_at(gfx3d_blend_t f, uint32_t s, uint32_t d, unsigned int sh, unsigned int
     return inverse ? (one - x) : x;
 }
 
+/* The source alpha a blend weighs by: at its factor bits where it has them, narrowed into the destination's red bits
+   through its alpha dither first where it weighs at the destination's bits, there as the top bits of 8 at (x, y). */
+static uint32_t
+weighed_alpha(const blit_t *b, const sample_t *sample, int x, int y, uint32_t *narrow)
+{
+    const gfx3d_blit_blend_t *bl = &b->op->blend;
+    uint32_t                  a  = sample->argb >> 24;
+    unsigned int              bits[3];
+
+    if (b->bits && bl->at_destination && gfx3d_dither_bits(b->op->dst.format, &bits[0], &bits[1], &bits[2]))
+        a = bl->alpha_dither ? dithered(bl->alpha_dither, 0, a, bits[0], x, y) : ((a >> (8 - bits[0])) << (8 - bits[0]));
+    if (narrow)
+        *narrow = a;
+    return b->bits ? (a >> (8 - bl->factor_bits)) : a;
+}
+
+/* Whether a pixel's source alpha, as the blend weighs by it, is not 0; with no blend, 1. */
+static int
+lit(const blit_t *b, const sample_t *sample, int x, int y)
+{
+    return !b->blends || (weighed_alpha(b, sample, x, y, NULL) != 0);
+}
+
+/* A channel c of 8 bits at n of them, through the dither at (x, y) where set and n is under 8, as the top n bits of
+   8. */
+static uint32_t
+narrow_channel(const gfx3d_dither_t *dither, unsigned int channel, uint32_t c, unsigned int n, int x, int y)
+{
+    return (dither && (n < 8)) ? dithered(dither, channel, c, n, x, y) : ((c >> (8 - n)) << (8 - n));
+}
+
+/* S at RGB10 narrowed into the destination format through the dither and blended there with D, as stored, at the
+   blend's factor bits: the result as the destination format stores it. */
+static uint32_t
+blended_at_destination(const blit_t *b, const sample_t *sample, uint32_t d, int x, int y)
+{
+    const gfx3d_blit_blend_t *bl     = &b->op->blend;
+    const gfx3d_format_t      format = b->op->dst.format;
+    const unsigned int        n      = bl->factor_bits;
+    const uint32_t            one    = 1u << n;
+    const uint32_t            du     = gfx3d_unpack_color(format, d, NULL);
+    unsigned int              bits[3];
+    uint32_t                  src;
+    uint32_t                  dst = du & 0xff000000;
+    uint32_t                  out = 0;
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        bits[0] = bits[1] = bits[2] = 8;
+    weighed_alpha(b, sample, x, y, &src);
+    src <<= 24;
+    for (unsigned int c = 0; c < 3; c++) { /* S and D at the channel's bits, as the top bits of 8 */
+        const unsigned int sh = 16 - 8 * c;
+
+        src |= narrow_channel(b->op->dither, 1 + c, (top8_of(sample->s) >> sh) & 0xff, bits[c], x, y) << sh;
+        dst |= ((((du >> sh) & 0xff) >> (8 - bits[c])) << (8 - bits[c])) << sh;
+    }
+    for (unsigned int c = 0; c < 3; c++) {
+        const unsigned int sh  = 16 - 8 * c;
+        const int32_t      top = (int32_t) (1u << bits[c]) - 1;
+        const int32_t      sv  = (int32_t) (((src >> sh) & 0xff) >> (8 - bits[c]));
+        const int32_t      dv  = (int32_t) (((dst >> sh) & 0xff) >> (8 - bits[c]));
+        const int32_t      fs  = (int32_t) factor_at(bl->src, src, dst, sh, n);
+        const int32_t      fd  = (int32_t) factor_at(bl->dst, src, dst, sh, n);
+        int32_t            v;
+
+        if ((fs == (int32_t) one) && !fd)
+            v = sv;
+        else if (!fs && (fd == (int32_t) one))
+            v = dv;
+        else {
+            switch (bl->op) {
+                case GFX3D_BLEND_OP_SUBTRACT:
+                    v = sv * fs - dv * fd;
+                    break;
+                case GFX3D_BLEND_OP_REVERSE_SUBTRACT:
+                    v = dv * fd - sv * fs;
+                    break;
+                case GFX3D_BLEND_OP_MIN:
+                    v = ((sv < dv) ? sv : dv) << n;
+                    break;
+                case GFX3D_BLEND_OP_MAX:
+                    v = ((sv > dv) ? sv : dv) << n;
+                    break;
+                default:
+                    v = sv * fs + dv * fd;
+                    break;
+            }
+            v = (v < 0) ? 0 : (v >> n);
+            v = (v > top) ? top : v;
+        }
+        out |= (uint32_t) v << (sh + 8 - bits[c]);
+    }
+    return gfx3d_pack_color(format, out);
+}
+
 /* S at RGB10 blended with D, d as stored and dw at RGB10, at the blend's factor bits. */
 static uint32_t
 blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw)
@@ -928,15 +1023,18 @@ blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw
     return out;
 }
 
-/* S blended with D, d as stored and dw at the blit's precision: at factor bits, or as the 3D blend unit blends a pixel
-   with the destination, packed, or at RGB10 widened. */
+/* S blended with D at pixel (x, y), d as stored and dw at the blit's precision: at factor bits, at RGB10 or at the
+   destination's bits widened, or as the 3D blend unit blends a pixel with the destination, packed, or at RGB10
+   widened. */
 static uint32_t
-blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw)
+blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x, int y)
 {
     const gfx3d_blit_blend_t *bl     = &b->op->blend;
     const gfx3d_format_t      format = b->op->dst.format;
     uint32_t                  argb;
 
+    if (b->bits && bl->at_destination)
+        return widened(format, blended_at_destination(b, sample, d, x, y));
     if (b->bits)
         return blended_at_bits(b, sample, d, dw);
     argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, bl->wrap, sample->argb, gfx3d_unpack_color(format, d, NULL));
@@ -958,6 +1056,16 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
 
     if (!sample->stores)
         return;
+    if (op->depth.enable) { /* the word written before D is read, which it may be */
+        const uint32_t zaddr  = gfx3d_address(&op->depth.buffer, x, y, 2);
+        const int      passed = gfx3d_compare(op->depth.func, op->depth.value, read_pixel(b->dst_mem, wrap, zaddr, 2));
+        const int      k      = passed * 2 + lit(b, sample, x, y);
+
+        if (op->depth.writes[k])
+            write_pixel(b->dst_mem, wrap, zaddr, 2, op->depth.value);
+        if (!op->depth.stores[k])
+            return;
+    }
     addr         = gfx3d_address(&op->dst.buffer, x, y, b->bytes);
     d            = read_pixel(b->dst_mem, wrap, addr, b->bytes);
     dw           = b->wide ? widened(op->dst.format, d) : d;
@@ -970,7 +1078,7 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
             r = sample->k ^ op->xor_value;
             break;
         default:
-            r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw) : sample->s, dw);
+            r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw);
             break;
     }
     if (key_matches(&op->result_key, r))
@@ -1110,7 +1218,7 @@ grow(span_t *span, const gfx3d_surface_t *sf, int all, uint32_t first, uint32_t 
     span->hi = (hi > span->hi) ? hi : span->hi;
 }
 
-/* Grows span by the bytes pixels x0 to x1 of rows y0 to y1 write. */
+/* Grows span by the bytes pixels x0 to x1 of rows y0 to y1 write, their depth words too. */
 static void
 grow_destination(span_t *span, const blit_t *b, int x0, int y0, int x1, int y1, uint32_t size)
 {
@@ -1119,6 +1227,10 @@ grow_destination(span_t *span, const blit_t *b, int x0, int y0, int x1, int y1, 
 
     box_bytes(&b->op->dst.buffer, b->bytes, x0, y0, x1, y1, &first, &last);
     grow(span, &b->op->dst, 0, first, last, size);
+    if (b->op->depth.enable) {
+        box_bytes(&b->op->depth.buffer, 2, x0, y0, x1, y1, &first, &last);
+        grow(span, &b->op->dst, 0, first, last, size);
+    }
 }
 
 /* Grows span by the source bytes a rectangle's pixels x0 to x1 of rows y0 to y1 read. */
@@ -1555,7 +1667,7 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
 {
     const int reads = (b->op->source.kind == GFX3D_BLIT_SRC_SURFACE) || (b->op->source.kind == GFX3D_BLIT_SRC_MONO);
 
-    if (b->wide) /* each pixel's store narrows through the dither at its place */
+    if (b->wide || b->op->depth.enable) /* each pixel's store narrows through the dither at its place, or tests */
         return PATH_GENERIC;
     if (line)
         return line_values(b, pattern) ? PATH_LINE : PATH_GENERIC;
