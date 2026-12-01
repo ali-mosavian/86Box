@@ -278,28 +278,6 @@ rage128_rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
     return r;
 }
 
-/* Fill `count` pixels of `bpp` bytes at `dst` with the pixel `px[0..bpp-1]`.
-   memcpy-only (no unaligned word casts -- this builds for arm64) with a
-   doubling stamp so a wide fill is O(n) with log-many copies. Caller owns the
-   contiguity guard (r128_surf_run). */
-static inline void
-r128_row_fill(uint8_t *dst, const uint8_t *px, int bpp, int count)
-{
-    uint32_t total = (uint32_t) count * (uint32_t) bpp;
-    uint32_t done;
-
-    if (bpp == 1) {
-        memset(dst, px[0], (size_t) count);
-        return;
-    }
-    memcpy(dst, px, (size_t) bpp);
-    for (done = (uint32_t) bpp; done < total;) {
-        uint32_t chunk = done < total - done ? done : total - done;
-        memcpy(dst + done, dst, (size_t) chunk);
-        done += chunk;
-    }
-}
-
 /* Output stage: DP_WRITE_MSK selects which destination bits a 2D op may
    change (RRG: DP_WRITE_MSK, p. 3-171 / PDF 189). The guide does not
    say how the 32-bit mask lines up with pixels narrower than 32 bits.
@@ -1070,13 +1048,48 @@ rage128_2d_blit_begin(rage128_t *dev, int x, int y, int w, int h, int has_src, u
     return 1;
 }
 
-/* Draws the blit through the lane and writes a staged window back. */
+/* The source of a blit from the latched source surface, the rect's
+   top left at (sx, sy), of the destination's pixel size: its window over
+   the texels the part of the rect the clip leaves reads (the source is
+   not scissored). Returns 0 when the op cannot be drawn. */
+static int
+rage128_2d_blit_source(rage128_t *dev, int sx, int sy, gfx3d_blit_t *op, gfx3d_blit_rect_t *rect,
+                       rage128_2d_window_t *win)
+{
+    const int bpp = rage128_2d_bpp(rage128_dp_dst_dt(dev));
+    const int x0  = ((rect->left > op->clip_left) ? rect->left : op->clip_left) - rect->left + sx;
+    const int y0  = ((rect->top > op->clip_top) ? rect->top : op->clip_top) - rect->top + sy;
+    const int x1  = ((rect->right < op->clip_right) ? rect->right : op->clip_right) - 1 - rect->left + sx;
+    const int y1  = ((rect->bottom < op->clip_bottom) ? rect->bottom : op->clip_bottom) - 1 - rect->top + sy;
+
+    if (!rage128_2d_window(dev, &dev->s2d_src, dev->src_offset, dev->src_pitch, bpp, op->dst.format, x0, y0, x1, y1,
+                           win))
+        return 0;
+    op->source.kind    = GFX3D_BLIT_SRC_SURFACE;
+    op->source.surface = win->surface;
+    rect->src_x        = sx;
+    rect->src_y        = sy;
+    return 1;
+}
+
+/* Drops a window of an op that is not drawn, its staged copy unwritten. */
 static void
-rage128_2d_blit_end(rage128_t *dev, rage128_2d_window_t *win, const gfx3d_blit_t *op)
+rage128_2d_window_release(rage128_2d_window_t *win)
+{
+    if (win->staged.st)
+        r128_surf_release(&win->staged);
+}
+
+/* Draws the blit through the lane, drops a staged source window and
+   writes a staged destination window back. src may be NULL. */
+static void
+rage128_2d_blit_end(rage128_t *dev, rage128_2d_window_t *dst, rage128_2d_window_t *src, const gfx3d_blit_t *op)
 {
     rage128_gfx3d_blit(dev, op);
-    if (win->staged.st)
-        r128_surf_commit(dev, &win->staged);
+    if (src)
+        rage128_2d_window_release(src);
+    if (dst->staged.st)
+        r128_surf_commit(dev, &dst->staged);
 }
 
 /* Fill one rectangle through the current ROP3. Brush types 13 and 15
@@ -1104,7 +1117,7 @@ rage128_2d_paint_rect(rage128_t *dev, int x, int y, int w, int h,
         return;
     op.source.kind = GFX3D_BLIT_SRC_NONE;
     rage128_2d_pattern(dev, rage128_2d_bpp(rage128_dp_dst_dt(dev)), mono8x8, col8x8, mono_la, &op.pattern);
-    rage128_2d_blit_end(dev, &win, &op);
+    rage128_2d_blit_end(dev, &win, NULL, &op);
 }
 
 /* Line segment from two endpoints (Bresenham), with the brush as the
@@ -1417,188 +1430,32 @@ rage128_2d_bres_line(rage128_t *dev, uint32_t dir)
 }
 
 /* Screen-to-screen blit through the ROP3, with the source read from
-   card memory. Each source row is copied to a buffer before it is
-   written, and rows run bottom-up when the destination is below the
-   source, so overlapping copies come out right. A ROP that uses the
-   pattern takes it from the brush: pat8x8 or col8x8 gives the pattern
-   value per destination pixel, lined up with the screen as in the
-   paint executors (both NULL = solid foreground). */
+   card memory as it was before the rect (GFX3D_BLIT_AS_COPIED), so
+   overlapping copies come out right. A ROP that uses the pattern takes
+   it from the brush: pat8x8 or col8x8 gives the pattern value per
+   destination pixel, lined up with the screen as in the paint executors
+   (both NULL = solid foreground). The source window is staged even for
+   a ROP that does not read it, so the op is skipped whenever it cannot
+   be. */
 static void
 rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
                          int w, int h, const uint8_t *pat8x8,
                          const uint8_t *col8x8, int mono_la)
 {
-    int              bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t          rop    = rage128_dp_rop3(dev);
-    uint32_t         pat    = dev->dp_brush_frgd_clr;
-    uint32_t         wmask  = dev->dp_write_mask;
-    int              aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    struct r128_ccmp cc;
-    int              cca;
-    /* Large enough for the widest row: DST_WIDTH is [13:0] (RRG:
-       DST_WIDTH, p. 3-139 / PDF 157), so 16383 pixels at 4 bytes. */
-    uint8_t     rowbuf[16384 * 4];
-    r128_surf_t sdst, ssrc;
-    int         cx0, cy0, cx1, cy1;
+    rage128_2d_window_t dst;
+    rage128_2d_window_t src;
+    gfx3d_blit_t        op;
+    gfx3d_blit_rect_t   rect;
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    if (dx < cx0) {
-        w -= cx0 - dx;
-        sx += cx0 - dx;
-        dx = cx0;
-    }
-    if (dy < cy0) {
-        h -= cy0 - dy;
-        sy += cy0 - dy;
-        dy = cy0;
-    }
-    if (dx + w - 1 > cx1)
-        w = cx1 - dx + 1;
-    if (dy + h - 1 > cy1)
-        h = cy1 - dy + 1;
-    if (w <= 0 || h <= 0)
+    if (!rage128_2d_blit_begin(dev, dx, dy, w, h, 1, rage128_dp_rop3(dev), &dst, &op, &rect))
         return;
-    cca = rage128_2d_ccmp_setup(dev, 1, bpp, bpp, &cc);
-
-    if ((size_t) (uint32_t) w * (uint32_t) bpp > sizeof(rowbuf))
-        w = sizeof(rowbuf) / bpp;
-    if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
+    if (!rage128_2d_blit_source(dev, sx, sy, &op, &rect, &src)) {
+        rage128_2d_window_release(&dst); /* nothing written yet */
         return;
     }
-    /* The source rect is not scissored. Negative coordinates (from a bad
-       packet) wrap inside the mapped window, so only the requested
-       extent is clamped. */
-    if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, dev->src_offset,
-                             dev->src_pitch, bpp, 0, sy < 0 ? 0 : sy,
-                             sy + h - 1 < 0 ? 0 : sy + h - 1,
-                             sx + w - 1 < 0 ? 0 : sx + w - 1)) {
-        r128_surf_release(&sdst); /* nothing written yet */
-        return;
-    }
-
-    int top_down = !(dy > sy);
-
-    /* Fast path: a SRCCOPY (ROP 0xCC, result = source) with aux off and
-       the write mask fully open copies the buffered source row straight
-       to the destination. That stores the same bytes as the general
-       walk (rop3(0xCC, pb, sb, d) = sb, mask byte 0xff), and the row
-       buffer still keeps overlapping copies right. */
-    int fast = !aux_on && rage128_2d_wmask_full(wmask, bpp) && rop == 0xccu
-        && !cca && !(pat8x8 && mono_la);
-
-    /* Row store for a solid fill that arrives with the source select on
-       memory. A guest that initializes the engine as the development
-       guide does leaves the source select there (SDK: Step 4:
-       Initialize the GUI Engine, p. 3-27 / PDF 73) and then draws a
-       rectangle by writing only the data type, the brush color and the
-       destination (SDK: Drawing Rectangles, pp. 4-4-4-5 / PDF 78-79),
-       so its fills come to this executor and not to the paint. A ROP3
-       code that reads neither the source nor the destination (0x00,
-       0x0F, 0xF0 and 0xFF: each even bit of the code equals the odd bit
-       above it, and bits 0, 1, 4 and 5 each equal the bit two places
-       up) gives one result per brush byte. With a solid brush, the
-       write mask open on every byte of the pixel, no color compare
-       taking part and the aux scissors off, the walk below has nothing
-       left to test per pixel, so each row is filled with that one pixel
-       and its source row is not copied. That stores the same bytes as
-       the walk: the stored byte is rop3(rop, pb, s, d) for any s and d,
-       and the mask byte is 0xff. The source window stays mapped, so the
-       op is drawn or skipped in the same cases either way. A row that
-       is not one contiguous run in the destination window takes the
-       walk, which wraps. */
-    int     fill = !aux_on && rage128_2d_wmask_full(wmask, bpp)
-        && rage128_2d_rop_dindep(rop) && !((rop ^ (rop >> 2)) & 0x33)
-        && !cca && !pat8x8 && !col8x8;
-    uint8_t fpx[4];
-
-    if (fill)
-        for (int b = 0; b < bpp; b++)
-            fpx[b] = (uint8_t) rage128_rop3(rop, (pat >> ((b & 3) * 8)) & 0xff, 0, 0);
-
-    for (int i = 0; i < h; i++) {
-        int      row   = top_down ? i : (h - 1 - i);
-        uint32_t saddr = dev->src_offset + ((uint32_t) (sy + row) * rage128_2d_src_stride(dev, bpp) + sx * bpp);
-        uint32_t daddr = dev->dst_offset + ((uint32_t) (dy + row) * rage128_2d_dst_stride(dev, bpp) + dx * bpp);
-
-        if (fill) {
-            uint8_t *run = r128_surf_run(&sdst, daddr, (uint32_t) w * bpp);
-
-            if (run) {
-                r128_row_fill(run, fpx, bpp, w);
-                rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
-                continue;
-            }
-        }
-        for (int b = 0; b < w * bpp; b++)
-            rowbuf[b] = *r128_surf_at(&ssrc, saddr + (uint32_t) b);
-        if (fast) {
-            uint8_t *run = r128_surf_run(&sdst, daddr, (uint32_t) w * bpp);
-
-            if (run) {
-                memcpy(run, rowbuf, (size_t) w * bpp);
-                rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
-                continue;
-            }
-        }
-        for (int col = 0; col < w; col++) {
-            uint32_t       pcol  = 0;
-            const uint8_t *patpx = NULL;
-
-            if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, dx + col, dy + row))
-                continue;
-            if (pat8x8) {
-                int pset = rage128_2d_mono_bit(dev, pat8x8, dx + col, dy + row);
-
-                if (!pset && mono_la)
-                    continue; /* brush type 1: leave alone */
-                pcol = pset ? dev->dp_brush_frgd_clr : dev->dp_brush_bkgd_clr;
-            } else if (col8x8)
-                patpx = &col8x8[(rage128_2d_pat_row(dev, dy + row) * 8
-                                 + rage128_2d_pat_col(dev, dx + col))
-                                * bpp];
-            if (cca) {
-                uint32_t rb0 = (uint32_t) col * bpp;
-                uint32_t spx = 0, dpx = 0;
-                int      cr;
-
-                for (int b = 0; b < bpp; b++) {
-                    spx |= (uint32_t) rowbuf[rb0 + (uint32_t) b] << (b * 8);
-                    dpx |= (uint32_t) *r128_surf_at(&sdst,
-                                                    daddr + rb0 + (uint32_t) b)
-                        << (b * 8);
-                }
-                cr = rage128_2d_ccmp_px(&cc, spx, dpx);
-                if (!cr)
-                    continue;
-                if (cr == 2) {
-                    for (int b = 0; b < bpp; b++)
-                        rage128_2d_store(r128_surf_at(&sdst,
-                                                      daddr + rb0 + (uint32_t) b),
-                                         (uint8_t) ((spx ^ cc.flip) >> (b * 8)),
-                                         (uint8_t) (wmask >> ((b & 3) * 8)));
-                    continue;
-                }
-            }
-            for (int b = 0; b < bpp; b++) {
-                /* Solid and pattern brushes both apply by byte position
-                   within the pixel, as in the paint executors and
-                   rage128_2d_blit_rect_key. The write mask is per pixel
-                   (byte b & 3). */
-                uint32_t rb = (uint32_t) col * bpp + (uint32_t) b;
-                uint8_t *dp = r128_surf_at(&sdst, daddr + rb);
-                uint8_t  pb = patpx ? patpx[b]
-                     : pat8x8       ? (uint8_t) ((pcol >> ((b & 3) * 8)) & 0xff)
-                                    : (uint8_t) ((pat >> ((b & 3) * 8)) & 0xff);
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, rowbuf[rb], *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-        }
-        rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
-    }
-    r128_surf_release(&ssrc);
-    r128_surf_commit(dev, &sdst);
+    rage128_2d_pattern(dev, rage128_2d_bpp(rage128_dp_dst_dt(dev)), pat8x8, col8x8, mono_la, &op.pattern);
+    op.order = GFX3D_BLIT_AS_COPIED;
+    rage128_2d_blit_end(dev, &dst, &src, &op);
 }
 
 /* Transparent (color-keyed) screen-to-screen blit, packet 0x9c
@@ -1608,84 +1465,40 @@ rage128_2d_blit_rect_pat(rage128_t *dev, int sx, int sy, int dx, int dy,
    that equals the key (under the mask) is skipped (key_eq_skip = 1, as
    CLR_CMP_FN_SRC 5, draw when not equal) or is the only kind drawn
    (key_eq_skip = 0, as CLR_CMP_FN_SRC 4) (RRG: CLR_CMP_CNTL,
-   pp. 3-178-3-179 / PDF 196-197). There is no row buffer for
-   overlapping rects: in captured Windows 98 traffic (Age of Empires II)
-   the packet copies an on-screen area to a separate offscreen buffer.
+   pp. 3-178-3-179 / PDF 196-197). Overlapping rects are walked pixel
+   by pixel, top to bottom and left to right, each reading what the
+   pixels before it wrote (GFX3D_BLIT_WALKED): in captured Windows 98
+   traffic (Age of Empires II) the packet copies an on-screen area to a
+   separate offscreen buffer.
    The packet is built by the Windows 98 Direct3D/DirectDraw driver
    with a fixed 12-dword payload (RE: ati3draa.dll @b00ba268). */
 static void
 rage128_2d_blit_rect_key(rage128_t *dev, int sx, int sy, int dx, int dy, int w, int h,
                          uint32_t key, uint32_t kmask, int key_eq_skip)
 {
-    int         bpp    = rage128_2d_bpp(rage128_dp_dst_dt(dev));
-    uint8_t     rop    = rage128_dp_rop3(dev);
-    uint32_t    pat    = dev->dp_brush_frgd_clr;
-    uint32_t    wmask  = dev->dp_write_mask;
-    int         aux_on = (dev->aux_sc_cntl & RAGE128_AUX_SC_ENB_MASK) != 0;
-    uint32_t    pmask  = (bpp >= 4) ? 0xffffffffu : ((1u << (bpp * 8)) - 1);
-    r128_surf_t sdst, ssrc;
-    int         cx0, cy0, cx1, cy1;
+    rage128_2d_window_t dst;
+    rage128_2d_window_t src;
+    gfx3d_blit_t        op;
+    gfx3d_blit_rect_t   rect;
+    const int           bpp = rage128_2d_bpp(rage128_dp_dst_dt(dev));
 
-    rage128_2d_clip(dev, &cx0, &cy0, &cx1, &cy1);
-    if (dx < cx0) {
-        w -= cx0 - dx;
-        sx += cx0 - dx;
-        dx = cx0;
-    }
-    if (dy < cy0) {
-        h -= cy0 - dy;
-        sy += cy0 - dy;
-        dy = cy0;
-    }
-    if (dx + w - 1 > cx1)
-        w = cx1 - dx + 1;
-    if (dy + h - 1 > cy1)
-        h = cy1 - dy + 1;
-    if (w <= 0 || h <= 0)
+    if (!rage128_2d_blit_begin(dev, dx, dy, w, h, 1, rage128_dp_rop3(dev), &dst, &op, &rect))
         return;
-    kmask &= pmask;
-    key &= kmask;
-
-    if (!rage128_2d_map_span(dev, &sdst, &dev->s2d_dst, dev->dst_offset,
-                             dev->dst_pitch, bpp, dx, dy, dy + h - 1, dx + w - 1)) {
+    if (!rage128_2d_blit_source(dev, sx, sy, &op, &rect, &src)) {
+        rage128_2d_window_release(&dst); /* nothing written yet */
         return;
     }
-    if (!rage128_2d_map_span(dev, &ssrc, &dev->s2d_src, dev->src_offset,
-                             dev->src_pitch, bpp, 0, sy < 0 ? 0 : sy,
-                             sy + h - 1 < 0 ? 0 : sy + h - 1,
-                             sx + w - 1 < 0 ? 0 : sx + w - 1)) {
-        r128_surf_release(&sdst); /* nothing written yet */
-        return;
-    }
-
-    for (int row = 0; row < h; row++) {
-        uint32_t saddr = dev->src_offset + ((uint32_t) (sy + row) * rage128_2d_src_stride(dev, bpp) + sx * bpp);
-        uint32_t daddr = dev->dst_offset + ((uint32_t) (dy + row) * rage128_2d_dst_stride(dev, bpp) + dx * bpp);
-
-        for (int col = 0; col < w; col++) {
-            uint32_t sa = saddr + (uint32_t) col * bpp;
-            uint32_t da = daddr + (uint32_t) col * bpp;
-            uint32_t s  = 0;
-
-            if (aux_on && !rage128_aux_sc_pass_2d(dev->aux_sc_cntl, dev->aux_sc_rect, dx + col, dy + row))
-                continue;
-            for (int b = 0; b < bpp; b++)
-                s |= (uint32_t) *r128_surf_at(&ssrc, sa + (uint32_t) b) << (b * 8);
-            if (((s & kmask) == key) == key_eq_skip)
-                continue; /* keyed out: transparent pixel */
-            for (int b = 0; b < bpp; b++) {
-                uint8_t *dp = r128_surf_at(&sdst, da + (uint32_t) b);
-                uint8_t  pb = (pat >> ((b & 3) * 8)) & 0xff;
-                uint8_t  sb = (s >> (b * 8)) & 0xff;
-
-                rage128_2d_store(dp, rage128_rop3(rop, pb, sb, *dp),
-                                 (uint8_t) (wmask >> ((b & 3) * 8)));
-            }
-        }
-        rage128_2d_mark_dirty(dev, &sdst, daddr, (uint32_t) w * bpp);
-    }
-    r128_surf_release(&ssrc);
-    r128_surf_commit(dev, &sdst);
+    /* the key in place of the color compare: a matching source pixel is
+       skipped, or is the only kind drawn */
+    op.source_key.mode = GFX3D_KEY_EQUAL;
+    op.source_key.mask = kmask & rage128_2d_pixel_mask(bpp);
+    op.source_key.key  = key & op.source_key.mask;
+    op.dest_key.mode   = GFX3D_KEY_OFF;
+    for (int i = 0; i < 4; i++)
+        op.outcome[i].action = ((i >> 1) == key_eq_skip) ? GFX3D_BLIT_STORE_NOTHING : GFX3D_BLIT_STORE_ROP;
+    rage128_2d_pattern(dev, bpp, NULL, NULL, 0, &op.pattern);
+    op.order = GFX3D_BLIT_WALKED;
+    rage128_2d_blit_end(dev, &dst, &src, &op);
 }
 
 /* aRGB4444 (datatype 15, "intermediate format only. Not understood by
@@ -4713,7 +4526,7 @@ rage128_2d_fill_solid(rage128_t *dev, int x, int y, int w, int h, uint32_t color
         return;
     op.source.kind  = GFX3D_BLIT_SRC_SOLID;
     op.source.value = color & rage128_2d_pixel_mask(rage128_2d_bpp(rage128_dp_dst_dt(dev)));
-    rage128_2d_blit_end(dev, &win, &op);
+    rage128_2d_blit_end(dev, &win, NULL, &op);
 }
 
 /* Gradient fill of a destination rect, as the Windows 2000 display
@@ -4753,7 +4566,7 @@ rage128_2d_fill_gradient(rage128_t *dev, int x, int y, int w, int h)
             op.source.value = dev->dp_brush_frgd_clr & rage128_2d_pixel_mask(rage128_2d_bpp(rage128_dp_dst_dt(dev)));
             break;
     }
-    rage128_2d_blit_end(dev, &win, &op);
+    rage128_2d_blit_end(dev, &win, NULL, &op);
 }
 
 /* Bit k of a mono bit stream: byte k / 8 in memory order, and within the

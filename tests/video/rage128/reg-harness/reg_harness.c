@@ -21443,9 +21443,10 @@ vectors_2d_argb4444(rage128_t *dev)
 #undef ARGB4444_D16
 }
 
-/* The brush paint, the pipe's solid fill and its gradient fill each
-   draw as one blit of the gfx3d lane: started from the registers on an
-   8888 dst, a 4x1 row each, at (2, 2), (2, 3) and (2, 4). */
+/* The brush paint, the pipe's solid fill, its gradient fill and a
+   screen copy each draw as one blit of the gfx3d lane: started from the
+   registers on an 8888 dst, a 4x1 row each, at (2, 2), (2, 3), (2, 4)
+   and, copied from the paint's row, (2, 5). */
 static void
 vectors_2d_lane_fills(rage128_t *dev)
 {
@@ -21491,9 +21492,22 @@ vectors_2d_lane_fills(rage128_t *dev)
     flush_sync(dev);
     check32("2d lane: a gradient fill is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
     check32("2d lane: the gradient fill landed", LANE_FILL_PX(5, 4), 0xffb00000u);
-
     for (uint32_t r = 0x1a40; r <= 0x1a60; r += 4)
         wr(dev, r, 0);
+
+    /* source from memory, ROP CC, left to right and top to bottom */
+    n = rage128_harness_gfx3d_blits(dev);
+    wr(dev, RAGE128_DP_GUI_MASTER_CNTL, (gmc & ~(0xffu << 16)) | (0xccu << 16) | (2u << 24));
+    wr(dev, RAGE128_DP_CNTL, 3);
+    wr(dev, RAGE128_SRC_OFFSET, 0x00300000);
+    wr(dev, RAGE128_SRC_PITCH, 8u);
+    wr(dev, RAGE128_SRC_Y_X, (2u << 16) | 2u);
+    wr(dev, RAGE128_DST_Y_X, (5u << 16) | 2u);
+    wr(dev, RAGE128_DST_HEIGHT_WIDTH, (1u << 16) | 4u);
+    flush_sync(dev);
+    check32("2d lane: a screen copy is one blit of the lane", (uint32_t) (rage128_harness_gfx3d_blits(dev) - n), 1);
+    check32("2d lane: the screen copy landed", LANE_FILL_PX(5, 5), 0xff102030u);
+
     wr(dev, RAGE128_DP_GUI_MASTER_CNTL, gmc);
 #undef LANE_FILL_PX
 }
