@@ -3986,6 +3986,52 @@ test_atlas_packs_and_merges(void)
     gfx3d_atlas_close(&atlas);
 }
 
+/* A point is the square of its size about it, as two triangles of its attributes: on one thread and on four, of
+   sizes whole and not, at pixel centres of 0 and 0.5, what it covers counted. */
+static void
+test_point(void)
+{
+    static uint8_t expected[sizeof(vram)];
+    gfx3d_state_t  st;
+
+    state_rgb565(&st);
+    for (int threads = 1; threads <= 4; threads += 3)
+        for (int n = 0; n < 40; n++) {
+            gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+            const gfx3d_vertex_t v        = vertex((float) (n % 9) * 3.25f + 1.0f, (float) (n % 7) * 4.5f, 0, 0xff000000 | (uint32_t) n * 0x050301);
+            const float          size     = (n % 3) ? (float) (n % 5) + 1.0f : 2.5f;
+            const float          center   = (n % 2) ? 0.5f : 0.0f;
+            const float          half     = size * 0.5f;
+            gfx3d_vertex_t       c[4]     = { v, v, v, v };
+            gfx3d_coverage_t     covered;
+            unsigned int         pixels;
+
+            CHECK(renderer != NULL);
+            if (!renderer)
+                return;
+            c[0].x -= half;
+            c[0].y -= half;
+            c[1].x += half;
+            c[1].y -= half;
+            c[2].x -= half;
+            c[2].y += half;
+            c[3].x += half;
+            c[3].y += half;
+            memset(vram, 0, sizeof(vram));
+            pixels = gfx3d_draw_triangle(&mem, &st, &c[0], &c[1], &c[2], center);
+            pixels += gfx3d_draw_triangle(&mem, &st, &c[1], &c[3], &c[2], center);
+            memcpy(expected, vram, sizeof(vram));
+            memset(vram, 0, sizeof(vram));
+            gfx3d_renderer_set_threads(renderer, threads);
+            gfx3d_renderer_set_coverage(renderer, 1);
+            covered = gfx3d_point(renderer, &st, &v, size, center);
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+            CHECK(covered.fragments == pixels);
+            gfx3d_renderer_close(renderer);
+        }
+}
+
 /* The scanout composite against a reference from gfx3d.h's words: cursors of each kind and overlays, over a line
    with a border, random sources in a memory of their own, at random rows. */
 #define SCAN      (1 << 16)
@@ -4265,6 +4311,7 @@ main(void)
     test_renderer_fill();
     test_compose_cursor();
     test_compose_overlay();
+    test_point();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();
