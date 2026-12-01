@@ -201,7 +201,6 @@ typedef struct {
 /* vid_nv_device.c */
 int             nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
-int             nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 int             nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
                               unsigned method, uint32_t data);
@@ -364,5 +363,8 @@ int nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, u
 
 /* vid_nv_blit.c */
 int nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+
+/* vid_nv_tfc.c */
+int nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 #endif
