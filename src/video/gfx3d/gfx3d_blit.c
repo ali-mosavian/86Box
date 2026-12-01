@@ -567,10 +567,12 @@ rgb10_of(uint32_t argb)
     return (((argb >> 16) & 0xff) << 22) | (((argb >> 8) & 0xff) << 12) | ((argb & 0xff) << 2);
 }
 
-/* A pixel of a format at RGB10, its channels widened with zero low bits. */
+/* A pixel of a format at RGB10, its channels widened with zero low bits, those of 10 bits as they are. */
 static uint32_t
 widened(gfx3d_format_t format, uint32_t pixel)
 {
+    if (format == GFX3D_FMT_XRGB8888_LOW2) /* each channel's low two bits from the top byte below its top 8 */
+        return rgb10_of(pixel) | ((pixel >> 8) & 0x00300000u) | ((pixel >> 16) & 0xc00u) | ((pixel >> 24) & 3u);
     return rgb10_of(gfx3d_unpack_color(format, pixel, NULL) & gfx3d_zero_extend_mask(format));
 }
 
@@ -596,6 +598,9 @@ narrowed(const blit_t *b, uint32_t w, int x, int y)
     const int            dither = b->op->dither && gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]);
     uint32_t             argb   = 0;
 
+    if (format == GFX3D_FMT_XRGB8888_LOW2) /* each channel whole: its low two bits into the top byte */
+        return ((w >> 6) & 0xff0000) | ((w >> 4) & 0xff00) | ((w >> 2) & 0xff) | ((w << 8) & 0x30000000)
+            | ((w << 16) & 0x0c000000) | ((w << 24) & 0x03000000);
     for (unsigned int c = 0; c < 3; c++) {
         const uint32_t v = (w >> (22 - 10 * c)) & 0xff;
 
@@ -729,7 +734,10 @@ sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t
     }
     if (src->convert != GFX3D_CONVERT_CHANNELS)
         c &= low_bytes(b->bytes); /* the texel's bytes as the destination format holds them */
-    if (b->wide)
+    if (b->wide && (src->convert == GFX3D_CONVERT_CHANNELS) && (src->filter != GFX3D_FILTER_LINEAR)
+        && (src->surface.format == GFX3D_FMT_XRGB8888_LOW2)) /* a texel of 10 bits a channel, whole */
+        out->s = widened(src->surface.format, out->k);
+    else if (b->wide)
         out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? rgb10_of(c) : widened(format, c);
     else
         out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_pack_color(format, c) : c;

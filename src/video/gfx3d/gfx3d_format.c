@@ -63,6 +63,7 @@ gfx3d_bytes_per_pixel(gfx3d_format_t format)
         case GFX3D_FMT_ARGB8888:
         case GFX3D_FMT_XRGB8888:
         case GFX3D_FMT_AYUV8888:
+        case GFX3D_FMT_XRGB8888_LOW2:
             return 4;
         default:
             return 0;
@@ -90,6 +91,7 @@ gfx3d_pack_color(gfx3d_format_t format, uint32_t color)
             return ((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
         case GFX3D_FMT_RGB888:
         case GFX3D_FMT_XRGB8888:
+        case GFX3D_FMT_XRGB8888_LOW2:
             return color & 0xffffff;
         case GFX3D_FMT_ARGB8888:
             return color;
@@ -122,6 +124,7 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
             return argb(((p >> 12) & 15) * 17, ((p >> 8) & 15) * 17, ((p >> 4) & 15) * 17, (p & 15) * 17);
         case GFX3D_FMT_RGB888:
         case GFX3D_FMT_XRGB8888:
+        case GFX3D_FMT_XRGB8888_LOW2:
             return 0xff000000 | (p & 0xffffff);
         case GFX3D_FMT_ARGB8888:
             return p;
