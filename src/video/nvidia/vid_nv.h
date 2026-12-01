@@ -224,11 +224,17 @@ typedef struct {
     unsigned next_vertex, vertices;
 } nv_shape_state_t;
 
-/* vid_nv_gdi.c */
+/* vid_nv_gdi.c: the bitmap of a monochrome expansion streams in 32-bit
+   words, which the class holds until they complete a row. */
+#define NV_GDI_HELD_WORDS 64
+
 typedef struct {
     uint32_t clip_min[2], clip_max[2];
     uint32_t color, background, position, size, out_size;
-    unsigned bit;
+    unsigned     bit;  /* the bitmap's next bit to draw */
+    nv_2d_mono_t held; /* the expansion the words held belong to */
+    uint32_t     words[NV_GDI_HELD_WORDS]; /* from the one with `bit` on */
+    unsigned     held_words;
 } nv_gdi_state_t;
 
 /* vid_nv_image.c: the stretched image of class 66h. */
@@ -308,8 +314,16 @@ typedef struct {
     int target;
 } nv_notifier_t;
 
+/* vid_nv_pgraph.c: streamed image data a class module holds until its rows complete. */
+typedef struct {
+    void (*settle)(struct nv_t *d); /* draws what the module holds; NULL: nothing held */
+    unsigned channel, subchannel;
+    uint16_t first, last; /* the methods that add to it */
+} nv_held_stream_t;
+
 typedef struct {
     /* vid_nv_pgraph.c */
+    nv_held_stream_t held;
     uint32_t intr, intr_enable, ctx_control, ctx_user, access;
     uint32_t trap_addr, trap_data, notify, status, source;
     nv_notifier_t deferred_notifier;
@@ -629,6 +643,9 @@ unsigned                         nv_pgraph_channel(const nv_t *d);
 void                             nv_pgraph_interrupt(nv_t *d, uint32_t intr);
 void                             nv_pgraph_init(nv_t *d);
 int                              nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
+void                             nv_pgraph_hold(nv_t *d, unsigned subchannel, unsigned first, unsigned last,
+                                                void (*settle)(nv_t *d));
+void                             nv_pgraph_settle(nv_t *d);
 int                              nv10_pgraph_run_stage(nv_t *d);
 int                              nv_pgraph_notify_armed(const nv_t *d);
 int                              nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry);

@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <86box/86box.h>
 #include "vid_nv.h"
@@ -30,10 +31,56 @@ nv4_graph_object_clip_rect(const nv_gdi_state_t *gdi)
     };
 }
 
+/* Draws the bits of the words held. */
+static void
+nv_gdi_settle(nv_t *d)
+{
+    nv_gdi_state_t *gdi = &d->graph.gdi;
+    const nv_2d_mono_t *mono = &gdi->held;
+    if (!gdi->held_words)
+        return;
+    const uint64_t end = MIN((uint64_t) (gdi->bit / 32 + gdi->held_words) * 32, (uint64_t) mono->stride * mono->height);
+    nv_2d_mono(d, mono, gdi->words, gdi->bit, end);
+    gdi->bit = MAX(gdi->bit, end);
+    gdi->held_words = 0;
+}
+
+/* Holds a word of the bitmap, and draws the rows the words held complete. */
+static void
+nv_gdi_hold(nv_t *d, uint32_t data)
+{
+    nv_gdi_state_t *gdi = &d->graph.gdi;
+    const nv_2d_mono_t *mono = &gdi->held;
+    const uint64_t bits = (uint64_t) mono->stride * mono->height;
+    const unsigned first_word = gdi->bit / 32;
+    if (gdi->bit >= bits) {
+        // Words past the bitmap draw nothing.
+        gdi->held_words = 0;
+        return;
+    }
+    gdi->words[gdi->held_words++] = data;
+    const uint64_t received = MIN((uint64_t) (first_word + gdi->held_words) * 32, bits);
+    uint64_t end = received;
+    if (received < bits && gdi->held_words < NV_GDI_HELD_WORDS)
+        end = received / mono->stride * mono->stride;
+    if (end <= gdi->bit)
+        return;
+    nv_2d_mono(d, mono, gdi->words, gdi->bit, end);
+    gdi->bit = end;
+    const unsigned drawn = end >= bits ? gdi->held_words : end / 32 - first_word;
+    gdi->held_words -= drawn;
+    memmove(gdi->words, gdi->words + drawn, gdi->held_words * sizeof(gdi->words[0]));
+}
+
 static int
 nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
 {
     nv_gdi_state_t *gdi = &d->graph.gdi;
+    // The class's state cannot change while it holds words: anything else settles them first.
+    if (gdi->held_words) {
+        nv_gdi_hold(d, data);
+        return 1;
+    }
     const uint32_t context_a = nv_pgraph_object(d, subchannel)[0];
     const uint32_t context_b = nv_pgraph_object(d, subchannel)[1];
     const unsigned bit_order = context_b & 3;
@@ -54,7 +101,8 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
     const unsigned width = gdi->size & 0xffff;
     const unsigned height = gdi->size >> 16;
     nv_2d_combine_t combine;
-    nv_2d_mono_t mono = {
+    nv_2d_mono_t *mono = &gdi->held;
+    *mono = (nv_2d_mono_t) {
         .colors     = { gdi->background, gdi->color },
         .opaque     = opaque,
         .msb_first  = bit_order == 1,
@@ -68,12 +116,13 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
         .clip       = nv4_graph_object_clip_rect(gdi),
     };
     nv_ctx_combine(d, context_a, &combine);
-    nv_surface_linear(d, 0, y8 ? 1 : rgb32 ? 4 : 2, &mono.surface);
-    mono.rop = combine.rop;
-    mono.pattern = combine.pattern;
+    nv_surface_linear(d, 0, y8 ? 1 : rgb32 ? 4 : 2, &mono->surface);
+    mono->rop = combine.rop;
+    mono->pattern = combine.pattern;
     for (unsigned i = 0; i < 2 && convert; i++)
-        mono.colors[i] = nv_2d_rgb888_to_rgb565(mono.colors[i]);
-    nv_2d_mono(d, &mono, data, &gdi->bit);
+        mono->colors[i] = nv_2d_rgb888_to_rgb565(mono->colors[i]);
+    nv_pgraph_hold(d, subchannel, opaque ? 0xc00 : 0x800, opaque ? 0xdfc : 0x9fc, nv_gdi_settle);
+    nv_gdi_hold(d, data);
     return 1;
 }
 

@@ -412,10 +412,12 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
         case OP_MONO:
             {
                 /* surface 0-7, rop 8, pattern 9, colors 10-11, opaque 12, MSB first 13, width 14, height 15, stride 16,
-                   out width 17, out height 18, x 19, y 20, clip 21-24; the bitmap's words from the seed */
+                   out width 17, out height 18, x 19, y 20, clip 21-24; the bitmap's words from the seed, drawn in runs
+                   of 1 to 8 */
                 nv_2d_mono_t mono;
                 unsigned     words;
-                unsigned     next_bit = 0;
+                unsigned     bits;
+                uint32_t    *bitmap;
 
                 surface_at(p, &mono.surface);
                 mono.rop = (uint8_t) p[8];
@@ -433,10 +435,19 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                 mono.x          = (int) p[19];
                 mono.y          = (int) p[20];
                 mono.clip       = rect_at(p + 21);
-                words           = (mono.stride * mono.height + 31) / 32;
+                bits            = mono.stride * mono.height;
+                words           = (bits + 31) / 32;
+                bitmap          = malloc((words + 1) * sizeof(uint32_t));
                 for (unsigned i = 0; i < words; i++)
-                    nv_2d_mono(&nv, &mono, next32(&state), &next_bit);
-                *cursor = next_bit;
+                    bitmap[i] = next32(&state);
+                for (unsigned i = 0; i < words;) {
+                    const unsigned run = MIN(1 + next32(&state) % 8, words - i);
+
+                    nv_2d_mono(&nv, &mono, bitmap + i, 32 * i, 32 * (i + run));
+                    i += run;
+                }
+                free(bitmap);
+                *cursor = bits;
                 break;
             }
         case OP_UPLOAD:

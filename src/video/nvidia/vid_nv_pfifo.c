@@ -210,6 +210,7 @@ static void
 nv4_fifo_switch(nv_t *d, unsigned channel)
 {
     nv_fifo_t *fifo = &d->fifo;
+    nv_pgraph_settle(d);
     const int reference = d->chip->fifo_reference;
     const unsigned offset = reference ? 4 : 0;
     const uint32_t old = nv4_ramfc_offset(fifo, fifo->push1 & d->channel_mask);
@@ -580,4 +581,5 @@ nv_pfifo_user_write(nv_t *d, uint32_t addr, uint32_t value)
 const nv_register_block_t nv_pfifo_registers = { 0x002000, 0x003fff, nv_pfifo_read, nv_pfifo_write };
 
 /* Room for 32 channels; a chip with fewer ignores the rest. */
-const nv_register_block_t nv_pfifo_user_registers = { 0x800000, 0x9fffff, nv_pfifo_user_read, nv_pfifo_user_write };
+const nv_register_block_t nv_pfifo_user_registers = { NV4_PFIFO_USER_BASE, NV4_PFIFO_USER_END, nv_pfifo_user_read,
+                                                       nv_pfifo_user_write };

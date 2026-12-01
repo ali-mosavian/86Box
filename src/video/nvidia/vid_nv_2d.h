@@ -77,7 +77,8 @@ typedef struct {
 
 /* A monochrome bitmap of `width` x `height` bits, rows `stride` bits apart,
    expanded at (x, y) into `colors`: [0] for clear bits, [1] for set ones,
-   both already in the surface's format. */
+   both already in the surface's format. nv_2d_mono draws its bits `from` to
+   before `to`, `words` holding its 32-bit words from the one with bit `from`. */
 typedef struct {
     nv_2d_surface_t        surface;
     uint8_t                rop;
@@ -163,7 +164,7 @@ int      nv_2d_line(struct nv_t *d, const nv_2d_fill_t *fill, const int32_t from
 int      nv_2d_triangle(struct nv_t *d, const nv_2d_fill_t *fill, const int16_t x[3], const int16_t y[3],
                         const nv_2d_rect_t *bounds);
 int      nv_2d_blit(struct nv_t *d, const nv_2d_blit_t *blit);
-void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, uint32_t bits, unsigned *next_bit);
+void     nv_2d_mono(struct nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned from, unsigned to);
 void     nv_2d_upload(struct nv_t *d, const nv_2d_image_t *image, nv_2d_cursor_t *cursor,
                       const uint32_t *colors, unsigned count);
 void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cursor_t *cursor,

@@ -24,11 +24,21 @@
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
                                       .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
 
+/* A host access looks at VRAM or the engines, or changes them, once the stream data PGRAPH holds is drawn; a write
+   to a channel's FIFO only queues a method, which settles it if it must. */
+static void
+nv4_bar_settle(nv_t *d, uint32_t offset, int fifo_write)
+{
+    if (!fifo_write || offset < NV4_PFIFO_USER_BASE || offset > NV4_PFIFO_USER_END)
+        nv_pgraph_settle(d);
+}
+
 static uint8_t
 nv4_bar0_readb(uint32_t addr, void *priv)
 {
     nv_t *d = priv;
     const uint32_t offset = addr - d->bar[0];
+    nv4_bar_settle(d, offset, 0);
     const uint8_t value = nv_mmio_read_register(d, offset);
     if (d->trace_bus)
         always_log("NV MMIO R BAR0 off=%08x size=1 value=%02x\n", offset, value);
@@ -41,6 +51,7 @@ nv4_bar0_readl(uint32_t addr, void *priv)
 {
     nv_t *d = priv;
     const uint32_t offset = addr - d->bar[0];
+    nv4_bar_settle(d, offset, 0);
     // The byte-addressed mirrors and unaligned accesses retain lane semantics.
     uint32_t value = 0;
     if ((offset & 3) || offset - 0x300000u < d->chip->rom_size ||
@@ -63,6 +74,7 @@ nv4_bar0_writeb(uint32_t addr, uint8_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR0 off=%08x size=1 value=%02x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, 1, value);
+    nv4_bar_settle(d, offset, 1);
     if (offset >= NV4_PRAMIN_BASE && offset < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE) {
         nv_pfb_vram_writeb(d, nv_ramin_address(d, offset - NV4_PRAMIN_BASE), value);
         return;
@@ -82,6 +94,7 @@ nv4_bar0_writel(uint32_t addr, uint32_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR0 off=%08x size=4 value=%08x\n", offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR0, 1, offset, 4, value);
+    nv4_bar_settle(d, offset, 1);
     nv_mmio_write(d, offset, value);
 }
 
@@ -91,6 +104,7 @@ nv4_bar1_readb(uint32_t addr, void *priv)
     nv_t *d = priv;
     const uint32_t bar_offset = addr - d->bar[1];
     const uint32_t offset = nv_pfb_aperture_address(d, bar_offset);
+    nv_pgraph_settle(d);
     nv_gfx3d_cpu_access(d, offset, 1);
     const uint8_t value = d->svga.vram[offset];
     if (d->trace_bus)
@@ -108,6 +122,7 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 1, bar_offset, 1, value);
+    nv_pgraph_settle(d);
     nv_gfx3d_cpu_access(d, offset, 1);
     nv_pfb_vram_writeb(d, offset, value);
     nv_gfx3d_cpu_written(d, offset, 1);
@@ -304,6 +319,7 @@ nv4_replay_event(void *priv, unsigned id)
 static void
 nv4_replay_flush(void *priv)
 {
+    nv_pgraph_settle(priv);
     nv_gfx3d_flush(priv);
 }
 
@@ -437,6 +453,7 @@ void
 nv_device_close(void *priv)
 {
     nv_t *d = priv;
+    nv_pgraph_settle(d);
     nv_trace_close(d->inputs);
     pci_clear_irq(d->slot, PCI_INTA, &d->irq);
     timer_disable(&d->fifo.dma_timer);

@@ -106,6 +106,7 @@ void
 nv_pcrtc_vblank(svga_t *s)
 {
     nv_t *d = s->priv;
+    nv_pgraph_settle(d);
     if (d->chip->pvideo)
         nv10_pvideo_latch(d);
     if (s->remap_scanout)

@@ -167,19 +167,6 @@ nv_2d_keyed(const nv_2d_key_t *key, uint32_t color)
     return key->enabled && !((color ^ key->color) & key->mask);
 }
 
-static void
-nv_2d_write_rop(nv_t *d, const nv_2d_surface_t *surface, const nv_2d_pattern_t *pattern, int x, int y,
-                uint32_t source, unsigned rop)
-{
-    uint32_t address;
-    if (!nv_2d_address(d, surface, x, y, &address))
-        return;
-    uint32_t value = source;
-    if (rop != 0xcc)
-        value = nv_2d_rop(pattern, x, y, surface->bytes, source, nv_2d_read(d, address, surface->bytes), rop);
-    nv_2d_write(d, address, surface->bytes, value);
-}
-
 static uint32_t
 nv10_graph_premultiplied_pixel(uint32_t source, uint32_t factor, uint32_t destination, int blend)
 {
@@ -540,25 +527,87 @@ nv_2d_blit(nv_t *d, const nv_2d_blit_t *blit)
     return 1;
 }
 
+/* Narrows a blit's clip to the pixels of a surface a 2D write reaches: columns from 0 to the pitch, rows from 0, and
+   each pixel's bytes up to the surface's limit and inside VRAM. Returns 0 when it reaches none. */
+static int
+nv_2d_clip_surface(const nv_t *d, const nv_2d_surface_t *surface, gfx3d_blit_t *op)
+{
+    const int64_t bytes = surface->bytes;
+    const int64_t pitch = surface->pitch;
+    const int64_t width = pitch / bytes;
+    if (!width || surface->base > d->svga.vram_mask)
+        return 0;
+    // the last byte a pixel may hold, from the surface's offset
+    const int64_t last = (int64_t) MIN(surface->limit, d->svga.vram_mask - surface->base) - surface->offset;
+    if (last < bytes - 1)
+        return 0;
+    // the rows wholly inside, then the pixels of the next
+    const int64_t rows = last + 1 >= width * bytes ? (last + 1 - width * bytes) / pitch + 1 : 0;
+    const int64_t part = MIN(MAX((last + 1 - rows * pitch) / bytes, 0), width);
+    op->clip_left = MAX(op->clip_left, 0);
+    op->clip_top = MAX(op->clip_top, 0);
+    op->clip_right = (int) MIN(op->clip_right, width);
+    op->clip_bottom = (int) MIN(op->clip_bottom, MIN(rows + 1, INT_MAX));
+    if (part < width)
+        op->clip_rect[op->clip_rects++] = (gfx3d_clip_rect_t) { (int) part, (int) rows, (int) width, (int) rows + 1, 1 };
+    return 1;
+}
+
+/* The rectangles of pixels [from, to) of an image streamed row after row, `stride` pixels a row, at (x, y): the rest
+   of the first row, the rows between and the start of the last, inside `width` columns and `height` rows. The source
+   holds the stream from pixel `base`, a row `stride` texels on. Returns how many. */
+static unsigned
+nv_2d_stream_rects(uint64_t from, uint64_t to, unsigned stride, unsigned width, unsigned height, int x, int y,
+                   uint64_t base, gfx3d_blit_rect_t rects[3])
+{
+    const uint64_t first = from / stride;
+    const uint64_t last = (to - 1) / stride;
+    const uint64_t rows[3][2] = { { first, first + 1 }, { first + 1, last }, { last, last + 1 } };
+    const uint64_t columns[3][2] = { { from % stride, first == last ? (to - 1) % stride + 1 : stride },
+                                     { 0, stride }, { 0, (to - 1) % stride + 1 } };
+    unsigned count = 0;
+    for (unsigned i = 0; i < (first == last ? 1u : 3u); i++) {
+        const uint64_t left = columns[i][0];
+        const uint64_t right = MIN(columns[i][1], width);
+        const uint64_t top = rows[i][0];
+        const uint64_t bottom = MIN(rows[i][1], height);
+        if (left < right && top < bottom)
+            rects[count++] = (gfx3d_blit_rect_t) { x + (int) left, y + (int) top, x + (int) right, y + (int) bottom,
+                                                   (int) (top * stride + left - base), 0 };
+    }
+    return count;
+}
+
 void
-nv_2d_mono(nv_t *d, const nv_2d_mono_t *mono, uint32_t bits, unsigned *next_bit)
+nv_2d_mono(nv_t *d, const nv_2d_mono_t *mono, const uint32_t *words, unsigned from, unsigned to)
 {
     const unsigned stride = mono->stride;
-    const uint64_t bitmap_bits = (uint64_t) stride * mono->height;
-    for (unsigned bit = 0; bit < 32 && *next_bit < bitmap_bits; bit++, ++*next_bit) {
-        const unsigned lane = mono->msb_first ? bit ^ 7 : bit;
-        const int foreground = (bits >> lane) & 1;
-        if (!foreground && !mono->opaque)
-            continue;
-        const unsigned column = *next_bit % stride;
-        const unsigned row = *next_bit / stride;
-        if (column >= mono->width || column >= mono->out_width || row >= mono->out_height)
-            continue;
-        const int x = mono->x + (int) column;
-        const int y = mono->y + (int) row;
-        if (x >= mono->clip.left && x < mono->clip.right && y >= mono->clip.top && y < mono->clip.bottom)
-            nv_2d_write_rop(d, &mono->surface, mono->pattern, x, y, mono->colors[foreground], mono->rop);
-    }
+    const uint64_t end = MIN(to, (uint64_t) stride * mono->height);
+    if (from >= end)
+        return;
+    const unsigned base = from & ~31u;
+    const gfx3d_memory_t bits = { (uint8_t *) words, (uint32_t) ((end + 31) / 32 - base / 32) * 4 };
+    gfx3d_blit_t op;
+    gfx3d_blit_rect_t rects[3];
+    nv_2d_blit_onto(&op, &mono->surface, mono->rop, mono->pattern);
+    op.source.kind = GFX3D_BLIT_SRC_MONO;
+    op.source.surface.format = GFX3D_FMT_Y8;
+    op.source.surface.buffer.memory = &bits;
+    op.source.bit_pitch = stride;
+    op.source.lsb_first = !mono->msb_first;
+    op.source.transparent = !mono->opaque;
+    op.source.foreground = mono->colors[1];
+    op.source.background = mono->colors[0];
+    op.clip_left = mono->clip.left;
+    op.clip_top = mono->clip.top;
+    op.clip_right = mono->clip.right;
+    op.clip_bottom = mono->clip.bottom;
+    if (!nv_2d_clip_surface(d, &mono->surface, &op))
+        return;
+    op.rects = rects;
+    op.rect_count = nv_2d_stream_rects(from, end, stride, MIN(mono->width, mono->out_width), mono->out_height,
+                                       mono->x, mono->y, base, rects);
+    nv_gfx3d_blit(d, &op);
 }
 
 void
