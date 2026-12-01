@@ -29,7 +29,7 @@ uint32_t *
 nv_pgraph_object(nv_t *d, unsigned subchannel)
 {
     nv_graph_t *graph = &d->graph;
-    if (d->board->chipset >= 0x10 && subchannel == nv4_graph_subchannel(graph))
+    if (d->chip->chipset >= 0x10 && subchannel == nv4_graph_subchannel(graph))
         return graph->current;
     return graph->context[subchannel];
 }
@@ -70,14 +70,14 @@ nv_pgraph_indexed_class(unsigned class_id)
 static int
 nv4_graph_is_blit(const nv_t *d, unsigned class_id)
 {
-    return class_id == 0x5f || (class_id == 0x9f && d->board->chipset >= 0x15);
+    return class_id == 0x5f || (class_id == 0x9f && d->chip->chipset >= 0x15);
 }
 
 int
 nv_pgraph_is_celsius(const nv_t *d, unsigned class_id)
 {
-    return (class_id == 0x56 && d->board->chipset >= 0x10) ||
-           (class_id == 0x96 && d->board->chipset >= 0x15);
+    return (class_id == 0x56 && d->chip->chipset >= 0x10) ||
+           (class_id == 0x96 && d->chip->chipset >= 0x15);
 }
 
 static void
@@ -126,7 +126,7 @@ nv4_graph_is_software_method(const nv_t *d, unsigned class_id, unsigned method)
         case 0x53:
             return method == 0x2f8 || method == 0x2fc;
         case 0x93:
-            return d->board->chipset >= 0x10 && (method == 0x2f8 || method == 0x2fc);
+            return d->chip->chipset >= 0x10 && (method == 0x2f8 || method == 0x2fc);
         case 0x56:
         case 0x96:
             return nv_pgraph_is_celsius(d, class_id) &&
@@ -156,7 +156,7 @@ nv4_graph_is_software_method(const nv_t *d, unsigned class_id, unsigned method)
 static int
 nv4_graph_trap_address(const nv_t *d, unsigned channel, uint32_t entry)
 {
-    if (d->board->chipset >= 0x10)
+    if (d->chip->chipset >= 0x10)
         return (channel << 20) | ((entry & 0xe000) << 3) | (entry & 0x1ffc);
     return (channel << 24) | (entry & 0xfffc);
 }
@@ -213,7 +213,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     if (method == 0) {
         const uint32_t instance = (data & 0xffff) << 4;
         uint32_t *context = graph->context[subchannel];
-        const int nv10 = d->board->chipset >= 0x10;
+        const int nv10 = d->chip->chipset >= 0x10;
         context[0] = nv_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
         context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
         context[2] = nv_ramin_readl(d, instance + 8);
@@ -222,7 +222,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             context[4] = nv_ramin_readl(d, instance + 12);
     } else {
         const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
-        const int nv10 = d->board->chipset >= 0x10;
+        const int nv10 = d->chip->chipset >= 0x10;
         const int native_surface3d = nv10 && class_id == 0x93;
         const int surface3d = class_id == 0x53 || native_surface3d;
         const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
@@ -367,7 +367,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         }
     }
     d->trace_method_blocked = 0;
-    if (d->board->chipset < 0x10 || !method || subchannel != nv4_graph_subchannel(graph))
+    if (d->chip->chipset < 0x10 || !method || subchannel != nv4_graph_subchannel(graph))
         memcpy(graph->current, graph->context[subchannel], sizeof(graph->current));
     graph->ctx_user = (graph->ctx_user & ~0xe000u) | (subchannel << 13);
     if (complete_notify && !graph->intr) {
@@ -432,7 +432,7 @@ static uint32_t *
 nv4_graph_context_register(nv_t *d, uint32_t addr, uint32_t *mask)
 {
     nv_graph_t *graph = &d->graph;
-    const int nv10 = d->board->chipset >= 0x10;
+    const int nv10 = d->chip->chipset >= 0x10;
     const unsigned current = nv10 ? 0x14c : 0x160;
     const unsigned cache = nv10 ? 0x160 : 0x180;
     *mask = UINT32_MAX;
@@ -471,7 +471,7 @@ uint32_t
 nv_pgraph_read(nv_t *d, uint32_t addr)
 {
     const nv_graph_t *graph = &d->graph;
-    const int nv10 = d->board->chipset >= 0x10;
+    const int nv10 = d->chip->chipset >= 0x10;
     const nv_m2mf_t *copy = &graph->m2mf;
     if (addr == (nv10 ? 0x770 : 0x760))
         return copy->pitch[0] | (copy->pitch[1] << 16);
@@ -563,7 +563,7 @@ void
 nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 {
     nv_graph_t *graph = &d->graph;
-    const int nv10 = d->board->chipset >= 0x10;
+    const int nv10 = d->chip->chipset >= 0x10;
     nv_m2mf_t *copy = &graph->m2mf;
     if (addr == (nv10 ? 0x770 : 0x760)) {
         copy->pitch[0] = value & 0xffff;
@@ -598,12 +598,12 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x640 && addr < 0x658) {
-        graph->surface_offset[(addr - 0x640) >> 2] = value & d->board->surface_offset_mask;
+        graph->surface_offset[(addr - 0x640) >> 2] = value & d->chip->surface_offset_mask;
         graph->vertex_valid |= 8;
         return;
     }
     if (addr >= 0x658 && addr < 0x670) {
-        graph->surface_base[(addr - 0x658) >> 2] = value & d->board->surface_offset_mask;
+        graph->surface_base[(addr - 0x658) >> 2] = value & d->chip->surface_offset_mask;
         return;
     }
     if (addr >= 0x670 && addr < 0x684) {
@@ -612,7 +612,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     if (addr >= 0x684 && addr < 0x69c) {
-        graph->surface_limit[(addr - 0x684) >> 2] = (value & (d->board->surface_offset_mask | 0x80000000u)) | 0xf;
+        graph->surface_limit[(addr - 0x684) >> 2] = (value & (d->chip->surface_offset_mask | 0x80000000u)) | 0xf;
         return;
     }
     if (addr >= 0x900 && addr < 0xa00) {
@@ -666,7 +666,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             return;
         case 0x710:
             if (nv10)
-                graph->surface_type = value & (d->board->chipset >= 0x15 ? NV15_SURFACE_FLIP_MASK | 3 : 3);
+                graph->surface_type = value & (d->chip->chipset >= 0x15 ? NV15_SURFACE_FLIP_MASK | 3 : 3);
             else
                 graph->context_valid = value & 0x0f731f3f;
             return;
@@ -683,7 +683,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
             graph->notify = value & 0x73110101;
             break;
         case 0x71c:
-            if (d->board->chipset < 0x15 || !(value & 3))
+            if (d->chip->chipset < 0x15 || !(value & 3))
                 return;
             if (value & 1)
                 nv15_graph_flip_bump(graph, 8, 12);
@@ -709,7 +709,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
         case 0x830: graph->context_format = value & 0x3f3f3f3f; return;
         case 0xe80:
             if (nv10)
-                nv10_celsius_current(d)->raster.blend = value & (d->board->chipset >= 0x15 ? 0x1ffff : 0xfff);
+                nv10_celsius_current(d)->raster.blend = value & (d->chip->chipset >= 0x15 ? 0x1ffff : 0xfff);
             return;
         case 0xe84:
             if (nv10)
@@ -751,7 +751,7 @@ nv_pgraph_write(nv_t *d, uint32_t addr, uint32_t value)
 void
 nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes)
 {
-    if (d->board->chipset < 0x10 || !core_cycles)
+    if (d->chip->chipset < 0x10 || !core_cycles)
         return;
     const double core = nv_pramdac_pll_frequency(d->pll[0]);
     const double memory = nv_pramdac_pll_frequency(d->pll[1]) * 16;

@@ -12,6 +12,10 @@
 # NVIDIA RIVA TNT to GeForce2 (NV4 to NV15)
 add_library(nvidia OBJECT
     vid_nv_device.c
+    vid_nv4.c
+    vid_nv5.c
+    vid_nv10.c
+    vid_nv15.c
     vid_nv_mmio.c
     vid_nv_pci.c
     vid_nv_pmc.c

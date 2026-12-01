@@ -97,7 +97,7 @@ nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
-    const int celsius = d->board->chipset >= 0x10;
+    const int celsius = d->chip->chipset >= 0x10;
     const int raw_y32 = surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4;
     const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
                               (celsius && class_id == 0x61 && ((format == 0xe && surface_format == 7) || raw_y32));

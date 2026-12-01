@@ -63,7 +63,7 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
     if (notify > 1 || graph->m2mf.format != 0x0101)
         return 0;
     const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, nv_pgraph_object(d, subchannel)[2]);
-    if (!copied && d->board->chipset < 0x10)
+    if (!copied && d->chip->chipset < 0x10)
         return 0;
     if (!nv_dma_write_notifier(d, nv_pgraph_object(d, subchannel)[1] >> 16, 1,
                                copied ? 0 : NV4_NOTIFY_PROTECTION_FAULT))

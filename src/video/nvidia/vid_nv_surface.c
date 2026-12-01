@@ -27,7 +27,7 @@ nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t i
 uint32_t
 nv_surface_2d_bound_mask(const nv_t *d)
 {
-    return d->board->chipset >= 0x10 ? 0x02000000 : 0x01000000;
+    return d->chip->chipset >= 0x10 ? 0x02000000 : 0x01000000;
 }
 
 int
@@ -35,7 +35,7 @@ nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                 unsigned alignment_mask, uint32_t instance)
 {
     nv_graph_t *graph = &d->graph;
-    const uint32_t offset_mask = d->board->surface_offset_mask;
+    const uint32_t offset_mask = d->chip->surface_offset_mask;
     const unsigned object = instance << 4;
     const uint32_t flags = nv_ramin_readl(d, object);
     const unsigned dma_class = flags & 0xfff;
@@ -61,7 +61,7 @@ nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     const unsigned alignment_mask = class_id == 0x62 ? 63 : 31;
-    const uint32_t pitch_mask = d->board->chipset >= 0x10 ? 0xfff0 : 0x1ff0;
+    const uint32_t pitch_mask = d->chip->chipset >= 0x10 ? 0xfff0 : 0x1ff0;
     switch (method) {
         case 0x184:
             return nv_surface_bind(d, 1, 2, alignment_mask, data);
@@ -87,7 +87,7 @@ nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data)
         case 0x30c:
             if (data & alignment_mask)
                 return 0;
-            graph->surface_offset[method == 0x308 ? 1 : 0] = data & d->board->surface_offset_mask;
+            graph->surface_offset[method == 0x308 ? 1 : 0] = data & d->chip->surface_offset_mask;
             return 1;
         default:
             return 0;
@@ -131,7 +131,7 @@ nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native)
         case 0x310:
             if (data & (native ? 63 : 31))
                 return 0;
-            graph->surface_offset[method == 0x30c ? 2 : 3] = data & d->board->surface_offset_mask;
+            graph->surface_offset[method == 0x30c ? 2 : 3] = data & d->chip->surface_offset_mask;
             graph->vertex_valid |= 8;
             return 1;
         default:
@@ -156,7 +156,7 @@ nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data)
         return 1;
     }
     if (method == 0x304 && !(data & 31)) {
-        graph->surface_offset[5] = data & d->board->surface_offset_mask;
+        graph->surface_offset[5] = data & d->chip->surface_offset_mask;
         graph->vertex_valid |= 8;
         return 1;
     }

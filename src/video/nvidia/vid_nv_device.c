@@ -1,5 +1,5 @@
 /*
- * 86Box NVIDIA NV4 to NV15 boards: device glue, BARs and recorded inputs.
+ * 86Box NVIDIA NV4 to NV15 device: init, BARs and recorded inputs.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -20,18 +20,6 @@
 #include <86box/vid_svga.h>
 #include "cpu.h"
 #include "vid_nv.h"
-
-#define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
-#define NV5_ROM "roms/video/nvidia/nv5/asus-v3800-ultra.rom"
-#define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
-#define NV15_ROM "roms/video/nvidia/nv15/asus-v7700-tvr.rom"
-
-static const nv_board_t nv4_boards[] = {
-    [NV4_CT6710] = { NV4_ROM, 0x8000, 0x1000000, 0x1000000, 0x0020, 0x04, 0, 0x00044000, 0x17, 0x00fffff0, 4 },
-    [NV5_V3800_ULTRA] = { NV5_ROM, 0x10000, 0x2000000, 0x2000000, 0x0029, 0x11, 1, 0x00114000, 0x14, 0x01fffff0, 5 },
-    [NV10_V6600] = { NV10_ROM, 0x10000, 0x2000000, 0x8000000, 0x0100, 0x10, 1, 0x01000010, 0x1c, 0x07fffff0, 0x10 },
-    [NV15_V7700_TVR] = { NV15_ROM, 0x10000, 0x2000000, 0x8000000, 0x0150, 0xa3, 1, 0x015000a3, 0x1c, 0x07fffff0, 0x15 }
-};
 
 static video_timings_t nv4_timings = { .type = VIDEO_PCI, .write_b = 2, .write_w = 2,
                                       .write_l = 1, .read_b = 20, .read_w = 20, .read_l = 21 };
@@ -55,7 +43,7 @@ nv4_bar0_readl(uint32_t addr, void *priv)
     const uint32_t offset = addr - d->bar[0];
     // The byte-addressed mirrors and unaligned accesses retain lane semantics.
     uint32_t value = 0;
-    if ((offset & 3) || offset - 0x300000u < d->board->rom_size ||
+    if ((offset & 3) || offset - 0x300000u < d->chip->rom_size ||
         offset - NV4_PRAMIN_BASE < NV4_PRAMIN_SIZE || nv_vga_alias(offset) || nv_vga_alias(offset + 3)) {
         for (unsigned i = 0; i < 4; i++)
             value |= (uint32_t) nv_mmio_read_register(d, offset + i) << (8 * i);
@@ -330,7 +318,7 @@ nv_device_update_mappings(nv_t *d)
     else
         mem_mapping_disable(&d->svga.mapping);
     mem_mapping_t *maps[] = { &d->mmio, &d->linear };
-    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->board->bar1_size };
+    const uint32_t sizes[] = { NV4_APERTURE_SIZE, d->chip->bar1_size };
     for (unsigned i = 0; i < 2; i++) {
         if (memory && d->bar[i])
             mem_mapping_set_addr(maps[i], d->bar[i], sizes[i]);
@@ -342,7 +330,7 @@ nv_device_update_mappings(nv_t *d)
                               ((uint32_t) d->pci[0x32] << 16) |
                               ((uint32_t) d->pci[0x31] << 8);
     if (memory && (d->pci[0x30] & 1) && rom_base)
-        mem_mapping_set_addr(&d->rom.mapping, rom_base, d->board->rom_size);
+        mem_mapping_set_addr(&d->rom.mapping, rom_base, d->chip->rom_size);
     else
         mem_mapping_disable(&d->rom.mapping);
 
@@ -351,16 +339,15 @@ nv_device_update_mappings(nv_t *d)
         io_sethandler(0x3b0, 0x30, nv4_port_in, NULL, NULL, nv4_port_out, NULL, NULL, d);
 }
 
-static void *
-nv4_init(const device_t *info)
+void *
+nv_device_init(const device_t *info, const nv_chip_t *chip)
 {
     nv_t *d = calloc(1, sizeof(*d));
-    const nv_board_t *board = &nv4_boards[info->local];
     if (!d)
         return NULL;
-    d->board = board;
-    if (board->chipset >= 0x10) {
-        const unsigned blocks = board->vram_size / NV10_TILE_BLOCK;
+    d->chip = chip;
+    if (chip->chipset >= 0x10) {
+        const unsigned blocks = chip->vram_size / NV10_TILE_BLOCK;
         d->fb_map.blocks = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
         if (!d->fb_map.blocks) {
             free(d);
@@ -368,10 +355,10 @@ nv4_init(const device_t *info)
         }
         d->graph_map.blocks = d->fb_map.blocks + blocks;
     }
-    d->fifo.channel_mask = board->chipset >= 0x10 ? 31 : 15;
-    if (board->chipset >= 0x10)
+    d->fifo.channel_mask = chip->chipset >= 0x10 ? 31 : 15;
+    if (chip->chipset >= 0x10)
         d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
-    if (rom_init(&d->rom, board->rom, 0xc0000, board->rom_size, board->rom_size - 1, 0,
+    if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {
         free(d->fb_map.blocks);
         free(d);
@@ -385,10 +372,10 @@ nv4_init(const device_t *info)
     d->ptimer_tsc = tsc;
     d->pci[0x00] = 0xde;
     d->pci[0x01] = 0x10;
-    d->pci[0x02] = board->pci_device & 0xff;
-    d->pci[0x03] = board->pci_device >> 8;
+    d->pci[0x02] = chip->pci_device & 0xff;
+    d->pci[0x03] = chip->pci_device >> 8;
     d->pci[0x04] = PCI_COMMAND_IO | PCI_COMMAND_MEM;
-    d->pci[0x08] = board->pci_revision;
+    d->pci[0x08] = chip->pci_revision;
     d->pci[0x0b] = 3;
     d->pci[0x14] = 8;
     for (unsigned i = 0; i < 4; i++)
@@ -396,7 +383,7 @@ nv4_init(const device_t *info)
     d->pci[0x30] = 1;
     d->pci[0x32] = 0x0c;
     d->pci[0x3d] = PCI_INTA;
-    if (board->chipset >= 0x10) {
+    if (chip->chipset >= 0x10) {
         d->pci[0x06] = 0xb0;
         d->pci[0x07] = 0x02;
         d->pci[0x34] = NV10_PCI_PM_CAP;
@@ -411,14 +398,14 @@ nv4_init(const device_t *info)
 
     d->ddc_gpio = i2c_gpio_init("ddc_nv4");
     d->ddc = ddc_init(i2c_gpio_get_bus(d->ddc_gpio));
-    if (board->secondary_ddc)
+    if (chip->secondary_ddc)
         d->secondary_ddc_gpio = i2c_gpio_init("ddc_nv5_secondary");
-    svga_init(info, &d->svga, d, board->vram_size, nv_vga_recalc, nv4_port_in, nv4_port_out,
-              board->chipset >= 0x10 ? nv10_cursor_draw : NULL,
-              board->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
+    svga_init(info, &d->svga, d, chip->vram_size, nv_vga_recalc, nv4_port_in, nv4_port_out,
+              chip->chipset >= 0x10 ? nv10_cursor_draw : NULL,
+              chip->chipset >= 0x10 ? nv10_pvideo_draw : NULL);
     const nv_trace_device_t inputs = {
         .priv      = d,
-        .board     = ((uint32_t) board->chipset << 16) | board->pci_device,
+        .board     = ((uint32_t) chip->chipset << 16) | chip->pci_device,
         .read      = nv4_replay_read,
         .write     = nv4_replay_write,
         .event     = nv4_replay_event,
@@ -430,9 +417,9 @@ nv4_init(const device_t *info)
     if (d->inputs)
         mem_mapping_set_handler(&d->svga.mapping, nv4_vga_readb, nv4_vga_readw, nv4_vga_readl, nv4_vga_writeb,
                                 nv4_vga_writew, nv4_vga_writel);
-    if (board->chipset >= 0x10) {
+    if (chip->chipset >= 0x10) {
         nv10_pvideo_reset(d);
-        const int sdl3 = board->chipset >= 0x15;
+        const int sdl3 = chip->chipset >= 0x15;
         const char *backend = getenv("NV15_GFX3D");
         /* Recordings and replays draw in software, which is deterministic. */
         if (!d->inputs && (sdl3 ? !backend || strcmp(backend, "software") : getenv("NV10_OPENGL") != NULL)) {
@@ -458,8 +445,8 @@ nv4_init(const device_t *info)
     return d;
 }
 
-static void
-nv4_close(void *priv)
+void
+nv_device_close(void *priv)
 {
     nv_t *d = priv;
     nv_trace_close(d->inputs);
@@ -479,32 +466,8 @@ nv4_close(void *priv)
     free(d);
 }
 
-static int
-nv4_available(void)
-{
-    return rom_present(NV4_ROM);
-}
-
-static int
-nv5_available(void)
-{
-    return rom_present(NV5_ROM);
-}
-
-static int
-nv10_available(void)
-{
-    return rom_present(NV10_ROM);
-}
-
-static int
-nv15_available(void)
-{
-    return rom_present(NV15_ROM);
-}
-
-static void
-nv4_speed_changed(void *priv)
+void
+nv_device_speed_changed(void *priv)
 {
     nv_t *d = priv;
     nv_ptimer_update(d);
@@ -512,56 +475,9 @@ nv4_speed_changed(void *priv)
     svga_recalctimings(&d->svga);
 }
 
-static void
-nv4_redraw(void *priv)
+void
+nv_device_force_redraw(void *priv)
 {
     nv_t *d = priv;
     d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
-
-const device_t nv4_creative_tnt_device = {
-    .name = "Creative Graphics Blaster RIVA TNT (CT6710)",
-    .internal_name = "nv4_creative_tnt",
-    .flags = DEVICE_AGP,
-    .init = nv4_init,
-    .close = nv4_close,
-    .available = nv4_available,
-    .speed_changed = nv4_speed_changed,
-    .force_redraw = nv4_redraw
-};
-
-const device_t nv5_asus_v3800_ultra_device = {
-    .name = "ASUS AGP-V3800 Ultra Deluxe (RIVA TNT2 Ultra)",
-    .internal_name = "nv5_asus_v3800_ultra",
-    .flags = DEVICE_AGP,
-    .local = NV5_V3800_ULTRA,
-    .init = nv4_init,
-    .close = nv4_close,
-    .available = nv5_available,
-    .speed_changed = nv4_speed_changed,
-    .force_redraw = nv4_redraw
-};
-
-const device_t nv10_asus_v6600_device = {
-    .name = "ASUS AGP-V6600 SDRAM (GeForce 256)",
-    .internal_name = "nv10_asus_v6600",
-    .flags = DEVICE_AGP,
-    .local = NV10_V6600,
-    .init = nv4_init,
-    .close = nv4_close,
-    .available = nv10_available,
-    .speed_changed = nv4_speed_changed,
-    .force_redraw = nv4_redraw
-};
-
-const device_t nv15_asus_v7700_tvr_device = {
-    .name = "ASUS AGP-V7700/32M TVR (GeForce2 GTS)",
-    .internal_name = "nv15_asus_v7700_tvr",
-    .flags = DEVICE_AGP,
-    .local = NV15_V7700_TVR,
-    .init = nv4_init,
-    .close = nv4_close,
-    .available = nv15_available,
-    .speed_changed = nv4_speed_changed,
-    .force_redraw = nv4_redraw
-};

@@ -22,7 +22,7 @@ nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned formats = graph->surface_format & 0xff;
-    const int nv10 = d->board->chipset >= 0x10;
+    const int nv10 = d->chip->chipset >= 0x10;
     const unsigned bytes_per_pixel = nv10 && formats == 0x11 ? 1 :
                                      nv10 && (formats == 0x77 || formats == 0xcc || formats == 0xdd) ? 4 : 2;
     uint16_t key565 = 0;

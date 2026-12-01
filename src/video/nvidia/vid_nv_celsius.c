@@ -75,7 +75,7 @@ nv10_graph_draw_primitive(nv_t *d, unsigned subchannel, const nv10_celsius_t *ce
     nv10_raster_batch_t *batch = NULL;
     nv10_raster_gpu_t *gpu = NULL;
     const int dma_texture = target.texture_dma[0] || target.texture_dma[1];
-    const int host_dma = d->board->chipset >= 0x15 && d->raster_gpu;
+    const int host_dma = d->chip->chipset >= 0x15 && d->raster_gpu;
     if ((!dma_texture || host_dma) && !d->trace && (d->fifo.push1 & 0x100) && (!blocks || !d->graph_map.aliases)) {
         if (dma_texture) {
             /* System-memory snapshots are local to nv10_render_primitive. */
@@ -710,7 +710,7 @@ nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned met
         case 0x214:
             if (data & 63)
                 return 0;
-            graph->surface_offset[method == 0x210 ? 2 : 3] = data & d->board->surface_offset_mask;
+            graph->surface_offset[method == 0x210 ? 2 : 3] = data & d->chip->surface_offset_mask;
             return 1;
         case 0x290:
             celsius->config = data & 0x01111101;

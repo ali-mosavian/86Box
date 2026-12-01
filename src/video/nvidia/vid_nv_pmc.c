@@ -43,7 +43,7 @@ uint32_t
 nv_pmc_read(const nv_t *d, uint32_t addr)
 {
     switch (addr) {
-        case 0: return d->board->pmc_boot;
+        case 0: return d->chip->pmc_boot;
         case 0x0100: return nv4_pmc_intr(d);
         case 0x0140: return d->pmc_intr_enable;
         case 0x0200: return d->pmc_enable;
@@ -64,7 +64,7 @@ nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value)
             const uint32_t disabled = d->pmc_enable & ~value;
             d->pmc_enable = value;
             nv_ptimer_schedule(d);
-            if (d->board->chipset >= 0x10) {
+            if (d->chip->chipset >= 0x10) {
                 if (disabled & NV4_PFIFO_ENABLE)
                     nv_pfifo_reset(&d->fifo);
                 if (disabled & NV10_PVIDEO_ENABLE)

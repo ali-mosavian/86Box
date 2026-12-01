@@ -22,7 +22,7 @@ static int
 nv4_pbus_pci_mirror(const nv_t *d, uint32_t addr)
 {
     const uint32_t offset = addr - NV4_PBUS_PCI_MIRROR;
-    return offset < (d->board->chipset >= 0x10 ? 0x100u : 0x40u) || offset == NV4_PCI_ROM_SHADOW;
+    return offset < (d->chip->chipset >= 0x10 ? 0x100u : 0x40u) || offset == NV4_PCI_ROM_SHADOW;
 }
 
 uint32_t
@@ -57,7 +57,7 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
     nv_t *d = priv;
     if (func)
         return;
-    if (d->board->chipset >= 0x10 && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
+    if (d->chip->chipset >= 0x10 && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
         static const uint8_t mask[] = { 0x17, 1, 0, 0xff };
         d->pci[addr] = value & mask[addr - NV10_PCI_AGP_COMMAND];
         return;
@@ -66,14 +66,14 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         case 0x04: value &= 0x07; break;
         case 0x13: d->bar[0] = (uint32_t) value << 24; break;
         case 0x17:
-            value &= (uint8_t) (~(d->board->bar1_size - 1u) >> 24);
+            value &= (uint8_t) (~(d->chip->bar1_size - 1u) >> 24);
             d->bar[1] = (uint32_t) value << 24;
             break;
         case 0x30: value &= 1; break;
-        case 0x31: value &= (uint8_t) (~(d->board->rom_size - 1u) >> 8); break;
+        case 0x31: value &= (uint8_t) (~(d->chip->rom_size - 1u) >> 8); break;
         case NV4_PCI_ROM_SHADOW: value &= 1; break;
         case NV10_PCI_PM_CONTROL:
-            if (d->board->chipset < 0x10 || ((value & 3) != 0 && (value & 3) != 3))
+            if (d->chip->chipset < 0x10 || ((value & 3) != 0 && (value & 3) != 3))
                 return;
             value &= 3;
             break;

@@ -103,7 +103,7 @@ nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned metho
     }
     if (((nv_pgraph_indexed_class(class_id) && method == 0x3e8) ||
          ((class_id == 0x61 || class_id == 0x65 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b ||
-           (class_id == 0x8a && d->board->chipset >= 0x10)) &&
+           (class_id == 0x8a && d->chip->chipset >= 0x10)) &&
           method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);

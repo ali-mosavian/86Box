@@ -43,7 +43,7 @@ nv_vga_recalc(svga_t *s)
     const unsigned pixel_format = s->crtc[0x28] & 3;
     s->remap_scanout = pixel_format && d->fb_map.active ? nv10_scanout_address : NULL;
     if (pixel_format) {
-        const int rgb555 = d->board->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
+        const int rgb555 = d->chip->chipset >= 0x10 && !(d->ramdac_general & NV10_PRAMDAC_RGB565);
         s->lowres = 0;
         s->bpp = pixel_format == 1 ? 8 : pixel_format == 2 ? (rgb555 ? 15 : 16) : 32;
         s->render = pixel_format == 1 ? svga_render_8bpp_highres :
@@ -137,7 +137,7 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
                 nv_pcrtc_scanout_latch(d);
         } else {
             s->crtc[s->crtcreg] = value;
-            if (d->board->chipset >= 0x10 && s->crtcreg == 0x31) {
+            if (d->chip->chipset >= 0x10 && s->crtcreg == 0x31) {
                 nv10_cursor_update(d);
                 return;
             }

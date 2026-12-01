@@ -55,8 +55,8 @@ nv_pcrtc_write(nv_t *d, uint32_t addr, uint32_t value)
             break;
         case 0x600804:
             // Celsius moves the HSYNC start-address selection from bit 2 to bit 1.
-            d->pcrtc_config = value & (d->board->chipset >= 0x10 ? 3u : 5u);
-            d->svga.display_start_at_frame = d->board->chipset >= 0x10 && (d->pcrtc_config & 2);
+            d->pcrtc_config = value & (d->chip->chipset >= 0x10 ? 3u : 5u);
+            d->svga.display_start_at_frame = d->chip->chipset >= 0x10 && (d->pcrtc_config & 2);
             nv_pcrtc_scanout_latch(d);
             break;
         default: break;
@@ -94,7 +94,7 @@ void
 nv_pcrtc_vblank(svga_t *s)
 {
     nv_t *d = s->priv;
-    if (d->board->chipset >= 0x10)
+    if (d->chip->chipset >= 0x10)
         nv10_pvideo_latch(d);
     if (s->remap_scanout)
         s->fullchange = s->monitor->mon_changeframecount;

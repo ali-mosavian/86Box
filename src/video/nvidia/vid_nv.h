@@ -17,7 +17,9 @@
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
 
-typedef struct {
+/* What one chip is and supports; vid_nv4.c, vid_nv5.c, vid_nv10.c and
+   vid_nv15.c each define one. */
+typedef struct nv_chip_t {
     const char *rom;
     unsigned rom_size, vram_size, bar1_size;
     uint16_t pci_device;
@@ -25,14 +27,7 @@ typedef struct {
     uint8_t secondary_ddc;
     uint32_t pmc_boot, pfb_boot, surface_offset_mask;
     uint8_t chipset;
-} nv_board_t;
-
-enum {
-    NV4_CT6710,
-    NV5_V3800_ULTRA,
-    NV10_V6600,
-    NV15_V7700_TVR
-};
+} nv_chip_t;
 
 typedef struct {
     pc_timer_t dma_timer;
@@ -150,7 +145,7 @@ typedef struct {
 typedef struct {
     svga_t svga;
     rom_t rom;
-    const nv_board_t *board;
+    const nv_chip_t *chip;
     mem_mapping_t mmio;
     mem_mapping_t linear;
     uint8_t pci[256];
@@ -241,7 +236,11 @@ nv_pfb_aperture_address(const nv_t *d, uint32_t address)
 }
 
 /* vid_nv_device.c */
-void nv_device_update_mappings(nv_t *d);
+void *nv_device_init(const device_t *info, const nv_chip_t *chip);
+void  nv_device_close(void *priv);
+void  nv_device_speed_changed(void *priv);
+void  nv_device_force_redraw(void *priv);
+void  nv_device_update_mappings(nv_t *d);
 
 /* vid_nv_mmio.c */
 void     nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value);

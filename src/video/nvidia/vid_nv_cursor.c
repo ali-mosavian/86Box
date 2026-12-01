@@ -23,7 +23,7 @@ nv10_cursor_update(nv_t *d)
     cursor->y = y - ((y & 0x800) ? 0x1000 : 0);
     cursor->yoff = MAX(0, -cursor->y);
     // GeForce 256 has no 32-bit cursor; NVIDIA's XP drivers use it on NV15.
-    const int bpp32 = (config & NV10_CURSOR_BPP32) && d->board->chipset > 0x10;
+    const int bpp32 = (config & NV10_CURSOR_BPP32) && d->chip->chipset > 0x10;
     cursor->cur_xsize = (config & NV10_CURSOR_WIDTH_64) ? 64 : 32;
     cursor->cur_ysize = (config & NV10_CURSOR_HEIGHT_64) ? 64 : 32;
     cursor->pitch = cursor->cur_xsize * (bpp32 ? 4 : 2);

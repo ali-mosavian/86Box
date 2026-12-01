@@ -12,9 +12,9 @@ static uint32_t
 nv4_mmio_read_value(nv_t *d, uint32_t addr)
 {
     uint32_t value;
-    if (d->board->chipset >= 0x10 && nv10_cursor_read(d, addr, &value))
+    if (d->chip->chipset >= 0x10 && nv10_cursor_read(d, addr, &value))
         return value;
-    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+    if (d->chip->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         return nv10_pvideo_read(&d->pvideo, addr);
     if (addr >= 0x1000 && addr < 0x2000)
         return nv_pbus_read(d, addr);
@@ -42,9 +42,9 @@ nv4_mmio_read_value(nv_t *d, uint32_t addr)
 void
 nv_mmio_write(nv_t *d, uint32_t addr, uint32_t value)
 {
-    if (d->board->chipset >= 0x10 && nv10_cursor_write(d, addr, value))
+    if (d->chip->chipset >= 0x10 && nv10_cursor_write(d, addr, value))
         return;
-    if (d->board->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
+    if (d->chip->chipset >= 0x10 && addr >= 0x8000 && addr < 0x9000)
         nv10_pvideo_write(d, addr, value);
     else if (addr >= 0x1000 && addr < 0x2000)
         nv_pbus_write(d, addr, value);
@@ -75,7 +75,7 @@ nv_mmio_read(nv_t *d, uint32_t addr, unsigned size)
 {
     const uint32_t aligned = addr & ~3u;
     const uint32_t value = nv4_mmio_read_value(d, aligned);
-    if (d->board->chipset >= 0x10 && aligned == 0x400000 + NV10_PGRAPH_PIPE_DATA &&
+    if (d->chip->chipset >= 0x10 && aligned == 0x400000 + NV10_PGRAPH_PIPE_DATA &&
         (addr & 3) + size == 4)
         d->graph.pipe_address += 4;
     if (d->trace && !(addr & 3) && d->trace_reads < 256) {
@@ -88,7 +88,7 @@ nv_mmio_read(nv_t *d, uint32_t addr, unsigned size)
 uint8_t
 nv_mmio_read_register(nv_t *d, uint32_t addr)
 {
-    if (addr >= 0x300000 && addr < 0x300000 + d->board->rom_size)
+    if (addr >= 0x300000 && addr < 0x300000 + d->chip->rom_size)
         return d->rom.rom[addr - 0x300000];
     if (addr >= NV4_PRAMIN_BASE && addr < NV4_PRAMIN_BASE + NV4_PRAMIN_SIZE)
         return d->svga.vram[nv_ramin_address(d, addr - NV4_PRAMIN_BASE)];
