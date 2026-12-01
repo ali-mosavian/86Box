@@ -355,9 +355,9 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         }
         d->graph_map.blocks = d->fb_map.blocks + blocks;
     }
-    d->channel_mask = chip->chipset >= 0x10 ? 31 : 15;
+    d->channel_mask = chip->fifo_channels - 1;
     nv_pgraph_init(d);
-    if (chip->chipset >= 0x10)
+    if (chip->fifo_dma_ctl_valid)
         d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
     if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {

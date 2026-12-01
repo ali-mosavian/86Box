@@ -25,6 +25,17 @@ static const nv_chip_t nv5_chip = {
     .surface_offset_mask = 0x01fffff0,
     .chipset             = 5,
     .classes             = nv4_classes,
+
+    /* PFIFO */
+    .fifo_channels        = 16,
+    .fifo_vram_pushbuffer = 1,
+    .fifo_reference       = 0,
+    .fifo_non_increasing  = 0,
+    .fifo_dma_ctl_valid   = 0,
+    .fifo_error_status    = 0,
+    .fifo_timeslices      = 0,
+    .fifo_restore_full    = 0,
+    .fifo_ramfc_mask      = 0x1fe,
 };
 
 static void *

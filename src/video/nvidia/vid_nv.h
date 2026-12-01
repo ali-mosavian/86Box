@@ -77,6 +77,17 @@ typedef struct nv_chip_t {
     uint32_t pmc_boot, pfb_boot, surface_offset_mask;
     uint8_t chipset;
     const nv_class_t *const *classes; /* the classes PGRAPH accepts, NULL-terminated */
+
+    /* PFIFO */
+    uint8_t  fifo_channels;        /* 16 or 32 */
+    uint8_t  fifo_vram_pushbuffer; /* DMA pushbuffers can live in VRAM */
+    uint8_t  fifo_reference;       /* REF_CNT: method 50h, CACHE1_REF, a RAMFC word and user offset 48h */
+    uint8_t  fifo_non_increasing;  /* non-increasing method headers, kept in bit 0 of DMA_STATE and CACHE1 */
+    uint8_t  fifo_dma_ctl_valid;   /* DMA_CTL is valid at reset and for PIO channels; valid and empty idles */
+    uint8_t  fifo_error_status;    /* 2080h reports a CACHE1 error */
+    uint8_t  fifo_timeslices;      /* wait-retry and timeslice registers 2040h-204Ch */
+    uint8_t  fifo_restore_full;    /* restoring GET to just behind PUT marks CACHE1 full */
+    uint16_t fifo_ramfc_mask;      /* writable bits of the RAMFC register */
 } nv_chip_t;
 
 typedef struct {
