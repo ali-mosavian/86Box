@@ -2484,15 +2484,16 @@ test_stretch_path(void)
         random_clip_rects(&op);
         compare_path("stretch path", &op, "stretch");
 
-        /* a step away: x steps not 16.16, held or a rounding filter, source tiles, a blend, a key, RGB 565 bytes
-           filtered */
+        /* a step away: x steps not 16.16, held stepping back or a rounding filter, source tiles, a blend, a key,
+           RGB 565 bytes filtered */
         switch (i % 5) {
             case 0:
                 if (i % 4 == 1)
                     op.source.x.denominator = 65535;
-                else if (i % 4 == 3)
+                else if (i % 4 == 3) { /* held, stepping back */
                     op.source.x.clamp = 1;
-                else {
+                    op.source.x.step  = 0u - op.source.x.step;
+                } else {
                     op.source.filter = GFX3D_FILTER_LINEAR;
                     op.source.round  = 1;
                 }
@@ -2667,6 +2668,43 @@ test_aliased_memories(void)
         cases++;
     }
     summary("aliased memories");
+}
+
+/* Held steps forward take the copy and stretch paths, and draw as the reference: rows whose texels stay inside the
+   source as unheld steps read them, and those where the hold engages, at either edge, as held. */
+static void
+test_held_paths(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        const gfx3d_format_t format  = (i % 2) ? GFX3D_FMT_RGB565 : GFX3D_FMT_ARGB8888;
+        const int            stretch = (i / 2) % 2;
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 60, 12);
+        random_source(&op, GFX3D_BLIT_SRC_SURFACE, 0);
+        op.pattern.transparent = 0;
+        op.outcome[0].rop      = 0xcc;
+        op.write_mask          = open_mask(gfx3d_bytes_per_pixel(format));
+        op.order               = GFX3D_BLIT_AS_COPIED;
+        op.source.convert      = GFX3D_CONVERT_CHANNELS; /* the format's own, packing back */
+        op.source.x.clamp      = 1;
+        op.source.y.clamp      = 1;
+        op.source.x.limit      = (i % 3) ? 2 * CANVAS_W : range(4, 40); /* the hold engages at times */
+        op.source.y.limit      = 2 * CANVAS_H;
+        if (stretch) {
+            op.source.x.denominator = 65536;
+            op.source.x.step        = (uint32_t) range(1 << 14, 3 << 16);
+            op.source.x.phase       = (uint32_t) range(0, 1 << 16);
+            op.source.filter        = (i % 4) >= 2 ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+        }
+        for (int r = 0; r < RECTS; r++)
+            rects[r].src_x = (i % 5) ? range(0, 20) : range(-8, 0);
+        compare_path("held paths", &op, stretch ? "stretch" : "copy");
+    }
+    summary("held paths");
 }
 
 /* The vector loops against the one-pixel loop on the same rows, wide and narrow, the destination clear of the
@@ -4984,6 +5022,7 @@ main(void)
     test_line_path();
     test_overlap_paths();
     test_aliased_memories();
+    test_held_paths();
     test_stretch_rows();
     test_verify();
     test_reset();

@@ -476,6 +476,25 @@ unit_step(const gfx3d_step_t *s)
     return (s->step == 1) && (s->denominator <= 1) && !s->clamp;
 }
 
+/* Whether an axis steps forward, and held steps forward: its texels at distance i0 to i1 then read as it reads them
+   unheld, where held_inside says. */
+static int
+steps_forward(const gfx3d_step_t *s)
+{
+    return !s->clamp || ((int32_t) s->step > 0);
+}
+
+/* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits, so
+   that it reads them as it would unheld; an axis that is not held always. */
+static int
+held_inside(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1)
+{
+    if (!s->clamp)
+        return 1;
+    return ((int32_t) s->step > 0) && (((uint64_t) s->phase + (uint64_t) i1 * s->step) <= UINT32_MAX)
+        && (plain_texel(s, origin, i0) >= 0) && (plain_texel(s, origin, i1) <= s->limit);
+}
+
 /* The texel column the source reads for pixel x of rectangle r, on the paths that take it: their x steps one texel,
    never held. */
 static int
@@ -1197,7 +1216,7 @@ copies(blit_t *b)
 {
     const gfx3d_blit_t *op = b->op;
 
-    if (!raw_texels(b) || !unit_step(&op->source.x) || !opaque(&op->pattern))
+    if (!raw_texels(b) || (op->source.x.step != 1) || (op->source.x.denominator > 1) || !opaque(&op->pattern))
         return 0;
     for (int k = 0; k < 4; k++) {
         const gfx3d_blit_outcome_t *outcome = &op->outcome[k];
@@ -1221,7 +1240,7 @@ stretches(const blit_t *b)
     const gfx3d_blit_t        *op  = b->op;
     const gfx3d_blit_source_t *src = &op->source;
 
-    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || (src->x.denominator != 65536) || src->x.clamp || b->blends || !opaque(&op->pattern)
+    if ((src->surface.buffer.layout == GFX3D_LAYOUT_TILES) || (src->x.denominator != 65536) || !steps_forward(&src->x) || b->blends || !opaque(&op->pattern)
         || !keys_off(op) || !stores_source(b, &op->outcome[0]))
         return 0;
     if (src->filter != GFX3D_FILTER_LINEAR)
@@ -1486,7 +1505,7 @@ run_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
         const int      x   = piece_runs(b, r, y, v, x0, x1, reverse, 1, &n, &d, &s);
         const size_t   len = (size_t) n * bytes;
 
-        if (!d || !s)
+        if (!d || !s || !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left))
             run_generic(b, r, y, x, x + n, reverse);
         else if (moves_whole(d, s, len, reverse))
             memmove(d, s, len);
@@ -1530,7 +1549,7 @@ run_key_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1,
         const uint8_t *s;
         const int      x = piece_runs(b, r, y, v, x0, x1, reverse, 1, &n, &d, &s);
 
-        if (!d || !s)
+        if (!d || !s || !held_inside(&b->op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left))
             run_generic(b, r, y, x, x + n, reverse);
         else
             switch (b->bytes) {
@@ -1670,7 +1689,8 @@ stretch_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int v1, 
     int64_t                    limit;
 
     row->d = NULL;
-    if ((last > UINT32_MAX) || (((int64_t) r->src_x + (int64_t) (last >> 16)) >= INT_MAX))
+    if ((last > UINT32_MAX) || (((int64_t) r->src_x + (int64_t) (last >> 16)) >= INT_MAX)
+        || !held_inside(&src->x, r->src_x, i, i + (uint32_t) (n - 1)))
         return 0;
     acc0       = src->x.phase + i * src->x.step;
     u0         = r->src_x + (int) (acc0 >> 16);
