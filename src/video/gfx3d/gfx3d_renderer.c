@@ -313,9 +313,22 @@ gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
 int
 gfx3d_fill(gfx3d_renderer_t *renderer, const gfx3d_fill_t *fill)
 {
-    if (fill->buffer.memory)
-        return 0; /* not video memory */
-    return renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
+    gfx3d_extent_t span;
+    int            taken;
+
+    if (fill->buffer.memory) {
+        gfx3d_fill_memory(fill->buffer.memory, fill);
+        return GFX3D_BLIT_LANDED;
+    }
+    taken = renderer->ops->fill ? renderer->ops->fill(renderer->priv, fill) : 0;
+    if (taken)
+        return taken;
+    /* refused: in memory, as a refused blit */
+    span = gfx3d_fill_footprint(fill, renderer->mem.size);
+    before_memory(renderer, NULL, 0, &span, span.size != 0);
+    gfx3d_fill_memory(&renderer->mem, fill);
+    after_memory(renderer, &span, span.size != 0);
+    return GFX3D_BLIT_LANDED;
 }
 
 /* Draws a blit the backend refused, or its line when walk is not NULL, in memory, after what was drawn over the

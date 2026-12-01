@@ -36,7 +36,9 @@ typedef struct gfx3d_backend_ops_t {
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
     void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
-    int (*fill)(void *priv, const gfx3d_fill_t *fill);                     /* NULL: the caller fills */
+    /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot fill, which the renderer does in
+       memory, that fill alone */
+    int (*fill)(void *priv, const gfx3d_fill_t *fill);
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot draw the blit, which the renderer draws
        in memory, that blit alone */
     int (*blit)(void *priv, const gfx3d_blit_t *op);
@@ -160,6 +162,9 @@ extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t p
    whole bands of tiles of a tiled buffer, all of one in a Morton order. */
 extern void gfx3d_buffer_span(const gfx3d_buffer_t *b, unsigned int bytes, int x0, int y0, int x1, int y1, uint64_t *begin,
                               uint64_t *end);
+
+/* The bytes of a memory of size bytes that a fill writes; none when its rectangle is empty or not of whole rows. */
+extern gfx3d_extent_t gfx3d_fill_footprint(const gfx3d_fill_t *fill, uint32_t size);
 
 #define GFX3D_DRAW_READS (GFX3D_MAX_TEXTURES * GFX3D_MAX_LEVELS)
 

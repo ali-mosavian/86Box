@@ -153,6 +153,22 @@ software_blit_line(void *priv, const gfx3d_blit_t *op, const gfx3d_line_walk_t *
 }
 
 static int
+software_fill(void *priv, const gfx3d_fill_t *fill)
+{
+    software_t          *sw   = (software_t *) priv;
+    const gfx3d_extent_t none = { 0, 0 };
+    gfx3d_extent_t       dst;
+
+    if (sw->batch && gfx3d_batch_pending(sw->batch)) {
+        dst = gfx3d_fill_footprint(fill, sw->mem.size);
+        if (gfx3d_batch_conflicts(sw->batch, &dst, NULL, &none, NULL))
+            gfx3d_batch_flush(sw->batch);
+    }
+    gfx3d_fill_memory(&sw->mem, fill);
+    return GFX3D_BLIT_LANDED;
+}
+
+static int
 software_blit_triangle(void *priv, const gfx3d_blit_t *op, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                        const gfx3d_vertex_t *v2, float pixel_center)
 {
@@ -203,6 +219,7 @@ const gfx3d_backend_ops_t gfx3d_software_ops = {
     .draw_line         = software_draw_line,
     .synchronize       = software_synchronize,
     .synchronize_range = software_synchronize_range,
+    .fill              = software_fill,
     .blit              = software_blit,
     .blit_line         = software_blit_line,
     .blit_triangle     = software_blit_triangle,

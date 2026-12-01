@@ -2052,7 +2052,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     surface_t   *copy = NULL;
 
     if (rect_empty(&r))
-        return 1;
+        return GFX3D_BLIT_LANDED;
     for (int i = 0; i < GPU_MAX_SURFACES; i++) {
         surface_t   *s  = &v->surfaces[i];
         const span_t ss = surface_span(s, &s->valid);
@@ -2066,7 +2066,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     if (!copy) {
         gfx3d_fill_memory(&v->mem, fill);
         v->epoch++; /* textures may read what it filled */
-        return 1;
+        return GFX3D_BLIT_LANDED;
     }
     /* the copy takes in what video memory changed, and grows to the rectangle */
     flush(v);
@@ -2079,7 +2079,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     copy->write_mask |= 0xffffffff;
     copy->used = v->epoch;
     v->live    = 1;
-    return 1;
+    return GFX3D_BLIT_HELD;
 }
 
 static void
