@@ -680,7 +680,8 @@ typedef enum gfx3d_blit_source_kind_t {
 } gfx3d_blit_source_kind_t;
 
 /* What a surface source makes of its texels. A linear filter weighs two texels along x on the nearest texel's row
-   and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8. */
+   and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8, or with the source's round
+   (t0 * (256 - w) + t1 * w + 128) >> 8. */
 typedef enum gfx3d_convert_t {
     /* the texel's bytes, as many as the destination's, those past the texel's 0; linear: each byte filtered */
     GFX3D_CONVERT_BYTES,
@@ -708,6 +709,7 @@ typedef struct gfx3d_blit_source_t {
     gfx3d_step_t             x;       /* SURFACE and MONO: the texel column from the rectangle's src_x */
     gfx3d_step_t             y;       /* and row from its src_y */
     gfx3d_filter_t           filter;  /* SURFACE: LINEAR, or else nearest */
+    int                      round;   /* SURFACE, LINEAR: each weighing rounds to the nearest */
     gfx3d_convert_t          convert; /* SURFACE */
     const uint32_t          *palette; /* CHANNELS: a CI8 texel's 256 ARGB8888 entries; NULL: grey */
     gfx3d_yuv_matrix_t       yuv;     /* CHANNELS: of a YUYV, UYVY or AYUV8888 texel */
