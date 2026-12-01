@@ -58,6 +58,7 @@ typedef struct blit_t {
     const gfx3d_yuv_matrix_t *yuv;       /* a surface's, resolved */
     int                       blends;    /* S blends with D */
     int                       weighs;    /* the blend's rgb combine changes the sample's colour */
+    int                       plain;     /* a surface of steps not held, rounding down, K its raw texel */
     int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
     path_t                    path;
     /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
@@ -179,12 +180,14 @@ write_pixel(const gfx3d_memory_t *mem, int wrap, uint32_t addr, unsigned int byt
             gfx3d_write_mem(mem, addr, bytes, v, 0xffffffff);
         else
             gfx3d_store_le(mem->base + addr, bytes, v);
-        gfx3d_memory_written(mem, addr, bytes);
+        if (mem->written) /* most memories tell no one, which is decided here, in line */
+            gfx3d_memory_written(mem, addr, bytes);
         return;
     }
     for (unsigned int i = 0; (i < bytes) && mem->size; i++) {
         *gfx3d_memory_ptr(mem, (addr + i) % mem->size) = (uint8_t) (v >> (8 * i));
-        gfx3d_memory_written(mem, (addr + i) % mem->size, 1);
+        if (mem->written)
+            gfx3d_memory_written(mem, (addr + i) % mem->size, 1);
     }
 }
 
@@ -342,46 +345,37 @@ gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels)
     pattern->repeated = (unsigned int) (pixels % repeat);
 }
 
-/* An axis's accumulator at distance i from the rectangle's edge: modulo 2^32, or past it when the axis is held. */
-static uint64_t
-accumulated(const gfx3d_step_t *s, uint32_t i)
+/* The texel an axis places at distance i from the rectangle's edge when it is not held: its accumulator modulo 2^32;
+   a copy's steps divide by nothing. */
+static inline int
+plain_texel(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    if (s->clamp)
-        return (uint64_t) s->phase + (uint64_t) i * s->step;
-    return s->phase + i * s->step;
+    const uint32_t acc = s->phase + i * s->step;
+
+    return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
-/* The texel an axis's accumulator places at distance i from the rectangle's edge; a copy's steps divide by
-   nothing. */
+/* The texel a held axis places at distance i, its accumulator past 2^32, before it is held. */
 static int64_t
-placed_texel(const gfx3d_step_t *s, int origin, uint32_t i)
+held_place(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    const uint64_t acc = accumulated(s, i);
-    const uint64_t at  = (s->denominator > 1) ? (acc / s->denominator) : acc;
+    const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
 
-    if (s->clamp)
-        return (int64_t) origin + (int64_t) at;
-    return (int) ((uint32_t) origin + (uint32_t) at);
+    return (int64_t) origin + (int64_t) ((s->denominator > 1) ? (acc / s->denominator) : acc);
 }
 
-/* Texel t held to 0 to the axis's limit when it clamps. */
+/* Texel t held to 0 to the axis's limit. */
 static int
 held_texel(const gfx3d_step_t *s, int64_t t)
 {
-    return !s->clamp ? (int) t : ((t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t));
+    return (t < 0) ? 0 : ((t > s->limit) ? s->limit : (int) t);
 }
 
-/* The texel an axis reads at distance i from the rectangle's edge: as placed_texel and held_texel say, an axis that
-   is not held in 32 bits at once, as its every row's texels are looked up. */
+/* The texel an axis reads at distance i from the rectangle's edge. */
 static inline int
 texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    uint32_t acc;
-
-    if (s->clamp)
-        return held_texel(s, placed_texel(s, origin, i));
-    acc = s->phase + i * s->step;
-    return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
+    return s->clamp ? held_texel(s, held_place(s, origin, i)) : plain_texel(s, origin, i);
 }
 
 int
@@ -390,33 +384,44 @@ gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return texel_at(s, origin, i);
 }
 
-/* The texel a linear filter weighs in after texel t of an axis. */
+/* The texel a linear filter weighs in after texel t of an axis that is not held. */
 static int
 next_texel(const gfx3d_step_t *s, int t)
 {
     return (t < s->limit) ? (t + 1) : t;
 }
 
-/* The texel a linear filter weighs in at distance i: after the placed one, held as the axis holds it. */
-static inline int
-next_texel_at(const gfx3d_step_t *s, int origin, uint32_t i)
+/* The texel a linear filter weighs in at distance i of a held axis: after the placed one, held. */
+static int
+held_next(const gfx3d_step_t *s, int origin, uint32_t i)
 {
-    int64_t t;
+    const int64_t t = held_place(s, origin, i);
 
-    if (!s->clamp)
-        return next_texel(s, texel_at(s, origin, i));
-    t = placed_texel(s, origin, i);
     return held_texel(s, (t < s->limit) ? (t + 1) : t);
 }
 
-/* The weight of 256 a linear filter gives the next texel at distance i from the rectangle's edge. */
-static uint32_t
-weight_at(const gfx3d_step_t *s, uint32_t i)
+/* The weight of 256 a linear filter gives the next texel at distance i from the rectangle's edge, when the axis is
+   not held and when it is. */
+static inline uint32_t
+plain_weight(const gfx3d_step_t *s, uint32_t i)
 {
     const uint32_t den = s->denominator ? s->denominator : 1;
-    const uint32_t at  = s->clamp ? (uint32_t) (accumulated(s, i) % den) : ((s->phase + i * s->step) % den);
 
-    return (uint32_t) (((uint64_t) at << 8) / den);
+    return (uint32_t) (((uint64_t) ((s->phase + i * s->step) % den) << 8) / den);
+}
+
+static uint32_t
+held_weight(const gfx3d_step_t *s, uint32_t i)
+{
+    const uint32_t den = s->denominator ? s->denominator : 1;
+
+    return (uint32_t) (((((uint64_t) s->phase + (uint64_t) i * s->step) % den) << 8) / den);
+}
+
+static inline uint32_t
+weight_at(const gfx3d_step_t *s, uint32_t i)
+{
+    return s->clamp ? held_weight(s, i) : plain_weight(s, i);
 }
 
 /* The texels an axis reads from i0 to i1, lo to hi; 0 when its accumulator wraps between, so it may read any. */
@@ -586,35 +591,50 @@ weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t 
     return out;
 }
 
-/* S and K of a surface at pixel i, j of rectangle r. */
-static void
-surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
+/* S and K of a surface at pixel i, j of rectangle r. A plain source, of steps not held, a filter that rounds down and
+   its raw texel for K, samples with that arithmetic alone, which the compiler keeps apart from the rest. */
+__attribute__((always_inline)) static inline void
+sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out, const int plain)
 {
     const gfx3d_blit_source_t *src    = &b->op->source;
     const gfx3d_format_t       format = b->op->dst.format;
-    const int                  u      = texel_at(&src->x, r->src_x, i);
-    const int                  v      = texel_at(&src->y, r->src_y, j);
+    const int                  u      = plain ? plain_texel(&src->x, r->src_x, i) : texel_at(&src->x, r->src_x, i);
+    const int                  v      = plain ? plain_texel(&src->y, r->src_y, j) : texel_at(&src->y, r->src_y, j);
     const uint32_t             addr   = gfx3d_address(&src->surface.buffer, u, v, b->src_bytes);
     uint32_t                   c;
 
     out->k      = read_pixel(b->src_mem, src->surface.wrap, addr, b->src_bytes);
     out->stores = !src->bounded || inside(b->src_mem, src->surface.wrap, addr, b->src_bytes);
-    c           = converted(b, u, v, out->k);
+    c           = (src->convert == GFX3D_CONVERT_CHANNELS) ? converted(b, u, v, out->k) : out->k;
     if (src->filter == GFX3D_FILTER_LINEAR) { /* along x on both rows, then between them */
-        const int      u1 = src->x.clamp ? next_texel_at(&src->x, r->src_x, i) : next_texel(&src->x, u);
-        const int      v1 = src->y.clamp ? next_texel_at(&src->y, r->src_y, j) : next_texel(&src->y, v);
-        const uint32_t wx = weight_at(&src->x, i);
+        const int      u1 = (plain || !src->x.clamp) ? next_texel(&src->x, u) : held_next(&src->x, r->src_x, i);
+        const int      v1 = (plain || !src->y.clamp) ? next_texel(&src->y, v) : held_next(&src->y, r->src_y, j);
+        const uint32_t wx = plain ? plain_weight(&src->x, i) : weight_at(&src->x, i);
+        const uint32_t wy = plain ? plain_weight(&src->y, j) : weight_at(&src->y, j);
 
-        c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx), weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx),
-                           weight_at(&src->y, j));
+        if (plain)
+            c = gfx3d_lerp_argb(gfx3d_lerp_argb(c, texel(b, u1, v), wx), gfx3d_lerp_argb(texel(b, u, v1), texel(b, u1, v1), wx), wy);
+        else
+            c = weighed_texels(src, weighed_texels(src, c, texel(b, u1, v), wx),
+                               weighed_texels(src, texel(b, u, v1), texel(b, u1, v1), wx), wy);
     }
     if (src->convert == GFX3D_CONVERT_CHANNELS)
         out->s = gfx3d_pack_color(format, c);
     else
         out->s = c & low_bytes(b->bytes);
-    out->k = src->key_converted ? out->s : out->k;
+    if (!plain && src->key_converted)
+        out->k = out->s;
     if (b->blends) /* under BYTES, S as the destination format holds it */
         out->argb = blend_source(b, (src->convert == GFX3D_CONVERT_CHANNELS) ? c : gfx3d_unpack_color(format, out->s, NULL), i, j);
+}
+
+static void
+surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
+{
+    if (b->plain)
+        sample_surface(b, r, i, j, out, 1);
+    else
+        sample_surface(b, r, i, j, out, 0);
 }
 
 /* S and K at pixel i, j of rectangle r. */
@@ -762,6 +782,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->yuv       = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
     b->blends    = op->blend.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE);
     b->weighs    = b->blends && !passes_texel(&op->blend.rgb);
+    b->plain     = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted;
     b->path      = PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE));
 }
@@ -1527,7 +1548,7 @@ run_stretch(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, 
             row.sx0   = -(int) (acc0 >> 16);
             row.sxlim = (limit > INT_MAX) ? INT_MAX : ((limit < INT_MIN) ? INT_MIN : (int) limit);
             row.s0    = src_run(b, u0, v, (uint64_t) end - (uint64_t) u0 + 1);
-            row.s1    = row.linear ? src_run(b, u0, next_texel_at(&src->y, r->src_y, j), (uint64_t) end - (uint64_t) u0 + 1) : row.s0;
+            row.s1    = row.linear ? src_run(b, u0, (src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v)), (uint64_t) end - (uint64_t) u0 + 1) : row.s0;
             row.d     = (row.s0 && row.s1) ? dst_run(b, x0, y, n) : NULL;
         }
         if (row.d)
