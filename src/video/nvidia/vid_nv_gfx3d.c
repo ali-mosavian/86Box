@@ -1,5 +1,7 @@
 /*
- * 86Box NVIDIA NV4 to NV15 renderer bridge: the only way into the 3D renderers.
+ * 86Box NVIDIA NV4 to NV15 renderer bridge: the chip's gfx3d renderer over
+ * VRAM, the guard of the CPU's access to it, and the only way into the 3D
+ * renderers.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -10,27 +12,102 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
-/* Opens the chip's GPU lane, unless inputs are recorded or replayed: those
-   draw in software, which is deterministic. */
+/* Marks the pages of `size` VRAM bytes from `address` changed for the display. */
+static void
+nv_gfx3d_changed(nv_t *d, uint32_t address, uint32_t size)
+{
+    const uint32_t last = MIN((uint64_t) address + size, (uint64_t) d->svga.vram_mask + 1) - 1;
+
+    if (size && address <= last)
+        memset(d->svga.changedvram + (address >> 12), d->svga.monitor->mon_changeframecount,
+               (last >> 12) - (address >> 12) + 1);
+}
+
+/* gfx3d wrote `size` bytes of VRAM at `offset`, after tiling. */
+static void
+nv_gfx3d_vram_written(void *priv, uint32_t offset, uint32_t size)
+{
+    nv_gfx3d_changed(priv, offset, size);
+}
+
+/* The host GPU put `size` color bytes at PGRAPH address `offset` into VRAM. */
+static void
+nv_gfx3d_drawn(void *priv, uint32_t offset, uint32_t size)
+{
+    nv_t          *d     = priv;
+    const uint32_t *pages = d->gfx3d.vram.pages;
+
+    if (!pages) {
+        nv_gfx3d_changed(d, offset, size);
+        return;
+    }
+    for (uint64_t at = offset; at < (uint64_t) offset + size && at <= d->svga.vram_mask; at = (at | 0xff) + 1)
+        nv_gfx3d_changed(d, pages[at >> NV10_TILE_BLOCK_SHIFT], NV10_TILE_BLOCK);
+}
+
+/* The PGRAPH address of each VRAM block, which CPU accesses after tiling guard. */
+static void
+nv_gfx3d_map_logical(nv_gfx3d_t *gfx3d)
+{
+    const gfx3d_memory_t *vram = &gfx3d->vram;
+
+    if (!gfx3d->logical)
+        return;
+    for (uint32_t block = 0; block < vram->size >> NV10_TILE_BLOCK_SHIFT; block++)
+        gfx3d->logical[vram->pages[block] >> NV10_TILE_BLOCK_SHIFT] = block << NV10_TILE_BLOCK_SHIFT;
+}
+
+/* Creates the chip's renderer over VRAM as PGRAPH addresses it: software, or with NV15_GFX3D naming one the host GPU
+   backend of an SDL3 lane chip, unless inputs are recorded or replayed, which draw in software for determinism.
+   A host GPU also draws Celsius through the GPU lane; NV10_OPENGL opens the C++ OpenGL lane instead. */
 void
 nv_gfx3d_init(nv_t *d)
 {
-    nv_gfx3d_t *gfx3d = &d->gfx3d;
-    if (d->chip->gpu_lane == NV_GPU_LANE_NONE || d->inputs)
-        return;
-    const int sdl3 = d->chip->gpu_lane == NV_GPU_LANE_SDL3;
-    const char *backend = getenv("NV15_GFX3D");
-    if (sdl3 ? !backend || strcmp(backend, "software") : getenv("NV10_OPENGL") != NULL) {
-        gfx3d->gpu = nv10_raster_gpu_create(sdl3);
-        gfx3d->defer = gfx3d->gpu && (sdl3 || getenv("NV10_OPENGL_DEFER"));
+    nv_gfx3d_t     *gfx3d   = &d->gfx3d;
+    const char     *setting = getenv("NV15_GFX3D");
+    gfx3d_backend_t backend = GFX3D_BACKEND_SOFTWARE;
+
+    if (d->chip->gpu_lane == NV_GPU_LANE_SDL3 && !d->inputs && setting && strcmp(setting, "software"))
+        backend = gfx3d_backend_named(setting);
+    gfx3d->vram = (gfx3d_memory_t) {
+        .base         = d->svga.vram,
+        .size         = d->svga.vram_mask + 1,
+        .pages        = d->graph_map.blocks,
+        .page_shift   = NV10_TILE_BLOCK_SHIFT,
+        .written      = nv_gfx3d_vram_written,
+        .written_priv = d,
+    };
+    gfx3d->renderer = gfx3d_renderer_create(&gfx3d->vram, backend);
+    if (!gfx3d->renderer)
+        fatal("NVIDIA: no gfx3d renderer\n");
+    gfx3d->host  = gfx3d_renderer_backend(gfx3d->renderer) != GFX3D_BACKEND_SOFTWARE;
+    gfx3d->guard = gfx3d_guard_create(gfx3d->renderer, GFX3D_GUARD_SAME_THREAD, nv_gfx3d_drawn, NULL, d);
+    if (!gfx3d->guard)
+        fatal("NVIDIA: no gfx3d guard\n");
+    if (gfx3d->host) {
+        if (gfx3d->vram.pages) {
+            gfx3d->logical = malloc((gfx3d->vram.size >> NV10_TILE_BLOCK_SHIFT) * sizeof(*gfx3d->logical));
+            nv_gfx3d_map_logical(gfx3d);
+        }
+        gfx3d->gpu   = nv10_raster_gpu_create(gfx3d->renderer, gfx3d->guard);
+        gfx3d->defer = gfx3d->gpu != NULL;
+    } else if (d->chip->gpu_lane == NV_GPU_LANE_OPENGL && !d->inputs && getenv("NV10_OPENGL")) {
+        gfx3d->gpu   = nv10_raster_gpu_create(NULL, NULL);
+        gfx3d->defer = gfx3d->gpu && getenv("NV10_OPENGL_DEFER");
     }
 }
 
 void
 nv_gfx3d_close(nv_t *d)
 {
-    nv10_raster_batch_destroy(d->gfx3d.batch);
-    nv10_raster_gpu_destroy(d->gfx3d.gpu);
+    nv_gfx3d_t *gfx3d = &d->gfx3d;
+
+    nv10_raster_batch_destroy(gfx3d->batch);
+    nv10_raster_gpu_destroy(gfx3d->gpu);
+    gfx3d_guard_synchronize(gfx3d->guard);
+    gfx3d_guard_close(gfx3d->guard);
+    gfx3d_renderer_close(gfx3d->renderer);
+    free(gfx3d->logical);
 }
 
 /* Whether Celsius drawing is batched or a GPU lane is open. */
@@ -71,50 +148,95 @@ nv_gfx3d_flush(nv_t *d)
     }
 }
 
-/* Waits for the GPU lane's drawing. */
+/* The C++ OpenGL lane, which draws apart from the renderer; NULL for the lane on the host GPU renderer. */
+static nv10_raster_gpu_t *
+nv_gfx3d_opengl(const nv_t *d)
+{
+    return d->gfx3d.host ? NULL : d->gfx3d.gpu;
+}
+
+/* Puts everything the GPU lane and the renderer drew into VRAM. */
 void
 nv_gfx3d_finish(const nv_t *d)
 {
-    nv10_raster_gpu_flush(d->gfx3d.gpu);
+    gfx3d_guard_synchronize(d->gfx3d.guard);
+    nv10_raster_gpu_flush(nv_gfx3d_opengl(d));
 }
 
 /* Gives all of VRAM back to the CPU: the GPU lane finishes and reloads what it reads next. */
 void
 nv_gfx3d_release(const nv_t *d)
 {
-    nv10_raster_gpu_flush(d->gfx3d.gpu);
+    nv_gfx3d_finish(d);
     nv10_raster_gpu_memory_changed(d->gfx3d.gpu, d->svga.vram_mask + 1);
 }
 
-/* The CPU is about to read or overwrite `size` bytes at `address` that a
-   deferred GPU lane may still be drawing. */
+/* The CPU is about to read or overwrite `size` bytes at PGRAPH address `address` that the renderer or a deferred
+   GPU lane may still be drawing. */
 void
 nv_gfx3d_sync(const nv_t *d, uint32_t address, uint32_t size)
 {
+    gfx3d_guard_cpu_access(d->gfx3d.guard, address, size);
     if (d->gfx3d.defer)
-        nv10_raster_gpu_synchronize(d->gfx3d.gpu, address, size);
+        nv10_raster_gpu_synchronize(nv_gfx3d_opengl(d), address, size);
 }
 
-/* The CPU wrote `size` bytes at `address` behind a deferred GPU lane. */
+/* The CPU wrote `size` bytes at PGRAPH address `address` behind the renderer or a deferred GPU lane. */
 void
 nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size)
 {
+    gfx3d_guard_cpu_written(d->gfx3d.guard, address, size);
     if (d->gfx3d.defer)
-        nv10_raster_gpu_written(d->gfx3d.gpu, address, size);
+        nv10_raster_gpu_written(nv_gfx3d_opengl(d), address, size);
 }
 
 /* Scanout is about to read `size` bytes of VRAM from `start`. */
 void
 nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size)
 {
-    nv10_raster_gpu_synchronize(d->gfx3d.gpu, start, size);
+    gfx3d_guard_cpu_access(d->gfx3d.guard, start, size);
+    nv10_raster_gpu_synchronize(nv_gfx3d_opengl(d), start, size);
 }
 
-/* The host reads or writes VRAM through BAR1 at `address`, after tiling. */
-void
-nv_gfx3d_read_aperture(const nv_t *d, uint32_t address, uint32_t size)
+/* Runs `access` on the PGRAPH addresses of `size` VRAM bytes at `address`, after tiling, that the renderer may hold
+   drawing over. */
+static void
+nv_gfx3d_guard_vram(const nv_t *d, uint32_t address, uint32_t size,
+                    void (*access)(gfx3d_guard_t *guard, uint32_t offset, uint32_t size))
 {
-    nv10_raster_gpu_flush_read(d->gfx3d.gpu, address, size);
+    const nv_gfx3d_t *gfx3d = &d->gfx3d;
+
+    if (!gfx3d->host)
+        return;
+    if (!gfx3d->logical || !d->graph_map.active) {
+        access(gfx3d->guard, address, size);
+        return;
+    }
+    for (uint64_t at = address, end = MIN((uint64_t) address + size, gfx3d->vram.size); at < end;) {
+        const uint32_t offset = at & (NV10_TILE_BLOCK - 1);
+        const uint32_t count  = MIN(end - at, NV10_TILE_BLOCK - offset);
+
+        access(gfx3d->guard, gfx3d->logical[at >> NV10_TILE_BLOCK_SHIFT] | offset, count);
+        at += count;
+    }
+}
+
+/* The CPU is about to read or write `size` bytes of VRAM at `address`, after tiling, as the host does through BAR1:
+   what the renderer and the GPU lane drew there lands first. */
+void
+nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size)
+{
+    nv_gfx3d_guard_vram(d, address, size, gfx3d_guard_cpu_access);
+    nv10_raster_gpu_flush_read(nv_gfx3d_opengl(d), address, size);
+}
+
+/* The CPU wrote `size` bytes of VRAM at `address`, after tiling. */
+void
+nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size)
+{
+    nv_gfx3d_guard_vram(d, address, size, gfx3d_guard_cpu_written);
+    if (d->gfx3d.defer)
+        nv10_raster_gpu_written(nv_gfx3d_opengl(d), 0, d->svga.vram_mask + 1);
 }
 
 /* An engine reads an instance memory word at VRAM `address`. */
@@ -123,7 +245,7 @@ nv_gfx3d_read_instance(const nv_t *d, uint32_t address)
 {
     if (d->gfx3d.batch)
         nv10_raster_batch_flush_for_read(d->gfx3d.batch, address, 4);
-    nv10_raster_gpu_flush_read(d->gfx3d.gpu, address, 4);
+    nv_gfx3d_cpu_access(d, address, 4);
 }
 
 /* PFIFO reads `size` bytes of a VRAM pushbuffer at `address`: the drawing
@@ -135,14 +257,25 @@ nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size)
         nv10_raster_batch_flush_for_read(d->gfx3d.batch, address, size);
         nv_gfx3d_charge(d, nv10_raster_batch_take_work(d->gfx3d.batch));
     }
-    nv10_raster_gpu_flush_read(d->gfx3d.gpu, address, size);
+    nv_gfx3d_cpu_access(d, address, size);
 }
 
-/* The PGRAPH tile regions changed. */
+/* The PGRAPH tile map is about to change: what was drawn through the old one lands first. */
 void
-nv_gfx3d_tiling_changed(const nv_t *d)
+nv_gfx3d_tiling_changing(const nv_t *d)
 {
+    gfx3d_guard_synchronize(d->gfx3d.guard);
     nv10_raster_gpu_reset(d->gfx3d.gpu);
+}
+
+/* The PGRAPH tile map changed: a host GPU's copies of VRAM follow it. */
+void
+nv_gfx3d_tiling_changed(nv_t *d)
+{
+    if (!d->gfx3d.host)
+        return;
+    nv_gfx3d_map_logical(&d->gfx3d);
+    gfx3d_cpu_written(d->gfx3d.renderer, 0, d->gfx3d.vram.size);
 }
 
 /* A solid fill on the GPU lane: `bytes` per pixel, rows of `pitch` bytes from
@@ -192,7 +325,7 @@ nv_gfx3d_celsius(nv_t *d, const nv10_celsius_raster_t *raster, const nv4_triangl
     nv10_raster_batch_t *batch = NULL;
     nv10_raster_gpu_t *gpu = NULL;
     const int dma_texture = target->texture_dma[0] || target->texture_dma[1];
-    const int host_dma = d->chip->gpu_lane == NV_GPU_LANE_SDL3 && gfx3d->gpu;
+    const int host_dma = gfx3d->host && gfx3d->gpu;
     if ((!dma_texture || host_dma) && !d->trace && nv_pfifo_dma_active(d) && (!blocks || !nv10_pfb_graph_aliased(d))) {
         if (dma_texture) {
             /* System-memory snapshots are local to nv10_render_primitive. */

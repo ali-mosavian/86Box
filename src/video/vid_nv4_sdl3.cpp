@@ -3,11 +3,11 @@
 #include "nvidia/vid_nv_combiner.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 extern "C" {
 #include <86box/86box.h>
-#include <86box/gfx3d.h>
 }
 
 namespace
@@ -117,17 +117,9 @@ translate_vertex(const Gfx3D::Vertex& vertex)
 class HostRenderer final : public Gfx3D::Renderer
 {
 public:
-    explicit HostRenderer(const Gfx3D::Memory& memory)
-        : memory_(memory),
-          gfx_memory_ { memory.base, memory.size, memory.address_blocks, memory.address_shift },
-          renderer_(gfx3d_renderer_create(&gfx_memory_, gfx3d_backend_named(std::getenv("NV15_GFX3D"))))
+    HostRenderer(const Gfx3D::Memory& memory, gfx3d_renderer_t *renderer, gfx3d_guard_t *guard)
+        : memory_(memory), renderer_(renderer), guard_(guard)
     {}
-
-    ~HostRenderer() override
-    {
-        if (renderer_)
-            gfx3d_renderer_close(renderer_);
-    }
 
     bool available() const { return renderer_ && gfx3d_renderer_backend(renderer_) != GFX3D_BACKEND_SOFTWARE; }
 
@@ -136,11 +128,15 @@ public:
     {
         gfx3d_state_t translated;
         gfx3d_memory_t texture_memory[2];
-        if (available() && translate_state(state, translated, texture_memory)) {
+        if (translate_state(state, translated, texture_memory)) {
             const auto v0 = translate_vertex(a);
             const auto v1 = translate_vertex(b);
             const auto v2 = translate_vertex(c);
             gfx3d_draw(renderer_, &translated, &v0, &v1, &v2, pixel_center);
+            const float top = std::min({ a.y, b.y, c.y });
+            const float bottom = std::max({ a.y, b.y, c.y });
+            gfx3d_guard_drew(guard_, &translated, top > -1e9f ? int(std::floor(top)) - 1 : translated.clip_top,
+                             bottom < 1e9f ? int(std::ceil(bottom)) + 1 : translated.clip_bottom);
             return;
         }
         synchronize();
@@ -150,15 +146,15 @@ public:
 
     void synchronize() override
     {
-        gfx3d_synchronize(renderer_);
+        gfx3d_guard_synchronize(guard_);
         log_draw();
     }
 
     bool synchronize(uint32_t offset, uint32_t size) override
     {
-        const bool pending = gfx3d_synchronize_range(renderer_, offset, size);
+        gfx3d_guard_cpu_access(guard_, offset, size);
         log_draw();
-        return pending;
+        return gfx3d_deferred(renderer_);
     }
 
     void cpuMemoryWritten(uint32_t offset, uint32_t size) override { gfx3d_cpu_written(renderer_, offset, size); }
@@ -167,7 +163,9 @@ public:
     {
         const gfx3d_fill_t command { { fill.offset, fill.pitch, GFX3D_LAYOUT_ROWS }, fill.bytes,
                                      fill.left, fill.top, fill.right, fill.bottom, fill.value };
-        return gfx3d_fill(renderer_, &command);
+        gfx3d_fill(renderer_, &command);
+        gfx3d_guard_filled(guard_, &command);
+        return true;
     }
 
     bool deferred() const override { return gfx3d_deferred(renderer_); }
@@ -175,24 +173,24 @@ public:
 private:
     void log_draw()
     {
-        if (!logged_ && available() && gfx3d_transfers(renderer_).draws) {
+        if (!logged_ && gfx3d_transfers(renderer_).draws) {
             pclog("NV15 SDL3 draw: %s\n", gfx3d_backend_name(gfx3d_renderer_backend(renderer_)));
             logged_ = true;
         }
     }
 
     Gfx3D::Memory memory_;
-    gfx3d_memory_t gfx_memory_;
     gfx3d_renderer_t* renderer_;
+    gfx3d_guard_t* guard_;
     bool logged_ = false;
 };
 } // namespace
 
 std::unique_ptr<Gfx3D::Renderer>
-nv15_create_host_renderer(const Gfx3D::Memory& memory)
+nv15_create_host_renderer(const Gfx3D::Memory& memory, gfx3d_renderer_t *renderer, gfx3d_guard_t *guard)
 {
-    auto renderer = std::make_unique<HostRenderer>(memory);
-    if (!renderer->available())
+    auto host = std::make_unique<HostRenderer>(memory, renderer, guard);
+    if (!host->available())
         return {};
-    return renderer;
+    return host;
 }

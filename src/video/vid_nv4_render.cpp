@@ -871,7 +871,8 @@ struct nv10_raster_gpu {
     std::unique_ptr<Gfx3D::Renderer> renderer;
     Gfx3D::Memory memory;
     std::vector<uint32_t> inverse_blocks;
-    bool sdl3 = false;
+    gfx3d_renderer_t *host = nullptr; // the host GPU renderer drawn through, or the C++ OpenGL renderer
+    gfx3d_guard_t *guard = nullptr;
     bool unavailable = false;
 
     Gfx3D::Renderer* get(const Gfx3D::Memory& next)
@@ -882,8 +883,9 @@ struct nv10_raster_gpu {
             nv10_raster_gpu_reset(this);
         if (!renderer) {
             memory = next;
-            renderer = sdl3 ? nv15_create_host_renderer(memory) : Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);
-            if (!renderer || (!sdl3 && renderer->backend() != Gfx3D::Backend::OpenGL)) {
+            renderer = host ? nv15_create_host_renderer(memory, host, guard)
+                            : Gfx3D::CreateRenderer(memory, Gfx3D::Backend::OpenGL);
+            if (!renderer || (!host && renderer->backend() != Gfx3D::Backend::OpenGL)) {
                 renderer.reset();
                 unavailable = true;
             } else if (memory.address_blocks) {
@@ -898,11 +900,13 @@ struct nv10_raster_gpu {
 };
 
 extern "C" nv10_raster_gpu_t *
-nv10_raster_gpu_create(int sdl3)
+nv10_raster_gpu_create(gfx3d_renderer_t *host, gfx3d_guard_t *guard)
 {
     auto* gpu = new (std::nothrow) nv10_raster_gpu;
-    if (gpu)
-        gpu->sdl3 = sdl3;
+    if (gpu) {
+        gpu->host = host;
+        gpu->guard = guard;
+    }
     return gpu;
 }
 

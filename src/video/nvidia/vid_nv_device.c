@@ -91,7 +91,7 @@ nv4_bar1_readb(uint32_t addr, void *priv)
     nv_t *d = priv;
     const uint32_t bar_offset = addr - d->bar[1];
     const uint32_t offset = nv_pfb_aperture_address(d, bar_offset);
-    nv_gfx3d_read_aperture(d, offset, 1);
+    nv_gfx3d_cpu_access(d, offset, 1);
     const uint8_t value = d->svga.vram[offset];
     if (d->trace_bus)
         always_log("NV MMIO R BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
@@ -108,9 +108,9 @@ nv4_bar1_writeb(uint32_t addr, uint8_t value, void *priv)
     if (d->trace_bus)
         always_log("NV MMIO W BAR1 off=%08x size=1 value=%02x\n", bar_offset, value);
     nv_trace_access(d->inputs, NV_TRACE_BAR1, 1, bar_offset, 1, value);
-    nv_gfx3d_read_aperture(d, offset, 1);
+    nv_gfx3d_cpu_access(d, offset, 1);
     nv_pfb_vram_writeb(d, offset, value);
-    nv_gfx3d_written(d, 0, d->svga.vram_mask + 1);
+    nv_gfx3d_cpu_written(d, offset, 1);
 }
 
 /* Every host-side input recorded with NV_TRACE_RECORD enters through these. */
@@ -345,14 +345,9 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     if (!d)
         return NULL;
     d->chip = chip;
-    if (chip->tiling) {
-        const unsigned blocks = chip->vram_size / NV10_TILE_BLOCK;
-        d->fb_map.blocks = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
-        if (!d->fb_map.blocks) {
-            free(d);
-            return NULL;
-        }
-        d->graph_map.blocks = d->fb_map.blocks + blocks;
+    if (!nv_pfb_init(d)) {
+        free(d);
+        return NULL;
     }
     d->channel_mask = chip->fifo_channels - 1;
     nv_mmio_init(d);
@@ -361,7 +356,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
         d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
     if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
                  MEM_MAPPING_EXTERNAL) < 0) {
-        free(d->fb_map.blocks);
+        nv_pfb_close(d);
         free(d);
         return NULL;
     }
@@ -454,7 +449,7 @@ nv_device_close(void *priv)
     nv_gfx3d_close(d);
     svga_close(&d->svga);
     free(d->rom.rom);
-    free(d->fb_map.blocks);
+    nv_pfb_close(d);
     free(d);
 }
 

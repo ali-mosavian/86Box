@@ -15,6 +15,28 @@
 #include <86box/vid_svga.h>
 #include "vid_nv.h"
 
+/* Allocates the tile maps of a chip that tiles, each block mapped to itself. */
+int
+nv_pfb_init(nv_t *d)
+{
+    if (!d->chip->tiling)
+        return 1;
+    const unsigned blocks = d->chip->vram_size / NV10_TILE_BLOCK;
+    d->fb_map.blocks = malloc(2 * blocks * sizeof(*d->fb_map.blocks));
+    if (!d->fb_map.blocks)
+        return 0;
+    d->graph_map.blocks = d->fb_map.blocks + blocks;
+    for (unsigned block = 0; block < 2 * blocks; block++)
+        d->fb_map.blocks[block] = (block % blocks) * NV10_TILE_BLOCK;
+    return 1;
+}
+
+void
+nv_pfb_close(nv_t *d)
+{
+    free(d->fb_map.blocks);
+}
+
 void
 nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value)
 {
@@ -80,6 +102,9 @@ nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
 static void
 nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *map)
 {
+    // Blocks outside every tile region map to themselves.
+    for (uint32_t addr = 0; addr <= d->svga.vram_mask; addr += NV10_TILE_BLOCK)
+        map->blocks[addr / NV10_TILE_BLOCK] = addr;
     map->active = 0;
     // CFG0 selects the partition width and the number of column bits.
     const unsigned config = d->fb_config[0];
@@ -97,11 +122,7 @@ nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *m
         const uint32_t base = tile->base & NV10_TILE_ADDRESS;
         if (!(status & NV10_TILE_ENABLE) || base > tile->limit || base > vram_mask)
             continue;
-        if (!map->active) {
-            for (uint32_t addr = 0; addr <= vram_mask; addr += NV10_TILE_BLOCK)
-                map->blocks[addr / NV10_TILE_BLOCK] = addr;
-            map->active = 1;
-        }
+        map->active = 1;
 
         const uint32_t limit = MIN(tile->limit | 0x3fff, vram_mask);
         const unsigned pitch_shift = ((status >> 4) & 7) + 8;
@@ -132,9 +153,10 @@ nv10_update_fb_map(nv_t *d)
 static void
 nv10_pfb_update_graph_map(nv_t *d)
 {
-    nv_gfx3d_tiling_changed(d);
+    nv_gfx3d_tiling_changing(d);
     nv10_tile_map_t *map = &d->graph_map;
     nv10_update_tile_map(d, d->graph.tile, map);
+    nv_gfx3d_tiling_changed(d);
     if (!map->active)
         return;
 

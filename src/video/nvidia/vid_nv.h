@@ -349,9 +349,14 @@ typedef struct {
 
 /* The renderers behind vid_nv_gfx3d.c. */
 typedef struct {
-    nv10_raster_batch_t *batch; /* Celsius drawing batched for a worker thread */
-    nv10_raster_gpu_t   *gpu;   /* the GPU lane */
-    int                  defer; /* the GPU lane keeps what it draws until a reader synchronizes */
+    gfx3d_memory_t       vram;     /* VRAM as PGRAPH addresses it, through the tile map of a chip that tiles */
+    gfx3d_renderer_t    *renderer; /* draws the 2D operations, and on a host GPU Celsius too */
+    gfx3d_guard_t       *guard;    /* the CPU's accesses to VRAM the renderer may hold drawing over */
+    uint32_t            *logical;  /* host GPU over tiled VRAM: the PGRAPH address of each VRAM block */
+    int                  host;     /* the renderer runs on a host GPU */
+    nv10_raster_batch_t *batch;    /* Celsius drawing batched for a worker thread */
+    nv10_raster_gpu_t   *gpu;      /* the GPU lane: Celsius through the host GPU renderer, or C++ OpenGL */
+    int                  defer;    /* the GPU lane keeps what it draws until a reader synchronizes */
 } nv_gfx3d_t;
 
 #define NV_PGRAPH_BLOCKS 17
@@ -518,6 +523,8 @@ void                             nv_ptimer_write(nv_t *d, uint32_t addr, uint32_
 extern const nv_register_block_t nv_ptimer_registers;
 
 /* vid_nv_pfb.c */
+int                              nv_pfb_init(nv_t *d);
+void                             nv_pfb_close(nv_t *d);
 void                             nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
 unsigned                         nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
 uint32_t                         nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);
@@ -751,10 +758,12 @@ void nv_gfx3d_release(const nv_t *d);
 void nv_gfx3d_sync(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_written(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_scanout(const nv_t *d, uint32_t start, uint32_t size);
-void nv_gfx3d_read_aperture(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_cpu_access(const nv_t *d, uint32_t address, uint32_t size);
+void nv_gfx3d_cpu_written(const nv_t *d, uint32_t address, uint32_t size);
 void nv_gfx3d_read_instance(const nv_t *d, uint32_t address);
 void nv_gfx3d_read_pushbuffer(nv_t *d, uint32_t address, unsigned size);
-void nv_gfx3d_tiling_changed(const nv_t *d);
+void nv_gfx3d_tiling_changing(const nv_t *d);
+void nv_gfx3d_tiling_changed(nv_t *d);
 int  nv_gfx3d_fill(const nv_t *d, uint32_t offset, unsigned pitch, unsigned bytes,
                    int left, int top, int right, int bottom, uint32_t value);
 int  nv_gfx3d_copy(const nv_t *d, uint32_t source, uint32_t destination,
