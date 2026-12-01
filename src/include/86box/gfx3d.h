@@ -892,10 +892,9 @@ extern void gfx3d_guard_wrote(gfx3d_guard_t *guard, uint32_t offset, uint32_t si
    renderer's copies of them cover; */
 extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, int y0, int y1);
 
-/* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, what it wrote of the memory drawn to, of
-   size bytes. */
+/* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
-extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op, uint32_t size);
+extern void gfx3d_guard_blitted(gfx3d_guard_t *guard, const gfx3d_blit_t *op);
 
 /* Whether the renderer holds drawing outside memory. */
 extern int gfx3d_guard_holds(const gfx3d_guard_t *guard);

@@ -528,6 +528,22 @@ test_guard(void)
         CHECK(!gfx3d_guard_holds(guard) && (pixel(4, 8) == 0xffff));
         CHECK(log.told && (log.lo == 3 * PITCH) && (log.hi == 14 * PITCH));
         CHECK(!log.holding && (log.changes == ((mode == GFX3D_GUARD_UNTRACKED) ? 0 : 2)));
+
+        /* a blit's rows told drawn */
+        {
+            const gfx3d_blit_rect_t rect = { 2, 20, 30, 24, 0, 0 };
+            gfx3d_blit_t            op;
+
+            gfx3d_blit_reset(&op);
+            op.dst.buffer     = st.color_buffer;
+            op.outcome[0].rop = 0xff;
+            op.rects          = &rect;
+            op.rect_count     = 1;
+            memset(&log, 0, sizeof(log));
+            gfx3d_blit(renderer, &op);
+            gfx3d_guard_blitted(guard, &op);
+            CHECK(log.told && (log.lo == (20 * PITCH + 4)) && (log.hi == (23 * PITCH + 60)));
+        }
         gfx3d_guard_close(guard);
         gfx3d_renderer_close(renderer);
     }
