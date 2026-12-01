@@ -140,6 +140,14 @@ typedef struct {
     nv_2d_rect_t    clip;
 } nv_2d_texels_t;
 
+/* A copy of `rows` rows of `width` bytes from DMA object `input` to DMA
+   object `output`, with the rows of each `pitch` apart from its `offset`,
+   [0] for the input and [1] for the output. */
+typedef struct {
+    uint16_t input, output;
+    uint32_t offset[2], pitch[2], width, rows;
+} nv_2d_copy_t;
+
 /* 2D drawing. The functions returning int return 1 when done and 0 when
    the operation is refused, which may come after part of it was drawn. */
 uint32_t nv_2d_rgb565_to_rgb888(uint16_t color);
@@ -157,5 +165,6 @@ void     nv_2d_stretch(struct nv_t *d, const nv_2d_stretch_t *stretch, nv_2d_cur
                        const uint32_t *colors, unsigned count);
 int      nv_2d_scaled(struct nv_t *d, const nv_2d_scaled_t *scaled);
 int      nv_2d_texels(struct nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, uint64_t packet);
+int      nv_2d_copy(struct nv_t *d, const nv_2d_copy_t *copy);
 
 #endif

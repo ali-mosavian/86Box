@@ -4,57 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
 #include "vid_nv.h"
-
-static int
-nv4_graph_m2mf_copy(nv_t *d, const nv_m2mf_t *copy, uint32_t instances)
-{
-    const unsigned rows = copy->rows & 0x7ff;
-    nv_dma_t input, output;
-    if (!nv_dma_load(d, instances & 0xffff, &input) || !nv_dma_load(d, instances >> 16, &output))
-        return 0;
-    if (copy->width && rows) {
-        const uint64_t last_input = (uint64_t) copy->offset[0] + (uint64_t) (rows - 1) * copy->pitch[0] + copy->width - 1;
-        const uint64_t last_output = (uint64_t) copy->offset[1] + (uint64_t) (rows - 1) * copy->pitch[1] + copy->width - 1;
-        if (last_input > input.limit || last_output > output.limit)
-            return 0;
-    }
-
-    uint8_t buffer[4096];
-    for (unsigned row = 0; row < rows; row++) {
-        const uint64_t src_row = (uint64_t) copy->offset[0] + (uint64_t) row * copy->pitch[0];
-        const uint64_t dst_row = (uint64_t) copy->offset[1] + (uint64_t) row * copy->pitch[1];
-        for (unsigned copied = 0; copied < copy->width;) {
-            uint32_t src, dst;
-            const unsigned src_span = nv_dma_span(d, &input, src_row + copied, 0, &src);
-            const unsigned dst_span = nv_dma_span(d, &output, dst_row + copied, 1, &dst);
-            unsigned length = src_span < dst_span ? src_span : dst_span;
-            if (!length)
-                return 0;
-            if (length > copy->width - copied)
-                length = copy->width - copied;
-            if (!input.target)
-                length = nv_pfb_graph_span(d, &src, length);
-            if (!output.target)
-                length = nv_pfb_graph_span(d, &dst, length);
-
-            if (input.target) {
-                nv_dma_bus_read(d, src, buffer, length);
-            } else {
-                memcpy(buffer, &d->svga.vram[src], length);
-            }
-            if (output.target) {
-                nv_dma_bus_write(d, dst, buffer, length);
-            } else {
-                memcpy(&d->svga.vram[dst], buffer, length);
-                d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
-            }
-            copied += length;
-        }
-    }
-    return 1;
-}
 
 static int
 nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
@@ -62,7 +12,17 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
     nv_graph_t *graph = &d->graph;
     if (notify > 1 || graph->m2mf.format != 0x0101)
         return 0;
-    const int copied = nv4_graph_m2mf_copy(d, &graph->m2mf, nv_pgraph_object(d, subchannel)[2]);
+    const nv_m2mf_t *m2mf = &graph->m2mf;
+    const uint32_t instances = nv_pgraph_object(d, subchannel)[2];
+    const nv_2d_copy_t copy = {
+        .input  = instances & 0xffff,
+        .output = instances >> 16,
+        .offset = { m2mf->offset[0], m2mf->offset[1] },
+        .pitch  = { m2mf->pitch[0], m2mf->pitch[1] },
+        .width  = m2mf->width,
+        .rows   = m2mf->rows & 0x7ff,
+    };
+    const int copied = nv_2d_copy(d, &copy);
     if (!copied && !d->chip->graph_m2mf_fault_notify)
         return 0;
     if (!nv_dma_write_notifier(d, nv_pgraph_object(d, subchannel)[1] >> 16, 1,

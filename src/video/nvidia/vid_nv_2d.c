@@ -1,6 +1,7 @@
 /*
  * 86Box NVIDIA NV4 to NV15 2D executor: fills, lines, triangles, blits,
- * monochrome expansion, image uploads, scaled images and texel uploads.
+ * monochrome expansion, image and texel uploads, scaled images and
+ * memory-to-memory copies.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdint.h>
@@ -620,6 +621,55 @@ nv_2d_texels(nv_t *d, const nv_2d_texels_t *texels, nv_2d_cursor_t *cursor, uint
         const uint32_t color = packet >> (i * source_bytes * 8);
         for (unsigned lane = 0; lane < dest_bytes; lane++)
             nv_pfb_graph_writeb(d, address + lane, color >> (lane * 8));
+    }
+    return 1;
+}
+
+int
+nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
+{
+    const unsigned rows = copy->rows;
+    nv_dma_t input, output;
+    if (!nv_dma_load(d, copy->input, &input) || !nv_dma_load(d, copy->output, &output))
+        return 0;
+    if (copy->width && rows) {
+        const uint64_t last_input = (uint64_t) copy->offset[0] + (uint64_t) (rows - 1) * copy->pitch[0] + copy->width - 1;
+        const uint64_t last_output = (uint64_t) copy->offset[1] + (uint64_t) (rows - 1) * copy->pitch[1] + copy->width - 1;
+        if (last_input > input.limit || last_output > output.limit)
+            return 0;
+    }
+
+    uint8_t buffer[4096];
+    for (unsigned row = 0; row < rows; row++) {
+        const uint64_t src_row = (uint64_t) copy->offset[0] + (uint64_t) row * copy->pitch[0];
+        const uint64_t dst_row = (uint64_t) copy->offset[1] + (uint64_t) row * copy->pitch[1];
+        for (unsigned copied = 0; copied < copy->width;) {
+            uint32_t src, dst;
+            const unsigned src_span = nv_dma_span(d, &input, src_row + copied, 0, &src);
+            const unsigned dst_span = nv_dma_span(d, &output, dst_row + copied, 1, &dst);
+            unsigned length = src_span < dst_span ? src_span : dst_span;
+            if (!length)
+                return 0;
+            if (length > copy->width - copied)
+                length = copy->width - copied;
+            if (!input.target)
+                length = nv_pfb_graph_span(d, &src, length);
+            if (!output.target)
+                length = nv_pfb_graph_span(d, &dst, length);
+
+            if (input.target) {
+                nv_dma_bus_read(d, src, buffer, length);
+            } else {
+                memcpy(buffer, &d->svga.vram[src], length);
+            }
+            if (output.target) {
+                nv_dma_bus_write(d, dst, buffer, length);
+            } else {
+                memcpy(&d->svga.vram[dst], buffer, length);
+                d->svga.changedvram[dst >> 12] = d->svga.monitor->mon_changeframecount;
+            }
+            copied += length;
+        }
     }
     return 1;
 }
