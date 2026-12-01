@@ -243,8 +243,9 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(nv3_core_tests
-        nv3_card_tests.cpp nv3_pfifo_tests.cpp nv3_pgraph_tests.cpp nv3_ramdac_tests.cpp
+    # The RIVA 128 at register level, through the rig on the NV3 card core.
+    add_executable(nv3_tests vid_nv3_test.c vid_nv3_rig_card.c
+        ../../src/video/nv3/nv3_card_api.cpp
         ../../src/video/nv3/nv3_card.cpp
         ../../src/video/nv3/nv3_pfifo.cpp
         ../../src/video/nv3/nv3_pgraph.cpp
@@ -252,8 +253,11 @@ if(BUILD_TESTING)
         ../../src/video/nv3/nv3_pgraph_d3d.cpp
         ../../src/video/nv3/nv3_ramdac.cpp
         ${GFX3D_TEST_SOURCES})
-    target_include_directories(nv3_core_tests PRIVATE
+    target_include_directories(nv3_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
-    target_link_libraries(nv3_core_tests PRIVATE GTest::gtest_main)
-    add_test(NAME NV3.Core COMMAND nv3_core_tests)
+    add_test(NAME NV3.Card COMMAND nv3_tests card)
+    add_test(NAME NV3.Ramdac COMMAND nv3_tests ramdac)
+    add_test(NAME NV3.Pfifo COMMAND nv3_tests pfifo)
+    add_test(NAME NV3.Pgraph COMMAND nv3_tests pgraph)
+    add_test(NAME NV3.D3D0 COMMAND nv3_tests d3d0)
 endif()

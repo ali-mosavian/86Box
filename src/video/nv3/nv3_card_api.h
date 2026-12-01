@@ -35,6 +35,8 @@ uint8_t     nv3_card_port_read(nv3_card_t *, uint16_t, uint8_t, unsigned);
 int         nv3_card_port_write(nv3_card_t *, uint16_t, uint8_t, uint8_t);
 void        nv3_card_display(nv3_card_t *, nv3_display_t *, uint32_t);
 void        nv3_card_set_scanout_bandwidth(nv3_card_t *, uint32_t);
+/* PGRAPH does its work at once, without taking guest time, as the tests run it. */
+void        nv3_card_untimed(nv3_card_t *);
 
 /* The 86Box timer compares whole TSC ticks and uses a signed 32-bit delay. */
 static inline uint32_t

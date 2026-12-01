@@ -99,6 +99,11 @@ nv3_card_set_scanout_bandwidth(nv3_card_t *c, uint32_t bytes_per_second)
     c->core.pgraph().setScanoutBandwidth(bytes_per_second);
 }
 void
+nv3_card_untimed(nv3_card_t *c)
+{
+    c->core.pgraph().setMemoryClock({});
+}
+void
 nv3_card_display(nv3_card_t *c, nv3_display_t *d, uint32_t clock)
 {
     const auto &r     = c->core.ramdac();
