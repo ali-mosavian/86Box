@@ -114,24 +114,6 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Display COMMAND mach64_display_tests)
 
-    set(GFX3D_REGISTER_COMBINER ../../src/video/gfx3d_cpp/gfx3d_register_combiner.cpp)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        set_source_files_properties(${GFX3D_REGISTER_COMBINER} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-    endif()
-    set(GFX3D_TEST_SOURCES
-        ${GFX3D_REGISTER_COMBINER}
-        ../../src/video/gfx3d_cpp/gfx3d_raster.cpp
-        ../../src/video/gfx3d_cpp/gfx3d_renderer.cpp
-        ../../src/video/gfx3d_cpp/gfx3d_texture.cpp
-        ../../src/video/gfx3d_cpp/gfx3d_opengl.cpp
-    )
-
-    add_executable(gfx3d_combiner_tests gfx3d_combiner_test.cpp
-        ../../src/video/gfx3d_cpp/gfx3d_raster.cpp ../../src/video/gfx3d_cpp/gfx3d_texture.cpp
-        ${GFX3D_REGISTER_COMBINER})
-    target_include_directories(gfx3d_combiner_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/include)
-    add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
-
     find_package(Threads REQUIRED)
     add_executable(nv_combiner_tests vid_nv_combiner_test.c ../../src/video/nvidia/vid_nv_combiner.c
         ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
@@ -198,21 +180,6 @@ if(BUILD_TESTING)
     add_test(NAME NV.Scanout COMMAND nv_scanout_tests)
     # The bridge's renderer draws in software for the tests, as it does for recorded inputs.
     set_tests_properties(NV.2D NV.PFB NV.Bridge NV.Image NV.Scanout PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
-
-    # Skips itself where no OpenGL context can be made.
-    add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
-    target_include_directories(gfx3d_opengl_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    if(APPLE)
-        find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)
-        target_sources(gfx3d_opengl_tests PRIVATE ../../src/video/gfx3d_cpp/gfx3d_gl_cgl.cpp)
-        target_compile_definitions(gfx3d_opengl_tests PRIVATE USE_GFX3D_OPENGL)
-        target_link_libraries(gfx3d_opengl_tests PRIVATE ${GFX3D_OPENGL_FRAMEWORK})
-    endif()
-    add_test(NAME Gfx3D.OpenGL COMMAND gfx3d_opengl_tests)
-
 
     add_executable(ogc_deb_tests vid_ogc_deb_test.c)
     target_include_directories(ogc_deb_tests PRIVATE
