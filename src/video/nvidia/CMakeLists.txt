@@ -41,6 +41,7 @@ add_library(nvidia OBJECT
     vid_nv_tfc.c
     vid_nv_scaled.c
     vid_nv_m2mf.c
+    vid_nv_dvd.c
     vid_nv_target.c
     vid_nv_d3d.c
     vid_nv_celsius.c

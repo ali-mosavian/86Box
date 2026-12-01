@@ -52,25 +52,6 @@ nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
     graph->notify &= ~NV4_NOTIFY_ARMED;
 }
 
-int
-nv_pgraph_indexed_class(unsigned class_id)
-{
-    return class_id == 0x60 || class_id == 0x64;
-}
-
-static int
-nv4_graph_is_blit(const nv_t *d, unsigned class_id)
-{
-    return class_id == 0x5f || (class_id == 0x9f && d->chip->chipset >= 0x15);
-}
-
-int
-nv_pgraph_is_celsius(const nv_t *d, unsigned class_id)
-{
-    return (class_id == 0x56 && d->chip->chipset >= 0x10) ||
-           (class_id == 0x96 && d->chip->chipset >= 0x15);
-}
-
 static void
 nv15_graph_flip_bump(nv_graph_t *graph, unsigned base, unsigned shift)
 {
@@ -81,9 +62,8 @@ nv15_graph_flip_bump(nv_graph_t *graph, unsigned base, unsigned shift)
 }
 
 static int
-nv15_graph_flip_method(nv_graph_t *graph, unsigned class_id, unsigned method, uint32_t data)
+nv15_graph_flip_method(nv_graph_t *graph, unsigned base, unsigned method, uint32_t data)
 {
-    const unsigned base = class_id == 0x96 ? 20 : 8;
     unsigned shift;
     switch (method) {
         case 0x120: shift = base + 4; break;
@@ -109,39 +89,15 @@ nv15_graph_flip_method(nv_graph_t *graph, unsigned class_id, unsigned method, ui
     return 1;
 }
 
+/* PGRAPH forwards these methods to the driver's interrupt handler. */
 static int
-nv4_graph_is_software_method(const nv_t *d, unsigned class_id, unsigned method)
+nv4_graph_software_method(const nv_class_t *cls, unsigned method)
 {
-    // PGRAPH forwards these methods to the driver's interrupt handler.
-    switch (class_id) {
-        case 0x53:
-            return method == 0x2f8 || method == 0x2fc;
-        case 0x93:
-            return d->chip->chipset >= 0x10 && (method == 0x2f8 || method == 0x2fc);
-        case 0x56:
-        case 0x96:
-            return nv_pgraph_is_celsius(d, class_id) &&
-                   ((method >= 0x72c && method <= 0x734) ||
-                    (method >= 0x1638 && method <= 0x1644));
-        case 0x4a:
-            return (method >= 0x188 && method <= 0x198) || method == 0x2fc;
-        case 0x5c:
-        case 0x5d:
-        case 0x5e:
-            return (method >= 0x184 && method <= 0x198) || method == 0x2fc;
-        case 0x5f:
-        case 0x61:
-            return (method >= 0x184 && method <= 0x19c) || method == 0x2fc;
-        case 0x60:
-        case 0x64:
-            return (method >= 0x188 && method <= 0x1a0) || method == 0x3e0 || method == 0x3e4;
-        case 0x76:
-            return (method >= 0x184 && method <= 0x198) || method == 0x2f8 || method == 0x2fc;
-        case 0x77:
-            return (method >= 0x188 && method <= 0x198) || method == 0x2fc || method == 0x304;
-        default:
-            return 0;
+    for (unsigned i = 0; i < sizeof(cls->software) / sizeof(cls->software[0]); i++) {
+        if (method >= cls->software[i][0] && method <= cls->software[i][1] && cls->software[i][1])
+            return 1;
     }
+    return 0;
 }
 
 static int
@@ -173,6 +129,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     const unsigned method = entry & 0x1ffc;
     const int complete_notify = (graph->notify & NV4_NOTIFY_ARMED) && method && method != 0x104 && method != 0x180;
     nv_notifier_t notifier;
+    int handled;
     if (complete_notify) {
         nv10_pgraph_flush_raster(d);
         if (timer_is_enabled(&d->graph_event) ||
@@ -180,22 +137,19 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
             return 0;
     }
     const int notify_method = method == 0x104 || method == 0x100;
-    const unsigned bound_class = nv_pgraph_object(d, subchannel)[0] & 0xff;
-    const int celsius = nv_pgraph_is_celsius(d, bound_class);
-    const int blit = nv4_graph_is_blit(d, bound_class);
+    const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
+    const nv_class_t *cls = d->classes[class_id];
+    const int celsius = cls->rules & NV_CLASS_CELSIUS;
     const int array_read = celsius && ((method >= 0xe00 && method < 0x1000) ||
                          (method >= 0x1100 && method < 0x1200) || (method >= 0x1400 && method < 0x1600));
     if ((d->raster_batch || d->raster_gpu) && (method < 0x200 || !celsius || array_read)) {
         if (!complete_notify && !notify_method)
             nv10_pgraph_flush_raster(d);
-        const int gpu_fill = bound_class == 0x5e || (bound_class == 0x4a && method < 0x7ec);
         const int bind = method == 0;
         // Completion synchronizes the notifier's own bytes; CPU and scanout reads synchronize their ranges.
-        const int clip_state = bound_class == 0x19 && (method == 0x300 || method == 0x304);
-        // Vertex and state DMA binds only read a descriptor through the RAMIN barrier.
-        const int celsius_dma_bind = celsius && (method == 0x18c || method == 0x190);
-        const int gpu_safe = bind || notify_method || clip_state || gpu_fill || array_read || celsius_dma_bind ||
-                             bound_class == 0x42 || bound_class == 0x62 || blit;
+        // Celsius vertex and state DMA binds only read a descriptor through the RAMIN barrier.
+        const int gpu_safe = bind || notify_method || array_read ||
+                             (method >= cls->gpu_safe[0] && method <= cls->gpu_safe[1]);
         if (!d->raster_gpu_defer || !gpu_safe) {
             nv10_raster_gpu_flush(d->raster_gpu);
             nv10_raster_gpu_memory_changed(d->raster_gpu, d->svga.vram_mask + 1);
@@ -203,151 +157,68 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
     }
     if (method == 0) {
         nv_bind_load(d, subchannel, data);
-    } else {
-        const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
-        const int nv10 = d->chip->chipset >= 0x10;
-        const int native_surface3d = nv10 && class_id == 0x93;
-        const int surface3d = class_id == 0x53 || native_surface3d;
-        const int dvd = class_id == 0x38 || (nv10 && class_id == 0x88);
-        const int scaled = class_id == 0x77 || (nv10 && class_id == 0x89);
-        const int solid_shape = class_id >= 0x5c && class_id <= 0x5e;
-        const int native_ifc = nv10 && (class_id == 0x65 || class_id == 0x8a);
-        const int ifc = class_id == 0x61 || native_ifc;
-        const int nv15_blit = blit && class_id == 0x9f;
-        if (method == 0x104 && class_id) {
-            if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(nv_pgraph_object(d, subchannel)[1] >> 16))
-                return 0;
-            graph->notify = (graph->notify & ~NV4_NOTIFY_AWAKEN) |
-                            NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
-        } else if (method == 0x100 && class_id) {
-            // Nop has no work. It still completes an armed notifier.
-        } else if (((nv15_blit || (celsius && class_id == 0x96)) && method >= 0x120 && method <= 0x130) ||
-                   (nv15_blit && method == 0x134)) {
-            if (!nv15_graph_flip_method(graph, class_id, method, data))
-                return 0;
-        } else if (method == 0x180 &&
-                   (class_id == 0x19 || dvd || class_id == 0x39 ||
-                    class_id == 0x42 || class_id == 0x62 || class_id == 0x4a || class_id == 0x52 || surface3d ||
-                    class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
-                    blit || nv_pgraph_indexed_class(class_id) || class_id == 0x66 ||
-                    class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
-            if (!nv_bind_dma(d, subchannel, 0, 3, data))
-                return 0;
-        } else if (method == 0x184 &&
-                   (class_id == 0x39 || class_id == 0x4a || nv_pgraph_indexed_class(class_id) || scaled)) {
-            if (!nv_bind_dma(d, subchannel, 1, 2, data))
-                return 0;
-        } else if (class_id == 0x39 && method == 0x188) {
-            if (!nv_bind_dma(d, subchannel, 2, 3, data))
-                return 0;
-        } else if (dvd && (method == 0x184 || method == 0x188)) {
-            if (!nv_bind_dma(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
-                return 0;
-        } else if (dvd && method == 0x18c) {
-            if (!nv_surface_bind(d, 4, 3, class_id == 0x88 ? 63 : 31, data))
-                return 0;
-        } else if (class_id == 0x52 && method == 0x184) {
-            if (!nv_surface_bind(d, 5, 0, 31, data))
-                return 0;
-        } else if (surface3d && (method == 0x184 || method == 0x188)) {
-            const unsigned surface = method == 0x184 ? 2 : 3;
-            if (!nv_surface_bind(d, surface, 0, native_surface3d ? 63 : 31, data))
-                return 0;
-        } else if ((class_id == 0x54 || class_id == 0x55) &&
-                   (method == 0x184 || method == 0x188 || method == 0x18c)) {
-            if (!nv_d3d_texture_context(d, subchannel, method, data))
-                return 0;
-        } else if (class_id == 0x19 && (method == 0x300 || method == 0x304)) {
-            nv_ctx_set_clip(graph, method, data);
-        } else if (class_id == 0x43 && method == 0x300) {
-            graph->rop = data;
-        } else if (class_id == 0x72 && method == 0x300) {
-            graph->beta4 = data;
-        } else if (nv10 && ((class_id == 0x7b || class_id == 0x89 || class_id == 0x8a || nv15_blit) &&
-                           method == 0x108 && !data)) {
-            if (timer_is_enabled(&d->graph_event))
-                return 0;
-        } else if (nv10 &&
-                   (((class_id == 0x4a || class_id == 0x66 || class_id == 0x89) && method == 0x198) ||
-                    ((blit || ifc) && method == 0x19c) ||
-                    (class_id == 0x64 && method == 0x1a0) ||
-                    (class_id == 0x7b && method == 0x184))) {
-            if (!nv10_bind_surface_2d(d, subchannel, class_id, data))
-                return 0;
-        } else if (nv10 && method >= 0x184 &&
-                   (((native_ifc || nv15_blit) && method <= 0x198) ||
-                    (class_id == 0x64 && method >= 0x188 && method <= 0x19c) ||
-                    ((class_id == 0x66 || class_id == 0x89 || solid_shape) && method <= 0x194))) {
-            static const uint8_t ifc_slots[] = {
-                NV10_2D_CHROMA, NV10_2D_CLIP, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
-            };
-            unsigned slot = (method - 0x184) >> 2;
-            if (class_id == 0x64)
-                slot--;
-            if (native_ifc || nv15_blit || class_id == 0x64)
-                slot = ifc_slots[slot];
-            else if (solid_shape && !slot)
-                slot = NV10_2D_CLIP;
-            if (!nv10_bind_context(d, subchannel, slot, data))
-                return 0;
-        } else if (nv10 && (((native_ifc || class_id == 0x66) && (method == 0x2f8 || method == 0x2fc)) ||
-                            (class_id == 0x64 && (method == 0x3e0 || method == 0x3e4)) ||
-                            (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
-                            ((class_id == 0x7b || solid_shape || nv15_blit) && method == 0x2fc))) {
-            if (!nv10_bind_operation(d, subchannel, class_id, method, data))
-                return 0;
-        } else if (nv10 && solid_shape && method == 0x198 &&
-                   nv10_bind_surface_2d(d, subchannel, class_id, data)) {
-            // NV10 patches the linear target for these solid shapes.
-        } else if (nv4_graph_is_software_method(d, class_id, method)) {
-            graph->status = NV4_PGRAPH_PROTECTION_FAULT;
-            graph->source = NV4_PGRAPH_ILLEGAL_METHOD;
-            graph->intr |= NV4_PGRAPH_NOTIFY;
-            graph->access = 0;
-            if (d->trace)
-                pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
-        } else if (!(class_id == 0x44 && nv_ctx_pattern_method(d, subchannel, method, data)) &&
-                   !((class_id == 0x42 || class_id == 0x62) && nv_surface_method(d, class_id, method, data)) &&
-                   !(class_id == 0x52 && nv_surface_swizzled_method(d, method, data)) &&
-                   !(surface3d && nv_surface_3d_method(d, method, data, native_surface3d)) &&
-                   !((class_id == 0x54 || class_id == 0x55) &&
-                     nv_d3d_method(d, channel, subchannel, class_id, method, data)) &&
-                   !(class_id == 0x4a && nv_gdi_method(d, subchannel, method, data)) &&
-                   !(nv10 && class_id == 0x5c && nv10_shape_line_method(d, subchannel, method, data)) &&
-                   !(class_id == 0x5d && nv_shape_triangle_method(d, subchannel, method, data)) &&
-                   !(class_id == 0x5e && nv_shape_rectangle_method(d, subchannel, method, data)) &&
-                   !(celsius && nv10_celsius_method(d, channel, subchannel, method, data)) &&
-                   !(class_id == 0x39 && nv_m2mf_method(d, subchannel, method, data)) &&
-                   !(blit && nv_blit_method(d, subchannel, method, data)) &&
-                   !(nv10 && class_id == 0x7b && nv10_tfc_method(d, subchannel, method, data)) &&
-                   !(scaled && nv_scaled_method(d, subchannel, method, data)) &&
-                   !(nv10 && class_id == 0x66 && nv10_image_stretched_method(d, subchannel, method, data)) &&
-                   !((nv_pgraph_indexed_class(class_id) || ifc) &&
-                     nv_image_method(d, subchannel, class_id, method, data)) &&
-                   !nv_ctx_2d_format(d, subchannel, class_id, method, data)) {
-            if (d->trace_errors && !d->trace_method_blocked) {
-                pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
-                      "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
-                      class_id, channel, subchannel, method, data, nv_pgraph_object(d, subchannel)[0],
-                      nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], graph->surface_format,
-                      graph->context_valid, graph->surface_type);
-                if (scaled && method == 0x40c) {
-                    const nv_scaled_image_t *image = &graph->scaled_image;
-                    pclog("NV4 scaled image clip=%08x/%08x output=%08x/%08x step=%08x/%08x input=%08x/%08x/%08x\n",
-                          image->clip_point, image->clip_size, image->output_point, image->output_size,
-                          image->du_dx, image->dv_dy, image->input_size, image->input_format, image->input_offset);
-                }
-                if (celsius && method >= 0x1800) {
-                    const nv10_celsius_t *state = &graph->celsius[channel];
-                    const uint32_t *fmt = state->vertex_format;
-                    pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
-                          state->primitive, state->inline_words, state->inline_vertex_words,
-                          fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
-                }
-                d->trace_method_blocked = 1;
-            }
+    } else if (method == 0x104 && class_id) {
+        if (data > 1 || (graph->notify & NV4_NOTIFY_ARMED) || !(nv_pgraph_object(d, subchannel)[1] >> 16))
             return 0;
+        graph->notify = (graph->notify & ~NV4_NOTIFY_AWAKEN) |
+                        NV4_NOTIFY_ARMED | (data ? NV4_NOTIFY_AWAKEN : 0);
+    } else if (method == 0x100 && class_id) {
+        // Nop has no work. It still completes an armed notifier.
+    } else if ((cls->flip_base && method >= 0x120 && method <= 0x130) ||
+               ((cls->rules & NV_CLASS_FLIP_HEAD) && method == 0x134)) {
+        if (!nv15_graph_flip_method(graph, cls->flip_base, method, data))
+            return 0;
+    } else if (method == 0x180 && (cls->rules & NV_CLASS_NOTIFY_DMA)) {
+        if (!nv_bind_dma(d, subchannel, 0, 3, data))
+            return 0;
+    } else if (method == 0x184 && (cls->rules & NV_CLASS_DMA_A)) {
+        if (!nv_bind_dma(d, subchannel, 1, 2, data))
+            return 0;
+    } else if ((cls->rules & NV_CLASS_WAIT_IDLE) && method == 0x108 && !data) {
+        if (timer_is_enabled(&d->graph_event))
+            return 0;
+    } else if (method == cls->surface2d_method && nv10_bind_surface_2d(d, subchannel, class_id, data)) {
+        // NV10 patches the 2D surface the object draws to.
+    } else if (method == cls->surface2d_method && !(cls->rules & NV_CLASS_SURFACE2D_SOFT)) {
+        return 0;
+    } else if (method >= cls->context[0] && method <= cls->context[1]) {
+        if (!nv10_bind_context(d, subchannel, cls->context_slots[(method - cls->context[0]) >> 2], data))
+            return 0;
+    } else if (method == cls->conversion_method || method == cls->operation_method) {
+        if (!nv10_bind_operation(d, subchannel, method == cls->operation_method, data))
+            return 0;
+    } else if (nv4_graph_software_method(cls, method)) {
+        graph->status = NV4_PGRAPH_PROTECTION_FAULT;
+        graph->source = NV4_PGRAPH_ILLEGAL_METHOD;
+        graph->intr |= NV4_PGRAPH_NOTIFY;
+        graph->access = 0;
+        if (d->trace)
+            pclog("NV4 PGRAPH SOFTWARE addr=%08x data=%08x\n", graph->trap_addr, data);
+    } else if ((handled = cls->method ? cls->method(d, cls, channel, subchannel, method, data) : 0) < 0) {
+        return 0;
+    } else if (!handled && !nv_ctx_2d_format(d, cls, subchannel, method, data)) {
+        if (d->trace_errors && !d->trace_method_blocked) {
+            pclog("NV4 PGRAPH BLOCKED class=%02x channel=%u subchannel=%u method=%04x data=%08x "
+                  "context=%08x/%08x/%08x surface=%08x valid=%08x type=%08x\n",
+                  class_id, channel, subchannel, method, data, nv_pgraph_object(d, subchannel)[0],
+                  nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], graph->surface_format,
+                  graph->context_valid, graph->surface_type);
+            if ((cls->rules & NV_CLASS_SCALED) && method == 0x40c) {
+                const nv_scaled_image_t *image = &graph->scaled_image;
+                pclog("NV4 scaled image clip=%08x/%08x output=%08x/%08x step=%08x/%08x input=%08x/%08x/%08x\n",
+                      image->clip_point, image->clip_size, image->output_point, image->output_size,
+                      image->du_dx, image->dv_dy, image->input_size, image->input_format, image->input_offset);
+            }
+            if (celsius && method >= 0x1800) {
+                const nv10_celsius_t *state = &graph->celsius[channel];
+                const uint32_t *fmt = state->vertex_format;
+                pclog("NV10 CELSIUS INLINE primitive=%u word=%u/%u format=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\n",
+                      state->primitive, state->inline_words, state->inline_vertex_words,
+                      fmt[0], fmt[1], fmt[2], fmt[3], fmt[4], fmt[5], fmt[6], fmt[7]);
+            }
+            d->trace_method_blocked = 1;
         }
+        return 0;
     }
     d->trace_method_blocked = 0;
     if (d->chip->chipset < 0x10 || !method || subchannel != nv4_graph_subchannel(graph))
@@ -391,7 +262,8 @@ int
 nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
 {
     const unsigned subchannel = (entry >> 13) & 7;
-    return (entry & 0x1ffc) >= 0x1800 && nv_pgraph_is_celsius(d, nv_pgraph_object(d, subchannel)[0] & 0xff);
+    return (entry & 0x1ffc) >= 0x1800 &&
+           (d->classes[nv_pgraph_object(d, subchannel)[0] & 0xff]->rules & NV_CLASS_CELSIUS);
 }
 
 /* Completes the drawing a reader of VRAM is about to see, charging its time. */
@@ -441,10 +313,19 @@ nv4_graph_add_block(nv_t *d, uint16_t first, uint16_t last, nv_pgraph_read_fn re
     block->write = write;
 }
 
-/* Lists the PGRAPH register blocks other modules own. */
+/* Classes a chip lacks: NOP, NOTIFY and method 0 only. */
+static const nv_class_t nv4_graph_no_class = { 0 };
+
+/* Maps class IDs to the chip's classes and lists the PGRAPH register
+   blocks other modules own. */
 void
 nv_pgraph_init(nv_t *d)
 {
+    for (unsigned i = 0; i < 256; i++)
+        d->classes[i] = &nv4_graph_no_class;
+    for (const nv_class_t *const *cls = d->chip->classes; *cls; cls++)
+        d->classes[(*cls)->id] = *cls;
+
     const int nv10 = d->chip->chipset >= 0x10;
     const uint16_t dma_pitch = nv10 ? 0x770 : 0x760;
     nv4_graph_add_block(d, dma_pitch, dma_pitch, nv_m2mf_register_read, nv_m2mf_register_write);

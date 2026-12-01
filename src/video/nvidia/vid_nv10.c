@@ -12,6 +12,42 @@
 
 #define NV10_ROM "roms/video/nvidia/nv10/asus-v6600-sdram.rom"
 
+/* NV10 classes. */
+static const nv_class_t *const nv10_classes[] = {
+    &nv_ctx_clip_class,
+    &nv_dvd_class,
+    &nv_m2mf_class,
+    &nv_surface_2d_class,
+    &nv_ctx_rop_class,
+    &nv_ctx_pattern_class,
+    &nv10_gdi_class,
+    &nv_surface_swizzled_class,
+    &nv_surface_3d_class,
+    &nv_d3d5_class,
+    &nv_d3d6_class,
+    &nv10_celsius_class,
+    &nv_ctx_chroma_class,
+    &nv10_line_class,
+    &nv10_triangle_class,
+    &nv10_rect_class,
+    &nv10_blit_class,
+    &nv_iifc_class,
+    &nv10_ifc_class,
+    &nv10_surface_2d_class,
+    &nv10_iifc64_class,
+    &nv10_ifc65_class,
+    &nv10_sifc66_class,
+    &nv_ctx_beta4_class,
+    &nv_sifc76_class,
+    &nv_sifm_class,
+    &nv10_tfc_class,
+    &nv10_dvd_class,
+    &nv10_sifm89_class,
+    &nv10_ifc8a_class,
+    &nv10_surface_3d_class,
+    NULL
+};
+
 static const nv_chip_t nv10_chip = {
     .rom                 = NV10_ROM,
     .rom_size            = 0x10000,
@@ -24,6 +60,7 @@ static const nv_chip_t nv10_chip = {
     .pfb_boot            = 0x1c,
     .surface_offset_mask = 0x07fffff0,
     .chipset             = 0x10,
+    .classes             = nv10_classes,
 };
 
 static void *

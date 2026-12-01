@@ -82,12 +82,10 @@ nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance
     return 1;
 }
 
-/* NV10 sets the operation or the color conversion of an image object. */
+/* NV10 sets the operation, or else the color conversion, of a 2D object. */
 int
-nv10_bind_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
+nv10_bind_operation(nv_t *d, unsigned subchannel, int operation, uint32_t data)
 {
-    const unsigned operation_method = class_id == 0x89 ? 0x304 : class_id == 0x64 ? 0x3e4 : 0x2fc;
-    const int operation = method == operation_method && class_id != 0x7b;
     const unsigned shift = operation ? 15 : 20;
     const uint32_t mask = (operation ? 7u : 3u) << shift;
     if (data >= (operation ? 6u : 3u))

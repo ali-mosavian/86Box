@@ -176,8 +176,8 @@ nv4_scaled_upload(nv_t *d, unsigned subchannel, uint32_t point)
     return 1;
 }
 
-int
-nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_scaled_image_t *image = &d->graph.scaled_image;
     switch (method) {
@@ -194,3 +194,29 @@ nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
         default: return 0;
     }
 }
+
+const nv_class_t nv_sifm_class = {
+    .id       = 0x77,
+    .format   = NV_FORMAT_SCALED,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED,
+    .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc }, { 0x304, 0x304 } },
+    .method   = nv_scaled_method
+};
+
+/* NV4 and NV5 take only the format method of the NV10 class (current behaviour). */
+const nv_class_t nv4_sifm89_class = {
+    .id     = 0x89,
+    .format = NV_FORMAT_SCALED
+};
+
+const nv_class_t nv10_sifm89_class = {
+    .id                = 0x89,
+    .format            = NV_FORMAT_SCALED,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_SCALED | NV_CLASS_WAIT_IDLE,
+    .surface2d_method  = 0x198,
+    .context           = { 0x184, 0x194 },
+    .context_slots     = nv10_context_slots_image,
+    .conversion_method = 0x2fc,
+    .operation_method  = 0x304,
+    .method            = nv_scaled_method
+};

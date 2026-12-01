@@ -8,8 +8,18 @@
 #include <86box/video.h>
 #include "vid_nv.h"
 
-void
-nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
+const uint8_t nv10_context_slots_ifc[6] = {
+    NV10_2D_CHROMA, NV10_2D_CLIP, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
+};
+const uint8_t nv10_context_slots_image[5] = {
+    NV10_2D_CHROMA, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
+};
+const uint8_t nv10_context_slots_solid[5] = {
+    NV10_2D_CLIP, NV10_2D_PATTERN, NV10_2D_ROP, NV10_2D_BETA, NV10_2D_BETA4
+};
+
+static void
+nv4_graph_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
 {
     const int extent = method == 0x304;
     for (unsigned axis = 0; axis < 2; axis++) {
@@ -36,13 +46,14 @@ nv4_graph_set_object_format(nv_t *d, unsigned subchannel, uint32_t mask, uint32_
 
 static const uint8_t nv4_context_color_formats[] = { 0, 0xb, 8, 0xd };
 
+/* Method 300h of most 2D classes, as the class's NV_FORMAT_* says. */
 int
-nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
+nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data)
 {
     static const uint8_t solid_formats[] = { 0, 0xc, 9, 0xe };
     static const uint8_t upload_formats[] = { 0, 0xa, 6, 7, 0xd, 0xe };
     static const uint8_t scaled_formats[] = { 0, 6, 7, 0xd, 0xe, 0x12, 0x13, 0xa };
-    if (class_id == 0x57) {
+    if (cls->format == NV_FORMAT_CHROMA) {
         nv_graph_t *graph = &d->graph;
         if (method == 0x304) {
             graph->chroma = data;
@@ -57,32 +68,30 @@ nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned metho
         }
         return 0;
     }
-    if ((class_id == 0x4a || (class_id >= 0x5c && class_id <= 0x5e)) &&
+    if ((cls->format == NV_FORMAT_GDI || cls->format == NV_FORMAT_SOLID) &&
         method == 0x300 && data && data < sizeof(solid_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) solid_formats[data] << 8);
         return 1;
     }
-    if (class_id == 0x4a && method == 0x304 && (data == 1 || data == 2)) {
+    if (cls->format == NV_FORMAT_GDI && method == 0x304 && (data == 1 || data == 2)) {
         nv4_graph_set_object_format(d, subchannel, 3, data);
         return 1;
     }
-    if (((nv_pgraph_indexed_class(class_id) && method == 0x3e8) ||
-         ((class_id == 0x61 || class_id == 0x65 || class_id == 0x66 || class_id == 0x76 || class_id == 0x7b ||
-           (class_id == 0x8a && d->chip->chipset >= 0x10)) &&
-          method == 0x300)) &&
+    if (((cls->format == NV_FORMAT_INDEXED && method == 0x3e8) ||
+         (cls->format == NV_FORMAT_UPLOAD && method == 0x300)) &&
         data && data < sizeof(upload_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) upload_formats[data] << 8);
         return 1;
     }
-    if ((class_id == 0x77 || class_id == 0x89) && method == 0x300 && data && data < sizeof(scaled_formats)) {
+    if (cls->format == NV_FORMAT_SCALED && method == 0x300 && data && data < sizeof(scaled_formats)) {
         nv4_graph_set_object_format(d, subchannel, 0x3f00, (uint32_t) scaled_formats[data] << 8);
         return 1;
     }
     return 0;
 }
 
-int
-nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_ctx_pattern_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method >= 0x400 && method < 0x440) {
@@ -155,3 +164,59 @@ nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t da
             return 0;
     }
 }
+
+static int
+nv_ctx_clip_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (method != 0x300 && method != 0x304)
+        return 0;
+    nv4_graph_set_clip(&d->graph, method, data);
+    return 1;
+}
+
+static int
+nv_ctx_rop_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (method != 0x300)
+        return 0;
+    d->graph.rop = data;
+    return 1;
+}
+
+static int
+nv_ctx_beta4_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (method != 0x300)
+        return 0;
+    d->graph.beta4 = data;
+    return 1;
+}
+
+const nv_class_t nv_ctx_clip_class = {
+    .id       = 0x19,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0x300, 0x304 },
+    .method   = nv_ctx_clip_method
+};
+
+const nv_class_t nv_ctx_rop_class = {
+    .id     = 0x43,
+    .method = nv_ctx_rop_method
+};
+
+const nv_class_t nv_ctx_pattern_class = {
+    .id     = 0x44,
+    .method = nv_ctx_pattern_method
+};
+
+const nv_class_t nv_ctx_chroma_class = {
+    .id     = 0x57,
+    .format = NV_FORMAT_CHROMA,
+    .rules  = NV_CLASS_NOTIFY_DMA
+};
+
+const nv_class_t nv_ctx_beta4_class = {
+    .id     = 0x72,
+    .rules  = NV_CLASS_NOTIFY_DMA,
+    .method = nv_ctx_beta4_method
+};

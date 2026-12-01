@@ -68,8 +68,8 @@ nv4_graph_gdi_mono(nv_t *d, unsigned subchannel, uint32_t data, int opaque)
     return 1;
 }
 
-int
-nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_gdi_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method == 0x3fc || method == 0x5fc) {
@@ -144,3 +144,22 @@ nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     }
     return 0;
 }
+
+const nv_class_t nv4_gdi_class = {
+    .id       = 0x4a,
+    .format   = NV_FORMAT_GDI,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .gpu_safe = { 0, 0x7e8 },
+    .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc } },
+    .method   = nv_gdi_method
+};
+
+const nv_class_t nv10_gdi_class = {
+    .id               = 0x4a,
+    .format           = NV_FORMAT_GDI,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .gpu_safe         = { 0, 0x7e8 },
+    .surface2d_method = 0x198,
+    .software         = { { 0x188, 0x198 }, { 0x2fc, 0x2fc } },
+    .method           = nv_gdi_method
+};

@@ -8,7 +8,7 @@
 #include <86box/86box.h>
 #include "vid_nv.h"
 
-int
+static int
 nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance)
 {
     const unsigned object = instance << 4;
@@ -64,11 +64,13 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, unsigne
     return 1;
 }
 
-int
-nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
-              unsigned method, uint32_t data)
+static int
+nv_d3d_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv4_triangle_state_t *state = &d->graph.triangles[channel];
+    const unsigned class_id = cls->id;
+    if (method == 0x184 || method == 0x188 || method == 0x18c)
+        return nv_d3d_texture_context(d, subchannel, method, data) ? 1 : -1;
     if (class_id == 0x55) {
         switch (method) {
             case 0x308:
@@ -123,3 +125,15 @@ nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
         return nv4_graph_draw_triangles(d, channel, subchannel, class_id, data);
     return 0;
 }
+
+const nv_class_t nv_d3d5_class = {
+    .id     = 0x54,
+    .rules  = NV_CLASS_NOTIFY_DMA,
+    .method = nv_d3d_method
+};
+
+const nv_class_t nv_d3d6_class = {
+    .id     = 0x55,
+    .rules  = NV_CLASS_NOTIFY_DMA,
+    .method = nv_d3d_method
+};

@@ -24,6 +24,7 @@ static const nv_chip_t nv5_chip = {
     .pfb_boot            = 0x14,
     .surface_offset_mask = 0x01fffff0,
     .chipset             = 5,
+    .classes             = nv4_classes,
 };
 
 static void *

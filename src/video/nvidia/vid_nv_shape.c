@@ -198,8 +198,8 @@ nv10_graph_draw_line(nv_t *d, unsigned subchannel, int32_t x, int32_t y, int32_t
     return 1;
 }
 
-int
-nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method == 0x304) {
@@ -235,8 +235,8 @@ nv4_graph_triangle_span(void *data, int row, int left, int right)
     return nv_shape_solid_rectangle(triangle->device, triangle->subchannel, left, row, right, row + 1);
 }
 
-int
-nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_shape_triangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method == 0x304) {
@@ -263,8 +263,8 @@ nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t
     return nv4_walk_solid_triangle(graph->solid_x, graph->solid_y, clip, nv4_graph_triangle_span, &triangle);
 }
 
-int
-nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method == 0x304) {
@@ -283,3 +283,64 @@ nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_
     nv4_graph_solid_clip(d, subchannel, bounds);
     return nv_shape_solid_rectangle(d, subchannel, bounds[0], bounds[1], bounds[2], bounds[3]);
 }
+
+const nv_class_t nv4_line_class = {
+    .id       = 0x5c,
+    .format   = NV_FORMAT_SOLID,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } }
+};
+
+const nv_class_t nv10_line_class = {
+    .id                = 0x5c,
+    .format            = NV_FORMAT_SOLID,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_SURFACE2D_SOFT,
+    .surface2d_method  = 0x198,
+    .context           = { 0x184, 0x194 },
+    .context_slots     = nv10_context_slots_solid,
+    .operation_method  = 0x2fc,
+    .software          = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method            = nv10_shape_line_method
+};
+
+const nv_class_t nv4_triangle_class = {
+    .id       = 0x5d,
+    .format   = NV_FORMAT_SOLID,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method   = nv_shape_triangle_method
+};
+
+const nv_class_t nv10_triangle_class = {
+    .id                = 0x5d,
+    .format            = NV_FORMAT_SOLID,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_SURFACE2D_SOFT,
+    .surface2d_method  = 0x198,
+    .context           = { 0x184, 0x194 },
+    .context_slots     = nv10_context_slots_solid,
+    .operation_method  = 0x2fc,
+    .software          = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method            = nv_shape_triangle_method
+};
+
+const nv_class_t nv4_rect_class = {
+    .id       = 0x5e,
+    .format   = NV_FORMAT_SOLID,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method   = nv_shape_rectangle_method
+};
+
+const nv_class_t nv10_rect_class = {
+    .id                = 0x5e,
+    .format            = NV_FORMAT_SOLID,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_SURFACE2D_SOFT,
+    .gpu_safe          = { 0, 0x1ffc },
+    .surface2d_method  = 0x198,
+    .context           = { 0x184, 0x194 },
+    .context_slots     = nv10_context_slots_solid,
+    .operation_method  = 0x2fc,
+    .software          = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method            = nv_shape_rectangle_method
+};

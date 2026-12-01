@@ -8,8 +8,8 @@
 #include <string.h>
 #include "vid_nv.h"
 
-int
-nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv_blit_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     if (method == 0x300 || method == 0x304) {
@@ -141,3 +141,32 @@ nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
         nv10_raster_gpu_written(d->raster_gpu, address[0], last[0] - address[0] + 1);
     return 1;
 }
+
+const nv_class_t nv4_blit_class = {
+    .id       = 0x5f,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .software = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
+    .method   = nv_blit_method
+};
+
+const nv_class_t nv10_blit_class = {
+    .id               = 0x5f,
+    .rules            = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe         = { 0, 0x1ffc },
+    .surface2d_method = 0x19c,
+    .software         = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
+    .method           = nv_blit_method
+};
+
+const nv_class_t nv15_blit_class = {
+    .id               = 0x9f,
+    .flip_base        = 8,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_FLIP_HEAD | NV_CLASS_WAIT_IDLE,
+    .gpu_safe         = { 0, 0x1ffc },
+    .surface2d_method = 0x19c,
+    .context          = { 0x184, 0x198 },
+    .context_slots    = nv10_context_slots_ifc,
+    .operation_method = 0x2fc,
+    .method           = nv_blit_method
+};

@@ -7,8 +7,8 @@
 #include "../gfx3d/gfx3d_morton.h"
 #include "vid_nv.h"
 
-int
-nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     switch (method) {
@@ -90,3 +90,19 @@ nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
     }
     return 1;
 }
+
+/* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
+const nv_class_t nv4_tfc_class = {
+    .id     = 0x7b,
+    .format = NV_FORMAT_UPLOAD,
+    .rules  = NV_CLASS_NOTIFY_DMA
+};
+
+const nv_class_t nv10_tfc_class = {
+    .id                = 0x7b,
+    .format            = NV_FORMAT_UPLOAD,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_WAIT_IDLE,
+    .surface2d_method  = 0x184,
+    .conversion_method = 0x2fc,
+    .method            = nv10_tfc_method
+};

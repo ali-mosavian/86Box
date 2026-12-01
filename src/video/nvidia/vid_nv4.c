@@ -12,6 +12,39 @@
 
 #define NV4_ROM "roms/video/nvidia/nv4/creative-tnt-agp.rom"
 
+/* NV4 classes, which NV5 shares. */
+const nv_class_t *const nv4_classes[] = {
+    &nv_ctx_clip_class,
+    &nv_dvd_class,
+    &nv_m2mf_class,
+    &nv_surface_2d_class,
+    &nv_ctx_rop_class,
+    &nv_ctx_pattern_class,
+    &nv4_gdi_class,
+    &nv_surface_swizzled_class,
+    &nv_surface_3d_class,
+    &nv_d3d5_class,
+    &nv_d3d6_class,
+    &nv_ctx_chroma_class,
+    &nv4_line_class,
+    &nv4_triangle_class,
+    &nv4_rect_class,
+    &nv4_blit_class,
+    &nv_iifc_class,
+    &nv4_ifc_class,
+    &nv_ctx_beta4_class,
+    &nv_sifc76_class,
+    &nv_sifm_class,
+    /* NV10 classes that NV4 takes in part today; each definition says how. */
+    &nv10_surface_2d_class,
+    &nv4_iifc64_class,
+    &nv4_ifc65_class,
+    &nv4_sifc66_class,
+    &nv4_tfc_class,
+    &nv4_sifm89_class,
+    NULL
+};
+
 static const nv_chip_t nv4_chip = {
     .rom                 = NV4_ROM,
     .rom_size            = 0x8000,
@@ -24,6 +57,7 @@ static const nv_chip_t nv4_chip = {
     .pfb_boot            = 0x17,
     .surface_offset_mask = 0x00fffff0,
     .chipset             = 4,
+    .classes             = nv4_classes,
 };
 
 static void *

@@ -467,8 +467,8 @@ nv10_celsius_combiner_word(gfx3d_register_combiner_t *combiner, unsigned word, u
     }
 }
 
-int
-nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv10_celsius_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     nv10_celsius_t *celsius = &graph->celsius[channel];
@@ -699,7 +699,7 @@ nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned met
             return 1;
         }
         case 0x208:
-            return !(data & 0xf0) && nv_surface_3d_method(d, 0x300, data, 0);
+            return !(data & 0xf0) && nv_surface_3d_format(d, data);
         case 0x20c:
             if (data & 0x003f003f)
                 return 0;
@@ -983,3 +983,20 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
         default: return;
     }
 }
+
+const nv_class_t nv10_celsius_class = {
+    .id       = 0x56,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
+    .gpu_safe = { 0x18c, 0x190 },
+    .software = { { 0x72c, 0x734 }, { 0x1638, 0x1644 } },
+    .method   = nv10_celsius_method
+};
+
+const nv_class_t nv15_celsius_class = {
+    .id        = 0x96,
+    .flip_base = 20,
+    .rules     = NV_CLASS_NOTIFY_DMA | NV_CLASS_CELSIUS,
+    .gpu_safe  = { 0x18c, 0x190 },
+    .software  = { { 0x72c, 0x734 }, { 0x1638, 0x1644 } },
+    .method    = nv10_celsius_method
+};

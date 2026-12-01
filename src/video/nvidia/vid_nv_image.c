@@ -62,11 +62,11 @@ nv4_graph_upload_indexed(nv_t *d, unsigned subchannel, uint32_t context_a, unsig
     return 1;
 }
 
-int
-nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
+static int
+nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
-    const int indexed = nv_pgraph_indexed_class(class_id);
+    const int indexed = cls->rules & NV_CLASS_INDEXED;
     const unsigned geometry = indexed ? 0x3f4 : 0x304;
     if (indexed && method == 0x3ec && data <= 1) {
         graph->index_format = data;
@@ -97,13 +97,12 @@ nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method
     const unsigned operation = (context_a >> 15) & 7;
     const unsigned rop = operation == 1 ? graph->rop : 0xcc;
     const unsigned surface_format = graph->surface_format & 0xf;
-    const int celsius = d->chip->chipset >= 0x10;
     const int raw_y32 = surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4;
     const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
-                              (celsius && class_id == 0x61 && ((format == 0xe && surface_format == 7) || raw_y32));
+                              ((cls->rules & NV_CLASS_IFC_XRGB) && ((format == 0xe && surface_format == 7) || raw_y32));
     const int legacy = legacy_format &&
                        !(context_a & 0x1000) && (operation == 0 || operation == 1 || operation == 3);
-    const int native = celsius && (class_id == 0x64 || class_id == 0x65 || class_id == 0x8a);
+    const int native = cls->rules & NV_CLASS_NATIVE_IFC;
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;
     const int native_format = raw_y32 || ((format == 0xa || format == 0xd || format == 0xe) &&
                               (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
@@ -114,7 +113,7 @@ nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method
 
     if (indexed)
         return nv4_graph_upload_indexed(d, subchannel, context_a, format, data, rop);
-    const int paired = class_id == 0x8a;
+    const int paired = cls->id == 0x8a;
     if (paired && !(method & 4)) {
         graph->image_low = data;
         return 1;
@@ -135,8 +134,8 @@ nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method
     return 1;
 }
 
-int
-nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data)
+static int
+nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
     nv_stretched_image_t *image = &graph->stretched_image;
@@ -207,3 +206,106 @@ nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint3
     }
     return 1;
 }
+
+const nv_class_t nv_iifc_class = {
+    .id       = 0x60,
+    .format   = NV_FORMAT_INDEXED,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED,
+    .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
+    .method   = nv_image_method
+};
+
+/* NV4 and NV5 take the NV10 class as an NV4 indexed image (current behaviour). */
+const nv_class_t nv4_iifc64_class = {
+    .id       = 0x64,
+    .format   = NV_FORMAT_INDEXED,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED,
+    .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
+    .method   = nv_image_method
+};
+
+const nv_class_t nv10_iifc64_class = {
+    .id                = 0x64,
+    .format            = NV_FORMAT_INDEXED,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC,
+    .surface2d_method  = 0x1a0,
+    .context           = { 0x188, 0x19c },
+    .context_slots     = nv10_context_slots_ifc,
+    .conversion_method = 0x3e0,
+    .operation_method  = 0x3e4,
+    .software          = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
+    .method            = nv_image_method
+};
+
+const nv_class_t nv4_ifc_class = {
+    .id       = 0x61,
+    .format   = NV_FORMAT_UPLOAD,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .software = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
+    .method   = nv_image_method
+};
+
+const nv_class_t nv10_ifc_class = {
+    .id               = 0x61,
+    .format           = NV_FORMAT_UPLOAD,
+    .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_IFC_XRGB,
+    .surface2d_method = 0x19c,
+    .software         = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
+    .method           = nv_image_method
+};
+
+/* NV4 and NV5 take only the format method of the NV10 class (current behaviour). */
+const nv_class_t nv4_ifc65_class = {
+    .id     = 0x65,
+    .format = NV_FORMAT_UPLOAD
+};
+
+const nv_class_t nv10_ifc65_class = {
+    .id                = 0x65,
+    .format            = NV_FORMAT_UPLOAD,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC,
+    .surface2d_method  = 0x19c,
+    .context           = { 0x184, 0x198 },
+    .context_slots     = nv10_context_slots_ifc,
+    .conversion_method = 0x2f8,
+    .operation_method  = 0x2fc,
+    .method            = nv_image_method
+};
+
+const nv_class_t nv10_ifc8a_class = {
+    .id                = 0x8a,
+    .format            = NV_FORMAT_UPLOAD,
+    .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE,
+    .surface2d_method  = 0x19c,
+    .context           = { 0x184, 0x198 },
+    .context_slots     = nv10_context_slots_ifc,
+    .conversion_method = 0x2f8,
+    .operation_method  = 0x2fc,
+    .method            = nv_image_method
+};
+
+/* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
+const nv_class_t nv4_sifc66_class = {
+    .id     = 0x66,
+    .format = NV_FORMAT_UPLOAD,
+    .rules  = NV_CLASS_NOTIFY_DMA
+};
+
+const nv_class_t nv10_sifc66_class = {
+    .id                = 0x66,
+    .format            = NV_FORMAT_UPLOAD,
+    .rules             = NV_CLASS_NOTIFY_DMA,
+    .surface2d_method  = 0x198,
+    .context           = { 0x184, 0x194 },
+    .context_slots     = nv10_context_slots_image,
+    .conversion_method = 0x2f8,
+    .operation_method  = 0x2fc,
+    .method            = nv10_image_stretched_method
+};
+
+const nv_class_t nv_sifc76_class = {
+    .id       = 0x76,
+    .format   = NV_FORMAT_UPLOAD,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .software = { { 0x184, 0x198 }, { 0x2f8, 0x2fc } }
+};

@@ -17,6 +17,55 @@
 #include "vid_nv_regs.h"
 #include "vid_nv_trace.h"
 
+struct nv_t;
+struct nv_class_t;
+
+/* A class's own methods. Returns 1 when it handled `method`, 0 when the
+   method is not one of its own, and -1 when it refused it, which stalls
+   the method without the blocked-method report. */
+typedef int (*nv_class_method_fn)(struct nv_t *d, const struct nv_class_t *cls, unsigned channel,
+                                  unsigned subchannel, unsigned method, uint32_t data);
+
+/* What method 300h (3E8h for indexed images) of a 2D class sets. */
+enum {
+    NV_FORMAT_NONE,
+    NV_FORMAT_CHROMA,  /* chroma key format, and 304h the key */
+    NV_FORMAT_SOLID,   /* solid shape source format */
+    NV_FORMAT_GDI,     /* solid source format, and 304h the mono bit order */
+    NV_FORMAT_UPLOAD,  /* image source format */
+    NV_FORMAT_INDEXED, /* palette format at 3E8h */
+    NV_FORMAT_SCALED   /* scaled image source format */
+};
+
+#define NV_CLASS_NOTIFY_DMA     (1u << 0)  /* method 180h binds the notifier DMA object */
+#define NV_CLASS_DMA_A          (1u << 1)  /* method 184h binds DMA object A */
+#define NV_CLASS_CELSIUS        (1u << 2)  /* Celsius 3D: inline vertices and array state */
+#define NV_CLASS_FLIP_HEAD      (1u << 3)  /* method 134h advances the display head */
+#define NV_CLASS_WAIT_IDLE      (1u << 4)  /* method 108h with data 0 waits for PGRAPH to idle */
+#define NV_CLASS_SURFACE2D_SOFT (1u << 5)  /* a refused surface rebind traps as a software method */
+#define NV_CLASS_ALIGN64        (1u << 6)  /* surfaces bound through the class align to 64 bytes */
+#define NV_CLASS_INDEXED        (1u << 7)  /* image of 8- or 4-bit indices into a DMA palette */
+#define NV_CLASS_NATIVE_IFC     (1u << 8)  /* NV10 image formats and operations */
+#define NV_CLASS_IFC_XRGB       (1u << 9)  /* X8R8G8B8 into 32-bit and Y32 surfaces (NV10 class 61h) */
+#define NV_CLASS_SCALED         (1u << 10) /* scaled image, whose state a blocked method reports */
+
+/* How PGRAPH takes one class on one chip. Each chip lists the classes it
+   accepts; any other class only takes NOP, NOTIFY and method 0. */
+typedef struct nv_class_t {
+    uint8_t            id;
+    uint8_t            format;            /* NV_FORMAT_* */
+    uint8_t            flip_base;         /* SURFACE_TYPE bit of its flip state, with methods 120h-130h */
+    uint16_t           rules;             /* NV_CLASS_* */
+    uint16_t           gpu_safe[2];       /* methods the GPU lane runs without a VRAM sync */
+    uint16_t           surface2d_method;  /* NV10 rebinds the 2D surface with it */
+    uint16_t           context[2];        /* NV10 methods that bind 2D context objects */
+    const uint8_t     *context_slots;     /* NV10_2D_* object each context method binds */
+    uint16_t           conversion_method; /* NV10 sets the color conversion with it */
+    uint16_t           operation_method;  /* NV10 sets the operation with it */
+    uint16_t           software[3][2];    /* method ranges trapped to the driver */
+    nv_class_method_fn method;
+} nv_class_t;
+
 /* What one chip is and supports; vid_nv4.c, vid_nv5.c, vid_nv10.c and
    vid_nv15.c each define one. */
 typedef struct nv_chip_t {
@@ -27,6 +76,7 @@ typedef struct nv_chip_t {
     uint8_t secondary_ddc;
     uint32_t pmc_boot, pfb_boot, surface_offset_mask;
     uint8_t chipset;
+    const nv_class_t *const *classes; /* the classes PGRAPH accepts, NULL-terminated */
 } nv_chip_t;
 
 typedef struct {
@@ -141,8 +191,6 @@ typedef struct {
     int display, dirty;
 } nv10_pvideo_t;
 
-struct nv_t;
-
 typedef uint32_t (*nv_pgraph_read_fn)(struct nv_t *d, uint32_t addr, int completes);
 typedef void (*nv_pgraph_write_fn)(struct nv_t *d, uint32_t addr, uint32_t value);
 
@@ -190,6 +238,7 @@ typedef struct nv_t {
     nv_graph_t graph;
     nv_pgraph_block_t graph_blocks[NV_PGRAPH_BLOCKS];
     unsigned graph_block_count;
+    const nv_class_t *classes[256];
     nv10_raster_batch_t *raster_batch;
     nv10_raster_gpu_t *raster_gpu;
     int raster_gpu_defer;
@@ -204,6 +253,11 @@ enum {
     NV10_2D_BETA4,
     NV10_2D_CLIP
 };
+
+/* Which context object each NV10 context method binds. */
+extern const uint8_t nv10_context_slots_ifc[6];   /* chroma, clip, pattern, ROP, beta, beta4 */
+extern const uint8_t nv10_context_slots_image[5]; /* chroma, pattern, ROP, beta, beta4 */
+extern const uint8_t nv10_context_slots_solid[5]; /* clip, pattern, ROP, beta, beta4 */
 
 typedef struct {
     uint32_t color_end, depth_end;
@@ -250,6 +304,9 @@ nv_pfb_aperture_address(const nv_t *d, uint32_t address)
 {
     return nv10_pfb_map_address(&d->fb_map, address & d->svga.vram_mask);
 }
+
+/* vid_nv4.c */
+extern const nv_class_t *const nv4_classes[];
 
 /* vid_nv_device.c */
 void *nv_device_init(const device_t *info, const nv_chip_t *chip);
@@ -354,7 +411,7 @@ void nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask,
 int  nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
 int  nv10_bind_surface_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
 int  nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
-int  nv10_bind_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+int  nv10_bind_operation(nv_t *d, unsigned subchannel, int operation, uint32_t data);
 
 /* vid_nv_dma.c */
 int            nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma);
@@ -373,8 +430,6 @@ int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, 
 void      nv10_pgraph_flush_raster(nv_t *d);
 uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
 void      nv_pgraph_init(nv_t *d);
-int       nv_pgraph_indexed_class(unsigned class_id);
-int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
 int       nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data);
 int       nv10_pgraph_run_stage(nv_t *d);
 int       nv_pgraph_notify_armed(const nv_t *d);
@@ -389,17 +444,23 @@ void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
 
 /* vid_nv_ctx.c */
-void nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
-int  nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
-int  nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int                     nv_ctx_2d_format(nv_t *d, const nv_class_t *cls, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv_ctx_clip_class;
+extern const nv_class_t nv_ctx_rop_class;
+extern const nv_class_t nv_ctx_pattern_class;
+extern const nv_class_t nv_ctx_chroma_class;
+extern const nv_class_t nv_ctx_beta4_class;
 
 /* vid_nv_surface.c */
-uint32_t nv_surface_2d_bound_mask(const nv_t *d);
-int      nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
-                         unsigned alignment_mask, uint32_t instance);
-int      nv_surface_method(nv_t *d, unsigned class_id, unsigned method, uint32_t data);
-int      nv_surface_3d_method(nv_t *d, unsigned method, uint32_t data, int native);
-int      nv_surface_swizzled_method(nv_t *d, unsigned method, uint32_t data);
+uint32_t                nv_surface_2d_bound_mask(const nv_t *d);
+int                     nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
+                                        unsigned alignment_mask, uint32_t instance);
+int                     nv_surface_3d_format(nv_t *d, uint32_t data);
+extern const nv_class_t nv_surface_2d_class;
+extern const nv_class_t nv10_surface_2d_class;
+extern const nv_class_t nv_surface_swizzled_class;
+extern const nv_class_t nv_surface_3d_class;
+extern const nv_class_t nv10_surface_3d_class;
 
 /* vid_nv_pixel.c */
 uint32_t nv_pixel_rgb565_to_rgb888(uint16_t color);
@@ -413,31 +474,49 @@ void     nv_pixel_write_image(nv_t *d, uint32_t context_a, int x, int y, uint32_
 int      nv_pixel_color_key(const nv_graph_t *graph, uint16_t *key);
 
 /* vid_nv_shape.c */
-int nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom);
-int nv10_shape_line_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-int nv_shape_triangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-int nv_shape_rectangle_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+int                     nv_shape_solid_rectangle(nv_t *d, unsigned subchannel, int left, int top, int right, int bottom);
+extern const nv_class_t nv4_line_class;
+extern const nv_class_t nv10_line_class;
+extern const nv_class_t nv4_triangle_class;
+extern const nv_class_t nv10_triangle_class;
+extern const nv_class_t nv4_rect_class;
+extern const nv_class_t nv10_rect_class;
 
 /* vid_nv_gdi.c */
-int nv_gdi_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv4_gdi_class;
+extern const nv_class_t nv10_gdi_class;
 
 /* vid_nv_image.c */
-int nv_image_method(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
-int nv10_image_stretched_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv_iifc_class;
+extern const nv_class_t nv4_iifc64_class;
+extern const nv_class_t nv10_iifc64_class;
+extern const nv_class_t nv4_ifc_class;
+extern const nv_class_t nv10_ifc_class;
+extern const nv_class_t nv4_ifc65_class;
+extern const nv_class_t nv10_ifc65_class;
+extern const nv_class_t nv10_ifc8a_class;
+extern const nv_class_t nv4_sifc66_class;
+extern const nv_class_t nv10_sifc66_class;
+extern const nv_class_t nv_sifc76_class;
 
 /* vid_nv_blit.c */
-int nv_blit_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv4_blit_class;
+extern const nv_class_t nv10_blit_class;
+extern const nv_class_t nv15_blit_class;
 
 /* vid_nv_tfc.c */
-int nv10_tfc_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv4_tfc_class;
+extern const nv_class_t nv10_tfc_class;
 
 /* vid_nv_scaled.c */
-int nv_scaled_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
+extern const nv_class_t nv_sifm_class;
+extern const nv_class_t nv4_sifm89_class;
+extern const nv_class_t nv10_sifm89_class;
 
 /* vid_nv_m2mf.c */
-int      nv_m2mf_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
-uint32_t nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes);
-void     nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t                nv_m2mf_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv_m2mf_register_write(nv_t *d, uint32_t addr, uint32_t value);
+extern const nv_class_t nv_m2mf_class;
 
 /* vid_nv_target.c */
 int  nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes,
@@ -448,13 +527,17 @@ int  nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned bin
                        uint32_t offset, nv4_triangle_target_t *target);
 
 /* vid_nv_d3d.c */
-int nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t instance);
-int nv_d3d_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned class_id,
-                  unsigned method, uint32_t data);
+extern const nv_class_t nv_d3d5_class;
+extern const nv_class_t nv_d3d6_class;
 
 /* vid_nv_celsius.c */
-int      nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned method, uint32_t data);
-uint32_t nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
-void     nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
+uint32_t                nv10_celsius_register_read(nv_t *d, uint32_t addr, int completes);
+void                    nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value);
+extern const nv_class_t nv10_celsius_class;
+extern const nv_class_t nv15_celsius_class;
+
+/* vid_nv_dvd.c */
+extern const nv_class_t nv_dvd_class;
+extern const nv_class_t nv10_dvd_class;
 
 #endif
