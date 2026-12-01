@@ -91,6 +91,12 @@ extern unsigned int gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gf
                                              const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
                                              unsigned int rows, const gfx3d_compiled_t *compiled);
 
+/* The pixels gfx3d_draw_triangle and gfx3d_draw_line return, without drawing them. */
+extern unsigned int gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                                         const gfx3d_vertex_t *v2, float pixel_center);
+extern unsigned int gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                                     int last_pixel, float pixel_center);
+
 /* As gfx3d_draw_line, drawing only the rows y with y % rows == row, as gfx3d_draw_triangle_rows. */
 extern unsigned int gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, int last_pixel, float pixel_center, unsigned int row,

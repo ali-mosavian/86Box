@@ -566,6 +566,38 @@ test_depth_above_a_byte(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
+   which it draws in memory. */
+static void
+test_coverage(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.clip_rects          = 1;
+    st.clip_rect[0].left   = 20;
+    st.clip_rect[0].top    = 10;
+    st.clip_rect[0].right  = 70;
+    st.clip_rect[0].bottom = 60;
+    gfx3d_renderer_set_coverage(gpu, 1);
+    for (int i = 0; i < 32; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+        const uint64_t       t = gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f).fragments;
+        const uint64_t       l = gfx3d_line(gpu, &st, &a, &b, 1, 0.5f).fragments;
+
+        if ((t != gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f)) || (l != gfx3d_draw_line(&cpu_mem, &st, &a, &b, 1, 0.5f))) {
+            fprintf(stderr, "coverage: %d and %d pixels, not as software\n", (int) t, (int) l);
+            failures++;
+            break;
+        }
+    }
+    gfx3d_renderer_set_coverage(gpu, 0);
+    gfx3d_synchronize(gpu);
+}
+
 /* Synchronizing the bytes of one pixel of a buffer in a Morton order puts what was drawn there into video memory,
    though the pixel lies past where the rows of a buffer of its pitch would end. */
 static void
@@ -1237,6 +1269,7 @@ main(int argc, char **argv)
     check(gpu, "texture after an odd target upload", &st, NULL, 1);
 
     test_texels_without_identity(gpu);
+    test_coverage(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);

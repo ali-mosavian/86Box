@@ -43,6 +43,7 @@ typedef struct draw_t {
     gfx3d_compiled_t      compiled;
     gfx3d_span_memory_t   span;    /* the memory the compiled span reads */
     int                   reports; /* a buffer's memory is told of the bytes written */
+    int                   counts;  /* covered is counted and nothing drawn */
 } draw_t;
 
 const uint8_t gfx3d_bayer4[4][4] = {
@@ -751,6 +752,19 @@ draw_init(draw_t *d, const gfx3d_memory_t *mem, const gfx3d_state_t *st, float p
     d->reports = gfx3d_buffer_memory(mem, &st->color_buffer)->written || gfx3d_buffer_memory(mem, &st->depth_buffer)->written;
 }
 
+/* The pixels of x0 <= x < x1 of row y the clip rectangles let through. */
+static unsigned int
+count_runs(const gfx3d_state_t *st, int y, int x0, int x1)
+{
+    gfx3d_clip_run_t   runs[2 * GFX3D_MAX_CLIP_RECTS];
+    const unsigned int n     = gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs);
+    unsigned int       count = 0;
+
+    for (unsigned int i = 0; i < n; i++)
+        count += (unsigned int) (runs[i].x1 - runs[i].x0);
+    return count;
+}
+
 static void
 draw_span(void *priv, int y, int x0, int x1)
 {
@@ -764,6 +778,10 @@ draw_span(void *priv, int y, int x0, int x1)
 
     if ((cx0 >= cx1) || (((unsigned int) y % d->rows) != d->row))
         return;
+    if (d->counts) {
+        d->covered += st->clip_rects ? count_runs(st, y, cx0, cx1) : (unsigned int) (cx1 - cx0);
+        return;
+    }
     start = d->planes.base;
     attr_step(&start, &d->planes.dx, (float) x0 + d->pixel_center);
     attr_step(&start, &d->planes.dy, (float) y + d->pixel_center);
@@ -784,6 +802,31 @@ gfx3d_draw_triangle(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gf
                     const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center)
 {
     return gfx3d_draw_triangle_rows(mem, st, v0, v1, v2, pixel_center, 0, 1, NULL);
+}
+
+/* Whether a triangle has an area, as gfx3d_draw_triangle draws only one that has. */
+static int
+has_area(const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2)
+{
+    const double area = ((double) v1->x - v0->x) * ((double) v2->y - v0->y) - ((double) v2->x - v0->x) * ((double) v1->y - v0->y);
+
+    return (area != 0.0) && isfinite(area);
+}
+
+unsigned int
+gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                     const gfx3d_vertex_t *v2, float pixel_center)
+{
+    draw_t d;
+
+    if (!has_area(v0, v1, v2))
+        return 0;
+    memset(&d, 0, sizeof(d));
+    d.state  = st;
+    d.rows   = 1;
+    d.counts = 1;
+    gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
+    return d.covered;
 }
 
 unsigned int
@@ -953,6 +996,36 @@ line_span(draw_t *d, int64_t y, int64_t x0, int64_t x1)
         draw_span(d, (int) y, (int) x0, (int) x1);
 }
 
+/* Draws the pixels of a line inside the clip: the major pixels inside it, then a pixel a row, or the run of a
+   row. */
+static void
+walk_line(draw_t *d, const line_t *ln)
+{
+    const gfx3d_state_t *st = d->state;
+    int64_t              lo = ln->p_lo;
+    int64_t              hi = ln->p_hi;
+
+    if (ln->ymajor) {
+        lo = (lo > st->clip_top) ? lo : st->clip_top;
+        hi = (hi < (st->clip_bottom - 1)) ? hi : (st->clip_bottom - 1);
+    } else {
+        lo = (lo > st->clip_left) ? lo : st->clip_left;
+        hi = (hi < (st->clip_right - 1)) ? hi : (st->clip_right - 1);
+    }
+    for (int64_t p = lo, end; p <= hi; p = end + 1) {
+        const int64_t q = line_minor(ln, p);
+
+        end = p;
+        if (ln->ymajor) {
+            line_span(d, p, q, q + 1);
+            continue;
+        }
+        while ((end < hi) && (line_minor(ln, end + 1) == q))
+            end++;
+        line_span(d, q, p, end + 1);
+    }
+}
+
 unsigned int
 gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
                 int last_pixel, float pixel_center)
@@ -972,8 +1045,6 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     gfx3d_attr_t *along;
     double        step;
     double        first;
-    int64_t       lo;
-    int64_t       hi;
 
     if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
         return 0;
@@ -1001,28 +1072,24 @@ gfx3d_draw_line_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const g
     }
 
     draw_init(&d, mem, st, pixel_center, row, rows, compiled);
-    /* the major pixels inside the clip, then a pixel a row, or the run of a row */
-    lo = ln.p_lo;
-    hi = ln.p_hi;
-    if (ln.ymajor) {
-        lo = (lo > st->clip_top) ? lo : st->clip_top;
-        hi = (hi < (st->clip_bottom - 1)) ? hi : (st->clip_bottom - 1);
-    } else {
-        lo = (lo > st->clip_left) ? lo : st->clip_left;
-        hi = (hi < (st->clip_right - 1)) ? hi : (st->clip_right - 1);
-    }
-    for (int64_t p = lo, end; p <= hi; p = end + 1) {
-        const int64_t q = line_minor(&ln, p);
+    walk_line(&d, &ln);
+    return d.covered;
+}
 
-        end = p;
-        if (ln.ymajor) {
-            line_span(&d, p, q, q + 1);
-            continue;
-        }
-        while ((end < hi) && (line_minor(&ln, end + 1) == q))
-            end++;
-        line_span(&d, q, p, end + 1);
-    }
+unsigned int
+gfx3d_count_line(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1, int last_pixel,
+                 float pixel_center)
+{
+    line_t ln;
+    draw_t d;
+
+    if (!line_setup(v0, v1, last_pixel, pixel_center, &ln))
+        return 0;
+    memset(&d, 0, sizeof(d));
+    d.state  = st;
+    d.rows   = 1;
+    d.counts = 1;
+    walk_line(&d, &ln);
     return d.covered;
 }
 

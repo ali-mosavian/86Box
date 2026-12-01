@@ -796,14 +796,29 @@ typedef enum gfx3d_jit_mode_t {
    Host GPU backends ignore it. */
 extern void gfx3d_renderer_set_jit(gfx3d_renderer_t *renderer, gfx3d_jit_mode_t mode);
 
+/* The work of a draw or a fill, the same on every backend: the pixels it covers inside its clip, before any test,
+   and the bytes of memory they read and write as the state has them: the colour written, and read to blend; the
+   depth and stencil word read to test and written; a texel of each stage read. */
+typedef struct gfx3d_coverage_t {
+    uint64_t fragments;
+    uint64_t bytes;
+} gfx3d_coverage_t;
+
+/* Whether gfx3d_draw and gfx3d_line give what they cover, which costs a walk of their rows; else they give 0. */
+extern void gfx3d_renderer_set_coverage(gfx3d_renderer_t *renderer, int count);
+
 /* As gfx3d_draw_triangle; the pixels may reach video memory only at a synchronize. Draws batch while their
    states match byte for byte, so states start from gfx3d_state_reset. */
-extern void gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
-                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
+extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                                   const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center);
 
 /* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
-extern void gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
-                       const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                                   const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
+
+/* The coverage of a draw of the state that covers fragments pixels; of a fill. */
+extern gfx3d_coverage_t gfx3d_coverage_of(const gfx3d_state_t *state, uint64_t fragments);
+extern gfx3d_coverage_t gfx3d_fill_coverage(const gfx3d_fill_t *fill);
 
 /* Puts everything drawn so far into video memory. Call before anything but the renderer accesses it. */
 extern void gfx3d_synchronize(gfx3d_renderer_t *renderer);
