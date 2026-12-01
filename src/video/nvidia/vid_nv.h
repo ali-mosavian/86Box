@@ -616,6 +616,7 @@ void                             nv10_pvideo_latch(nv_t *d);
 void                             nv10_pvideo_draw(svga_t *svga, int displine);
 int                              nv10_pvideo_pending(const nv_t *d);
 int                              nv10_pvideo_queued(const nv_t *d);
+int                              nv10_pvideo_source(const nv_t *d, uint32_t *start, uint32_t *size);
 extern const nv_register_block_t nv10_pvideo_registers;
 
 /* vid_nv_pfifo.c */

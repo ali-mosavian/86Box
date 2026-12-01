@@ -181,6 +181,21 @@ nv10_pvideo_latch(nv_t *d)
     video->dirty = 0;
 }
 
+/* The bytes of VRAM the active buffer's composition reads: its rows from its first texel, up to its limit. Returns 0
+   for none. */
+int
+nv10_pvideo_source(const nv_t *d, uint32_t *start, uint32_t *size)
+{
+    const gfx3d_overlay_t *overlay = &d->pvideo.composite;
+    const uint32_t first = overlay->source.buffer.offset;
+    const uint64_t rows = (uint64_t) (overlay->step_y.limit + 1) * overlay->source.buffer.pitch;
+    if (!d->pvideo.drawable || first > d->pvideo.limit)
+        return 0;
+    *start = first;
+    *size = (uint32_t) MIN(rows, (uint64_t) d->pvideo.limit - first + 1);
+    return 1;
+}
+
 void
 nv10_pvideo_draw(svga_t *svga, int displine)
 {
