@@ -18,15 +18,11 @@ nv_d3d_texture_context(nv_t *d, unsigned subchannel, unsigned method, uint32_t i
         if (class_id != 0x30 &&
             ((flags & 0x0ff00000) || (nv_ramin_readl(d, object + 4) & 0xff) != 0xff))
             return 0;
-        return nv_dma_bind(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
+        return nv_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, instance);
     }
     if (class_id != 0x53 && class_id != 0x30)
         return 0;
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
-    *context &= ~0x02000000u;
-    if (class_id == 0x53)
-        *context |= 0x02000000u;
-    nv_pgraph_write_object(d, subchannel, 0);
+    nv_bind_update(d, subchannel, 0, 0x02000000u, class_id == 0x53 ? 0x02000000u : 0);
     return 1;
 }
 

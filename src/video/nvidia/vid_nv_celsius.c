@@ -676,7 +676,7 @@ nv10_celsius_method(nv_t *d, unsigned channel, unsigned subchannel, unsigned met
             return data == 0;
         case 0x184:
         case 0x188:
-            return nv_dma_bind(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
+            return nv_bind_dma(d, subchannel, method == 0x184 ? 1 : 2, 2, data);
         case 0x18c:
         case 0x190: {
             const unsigned dma_class = nv_ramin_readl(d, data << 4) & 0xfff;

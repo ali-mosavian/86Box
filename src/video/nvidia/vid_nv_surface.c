@@ -6,24 +6,6 @@
 #include <stdio.h>
 #include "vid_nv.h"
 
-int
-nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance)
-{
-    const unsigned surface_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    const int swizzled = (class_id == 0x64 || class_id == 0x7b || class_id == 0x89) && surface_class == 0x52;
-    if (surface_class != 0x30 && surface_class != 0x42 && surface_class != 0x62 && !swizzled)
-        return 0;
-
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
-    *context &= ~0x02004000u;
-    if (surface_class != 0x30)
-        *context |= 0x02000000u;
-    if (swizzled)
-        *context |= 0x4000;
-    nv_pgraph_write_object(d, subchannel, 0);
-    return 1;
-}
-
 uint32_t
 nv_surface_2d_bound_mask(const nv_t *d)
 {

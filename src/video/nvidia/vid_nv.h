@@ -348,8 +348,15 @@ uint32_t nv_ramin_address(const nv_t *d, uint32_t offset);
 uint32_t nv_ramin_readl(const nv_t *d, uint32_t offset);
 uint32_t nv_ramht_lookup(const nv_t *d, uint32_t ramht, unsigned channel, uint32_t handle);
 
+/* vid_nv_bind.c */
+void nv_bind_load(nv_t *d, unsigned subchannel, uint32_t data);
+void nv_bind_update(nv_t *d, unsigned subchannel, unsigned field, uint32_t mask, uint32_t value);
+int  nv_bind_dma(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
+int  nv10_bind_surface_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
+int  nv10_bind_context(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
+int  nv10_bind_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
+
 /* vid_nv_dma.c */
-int            nv_dma_bind(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance);
 int            nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma);
 unsigned       nv_dma_span(const nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *address);
 uint8_t        nv_dma_bus_readb(const nv_t *d, uint32_t address);
@@ -365,7 +372,6 @@ int            nv_dma_write_notifier(nv_t *d, unsigned instance, unsigned slot, 
 /* vid_nv_pgraph.c */
 void      nv10_pgraph_flush_raster(nv_t *d);
 uint32_t *nv_pgraph_object(nv_t *d, unsigned subchannel);
-void      nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field);
 void      nv_pgraph_init(nv_t *d);
 int       nv_pgraph_indexed_class(unsigned class_id);
 int       nv_pgraph_is_celsius(const nv_t *d, unsigned class_id);
@@ -383,14 +389,11 @@ void      nv10_pgraph_charge(nv_t *d, uint64_t core_cycles, uint64_t bytes);
 void      nv10_pgraph_charge_raster(nv_t *d, nv10_raster_work_t work);
 
 /* vid_nv_ctx.c */
-int  nv10_ctx_bind(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance);
-int  nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
 void nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data);
 int  nv_ctx_2d_format(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data);
 int  nv_ctx_pattern_method(nv_t *d, unsigned subchannel, unsigned method, uint32_t data);
 
 /* vid_nv_surface.c */
-int      nv10_surface_bind_2d(nv_t *d, unsigned subchannel, unsigned class_id, uint32_t instance);
 uint32_t nv_surface_2d_bound_mask(const nv_t *d);
 int      nv_surface_bind(nv_t *d, unsigned surface, unsigned expected,
                          unsigned alignment_mask, uint32_t instance);

@@ -34,15 +34,6 @@ nv_pgraph_object(nv_t *d, unsigned subchannel)
     return graph->context[subchannel];
 }
 
-void
-nv_pgraph_write_object(nv_t *d, unsigned subchannel, unsigned field)
-{
-    const uint32_t *context = nv_pgraph_object(d, subchannel);
-    const uint32_t address = ((context[3] & 0xffff) << 4) + field * 4;
-    d->graph.context[subchannel][field] = context[field];
-    nv_pfb_vram_writel(d, nv_ramin_address(d, address), context[field]);
-}
-
 static void
 nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
 {
@@ -211,15 +202,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
         }
     }
     if (method == 0) {
-        const uint32_t instance = (data & 0xffff) << 4;
-        uint32_t *context = graph->context[subchannel];
-        const int nv10 = d->chip->chipset >= 0x10;
-        context[0] = nv_ramin_readl(d, instance) & (nv10 ? 0x7f33f0ff : 0x0303f0ff);
-        context[1] = nv_ramin_readl(d, instance + 4) & 0xffff3f03;
-        context[2] = nv_ramin_readl(d, instance + 8);
-        context[3] = data & 0xffff;
-        if (nv10)
-            context[4] = nv_ramin_readl(d, instance + 12);
+        nv_bind_load(d, subchannel, data);
     } else {
         const unsigned class_id = nv_pgraph_object(d, subchannel)[0] & 0xff;
         const int nv10 = d->chip->chipset >= 0x10;
@@ -248,17 +231,17 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     class_id == 0x54 || class_id == 0x55 || class_id == 0x57 || class_id == 0x72 || solid_shape ||
                     blit || nv_pgraph_indexed_class(class_id) || class_id == 0x66 ||
                     class_id == 0x76 || class_id == 0x7b || scaled || celsius || ifc)) {
-            if (!nv_dma_bind(d, subchannel, 0, 3, data))
+            if (!nv_bind_dma(d, subchannel, 0, 3, data))
                 return 0;
         } else if (method == 0x184 &&
                    (class_id == 0x39 || class_id == 0x4a || nv_pgraph_indexed_class(class_id) || scaled)) {
-            if (!nv_dma_bind(d, subchannel, 1, 2, data))
+            if (!nv_bind_dma(d, subchannel, 1, 2, data))
                 return 0;
         } else if (class_id == 0x39 && method == 0x188) {
-            if (!nv_dma_bind(d, subchannel, 2, 3, data))
+            if (!nv_bind_dma(d, subchannel, 2, 3, data))
                 return 0;
         } else if (dvd && (method == 0x184 || method == 0x188)) {
-            if (!nv_dma_bind(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
+            if (!nv_bind_dma(d, subchannel, method == 0x184 ? 2 : 1, 2, data))
                 return 0;
         } else if (dvd && method == 0x18c) {
             if (!nv_surface_bind(d, 4, 3, class_id == 0x88 ? 63 : 31, data))
@@ -289,7 +272,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
                     ((blit || ifc) && method == 0x19c) ||
                     (class_id == 0x64 && method == 0x1a0) ||
                     (class_id == 0x7b && method == 0x184))) {
-            if (!nv10_surface_bind_2d(d, subchannel, class_id, data))
+            if (!nv10_bind_surface_2d(d, subchannel, class_id, data))
                 return 0;
         } else if (nv10 && method >= 0x184 &&
                    (((native_ifc || nv15_blit) && method <= 0x198) ||
@@ -305,16 +288,16 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
                 slot = ifc_slots[slot];
             else if (solid_shape && !slot)
                 slot = NV10_2D_CLIP;
-            if (!nv10_ctx_bind(d, subchannel, slot, data))
+            if (!nv10_bind_context(d, subchannel, slot, data))
                 return 0;
         } else if (nv10 && (((native_ifc || class_id == 0x66) && (method == 0x2f8 || method == 0x2fc)) ||
                             (class_id == 0x64 && (method == 0x3e0 || method == 0x3e4)) ||
                             (class_id == 0x89 && (method == 0x2fc || method == 0x304)) ||
                             ((class_id == 0x7b || solid_shape || nv15_blit) && method == 0x2fc))) {
-            if (!nv10_ctx_image_operation(d, subchannel, class_id, method, data))
+            if (!nv10_bind_operation(d, subchannel, class_id, method, data))
                 return 0;
         } else if (nv10 && solid_shape && method == 0x198 &&
-                   nv10_surface_bind_2d(d, subchannel, class_id, data)) {
+                   nv10_bind_surface_2d(d, subchannel, class_id, data)) {
             // NV10 patches the linear target for these solid shapes.
         } else if (nv4_graph_is_software_method(d, class_id, method)) {
             graph->status = NV4_PGRAPH_PROTECTION_FAULT;

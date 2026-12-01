@@ -8,39 +8,6 @@
 #include <86box/video.h>
 #include "vid_nv.h"
 
-int
-nv10_ctx_bind(nv_t *d, unsigned subchannel, unsigned slot, uint32_t instance)
-{
-    static const uint8_t classes[] = { 0x57, 0x44, 0x43, 0x12, 0x72, 0x19 };
-    static const uint32_t masks[] = { 1u << 12, 1u << 27, 1u << 28, 1u << 29, 1u << 30, 1u << 13 };
-    const unsigned object_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    if (object_class != 0x30 && object_class != classes[slot])
-        return 0;
-
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
-    *context &= ~masks[slot];
-    if (object_class != 0x30)
-        *context |= masks[slot];
-    nv_pgraph_write_object(d, subchannel, 0);
-    return 1;
-}
-
-int
-nv10_ctx_image_operation(nv_t *d, unsigned subchannel, unsigned class_id, unsigned method, uint32_t data)
-{
-    const unsigned operation_method = class_id == 0x89 ? 0x304 : class_id == 0x64 ? 0x3e4 : 0x2fc;
-    const int operation = method == operation_method && class_id != 0x7b;
-    const unsigned shift = operation ? 15 : 20;
-    const uint32_t mask = (operation ? 7u : 3u) << shift;
-    if (data >= (operation ? 6u : 3u))
-        return 0;
-
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[0];
-    *context = (*context & ~mask) | ((data + !operation) << shift);
-    nv_pgraph_write_object(d, subchannel, 0);
-    return 1;
-}
-
 void
 nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
 {
@@ -64,9 +31,7 @@ nv_ctx_set_clip(nv_graph_t *graph, unsigned method, uint32_t data)
 static void
 nv4_graph_set_object_format(nv_t *d, unsigned subchannel, uint32_t mask, uint32_t value)
 {
-    uint32_t *context = &nv_pgraph_object(d, subchannel)[1];
-    *context = (*context & ~mask) | value;
-    nv_pgraph_write_object(d, subchannel, 1);
+    nv_bind_update(d, subchannel, 1, mask, value);
 }
 
 static const uint8_t nv4_context_color_formats[] = { 0, 0xb, 8, 0xd };

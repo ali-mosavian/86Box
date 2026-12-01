@@ -13,28 +13,6 @@
 #include "vid_nv.h"
 
 int
-nv_dma_bind(nv_t *d, unsigned subchannel, unsigned slot, unsigned expected, uint32_t instance)
-{
-    const unsigned dma_class = nv_ramin_readl(d, instance << 4) & 0xfff;
-    if (dma_class != expected && dma_class != 0x3d && dma_class != 0x30)
-        return 0;
-    if (dma_class == 0x30)
-        instance = 0;
-
-    const unsigned field = slot == 0 ? 1 : 2;
-    uint32_t *context = nv_pgraph_object(d, subchannel);
-    if (slot == 1) {
-        const int m2mf_input = (context[0] & 0xff) == 0x39;
-        context[field] = (m2mf_input ? 0 : context[field] & 0xffff0000) | instance;
-    } else {
-        context[field] = (context[field] & 0xffff) | (instance << 16);
-    }
-
-    nv_pgraph_write_object(d, subchannel, field);
-    return 1;
-}
-
-int
 nv_dma_load(const nv_t *d, unsigned instance, nv_dma_t *dma)
 {
     dma->object = instance << 4;
