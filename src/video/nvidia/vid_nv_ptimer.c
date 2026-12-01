@@ -34,7 +34,7 @@ nv_ptimer_update(nv_t *d)
         const double elapsed = (double) (now - d->ptimer_tsc) / cpuclock;
         const double accumulated = d->ptimer_fraction + elapsed * nv4_ptimer_frequency(d);
         const uint64_t whole_ticks = (uint64_t) accumulated;
-        if ((d->pmc_enable & NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
+        if (nv_pmc_enabled(d, NV4_PTIMER_ENABLE) && !d->ptimer_intr && whole_ticks >= nv4_ptimer_alarm_ticks(d)) {
             d->ptimer_intr = 1;
             nv_pmc_update_irq(d);
         }
@@ -48,7 +48,7 @@ void
 nv_ptimer_schedule(nv_t *d)
 {
     const double frequency = nv4_ptimer_frequency(d);
-    if (!frequency || !(d->pmc_enable & NV4_PTIMER_ENABLE) || d->ptimer_intr) {
+    if (!frequency || !nv_pmc_enabled(d, NV4_PTIMER_ENABLE) || d->ptimer_intr) {
         timer_disable(&d->ptimer_event);
         return;
     }

@@ -110,7 +110,7 @@ nv_pcrtc_vblank(svga_t *s)
         nv10_pvideo_latch(d);
     if (s->remap_scanout)
         s->fullchange = s->monitor->mon_changeframecount;
-    if ((d->pmc_enable & NV4_PCRTC_ENABLE) && !d->pcrtc_intr) {
+    if (nv_pmc_enabled(d, NV4_PCRTC_ENABLE) && !d->pcrtc_intr) {
         d->pcrtc_intr = 1;
         nv_pmc_update_irq(d);
     }

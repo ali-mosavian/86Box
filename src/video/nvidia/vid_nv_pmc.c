@@ -9,14 +9,21 @@
 #include <86box/pci.h>
 #include "vid_nv.h"
 
+/* Whether PMC_ENABLE has the `engine` bit (NV4_PFIFO_ENABLE, NV4_PGRAPH_ENABLE, ...) set. */
+int
+nv_pmc_enabled(const nv_t *d, uint32_t engine)
+{
+    return (d->pmc_enable & engine) != 0;
+}
+
 static uint32_t
 nv4_pmc_intr(const nv_t *d)
 {
     const uint32_t fifo = nv_pfifo_pending(d) ? 0x100 : 0;
     const uint32_t graph = nv_pgraph_pending(d) ? 0x1000 : 0;
-    const uint32_t timer = (d->pmc_enable & NV4_PTIMER_ENABLE) && nv_ptimer_pending(d) ? NV4_PTIMER_IRQ : 0;
+    const uint32_t timer = nv_pmc_enabled(d, NV4_PTIMER_ENABLE) && nv_ptimer_pending(d) ? NV4_PTIMER_IRQ : 0;
     const uint32_t crtc = nv_pcrtc_pending(d) ? NV4_PCRTC_ENABLE : 0;
-    const uint32_t video = (d->pmc_enable & NV10_PVIDEO_ENABLE) && nv10_pvideo_pending(d) ? NV10_PVIDEO_IRQ : 0;
+    const uint32_t video = nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) && nv10_pvideo_pending(d) ? NV10_PVIDEO_IRQ : 0;
     return fifo | graph | timer | crtc | video;
 }
 

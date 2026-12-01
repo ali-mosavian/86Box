@@ -111,7 +111,7 @@ int
 nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
 {
     nv_graph_t *graph = &d->graph;
-    if (!(d->pmc_enable & NV4_PGRAPH_ENABLE) || !graph->access || graph->intr || graph->notify_deferred)
+    if (!nv_pmc_enabled(d, NV4_PGRAPH_ENABLE) || !graph->access || graph->intr || graph->notify_deferred)
         return 0;
 
     graph->trap_addr = nv4_graph_trap_address(d, channel, entry);

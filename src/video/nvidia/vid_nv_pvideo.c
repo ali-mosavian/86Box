@@ -111,7 +111,7 @@ nv10_pvideo_latch(nv_t *d)
         video->display = 0;
         video->dirty = 1;
     }
-    if (video->pending && (d->pmc_enable & NV10_PVIDEO_ENABLE) && !(video->stop & 1)) {
+    if (video->pending && nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) && !(video->stop & 1)) {
         video->scanning = (video->pending & 1) ? 1 : 0x10;
         video->pending &= ~video->scanning;
         video->slot = video->scanning == 0x10;
@@ -130,7 +130,7 @@ nv10_pvideo_latch(nv_t *d)
     svga->overlay.y = buffer[PVIDEO_POINT_OUT] >> 16;
     svga->overlay.cur_xsize = size & 0xffff;
     svga->overlay.cur_ysize = size >> 16;
-    svga->overlay.ena = video->display && (d->pmc_enable & NV10_PVIDEO_ENABLE) &&
+    svga->overlay.ena = video->display && nv_pmc_enabled(d, NV10_PVIDEO_ENABLE) &&
                         (size & 0xffff) && (size >> 16);
     video->dirty = 0;
 }

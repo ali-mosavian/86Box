@@ -405,6 +405,7 @@ void                             nv_pci_write(int func, int addr, int len, uint8
 extern const nv_register_block_t nv_pbus_registers;
 
 /* vid_nv_pmc.c */
+int                              nv_pmc_enabled(const nv_t *d, uint32_t engine);
 void                             nv_pmc_update_irq(nv_t *d);
 uint32_t                         nv_pmc_read(nv_t *d, uint32_t addr, int completes);
 void                             nv_pmc_write(nv_t *d, uint32_t addr, uint32_t value);

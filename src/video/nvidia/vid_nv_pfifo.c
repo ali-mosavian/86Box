@@ -27,7 +27,7 @@ static int
 nv4_fifo_pull(nv_t *d)
 {
     nv_fifo_t *fifo = &d->fifo;
-    if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(fifo->pull0 & 1) ||
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->pull0 & 1) ||
         (fifo->intr & NV4_PFIFO_CACHE_ERROR) || nv4_fifo_cache_empty(fifo))
         return 0;
 
@@ -104,12 +104,12 @@ nv4_fifo_pump(nv_t *d)
     const int dma_ctl_valid = d->chip->fifo_dma_ctl_valid;
     const unsigned channel = fifo->push1 & d->channel_mask;
     const int empty = fifo->dma_get == fifo->dma_put;
-    if (dma_ctl_valid && (d->pmc_enable & NV4_PFIFO_ENABLE) && !(fifo->push1 & 0x100)) {
+    if (dma_ctl_valid && nv_pmc_enabled(d, NV4_PFIFO_ENABLE) && !(fifo->push1 & 0x100)) {
         // PIO channels have no pushbuffer descriptor to load.
         fifo->dma_ctl |= NV4_PFIFO_DMA_CTL_VALID;
         return;
     }
-    if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(d->pci[4] & PCI_COMMAND_L_BM) ||
         !(fifo->push0 & 1) || !(fifo->push1 & 0x100) || !(fifo->channel_mode & (1u << channel)) ||
         (fifo->dma_push & 0x1001) != 1 ||
         (empty && (!dma_ctl_valid || (fifo->dma_ctl & NV4_PFIFO_DMA_CTL_VALID))))
@@ -334,7 +334,7 @@ nv_pfifo_service(nv_t *d)
     if ((fifo->push1 & 0x100) && fifo->dma_get == fifo->dma_put)
         fifo->pending &= ~(1u << active);
 
-    if ((d->pmc_enable & NV4_PFIFO_ENABLE) && (fifo->caches & 1) && (fifo->push0 & 1) &&
+    if (nv_pmc_enabled(d, NV4_PFIFO_ENABLE) && (fifo->caches & 1) && (fifo->push0 & 1) &&
         nv4_fifo_cache_empty(fifo) && !(fifo->intr & NV4_PFIFO_CACHE_ERROR) &&
         (!(fifo->push1 & 0x100) || fifo->dma_get == fifo->dma_put)) {
         uint32_t pending = fifo->pending & fifo->channel_mode;
@@ -370,7 +370,7 @@ static unsigned
 nv4_fifo_pio_free(const nv_t *d, unsigned channel)
 {
     const nv_fifo_t *fifo = &d->fifo;
-    if (!(d->pmc_enable & NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) ||
+    if (!nv_pmc_enabled(d, NV4_PFIFO_ENABLE) || !(fifo->push0 & 1) ||
         (fifo->channel_mode & (1u << channel)) || (fifo->intr & NV4_PFIFO_CACHE_ERROR))
         return 0;
 
