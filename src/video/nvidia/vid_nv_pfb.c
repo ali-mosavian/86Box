@@ -99,13 +99,20 @@ nv10_pfb_tile_write(nv10_tile_t *tiles, unsigned offset, uint32_t value)
     return 1;
 }
 
+/* Every block of a tile map to itself. */
+static void
+nv10_untile_map(const nv_t *d, nv10_tile_map_t *map)
+{
+    for (uint32_t addr = 0; addr <= d->svga.vram_mask; addr += NV10_TILE_BLOCK)
+        map->blocks[addr / NV10_TILE_BLOCK] = addr;
+    map->active = 0;
+}
+
 static void
 nv10_update_tile_map(const nv_t *d, const nv10_tile_t *tiles, nv10_tile_map_t *map)
 {
     // Blocks outside every tile region map to themselves.
-    for (uint32_t addr = 0; addr <= d->svga.vram_mask; addr += NV10_TILE_BLOCK)
-        map->blocks[addr / NV10_TILE_BLOCK] = addr;
-    map->active = 0;
+    nv10_untile_map(d, map);
     // CFG0 selects the partition width and the number of column bits.
     const unsigned config = d->fb_config[0];
     const unsigned partition = (config >> 4) & 3;
@@ -214,10 +221,15 @@ nv10_pfb_graph_map_matches(const nv_t *d)
            (!d->fb_map.active || !memcmp(d->fb_tile, d->graph.tile, sizeof(d->fb_tile)));
 }
 
+/* PGRAPH's tile regions are gone: its blocks map to themselves. */
 void
 nv10_pfb_clear_graph_map(nv_t *d)
 {
-    d->graph_map.active = 0;
+    if (!d->graph_map.blocks)
+        return;
+    nv_gfx3d_tiling_changing(d);
+    nv10_untile_map(d, &d->graph_map);
+    nv_gfx3d_tiling_changed(d);
 }
 
 uint32_t
