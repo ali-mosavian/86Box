@@ -199,6 +199,7 @@ const nv_chip_t nv4_chip = {
     .graph_surface_pitch_mask    = 0x1ff0,
     .graph_surface2d_bound       = 0x01000000,
     .graph_surface_limit_reset   = 0x80ffffff,
+    .graph_fifo_access_reset     = 1,
     .graph_m2mf_fault_notify     = 0,
     .graph_2d_formats            = 1,
     .graph_2d_rop3               = 1,

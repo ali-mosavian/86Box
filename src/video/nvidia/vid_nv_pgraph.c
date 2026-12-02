@@ -220,6 +220,7 @@ nv_pgraph_reset_state(nv_t *d)
     memset(&d->graph, 0, sizeof(d->graph));
     for (unsigned i = 0; i < 6; i++)
         d->graph.surface.limit[i] = d->chip->graph_surface_limit_reset;
+    d->graph.access = d->chip->graph_fifo_access_reset;
 }
 
 void

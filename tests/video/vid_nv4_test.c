@@ -851,6 +851,18 @@ test_3d_held_across_m2mf(void)
     nv3_rig_destroy(r);
 }
 
+/* nouveau's NV04 PGRAPH init never writes PGRAPH_FIFO (400720h): it takes method access as reset leaves it,
+   enabled (NVIDIA's nv4ref.h). With access off at reset its kernel channel's first method waited in CACHE1 for good,
+   126 methods filled the cache, and fbcon logged a GPU lockup. */
+static void
+test_2d_fifo_access_at_reset(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    CHECK(rd(r, 0x400720) == 1, "PGRAPH_FIFO at reset %08x", rd(r, 0x400720));
+    nv3_rig_destroy(r);
+}
+
 #define H_NOTIFY_LINEAR 0x100bu
 
 /* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
@@ -1040,6 +1052,7 @@ static const test_t twod_tests[] = {
     { "line into Y8",              test_2d_line_y8                 },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },
+    { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
     { NULL,                        NULL                         }
 };
 

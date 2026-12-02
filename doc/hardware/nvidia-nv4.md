@@ -225,6 +225,11 @@ a paged PCI object in system memory (flags `0002103Dh`).
   their DMA object for each draw, as Celsius fetches them
   (`dma_textures`). Refused, every textured triangle of XP's in-box driver
   was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing.
+- PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
+  (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
+  value). nouveau's NV04 PGRAPH init never writes it: with access off, its
+  kernel channel's first method waited in CACHE1 for good, 126 methods
+  filled the cache, and fbcon logged a GPU lockup.
 - PGRAPH's DMA takes a linear object's PTE without its present bit, as the
   pusher does since 0a7ed783a5. Requiring it, a NOTIFY into an object like
   nouveau's notifier (linear, PTE `00040002h`) wrote no record, and PGRAPH
