@@ -490,7 +490,13 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->config_cntl);
                     break;
                 case 0xe0 ... 0xe3:
-                    READ8(addr, mach64->config_chip_id);
+                    /* CFG_CHIP_CLASS (23:16): 00h, "80h when VGA disabled"
+                       (VT/RAGE RRG 4-17). */
+                    {
+                        const uint32_t id = mach64_vga_enabled(mach64) ? mach64->config_chip_id : (mach64->config_chip_id | 0x00800000);
+
+                        READ8(addr, id);
+                    }
                     break;
                 case 0xe4 ... 0xe7:
                     READ8(addr, mach64->config_stat0);
@@ -1219,6 +1225,9 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         WRITE8(addr, mach64->config_cntl, val);
                         if (mach64->config_cntl != old)
                             mach64_updatemapping(mach64);
+                        /* CFG_VGA_DIS moves the VGA's ports. */
+                        if (((mach64->config_cntl ^ old) & (1u << 19)) && (!mach64->pci || (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)))
+                            mach64_io_map(mach64);
                     }
                     break;
                 case 0xe4 ... 0xe7:

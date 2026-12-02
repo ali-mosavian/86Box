@@ -535,6 +535,45 @@ dac_cntl_ddc_tests(void)
     }
 }
 
+/* CFG_VGA_DIS (CONFIG_CNTL bit 19) turns the VGA off, from the CT on: its
+   ports and its memory window stop answering, and the class code, PCI
+   06h's subclass and CONFIG_CHIP_ID 23:16, reads 80h (RRG-G02700 4-16,
+   4-17). A BIOS sets it to make its card a secondary one. */
+static void
+vga_disable_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64ct_device), BOARD(mach64vt_device), BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        int       on;
+        int       window;
+        uint8_t   subclass;
+        uint8_t   chip_class;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, PCI_REG_COMMAND, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, mach64);
+        on = card_host.vga_ports && mach64->svga.mapping.enable;
+        mach64_ext_writeb(0x4de, ((mach64->config_cntl >> 16) & 0xff) | 0x08, mach64); /* CFG_VGA_DIS */
+        window     = mach64->svga.mapping.enable;
+        subclass   = mach64_pci_read(0, PCI_REG_SUBCLASS, 1, mach64);
+        chip_class = mach64_ext_readb(0x4e2, mach64);
+        if (!on || card_host.vga_ports || window || (subclass != 0x80) || (chip_class != 0x80)) {
+            printf("FAIL %s: VGA on %d; with CFG_VGA_DIS ports %d, window %d, subclass %02x, class %02x\n",
+                   cards[i].name, on, card_host.vga_ports, window, subclass, chip_class);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* GP_IO through sparse I/O select 1Eh, 7AECh at the 2ECh base: the VT and
    the 3D Rage have it there (VT/RAGE RRG 4-4), as do the later chips. */
 static void
@@ -734,6 +773,7 @@ main(int argc, char **argv)
     aux_aperture_tests();
     pci_command_tests();
     gp_io_sparse_tests();
+    vga_disable_tests();
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();

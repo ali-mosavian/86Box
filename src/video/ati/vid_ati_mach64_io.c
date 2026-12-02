@@ -395,9 +395,11 @@ mach64_io_map(mach64_t *mach64)
             return;
     }
 
-    if (!(mach64->svga.miscout & 0x01))
-        io_sethandler(0x03a0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
-    io_sethandler(0x03c0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
+    if (mach64_vga_enabled(mach64)) {
+        if (!(mach64->svga.miscout & 0x01))
+            io_sethandler(0x03a0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
+        io_sethandler(0x03c0, 0x0020, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
+    }
 
     if (!mach64->use_block_decoded_io) {
 

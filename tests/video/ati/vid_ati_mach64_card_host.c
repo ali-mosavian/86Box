@@ -420,6 +420,8 @@ io_sethandler(uint16_t base, UNUSED(uint16_t size), uint8_t (*inb)(uint16_t port
               void (*outb)(uint16_t port, uint8_t val, void *priv), UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)),
               UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)), void *priv)
 {
+    if (base == 0x03c0)
+        card_host.vga_ports = 1;
     /* GENENA (46E8h) and GENVS (102h): the others are the card's own ranges. */
     if (((base == 0x46e8) || (base == 0x0102)) && (card_host.io_count < 8)) {
         card_host.io_in[card_host.io_count]      = inb;
@@ -430,12 +432,14 @@ io_sethandler(uint16_t base, UNUSED(uint16_t size), uint8_t (*inb)(uint16_t port
 }
 
 void
-io_removehandler(UNUSED(uint16_t base), UNUSED(uint16_t size), UNUSED(uint8_t (*inb)(uint16_t port, void *priv)),
+io_removehandler(uint16_t base, uint16_t size, UNUSED(uint8_t (*inb)(uint16_t port, void *priv)),
                  UNUSED(uint16_t (*inw)(uint16_t port, void *priv)), UNUSED(uint32_t (*inl)(uint16_t port, void *priv)),
                  UNUSED(void (*outb)(uint16_t port, uint8_t val, void *priv)),
                  UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)),
                  UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)), UNUSED(void *priv))
 {
+    if ((base <= 0x03c0) && ((base + size) > 0x03c0))
+        card_host.vga_ports = 0;
 }
 
 void

@@ -18,6 +18,13 @@ records where the earlier chips differ and the evidence for it.
   DP_FRGD_CLR_MIX, DP_FRGD_BKGD_CLR, SRC_8x8x8_BRUSH and
   DP_SET_GUI_ENGINE.
 
+## VGA disable
+
+From the CT on, CFG_VGA_DIS (CONFIG_CNTL bit 19) turns the VGA off: its
+ports and memory window stop answering, and the class code (PCI 0Ah and
+CONFIG_CHIP_ID 23:16) reads 80h (RRG-G02700 4-16, 4-17). The small
+apertures stay. A BIOS sets the bit to make its card a secondary one.
+
 ## VGA sleep
 
 From the VT on, every chip has GENENA (46E8h) and GENVS (102h). PCI 40h

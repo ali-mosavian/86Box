@@ -22,6 +22,15 @@
 
 #include "vid_ati_mach64.h"
 
+/* The VGA answers, its ports and memory window, unless CFG_VGA_DIS
+   (CONFIG_CNTL bit 19) turns it off, from the CT on (VT/RAGE RRG 4-16). A
+   BIOS sets it to make its card a secondary one. */
+int
+mach64_vga_enabled(const mach64_t *mach64)
+{
+    return !(mach64->chip->config_ct && (mach64->config_cntl & (1u << 19)));
+}
+
 // x86 I/O port output function
 /* In accelerator mode (CRTC_EXT_DISP_EN) the DAC answers at the VGA
    addresses 3C6-3C9 only while DAC_VGA_ADR_EN (DAC_CNTL bit 13) is set;
