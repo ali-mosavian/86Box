@@ -268,6 +268,15 @@ const nv_class_t nv_iifc_class = {
     .method   = nv_image_method
 };
 
+/* NV4's and NV5's class 60: NV10's palette formats on a chip whose 2D takes NV10's formats. */
+const nv_class_t nv4_iifc_class = {
+    .id       = 0x60,
+    .format   = NV_FORMAT_INDEXED,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_IFC,
+    .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
+    .method   = nv_image_method
+};
+
 /* NV4 and NV5 take the NV10 class as an NV4 indexed image (current behaviour). */
 const nv_class_t nv4_iifc64_class = {
     .id       = 0x64,

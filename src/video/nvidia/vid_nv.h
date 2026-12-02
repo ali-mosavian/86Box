@@ -997,7 +997,7 @@ extern const nv_class_t nv10_gdi_class;
 
 /* vid_nv_image.c */
 nv_2d_cursor_t         *nv_image_cursor(nv_t *d);
-extern const nv_class_t nv_iifc_class;
+extern const nv_class_t nv_iifc_class, nv4_iifc_class;
 extern const nv_class_t nv4_iifc64_class;
 extern const nv_class_t nv10_iifc64_class;
 extern const nv_class_t nv4_ifc_class;

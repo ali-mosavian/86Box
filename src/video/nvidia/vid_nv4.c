@@ -69,7 +69,7 @@ const nv_class_t *const nv4_classes[] = {
     &nv4_triangle_class,
     &nv4_rect_class,
     &nv4_blit_class,
-    &nv_iifc_class,
+    &nv4_iifc_class,
     &nv4_ifc_class,
     &nv_ctx_beta4_class,
     &nv_sifc76_class,

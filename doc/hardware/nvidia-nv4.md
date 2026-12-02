@@ -78,7 +78,8 @@ draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 32 bpp: images from the CPU (class 61) in X8R8G8B8 into an X8R8G8B8 surface
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there,
 A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
-rectangles into a Y32 pair (class 42 format 11) for its clears.
+rectangles into a Y32 pair (class 42 format 11) for its clears, and indexed
+images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces.
 Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
 point pairs from `400h`).
 
@@ -128,7 +129,8 @@ point pairs from `400h`).
   sources into 8-, 16- and 32-bit surfaces, GDI's Y8, Y16 and Y32 fills
   (NV4's class 4A gains them with the field), 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
   (`NV_CLASS_FORMATS_IFC`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
-  32-bit, Y8 and Y32 surfaces. With 16-bit 2D only, XP's in-box driver at
+  32-bit, Y8 and Y32 surfaces, as does its class 60 for palette entries
+  (`nv4_iifc_class`; NV10 keeps its own). With 16-bit 2D only, XP's in-box driver at
   32 bpp stopped at its first image from the CPU: black icons, half a
   taskbar, then a hang.
 - NV4's class 5C draws lines as NV10's does, the class being the same on

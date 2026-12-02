@@ -278,6 +278,32 @@ test_2d_gdi_rect_y32(void)
     nv3_rig_destroy(r);
 }
 
+/* XP's in-box driver at 32 bpp also draws indexed images (class 60) with an A8R8G8B8 palette (format word 0D00h)
+   into R5G6B5 surfaces. */
+static void
+test_2d_indexed_argb_palette_into_565(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01018060, 0x0d00);
+
+    wr(r, NV4_PRAMIN + 0x147e8, 0x1473); /* the palette's DMA object: the VRAM one */
+    nv4_method(r, 1, 0, H_DRAW);           /* bound again, with it */
+    const uint32_t palette[] = { 0x00ffffff, 0x00ff0000, 0x0000ff00, 0x000000ff };
+    uint8_t       *vram      = nv3_rig_vram(r);
+    for (unsigned i = 0; i < 16; i++)
+        vram[0x8000 + i] = (uint8_t) (palette[i / 4] >> (8 * (i % 4)));
+    nv4_method(r, 1, 0x3ec, 0);
+    nv4_method(r, 1, 0x3f0, 0x8000);
+    nv4_method(r, 1, 0x3f4, 0x00010000);
+    nv4_method(r, 1, 0x3f8, 0x00010004);
+    nv4_method(r, 1, 0x3fc, 0x00010004);
+    nv4_method(r, 1, 0x400, 0x03020100);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xffff && vram16_at(r, SURFACE_PITCH + 2) == 0xf800 &&
+              vram16_at(r, SURFACE_PITCH + 4) == 0x07e0 && vram16_at(r, SURFACE_PITCH + 6) == 0x001f,
+          "pixels %04x %04x %04x %04x", vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 2),
+          vram16_at(r, SURFACE_PITCH + 4), vram16_at(r, SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -361,6 +387,7 @@ static const test_t twod_tests[] = {
     { "line",                      test_2d_line                 },
     { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
     { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
+    { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
     { NULL,                        NULL                         }
 };
 
