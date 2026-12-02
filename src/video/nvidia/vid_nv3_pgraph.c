@@ -566,6 +566,8 @@ nv3_pgraph_submit(nv_t *d, uint32_t channel, unsigned subchannel, uint32_t metho
     const uint32_t cls      = (context >> 16) & 0x1f;
     const uint32_t instance = context & NV3_CONTEXT_INSTANCE;
 
+    if (d->trace)
+        pclog("NV3 PGRAPH ch=%u sub=%u class=%02x method=%04x data=%08x\n", channel, subchannel, cls, method, data);
     g->previous_context           = nv3_get(d, NV3_CTX_SWITCH);
     *nv3_reg(d, NV3_TRAPPED_ADDR) = (method & 0x1ffc) | (subchannel << 13) | (cls << 16) | ((channel & 0x7f) << 24);
     *nv3_reg(d, NV3_TRAPPED_DATA) = data;

@@ -147,7 +147,8 @@ high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
   YUV SIFM into an 8-bit surface stores index 0.
 - Switches: as in the [NV15 reference](nvidia-nv15.md#verify), with
   `NV3_TRACE` and `NV3_VRAM_DUMP` the old names of `NV4_TRACE` and
-  `NV_VRAM_DUMP`. The boards' `gpu` option off draws 3D in software.
+  `NV_VRAM_DUMP`. The trace logs each method PGRAPH takes with its class
+  (`NV3 PGRAPH … class=17`), so a run shows which classes a driver uses. The boards' `gpu` option off draws 3D in software.
 
 ## Open hardware checks
 
