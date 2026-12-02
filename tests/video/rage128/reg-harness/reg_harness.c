@@ -14713,6 +14713,20 @@ wh_add_tri(uint32_t *ib, int n, uint32_t x0, uint32_t x1, uint32_t argb)
     return n;
 }
 
+/* Draws one triangle over x 0 to 64 of the target. A host GPU batches a
+   draw only as far as the draws into its target have reached; once this
+   has reached the whole target, as a game's first frame does, both of a
+   run's triangles fall in one batch and stay held together. */
+static void
+wh_prime(rage128_t *dev)
+{
+    uint32_t *ib = (uint32_t *) (ram + WH_IB_PHYS);
+
+    wr(dev, RAGE128_PM4_IW_INDOFF, WH_IB_CARD);
+    wr(dev, RAGE128_PM4_IW_INDSIZE, (uint32_t) wh_add_tri(ib, 0, 0x00000000, 0x42800000, WH_COL_A));
+    drain_sync(dev);
+}
+
 typedef struct wh_res_t {
     int      setup;    /* the executor was asleep before the submit */
     int      rescued;  /* the submit returned only after the hold was cleared from here */
@@ -14912,6 +14926,7 @@ vectors_cpu_walk_hold(rage128_t *dev)
     engine_quiesce(dev);
 
     atomic_store(&wh_group, WH_OFF);
+    wh_prime(dev);
     atomic_store(&rage128_harness_idle_hook, wh_idle_hook);
     atomic_store(&rage128_harness_walk_hook, wh_walk_hook);
     harness_bm_read_hook = wh_read_hook;
