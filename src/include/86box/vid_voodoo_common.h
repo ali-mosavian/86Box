@@ -250,6 +250,13 @@ typedef struct voodoo_params_t {
     int aux_row_width;
 } voodoo_params_t;
 
+/*The detail bias of tDetail, a signed 6-bit LOD, as an 8.8 LOD*/
+static inline int
+voodoo_detail_bias(const voodoo_params_t *params, int tmu)
+{
+    return ((params->detail_bias[tmu] ^ 0x20) - 0x20) * 256;
+}
+
 typedef struct texture_t {
     uint32_t   base;
     uint32_t   tLOD;

@@ -267,9 +267,11 @@ tmu_factor(int mselect, gfx3d_source_t other)
             return operand_of(other, 1);
         case TC_MSELECT_ALOCAL:
             return operand_of(GFX3D_SOURCE_TEXEL, 1);
+        case TC_MSELECT_DETAIL:
+            return operand_of(GFX3D_SOURCE_DETAIL, 0);
         case TC_MSELECT_LOD_FRAC:
             return operand_of(GFX3D_SOURCE_LOD_FRACTION, 0);
-        default: /* zero, detail, and the reserved ones */
+        default: /* zero and the reserved ones */
             return operand_of(GFX3D_SOURCE_ZERO, 0);
     }
 }
@@ -370,6 +372,21 @@ lod_range(const voodoo_params_t *params, int tmu, int *lod_min, int *lod_max)
 
     *lod_min = (low > LOD_MAX) ? LOD_MAX : low;
     *lod_max = (high > LOD_MAX) ? LOD_MAX : ((high < *lod_min) ? *lod_min : high);
+}
+
+/* A TMU's detail factor, from tDetail: its bias counted from map lod_min, where gfx3d's levels start. */
+static gfx3d_detail_t
+detail_of(const voodoo_params_t *params, int tmu)
+{
+    gfx3d_detail_t d;
+    int            lod_min;
+    int            lod_max;
+
+    lod_range(params, tmu, &lod_min, &lod_max);
+    d.lod   = voodoo_detail_bias(params, tmu) - lod_min * 256;
+    d.scale = (unsigned int) params->detail_scale[tmu];
+    d.max   = (uint8_t) params->detail_max[tmu];
+    return d;
 }
 
 /* Map 0's width and height in texels: the cache entry's lod_min holds map tex_lod[lod_min]. */
@@ -558,6 +575,7 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
         c->stage[tmu].rgb   = tmu_combine(params->textureMode[tmu], 12, tmu == 1);
         c->stage[tmu].alpha = tmu_combine(params->textureMode[tmu], 21, tmu == 1);
         c->stage[tmu].flip  = trilinear_flip(params, tmu);
+        c->detail[tmu]      = detail_of(params, tmu);
     }
 }
 

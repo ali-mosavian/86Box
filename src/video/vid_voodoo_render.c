@@ -595,13 +595,6 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
     voodoo_get_texture(voodoo, params, state, tmu, x);
 }
 
-/*The detail bias of tDetail, a signed 6-bit LOD, as an 8.8 LOD*/
-static inline int
-voodoo_detail_bias(const voodoo_params_t *params, int tmu)
-{
-    return ((params->detail_bias[tmu] ^ 0x20) - 0x20) * 256;
-}
-
 /*The detail factor at the TMU's clamped 8.8 LOD: below the detail bias the distance to it shifted by the detail
   scale and held to the detail max, 0 from the bias on*/
 static inline int
