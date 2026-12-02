@@ -5710,15 +5710,25 @@ mach64_rp_gfx3d_key(const mach64_3d_texture_t *map, gfx3d_texture_t *t)
     t->key_rule = GFX3D_KEY_RULE_NEARER_LEVEL;
 }
 
+/* The bytes of a map: those of its indices when it is a VQ one. */
+static uint32_t
+mach64_rp_gfx3d_bytes(const mach64_rp_map_t *map)
+{
+    if (map->vq)
+        return (uint32_t) (((map->w + 1) >> 1) * ((map->h + 1) >> 1));
+    return (uint32_t) (map->w * map->h * map->tex.bpp);
+}
+
 /* A texture's maps as gfx3d's, from the largest: 0 when it lacks one. */
 static int
 mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_texture_t *t, int composite)
 {
     const mach64_rp_map_t *largest = &tx->maps[0];
     const int              format  = mach64_rp_gfx3d_texel(largest->tex.format);
-    int                    tiled   = 0;
+    uint32_t               size[GFX3D_MAX_LEVELS];
+    int                    tiled = 0;
 
-    if ((format < 0) || largest->agp)
+    if (format < 0)
         return 0;
     gfx3d_texture_reset(t);
     t->format      = largest->vq ? GFX3D_FMT_VQ8 : (gfx3d_format_t) format;
@@ -5729,6 +5739,7 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
         return 0;
     for (int level = 0; level < tx->levels; level++) {
         t->level_offset[level] = tx->maps[level].tex.base;
+        size[level]            = mach64_rp_gfx3d_bytes(&tx->maps[level]);
         tiled |= tx->maps[level].tile_u != NULL;
     }
     if (tiled) { /* a VQ map's indices, half as many on an axis, are tiled as 8 bits a texel */
@@ -5738,6 +5749,8 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
 
         t->order = mach64_rp_order[depth][(l2w > 0) ? l2w : 0][(l2h > 0) ? l2h : 0];
     }
+    if (largest->agp && !mach64_gfx3d_agp(ctx->gfx3d, ctx->mach64->rp.agp_base, size, t))
+        return 0;
     if (largest->vq)
         mach64_rp_gfx3d_codebook(ctx, &largest->tex, t);
     t->wrap_s      = largest->clamp_s ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
@@ -5992,6 +6005,7 @@ mach64_rp_gfx3d_state(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, gfx3d_state_
 
     if ((format < 0) || tri->dp_constant || (tri->dst.left > tri->dst.right) || (tri->dst.top > tri->dst.bottom))
         return 0;
+    mach64_gfx3d_begin(ctx->gfx3d);
     gfx3d_state_reset(st);
     st->color_format        = (gfx3d_format_t) format;
     st->color_buffer.offset = tri->dst.base;

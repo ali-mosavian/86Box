@@ -42,6 +42,13 @@ static int failures;
 static const mach64_chip_t *card_chip = &rage2p_chip;
 static uint8_t test_agp[0x10000];
 
+/* The guest's memory, test_agp, behind a GART: bus page n is host page test_gart[n]; NOT_PLAIN: not plain memory, which
+   only a bus master's read reaches. */
+#define TEST_PAGES 16
+#define NOT_PLAIN  0x80
+static uint8_t test_gart[TEST_PAGES];
+uint8_t       *ram = test_agp;
+
 /* Host services used by the Rage Pro path in the shared engine. */
 uint8_t
 log2i(uint32_t value)
@@ -65,18 +72,36 @@ fatal(const char *fmt, ...)
     abort();
 }
 
+/* Where a bus address lies in test_agp; the GART's own order at first. */
+static uint32_t
+test_bus(uint32_t addr)
+{
+    return ((uint32_t) (test_gart[(addr >> 12) % TEST_PAGES] & 0x7f) << 12) | (addr & 0xfff);
+}
+
+static void
+test_gart_reset(void)
+{
+    for (int i = 0; i < TEST_PAGES; i++)
+        test_gart[i] = (uint8_t) i;
+}
+
 const uint8_t *
 agpgart_bus_ptr(uint32_t addr, uint32_t len)
 {
-    return (addr <= sizeof(test_agp) && len <= sizeof(test_agp) - addr) ? test_agp + addr : NULL;
+    if ((addr >= sizeof(test_agp)) || (len > (sizeof(test_agp) - addr)))
+        return NULL;
+    if (test_gart[addr >> 12] & NOT_PLAIN)
+        return NULL;
+    return test_agp + test_bus(addr);
 }
 
 void
 dma_bm_read(uint32_t addr, uint8_t *dst, uint32_t len, int transfer_size)
 {
-    (void) addr;
     (void) transfer_size;
-    memset(dst, 0, len);
+    for (uint32_t i = 0; i < len; i++)
+        dst[i] = ((addr + i) < sizeof(test_agp)) ? test_agp[test_bus(addr + i)] : 0;
 }
 
 /* The draw engine FIFO: a drain runs what is queued, and an ordering test
@@ -2409,7 +2434,7 @@ mip_vertex_value(mach64_t *m, int reg, double v)
 /* One triangle of the 64x64 texture in TEX_0_OFF, point sampled, on an RGB565 surface of 64x64 pixels at dst: S and T
    run 0 to 1 over it. */
 static void
-tiled_triangle(mach64_t *m, uint32_t base, uint32_t dst, int format, int tiled)
+tiled_triangle(mach64_t *m, uint32_t base, uint32_t dst, int format, uint32_t tex_cntl)
 {
     mach64_3d_t *ctx       = m->gt3d;
     const float  sts[3][2] = {
@@ -2435,7 +2460,7 @@ tiled_triangle(mach64_t *m, uint32_t base, uint32_t dst, int format, int tiled)
     m->clr_cmp_cntl                   = 0;
     ctx->regs[Z_CNTL >> 2]            = 0;
     ctx->regs[SCALE_3D_CNTL >> 2]     = (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | SCALE_PIX_EXPAND;
-    ctx->regs[RP_TEX_CNTL >> 2]       = tiled ? RP_TEXTURE_TILING : 0;
+    ctx->regs[RP_TEX_CNTL >> 2]       = tex_cntl;
     ctx->regs[RP_ALPHA_TST_CNTL >> 2] = 4u << RP_ALPHA_DST_SHIFT;
     ctx->regs[TEX_SIZE_PITCH >> 2]    = 6u | (6u << 4) | (6u << 8) | (6u << 12);
     ctx->regs[(TEX_0_OFF >> 2) + 6]   = base;
@@ -2490,7 +2515,7 @@ ragepro_tiled_triangle_tests(void)
             }
         memset(m->svga.vram, 0x5a, 0x8000);
         tiled_triangle(m, rows, 0, types[k].format, 0);
-        tiled_triangle(m, tiled, 0x4000, types[k].format, 1);
+        tiled_triangle(m, tiled, 0x4000, types[k].format, RP_TEXTURE_TILING);
         for (uint32_t i = 0; i < 64 * 64 * 2; i++) {
             drawn += m->svga.vram[i] != 0x5a;
             wrong += m->svga.vram[i] != m->svga.vram[0x4000 + i];
@@ -2499,6 +2524,55 @@ ragepro_tiled_triangle_tests(void)
         CHECK(drawn > 3000); /* a triangle of 2080 pixels, most unlike the surface's fill */
         card_close(m);
     }
+}
+
+/* The same triangle of a texture in AGP memory: the pages in order, in an order of the GART's, with a page that is not
+   plain memory, and at an AGP_BASE inside a page; tiled and in rows. Each is the triangle of the texture in video
+   memory. */
+static void
+ragepro_agp_triangle_tests(void)
+{
+    static const struct {
+        uint8_t  gart[TEST_PAGES];
+        uint32_t agp_base;
+    } cases[] = {
+        { { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 },             0      },
+        { { 3, 0, 7, 1, 12, 5, 2, 9, 4, 8, 10, 11, 6, 13, 14, 15 },             0      },
+        { { 0, 1, 2 | NOT_PLAIN, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 }, 0      },
+        { { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 },             0x1800 },
+    };
+
+    for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++)
+        for (int tiled = 0; tiled < 2; tiled++) {
+            mach64_t       *m     = card_create();
+            const uint32_t *tile  = mach64_rp_tile[1][6][6];
+            const uint32_t  local = 0x100000;
+            const uint32_t  agp   = 0x2000; /* past AGP_BASE: 8 KB of 16 bpp 64x64 texels */
+            int             wrong = 0;
+
+            m->chip = &ragepro_gb_chip;
+            test_gart_reset();
+            memcpy(test_gart, cases[k].gart, sizeof(test_gart));
+            m->rp.agp_base = cases[k].agp_base;
+            for (uint32_t y = 0; y < 64; y++)
+                for (uint32_t x = 0; x < 64; x++) {
+                    const uint32_t at    = (tiled ? (tile[x] ^ tile[1024 + y]) : (y * 64 + x)) * 2;
+                    const uint32_t texel = (x * 0x0305u) ^ (y * 0x0711u);
+
+                    memcpy(m->svga.vram + local + at, &texel, 2);
+                    memcpy(test_agp + test_bus(cases[k].agp_base + agp + at), &texel, 2);
+                }
+            memset(m->svga.vram, 0x5a, 0x8000);
+            tiled_triangle(m, local, 0, 4, tiled ? RP_TEXTURE_TILING : 0);
+            tiled_triangle(m, agp, 0x4000, 4, RP_TEX_SRC_AGP | (tiled ? RP_TEXTURE_TILING : 0));
+            for (uint32_t i = 0; i < 64 * 64 * 2; i++)
+                wrong += m->svga.vram[i] != m->svga.vram[0x4000 + i];
+            expect_int("AGP texture differing from the same texels in video memory", wrong, 0);
+            if (m->gt3d->gfx3d)
+                CHECK(mach64_gfx3d_triangles(m->gt3d->gfx3d) == 2); /* both through the pipeline when it draws */
+            card_close(m);
+        }
+    test_gart_reset();
 }
 
 static void
@@ -5217,6 +5291,7 @@ main(int argc, char **argv)
     };
     unsigned selected = 0;
 
+    test_gart_reset();
     for (int a = 1; a < argc; a++) {
         unsigned bit = 0;
 
@@ -5246,6 +5321,7 @@ main(int argc, char **argv)
         }
         if (selected & MODE_MIP) {
             ragepro_tiled_triangle_tests();
+            ragepro_agp_triangle_tests();
             ragepro_mip_tests();
             ragepro_mip_chain_tests();
         }
@@ -5299,6 +5375,7 @@ main(int argc, char **argv)
     ragepro_scaler_offset_acc_tests();
     ragepro_ci8_tiling_tests();
     ragepro_tiled_triangle_tests();
+    ragepro_agp_triangle_tests();
     ragepro_vq_tests();
     ragepro_vq_real_card_tests();
     ragepro_vq_triangle_tests();
