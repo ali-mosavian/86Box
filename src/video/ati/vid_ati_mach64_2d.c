@@ -502,6 +502,9 @@ mach64_reset_engine(mach64_t *mach64)
     mach64_timing_reset(mach64);
 }
 
+/* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
+static const int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
+
 /* Pixel access by the draw engine. Width is a mach64_width[] code: 0, 1
    and 2 are 8, 16 and 32 bits, WIDTH_1BIT and WIDTH_4BIT pack eight and
    two pixels to the byte, in the order DP_BYTE_PIX_ORDER gives: 0 is from
