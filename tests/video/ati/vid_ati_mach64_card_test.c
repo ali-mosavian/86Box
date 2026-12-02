@@ -188,6 +188,39 @@ aux_aperture_tests(void)
     }
 }
 
+/* A DAC_CNTL write drives the DDC lines (bits 24-29) only on the chips
+   that have them there: the GX has none (its RRG), and on the VT3 they are
+   GP_IO's. */
+static void
+dac_cntl_ddc_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        int             drives;
+    } cards[] = {
+        { &mach64gx_pci_device,      "mach64gx_pci_device",      0 },
+        { &mach64vt3_onboard_device, "mach64vt3_onboard_device", 0 },
+        { &mach64vt_device,          "mach64vt_device",          1 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board    = cards[i].board;
+        mach64             = cards[i].board->init(cards[i].board);
+        card_host.ddc_sets = 0;
+        mach64_ext_writeb(0x4c7, 0x24, mach64); /* DAC_CNTL 31:24: SCL driven low */
+        if (!!card_host.ddc_sets != cards[i].drives) {
+            printf("FAIL %s: a DAC_CNTL write %s the DDC bus\n", cards[i].name,
+                   card_host.ddc_sets ? "drove" : "did not drive");
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* GP_IO through sparse I/O select 1Eh, 7AECh at the 2ECh base: the VT and
    the 3D Rage have it there (VT/RAGE RRG 4-4), as do the later chips. */
 static void
@@ -347,6 +380,7 @@ main(int argc, char **argv)
     aux_aperture_tests();
     pci_command_tests();
     gp_io_sparse_tests();
+    dac_cntl_ddc_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");

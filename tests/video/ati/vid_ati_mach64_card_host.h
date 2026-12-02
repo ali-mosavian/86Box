@@ -26,6 +26,8 @@ typedef struct card_host_t {
     void (*io_out[8])(uint16_t port, uint8_t val, void *priv);
     void           *io_priv[8];
     int             io_count;
+    int             ddc_bus;  /* what the DDC bus's handle points at */
+    int             ddc_sets; /* the times the card drove the DDC bus */
 } card_host_t;
 
 extern card_host_t card_host;

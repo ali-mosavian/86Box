@@ -23,6 +23,14 @@
 
 #include "vid_ati_mach64.h"
 
+/* Whether DAC_CNTL carries the DDC lines (bits 24-29): not on the GX, which
+   has none, nor on the VT3, whose DDC is on GP_IO. */
+static int
+mach64_dac_cntl_ddc(const mach64_t *mach64)
+{
+    return (mach64->chip->ddc != MACH64_DDC_NONE) && (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3);
+}
+
 /* The VT's register block 1 (VT/RAGE RRG chapter 5): each register reads
    back only its fields. Widths from the book and from ATI's M64DIAG
    register tables (VT-A3 at image 641BCh, VT-A4 at 64330h): the A4, our
@@ -442,7 +450,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 case 0xc7:
                     READ8(addr, mach64->dac_cntl);
-                    if ((mach64->chip->ddc != MACH64_DDC_NONE) && (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3)) {
+                    if (mach64_dac_cntl_ddc(mach64)) {
                         ret &= 0xf9;
                         if (i2c_gpio_get_scl(mach64->i2c))
                             ret |= 0x04;
@@ -1138,7 +1146,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         if (mach64->chip->dac == MACH64_DAC_68860)
                             ati68860_set_ramdac_type(svga->ramdac, !!(mach64->dac_cntl & 0x100));
                     }
-                    if (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3)
+                    if (mach64_dac_cntl_ddc(mach64))
                         i2c_gpio_set(mach64->i2c, !(mach64->dac_cntl & 0x20000000) || (mach64->dac_cntl & 0x04000000), !(mach64->dac_cntl & 0x10000000) || (mach64->dac_cntl & 0x02000000));
                     break;
                 case 0xa0 ... 0xa3:

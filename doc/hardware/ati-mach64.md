@@ -28,6 +28,12 @@ it. The GX and CT have no GENENA or GENVS.
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
 which is 7AECh at the 2ECh base (RRG-G02700 4-4).
 
+## DDC
+
+The CT, VT and 3D Rage drive the DDC lines from DAC_CNTL bits 24-29. The
+GX has no DDC there, and a write to those bits leaves the bus alone. The
+VT3's DDC is on GP_IO instead.
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),
