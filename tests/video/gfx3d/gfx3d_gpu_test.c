@@ -757,6 +757,79 @@ test_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+static float
+inside(float v, int size)
+{
+    return (v < 0.0f) ? 0.0f : ((v > (float) (size - 1)) ? (float) (size - 1) : v);
+}
+
+/* Triangles inside the target under a clip of a whole 2048 x 8192 canvas, as a chip that clips to its canvas gives
+   them, textured from just past the target, with and without a depth buffer that the clip's rows reach: a pair over
+   the target first, as a frame's clear, then all in one batch with no upload beyond the target's, as software draws
+   them. The clip's rows reach the texels and the depth buffer, which the draws do not. */
+static void
+test_wide_clip(gfx3d_renderer_t *gpu)
+{
+    for (int depth = 0; depth < 2; depth++) {
+        static const float corner[4][2] = {
+            { 0,     0      },
+            { WIDTH, 0      },
+            { 0,     HEIGHT },
+            { WIDTH, HEIGHT }
+        };
+        const uint32_t    texels = WIDTH * HEIGHT * 2;
+        gfx3d_state_t     st;
+        gfx3d_vertex_t    q[4];
+        gfx3d_transfers_t before;
+        gfx3d_transfers_t after;
+        int               diff;
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        texture(&st, GFX3D_FMT_RGB565, 5, 1, texels);
+        st.clip_right  = 2048;
+        st.clip_bottom = 8192;
+        st.depth_test  = depth;
+        st.depth_write = depth;
+        st.depth_func  = GFX3D_CMP_LESS;
+        for (int k = 0; k < 4; k++) {
+            q[k]   = random_vertex();
+            q[k].x = corner[k][0];
+            q[k].y = corner[k][1];
+        }
+        gfx3d_synchronize(gpu);
+        before = gfx3d_transfers(gpu);
+        gfx3d_draw(gpu, &st, &q[0], &q[1], &q[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &q[0], &q[1], &q[2], 0.5f);
+        gfx3d_draw(gpu, &st, &q[1], &q[3], &q[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &q[1], &q[3], &q[2], 0.5f);
+        for (int i = 0; i < 50; i++) {
+            gfx3d_vertex_t t[3];
+
+            for (int k = 0; k < 3; k++) {
+                t[k]   = random_vertex();
+                t[k].x = inside(t[k].x, WIDTH);
+                t[k].y = inside(t[k].y, HEIGHT);
+            }
+            gfx3d_draw(gpu, &st, &t[0], &t[1], &t[2], 0.5f);
+            gfx3d_draw_triangle(&cpu_mem, &st, &t[0], &t[1], &t[2], 0.5f);
+        }
+        gfx3d_synchronize(gpu);
+        after = gfx3d_transfers(gpu);
+        if (((after.draws - before.draws) != 1) || ((after.uploaded - before.uploaded) > (WIDTH * HEIGHT * 4))) {
+            fprintf(stderr, "wide clip, depth %d: %d draws and %d bytes uploaded\n", depth, (int) (after.draws - before.draws),
+                    (int) (after.uploaded - before.uploaded));
+            failures++;
+        }
+        diff = differences(&st, 1);
+        if ((diff > OUTLIERS) || memcmp(gpu_vram + texels, cpu_vram + texels, DEPTH - texels)
+            || memcmp(gpu_vram + DEPTH + texels, cpu_vram + DEPTH + texels, VRAM - DEPTH - texels)) {
+            fprintf(stderr, "wide clip, depth %d: %d pixels differ, or memory past the target does\n", depth, diff);
+            failures++;
+        }
+    }
+}
+
 /* Points of a size drawn on the backend as software draws them, their two triangles each, among triangles of the
    same state, depth-tested. */
 static void
@@ -1728,6 +1801,7 @@ main(int argc, char **argv)
     test_texels_without_identity(gpu);
     test_coverage(gpu);
     test_lines(gpu);
+    test_wide_clip(gpu);
     test_points(gpu);
     test_wide_lines(gpu);
     test_color_op_and_texel_offset(gpu);
