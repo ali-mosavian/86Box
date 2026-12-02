@@ -931,6 +931,27 @@ test_display_start_and_offset(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's drivers (Detonator 71.84 for Win9x, XP's 5.6.7.3 and 72.14) and nouveau write PCRTC_CONFIG = 2 on the
+   TNT, then PCRTC_START: 71.84 puts its desktop at 97000h after DirectDraw's page-flipping test and scans it out from
+   there. nouveau's NV04 define for the same latch is 4. */
+static void
+test_display_pcrtc_config(void)
+{
+    static const uint32_t configs[] = { 1, 2, 4 };
+
+    for (unsigned i = 0; i < 3; i++) {
+        nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+        nv3_rig_display_t display;
+
+        wr(r, 0x600804, configs[i]);
+        wr(r, 0x600800, 0x97000);
+        nv3_rig_display(r, &display);
+        CHECK(display.start == 0x97000 / 4, "PCRTC_CONFIG %u: scanout from %08x", configs[i], display.start * 4);
+        CHECK(rd(r, 0x600804) == configs[i], "PCRTC_CONFIG reads %08x", rd(r, 0x600804));
+        nv3_rig_destroy(r);
+    }
+}
+
 /* The TNT BIOS's write pixel (INT 10h 0Ch) in VBE mode 104h (1024x768, 4 bpp planar) sets CR1D-1E to 2 from line
    512, 64 KB into each plane, as the RIVA 128's does: the banks count 32 KB of plane address in planar modes too. */
 static void
@@ -1074,6 +1095,7 @@ static const test_t display_tests[] = {
     { "planar banks",     test_display_planar_banks     },
     { "general control",  test_display_general_control  },
     { "extended pel panning", test_display_extended_pel_panning },
+    { "PCRTC config",     test_display_pcrtc_config     },
     { NULL,               NULL                          }
 };
 

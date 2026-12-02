@@ -71,6 +71,11 @@ RGB565 for 16-bit scanout with bit 12 (NVIDIA's `nv4ref.h`; writable bits
 `11131113h`, as on NV3). The BIOS writes `00101100h` for its 16-bit VBE
 modes, `00100100h` for 32-bit ones and `00000110h` for 8-bit ones.
 
+PCRTC `CONFIG` (`600804h`): NVIDIA's TNT drivers write 1, then 2 with
+DirectDraw; 71.84 then writes `START` = `97000h` for its desktop after
+DirectDraw's page-flipping test. Any of bits 0–2 makes scanout start at
+PCRTC `START` ([display chapter](nvidia-nv15-display.md)).
+
 `AR13` pel panning: the BIOS's VBE display start (`C000:6DE1h` onwards)
 writes 2 × (x mod 4) in 8 bpp modes and 4 × (x mod 2) in 16 bpp modes, a
 pan of whole bytes; 32 bpp modes get none. NVIDIA's Linux 71.86 leaves 8,
@@ -245,6 +250,11 @@ a paged PCI object in system memory (flags `0002103Dh`).
   class (7Bh), the surface classes (52h, 53h), the context classes
   (18h, 43h, 44h, 57h, 72h) and M2MF (39h) do the same ([2D chapter](nvidia-nv15-2d.md)); before,
   each dword of a desktop icon or glyph waited.
+- PCRTC `CONFIG` keeps bits 0–2 (`pcrtc_config_mask`), and any of them
+  selects PCRTC `START`. With bits 0 and 2 only (nouveau's NV04 header),
+  the 2 that NVIDIA's drivers write read back 0 and scanout fell back to
+  the VGA start: after DxDiag's third DirectDraw test, 71.84's desktop at
+  `97000h` showed 387 lines down, under black.
 - Extended scanout (CR28 bits 1:0 set) does not pan by `AR13`, which
   reads back as written ([display chapter](nvidia-nv15-display.md)); the
   BIOS's byte pans in 8 and 16 bpp are not modelled. The svga core panned

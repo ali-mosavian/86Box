@@ -191,7 +191,8 @@ typedef struct nv_chip_t {
                                          without, 8 KB */
     nv_rma_in_fn  rma_in;             /* real mode access on ports 3D0h-3D3h */
     nv_rma_out_fn rma_out;
-    uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits: bit 2 (NV4) or bit 1 picks the start-address latch */
+    uint8_t  pcrtc_config_mask;       /* PCRTC_CONFIG bits kept; any set scans out from PCRTC_START, bit 1 latches it
+                                         per frame (NV4 also keeps nouveau's bit 2) */
     uint32_t crystal;                 /* the PLLs' reference, Hz */
     uint32_t pll_reset[4];            /* NVPLL, MPLL, VPLL and PLL_SELECT at reset */
     uint8_t  pll_select_vpll;         /* PLL_SELECT bit 16 picks VPLL for the pixel clock, else the VGA clock of

@@ -57,6 +57,7 @@ void nv3_rig_vblank(nv3_rig_t *rig, uint32_t scanout_offset, uint32_t scanout_si
 /* What the extended CRTC and PRAMDAC registers make of the display. */
 typedef struct {
     uint32_t start_high;  /* start address bits 16-22, in dwords */
+    uint32_t start;       /* the whole start address scanout latches, in dwords */
     uint32_t read_bank, write_bank; /* where CR1E and CR1D put the A0000h window, in the svga core's VRAM bytes */
     uint32_t offset_high; /* row offset bits 8-11 */
     uint32_t pixel_clock; /* Hz */
