@@ -1298,7 +1298,7 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
    and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, and a line. */
+   its destination alpha in a draw of its own, one with a destination key, and a line. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -1399,6 +1399,15 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.blend_dst      = GFX3D_BLEND_DST_ALPHA;
     refused.dest_alpha     = GFX3D_DEST_ALPHA_ADD;
     refused_draw_lands_in_memory(backend, "refused alpha planes read", &st, &refused, 0);
+
+    /* a destination key, which compares the colours stored at each pixel */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused               = st;
+    refused.dest_key.mode = GFX3D_KEY_NOT_EQUAL;
+    refused.dest_key.mask = 0xffff;
+    refused.dest_key.key  = 0x0000;
+    refused_draw_lands_in_memory(backend, "refused destination key", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);

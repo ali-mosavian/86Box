@@ -3291,6 +3291,64 @@ test_alpha_in_depth(void)
     CHECK((color == 0x31a6) && (z == 0x1234));
 }
 
+/* The destination key of a triangle: a pixel whose stored destination matches is dropped, its depth and colour left
+   as they are, and one that does not match is drawn as without it. */
+static void
+test_dest_key(void)
+{
+    gfx3d_state_t st;
+    uint32_t      color;
+    uint32_t      z;
+
+    state_rgb565(&st);
+    st.gouraud     = 0;
+    st.dither      = GFX3D_DITHER_NONE;
+    st.depth_bits  = 16;
+    st.depth_write = 1;
+
+    /* equal to the key: dropped, the white and the old depth stay */
+    st.dest_key.mode = GFX3D_KEY_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0xffff;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x1234));
+
+    /* not equal to the key: drawn */
+    st.dest_key.key = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+
+    /* the mask picks the compared bits: the destination's red differs from the key's 0, so it is drawn */
+    st.dest_key.mask = 0xf800;
+    st.dest_key.key  = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the span compilers leave a keyed state to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+        gfx3d_state_t      jit_st = st;
+
+        jit_st.depth_write   = 0;
+        jit_st.dest_key.mode = GFX3D_KEY_EQUAL;
+        CHECK(!gfx3d_jit_covered(&jit_st, &layout));
+        jit_st.dest_key.mode = GFX3D_KEY_OFF;
+        CHECK(gfx3d_jit_covered(&jit_st, &layout));
+    }
+#endif
+
+    /* NOT_EQUAL: dropped where the destination differs from the key, drawn where it is the same */
+    st.dest_key.mode = GFX3D_KEY_NOT_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x1234));
+    st.dest_key.key = 0xffff;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+}
+
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
    difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
    destination widened with zero low bits. */
@@ -5409,6 +5467,7 @@ main(void)
     test_jit_wrap_mirror_complement();
     test_blend_ops();
     test_alpha_in_depth();
+    test_dest_key();
     test_dither_subtract();
     test_truncating_products();
     test_blend_prefog_color();

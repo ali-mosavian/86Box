@@ -1899,12 +1899,13 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
+        || (st->dest_key.mode != GFX3D_KEY_OFF)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
-           table, alpha planes read or tested, nearest keys, split chains, buffers outside video memory, pixels
-           across pages, or a target of 10 bits a channel, whose low bits software clears */
+           table, alpha planes read or tested, destination key, nearest keys, split chains, buffers outside video
+           memory, pixels across pages, or a target of 10 bits a channel, whose low bits software clears */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
