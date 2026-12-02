@@ -154,6 +154,7 @@ gfx3d_unpack_color(gfx3d_format_t format, uint32_t p, const uint32_t *palette)
         case GFX3D_FMT_DXT1:
         case GFX3D_FMT_DXT3:
         case GFX3D_FMT_DXT5:
+        case GFX3D_FMT_VQ8:
             return p; /* decoded from its block as it is fetched */
         case GFX3D_FMT_AI88:
             i = p & 0xff;
@@ -227,6 +228,7 @@ gfx3d_format_has_alpha(gfx3d_format_t format)
         case GFX3D_FMT_DXT1:
         case GFX3D_FMT_DXT3:
         case GFX3D_FMT_DXT5:
+        case GFX3D_FMT_VQ8:
             return 1;
         default:
             return 0;

@@ -47,24 +47,25 @@ static void
 key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
 {
     memset(key, 0, GFX3D_KEY_WORDS * sizeof(uint64_t));
-    key[0] = (uint64_t) (uintptr_t) tmem->base;
-    key[1] = tmem->size;
-    key[2] = (uint64_t) tex->format | ((uint64_t) (tex->signed_chroma != 0) << 8) | ((uint64_t) tex->index_shift << 16)
+    key[0]  = (uint64_t) (uintptr_t) tmem->base;
+    key[1]  = tmem->size;
+    key[2]  = (uint64_t) tex->format | ((uint64_t) (tex->signed_chroma != 0) << 8) | ((uint64_t) tex->index_shift << 16)
         | ((uint64_t) tex->index_mask << 24) | ((uint64_t) tex->index_base << 32) | ((uint64_t) (tex->zero_extend != 0) << 40)
         | ((uint64_t) (tex->opaque != 0) << 41) | ((uint64_t) (tex->pair_chroma != 0) << 42);
     /* texels past the clamp extent decode clamped, and an odd 4:2:2 texel at the edge takes chroma from the one its
        wrap leads to */
-    key[3] = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);
-    key[4] = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
-    key[5] = gfx3d_level_count(tex) | ((uint64_t) tex->tiled_levels << 16) | ((uint64_t) tex->log2_tile_width << 32)
+    key[3]  = tex->log2_width | ((uint64_t) tex->clamp_width << 8) | ((uint64_t) tex->wrap_s << 48);
+    key[4]  = tex->log2_height | ((uint64_t) tex->clamp_height << 8) | ((uint64_t) tex->wrap_t << 48);
+    key[5]  = gfx3d_level_count(tex) | ((uint64_t) tex->tiled_levels << 16) | ((uint64_t) tex->log2_tile_width << 32)
         | ((uint64_t) tex->log2_tile_height << 40);
-    key[6] = (uint64_t) tex->layout;
-    key[7] = tex->memory ? tex->memory_id : 0;
-    key[8] = (uint64_t) gfx3d_texture_paletted(tex);
-    key[9] = (uint64_t) (uintptr_t) tex->order;
+    key[6]  = (uint64_t) tex->layout;
+    key[7]  = tex->memory ? tex->memory_id : 0;
+    key[8]  = (uint64_t) gfx3d_texture_paletted(tex) | ((uint64_t) (tex->codebook != NULL) << 8);
+    key[9]  = (uint64_t) (uintptr_t) tex->order;
+    key[10] = tex->codebook_id;
     for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
-        key[10 + 2 * k] = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
-        key[11 + 2 * k] = tex->key[k].mask;
+        key[11 + 2 * k] = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
+        key[12 + 2 * k] = tex->key[k].mask;
     }
     for (unsigned int level = 0; level < gfx3d_level_count(tex); level++) {
         key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];
