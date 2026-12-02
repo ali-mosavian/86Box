@@ -133,10 +133,13 @@ nv_scaled_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method
               image->du_dx, image->dv_dy, image->input_size, image->input_format, image->input_offset);
 }
 
+/* An upload reads its source through the DMA engine, which synchronizes, and draws through gfx3d: on a host GPU no
+   method gives VRAM back. */
 const nv_class_t nv_sifm_class = {
     .id       = 0x77,
     .format   = NV_FORMAT_SCALED,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc }, { 0x304, 0x304 } },
     .method   = nv_scaled_method,
     .report   = nv_scaled_report
@@ -144,8 +147,9 @@ const nv_class_t nv_sifm_class = {
 
 /* NV4 and NV5 take only the format method of the NV10 class (current behaviour). */
 const nv_class_t nv4_sifm89_class = {
-    .id     = 0x89,
-    .format = NV_FORMAT_SCALED
+    .id       = 0x89,
+    .format   = NV_FORMAT_SCALED,
+    .gpu_safe = { 0, 0x1ffc }
 };
 
 const nv_class_t nv10_sifm89_class = {
@@ -153,6 +157,7 @@ const nv_class_t nv10_sifm89_class = {
     .format            = NV_FORMAT_SCALED,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_WAIT_IDLE | NV_CLASS_NATIVE_IFC |
                          NV_CLASS_SWIZZLED,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_image,

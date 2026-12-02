@@ -1457,7 +1457,8 @@ where no NV15 measurement exists.
   CPU on none of its methods (`gpu_safe`): CPU and scanout reads, and DMA
   reads from VRAM, synchronize their own bytes. Classes: `42h`, `5Eh`,
   `5Fh`, `62h`, `9Fh`, `4Ah` up to method `7E8h`, and the image classes
-  (`60h`, `61h`, `64h`, `65h`, `66h`, `76h`, `8Ah`).
+  (`60h`, `61h`, `64h`, `65h`, `66h`, `76h`, `8Ah`) and scaled images
+  from memory (`77h`, `89h`).
 
 ## Open hardware checks
 

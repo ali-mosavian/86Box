@@ -677,6 +677,25 @@ test_3d_held_across_images(void)
     nv3_rig_destroy(r);
 }
 
+/* The TNT's drivers upload textures with the scaled image from memory (class 77h) into swizzled surfaces; its state
+   methods, like its upload, need nothing back from a host GPU: the upload reads its source through the DMA engine,
+   which synchronizes, and draws through gfx3d. */
+static void
+test_3d_held_across_scaled_images(void)
+{
+    static const uint32_t scaled[][2] = {
+        { 0x308, 0x00640000 }, { 0x30c, 0x00100010 }, { 0x310, 0x00640000 }, { 0x314, 0x00100010 },
+        { 0x318, 0x00100000 }, { 0x31c, 0x00100000 }, { 0x400, 0x00100010 }, { 0x404, 0x01010040 },
+        { 0x408, 0x8000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x0101c077, 0x0a00);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, scaled, sizeof(scaled) / sizeof(scaled[0]), &gave_back),
+          "class 77: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -840,6 +859,7 @@ static const test_t twod_tests[] = {
 static const test_t threed_tests[] = {
     { "held across methods", test_3d_held_across_methods },
     { "held across images",  test_3d_held_across_images  },
+    { "held across scaled images", test_3d_held_across_scaled_images },
     { NULL,                  NULL                        }
 };
 
