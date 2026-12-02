@@ -346,6 +346,264 @@ Capture and dumps:
 | `RAGE128_CAPTURE` | output path | Records the device's command stream and bus reads from the start of the session for the offline replay tool; a path ending in `.zst` streams through `zstd`, a multi-chip board writes one tagged file per chip, and an armed tap forces one render thread. See `tests/video/rage128/replay-harness/README.md`. |
 | `RAGE128_MCDUMP` | output path | Writes every MPEG macroblock packet of an authenticated session as the device receives it, one line per packet with the key in force; a relative path is taken from the machine's folder. Diagnostic only. |
 
+## Driver behaviour
+
+What guest software does with the card, by OS and program. Entries come
+from disassembly ("RE" and an address), captured command streams,
+traces, or the open drivers' source.
+
+### Video BIOSes
+
+- At POST each BIOS writes the card's PCI bus, device and function, ROM
+  segment and I/O base into its shadow image at 126h-12Bh (the MAXX writes
+  chip B's too). If those words are zero it asks the PCI BIOS for BAR1
+  and leaves its ROM segment and a signature in BIOS_1_SCRATCH. It finds
+  its I/O base again by that signature, scanning I/O space if it must (RE
+  c000:01be, c000:028e).
+- The VBE window call writes MEM_VGA_WP_SEL and _RP_SEL as 8N and 8N+4
+  (8 KB units), or as 2N and 2N+1 with VGA_ATI_LINEAR set (RE c000:45a6).
+- The mode set writes CR12 and reads it back through CRTC_V_DISP before
+  the extended-to-VGA hand-off, which clears CRTC_EXT_DISP_EN (RE
+  c000:50cf, c000:64d0).
+- POST changes only MEM_ADDR_CONFIG's MEM_BUS_WIDTH (the Xpert 128 PCI
+  BIOS clears bit 8). It never writes CONFIG_MEMSIZE. It programs MCLK to
+  120 MHz.
+- POST sets up the VIP port (VIPH_CONTROL 0C40h, VIPH_TIMEOUT_STAT 0C50h,
+  the register port at 80h/84h) and reads each slave's register 0 for the
+  Rage Theater's ID (RE c000:9438).
+- The PLL block (ROM word 48h, then header + 30h) gives 27.00 MHz, divider
+  60 and XCLK 120 MHz on the AGP Pro image, and 29.50 MHz, 65 and 90 MHz on
+  the Xpert 128 PCI's.
+- The MAXX BIOS installs INT 10h and 6Dh without checking a strap (RE
+  c000:0378). Its INT 10h AX=A005h answers with the answering chip's own
+  I/O base (c000:55b4). It checks BIOS_1_SCRATCH's high word, the bus and
+  device and function, before it uses a chip's I/O base. POST leaves the
+  AMCGPIO pads 0-3 driven high.
+
+### Windows 98 (ATI 4.13.7192 unless named)
+
+- **Install.** `ati2vxaa.vxd` looks up (device ID, CFG_ATI_REV_ID) in an
+  ASIC table at file offset 7040h, counting the revision down to 0. With
+  no match, hardware init fails (Device Manager code 24): 5046h has rev 1,
+  5245h revs 2 and 3. `Atii9xaa.inf` binds by exact subsystem only. It
+  lists 1002:0018 as the Rage Fury Pro/Xpert 2000 Pro and 1002:0008 as the
+  Xpert 128. The 1999-2000 INFs bind the bare device IDs.
+- **CCE.** The driver sets PM4_MICRO_CNTL FREERUN to start the CCE, and
+  clears the PM4_BUFFER_CNTL mode to stop it. It reads PM4_BUFFER_DL_RPTR
+  to reuse indirect buffers. It counts ring space from the DL_WPTR
+  readback, and waits for its RPTR copy to equal it. It writes one
+  GUI_SCRATCH_REG fence per draw. The PLL calibration loop restarts the
+  PLL_TEST_CNTL count and reads TEST_COUNT back.
+- **2D, `ati2draa.drv`.**
+  - It sets ONE_REG_WR on every type-0 header and streams palette entries
+    that way. Its ring has no type-1 packets.
+  - Brushes: mono 8x8 rows 0-3 in the first dword. It uses brush types 0,
+    1, 6, 7, 10, 13 and 15; patterned 16 bpp fills are type-10 stamps with
+    ROP E2h.
+  - PAINT 11h is sent with 2 dwords. POLYLINE 95h has one dword per GDI
+    point, with no closing point. POLYSCANLINES 98h can carry a span count
+    of 0.
+  - HOSTDATA_BLT 94h: colour rows are packed w × bpp bytes, padded only at
+    the end; mono stamps count packed dwords; the size dword is (w<<16)|h
+    rotated by 16. Large-font text uses 94h with srcdt 1.
+  - SCALING 96h is always opened with the undocumented type-3 26h (payload
+    11111111h) and PURGE 2Dh. The block carries MISC_3D_STATE 100h or 500h
+    and increments with the low 4 bits clear.
+- **DirectDraw and Direct3D, `ati3draa.dll`.**
+  - It fills a command buffer, waits on its 256-entry fence ring, then
+    submits it, and never writes a submitted buffer (RE b00cc100).
+  - It presents with WAIT_UNTIL EVENT_CRTC_OFFSET behind the flip, and the
+    blit is CNTL_BITBLT 92h. PM4_IW_INDOFF is relative to the AGP aperture.
+  - TRANS_BITBLT 9Ch is a fixed 12 dwords with x in bits 29:16. TRANS_SCALING
+    97h (source key plus stretch) is 20 dwords and always replicates.
+  - Texture palettes go through 1968h/196Ch, the fog table through
+    FOG_TABLE_INDEX/DATA, the second stage's combine through 1A34h, and
+    the stencil reference and masks through 1AD0h. None of these
+    registers is in the public guides.
+  - DXTn textures are datatype 0 with PRIM/SEC_TEX_CNTL bits 27:26 = 1, 2
+    or 3. Every draw sets TEX_MAP_ALPHA_IN_TEXTURE. LOD_BIAS is 0Fh, or 7Fh
+    for nearest-map filtering. A 32-bit Z clears to FFFFFF00h. It draws
+    with 3D_RNDR_GEN_PRIM 25h.
+  - The overlay: it sets OV0_LOCK and spins on OV0_LOCK_READBACK, and
+    writes OV0_KEY_CNTL as 11h (no key), 114h (source key), OR 50h
+    (destination key) or 0 (hidden).
+- **OpenGL ICD (Quake III).** It uses vertex formats 87h (10 dwords) and
+  387h (13), and sets shading only through PM4_COLOR_FCN. ICD 4.11.1274 is
+  the fastest Win9x OpenGL on the Rage 128 Pro.
+- **DVD and motion compensation.**
+  - `ATIMCRAA.DLL` carries a software model of the MPEG block. Packet 31h
+    is a mode word plus records: 0 ends a block, 1 holds coefficients, 3
+    is MC_START_CNTL, and 5-7 are register lists.
+  - It sets MC_START_CNTL bit 25 only for blocks with a residual, with a
+    ONE+ONE blend.
+  - Its subpicture parser programs 540h-588h: SUBPIC_CNTL DISPLAY_EN,
+    SHOW, and the forced-display pair.
+  - `cinmst32.dll` builds the 31h packets and runs the M2IA exchange on
+    1F88h/1F8Ch: write 4 then 0, expect status 8, answer the challenge
+    with H, send the host key, expect 9 and then 1Ah.
+- **Games.** Age of Empires II copies on-screen areas into overlapping
+  offscreen buffers with TRANS_BITBLT. The 4.13.7192 driver distorts
+  textures under table fog in Thief 2.
+
+### Windows 2000 (ATI 5.13.3279)
+
+- `ATII2KAA.INF` lists the same two subsystems as the Win98 INF. The
+  miniport `ati2mtaa.sys` looks up the POSTed MEM_ADDR_CONFIG in its
+  memory tables. With no match it sizes memory as 0, and Windows falls
+  back to VGA (RE 408d0).
+- The miniport loads the microcode and starts the ring in mode 2
+  without FREERUN. It writes the ring size before its SOFT_RESET_GUI
+  pulses, then changes only the mode.
+- The driver writes a FLUSH_n register for every draw, and Direct3D sends
+  SET_SCISSORS 1Eh for every draw block (about 900 a second).
+- `ati2dvaa.dll`:
+  - Colour-keyed blits use CLR_CMP_CNTL 02000005h. BRUSH_Y_X is 8 - (origin
+    & 7).
+  - The gradient fill draws through the scaler. It writes the unnamed
+    1A40h-1A60h as a 9-dword burst of per-channel slopes and starts, and
+    zeroes them after each op.
+  - AlphaBlend writes the unnamed 1A88h-1A90h as (0, 0, alpha<<16).
+  - The overlay subtracts 1 from right and bottom, doubles OV0_V_INC when
+    interlaced, and alternates buffer sets 0 and 3.
+- `atioglaa.dll` presents every frame with BITBLT_MULTI 1Bh, and its swap
+  chain stalls if the packet is dropped. Direct3D keys RGB565 textures
+  with 07FFh.
+
+### Windows XP
+
+- The display driver programs interlaced 800x600 at 36 MHz with
+  whole-frame line counts (total 703, display 600).
+- Direct3D writes PM4_VC_DEBUG_CONFIG about 700 times a second after its
+  flip.
+- The Windows drivers read the monitor's EDID over DDC on GPIO_MONID, and
+  offer modes up to the EDID's largest unpanned. Without an EDID, one
+  defaults to 1600x1200 and pans larger modes.
+
+### Linux
+
+- **xf86-video-r128.**
+  - It reads the frame buffer through BAR0 (base masked with FC000000h)
+    and the registers through BAR2, and sizes memory from CONFIG_MEMSIZE.
+  - It parses the ROM's PLL block, falling back to 29.50 MHz, divider 65
+    and XCLK 103 MHz.
+  - DDC is on GPIO_MONID: clock pad 2 and data pad 1 for VGA, pads 0 and 3
+    for DVI.
+  - For the DRI it writes AGP_BASE, turns the on-chip GART off and clears
+    BUS_MASTER_DIS.
+  - XAA draws through the registers, EXA through DST_WIDTH_HEIGHT and
+    DST_HEIGHT_WIDTH. It waits on GUI_STAT, and on a timeout it pulses
+    SOFT_RESET_GUI and resets the CCE.
+  - Xv locks the overlay, folds ECP_DIV into OV0_H_INC, and only ever
+    writes key 50h.
+- **r128 DRM.**
+  - The start sequence: GART page, ring offset ORed with 02000000h, WPTR =
+    RPTR = 0, watermarks (16, 8, 8, 128), 256 microcode pairs, an engine
+    reset with MCLK forced on, then the mode, size and NOUPDATE and
+    FREERUN. It accepts only the bus-master modes.
+  - The idle check waits for both busy bits clear and a full FIFO count.
+    Flush sets DL_DONE on the current WPTR.
+  - Indirect buffers go by PACKET0(PM4_IW_INDOFF, 1) with a bus address,
+    padded with a type-2 packet.
+  - Context comes as PACKET0(DST_PITCH_OFFSET_C, 11). The swap is
+    BITBLT_MULTI 9Bh per clip rect, the clear CNTL_PAINT_MULTI.
+    HOSTDATA_BLT counts dwords.
+- **Mesa r128 (up to 7.11).** It sets PM4_VC_FPU_SETUP before the first
+  draw and culls per pass with bit 18 clear. glColorMask goes into
+  PLANE_3D_MASK_C. Points and lines are drawn as triangles. Stencil needs
+  24-bit Z, and is in software otherwise.
+- `aty128fb` checks the PCIR pointer at ROM 18h, and reads the revision
+  from CONFIG_CNTL 20:16.
+
+### Rage Fury MAXX (Windows 98, MAXX 4.12.7942)
+
+- The generic drivers run one chip. The MAXX INF binds 5046h's
+  subsystems 20001002h and 20011002h ("Secondary"), and sets
+  `Desktop MAXX=1` and CmdThrottle 100000h. No MAXX driver exists for
+  Windows 2000 or XP.
+- `ATI3DRAU.DLL` sets AMCGPIO_MASK 000FF0FFh and AMCGPIO_EN FFh on both
+  chips. A DirectDraw flip queues AMCGPIO_A = V then V & ~1 in the
+  rendering chip's stream. It reads chip B's AMCGPIO_Y bit 14 to know
+  which chip is shown (RE b00bf810).
+- `ATI2I9AU.DLL` locks chip B's raster to chip A's, either by restarting
+  the CRTCs or by HTOT_PPLL_SLIP. It finds the pair through INT 10h
+  AX=A005h.
+- The driver programs a PCF8591 through chip B's I2C (address 98h, control
+  40h), and maps chip B's command buffers through its on-chip PCI GART.
+  Windows re-POSTs chip B from chip A's image.
+
+### Windows 95, DOS and the rest
+
+- The Windows 95 display driver erases a text line with a PAINT whose
+  right edge is 7FFFh. Its Direct3D driver writes a rising count to
+  GUI_SCRATCH_REG0 behind a game's self-test draws.
+- Commander Keen 4-6 write the VGA pel panning in mid-frame.
+- The OpenGL driver under Quake III flips by writing CRTC_OFFSET without
+  WAIT_UNTIL, and draws every triangle as 3D_RNDR_GEN_INDX_PRIM 23h from
+  GART vertex buffers.
+- Every driver seen submits 3D only through CCE packets. None sends type-2
+  triangles, VQ textures or the 3D save and play context packets.
+
+### Driver bugs
+
+- **BIOS.**
+  - It pages the VGA window with VGA_MEM_PS_EN clear, the bit the guide
+    makes the enable, and a later text mode keeps the stale selects.
+  - Its delay loop uses the undocumented PLL TEST_COUNT as a timer.
+  - The MAXX BIOS's INT 10h hook has no strap check, so whichever chip's
+    BIOS runs last owns INT 10h.
+- **Windows 98.**
+  - Setup rejects OEM and Pro Ultra boards through its R1289x.dat list
+    ("display driver is not compatible").
+  - The PLL calibration loop has no timeout.
+  - `ati2draa.drv` sends its blit scissors one past the rectangle, unlike
+    its other builders (harmless).
+  - `ati3draa.dll`:
+    - TRANS_SCALING leaves an earlier blit's source in its SRC_PITCH_OFFSET
+      slot.
+    - The antialiasing resize writes 10001h into a scaler slot the SDK
+      reserves.
+    - Its smallest mip uploads declare an 8-pixel tile but carry only the
+      real pixels.
+    - HOSTDATA_BLT's count is in pixels where the other drivers use
+      dwords.
+    - It uses SECONDARY_TEXTURE_COMBINE_CNTL (1A34h), which the RRG lists
+      as deleted.
+    - Reserved bits: TEX_CNTL_C bit 6 for SUBTRACT, PM4_VC_FPU_SETUP bit
+      18 (it culls on the CPU and needs both windings drawn), and the
+      PRIM/SEC_TEX_CNTL 27:26 it leaves stale.
+    - It never writes PLANE_3D_MASK_C, relying on its reset value.
+  - The 4.12 Direct3D driver writes Z_PITCH_C 81 for a 640-wide Z, and
+    tiles Z with a pitch that is not a multiple of the 64-byte tile.
+  - `cinmst32.dll` ignores the coefficient copy's error return before
+    authentication, so the packets carry stale data (413,137 stale dwords
+    in one capture).
+  - `ATIMIAXX.DLL` and `ati3draa.dll` carry on when the M2IA status polls
+    time out.
+  - A 3D_RNDR_GEN_PRIM sender builds its header once per batch loop, so
+    the last, shorter batch's COUNT claims the earlier ones' length.
+- **Windows 2000.**
+  - The driver expects PM4_BUFFER_CNTL's ring size to survive
+    SOFT_RESET_GUI, which the supplement says resets it.
+  - It waits for PM4_STAT idle with no timeout after stopping the CCE with
+    a packet unfetched.
+  - The miniport never sets FREERUN.
+  - `ati2dvaa.dll`'s gradient fill can run a later caption on the zeroed
+    registers. It writes OV0_KEY_CNTL video key function 3, a reserved
+    code, and an SDK-reserved scaler slot, and leaves garbage in
+    TRANS_BITBLT's unused slot.
+- **Linux.**
+  - xf86-video-r128's Xv writes the exclusive edge to OV0_Y_X_END, one past
+    the end.
+  - Its `r128_reg.h` numbers the key-function EQ and NE macros opposite
+    to the supplement.
+  - The DRM's `r128_do_cce_reset` resets the ring pointers on a running
+    CCE.
+- **Other.**
+  - The Windows 95 driver's PAINT right edge of 7FFFh breaks the SDK's rule
+    that bits 14-15 copy bit 13.
+  - The Quake III OpenGL driver clears Z with an 801x609 paint while a
+    full-screen AUX3 scissor is still on.
+
 ## Guests and limits
 
 The source records what has been run against the device, not a
