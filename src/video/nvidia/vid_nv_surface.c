@@ -334,15 +334,19 @@ const nv_class_t nv10_surface_2d_class = {
     .method   = nv_surface_2d_method
 };
 
+/* A surface method sets where later drawing goes; held drawing keeps its own surfaces, so on a host GPU none gives VRAM
+   back. */
 const nv_class_t nv_surface_swizzled_class = {
-    .id     = 0x52,
-    .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_surface_swizzled_method
+    .id       = 0x52,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_surface_swizzled_method
 };
 
 const nv_class_t nv_surface_3d_class = {
     .id       = 0x53,
     .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x2f8, 0x2fc } },
     .method   = nv_surface_3d_method
 };
@@ -350,6 +354,7 @@ const nv_class_t nv_surface_3d_class = {
 const nv_class_t nv10_surface_3d_class = {
     .id       = 0x93,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_ALIGN64,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x2f8, 0x2fc } },
     .method   = nv_surface_3d_method
 };

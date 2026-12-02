@@ -1458,7 +1458,9 @@ where no NV15 measurement exists.
   reads from VRAM, synchronize their own bytes. Classes: `42h`, `5Ch`,
   `5Dh`, `5Eh`, `5Fh`, `62h`, `9Fh`, `4Ah` up to method `7E8h`, the image classes
   (`60h`, `61h`, `64h`, `65h`, `66h`, `76h`, `8Ah`), scaled images
-  from memory (`77h`, `89h`) and textures from the CPU (`7Bh`).
+  from memory (`77h`, `89h`), textures from the CPU (`7Bh`) and the
+  surface classes (`52h`, `53h`, `93h`), whose methods only set where later
+  drawing goes.
 
 ## Open hardware checks
 

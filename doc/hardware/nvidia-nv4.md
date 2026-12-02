@@ -209,8 +209,8 @@ PCI object in system memory (flags `0002103Dh`).
   NVIDIA 71.86's glxgears ran 49 times slower on Vulkan than in software,
   nearly all host time in that wait. The image classes (60h, 61h, 76h and
   their NV10 forms), the scaled image from memory (77h, the drivers'
-  texture upload), lines (5Ch), triangles (5Dh) and the texture from CPU
-  class (7Bh) do the same ([2D chapter](nvidia-nv15-2d.md)); before,
+  texture upload), lines (5Ch), triangles (5Dh), the texture from CPU
+  class (7Bh) and the surface classes (52h, 53h) do the same ([2D chapter](nvidia-nv15-2d.md)); before,
   each dword of a desktop icon or glyph waited.
 - Extended scanout (CR28 bits 1:0 set) does not pan by `AR13`, which
   reads back as written ([display chapter](nvidia-nv15-display.md)); the

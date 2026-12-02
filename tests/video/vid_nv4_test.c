@@ -731,6 +731,25 @@ test_3d_held_across_texture_from_cpu(void)
     nv3_rig_destroy(r);
 }
 
+/* The surface classes set where later drawing goes and the swizzled surface of a texture upload (52h); what is
+   already held drew with its own surfaces, so on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_surfaces(void)
+{
+    static const uint32_t swizzled[][2] = { { 0x184, H_VRAM }, { 0x300, 0x04040004 }, { 0x304, 0x8000 } };
+    static const uint32_t surfaces[][2] = {
+        { 0x184, H_VRAM }, { 0x300, 0x00000103 }, { 0x304, 0x00400040 }, { 0x308, 0x00800080 }, { 0x30c, 0x4000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x52, 0);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, swizzled, 3, &gave_back), "class 52: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x53, 0);
+    CHECK(nv4_held_through(r, surfaces, 5, &gave_back), "class 53: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -897,6 +916,7 @@ static const test_t threed_tests[] = {
     { "held across scaled images", test_3d_held_across_scaled_images },
     { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
     { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
+    { "held across surfaces", test_3d_held_across_surfaces },
     { NULL,                  NULL                        }
 };
 
