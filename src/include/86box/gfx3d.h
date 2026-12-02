@@ -146,6 +146,12 @@ typedef enum gfx3d_fog_table_t {
     GFX3D_FOG_TABLE_W
 } gfx3d_fog_table_t;
 
+/* Where a pixel's depth comes from, before its bias. */
+typedef enum gfx3d_depth_source_t {
+    GFX3D_DEPTH_Z,        /* z, 0 to 1, over the depth's range */
+    GFX3D_DEPTH_W_FLOAT16 /* gfx3d_w_float16 of w, as the 3dfx Voodoo's W buffer stores it, in 16 bits */
+} gfx3d_depth_source_t;
+
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
 typedef enum gfx3d_dither_matrix_t {
     GFX3D_DITHER_4X4, /* the 4x4 Bayer matrix, 0 to 15 */
@@ -597,6 +603,11 @@ typedef struct gfx3d_state_t {
     gfx3d_buffer_t  depth_buffer;
     unsigned int    depth_bits;  /* 16, 24 (in 32-bit words) or 32 */
     unsigned int    depth_shift; /* the depth's lowest bit in its word: 0, or 8 for 24 bits in [31:8] */
+    gfx3d_depth_source_t depth_source;
+    int32_t              depth_bias; /* added to the depth as stored, held to its range */
+    /* the depth test compares depth_constant, as stored, in place of the pixel's depth, which a write still stores */
+    int      depth_test_constant;
+    uint32_t depth_constant;
 
     /* the stencil byte in the depth buffer's 32-bit words, at stencil_shift: with the test on, the depth test waits;
        a pixel the alpha test or a texel key discards leaves the stencil as it is, and every other pixel takes the

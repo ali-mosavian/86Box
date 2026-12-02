@@ -779,6 +779,54 @@ test_fog_table_w(void)
     }
 }
 
+/* A depth from w as the 3dfx Voodoo's W buffer stores it, a bias added and held to the range, and a depth test on a
+   constant that still writes the pixel's depth. */
+static void
+test_depth_sources(void)
+{
+    static const struct {
+        gfx3d_depth_source_t source;
+        int32_t              bias;
+        int                  constant; /* the constant tested: 0 for the pixel's depth */
+        uint16_t             stored;   /* the depth before the draw */
+        int                  drawn;
+        uint32_t             want; /* the depth after it */
+    } cases[] = {
+        { GFX3D_DEPTH_W_FLOAT16, 0,      0,      0xffff, 1, 0           }, /* want: W's, below */
+        { GFX3D_DEPTH_Z,         100,    0,      0xffff, 1, 16383 + 100 },
+        { GFX3D_DEPTH_Z,         -20000, 0,      0xffff, 1, 0           },
+        { GFX3D_DEPTH_Z,         60000,  0,      0xffff, 0, 0xffff      }, /* held at 0xffff, not less: wrapped, it would draw */
+        { GFX3D_DEPTH_Z,         0,      0x3000, 0x4000, 1, 16383       },
+        { GFX3D_DEPTH_Z,         0,      0x5000, 0x4000, 0, 0x4000      }
+    };
+    gfx3d_state_t st;
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        gfx3d_vertex_t v[3] = { vertex(0, 0, 0.25f, 0xff4080c0), vertex(16, 0, 0.25f, 0xff4080c0),
+                                vertex(0, 16, 0.25f, 0xff4080c0) };
+        const uint32_t want = (cases[i].source == GFX3D_DEPTH_W_FLOAT16) ? voodoo_w_depth(0.3f) : cases[i].want;
+
+        for (int n = 0; n < 3; n++)
+            v[n].attr.w = 0.3f;
+        state_rgb565(&st);
+        st.gouraud             = 0;
+        st.depth_test          = 1;
+        st.depth_write         = 1;
+        st.depth_func          = GFX3D_CMP_LESS;
+        st.depth_source        = cases[i].source;
+        st.depth_bias          = cases[i].bias;
+        st.depth_test_constant = cases[i].constant != 0;
+        st.depth_constant      = (uint32_t) cases[i].constant;
+        memset(vram, 0, sizeof(vram));
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                gfx3d_store_le(vram + PITCH * HEIGHT + y * PITCH + x * 2, 2, cases[i].stored);
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK((pixel(1, 1) != 0) == cases[i].drawn);
+        CHECK(gfx3d_load_le(vram + PITCH * HEIGHT + PITCH + 2, 2) == want);
+    }
+}
+
 /* A flat colour dithered over the destination's whole range, by either matrix: every pixel of every 8-bit value as
    the 3dfx Voodoo's dither tables have it. */
 static void
@@ -4806,6 +4854,7 @@ main(void)
     test_dither_full_range();
     test_fog_table_w();
     test_combine_keys();
+    test_depth_sources();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
