@@ -114,6 +114,12 @@ plays and returns to the visible registration dialog. The subsequent movie
 plays inside the VAIO interface with the surrounding controls visible, and
 the Exit controls return to the Windows desktop.
 
+## Draw engine
+
+The DP_PIX_WIDTH fields are 4 bits wide from the 3D Rage on (RRG-G02700
+4-92). The engine draws Y8 (8) as bytes, and YUV422 (11) and aYUV444 (14)
+as dwords. The Rage Pro adds more formats.
+
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2
