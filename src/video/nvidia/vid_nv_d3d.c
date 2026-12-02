@@ -238,8 +238,22 @@ nv_d3d_state(nv_t *d, unsigned channel, const nv4_triangle_target_t *target)
             continue;
         if (draw->texture_bytes[unit] > target->texture_bytes[unit])
             return NULL;
-        for (unsigned level = 0; level < st->texture[unit].levels; level++)
-            st->texture[unit].level_offset[level] = target->texture_offset[unit] + draw->texture_offset[unit][level];
+        gfx3d_texture_t *texture = &st->texture[unit];
+        const int dma = target->texture_dma[unit] != 0;
+        for (unsigned level = 0; level < texture->levels; level++)
+            texture->level_offset[level] = (dma ? 0 : target->texture_offset[unit]) + draw->texture_offset[unit][level];
+        texture->memory = NULL;
+        texture->memory_id = 0;
+        if (dma) {
+            /* a texture outside VRAM's linear map, fetched through its DMA object for each draw */
+            const uint32_t bytes = draw->texture_bytes[unit];
+            uint8_t *fetch = nv_gfx3d_texture_fetch(d, bytes);
+            nv_dma_t object;
+            if (!fetch || !nv_dma_load(d, target->texture_dma[unit], &object) ||
+                !nv_dma_read(d, &object, target->texture_offset[unit], fetch, bytes))
+                return NULL;
+            texture->memory = nv_gfx3d_texture_staged(d, unit, bytes, &texture->memory_id);
+        }
     }
     return st;
 }
@@ -295,6 +309,7 @@ nv4_graph_draw_triangles(nv_t *d, unsigned channel, unsigned subchannel, int mul
         return ready == 0;
 
     target.multitexture = multitexture;
+    target.dma_textures = 1;
     for (unsigned unit = 0; unit < (target.multitexture ? 2u : 1u); unit++) {
         const nv4_texture_state_t *texture = &state->texture[unit];
         if (!(texture->format & 3))

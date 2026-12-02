@@ -115,6 +115,13 @@ nv_target_surfaces(const nv_t *d, unsigned color_bytes, unsigned depth_bytes, co
     return 1;
 }
 
+/* With dma_texture set, the texture's DMA object lies in system memory (`system`), as XP's in-box TNT driver puts
+   Direct3D textures in a paged PCI object when AGP is not available; as the real nv_target_texture, such a texture
+   needs a target that takes DMA textures. */
+static int     dma_texture;
+static uint8_t system_memory[4096];
+static uint8_t fetched[4096];
+
 int
 nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding, uint32_t offset,
                   nv4_triangle_target_t *target)
@@ -122,8 +129,37 @@ nv_target_texture(nv_t *d, unsigned subchannel, unsigned unit, unsigned binding,
     (void) d;
     (void) subchannel;
     (void) binding;
+    if (dma_texture) {
+        if (!target->dma_textures)
+            return 0;
+        target->texture_offset[unit] = offset;
+        target->texture_bytes[unit] = sizeof(system_memory) - offset;
+        target->texture_dma[unit] = 0x14b8;
+        return 1;
+    }
     target->texture_offset[unit] = 16384 + offset;
     target->texture_bytes[unit] = 16384;
+    return 1;
+}
+
+int
+nv_dma_load(nv_t *d, unsigned instance, nv_dma_t *dma)
+{
+    (void) d;
+    memset(dma, 0, sizeof(*dma));
+    dma->object = instance << 4;
+    dma->target = 2;
+    return instance == 0x14b8;
+}
+
+int
+nv_dma_read(nv_t *d, const nv_dma_t *dma, uint64_t offset, uint8_t *dest, unsigned size)
+{
+    (void) d;
+    (void) dma;
+    if (offset + size > sizeof(system_memory))
+        return 0;
+    memcpy(dest, system_memory + offset, size);
     return 1;
 }
 
@@ -221,18 +257,18 @@ uint8_t *
 nv_gfx3d_texture_fetch(nv_t *d, uint32_t size)
 {
     (void) d;
-    (void) size;
-    return NULL;
+    return size <= sizeof(fetched) ? fetched : NULL;
 }
 
 const gfx3d_memory_t *
 nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
 {
+    static gfx3d_memory_t staged;
     (void) d;
     (void) unit;
-    (void) size;
-    *id = 0;
-    return NULL;
+    staged = (gfx3d_memory_t) { fetched, size };
+    *id = 1;
+    return &staged;
 }
 
 static uint32_t
@@ -454,6 +490,39 @@ test_translate_once(void)
     free(d);
 }
 
+/* A class 54h triangle whose texture comes through a DMA object in system memory draws its texels. */
+static void
+test_dma_texture(void)
+{
+    nv_t *d = calloc(1, sizeof(nv_t));
+    const nv_class_t *cls = &nv_d3d5_class;
+    const float corners[3][2] = { { 0, 0 }, { 8, 0 }, { 0, 8 } };
+    const uint32_t texel = 0xff00ff00;
+    memcpy(system_memory + 0x200, &texel, sizeof(texel));
+    memset(vram, 0, 64 * 64 * 4);
+    surface_format = 0xc << 8;
+    dma_texture = 1;
+    for (unsigned v = 0; v < 3; v++) {
+        cls->method(d, cls, 0, 0, 0x400 + v * 32, float_word(corners[v][0]));
+        cls->method(d, cls, 0, 0, 0x404 + v * 32, float_word(corners[v][1]));
+        cls->method(d, cls, 0, 0, 0x40c + v * 32, float_word(1.0f));
+        cls->method(d, cls, 0, 0, 0x418 + v * 32, float_word(0.5f));
+        cls->method(d, cls, 0, 0, 0x41c + v * 32, float_word(0.5f));
+    }
+    cls->method(d, cls, 0, 0, 0x304, 0x200);
+    cls->method(d, cls, 0, 0, 0x308, 1 | (6u << 8) | (1u << 12)); /* DMA A, A8R8G8B8, 1x1 */
+    cls->method(d, cls, 0, 0, 0x310, 1);                           /* DECAL */
+    cls->method(d, cls, 0, 0, 0x314, 1u << 20);                    /* no culling */
+    draws = 0;
+    CHECK(cls->method(d, cls, 0, 0, 0x600, 0x210) == 1 && draws == 1, "the triangle draws: %u", draws);
+    uint32_t pixel;
+    memcpy(&pixel, &vram[(1 * 64 + 1) * 4], sizeof(pixel));
+    CHECK((pixel & 0xffffff) == 0x00ff00, "pixel %08x", pixel);
+    dma_texture = 0;
+    surface_format = 5 << 8;
+    free(d);
+}
+
 int
 main(void)
 {
@@ -462,6 +531,7 @@ main(void)
     test_translate_dx6();
     test_combiner_pixels();
     test_translate_once();
+    test_dma_texture();
     if (failures)
         fprintf(stderr, "%d failures\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

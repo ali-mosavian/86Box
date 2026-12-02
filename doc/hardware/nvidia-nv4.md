@@ -96,6 +96,13 @@ point pairs from `400h`). Linux 2.4's rivafb 0.9.2a sets its pattern through
 NV1's class 18 (object `01008018h`), which the TNT still takes: shape
 `308h`, colours `310h`/`314h`, bitmap `318h`/`31Ch`.
 
+## Direct3D
+
+Classes 54h and 55h are the shared ones, drawn through gfx3d
+([Celsius chapter](nvidia-nv15-celsius.md)). Their textures come through
+DMA object A or B; XP's in-box driver, without AGP, puts them in a paged
+PCI object in system memory (flags `0002103Dh`).
+
 ## Driver behaviour
 
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
@@ -170,6 +177,10 @@ NV1's class 18 (object `01008018h`), which the TNT still takes: shape
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour
   channel above 63: a black desktop and taskbar.
+- Direct3D 5 and 6 textures outside VRAM's linear map are fetched through
+  their DMA object for each draw, as Celsius fetches them
+  (`dma_textures`). Refused, every textured triangle of XP's in-box driver
+  was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.
