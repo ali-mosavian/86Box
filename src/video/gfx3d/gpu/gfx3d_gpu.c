@@ -121,6 +121,8 @@ GPU_SAME(SH_SOURCE_COLOR, GFX3D_SOURCE_COLOR);
 GPU_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
 GPU_SAME(SH_SOURCE_LOD_FRACTION, GFX3D_SOURCE_LOD_FRACTION);
 GPU_SAME(SH_SOURCE_FOG, GFX3D_SOURCE_FOG);
+GPU_SAME(SH_SOURCE_DETAIL, GFX3D_SOURCE_DETAIL);
+_Static_assert(GFX3D_SOURCE_DETAIL < (1 << SH_OPERAND_ALPHA), "a source fits an operand's bits");
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
 GPU_SAME(SH_PARITY_ANY, GFX3D_PARITY_ANY);
@@ -200,6 +202,7 @@ typedef struct draw_t {
     int32_t  stage_mode[GFX3D_MAX_TEXTURES][4];
     float    stage_lod[GFX3D_MAX_TEXTURES][4];
     int32_t  stage_levels[GFX3D_MAX_TEXTURES][4];
+    int32_t  stage_detail[GFX3D_MAX_TEXTURES][4];
     int32_t  units_rgb[4];
     int32_t  units_alpha[4];
     int32_t  flips[4];
@@ -1479,6 +1482,9 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
         d->units_rgb[1 + i]   = unit_bits(&combiner.stage[i].rgb);
         d->units_alpha[1 + i] = unit_bits(&combiner.stage[i].alpha);
         d->flips[i]           = (int32_t) combiner.stage[i].flip;
+        d->stage_detail[i][0] = combiner.detail[i].lod;
+        d->stage_detail[i][1] = (int32_t) combiner.detail[i].scale;
+        d->stage_detail[i][2] = combiner.detail[i].max;
     }
     d->units_rgb[3]     = unit_bits(&combiner.fog.rgb);
     d->units_alpha[3]   = unit_bits(&combiner.fog.alpha);

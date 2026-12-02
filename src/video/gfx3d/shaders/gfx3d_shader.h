@@ -57,6 +57,7 @@
 #define SH_SOURCE_FOG_COLOR     10
 #define SH_SOURCE_LOD_FRACTION  11
 #define SH_SOURCE_FOG           12
+#define SH_SOURCE_DETAIL        13
 
 #define SH_PRODUCT_ROUND        0
 #define SH_PRODUCT_SHIFT        1

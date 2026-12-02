@@ -3131,6 +3131,50 @@ test_blend_ops(void)
     CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
 }
 
+/* A stage weighing its texel by its detail factor draws as the interpreter draws it: the host's compiler leaves it to
+   the interpreter. */
+static void
+test_jit_detail_factor(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 4;
+    st.texture[0].log2_height     = 4;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.combine                    = 1;
+    st.combiner.product           = GFX3D_PRODUCT_SHIFT;
+    st.combiner.stage[0].rgb.a    = operand_of(GFX3D_SOURCE_TEXEL);
+    st.combiner.stage[0].rgb.c    = operand_of(GFX3D_SOURCE_DETAIL);
+    st.combiner.stage[0].alpha    = st.combiner.stage[0].rgb;
+    st.combiner.color.rgb.a       = operand_of(GFX3D_SOURCE_TEXTURE);
+    st.combiner.color.rgb.c       = one();
+    st.combiner.color.alpha       = st.combiner.color.rgb;
+    st.combiner.detail[0]         = (gfx3d_detail_t) { 0x100, 6, 0xc0 }; /* 64 at the first level */
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
 /* The host's compiler tests and writes a 24-bit depth in [31:8] of its words as the interpreter does, under every
    depth function, over the random words compiled_init leaves, their low bytes kept. */
 static void
@@ -3574,6 +3618,59 @@ test_combine_units(void)
     c.color.rgb.c.alpha = 1;
     in.iterated         = 0xff808080;
     CHECK(((gfx3d_combine_pixel(&c, 0, &in) >> 16) & 0xff) == 0x20);
+}
+
+/* A 3dfx TMU's detail factor: from the detail level of detail down to the stage's, shifted by the scale and held to
+   the max; 0 from the detail level of detail on. Each stage reads its own. */
+static void
+test_detail_factor(void)
+{
+    static const struct {
+        int32_t      lod;
+        unsigned int scale;
+        uint8_t      max;
+        unsigned int level;
+        unsigned int fraction;
+        uint32_t     factor;
+    } cases[] = {
+        { 0x400,  7, 0xff, 3, 0x80, 64   }, /* (0x400 - 0x380) << 7 >> 8 */
+        { 0x400,  6, 0xff, 3, 0x00, 64   }, /* (0x400 - 0x300) << 6 >> 8 */
+        { 0x400,  7, 0xff, 4, 0x00, 0    }, /* at the detail level of detail */
+        { 0x200,  2, 0xff, 4, 0x00, 0    }, /* beyond it */
+        { -0x200, 0, 0xff, 0, 0x00, 0    }, /* below the first level */
+        { 0x800,  7, 0x90, 0, 0x00, 0x90 }, /* held to the max */
+    };
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+    int              wrong = 0;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.product        = GFX3D_PRODUCT_SHIFT;
+    c.stage[0].rgb.d = operand_of(GFX3D_SOURCE_DETAIL); /* 0 * 0 + detail */
+    c.stage[0].alpha = c.stage[0].rgb;
+    c.color.rgb.a    = operand_of(GFX3D_SOURCE_TEXTURE);
+    c.color.rgb.c    = one();
+    c.color.alpha    = c.color.rgb;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        c.detail[0]    = (gfx3d_detail_t) { cases[i].lod, cases[i].scale, cases[i].max };
+        in.level[0]    = cases[i].level;
+        in.fraction[0] = cases[i].fraction;
+        wrong += gfx3d_combine_pixel(&c, 1, &in) != cases[i].factor * 0x01010101u;
+    }
+    CHECK(wrong == 0);
+
+    /* stage 1 reads its own, at its own level */
+    c.stage[1]       = c.stage[0];
+    c.stage[0].rgb.d = operand_of(GFX3D_SOURCE_NEXT_STAGE);
+    c.stage[0].alpha = c.stage[0].rgb;
+    c.detail[0]      = (gfx3d_detail_t) { 0, 0, 0xff };
+    c.detail[1]      = (gfx3d_detail_t) { 0x400, 7, 0xff };
+    in.level[0]      = 0;
+    in.fraction[0]   = 0;
+    in.level[1]      = 3;
+    in.fraction[1]   = 0x80;
+    CHECK(gfx3d_combine_pixel(&c, 2, &in) == 64 * 0x01010101u);
 }
 
 /* Direct3D's and OpenGL's combines, on the rounding product: doubled and quadrupled products, a signed add,
@@ -4915,6 +5012,8 @@ main(void)
     test_presets_match_texture_functions();
     test_fog_preset();
     test_combine_units();
+    test_detail_factor();
+    test_jit_detail_factor();
     test_blend_ops();
     test_register_combiner();
     test_register_combiner_nv4();

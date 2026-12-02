@@ -27,6 +27,7 @@ typedef struct values_t {
     uint32_t                texture;  /* stage 0's output */
     uint32_t                color;    /* the colour unit's output */
     unsigned int            fraction; /* the stage's */
+    unsigned int            detail;   /* the stage's detail factor */
 } values_t;
 
 static inline uint32_t
@@ -39,6 +40,19 @@ static inline int32_t
 floor_div(int32_t a, int32_t b)
 {
     return (a >= 0) ? (a / b) : -((b - 1 - a) / b);
+}
+
+/* A stage's detail factor at its level and fraction of detail. */
+static unsigned int
+detail_factor(const gfx3d_detail_t *d, unsigned int level, unsigned int fraction)
+{
+    const int32_t distance = d->lod - (int32_t) ((level << 8) | fraction);
+    int32_t       factor;
+
+    if (distance <= 0)
+        return 0;
+    factor = (distance << d->scale) >> 8;
+    return (factor > d->max) ? d->max : (unsigned int) factor;
 }
 
 static uint32_t
@@ -72,6 +86,8 @@ source(gfx3d_source_t s, const values_t *v)
             return v->fraction * 0x01010101u;
         case GFX3D_SOURCE_FOG:
             return v->in->fog * 0x01010101u;
+        case GFX3D_SOURCE_DETAIL:
+            return v->detail * 0x01010101u;
         default:
             return 0;
     }
@@ -133,11 +149,13 @@ run_stages(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t 
     for (int i = (int) stages - 1; i >= 0; i--) {
         v->texel    = in->texel[i];
         v->fraction = in->fraction[i];
+        v->detail   = detail_factor(&c->detail[i], in->level[i], in->fraction[i]);
         v->next     = unit(&c->stage[i], c->product, v, flipped(c->stage[i].flip, in->level[i]));
     }
     v->texture  = v->next;
     v->texel    = 0;
     v->fraction = 0;
+    v->detail   = 0;
 }
 
 uint32_t

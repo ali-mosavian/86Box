@@ -309,6 +309,16 @@ detail(int stage, float derived, out int level, out uint fraction)
     fraction = uint((lod - floor(lod)) * 256.0);
 }
 
+/* a stage's detail factor at its level and fraction of detail, as gfx3d_combine.c forms it */
+uint
+detail_factor(int stage, int level, uint fraction)
+{
+    ivec4 d        = u.stage_detail[stage];
+    int   distance = d.x - ((level << 8) | int(fraction));
+
+    return (distance <= 0) ? 0u : uint(min((distance << d.y) >> 8, d.z));
+}
+
 const uint lod_thresholds[128] = uint[128](GFX3D_LOD_THRESHOLDS);
 
 /* The level of detail of a footprint of rho texels squared, as gfx3d_footprint_lod takes it: half rho's log2,
@@ -369,6 +379,7 @@ struct values_t {
     uvec4 texture;  /* stage 0's output */
     uvec4 color;    /* the colour unit's output */
     uint  fraction; /* the stage's */
+    uint  detail;   /* the stage's detail factor */
     uint  fog;      /* the pixel's */
     uint  depth;    /* the iterated depth in 16 bits, beyond them when it is */
 };
@@ -401,6 +412,8 @@ source(int s, values_t v)
             return uvec4(v.fraction);
         case SH_SOURCE_FOG:
             return uvec4(v.fog);
+        case SH_SOURCE_DETAIL:
+            return uvec4(v.detail);
         default:
             return uvec4(0u);
     }
@@ -804,11 +817,13 @@ main()
         for (int stage = u.textures - 1; stage >= 0; stage--) {
             v.texel    = texel[stage];
             v.fraction = fraction[stage];
+            v.detail   = detail_factor(stage, level[stage], fraction[stage]);
             v.next     = unit(u.units_rgb[stage + 1], u.units_alpha[stage + 1], flipped(u.flips[stage], level[stage]), v);
         }
         v.texture  = v.next;
         v.texel    = uvec4(0u);
         v.fraction = 0u;
+        v.detail   = 0u;
         if (combine_keyed(v))
             discard;
         color = unit(u.units_rgb.x, u.units_alpha.x, false, v);
