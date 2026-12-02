@@ -1,0 +1,24 @@
+# ATI Mach64 GX, CT, VT and VT3
+
+The Mach64 chips before the 3D Rage share the code in `src/video/ati` with
+the Rage family. Each chip definition states what the chip has. This page
+records where the earlier chips differ and the evidence for it.
+
+## VT3 (264VT3, a VT-B)
+
+- Like the GT-B, it has the 4K auxiliary register aperture at PCI BAR2:
+  block 1 at the start and block 0 at 400h. The X driver
+  (xf86-video-mach64) sets BUS_APER_REG_DIS on the 264VTB and later. It
+  then reads the registers from BAR2 alone, and gives up on the card when
+  BAR2 does not answer.
+- At power-on it loads the VT's PLL register defaults (VT RRG B-2, B-3).
+- It has the VT-B draw engine additions: DST_X_Y, DST_WIDTH_HEIGHT,
+  DP_FRGD_CLR_MIX, DP_FRGD_BKGD_CLR, SRC_8x8x8_BRUSH and
+  DP_SET_GUI_ENGINE.
+
+## Before the VT-B
+
+The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),
+so they ignore a write to either.
+
+Hardware reference: [ATI-264VT and 3D RAGE Register Reference Guide, 1996](https://www.bitsavers.org/components/ati/RRG-G02700_mach64_Register_Reference_Guide_ATI-264VT_and_3D_RAGE_1996.pdf).

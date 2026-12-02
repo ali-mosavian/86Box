@@ -145,6 +145,49 @@ ext_vpll_tests(void)
     }
 }
 
+/* The 4K auxiliary register aperture at BAR2, from the VT-B on: the X
+   driver turns BUS_APER_REG_DIS on for the 264VTB and later and then takes
+   the registers from BAR2 alone (xf86-video-mach64 atimach64.c,
+   atiprobe.c). Earlier chips have no BAR2. */
+static void
+aux_aperture_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        int             aux;
+    } cards[] = {
+        { &mach64gt_device,          "mach64gt_device",          0 },
+        { &mach64vt3_onboard_device, "mach64vt3_onboard_device", 1 },
+        { &mach64gtb_device,         "mach64gtb_device",         1 },
+        { &mach64ragepro_device,     "mach64ragepro_device",     1 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        uint32_t  bar2 = 0;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, PCI_REG_COMMAND, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, mach64);
+        for (int b = 0; b < 4; b++)
+            mach64_pci_write(0, PCI_REG_BAR2_BYTE0 + b, 1, (0xe0001000u >> (b * 8)) & 0xff, mach64);
+        for (int b = 0; b < 4; b++)
+            bar2 |= (uint32_t) mach64_pci_read(0, PCI_REG_BAR2_BYTE0 + b, 1, mach64) << (b * 8);
+        if (cards[i].aux && ((bar2 != 0xe0001000u) || !mach64->aux_mapping.enable || (mach64->aux_mapping.base != 0xe0001000u) || (mach64->aux_mapping.size != 0x1000) || (mach64->aux_mapping.priv != mach64))) {
+            printf("FAIL %s: BAR2 %08x, registers %s at %08x\n", cards[i].name, bar2,
+                   mach64->aux_mapping.enable ? "on" : "off", mach64->aux_mapping.base);
+            failures++;
+        }
+        if (!cards[i].aux && (bar2 || mach64->aux_mapping.enable)) {
+            printf("FAIL %s: BAR2 %08x on a chip without one\n", cards[i].name, bar2);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -159,6 +202,7 @@ main(int argc, char **argv)
     }
     board_tests();
     ext_vpll_tests();
+    aux_aperture_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }

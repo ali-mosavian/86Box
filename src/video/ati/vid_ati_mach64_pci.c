@@ -143,8 +143,8 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
                 return mach64_block_io(mach64) >> 24;
             return 0x00;
         case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
-            /* The GT-B's register aperture, 4K (mach64_updatemapping). */
-            if (mach64->chip->bar2 != MACH64_BAR2_NONE)
+            /* The auxiliary register aperture, 4K (mach64_updatemapping). */
+            if (mach64->chip->aux_aperture)
                 return mach64->aux_base >> ((addr & 3) * 8);
             return 0x00;
         case PCI_REG_ROM_BAR_BYTE0:
@@ -245,7 +245,7 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
                 mach64->block_decoded_io = (mach64->block_decoded_io & 0x00ffffff) | (val << 24);
             break;
         case PCI_REG_BAR2_BYTE0 ... PCI_REG_BAR2_BYTE3:
-            if (mach64->chip->bar2 != MACH64_BAR2_NONE) {
+            if (mach64->chip->aux_aperture) {
                 const int shift = (addr & 3) * 8;
 
                 mach64->aux_base = ((mach64->aux_base & ~(0xffu << shift)) | (val << shift)) & 0xfffff000;

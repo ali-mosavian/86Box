@@ -217,12 +217,6 @@ typedef enum mach64_mem_cntl_t {
     MACH64_MEM_CNTL_GTB /* 512K units less one */
 } mach64_mem_cntl_t;
 
-typedef enum mach64_bar2_t {
-    MACH64_BAR2_NONE,
-    MACH64_BAR2_BAR,
-    MACH64_BAR2_REGS /* the 4K register aperture */
-} mach64_bar2_t;
-
 typedef enum mach64_be_regs_t {
     MACH64_BE_REGS_NONE,
     MACH64_BE_REGS_LE, /* as in the little-endian aperture */
@@ -302,7 +296,7 @@ typedef struct mach64_chip_t {
     uint16_t              pci_pmc;          /* power management capability at 5Ch: its PMC; 0 none */
     uint8_t               subsys_alias;     /* subsystem IDs at 2Ch from CONFIG_STAT1, written through 4Ch */
     uint8_t               block_io;         /* block I/O in BAR1, PCI 40h bit 2 */
-    mach64_bar2_t         bar2;             /* BAR2 */
+    uint8_t               aux_aperture;     /* the 4K auxiliary register aperture at BAR2 */
     uint8_t               pci_40h_kept;     /* PCI 40h kept as written, bit 3 (the GENENA lock) included */
     uint8_t               rom_bar_64k;      /* the ROM BAR decodes 31:16 only */
 

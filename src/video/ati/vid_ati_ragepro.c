@@ -47,7 +47,7 @@ const mach64_chip_t ragepro_gb_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
@@ -109,7 +109,7 @@ const mach64_chip_t ragepro_gd_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
@@ -171,7 +171,7 @@ const mach64_chip_t ragepro_gp_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
