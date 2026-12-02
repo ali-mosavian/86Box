@@ -113,7 +113,7 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
             /* VGA-compatible display controller; CFG_CHIP_CLASS "00h -
                (80h when VGA disabled)" (VT/RAGE RRG 4-17). ATI's M64DIAG
                looks for 03h/00h, or 80h with the VGA off. */
-            if (mach64->chip->config_ct && (mach64->config_cntl & (1 << 19)))
+            if (!mach64_vga_enabled(mach64))
                 return 0x80;
             return 0x00;
         case PCI_REG_CLASS:
