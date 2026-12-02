@@ -916,8 +916,8 @@ test_wide_clip_shader_blend(gfx3d_renderer_t *gpu)
 
         for (int k = 0; k < 3; k++) {
             t[k]   = random_vertex();
-            t[k].x = inside(t[k].x, 16);
-            t[k].y = inside(t[k].y, 16);
+            t[k].x = inside(t[k].x * 0.125f, 16); /* spread over it: clamped to it alone, few have an area */
+            t[k].y = inside(t[k].y * 0.125f, 16);
         }
         gfx3d_draw(gpu, &blend, &t[0], &t[1], &t[2], 0.5f);
         gfx3d_draw_triangle(&cpu_mem, &blend, &t[0], &t[1], &t[2], 0.5f);
@@ -1296,10 +1296,12 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 }
 
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
-   and the renderer stays on its backend, which runs the other two draws alone: one with its colour and depth in the same bytes, one keyed on the nearest
+   and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
    its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
-   dithers, one with a destination key, and a line. The device's draws are counted, since a blend rounded otherwise differs by no more than the steps allowed. */
+   dithers, and one with a destination key. The device runs the other two draws alone, which its count of draws says
+   where the pixels differ by no more than the steps allowed. A line between two draws is drawn by the device as runs,
+   and is checked by its pixels. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -1328,7 +1330,7 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
         failures++;
     }
     draws = gfx3d_transfers(gpu).draws;
-    if (draws > 2) {
+    if ((draws > 2) && !line) {
         fprintf(stderr, "%s: %d draws on the device\n", name, (int) draws);
         failures++;
     }
