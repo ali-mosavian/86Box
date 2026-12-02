@@ -4162,6 +4162,23 @@ test_jit_texel_order(void)
     gfx3d_jit_close(jit);
 }
 
+/* A 4444 texel widened with zero bits, in its colours alone, and with its own high bits. */
+static void
+test_zero_extend_color(void)
+{
+    gfx3d_texture_t tex;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 64);
+    tex.format = GFX3D_FMT_ARGB4444;
+    gfx3d_store_le(vram + 64, 2, 0x8123);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x88112233);
+    tex.zero_extend = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80102030);
+    tex.zero_extend = GFX3D_ZERO_EXTEND_COLOR;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x88102030);
+}
+
 /* A VQ8 texture draws as the interpreter draws it: the host's compiler samples it with a call. */
 static void
 test_jit_vq_texture(void)
@@ -5615,6 +5632,14 @@ test_texcache_finds_and_orders(void)
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
     CHECK((cache.oldest == &entries[2]) && (entries[2].older == NULL));
 
+    /* widened by another rule they are another texture */
+    small_texture(&tex, 64);
+    tex.format      = GFX3D_FMT_ARGB4444;
+    tex.zero_extend = 1;
+    gfx3d_texcache_add(&cache, &entries[2], &mem, &tex);
+    tex.zero_extend = GFX3D_ZERO_EXTEND_COLOR;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+
     /* the same texels in another order are another texture, and so are the same indices by another codebook */
     small_texture(&tex, 64);
     tex.order = texel_orders;
@@ -6290,6 +6315,7 @@ main(void)
     test_morton_texture();
     test_texel_order();
     test_vq_texture();
+    test_zero_extend_color();
     test_filter_cells();
     test_lod_rules();
     test_triangle_lod();
