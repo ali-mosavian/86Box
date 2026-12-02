@@ -332,6 +332,9 @@ struct mach64_3d_t {
 
     mach64_gfx3d_t *gfx3d;             /* draws the Rage Pro's triangles it can; NULL: none */
     uint32_t        palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
+    uint32_t        codebook[1024];    /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
+    uint64_t        codebook_id;       /* counts the codebooks decoded */
+    uint32_t        codebook_of;       /* what it was decoded by: 0 when texture_palette_ram has changed since */
 };
 
 static void mach64_rp_draw_spans(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, int first, int step, mach64_3d_dither_t *dither,
@@ -765,6 +768,7 @@ mach64_3d_texture_palette_cache_byte(mach64_3d_t *ctx, uint32_t addr, uint8_t va
     /* ATID3DR3 packs {low, low, high, high} RGB565 words in each
        8-byte group; the second 0x400-byte half reverses low and high. */
     ctx->texture_palette_ram[offset] = value;
+    ctx->codebook_of                 = 0;
     index += ((((slot & 1) != 0) ^ (offset >= 0x400)) ? 128 : 0);
     offset &= ~1u;
     packed = mach64_3d_texture_palette_word(ctx, offset);
@@ -4040,6 +4044,9 @@ typedef struct mach64_rp_map_t {
  */
 static uint32_t *mach64_rp_tile[3][11][11];
 
+/* The same for the triangle pipeline: the orders of the levels of a 2^l2w x 2^l2h map. */
+static gfx3d_texel_order_t mach64_rp_order[3][11][11][GFX3D_MAX_LEVELS];
+
 static void
 mach64_rp_tile_init(void)
 {
@@ -4101,6 +4108,15 @@ mach64_rp_tile_init(void)
                             t[c] ^= 1u << ybit[4];
                 mach64_rp_tile[depth][l2w][l2h] = t;
             }
+    for (int depth = 0; depth < 3; depth++)
+        for (int l2w = 0; l2w <= 10; l2w++)
+            for (int l2h = 0; l2h <= 10; l2h++)
+                for (int level = 0; level < GFX3D_MAX_LEVELS; level++) {
+                    const uint32_t *t = mach64_rp_tile[depth][(l2w > level) ? (l2w - level) : 0][(l2h > level) ? (l2h - level) : 0];
+
+                    mach64_rp_order[depth][l2w][l2h][level].u = t;
+                    mach64_rp_order[depth][l2w][l2h][level].v = t + 1024;
+                }
 }
 
 static void
@@ -5644,6 +5660,39 @@ mach64_rp_gfx3d_widen(int format, uint32_t v)
     }
 }
 
+/* The codebook of a VQ map: 256 blocks of 4 texels of its type, range corrected or not, as a triangle pipeline's
+   codebook, decoded when the palette image has changed or is read as another type. */
+static void
+mach64_rp_gfx3d_codebook(mach64_3d_t *ctx, const mach64_3d_texture_t *map, gfx3d_texture_t *t)
+{
+    const uint32_t of = 0x100 | ((uint32_t) map->format << 1) | (map->dynamic_range != 0);
+
+    if (ctx->codebook_of != of) {
+        for (unsigned i = 0; i < 256; i++)
+            for (unsigned k = 0; k < 4; k++) {
+                const uint16_t raw = mach64_3d_texture_palette_word(ctx, mach64_rp_vq_word_offset(i, k >> 1, k & 1));
+                uint32_t       argb;
+
+                switch (map->format) {
+                    case 3:
+                        argb = mach64_3d_argb1555(raw, map->dynamic_range);
+                        break;
+                    case 15:
+                        argb = mach64_3d_argb4444(raw, map->dynamic_range);
+                        break;
+                    default:
+                        argb = mach64_3d_argb565(raw, map->dynamic_range);
+                        break;
+                }
+                ctx->codebook[i * 4 + k] = argb;
+            }
+        ctx->codebook_of = of;
+        ctx->codebook_id++;
+    }
+    t->codebook    = ctx->codebook;
+    t->codebook_id = ctx->codebook_id;
+}
+
 /* A map's texel key: the colour of every type but a pseudo-colour one, which compares its index, as keys gfx3d
    compares the texel by. */
 static void
@@ -5667,11 +5716,12 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
 {
     const mach64_rp_map_t *largest = &tx->maps[0];
     const int              format  = mach64_rp_gfx3d_texel(largest->tex.format);
+    int                    tiled   = 0;
 
-    if ((format < 0) || largest->agp || largest->vq || (largest->tex.key_fcn == 1))
+    if ((format < 0) || largest->agp)
         return 0;
     gfx3d_texture_reset(t);
-    t->format      = (gfx3d_format_t) format;
+    t->format      = largest->vq ? GFX3D_FMT_VQ8 : (gfx3d_format_t) format;
     t->log2_width  = log2i(largest->w);
     t->log2_height = log2i(largest->h);
     t->levels      = tx->levels;
@@ -5679,12 +5729,20 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
         return 0;
     for (int level = 0; level < tx->levels; level++) {
         t->level_offset[level] = tx->maps[level].tex.base;
-        if (tx->maps[level].tile_u)
-            return 0;
+        tiled |= tx->maps[level].tile_u != NULL;
     }
+    if (tiled) { /* a VQ map's indices, half as many on an axis, are tiled as 8 bits a texel */
+        const int depth = largest->vq ? 0 : ((largest->tex.bpp == 4) ? 2 : (largest->tex.bpp - 1));
+        const int l2w   = (int) t->log2_width - largest->vq;
+        const int l2h   = (int) t->log2_height - largest->vq;
+
+        t->order = mach64_rp_order[depth][(l2w > 0) ? l2w : 0][(l2h > 0) ? l2h : 0];
+    }
+    if (largest->vq)
+        mach64_rp_gfx3d_codebook(ctx, &largest->tex, t);
     t->wrap_s      = largest->clamp_s ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
     t->wrap_t      = largest->clamp_t ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
-    t->zero_extend = !largest->tex.dynamic_range;
+    t->zero_extend = largest->tex.dynamic_range ? 0 : GFX3D_ZERO_EXTEND_COLOR;
     if (format == GFX3D_FMT_CI8) {
         const uint32_t ci4 = ctx->mach64->dp_pix_width & (CI4_RGB_LOW_NIBBLE | CI4_RGB_HIGH_NIBBLE);
 
@@ -5828,7 +5886,9 @@ mach64_rp_gfx3d_combiner(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
         c->color.alpha = alpha_on ? mach64_rp_gfx3d_product(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, GFX3D_PRODUCT_TRUNCATE)
                                   : mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
     } else if (light == 2) {
-        c->color.rgb   = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_TEXTURE, 1);
+        /* by the texel's alpha, which without TEX_MAP_AEN is the shading's */
+        c->color.rgb   = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_TEXTURE,
+                                            alpha_on ? GFX3D_SOURCE_TEXTURE : GFX3D_SOURCE_ITERATED, 1);
         c->color.alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
     } else {
         c->color.rgb   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXTURE);

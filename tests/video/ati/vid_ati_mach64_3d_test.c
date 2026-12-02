@@ -2406,6 +2406,101 @@ mip_vertex_value(mach64_t *m, int reg, double v)
     mach64_3d_setup_write(m, reg, raw);
 }
 
+/* One triangle of the 64x64 texture in TEX_0_OFF, point sampled, on an RGB565 surface of 64x64 pixels at dst: S and T
+   run 0 to 1 over it. */
+static void
+tiled_triangle(mach64_t *m, uint32_t base, uint32_t dst, int format, int tiled)
+{
+    mach64_3d_t *ctx       = m->gt3d;
+    const float  sts[3][2] = {
+        { 0.0f, 0.0f },
+        { 1.0f, 0.0f },
+        { 0.0f, 1.0f }
+    };
+    const float xys[3][2] = {
+        { 0.0f,  0.0f  },
+        { 64.0f, 0.0f  },
+        { 0.0f,  64.0f }
+    };
+    const float ooa = 1.0f / (64.0f * 64.0f);
+    uint32_t    raw;
+
+    m->dp_pix_width                   = 4u | ((uint32_t) format << 28);
+    m->dp_src                         = 0x00000500u;
+    m->dp_mix                         = 0x00070007u;
+    m->write_mask                     = 0xffffffffu;
+    m->dst_off_pitch                  = ((64u / 8) << 22) | (dst >> 3);
+    m->sc_left_right                  = 63u << 16;
+    m->sc_top_bottom                  = 63u << 16;
+    m->clr_cmp_cntl                   = 0;
+    ctx->regs[Z_CNTL >> 2]            = 0;
+    ctx->regs[SCALE_3D_CNTL >> 2]     = (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | SCALE_PIX_EXPAND;
+    ctx->regs[RP_TEX_CNTL >> 2]       = tiled ? RP_TEXTURE_TILING : 0;
+    ctx->regs[RP_ALPHA_TST_CNTL >> 2] = 4u << RP_ALPHA_DST_SHIFT;
+    ctx->regs[TEX_SIZE_PITCH >> 2]    = 6u | (6u << 4) | (6u << 8) | (6u << 12);
+    ctx->regs[(TEX_0_OFF >> 2) + 6]   = base;
+    ctx->setup_cntl                   = 0;
+    for (int i = 0; i < 3; i++) {
+        uint32_t bits;
+        float    w = 1.0f;
+
+        mach64_3d_setup_write(m, 0x90 + i * 8 + 5, 0xffffffffu);
+        mach64_3d_setup_write(m, 0x90 + i * 8 + 6, ((uint32_t) (int) (xys[i][0] * 4.0f) << 16) | ((uint32_t) (int) (xys[i][1] * 4.0f) & 0xffffu));
+        memcpy(&bits, &sts[i][0], 4);
+        mach64_3d_setup_write(m, 0x90 + i * 8 + 0, bits);
+        memcpy(&bits, &sts[i][1], 4);
+        mach64_3d_setup_write(m, 0x90 + i * 8 + 1, bits);
+        memcpy(&bits, &w, 4);
+        mach64_3d_setup_write(m, 0x90 + i * 8 + 2, bits);
+    }
+    memcpy(&raw, &ooa, 4);
+    mach64_3d_setup_write(m, 0x90 + 7, raw);
+}
+
+/* A triangle of a tiled 8, 16 or 32 bpp texture is that of the same texels laid out in rows. The layout is the engine's
+   own (the CI8 test checks it against a driver's upload). */
+static void
+ragepro_tiled_triangle_tests(void)
+{
+    static const struct {
+        int format;
+        int depth; /* of mach64_rp_tile */
+    } types[] = {
+        { 7, 0 },
+        { 4, 1 },
+        { 6, 2 }
+    };
+
+    for (unsigned k = 0; k < sizeof(types) / sizeof(types[0]); k++) {
+        mach64_t       *m     = card_create();
+        const int       bpp   = 1 << types[k].depth;
+        const uint32_t *tile  = mach64_rp_tile[types[k].depth][6][6];
+        const uint32_t  rows  = 0x100000;
+        const uint32_t  tiled = 0x180000;
+        int             drawn = 0;
+        int             wrong = 0;
+
+        m->chip = &ragepro_gb_chip;
+        for (uint32_t y = 0; y < 64; y++)
+            for (uint32_t x = 0; x < 64; x++) {
+                const uint32_t texel = (x * 0x01010305u) ^ (y * 0x00030711u);
+
+                memcpy(m->svga.vram + rows + (y * 64 + x) * bpp, &texel, bpp);
+                memcpy(m->svga.vram + tiled + (tile[x] ^ tile[1024 + y]) * bpp, &texel, bpp);
+            }
+        memset(m->svga.vram, 0x5a, 0x8000);
+        tiled_triangle(m, rows, 0, types[k].format, 0);
+        tiled_triangle(m, tiled, 0x4000, types[k].format, 1);
+        for (uint32_t i = 0; i < 64 * 64 * 2; i++) {
+            drawn += m->svga.vram[i] != 0x5a;
+            wrong += m->svga.vram[i] != m->svga.vram[0x4000 + i];
+        }
+        expect_int("tiled texture differing from the same texels in rows", wrong, 0);
+        CHECK(drawn > 3000); /* a triangle of 2080 pixels, most unlike the surface's fill */
+        card_close(m);
+    }
+}
+
 static void
 ragepro_mip_tests(void)
 {
@@ -5150,6 +5245,7 @@ main(int argc, char **argv)
             ragepro_vq_triangle_tests();
         }
         if (selected & MODE_MIP) {
+            ragepro_tiled_triangle_tests();
             ragepro_mip_tests();
             ragepro_mip_chain_tests();
         }
@@ -5202,6 +5298,7 @@ main(int argc, char **argv)
     ragepro_palette_upload_tests();
     ragepro_scaler_offset_acc_tests();
     ragepro_ci8_tiling_tests();
+    ragepro_tiled_triangle_tests();
     ragepro_vq_tests();
     ragepro_vq_real_card_tests();
     ragepro_vq_triangle_tests();
