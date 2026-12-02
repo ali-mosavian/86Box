@@ -77,7 +77,7 @@ mach64_update_irqs(mach64_t *mach64)
 
     /* ATI36 bit 5 enables the vertical interrupt from the VGA side (VGA
        Register Guide 5-21). */
-    if ((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x20))
+    if (mach64->chip->ati_vga_ext && (mach64->regs[0x36] & 0x20))
         crtc_en |= 0x02;
     pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)));
 
@@ -121,7 +121,7 @@ mach64_disable_handlers(mach64_t *dev)
     mem_mapping_disable(&dev->svga.mapping);
     if (dev->pci && !dev->on_board)
         mem_mapping_disable(&dev->bios_rom.mapping);
-    if (dev->type >= MACH64_GTB)
+    if (dev->chip->bar2 != MACH64_BAR2_NONE)
         mem_mapping_disable(&dev->aux_mapping);
 
     /* Save all the mappings and the timers because they are part of linked lists. */
@@ -190,11 +190,11 @@ mach64_common_init(const device_t *info, const mach64_chip_t *chip)
     if (!info->config)
         mach64->vram_size = 4;
     else
-        mach64->vram_size = (mach64->type == MACH64_CT || mach64->type == MACH64_VT || mach64->type == MACH64_VT3) ? 2 : (device_get_config_int("memory"));
+        mach64->vram_size = device_get_config_int("memory");
     mach64->vram_mask = (mach64->vram_size << 20) - 1;
     mach64->io_base = 0; /* PCI 40h select: 0 = 2ECh */
 
-    if (mach64->type > MACH64_GX)
+    if (mach64->chip->dac == MACH64_DAC_INTERNAL)
         svga_init(info, svga, mach64, mach64->vram_size << 20,
                   mach64_recalctimings,
                   mach64_in, mach64_out,
@@ -229,7 +229,7 @@ mach64_common_init(const device_t *info, const mach64_chip_t *chip)
     svga->clock_gen         = device_add(&ics2595_device);
     svga->line_callback     = mach64_line_callback;
 
-    if (mach64->type >= MACH64_VT)
+    if (mach64->chip->palette_hicolor)
         svga->conv_16to32 = mach64_conv_16to32;
 
     mach64->dst_cntl = 3;
@@ -582,7 +582,7 @@ mach64gtb_init(const device_t *info, const mach64_chip_t *chip)
     mach64->render_threads = device_get_config_int("render_threads");
     mach64->gt3d           = mach64_3d_init(mach64);
     mach64->timing         = mach64_timing_init();
-    if (mach64->ragexl)
+    if (mach64->chip->idct)
         mach64->idct = mach64_idct_init();
 
     svga->vblank_start = mach64_vblank_start;
