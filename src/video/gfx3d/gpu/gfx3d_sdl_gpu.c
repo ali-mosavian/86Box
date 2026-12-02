@@ -80,6 +80,7 @@ typedef struct sdl_gpu_t {
     SDL_GPUGraphicsPipeline *clear_color, *clear_depth;
     SDL_GPUSampler          *sampler;
     image_t                 *no_texture;
+    image_t                 *no_destination;
     pipeline_t               pipelines[SDL_MAX_PIPELINES];
     int                      npipelines;
     stencil_t                stencil;
@@ -429,6 +430,10 @@ sdl_image(void *dev, gfx3d_image_kind_t kind, int width, int height)
             info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
             info.usage  = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
             break;
+        case GFX3D_IMAGE_DESTINATION:
+            info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            info.usage  = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            break;
         case GFX3D_IMAGE_DEPTH_STENCIL:
             if (!stencil_ready(s)) {
                 free(im);
@@ -497,6 +502,12 @@ static void
 sdl_clear(void *dev, void *image, const gfx3d_rect_t *r, const float value[4])
 {
     gfx3d_queue_clear(&((sdl_gpu_t *) dev)->queue, image, r, value);
+}
+
+static void
+sdl_copy(void *dev, void *color, void *destination, const gfx3d_rect_t *r)
+{
+    gfx3d_queue_copy(&((sdl_gpu_t *) dev)->queue, color, destination, r);
 }
 
 static void
@@ -804,12 +815,28 @@ record_clear(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
 }
 
 static void
+record_copy(pass_t *p, const gfx3d_op_t *op)
+{
+    SDL_GPUTextureLocation from;
+    SDL_GPUTextureLocation to;
+
+    memset(&from, 0, sizeof(from));
+    memset(&to, 0, sizeof(to));
+    from.texture = ((const image_t *) op->image)->texture;
+    from.x       = (Uint32) op->r.left;
+    from.y       = (Uint32) op->r.top;
+    to           = from;
+    to.texture   = ((const image_t *) op->to)->texture;
+    SDL_CopyGPUTextureToTexture(copy_pass(p), &from, &to, (Uint32) (op->r.right - op->r.left), (Uint32) (op->r.bottom - op->r.top), 1, false);
+}
+
+static void
 record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
 {
     const gfx3d_batch_t         *b     = &op->batch;
     const image_t               *color = (const image_t *) b->color;
     SDL_GPUGraphicsPipeline     *pipe  = draw_pipeline(s, &b->pipeline, depth_format((const image_t *) b->depth));
-    SDL_GPUTextureSamplerBinding textures[GFX3D_MAX_TEXTURES];
+    SDL_GPUTextureSamplerBinding textures[GFX3D_MAX_TEXTURES + 1]; /* the stages', then the destination's */
     SDL_GPUBufferBinding         vertices;
 
     if (!pipe)
@@ -827,7 +854,9 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
         textures[i].texture = b->texture[i] ? ((const image_t *) b->texture[i])->texture : s->no_texture->texture;
         textures[i].sampler = s->sampler;
     }
-    SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_MAX_TEXTURES);
+    textures[GFX3D_MAX_TEXTURES].texture = b->destination ? ((const image_t *) b->destination)->texture : s->no_destination->texture;
+    textures[GFX3D_MAX_TEXTURES].sampler = s->sampler;
+    SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_MAX_TEXTURES + 1);
     vertices.buffer = s->vertex_buffer;
     vertices.offset = 0;
     SDL_BindGPUVertexBuffers(p->render, 0, &vertices, 1);
@@ -963,6 +992,8 @@ sdl_finish(void *dev)
                 record_transfer(s, &p, op);
             else if (op->kind == GFX3D_OP_CLEAR)
                 record_clear(s, &p, op);
+            else if (op->kind == GFX3D_OP_COPY)
+                record_copy(&p, op);
             else
                 record_draw(s, &p, op);
         }
@@ -994,6 +1025,7 @@ sdl_close(void *dev)
             SDL_ReleaseGPUGraphicsPipeline(s->device, s->pipelines[i].pipeline);
         release_stencil(s);
         sdl_release(s, s->no_texture);
+        sdl_release(s, s->no_destination);
         SDL_ReleaseGPUGraphicsPipeline(s->device, s->clear_color);
         SDL_ReleaseGPUGraphicsPipeline(s->device, s->clear_depth);
         SDL_ReleaseGPUShader(s->device, s->draw_vert);
@@ -1024,7 +1056,7 @@ create_objects(sdl_gpu_t *s)
     SDL_GPUSamplerCreateInfo      sampler;
 
     s->draw_vert        = shader(s, SHADER_CODE(draw_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
-    s->draw_frag        = shader(s, SHADER_CODE(draw_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, GFX3D_MAX_TEXTURES);
+    s->draw_frag        = shader(s, SHADER_CODE(draw_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, GFX3D_MAX_TEXTURES + 1);
     s->clear_vert       = shader(s, SHADER_CODE(clear_vert), SDL_GPU_SHADERSTAGE_VERTEX, 0);
     s->clear_color_frag = shader(s, SHADER_CODE(clear_color_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);
     s->clear_depth_frag = shader(s, SHADER_CODE(clear_depth_frag), SDL_GPU_SHADERSTAGE_FRAGMENT, 0);
@@ -1049,9 +1081,11 @@ create_objects(sdl_gpu_t *s)
     sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     s->sampler             = SDL_CreateGPUSampler(s->device, &sampler);
     s->no_texture          = (image_t *) sdl_image(s, GFX3D_IMAGE_TEXELS, 1, 1);
-    if (!s->clear_color || !s->clear_depth || !s->sampler || !s->no_texture)
+    s->no_destination      = (image_t *) sdl_image(s, GFX3D_IMAGE_DESTINATION, 1, 1);
+    if (!s->clear_color || !s->clear_depth || !s->sampler || !s->no_texture || !s->no_destination)
         return 0;
     sdl_upload(s, s->no_texture, &one, zero);
+    sdl_upload(s, s->no_destination, &one, zero);
     sdl_finish(s);
     return 1;
 }
@@ -1082,6 +1116,7 @@ const gfx3d_device_t gfx3d_sdl_gpu_device = {
     .upload   = sdl_upload,
     .download = sdl_download,
     .clear    = sdl_clear,
+    .copy     = sdl_copy,
     .draw     = sdl_draw,
     .finish   = sdl_finish
 };

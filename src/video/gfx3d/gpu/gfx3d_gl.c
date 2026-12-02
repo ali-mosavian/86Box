@@ -47,6 +47,7 @@
     X(void, ClearBufferfv, (GLenum buffer, GLint drawbuffer, const GLfloat *value)) \
     X(void, ColorMaski, (GLuint index, GLboolean r, GLboolean g, GLboolean b, GLboolean a)) \
     X(void, CompileShader, (GLuint shader)) \
+    X(void, CopyTexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height)) \
     X(GLuint, CreateProgram, (void)) \
     X(GLuint, CreateShader, (GLenum type)) \
     X(void, DeleteBuffers, (GLsizei n, const GLuint *buffers)) \
@@ -115,6 +116,7 @@ typedef struct gl_t {
     gl_api_t      gl;
     GLuint        program, framebuffer, read_framebuffer, vertex_array, vertex_buffer, uniform_buffer;
     image_t       no_texture;
+    image_t       no_destination;
     int           stencil_attached[2]; /* the draw and the read framebuffer have a stencil */
     int           stencil_test;        /* is enabled */
 
@@ -173,6 +175,7 @@ pixel_format(const image_t *im, GLenum *format, GLenum *type)
 {
     switch (im->kind) {
         case GFX3D_IMAGE_COLOR:
+        case GFX3D_IMAGE_DESTINATION:
             *format = GL_RGBA;
             *type   = GL_UNSIGNED_BYTE;
             break;
@@ -195,7 +198,7 @@ pixel_format(const image_t *im, GLenum *format, GLenum *type)
 static GLuint
 texture_of(gl_t *g, image_t *im)
 {
-    static const GLint internal[] = { [GFX3D_IMAGE_COLOR] = GL_RGBA8, [GFX3D_IMAGE_DEPTH] = GL_DEPTH_COMPONENT32F, [GFX3D_IMAGE_DEPTH_STENCIL] = GL_DEPTH32F_STENCIL8, [GFX3D_IMAGE_TEXELS] = GL_RGBA16UI };
+    static const GLint internal[] = { [GFX3D_IMAGE_COLOR] = GL_RGBA8, [GFX3D_IMAGE_DEPTH] = GL_DEPTH_COMPONENT32F, [GFX3D_IMAGE_DEPTH_STENCIL] = GL_DEPTH32F_STENCIL8, [GFX3D_IMAGE_TEXELS] = GL_RGBA16UI, [GFX3D_IMAGE_DESTINATION] = GL_RGBA8 };
     GLenum             format;
     GLenum             type;
 
@@ -236,6 +239,12 @@ static void
 gl_clear(void *dev, void *image, const gfx3d_rect_t *r, const float value[4])
 {
     gfx3d_queue_clear(&((gl_t *) dev)->queue, image, r, value);
+}
+
+static void
+gl_copy(void *dev, void *color, void *destination, const gfx3d_rect_t *r)
+{
+    gfx3d_queue_copy(&((gl_t *) dev)->queue, color, destination, r);
 }
 
 static void
@@ -319,6 +328,18 @@ run_clear(gl_t *g, const gfx3d_op_t *op)
         g->gl.ColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         g->gl.ClearBufferfv(GL_COLOR, 0, op->value);
     }
+}
+
+/* A colour image's pixels into a destination image's, read through the read framebuffer. */
+static void
+run_copy(gl_t *g, const gfx3d_op_t *op)
+{
+    const gfx3d_rect_t *r = &op->r;
+
+    g->gl.BindFramebuffer(GL_READ_FRAMEBUFFER, g->read_framebuffer);
+    attach(g, GL_READ_FRAMEBUFFER, (image_t *) op->image, NULL, NULL);
+    g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, (image_t *) op->to));
+    g->gl.CopyTexSubImage2D(GL_TEXTURE_2D, 0, r->left, r->top, r->left, r->top, r->right - r->left, r->bottom - r->top);
 }
 
 static GLenum
@@ -430,6 +451,9 @@ run_draw(gl_t *g, const gfx3d_op_t *op)
         g->gl.ActiveTexture(GL_TEXTURE0 + i);
         g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->texture[i] ? (image_t *) b->texture[i] : &g->no_texture));
     }
+    g->gl.ActiveTexture(GL_TEXTURE0 + GFX3D_MAX_TEXTURES);
+    g->gl.BindTexture(GL_TEXTURE_2D, texture_of(g, b->destination ? (image_t *) b->destination : &g->no_destination));
+    g->gl.ActiveTexture(GL_TEXTURE0);
     g->gl.BufferData(GL_UNIFORM_BUFFER, (GLsizeiptr) b->uniform_bytes, b->uniforms, GL_STREAM_DRAW);
     g->gl.DrawArrays(GL_TRIANGLES, (GLint) op->at, (GLsizei) b->vertex_count);
 }
@@ -457,6 +481,8 @@ gl_finish(void *dev)
                 run_transfer(g, op);
             else if (op->kind == GFX3D_OP_CLEAR)
                 run_clear(g, op);
+            else if (op->kind == GFX3D_OP_COPY)
+                run_copy(g, op);
             else
                 run_draw(g, op);
         }
@@ -508,6 +534,7 @@ create_program(gl_t *g)
     g->gl.UseProgram(g->program);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage0"), 0);
     g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_stage1"), 1);
+    g->gl.Uniform1i(g->gl.GetUniformLocation(g->program, "u_destination"), GFX3D_MAX_TEXTURES);
     return 1;
 }
 
@@ -538,10 +565,14 @@ create_objects(gl_t *g)
         g->gl.BlendEquationi((GLuint) b, GL_FUNC_ADD);
     g->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
     g->gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
-    g->no_texture.kind   = GFX3D_IMAGE_TEXELS;
-    g->no_texture.width  = 1;
-    g->no_texture.height = 1;
+    g->no_texture.kind       = GFX3D_IMAGE_TEXELS;
+    g->no_texture.width      = 1;
+    g->no_texture.height     = 1;
+    g->no_destination.kind   = GFX3D_IMAGE_DESTINATION;
+    g->no_destination.width  = 1;
+    g->no_destination.height = 1;
     texture_of(g, &g->no_texture);
+    texture_of(g, &g->no_destination);
     return 1;
 }
 
@@ -568,6 +599,8 @@ gl_close(void *dev)
             g->gl.DeleteTextures((GLsizei) g->nreleased, g->released);
         if (g->no_texture.texture)
             g->gl.DeleteTextures(1, &g->no_texture.texture);
+        if (g->no_destination.texture)
+            g->gl.DeleteTextures(1, &g->no_destination.texture);
         if (g->program)
             g->gl.DeleteProgram(g->program);
         if (g->framebuffer)
@@ -632,6 +665,7 @@ const gfx3d_device_t gfx3d_gl_device = {
     .upload   = gl_upload,
     .download = gl_download,
     .clear    = gl_clear,
+    .copy     = gl_copy,
     .draw     = gl_draw,
     .finish   = gl_finish
 };

@@ -114,6 +114,17 @@ gfx3d_queue_clear(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const fl
 }
 
 int
+gfx3d_queue_copy(gfx3d_queue_t *q, void *color, void *destination, const gfx3d_rect_t *r)
+{
+    gfx3d_op_t *op = add(q, GFX3D_OP_COPY, color, r);
+
+    if (!op)
+        return 0;
+    op->to = destination;
+    return 1;
+}
+
+int
 gfx3d_queue_draw(gfx3d_queue_t *q, const gfx3d_batch_t *batch)
 {
     const size_t floats = (size_t) batch->vertex_count * GFX3D_VERTEX_FLOATS;
@@ -141,7 +152,8 @@ gfx3d_queue_uses(const gfx3d_queue_t *q, const void *image)
         const gfx3d_op_t    *op = &q->ops[i];
         const gfx3d_batch_t *b  = &op->batch;
 
-        if ((op->image == image) || ((op->kind == GFX3D_OP_DRAW) && ((b->color == image) || (b->written == image) || (b->depth == image))))
+        if ((op->image == image) || (op->to == image)
+            || ((op->kind == GFX3D_OP_DRAW) && ((b->color == image) || (b->written == image) || (b->depth == image) || (b->destination == image))))
             return 1;
         for (int k = 0; (op->kind == GFX3D_OP_DRAW) && (k < GFX3D_MAX_TEXTURES); k++)
             if (b->texture[k] == image)

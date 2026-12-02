@@ -871,6 +871,71 @@ test_wide_clip(gfx3d_renderer_t *gpu)
     }
 }
 
+/* Draws blended in the shader under a clip of the whole canvas, as NV3 clips, after a draw over the whole target: each
+   copy of the target covers what the shader-blended draws reach, a corner of 16 by 16 pixels, never the clip or the
+   target, and the draws blend as software does. */
+static void
+test_wide_clip_shader_blend(gfx3d_renderer_t *gpu)
+{
+    static const float corner[4][2] = {
+        { 0,     0      },
+        { WIDTH, 0      },
+        { 0,     HEIGHT },
+        { WIDTH, HEIGHT }
+    };
+    gfx3d_state_t     st;
+    gfx3d_state_t     blend;
+    gfx3d_vertex_t    q[4];
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.clip_right    = 2048;
+    st.clip_bottom   = 8192;
+    st.gouraud       = 0; /* flat, as a colour a step off by interpolation could wrap */
+    blend            = st;
+    blend.blend      = 1;
+    blend.blend_src  = GFX3D_BLEND_ONE;
+    blend.blend_dst  = GFX3D_BLEND_ONE;
+    blend.blend_op   = GFX3D_BLEND_OP_SUBTRACT;
+    blend.blend_wrap = 1;
+    for (int k = 0; k < 4; k++) {
+        q[k]   = random_vertex();
+        q[k].x = corner[k][0];
+        q[k].y = corner[k][1];
+    }
+    gfx3d_draw(gpu, &st, &q[0], &q[1], &q[2], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &q[0], &q[1], &q[2], 0.5f);
+    gfx3d_draw(gpu, &st, &q[1], &q[3], &q[2], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &q[1], &q[3], &q[2], 0.5f);
+    before = gfx3d_transfers(gpu);
+    for (int i = 0; i < 20; i++) {
+        gfx3d_vertex_t t[3];
+
+        for (int k = 0; k < 3; k++) {
+            t[k]   = random_vertex();
+            t[k].x = inside(t[k].x, 16);
+            t[k].y = inside(t[k].y, 16);
+        }
+        gfx3d_draw(gpu, &blend, &t[0], &t[1], &t[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &blend, &t[0], &t[1], &t[2], 0.5f);
+    }
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    if ((after.copies == before.copies) || ((after.copied - before.copied) > (after.copies - before.copies) * 16 * 16)) {
+        fprintf(stderr, "wide clip shader blend: %d copies of %d pixels\n", (int) (after.copies - before.copies),
+                (int) (after.copied - before.copied));
+        failures++;
+    }
+    diff = differences(&st, 0);
+    if (diff) {
+        fprintf(stderr, "wide clip shader blend: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* Points of a size drawn on the backend as software draws them, their two triangles each, among triangles of the
    same state, depth-tested. */
 static void
@@ -1824,17 +1889,20 @@ main(int argc, char **argv)
             check(gpu, names[op], &st, NULL, 2);
         }
 
-        /* a subtraction that wraps modulo 256, which the device's fixed-function blend cannot do, drawn in memory;
-           a destination widened with zero bits, which a copy of its own holds so, drawn by the device, within two
-           steps as every blend it draws */
+        /* a subtraction that wraps modulo 256, which the device's fixed-function blend cannot do, blended in the
+           shader as software blends it, flat, as a colour a step off by interpolation could wrap; a destination
+           widened with zero bits, which a copy of its own holds so, drawn by the device, within two steps as every
+           blend fixed function draws */
         reset_memory();
         target(&st, format);
+        st.gouraud    = 0;
         st.blend      = 1;
         st.blend_src  = GFX3D_BLEND_ONE;
         st.blend_dst  = GFX3D_BLEND_ONE;
         st.blend_op   = GFX3D_BLEND_OP_SUBTRACT;
         st.blend_wrap = 1;
-        check(gpu, "blend wrap", &st, NULL, 1);
+        check_on_device(gpu, "blend wrap", &st, NULL, 0);
+        st.gouraud          = 1;
         st.blend_wrap       = 0;
         st.blend_op         = GFX3D_BLEND_OP_ADD;
         st.dest_zero_extend = 1;
@@ -1957,24 +2025,20 @@ main(int argc, char **argv)
         }
     }
 
-    /* a blend reading the destination with the dither taken back, which the backend draws in memory, where the device
-       would differ by less than a step */
-    {
-        const gfx3d_transfers_t before = gfx3d_transfers(gpu);
-
+    /* a blend reading the destination with the dither taken back, which fixed function cannot do, blended in the
+       shader as software blends it, by either matrix */
+    for (int two = 0; two < 2; two++) {
         reset_memory();
         target(&st, GFX3D_FMT_RGB565);
         st.dither          = GFX3D_DITHER_TRUNCATED;
+        st.dither_matrix   = two ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
         st.blend           = 1;
         st.blend_src       = GFX3D_BLEND_SRC_ALPHA;
         st.blend_dst       = GFX3D_BLEND_INV_SRC_ALPHA;
         st.dither_subtract = 1;
-        check(gpu, "dither subtract", &st, NULL, 0);
-        if (gfx3d_transfers(gpu).draws != before.draws) {
-            fprintf(stderr, "dither subtract: drawn by the device\n");
-            failures++;
-        }
+        check_on_device(gpu, two ? "dither subtract 2x2" : "dither subtract", &st, NULL, 0);
     }
+    test_wide_clip_shader_blend(gpu);
 
     test_texels_without_identity(gpu);
     test_coverage(gpu);

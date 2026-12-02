@@ -68,6 +68,12 @@ GFX3D_UNIFORMS uniform Draw {
     int   depth_from_constant; /* the depth written is depth_constant, as stored, for the depth test alone */
     uint  depth_constant;
     int   alpha_in_depth; /* the depth written is the alpha dest_alpha leaves, as stored */
-    int   dest_alpha;     /* SH_DEST_ALPHA_*, of one that reads no destination */
+    int   dest_alpha;     /* SH_DEST_ALPHA_*: of one that reads no destination for the alpha planes */
+    int   shader_blend;   /* blend in the shader against u_destination, as the interpreter does */
+    int   blend_src;      /* SH_BLEND_* */
+    int   blend_dst;
+    int   blend_op; /* SH_BLEND_OP_* */
+    int   blend_wrap;
+    int   dither_subtract; /* 0, or SH_DITHER_ON with SH_DITHER_2X2 for the matrix the dither comes back by */
 }
 u;

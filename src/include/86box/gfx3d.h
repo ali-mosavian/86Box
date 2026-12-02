@@ -1024,6 +1024,8 @@ typedef struct gfx3d_transfers_t {
     uint64_t state;
     uint64_t draws;
     uint64_t texture_uploads;
+    uint64_t copies; /* of a target for a shader blend to read */
+    uint64_t copied; /* their pixels */
 } gfx3d_transfers_t;
 
 typedef enum gfx3d_backend_t {

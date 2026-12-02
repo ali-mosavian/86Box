@@ -25,12 +25,14 @@ typedef enum gfx3d_op_kind_t {
     GFX3D_OP_UPLOAD,
     GFX3D_OP_DOWNLOAD,
     GFX3D_OP_CLEAR,
+    GFX3D_OP_COPY,
     GFX3D_OP_DRAW
 } gfx3d_op_kind_t;
 
 typedef struct gfx3d_op_t {
     gfx3d_op_kind_t kind;
-    void           *image; /* the upload's, download's or clear's */
+    void           *image; /* the upload's, download's or clear's; the colour image a copy reads */
+    void           *to;    /* the destination image a copy writes */
     gfx3d_rect_t    r;
     size_t          at;     /* upload: bytes into the queue's pixels; download: into the read-back; draw: first vertex */
     size_t          bytes;  /* upload, download */
@@ -54,6 +56,7 @@ typedef struct gfx3d_queue_t {
 extern int gfx3d_queue_upload(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const void *pixels, size_t bytes);
 extern int gfx3d_queue_download(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, void *pixels, size_t bytes);
 extern int gfx3d_queue_clear(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const float value[4]);
+extern int gfx3d_queue_copy(gfx3d_queue_t *q, void *color, void *destination, const gfx3d_rect_t *r);
 extern int gfx3d_queue_draw(gfx3d_queue_t *q, const gfx3d_batch_t *batch);
 
 /* Whether a queued operation names the image. */
