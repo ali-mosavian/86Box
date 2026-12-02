@@ -235,8 +235,9 @@ typedef struct gfx3d_operand_t {
 
 /* How a combine unit scales a value x by a factor f of 0 to 255. */
 typedef enum gfx3d_product_t {
-    GFX3D_PRODUCT_ROUND, /* x * f / 255, rounded down from half */
-    GFX3D_PRODUCT_SHIFT  /* x * (f + 1) >> 8 */
+    GFX3D_PRODUCT_ROUND,   /* x * f / 255, rounded down from half */
+    GFX3D_PRODUCT_SHIFT,   /* x * (f + 1) >> 8 */
+    GFX3D_PRODUCT_TRUNCATE /* x * f / 255, rounded down, as the 3dfx Voodoo's blend */
 } gfx3d_product_t;
 
 /* At which levels of detail a texture stage's c operands take their complements, as for trilinear filtering across two
@@ -671,7 +672,8 @@ typedef struct gfx3d_state_t {
     gfx3d_blend_t      blend_src;
     gfx3d_blend_t      blend_dst;
     gfx3d_blend_op_t   blend_op;
-    int                blend_wrap; /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
+    gfx3d_product_t    blend_product; /* how a blend weighs the source and the destination by their factors */
+    int                blend_wrap;    /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
     /* the depth buffer holds the destination alpha in its words' low byte, as the 3dfx Voodoo's alpha planes: a blend

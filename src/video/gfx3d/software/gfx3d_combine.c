@@ -36,12 +36,6 @@ channel(uint32_t argb, unsigned int shift)
     return (argb >> shift) & 0xff;
 }
 
-static inline int32_t
-floor_div(int32_t a, int32_t b)
-{
-    return (a >= 0) ? (a / b) : -((b - 1 - a) / b);
-}
-
 /* A stage's detail factor at its level and fraction of detail. */
 static unsigned int
 detail_factor(const gfx3d_detail_t *d, unsigned int level, unsigned int fraction)
@@ -102,20 +96,11 @@ operand(const gfx3d_operand_t *o, const values_t *v, unsigned int shift, int com
     return (int32_t) (((o->complement != 0) != (complement != 0)) ? (x ^ 0xff) : x);
 }
 
-/* x weighed by f, 0 to 255, as the product says. */
-static int32_t
-weigh(gfx3d_product_t product, int32_t x, int32_t f)
-{
-    if (product == GFX3D_PRODUCT_SHIFT)
-        return floor_div(x * (f + 1), 256);
-    return floor_div(x * f + 127, 255);
-}
-
 /* One channel of a combine, shift 24 for the alpha; flip complements c once more. */
 static uint32_t
 combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift, int flip)
 {
-    int32_t x = weigh(product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
+    int32_t x = gfx3d_weigh(product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
 
     x += operand(&c->d, v, shift, 0) - (c->signed_add ? 128 : 0);
     x *= 1 << c->scale;

@@ -463,6 +463,20 @@ operand(int bits, bool complement, values_t v)
     return ivec4(x);
 }
 
+/* x weighed by f, 0 to 255, as the product SH_PRODUCT_* says */
+ivec4
+weigh(int product, ivec4 x, ivec4 f)
+{
+    switch (product) {
+        case SH_PRODUCT_SHIFT:
+            return floor_div(x * (f + 1), 256);
+        case SH_PRODUCT_TRUNCATE:
+            return floor_div(x * f, 255);
+        default:
+            return floor_div(x * f + 127, 255);
+    }
+}
+
 /* A combine on every channel; flip complements its c once more. */
 ivec4
 combine(int bits, bool flip, values_t v)
@@ -470,10 +484,7 @@ combine(int bits, bool flip, values_t v)
     ivec4 x = operand(bits, false, v) - operand(bits >> SH_OPERAND_BITS, false, v);
     ivec4 f = operand(bits >> (2 * SH_OPERAND_BITS), flip, v);
 
-    if (u.product == SH_PRODUCT_SHIFT)
-        x = floor_div(x * (f + 1), 256);
-    else
-        x = floor_div(x * f + 127, 255);
+    x = weigh(u.product, x, f);
     x += operand(bits >> (3 * SH_OPERAND_BITS), false, v);
     if (((bits >> SH_UNIT_SIGNED_ADD) & 1) != 0)
         x -= 128;
@@ -752,12 +763,6 @@ blend_factor(int f, uvec4 s, uvec4 d, int i)
     }
 }
 
-uint
-mul8(uint a, uint b)
-{
-    return (a * b + 127u) / 255u;
-}
-
 /* the alpha the destination takes, as dest_alpha says, of the alpha going into the blend and the destination's */
 uint
 dest_alpha_of(int mode, uint src, uint dst)
@@ -790,17 +795,24 @@ blended(uvec4 s)
 
     if (u.dither_subtract != 0)
         d = subtract_dither(d);
+    ivec4 sf;
+    ivec4 df;
+
     for (int i = 0; i < 4; i++) {
-        int sf = int(mul8(s[i], blend_factor(u.blend_src, s, d, i)));
-        int df = int(mul8(d[i], blend_factor(u.blend_dst, s, d, i)));
+        sf[i] = int(blend_factor(u.blend_src, s, d, i));
+        df[i] = int(blend_factor(u.blend_dst, s, d, i));
+    }
+    sf = weigh(u.blend_product, ivec4(s), sf);
+    df = weigh(u.blend_product, ivec4(d), df);
+    for (int i = 0; i < 4; i++) {
         int c;
 
         switch (u.blend_op) {
             case SH_BLEND_OP_SUBTRACT:
-                c = sf - df;
+                c = sf[i] - df[i];
                 break;
             case SH_BLEND_OP_REVERSE_SUBTRACT:
-                c = df - sf;
+                c = df[i] - sf[i];
                 break;
             case SH_BLEND_OP_MIN:
                 c = int(min(s[i], d[i]));
@@ -809,7 +821,7 @@ blended(uvec4 s)
                 c = int(max(s[i], d[i]));
                 break;
             default:
-                c = sf + df;
+                c = sf[i] + df[i];
                 break;
         }
         o[i] = uint((u.blend_wrap != 0) ? (c & 255) : clamp(c, 0, 255));

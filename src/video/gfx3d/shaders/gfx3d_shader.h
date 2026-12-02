@@ -61,6 +61,7 @@
 
 #define SH_PRODUCT_ROUND        0
 #define SH_PRODUCT_SHIFT        1
+#define SH_PRODUCT_TRUNCATE     2
 
 #define SH_PARITY_ANY           0
 #define SH_PARITY_ODD           1

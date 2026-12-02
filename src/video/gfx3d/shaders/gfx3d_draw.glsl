@@ -72,7 +72,8 @@ GFX3D_UNIFORMS uniform Draw {
     int   shader_blend;   /* blend in the shader against u_destination, as the interpreter does */
     int   blend_src;      /* SH_BLEND_* */
     int   blend_dst;
-    int   blend_op; /* SH_BLEND_OP_* */
+    int   blend_op;      /* SH_BLEND_OP_* */
+    int   blend_product; /* SH_PRODUCT_* */
     int   blend_wrap;
     int   dither_subtract; /* 0, or SH_DITHER_ON with SH_DITHER_2X2 for the matrix the dither comes back by */
 }

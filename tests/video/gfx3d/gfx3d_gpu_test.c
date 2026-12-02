@@ -1902,6 +1902,28 @@ main(int argc, char **argv)
         st.blend_op   = GFX3D_BLEND_OP_SUBTRACT;
         st.blend_wrap = 1;
         check_on_device(gpu, "blend wrap", &st, NULL, 0);
+
+        /* each term weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, in the shader */
+        st.blend_wrap    = 0;
+        st.blend_op      = GFX3D_BLEND_OP_ADD;
+        st.blend_src     = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
+        st.blend_product = GFX3D_PRODUCT_TRUNCATE;
+        check_on_device(gpu, "blend truncated", &st, NULL, 0);
+        st.blend_product = GFX3D_PRODUCT_ROUND;
+
+        /* a combine weighing by truncated products: the iterated colour by colour 0's alpha */
+        st.blend                      = 0;
+        st.combine                    = 1;
+        st.combiner.product           = GFX3D_PRODUCT_TRUNCATE;
+        st.combiner.color0            = 0x7f204060;
+        st.combiner.color.rgb         = combine_of(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_COLOR0, GFX3D_SOURCE_ZERO);
+        st.combiner.color.rgb.c.alpha = 1;
+        st.combiner.color.alpha       = st.combiner.color.rgb;
+        check_on_device(gpu, "combine truncated", &st, NULL, 0);
+        memset(&st.combiner, 0, sizeof(st.combiner));
+        st.combine          = 0;
+        st.blend            = 1;
         st.gouraud          = 1;
         st.blend_wrap       = 0;
         st.blend_op         = GFX3D_BLEND_OP_ADD;
