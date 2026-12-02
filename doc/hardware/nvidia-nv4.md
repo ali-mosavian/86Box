@@ -76,7 +76,8 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
 NV4's PFIFO is the shared one ([PFIFO chapter](nvidia-nv15-pfifo.md)),
 DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
 PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
-below).
+below). A linear pushbuffer object's PTE needs no present bit: nouveau's
+NV04 channels leave it clear.
 
 ## 2D
 

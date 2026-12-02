@@ -140,7 +140,8 @@ nv4_fifo_pump(nv_t *d)
         const uint32_t entry = instance + 8 + ((flags & 0x2000) ? 0 : (offset >> 12) * 4);
         const uint32_t pte = entry < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, entry) : 0;
         fifo->dma_tlb_pte = pte;
-        if (!(pte & 1)) {
+        // A linear object's one PTE needs no present bit: nouveau's and xf86-video-nv's leave it clear.
+        if (!(flags & 0x2000) && !(pte & 1)) {
             nv4_fifo_fault(fifo, 6, NV4_PFIFO_DMA_PTE);
             return;
         }

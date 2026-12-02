@@ -1164,12 +1164,14 @@ The worked control example above runs as a scratch probe; the
 - The pusher never raises INVALID_MTHD: data for methods `0004h`–`00FCh` other
   than `0050h` goes to PGRAPH. On INVALID_CMD and MEM_FAULT, GET stays on the
   faulting word.
-- A pushbuffer PTE with bit 0 clear raises DMA_PTE, for linear and paged
-  objects alike; other fetch faults raise DMA_PUSHER. Both set error 6 and
-  SUSPENDED. An object with P clear or target 1 faults. PGRAPH DMA also
-  requires PTE bit 0. NVIDIA's drivers always set PTE bit 0 and P, so they
-  never meet these faults; the linear objects of nouveau and nvidiafb, with
-  PTE bit 0 clear, would fault here.
+- A paged pushbuffer object's PTE with bit 0 clear raises DMA_PTE; a linear
+  object's one PTE needs no present bit. Other fetch faults raise
+  DMA_PUSHER. Both set error 6 and SUSPENDED. An object with P clear or
+  target 1 faults. PGRAPH DMA requires PTE bit 0. NVIDIA's drivers always
+  set PTE bit 0 and P; nouveau and xf86-video-nv leave bit 0 clear in their
+  linear pushbuffer objects, and their channels run on the hardware
+  (nouveau stopped at `PFIFO_INTR 00010000h` on the TNT while linear PTEs
+  needed it).
 - DMA_CTL VALID is set when the pusher loads the DMA object, which it does even
   with GET equal to PUT while VALID is clear. A DMA_INSTANCE write that
   changes the value and a channel switch clear it. While PFIFO is enabled, a

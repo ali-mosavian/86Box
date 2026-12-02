@@ -107,6 +107,47 @@ test_pfifo_pio_channel_dma_ctl_valid(void)
     nv3_rig_destroy(r);
 }
 
+/* nouveau (Linux 2.6.32 and 3.2) and xf86-video-nv write a linear pushbuffer object's PTE with bit 1 (writable) and bit
+   0 (present) clear, and their DMA channels run on the hardware: the pusher reads a linear object without looking at
+   the present bit. Here a channel 0 in DMA mode, its pushbuffer in system memory at 1000h (PCI), binds a ROP object
+   and sets its ROP. */
+static void
+test_pfifo_linear_pushbuffer_pte(void)
+{
+    nv3_rig_t *r      = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    uint8_t   *system = nv3_rig_system(r);
+    const uint32_t words[] = { 0x00040000, 0x1004, 0x00040300, 0xab };
+
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    const unsigned slot = (0x1004 & 0x7ff) ^ (0x1004 >> 11); /* RAMHT's hash: 11-bit chunks of the handle, channel 0 */
+    wr(r, 0x700000 + 0x10000 + slot * 8, 0x1004);
+    wr(r, 0x700000 + 0x10000 + slot * 8 + 4, 0x80000000u | (1u << 16) | (0x14800 >> 4));
+    wr(r, 0x700000 + 0x14800, 0x43);
+    wr(r, 0x700000 + 0x14900, 0x0002303d); /* PCI, page table present, linear */
+    wr(r, 0x700000 + 0x14904, 0xfff);
+    wr(r, 0x700000 + 0x14908, 0x00001002); /* writable, present clear, as nouveau writes it */
+    wr(r, 0x700000 + 0x1490c, 0x00001002);
+    for (unsigned i = 0; i < 16; i++)
+        system[0x1000 + i] = (uint8_t) (words[i / 4] >> (8 * (i % 4)));
+    wr(r, 0x400170, 0x10010000);
+    wr(r, 0x400720, 1);
+    wr(r, 0x2504, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x100);
+    wr(r, 0x322c, 0x1490);
+    wr(r, 0x3220, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, 0x800040, 16);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    CHECK(!(rd(r, 0x2100) & 0x00010000), "PFIFO_INTR %08x: DMA_PTE", rd(r, 0x2100));
+    CHECK(rd(r, 0x3244) == 16, "DMA_GET %x", rd(r, 0x3244));
+    CHECK(rd(r, 0x400604) == 0xab, "ROP %02x", rd(r, 0x400604));
+    nv3_rig_destroy(r);
+}
+
 /* 2D, set up as the TNT probes (nv4_bios_smoke.asm) set it up, through PIO on channel 0: RAMHT at PRAMIN 10000h
    (03020100h: 2K entries), a DMA object over the first 64 KB of video memory, a class 42 surface pair and the
    drawing object, their instances at PRAMIN 14xxxh. */
@@ -512,6 +553,7 @@ static const test_t card_tests[] = {
 
 static const test_t pfifo_tests[] = {
     { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
+    { "linear pushbuffer PTE",     test_pfifo_linear_pushbuffer_pte     },
     { NULL,                        NULL                                 }
 };
 
