@@ -40,7 +40,7 @@ void
 nv_pmc_update_irq(nv_t *d)
 {
     const int asserted = nv4_pmc_asserted(d);
-    if (d->trace_bus && d->trace_irq_level != asserted) {
+    if ((d->trace || d->trace_bus) && d->trace_irq_level != asserted) {
         always_log("NV IRQ INTA level=%d pending=%08x\n", asserted, nv4_pmc_intr(d));
         d->trace_irq_level = asserted;
     }
