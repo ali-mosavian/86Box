@@ -134,6 +134,132 @@ mach64_sync_ap_loc(mach64_t *mach64)
         mach64->config_cntl = (mach64->config_cntl & ~3) | 2;
 }
 
+static uint32_t
+mach64_decode_addr(mach64_t *mach64, uint32_t addr, int write)
+{
+    const svga_t * svga            = &mach64->svga;
+    const int      memory_map_mode = (svga->gdcreg[6] >> 2) & 3;
+    uint32_t       page;
+
+    addr &= 0x1ffff;
+
+    switch (memory_map_mode) {
+        case 0:
+            break;
+        case 1:
+            if (addr >= 0x10000)
+                return 0xffffffff;
+            break;
+        case 2:
+            addr -= 0x10000;
+            if (addr >= 0x8000)
+                return 0xffffffff;
+            break;
+        default:
+        case 3:
+            addr -= 0x18000;
+            if (addr >= 0x8000)
+                return 0xffffffff;
+            break;
+    }
+
+    /* MEM_VGA_WP_SEL and MEM_VGA_RP_SEL point into video memory in 32K pages
+       (RRG 3-70, VT/RAGE RRG 4-12), while the offset in the window is a CPU
+       address that the SVGA core spreads over the four planes in the planar
+       and odd/even modes. There a page is a quarter of the CPU address: the
+       VT BIOS's VESA window call pages 64K of those modes as bank * 8 and
+       bank * 8 + 4 (113-34004-104, C000:467C). With the CPU reaching memory
+       linearly (fb_only: the accelerator CRTC or VGA_ATI_LINEAR) it pages
+       them as bank * 2 and bank * 2 + 1, the choice it makes on
+       VGA_ATI_LINEAR (C000:463B). */
+    page = write ? mach64->bank_w[(addr >> 15) & 1] : mach64->bank_r[(addr >> 15) & 1];
+    if (!svga->chain4 && !svga->fb_only)
+        page >>= 2;
+
+    return (addr & 0x7fff) + page;
+}
+
+static void
+mach64_write(uint32_t addr, uint8_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    addr = mach64_decode_addr(mach64, addr, 1);
+    /* Bytes take the fast path as words and dwords do (see
+       mach64_vga_write()). */
+    if (addr != 0xffffffff)
+        svga_writeb_linear(addr, val, svga);
+}
+
+static void
+mach64_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    addr = mach64_decode_addr(mach64, addr, 1);
+    if (addr != 0xffffffff)
+        svga_writew_linear(addr, val, svga);
+}
+
+static void
+mach64_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    addr = mach64_decode_addr(mach64, addr, 1);
+    if (addr != 0xffffffff)
+        svga_writel_linear(addr, val, svga);
+}
+
+static uint8_t
+mach64_read(uint32_t addr, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    uint8_t   ret    = 0xff;
+    addr = mach64_decode_addr(mach64, addr, 0);
+    if (addr != 0xffffffff)
+        ret  = svga_read_linear(addr, svga);
+    return ret;
+}
+
+/* For the memory viewer: the byte mach64_read() returns, without its side
+   effects. */
+static uint8_t *
+mach64_debug_ptr(uint32_t addr, int write, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+
+    addr = mach64_decode_addr(mach64, addr, 0);
+    if (addr == 0xffffffff)
+        return NULL;
+    return svga_debug_ptr_common(addr, 1, write, &mach64->svga);
+}
+
+static uint16_t
+mach64_readw(uint32_t addr, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    uint16_t  ret    = 0xffff;
+    addr = mach64_decode_addr(mach64, addr, 0);
+    if (addr != 0xffffffff)
+        ret  = svga_readw_linear(addr, svga);
+    return ret;
+}
+
+static uint32_t
+mach64_readl(uint32_t addr, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) priv;
+    svga_t   *svga   = &mach64->svga;
+    uint32_t  ret    = 0xffffffff;
+    addr = mach64_decode_addr(mach64, addr, 0);
+    if (addr != 0xffffffff)
+        ret  = svga_readl_linear(addr, svga);
+    return ret;
+}
+
 void
 mach64_updatemapping(mach64_t *mach64)
 {
@@ -259,51 +385,6 @@ mach64_updatemapping(mach64_t *mach64)
     }
 }
 
-static uint32_t
-mach64_decode_addr(mach64_t *mach64, uint32_t addr, int write)
-{
-    const svga_t * svga            = &mach64->svga;
-    const int      memory_map_mode = (svga->gdcreg[6] >> 2) & 3;
-    uint32_t       page;
-
-    addr &= 0x1ffff;
-
-    switch (memory_map_mode) {
-        case 0:
-            break;
-        case 1:
-            if (addr >= 0x10000)
-                return 0xffffffff;
-            break;
-        case 2:
-            addr -= 0x10000;
-            if (addr >= 0x8000)
-                return 0xffffffff;
-            break;
-        default:
-        case 3:
-            addr -= 0x18000;
-            if (addr >= 0x8000)
-                return 0xffffffff;
-            break;
-    }
-
-    /* MEM_VGA_WP_SEL and MEM_VGA_RP_SEL point into video memory in 32K pages
-       (RRG 3-70, VT/RAGE RRG 4-12), while the offset in the window is a CPU
-       address that the SVGA core spreads over the four planes in the planar
-       and odd/even modes. There a page is a quarter of the CPU address: the
-       VT BIOS's VESA window call pages 64K of those modes as bank * 8 and
-       bank * 8 + 4 (113-34004-104, C000:467C). With the CPU reaching memory
-       linearly (fb_only: the accelerator CRTC or VGA_ATI_LINEAR) it pages
-       them as bank * 2 and bank * 2 + 1, the choice it makes on
-       VGA_ATI_LINEAR (C000:463B). */
-    page = write ? mach64->bank_w[(addr >> 15) & 1] : mach64->bank_r[(addr >> 15) & 1];
-    if (!svga->chain4 && !svga->fb_only)
-        page >>= 2;
-
-    return (addr & 0x7fff) + page;
-}
-
 /* MEM_BNDRY_EN (MEM_CNTL bit 18): the VGA apertures, the standard one and
    the two small ones, reach only the memory below MEM_BNDRY; the linear
    aperture is not affected (Programmer's Guide 2-18, 2-65). An address
@@ -317,87 +398,6 @@ mach64_vga_translate(uint32_t addr, void *priv)
     if (mach64_mem_bndry_en(mach64) && (addr >= mach64_mem_bndry(mach64)))
         return 0xffffffff;
     return addr;
-}
-
-void
-mach64_write(uint32_t addr, uint8_t val, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
-    /* Bytes take the fast path as words and dwords do (see
-       mach64_vga_write()). */
-    if (addr != 0xffffffff)
-        svga_writeb_linear(addr, val, svga);
-}
-
-void
-mach64_writew(uint32_t addr, uint16_t val, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
-        svga_writew_linear(addr, val, svga);
-}
-
-void
-mach64_writel(uint32_t addr, uint32_t val, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
-        svga_writel_linear(addr, val, svga);
-}
-
-uint8_t
-mach64_read(uint32_t addr, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    uint8_t   ret    = 0xff;
-    addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_read_linear(addr, svga);
-    return ret;
-}
-
-/* For the memory viewer: the byte mach64_read() returns, without its side
-   effects. */
-uint8_t *
-mach64_debug_ptr(uint32_t addr, int write, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-
-    addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr == 0xffffffff)
-        return NULL;
-    return svga_debug_ptr_common(addr, 1, write, &mach64->svga);
-}
-
-uint16_t
-mach64_readw(uint32_t addr, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    uint16_t  ret    = 0xffff;
-    addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readw_linear(addr, svga);
-    return ret;
-}
-
-uint32_t
-mach64_readl(uint32_t addr, void *priv)
-{
-    mach64_t *mach64 = (mach64_t *) priv;
-    svga_t   *svga   = &mach64->svga;
-    uint32_t  ret    = 0xffffffff;
-    addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readl_linear(addr, svga);
-    return ret;
 }
 
 static uint8_t
