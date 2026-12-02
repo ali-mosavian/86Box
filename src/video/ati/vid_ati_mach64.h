@@ -159,6 +159,16 @@ enum {
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
 
+/* The Rage LT Pro's LCD registers (LT Pro RRG 4-33..4-37, 8-4, 8-16). */
+#define RAGELT_LCD_GEN_CTRL          1
+#define RAGELT_LCD_POWER_MANAGEMENT  8
+#define RAGELT_CRTC_RW_SELECT        (1u << 27)
+#define RAGELT_SHADOW_RW_EN          (1u << 31)
+#define RAGELT_PWR_MGT_ON            (1u << 0)
+#define RAGELT_STANDBY_NOW           (1u << 27)
+#define RAGELT_SUSPEND_NOW           (1u << 28)
+#define RAGELT_PWR_MGT_STATUS        (3u << 29)
+
 /* The chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
 
@@ -622,6 +632,23 @@ void     mach64_pci_write(int func, int addr, int len, uint8_t val, void *priv);
 void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_pll_gen_test_written(mach64_t *mach64);
 void     mach64_vt_pll_reset(mach64_t *mach64);
+
+/* The card (vid_ati_mach64.c). */
+void     mach64_update_irqs(mach64_t *mach64);
+
+/* The Rage LT Pro's LCD controller (vid_ati_mach64_lcd.c). */
+uint32_t *mach64_lt_crtc_reg(mach64_t *mach64, uint32_t reg);
+int      mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index);
+uint32_t mach64_lt_pm_status(const mach64_t *mach64);
+
+/* VGA (vid_ati_mach64_vga.c). */
+void     mach64_out(uint16_t addr, uint8_t val, void *priv);
+uint8_t  mach64_in(uint16_t addr, void *priv);
+void     mach64_vga_write(uint32_t addr, uint8_t val, void *priv);
+uint8_t  mach64_gtb_genvs_in(uint16_t port, void *priv);
+void     mach64_gtb_genvs_out(uint16_t port, uint8_t val, void *priv);
+uint8_t  mach64_gtb_genena_in(uint16_t port, void *priv);
+void     mach64_gtb_genena_out(uint16_t port, uint8_t val, void *priv);
 
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
