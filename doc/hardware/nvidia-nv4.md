@@ -31,6 +31,10 @@ the only one (`STATUS` bit 4, `CAP_PTR` `44h`, next 0), with RQ 4;
 without, `CAP_PTR` reads 0. The BIOS's init script read-modify-writes the
 straps: bit 10 clear, OVERWRITE set.
 
+PBUS mirrors PCI configuration space at `1800h`–`18FFh`. XP's in-box
+resource manager reads the AGP capability (`1844h`), `AGP_STATUS` (`1848h`)
+and `AGP_COMMAND` (`184Ch`) there.
+
 ## BIOS
 
 "Riva TNT BIOS V2.04.6.18", Creative, dated 02/23/99: 32 KB, `55 AA 40`,
@@ -144,6 +148,9 @@ PCI object in system memory (flags `0002103Dh`).
 - `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
   value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
   wrote `1Fh`.
+- PBUS mirrors 256 bytes of configuration space (`pbus_mirror_size`), as
+  on NV3 and NV10. With 64, the AGP capability read 0 through `1844h` and
+  `1848h`.
 - The board's straps are `5BFh`: 66 MHz, BIOS subsystem IDs, memory type
   3 (`RAM_TYPE` 3, as the BIOS writes to `PFB_BOOT_0`), 128-bit, AGP,
   13.5 MHz (the model's crystal; the BIOS's PLLs give the TNT's 90 MHz core

@@ -516,6 +516,21 @@ test_2d_unbound_surfaces(void)
     nv3_rig_destroy(r);
 }
 
+/* PBUS mirrors PCI configuration space at 1800h: XP's in-box resource manager reads the AGP capability at 1844h and
+   AGP_STATUS at 1848h through it and writes AGP_COMMAND at 184Ch; reading 0 there, it ran the board without AGP. */
+static void
+test_card_pbus_agp_mirror(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    CHECK(rd(r, 0x1844) == 0x00100002, "AGP capability through PBUS %08x", rd(r, 0x1844));
+    CHECK(rd(r, 0x1848) == 0x04000203, "AGP_STATUS through PBUS %08x", rd(r, 0x1848));
+    wr(r, 0x184c, 0x1f000302);
+    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x1f000302, "AGP_COMMAND written through PBUS %08x",
+          nv3_rig_config_read(r, 0x4c, 4));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -605,6 +620,7 @@ static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
     { "PMC_BOOT_0",         test_card_boot_0             },
     { "software interrupt", test_card_software_interrupt },
+    { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },
     { "AGP",                test_card_agp                },
     { NULL,                 NULL                         }
 };
