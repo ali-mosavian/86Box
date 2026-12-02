@@ -49,7 +49,6 @@
 #define TIMING_RING_MASK  (TIMING_RING - 1)
 #define TIMING_MAX_WAIT   50000000.0   /* ns charged to the CPU in one wait */
 #define TIMING_LOST       1000000000.0 /* ns of backlog the card cannot have */
-#define PLL_REF_HZ        14318180.0
 
 #define PAGE_SHIFT        12  /* 512 qwords */
 #define PAGE_MISS_EXTRA   6.0 /* 7 cycles less the access itself */
@@ -344,7 +343,7 @@ static mach64_timing_clocks_t
 mach64_timing_measure(const mach64_t *mach64)
 {
     mach64_timing_clocks_t clocks = mach64_timing_pll_clocks(mach64->pll_regs, (double) cpu_pci_speed,
-                                                             mach64->ragelt ? RAGELT_PLL_REF_HZ : PLL_REF_HZ);
+                                                             mach64->chip->pll_ref_hz);
 
     if (mach64->crtc_gen_cntl & (1u << 24)) {
         double pixel_clock = mach64->pll_freq[mach64->clock_cntl & 3];
