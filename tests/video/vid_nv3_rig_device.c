@@ -17,7 +17,6 @@
 
 #include <86box/86box.h>
 #include "../../src/video/nvidia/vid_nv.h"
-#include <86box/vid_svga_render.h>
 #include "vid_nv_device_stubs.h"
 #include "vid_nv3_rig.h"
 
@@ -190,8 +189,7 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->hblank_end   = (unsigned) (s->hblank_end_val & mask);
     display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6 : 0;
     display->pel_panning  = s->attrregs[0x13];
-    display->width        = (unsigned) s->hdisp;
-    display->blank        = s->render == svga_render_blank;
+    display->dpms         = s->dpms;
 }
 
 unsigned

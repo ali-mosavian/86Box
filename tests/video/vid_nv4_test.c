@@ -1237,27 +1237,23 @@ test_display_extended_pel_panning(void)
     nv3_rig_destroy(r);
 }
 
-/* nouveau's DPMS off (Debian 7) sets SR01 bit 5 (screen off), clears CR17 bit 7 and turns both syncs off in CR1A,
-   leaving the 640x480x16 mode's timings. The output goes blank at the mode's size. Before, the svga core left the
-   width in character clocks, and the 16 bpp renderer showed 80 pixels of the old frame. */
+/* nouveau's DPMS writes CR1A bits 7:6, the sync disables: 80h standby (no horizontal sync), 40h suspend (no vertical
+   sync), C0h off. It also sets SR01 bit 5 and clears CR17 bit 7 for off, and leaves the 640x480x16 mode's timings.
+   Any sync off puts the svga core in its DPMS state: a black frame of the size the screen had. Before, the core kept
+   the screen's last picture, at 80 pixels wide, as the CRTC stopped. */
 static void
-test_display_dpms_off(void)
+test_display_dpms(void)
 {
+    static const uint8_t cr1a[] = { 0x04, 0x84, 0x44, 0xc4 };
     nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
     nv3_rig_display_t display;
 
-    crtc_write(r, 0x01, 0x4f);
-    crtc_write(r, 0x17, 0xc3);
     crtc_write(r, 0x28, 0x02);
-    nv3_rig_out(r, 0x3c4, 1);
-    nv3_rig_out(r, 0x3c5, 0x01);
-    nv3_rig_display(r, &display);
-    CHECK(display.width == 640 && !display.blank, "on: %u pixels, blank %d", display.width, display.blank);
-    nv3_rig_out(r, 0x3c5, 0x21);
-    crtc_write(r, 0x17, 0x43);
-    crtc_write(r, 0x1a, 0xc4);
-    nv3_rig_display(r, &display);
-    CHECK(display.width == 640 && display.blank, "DPMS off: %u pixels, blank %d", display.width, display.blank);
+    for (unsigned i = 0; i < sizeof(cr1a); i++) {
+        crtc_write(r, 0x1a, cr1a[i]);
+        nv3_rig_display(r, &display);
+        CHECK(display.dpms == (i != 0), "CR1A %02x: DPMS %d", cr1a[i], display.dpms);
+    }
     nv3_rig_destroy(r);
 }
 
@@ -1324,7 +1320,7 @@ static const test_t display_tests[] = {
     { "extended pel panning", test_display_extended_pel_panning },
     { "PCRTC config",     test_display_pcrtc_config     },
     { "long horizontal blank", test_display_long_horizontal_blank },
-    { "DPMS off",         test_display_dpms_off         },
+    { "DPMS",             test_display_dpms             },
     { NULL,               NULL                          }
 };
 

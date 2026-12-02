@@ -111,6 +111,9 @@ nv_vga_recalc(svga_t *s)
     const unsigned pixel_format = s->crtc[0x28] & 3;
     s->remap_scanout = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
     s->attrregs[0x13] = nv_vga_panning(d);
+    // CR1A bits 7:6 turn the horizontal and vertical syncs off: DPMS standby, suspend and off (nouveau's
+    // nv_crtc_dpms). With no sync the monitor shows nothing.
+    s->dpms = (s->crtc[0x1a] & 0xc0) != 0;
     if (pixel_format)
         s->scrollcache = s->half_pixel = 0;
     if (pixel_format) {
@@ -121,12 +124,6 @@ nv_vga_recalc(svga_t *s)
                     pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
                     svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
-        if (s->scrblank || !(s->crtc[0x17] & 0x80)) {
-            /* DPMS and screen off keep the mode's size: the svga core leaves the width in character clocks then. */
-            s->hdisp *= 8;
-            s->dots_per_clock = 8;
-            s->render = svga_render_blank;
-        }
     }
     if (d->chip->crtc_timing_extensions)
         nv_vga_extend_timing(s);

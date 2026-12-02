@@ -277,9 +277,10 @@ set) by nothing; `AR13` reads back as written. The NV4 BIOS's VBE display
 start writes `AR13` = 2 × (x mod 4) in its 8 bpp modes and 4 × (x mod 2) in
 its 16 bpp modes, a pan of whole bytes that the model does not apply.
 
-Extended scanout with the screen off (`SR01` bit 5) or the CRTC stopped
-(`CR17` bit 7 clear) shows a blank frame of the mode's size. nouveau's DPMS
-off writes both and turns the syncs off in `CR1A`, leaving the timings.
+`CR1A` bits 7:6 turn the horizontal and vertical syncs off: DPMS standby
+(`80h`), suspend (`40h`) and off (`C0h`), as nouveau's `nv_crtc_dpms` and
+rivafb write them. With either sync off the model shows a black frame of the
+screen's last size (the svga core's DPMS state).
 
 ### DAC ports and palette
 
