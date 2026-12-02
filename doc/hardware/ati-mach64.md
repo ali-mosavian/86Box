@@ -40,6 +40,10 @@ every chip: INTA on PCI, the jumpered IRQ on ISA and VLB. CR11 bit 4 clear
 holds it clear, CR11 bit 5 disables it, and GENS0 bit 7 shows it pending
 (RRG-G02700 10-13, 10-27).
 
+The picture goes off while CRTC_HSYNC_DIS or CRTC_VSYNC_DIS stops a sync,
+and from the CT on while DAC_PDWN (DAC_CNTL bit 15) powers the internal DAC
+down (RRG-G02700 4-34). This holds in VGA modes too.
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,

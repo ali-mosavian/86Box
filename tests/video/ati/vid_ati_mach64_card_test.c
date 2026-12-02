@@ -235,6 +235,43 @@ vga_retrace_interrupt_tests(void)
     }
 }
 
+/* DAC_PDWN (DAC_CNTL bit 15) powers the internal DAC down, and the
+   picture goes off as under DPMS (VT RRG 4-34); the GX's external DAC has
+   no such bit. */
+static void
+dac_power_down_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        int             blanks;
+    } cards[] = {
+        { &mach64gx_pci_device, "mach64gx_pci_device", 0 },
+        { &mach64ct_device,     "mach64ct_device",     1 },
+        { &mach64vt_device,     "mach64vt_device",     1 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        int       off;
+        int       on;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_ext_writeb(0x4c5, (mach64->dac_cntl >> 8) | 0x80, mach64);
+        off = mach64->svga.dpms;
+        mach64_ext_writeb(0x4c5, (mach64->dac_cntl >> 8) & 0x7f, mach64);
+        on = !mach64->svga.dpms;
+        if ((off != cards[i].blanks) || !on) {
+            printf("FAIL %s: DAC_PDWN set the picture %s, and clear %s\n", cards[i].name, off ? "off" : "on",
+                   on ? "on" : "off");
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
    included: svga starts a frame's first line with its counter still at
    vtotal, and wraps it after the line callback. */
@@ -500,6 +537,7 @@ main(int argc, char **argv)
     vga_width_tests();
     vline_tests();
     vga_retrace_interrupt_tests();
+    dac_power_down_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
