@@ -149,6 +149,15 @@ wrap_coord(int c, int n, int mode)
     return c & (n - 1);
 }
 
+/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -s - 1/4096 */
+float
+axis_coord(int mode, float s)
+{
+    float r = floor(s);
+
+    return ((mode == SH_WRAP_MIRROR_COMPLEMENT) && (abs(r) < 1073741824.0) && ((int(r) & 1) != 0)) ? (-s - 1.0 / 4096.0) : s;
+}
+
 ivec2
 log2_size(int stage)
 {
@@ -211,6 +220,7 @@ sample_level(int stage, int level, vec2 st, int mode, out bool keyed)
         return uvec4(0u);
     }
     size = level_size(stage, level);
+    st   = vec2(axis_coord(u.sampling[stage].x, st.x), axis_coord(u.sampling[stage].y, st.y));
     f    = st * vec2(size) + vec2(u.stage_lod[stage].z); /* the texel offset */
     if (mode == SH_FILTER_NEAREST)
         return fetch(stage, level, size, int(floor(f.x)), int(floor(f.y)), keyed);
