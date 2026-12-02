@@ -1146,6 +1146,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         if (mach64->chip->dac == MACH64_DAC_68860)
                             ati68860_set_ramdac_type(svga->ramdac, !!(mach64->dac_cntl & 0x100));
                     }
+                    mach64_update_dpms(mach64);
                     if (mach64_dac_cntl_ddc(mach64))
                         i2c_gpio_set(mach64->i2c, !(mach64->dac_cntl & 0x20000000) || (mach64->dac_cntl & 0x04000000), !(mach64->dac_cntl & 0x10000000) || (mach64->dac_cntl & 0x02000000));
                     break;
