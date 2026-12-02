@@ -76,7 +76,7 @@ enum {
     IT_S1,
     IT_T1,
     IT_W1,
-    IT_W, /* for fog */
+    IT_W, /* the FBI's W: the fog table's */
     IT_COUNT
 };
 
@@ -443,8 +443,8 @@ trilinear_flip(const voodoo_params_t *params, int tmu)
     return (lod_min & 1) ? GFX3D_FLIP_EVEN : GFX3D_FLIP_ODD;
 }
 
-/* Where the fog of a pixel comes from: an iterator, scaled to 0 to 1 for 0 to 255; IT_COUNT for none. The fog
-   table is not drawn yet. */
+/* Where the fog of a pixel comes from: an iterator, scaled to 0 to 1 for 0 to 255; IT_COUNT for none, and for the
+   fog table, which reads W. */
 static int
 fog_source(const voodoo_params_t *params, double *scale)
 {
@@ -462,6 +462,26 @@ fog_source(const voodoo_params_t *params, double *scale)
             return IT_A;
         default:
             return IT_COUNT;
+    }
+}
+
+/* Whether the fog comes from the fog table. */
+static int
+fog_by_table(const voodoo_params_t *params)
+{
+    return (params->fogMode & (FOG_ENABLE | FOG_CONSTANT | FOG_Z | FOG_ALPHA)) == FOG_ENABLE;
+}
+
+/* The fog table, when the fog comes from it: an entry and its delta at W's 16-bit float, as APPLY_FOG has it. */
+static void
+fog_table_of(const voodoo_params_t *params, gfx3d_state_t *st)
+{
+    if (!fog_by_table(params))
+        return;
+    st->fog_from_table = GFX3D_FOG_TABLE_W;
+    for (int i = 0; i < 64; i++) {
+        st->fog_table[i]       = params->fogTable[i].fog;
+        st->fog_table_delta[i] = params->fogTable[i].dfog;
     }
 }
 
@@ -569,9 +589,10 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     {
         double scale;
 
-        st->fog       = (params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT);
+        st->fog       = (params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT) || fog_by_table(params);
         st->fog_color = ((uint32_t) params->fogColor.r << 16) | ((uint32_t) params->fogColor.g << 8) | params->fogColor.b;
     }
+    fog_table_of(params, st);
 }
 
 /* How a stage's coordinates come from its TMU's S, T and W. */
@@ -649,6 +670,7 @@ vertex_of(const vertex_setup_t *vs, int32_t vx, int32_t vy, gfx3d_vertex_t *v)
     v->attr.b = (float) value_at(p, IT_B, x, y);
     v->attr.a = (float) value_at(p, IT_A, x, y);
     v->attr.z = (float) ((value_at(p, IT_Z, x, y) + vs->z_bias) / 65535.0);
+    v->attr.w = (float) value_at(p, IT_W, x, y);
     if (vs->fog != IT_COUNT)
         v->attr.fog = (float) (value_at(p, vs->fog, x, y) * vs->fog_scale);
     for (unsigned int i = 0; i < vs->stages; i++)
