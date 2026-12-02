@@ -718,6 +718,19 @@ test_3d_held_across_lines_and_triangles(void)
     nv3_rig_destroy(r);
 }
 
+/* The texture from CPU class (7Bh) takes its format method on the TNT, and NV10's draws its texels through gfx3d:
+   on a host GPU none of its methods needs VRAM back. */
+static void
+test_3d_held_across_texture_from_cpu(void)
+{
+    static const uint32_t tfc[][2] = { { 0x300, 1 }, { 0x300, 4 } };
+    nv3_rig_t *r = nv4_held_setup(0x0101807b, 0);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, tfc, 2, &gave_back), "class 7B: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -883,6 +896,7 @@ static const test_t threed_tests[] = {
     { "held across images",  test_3d_held_across_images  },
     { "held across scaled images", test_3d_held_across_scaled_images },
     { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
+    { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
     { NULL,                  NULL                        }
 };
 

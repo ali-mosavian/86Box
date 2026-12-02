@@ -113,17 +113,20 @@ nv10_tfc_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     return nv10_tfc_hold(d, tfc->low | ((uint64_t) data << 32));
 }
 
-/* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
+/* Texels draw only through gfx3d: on a host GPU no method gives VRAM back.
+   NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
 const nv_class_t nv4_tfc_class = {
-    .id     = 0x7b,
-    .format = NV_FORMAT_UPLOAD,
-    .rules  = NV_CLASS_NOTIFY_DMA
+    .id       = 0x7b,
+    .format   = NV_FORMAT_UPLOAD,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc }
 };
 
 const nv_class_t nv10_tfc_class = {
     .id                = 0x7b,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_WAIT_IDLE | NV_CLASS_SWIZZLED,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x184,
     .conversion_method = 0x2fc,
     .method            = nv10_tfc_method
