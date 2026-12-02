@@ -222,7 +222,7 @@ address(int tiled, uint32_t offset, int pitch, int x, int y)
 
 /* Pixels whose RGB565 channels or depth differ by more than a step. */
 static int
-differences(const voodoo_t *voodoo, const voodoo_params_t *params)
+differences(const voodoo_t *voodoo, const voodoo_params_t *params, int steps)
 {
     const int aux_pitch = params->aux_tiled ? params->aux_row_width : params->row_width;
     int       count     = 0;
@@ -238,13 +238,14 @@ differences(const voodoo_t *voodoo, const voodoo_params_t *params)
             const int      db = (c0 & 0x1f) - (c1 & 0x1f);
             const int      dz = load16(reference, za) - load16(voodoo->fb_mem, za);
 
-            count += (dr > 1) || (dr < -1) || (dg > 1) || (dg < -1) || (db > 1) || (db < -1) || (dz > 1) || (dz < -1);
+            count += (abs(dr) > steps) || (abs(dg) > steps) || (abs(db) > steps) || (abs(dz) > steps);
         }
     return count;
 }
 
+/* The triangle drawn both ways, its pixels within steps of each other in every channel and the depth. */
 static void
-check(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params_t *params)
+check_within(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params_t *params, int steps)
 {
     voodoo_params_t copy = *params;
     int             diff;
@@ -258,11 +259,17 @@ check(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params
     voodoo_gfx3d_triangle(g, voodoo, params);
     voodoo_gfx3d_synchronize(g);
 
-    diff = differences(voodoo, params);
+    diff = differences(voodoo, params, steps);
     if (diff > OUTLIERS) {
         fprintf(stderr, "%s: %d pixels differ\n", name, diff);
         failures++;
     }
+}
+
+static void
+check(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params_t *params)
+{
+    check_within(voodoo, g, name, params, 1);
 }
 
 /* A triangle into the colour buffer at offset. */
@@ -372,6 +379,17 @@ main(void)
     params_triangle(&params);
     params.fbzMode |= 1 << 17;
     check(voodoo, g, "y origin", &params);
+
+    /* one colour, so that every pixel is exact: dithered by either matrix */
+    for (int two = 0; two < 2; two++) {
+        params_triangle(&params);
+        params.fbzMode |= FBZ_DITHER | (two ? FBZ_DITHER_2x2 : 0);
+        params.startR = 0x8c << 12;
+        params.startG = 0x5a << 12;
+        params.startB = 0xd3 << 12;
+        params.dRdX = params.dGdY = params.dBdX = params.dBdY = 0;
+        check_within(voodoo, g, two ? "dither 2x2" : "dither", &params, 0);
+    }
 
     params_triangle(&params);
     params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | (DEPTHOP_ALWAYS << 5);
