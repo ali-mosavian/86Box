@@ -276,6 +276,22 @@ nv_ctx_rop_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned sub
     return 1;
 }
 
+/* BETA_AND keeps the beta factor in bits 30:23; a negative factor stores 0. */
+static uint32_t
+nv_ctx_beta_factor(uint32_t value)
+{
+    return (value & 0x80000000u) ? 0 : value & 0x7f800000u;
+}
+
+static int
+nv_ctx_beta_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+{
+    if (method != 0x300)
+        return 0;
+    d->graph.ctx.beta = nv_ctx_beta_factor(data);
+    return 1;
+}
+
 static int
 nv_ctx_beta4_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
@@ -340,9 +356,8 @@ nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value)
             return;
         case 0x604: ctx->rop = value; return;
         case 0x608:
-            // BETA_AND keeps the beta factor in bits 30:23; a negative factor stores 0.
             if (color)
-                ctx->beta = (value & 0x80000000u) ? 0 : value & 0x7f800000u;
+                ctx->beta = nv_ctx_beta_factor(value);
             return;
         case 0x60c: ctx->beta4 = value; return;
         case 0x800: ctx->pattern.color[0] = value; return;
@@ -388,6 +403,14 @@ const nv_class_t nv_ctx_chroma_class = {
     .format   = NV_FORMAT_CHROMA,
     .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc }
+};
+
+/* NV1's beta class, which the TNT still takes: BETA_1D31 at 300h, the factor of BLEND_AND (not modelled). */
+const nv_class_t nv1_ctx_beta_class = {
+    .id       = 0x12,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_ctx_beta_method
 };
 
 const nv_class_t nv_ctx_beta4_class = {

@@ -957,6 +957,7 @@ extern const nv_class_t nv_ctx_clip_class;
 extern const nv_class_t nv_ctx_rop_class;
 extern const nv_class_t nv_ctx_pattern_class, nv1_ctx_pattern_class;
 extern const nv_class_t nv_ctx_chroma_class;
+extern const nv_class_t nv1_ctx_beta_class;
 extern const nv_class_t nv_ctx_beta4_class;
 
 /* vid_nv_surface.c */

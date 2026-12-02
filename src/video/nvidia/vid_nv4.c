@@ -66,6 +66,7 @@ const nv_class_t *const nv4_classes[] = {
     &nv_d3d5_class,
     &nv_d3d6_class,
     &nv_ctx_chroma_class,
+    &nv1_ctx_beta_class,
     &nv4_line_class,
     &nv4_triangle_class,
     &nv4_rect_class,

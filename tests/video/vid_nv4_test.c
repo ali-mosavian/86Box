@@ -863,6 +863,18 @@ test_2d_fifo_access_at_reset(void)
     nv3_rig_destroy(r);
 }
 
+/* nouveau's NV04 EXA (Debian 7) creates NV1's beta class (12h) and sets BETA_1D31 (300h) to 7F800000h; refused, the
+   method stayed in CACHE1 and its X server stopped there. */
+static void
+test_2d_beta1_class(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x00000012, 0);
+
+    nv4_method(r, 1, 0x300, 0x7f800000);
+    CHECK(rd(r, 0x3210) == rd(r, 0x3270), "CACHE1 PUT %03x GET %03x: BETA_1D31 waits", rd(r, 0x3210), rd(r, 0x3270));
+    nv3_rig_destroy(r);
+}
+
 #define H_NOTIFY_LINEAR 0x100bu
 
 /* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
@@ -1074,6 +1086,7 @@ static const test_t twod_tests[] = {
     { "unbound surfaces",          test_2d_unbound_surfaces        },
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },
     { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
+    { "beta1 class (12h)",         test_2d_beta1_class             },
     { NULL,                        NULL                         }
 };
 
