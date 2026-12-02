@@ -84,7 +84,8 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
         || (st->depth_source != GFX3D_DEPTH_Z)
         || st->depth_bias || st->depth_test_constant || st->alpha_in_depth || (st->dest_alpha == GFX3D_DEST_ALPHA_ADD)
-        || (st->blend && st->dither_subtract)
+        || (st->blend && (st->dither_subtract || (st->blend_product != GFX3D_PRODUCT_ROUND)))
+        || (st->combine && (st->combiner.product == GFX3D_PRODUCT_TRUNCATE))
         || ((st->dither != GFX3D_DITHER_NONE)
             && ((st->dither != GFX3D_DITHER_TRUNCATED) || (st->dither_matrix != GFX3D_DITHER_4X4)))) /* on the interpreter */
         return 0;

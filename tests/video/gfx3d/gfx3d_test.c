@@ -3069,6 +3069,47 @@ test_stipple_and_table_fog(void)
     }
 }
 
+/* The products a blend and a combine weigh by: the source by 0x80 and the destination by 0x7f, as in test_blend_ops,
+   each term truncated as the 3dfx Voodoo's blend has it: r 0x80 + 0x3f, g 0x20 + 0x5f, b 0x40 + 0x7f, a 0x40 + 0x5f,
+   where rounding gives 0xa0c080bf; and a combine's 0x80 * 0x7f / 255, 63 truncated where rounding gives 64, and
+   -0x80 * 0x7f / 255 rounded down to -64. */
+static void
+test_truncating_products(void)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x80ff4080), vertex(8, 0, 0, 0x80ff4080), vertex(0, 8, 0, 0x80ff4080) };
+    gfx3d_state_t        st;
+    gfx3d_combiner_t     c;
+    gfx3d_inputs_t       in;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+    st.blend_product      = GFX3D_PRODUCT_TRUNCATE;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 4, 4, 0xc080c0ff);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == 0x9fbf7fbf);
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.product           = GFX3D_PRODUCT_TRUNCATE;
+    c.color0            = 0x7f000000;
+    c.color.rgb.a       = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c       = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.rgb.c.alpha = 1;
+    in.iterated         = 0xff808080;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x3f3f3f);
+    /* 0 - 0x80 weighed, plus 0x80 back: 0x80 - 64 */
+    c.color.rgb.b = c.color.rgb.a;
+    c.color.rgb.a = operand_of(GFX3D_SOURCE_ZERO);
+    c.color.rgb.d = operand_of(GFX3D_SOURCE_ITERATED);
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x404040);
+}
+
 /* Pixel x,y of a flat triangle drawn over rows of RGB565 red 30, green 62 and blue 0. */
 static uint32_t
 drawn_over_red_green(const gfx3d_state_t *st, int x, int y)
@@ -3279,6 +3320,47 @@ test_jit_alpha_in_depth(void)
     /* the sum alone, into the colour buffer's alpha */
     st.alpha_in_depth = 0;
     st.color_format   = GFX3D_FMT_ARGB4444;
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* A blend and a combine weighing by truncated products draw as the interpreter draws them: the host's compiler leaves
+   them to the interpreter. */
+static void
+test_jit_truncating_products(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+    st.blend_product      = GFX3D_PRODUCT_TRUNCATE;
+
+    v[0] = vertex(0, 0, 0.1f, 0x80406080);
+    v[1] = vertex(48, 4, 0.5f, 0x2020c010);
+    v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    st.blend                      = 0;
+    st.combine                    = 1;
+    st.combiner.product           = GFX3D_PRODUCT_TRUNCATE;
+    st.combiner.color0            = 0x7f204060;
+    st.combiner.color.rgb.a       = operand_of(GFX3D_SOURCE_ITERATED);
+    st.combiner.color.rgb.c       = operand_of(GFX3D_SOURCE_COLOR0);
+    st.combiner.color.alpha       = st.combiner.color.rgb;
+    st.combiner.color.rgb.c.alpha = 1;
     CHECK(compiled_draw_matches(jit, &st, v) != 0);
     gfx3d_jit_close(jit);
 }
@@ -5201,9 +5283,11 @@ main(void)
     test_jit_detail_factor();
     test_jit_alpha_in_depth();
     test_jit_dither_subtract();
+    test_jit_truncating_products();
     test_blend_ops();
     test_alpha_in_depth();
     test_dither_subtract();
+    test_truncating_products();
     test_register_combiner();
     test_register_combiner_nv4();
     test_register_combiner_draws();

@@ -616,10 +616,31 @@ extern uint32_t gfx3d_fog_pixel(const gfx3d_combiner_t *c, const gfx3d_inputs_t 
 extern uint32_t gfx3d_combine_color(const gfx3d_combine_t *rgb, const gfx3d_combine_t *alpha, gfx3d_product_t product,
                                     uint32_t texel, uint32_t iterated, uint32_t color0);
 
-/* A source colour blended with a destination colour, both ARGB8888, by the factors and operation of the 3D blend
-   unit, each channel wrapping or clamped. */
-extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, int wrap,
-                                  uint32_t src, uint32_t dst);
+/* a / b rounded down. */
+static inline int32_t
+gfx3d_floor_div(int32_t a, int32_t b)
+{
+    return (a >= 0) ? (a / b) : -((b - 1 - a) / b);
+}
+
+/* x weighed by f, 0 to 255, as the product says. */
+static inline int32_t
+gfx3d_weigh(gfx3d_product_t product, int32_t x, int32_t f)
+{
+    switch (product) {
+        case GFX3D_PRODUCT_SHIFT:
+            return gfx3d_floor_div(x * (f + 1), 256);
+        case GFX3D_PRODUCT_TRUNCATE:
+            return gfx3d_floor_div(x * f, 255);
+        default:
+            return gfx3d_floor_div(x * f + 127, 255);
+    }
+}
+
+/* A source colour blended with a destination colour, both ARGB8888, by the factors, product and operation of the 3D
+   blend unit, each channel wrapping or clamped. */
+extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op,
+                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t dst);
 
 /* Each byte of a and b weighed, b by f of 256 and a by the rest, rounded down. */
 static inline uint32_t

@@ -155,6 +155,7 @@ GPU_SAME(SH_BLEND_OP_MAX, GFX3D_BLEND_OP_MAX);
 _Static_assert(GFX3D_SOURCE_DETAIL < (1 << SH_OPERAND_ALPHA), "a source fits an operand's bits");
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
+GPU_SAME(SH_PRODUCT_TRUNCATE, GFX3D_PRODUCT_TRUNCATE);
 GPU_SAME(SH_PARITY_ANY, GFX3D_PARITY_ANY);
 GPU_SAME(SH_PARITY_ODD, GFX3D_PARITY_ODD);
 GPU_SAME(SH_PARITY_EVEN, GFX3D_PARITY_EVEN);
@@ -257,7 +258,7 @@ typedef struct draw_t {
     int32_t  depth_source, depth_bias, depth_from_constant;
     uint32_t depth_constant;
     int32_t  alpha_in_depth, dest_alpha;
-    int32_t  shader_blend, blend_src, blend_dst, blend_op, blend_wrap, dither_subtract;
+    int32_t  shader_blend, blend_src, blend_dst, blend_op, blend_product, blend_wrap, dither_subtract;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -495,7 +496,7 @@ blend_reads_dest_color(const gfx3d_state_t *st)
 static int
 shader_blended(const gfx3d_state_t *st)
 {
-    return st->blend && (st->blend_wrap || (st->dither_subtract && blend_reads_dest_color(st)));
+    return st->blend && (st->blend_wrap || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->dither_subtract && blend_reads_dest_color(st)));
 }
 
 /* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend
@@ -1564,6 +1565,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->blend_src           = (int32_t) st->blend_src;
     d->blend_dst           = (int32_t) st->blend_dst;
     d->blend_op            = (int32_t) st->blend_op;
+    d->blend_product       = (int32_t) st->blend_product;
     d->blend_wrap          = st->blend_wrap;
     d->dither_subtract     = st->dither_subtract ? (SH_DITHER_ON | ((st->dither_matrix == GFX3D_DITHER_2X2) ? SH_DITHER_2X2 : 0)) : 0;
     d->depth_constant      = st->depth_constant;
