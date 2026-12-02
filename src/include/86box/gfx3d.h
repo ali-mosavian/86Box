@@ -681,6 +681,10 @@ typedef struct gfx3d_state_t {
 
     gfx3d_dither_kind_t   dither;
     gfx3d_dither_matrix_t dither_matrix;
+    /* a blend reads each destination colour channel of b bits under 8, 0 aside, raised by 2^(8-b) * (8 - t) / 16
+       rounded down, plus one, held to 255, t the threshold of dither_matrix at the pixel: the dither the 3dfx Voodoo
+       added taken back, with or without a dither of this draw's */
+    int                   dither_subtract;
     int                   round; /* without dither: round to the destination's precision, not truncate */
 } gfx3d_state_t;
 

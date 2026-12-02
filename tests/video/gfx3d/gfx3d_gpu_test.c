@@ -1957,6 +1957,25 @@ main(int argc, char **argv)
         }
     }
 
+    /* a blend reading the destination with the dither taken back, which the backend draws in memory, where the device
+       would differ by less than a step */
+    {
+        const gfx3d_transfers_t before = gfx3d_transfers(gpu);
+
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        st.dither          = GFX3D_DITHER_TRUNCATED;
+        st.blend           = 1;
+        st.blend_src       = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst       = GFX3D_BLEND_INV_SRC_ALPHA;
+        st.dither_subtract = 1;
+        check(gpu, "dither subtract", &st, NULL, 0);
+        if (gfx3d_transfers(gpu).draws != before.draws) {
+            fprintf(stderr, "dither subtract: drawn by the device\n");
+            failures++;
+        }
+    }
+
     test_texels_without_identity(gpu);
     test_coverage(gpu);
     test_lines(gpu);

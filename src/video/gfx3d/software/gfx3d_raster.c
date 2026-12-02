@@ -231,6 +231,29 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
     }
 }
 
+/* The destination a blend reads with the dither taken back, as dither_subtract says: each colour channel of b bits
+   under 8, 0 aside, raised by 2^(8-b) * (8 - t) / 16 rounded down, plus one, held to 255. */
+static uint32_t
+subtract_dither(const gfx3d_state_t *st, uint32_t argb, int x, int y)
+{
+    const int    t = (int) gfx3d_dither_threshold(st, x, y);
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(st->color_format, &bits[0], &bits[1], &bits[2]))
+        return argb;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const int          c  = (int) channel(argb, sh);
+        int                v;
+
+        if (!c || (bits[i] >= 8))
+            continue;
+        v    = c + 1 + ((((1 << (8 - bits[i])) * (8 - t)) + 128) >> 4) - 8; /* 128 / 16 is 8: the shift rounds down */
+        argb = (argb & ~(0xffu << sh)) | ((uint32_t) ((v > 255) ? 255 : v) << sh);
+    }
+    return argb;
+}
+
 /* The texel's alpha under the mask the nearest texel's low alpha bit makes; 0 when no pixel is drawn. */
 static int
 mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffuse, uint32_t *texel)
@@ -426,6 +449,8 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
             dst &= gfx3d_zero_extend_mask(st->color_format);
         if (st->alpha_in_depth)
             dst = (dst & 0xffffff) | (planes << 24);
+        if (st->dither_subtract)
+            dst = subtract_dither(st, dst, x, y);
     }
     if (st->blend)
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_wrap, color, dst);

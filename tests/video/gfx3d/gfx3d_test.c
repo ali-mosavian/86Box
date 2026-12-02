@@ -3069,6 +3069,58 @@ test_stipple_and_table_fog(void)
     }
 }
 
+/* Pixel x,y of a flat triangle drawn over rows of RGB565 red 30, green 62 and blue 0. */
+static uint32_t
+drawn_over_red_green(const gfx3d_state_t *st, int x, int y)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0xff102030), vertex(8, 0, 0, 0xff102030), vertex(0, 8, 0, 0xff102030) };
+
+    memset(vram, 0, sizeof(vram));
+    for (int p = 0; p < WIDTH * 8; p++)
+        gfx3d_store_le(vram + p * 2, 2, 0xf7c0);
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    return gfx3d_load_le(vram + (uint32_t) (y * WIDTH + x) * 2, 2);
+}
+
+/* The 3dfx Voodoo's dither subtraction: a blend that keeps the destination reads red 30 and green 62 of an RGB565
+   pixel raised by the threshold's part of a step, and blue 0 as it is. At the threshold 0 of the 4x4 matrix, red
+   0xf7 + 5 and green 0xfb + 3 carry into the next step; at 15, red 0xf7 - 3 and green 0xfb - 1 do not; at 2 of the
+   2x2 matrix, red + 4 and green + 2 carry, and at 14, red - 2 and green - 1 do not. */
+static void
+test_dither_subtract(void)
+{
+    static const struct {
+        gfx3d_dither_matrix_t matrix;
+        int                   x, y;
+        uint32_t              want;
+    } pixels[] = {
+        { GFX3D_DITHER_4X4, 0, 0, 0xffe0 },
+        { GFX3D_DITHER_4X4, 0, 3, 0xf7c0 },
+        { GFX3D_DITHER_2X2, 0, 0, 0xffe0 },
+        { GFX3D_DITHER_2X2, 0, 1, 0xf7c0 },
+    };
+    gfx3d_state_t st;
+    int           wrong = 0;
+
+    state_rgb565(&st);
+    st.gouraud         = 0;
+    st.dither          = GFX3D_DITHER_NONE;
+    st.blend           = 1;
+    st.blend_src       = GFX3D_BLEND_ZERO;
+    st.blend_dst       = GFX3D_BLEND_ONE;
+    st.dither_subtract = 1;
+    for (size_t i = 0; i < sizeof(pixels) / sizeof(pixels[0]); i++) {
+        st.dither_matrix = pixels[i].matrix;
+        wrong += drawn_over_red_green(&st, pixels[i].x, pixels[i].y) != pixels[i].want;
+    }
+    CHECK(wrong == 0);
+
+    /* without it the destination stays */
+    st.dither_subtract = 0;
+    st.dither_matrix   = GFX3D_DITHER_4X4;
+    CHECK(drawn_over_red_green(&st, 0, 0) == 0xf7c0);
+}
+
 /* Pixel 1,1 of a flat triangle of alpha 0x80 drawn over white RGB565 and the depth word depth: the colour and depth
    words it leaves. */
 static void
@@ -3227,6 +3279,39 @@ test_jit_alpha_in_depth(void)
     /* the sum alone, into the colour buffer's alpha */
     st.alpha_in_depth = 0;
     st.color_format   = GFX3D_FMT_ARGB4444;
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* A blend reading the destination with the dither taken back draws as the interpreter draws it: the host's compiler
+   leaves it to the interpreter. */
+static void
+test_jit_dither_subtract(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_RGB565;
+    st.color_buffer.pitch = 64 * 2;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.dither             = GFX3D_DITHER_TRUNCATED;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+    st.dither_subtract    = 1;
+
+    v[0] = vertex(0, 0, 0.1f, 0x80406080);
+    v[1] = vertex(48, 4, 0.5f, 0x2020c010);
+    v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
     CHECK(compiled_draw_matches(jit, &st, v) != 0);
     gfx3d_jit_close(jit);
 }
@@ -5115,8 +5200,10 @@ main(void)
     test_detail_factor();
     test_jit_detail_factor();
     test_jit_alpha_in_depth();
+    test_jit_dither_subtract();
     test_blend_ops();
     test_alpha_in_depth();
+    test_dither_subtract();
     test_register_combiner();
     test_register_combiner_nv4();
     test_register_combiner_draws();

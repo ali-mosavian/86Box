@@ -1583,6 +1583,15 @@ planes_drawable(const gfx3d_state_t *st)
         || (m == GFX3D_DEST_ALPHA_INV_SRC) || ((m == GFX3D_DEST_ALPHA_RESULT) && !st->blend);
 }
 
+/* Whether the blend reads the destination's colour, which fixed function reads as it is stored. */
+static int
+blend_reads_dest_color(const gfx3d_state_t *st)
+{
+    return st->blend
+        && ((st->blend_dst != GFX3D_BLEND_ZERO) || (st->blend_src == GFX3D_BLEND_DST_COLOR) || (st->blend_src == GFX3D_BLEND_INV_DST_COLOR)
+            || (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX));
+}
+
 static void
 draw_batch(gpu_t *v, gfx3d_batch_t *b, draw_t *draw, const gfx3d_pipeline_t *pipeline, int alpha_out)
 {
@@ -1809,11 +1818,13 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH) || (st->blend && st->blend_wrap)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
+        || (st->dither_subtract && blend_reads_dest_color(st))
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, blend the fixed function cannot do, alpha planes read or tested, nearest keys, split chains,
+           fog table, blend the fixed function cannot do, alpha planes read or tested, a destination read with the
+           dither taken back, nearest keys, split chains,
            buffers outside video memory, pixels across pages, or a target of 10 bits a channel, whose low bits
            software clears */
         return PATH_REFUSED;
