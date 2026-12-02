@@ -1291,6 +1291,76 @@ test_morton_texture(void)
         }
 }
 
+/* A texture of 16-bit texels in the order the ATI Rage Pro tiles them: 4x4 tiles of rows, the tiles in Morton order,
+   each column and row of the level's texels a share of the index. The order is of 8 by 8 and of 4 by 4 texels; in the
+   first a row's third bit is turned by a column's third. */
+static uint32_t            order_u[2][8];
+static uint32_t            order_v[2][8];
+static gfx3d_texel_order_t texel_orders[2];
+
+static void
+texel_orders_init(void)
+{
+    for (uint32_t c = 0; c < 8; c++) {
+        order_u[0][c] = (c & 3) | ((c & 4) << 2);
+        order_v[0][c] = ((c & 3) << 2) | ((c & 4) << 3) | ((c & 4) << 2);
+        order_u[1][c] = c & 3;
+        order_v[1][c] = (c & 3) << 2;
+    }
+    texel_orders[0].u = order_u[0];
+    texel_orders[0].v = order_v[0];
+    texel_orders[1].u = order_u[1];
+    texel_orders[1].v = order_v[1];
+}
+
+/* Texels of two levels in an order are where the order puts each, of whole bytes and of 4 bits; a level spans its
+   texels packed, whatever its pitch. */
+static void
+test_texel_order(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    texel_orders_init();
+    for (int level = 0; level < 2; level++) {
+        const uint32_t side = 8u >> level;
+
+        for (int ci4 = 0; ci4 < 2; ci4++) {
+            memset(vram, 0, sizeof(vram));
+            small_texture(&tex, 0);
+            tex.log2_width         = 3;
+            tex.log2_height        = 3;
+            tex.levels             = 2;
+            tex.format             = ci4 ? GFX3D_FMT_CI4 : GFX3D_FMT_RGB565;
+            tex.level_offset[0]    = 64;
+            tex.level_offset[1]    = 64 + 128;
+            tex.level_pitch[level] = 64;
+            tex.order              = texel_orders;
+            for (uint32_t v = 0; v < side; v++)
+                for (uint32_t u = 0; u < side; u++) {
+                    const uint32_t i = order_u[level][u] ^ order_v[level][v];
+
+                    if (ci4)
+                        vram[tex.level_offset[level] + (i >> 1)] |= (uint8_t) (((u + 3 * v) & 15) << ((i & 1) * 4));
+                    else
+                        gfx3d_store_le(vram + tex.level_offset[level] + i * 2, 2, (v << 11) | (u << 5) | 1);
+                }
+            for (uint32_t v = 0; v < side; v++)
+                for (uint32_t u = 0; u < side; u++) {
+                    const uint32_t got = gfx3d_fetch_texel(&mem, &tex, (unsigned int) level, (int) u, (int) v, NULL);
+
+                    if (ci4)
+                        CHECK((got & 0xff) == ((u + 3 * v) & 15));
+                    else
+                        CHECK(got == gfx3d_unpack_color(GFX3D_FMT_RGB565, (v << 11) | (u << 5) | 1, NULL));
+                }
+            gfx3d_level_bytes(&tex, (unsigned int) level, &begin, &end);
+            CHECK((end - begin) == (ci4 ? (side * side / 2) : (side * side * 2)));
+        }
+    }
+}
+
 /* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
    buffers in rows do, on the interpreter and on four threads. */
 static void
@@ -3603,6 +3673,48 @@ test_jit_wrap_mirror_complement(void)
     gfx3d_jit_close(jit);
 }
 
+/* A texture in an order draws as the interpreter draws it: the host's compiler samples it with a call. */
+static void
+test_jit_texel_order(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    texel_orders_init();
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_RGB565;
+    st.texture[0].log2_width      = 3;
+    st.texture[0].log2_height     = 3;
+    st.texture[0].levels          = 2;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 128;
+    st.texture[0].order           = texel_orders;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -4919,6 +5031,11 @@ test_texcache_finds_and_orders(void)
     small_texture(&tex, 32);
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
     CHECK((cache.oldest == &entries[2]) && (entries[2].older == NULL));
+
+    /* the same texels in another order are another texture */
+    small_texture(&tex, 64);
+    tex.order = texel_orders;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
 }
 
 /* Texel memory is compared once per epoch, a memory_id names the texels instead, and a palette is compared always. */
@@ -5582,6 +5699,7 @@ main(void)
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
+    test_texel_order();
     test_morton_buffers();
     test_memory_written();
     test_batch_other_pages();
@@ -5646,6 +5764,7 @@ main(void)
     test_jit_dither_subtract();
     test_jit_truncating_products();
     test_jit_wrap_mirror_complement();
+    test_jit_texel_order();
     test_blend_ops();
     test_blend_sum_once();
     test_alpha_in_depth();

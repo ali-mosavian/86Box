@@ -162,6 +162,21 @@ texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsign
     }
 }
 
+/* An order of a level of 8x8 texels, 4x4 tiles of rows with a row's third bit turned by a column's third. */
+static const gfx3d_texel_order_t *
+order_of_8(void)
+{
+    static uint32_t            u[8];
+    static uint32_t            v[8];
+    static gfx3d_texel_order_t order = { u, v };
+
+    for (uint32_t c = 0; c < 8; c++) {
+        u[c] = (c & 3) | ((c & 4) << 2);
+        v[c] = ((c & 3) << 2) | ((c & 4) << 3) | ((c & 4) << 2);
+    }
+    return &order;
+}
+
 /* Stage 1 on a texture of its own, after stage 0's. */
 static void
 second_texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels)
@@ -1715,6 +1730,15 @@ main(int argc, char **argv)
         st.texture[0].log2_height = 3;
         st.texture[0].layout      = GFX3D_LAYOUT_COMPACT_MORTON;
         check(gpu, "morton", &st, NULL, 1);
+
+        /* a texture in an order of its own, after the same texels in rows */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 3, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_REPLACE;
+        check(gpu, "rows before an order", &st, NULL, 1);
+        st.texture[0].order = order_of_8();
+        check_on_device(gpu, "texel order", &st, NULL, 1);
 
         reset_memory();
         target(&st, format);
