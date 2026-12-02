@@ -445,6 +445,30 @@ main(int argc, char **argv)
     params.alphaMode = (1 << 4) | (AFUNC_ASRC_ALPHA << 8) | (AFUNC_AOMSRC_ALPHA << 12);
     check(voodoo, g, "texture modulate alpha blend", &params);
 
+    /* TMU0's texels in stripes of the chroma key, dropped; the cache entry under a new id, as for other texels, and the
+       key as SST_chromaKey sets it */
+    for (uint32_t i = 0; i < TEX_WORDS; i++)
+        if ((i >> 3) & 1)
+            voodoo->texture_cache[0][0].data[i] = 0xff123456;
+    voodoo->texture_cache[0][0].id = 3;
+    params_textured(&params);
+    params.fbzMode |= FBZ_CHROMAKEY;
+    params.chromaKey   = 0x123456;
+    params.chromaKey_r = 0x12;
+    params.chromaKey_g = 0x34;
+    params.chromaKey_b = 0x56;
+    check(voodoo, g, "chroma key", &params);
+    for (uint32_t i = 0; i < TEX_WORDS; i++)
+        voodoo->texture_cache[0][0].data[i] = (i * 2654435761u) | 0xff000000;
+    voodoo->texture_cache[0][0].id = 1;
+
+    /* the iterated alpha a step a pixel, half a step off each, so that every other pixel has bit 0 clear, dropped */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_ALPHA_MASK;
+    params.startA = (0x40 << 12) + 0x800;
+    params.dAdX   = 1 << 12;
+    check(voodoo, g, "alpha mask", &params);
+
     params_textured(&params);
     params.textureMode[0] = MODULATE(12) | MODULATE(21) | 6;
     params.textureMode[1] |= 6;
