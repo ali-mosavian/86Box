@@ -193,7 +193,7 @@ mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
             /* DST_X_Y (0_BA) and DST_WIDTH_HEIGHT (0_BB) are VT-B registers,
                in neither the GX nor the VT book. The GT-B (Rage II+) is of
                the same generation and keeps them. */
-            if (mach64->chip->vtb_packed)
+            if (mach64->chip->gui_vtb)
                 WRITE8(addr ^ 2, mach64->dst_y_x, val);
             break;
         case 0x110 ... 0x111:
@@ -220,7 +220,7 @@ start_blit_op:
             break;
 
         case 0x2ec ... 0x2ef:
-            if (!mach64->chip->vtb_packed)
+            if (!mach64->chip->gui_vtb)
                 break;
             WRITE8(addr ^ 2, mach64->dst_height_width, val);
             mach64->dst_bres_lnth = (mach64->dst_bres_lnth & ~0x7fff) | ((mach64->dst_height_width >> 16) & 0x1fff);
@@ -361,19 +361,19 @@ start_blit_op:
            disabled text with them at 15 bpp. */
         case 0x2dc ... 0x2dd:
         case 0x2e0 ... 0x2e1:
-            if (mach64->chip->vtb_packed)
+            if (mach64->chip->gui_vtb)
                 WRITE8(addr, mach64->dp_frgd_clr, val);
             break;
         case 0x2de:
-            if (mach64->chip->vtb_packed)
+            if (mach64->chip->gui_vtb)
                 mach64->dp_mix = (mach64->dp_mix & ~(0x1f << 16)) | ((val & 0x1f) << 16);
             break;
         case 0x2df:
-            if (mach64->chip->vtb_packed)
+            if (mach64->chip->gui_vtb)
                 mach64->dp_mix = (mach64->dp_mix & ~0x1f) | (val & 0x1f);
             break;
         case 0x2e2 ... 0x2e3:
-            if (mach64->chip->vtb_packed)
+            if (mach64->chip->gui_vtb)
                 WRITE8(addr - 2, mach64->dp_bkgd_clr, val);
             break;
         case 0x2f0 ... 0x2f3:
@@ -1068,7 +1068,7 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
                 src_dat = host;
                 break;
             case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->chip->brush_8x8x8 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
+                if (mach64->accel.src_size == 0 && mach64->chip->gui_vtb && (mach64->src_cntl & SRC_8x8x8_BRUSH))
                     src_dat = mach64->accel.pattern_clr8x8[dst_y & 7][dst_x & 7];
                 else if (mach64->src_cntl & SRC_LINEAR_EN) {
                     READ(mach64->accel.src_offset + src_x, src_dat, mach64->accel.src_size);
@@ -1236,7 +1236,7 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
                 src_dat = host;
                 break;
             case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->chip->brush_8x8x8 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
+                if (mach64->accel.src_size == 0 && mach64->chip->gui_vtb && (mach64->src_cntl & SRC_8x8x8_BRUSH))
                     src_dat = mach64->accel.pattern_clr8x8[mach64->accel.dst_y & 7][dx & 7];
                 else {
                     READ(mach64->accel.src_offset + (mach64->accel.src_y * mach64->accel.src_pitch) + mach64->accel.src_x, src_dat, mach64->accel.src_size);
