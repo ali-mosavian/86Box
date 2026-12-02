@@ -243,6 +243,26 @@ drawn_pixels(voodoo_t *voodoo, const voodoo_params_t *params, int recompiled)
     return drawn;
 }
 
+/* How many colour and aux values two triangles draw differently through one pipeline. */
+static int
+drawn_differently(voodoo_t *voodoo, const voodoo_params_t *a, const voodoo_params_t *b, int recompiled)
+{
+    static uint16_t first[2][TRI_HEIGHT][TRI_WIDTH];
+    int             differ = 0;
+
+    draw(voodoo, a, recompiled);
+    for (int y = 0; y < TRI_HEIGHT; y++)
+        for (int x = 0; x < TRI_WIDTH; x++) {
+            first[0][y][x] = pixel(voodoo, x, y);
+            first[1][y][x] = aux_pixel(voodoo, x, y);
+        }
+    draw(voodoo, b, recompiled);
+    for (int y = 0; y < TRI_HEIGHT; y++)
+        for (int x = 0; x < TRI_WIDTH; x++)
+            differ += (pixel(voodoo, x, y) != first[0][y][x]) || (aux_pixel(voodoo, x, y) != first[1][y][x]);
+    return differ;
+}
+
 /* Draws with both and returns how many colour and aux values the recompiled pipeline got wrong. */
 static int
 recompiled_mismatches(voodoo_t *voodoo, const voodoo_params_t *params)
@@ -414,7 +434,8 @@ test_depth_source_tests_za_color(voodoo_t *voodoo)
 }
 
 /* A TMU's colour and alpha combine, at bit 0 of its field. */
-#define TMU_PASS_OTHER ((TC_MSELECT_ALOCAL << 2) | (1 << 5)) /*other * (alocal + 1)*/
+#define TMU_PASS_OTHER   ((TC_MSELECT_ALOCAL << 2) | (1 << 5))                /*other * (alocal + 1)*/
+#define TMU_DETAIL_BLEND (1 | (1 << 1) | (TC_MSELECT_DETAIL << 2) | (1 << 6)) /*zero_other, sub_clocal, add_clocal*/
 
 /* TMU1's alpha combine subtracts and weighs its texel's alpha, and holds the result to 0 to 255. The
    arm64 recompiler took the alpha lane of TMU1's colour combine instead, which runs on that lane too,
@@ -439,6 +460,67 @@ test_tmu1_alpha_combine_takes_texel_alpha(voodoo_t *voodoo)
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
     params.textureMode[1] = 1 | ((1 << 1) << 21); /*0 - alpha*/
     CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    for (int tmu = 0; tmu < 2; tmu++)
+        memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
+}
+
+/* The tmu's white texel less itself weighed by the complement of its detail factor, at a LOD held to
+   lod (4.2): the colour and the aux alpha grow with the factor. TMU0 passes TMU1's on, the colour
+   by a combine that is not a pass-through (its alocal is 255), so that TMU1 combines at all, and the
+   alpha as it is. */
+static void
+params_detail(voodoo_params_t *params, int tmu, int bias, int scale, int max, int lod)
+{
+    params_triangle(params);
+    params->fbzColorPath = CC_LOCALSELECT_TEX | (1 << 2) | FBZCP_TEXTURE_ENABLED; /*cc_aselect: texture alpha*/
+    params->fbzMode      = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    for (int t = 0; t < 2; t++) {
+        const uint32_t blend = (t == tmu) ? TMU_DETAIL_BLEND : ((t == 0) ? TMU_PASS_OTHER : 0);
+
+        params->textureMode[t]  = 1 | (blend << 12) | ((t == tmu) ? (blend << 21) : 0); /*perspective*/
+        params->tLOD[t]         = (uint32_t) (lod | (lod << 6));
+        params->detail_bias[t]  = bias;
+        params->detail_scale[t] = scale;
+        params->detail_max[t]   = max;
+    }
+}
+
+/* The detail factor runs from the detail bias, a signed LOD, down to the clamped LOD in all its 8.8
+   precision, shifted by the detail scale and held to the detail max; from the bias on it is 0, as
+   MAME has it. Both pipelines took the LOD's integer part and the bias unsigned, and went negative
+   past the bias, blending by garbage. */
+static void
+test_detail_factor(voodoo_t *voodoo)
+{
+    static const struct {
+        int bias, scale, lod; /*lod in 4.2*/
+        int as_bias, as_scale, as_lod;
+        int max;
+    } same[] = {
+        { 4,    7, 14, 4, 6, 12, 0xff }, /*LOD 3.5 at scale 7 is LOD 3 at scale 6: 64*/
+        { 2,    2, 16, 2, 2, 8,  0xff }, /*past the bias as at it: 0*/
+        { 0x3e, 0, 0,  0, 0, 0,  0xff }, /*a bias of -2 at LOD 0: 0*/
+        { 8,    7, 0,  8, 6, 0,  0x90 }, /*held to the max*/
+    };
+    voodoo_params_t a;
+    voodoo_params_t b;
+
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int i = 0; i < TEX_WORDS; i++)
+            voodoo->texture_cache[tmu][0].data[i] = 0xffffffff;
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int recompiled = 0; recompiled < 2; recompiled++) {
+            for (size_t c = 0; c < sizeof(same) / sizeof(same[0]); c++) {
+                params_detail(&a, tmu, same[c].bias, same[c].scale, same[c].max, same[c].lod);
+                params_detail(&b, tmu, same[c].as_bias, same[c].as_scale, same[c].max, same[c].as_lod);
+                CHECK(drawn_differently(voodoo, &a, &b, recompiled) == 0);
+                CHECK(recompiled_mismatches(voodoo, &a) == 0);
+            }
+            /*the factor shows: 128 is not 64*/
+            params_detail(&a, tmu, 4, 7, 0xff, 12);
+            params_detail(&b, tmu, 4, 6, 0xff, 12);
+            CHECK(drawn_differently(voodoo, &a, &b, recompiled) != 0);
+        }
     for (int tmu = 0; tmu < 2; tmu++)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
 }
@@ -471,6 +553,7 @@ main(void)
     test_untextured_texture_alpha_is_zero(voodoo);
     test_depth_source_tests_za_color(voodoo);
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
+    test_detail_factor(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
