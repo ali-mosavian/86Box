@@ -199,6 +199,7 @@
 #define RP_ALPHA_TEST_EN       (1u << 0)
 #define RP_ALPHA_TEST_SHIFT    4
 #define RP_ALPHA_DST_SHIFT     8
+#define RP_ALPHA_MOD_MSB       (1u << 7)
 #define RP_ALPHA_TST_SRC_ALPHA (1u << 12)
 #define RP_IDCT_EN             (1u << 15) /* the Rage XL's */
 #define RP_REF_ALPHA_SHIFT     16
@@ -5103,6 +5104,18 @@ mach64_rp_modulate(int p, int s)
     return n ? ((16 * (n + 1) * p) >> 8) : 0;
 }
 
+/* The source alpha a blend takes from a lit texel: src_a, unless
+   ALPHA_MOD_MSB (ALPHA_TST_CNTL bit 7) and TEX_MAP_AEN let the texel
+   alpha's MSB pick 00h or the interpolated alpha (RRG-G03300 5-18). It is
+   invalid with TEX_AMASK_AEN, whose mask then goes on alone. */
+static inline int
+mach64_rp_alpha_mod_msb(uint32_t cntl, uint32_t alpha_tst, int tex_a, int shade_a, int src_a)
+{
+    if (!(cntl & TEX_MAP_AEN) || !(alpha_tst & RP_ALPHA_MOD_MSB) || (cntl & TEX_AMASK_AEN))
+        return src_a;
+    return (tex_a & 0x80) ? shade_a : 0;
+}
+
 /* A pixel of a triangle, through the whole pipeline, sampled at its centre. */
 __attribute__((always_inline)) static inline void
 mach64_rp_pixel(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, mach64_3d_dither_t *dither, mach64_rp_agp_cache_t *agp, int x, int y,
@@ -5245,6 +5258,7 @@ mach64_rp_pixel(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, mach64_3d_dither_t
                     break;
             }
         }
+        src.a = mach64_rp_alpha_mod_msb(tri->cntl, tri->alpha_tst, tex_a, shade.a, src.a);
     }
 
     if (!simple && (tri->alpha_tst & RP_SPECULAR_LIGHT_EN)) {

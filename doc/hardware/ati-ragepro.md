@@ -27,6 +27,11 @@ SRC_8x8x8_BRUSH tiles an 8 bpp linear source as an 8x8 brush
 5-49). SCALE_3D_CNTL bit 13 is ALPHA_BLEND_SAT. It is not the 3D Rage's
 COLOR_OVERRIDE.
 
+With TEX_MAP_AEN set, ALPHA_MOD_MSB (ALPHA_TST_CNTL bit 7) lets the texel
+alpha's top bit pick the blend's source alpha: 00h when it is 0, the
+interpolated alpha when it is 1 (RRG-G03300 5-18). Setting it together
+with TEX_AMASK_AEN is invalid, and the mask then applies alone.
+
 References: the [3D RAGE LT PRO Register Reference Guide (RRG-G03300),
 1998](https://www.bitsavers.org/components/ati/RAGE_PRO/RRG-G03300_Rev2.01x_3D_RAGE_LT_PRO_Register_Reference_Guide_199804.pdf)
 and the [RAGE PRO and Derivatives Programmer's Guide (PRG-215R3),
