@@ -1157,6 +1157,11 @@ extern void gfx3d_guard_wrote(gfx3d_guard_t *guard, uint32_t offset, uint32_t si
    renderer's copies of them cover; */
 extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, int y0, int y1);
 
+/* after a draw of a triangle of the state, as gfx3d_guard_drew over the rows its vertices span and a row past each
+   for the pixels on its edges; a vertex past the clip, or not a number, takes the clip's edge; */
+extern void gfx3d_guard_drew_triangle(gfx3d_guard_t *guard, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
+                                      const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2);
+
 /* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, or a gfx3d_blit_line of the walk when walk
    is not NULL, or a gfx3d_blit_triangle, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);

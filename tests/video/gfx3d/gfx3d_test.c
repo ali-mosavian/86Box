@@ -642,6 +642,43 @@ test_guard(void)
     }
 }
 
+/* A triangle tells the guard the rows its vertices span and a row past each; vertices past the clip, or not numbers,
+   the clip's edges, and a triangle below it nothing. */
+static void
+test_guard_drew_triangle(void)
+{
+    static const float far[][3] = {
+        { -1e30f, 4.0f,  1e30f },
+        { 1e30f,  1e30f, 1e30f },
+        { NAN,    NAN,   NAN   }
+    };
+    static const int  bottom[] = { 16, 0, 16 }; /* the rows told end; 0: none told */
+    gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_vertex_t    v[3]     = { vertex(2, 4, 0.0f, 0xffffffff), vertex(28, 4, 0.0f, 0xffffffff),
+                                   vertex(2, 12, 0.0f, 0xffffffff) };
+    guard_log_t       log;
+    gfx3d_guard_t    *guard;
+    gfx3d_state_t     st;
+
+    if (!renderer)
+        return;
+    guard = gfx3d_guard_create(renderer, GFX3D_GUARD_SAME_THREAD, guard_drawn, NULL, &log);
+    state_rgb565(&st);
+    st.clip_bottom = 16;
+    memset(&log, 0, sizeof(log));
+    gfx3d_guard_drew_triangle(guard, &st, &v[0], &v[1], &v[2]);
+    CHECK(log.told && (log.lo == 3 * PITCH) && (log.hi == 14 * PITCH));
+    for (size_t i = 0; i < (sizeof(far) / sizeof(far[0])); i++) {
+        for (int k = 0; k < 3; k++)
+            v[k].y = far[i][k];
+        memset(&log, 0, sizeof(log));
+        gfx3d_guard_drew_triangle(guard, &st, &v[0], &v[1], &v[2]);
+        CHECK(bottom[i] ? (log.told && !log.lo && (log.hi == (uint32_t) (bottom[i] * PITCH))) : !log.told);
+    }
+    gfx3d_guard_close(guard);
+    gfx3d_renderer_close(renderer);
+}
+
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
    pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
@@ -4629,6 +4666,7 @@ main(void)
     test_huge_triangle_covers_the_clip();
     test_coverage();
     test_guard();
+    test_guard_drew_triangle();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

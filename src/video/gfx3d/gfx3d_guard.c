@@ -29,6 +29,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -213,6 +214,26 @@ gfx3d_guard_drew(gfx3d_guard_t *g, const gfx3d_state_t *st, int y0, int y1)
     if ((st->depth_test || st->depth_write || st->stencil_test)
         && rows_of(&st->depth_buffer, gfx3d_depth_bytes(st), st->clip_top, st->clip_bottom - 1, &hold_begin, &hold_end))
         wrote(g, 0, 0, 0, hold_begin, hold_end);
+}
+
+/* y as a row from lo to hi; fallback when it is not a number. */
+static int
+row_within(float y, int lo, int hi, int fallback)
+{
+    if (isnan(y))
+        return fallback;
+    return (y <= (float) lo) ? lo : ((y >= (float) hi) ? hi : (int) y);
+}
+
+void
+gfx3d_guard_drew_triangle(gfx3d_guard_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
+                          const gfx3d_vertex_t *v2)
+{
+    const float top    = fminf(v0->y, fminf(v1->y, v2->y));
+    const float bottom = fmaxf(v0->y, fmaxf(v1->y, v2->y));
+
+    gfx3d_guard_drew(g, st, row_within(floorf(top) - 1.0f, st->clip_top, st->clip_bottom, st->clip_top),
+                     row_within(ceilf(bottom) + 1.0f, st->clip_top, st->clip_bottom, st->clip_bottom));
 }
 
 void
