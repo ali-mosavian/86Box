@@ -506,12 +506,12 @@ blend_reads_dest_color(const gfx3d_state_t *st)
 }
 
 /* Whether the device blends the state in the shader, against a copy of the target: blends fixed function cannot do
-   as the interpreter does them. */
+   as the interpreter does them, or not within a step of it, as it does truncated products. */
 static int
 shader_blended(const gfx3d_state_t *st)
 {
     return st->blend
-        && (st->blend_wrap || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
+        && (st->blend_wrap || (st->blend_product == GFX3D_PRODUCT_SHIFT) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
             || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR) || (st->dither_subtract && blend_reads_dest_color(st)));
 }
 
