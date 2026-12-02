@@ -47,7 +47,7 @@ mach64_mapping_off(mem_mapping_t *map)
 static uint32_t
 mach64_reg_window(const mach64_t *mach64)
 {
-    return ((mach64->type >= MACH64_VT) && (mach64->bus_cntl & (1u << 27))) ? 0x800 : 0x400;
+    return (mach64->chip->blk1 && (mach64->bus_cntl & (1u << 27))) ? 0x800 : 0x400;
 }
 
 /* Places a piece of the linear aperture, `off` bytes into it.
@@ -79,7 +79,7 @@ mach64_map_aperture(mach64_t *mach64, mem_mapping_t *map, int ap_8m, uint32_t of
 uint8_t
 mach64_rom_bar_byte1(const mach64_t *mach64)
 {
-    return mach64->pci_regs[0x31] & ((mach64->type == MACH64_GTB) ? 0x00 : 0x80);
+    return mach64->pci_regs[0x31] & (mach64->chip->rom_bar_64k ? 0x00 : 0x80);
 }
 
 /* The video BIOS ROM: at the PCI ROM BAR while it is enabled on PCI, at
@@ -113,7 +113,7 @@ mach64_update_rom(mach64_t *mach64)
         static const uint32_t sizes[4] = { 0x8000, 0x7000, 0x6000, 0x6000 };
 
         mach64_mapping_set(&mach64->bios_rom.mapping, 0xc0000,
-                           (mach64->type == MACH64_GX) ? sizes[(mach64->regs[0x39] >> 2) & 3] : 0x8000);
+                           mach64->chip->ati_vga_ext ? sizes[(mach64->regs[0x39] >> 2) & 3] : 0x8000);
     }
 }
 
@@ -130,7 +130,7 @@ void
 mach64_sync_ap_loc(mach64_t *mach64)
 {
     mach64->config_cntl = (mach64->config_cntl & ~0x3ff0) | (((mach64->linear_base >> 22) << 4) & 0x3ff0);
-    if (mach64->type != MACH64_GX)
+    if (mach64->chip->config_ct)
         mach64->config_cntl = (mach64->config_cntl & ~3) | 2;
 }
 
@@ -286,7 +286,7 @@ mach64_updatemapping(mach64_t *mach64)
         case 0x0: /*128k at A0000*/
             mach64_mapping_set(&svga->mapping, 0xa0000, 0x20000);
             /* ATI3D bit 2 pages all 128K at once (VGA Register Guide 5-26). */
-            svga->banked_mask = ((mach64->type == MACH64_GX) && (mach64->regs[0x3d] & 0x04)) ? 0x1ffff : 0xffff;
+            svga->banked_mask = (mach64->chip->ati_vga_ext && (mach64->regs[0x3d] & 0x04)) ? 0x1ffff : 0xffff;
             break;
         case 0x4: /*64k at A0000*/
             mach64_mapping_set(&svga->mapping, 0xa0000, 0x20000);
@@ -333,7 +333,7 @@ mach64_updatemapping(mach64_t *mach64)
     /* No LA17-LA23 in an 8-bit slot: nothing above 1 MB reaches the card,
        whatever CONFIG_CNTL says. */
     if (mach64->linear_base && !mach64->isa_8bit) {
-        if (mach64->type == MACH64_GX) {
+        if (!mach64->chip->config_ct) {
             /* CFG_MEM_AP_SIZE: 0 = disabled, 1 = 4M, 2 = 8M, 3 reserved (RRG
                3-9). On PCI the BAR places the aperture and 8M it stays unless
                4M is asked for, as before. */
@@ -377,7 +377,7 @@ mach64_updatemapping(mach64_t *mach64)
        start and block 0 at 400h, as the RAGE LT PRO's auxiliary register
        aperture (RRG-G03300 2-15). FFFFF000h is what a BAR sizing probe
        leaves there, not an address. */
-    if (mach64->type == MACH64_GTB) {
+    if (mach64->chip->bar2 == MACH64_BAR2_REGS) {
         if (mach64->aux_base && (mach64->aux_base != 0xfffff000))
             mach64_mapping_set(&mach64->aux_mapping, mach64->aux_base, 0x1000);
         else
@@ -563,9 +563,9 @@ mach64_be_regs(uint32_t addr, void *priv)
 {
     mach64_t            *mach64 = (mach64_t *) ((svga_t *) priv)->priv;
     const mem_mapping_t *map    = &mach64->linear_mapping_big_endian;
-    const uint32_t       win    = (mach64->type >= MACH64_GTB) ? 0x1000 : mach64_reg_window(mach64);
+    const uint32_t       win    = (mach64->chip->be_regs == MACH64_BE_REGS_4K) ? 0x1000 : mach64_reg_window(mach64);
 
-    if ((mach64->type >= MACH64_VT) && ((addr - map->base) >= (map->size - win)))
+    if ((mach64->chip->be_regs != MACH64_BE_REGS_NONE) && ((addr - map->base) >= (map->size - win)))
         return mach64;
     return NULL;
 }
