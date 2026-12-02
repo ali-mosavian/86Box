@@ -606,6 +606,9 @@ void     mach64_wake_fifo_thread(mach64_t *mach64);
 void     mach64_wait_fifo_idle(mach64_t *mach64);
 void     mach64_reset_engine(mach64_t *mach64);
 
+/* The hardware cursor (vid_ati_mach64_cursor.c). */
+void     mach64_int_hwcursor_draw(svga_t *svga, int displine);
+
 /* The PLL (vid_ati_mach64_pll.c). */
 void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_pll_gen_test_written(mach64_t *mach64);

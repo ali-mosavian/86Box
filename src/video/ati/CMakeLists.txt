@@ -13,6 +13,7 @@
 add_library(ati OBJECT
     vid_ati_mach64.c
     vid_ati_mach64_pll.c
+    vid_ati_mach64_cursor.c
     vid_ati_mach64_accel.c
     vid_ati_mach64_3d.c
     vid_ati_mach64_ragepro.c
