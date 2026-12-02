@@ -481,6 +481,12 @@ main(int argc, char **argv)
     params.tmu[0].dSdX = 4LL << 32;
     params.tmu[0].dTdY = 4LL << 32;
     check(voodoo, g, "texture point mirror", &params);
+    /* filtered, a quarter texel a pixel across the edges where the mirror turns: the taps wrap there */
+    params.textureMode[0] |= 6;
+    params.tmu[0].dSdX = 1LL << 30;
+    params.tmu[0].dTdY = 1LL << 30;
+    params.tmu[0].startS += 250LL << 32;
+    check(voodoo, g, "texture bilinear mirror", &params);
 
     /* texture times the iterated colour, alpha from colour 1 inverted, blended by it */
     params_textured(&params);
