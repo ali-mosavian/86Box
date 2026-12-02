@@ -1158,11 +1158,11 @@ run_scaler_visibility_test(mach64_t *mach64)
  * saturation, and DP_MIX 17h averages the two predictions byte by byte.
  */
 static int
-yuv422_mc_blit(mach64_t *mach64, uint32_t src, uint32_t dst, uint32_t cntl, uint32_t mix)
+yuv422_mc_blit(mach64_t *mach64, uint32_t pix_width, uint32_t src, uint32_t dst, uint32_t cntl, uint32_t mix)
 {
     int wrong = 0;
 
-    mach64->dp_pix_width  = 0xc00000ccu;
+    mach64->dp_pix_width  = pix_width;
     mach64->dp_src        = 0x00000505u;
     mach64->dp_mix        = mix;
     mach64->write_mask    = 0xffffffffu;
@@ -1210,7 +1210,7 @@ run_yuv422_motion_comp_test(mach64_t *mach64)
     memset(mach64->svga.vram + dst, 0x55, 8);
 
     /* The prediction: a byte-exact copy. */
-    wrong += yuv422_mc_blit(mach64, src, dst, 0x00000040u, 0x00070007u);
+    wrong += yuv422_mc_blit(mach64, 0xc00000ccu, src, dst, 0x00000040u, 0x00070007u);
     if (memcmp(mach64->svga.vram + dst, ref, 8)) {
         fprintf(stderr, "YUV 422 MC copy: got %02x %02x %02x %02x %02x %02x %02x %02x\n", mach64->svga.vram[dst],
                 mach64->svga.vram[dst + 1], mach64->svga.vram[dst + 2], mach64->svga.vram[dst + 3], mach64->svga.vram[dst + 4],
@@ -1219,7 +1219,7 @@ run_yuv422_motion_comp_test(mach64_t *mach64)
     }
 
     /* The error block, added ONE/ONE with saturation. */
-    wrong += yuv422_mc_blit(mach64, err, dst, 0x00098a40u, 0x00070003u);
+    wrong += yuv422_mc_blit(mach64, 0xc00000ccu, err, dst, 0x00098a40u, 0x00070003u);
     for (int i = 0; i < 8; i++)
         expected[i] = (ref[i] + error[i] > 255) ? 255 : (uint8_t) (ref[i] + error[i]);
     if (memcmp(mach64->svga.vram + dst, expected, 8)) {
@@ -1230,7 +1230,7 @@ run_yuv422_motion_comp_test(mach64_t *mach64)
 
     /* A bidirectional prediction: the second reference averaged in. */
     memcpy(mach64->svga.vram + dst, ref, 8);
-    wrong += yuv422_mc_blit(mach64, src2, dst, 0x00000040u, 0x00170017u);
+    wrong += yuv422_mc_blit(mach64, 0xc00000ccu, src2, dst, 0x00000040u, 0x00170017u);
     for (int i = 0; i < 8; i++)
         expected[i] = (uint8_t) ((ref[i] + ref2[i]) >> 1);
     if (memcmp(mach64->svga.vram + dst, expected, 8)) {
@@ -1287,6 +1287,39 @@ run_scaler_intensity_and_24_test(mach64_t *m)
     return wrong;
 }
 
+/* The byte order of the two packed YUV 422 types (PRG-215R3 8-7): 11,
+   VYUY, is Y0 U Y1 V from the low byte up; 12, YVYU, is U Y0 V Y1. A
+   YUV 422 source scaled 1:1 into a YUV 422 destination passes through
+   unconverted, so either order shows in the other. */
+static int
+run_yuv422_order_test(mach64_t *mach64, unsigned src_format, unsigned dst_format, const uint8_t in[8], const uint8_t want[8])
+{
+    const uint32_t src   = 0x10000;
+    const uint32_t dst   = 0x20000;
+    int            wrong = 0;
+
+    memcpy(mach64->svga.vram + src, in, 8);
+    memset(mach64->svga.vram + dst, 0x55, 8);
+    wrong += yuv422_mc_blit(mach64, (src_format << 28) | (dst_format << 4) | dst_format, src, dst, 0x00000040u, 0x00070007u);
+    for (int i = 0; i < 8; i++) {
+        if (mach64->svga.vram[dst + i] != want[i]) {
+            fprintf(stderr, "YUV 422 %u to %u, byte %d: %02x, not %02x\n", src_format, dst_format, i, mach64->svga.vram[dst + i],
+                    want[i]);
+            wrong++;
+        }
+    }
+    return wrong;
+}
+
+static int
+run_yuv422_order_tests(mach64_t *mach64)
+{
+    static const uint8_t vyuy[8] = { 0x10, 0x40, 0x20, 0xc0, 0x30, 0x40, 0x40, 0xc0 };
+    static const uint8_t yvyu[8] = { 0x40, 0x10, 0xc0, 0x20, 0x40, 0x30, 0xc0, 0x40 };
+
+    return run_yuv422_order_test(mach64, 12, 11, yvyu, vyuy) + run_yuv422_order_test(mach64, 11, 12, vyuy, yvyu);
+}
+
 static void
 scaler_tests(void)
 {
@@ -1299,6 +1332,7 @@ scaler_tests(void)
     failures += run_scaler_color_compare_test(mach64);
     failures += run_scaler_visibility_test(mach64);
     failures += run_yuv422_motion_comp_test(mach64);
+    failures += run_yuv422_order_tests(mach64);
     card_close(mach64);
 }
 
