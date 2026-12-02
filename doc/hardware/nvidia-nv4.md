@@ -64,11 +64,27 @@ plane address in every memory mode, as on NV3. The BIOS's write pixel
 (INT 10h `0Ch`) in VBE mode `104h` (1024×768, 4 bpp planar) sets both to 2
 from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
 
+## PFIFO
+
+NV4's PFIFO is the shared one ([PFIFO chapter](nvidia-nv15-pfifo.md)),
+DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
+PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
+below).
+
 ## Driver behaviour
 
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
   with CR1F = `57h` and writes CR2C; it never writes PCRTC `START` or
   `CONFIG`, so VGA and VBE modes scan out from the VGA start address.
+- **XP in-box `nv4_disp`** (5.6.7.3, `nv4_mini.sys`): PnP installs it on the
+  first boot. Its resource manager starts PTIMER (`NUMERATOR` `24h`,
+  `DENOMINATOR` `0Dh`), sets an alarm 3 s ahead with its interrupt enabled,
+  and within 0.1 s initialises again: `TIME_1` from the wall clock,
+  `TIME_0` 0. It then loads channel 15 as a PIO channel by hand with the
+  caches off (PUSH1 `0Fh`, DMA_CTL 0) and polls DMA_CTL bit 31, reading
+  `PMC_INTR_0` and timing each poll on PTIMER, 250,000 times (about 6 s).
+  Found by recording the board's inputs (`NV_TRACE_RECORD`) up to the crash
+  and reading the minidumps on the guest's disk.
 
 ## Model choices
 
@@ -92,6 +108,11 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
   pins, and the board was sold as AGP 2x. `STATUS` is `0230h`
   (capability list, 66 MHz, medium DEVSEL). With straps 0 and no
   capability the board looked like a PCI card with 64-bit memory.
+- DMA_CTL reads VALID for a PIO channel and after reset, and an empty
+  pushbuffer with VALID clear loads its DMA object (`fifo_dma_ctl_valid`),
+  as on NV10. Without it XP's in-box driver timed out after 6 s, enabled
+  interrupts with the 3 s PTIMER alarm pending, and bugchecked
+  (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

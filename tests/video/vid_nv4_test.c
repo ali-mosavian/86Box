@@ -10,7 +10,7 @@
  *          rig in vid_nv3_rig.h with Creative's TNT board: what its BIOS
  *          and NVIDIA's drivers program, as their traces show it.
  *
- *          Run with a group name (card, display) for one group, or without for
+ *          Run with a group name (card, pfifo, display) for one group, or without for
  *          all of them.
  */
 #include <stdint.h>
@@ -66,6 +66,31 @@ test_card_agp(void)
     CHECK(nv3_rig_config_read(r, 0x48, 4) == 0x04000203, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
     nv3_rig_config_write(r, 0x4c, 0x04000302, 4);
     CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x04000302, "AGP_COMMAND %08x", nv3_rig_config_read(r, 0x4c, 4));
+    nv3_rig_destroy(r);
+}
+
+/* PFIFO */
+
+#define NV4_PFIFO_CACHES        0x002500u
+#define NV4_PFIFO_CACHE1_PUSH0  0x003200u
+#define NV4_PFIFO_CACHE1_PUSH1  0x003204u
+#define NV4_PFIFO_CACHE1_DMA_CTL 0x003230u
+
+/* XP's in-box resource manager (nv4_mini.sys 5.6.7.3) loads channel 15 as a PIO channel by hand with the caches
+   off: PUSH1 = 0Fh, then DMA_CTL = 0, and polls DMA_CTL for bit 31 (VALID), 250,000 times over about 6 s, before it
+   enables PFIFO and its interrupts. */
+static void
+test_pfifo_pio_channel_dma_ctl_valid(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, NV4_PFIFO_CACHES, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0x0f);
+    wr(r, NV4_PFIFO_CACHE1_DMA_CTL, 0);
+    CHECK(rd(r, NV4_PFIFO_CACHE1_DMA_CTL) & 0x80000000u, "a PIO channel's DMA_CTL reads VALID: %08x",
+          rd(r, NV4_PFIFO_CACHE1_DMA_CTL));
     nv3_rig_destroy(r);
 }
 
@@ -140,6 +165,11 @@ static const test_t card_tests[] = {
     { NULL,                 NULL                         }
 };
 
+static const test_t pfifo_tests[] = {
+    { "PIO channel DMA_CTL valid", test_pfifo_pio_channel_dma_ctl_valid },
+    { NULL,                        NULL                                 }
+};
+
 static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
@@ -152,6 +182,7 @@ static const struct {
     const test_t *tests;
 } groups[] = {
     { "card",    card_tests    },
+    { "pfifo",   pfifo_tests   },
     { "display", display_tests }
 };
 
