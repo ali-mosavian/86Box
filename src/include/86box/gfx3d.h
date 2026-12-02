@@ -212,7 +212,7 @@ typedef enum gfx3d_filter_rule_t {
     /* as the ATI Rage Pro: a nearest coordinate rounds to 65536ths of a texel and scales down by 2^-20, so that an edge
        above 0 belongs to the texel below it; a bilinear one rounds, less half a texel, to 4096ths of a cell of
        1/2^weight_bits of a texel, weight_bits being 1 to 7, and an edge between two cells belongs to the lower, the
-       cell's number being the weight; with weight_bits 0 or 8 the fraction weighs by 256ths. Both lerps round. */
+       cell's number being the weight; with weight_bits 0 or 8 the fraction weighs by 256ths. Both lerps round, and the one between two levels. */
     GFX3D_FILTER_RULE_CELLS
 } gfx3d_filter_rule_t;
 
