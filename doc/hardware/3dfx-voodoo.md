@@ -84,6 +84,9 @@ established.
 - TMU configuration (`trexInit1` bit 18). The TMU sends its configuration
   word in place of its texel, a byte to a channel with blue lowest. Glide
   sets the bit while it probes a board; a Voodoo2's word is 8D1h.
+- Clipping (`FBZ_CLIP`). Off, only the triangle's vertices limit the rows
+  drawn, whatever the display height. Glide's probe draws before it sets
+  a display mode.
 
 ## Model choices
 

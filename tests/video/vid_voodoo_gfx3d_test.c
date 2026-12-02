@@ -468,6 +468,16 @@ main(int argc, char **argv)
     params.clipHighY = 60;
     check(voodoo, g, "clip", &params);
 
+    /* with clipping off only the vertices limit the rows, whatever the display height: 0, as Glide probes before it
+       sets a mode, and half of the triangle's */
+    params_triangle(&params);
+    params.fbzMode &= ~FBZ_CLIP;
+    voodoo->v_disp = 0;
+    check(voodoo, g, "no clip before a display mode", &params);
+    voodoo->v_disp = HEIGHT / 2;
+    check(voodoo, g, "no clip below the display", &params);
+    voodoo->v_disp = HEIGHT;
+
     params_textured(&params);
     check(voodoo, g, "texture point", &params);
 

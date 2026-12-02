@@ -611,6 +611,19 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
     }
 }
 
+/* The row past the last one a triangle's vertices reach. */
+static int
+rows_below(const voodoo_params_t *params)
+{
+    const int32_t a = vertex_coord(params->vertexAy);
+    const int32_t b = vertex_coord(params->vertexBy);
+    const int32_t c = vertex_coord(params->vertexCy);
+    int32_t       y = (a > b) ? a : b;
+
+    y = (y > c) ? y : c;
+    return ((y + 15) >> 4) + 1;
+}
+
 static void
 state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, gfx3d_state_t *st)
 {
@@ -631,7 +644,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
         st->clip_bottom = params->clipHighY;
     } else {
         st->clip_right  = width;
-        st->clip_bottom = voodoo->v_disp;
+        st->clip_bottom = rows_below(params); /* with clipping off only the vertices limit the rows */
     }
     if (fbz & FBZ_Y_ORIGIN) {
         const int top = st->clip_top;
