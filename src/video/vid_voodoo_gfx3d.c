@@ -509,6 +509,26 @@ fog_unit(uint32_t mode, gfx3d_unit_t *u)
     }
 }
 
+/* The keys voodoo_half_triangle() tests before the colour combine: the chroma key on the colour path's other input,
+   the alpha mask on bit 0 of the alpha path's. */
+static void
+keys_of(const voodoo_params_t *params, gfx3d_combiner_t *c)
+{
+    const uint32_t path = params->fbzColorPath;
+
+    if (params->fbzMode & FBZ_CHROMAKEY) {
+        c->key[0].source    = color_other(path & 3);
+        c->key[0].test.func = GFX3D_CMP_EQUAL;
+        c->key[0].test.key  = params->chromaKey;
+        c->key[0].test.mask = 0x00ffffff;
+    }
+    if (params->fbzMode & FBZ_ALPHA_MASK) {
+        c->key[1].source    = color_other((path >> 2) & 3);
+        c->key[1].test.func = GFX3D_CMP_EQUAL;
+        c->key[1].test.mask = 0x01000000; /* bit 0 clear */
+    }
+}
+
 /* The texture stages and their units, and the colour unit. */
 static void
 combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, gfx3d_state_t *st)
@@ -523,6 +543,7 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
     st->textures = sampled_tmus(voodoo, params, tmus);
     color_unit(params->fbzColorPath, &c->color);
     fog_unit(params->fogMode, &c->fog);
+    keys_of(params, c);
     for (unsigned int i = 0; i < st->textures; i++) {
         texture_of(g, voodoo, params, tmus[i], &st->texture[i]);
         st->perspective = st->perspective || (params->textureMode[tmus[i]] & TEXTUREMODE_TPERSP_ST);
