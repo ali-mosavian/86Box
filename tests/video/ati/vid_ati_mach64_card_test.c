@@ -188,6 +188,38 @@ aux_aperture_tests(void)
     }
 }
 
+/* The writable PCI COMMAND bits: the VT and the 3D Rage have no bus
+   master, whose enable is "Always 0" (VT RRG 7-1); the Rage Pro has one. */
+static void
+pci_command_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        uint8_t         command;
+    } cards[] = {
+        { &mach64vt_device,      "mach64vt_device",      0x23 },
+        { &mach64gt_device,      "mach64gt_device",      0x23 },
+        { &mach64ragepro_device, "mach64ragepro_device", 0x27 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        uint8_t   command;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, PCI_REG_COMMAND, 1, 0x27, mach64);
+        command = mach64_pci_read(0, PCI_REG_COMMAND, 1, mach64);
+        if (command != cards[i].command) {
+            printf("FAIL %s: PCI COMMAND reads %02x after 27h, not %02x\n", cards[i].name, command, cards[i].command);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* PCI 40h at power-up on the chips with block I/O: bit 2, block I/O,
    follows the strap, which these boards set (VT RRG 7-4). */
 static void
@@ -286,6 +318,7 @@ main(int argc, char **argv)
     board_tests();
     ext_vpll_tests();
     aux_aperture_tests();
+    pci_command_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
