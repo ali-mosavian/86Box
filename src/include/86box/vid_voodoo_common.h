@@ -437,6 +437,10 @@ typedef struct voodoo_t {
     int      swap_interval;
     uint32_t swap_offset;
     int      swap_pending;
+    /* an immediate swap of a buffer gfx3d draws: shown from the next retrace, when its read-back lands; under
+       swap_mutex, as the swap state is */
+    uint32_t flip_offset;
+    int      flip_pending;
 
     int bilinear_enabled;
     int dithersub_enabled;

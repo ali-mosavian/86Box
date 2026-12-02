@@ -290,7 +290,8 @@ draw_into(voodoo_t *voodoo, voodoo_gfx3d_t *g, uint32_t offset)
 }
 
 /* On a renderer that holds draws back: the CPU touching a buffer drawn into sees the drawing and its write lands on
-   it; showing a buffer puts its drawing into video memory, and a retrace again only after drawing into it. */
+   it; showing a buffer starts its read-back, which the retrace finishes, and a retrace finishes again only after drawing
+   into it. */
 static void
 check_held_drawing(voodoo_t *voodoo)
 {
@@ -328,8 +329,8 @@ check_held_drawing(voodoo_t *voodoo)
     memset(voodoo->fb_mem, 0x55, beside);
     draw_into(voodoo, g, 0);
     voodoo_gfx3d_show(g, voodoo, 0);
-    if (load16(voodoo->fb_mem, at) != drawn)
-        fail("held: showing a buffer left its drawing out");
+    if (!voodoo_gfx3d_retrace(g, voodoo) || (load16(voodoo->fb_mem, at) != drawn))
+        fail("held: the retrace after showing a buffer left its drawing out");
     draw_into(voodoo, g, beside);
     if (voodoo_gfx3d_retrace(g, voodoo))
         fail("held: a retrace after drawing beside the shown buffer");
@@ -341,6 +342,47 @@ check_held_drawing(voodoo_t *voodoo)
     if (voodoo_gfx3d_retrace(g, voodoo))
         fail("held: a retrace twice for one drawing");
     voodoo_gfx3d_close(g);
+}
+
+/* A swap starts the read-back of the buffer it shows and does not wait for it, where the host GPU can start one; the
+   retrace lands it. */
+static void
+check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
+{
+    const uint64_t before = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started;
+    uint64_t       started;
+
+    voodoo->row_width = ROW_BYTES;
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, 0, FB_SIZE);
+    draw_into(voodoo, g, 0);
+    voodoo_gfx3d_show(g, voodoo, 0);
+    started = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started - before;
+    if (started != (uint64_t) starts) {
+        fprintf(stderr, "show: %d read-backs started, not %d\n", (int) started, starts);
+        failures++;
+    }
+    if (!voodoo_gfx3d_retrace(g, voodoo) || (load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 40, 30)) == 0x5555))
+        fail("show: the retrace left its drawing out");
+}
+
+/* An immediate swap of a buffer gfx3d draws waits for the retrace, which shows it once; the last of several swaps is the
+   one shown. */
+static void
+check_flip_at_retrace(voodoo_t *voodoo)
+{
+    uint32_t offset = 0;
+
+    voodoo->swap_mutex = thread_create_mutex();
+    if (voodoo_flip_due(voodoo, &offset))
+        fail("flip: a buffer waits before any swap");
+    voodoo_flip_at_retrace(voodoo, 0x1000);
+    voodoo_flip_at_retrace(voodoo, 0x2000);
+    if (!voodoo_flip_due(voodoo, &offset) || (offset != 0x2000))
+        fail("flip: the retrace does not show the last buffer swapped");
+    if (voodoo_flip_due(voodoo, &offset))
+        fail("flip: a buffer shown twice");
+    thread_close_mutex(voodoo->swap_mutex);
 }
 
 /* The config asking for no host GPU renderer opens none. */
@@ -668,9 +710,12 @@ main(int argc, char **argv)
     }
     check(voodoo, g, "fog table", &params);
 
+    if (host)
+        check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
     if (!host) { /* on a renderer of their own */
         check_held_drawing(voodoo);
+        check_flip_at_retrace(voodoo);
         check_open_host_unasked(voodoo);
     }
     if (failures) {
