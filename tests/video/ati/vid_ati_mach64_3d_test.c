@@ -700,6 +700,16 @@ control_tests(void)
     expect_int("Rage II COLOR_OVERRIDE", mach64_3d_color_override(&rage2c_chip, COLOR_OVERRIDE | TEX_MAP_AEN), 1);
     expect_int("COLOR_OVERRIDE without TEX_MAP_AEN", mach64_3d_color_override(&rage_chip, COLOR_OVERRIDE), 0);
     expect_int("Rage Pro ALPHA_BLEND_SAT", mach64_3d_color_override(&ragepro_gb_chip, RP_ALPHA_BLEND_SAT | TEX_MAP_AEN), 0);
+
+    /* ALPHA_MOD_MSB (ALPHA_TST_CNTL bit 7): with TEX_MAP_AEN the texel alpha's
+     * MSB picks the blend's source alpha, 00h or the interpolated alpha
+     * (RRG-G03300 5-18). With TEX_AMASK_AEN the pair is invalid; the mask
+     * goes on. */
+    expect_int("ALPHA_MOD_MSB, MSB set", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x80, 0x40, 0x99), 0x40);
+    expect_int("ALPHA_MOD_MSB, MSB clear", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x00);
+    expect_int("ALPHA_MOD_MSB off", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, 0, 0x7f, 0x40, 0x99), 0x99);
+    expect_int("ALPHA_MOD_MSB without TEX_MAP_AEN", mach64_rp_alpha_mod_msb(0, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x99);
+    expect_int("ALPHA_MOD_MSB with TEX_AMASK_AEN", mach64_rp_alpha_mod_msb(TEX_MAP_AEN | TEX_AMASK_AEN, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x99);
 }
 
 /* The texel path's packed forms against the component ones. */
