@@ -20,6 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __GLIBC__
+#    include <malloc.h>
+#endif
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
@@ -1937,6 +1940,64 @@ test_batch_keeps_palette(void)
             memcpy(expected, vram, sizeof(vram));
     }
     gfx3d_renderer_close(renderer);
+}
+
+/* A batch of more paletted states than it first has room for keeps each state's palette. The C library overwrites what
+   it frees, and a block behind the states keeps them from growing in place, so that a palette left where they were
+   shows. */
+static void
+test_batch_keeps_palettes_of_many_states(void)
+{
+    enum { COUNT = 64 };
+    void           *behind[COUNT];
+    gfx3d_memory_t  serial_mem;
+    static uint8_t  serial_vram[sizeof(vram)];
+    static uint32_t palettes[COUNT][256];
+    gfx3d_state_t   st;
+    gfx3d_batch_t  *batch;
+
+    serial_mem      = mem;
+    serial_mem.base = serial_vram;
+    memset(vram, 0, sizeof(vram));
+    memset(serial_vram, 0, sizeof(serial_vram));
+    state_rgb565(&st);
+    st.textures = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_CI8;
+    st.texture[0].log2_width      = 2;
+    st.texture[0].log2_height     = 2;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = sizeof(vram) - 16;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+    batch                         = gfx3d_batch_create(&mem, 4);
+    CHECK(batch != NULL);
+    if (!batch)
+        return;
+#ifdef __GLIBC__
+    mallopt(M_PERTURB, 0x5a);
+    mallopt(M_MMAP_THRESHOLD, 1 << 25); /* blocks that can be left behind, not remapped */
+#endif
+    for (int i = 0; i < COUNT; i++) { /* each in a cell of 4 pixels of its own */
+        const float          x    = (float) ((i % (WIDTH / 4)) * 4);
+        const float          y    = (float) ((i / (WIDTH / 4)) * 4);
+        const gfx3d_vertex_t v[3] = { vertex(x, y, 0.0f, 0xffffffff), vertex(x + 4, y, 0.0f, 0xffffffff), vertex(x, y + 4, 0.0f, 0xffffffff) };
+
+        for (int k = 0; k < 256; k++)
+            palettes[i][k] = 0xff000000u | ((uint32_t) (i * 37 + k * 5) * 0x10101u);
+        st.texture[0].palette = palettes[i];
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&serial_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        behind[i] = malloc(64);
+    }
+    CHECK(gfx3d_batch_pending(batch) == COUNT); /* drawn together, as a batch of one state each */
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_close(batch);
+    for (int i = 0; i < COUNT; i++)
+        free(behind[i]);
+#ifdef __GLIBC__
+    mallopt(M_PERTURB, 0);
+#endif
+    CHECK(!memcmp(vram, serial_vram, sizeof(vram)));
 }
 
 /* The interpreter as a span. */
@@ -5733,6 +5794,7 @@ main(void)
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();
     test_batch_keeps_palette();
+    test_batch_keeps_palettes_of_many_states();
     test_jit_cache();
     test_jit_verify();
     test_compiled_rows();

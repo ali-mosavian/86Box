@@ -355,6 +355,15 @@ same_state(const stored_state_t *s, const gfx3d_state_t *st)
     return !memcmp(&s->state, &probe, sizeof(probe));
 }
 
+/* Points a stored state's paletted textures at its own copies of the palettes. */
+static void
+bind_palettes(stored_state_t *s)
+{
+    for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        if (s->state.texture[i].palette)
+            s->state.texture[i].palette = s->palette[i];
+}
+
 /* The index of the state in the batch: the last one when it is the same, else a new copy. */
 static int
 intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32_t *index)
@@ -373,16 +382,17 @@ intern_state(gfx3d_batch_t *b, const gfx3d_state_t *st, gfx3d_span_fn fn, uint32
             return 0;
         b->states    = n;
         b->state_cap = cap;
+        for (uint32_t i = 0; i < b->state_count; i++) /* the block may have moved */
+            bind_palettes(&n[i]);
     }
     s                  = &b->states[b->state_count];
     s->state           = *st;
     s->compiled.fn     = fn;
     s->compiled.verify = 0;
     for (unsigned int i = 0; i < GFX3D_MAX_TEXTURES; i++)
-        if (st->texture[i].palette) {
+        if (st->texture[i].palette)
             memcpy(s->palette[i], st->texture[i].palette, sizeof(s->palette[i]));
-            s->state.texture[i].palette = s->palette[i];
-        }
+    bind_palettes(s);
     *index = b->state_count++;
     return 1;
 }
