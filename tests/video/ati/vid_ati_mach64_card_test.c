@@ -188,6 +188,33 @@ aux_aperture_tests(void)
     }
 }
 
+/* GP_IO through sparse I/O select 1Eh, 7AECh at the 2ECh base: the VT and
+   the 3D Rage have it there (VT/RAGE RRG 4-4), as do the later chips. */
+static void
+gp_io_sparse_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64vt_device), BOARD(mach64gt_device), BOARD(mach64gtb_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_ext_outb(0x7aec, 0x5a, mach64);
+        if ((mach64->gp_io & 0xff) != 0x5a) {
+            printf("FAIL %s: a write to 7AECh left GP_IO at %08x\n", cards[i].name, mach64->gp_io);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* The writable PCI COMMAND bits: the VT and the 3D Rage have no bus
    master, whose enable is "Always 0" (VT RRG 7-1); the Rage Pro has one. */
 static void
@@ -319,6 +346,7 @@ main(int argc, char **argv)
     ext_vpll_tests();
     aux_aperture_tests();
     pci_command_tests();
+    gp_io_sparse_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
