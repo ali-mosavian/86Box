@@ -960,6 +960,64 @@ test_dither_rage_pro(void)
 #endif
 }
 
+/* A dither holds the destination's red to the state's largest, green and blue and an undithered red as they are. */
+static void
+test_dither_red_max(void)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.0f, 0xffffffff), vertex(16, 0, 0.0f, 0xffffffff), vertex(0, 16, 0.0f, 0xffffffff) };
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_RGB332;
+    st.color_buffer.pitch = WIDTH;
+    st.gouraud            = 0;
+    for (int kind = GFX3D_DITHER_NONE; kind <= GFX3D_DITHER_FULL_RANGE_GREEN; kind++) {
+        int wrong = 0;
+
+        st.dither         = (gfx3d_dither_kind_t) kind;
+        st.dither_red_max = 6;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 4; x++)
+                wrong += vram[y * WIDTH + x] != ((kind == GFX3D_DITHER_NONE) ? 0xff : 0xdf);
+        CHECK(!wrong);
+    }
+
+    /* a red below it, dithered to 5 and 6, stays, and without it the red reaches 7 */
+    {
+        const gfx3d_vertex_t w[3] = { vertex(0, 0, 0.0f, 0xffb00000), vertex(16, 0, 0.0f, 0xffb00000), vertex(0, 16, 0.0f, 0xffb00000) };
+        int                  low  = 0;
+        int                  high = 0;
+
+        st.dither = GFX3D_DITHER_TRUNCATED;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &w[0], &w[1], &w[2], 0.5f);
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++) {
+                low += vram[y * WIDTH + x] == 0xa0;
+                high += vram[y * WIDTH + x] == 0xc0;
+            }
+        CHECK((low == 8) && (high == 8));
+        st.dither_red_max = 0;
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(vram[0] == 0xff);
+    }
+
+    /* the span compilers leave it to the interpreter under a dither */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.color_format   = GFX3D_FMT_RGB565;
+        st.dither_red_max = 6;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.dither = GFX3D_DITHER_NONE;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
    pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
@@ -6445,6 +6503,7 @@ main(void)
     test_guard_drew_triangle();
     test_dither_full_range();
     test_dither_rage_pro();
+    test_dither_red_max();
     test_fog_table_w();
     test_combine_keys();
     test_depth_sources();

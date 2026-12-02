@@ -231,6 +231,17 @@ spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t, int green_le
     return argb;
 }
 
+/* A colour whose red, in the bits the destination keeps of it, is no more than max. */
+static uint32_t
+limit_red(gfx3d_format_t format, uint32_t argb, uint32_t max)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]) || ((channel(argb, 16) >> (8 - bits[0])) <= max))
+        return argb;
+    return (argb & ~0xff0000u) | (max << (24 - bits[0]));
+}
+
 /* The colour at pixel (x, y) dithered to the destination's precision, as the state's dither says. */
 static uint32_t
 dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
@@ -240,10 +251,13 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
     switch (st->dither) {
         case GFX3D_DITHER_FULL_RANGE:
         case GFX3D_DITHER_FULL_RANGE_GREEN:
-            return spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+            color = spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+            break;
         default:
-            return add_step_fraction(st->color_format, color, t);
+            color = add_step_fraction(st->color_format, color, t);
+            break;
     }
+    return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
 }
 
 /* The destination a blend reads with the dither taken back, as dither_subtract says: each colour channel of b bits

@@ -1687,7 +1687,7 @@ textures_samplable(const gfx3d_state_t *st)
 static int
 dither_drawable(const gfx3d_state_t *st)
 {
-    return (st->dither != GFX3D_DITHER_FULL_RANGE_GREEN)
+    return (st->dither != GFX3D_DITHER_FULL_RANGE_GREEN) && ((st->dither == GFX3D_DITHER_NONE) || !st->dither_red_max)
         && ((st->dither_matrix != GFX3D_DITHER_4X8) || ((st->dither == GFX3D_DITHER_NONE) && !st->dither_subtract));
 }
 
