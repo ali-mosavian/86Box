@@ -317,11 +317,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   71.86's 32 bpp desktop by 3 pixels into a left border of 0 and wrote
   before its line buffer (AddressSanitizer, at X's exit).
 - `CR1A` bits 7:6 (sync off) put the display in DPMS: a black frame of
-  the screen's last size ([display chapter](nvidia-nv15-display.md)).
-  nouveau's DPMS off (Debian 7, `xset dpms force off`) writes `CR1A` = `C4h`,
-  `SR01` bit 5 and `CR17` bit 7 clear. Before, the stopped CRTC left the old
-  640×480 picture on screen, at 80 pixels wide. Found by reading the VGA
-  registers before and after through `/dev/port`.
+  the screen's last size ([display chapter](nvidia-nv15-display.md)), and
+  extended scanout with the screen off keeps the mode's width. nouveau's DPMS
+  off (Debian 7, `xset dpms force off`) writes `SR01` bit 5, then `CR17` bit
+  7 clear and `CR1A` = `C4h`. Before, the stopped CRTC left the old 640×480
+  picture on screen, and the screen-off width, in character clocks, made it
+  80 pixels wide. Found by reading the VGA registers before and after through
+  `/dev/port`.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

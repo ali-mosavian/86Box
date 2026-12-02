@@ -190,6 +190,7 @@ nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display)
     display->hblank_bits  = mask == 0x7f ? 7 : mask == 0x3f ? 6 : 0;
     display->pel_panning  = s->attrregs[0x13];
     display->dpms         = s->dpms;
+    display->width        = (unsigned) s->hdisp;
 }
 
 unsigned

@@ -280,7 +280,9 @@ its 16 bpp modes, a pan of whole bytes that the model does not apply.
 `CR1A` bits 7:6 turn the horizontal and vertical syncs off: DPMS standby
 (`80h`), suspend (`40h`) and off (`C0h`), as nouveau's `nv_crtc_dpms` and
 rivafb write them. With either sync off the model shows a black frame of the
-screen's last size (the svga core's DPMS state).
+screen's last size (the svga core's DPMS state). Extended scanout with the
+screen off (`SR01` bit 5) or the CRTC stopped (`CR17` bit 7 clear) is black
+at the mode's width.
 
 ### DAC ports and palette
 

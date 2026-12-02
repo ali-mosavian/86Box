@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <86box/86box.h>
 #include <86box/device.h>
@@ -100,6 +101,23 @@ nv_vga_panning(const nv_t *d)
     return (d->svga.crtc[0x28] & 3) ? 0 : d->ar13;
 }
 
+/* A black line of the mode's width, for extended scanout with the screen off: the svga core's blank renderer counts
+   the width in character clocks. */
+static void
+nv_vga_render_off(svga_t *s)
+{
+    const int line = s->displine + s->y_add;
+    if (line < 0 || line >= 2048 || !s->monitor->target_buffer || !s->monitor->target_buffer->line[line])
+        return;
+    if (s->firstline_draw == 2000)
+        s->firstline_draw = s->displine;
+    s->lastline_draw = s->displine;
+    const int x = MAX(s->x_add, 0);
+    const int width = s->hdisp + s->x_add - x;
+    if (width > 0)
+        memset(&s->monitor->target_buffer->line[line][x], 0, (size_t) width * sizeof(uint32_t));
+}
+
 void
 nv_vga_recalc(svga_t *s)
 {
@@ -114,6 +132,8 @@ nv_vga_recalc(svga_t *s)
     // CR1A bits 7:6 turn the horizontal and vertical syncs off: DPMS standby, suspend and off (nouveau's
     // nv_crtc_dpms). With no sync the monitor shows nothing.
     s->dpms = (s->crtc[0x1a] & 0xc0) != 0;
+    // The svga core's own DPMS lines count the width in character clocks, which extended scanout keeps in pixels.
+    s->dpms_render = pixel_format ? nv_vga_render_off : NULL;
     if (pixel_format)
         s->scrollcache = s->half_pixel = 0;
     if (pixel_format) {
@@ -124,6 +144,13 @@ nv_vga_recalc(svga_t *s)
                     pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
                     svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
+        if (s->scrblank || !(s->crtc[0x17] & 0x80)) {
+            // The screen is off (SR01 bit 5) or the CRTC stopped: black, at the mode's width. The svga core left the
+            // width in character clocks, a size its DPMS state would keep.
+            s->hdisp *= 8;
+            s->dots_per_clock = 8;
+            s->render = nv_vga_render_off;
+        }
     }
     if (d->chip->crtc_timing_extensions)
         nv_vga_extend_timing(s);

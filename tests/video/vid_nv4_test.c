@@ -1238,21 +1238,29 @@ test_display_extended_pel_panning(void)
 }
 
 /* nouveau's DPMS writes CR1A bits 7:6, the sync disables: 80h standby (no horizontal sync), 40h suspend (no vertical
-   sync), C0h off. It also sets SR01 bit 5 and clears CR17 bit 7 for off, and leaves the 640x480x16 mode's timings.
-   Any sync off puts the svga core in its DPMS state: a black frame of the size the screen had. Before, the core kept
-   the screen's last picture, at 80 pixels wide, as the CRTC stopped. */
+   sync), C0h off; for every state but on it also sets SR01 bit 5 (screen off), and for off clears CR17 bit 7. The
+   640x480x16 mode's timings stay. Any sync off puts the svga core in its DPMS state (a black frame), and a screen that
+   is off keeps the mode's width. Before, the core kept the last picture as the CRTC stopped, and with the screen off
+   took the width in character clocks: 80 pixels, a size its DPMS state then kept. */
 static void
 test_display_dpms(void)
 {
-    static const uint8_t cr1a[] = { 0x04, 0x84, 0x44, 0xc4 };
+    static const struct {
+        uint8_t sr01, cr17, cr1a;
+    } states[] = { { 0x01, 0xc3, 0x04 }, { 0x21, 0xc3, 0x84 }, { 0x21, 0xc3, 0x44 }, { 0x21, 0x43, 0xc4 } };
     nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
     nv3_rig_display_t display;
 
+    crtc_write(r, 0x01, 0x4f);
     crtc_write(r, 0x28, 0x02);
-    for (unsigned i = 0; i < sizeof(cr1a); i++) {
-        crtc_write(r, 0x1a, cr1a[i]);
+    for (unsigned i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+        nv3_rig_out(r, 0x3c4, 1);
+        nv3_rig_out(r, 0x3c5, states[i].sr01);
+        crtc_write(r, 0x17, states[i].cr17);
+        crtc_write(r, 0x1a, states[i].cr1a);
         nv3_rig_display(r, &display);
-        CHECK(display.dpms == (i != 0), "CR1A %02x: DPMS %d", cr1a[i], display.dpms);
+        CHECK(display.dpms == (i != 0) && display.width == 640, "SR01 %02x CR17 %02x CR1A %02x: DPMS %d, %u pixels",
+              states[i].sr01, states[i].cr17, states[i].cr1a, display.dpms, display.width);
     }
     nv3_rig_destroy(r);
 }

@@ -489,8 +489,14 @@ nv_test_recompute(svga_t *svga)
 {
     svga->memaddr_latch = ((uint32_t) svga->crtc[0x0c] << 8) | svga->crtc[0x0d];
     svga->rowoffset     = svga->crtc[0x13];
-    svga->hdisp = svga->hdisp_time = 0;
+    svga->hdisp_time = 0;
     svga->htotal = svga->crtc[0] + 5; /* as svga_recalctimings, before the card's extensions */
+    /* the width as svga_recalctimings leaves it in a graphics mode: character clocks of 8 pixels, or, with the screen
+       off (SR01 bit 5) or the CRTC stopped (CR17 bit 7 clear), character clocks */
+    svga->scrblank = svga->seqregs[1] & 0x20;
+    svga->hdisp    = svga->crtc[1] + 1;
+    if (!svga->scrblank && (svga->crtc[0x17] & 0x80))
+        svga->hdisp *= 8;
     svga->vtotal = svga->dispend = svga->vsyncstart = svga->vblankstart = 0;
     /* the horizontal blank and the line compare, as svga_recalctimings computes them */
     svga->hblankstart     = svga->crtc[2];
