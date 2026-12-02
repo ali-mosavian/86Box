@@ -205,6 +205,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   access on the path; NV15 under 71.84 fails the same way, and without the
   Pentium III plug-in too. Found by logging the exception record at
   KERNEL32's `UnhandledExceptionFilter`.
+- **71.84 on Win98, NFS III**: the DX5 renderer fills system-memory
+  surfaces whose memory it set with `SetSurfaceDesc` (client memory, flag
+  `100h`; `fpVidMem` the game's buffer) and Blts them into its AGP
+  textures. The copy (`B0267BD0h`) takes the source from the driver's own
+  surface object: its original allocation (heap base from `B00DEA70h` plus
+  +`28h`), not `fpVidMem`. All 434 such Blts in the menus read that empty
+  allocation, and 183 of the 189 textures the menus sample stayed zero
+  (matrix T3). The same `nvdd32` also clears its current texture on every new
+  `TEXTUREHANDLE` (`B01AA64Dh`), as 72.14 does. NV15 under 71.84 loses the
+  same artwork; Detonator 3.68 draws the menus. Found with watchpoints on
+  the Blt entry (`B0131580h`) and the row copy (`B01621D0h`).
 
 ## Model choices
 
