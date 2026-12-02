@@ -46,6 +46,10 @@ The picture goes off while CRTC_HSYNC_DIS or CRTC_VSYNC_DIS stops a sync,
 and from the CT on while DAC_PDWN (DAC_CNTL bit 15) powers the internal DAC
 down (RRG-G02700 4-34). This holds in VGA modes too.
 
+From the CT on, a VGA mode's dot clock is the PLL's VCLK that GENMO bits
+3:2 select (RRG-G02700 4-38). The BIOS's 132-column modes program VCLK2
+for it. Until the BIOS sets up the PLL, VCLK_SRC_SEL picks the bus clock.
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
