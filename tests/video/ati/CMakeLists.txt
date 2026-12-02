@@ -18,12 +18,20 @@ target_include_directories(mach64_accel_tests PRIVATE
 )
 add_test(NAME Mach64.Accel COMMAND mach64_accel_tests)
 
-add_executable(mach64_3d_tests vid_ati_mach64_3d_test.c)
+# the 3D engine draws through the triangle pipeline, on its software backend alone (the test stubs threads)
+add_executable(mach64_3d_tests
+    vid_ati_mach64_3d_test.c
+    ${PROJECT_SOURCE_DIR}/src/video/ati/vid_ati_mach64_gfx3d.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+)
 target_include_directories(mach64_3d_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
     ${PROJECT_BINARY_DIR}/src/include
+    $<TARGET_PROPERTY:gfx3d,INCLUDE_DIRECTORIES>
 )
+target_compile_definitions(mach64_3d_tests PRIVATE $<TARGET_PROPERTY:gfx3d,COMPILE_DEFINITIONS>)
+target_link_libraries(mach64_3d_tests PRIVATE gfx3d Threads::Threads)
 add_test(NAME Mach64.3D COMMAND mach64_3d_tests)
 add_test(NAME Mach64.Palette COMMAND mach64_3d_tests --palette)
 add_test(NAME Mach64.VQ COMMAND mach64_3d_tests --vq)
@@ -32,6 +40,17 @@ add_test(NAME Mach64.Dither COMMAND mach64_3d_tests --dither)
 add_test(NAME Mach64.Composite COMMAND mach64_3d_tests --composite)
 add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
 add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
+
+# the same vectors with the Rage Pro's triangles drawn through the triangle pipeline
+foreach(vectors IN ITEMS 3D Palette VQ Mip Dither Composite Bilinear Modulate)
+    string(TOLOWER ${vectors} option)
+    if(vectors STREQUAL "3D")
+        add_test(NAME Mach64.Gfx3D.3D COMMAND mach64_3d_tests)
+    else()
+        add_test(NAME Mach64.Gfx3D.${vectors} COMMAND mach64_3d_tests --${option})
+    endif()
+    set_tests_properties(Mach64.Gfx3D.${vectors} PROPERTIES ENVIRONMENT MACH64_GFX3D=1)
+endforeach()
 
 add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)
 target_include_directories(mach64_busmaster_tests PRIVATE
