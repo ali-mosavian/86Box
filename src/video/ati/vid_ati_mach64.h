@@ -637,58 +637,30 @@ enum {
     HOST_BYTE_ALIGN = (1 << 0)
 };
 
-void     mach64_write(uint32_t addr, uint8_t val, void *priv);
-void     mach64_writew(uint32_t addr, uint16_t val, void *priv);
-void     mach64_writel(uint32_t addr, uint32_t val, void *priv);
-uint8_t  mach64_read(uint32_t addr, void *priv);
-uint8_t *mach64_debug_ptr(uint32_t addr, int write, void *priv);
-uint16_t mach64_readw(uint32_t addr, void *priv);
-uint32_t mach64_readl(uint32_t addr, void *priv);
-void     mach64_updatemapping(mach64_t *mach64);
-void     mach64_update_rom(mach64_t *mach64);
-uint8_t  mach64_rom_bar_byte1(const mach64_t *mach64);
-uint32_t mach64_block_io(const mach64_t *mach64);
-void     mach64_io_map(mach64_t *mach64);
-void     mach64_io_unmap(mach64_t *mach64);
-void     mach64_recalctimings(svga_t *svga);
-void     mach64_start_fill(mach64_t *mach64);
-void     mach64_start_line(mach64_t *mach64);
-void     mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64);
-void     mach64_load_context(mach64_t *mach64);
-void     mach64_overlay_draw(svga_t *svga, int displine);
-void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
+/* The card (vid_ati_mach64.c). */
+void     mach64_update_irqs(mach64_t *mach64);
+void     mach64_ragepro_bm_eol(mach64_t *mach64); /* BUSMASTER_EOL_INT */
 
+/* Registers (vid_ati_mach64_regs.c). */
 uint8_t  mach64_ext_readb(uint32_t addr, void *priv);
 uint16_t mach64_ext_readw(uint32_t addr, void *priv);
 uint32_t mach64_ext_readl(uint32_t addr, void *priv);
 void     mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv);
 void     mach64_ext_writew(uint32_t addr, uint16_t val, void *priv);
 void     mach64_ext_writel(uint32_t addr, uint32_t val, void *priv);
-void     mach64_fifo_thread(void *param);
-void     mach64_wake_fifo_thread(mach64_t *mach64);
-void     mach64_wait_fifo_idle(mach64_t *mach64);
-void     mach64_reset_engine(mach64_t *mach64);
 
-/* The hardware cursor (vid_ati_mach64_cursor.c). */
-void     mach64_int_hwcursor_draw(svga_t *svga, int displine);
+/* I/O decode (vid_ati_mach64_io.c). */
+uint32_t mach64_block_io(const mach64_t *mach64);
+void     mach64_io_map(mach64_t *mach64);
+void     mach64_io_unmap(mach64_t *mach64);
 
-/* PCI configuration space (vid_ati_mach64_pci.c). */
-uint8_t  mach64_pci_read(int func, int addr, int len, void *priv);
-void     mach64_pci_write(int func, int addr, int len, uint8_t val, void *priv);
-
-/* The PLL (vid_ati_mach64_pll.c). */
-void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
-void     mach64_pll_gen_test_written(mach64_t *mach64);
-void     mach64_vt_pll_reset(mach64_t *mach64);
-
-/* The card (vid_ati_mach64.c). */
-void     mach64_update_irqs(mach64_t *mach64);
+/* Memory decode (vid_ati_mach64_mem.c). */
+void     mach64_mem_init(mach64_t *mach64);
+void     mach64_mem_add_registers(mach64_t *mach64, mem_mapping_t *map, uint32_t base, uint32_t size);
+void     mach64_updatemapping(mach64_t *mach64);
+void     mach64_update_rom(mach64_t *mach64);
+uint8_t  mach64_rom_bar_byte1(const mach64_t *mach64);
 void     mach64_sync_ap_loc(mach64_t *mach64);
-
-/* The Rage LT Pro's LCD controller (vid_ati_mach64_lcd.c). */
-uint32_t *mach64_lt_crtc_reg(mach64_t *mach64, uint32_t reg);
-int      mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index);
-uint32_t mach64_lt_pm_status(const mach64_t *mach64);
 
 /* VGA (vid_ati_mach64_vga.c). */
 void     mach64_out(uint16_t addr, uint8_t val, void *priv);
@@ -700,6 +672,7 @@ uint8_t  mach64_gtb_genena_in(uint16_t port, void *priv);
 void     mach64_gtb_genena_out(uint16_t port, uint8_t val, void *priv);
 
 /* The CRTC (vid_ati_mach64_crtc.c). */
+void     mach64_recalctimings(svga_t *svga);
 void     mach64_update_overscan(mach64_t *mach64);
 uint32_t mach64_crtc_int_en(const mach64_t *mach64);
 uint32_t mach64_crnt_vline(const mach64_t *mach64);
@@ -710,29 +683,89 @@ void     mach64_vblank_start(svga_t *svga);
 void     mach64_update_dpms(mach64_t *mach64);
 uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 
+/* The PLL (vid_ati_mach64_pll.c). */
+void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
+void     mach64_pll_gen_test_written(mach64_t *mach64);
+void     mach64_vt_pll_reset(mach64_t *mach64);
+
+/* The hardware cursor (vid_ati_mach64_cursor.c). */
+void     mach64_int_hwcursor_draw(svga_t *svga, int displine);
+
+/* The Rage LT Pro's LCD controller (vid_ati_mach64_lcd.c). */
+uint32_t *mach64_lt_crtc_reg(mach64_t *mach64, uint32_t reg);
+int      mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index);
+uint32_t mach64_lt_pm_status(const mach64_t *mach64);
+
 /* General purpose I/O and DDC (vid_ati_mach64_gpio.c). */
 void     mach64_ragexl_lt_gio_drive(mach64_t *mach64);
 void     mach64_gtb_gp_io_drive(mach64_t *mach64);
 uint8_t  mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr);
 
-/* Memory decode (vid_ati_mach64_mem.c). */
-void     mach64_mem_init(mach64_t *mach64);
-void     mach64_mem_add_registers(mach64_t *mach64, mem_mapping_t *map, uint32_t base, uint32_t size);
+/* PCI configuration space (vid_ati_mach64_pci.c). */
+uint8_t  mach64_pci_read(int func, int addr, int len, void *priv);
+void     mach64_pci_write(int func, int addr, int len, uint8_t val, void *priv);
 
 /* The 2D engine (vid_ati_mach64_2d.c). */
 void     mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val);
 void     mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val);
+void     mach64_reset_engine(mach64_t *mach64);
 
 /* The command FIFO (vid_ati_mach64_fifo.c). */
+void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
+void     mach64_fifo_thread(void *param);
+void     mach64_wake_fifo_thread(mach64_t *mach64);
+void     mach64_wait_fifo_idle(mach64_t *mach64);
 void     mach64_wait_fifo_entry(mach64_t *mach64, int idx);
 
+/* What a 3D draw takes from the GT-B's memory, for the timing model. */
+typedef struct mach64_3d_work_t {
+    uint32_t pixels;
+    uint32_t rows;
+    uint32_t dst_bits;
+    uint32_t tex_bits;
+    uint32_t texels; /* fetched per pixel */
+    int      z_read;
+    int      z_write;
+    int      dst_read;
+} mach64_3d_work_t;
+
 /* Engine timing (vid_ati_mach64_timing.c). */
+mach64_timing_t *mach64_timing_init(void);
+void             mach64_timing_close(mach64_timing_t *timing);
 void     mach64_timing_reset(mach64_t *mach64);
 void     mach64_timing_entry(mach64_t *mach64, uint32_t idx);
 void     mach64_timing_before_write(mach64_t *mach64);
 void     mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx);
 void     mach64_timing_op(mach64_t *mach64, int op);
+void             mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work);
+int              mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy);
+void     mach64_timing_dump(mach64_t *mach64);
+
+/* The video overlay (vid_ati_mach64_overlay.c). */
+void     mach64_overlay_draw(svga_t *svga, int displine);
+
+/* The 3D engine (vid_ati_mach64_3d.c). */
+mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
+void             mach64_3d_close(mach64_3d_t *ctx);
+int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
+int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
+
+/* The Rage Pro's setup engine (vid_ati_mach64_3d.c). reg is the dword index
+   of the block 1 register, 90h-CFh (VERTEX_1_S at 90h, as 190h in ATI's MM
+   index). */
+int      mach64_3d_setup_write(mach64_t *mach64, int reg, uint32_t val);
+int      mach64_3d_setup_read(mach64_t *mach64, int reg, uint32_t *val);
+void     mach64_3d_ragepro_dump(mach64_t *mach64);
+
+/* The 3D Rage Pro's own registers (vid_ati_mach64_ragepro.c). Block 1
+   offsets are within the 1K block, 0-3FCh; the writes return 0 for a register
+   that is not the Rage Pro's own. */
+void     mach64_ragepro_reset(mach64_t *mach64);
+int      mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int bytes);
+int      mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
+int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
+void     mach64_ragepro_dump(mach64_t *mach64);
 
 /* The bus master (vid_ati_mach64_bm.c). */
 void     mach64_ragepro_gui_master(mach64_t *mach64);
@@ -740,26 +773,11 @@ void     mach64_ragepro_system_master(mach64_t *mach64, uint32_t table);
 void     mach64_ragepro_gui_copy(mach64_t *mach64, int to_host);
 int      mach64_ragepro_bm_enabled(const mach64_t *mach64);
 
-/* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
-   are within the 1K block, 0-3FCh; the writes return 0 for a register that
-   is not the Rage Pro's own. */
-void     mach64_ragepro_reset(mach64_t *mach64);
-int      mach64_ragepro_blk1_write(mach64_t *mach64, uint32_t addr, uint32_t val, int bytes);
-int      mach64_ragepro_blk1_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
-int      mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
-void     mach64_ragepro_bm_eol(mach64_t *mach64);   /* in vid_ati_mach64.c: BUSMASTER_EOL_INT */
-void     mach64_ragepro_dump(mach64_t *mach64);
+/* The Rage Pro's I2C engine (vid_ati_mach64_i2c.c). */
 uint8_t  mach64_ragepro_i2c_readb(mach64_t *mach64, uint32_t reg);
 void     mach64_ragepro_i2c_writeb(mach64_t *mach64, uint32_t reg, uint8_t val);
-void     mach64_timing_dump(mach64_t *mach64);
 
-/* The setup engine, in vid_ati_mach64_3d.c. reg is the dword index of the
-   block 1 register, 90h-CFh (VERTEX_1_S at 90h, as 190h in ATI's MM index). */
-int      mach64_3d_setup_write(mach64_t *mach64, int reg, uint32_t val);
-int      mach64_3d_setup_read(mach64_t *mach64, int reg, uint32_t *val);
-void     mach64_3d_ragepro_dump(mach64_t *mach64);
-
-/* The Rage XL's IDCT engine, in vid_ati_mach64_idct.c. reg is the byte
+/* The Rage XL's IDCT engine (vid_ati_mach64_idct.c). reg is the byte
    offset in block 1. The writes and the draws reach it through the FIFO. */
 mach64_idct_t *mach64_idct_init(void);
 void           mach64_idct_close(mach64_idct_t *idct);
@@ -777,27 +795,6 @@ void           mach64_idct_end_block(mach64_t *mach64);
 void           mach64_idct_draw_begin(mach64_t *mach64, int width, int height);
 int            mach64_idct_residual(const mach64_t *mach64, int dx, int dy);
 void           mach64_idct_draw_end(mach64_t *mach64);
-
-/* What a 3D draw takes from the GT-B's memory, for the timing model. */
-typedef struct mach64_3d_work_t {
-    uint32_t pixels;
-    uint32_t rows;
-    uint32_t dst_bits;
-    uint32_t tex_bits;
-    uint32_t texels; /* fetched per pixel */
-    int      z_read;
-    int      z_write;
-    int      dst_read;
-} mach64_3d_work_t;
-
-mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
-void             mach64_3d_close(mach64_3d_t *ctx);
-int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
-int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
-mach64_timing_t *mach64_timing_init(void);
-void             mach64_timing_close(mach64_timing_t *timing);
-void             mach64_timing_3d(mach64_t *mach64, const mach64_3d_work_t *work);
-int              mach64_timing_status(mach64_t *mach64, uint32_t *used, int *busy);
 
 #ifdef ENABLE_MACH64_LOG
 extern int mach64_do_log;

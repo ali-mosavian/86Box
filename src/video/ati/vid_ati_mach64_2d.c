@@ -21,6 +21,11 @@
 
 #include "vid_ati_mach64.h"
 
+static void mach64_start_fill(mach64_t *mach64);
+static void mach64_start_line(mach64_t *mach64);
+static void mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64);
+static void mach64_load_context(mach64_t *mach64);
+
 static void
 mach64_recalc_dp_set_engine(mach64_t *mach64)
 {
@@ -873,7 +878,7 @@ mach64_accel_common(mach64_t *mach64)
     mach64->accel.skip_byte = -1;
 }
 
-void
+static void
 mach64_start_fill(mach64_t *mach64)
 {
     mach64_accel_common(mach64);
@@ -929,7 +934,7 @@ mach64_start_fill(mach64_t *mach64)
         mach64_timing_op(mach64, OP_RECT);
 }
 
-void
+static void
 mach64_start_line(mach64_t *mach64)
 {
     mach64_accel_common(mach64);
@@ -1292,7 +1297,7 @@ mach64_pixel(mach64_t *mach64, uint32_t host)
    host: it runs to its end. Otherwise cpu_dat is a HOST_DATA write of
    count bits, whose pixels are consumed one a destination pixel; what is
    left when the operation ends is dropped. */
-void
+static void
 mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
 {
     uint32_t pix[32];
@@ -1343,7 +1348,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
    2 load and fill a rectangle, 3 load and draw a line; each entry's own
    CONTEXT_LOAD_CNTL chains to the next. CONTEXT_LOAD_DIS stops the
    command written, and is ignored in the chain (RRG 3-15). */
-void
+static void
 mach64_load_context(mach64_t *mach64)
 {
     svga_t  *svga   = &mach64->svga;
