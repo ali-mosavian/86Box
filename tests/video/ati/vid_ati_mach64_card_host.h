@@ -28,6 +28,9 @@ typedef struct card_host_t {
     int             io_count;
     int             ddc_bus;  /* what the DDC bus's handle points at */
     int             ddc_sets; /* the times the card drove the DDC bus */
+    uint8_t         svga_in;  /* what the VGA core answers */
+    uint16_t        svga_out_addr; /* the last write the card passed to it */
+    uint8_t         svga_out_val;
 } card_host_t;
 
 extern card_host_t card_host;

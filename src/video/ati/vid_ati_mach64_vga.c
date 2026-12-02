@@ -224,6 +224,12 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
             break;
+        case 0x3c4:
+            /* The integrated VGA's sequencer index, SEQ_IDX, is bits 2:0
+               (VT RRG 10-25). */
+            if (!mach64->chip->ati_vga_ext)
+                val &= 0x07;
+            break;
         case 0x3C6 ... 0x3C9:
             if (!mach64_vga_dac_decoded(mach64))
                 return;
@@ -337,6 +343,10 @@ mach64_in(uint16_t addr, void *priv)
                 return 0xff;
             if (mach64->chip->dac == MACH64_DAC_68860)
                 return ati68860_ramdac_in((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), 0, svga->ramdac, svga);
+            /* The integrated DAC's state at 3C7h is bit 0 alone: 1 after a
+               write to 3C7h, 0 after 3C8h (VT RRG 10-29). */
+            if (addr == 0x3c7)
+                return svga_in(addr, svga) & 0x01;
             return svga_in(addr, svga);
         case 0x3cc:
             /* ATI26 bit 7 forces GENMO bits 7:1 to read as 0 (5-11). */
