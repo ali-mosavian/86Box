@@ -477,6 +477,45 @@ test_2d_line_y8(void)
     nv3_rig_destroy(r);
 }
 
+/* xf86-video-nv 2.1.17's NV4 setup binds no DMA object to its class 42 surfaces (no 184h or 188h): it writes
+   CTX_VALID (400710h) = FFFFFFFFh and relies on the surfaces' reset state. NVIDIA's nv4ref.h resets BBASE to 0 and
+   BLIMIT's TYPE to NULL, no limit. Its first draw is a 1024x768 GDI clear at 32 bpp, 4096 bytes a row. */
+static void
+test_2d_unbound_surfaces(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    CHECK(rd(r, 0x400684) & 0x80000000u, "BLIMIT0 at reset %08x: TYPE_NULL", rd(r, 0x400684));
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    wr(r, 0x2504, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, 0x400170, 0x10010100);
+    wr(r, 0x400710, 0xffffffff);
+    wr(r, 0x400720, 1);
+    nv4_ramht(r, 0x80000010, 0x12010);
+    wr(r, NV4_PRAMIN + 0x12010, 0x01008042);
+    wr(r, NV4_PRAMIN + 0x12018, 0x12001200);
+    nv4_ramht(r, 0x80000016, 0x12070);
+    wr(r, NV4_PRAMIN + 0x12070, 0x0101804a);
+    wr(r, NV4_PRAMIN + 0x12074, 0x00000e02);
+    nv4_method(r, 0, 0, 0x80000010);
+    nv4_method(r, 0, 0x300, 6);
+    nv4_method(r, 0, 0x304, 0x10001000);
+    nv4_method(r, 0, 0x308, 0);
+    nv4_method(r, 0, 0x30c, 0);
+    nv4_method(r, 6, 0, 0x80000016);
+    nv4_method(r, 6, 0x3fc, 0x00123456);
+    nv4_method(r, 6, 0x400, 0);
+    nv4_method(r, 6, 0x404, 0x04000300);
+    CHECK(vram32(r, 0) == 0x00123456 && vram32(r, 767 * 4096 + 1023 * 4) == 0x00123456, "cleared %08x .. %08x",
+          vram32(r, 0), vram32(r, 767 * 4096 + 1023 * 4));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -588,6 +627,7 @@ static const test_t twod_tests[] = {
     { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
     { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
     { "line into Y8",              test_2d_line_y8                 },
+    { "unbound surfaces",          test_2d_unbound_surfaces        },
     { NULL,                        NULL                         }
 };
 

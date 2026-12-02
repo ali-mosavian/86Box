@@ -96,6 +96,11 @@ point pairs from `400h`). Linux 2.4's rivafb 0.9.2a sets its pattern through
 NV1's class 18 (object `01008018h`), which the TNT still takes: shape
 `308h`, colours `310h`/`314h`, bitmap `318h`/`31Ch`.
 
+The surfaces' `BLIMIT` registers (`400684h`–`400698h`) reset with
+`TYPE_NULL` (bit 31) and `BBASE` with 0 (NVIDIA's `nv4ref.h`):
+xf86-video-nv 2.1.17 binds no DMA object to its class 42 surfaces, writes
+`CTX_VALID` (`400710h`) = `FFFFFFFFh` and draws on that reset state.
+
 ## Direct3D
 
 Classes 54h and 55h are the shared ones, drawn through gfx3d
@@ -177,6 +182,10 @@ PCI object in system memory (flags `0002103Dh`).
   width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
   3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour
   channel above 63: a black desktop and taskbar.
+- The surfaces' limits reset to `80FFFFFFh` (`graph_surface_limit_reset`):
+  `TYPE_NULL`, no limit until a DMA object is bound. At 0 every draw of
+  Debian 6's `nv` was refused, starting with its 1024×768 clear, and X
+  hung.
 - Direct3D 5 and 6 textures outside VRAM's linear map are fetched through
   their DMA object for each draw, as Celsius fetches them
   (`dma_textures`). Refused, every textured triangle of XP's in-box driver

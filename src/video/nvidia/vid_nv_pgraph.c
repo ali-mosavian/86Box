@@ -217,11 +217,20 @@ nv10_pgraph_inline_vertex(nv_t *d, uint32_t entry)
            (d->classes[nv_pgraph_object(d, subchannel)[0] & 0xff]->rules & NV_CLASS_CELSIUS);
 }
 
+/* PGRAPH's state at reset: zero, but the surfaces' limits. */
+static void
+nv_pgraph_reset_state(nv_t *d)
+{
+    memset(&d->graph, 0, sizeof(d->graph));
+    for (unsigned i = 0; i < 6; i++)
+        d->graph.surface.limit[i] = d->chip->graph_surface_limit_reset;
+}
+
 void
 nv_pgraph_reset(nv_t *d)
 {
     timer_disable(&d->graph_event);
-    memset(&d->graph, 0, sizeof(d->graph));
+    nv_pgraph_reset_state(d);
     nv10_pfb_clear_graph_map(d);
     d->trace_method_blocked = 0;
 }
@@ -261,6 +270,7 @@ static const nv_class_t nv4_graph_no_class = { 0 };
 void
 nv_pgraph_init(nv_t *d)
 {
+    nv_pgraph_reset_state(d);
     for (unsigned i = 0; i < 256; i++)
         d->classes[i] = &nv4_graph_no_class;
     for (const nv_class_t *const *cls = d->chip->classes; *cls; cls++)

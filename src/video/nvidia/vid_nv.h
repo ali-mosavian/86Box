@@ -241,6 +241,7 @@ typedef struct nv_chip_t {
     uint32_t graph_surface_type_mask;     /* writable SURFACE_TYPE bits, with the flip state */
     uint16_t graph_surface_pitch_mask;    /* surface pitch bits */
     uint32_t graph_surface2d_bound;       /* object context bit: a 2D surface is bound */
+    uint32_t graph_surface_limit_reset;   /* the surfaces' limit (BLIMIT) at reset; bit 31 TYPE_NULL: no limit */
     uint8_t  graph_m2mf_fault_notify;     /* a refused M2MF copy still writes a fault notifier */
     uint8_t  graph_2d_formats;            /* 2D draws X8R8G8B8 sources into Y8, R5G6B5 and 32-bit surfaces,
                                              GDI fills Y16 and Y32, and blits move 8- and 32-bit pixels */
