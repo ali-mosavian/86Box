@@ -76,64 +76,6 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(wd90c31_tests)
 
-    # The Mach64 tests include the sources they test.
-    add_executable(mach64_accel_tests vid_ati_mach64_accel_test.c)
-    target_include_directories(mach64_accel_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    add_test(NAME Mach64.Accel COMMAND mach64_accel_tests)
-
-    add_executable(mach64_3d_tests vid_ati_mach64_3d_test.c)
-    target_include_directories(mach64_3d_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    add_test(NAME Mach64.3D COMMAND mach64_3d_tests)
-    add_test(NAME Mach64.Palette COMMAND mach64_3d_tests --palette)
-    add_test(NAME Mach64.VQ COMMAND mach64_3d_tests --vq)
-    add_test(NAME Mach64.Mip COMMAND mach64_3d_tests --mip)
-    add_test(NAME Mach64.Dither COMMAND mach64_3d_tests --dither)
-    add_test(NAME Mach64.Composite COMMAND mach64_3d_tests --composite)
-    add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
-    add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
-
-    add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)
-    target_include_directories(mach64_busmaster_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    add_test(NAME Mach64.BusMaster COMMAND mach64_busmaster_tests)
-
-    add_executable(mach64_idct_tests vid_ati_mach64_idct_test.c)
-    target_include_directories(mach64_idct_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    add_test(NAME Mach64.IDCT COMMAND mach64_idct_tests)
-    if(UNIX)
-        target_link_libraries(mach64_idct_tests PRIVATE m)
-    endif()
-
-    foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests)
-        target_sources(${target} PRIVATE ../../src/video/vid_ati_mach64_idct.c)
-        if(UNIX)
-            target_link_libraries(${target} PRIVATE m)
-        endif()
-    endforeach()
-
-    add_executable(mach64_display_tests vid_ati_mach64_display_test.c)
-    target_include_directories(mach64_display_tests PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/include
-        ${PROJECT_SOURCE_DIR}/src/cpu
-        ${PROJECT_BINARY_DIR}/src/include
-    )
-    add_test(NAME Mach64.Display COMMAND mach64_display_tests)
-
     find_package(Threads REQUIRED)
     add_executable(nv_combiner_tests vid_nv_combiner_test.c ../../src/video/nvidia/vid_nv_combiner.c
         ../../src/thread.cpp gfx3d/gfx3d_test_host.c)
@@ -266,6 +208,7 @@ if(BUILD_TESTING)
     # Row 9 hangs if the line callback never returns.
     set_tests_properties(GB1024 GB1024.PlainVGA PROPERTIES TIMEOUT 60)
 
+    add_subdirectory(ati)
     add_subdirectory(rage128)
 
     add_executable(vid_video_input_tests

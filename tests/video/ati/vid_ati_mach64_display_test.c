@@ -1,7 +1,7 @@
 /* Regression for BIOS CRT detection through the on-chip DAC comparator. */
 #undef NDEBUG
 #include <assert.h>
-#include "../../src/video/vid_ati_mach64.h"
+#include "../../../src/video/ati/vid_ati_mach64.h"
 static uint8_t sense;
 static int reads;
 uint8_t svga_in(uint16_t port, void *priv)

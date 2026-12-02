@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../src/video/vid_ati_mach64_3d.c"
+#include "../../../src/video/ati/vid_ati_mach64_3d.c"
 
 #define VRAM_SIZE (4 << 20)
 
