@@ -1240,6 +1240,49 @@ draw_corner(gfx3d_renderer_t *gpu, const gfx3d_state_t *st, float leg)
     gfx3d_draw_triangle(&cpu_mem, st, &v[0], &v[1], &v[2], 0.5f);
 }
 
+/* Each term of a blend weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, over one layer: the
+   device's own blending, within a step, and so without a copy of the target for each batch, as a shader blend takes. */
+static void
+test_truncated_blend(gfx3d_renderer_t *gpu)
+{
+    for (int f = 0; f < 2; f++) {
+        gfx3d_state_t     st;
+        gfx3d_vertex_t    v[3];
+        gfx3d_transfers_t before;
+        gfx3d_transfers_t after;
+        int               diff;
+
+        reset_memory();
+        target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+        st.gouraud       = 0;
+        st.blend         = 1;
+        st.blend_src     = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
+        st.blend_product = GFX3D_PRODUCT_TRUNCATE;
+        memset(v, 0, sizeof(v));
+        for (int i = 0; i < 3; i++) {
+            v[i].attr.r = 90.0f;
+            v[i].attr.g = 200.0f;
+            v[i].attr.b = 30.0f;
+            v[i].attr.a = 128.0f;
+        }
+        v[0].x = v[0].y = v[1].y = v[2].x = -4.0f;
+        v[1].x                            = 4.0f * WIDTH;
+        v[2].y                            = 4.0f * HEIGHT;
+        before                            = gfx3d_transfers(gpu);
+        gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(gpu);
+        after = gfx3d_transfers(gpu);
+        diff  = differences(&st, f ? 2 : 1);
+        if ((diff > OUTLIERS) || (after.copies != before.copies) || (after.draws == before.draws)) {
+            fprintf(stderr, "truncated blend %d: %d pixels differ, %d copies of the target, %d draws\n", f, diff,
+                    (int) (after.copies - before.copies), (int) (after.draws - before.draws));
+            failures++;
+        }
+    }
+}
+
 /* Random triangles of the state drawn both ways. */
 static void
 draw_both(gfx3d_renderer_t *gpu, const gfx3d_state_t *st)
@@ -2229,13 +2272,14 @@ main(int argc, char **argv)
         st.blend_wrap = 1;
         check_on_device(gpu, "blend wrap", &st, NULL, 0);
 
-        /* each term weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, in the shader */
+        /* each term weighed by shifts, as the ATI Rage Pro weighs its source alpha, in the shader and exactly */
         st.blend_wrap    = 0;
         st.blend_op      = GFX3D_BLEND_OP_ADD;
         st.blend_src     = GFX3D_BLEND_SRC_ALPHA;
         st.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
-        st.blend_product = GFX3D_PRODUCT_TRUNCATE;
-        check_on_device(gpu, "blend truncated", &st, NULL, 0);
+        st.blend_product = GFX3D_PRODUCT_SHIFT;
+        check_on_device(gpu, "blend shifted", &st, NULL, 0);
+
         st.blend_product = GFX3D_PRODUCT_ROUND;
 
         /* the destination weighed by the source as it was before the fog, as Glide's GR_BLEND_PREFOG_COLOR, in the
@@ -2405,6 +2449,7 @@ main(int argc, char **argv)
         check_on_device(gpu, two ? "dither subtract 2x2" : "dither subtract", &st, NULL, 0);
     }
     test_wide_clip_shader_blend(gpu);
+    test_truncated_blend(gpu);
 
     test_texels_without_identity(gpu);
     test_coverage(gpu);
