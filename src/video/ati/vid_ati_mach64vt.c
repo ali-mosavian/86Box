@@ -38,7 +38,7 @@ const mach64_chip_t mach64vt_chip = {
     .subsys_alias     = 0,
     .block_io         = 1,
     .aux_aperture     = 0,
-    .pci_40h_kept     = 0,
+    .genena           = 1,
     .rom_bar_64k      = 0,
     /* Registers */
     .config_ct        = 1,
@@ -100,7 +100,7 @@ const mach64_chip_t mach64vt2_chip = {
     .subsys_alias     = 0,
     .block_io         = 1,
     .aux_aperture     = 0,
-    .pci_40h_kept     = 0,
+    .genena           = 1,
     .rom_bar_64k      = 0,
     /* Registers */
     .config_ct        = 1,
@@ -162,7 +162,7 @@ const mach64_chip_t mach64vt3_chip = {
     .subsys_alias     = 0,
     .block_io         = 1,
     .aux_aperture     = 1,
-    .pci_40h_kept     = 1,
+    .genena           = 1,
     .rom_bar_64k      = 0,
     /* Registers */
     .config_ct        = 1,

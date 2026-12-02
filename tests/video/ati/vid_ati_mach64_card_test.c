@@ -217,6 +217,60 @@ pci_40h_tests(void)
     }
 }
 
+/* A byte from or to one of the ports card_host keeps, or -1 when the
+   board gave it no handler. */
+static int
+host_port(uint16_t port, int val)
+{
+    for (int i = 0; i < card_host.io_count; i++) {
+        if (card_host.io_ports[i] != port)
+            continue;
+        if (val < 0)
+            return card_host.io_in[i](port, card_host.io_priv[i]);
+        card_host.io_out[i](port, val, card_host.io_priv[i]);
+        return val;
+    }
+    return -1;
+}
+
+/* GENENA (46E8h) and its lock, PCI 40h bit 3, which turns its decoding
+   off: the VT and the 3D Rage have both (VT RRG 7-4, 10-24), as do the
+   later chips. A read of GENENA has GENVS bit 0 in bit 3. */
+static void
+genena_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64vt_device), BOARD(mach64vt3_onboard_device), BOARD(mach64gt_device), BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        int       locked;
+        int       open;
+        uint8_t   ioconfig;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, MACH64_PCI_IOCONFIG, 1, 0x0c, mach64);
+        ioconfig = mach64_pci_read(0, MACH64_PCI_IOCONFIG, 1, mach64);
+        host_port(0x46e8, 0x18);
+        locked = host_port(0x46e8, -1);
+        mach64_pci_write(0, MACH64_PCI_IOCONFIG, 1, 0x04, mach64);
+        host_port(0x46e8, 0x18);
+        open = host_port(0x46e8, -1);
+        if ((ioconfig != 0x0c) || (locked != 0x08) || (open != 0x18)) {
+            printf("FAIL %s: 40h %02x, GENENA %d locked and %d open, not 0c, 8 and 24\n", cards[i].name, ioconfig, locked,
+                   open);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -233,6 +287,7 @@ main(int argc, char **argv)
     ext_vpll_tests();
     aux_aperture_tests();
     pci_40h_tests();
+    genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }

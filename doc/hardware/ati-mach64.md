@@ -16,6 +16,13 @@ records where the earlier chips differ and the evidence for it.
   DP_FRGD_CLR_MIX, DP_FRGD_BKGD_CLR, SRC_8x8x8_BRUSH and
   DP_SET_GUI_ENGINE.
 
+## VGA sleep
+
+From the VT on, every chip has GENENA (46E8h) and GENVS (102h). PCI 40h
+bit 3 turns off the decoding of GENENA (RRG-G02700 7-4 and 10-24). At
+power-up, PCI 40h has bit 2 set, block I/O, as the boards' strap sets
+it. The GX and CT have neither.
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),

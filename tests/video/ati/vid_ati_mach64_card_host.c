@@ -395,15 +395,18 @@ ics2595_write(UNUSED(void *priv), UNUSED(int strobe), UNUSED(int dat))
 }
 
 void
-io_sethandler(uint16_t base, UNUSED(uint16_t size), UNUSED(uint8_t (*inb)(uint16_t port, void *priv)),
+io_sethandler(uint16_t base, UNUSED(uint16_t size), uint8_t (*inb)(uint16_t port, void *priv),
               UNUSED(uint16_t (*inw)(uint16_t port, void *priv)), UNUSED(uint32_t (*inl)(uint16_t port, void *priv)),
-              UNUSED(void (*outb)(uint16_t port, uint8_t val, void *priv)),
-              UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)),
-              UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)), UNUSED(void *priv))
+              void (*outb)(uint16_t port, uint8_t val, void *priv), UNUSED(void (*outw)(uint16_t port, uint16_t val, void *priv)),
+              UNUSED(void (*outl)(uint16_t port, uint32_t val, void *priv)), void *priv)
 {
     /* GENENA (46E8h) and GENVS (102h): the others are the card's own ranges. */
-    if (((base == 0x46e8) || (base == 0x0102)) && (card_host.io_count < 8))
+    if (((base == 0x46e8) || (base == 0x0102)) && (card_host.io_count < 8)) {
+        card_host.io_in[card_host.io_count]      = inb;
+        card_host.io_out[card_host.io_count]     = outb;
+        card_host.io_priv[card_host.io_count]    = priv;
         card_host.io_ports[card_host.io_count++] = base;
+    }
 }
 
 void

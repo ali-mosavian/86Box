@@ -22,6 +22,9 @@ typedef struct card_host_t {
     char            nvr[256];        /* the NVR file init asked for */
     int             svga_dac_cursor; /* svga_init was given no CRTC cursor */
     uint32_t        io_ports[8];     /* the ports given handlers outside the card's own */
+    uint8_t (*io_in[8])(uint16_t port, void *priv); /* and their byte handlers */
+    void (*io_out[8])(uint16_t port, uint8_t val, void *priv);
+    void           *io_priv[8];
     int             io_count;
 } card_host_t;
 
