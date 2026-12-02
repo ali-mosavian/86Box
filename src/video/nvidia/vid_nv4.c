@@ -127,7 +127,7 @@ const nv_chip_t nv4_chip = {
 
     /* Master control, straps, timer and memory */
     .pmc_interrupts        = nv4_pmc_interrupts,
-    .pmc_soft_intr         = 0,
+    .pmc_soft_intr         = 1,
     .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
     .pmc_resets            = 0,

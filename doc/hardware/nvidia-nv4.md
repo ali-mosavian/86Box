@@ -124,6 +124,11 @@ NV1's class 18 (object `01008018h`), which the TNT still takes: shape
   which takes `(BOOT_0 & FF00FFF0h) == 20004000h` with major revision 0 as
   an NV04, said "Unsupported chipset". XP's in-box driver and Detonator 3.68
   run the same with either value.
+- `PMC_INTR_0` bit 31 is the software interrupt (NVIDIA's `nv4ref.h`:
+  read-write), which `PMC_INTR_EN_0` = 2 lets reach INTA (`pmc_soft_intr`).
+  NVIDIA's Linux 71.86 resource manager tests the interrupt line that way
+  at start-up; without it, it failed `rm_init_adapter` ("does not appear to
+  be receiving interrupts").
 - `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
   value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
   wrote `1Fh`.

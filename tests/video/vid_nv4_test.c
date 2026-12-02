@@ -82,6 +82,24 @@ test_card_boot_0(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's nv4ref.h: PMC_INTR_0 bit 31 SOFTWARE is read-write, and PMC_INTR_EN_0 = 2 (INTA_SOFTWARE) lets it reach
+   INTA. NVIDIA's Linux 71.86 resource manager checks the interrupt line that way at start-up: INTR_EN 2, then
+   INTR_0 = 80000000h, and expects an interrupt. */
+static void
+test_card_software_interrupt(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, PMC_INTR_EN_0, 2);
+    wr(r, PMC_INTR_0, 0x80000000);
+    CHECK(rd(r, PMC_INTR_0) == 0x80000000, "PMC_INTR_0 %08x", rd(r, PMC_INTR_0));
+    CHECK(nv3_rig_irq(r), "the software interrupt reaches INTA");
+    wr(r, PMC_INTR_0, 0);
+    CHECK(!nv3_rig_irq(r) && !rd(r, PMC_INTR_0), "cleared: INTA %d, PMC_INTR_0 %08x", nv3_rig_irq(r), rd(r, PMC_INTR_0));
+    nv3_rig_destroy(r);
+}
+
 /* PFIFO */
 
 #define NV4_PFIFO_CACHES        0x002500u
@@ -547,6 +565,7 @@ typedef struct {
 static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
     { "PMC_BOOT_0",         test_card_boot_0             },
+    { "software interrupt", test_card_software_interrupt },
     { "AGP",                test_card_agp                },
     { NULL,                 NULL                         }
 };
