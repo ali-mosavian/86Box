@@ -33,6 +33,12 @@ established.
   the 4x4 Bayer matrix (0 to 15), or the 2x2 matrix {2, 10}, {14, 6}.
   These formulas were fitted against the renderer's dither tables, with
   no mismatches.
+- Alpha blending. Glide defines it as `R = min(255, Rs sR + Rd dR)`
+  per channel, with factors in 255ths (Glide 3.0 Reference Manual,
+  `grAlphaBlendFunction`). The renderer and both recompilers weigh each
+  term as `x * f / 255` truncated, matching the specification's
+  truncating datapath, and gfx3d does the same. The alpha channel's
+  factors are only zero and one (Voodoo2 specification, `alphaMode`).
 - Dither subtraction (`FBZ_DITHER_SUB`, with the `dithersub` option on).
   Before a blend, each destination colour channel of b bits that is not
   0 is raised by `2^(8-b) * (8 - t) / 16` rounded down, plus one, and
@@ -63,9 +69,9 @@ established.
   8 bits before comparing it with max, so it wraps past 255.
 - On gfx3d a TMU's levels start at whole map lod_min, and tLOD's lod_min
   and lod_max are kept to whole maps. Glide never sets fractional ones.
-- The alpha planes' sum of source and destination alpha saturates at
-  255, as MAME does. The renderer and both recompilers store the 9-bit
-  sum in the aux word.
+- The alpha planes' sum of source and destination alpha is held to 255,
+  as Glide's `min(255, ...)` has it. The renderer and both recompilers
+  store the 9-bit sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
 - A blend that reads the destination under dither subtraction stays on

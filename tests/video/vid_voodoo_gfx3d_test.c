@@ -428,6 +428,11 @@ main(int argc, char **argv)
         params.dRdX = params.dGdY = params.dBdX = params.dBdY = 0;
         check_within(voodoo, g, two ? "dither 2x2" : "dither", &params, 0);
 
+        /* blended at half alpha over the destination, each term truncated as Glide's blend equation has it */
+        params.startA    = 0x80 << 12;
+        params.alphaMode = (1 << 4) | (AFUNC_ASRC_ALPHA << 8) | (AFUNC_AOMSRC_ALPHA << 12);
+        check_within(voodoo, g, two ? "blend 2x2" : "blend", &params, 0);
+
         /* the destination kept by a blend, with the dither taken back from it by the same matrix, then dithered */
         params.fbzMode |= FBZ_DITHER_SUB;
         params.alphaMode = (1 << 4) | (AFUNC_AZERO << 8) | (AFUNC_AONE << 12);
