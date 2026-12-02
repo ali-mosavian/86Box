@@ -83,6 +83,71 @@ vertical sync. On the VT2 (VT-A4), writing either register with bit 31,
 OVERLAY_Y_X_LOCK, set holds the window it has. Writing either with the
 bit clear lets the next sync take the new pair (RRG-G02700 5-6).
 
+## Driver behaviour
+
+What guest software does with these chips, by OS and program. It comes from
+traces, disassembly or the driver's source, as each entry says. The 3D Rage
+and Rage II drivers are in [ati-rage.md](ati-rage.md), and the Rage Pro
+family's in [ati-ragepro.md](ati-ragepro.md).
+
+- **GX video BIOSes.**
+  - The ISA BIOS sets ATI20 bits 6:5 to 40h, then 60h, around its DAC
+    set-up. This picks the 68860's RS3:2 through the VGA ports
+    (disassembly, C000:5B00).
+  - Every GX BIOS writes the default extended-register address, 1CEh
+    offset 2, through GDC 50h/51h.
+  - A mode's memory need comes from the VRAM or DRAM column of the mode
+    table, chosen by CFG_MEM_TYPE.
+  - The VLB BIOS 113-26900-103 clears video memory through the small VGA
+    apertures before the CRTC is in accelerator mode (0BDFh).
+  - The BIOS kit's clock table 2 puts the VGA clocks at clock-chip entries
+    0 and 1.
+- **VT BIOS 113-34004-104** (disassembly).
+  - It reads CFG_MEM_AP_LOC as CONFIG_CNTL bits 13:4 times 4 MB
+    (C000:4D49).
+  - Its VESA window call pages 64K of the planar modes as bank × 8 and
+    bank × 8 + 4, and with VGA_ATI_LINEAR as bank × 2 and bank × 2 + 1
+    (C000:467C, C000:463B).
+- **Video BIOSes from the CT on.** They set CRTC_ENABLE before they show
+  anything. Their 132-column modes program VCLK2 and select it through
+  GENMO bits 3:2.
+- **A second card's BIOS** sets BUS_ROM_DIS (BUS_CNTL bit 12) to move its
+  ROM out of the first card's way.
+- **DOS, ATI INSTALL** (mach64 driver CD, release 435). On a GX it writes
+  an EEPROM image in the 88800CX layout: write count 0, checksum 0BEh in
+  word 1, table revision 2 in word 3, word 9 = 0040h, and no aperture,
+  monitor or CRT table chosen. The VLB and PCI cards get the same image
+  (read from the files INSTALL wrote).
+- **DOS, ATI M64DIAG.**
+  - Its register tests hold a width table for each revision: VT-A3 at image
+    offset 641BCh, VT-A4 at 64330h. The A4's has OVERLAY_Y_X_LOCK.
+  - It looks for PCI class 03h/00h, or subclass 80h with the VGA off.
+  - It switches GDC 6 between the 128K and 64K windows around each access
+    to the registers at B000:FC00.
+  - On ISA it reads every engine register a byte at a time.
+  - Like INSTALL, it calls an erased EEPROM invalid and reads its aperture
+    location as 4095 MB.
+- **Windows 98, ATIM64 mini-VDD (VT).** While installing the card it
+  reads the registers at the top of the big-endian aperture, and polls a
+  status bit there.
+- **Windows NT 4.0, ATI miniport.** In packed 24 bpp with mono host data,
+  it sends 32 bits of HOST_DATA for a 96-byte-wide glyph row, then waits
+  for the engine.
+- **Linux, X.Org xf86-video-mach64** (source).
+  - From the 264VTB on, it sets BUS_APER_REG_DIS and reaches the registers
+    through BAR2 alone. It gives up on the card when BAR2 does not answer.
+  - It programs PLL 0Bh bits 7:4 (VCLK0-3_XDIV) the same way as XFree86
+    3.3.6 and Haiku do.
+  - Drivers multiply OVERLAY_SCALE_INC's horizontal step by the ECP_DIV
+    scaler clock divider.
+
+### Driver bugs
+
+- The ATIM64 mini-VDD's status poll has no timeout. Where that window
+  reads as memory, installation hangs.
+- The GX BIOS's VESA window call keeps ATI32 bit 0, which the VGA Register
+  Guide says must be zero.
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),
