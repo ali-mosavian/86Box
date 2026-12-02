@@ -38,10 +38,6 @@ nv4_graph_complete_notify(nv_t *d, const nv_notifier_t *notifier)
 {
     nv_graph_t *graph = &d->graph;
     nv_pgraph_settle(d);
-    if (!notifier->target) {
-        for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++)
-            nv_gfx3d_sync(d, notifier->address[i], 1);
-    }
     nv_dma_store_notifier(d, notifier, 0);
     if (!notifier->target)
         nv_gfx3d_written(d, 0, d->svga.vram_mask + 1);

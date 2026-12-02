@@ -637,22 +637,22 @@ nv4_held_setup(uint32_t word0, uint32_t word1)
     return r;
 }
 
-/* Sends `count` methods of {method, data} on subchannel 3 and says which of them gave VRAM back, if any. */
+/* Sends `count` methods of {method, data} on subchannel 3; returns 0 when drawing was not held before them or one
+   gave VRAM back, the first such method in `gave_back` (0: none was held). */
 static int
 nv4_held_through(nv3_rig_t *r, const uint32_t (*methods)[2], unsigned count, uint32_t *gave_back)
 {
-    if (!nv3_rig_holding(r)) {
-        *gave_back = 0;
-        return 0;
-    }
+    int held = nv3_rig_holding(r);
+
+    *gave_back = 0;
     for (unsigned i = 0; i < count; i++) {
         nv4_method(r, 3, methods[i][0], methods[i][1]);
-        if (!nv3_rig_holding(r)) {
+        if (held && !nv3_rig_holding(r)) {
             *gave_back = methods[i][0];
-            return 0;
+            held = 0;
         }
     }
-    return 1;
+    return held;
 }
 
 /* XP's and the Detonators' desktops send their icons and glyphs as images from the CPU (classes 61h and 60h), a method
@@ -775,6 +775,74 @@ test_3d_held_across_contexts(void)
               "class %02x: method %03x gave VRAM back", contexts[c].word0, gave_back);
         nv3_rig_destroy(r);
     }
+}
+
+#define H_SYSTEM      0x1008u
+#define H_IN_TRIANGLE 0x1009u
+#define H_COPY_BLIT   0x100au
+
+/* nv4_held_setup's channel with an M2MF object (class 39h) on subchannel 3, a DMA object over the first 64 KB of
+   system memory and one whose bytes start at row 12 of the held triangle's surface (its notifier slot 1 under the
+   triangle from x = 8), and the card a bus master. */
+static nv3_rig_t *
+nv4_held_m2mf_setup(void)
+{
+    nv3_rig_t *r = nv4_held_setup(0x39, 0);
+
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+    nv4_ramht(r, H_IN_TRIANGLE, 0x148c0);
+    wr(r, NV4_PRAMIN + 0x148c0, ((12 * 128) << 20) | 0x303d); /* VRAM, linear, from row 12 */
+    wr(r, NV4_PRAMIN + 0x148c4, 0xff);
+    wr(r, NV4_PRAMIN + 0x148c8, 3);
+    return r;
+}
+
+/* M2MF moves bytes between VRAM and system memory through gfx3d copies, and writes its notifier itself. On a host GPU
+   its methods keep VRAM with the renderer: a copy out of VRAM sees the held triangle, a copy into VRAM is what a later
+   blit reads, and the notifier, written after the triangle drew under it, keeps its bytes. */
+static void
+test_3d_held_across_m2mf(void)
+{
+    const uint32_t out[][2] = {
+        { 0x180, H_IN_TRIANGLE }, { 0x184, H_VRAM }, { 0x188, H_SYSTEM }, { 0x30c, 12 * 128 + 16 * 2 },
+        { 0x310, 0x100 }, { 0x314, 128 }, { 0x318, 128 }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+    };
+    const uint32_t in[][2] = {
+        { 0x180, H_IN_TRIANGLE }, { 0x184, H_SYSTEM }, { 0x188, H_VRAM }, { 0x30c, 0x200 }, { 0x310, 120 * SURFACE_PITCH },
+        { 0x314, 4 }, { 0x318, SURFACE_PITCH }, { 0x31c, 4 }, { 0x320, 1 }, { 0x324, 0x101 }
+    };
+    nv3_rig_t *r = nv4_held_m2mf_setup();
+    uint8_t   *system = nv3_rig_system(r);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, out, sizeof(out) / sizeof(out[0]), &gave_back), "class 39 out: method %03x gave VRAM back",
+          gave_back);
+    nv4_method(r, 3, 0x328, 0);
+    CHECK((system[0x100] | system[0x101] << 8) == 0xf800 && (system[0x102] | system[0x103] << 8) == 0xf800,
+          "copied out %02x%02x %02x%02x", system[0x101], system[0x100], system[0x103], system[0x102]);
+    nv3_rig_destroy(r);
+
+    r = nv4_held_m2mf_setup();
+    system = nv3_rig_system(r);
+    system[0x200] = system[0x202] = 0x1f;
+    nv4_ramht(r, H_COPY_BLIT, 0x14900);
+    wr(r, NV4_PRAMIN + 0x14900, 0x0101805f);
+    nv4_method(r, 4, 0, H_COPY_BLIT);
+    CHECK(nv4_held_through(r, in, sizeof(in) / sizeof(in[0]), &gave_back), "class 39 in: method %03x gave VRAM back",
+          gave_back);
+    nv4_method(r, 3, 0x328, 0);
+    nv4_method(r, 4, 0x300, 0x00780000);
+    nv4_method(r, 4, 0x304, 0x00790000);
+    nv4_method(r, 4, 0x308, 0x00010002);
+    CHECK(vram16_at(r, 121 * SURFACE_PITCH) == 0x001f && vram16_at(r, 121 * SURFACE_PITCH + 2) == 0x001f,
+          "a blit of the bytes copied in reads %04x %04x", vram16_at(r, 121 * SURFACE_PITCH),
+          vram16_at(r, 121 * SURFACE_PITCH + 2));
+    CHECK(!vram16_at(r, 12 * 128 + 16 + 14), "notifier status %04x under the triangle", vram16_at(r, 12 * 128 + 16 + 14));
+    nv3_rig_destroy(r);
 }
 
 /* Display */
@@ -945,6 +1013,7 @@ static const test_t threed_tests[] = {
     { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
     { "held across surfaces", test_3d_held_across_surfaces },
     { "held across contexts", test_3d_held_across_contexts },
+    { "held across M2MF", test_3d_held_across_m2mf },
     { NULL,                  NULL                        }
 };
 

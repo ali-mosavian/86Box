@@ -162,16 +162,22 @@ nv_dma_notifier_address(nv_t *d, unsigned instance, unsigned slot, nv_notifier_t
     return 1;
 }
 
+/* Writes a notification record. In VRAM, drawing held over its bytes lands first, and the renderer learns the CPU
+   wrote them. */
 void
 nv_dma_store_notifier(nv_t *d, const nv_notifier_t *notifier, uint16_t completion)
 {
+    const unsigned bytes = sizeof(notifier->address) / sizeof(notifier->address[0]);
     const uint64_t timestamp = nv_ptimer_time(d);
-    for (unsigned i = 0; i < sizeof(notifier->address) / sizeof(notifier->address[0]); i++) {
+    for (unsigned i = 0; i < bytes; i++) {
         const uint8_t value = i < 8 ? timestamp >> (i * 8) : i >= 14 ? completion >> ((i - 14) * 8) : 0;
         if (notifier->target)
             nv4_bus_writeb(d, notifier->address[i], value);
-        else
+        else {
+            nv_gfx3d_sync(d, notifier->address[i], 1);
             nv_pfb_graph_writeb(d, notifier->address[i], value);
+            nv_gfx3d_written(d, notifier->address[i], 1);
+        }
     }
     nv_trace_checkpoint(d->inputs);
 }

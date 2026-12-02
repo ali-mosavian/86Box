@@ -1460,8 +1460,11 @@ where no NV15 measurement exists.
   (`60h`, `61h`, `64h`, `65h`, `66h`, `76h`, `8Ah`), scaled images
   from memory (`77h`, `89h`), textures from the CPU (`7Bh`) and the
   surface classes (`52h`, `53h`, `93h`), whose methods only set where later
-  drawing goes, and the context classes (`18h`, `43h`, `44h`, `57h`, `72h`;
-  `19h` its clip methods).
+  drawing goes, the context classes (`18h`, `43h`, `44h`, `57h`, `72h`;
+  `19h` its clip methods) and M2MF (`39h`), whose copies go through gfx3d.
+  A notification record written to VRAM, M2MF's or a NOTIFY's, first lands
+  the drawing held over its bytes and then tells the renderer the CPU wrote
+  them.
 
 ## Open hardware checks
 

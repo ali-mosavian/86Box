@@ -88,8 +88,11 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     }
 }
 
+/* A transfer copies through gfx3d, and its notifier store synchronizes and tells the guard: on a host GPU no method
+   gives VRAM back. */
 const nv_class_t nv_m2mf_class = {
-    .id     = 0x39,
-    .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_m2mf_method
+    .id       = 0x39,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_m2mf_method
 };
