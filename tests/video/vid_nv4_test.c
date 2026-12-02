@@ -851,6 +851,47 @@ test_3d_held_across_m2mf(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA 72.14 on XP keeps NFS III's menu textures in AGP memory and changes texture between draws. Each held draw
+   samples the DMA texture it was drawn with. Before, the last texture fetched replaced it, which garbled the menus. */
+static void
+test_3d_held_dma_textures(void)
+{
+    static const float corners[2][3][2] = { { { 8, 8 }, { 40, 8 }, { 8, 40 } }, { { 48, 8 }, { 60, 8 }, { 48, 20 } } };
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+    uint8_t   *system = nv3_rig_system(r);
+
+    nv3_rig_hold_drawing(r);
+    nv3_rig_config_write(r, 0x04, 0x0007, 2);
+    nv4_ramht(r, H_SYSTEM, 0x14880);
+    wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+    wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14888, 3);
+    system[0x000] = 0x1f; /* R5G6B5 blue */
+    system[0x001] = 0x00;
+    system[0x100] = 0xe0; /* green */
+    system[0x101] = 0x07;
+    nv4_method(r, 1, 0x184, H_SYSTEM);
+    nv4_method(r, 1, 0x308, 0x00001501); /* DMA A, R5G6B5, one level, 1x1 */
+    nv4_method(r, 1, 0x310, 1);          /* decal */
+    nv4_method(r, 1, 0x314, 0x00100000);
+    for (unsigned t = 0; t < 2; t++) {
+        nv4_method(r, 1, 0x304, t * 0x100);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * 32;
+            nv4_method(r, 1, base, f32(corners[t][v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[t][v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, 0xffff0000);
+        }
+        nv4_method(r, 1, 0x600, 0x210);
+        CHECK(nv3_rig_holding(r), "triangle %u is not held", t);
+    }
+    CHECK(vram16_at(r, 12 * 128 + 12 * 2) == 0x001f && vram16_at(r, 10 * 128 + 50 * 2) == 0x07e0,
+          "triangles %04x %04x", vram16_at(r, 12 * 128 + 12 * 2), vram16_at(r, 10 * 128 + 50 * 2));
+    nv3_rig_destroy(r);
+}
+
 /* nouveau's NV04 PGRAPH init never writes PGRAPH_FIFO (400720h): it takes method access as reset leaves it,
    enabled (NVIDIA's nv4ref.h). With access off at reset its kernel channel's first method waited in CACHE1 for good,
    126 methods filled the cache, and fbcon logged a GPU lockup. */
@@ -1117,6 +1158,7 @@ static const test_t threed_tests[] = {
     { "held across surfaces", test_3d_held_across_surfaces },
     { "held across contexts", test_3d_held_across_contexts },
     { "held across M2MF", test_3d_held_across_m2mf },
+    { "held DMA textures", test_3d_held_dma_textures },
     { NULL,                  NULL                        }
 };
 

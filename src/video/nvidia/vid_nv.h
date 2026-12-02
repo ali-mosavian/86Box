@@ -533,12 +533,13 @@ typedef struct {
     uint64_t         color[2], depth[2]; /* the VRAM its colour and depth writes reach */
 } nv_gfx3d_run_t;
 
-/* A texture fetched from a DMA object for Celsius draws, in memory of its own. */
+/* A texture fetched from a DMA object, in memory of its own. Its bytes and the memory a draw samples them through
+   are one block, so a held draw keeps its texture when a later draw fetches another. */
 typedef struct {
-    uint8_t       *bytes;
-    uint32_t       size, capacity;
+    gfx3d_memory_t memory; /* over bytes, as many as the texture has */
+    uint32_t       capacity;
     uint64_t       id; /* names its bytes for a renderer that keeps copies */
-    gfx3d_memory_t memory;
+    uint8_t        bytes[];
 } nv_gfx3d_staged_t;
 
 /* The renderer behind vid_nv_gfx3d.c. */
@@ -550,9 +551,9 @@ typedef struct {
     int               host;     /* the renderer runs on a host GPU */
     int               holds;    /* it may hold drawing outside VRAM: on a host GPU, or on several threads */
     nv_gfx3d_run_t    run;
-    nv_gfx3d_staged_t staged[2], fetch; /* each texture unit's DMA texture, and the bytes fetched last */
-    uint64_t          staged_id;
-    uint8_t         **retired; /* DMA textures that held draws may still sample */
+    nv_gfx3d_staged_t *staged[2], *fetch; /* each texture unit's DMA texture, and the bytes fetched last */
+    uint64_t           staged_id;
+    nv_gfx3d_staged_t **retired; /* DMA textures that held draws may still sample */
     unsigned          retired_count, retired_capacity;
     size_t            retired_bytes;
     nv_gfx3d_frame_t  target; /* the last 3D color target */

@@ -1745,6 +1745,10 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   filter's LOD bias is a signed byte in bits 15:8 in
   sixteenths (NVIDIA's drivers write 0). Texture format words with 0 in bits
   4:3 and 6:5 are accepted.
+- A texture outside VRAM's linear map is fetched through its DMA object for
+  each draw into memory of its own. That memory stays the same until no held
+  draw samples it, so a held draw samples its own texture after later draws
+  fetch others. This applies to NV3's and NV4's Direct3D classes too.
 - Fog: linear fog uses factor = v − 1; `0800h/0802h` use (k0 − 1.5) +
   2^(16·k1·d) and `0801h/0803h` use (k0 − 1.5) + 2^(−32·(k1·d)^2), with the
   absolute value for `0802h/0803h`; exponential W fog on passthrough vertices

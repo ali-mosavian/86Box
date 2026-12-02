@@ -158,8 +158,8 @@ nv_gfx3d_close(nv_t *d)
     nv_gfx3d_free_retired(gfx3d);
     free(gfx3d->retired);
     for (unsigned unit = 0; unit < 2; unit++)
-        free(gfx3d->staged[unit].bytes);
-    free(gfx3d->fetch.bytes);
+        free(gfx3d->staged[unit]);
+    free(gfx3d->fetch);
     free(gfx3d->logical);
 }
 
@@ -460,66 +460,61 @@ nv_gfx3d_draw(const nv_t *d, const gfx3d_state_t *state, const gfx3d_vertex_t ve
     return covered;
 }
 
-/* A buffer for the `size` bytes of a DMA texture a Celsius draw fetches through the chip's DMA engine; NULL when out of
+/* A buffer for the `size` bytes of a DMA texture a draw fetches through the chip's DMA engine; NULL when out of
    memory. */
 uint8_t *
 nv_gfx3d_texture_fetch(nv_t *d, uint32_t size)
 {
     nv_gfx3d_t *gfx3d = &d->gfx3d;
-    nv_gfx3d_staged_t *fetch = &gfx3d->fetch;
 
     if (gfx3d->retired_count && !gfx3d_deferred(gfx3d->renderer))
         nv_gfx3d_free_retired(gfx3d);
-    if (fetch->capacity < size) {
-        uint8_t *bytes = realloc(fetch->bytes, size);
-        if (!bytes)
+    if (!gfx3d->fetch || gfx3d->fetch->capacity < size) {
+        nv_gfx3d_staged_t *fetch = realloc(gfx3d->fetch, sizeof(*fetch) + size);
+        if (!fetch)
             return NULL;
-        fetch->bytes = bytes;
         fetch->capacity = size;
+        gfx3d->fetch = fetch;
     }
-    return fetch->bytes;
+    return gfx3d->fetch->bytes;
 }
 
 /* The `size` bytes fetched last, as the texels of texture unit `unit` in memory of their own, and the identity of
-   their bytes in `id`: the same as the unit's last when they are the same bytes. Others stay until no held draw
-   samples them. */
+   their bytes in `id`: the same as the unit's last when they are the same bytes. A held draw samples the memory it
+   was given, so the unit's last stays until no held draw samples it. */
 const gfx3d_memory_t *
 nv_gfx3d_texture_staged(nv_t *d, unsigned unit, uint32_t size, uint64_t *id)
 {
     nv_gfx3d_t *gfx3d = &d->gfx3d;
-    nv_gfx3d_staged_t *fetch = &gfx3d->fetch;
-    nv_gfx3d_staged_t *staged = &gfx3d->staged[unit];
+    nv_gfx3d_staged_t *old = gfx3d->staged[unit];
+    nv_gfx3d_staged_t *fetch = gfx3d->fetch;
 
-    if (!staged->bytes || staged->size != size || memcmp(staged->bytes, fetch->bytes, size)) {
-        const nv_gfx3d_staged_t old = *staged;
-        *staged = *fetch;
-        staged->size = size;
-        staged->id = ++gfx3d->staged_id;
-        staged->memory = (gfx3d_memory_t) { staged->bytes, size };
-        *fetch = (nv_gfx3d_staged_t) { 0 };
-        if (old.bytes && gfx3d_deferred(gfx3d->renderer)) {
-            /* a held draw may still sample them */
+    if (!old || old->memory.size != size || memcmp(old->bytes, fetch->bytes, size)) {
+        fetch->memory = (gfx3d_memory_t) { fetch->bytes, size };
+        fetch->id = ++gfx3d->staged_id;
+        gfx3d->staged[unit] = fetch;
+        gfx3d->fetch = NULL;
+        if (old && gfx3d_deferred(gfx3d->renderer)) {
+            /* a held draw may still sample it */
             if (gfx3d->retired_count == gfx3d->retired_capacity) {
                 const unsigned capacity = gfx3d->retired_capacity ? 2 * gfx3d->retired_capacity : 16;
-                uint8_t **retired = realloc(gfx3d->retired, capacity * sizeof(*retired));
+                nv_gfx3d_staged_t **retired = realloc(gfx3d->retired, capacity * sizeof(*retired));
                 if (!retired)
                     fatal("NVIDIA: no memory for DMA textures\n");
                 gfx3d->retired = retired;
                 gfx3d->retired_capacity = capacity;
             }
-            gfx3d->retired[gfx3d->retired_count++] = old.bytes;
-            gfx3d->retired_bytes += old.capacity;
+            gfx3d->retired[gfx3d->retired_count++] = old;
+            gfx3d->retired_bytes += old->capacity;
             if (gfx3d->retired_bytes > NV_GFX3D_RETIRED_BYTES) {
                 gfx3d_guard_synchronize(gfx3d->guard);
                 nv_gfx3d_free_retired(gfx3d);
             }
-        } else {
-            fetch->bytes = old.bytes;
-            fetch->capacity = old.capacity;
-        }
+        } else
+            gfx3d->fetch = old;
     }
-    *id = staged->id;
-    return &staged->memory;
+    *id = gfx3d->staged[unit]->id;
+    return &gfx3d->staged[unit]->memory;
 }
 
 /* Bytes [begin, end) of PGRAPH addresses as VRAM holds them through the tile map `pages`: from the first block they

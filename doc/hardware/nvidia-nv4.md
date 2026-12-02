@@ -124,7 +124,12 @@ xf86-video-nv 2.1.17 binds no DMA object to its class 42 surfaces, writes
 Classes 54h and 55h are the shared ones, drawn through gfx3d
 ([Celsius chapter](nvidia-nv15-celsius.md)). Their textures come through
 DMA object A or B; XP's in-box driver, running the TNT as PCI, put them in
-a paged PCI object in system memory (flags `0002103Dh`).
+a paged PCI object in system memory (flags `0002103Dh`). 72.14 on XP keeps
+NFS III's menu textures in AGP memory. Its DMA object A is linear AGP over
+the aperture (flags `0003303Dh`, PTE `E0000003h`). The textures reach that
+memory through M2MF from system memory, and draws switch textures often.
+Found with `NV4_TRACE` (binds and methods) and `BOX_VIDEO_TRACE` (the
+440BX's `ATTBASE` and aperture enable, and the aperture's translations).
 
 ## Driver behaviour
 
@@ -237,7 +242,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 - Direct3D 5 and 6 textures outside VRAM's linear map are fetched through
   their DMA object for each draw, as Celsius fetches them
   (`dma_textures`). Refused, every textured triangle of XP's in-box driver
-  was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing.
+  was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing. Each fetch gets
+  memory of its own, kept until no held draw samples it. Before, a held draw
+  sampled the texture fetched last whenever the renderer held draws
+  (software on several threads, or a host GPU). Found reading the fetch path
+  while tracing 72.14's NFS III menus, which switch AGP textures between
+  draws; `NV4.3D` shows it with two triangles.
 - PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
   (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
   value). nouveau's NV04 PGRAPH init never writes it: with access off, its
