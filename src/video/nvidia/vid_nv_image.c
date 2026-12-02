@@ -260,10 +260,13 @@ nv10_image_stretched_method(nv_t *d, const nv_class_t *cls, unsigned channel, un
     return 1;
 }
 
+/* Image classes draw only through gfx3d, and read palettes through the DMA engine, which synchronizes: on a host GPU no
+   method of theirs gives VRAM back. */
 const nv_class_t nv_iifc_class = {
     .id       = 0x60,
     .format   = NV_FORMAT_INDEXED,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
     .method   = nv_image_method
 };
@@ -273,6 +276,7 @@ const nv_class_t nv4_iifc_class = {
     .id       = 0x60,
     .format   = NV_FORMAT_INDEXED,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_2D,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
     .method   = nv_image_method
 };
@@ -282,6 +286,7 @@ const nv_class_t nv4_iifc64_class = {
     .id       = 0x64,
     .format   = NV_FORMAT_INDEXED,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
     .method   = nv_image_method
 };
@@ -290,6 +295,7 @@ const nv_class_t nv10_iifc64_class = {
     .id                = 0x64,
     .format            = NV_FORMAT_INDEXED,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_NATIVE_IFC | NV_CLASS_SWIZZLED,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x1a0,
     .context           = { 0x188, 0x19c },
     .context_slots     = nv10_context_slots_ifc,
@@ -303,6 +309,7 @@ const nv_class_t nv4_ifc_class = {
     .id       = 0x61,
     .format   = NV_FORMAT_UPLOAD,
     .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
     .method   = nv_image_method
 };
@@ -311,6 +318,7 @@ const nv_class_t nv10_ifc_class = {
     .id               = 0x61,
     .format           = NV_FORMAT_UPLOAD,
     .rules            = NV_CLASS_NOTIFY_DMA | NV_CLASS_IFC_XRGB,
+    .gpu_safe         = { 0, 0x1ffc },
     .surface2d_method = 0x19c,
     .software         = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
     .method           = nv_image_method
@@ -318,14 +326,16 @@ const nv_class_t nv10_ifc_class = {
 
 /* NV4 and NV5 take only the format method of the NV10 class (current behaviour). */
 const nv_class_t nv4_ifc65_class = {
-    .id     = 0x65,
-    .format = NV_FORMAT_UPLOAD
+    .id       = 0x65,
+    .format   = NV_FORMAT_UPLOAD,
+    .gpu_safe = { 0, 0x1ffc }
 };
 
 const nv_class_t nv10_ifc65_class = {
     .id                = 0x65,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x19c,
     .context           = { 0x184, 0x198 },
     .context_slots     = nv10_context_slots_ifc,
@@ -338,6 +348,7 @@ const nv_class_t nv10_ifc8a_class = {
     .id                = 0x8a,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA | NV_CLASS_NATIVE_IFC | NV_CLASS_WAIT_IDLE | NV_CLASS_PAIRED,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x19c,
     .context           = { 0x184, 0x198 },
     .context_slots     = nv10_context_slots_ifc,
@@ -348,15 +359,17 @@ const nv_class_t nv10_ifc8a_class = {
 
 /* NV4 and NV5 bind the notifier of the NV10 class and take its format method (current behaviour). */
 const nv_class_t nv4_sifc66_class = {
-    .id     = 0x66,
-    .format = NV_FORMAT_UPLOAD,
-    .rules  = NV_CLASS_NOTIFY_DMA
+    .id       = 0x66,
+    .format   = NV_FORMAT_UPLOAD,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc }
 };
 
 const nv_class_t nv10_sifc66_class = {
     .id                = 0x66,
     .format            = NV_FORMAT_UPLOAD,
     .rules             = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe          = { 0, 0x1ffc },
     .surface2d_method  = 0x198,
     .context           = { 0x184, 0x194 },
     .context_slots     = nv10_context_slots_image,
@@ -369,5 +382,6 @@ const nv_class_t nv_sifc76_class = {
     .id       = 0x76,
     .format   = NV_FORMAT_UPLOAD,
     .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x184, 0x198 }, { 0x2f8, 0x2fc } }
 };

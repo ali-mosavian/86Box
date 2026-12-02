@@ -1453,6 +1453,11 @@ where no NV15 measurement exists.
   by gfx3d's software pipeline or by the host GPU backend chosen once per
   board (see [Verify](nvidia-nv15.md#verify)). The software pipeline is the
   reference the GPU backends follow.
+- On a host GPU a class that draws only through gfx3d gives VRAM back to the
+  CPU on none of its methods (`gpu_safe`): CPU and scanout reads, and DMA
+  reads from VRAM, synchronize their own bytes. Classes: `42h`, `5Eh`,
+  `5Fh`, `62h`, `9Fh`, `4Ah` up to method `7E8h`, and the image classes
+  (`60h`, `61h`, `64h`, `65h`, `66h`, `76h`, `8Ah`).
 
 ## Open hardware checks
 

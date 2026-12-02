@@ -207,7 +207,9 @@ PCI object in system memory (flags `0002103Dh`).
   [Celsius chapter](nvidia-nv15-celsius.md)). Before, every vertex, state
   and draw method waited for the GPU and copied colour and depth back:
   NVIDIA 71.86's glxgears ran 49 times slower on Vulkan than in software,
-  nearly all host time in that wait.
+  nearly all host time in that wait. The image classes (60h, 61h, 76h and
+  their NV10 forms) do the same ([2D chapter](nvidia-nv15-2d.md)); before,
+  each dword of a desktop icon or glyph waited.
 - Extended scanout (CR28 bits 1:0 set) does not pan by `AR13`, which
   reads back as written ([display chapter](nvidia-nv15-display.md)); the
   BIOS's byte pans in 8 and 16 bpp are not modelled. The svga core panned

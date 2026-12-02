@@ -565,6 +565,25 @@ nv4_3d_setup(uint32_t id)
     return r;
 }
 
+/* A class 54h triangle from (8, 8) to (40, 8) and (8, 40), red, on subchannel 1 of nv4_3d_setup's channel: the
+   object of class `id` with its CONTROL method at `control`, `words` words a vertex and its draw method at `draw`. */
+static void
+nv4_d3d_triangle(nv3_rig_t *r, uint32_t control, uint32_t words, uint32_t draw)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+
+    nv4_method(r, 1, control, 0x00100000);
+    for (unsigned v = 0; v < 3; v++) {
+        const uint32_t base = 0x400 + v * words * 4;
+        nv4_method(r, 1, base, f32(corners[v][0]));
+        nv4_method(r, 1, base + 4, f32(corners[v][1]));
+        nv4_method(r, 1, base + 8, f32(0.5f));
+        nv4_method(r, 1, base + 12, f32(1.0f));
+        nv4_method(r, 1, base + 16, 0xffff0000);
+    }
+    nv4_method(r, 1, draw, 0x210);
+}
+
 /* On a host GPU the Direct3D classes' state, vertex and draw methods leave VRAM with the renderer: each one that gave
    it back waited for the GPU and copied colour and depth back (49 times slower glxgears under NVIDIA 71.86); CPU and
    scanout reads synchronize their own bytes. */
@@ -577,22 +596,12 @@ test_3d_held_across_methods(void)
         { 0x54, 0x314, 8,  0x600 },
         { 0x55, 0x33c, 10, 0x540 }
     };
-    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
 
     for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
         nv3_rig_t *r = nv4_3d_setup(classes[c].id);
 
         nv3_rig_hold_drawing(r);
-        nv4_method(r, 1, classes[c].control, 0x00100000);
-        for (unsigned v = 0; v < 3; v++) {
-            const uint32_t base = 0x400 + v * classes[c].words * 4;
-            nv4_method(r, 1, base, f32(corners[v][0]));
-            nv4_method(r, 1, base + 4, f32(corners[v][1]));
-            nv4_method(r, 1, base + 8, f32(0.5f));
-            nv4_method(r, 1, base + 12, f32(1.0f));
-            nv4_method(r, 1, base + 16, 0xffff0000);
-        }
-        nv4_method(r, 1, classes[c].draw, 0x210);
+        nv4_d3d_triangle(r, classes[c].control, classes[c].words, classes[c].draw);
         CHECK(nv3_rig_holding(r), "class %02x: the triangle is not held", classes[c].id);
         nv4_method(r, 1, 0x400, f32(9.0f));
         CHECK(nv3_rig_holding(r), "class %02x: a vertex method gave VRAM back", classes[c].id);
@@ -608,6 +617,64 @@ test_3d_held_across_methods(void)
         }
         nv3_rig_destroy(r);
     }
+}
+
+#define H_HELD_2D 0x1007u
+
+/* nv4_3d_setup's channel holding a class 54h triangle, with an object of instance words word0/word1 on subchannel 3
+   that draws into the class 42 surface pair (R5G6B5, SURFACE_PITCH bytes a row, at 0). */
+static nv3_rig_t *
+nv4_held_setup(uint32_t word0, uint32_t word1)
+{
+    nv3_rig_t *r = nv4_3d_setup(0x54);
+
+    nv3_rig_hold_drawing(r);
+    nv4_ramht(r, H_HELD_2D, 0x14840);
+    wr(r, NV4_PRAMIN + 0x14840, word0);
+    wr(r, NV4_PRAMIN + 0x14844, word1);
+    nv4_method(r, 3, 0, H_HELD_2D);
+    nv4_d3d_triangle(r, 0x314, 8, 0x600);
+    return r;
+}
+
+/* Sends `count` methods of {method, data} on subchannel 3 and says which of them gave VRAM back, if any. */
+static int
+nv4_held_through(nv3_rig_t *r, const uint32_t (*methods)[2], unsigned count, uint32_t *gave_back)
+{
+    if (!nv3_rig_holding(r)) {
+        *gave_back = 0;
+        return 0;
+    }
+    for (unsigned i = 0; i < count; i++) {
+        nv4_method(r, 3, methods[i][0], methods[i][1]);
+        if (!nv3_rig_holding(r)) {
+            *gave_back = methods[i][0];
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* XP's and the Detonators' desktops send their icons and glyphs as images from the CPU (classes 61h and 60h), a method
+   a dword; on a host GPU each one that gave VRAM back waited for the GPU. They draw only through gfx3d, so none
+   needs to. */
+static void
+test_3d_held_across_images(void)
+{
+    static const uint32_t image[][2] = {
+        { 0x304, 0x00640002 }, { 0x308, 0x00010002 }, { 0x30c, 0x00010002 }, { 0x400, 0x00ff0000 }, { 0x404, 0x0000ff00 }
+    };
+    static const uint32_t indexed[][2] = { { 0x3ec, 0 }, { 0x3f4, 0x00640002 }, { 0x3f8, 0x00010004 } };
+    nv3_rig_t *r = nv4_held_setup(0x01018061, 0x0e00);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, image, 5, &gave_back), "class 61: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 100 * SURFACE_PITCH + 4) == 0xf800 && vram16_at(r, 100 * SURFACE_PITCH + 6) == 0x07e0,
+          "image %04x %04x", vram16_at(r, 100 * SURFACE_PITCH + 4), vram16_at(r, 100 * SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x01018060, 0x0d00);
+    CHECK(nv4_held_through(r, indexed, 3, &gave_back), "class 60: method %03x gave VRAM back", gave_back);
+    nv3_rig_destroy(r);
 }
 
 /* Display */
@@ -772,6 +839,7 @@ static const test_t twod_tests[] = {
 
 static const test_t threed_tests[] = {
     { "held across methods", test_3d_held_across_methods },
+    { "held across images",  test_3d_held_across_images  },
     { NULL,                  NULL                        }
 };
 
