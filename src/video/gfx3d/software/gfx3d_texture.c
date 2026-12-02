@@ -256,7 +256,7 @@ texel_422(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
         next = chroma_422(tex, pair_422(mem, tex, level, u_next, v));
         uv   = (((uv & 0xff) + (next & 0xff)) >> 1) | ((((uv >> 8) + (next >> 8)) >> 1) << 8);
     }
-    return gfx3d_yuv_argb(&gfx3d_bt601, 0xff, luma, uv & 0xff, uv >> 8);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), 0xff, luma, uv & 0xff, uv >> 8);
 }
 
 void
@@ -322,7 +322,7 @@ decode_stored(const gfx3d_texture_t *tex, uint32_t raw)
     if (tex->format != GFX3D_FMT_AYUV8888)
         return gfx3d_unpack_color(tex->format, raw, tex->palette) & gfx3d_texel_mask(tex);
     uv = (raw & 0xffff) ^ (tex->signed_chroma ? 0x8080 : 0);
-    return gfx3d_yuv_argb(&gfx3d_bt601, raw >> 24, (raw >> 16) & 0xff, uv >> 8, uv & 0xff);
+    return gfx3d_yuv_argb(gfx3d_yuv_matrix_of(&tex->yuv), raw >> 24, (raw >> 16) & 0xff, uv >> 8, uv & 0xff);
 }
 
 uint32_t

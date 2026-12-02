@@ -68,6 +68,7 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
         key[11 + 2 * k] = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
         key[12 + 2 * k] = tex->key[k].mask;
     }
+    memcpy(&key[GFX3D_KEY_YUV], &tex->yuv, sizeof(tex->yuv));
     for (unsigned int level = 0; level < gfx3d_level_count(tex); level++) {
         key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];
         key[GFX3D_KEY_LEVELS + 2 * level + 1] = tex->level_pitch[level];
