@@ -371,7 +371,7 @@ wrap_of(int clamp, int mirror)
 {
     if (clamp)
         return GFX3D_WRAP_CLAMP;
-    return mirror ? GFX3D_WRAP_MIRROR : GFX3D_WRAP_REPEAT;
+    return mirror ? GFX3D_WRAP_MIRROR_COMPLEMENT : GFX3D_WRAP_REPEAT;
 }
 
 /* The maps a TMU draws from: tLOD's lod_min and lod_max, whole maps. */

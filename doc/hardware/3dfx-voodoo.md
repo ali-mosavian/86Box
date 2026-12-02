@@ -74,6 +74,11 @@ established.
   before they test and reload the register for every triangle. gfx3d
   draws pattern mode and not rotate mode, which depends on the order
   pixels are drawn in.
+- Texture mirroring (`tLOD` mirror bits). The TMU holds S and T in
+  4096ths of a map and, in odd repeats, complements that integer before
+  filtering. The bilinear taps then repeat, so at the mirror's edge they
+  read the last texel and the first. gfx3d's `GFX3D_WRAP_MIRROR_COMPLEMENT`
+  does the same; point sampling equals a true mirror.
 - TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
   uncombined. Only the two-TMU path runs each TMU's combine.
 
