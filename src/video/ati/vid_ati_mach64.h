@@ -605,7 +605,6 @@ enum {
 #define WIDTH_1BIT 3
 #define WIDTH_4BIT 4
 
-extern int mach64_width[8];
 
 
 enum {

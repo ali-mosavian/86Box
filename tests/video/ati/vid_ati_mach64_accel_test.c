@@ -39,9 +39,6 @@
         }                                                   \
     } while (0)
 
-/* As in vid_ati_mach64.c. */
-int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
-
 monitor_t   monitors[MONITORS_NUM];
 int         monitor_index_global;
 cpu_state_t cpu_state;
