@@ -188,6 +188,39 @@ aux_aperture_tests(void)
     }
 }
 
+/* The integrated VGA's sequencer index is three bits wide and its DAC
+   state at 3C7h one (VT RRG 10-25, 10-29): the index keeps no bits 7:3,
+   and the state reads 1 after a write to 3C7h and 0 after 3C8h, not the
+   VGA's 3. */
+static void
+vga_width_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64ct_device), BOARD(mach64vt_device), BOARD(mach64gt_device), BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        uint8_t   state;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_out(0x3c4, 0x0a, mach64);
+        card_host.svga_in = 0x03;
+        state             = mach64_in(0x3c7, mach64);
+        if ((card_host.svga_out_addr != 0x3c4) || (card_host.svga_out_val != 0x02) || (state != 0x01)) {
+            printf("FAIL %s: sequencer index %02x, DAC state %02x, not 02 and 01\n", cards[i].name,
+                   card_host.svga_out_val, state);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* A DAC_CNTL write drives the DDC lines (bits 24-29) only on the chips
    that have them there: the GX has none (its RRG), and on the VT3 they are
    GP_IO's. */
@@ -381,6 +414,7 @@ main(int argc, char **argv)
     pci_command_tests();
     gp_io_sparse_tests();
     dac_cntl_ddc_tests();
+    vga_width_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
