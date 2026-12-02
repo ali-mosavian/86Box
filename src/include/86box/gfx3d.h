@@ -135,7 +135,10 @@ typedef enum gfx3d_dither_kind_t {
     GFX3D_DITHER_TRUNCATED, /* t sixteenths of a step added, then the low bits dropped */
     /* c spread over the destination's whole range, 255 at its largest value, before t, as the 3dfx Voodoo dithers:
        ((c << (b - 4)) - (c >> 4) + (c >> (12 - b)) + t) >> 4, c << (b - 4) being c >> (4 - b) under 4 bits */
-    GFX3D_DITHER_FULL_RANGE
+    GFX3D_DITHER_FULL_RANGE,
+    /* as GFX3D_DITHER_FULL_RANGE, a green of 5 bits less 1 before t where c has bit 3 set and bit 6 clear, as the
+       ATI Rage Pro dithers */
+    GFX3D_DITHER_FULL_RANGE_GREEN
 } gfx3d_dither_kind_t;
 
 /* Which table gives a pixel's fog in place of the interpolated fog. */
@@ -157,7 +160,8 @@ typedef enum gfx3d_depth_source_t {
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
 typedef enum gfx3d_dither_matrix_t {
     GFX3D_DITHER_4X4, /* the 4x4 Bayer matrix, 0 to 15 */
-    GFX3D_DITHER_2X2  /* {2, 10} over {14, 6} */
+    GFX3D_DITHER_2X2, /* {2, 10} over {14, 6} */
+    GFX3D_DITHER_4X8  /* the rows of the 4x4 from its last to its first, then the same from the third column on */
 } gfx3d_dither_matrix_t;
 
 /* What a pixel's colour becomes after the alpha test, which sees it as it was, and before fog. */
