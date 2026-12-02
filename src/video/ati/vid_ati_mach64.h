@@ -587,6 +587,11 @@ uint8_t *mach64_debug_ptr(uint32_t addr, int write, void *priv);
 uint16_t mach64_readw(uint32_t addr, void *priv);
 uint32_t mach64_readl(uint32_t addr, void *priv);
 void     mach64_updatemapping(mach64_t *mach64);
+void     mach64_update_rom(mach64_t *mach64);
+uint8_t  mach64_rom_bar_byte1(const mach64_t *mach64);
+uint32_t mach64_block_io(const mach64_t *mach64);
+void     mach64_io_map(mach64_t *mach64);
+void     mach64_io_unmap(mach64_t *mach64);
 void     mach64_recalctimings(svga_t *svga);
 void     mach64_start_fill(mach64_t *mach64);
 void     mach64_start_line(mach64_t *mach64);
@@ -608,6 +613,10 @@ void     mach64_reset_engine(mach64_t *mach64);
 
 /* The hardware cursor (vid_ati_mach64_cursor.c). */
 void     mach64_int_hwcursor_draw(svga_t *svga, int displine);
+
+/* PCI configuration space (vid_ati_mach64_pci.c). */
+uint8_t  mach64_pci_read(int func, int addr, int len, void *priv);
+void     mach64_pci_write(int func, int addr, int len, uint8_t val, void *priv);
 
 /* The PLL (vid_ati_mach64_pll.c). */
 void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
