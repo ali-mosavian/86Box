@@ -11,7 +11,9 @@ choices the model makes for it.
 | --- | --- | --- | --- | --- |
 | Creative Graphics Blaster RIVA TNT (CT6710), AGP | `nv4_creative_tnt` | `10DE:0020`, `04h` | 16 MB | `creative-tnt-agp.rom` |
 
-`PMC_BOOT_0` reads `00044000h`. `PFB_BOOT_0` is read-write (NVIDIA's
+`PMC_BOOT_0` reads `20044000h`: foundry TSMC (bits 31–28, 2, NVIDIA's
+`nv4ref.h`), major revision 0 and minor revision 4 (bits 23–16, envytools;
+the PCI revision), architecture 4 (bits 15–12). `PFB_BOOT_0` is read-write (NVIDIA's
 `nv4ref.h`): `RAM_AMOUNT` in bits 1–0 (3: 16 MB), `RAM_WIDTH_128` in bit 2
 and `RAM_TYPE` in bits 4–3. The board is described by `nv4_chip` in
 [`vid_nv4.c`](../../src/video/nvidia/vid_nv4.c).
@@ -109,6 +111,10 @@ point pairs from `400h`).
   and `11Ah` drew 1280×200 and modes `145h` and `146h` 1600×176. CR34–35 do
   not read the scan line (`crtc_scanline`, NV3 only): nothing shows NV4
   doing so.
+- `PMC_BOOT_0` has the foundry bits. Without them (`00044000h`) nouveau,
+  which takes `(BOOT_0 & FF00FFF0h) == 20004000h` with major revision 0 as
+  an NV04, said "Unsupported chipset". XP's in-box driver and Detonator 3.68
+  run the same with either value.
 - `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
   value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
   wrote `1Fh`.
@@ -158,8 +164,10 @@ point pairs from `400h`).
 
 - NVIDIA RIVA TNT datasheets (DS-00001-001, 1997, and the 1998 draft),
   The Retro Web: straps, PCI configuration space, AGP capability.
-- NVIDIA `nv4ref.h` (Linux `drivers/video/riva`): `PFB_BOOT_0` and
-  `PEXTDEV_BOOT_0` fields.
+- NVIDIA `nv4ref.h` (Linux `drivers/video/riva`): `PMC_BOOT_0`,
+  `PFB_BOOT_0` and `PEXTDEV_BOOT_0` fields; envytools PMC: the NV4 `ID`
+  layout.
+- nouveau `nouveau_state.c` (Linux 2.6.32 and 3.2): the NV04 test.
 - The Creative BIOS's disassembly and traces of it.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.

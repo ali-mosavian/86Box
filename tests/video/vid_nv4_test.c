@@ -69,6 +69,19 @@ test_card_agp(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's nv4ref.h: PMC_BOOT_0 bits 31:28 are the foundry, TSMC (2) on the TNT, bits 23:20 the mask revision (A) and
+   15:12 the architecture (4). nouveau takes (BOOT_0 & FF00FFF0h) == 20004000h with mask revision 0 as an NV04. */
+static void
+test_card_boot_0(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    CHECK(rd(r, PMC_BOOT_0) == 0x20044000, "PMC_BOOT_0 %08x", rd(r, PMC_BOOT_0));
+    CHECK((rd(r, PMC_BOOT_0) & 0xff00fff0) == 0x20004000 && !(rd(r, PMC_BOOT_0) & 0x00f00000),
+          "nouveau's NV04 test fails on %08x", rd(r, PMC_BOOT_0));
+    nv3_rig_destroy(r);
+}
+
 /* PFIFO */
 
 #define NV4_PFIFO_CACHES        0x002500u
@@ -361,6 +374,33 @@ test_2d_blit_pattern_rop_32_bit(void)
     nv3_rig_destroy(r);
 }
 
+/* rivafb 0.9.2a (Linux 2.4.18) sets its pattern through the NV1-style class 18 on the TNT: shape (308h), colours
+   (310h, 314h) and bitmap (318h, 31Ch), which a pattern ROP then draws. */
+static void
+test_2d_nv1_pattern(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0100804a, 0x0c01);
+
+    nv4_ramht(r, H_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x01008018);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0202);
+    nv4_method(r, 2, 0, H_ROP);
+    nv4_method(r, 2, 0x300, 0xf0);
+    nv4_method(r, 3, 0, H_PATTERN);
+    nv4_method(r, 3, 0x308, 0);
+    nv4_method(r, 3, 0x310, 0);
+    nv4_method(r, 3, 0x314, 0xffffffff);
+    nv4_method(r, 3, 0x318, 0xffffffff);
+    nv4_method(r, 3, 0x31c, 0xffffffff);
+    nv4_method(r, 1, 0x3fc, 0);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram16_at(r, SURFACE_PITCH + 4) == 0xffff, "PATCOPY pixel %04x", vram16_at(r, SURFACE_PITCH + 4));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -428,6 +468,7 @@ typedef struct {
 
 static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
+    { "PMC_BOOT_0",         test_card_boot_0             },
     { "AGP",                test_card_agp                },
     { NULL,                 NULL                         }
 };
@@ -447,6 +488,7 @@ static const test_t twod_tests[] = {
     { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
     { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
     { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
+    /* NV1_PATTERN_PENDING */
     { NULL,                        NULL                         }
 };
 
