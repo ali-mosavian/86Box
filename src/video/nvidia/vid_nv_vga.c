@@ -42,13 +42,16 @@ nv10_scanout_address(svga_t *s, uint32_t address)
    a bit more of each timing: CR25 bit 4 horizontal blank end bit 6, CR2D bit 2 blank start bit 8. The end compare
    starts after the blank's first character, so an end equal to the start blanks a whole cycle of its bits; bit 7,
    past the mask, makes the svga core compare seven bits for that. A line compare of 3FFh never matches: the BIOS's
-   and the X server's modes taller than 1024 lines leave it there. */
+   and the X server's modes taller than 1024 lines leave it there. Scanout from PCRTC_START (NV4's PCRTC_CONFIG)
+   takes none of the VGA start address. */
 static void
 nv_vga_extend_timing(svga_t *s)
 {
+    const nv_t   *d          = s->priv;
     const uint8_t horizontal = s->crtc[0x2d], vertical = s->crtc[0x25];
 
-    s->memaddr_latch |= ((uint32_t) (s->crtc[0x19] & 0x1f) << 16) | ((uint32_t) ((horizontal >> 5) & 3) << 21);
+    if (!d->pcrtc_config)
+        s->memaddr_latch |= ((uint32_t) (s->crtc[0x19] & 0x1f) << 16) | ((uint32_t) ((horizontal >> 5) & 3) << 21);
     s->rowoffset |= ((s->crtc[0x19] >> 5) << 8) | (((vertical >> 5) & 1) << 11);
     s->htotal += (horizontal & 1) << 8;
     s->hdisp += (horizontal & 2) << 10;
@@ -164,7 +167,7 @@ nv_vga_extended_in(nv_t *d, uint8_t index, uint8_t *value)
 {
     const svga_t *s = &d->svga;
 
-    if (d->chip->crtc_timing_extensions && (index == 0x34 || index == 0x35)) {
+    if (d->chip->crtc_scanline && (index == 0x34 || index == 0x35)) {
         *value = index == 0x34 ? (uint8_t) s->displine : (uint8_t) ((s->displine >> 8) & 7);
         return 1;
     }

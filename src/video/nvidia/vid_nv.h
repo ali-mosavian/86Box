@@ -182,8 +182,8 @@ typedef struct nv_chip_t {
     /* Display */
     uint8_t  crtc_lock;               /* SR06 locks CR19 and up and the RMA ports: 57h unlocks them; locked, the CRs
                                          read 0 and ports 3D0h-3D3h read FFh and ignore writes */
-    uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings, and
-                                         CR34-35 read the scan line */
+    uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings */
+    uint8_t  crtc_scanline;           /* CR34-35 read the scan line */
     uint8_t  ddc;                     /* DDC on CR3E-3F; without, CR3E reads back the lines CR3F drives */
     uint8_t  vga_bank_planar_32k;     /* CR1D-1E count 32 KB of plane address in planar modes, as in chained ones;
                                          without, 8 KB */
@@ -736,6 +736,7 @@ extern const nv_class_t nv3_beta_class, nv3_rop_class, nv3_chroma_class, nv3_pla
     nv3_sifc_class, nv3_zpoint_class, nv3_surface_class;
 
 /* vid_nv4.c */
+extern const nv_chip_t nv4_chip;
 extern const nv_class_t *const nv4_classes[];
 extern const nv_register_block_t *const nv4_bar0[];
 extern const nv_engines_t nv4_engines;

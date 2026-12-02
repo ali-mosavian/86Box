@@ -84,7 +84,7 @@ const nv_class_t *const nv4_classes[] = {
     NULL
 };
 
-static const nv_chip_t nv4_chip = {
+const nv_chip_t nv4_chip = {
     .id                  = 4,
     .pci_device          = 0x0020,
     .pci_revision        = 0x04,
@@ -137,7 +137,7 @@ static const nv_chip_t nv4_chip = {
 
     /* Display */
     .crtc_lock              = 0,
-    .crtc_timing_extensions = 0,
+    .crtc_timing_extensions = 1,
     .ddc                    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,

@@ -231,4 +231,17 @@ if(BUILD_TESTING)
     add_test(NAME NV3.VectorsD3D0 COMMAND nv3_vectors_tests d3d0)
     set_tests_properties(NV3.Card NV3.Ramdac NV3.Pfifo NV3.Pgraph NV3.D3D0 NV3.Vectors2D NV3.VectorsD3D0
         PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
+    # The RIVA TNT at register level, on the same rig with the NV4 descriptor.
+    add_executable(nv4_tests vid_nv4_test.c vid_nv3_rig_device.c vid_nv_device_stubs.c
+        $<TARGET_OBJECTS:nvidia> ../../src/thread.cpp gfx3d/gfx3d_test_host.c
+        ../../src/device/i2c.c ../../src/device/i2c_gpio.c ../../src/mem/i2c_eeprom.c ../../src/video/vid_ddc.c)
+    target_include_directories(nv4_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_compile_definitions(nv4_tests PRIVATE NV_TEST_DDC_MONITOR)
+    target_link_libraries(nv4_tests PRIVATE Threads::Threads gfx3d)
+    foreach(group Display)
+        string(TOLOWER ${group} name)
+        add_test(NAME NV4.${group} COMMAND nv4_tests ${name})
+    endforeach()
+    set_tests_properties(NV4.Display PROPERTIES ENVIRONMENT "NV15_GFX3D=software")
 endif()

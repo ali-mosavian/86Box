@@ -28,7 +28,7 @@ struct nv3_rig_t {
 nv3_rig_t *
 nv3_rig_create(nv3_rig_board_t board, uint32_t vram_size, int timed)
 {
-    static const nv_chip_t *const chips[] = { &nv3_chip, &nv3t_chip, &nv3_ct6730_chip };
+    static const nv_chip_t *const chips[] = { &nv3_chip, &nv3t_chip, &nv3_ct6730_chip, &nv4_chip };
     nv3_rig_t                    *rig     = calloc(1, sizeof(*rig));
     const nv_chip_t              *chip    = chips[board];
 

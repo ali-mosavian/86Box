@@ -21,11 +21,13 @@ typedef struct nv3_rig_t nv3_rig_t;
 #define NV3_RIG_SYSTEM_SIZE 0x10000u /* bytes of system memory the card's DMA reaches */
 #define NV3_RIG_BUS_READS   64u      /* system memory reads a rig records */
 
-/* The boards: the RIVA 128 and RIVA 128ZX on PCI, Creative's RIVA 128ZX on AGP. */
+/* The boards: the RIVA 128 and RIVA 128ZX on PCI, Creative's RIVA 128ZX on AGP, and for the NV4 tests Creative's
+   RIVA TNT (NV4) on AGP. */
 typedef enum {
     NV3_RIG_RIVA128,
     NV3_RIG_RIVA128ZX,
-    NV3_RIG_CT6730
+    NV3_RIG_CT6730,
+    NV3_RIG_TNT
 } nv3_rig_board_t;
 
 /* A board with vram_size bytes of video memory. With timed, PGRAPH takes guest time for its work, as on the

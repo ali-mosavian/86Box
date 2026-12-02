@@ -1,0 +1,71 @@
+# NVIDIA NV4 / RIVA TNT
+
+The RIVA TNT runs on the shared NVIDIA model described in the
+[NV15 reference](nvidia-nv15.md): NV4's PFIFO, PGRAPH and classes are the
+ones NV5 to NV15 build on. This page lists what NV4 does differently and the
+choices the model makes for it.
+
+## Board
+
+| Board | Device | PCI ID, revision | Memory | BIOS |
+| --- | --- | --- | --- | --- |
+| Creative Graphics Blaster RIVA TNT (CT6710), AGP | `nv4_creative_tnt` | `10DE:0020`, `04h` | 16 MB | `creative-tnt-agp.rom` |
+
+`PMC_BOOT_0` reads `00044000h` and `PFB_BOOT_0` `17h` (`RAM_AMOUNT` 3,
+16 MB, 128-bit). The board is described by `nv4_chip` in
+[`vid_nv4.c`](../../src/video/nvidia/vid_nv4.c).
+
+## BIOS
+
+"Riva TNT BIOS V2.04.6.18", Creative, dated 02/23/99: 32 KB, `55 AA 40`,
+checksum 0, PCIR at `2DFh` naming `10DE:0020`, subsystem `1102:1015`.
+
+- It reaches BAR0 through real mode access (CR38 3, 5 and 7 on ports
+  `3D0h`–`3D3h`) after unlocking the extended CRTC with CR1F = `57h`.
+- POST sizes memory with `PFB_BOOT_0` = `1Fh`, writes `NV4A` at the start of
+  video memory, reads it back, and puts `17h` back.
+- VBE `4F00h` reports 4 MB (64 blocks of 64 KB) whatever the memory: the
+  routine at `C000:0536h` returns the constant `40h`. A real board reports
+  the same.
+- VBE `4F15h` reads the monitor's EDID over DDC on CR3E–3F.
+
+## Display
+
+The VGA timings take the extended CRTC's high bits, as on NV3: CR25 bits 0–3
+the vertical total, display end, retrace start and blank start bit 10, bit 4
+the horizontal blank end bit 6; CR2D bits 0–2 the horizontal total, display
+end and blank start bit 8. The BIOS's VBE mode `107h` (1280×1024, 8 bpp)
+writes CR25 = `15h` for its 1066-line total, and its 1600×1200 modes
+(`145h`, `146h`) need display end bit 10. Its display start
+(`C000:048Eh`) writes the start address's bits 16–20 to CR19 bits 0–4 and
+bit 21 to CR2D bit 5. Found by a VBE probe that draws every mode, with
+`BOX_VIDEO_TRACE` and `NV4_TRACE` logging the CRTC writes.
+
+## Driver behaviour
+
+- **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
+  with CR1F = `57h` and writes CR2C; it never writes PCRTC `START` or
+  `CONFIG`, so VGA and VBE modes scan out from the VGA start address.
+
+## Model choices
+
+- CR19, CR25 and CR2D extend the start address, offset and timings
+  (`crtc_timing_extensions`), as on NV3. With PCRTC `CONFIG` set
+  (`START_ADDRESS_NON_VGA`), scanout starts at PCRTC `START` and the VGA
+  start bits are not added. Without the extension, VBE modes `106h`, `107h`
+  and `11Ah` drew 1280×200 and modes `145h` and `146h` 1600×176. CR34–35 do
+  not read the scan line (`crtc_scanline`, NV3 only): nothing shows NV4
+  doing so.
+
+## Verify
+
+- `NV4.Display` ([`vid_nv4_test.c`](../../tests/video/vid_nv4_test.c))
+  drives the TNT board at register level on the NV3 tests' rig.
+- [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) boots the real
+  BIOS with a small test OS (see the [NV15 reference](nvidia-nv15.md#verify)).
+
+## Sources
+
+- The Creative BIOS's disassembly and traces of it.
+- nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
+  `CONFIG` bit 0 on every NV4 and later chip.

@@ -132,6 +132,7 @@ static const uint32_t nv3_trace_registers[] = {
                                                           \
     .crtc_lock              = 1,                          \
     .crtc_timing_extensions = 1,                          \
+    .crtc_scanline          = 1,                          \
     .ddc                    = 1,                          \
     .vga_bank_planar_32k    = 1,                          \
     .rma_in                 = nv3_rma_in,                 \
