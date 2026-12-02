@@ -382,6 +382,19 @@ gui_engine_tests(void)
     CHECK(drawn == 8, "a fill after DP_SET_GUI_ENGINE drew %d of 8 pixels", drawn);
     drawn = gui_engine_fill(0x3fff0000);
     CHECK(drawn == 0, "a fill with SC_RIGHT 3FFFh drew %d pixels", drawn);
+
+    /* DP_SET_GUI_ENGINE is the VT-B's: the VT and 3D Rage book (RRG-G02700)
+       has no such register, and writing it changes nothing. */
+    static const mach64_chip_t *const before_vtb[] = { &mach64vt_chip, &rage_chip };
+    for (unsigned c = 0; c < sizeof(before_vtb) / sizeof(before_vtb[0]); c++) {
+        mach64               = card_create();
+        mach64->chip         = before_vtb[c];
+        mach64->clr_cmp_cntl = 0x01000005;
+        write_reg(mach64, 0x2fc, 0x00000000);
+        fifo_run(mach64);
+        CHECK(mach64->clr_cmp_cntl == 0x01000005, "chip %u: DP_SET_GUI_ENGINE set CLR_CMP_CNTL to %08x", c, mach64->clr_cmp_cntl);
+        card_close(mach64);
+    }
 }
 
 /* A 24x16 color fill at the origin, set up as ATI's 5.24 driver does it. */
