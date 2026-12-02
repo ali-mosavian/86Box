@@ -733,9 +733,9 @@ subtract_dither(uvec4 d)
     return d;
 }
 
-/* a blend factor for channel i, 3 the alpha */
+/* a blend factor for channel i, 3 the alpha; p is the source before the fog */
 uint
-blend_factor(int f, uvec4 s, uvec4 d, int i)
+blend_factor(int f, uvec4 s, uvec4 p, uvec4 d, int i)
 {
     switch (f) {
         case SH_BLEND_ZERO:
@@ -758,6 +758,8 @@ blend_factor(int f, uvec4 s, uvec4 d, int i)
             return 255u - d[i];
         case SH_BLEND_SRC_ALPHA_SATURATE:
             return (i == 3) ? 255u : min(s.a, 255u - d.a);
+        case SH_BLEND_PREFOG_COLOR:
+            return p[i];
         default:
             return 255u;
     }
@@ -788,7 +790,7 @@ dest_alpha_of(int mode, uint src, uint dst)
 /* s blended against the copy of the target: the destination as the target keeps it, the dither taken back, each
    channel weighed and put together, wrapped or held to 0-255, then the destination alpha */
 uvec4
-blended(uvec4 s)
+blended(uvec4 s, uvec4 prefog)
 {
     uvec4 d = quantize(uvec4(texelFetch(u_destination, ivec2(gl_FragCoord.xy), 0) * 255.0 + 0.5));
     uvec4 o;
@@ -799,8 +801,8 @@ blended(uvec4 s)
     ivec4 df;
 
     for (int i = 0; i < 4; i++) {
-        sf[i] = int(blend_factor(u.blend_src, s, d, i));
-        df[i] = int(blend_factor(u.blend_dst, s, d, i));
+        sf[i] = int(blend_factor(u.blend_src, s, prefog, d, i));
+        df[i] = int(blend_factor(u.blend_dst, s, prefog, d, i));
     }
     sf = weigh(u.blend_product, ivec4(s), sf);
     df = weigh(u.blend_product, ivec4(d), df);
@@ -916,6 +918,7 @@ main()
     vec3     dy[SH_MAX_TEXTURES] = vec3[SH_MAX_TEXTURES](dFdy(v_coord0), dFdy(v_coord1));
     uvec4    color               = clamp255((u.gouraud != 0) ? v_color : v_flat_color);
     uvec4    tested; /* what the alpha test sees */
+    uvec4    prefog; /* the colour before the fog */
     vec3     specular            = (u.gouraud != 0) ? v_specular.rgb : v_flat_specular.rgb;
     uint     diffuse_alpha       = color.a;
     uint     texel_alpha         = 255u;
@@ -992,6 +995,7 @@ main()
         else
             color.a = 255u;
     }
+    prefog = color;
     if (u.fog != 0) {
         v.color = color;
         color   = unit(u.units_rgb.w, u.units_alpha.w, false, v);
@@ -1002,7 +1006,7 @@ main()
         discard;
     blend_alpha = color.a;
     if (u.shader_blend != 0)
-        color = blended(color);
+        color = blended(color, prefog);
     if (u.alpha_out == SH_ALPHA_OUT_ONE)
         color.a = 255u;
     else if (u.alpha_out == SH_ALPHA_OUT_INVERT)

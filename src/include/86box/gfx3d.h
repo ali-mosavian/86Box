@@ -90,7 +90,8 @@ typedef enum gfx3d_blend_t {
     GFX3D_BLEND_INV_DST_ALPHA,
     GFX3D_BLEND_DST_COLOR,
     GFX3D_BLEND_INV_DST_COLOR,
-    GFX3D_BLEND_SRC_ALPHA_SATURATE
+    GFX3D_BLEND_SRC_ALPHA_SATURATE,
+    GFX3D_BLEND_PREFOG_COLOR /* the source colour as it was before the fog */
 } gfx3d_blend_t;
 
 /* How a blend puts the source weighed by blend_src and the destination weighed by blend_dst together, each channel

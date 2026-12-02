@@ -83,9 +83,9 @@ attr_step(gfx3d_attr_t *a, const gfx3d_attr_t *d, float n)
 #undef STEP
 }
 
-/* Blend factor for one channel; src and dst are ARGB8888. */
+/* Blend factor for one channel; src, prefog and dst are ARGB8888. */
 static uint32_t
-blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t dst, unsigned int shift)
+blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsigned int shift)
 {
     const uint32_t sa = src >> 24;
     const uint32_t da = dst >> 24;
@@ -111,6 +111,8 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t dst, unsigned int shift)
             return 255 - channel(dst, shift);
         case GFX3D_BLEND_SRC_ALPHA_SATURATE:
             return (shift == 24) ? 255 : min_u32(sa, 255 - da);
+        case GFX3D_BLEND_PREFOG_COLOR:
+            return channel(prefog, shift);
         default:
             return 255;
     }
@@ -118,15 +120,15 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t dst, unsigned int shift)
 
 uint32_t
 gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, gfx3d_product_t product, int wrap,
-                  uint32_t src, uint32_t dst)
+                  uint32_t src, uint32_t prefog, uint32_t dst)
 {
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
         const int32_t s  = (int32_t) channel(src, sh);
         const int32_t d  = (int32_t) channel(dst, sh);
-        const int32_t sf = gfx3d_weigh(product, s, (int32_t) blend_factor(src_factor, src, dst, sh));
-        const int32_t df = gfx3d_weigh(product, d, (int32_t) blend_factor(dst_factor, src, dst, sh));
+        const int32_t sf = gfx3d_weigh(product, s, (int32_t) blend_factor(src_factor, src, prefog, dst, sh));
+        const int32_t df = gfx3d_weigh(product, d, (int32_t) blend_factor(dst_factor, src, prefog, dst, sh));
         int32_t       c;
 
         switch (op) {
@@ -422,10 +424,11 @@ pixel_address(int flat, const gfx3d_buffer_t *b, int x, int y, unsigned int byte
     return flat ? gfx3d_address_rows(b, x, y, bytes) : gfx3d_address(b, x, y, bytes);
 }
 
-/* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. planes is the destination alpha
-   of the depth word under alpha_in_depth. */
+/* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
+   fog, and planes the destination alpha of the depth word under alpha_in_depth. */
 __attribute__((always_inline)) static inline uint32_t
-write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t planes)
+write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t prefog,
+            uint32_t planes)
 {
     const gfx3d_memory_t *cmem  = gfx3d_buffer_memory(mem, &st->color_buffer);
     const unsigned int    cbpp  = gfx3d_bytes_per_pixel(st->color_format);
@@ -447,7 +450,7 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
             dst = subtract_dither(st, dst, x, y);
     }
     if (st->blend)
-        color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, dst);
+        color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
     left = color >> 24;
@@ -568,6 +571,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         int                 s_pass  = 1;
         uint32_t            stencil = 0;
         uint32_t            tested;
+        uint32_t            prefog;
 
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
@@ -601,6 +605,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
             tested = st->fog ? gfx3d_fog_pixel(&combiner, &in, color) : color;
             color  = color_op(st->color_op, color);
         }
+        prefog = color;
         if (st->fog)
             color = gfx3d_fog_pixel(&combiner, &in, color);
         if (st->color_op == GFX3D_COLOR_AS_IS)
@@ -618,7 +623,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
                 continue;
         }
         if (st->alpha_in_depth) {
-            const uint32_t alpha = write_color(flat, mem, st, x, y, color, cell & 0xff);
+            const uint32_t alpha = write_color(flat, mem, st, x, y, color, prefog, cell & 0xff);
 
             if (st->depth_write)
                 write_pixel(flat, zmem, zaddr, zbytes, alpha << zshift, zmax << zshift);
@@ -626,7 +631,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         }
         if (st->depth_write)
             write_pixel(flat, zmem, zaddr, zbytes, z << zshift, zmax << zshift);
-        write_color(flat, mem, st, x, y, color, 0);
+        write_color(flat, mem, st, x, y, color, prefog, 0);
     }
 }
 

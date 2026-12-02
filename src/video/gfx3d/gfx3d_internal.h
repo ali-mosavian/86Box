@@ -638,9 +638,9 @@ gfx3d_weigh(gfx3d_product_t product, int32_t x, int32_t f)
 }
 
 /* A source colour blended with a destination colour, both ARGB8888, by the factors, product and operation of the 3D
-   blend unit, each channel wrapping or clamped. */
+   blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog. */
 extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op,
-                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t dst);
+                                  gfx3d_product_t product, int wrap, uint32_t src, uint32_t prefog, uint32_t dst);
 
 /* Each byte of a and b weighed, b by f of 256 and a by the rest, rounded down. */
 static inline uint32_t

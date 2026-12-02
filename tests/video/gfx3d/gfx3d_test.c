@@ -3069,6 +3069,33 @@ test_stipple_and_table_fog(void)
     }
 }
 
+/* Glide's GR_BLEND_PREFOG_COLOR: the destination 0xff8040c0 weighed by the source as it was before the fog, 0x80 on
+   each channel: 0x40, 0x20 and 0x60, its alpha by 0xff; the fog, all of a black fog colour, would weigh it by 0. */
+static void
+test_blend_prefog_color(void)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0xff808080), vertex(8, 0, 0, 0xff808080), vertex(0, 8, 0, 0xff808080) };
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.fog                = 1;
+    st.fog_color          = 0x000000;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_ZERO;
+    st.blend_dst          = GFX3D_BLEND_PREFOG_COLOR;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 4, 4, 0xff8040c0);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == 0xff402060);
+    st.blend_dst = GFX3D_BLEND_SRC_COLOR;
+    gfx3d_store_le(vram + (1 * WIDTH + 1) * 4, 4, 0xff8040c0);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 4, 4) == 0xff000000);
+}
+
 /* The products a blend and a combine weigh by: the source by 0x80 and the destination by 0x7f, as in test_blend_ops,
    each term truncated as the 3dfx Voodoo's blend has it: r 0x80 + 0x3f, g 0x20 + 0x5f, b 0x40 + 0x7f, a 0x40 + 0x5f,
    where rounding gives 0xa0c080bf; and a combine's 0x80 * 0x7f / 255, 63 truncated where rounding gives 64, and
@@ -3324,8 +3351,8 @@ test_jit_alpha_in_depth(void)
     gfx3d_jit_close(jit);
 }
 
-/* A blend and a combine weighing by truncated products draw as the interpreter draws them: the host's compiler leaves
-   them to the interpreter. */
+/* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
+   interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
 test_jit_truncating_products(void)
 {
@@ -3353,6 +3380,13 @@ test_jit_truncating_products(void)
     v[1] = vertex(48, 4, 0.5f, 0x2020c010);
     v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
     CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    /* a blend by the colour before the fog */
+    st.blend_product = GFX3D_PRODUCT_ROUND;
+    st.blend_dst     = GFX3D_BLEND_PREFOG_COLOR;
+    st.fog           = 1;
+    st.fog_color     = 0x204060;
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    st.fog                        = 0;
     st.blend                      = 0;
     st.combine                    = 1;
     st.combiner.product           = GFX3D_PRODUCT_TRUNCATE;
@@ -5288,6 +5322,7 @@ main(void)
     test_alpha_in_depth();
     test_dither_subtract();
     test_truncating_products();
+    test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();
     test_register_combiner_draws();
