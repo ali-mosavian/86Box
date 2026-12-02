@@ -76,14 +76,15 @@ mach64_pll_recalc(mach64_t *mach64)
         if (mach64->chip->pll == MACH64_PLL_VTB)
             idx |= ((mach64->pll_regs[PLL_XCLK_CNTL] >> (4 + c)) & 1) << 2;
         p = (double) vtb_post_div[idx];
-        /* The Rage XL's extended VPLL (XL/XC RRG 4-83..4-85): with
-           EXT_VPLL_EN (EXT_VPLL_CNTL, PLL 19h, bit 2) every clock takes the
-           10-bit reference and 11-bit feedback dividers of 1Ah-1Ch, the
-           feedback not doubled. (EXT_VPLL_VGA_EN, bit 3, would extend it to
-           the VGA modes, whose clocks are the VGA's here.) The reference
-           source (bits 1:0) is XTALIN here: the other two, PLLMCLK/2 and
-           PLLSCLK/2, are not used by the BIOS. */
-        if ((mach64->chip->ext_vpll == MACH64_EXT_VPLL_DIVIDERS) && (mach64->pll_regs[0x19] & 0x04)) {
+        /* The Rage Pro's extended VPLL (XL/XC RRG 4-83..4-85, LT Pro RRG
+           RRG-G03300): with EXT_VPLL_EN (EXT_VPLL_CNTL, PLL 19h, bit 2) every
+           clock takes the 10-bit reference and 11-bit feedback dividers of
+           1Ah-1Ch, the feedback not doubled. ATI's Windows 9x driver sets
+           every mode clock this way. (EXT_VPLL_VGA_EN, bit 3, would extend
+           it to the VGA modes, whose clocks are the VGA's here.) The
+           reference source (bits 1:0) is XTALIN here: the other two,
+           PLLMCLK/2 and PLLSCLK/2, are not used by the BIOS. */
+        if (mach64->chip->ext_vpll && (mach64->pll_regs[0x19] & 0x04)) {
             m = (double) (mach64->pll_regs[0x1a] | ((mach64->pll_regs[0x1c] & 0x03) << 8));
             n = (double) (mach64->pll_regs[0x1b] | ((mach64->pll_regs[0x1c] & 0x70) << 4)) / 2.0;
         }
@@ -136,9 +137,9 @@ mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
                 val = 0;
             /* EXT_VPLL_UPDATE and EXT_V2PLL_UPDATE (bit 3) read 1 while the
                atomic divider update is pending (LT Pro RRG, RRG-G03300). The
-               extended dividers are not modelled, so the update is done at
+               dividers take effect at once here, so the update is done at
                once; ATI's Windows 2000 driver for the Rage Pro waits for it. */
-            if ((mach64->chip->ext_vpll != MACH64_EXT_VPLL_NONE) && ((mach64->pll_addr == EXT_VPLL_MSB) || (mach64->pll_addr == EXT_V2PLL_MSB)))
+            if (mach64->chip->ext_vpll && ((mach64->pll_addr == EXT_VPLL_MSB) || (mach64->pll_addr == EXT_V2PLL_MSB)))
                 val &= ~0x08;
             mach64->pll_regs[mach64->pll_addr] = val;
             mach64_pll_recalc(mach64);

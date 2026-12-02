@@ -61,7 +61,7 @@ const mach64_chip_t mach64vt_chip = {
     .lt_pm            = 0,
     /* Clock */
     .pll              = MACH64_PLL_VT,
-    .ext_vpll         = MACH64_EXT_VPLL_NONE,
+    .ext_vpll         = 0,
     .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_VT,
@@ -124,7 +124,7 @@ const mach64_chip_t mach64vt2_chip = {
     .lt_pm            = 0,
     /* Clock */
     .pll              = MACH64_PLL_VT,
-    .ext_vpll         = MACH64_EXT_VPLL_NONE,
+    .ext_vpll         = 0,
     .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_VT,
@@ -187,7 +187,7 @@ const mach64_chip_t mach64vt3_chip = {
     .lt_pm            = 0,
     /* Clock */
     .pll              = MACH64_PLL_VTB,
-    .ext_vpll         = MACH64_EXT_VPLL_NONE,
+    .ext_vpll         = 0,
     .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_VT3,
