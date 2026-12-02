@@ -601,6 +601,10 @@ main(int argc, char **argv)
     params.fogMode = FOG_ENABLE | FOG_CONSTANT;
     check(voodoo, g, "fog constant", &params);
 
+    /* the constant without the fog enable fogs nothing */
+    params.fogMode = FOG_CONSTANT;
+    check(voodoo, g, "fog constant without fog", &params);
+
     /* the fog table at W, which runs from 1/16 to about 1/2 over the triangle, its deltas Glide's: the step to the
        next entry, times four */
     params.fogMode = FOG_ENABLE;
