@@ -858,10 +858,12 @@ rage128_gfx3d_init(rage128_t *dev)
         fatal("RAGE128: out of memory for the 3D engine\n");
     gfx3d_renderer_set_threads(g->renderer, dev->render_threads);
     gfx3d_renderer_set_jit(g->renderer, jit);
-    /* the CPU thread waits for a host GPU's draws; the software backend's
-       reach video memory at the flush, which the CPU side waits for */
+    /* Two threads draw: the CCE executor, and the CPU thread when a guest
+       writes the engine registers. The guard's lock takes them through the
+       renderer one at a time, on every backend: a software batch flushed
+       from both at once waited forever for its workers. */
     gpu      = gfx3d_renderer_backend(g->renderer) != GFX3D_BACKEND_SOFTWARE;
-    g->guard = gfx3d_guard_create(g->renderer, gpu ? GFX3D_GUARD_OTHER_THREAD : GFX3D_GUARD_UNTRACKED, mark_drawn, NULL, dev);
+    g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, dev);
     if (!g->guard)
         fatal("RAGE128: out of memory for the 3D engine\n");
     dev->gfx3d_gpu = gpu;
@@ -1127,5 +1129,14 @@ rage128_harness_gfx3d_blits(rage128_t *dev)
     const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
 
     return g ? g->blits : 0;
+}
+
+/* The lane's guard, for the register harness. */
+gfx3d_guard_t *
+rage128_harness_gfx3d_guard(rage128_t *dev)
+{
+    const rage128_gfx3d_t *g = (const rage128_gfx3d_t *) dev->gfx3d;
+
+    return g ? g->guard : NULL;
 }
 #endif

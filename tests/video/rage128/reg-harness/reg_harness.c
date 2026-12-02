@@ -73,6 +73,7 @@ extern void (*harness_bm_write_hook)(uint32_t addr, uint32_t len);
 extern unsigned int harness_gfx3d_mismatches;
 extern uint64_t     rage128_harness_gfx3d_draws(rage128_t *dev);
 extern uint64_t     rage128_harness_gfx3d_blits(rage128_t *dev);
+extern gfx3d_guard_t *rage128_harness_gfx3d_guard(rage128_t *dev);
 
 static int g_fail;
 static int g_pass;
@@ -8433,6 +8434,76 @@ vectors_hazard_ranges(rage128_t *dev)
 }
 
 /* ------------------------------------------------------------------ */
+/* Two threads draw: the executor, and the CPU thread when a guest     */
+/* writes the 3D registers or starts a 2D operation. They must reach   */
+/* the renderer one at a time. When both did at once, the executor's   */
+/* flush and a draw on the CPU thread flushed the software batch       */
+/* together, and the second waited forever for a completion the first  */
+/* had taken. Here a thread holds the lane's guard, as the executor    */
+/* does through its flush, and a triangle submitted meanwhile must     */
+/* wait for it.                                                        */
+/* ------------------------------------------------------------------ */
+static atomic_int lo_held;
+static atomic_int lo_release;
+static atomic_int lo_drawn;
+
+static void *
+lo_hold(void *priv)
+{
+    gfx3d_guard_t *guard = (gfx3d_guard_t *) priv;
+    double         t0;
+
+    gfx3d_guard_take(guard);
+    atomic_store(&lo_held, 1);
+    t0 = slow_now_ms();
+    while (!atomic_load(&lo_release) && ((slow_now_ms() - t0) < 2000.0))
+        lap_msleep(1);
+    gfx3d_guard_give(guard);
+    return NULL;
+}
+
+static void *
+lo_draw(void *priv)
+{
+    hz_draw((rage128_t *) priv, 8, 14, 0xff0000ffu);
+    atomic_store(&lo_drawn, 1);
+    return NULL;
+}
+
+static void
+vectors_lane_draw_order(rage128_t *dev)
+{
+    pthread_t holder;
+    pthread_t drawer;
+    int       waited;
+
+    flush_sync(dev);
+    atomic_store(&lo_held, 0);
+    atomic_store(&lo_release, 0);
+    atomic_store(&lo_drawn, 0);
+    if (pthread_create(&holder, NULL, lo_hold, rage128_harness_gfx3d_guard(dev)) != 0) {
+        check_true("lane order: helper thread starts", 0);
+        return;
+    }
+    while (!atomic_load(&lo_held))
+        lap_msleep(1);
+    if (pthread_create(&drawer, NULL, lo_draw, dev) != 0) {
+        atomic_store(&lo_release, 1);
+        pthread_join(holder, NULL);
+        check_true("lane order: helper thread starts", 0);
+        return;
+    }
+    lap_msleep(50);
+    waited = !atomic_load(&lo_drawn);
+    atomic_store(&lo_release, 1);
+    pthread_join(drawer, NULL);
+    pthread_join(holder, NULL);
+    check_true("lane order: a draw waits while another thread is in the renderer", waited);
+    check_true("lane order: the draw goes on once that thread is out", atomic_load(&lo_drawn));
+    flush_sync(dev);
+}
+
+/* ------------------------------------------------------------------ */
 /* Brush type 9 (32x32 mono, foreground / leave alone) is polygon
    stipple: a clear mask bit leaves the pixel alone, which kills the 3D
    fragment before Z/stencil. Row = dst y & 31 (dword n = row n), MSB =
@@ -15023,6 +15094,7 @@ run_agp_32mb_threaded(void)
     vectors_gui_reset_indirect(dev);
     vectors_rt_geom_key(dev, 1);
     vectors_hazard_ranges(dev);
+    vectors_lane_draw_order(dev);
     vectors_poly_stipple(dev);
     vectors_tiled_3d(dev);
     vectors_mpeg_gpu_order(dev);
