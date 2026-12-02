@@ -203,8 +203,9 @@ dest_factor(int f)
         case AFUNC_ASRC_ALPHA:
             return GFX3D_BLEND_SRC_ALPHA;
         case AFUNC_A_COLOR:
-        case AFUNC_ACOLORBEFOREFOG:
             return GFX3D_BLEND_SRC_COLOR;
+        case AFUNC_ACOLORBEFOREFOG:
+            return GFX3D_BLEND_PREFOG_COLOR;
         case AFUNC_ADST_ALPHA:
             return GFX3D_BLEND_DST_ALPHA;
         case AFUNC_AONE:

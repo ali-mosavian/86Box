@@ -612,6 +612,11 @@ main(int argc, char **argv)
     params.fogMode = FOG_ENABLE | FOG_CONSTANT;
     check(voodoo, g, "fog constant", &params);
 
+    /* the destination weighed by the colour before the fog, as Glide's GR_BLEND_PREFOG_COLOR */
+    params.alphaMode = (1 << 4) | (AFUNC_AONE << 8) | (AFUNC_ACOLORBEFOREFOG << 12);
+    check(voodoo, g, "blend prefog colour", &params);
+    params.alphaMode = 0;
+
     /* the constant without the fog enable fogs nothing */
     params.fogMode = FOG_CONSTANT;
     check(voodoo, g, "fog constant without fog", &params);

@@ -39,6 +39,9 @@ established.
   term as `x * f / 255` truncated, matching the specification's
   truncating datapath, and gfx3d does the same. The alpha channel's
   factors are only zero and one (Voodoo2 specification, `alphaMode`).
+  The destination factor `A_COLORBEFOREFOG` (Glide's
+  `GR_BLEND_PREFOG_COLOR`) weighs by the source colour before the fog
+  unit, for multipass fog.
 - Dither subtraction (`FBZ_DITHER_SUB`, with the `dithersub` option on).
   Before a blend, each destination colour channel of b bits that is not
   0 is raised by `2^(8-b) * (8 - t) / 16` rounded down, plus one, and
