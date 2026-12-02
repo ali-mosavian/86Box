@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <86box/gfx3d.h>
+#include "gfx3d_queue.h"
 
 #define SKIPPED 77 /* the exit code ctest counts as skipped */
 #define WIDTH   96
@@ -757,6 +758,45 @@ test_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* Draws queued past the queue's first growth, each with its own uniforms: a backend records each draw's uniforms
+   from its batch, which must still name that draw's own bytes once the operations have moved. */
+static void
+test_queue_growth(void)
+{
+    static const float vertices[3 * GFX3D_VERTEX_FLOATS];
+    gfx3d_queue_t      q;
+    gfx3d_batch_t      batch;
+    uint8_t            uniforms[16];
+    int                stale = 0;
+
+    memset(&q, 0, sizeof(q));
+    memset(&batch, 0, sizeof(batch));
+    batch.vertices      = vertices;
+    batch.vertex_count  = 3;
+    batch.uniforms      = uniforms;
+    batch.uniform_bytes = sizeof(uniforms);
+    for (int i = 0; i < 200; i++) {
+        memset(uniforms, i, sizeof(uniforms));
+        if (!gfx3d_queue_draw(&q, &batch)) {
+            fprintf(stderr, "queue growth: draw %d not queued\n", i);
+            failures++;
+            break;
+        }
+    }
+    for (size_t i = 0; i < q.nops; i++) {
+        const gfx3d_op_t *op = &q.ops[i];
+
+        memset(uniforms, (int) i, sizeof(uniforms));
+        if ((op->batch.uniforms != op->uniforms) || memcmp(op->uniforms, uniforms, sizeof(uniforms)))
+            stale++;
+    }
+    if (stale) {
+        fprintf(stderr, "queue growth: %d of %d draws name uniforms other than their own\n", stale, (int) q.nops);
+        failures++;
+    }
+    gfx3d_queue_free(&q);
+}
+
 static float
 inside(float v, int size)
 {
@@ -1316,10 +1356,11 @@ main(int argc, char **argv)
     gfx3d_state_t         st;
     gfx3d_state_t         other;
 
+    test_queue_growth();
     if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
         printf("%s cannot run here: skipped\n", gfx3d_backend_name(backend));
         gfx3d_renderer_close(gpu);
-        return SKIPPED;
+        return failures ? 1 : SKIPPED;
     }
 
     for (int f = 0; f < 2; f++) {

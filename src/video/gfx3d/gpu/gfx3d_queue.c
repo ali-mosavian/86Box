@@ -37,13 +37,25 @@ grow(void **items, size_t *capacity, size_t used, size_t count, size_t size)
     return 1;
 }
 
+/* A draw's batch names the uniforms its operation holds: once the operations move, each names its own again. */
+static void
+renew_uniforms(gfx3d_queue_t *q)
+{
+    for (size_t i = 0; i < q->nops; i++)
+        if (q->ops[i].kind == GFX3D_OP_DRAW)
+            q->ops[i].batch.uniforms = q->ops[i].uniforms;
+}
+
 static gfx3d_op_t *
 add(gfx3d_queue_t *q, gfx3d_op_kind_t kind, void *image, const gfx3d_rect_t *r)
 {
-    gfx3d_op_t *op;
+    const gfx3d_op_t *before = q->ops;
+    gfx3d_op_t       *op;
 
     if (!grow((void **) &q->ops, &q->ops_size, q->nops, 1, sizeof(gfx3d_op_t)))
         return NULL;
+    if (q->ops != before)
+        renew_uniforms(q);
     op = &q->ops[q->nops++];
     memset(op, 0, offsetof(gfx3d_op_t, uniforms));
     op->kind  = kind;
