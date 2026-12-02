@@ -188,6 +188,42 @@ aux_aperture_tests(void)
     }
 }
 
+/* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
+   included: svga starts a frame's first line with its counter still at
+   vtotal, and wraps it after the line callback. */
+static void
+vline_tests(void)
+{
+    static const struct {
+        int vc;    /* svga's counter in the line callback */
+        int vline; /* CRTC_VLINE */
+        int fires;
+    } lines[] = {
+        { 525, 0,   1 }, /* the frame's first line */
+        { 1,   1,   1 },
+        { 525, 525, 0 }, /* no line 525 in a frame of 525 */
+        { 2,   1,   0 },
+    };
+    mach64_t *mach64;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board     = &mach64vt_device;
+    mach64              = mach64vt_device.init(&mach64vt_device);
+    mach64->svga.vtotal = 525;
+    for (size_t i = 0; i < (sizeof(lines) / sizeof(lines[0])); i++) {
+        mach64->crtc_int_cntl = 0;
+        mach64->crtc_vline    = lines[i].vline;
+        mach64->svga.vc       = lines[i].vc;
+        mach64_line_callback(&mach64->svga);
+        if (!!(mach64->crtc_int_cntl & 0x10) != lines[i].fires) {
+            printf("FAIL CRTC_VLINE %d at svga line %d: the interrupt %s\n", lines[i].vline, lines[i].vc,
+                   lines[i].fires ? "did not latch" : "latched");
+            failures++;
+        }
+    }
+    mach64vt_device.close(mach64);
+}
+
 /* The integrated VGA's sequencer index is three bits wide and its DAC
    state at 3C7h one (VT RRG 10-25, 10-29): the index keeps no bits 7:3,
    and the state reads 1 after a write to 3C7h and 0 after 3C8h, not the
@@ -415,6 +451,7 @@ main(int argc, char **argv)
     gp_io_sparse_tests();
     dac_cntl_ddc_tests();
     vga_width_tests();
+    vline_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
