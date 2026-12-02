@@ -172,17 +172,16 @@ mach64_mem_cntl_reset(const mach64_t *mach64)
     }
 }
 
-/* The 3D Rage family's own: PCI 40h, GENENA and GENVS and their ports, the
-   VGA's first clock, the aux register window, the DDC on GP_IO, and the 3D,
-   timing, IDCT and bus master engines. */
+/* The 3D Rage family's own: GENENA and GENVS and their ports, the VGA's
+   first clock, the DDC on GP_IO, and the 3D, timing, IDCT and bus master
+   engines. */
 static void
 mach64_device_rage(mach64_t *mach64)
 {
     svga_t *svga = &mach64->svga;
 
-    mach64->pci_regs[MACH64_PCI_IOCONFIG] = 4;
-    mach64->genena                        = 0x08;
-    mach64->genvs                         = 0x01;
+    mach64->genena = 0x08;
+    mach64->genvs  = 0x01;
     /* VGA starts at 25.175 MHz until the BIOS programs the PLL. */
     ics2595_setclock(svga->clock_gen, 25175000.0);
     io_sethandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
@@ -306,8 +305,12 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
     mach64->pci_id         = chip->pci_device;
     mach64->config_chip_id = chip->config_chip_id;
     mach64->mem_cntl       = mach64_mem_cntl_reset(mach64);
-    if (chip->block_io)
-        mach64->use_block_decoded_io = 4;
+    /* Block I/O, PCI 40h bit 2, follows the strap these boards set (VT RRG
+       7-4). */
+    if (chip->block_io) {
+        mach64->use_block_decoded_io          = 4;
+        mach64->pci_regs[MACH64_PCI_IOCONFIG] = 4;
+    }
     if (chip->pll >= MACH64_PLL_VT)
         mach64_vt_pll_reset(mach64);
     if (chip->engine3d != MACH64_3D_NONE)

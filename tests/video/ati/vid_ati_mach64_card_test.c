@@ -188,6 +188,35 @@ aux_aperture_tests(void)
     }
 }
 
+/* PCI 40h at power-up on the chips with block I/O: bit 2, block I/O,
+   follows the strap, which these boards set (VT RRG 7-4). */
+static void
+pci_40h_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64ct_device), BOARD(mach64vt_device), BOARD(mach64vt3_onboard_device), BOARD(mach64gt_device),
+        BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        uint8_t   ioconfig;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        ioconfig        = mach64_pci_read(0, MACH64_PCI_IOCONFIG, 1, mach64);
+        if (ioconfig != 0x04) {
+            printf("FAIL %s: PCI 40h reads %02x at power-up, not 04\n", cards[i].name, ioconfig);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -203,6 +232,7 @@ main(int argc, char **argv)
     board_tests();
     ext_vpll_tests();
     aux_aperture_tests();
+    pci_40h_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }
