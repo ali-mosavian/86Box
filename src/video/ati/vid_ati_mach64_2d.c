@@ -296,12 +296,6 @@ start_blit_op:
             break;
         case 0x1b4 ... 0x1b7:
             WRITE8(addr, mach64->src_cntl, val);
-#ifdef DMA_BM
-            if (mach64->src_cntl & (1 << 9))
-                pclog("Bus master enabled\n");
-            else
-                pclog("Bus master disabled\n");
-#endif
             break;
         case 0x200 ... 0x23f:
             mach64_blit(val, 8, mach64);
@@ -485,9 +479,6 @@ mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val)
         }
     }
 }
-
-#ifdef DMA_BM
-#endif
 
 /* GEN_GUI_EN going to 0 resets the draw engine, which is how software
    recovers from a locked FIFO (RRG 3-55, 3-59). The writes queued before it

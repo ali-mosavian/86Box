@@ -423,18 +423,6 @@ typedef struct mach64_t {
         int poly_draw;
     } accel;
 
-#ifdef DMA_BM
-    struct {
-        ATOMIC_INT  state;
-
-        ATOMIC_UINT frame_buf_offset, system_buf_addr, command, status;
-
-        ATOMIC_BOOL system_triggered;
-
-        mutex_t *lock;
-    } dma;
-#endif
-
     fifo_entry_t fifo[FIFO_SIZE];
     ATOMIC_INT   fifo_read_idx;
     ATOMIC_INT   fifo_write_idx;
