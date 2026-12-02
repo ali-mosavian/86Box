@@ -159,6 +159,9 @@ enum {
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
 
+/* OVERLAY_EN, OVERLAY_SCALE_CNTL bit 30 (VT/RAGE RRG 5-8). */
+#define OVERLAY_EN (1 << 30)
+
 /* The Rage LT Pro's LCD registers (LT Pro RRG 4-33..4-37, 8-4, 8-16). */
 #define RAGELT_LCD_GEN_CTRL          1
 #define RAGELT_LCD_POWER_MANAGEMENT  8
@@ -649,6 +652,17 @@ uint8_t  mach64_gtb_genvs_in(uint16_t port, void *priv);
 void     mach64_gtb_genvs_out(uint16_t port, uint8_t val, void *priv);
 uint8_t  mach64_gtb_genena_in(uint16_t port, void *priv);
 void     mach64_gtb_genena_out(uint16_t port, uint8_t val, void *priv);
+
+/* The CRTC (vid_ati_mach64_crtc.c). */
+void     mach64_update_overscan(mach64_t *mach64);
+uint32_t mach64_crtc_int_en(const mach64_t *mach64);
+uint32_t mach64_crnt_vline(const mach64_t *mach64);
+uint32_t mach64_crtc_int_cntl_read(const mach64_t *mach64);
+void     mach64_line_callback(svga_t *svga);
+void     mach64gx_vblank_start(svga_t *svga);
+void     mach64_vblank_start(svga_t *svga);
+void     mach64_update_dpms(mach64_t *mach64);
+uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
