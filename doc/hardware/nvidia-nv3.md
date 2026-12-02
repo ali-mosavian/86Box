@@ -36,7 +36,8 @@ blocks only NV3 has are in their own files:
 ## Real mode access
 
 Ports `3D0h`–`3D3h` show four bytes of an RMA register, picked by CR38 bits
-3–1; CR38 bit 0 lets writes through. The registers are SIG (`2B16D065h`),
+3–1; CR38 bit 0 lets writes through. The ports answer only while SR06
+holds the extended registers unlocked; locked, they read `FFh`. The registers are SIG (`2B16D065h`),
 ADDR (below 16 MB BAR0, above it BAR1), DATA, DATA_PARTIAL and their
 auto-incrementing forms. The BIOS reaches BAR0 this way:
 
@@ -105,8 +106,8 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
-  unlocks the extended CRTC with SR6 = `57h`, after reading `3D0h` (it writes
-  `5706h` there instead when that read is not `FFFFh`). It probes
+  unlocks the extended CRTC with SR6 = `57h` when `3D0h` reads `FFFFh`
+  (locked); otherwise (unlocked) it writes `5706h` to `3D0h`, a no-op. It probes
   `PMC_BOOT_0` and `PFB_BOOT_0` through RMA on every VBE call. At POST it
   writes `PFB_BOOT_0`, which the drivers then read: ELSA `06h` (4 MB SGRAM,
   128-bit), Creative `23h` (bit 5 SDRAM, `RAM_AMOUNT` 3: 8 MB to
@@ -188,6 +189,10 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
   point sampling with ZOH_MS samples at a texel offset of 0, the other filters
   at 0.5. Texels stay in VRAM where the texture DMA object maps them in one
   run, else they are fetched through it.
+- The RMA ports follow the SR06 lock (FFh while locked). Answering while
+  locked, `3D0h` showed the signature after xf86-video-nv locked the chip
+  on exit, the ELSA BIOS took its "unlocked" branch, CR3E stayed locked
+  (reading 0), and Linux `vesa` started after `nv` spun in VBE `4F15h`.
 - Pusher targets 0 and 1 (video memory) stop it with `DMA_PUSHER`; what
   the chip does with them is not known. A pusher that took only target 2
   stopped at once on the CT6730 with AGP on, and DxDiag's Direct3D test

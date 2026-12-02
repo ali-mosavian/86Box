@@ -180,7 +180,8 @@ typedef struct nv_chip_t {
     uint8_t  pfb_refctrl;                 /* PFB_REFCTRL keeps its auto-refresh bit */
 
     /* Display */
-    uint8_t  crtc_lock;               /* SR06 locks CR19 and up: 57h unlocks them, locked they read 0 */
+    uint8_t  crtc_lock;               /* SR06 locks CR19 and up and the RMA ports: 57h unlocks them; locked, the CRs
+                                         read 0 and ports 3D0h-3D3h read FFh and ignore writes */
     uint8_t  crtc_timing_extensions;  /* CR19, CR25 and CR2D extend the start address, offset and timings, and
                                          CR34-35 read the scan line */
     uint8_t  ddc;                     /* DDC on CR3E-3F; without, CR3E reads back the lines CR3F drives */

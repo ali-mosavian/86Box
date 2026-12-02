@@ -546,6 +546,42 @@ test_ramdac_ddc_edid(void)
     nv3_rig_destroy(r);
 }
 
+/* xf86-video-nv locks the chip when it exits (SR06 = 99h). The ELSA BIOS's unlock (ROM 428Eh) then reads 3D0h:
+   FFFFh means the chip is locked, so it unlocks through SR06; anything else, and it writes 5706h to 3D0h instead.
+   The real mode access ports answer only while the chip is unlocked, so Linux vesa started after nv still reads
+   the EDID through VBE 4F15h. */
+static void
+test_ramdac_rma_follows_lock(void)
+{
+    static const uint8_t header[8] = { 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
+    nv3_rig_t           *r         = nv3_rig_create(0, MB4, 0);
+
+    lock(r, 0x57);
+    crtc_write(r, 0x38, 0x01);
+    lock(r, 0x99);
+    const unsigned probe = nv3_rig_in(r, 0x3d0) | (unsigned) nv3_rig_in(r, 0x3d1) << 8;
+    CHECK(probe == 0xffff, "3D0h reads %04x while locked", probe);
+    if (probe == 0xffff) {                             /* the BIOS's two branches, as it takes them */
+        nv3_rig_out(r, 0x3c4, 0x06);
+        nv3_rig_out(r, 0x3c5, 0x57);
+    } else {
+        nv3_rig_out(r, 0x3d0, 0x06);
+        nv3_rig_out(r, 0x3d1, 0x57);
+    }
+    CHECK(nv3_rig_in(r, 0x3d0) == 0x65, "the signature once unlocked: %02x", nv3_rig_in(r, 0x3d0));
+    ddc_drive(r, 1, 1);
+    ddc_start(r);
+    CHECK(ddc_put(r, 0xa0) == 0, "no acknowledge at address 50h");
+    CHECK(ddc_put(r, 0x00) == 0, "no acknowledge of the offset");
+    ddc_start(r);
+    CHECK(ddc_put(r, 0xa1) == 0, "no acknowledge of the read");
+    for (unsigned i = 0; i < 8; i++) {
+        const uint8_t byte = ddc_get(r, i == 7);
+        CHECK(byte == header[i], "EDID byte %u %02x", i, byte);
+    }
+    nv3_rig_destroy(r);
+}
+
 static void
 test_ramdac_pixel_clock(void)
 {
@@ -1759,6 +1795,7 @@ static const test_t ramdac_tests[] = {
     { "planar banks",     test_ramdac_planar_banks     },
     { "line compare 3FFh", test_ramdac_line_compare_off },
     { "horizontal blank", test_ramdac_horizontal_blank },
+    { "RMA follows the lock", test_ramdac_rma_follows_lock },
     { "DDC EDID",         test_ramdac_ddc_edid         },
     { "pixel clock",      test_ramdac_pixel_clock      },
     { "cursor",           test_ramdac_cursor           },
