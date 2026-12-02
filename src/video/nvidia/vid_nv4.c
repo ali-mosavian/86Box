@@ -84,6 +84,9 @@ const nv_class_t *const nv4_classes[] = {
     NULL
 };
 
+/* Creative's AGP TNT. Straps (the TNT datasheet's TVD[10:0], NVIDIA's nv4ref.h): 66 MHz bus, subsystem IDs from the
+   BIOS, 1024K 2-bank memory 128 bits wide, AGP, 13.5 MHz crystal, no TV, AGP 2x pipelined, which the BIOS turns into
+   2x with sideband (bit 10 clear). Strapped for AGP, the chip has an AGP 1.0 capability at 44h, RQ 4. */
 const nv_chip_t nv4_chip = {
     .id                  = 4,
     .pci_device          = 0x0020,
@@ -108,6 +111,9 @@ const nv_chip_t nv4_chip = {
     .pci_max_latency     = 0,
     .pci_subsystem_alias = 0,
     .pci_rom_shadow      = 1,
+    .pci_status          = 0x0230,
+    .pci_agp_version     = 0x10,
+    .pci_agp_status      = 0x04000203,
     .pbus_mirror_size    = 0x40,
     .pbus_post           = 1,
     .pbus_intr           = 0,
@@ -124,7 +130,7 @@ const nv_chip_t nv4_chip = {
     .pmc_intr_line         = 0,
     .pmc_enable_reset      = 0,
     .pmc_resets            = 0,
-    .strap                 = 0,
+    .strap                 = 0x5bf,
     .strap_override        = 1,
     .ptimer_memory_clock   = 0,
     .ptimer_ungated        = 0,

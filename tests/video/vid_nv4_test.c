@@ -48,6 +48,27 @@ test_card_bios_memory_config(void)
     nv3_rig_destroy(r);
 }
 
+/* The RIVA TNT datasheet (NVIDIA, 1997-98): straps on TVD[10:0], bit 5 AGP; with it, STATUS has CAP_LIST, the
+   66 MHz bit follows strap bit 0, and CAP_PTR names an AGP 1.0 capability at 44h, the last in the list, with RQ 4.
+   NVIDIA's drivers take the bus type from strap bit 5, and riva_hw.c the memory width from bit 4. */
+static void
+test_card_agp(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    const uint32_t straps = rd(r, PEXTDEV_STRAPS);
+    CHECK(straps & 0x20, "AGP strap: %08x", straps);
+    CHECK(straps & 0x10, "128-bit memory strap: %08x", straps);
+    CHECK(nv3_rig_config_read(r, 0x06, 2) == 0x0230, "STATUS %04x", nv3_rig_config_read(r, 0x06, 2));
+    CHECK(nv3_rig_config_read(r, 0x34, 1) == 0x44, "capability pointer %02x", nv3_rig_config_read(r, 0x34, 1));
+    CHECK(nv3_rig_config_read(r, 0x44, 4) == 0x00100002, "AGP 1.0, last in the list: %08x",
+          nv3_rig_config_read(r, 0x44, 4));
+    CHECK(nv3_rig_config_read(r, 0x48, 4) == 0x04000203, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
+    nv3_rig_config_write(r, 0x4c, 0x04000302, 4);
+    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x04000302, "AGP_COMMAND %08x", nv3_rig_config_read(r, 0x4c, 4));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -115,6 +136,7 @@ typedef struct {
 
 static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
+    { "AGP",                test_card_agp                },
     { NULL,                 NULL                         }
 };
 

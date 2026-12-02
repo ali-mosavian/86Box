@@ -16,6 +16,19 @@ choices the model makes for it.
 and `RAM_TYPE` in bits 4–3. The board is described by `nv4_chip` in
 [`vid_nv4.c`](../../src/video/nvidia/vid_nv4.c).
 
+## Bus and straps
+
+The straps are latched from TVD[10:0] at reset (TNT datasheet; NVIDIA's
+`nv4ref.h` names the same bits): bit 0 66 MHz bus, bit 1 subsystem IDs
+from the BIOS (ROM `54h`), bits 3–2 memory type, bit 4 128-bit memory,
+bit 5 AGP, bit 6 the 14.318 MHz crystal (clear: 13.5 MHz), bits 8–7 the
+TV format (3: none), bits 10–9 the AGP features exposed (0 2x with
+sideband, 1 1x with sideband, 2 2x pipelined, 3 1x pipelined), bit 11
+OVERWRITE. Strapped for AGP, the chip has an AGP 1.0 capability at `44h`,
+the only one (`STATUS` bit 4, `CAP_PTR` `44h`, next 0), with RQ 4;
+without, `CAP_PTR` reads 0. The BIOS's init script read-modify-writes the
+straps: bit 10 clear, OVERWRITE set.
+
 ## BIOS
 
 "Riva TNT BIOS V2.04.6.18", Creative, dated 02/23/99: 32 KB, `55 AA 40`,
@@ -69,6 +82,16 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
 - `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
   value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
   wrote `1Fh`.
+- The board's straps are `5BFh`: 66 MHz, BIOS subsystem IDs, memory type
+  3 (`RAM_TYPE` 3, as the BIOS writes to `PFB_BOOT_0`), 128-bit, AGP,
+  13.5 MHz (the model's crystal; the BIOS's PLLs give the TNT's 90 MHz core
+  and 110 MHz memory with it), no TV, 2x pipelined; the BIOS leaves `9BFh`
+  (2x with sideband). `AGP_STATUS` is `04000203h` to match: RQ 4, sideband,
+  1x and 2x. The datasheet's register pages give RQ 4, 1x only and no
+  sideband, but its strap table exposes 2x and sideband, it lists sideband
+  pins, and the board was sold as AGP 2x. `STATUS` is `0230h`
+  (capability list, 66 MHz, medium DEVSEL). With straps 0 and no
+  capability the board looked like a PCI card with 64-bit memory.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.
@@ -82,6 +105,10 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
 
 ## Sources
 
+- NVIDIA RIVA TNT datasheets (DS-00001-001, 1997, and the 1998 draft),
+  The Retro Web: straps, PCI configuration space, AGP capability.
+- NVIDIA `nv4ref.h` (Linux `drivers/video/riva`): `PFB_BOOT_0` and
+  `PEXTDEV_BOOT_0` fields.
 - The Creative BIOS's disassembly and traces of it.
 - nouveau `nvreg.h` and `nv04_crtc.c`: CR25 and CR2D bits and PCRTC
   `CONFIG` bit 0 on every NV4 and later chip.
