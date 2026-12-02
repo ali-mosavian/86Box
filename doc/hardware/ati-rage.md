@@ -125,6 +125,10 @@ The DP_PIX_WIDTH fields are 4 bits wide from the 3D Rage on (RRG-G02700
 4-92). The engine draws Y8 (8) as bytes, and YUV422 (11) and aYUV444 (14)
 as dwords. The Rage Pro adds more formats.
 
+The scaler's two packed YUV 422 types store a pixel pair as Y0 U Y1 V
+(type 11, VYUY) or U Y0 V Y1 (type 12, YVYU), from the low byte up
+(PRG-215R3 8-7). This holds both as a source and as a destination.
+
 CLR_CMP_SRC is 2 bits wide from the 3D Rage on (RRG-G02700 4-100). Value 2
 keys on the texel or scaler source. A 2D pixel has neither, so its compares
 are false and it is drawn. Value 3 is reserved and draws the same way.

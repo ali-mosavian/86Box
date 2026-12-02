@@ -2926,11 +2926,21 @@ mach64_scaler_mix(uint32_t src, uint32_t dst, unsigned function)
 }
 
 /* The scaler's two YUV 422 types: 11, VYUY 422, pairs of Y0 U Y1 V from
-   the low byte up; 12, YVYU 422, pairs of Y0 V Y1 U. */
+   the low byte up; 12, YVYU 422, pairs of U Y0 V Y1 (PRG-215R3 8-7). */
 static int
 mach64_scaler_yuv422(int format)
 {
     return (format == 11) || (format == 12);
+}
+
+/* YVYU is VYUY with each 16-bit half's bytes swapped: the swap takes
+   either order to the other. The scaler works in VYUY's. */
+static uint32_t
+mach64_scaler_yuv422_order(uint32_t raw, int format)
+{
+    if (format != 12)
+        return raw;
+    return ((raw & 0x00ff00ffu) << 8) | ((raw >> 8) & 0x00ff00ffu);
 }
 
 /* YUV 422 takes 2 bytes a pixel in the scaler, read in 4-byte pairs. */
@@ -2999,35 +3009,27 @@ mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t 
     return mach64_3d_unpack(ctx, format, raw, 1);
 }
 
+/* A pair of pixels in VYUY's byte order. */
 static uint32_t
-mach64_scaler_yuyv_pair(mach64_t *mach64, uint32_t base, uint32_t pitch, int pair_x, int y)
+mach64_scaler_yuyv_pair(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int pair_x, int y)
 {
-    return mach64_3d_vram_read32(mach64, base + (y * pitch + pair_x * 2) * 2);
+    return mach64_scaler_yuv422_order(mach64_3d_vram_read32(mach64, base + (y * pitch + pair_x * 2) * 2), format);
 }
 
 static uint8_t
-mach64_scaler_yuyv_luma(mach64_t *mach64, uint32_t base, uint32_t pitch, int x, int y)
+mach64_scaler_yuyv_luma(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int x, int y)
 {
-    return mach64_yuyv_y(mach64_scaler_yuyv_pair(mach64, base, pitch, x >> 1, y), x);
-}
-
-/* A pair's U and V as stored, by its type's byte order. */
-static void
-mach64_scaler_yuv422_raw_uv(uint32_t raw, int format, uint8_t *u, uint8_t *v)
-{
-    *u = (format == 12) ? mach64_yuyv_v(raw) : mach64_yuyv_u(raw);
-    *v = (format == 12) ? mach64_yuyv_u(raw) : mach64_yuyv_v(raw);
+    return mach64_yuyv_y(mach64_scaler_yuyv_pair(mach64, format, base, pitch, x >> 1, y), x);
 }
 
 static void
 mach64_scaler_yuyv_chroma(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int pair_x, int y, int signed_uv,
                           int passthrough, int *u, int *v)
 {
-    uint32_t raw = mach64_scaler_yuyv_pair(mach64, base, pitch, pair_x, y);
-    uint8_t  ru;
-    uint8_t  rv;
+    uint32_t raw = mach64_scaler_yuyv_pair(mach64, format, base, pitch, pair_x, y);
+    uint8_t  ru  = mach64_yuyv_u(raw);
+    uint8_t  rv  = mach64_yuyv_v(raw);
 
-    mach64_scaler_yuv422_raw_uv(raw, format, &ru, &rv);
     *u = passthrough ? ru : mach64_yuv_chroma(ru, signed_uv);
     *v = passthrough ? rv : mach64_yuv_chroma(rv, signed_uv);
 }
@@ -3052,14 +3054,14 @@ mach64_scaler_sample_yuyv(mach64_3d_t *ctx, int format, int passthrough, uint32_
 
     mach64_scaler_yuyv_chroma(mach64, format, base, pitch, uv_x, y, signed_uv, passthrough, &u00, &v00);
     if (replicate) {
-        luma = mach64_scaler_yuyv_luma(mach64, base, pitch, x, y);
+        luma = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y);
         u    = u00;
         v    = v00;
     } else {
-        int y00 = mach64_scaler_yuyv_luma(mach64, base, pitch, x, y);
-        int y01 = mach64_scaler_yuyv_luma(mach64, base, pitch, x_next, y);
-        int y10 = mach64_scaler_yuyv_luma(mach64, base, pitch, x, y_next);
-        int y11 = mach64_scaler_yuyv_luma(mach64, base, pitch, x_next, y_next);
+        int y00 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y);
+        int y01 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x_next, y);
+        int y10 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y_next);
+        int y11 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x_next, y_next);
         int u01;
         int v01;
         int u10;
@@ -3101,13 +3103,11 @@ mach64_scaler_source_key_inhibits(mach64_3d_t *ctx, int format, uint32_t base, u
                                                                                      mach64_3d_vram_read8(mach64, base + y * pitch + x)));
 
     if (mach64_scaler_yuv422(format)) {
-        uint32_t raw       = mach64_scaler_yuyv_pair(mach64, base, pitch, x >> 1, y);
+        uint32_t raw       = mach64_scaler_yuyv_pair(mach64, format, base, pitch, x >> 1, y);
         int      signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
-        uint8_t  u;
-        uint8_t  v;
 
-        mach64_scaler_yuv422_raw_uv(raw, format, &u, &v);
-        color = mach64_3d_yuv_rgba(mach64_yuyv_y(raw, x), mach64_yuv_chroma(u, signed_uv), mach64_yuv_chroma(v, signed_uv), 255);
+        color = mach64_3d_yuv_rgba(mach64_yuyv_y(raw, x), mach64_yuv_chroma(mach64_yuyv_u(raw), signed_uv),
+                                   mach64_yuv_chroma(mach64_yuyv_v(raw), signed_uv), 255);
     } else
         color = mach64_scaler_read_source(ctx, format, base, pitch, x, y);
 
@@ -3162,26 +3162,26 @@ mach64_scaler_lerp_rgba(rgba_t first, rgba_t second, unsigned coefficient)
  * CLR_CMP_SRC 1 compares the scaled pixel itself; 3 is reserved.
  */
 /*
- * A YUV 422 destination pixel: its Y, and U or V by its place in the pair
- * (U first for VYUY, V first for YVYU). The pipeline carries Y, U and V in
+ * A YUV 422 destination pixel: its Y, and U or V by its place in the pair,
+ * U first in both types, in VYUY's byte order. The pipeline carries Y, U and V in
  * the red, green and blue lanes, as a YUV 422 source passes them on
  * unconverted; an RGB source is converted. ATI's DirectDraw driver
  * (macxdd32 4.11) does its MPEG motion compensation on packed YUV surfaces
  * so: copies, ONE/ONE adds of the error blocks and averages (DP_MIX 17h).
  */
 static int
-mach64_scaler_yuv422_pixel_is_v(uint32_t addr, int format)
+mach64_scaler_yuv422_pixel_is_v(uint32_t addr)
 {
-    return ((addr >> 1) & 1) ^ (format == 12);
+    return (addr >> 1) & 1;
 }
 
 static rgba_t
 mach64_scaler_yuv422_read_dst(mach64_t *mach64, uint32_t addr, int format)
 {
-    uint32_t raw = mach64_3d_vram_read(mach64, addr, 2);
+    uint32_t raw = mach64_scaler_yuv422_order(mach64_3d_vram_read(mach64, addr, 2), format);
     rgba_t   c   = { raw & 0xff, 128, 128, 255 };
 
-    if (mach64_scaler_yuv422_pixel_is_v(addr, format))
+    if (mach64_scaler_yuv422_pixel_is_v(addr))
         c.b = raw >> 8;
     else
         c.g = raw >> 8;
@@ -3237,7 +3237,7 @@ mach64_scaler_write_pixel_yuv422(mach64_3d_t *ctx, uint32_t addr, int format, rg
     mach64_t *mach64 = ctx->mach64;
     uint32_t  cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
     uint32_t  dst    = mach64_3d_vram_read(mach64, addr, 2);
-    int       is_v   = mach64_scaler_yuv422_pixel_is_v(addr, format);
+    int       is_v   = mach64_scaler_yuv422_pixel_is_v(addr);
     uint32_t  packed;
     uint32_t  result;
     int       inhibits;
@@ -3248,7 +3248,7 @@ mach64_scaler_write_pixel_yuv422(mach64_3d_t *ctx, uint32_t addr, int format, rg
         src = mach64_scaler_add_residual(src, resid);
     else if (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND)
         src = mach64_3d_blend(cntl, src, mach64_scaler_yuv422_read_dst(mach64, addr, format));
-    packed = mach64_3d_clamp8(src.r) | ((uint32_t) mach64_3d_clamp8(is_v ? src.b : src.g) << 8);
+    packed = mach64_scaler_yuv422_order(mach64_3d_clamp8(src.r) | ((uint32_t) mach64_3d_clamp8(is_v ? src.b : src.g) << 8), format);
 
     switch ((mach64->clr_cmp_cntl >> 24) & 3) {
         case 0:
