@@ -103,6 +103,8 @@ established.
 
 ## Recompilers
 
+- The interpreter put the whole configuration word in blue, where the
+  recompilers spread it over the channels. It now does as they do.
 - arm64 took no factor for the reserved texture combine selects 6 and 7.
   It now takes 0, as the interpreter and x86-64 do.
 - arm64 combined TMU1's alpha from the alpha lane of TMU1's colour

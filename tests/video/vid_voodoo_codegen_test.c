@@ -525,6 +525,26 @@ test_detail_factor(voodoo_t *voodoo)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
 }
 
+/* TREXINIT1_SEND_CONFIG, which Glide sets while it probes a board, sends the TMU configuration in place of a texel, a
+   byte to a channel, blue lowest. The interpreter put the whole word in blue, so that a Voodoo2's 8D1h read as a blue
+   of FFh. */
+static void
+test_tmu_config_takes_the_texel(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    voodoo->trexInit1[0] = TREXINIT1_SEND_CONFIG;
+    voodoo->tmuConfig    = 0x8d1;
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_TEX;
+    for (int recompiled = 0; recompiled < 2; recompiled++) {
+        draw(voodoo, &params, recompiled);
+        CHECK(pixel(voodoo, 0, TRI_HEIGHT - 1) == (((0x08 >> 2) << 5) | (0xd1 >> 3)));
+    }
+    voodoo->trexInit1[0] = 0;
+    voodoo->tmuConfig    = 0;
+}
+
 int
 main(void)
 {
@@ -554,6 +574,7 @@ main(void)
     test_depth_source_tests_za_color(voodoo);
     test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
     test_detail_factor(voodoo);
+    test_tmu_config_takes_the_texel(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

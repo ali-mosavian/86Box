@@ -1313,9 +1313,10 @@ voodoo_half_triangle(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *
                         }
                     }
 
-                    if (voodoo->trexInit1[0] & (1 << 18)) {
-                        state->tex_r[0] = state->tex_g[0] = 0;
-                        state->tex_b[0]                   = voodoo->tmuConfig;
+                    if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG) {
+                        state->tex_r[0] = (voodoo->tmuConfig >> 16) & 0xff;
+                        state->tex_g[0] = (voodoo->tmuConfig >> 8) & 0xff;
+                        state->tex_b[0] = voodoo->tmuConfig & 0xff;
                     }
 
                     if (cc_localselect_override)

@@ -602,6 +602,10 @@ enum {
 };
 
 enum {
+    TREXINIT1_SEND_CONFIG = (1 << 18) /* the TMU sends its configuration in place of texels */
+};
+
+enum {
     BLTCMD_SRC_TILED = (1 << 14),
     BLTCMD_DST_TILED = (1 << 15)
 };
