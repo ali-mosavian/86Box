@@ -161,9 +161,9 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
             /* The pins read back as the DDC lines are. */
             lcd &= ~(RAGEXL_LT_GIO_15 | RAGEXL_LT_GIO_16);
             if (i2c_gpio_get_sda(mach64->i2c))
-                lcd |= RAGEXL_LT_GIO_SDA(mach64);
+                lcd |= mach64->chip->lt_gio_sda;
             if (i2c_gpio_get_scl(mach64->i2c))
-                lcd |= RAGEXL_LT_GIO_SCL(mach64);
+                lcd |= mach64->chip->lt_gio_scl;
         }
         *val = lcd >> ((addr & 3) * 8);
     } else if (mach64_gtb_latched(reg))
