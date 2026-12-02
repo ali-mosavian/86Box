@@ -389,10 +389,15 @@ texel_fraction(float c, int u, float one)
     return ((d > 0.0f) && (d < 1.0f)) ? (uint32_t) (d * one) : 0;
 }
 
-/* s in texels of a level, on an axis of log2_size, moved on by the texture's texel offset. */
+/* s in texels of a level, on an axis of log2_size that wraps by wrap, moved on by the texture's texel offset; in
+   GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -s - 1/4096 first. */
 static float
-level_texels(const gfx3d_texture_t *tex, float s, unsigned int log2_size, unsigned int level)
+level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, unsigned int level)
 {
+    const float r = floorf(s);
+
+    if ((wrap == GFX3D_WRAP_MIRROR_COMPLEMENT) && (fabsf(r) < (float) GFX3D_TEXEL_LIMIT) && ((int32_t) r & 1))
+        s = -s - (1.0f / 4096.0f);
     return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
 }
 
@@ -403,8 +408,8 @@ nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
     uint32_t value;
     int      border;
 
-    read_wrapped(mem, tex, level, texel_floor(level_texels(tex, s, tex->log2_width, level)),
-                 texel_floor(level_texels(tex, t, tex->log2_height, level)), &value, &border);
+    read_wrapped(mem, tex, level, texel_floor(level_texels(tex, s, tex->wrap_s, tex->log2_width, level)),
+                 texel_floor(level_texels(tex, t, tex->wrap_t, tex->log2_height, level)), &value, &border);
     return texel_keyed(tex, value);
 }
 
@@ -412,8 +417,8 @@ static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(tex, s, tex->log2_width, level);
-    const float fv = level_texels(tex, t, tex->log2_height, level);
+    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, level);
+    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, level);
     float       uu;
     float       vv;
     int         u0;

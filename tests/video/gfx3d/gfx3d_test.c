@@ -281,6 +281,42 @@ test_wrap_modes(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
 }
 
+/* The 3dfx TMU's mirror under a bilinear filter: in an odd repeat the coordinate s samples as a repeat samples
+   -s - 1/4096, in an even one as a repeat samples s, so the taps at the mirror's edge are the last texel and the
+   first, where a true mirror's are the last twice. */
+static void
+test_wrap_mirror_complement(void)
+{
+    static const float odd[]  = { 1.0625f, 1.97f, -0.03f, 3.5f };
+    static const float even[] = { 0.0625f, 2.97f, 0.5f };
+    gfx3d_texture_t    tex;
+    gfx3d_texture_t    repeat;
+    int                keyed;
+    int                wrong = 0;
+
+    memset(vram, 0, sizeof(vram));
+    for (int i = 0; i < 4; i++)
+        vram[i] = (uint8_t) (0x10 * (i + 1)); /* a 4x1 Y8 texture: 10h 20h 30h 40h */
+    gfx3d_texture_reset(&tex);
+    tex.format     = GFX3D_FMT_Y8;
+    tex.log2_width = 2;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    tex.wrap_t     = GFX3D_WRAP_CLAMP;
+    repeat         = tex;
+    tex.wrap_s     = GFX3D_WRAP_MIRROR_COMPLEMENT;
+    repeat.wrap_s  = GFX3D_WRAP_REPEAT;
+    for (size_t i = 0; i < sizeof(odd) / sizeof(odd[0]); i++)
+        wrong += gfx3d_sample_texture(&mem, &tex, odd[i], 0.5f, 0.0f, &keyed)
+            != gfx3d_sample_texture(&mem, &repeat, -odd[i] - 1.0f / 4096.0f, 0.5f, 0.0f, &keyed);
+    for (size_t i = 0; i < sizeof(even) / sizeof(even[0]); i++)
+        wrong += gfx3d_sample_texture(&mem, &tex, even[i], 0.5f, 0.0f, &keyed) != gfx3d_sample_texture(&mem, &repeat, even[i], 0.5f, 0.0f, &keyed);
+    CHECK(wrong == 0);
+    /* at 1.0625, -1.0625 - 1/4096 in texels -4.25 less a half: the last texel and the first, unlike a true mirror */
+    repeat.wrap_s = GFX3D_WRAP_MIRROR;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.0625f, 0.5f, 0.0f, &keyed) != gfx3d_sample_texture(&mem, &repeat, 1.0625f, 0.5f, 0.0f, &keyed));
+}
+
 static void
 test_rgb565_round_trip(void)
 {
@@ -3351,6 +3387,50 @@ test_jit_alpha_in_depth(void)
     gfx3d_jit_close(jit);
 }
 
+/* A bilinear texture mirrored as the 3dfx TMU mirrors, across odd repeats, draws as the interpreter draws it: the host's
+   compiler leaves it to the interpreter. */
+static void
+test_jit_wrap_mirror_complement(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 3;
+    st.texture[0].log2_height     = 3;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].wrap_s          = GFX3D_WRAP_MIRROR_COMPLEMENT;
+    st.texture[0].wrap_t          = GFX3D_WRAP_MIRROR_COMPLEMENT;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -5263,6 +5343,7 @@ main(void)
     test_steps_are_not_fused();
     test_depth_keeps_nearer();
     test_wrap_modes();
+    test_wrap_mirror_complement();
     test_rgb565_round_trip();
     test_fill();
     test_fill_stays_in_memory();
@@ -5318,6 +5399,7 @@ main(void)
     test_jit_alpha_in_depth();
     test_jit_dither_subtract();
     test_jit_truncating_products();
+    test_jit_wrap_mirror_complement();
     test_blend_ops();
     test_alpha_in_depth();
     test_dither_subtract();

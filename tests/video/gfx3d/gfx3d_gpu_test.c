@@ -1655,6 +1655,11 @@ main(int argc, char **argv)
         st.texture[0].weight_bits = 4;
         check(gpu, "texture bilinear four-tap", &st, NULL, 1);
 
+        /* mirrored as the 3dfx TMU mirrors: odd repeats complemented, the taps repeating */
+        st.texture[0].wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        st.texture[0].wrap_t = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        check_on_device(gpu, "texture bilinear mirror complement", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         texture(&st, GFX3D_FMT_ARGB8888, 5, 1, TEXELS);
