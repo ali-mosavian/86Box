@@ -367,12 +367,17 @@ mach64_vblank_start(svga_t *svga)
     mach64->overlay_base    = svga->overlay.addr;
 }
 
+/* The picture is off while CRTC_HSYNC_DIS or CRTC_VSYNC_DIS (CRTC_GEN_CNTL
+   2, 3) stops a sync, while DAC_PDWN (DAC_CNTL 15) powers the internal DAC
+   down (VT RRG 4-34), or in the LT's power management states. */
 void
 mach64_update_dpms(mach64_t *mach64)
 {
-    svga_t *svga = &mach64->svga;
+    const int sync_off = !!(mach64->crtc_gen_cntl & 0x0c);
+    const int dac_off  = (mach64->chip->dac == MACH64_DAC_INTERNAL) && (mach64->dac_cntl & (1u << 15));
+    const int pm_off   = mach64->chip->lt_pm && mach64_lt_pm_status(mach64);
 
-    svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->chip->lt_pm && mach64_lt_pm_status(mach64));
+    mach64->svga.dpms = sync_off || dac_off || pm_off;
 }
 
 uint32_t
