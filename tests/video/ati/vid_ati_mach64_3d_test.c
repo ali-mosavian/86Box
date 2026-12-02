@@ -280,6 +280,9 @@ card_create(void)
 static void
 card_close(mach64_t *mach64)
 {
+    /* every triangle went through the pipeline when it draws */
+    if (mach64->gt3d->gfx3d)
+        CHECK(mach64_gfx3d_triangles(mach64->gt3d->gfx3d) == mach64->rp.triangles);
     mach64_3d_close(mach64->gt3d);
     free(mach64->svga.monitor);
     free(mach64->svga.changedvram);
@@ -2193,58 +2196,40 @@ ragepro_dither_tests(void)
  * Outside what was measured, SCALE_DITHER keeps the earlier 4x4 Bayer stand-in:
  * a chip that is not a Rage Pro, and a Rage Pro writing a surface other than
  * 555 or 565 (both have been measured). The cases here are the chip that is
- * not a Rage Pro. The expectation is that stand-in's formula, written out
- * independently of the engine: add (bayer * (2^drop - 1) + 7) / 15, drop the
- * low bits.
+ * not a Rage Pro, which has no setup engine: the reduction alone. The
+ * expectation is that stand-in's formula, written out independently of the
+ * engine: add (bayer * (2^drop - 1) + 7) / 15, drop the low bits.
  */
 static void
-dither_bayer_tests_one(const char *what, int ragepro, unsigned pix_width)
+dither_bayer_tests(void)
 {
     static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-    mach64_t             *m        = card_create();
-    int                   bad      = 0;
-    int                   same_as_rage_pro = 0;
+    mach64_t            *m         = card_create();
+    mach64_3d_dither_t   dither    = { 0 };
+    int                  bad       = 0;
+    int                  same_as_rage_pro = 0;
 
-    m->chip = ragepro ? &ragepro_gb_chip : card_chip;
     dither_surface(m, 1);
-    m->dp_pix_width = pix_width;
     for (int i = 0; i < 256; i++) {
-        double x0 = 64 + 16 * (i % 32);
-        double y0 = 32 + 16 * (i / 32);
+        const rgba_t gray = { i, i, i, 255 };
 
-        dither_rect(m, x0, y0, x0 + 16, y0 + 16, i, i, i, i);
-    }
-    for (int i = 0; i < 256; i++) {
-        for (int yy = 0; yy < 16; yy++) {
-            for (int xx = 0; xx < 16; xx++) {
-                int      x    = 64 + 16 * (i % 32) + xx;
-                int      y    = 32 + 16 * (i / 32) + yy;
-                int      add5 = (bayer[((y & 3) << 2) | (x & 3)] * 7 + 7) / 15;
-                int      add6 = (bayer[((y & 3) << 2) | (x & 3)] * 3 + 7) / 15;
-                int      r    = (i + add5) >> 3;
-                int      g    = (pix_width == 4) ? (i + add6) >> 2 : r;
+        for (int y = 0; y < 16; y++) {
+            for (int x = 0; x < 16; x++) {
+                int      c = (i + (bayer[((y & 3) << 2) | (x & 3)] * 7 + 7) / 15) >> 3;
                 unsigned want;
 
-                if (r > 31)
-                    r = 31;
-                if (g > (pix_width == 4 ? 63 : 31))
-                    g = pix_width == 4 ? 63 : 31;
-                want = (pix_width == 4) ? (unsigned) ((r << 11) | (g << 5) | r) : (unsigned) ((r << 10) | (g << 5) | r);
-                bad += (dither_pixel_fmt(m, x, y) != want);
+                if (c > 31)
+                    c = 31;
+                want = (unsigned) ((c << 10) | (c << 5) | c);
+                bad += ((mach64_3d_pack(m->gt3d, &dither, 3, gray, x, y) & 0x7fff) != want);
                 same_as_rage_pro += (dither_expected(i, x, y) == want);
             }
         }
     }
-    expect_int(what, bad, 0);
+    expect_int("a chip that is not a Rage Pro, differing from the Bayer stand-in", bad, 0);
     /* The check above is not vacuous: the two tables disagree on many pixels. */
     CHECK(same_as_rage_pro < 256 * 256 * 9 / 10);
     card_close(m);
-}
-
-static void
-dither_bayer_tests(void)
-{
-    dither_bayer_tests_one("flat patches on a chip that is not a Rage Pro, differing from the Bayer stand-in", 0, 3);
 }
 
 /*
@@ -5176,6 +5161,321 @@ ragepro_edge_step_tests(void)
     }
 }
 
+/*
+ * The states of a triangle that no measured vector holds, each drawn as a 16x16 square at 0, 0 of a 64 pixel wide
+ * surface. The expectations are the register guides', or where they say nothing the engine's own.
+ */
+#define STATE_TEX  0x100000u /* an 8x8 texture */
+#define STATE_TEX2 0x110000u /* the composite, 8x8 */
+#define STATE_Z    0x080000u
+
+static mach64_t *
+state_card(int dst_format, uint32_t cntl)
+{
+    mach64_t    *m   = card_create();
+    mach64_3d_t *ctx = m->gt3d;
+
+    m->chip                           = &ragepro_gb_chip;
+    m->dp_pix_width                   = (uint32_t) dst_format | (6u << 28) | (6u << 4);
+    m->dp_src                         = 0x00000500u;
+    m->dp_mix                         = 0x00070007u;
+    m->write_mask                     = 0xffffffffu;
+    m->dst_off_pitch                  = (64u / 8) << 22;
+    m->sc_left_right                  = 63u << 16;
+    m->sc_top_bottom                  = 63u << 16;
+    ctx->regs[Z_CNTL >> 2]            = 0;
+    ctx->regs[Z_OFF_PITCH >> 2]       = ((64u / 8) << 22) | (STATE_Z >> 3);
+    ctx->regs[SCALE_3D_CNTL >> 2]     = cntl;
+    ctx->regs[RP_TEX_CNTL >> 2]       = 0;
+    ctx->regs[RP_ALPHA_TST_CNTL >> 2] = 4u << RP_ALPHA_DST_SHIFT; /* the source alpha */
+    ctx->regs[TEX_SIZE_PITCH >> 2]    = 0x03333333u;
+    ctx->regs[(TEX_0_OFF >> 2) + 3]   = STATE_TEX;
+    ctx->regs[RP_SECONDARY_TEX_OFF >> 2] = STATE_TEX2;
+    return m;
+}
+
+/* The square, one texel a pixel, the texels' centres moved by shift texels; its depth 0. */
+static void
+state_square(mach64_t *m, uint32_t argb, float shift)
+{
+    static const int corners[2][3][2] = {
+        { { 0, 0 },  { 16, 0 },  { 0, 16 } },
+        { { 16, 0 }, { 16, 16 }, { 0, 16 } }
+    };
+    const float ooa = 1.0f / (16.0f * 16.0f);
+
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < 3; i++) {
+            mip_vertex_value(m, 0x90 + i * 8 + 0, (corners[k][i][0] + shift) / 8.0);
+            mip_vertex_value(m, 0x90 + i * 8 + 1, corners[k][i][1] / 8.0);
+            mip_vertex_value(m, 0x90 + i * 8 + 2, 1.0);
+            mach64_3d_setup_write(m, 0x90 + i * 8 + 3, 0);
+            mach64_3d_setup_write(m, 0x90 + i * 8 + 4, 0);
+            mach64_3d_setup_write(m, 0x90 + i * 8 + 5, argb);
+            mach64_3d_setup_write(m, 0x90 + i * 8 + 6, ((uint32_t) (corners[k][i][0] * 4) << 16) | (uint32_t) (corners[k][i][1] * 4));
+        }
+        mip_vertex_value(m, 0x90 + 7, ooa);
+    }
+}
+
+static uint32_t
+state_pixel(const mach64_t *m, int x, int y, int bytes)
+{
+    uint32_t v = 0;
+
+    memcpy(&v, m->svga.vram + (y * 64 + x) * bytes, bytes);
+    return v;
+}
+
+/* The pixels of the square that are not want. */
+static int
+state_wrong(const mach64_t *m, int bytes, uint32_t want)
+{
+    int wrong = 0;
+
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            wrong += state_pixel(m, x, y, bytes) != want;
+    return wrong;
+}
+
+/* A shaded square on a surface of a type, every pixel of which is want. */
+static void
+state_shaded(const char *what, int dst_format, int bytes, uint32_t cntl, uint32_t argb, uint32_t want)
+{
+    mach64_t *m = state_card(dst_format, (FCN_SHADE << SCALE_3D_FCN_SHIFT) | cntl);
+
+    memset(m->svga.vram, 0x5a, 0x8000);
+    state_square(m, argb, 0.0f);
+    expect_int(what, state_wrong(m, bytes, want), 0);
+    card_close(m);
+}
+
+static void
+ragepro_reduce_tests(void)
+{
+    /* X error diffusion is not modelled on a Pro: ROUND_EN rounds whatever DITHER_EN says, and else the low bits go */
+    state_shaded("rounding with DITHER_EN", 4, 2, DITHER_EN | ROUND_EN, 0xff040204u, 0x0821);
+    state_shaded("rounding", 4, 2, ROUND_EN, 0xff040204u, 0x0821);
+    state_shaded("truncating with DITHER_EN", 4, 2, DITHER_EN, 0xff070307u, 0x0000);
+
+    /* an 8 bpp destination that is not RGB332 is written as it, its low bits dropped */
+    state_shaded("pseudo-colour", 2, 1, 0, 0xffffafffu, 0xf7);
+    state_shaded("pseudo-colour with a dither", 2, 1, DITHER_EN | SCALE_DITHER, 0xffffafffu, 0xf7);
+    state_shaded("pseudo-colour with rounding", 2, 1, ROUND_EN, 0xffffb7ffu, 0xf7);
+    state_shaded("Y8", 8, 1, 0, 0xff555555u, 0x55);
+    /* the types the engine does not pack */
+    state_shaded("VYUY", 11, 4, 0, 0xff555555u, 0);
+    state_shaded("AYUV", 14, 4, 0, 0xff555555u, 0);
+
+    /* RED_DITHER_MAX: a dithered red of RGB332 is no more than 6 */
+    state_shaded("RED_DITHER_MAX", 7, 1, DITHER_EN | SCALE_DITHER | RED_DITHER_MAX, 0xffffffffu, 0xdf);
+    state_shaded("no RED_DITHER_MAX", 7, 1, DITHER_EN | SCALE_DITHER, 0xffffffffu, 0xff);
+    state_shaded("RED_DITHER_MAX without a dither", 7, 1, RED_DITHER_MAX, 0xffffffffu, 0xff);
+
+    /* the stand-in dither of the types that were not measured: these values, half a step up, cross over at rank 8 */
+    for (int k = 0; k < 2; k++) {
+        static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+        mach64_t            *m         = state_card(k ? 15 : 7, (FCN_SHADE << SCALE_3D_FCN_SHIFT) | DITHER_EN | SCALE_DITHER);
+        int                  wrong     = 0;
+
+        state_square(m, k ? 0xff181818u : 0xff101020u, 0.0f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                const int up = bayer[((y & 3) << 2) | (x & 3)] >= 8;
+
+                wrong += state_pixel(m, x, y, k ? 2 : 1) != (uint32_t) (k ? (up ? 0xf222 : 0xf111) : (up ? 0x25 : 0));
+            }
+        expect_int(k ? "4444 dither" : "332 dither", wrong, 0);
+        card_close(m);
+    }
+}
+
+static void
+ragepro_data_path_tests(void)
+{
+    static const struct {
+        const char *what;
+        uint32_t    cntl; /* CLR_CMP_CNTL */
+        uint32_t    key;
+        int         drawn;
+    } keys[] = {
+        { "destination compare always",              1, 0x1234, 0 },
+        { "destination equal to the key",            5, 0x5a5a, 0 },
+        { "destination not equal to the key",        5, 0x5a5b, 1 },
+        { "destination equal to the key, inverse",   4, 0x5a5a, 1 },
+        { "destination unequal to the key, inverse", 4, 0x5a5b, 0 },
+    };
+
+    for (unsigned k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+        mach64_t *m = state_card(4, FCN_SHADE << SCALE_3D_FCN_SHIFT);
+
+        memset(m->svga.vram, 0x5a, 0x8000);
+        memset(m->svga.vram + STATE_Z, 0x5a, 0x8000);
+        m->clr_cmp_cntl                = keys[k].cntl;
+        m->clr_cmp_clr                 = keys[k].key;
+        m->clr_cmp_mask                = 0xffffu;
+        m->gt3d->regs[Z_CNTL >> 2]     = Z_EN | (7u << Z_TEST_SHIFT) | Z_MASK;
+        state_square(m, 0xffffffffu, 0.0f);
+        expect_int(keys[k].what, state_wrong(m, 2, keys[k].drawn ? 0xffff : 0x5a5a), 0);
+        CHECK(m->svga.vram[STATE_Z] == (keys[k].drawn ? 0 : 0x5a));
+        card_close(m);
+    }
+
+    /* a scissor of no pixels */
+    for (int k = 0; k < 2; k++) {
+        mach64_t *m = state_card(4, FCN_SHADE << SCALE_3D_FCN_SHIFT);
+
+        memset(m->svga.vram, 0x5a, 0x8000);
+        *(k ? &m->sc_top_bottom : &m->sc_left_right) = (4u << 16) | 8u;
+        state_square(m, 0xffffffffu, 0.0f);
+        expect_int("a scissor of no pixels", state_wrong(m, 2, 0x5a5a), 0);
+        card_close(m);
+    }
+
+    /* DP_FRGD_SRC of a colour register: the register, through the write mask, whatever the 3D colour, which the alpha
+       test still sees */
+    for (int k = 0; k < 4; k++) {
+        static const uint32_t want[4] = { 0x12345678u, 0x9abcdef0u, 0x5a345a5au, 0x5a5a5a5au };
+        mach64_t             *m       = state_card(6, (FCN_SHADE << SCALE_3D_FCN_SHIFT) | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT)
+                                                          | (4u << ALPHA_BLEND_SRC) | (5u << ALPHA_BLEND_DST));
+
+        memset(m->svga.vram, 0x5a, 0x8000);
+        m->dp_src      = (k == 1) ? 0x00000000u : 0x00000100u;
+        m->dp_frgd_clr = 0x12345678u;
+        m->dp_bkgd_clr = 0x9abcdef0u;
+        if (k == 2)
+            m->write_mask = 0x00ff0000u;
+        m->gt3d->regs[RP_ALPHA_TST_CNTL >> 2] |= RP_ALPHA_TEST_EN | RP_ALPHA_TST_SRC_ALPHA | ((k == 3) ? (5u << RP_ALPHA_TEST_SHIFT) : (4u << RP_ALPHA_TEST_SHIFT))
+            | (0x80u << RP_REF_ALPHA_SHIFT);
+        state_square(m, 0x80c0c0c0u, 0.0f);
+        expect_int("a colour register in place of the 3D colour", state_wrong(m, 4, want[k]), 0);
+        card_close(m);
+    }
+    state_shaded("the 3D colour", 6, 4, 0, 0x80c0c0c0u, 0x80c0c0c0u);
+}
+
+/* A textured square of a 32 bpp texture whose columns have the alphas a0 and a1 in turn, filtered half way between two
+   of them, and the colour 80h; the square's is 40h of 20h. */
+static void
+state_textured(const char *what, uint32_t cntl, uint32_t alpha_tst, uint32_t a0, uint32_t a1, uint32_t want)
+{
+    mach64_t *m = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | BILINEAR_TEX_EN | (2u << TEX_BLEND_FCN) | cntl);
+
+    for (uint32_t i = 0; i < 64; i++) {
+        const uint32_t texel = 0x808080u | (((i & 1) ? a1 : a0) << 24);
+
+        memcpy(m->svga.vram + STATE_TEX + i * 4, &texel, 4);
+    }
+    memset(m->svga.vram, 0x5a, 0x8000);
+    m->gt3d->regs[RP_ALPHA_TST_CNTL >> 2] |= alpha_tst;
+    state_square(m, 0x40202020u, 0.5f);
+    expect_int(what, state_wrong(m, 4, want), 0);
+    card_close(m);
+}
+
+/* The same, blended with a composite of alpha a1 by 8 16ths, both unfiltered. */
+static void
+state_composite(const char *what, uint32_t cntl, uint32_t tex_cntl, uint32_t alpha_tst, uint32_t a0, uint32_t a1, uint32_t want)
+{
+    mach64_t *m = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | cntl);
+
+    for (uint32_t i = 0; i < 64; i++) {
+        const uint32_t texel = 0x808080u | (a0 << 24);
+        const uint32_t other = 0x808080u | (a1 << 24);
+
+        memcpy(m->svga.vram + STATE_TEX + i * 4, &texel, 4);
+        memcpy(m->svga.vram + STATE_TEX2 + i * 4, &other, 4);
+    }
+    memset(m->svga.vram, 0x5a, 0x8000);
+    m->gt3d->regs[RP_TEX_CNTL >> 2] = RP_TEXTURE_COMPOSITE | (8u << RP_COMP_FACTOR_SHIFT) | tex_cntl;
+    m->gt3d->regs[RP_ALPHA_TST_CNTL >> 2] |= alpha_tst;
+    state_square(m, 0x40202020u, 0.0f);
+    expect_int(what, state_wrong(m, 4, want), 0);
+    card_close(m);
+}
+
+#define NOT_DRAWN 0x5a5a5a5au
+
+static void
+ragepro_texel_alpha_tests(void)
+{
+    const uint32_t cut      = TEX_MAP_AEN | TEX_AMASK_AEN;
+    const uint32_t edge     = cut | TEX_AMASK_MODE;
+    const uint32_t modulate = 1u << TEX_LIGHT_FCN;
+    const uint32_t decal    = 2u << TEX_LIGHT_FCN;
+    const uint32_t equal    = RP_ALPHA_TEST_EN | (3u << RP_ALPHA_TEST_SHIFT);
+
+    /* TEX_AMASK_AEN: by the low bit of the filtered alpha, 2 of 1 and 3, 1 of 0 and 2 */
+    state_textured("masked, the low bit clear", cut, 0, 1, 3, NOT_DRAWN);
+    state_textured("masked, the low bit set", cut, 0, 0, 2, 0x40808080u);
+    state_textured("masked and modulated", cut | modulate, 0, 0, 2, 0x10101010u);
+    state_textured("masked decal", cut | decal, 0, 0, 2, 0x40383838u);
+    state_textured("an edge, the low bit clear", edge, 0, 1, 3, 0x40808080u);
+    state_textured("an edge, the low bit set", edge, 0, 0, 2, 0xff808080u);
+    state_textured("a modulated edge, the low bit clear", edge | modulate, 0, 1, 3, 0x10101010u);
+    state_textured("a modulated edge, the low bit set", edge | modulate, 0, 0, 2, 0x40101010u);
+    state_textured("a decal edge, the low bit clear", edge | decal, 0, 1, 3, 0x40383838u);
+    state_textured("a decal edge, the low bit set", edge | decal, 0, 0, 2, 0x40808080u);
+
+    /* ALPHA_MOD_MSB: by the top bit of the filtered alpha, 81h of 7Fh and 83h, 77h of 60h and 8Eh */
+    state_textured("the top bit set", TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x7f, 0x83, 0x40808080u);
+    state_textured("the top bit set, modulated", TEX_MAP_AEN | modulate, RP_ALPHA_MOD_MSB, 0x7f, 0x83, 0x40101010u);
+    state_textured("the top bit clear", TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x60, 0x8e, 0x00808080u);
+    state_textured("the top bit clear, modulated", TEX_MAP_AEN | modulate, RP_ALPHA_MOD_MSB, 0x60, 0x8e, 0x00101010u);
+
+    /* the alpha test of the texture's alpha sees it unmasked, and FFh without TEX_MAP_AEN */
+    state_textured("a test of the texture's alpha", TEX_MAP_AEN, equal | (1u << RP_REF_ALPHA_SHIFT), 0, 2, 0x01808080u);
+    state_textured("a test of the masked texture's alpha", cut, equal | (1u << RP_REF_ALPHA_SHIFT), 0, 2, 0x40808080u);
+    state_textured("a test of the masked texture's alpha, failing", cut, equal | (0x40u << RP_REF_ALPHA_SHIFT), 0, 2, NOT_DRAWN);
+    state_textured("a test of no texture alpha", 0, equal | (0xffu << RP_REF_ALPHA_SHIFT), 0, 2, 0x40808080u);
+    state_textured("a test of no texture alpha, failing", 0, equal | (1u << RP_REF_ALPHA_SHIFT), 0, 2, NOT_DRAWN);
+
+    /* with a composite, all by the two textures combined: the alpha 2 of 0 and 5, 3 of 0 and 6 */
+    state_composite("a composite masked, the low bit clear", cut, 0, 0, 0, 5, NOT_DRAWN);
+    state_composite("a composite masked, the low bit set", cut, 0, 0, 0, 6, 0x40808080u);
+    state_composite("a composite edge, the low bit clear", edge, 0, 0, 0, 5, 0x40808080u);
+    state_composite("a composite edge, the low bit set", edge, 0, 0, 0, 6, 0xff808080u);
+    state_composite("a test of a composite's alpha", TEX_MAP_AEN, 0, equal | (3u << RP_REF_ALPHA_SHIFT), 0, 6, 0x03808080u);
+    state_composite("a test of a composite's alpha, failing", TEX_MAP_AEN, 0, equal | (2u << RP_REF_ALPHA_SHIFT), 0, 6, NOT_DRAWN);
+    /* added specular light: 80h * 20h / 255 + 80h, with the interpolated alpha without TEX_MAP_AEN */
+    state_composite("a composite added", 0, 2u << RP_COMP_COMBINE_SHIFT, 0, 0, 6, 0x40909090u);
+    state_composite("a composite added, with the texture's alpha", TEX_MAP_AEN, 2u << RP_COMP_COMBINE_SHIFT, 0, 7, 6, 0x07909090u);
+}
+
+/* YUV textures: 4:2:2 as Y0 U Y1 V, an odd texel with its pair's chroma, and AYUV, converted as the scaler's. */
+static void
+ragepro_yuv_texture_tests(void)
+{
+    for (int k = 0; k < 4; k++) {
+        const int apple  = k & 1;
+        const int ayuv   = k >> 1;
+        mach64_t *m      = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | TEX_MAP_AEN | (apple ? APPLE_YUV_MODE : 0));
+        int       wrong  = 0;
+        uint8_t  *texels = m->svga.vram + STATE_TEX;
+
+        m->dp_pix_width = 6u | ((ayuv ? 14u : 11u) << 28);
+        for (int i = 0; i < (ayuv ? 64 : 32); i++)
+            for (int c = 0; c < 4; c++)
+                texels[i * 4 + c] = (uint8_t) (i * 37 + c * 91 + 20);
+        state_square(m, 0x40202020u, 0.0f);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                const int      u     = x & 7;
+                const int      v     = y & 7;
+                const uint8_t *p     = texels + (ayuv ? ((v * 8 + u) * 4) : ((v * 8 + (u & ~1)) * 2));
+                const int      luma  = ayuv ? p[2] : p[(u & 1) * 2];
+                const int      cb    = mach64_yuv_chroma(p[1], apple);
+                const int      cr    = mach64_yuv_chroma(ayuv ? p[0] : p[3], apple);
+                const uint32_t alpha = ayuv ? p[3] : 0xff;
+
+                wrong += state_pixel(m, x, y, 4) != ((alpha << 24) | (argb_from_centered_yuv(luma, cb, cr) & 0xffffff));
+            }
+        expect_int(ayuv ? "AYUV texture" : "4:2:2 texture", wrong, 0);
+        card_close(m);
+    }
+}
+
 static void
 ragepro_parallel_dither_tests(void)
 {
@@ -5326,6 +5626,7 @@ main(int argc, char **argv)
             ragepro_mip_chain_tests();
         }
         if (selected & MODE_DITHER) {
+            ragepro_reduce_tests();
             ragepro_parallel_dither_tests();
             ragepro_dither_tests();
             dither_bayer_tests();
@@ -5340,6 +5641,9 @@ main(int argc, char **argv)
             ragepro_filter_format_tests();
             ragepro_filter_cell_tests();
             ragepro_filter_edge_triangle_tests();
+            ragepro_data_path_tests();
+            ragepro_texel_alpha_tests();
+            ragepro_yuv_texture_tests();
         }
         for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
             if (selected & modes[i].bit)
@@ -5390,6 +5694,10 @@ main(int argc, char **argv)
     ragepro_filter_format_tests();
     ragepro_filter_cell_tests();
     ragepro_filter_edge_triangle_tests();
+    ragepro_reduce_tests();
+    ragepro_data_path_tests();
+    ragepro_texel_alpha_tests();
+    ragepro_yuv_texture_tests();
 
     if (failures) {
         fprintf(stderr, "Mach64 3D engine: %d checks failed\n", failures);
