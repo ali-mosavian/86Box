@@ -495,6 +495,21 @@ main(int argc, char **argv)
     params.dAdX   = 1 << 12;
     check(voodoo, g, "alpha mask", &params);
 
+    /* the alpha planes: the iterated alpha, from 0x40 up half a step a pixel, written to the aux buffer in place of the
+       depth; added to the aux alpha by a blend with both alpha factors one; read by a blend as the destination alpha;
+       and under a depth test, which reads the aux words as depths */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_ALPHA_ENABLE | FBZ_DEPTH_WMASK;
+    params.startA = 0x40 << 12;
+    params.dAdX   = 1 << 11;
+    check(voodoo, g, "alpha planes", &params);
+    params.alphaMode = (1 << 4) | (AFUNC_ASRC_ALPHA << 8) | (AFUNC_AOMSRC_ALPHA << 12) | (AFUNC_AONE << 16) | (AFUNC_AONE << 20);
+    check(voodoo, g, "alpha planes added", &params);
+    params.alphaMode = (1 << 4) | (AFUNC_ADST_ALPHA << 8) | (AFUNC_AOMDST_ALPHA << 12) | (AFUNC_AONE << 16);
+    check(voodoo, g, "alpha planes read", &params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | (DEPTHOP_LESSTHAN << 5);
+    check(voodoo, g, "alpha planes under a depth test", &params);
+
     params_textured(&params);
     params.textureMode[0] = MODULATE(12) | MODULATE(21) | 6;
     params.textureMode[1] |= 6;

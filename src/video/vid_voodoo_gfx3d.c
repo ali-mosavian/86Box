@@ -220,6 +220,16 @@ dest_factor(int f)
     }
 }
 
+/* The alpha a blend leaves, which only the alpha planes keep: the source's and the destination's, each weighed by one
+   or zero, the only alpha factors there are. */
+static gfx3d_dest_alpha_t
+alpha_factors(int src, int dst)
+{
+    if (src == AFUNC_AONE)
+        return (dst == AFUNC_AONE) ? GFX3D_DEST_ALPHA_ADD : GFX3D_DEST_ALPHA_SRC;
+    return (dst == AFUNC_AONE) ? GFX3D_DEST_ALPHA_DST : GFX3D_DEST_ALPHA_ZERO;
+}
+
 static int
 y_origin_of(const voodoo_t *voodoo)
 {
@@ -609,9 +619,11 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     }
 
     /* as voodoo_half_triangle() forms, tests and writes the depth: from W in the W buffer, biased by zaColor, tested
-       against zaColor itself as the depth source says, written only with the test on */
+       against zaColor itself as the depth source says, written only with the test on; the alpha planes write the
+       alpha in its place, with or without it */
     st->depth_test          = (fbz & FBZ_DEPTH_ENABLE) != 0;
-    st->depth_write         = (fbz & (FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK)) == (FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK);
+    st->depth_write         = (fbz & FBZ_DEPTH_WMASK) && (fbz & (FBZ_DEPTH_ENABLE | FBZ_ALPHA_ENABLE));
+    st->alpha_in_depth      = (fbz & FBZ_ALPHA_ENABLE) != 0;
     st->depth_func          = (gfx3d_compare_t) ((fbz >> 5) & 7);
     st->depth_bits          = 16;
     st->depth_source        = (fbz & FBZ_W_BUFFER) ? GFX3D_DEPTH_W_FLOAT16 : GFX3D_DEPTH_Z;
@@ -631,6 +643,8 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->blend      = (params->alphaMode >> 4) & 1;
     st->blend_src  = source_factor((params->alphaMode >> 8) & 0xf);
     st->blend_dst  = dest_factor((params->alphaMode >> 12) & 0xf);
+    if (st->blend && st->alpha_in_depth) /* the only alpha kept */
+        st->dest_alpha = alpha_factors((params->alphaMode >> 16) & 0xf, (params->alphaMode >> 20) & 0xf);
     {
         double scale;
 
