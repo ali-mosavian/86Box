@@ -355,6 +355,34 @@ test_ramdac_extended_timing(void)
     nv3_rig_destroy(r);
 }
 
+/* The CRTC answers at 3D4h-3D5h in colour mode and at 3B4h-3B5h in mono mode (Miscellaneous Output bit 0); the
+   other pair reads FFh and ignores writes, and a data read returns the register. Creative's POST probes the inactive
+   pair for another adapter, and Win98's boot logo read-modify-writes CR09, CR14 and CR17. */
+static void
+test_ramdac_crtc_banks(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+
+    nv3_rig_out(r, 0x3c2, 0x01);
+    nv3_rig_out(r, 0x3d4, 0x09);
+    nv3_rig_out(r, 0x3d5, 0x41);
+    CHECK(nv3_rig_in(r, 0x3d5) == 0x41, "CR09 reads back %02x", nv3_rig_in(r, 0x3d5));
+    nv3_rig_out(r, 0x3b4, 0x14);
+    CHECK(nv3_rig_in(r, 0x3b4) == 0xff && nv3_rig_in(r, 0x3b5) == 0xff, "the mono pair answers in colour mode");
+    CHECK(nv3_rig_in(r, 0x3d4) == 0x09, "a write to 3B4h moved the index: %02x", nv3_rig_in(r, 0x3d4));
+
+    nv3_rig_out(r, 0x3c2, 0x00);
+    CHECK(nv3_rig_in(r, 0x3d5) == 0xff, "the colour pair answers in mono mode");
+    nv3_rig_out(r, 0x3d4, 0x17);
+    nv3_rig_out(r, 0x3b4, 0x14);
+    nv3_rig_out(r, 0x3b5, 0x40);
+    CHECK(nv3_rig_in(r, 0x3b5) == 0x40, "CR14 through 3B5h: %02x", nv3_rig_in(r, 0x3b5));
+
+    nv3_rig_out(r, 0x3c2, 0x01);
+    CHECK(nv3_rig_in(r, 0x3d4) == 0x14 && nv3_rig_in(r, 0x3d5) == 0x40, "the mono pair reached the CRTC");
+    nv3_rig_destroy(r);
+}
+
 /* The ELSA BIOS's write pixel (INT 10h 0Ch) in VBE mode 104h (1024x768, 4 bpp planar) sets CR1D-1E to 2 from line
    512, 64 KB into each plane: the banks count 32 KB of plane address in planar modes too. */
 static void
@@ -1727,6 +1755,7 @@ static const test_t ramdac_tests[] = {
     { "lock",             test_ramdac_lock             },
     { "start and offset", test_ramdac_start_and_offset },
     { "extended timing",  test_ramdac_extended_timing  },
+    { "CRTC banks",       test_ramdac_crtc_banks       },
     { "planar banks",     test_ramdac_planar_banks     },
     { "line compare 3FFh", test_ramdac_line_compare_off },
     { "horizontal blank", test_ramdac_horizontal_blank },

@@ -111,7 +111,11 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
   writes `PFB_BOOT_0`, which the drivers then read: ELSA `06h` (4 MB SGRAM,
   128-bit), Creative `23h` (bit 5 SDRAM, `RAM_AMOUNT` 3: 8 MB to
   `riva_hw.c`). Creative's VBE `4F00h` still reports 4 MB: it maps
-  `RAM_AMOUNT` 1 to 2 MB and every other value to 4 MB.
+  `RAM_AMOUNT` 1 to 2 MB and every other value to 4 MB. Creative's POST
+  writes `AA0Dh` to the CRTC pair Miscellaneous Output bit 0 does not
+  select and expects `FFh` back; another value means a second adapter.
+- **Win98's boot logo** read-modify-writes CR09, CR14 and CR17 through
+  `3D5h`; reads of `FFh` there gave a 640×800 logo, cut off on the right.
 - **XP `vga.sys`** (VgaSave, used during boot, in Safe Mode and until the
   board's driver loads): VBE `4F00h`, `4F01h` for every mode, then `4F02h`
   with `4112h` (640×480, 32 bpp, linear), `4F03h` and `4F01h` `4112h`, and
