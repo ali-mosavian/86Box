@@ -14,6 +14,11 @@ driver sets every mode clock this way. For 640x480 it writes reference 31,
 feedback 437 and post divider 8, which gives 25.23 MHz. EXT_VPLL_UPDATE
 (1Ch bit 3) reads back clear at once; the driver polls it.
 
+## Boards
+
+The PCI Rage Pro board defaults to 8 MB, as the AGP board does. A game
+at 32 bpp, such as Need for Speed III, needs more than 4 MB.
+
 ## Draw engine
 
 SRC_8x8x8_BRUSH tiles an 8 bpp linear source as an 8x8 brush
