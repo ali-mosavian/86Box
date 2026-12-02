@@ -789,6 +789,8 @@ void     mach64_ext_writel(uint32_t addr, uint32_t val, void *priv);
 
 /* I/O decode (vid_ati_mach64_io.c). */
 uint32_t mach64_block_io(const mach64_t *mach64);
+uint8_t  mach64_ext_inb(uint16_t port, void *priv);
+void     mach64_ext_outb(uint16_t port, uint8_t val, void *priv);
 void     mach64_io_map(mach64_t *mach64);
 void     mach64_io_unmap(mach64_t *mach64);
 
