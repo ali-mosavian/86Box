@@ -141,8 +141,8 @@ typedef enum gfx3d_fog_table_t {
     GFX3D_FOG_TABLE_NONE,
     /* fog_table's entries at the pixel's depth times 255, between the two entries about it in 256ths rounding down */
     GFX3D_FOG_TABLE_DEPTH,
-    /* as the 3dfx Voodoo's: the interpolated fog is W, which gfx3d_w_float16 takes to w, and the fog is entry
-       w >> 10 of fog_table plus (fog_table_delta[w >> 10] * ((w >> 2) & 0xff)) >> 10, held at 255 */
+    /* as the 3dfx Voodoo's: gfx3d_w_float16 takes the attribute w to d, and the fog is entry d >> 10 of fog_table
+       plus (fog_table_delta[d >> 10] * ((d >> 2) & 0xff)) >> 10, held at 255 */
     GFX3D_FOG_TABLE_W
 } gfx3d_fog_table_t;
 
@@ -664,13 +664,15 @@ typedef struct gfx3d_coord_t {
     float s, t, w;
 } gfx3d_coord_t;
 
-/* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1. */
+/* Attributes interpolated across a span. Colours are 0-255, z is 0-1, fog is 0-1; w is a W apart from z and the
+   stages' w, which a depth or fog may take, as the 3dfx Voodoo's from its own iterator. */
 typedef struct gfx3d_attr_t {
     float         z;
     float         r, g, b, a;
     float         sr, sg, sb;
     float         fog;
     gfx3d_coord_t tex[GFX3D_MAX_TEXTURES];
+    float         w;
 } gfx3d_attr_t;
 
 typedef struct gfx3d_vertex_t {

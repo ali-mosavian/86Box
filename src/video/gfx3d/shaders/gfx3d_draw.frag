@@ -32,6 +32,7 @@ layout(location = 6) flat in vec4 v_flat_specular;
 /* a stage's texture: level 0 at x, y of its page; log2 width, log2 height and levels in z, a nibble each */
 layout(location = 7) flat in ivec4 v_texture0;
 layout(location = 8) flat in ivec4 v_texture1;
+layout(location = 9) noperspective in float v_w;
 
 /* every level stacked, r g b a with 256 in alpha for a keyed texel */
 GFX3D_SAMPLER(0) uniform usampler2D u_stage0; /* the page each stage samples */
@@ -777,7 +778,7 @@ main()
     v.next     = uvec4(0u);
     v.texture  = uvec4(0u);
     v.color    = uvec4(0u);
-    v.fog      = (u.fog_table != 0) ? w_table_fog(v_specular.a) : clamp255(v_specular.a * 255.0);
+    v.fog      = (u.fog_table != 0) ? w_table_fog(v_w) : clamp255(v_specular.a * 255.0);
     v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
     if (u.register_combine != 0)
         color = register_combine(color, clamp255(vec4(specular, 0.0)).rgb, v.fog, (u.textures > 0) ? texel[0] : uvec4(0u),

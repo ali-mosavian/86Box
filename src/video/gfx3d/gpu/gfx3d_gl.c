@@ -516,7 +516,7 @@ static int
 create_objects(gl_t *g)
 {
     /* position, colour, specular and fog, each stage's coordinates, each stage's texture */
-    static const GLint floats[7] = { 3, 4, 4, 3, 3, 4, 4 };
+    static const GLint floats[7] = { 4, 4, 4, 3, 3, 4, 4 };
     size_t             offset    = 0;
 
     if (!create_program(g))

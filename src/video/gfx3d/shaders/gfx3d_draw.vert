@@ -19,7 +19,7 @@
 #define GFX3D_VERTEX
 #include "gfx3d_draw.glsl"
 
-layout(location = 0) in vec3 a_position; /* x, y in pixels, z */
+layout(location = 0) in vec4 a_position; /* x, y in pixels, z, w */
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_specular; /* specular r g b, fog */
 layout(location = 3) in vec3 a_coord0;   /* s*w, t*w, w of stage 0 */
@@ -36,6 +36,7 @@ layout(location = 5) flat out vec4 v_flat_color;
 layout(location = 6) flat out vec4 v_flat_specular;
 layout(location = 7) flat out ivec4 v_texture0;
 layout(location = 8) flat out ivec4 v_texture1;
+layout(location = 9) noperspective out float v_w;
 
 void
 main()
@@ -49,5 +50,6 @@ main()
     v_coord0        = a_coord0;
     v_coord1        = a_coord1;
     v_depth         = a_position.z;
+    v_w             = a_position.w;
     gl_Position     = vec4(a_position.xy * (2.0 / u.size) - 1.0, 0.0, 1.0) * vec4(1.0, u.y_dir, 1.0, 1.0);
 }

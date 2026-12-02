@@ -455,13 +455,13 @@ w_table_fog(const gfx3d_state_t *st, float w)
 
 /* A pixel's fog, 0 to 255: its interpolated fog, or the state's table's at its depth zc or W. */
 static uint32_t
-pixel_fog(const gfx3d_state_t *st, float fog, float zc)
+pixel_fog(const gfx3d_state_t *st, float fog, float zc, float w)
 {
     switch (st->fog_from_table) {
         case GFX3D_FOG_TABLE_DEPTH:
             return table_fog(st, zc);
         case GFX3D_FOG_TABLE_W:
-            return w_table_fog(st, fog);
+            return w_table_fog(st, w);
         default:
             return (uint32_t) clamp255(fog * 255.0f);
     }
@@ -544,7 +544,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
         in.depth     = depth16(p.z);
-        in.fog       = pixel_fog(st, p.fog, zc);
+        in.fog       = pixel_fog(st, p.fog, zc, p.w);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
             if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))

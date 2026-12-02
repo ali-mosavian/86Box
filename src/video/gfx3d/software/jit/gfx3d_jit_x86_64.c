@@ -71,7 +71,7 @@
 #include "software/jit/gfx3d_jit_x86_64.h"
 
 /* the attributes as four vectors of four floats */
-_Static_assert(sizeof(gfx3d_attr_t) == 15 * sizeof(float), "gfx3d_attr_t is 15 floats");
+_Static_assert(sizeof(gfx3d_attr_t) == 16 * sizeof(float), "gfx3d_attr_t is 16 floats");
 _Static_assert(offsetof(gfx3d_attr_t, a) == 16, "a starts the second vector");
 _Static_assert(offsetof(gfx3d_attr_t, fog) == 32, "fog starts the third vector");
 _Static_assert(sizeof(gfx3d_attr_t) <= INPUTS - ATTR, "the attributes fit ATTR");

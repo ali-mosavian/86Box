@@ -772,7 +772,7 @@ test_fog_table_w(void)
 
         want = (want > 255) ? 255 : want;
         for (int n = 0; n < 3; n++)
-            v[n].attr.fog = w[k];
+            v[n].attr.w = w[k];
         memset(vram, 0, sizeof(vram));
         gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
         CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == want);
