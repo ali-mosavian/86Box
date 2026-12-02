@@ -195,7 +195,7 @@ add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
 }
 
 /* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
-   sixteenths of a step added, as gfx3d_state_t's dither_full_range says: the channel holds the result in those bits. */
+   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says: the channel holds the result in those bits. */
 static uint32_t
 spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
 {
@@ -221,7 +221,12 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
 {
     const uint32_t t = gfx3d_dither_threshold(st, x, y);
 
-    return st->dither_full_range ? spread_full_range(st->color_format, color, t) : add_step_fraction(st->color_format, color, t);
+    switch (st->dither) {
+        case GFX3D_DITHER_FULL_RANGE:
+            return spread_full_range(st->color_format, color, t);
+        default:
+            return add_step_fraction(st->color_format, color, t);
+    }
 }
 
 /* The texel's alpha under the mask the nearest texel's low alpha bit makes; 0 when no pixel is drawn. */
@@ -412,7 +417,7 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_wrap, color, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
-    if (st->dither)
+    if (st->dither != GFX3D_DITHER_NONE)
         color = dither_color(st, color, x, y);
     else if (st->round)
         color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */

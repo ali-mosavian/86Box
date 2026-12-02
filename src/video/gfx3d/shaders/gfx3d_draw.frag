@@ -610,7 +610,7 @@ add_step_fraction(uvec4 c, uint d)
 }
 
 /* each channel spread over the bits the destination keeps of it, 255 at their largest, then t sixteenths of a step, as
-   gfx3d_state_t's dither_full_range says: the channel holds the result in those bits */
+   GFX3D_DITHER_FULL_RANGE says: the channel holds the result in those bits */
 uvec4
 spread_full_range(uvec4 c, uint t)
 {

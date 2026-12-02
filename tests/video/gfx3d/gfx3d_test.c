@@ -699,9 +699,8 @@ test_dither_full_range(void)
 
             state_rgb565(&st);
             st.gouraud           = 0;
-            st.dither            = 1;
+            st.dither            = GFX3D_DITHER_FULL_RANGE;
             st.dither_matrix     = (gfx3d_dither_matrix_t) m;
-            st.dither_full_range = 1;
             gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
             for (int y = 0; y < 4; y++)
                 for (int x = 0; x < 4; x++) {
@@ -2090,7 +2089,7 @@ test_jit_host_matches_interpreter(void)
         st.blend_src           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.blend_dst           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
-        st.dither              = (next_random(&seed) % 3) == 0;
+        st.dither              = ((next_random(&seed) % 3) == 0) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
         st.round               = next_random(&seed) & 1;
         st.fog                 = next_random(&seed) & 1;
         st.fog_color           = next_random(&seed);
@@ -2969,7 +2968,7 @@ test_blend_ops(void)
        to 0xf1, 0xf9, 0xf1, packed 0xf7de; widened by its high bits it reads 0xff and stays white */
     state_rgb565(&st);
     st.gouraud          = 0;
-    st.dither           = 0;
+    st.dither           = GFX3D_DITHER_NONE;
     st.blend            = 1;
     st.blend_src        = GFX3D_BLEND_ZERO;
     st.blend_dst        = GFX3D_BLEND_DST_COLOR;
@@ -3064,7 +3063,7 @@ test_jit_blends(void)
                 st.blend_op           = (gfx3d_blend_op_t) ((fsrc + 2 * fdst) % 5);
                 st.blend_wrap         = fdst & 1;
                 st.dest_zero_extend   = (fsrc >> 1) & 1;
-                st.dither             = fsrc & 1;
+                st.dither             = (fsrc & 1) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
                 if (compiled_draw_matches(jit, &st, v) != 1) {
                     fprintf(stderr, "compiled blend differs: format %d factors %d %d op %d wrap %d zero %d dest alpha %d\n",
                             formats[f], fsrc, fdst, st.blend_op, st.blend_wrap, st.dest_zero_extend, dest);

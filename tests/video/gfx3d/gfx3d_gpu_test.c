@@ -1384,7 +1384,7 @@ main(int argc, char **argv)
 
         reset_memory();
         target(&st, format);
-        st.dither = 1;
+        st.dither = GFX3D_DITHER_TRUNCATED;
         check(gpu, "dither", &st, NULL, 1);
 
         /* flat, so that every pixel is exact: dithered over the destination's whole range, by either matrix */
@@ -1392,9 +1392,8 @@ main(int argc, char **argv)
             reset_memory();
             target(&st, format);
             st.gouraud           = 0;
-            st.dither            = 1;
+            st.dither            = GFX3D_DITHER_FULL_RANGE;
             st.dither_matrix     = (gfx3d_dither_matrix_t) m;
-            st.dither_full_range = 1;
             check(gpu, m ? "dither full range 2x2" : "dither full range", &st, NULL, 0);
         }
 

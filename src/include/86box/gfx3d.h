@@ -126,6 +126,16 @@ typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_INV_DST
 } gfx3d_dest_alpha_t;
 
+/* How a draw dithers each colour channel c to the b bits the destination keeps of it, by the threshold t, 0 to 15, of
+   its dither matrix at the pixel. */
+typedef enum gfx3d_dither_kind_t {
+    GFX3D_DITHER_NONE,      /* the low bits dropped, or rounded as round says */
+    GFX3D_DITHER_TRUNCATED, /* t sixteenths of a step added, then the low bits dropped */
+    /* c spread over the destination's whole range, 255 at its largest value, before t, as the 3dfx Voodoo dithers:
+       ((c << (b - 4)) - (c >> 4) + (c >> (12 - b)) + t) >> 4, c << (b - 4) being c >> (4 - b) under 4 bits */
+    GFX3D_DITHER_FULL_RANGE
+} gfx3d_dither_kind_t;
+
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
 typedef enum gfx3d_dither_matrix_t {
     GFX3D_DITHER_4X4, /* the 4x4 Bayer matrix, 0 to 15 */
@@ -621,13 +631,9 @@ typedef struct gfx3d_state_t {
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
 
-    int                   dither;
+    gfx3d_dither_kind_t   dither;
     gfx3d_dither_matrix_t dither_matrix;
-    /* with dither, each channel c of b bits is spread over the destination's whole range, 255 at its largest value,
-       before the threshold t, as the 3dfx Voodoo dithers: ((c << (b - 4)) - (c >> 4) + (c >> (12 - b)) + t) >> 4,
-       c << (b - 4) being c >> (4 - b) under 4 bits; else t's fraction of a step is added before the low bits drop */
-    int dither_full_range;
-    int round; /* without dither: round to the destination's precision, not truncate */
+    int                   round; /* without dither: round to the destination's precision, not truncate */
 } gfx3d_state_t;
 
 /* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
