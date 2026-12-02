@@ -2561,6 +2561,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 /* tc_mselect_1: compute blend factor into v0 */
                 switch (tc_mselect_1) {
                     case TC_MSELECT_ZERO:
+                    default:
                         addlong(ARM64_MOVI_V2D_ZERO(0));
                         break;
                     case TC_MSELECT_CLOCAL:
@@ -2663,6 +2664,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
                 switch (tca_mselect_1) {
                     case TCA_MSELECT_ZERO:
+                    default:
                         addlong(ARM64_MOV_ZERO(4));
                         break;
                     case TCA_MSELECT_CLOCAL:
@@ -2777,6 +2779,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 /* tc_mselect: compute blend factor for TMU0 combine */
                 switch (tc_mselect) {
                     case TC_MSELECT_ZERO:
+                    default:
                         addlong(ARM64_MOVI_V2D_ZERO(4));
                         break;
                     case TC_MSELECT_CLOCAL:
@@ -2864,6 +2867,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
             if (!tca_factor_256) {
                 switch (tca_mselect) {
                     case TCA_MSELECT_ZERO:
+                    default:
                         addlong(ARM64_MOV_ZERO(5));
                         break;
                     case TCA_MSELECT_CLOCAL:
