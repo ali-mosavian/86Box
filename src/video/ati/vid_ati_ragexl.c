@@ -72,10 +72,9 @@ const mach64_chip_t ragexl_chip = {
     .lt_gio_scl       = RAGEXL_LT_GIO_16,
     /* 2D engine */
     .gui_ct           = 1,
-    .vtb_packed       = 1,
+    .gui_vtb          = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_PRO,
-    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 1,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_PRO,
