@@ -3657,6 +3657,48 @@ test_truncating_products(void)
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x404040);
 }
 
+/* SELECTED is colour 0 where stage 0's output alpha has bit 7 set, or of select_bits any of those bits, else the
+   iterated colour. */
+static void
+test_select_bits(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.stage[0].alpha.a            = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].alpha.c            = operand_of(GFX3D_SOURCE_ZERO);
+    c.stage[0].alpha.c.complement = 1; /* as it is */
+    c.color.alpha                 = c.stage[0].alpha;
+    c.color.alpha.a.source        = GFX3D_SOURCE_SELECTED;
+    c.color0                      = 0xff000000;
+    in.iterated                   = 0x30000000;
+
+    for (uint32_t bits = 0; bits <= 0x81; bits += (bits ? 0x80 : 1)) /* 0, 1 and 81h */
+        for (uint32_t a = 0; a < 256; a++) {
+            c.select_bits = (uint8_t) bits;
+            in.texel[0]   = a << 24;
+            CHECK((gfx3d_combine_pixel(&c, 1, &in) >> 24) == ((a & (bits ? bits : 0x80)) ? 0xff : 0x30));
+        }
+
+    /* the compilers leave a combiner that selects by other bits to the interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_state_t      st;
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        st.combine      = 1;
+        st.combiner     = c;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.combiner.select_bits = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* The combines of a combiner take products of their own, and the rest the combiner's: a modulate that truncates beside a
    fog that rounds, as the ATI Rage Pro's. An operand quantized to its top 4 bits n, under the shifted product, weighs by
    n + 1 16ths, none of n 0. */
@@ -6436,6 +6478,7 @@ main(void)
     test_dither_subtract();
     test_truncating_products();
     test_unit_products();
+    test_select_bits();
     test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();

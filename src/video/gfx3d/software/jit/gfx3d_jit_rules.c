@@ -101,7 +101,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || (st->blend
             && (st->dither_subtract || (st->blend_arithmetic != GFX3D_BLEND_TERMS) || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
                 || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR)))
-        || (st->combine && ((st->combiner.product == GFX3D_PRODUCT_TRUNCATE) || !units_plain(st)))
+        || (st->combine && ((st->combiner.product == GFX3D_PRODUCT_TRUNCATE) || st->combiner.select_bits || !units_plain(st)))
         || ((st->dither != GFX3D_DITHER_NONE)
             && ((st->dither != GFX3D_DITHER_TRUNCATED) || (st->dither_matrix != GFX3D_DITHER_4X4)))) /* on the interpreter */
         return 0;
