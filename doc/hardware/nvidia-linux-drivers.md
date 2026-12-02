@@ -141,6 +141,20 @@ Versions:
   (glxinfo "Mesa DRI nv04 x86/MMX", xvinfo "NV Video Blitter").
 - **Report:** none needed.
 
+### 32-bit depth clear on a 16-bit zeta (Debian 7, Mesa 8.0.5)
+
+- **Linux:** at X depth 16 the visual says Z24S8, but the zeta is 16-bit (SF3D pitch `05000500h`). `nouveau_vieux`
+  clears a depth rectangle as Y32: SF2D format `0Bh`, pitch `05000500h`, GDI colour format 3, `FFFFFF00h`, from
+  byte x × 4. Quake III's HUD models (face, ammo, armor) each clear a 60×60 view at (285, 420); the clear lands
+  beside it, and the models fail the depth test against the world.
+- **Windows:** not traced; NVIDIA's Linux 71.86 clears the same view as Y16 (SF2D format 5, GDI colour `0000FFFFh`,
+  clipped rectangle `01A4011Dh`/`01E00159h`).
+- **Hardware:** the same: the methods say 4-byte pixels. A whole-screen clear also writes 1280 bytes past each
+  row, twice the zeta's size.
+- **Evidence:** NV4_TRACE methods of both drivers at the same demo frame; frame-exact screenshots.
+- **Emulator:** draws what the methods say.
+- **Report:** Mesa's `nouveau_vieux` (its NV04 depth fill takes the renderbuffer's format, not the zeta's).
+
 ## nvidiafb
 
 ### Shares `nv`'s setup
