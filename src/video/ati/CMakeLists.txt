@@ -34,6 +34,7 @@ add_library(ati OBJECT
     vid_ati_mach64_timing.c
     vid_ati_mach64_overlay.c
     vid_ati_mach64_3d.c
+    vid_ati_mach64_gfx3d.c
     vid_ati_mach64_ragepro.c
     vid_ati_mach64_i2c.c
     vid_ati_mach64_bm.c

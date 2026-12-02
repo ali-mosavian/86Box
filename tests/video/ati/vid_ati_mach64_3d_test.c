@@ -58,6 +58,13 @@ pclog(const char *fmt, ...)
     (void) fmt;
 }
 
+void
+fatal(const char *fmt, ...)
+{
+    (void) fmt;
+    abort();
+}
+
 const uint8_t *
 agpgart_bus_ptr(uint32_t addr, uint32_t len)
 {
@@ -163,6 +170,33 @@ void
 thread_reset_event(event_t *arg)
 {
     (void) arg;
+}
+
+/* The triangle pipeline draws on the thread that calls it here. */
+mutex_t *
+thread_create_mutex(void)
+{
+    return calloc(1, 1);
+}
+
+void
+thread_close_mutex(mutex_t *arg)
+{
+    free(arg);
+}
+
+int
+thread_wait_mutex(mutex_t *arg)
+{
+    (void) arg;
+    return 0;
+}
+
+int
+thread_release_mutex(mutex_t *arg)
+{
+    (void) arg;
+    return 0;
 }
 
 int

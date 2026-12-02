@@ -48,6 +48,7 @@
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
 #include <86box/vid_ati_eeprom.h>
+#include <86box/gfx3d.h>
 #include <86box/bswap.h>
 
 #ifdef CLAMP
@@ -206,6 +207,7 @@ typedef struct fifo_entry_t {
 
 
 typedef struct mach64_3d_t     mach64_3d_t;
+typedef struct mach64_gfx3d_t  mach64_gfx3d_t;
 /* What a chip of the mach64 family is and has: one mach64_chip_t for each,
    in vid_ati_mach64gx.c, vid_ati_mach64ct.c, vid_ati_mach64vt.c,
    vid_ati_rage.c, vid_ati_ragepro.c, vid_ati_ragexl.c and vid_ati_ragelt.c,
@@ -903,6 +905,12 @@ void     mach64_overlay_draw(svga_t *svga, int displine);
 /* The 3D engine (vid_ati_mach64_3d.c). */
 mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
 void             mach64_3d_close(mach64_3d_t *ctx);
+
+/* vid_ati_mach64_gfx3d.c: the triangle pipeline, NULL when it does not draw */
+mach64_gfx3d_t *mach64_gfx3d_init(mach64_t *mach64);
+void            mach64_gfx3d_close(mach64_gfx3d_t *g);
+/* Draws a triangle of vertices in pixels by their centers: the pixels covered, and in *rows the rows it spans. */
+uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows);
 int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
 int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
 
