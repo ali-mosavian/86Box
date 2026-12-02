@@ -109,12 +109,14 @@ nv_d3d_write_mask(gfx3d_format_t format, uint32_t control)
 
 /* Translates a channel's Direct3D state into the gfx3d state of draws to a surface of SURFACE_FORMAT color format
    `color_format`, with the textures bound that `units` has a bit for; class 55h with `multitexture`. Returns 0 for a
-   state that draws nothing gfx3d can. */
+   state that draws nothing gfx3d can. BLEND's texture map is Direct3D's legacy texture blend: DECAL (1) and COPY (7)
+   take the texel's colour and alpha, as the TNT's GL drivers' GL_REPLACE does. DECALMASK and MODULATEMASK keep the
+   vertex alpha and draw the texel's colour, and its product with the vertex colour, without the mask. */
 int
 nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsigned units, int multitexture,
                  nv_d3d_draw_t *draw)
 {
-    static const gfx3d_tex_func_t functions[] = { GFX3D_TEX_DECAL,          GFX3D_TEX_MODULATE, GFX3D_TEX_DECAL_ALPHA,
+    static const gfx3d_tex_func_t functions[] = { GFX3D_TEX_REPLACE,        GFX3D_TEX_MODULATE, GFX3D_TEX_DECAL_ALPHA,
                                                   GFX3D_TEX_MODULATE_ALPHA, GFX3D_TEX_DECAL,    GFX3D_TEX_MODULATE,
                                                   GFX3D_TEX_REPLACE,        GFX3D_TEX_ADD };
     gfx3d_state_t *st = &draw->state;
@@ -169,7 +171,15 @@ nv_d3d_translate(const nv4_triangle_state_t *state, uint32_t color_format, unsig
         const unsigned function = state->blend & 15;
         if (!function || function > 8)
             return 0;
-        st->texture_function = functions[function - 1];
+        if (function == 6 || function == 8) {
+            /* MODULATEMASK and ADD keep the vertex alpha with colours no gfx3d texture function pairs it with: the
+               class 55h combiner computes them, texture 0 times (or plus) the diffuse colour, and the diffuse alpha */
+            static const uint32_t alpha[2] = { 0x2404050c, 0x24040510 };
+            const uint32_t        color[2] = { function == 6 ? 0x24040c14u : 0x250c0514u, 0x24040510 };
+            st->register_combine = 1;
+            nv4_combiner_decode(alpha, color, 0, &st->register_combiner);
+        } else
+            st->texture_function = functions[function - 1];
         if (state->texture[0].format & 4) {
             /* COLOR_KEY_VALUE is a texel as the texture's format stores it, which nothing past its bytes matches */
             gfx3d_texel_key_t *key = &st->texture[0].key[0];

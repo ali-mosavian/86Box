@@ -1764,9 +1764,12 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
   write indices differ; otherwise PFIFO retries it.
 - Legacy classes do not use the [NV10 translation](#legacy-arithmetic-on-nv15).
   Class `55h` stage 0 reads PREVIOUS as the primary color, not texture 0, and
-  MAP 5 and 6 act as MAP 1. Class `54h` functions 5 and 6 ignore the mask and
-  act as 1 and 2, DECAL keeps the vertex alpha instead of At, ADD gives At × Av
-  instead of Av, and MODULATE uses Av for a texture without alpha. CONTROL
+  MAP 5 and 6 act as MAP 1. Class `54h` functions 5 and 6 ignore the mask:
+  5 draws Ct and 6 Ct × Cv, both with Av. MODULATE uses Av for a texture
+  without alpha. The other functions follow the table. DECAL once kept Av,
+  and 3DMark2000's smoke puffs (A4R4G4B4 texels fading in alpha) drew as
+  opaque squares on the TNT. MODULATEMASK and ADD go through the class `55h`
+  combiner, which can pair those colours with Av. CONTROL
   ORIGIN CORNER puts pixel centres at +0.5, CENTER at integers.
 - Warnings are not modelled. Values that hardware ignores with a warning are
   stored or refused, and state changes inside a primitive are accepted, except

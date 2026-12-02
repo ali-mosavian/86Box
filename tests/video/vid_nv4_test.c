@@ -892,6 +892,72 @@ test_3d_held_dma_textures(void)
     nv3_rig_destroy(r);
 }
 
+/* BLEND's texture map (bits 3-0) is Direct3D 5's TEXTUREMAPBLEND: 1 DECAL and 7 COPY take the texel's colour and
+   alpha, 2 MODULATE multiplies the colours and takes the texel's alpha, 3 DECALALPHA blends the vertex colour towards
+   the texel by its alpha and keeps the vertex alpha, 4 MODULATEALPHA multiplies both, 5 DECALMASK and 6 MODULATEMASK
+   pick by the texel's mask bit and keep the vertex alpha, 8 ADD adds the colours and keeps the vertex alpha. Each case
+   draws over grey with SRCALPHA/INVSRCALPHA blending, so the pixel shows the alpha too. 3DMark2000 draws its smoke
+   puffs with DECAL, A4R4G4B4 texels fading in alpha over an opaque vertex colour: with the vertex alpha, each puff
+   drew as an opaque square. The model ignores the mask: those cases use a texel with its mask bit set. */
+static void
+test_3d_texture_map(void)
+{
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+    enum { BLUE = 0xf00f, CLEAR_BLUE = 0x000f };                           /* A4R4G4B4 texels: opaque, alpha 0 */
+    enum { RED_CLEAR = 0x00ff0000, RED = 0xffff0000, WHITE = 0xffffffff }; /* vertex colours */
+    static const struct {
+        uint32_t map;
+        uint16_t texel;
+        uint32_t vertex;
+        uint16_t pixel; /* R5G6B5 over grey 8410h */
+    } cases[] = {
+        { 1, BLUE, RED_CLEAR, 0x001f }, { 1, CLEAR_BLUE, RED, 0x8410 }, /* DECAL: Ct, At */
+        { 2, BLUE, WHITE, 0x001f },     { 2, CLEAR_BLUE, RED, 0x8410 }, /* MODULATE: Ct x Cv, At */
+        { 3, BLUE, RED_CLEAR, 0x8410 }, { 3, CLEAR_BLUE, RED, 0xf800 }, /* DECALALPHA: Cv + (Ct - Cv) x At, Av */
+        { 4, BLUE, WHITE, 0x001f },     { 4, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEALPHA: Ct x Cv, At x Av */
+        { 5, BLUE, RED, 0x001f },       { 5, BLUE, RED_CLEAR, 0x8410 }, /* DECALMASK, mask set: Ct, Av */
+        { 6, BLUE, WHITE, 0x001f },     { 6, BLUE, RED_CLEAR, 0x8410 }, /* MODULATEMASK, mask set: Ct x Cv, Av */
+        { 7, BLUE, RED_CLEAR, 0x001f }, { 7, CLEAR_BLUE, RED, 0x8410 }, /* COPY: Ct, At */
+        { 8, BLUE, RED, 0xf81f },       { 8, BLUE, RED_CLEAR, 0x8410 }, /* ADD: Ct + Cv, Av */
+        { 8, CLEAR_BLUE, RED, 0xf81f },
+    };
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        nv3_rig_t *r      = nv4_3d_setup(0x54);
+        uint8_t   *system = nv3_rig_system(r);
+        uint8_t   *vram   = nv3_rig_vram(r);
+
+        for (unsigned i = 0; i < 64 * 128; i += 2) {
+            vram[i]     = 0x10; /* R5G6B5 grey */
+            vram[i + 1] = 0x84;
+        }
+        nv3_rig_config_write(r, 0x04, 0x0007, 2);
+        nv4_ramht(r, H_SYSTEM, 0x14880);
+        wr(r, NV4_PRAMIN + 0x14880, 0x0002303d); /* PCI, linear */
+        wr(r, NV4_PRAMIN + 0x14884, 0xffff);
+        wr(r, NV4_PRAMIN + 0x14888, 3);
+        system[0] = cases[c].texel & 0xff;
+        system[1] = cases[c].texel >> 8;
+        nv4_method(r, 1, 0x184, H_SYSTEM);
+        nv4_method(r, 1, 0x304, 0);
+        nv4_method(r, 1, 0x308, 0x000014a1);                /* DMA A, A4R4G4B4, one level, 1x1 */
+        nv4_method(r, 1, 0x310, 0x651001a0 | cases[c].map); /* alpha blend SRCALPHA/INVSRCALPHA */
+        nv4_method(r, 1, 0x314, 0x00100000);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * 32;
+            nv4_method(r, 1, base, f32(corners[v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, cases[c].vertex);
+        }
+        nv4_method(r, 1, 0x600, 0x210);
+        CHECK(vram16_at(r, 12 * 128 + 12 * 2) == cases[c].pixel, "map %u, texel %04x, vertex %08x: %04x, not %04x",
+              cases[c].map, cases[c].texel, cases[c].vertex, vram16_at(r, 12 * 128 + 12 * 2), cases[c].pixel);
+        nv3_rig_destroy(r);
+    }
+}
+
 /* nouveau's NV04 PGRAPH init never writes PGRAPH_FIFO (400720h): it takes method access as reset leaves it,
    enabled (NVIDIA's nv4ref.h). With access off at reset its kernel channel's first method waited in CACHE1 for good,
    126 methods filled the cache, and fbcon logged a GPU lockup. */
@@ -1192,6 +1258,7 @@ static const test_t threed_tests[] = {
     { "held across contexts", test_3d_held_across_contexts },
     { "held across M2MF", test_3d_held_across_m2mf },
     { "held DMA textures", test_3d_held_dma_textures },
+    { "texture map", test_3d_texture_map },
     { NULL,                  NULL                        }
 };
 

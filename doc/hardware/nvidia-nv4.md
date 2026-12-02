@@ -258,6 +258,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   (software on several threads, or a host GPU). Found reading the fetch path
   while tracing 72.14's NFS III menus, which switch AGP textures between
   draws; `NV4.3D` shows it with two triangles.
+- Class `54h`'s texture map (BLEND bits 3:0) follows Direct3D 5's
+  TEXTUREMAPBLEND ([Celsius chapter](nvidia-nv15-celsius.md)). DECAL (1)
+  takes the texel's alpha, as COPY (7) does. The TNT's GL driver in
+  Utah-GLX uses DECAL for GL_REPLACE. XP's in-box driver, 72.14 and 3.68
+  draw 3DMark2000's smoke puffs with DECAL: A4R4G4B4 texels fading in alpha,
+  an opaque white vertex colour and SRCALPHA/INVSRCALPHA blending. With the
+  vertex alpha, every puff drew as an opaque white square, in software and
+  on Vulkan. MODULATEMASK and ADD keep the vertex alpha through the class
+  `55h` combiner. The mask modes ignore the mask; no traced driver uses
+  them. Found by logging each new 54h/55h state with its fetched texels
+  during 3DMark's helicopter test.
 - PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
   (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
   value). nouveau's NV04 PGRAPH init never writes it: with access off, its
