@@ -47,6 +47,8 @@ typedef struct gfx3d_pipeline_t {
     uint8_t stencil_fail, stencil_depth_fail, stencil_pass;
 } gfx3d_pipeline_t;
 
+#define GFX3D_MAX_UNIFORMS 768 /* bytes of a draw's uniforms */
+
 /* Triangles into a colour image, the image recording what they wrote, and a depth image, with or without a stencil,
    or NULL, all one size. */
 typedef struct gfx3d_batch_t {
@@ -54,7 +56,7 @@ typedef struct gfx3d_batch_t {
     gfx3d_rect_t     clip;
     gfx3d_pipeline_t pipeline;
     const void      *uniforms; /* the Draw block of gfx3d_draw.glsl */
-    size_t           uniform_bytes;
+    size_t           uniform_bytes;               /* at most GFX3D_MAX_UNIFORMS */
     void            *texture[GFX3D_MAX_TEXTURES]; /* the texel image each stage samples, or NULL */
     const float     *vertices;
     unsigned int     vertex_count;

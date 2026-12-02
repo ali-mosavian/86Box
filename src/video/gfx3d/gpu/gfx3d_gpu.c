@@ -207,6 +207,7 @@ typedef struct draw_t {
     int32_t  clip_mode[4];
     uint32_t rc_stages[GFX3D_RC_STAGES][4];
     uint32_t rc_final[4];
+    uint32_t fog_entries[8][4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
@@ -216,7 +217,9 @@ typedef struct draw_t {
     int32_t  depth_max;
     float    y_dir;
     int32_t  color_op;
+    int32_t  fog_table;
 } draw_t;
+_Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
 /* How the GPU writes the destination's alpha: the alpha blend factors and operation, and the shader's alpha. */
 typedef struct alpha_write_t {
@@ -1412,6 +1415,17 @@ fill_register_combiner(const gfx3d_register_combiner_t *rc, draw_t *d)
     d->rc_precision   = (int32_t) rc->precision;
 }
 
+/* GFX3D_FOG_TABLE_W's 64 entries, then their deltas, four bytes a word. */
+static void
+fill_fog_table(const gfx3d_state_t *st, draw_t *d)
+{
+    for (int i = 0; i < 64; i++) {
+        d->fog_entries[i >> 4][(i >> 2) & 3] |= (uint32_t) st->fog_table[i] << ((i & 3) * 8);
+        d->fog_entries[4 + (i >> 4)][(i >> 2) & 3] |= (uint32_t) st->fog_table_delta[i] << ((i & 3) * 8);
+    }
+    d->fog_table = 1;
+}
+
 /* The state's dither, SH_DITHER_*. */
 static int32_t
 dither_mode(const gfx3d_state_t *st)
@@ -1465,6 +1479,8 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
         fill_register_combiner(&st->register_combiner, d);
     d->specular         = st->specular;
     d->fog              = st->fog;
+    if (st->fog_from_table == GFX3D_FOG_TABLE_W)
+        fill_fog_table(st, d);
     d->alpha_test       = st->alpha_test;
     d->alpha_func       = (int32_t) st->alpha_func;
     d->alpha_ref        = st->alpha_ref;
@@ -1748,7 +1764,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
-        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || st->fog_from_table || (st->blend && st->blend_wrap)
+        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH) || (st->blend && st->blend_wrap)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))

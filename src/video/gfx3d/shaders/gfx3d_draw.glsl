@@ -33,6 +33,7 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 clip_mode;                      /* the clip rectangles that clip, and those of them that exclude, a bit each */
     uvec4 rc_stages[SH_RC_STAGES];        /* a general stage's colour inputs, alpha inputs, colour and alpha outputs */
     uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum, constant 0 and 1 */
+    uvec4 fog_entries[8];                 /* GFX3D_FOG_TABLE_W's 64 entries, then their deltas, four bytes a word */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;
@@ -59,5 +60,6 @@ GFX3D_UNIFORMS uniform Draw {
     int   depth_max;
     float y_dir; /* -1 where clip space y runs up from the last row */
     int   color_op;
+    int   fog_table; /* the fog is fog_entries' at W */
 }
 u;

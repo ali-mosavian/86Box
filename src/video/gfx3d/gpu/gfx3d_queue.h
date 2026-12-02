@@ -21,8 +21,6 @@
 #include <stdint.h>
 #include "gfx3d_device.h"
 
-#define GFX3D_MAX_UNIFORMS 512 /* bytes of a draw's uniforms */
-
 typedef enum gfx3d_op_kind_t {
     GFX3D_OP_UPLOAD,
     GFX3D_OP_DOWNLOAD,

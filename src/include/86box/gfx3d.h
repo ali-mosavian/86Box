@@ -136,6 +136,16 @@ typedef enum gfx3d_dither_kind_t {
     GFX3D_DITHER_FULL_RANGE
 } gfx3d_dither_kind_t;
 
+/* Which table gives a pixel's fog in place of the interpolated fog. */
+typedef enum gfx3d_fog_table_t {
+    GFX3D_FOG_TABLE_NONE,
+    /* fog_table's entries at the pixel's depth times 255, between the two entries about it in 256ths rounding down */
+    GFX3D_FOG_TABLE_DEPTH,
+    /* as the 3dfx Voodoo's: the interpolated fog is W, which gfx3d_w_float16 takes to w, and the fog is entry
+       w >> 10 of fog_table plus (fog_table_delta[w >> 10] * ((w >> 2) & 0xff)) >> 10, held at 255 */
+    GFX3D_FOG_TABLE_W
+} gfx3d_fog_table_t;
+
 /* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
 typedef enum gfx3d_dither_matrix_t {
     GFX3D_DITHER_4X4, /* the 4x4 Bayer matrix, 0 to 15 */
@@ -608,10 +618,9 @@ typedef struct gfx3d_state_t {
     /* the fog unit applies; that of the texture functions gives the colour at a fog of 1, fog_color at 0 */
     int      fog;
     uint32_t fog_color; /* RGB888 */
-    /* the fog is fog_table's entries at the pixel's depth times 255, between the two entries about it in 256ths
-       rounding down, not the interpolated fog */
-    int     fog_from_table;
-    uint8_t fog_table[256];
+    gfx3d_fog_table_t fog_from_table;
+    uint8_t           fog_table[256];
+    uint8_t           fog_table_delta[64]; /* GFX3D_FOG_TABLE_W's */
 
     /* a pixel whose bit is clear is dropped before the depth test: row y & 31, bit 31 - (x & 31) */
     int      stipple;
