@@ -67,7 +67,8 @@ On every chip, a write to any draw engine register other than HOST_DATA
 ends a draw that is still waiting for host data. The manual says the draw
 "will panic and complete the draw operation with a garbage color"
 (RRG-G02700 4-80). Here the rest is drawn from zero host data, and
-BUS_HOST_ERR_INT (BUS_CNTL bit 23) sets.
+BUS_HOST_ERR_INT (BUS_CNTL bit 23) sets. A 1 written to that bit, or to the
+FIFO error bit 21, acknowledges it, and a 0 leaves it (RRG-G02700 4-8).
 
 ## Before the VT-B
 
