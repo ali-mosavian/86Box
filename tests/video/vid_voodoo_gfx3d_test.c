@@ -503,6 +503,18 @@ main(void)
     params.fogMode = FOG_ENABLE | FOG_CONSTANT;
     check(voodoo, g, "fog constant", &params);
 
+    /* the fog table at W, which runs from 1/16 to about 1/2 over the triangle, its deltas Glide's: the step to the
+       next entry, times four */
+    params.fogMode = FOG_ENABLE;
+    params.startW  = 1LL << 28;
+    params.dWdX    = 1LL << 21;
+    params.dWdY    = 1LL << 22;
+    for (int i = 0; i < 64; i++) {
+        params.fogTable[i].fog  = (uint8_t) (255 - i * 3);
+        params.fogTable[i].dfog = (uint8_t) (3 << 2);
+    }
+    check(voodoo, g, "fog table", &params);
+
     voodoo_gfx3d_close(g);
     check_held_drawing(voodoo);
     check_open_host_unasked(voodoo);
