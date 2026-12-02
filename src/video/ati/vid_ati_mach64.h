@@ -606,6 +606,11 @@ void     mach64_wake_fifo_thread(mach64_t *mach64);
 void     mach64_wait_fifo_idle(mach64_t *mach64);
 void     mach64_reset_engine(mach64_t *mach64);
 
+/* The PLL (vid_ati_mach64_pll.c). */
+void     mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val);
+void     mach64_pll_gen_test_written(mach64_t *mach64);
+void     mach64_vt_pll_reset(mach64_t *mach64);
+
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
    is not the Rage Pro's own. */
