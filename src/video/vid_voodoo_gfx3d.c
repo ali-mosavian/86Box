@@ -76,7 +76,7 @@ enum {
     IT_S1,
     IT_T1,
     IT_W1,
-    IT_W, /* the FBI's W: the fog table's */
+    IT_W, /* the FBI's W: the fog table's and the W buffer's */
     IT_COUNT
 };
 
@@ -590,10 +590,16 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
         st->clip_bottom = y_origin + 1 - top;
     }
 
-    st->depth_test  = (fbz & FBZ_DEPTH_ENABLE) != 0;
-    st->depth_write = (fbz & FBZ_DEPTH_WMASK) != 0;
-    st->depth_func  = (gfx3d_compare_t) ((fbz >> 5) & 7);
-    st->depth_bits  = 16;
+    /* as voodoo_half_triangle() forms, tests and writes the depth: from W in the W buffer, biased by zaColor, tested
+       against zaColor itself as the depth source says, written only with the test on */
+    st->depth_test          = (fbz & FBZ_DEPTH_ENABLE) != 0;
+    st->depth_write         = (fbz & (FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK)) == (FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK);
+    st->depth_func          = (gfx3d_compare_t) ((fbz >> 5) & 7);
+    st->depth_bits          = 16;
+    st->depth_source        = (fbz & FBZ_W_BUFFER) ? GFX3D_DEPTH_W_FLOAT16 : GFX3D_DEPTH_Z;
+    st->depth_bias          = (fbz & FBZ_DEPTH_BIAS) ? (int16_t) params->zaColor : 0;
+    st->depth_test_constant = (fbz & FBZ_DEPTH_SOURCE) != 0;
+    st->depth_constant      = params->zaColor & 0xffff;
 
     st->dither        = (fbz & FBZ_DITHER) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
     st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
@@ -629,7 +635,6 @@ typedef struct vertex_setup_t {
     planes_t      planes;
     unsigned int  stages;
     stage_setup_t stage[GFX3D_MAX_TEXTURES];
-    double        z_bias;
     int           flip;   /* rows count up from y_origin */
     double        y_flip; /* y_origin + 1 */
     int           fog;    /* its iterator, IT_COUNT for none */
@@ -658,7 +663,6 @@ vertex_setup_of(const voodoo_t *voodoo, const voodoo_params_t *params, vertex_se
         stage->s_scale = 1.0 / (double) width;
         stage->t_scale = 1.0 / (double) height;
     }
-    vs->z_bias = (params->fbzMode & FBZ_DEPTH_BIAS) ? (double) (int16_t) params->zaColor : 0.0;
     vs->flip   = (params->fbzMode & FBZ_Y_ORIGIN) != 0;
     vs->y_flip = (double) y_origin_of(voodoo) + 1.0;
     vs->fog    = fog_source(params, &vs->fog_scale);
@@ -690,7 +694,7 @@ vertex_of(const vertex_setup_t *vs, int32_t vx, int32_t vy, gfx3d_vertex_t *v)
     v->attr.g = (float) value_at(p, IT_G, x, y);
     v->attr.b = (float) value_at(p, IT_B, x, y);
     v->attr.a = (float) value_at(p, IT_A, x, y);
-    v->attr.z = (float) ((value_at(p, IT_Z, x, y) + vs->z_bias) / 65535.0);
+    v->attr.z = (float) (value_at(p, IT_Z, x, y) / 65535.0);
     v->attr.w = (float) value_at(p, IT_W, x, y);
     if (vs->fog != IT_COUNT)
         v->attr.fog = (float) (value_at(p, vs->fog, x, y) * vs->fog_scale);

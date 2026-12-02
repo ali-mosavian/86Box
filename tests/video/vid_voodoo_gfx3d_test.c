@@ -387,6 +387,30 @@ main(int argc, char **argv)
     params.zaColor = 0x0800;
     check(voodoo, g, "depth bias", &params);
 
+    /* the depth from W, which runs from 1/16 to about 1/2, as the W buffer stores it; then biased */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_WMASK | FBZ_W_BUFFER | (DEPTHOP_LESSTHAN << 5);
+    params.startW = 1LL << 28;
+    params.dWdX   = 1LL << 21;
+    params.dWdY   = 1LL << 22;
+    check(voodoo, g, "w buffer", &params);
+    params.fbzMode |= FBZ_DEPTH_BIAS;
+    params.zaColor = 0xf000; /* -4096 */
+    check(voodoo, g, "w buffer bias", &params);
+
+    /* the depth test on zaColor in place of the pixel's depth, writing none */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_ENABLE | FBZ_DEPTH_SOURCE | (DEPTHOP_LESSTHAN << 5);
+    params.zaColor = 0x5000;
+    check(voodoo, g, "depth source", &params);
+    params.zaColor = 0x6000;
+    check(voodoo, g, "depth source failing", &params);
+
+    /* the depth write mask without the depth test writes no depth */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_DEPTH_WMASK;
+    check(voodoo, g, "depth mask without depth", &params);
+
     params_triangle(&params);
     params.fbzMode |= 1 << 17;
     check(voodoo, g, "y origin", &params);
