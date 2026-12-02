@@ -62,7 +62,7 @@ static const mach64_chip_t rage_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VT,
     .ext_vpll         = MACH64_EXT_VPLL_NONE,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_VT,
     .ddc              = MACH64_DDC_DAC_CNTL,
@@ -125,7 +125,7 @@ static const mach64_chip_t rage2_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = MACH64_EXT_VPLL_NONE,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_GTB,
     .ddc              = MACH64_DDC_GP_IO_GTB,
@@ -188,7 +188,7 @@ static const mach64_chip_t rage2p_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = MACH64_EXT_VPLL_NONE,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_GTB,
     .ddc              = MACH64_DDC_GP_IO_GTB,
@@ -251,7 +251,7 @@ static const mach64_chip_t rage2c_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = MACH64_EXT_VPLL_NONE,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_GTB,
     .ddc              = MACH64_DDC_GP_IO_GTB,
@@ -314,7 +314,7 @@ static const mach64_chip_t rage2c_agp_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = MACH64_EXT_VPLL_NONE,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_GTB,
     .ddc              = MACH64_DDC_GP_IO_GTB,

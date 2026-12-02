@@ -62,7 +62,7 @@ static const mach64_chip_t ragexl_chip = {
     /* Clock */
     .pll              = MACH64_PLL_VTB,
     .ext_vpll         = MACH64_EXT_VPLL_DIVIDERS,
-    .pll_ref_hz       = 0.0,
+    .pll_ref_hz       = MACH64_PLL_REF_HZ,
     /* General purpose I/O and DDC */
     .gp_io            = MACH64_GP_IO_GTB,
     .ddc              = MACH64_DDC_LT_GIO,

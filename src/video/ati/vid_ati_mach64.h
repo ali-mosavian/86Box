@@ -160,6 +160,9 @@ enum {
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
 
+/* The other chips' PLL reference, a 14.318184 MHz crystal. */
+#define MACH64_PLL_REF_HZ 14318184.0
+
 /* The 3D Rage Pro's register offsets. */
 /* Block 1 (byte offsets in the 1K block below block 0). */
 #define RP1_MPP_CONFIG         0x0c0 /* MPP_CONFIG ... MPP_DATA again */
@@ -351,7 +354,7 @@ typedef struct mach64_chip_t {
     /* Clock */
     mach64_pll_t          pll;              /* the pixel clocks' source */
     mach64_ext_vpll_t     ext_vpll;         /* the extended VPLL registers */
-    double                pll_ref_hz;       /* the PLL's reference; 0 is 14.31818 MHz */
+    double                pll_ref_hz;       /* the PLL's reference crystal */
 
     /* General purpose I/O and DDC */
     mach64_gp_io_t        gp_io;            /* GP_IO's decode */
