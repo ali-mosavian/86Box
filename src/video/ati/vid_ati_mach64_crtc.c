@@ -287,10 +287,22 @@ mach64_vline(const svga_t *svga, int vc)
     return vc & 0x7ff;
 }
 
+/* CRTC_ENABLE clear holds the CRTC in reset. From the CT on the VGA shares
+   it, so then there is no picture, its line count stays at 0 and it raises
+   no blank or line status or interrupts (VT/RAGE RRG 4-27). The GX's VGA
+   has a CRTC of its own. */
+static int
+mach64_crtc_in_reset(const mach64_t *mach64)
+{
+    return !mach64->chip->ati_vga_ext && !(mach64->crtc_gen_cntl & CRTC_ENABLE);
+}
+
 /* The line of the frame the CRTC is on. */
 uint32_t
 mach64_crnt_vline(const mach64_t *mach64)
 {
+    if (mach64_crtc_in_reset(mach64))
+        return 0;
     return mach64_vline(&mach64->svga, mach64->svga.vc);
 }
 
@@ -299,6 +311,8 @@ mach64_crtc_int_cntl_read(const mach64_t *mach64)
 {
     uint32_t ret = mach64->crtc_int_cntl & ~0x61;
 
+    if (mach64_crtc_in_reset(mach64))
+        return ret;
     if (!mach64->svga.dispon)
         ret |= 0x01; /* CRTC_VBLANK */
     if (mach64_crnt_vline(mach64) & 1)
@@ -318,7 +332,7 @@ mach64_line_callback(svga_t *svga)
        wraps it after this call. */
     const int vc = (svga->vc == svga->vtotal) ? 0 : svga->vc;
 
-    if (mach64_vline(svga, vc) != (mach64->crtc_vline & 0x7ff))
+    if (mach64_crtc_in_reset(mach64) || (mach64_vline(svga, vc) != (mach64->crtc_vline & 0x7ff)))
         return;
     mach64->crtc_int_cntl |= 0x10;
     mach64_update_irqs(mach64);
@@ -341,13 +355,15 @@ mach64_vblank_start(svga_t *svga)
     mach64_t *mach64          = (mach64_t *) svga->priv;
     int       overlay_cmp_mix = (mach64->overlay_key_cntl >> 8) & 0xf;
 
-    mach64->crtc_int_cntl |= 4;
-    /* The Rage Pro's second vertical blank flag, CRTC_VBLANK_BIT2_INT (31),
-       which ATI's DirectDraw driver for it waits on after a flip instead of
-       CRTC_VBLANK_INT. */
-    if (mach64->chip->vblank_bit2_int)
-        mach64->crtc_int_cntl |= 0x80000000;
-    mach64_update_irqs(mach64);
+    if (!mach64_crtc_in_reset(mach64)) {
+        mach64->crtc_int_cntl |= 4;
+        /* The Rage Pro's second vertical blank flag, CRTC_VBLANK_BIT2_INT
+           (31), which ATI's DirectDraw driver for it waits on after a flip
+           instead of CRTC_VBLANK_INT. */
+        if (mach64->chip->vblank_bit2_int)
+            mach64->crtc_int_cntl |= 0x80000000;
+        mach64_update_irqs(mach64);
+    }
     mach64_update_overscan(mach64);
 
     /* The window is taken at the vertical sync unless OVERLAY_Y_X_LOCK holds
@@ -380,12 +396,12 @@ mach64_vblank_start(svga_t *svga)
 }
 
 /* The picture is off while CRTC_HSYNC_DIS or CRTC_VSYNC_DIS (CRTC_GEN_CNTL
-   2, 3) stops a sync, while DAC_PDWN (DAC_CNTL 15) powers the internal DAC
+   2, 3) stops a sync or the CRTC is held in reset, while DAC_PDWN (DAC_CNTL 15) powers the internal DAC
    down (VT RRG 4-34), or in the LT's power management states. */
 void
 mach64_update_dpms(mach64_t *mach64)
 {
-    const int sync_off = !!(mach64->crtc_gen_cntl & 0x0c);
+    const int sync_off = !!(mach64->crtc_gen_cntl & 0x0c) || mach64_crtc_in_reset(mach64);
     const int dac_off  = (mach64->chip->dac == MACH64_DAC_INTERNAL) && (mach64->dac_cntl & (1u << 15));
     const int pm_off   = mach64->chip->lt_pm && mach64_lt_pm_status(mach64);
 

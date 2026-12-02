@@ -729,6 +729,11 @@ enum {
     DP_BYTE_PIX_ORDER = (1 << 24)
 };
 
+/* CRTC_GEN_CNTL's CRTC_ENABLE: 0 resets the CRTC (RRG-G02700 4-27). */
+enum {
+    CRTC_ENABLE = (1u << 25)
+};
+
 /* BUS_CNTL's interrupt status bits, which a written 1 acknowledges (RRG-G02700
    4-8). */
 enum {
