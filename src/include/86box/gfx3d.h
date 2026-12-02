@@ -220,7 +220,8 @@ typedef enum gfx3d_source_t {
     GFX3D_SOURCE_COLOR,        /* the fog unit: the colour unit's output */
     GFX3D_SOURCE_FOG_COLOR,    /* the state's fog_color */
     GFX3D_SOURCE_LOD_FRACTION, /* a texture stage: the fraction of its level of detail, on every channel */
-    GFX3D_SOURCE_FOG           /* the pixel's fog, 0 to 255, on every channel */
+    GFX3D_SOURCE_FOG,          /* the pixel's fog, 0 to 255, on every channel */
+    GFX3D_SOURCE_DETAIL        /* a texture stage: its detail factor, on every channel */
 } gfx3d_source_t;
 
 /* An operand of a combine: a source, or its alpha on every channel, or 255 less either. In an alpha combine every
@@ -281,6 +282,15 @@ typedef struct gfx3d_combine_key_t {
     gfx3d_texel_key_t test;
 } gfx3d_combine_key_t;
 
+/* A texture stage's detail factor, GFX3D_SOURCE_DETAIL, as a 3dfx TMU fades in a detail texture: at the stage's level
+   of detail l, in 256ths of a level after its bias and bounds, ((lod - l) << scale) >> 8 held to max below lod, and 0
+   from lod on. */
+typedef struct gfx3d_detail_t {
+    int32_t      lod;   /* in 256ths of a level */
+    unsigned int scale; /* 0 to 7 */
+    uint8_t      max;
+} gfx3d_detail_t;
+
 /* How the colour of a pixel is made: each texture stage from its texel and the next stage's output, from the last
    up, then the colour unit, then with the state's fog the fog unit. */
 typedef struct gfx3d_combiner_t {
@@ -291,6 +301,7 @@ typedef struct gfx3d_combiner_t {
     uint32_t            color0; /* ARGB8888 */
     uint32_t            color1;
     gfx3d_combine_key_t key[GFX3D_COMBINE_KEYS];
+    gfx3d_detail_t      detail[GFX3D_MAX_TEXTURES]; /* a stage's */
 } gfx3d_combiner_t;
 
 /* Register combiners: general stages that compute products of registers into registers, then a final stage that

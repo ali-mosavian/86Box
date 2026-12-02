@@ -24,6 +24,7 @@ GFX3D_UNIFORMS uniform Draw {
     ivec4 stage_mode[SH_MAX_TEXTURES];    /* its mip filter, derive_lod, fixed_lod, weight_bits */
     vec4  stage_lod[SH_MAX_TEXTURES];     /* its lod, lod_bias and texel_offset */
     ivec4 stage_levels[SH_MAX_TEXTURES];  /* the parity of its levels that hold texels */
+    ivec4 stage_detail[SH_MAX_TEXTURES];  /* its detail factor's level of detail in 256ths of a level, scale and max */
     ivec4 units_rgb;                      /* the colour unit's, stage 0's, stage 1's and the fog unit's colour combine */
     ivec4 units_alpha;                    /* their alpha combines */
     ivec4 flips;                          /* stage 0's and stage 1's */

@@ -1703,6 +1703,19 @@ main(int argc, char **argv)
         st.texture[1].level_parity = GFX3D_PARITY_ODD;
         check(gpu, "stages trilinear split", &st, NULL, 1);
 
+        /* each stage blended towards its texel by its own detail factor, as a 3dfx TMU fades in a detail texture */
+        st.texture[0].level_parity = GFX3D_PARITY_ANY;
+        st.texture[1].level_parity = GFX3D_PARITY_ANY;
+        st.combiner.stage[1].rgb   = combine_of(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ZERO, GFX3D_SOURCE_DETAIL, GFX3D_SOURCE_ZERO);
+        st.combiner.stage[1].alpha = st.combiner.stage[1].rgb;
+        st.combiner.stage[0].rgb   = combine_of(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_DETAIL, GFX3D_SOURCE_NEXT_STAGE);
+        st.combiner.stage[0].alpha = st.combiner.stage[0].rgb;
+        st.combiner.stage[0].flip  = GFX3D_FLIP_NEVER;
+        st.combiner.detail[0]      = (gfx3d_detail_t) { 0x300, 4, 0xe0 };
+        st.combiner.detail[1]      = (gfx3d_detail_t) { 0x200, 6, 0xff };
+        check_on_device(gpu, "detail factor", &st, NULL, 1);
+        memset(st.combiner.detail, 0, sizeof(st.combiner.detail));
+
         /* the colour unit on constant colours, colour 0 where the texture alpha's top bit is set, and the depth as
            an alpha, its outputs inverted */
         reset_memory();

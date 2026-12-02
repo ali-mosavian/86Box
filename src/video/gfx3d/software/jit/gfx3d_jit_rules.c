@@ -62,13 +62,27 @@ keys_compiled(const gfx3d_texture_t *tex)
     return !gfx3d_texture_keyed(tex) || (!tex->key_nearest && !tex->opaque && (tex->key[1].func == GFX3D_CMP_NEVER));
 }
 
+/* A unit the state draws with reads the source. */
+static int
+combiner_reads(const gfx3d_state_t *st, gfx3d_source_t s)
+{
+    const gfx3d_unit_t *units[GFX3D_JIT_UNITS];
+    const unsigned int  n = gfx3d_jit_pixel_units(st, &st->combiner, units);
+
+    for (unsigned int i = 0; i < n; i++)
+        if (gfx3d_jit_unit_reads(units[i], s))
+            return 1;
+    return 0;
+}
+
 int
 gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
 {
     const int depth = st->depth_test || st->depth_write;
 
     if ((st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->stipple || st->fog_from_table
-        || st->register_combine || (st->combine && gfx3d_combiner_keyed(&st->combiner)) || (st->depth_source != GFX3D_DEPTH_Z)
+        || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
+        || (st->depth_source != GFX3D_DEPTH_Z)
         || st->depth_bias || st->depth_test_constant
         || ((st->dither != GFX3D_DITHER_NONE)
             && ((st->dither != GFX3D_DITHER_TRUNCATED) || (st->dither_matrix != GFX3D_DITHER_4X4)))) /* on the interpreter */
