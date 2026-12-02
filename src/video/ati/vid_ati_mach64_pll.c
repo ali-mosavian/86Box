@@ -50,10 +50,10 @@ mach64_pll_recalc(mach64_t *mach64)
         int                  idx = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
         double               m   = (double) mach64->pll_regs[PLL_REF_DIV];
         double               n   = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
-        double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : 14318184.0;
+        double               r   = mach64->chip->pll_ref_hz;
         double               p;
 
-        if (mach64->type >= MACH64_VT) {
+        if (mach64->chip->pll >= MACH64_PLL_VT) {
             switch (mach64->pll_regs[PLL_VCLK_CNTL] & 3) {
                 case 0:
                     mach64->pll_freq[c] = (double) cpu_pci_speed;
@@ -73,7 +73,7 @@ mach64_pll_recalc(mach64_t *mach64)
             }
         }
 
-        if (mach64->type >= MACH64_GTB)
+        if (mach64->chip->pll == MACH64_PLL_VTB)
             idx |= ((mach64->pll_regs[PLL_XCLK_CNTL] >> (4 + c)) & 1) << 2;
         p = (double) vtb_post_div[idx];
         /* The Rage XL's extended VPLL (XL/XC RRG 4-83..4-85): with
@@ -83,7 +83,7 @@ mach64_pll_recalc(mach64_t *mach64)
            the VGA modes, whose clocks are the VGA's here.) The reference
            source (bits 1:0) is XTALIN here: the other two, PLLMCLK/2 and
            PLLSCLK/2, are not used by the BIOS. */
-        if (MACH64_LT_REGS(mach64) && (mach64->pll_regs[0x19] & 0x04)) {
+        if ((mach64->chip->ext_vpll == MACH64_EXT_VPLL_DIVIDERS) && (mach64->pll_regs[0x19] & 0x04)) {
             m = (double) (mach64->pll_regs[0x1a] | ((mach64->pll_regs[0x1c] & 0x03) << 8));
             n = (double) (mach64->pll_regs[0x1b] | ((mach64->pll_regs[0x1c] & 0x70) << 4)) / 2.0;
         }
@@ -110,7 +110,7 @@ mach64_pll_test_mode(const mach64_t *mach64)
 void
 mach64_pll_gen_test_written(mach64_t *mach64)
 {
-    if ((mach64->type >= MACH64_VT) && !mach64_pll_test_mode(mach64))
+    if ((mach64->chip->pll >= MACH64_PLL_VT) && !mach64_pll_test_mode(mach64))
         mach64->pll_regs[PLL_TEST_CNTL] = 0;
 }
 
@@ -130,15 +130,15 @@ mach64_pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
             /* PLL_TEST_COUNT is a read-only counter that any write resets
                (VT RRG B-4). What it counts is picked by TST_SRC_SEL, whose
                codes the book does not give, so it stays at 0. */
-            if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_COUNT))
+            if ((mach64->chip->pll >= MACH64_PLL_VT) && (mach64->pll_addr == PLL_TEST_COUNT))
                 val = 0;
-            if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_CNTL) && !mach64_pll_test_mode(mach64))
+            if ((mach64->chip->pll >= MACH64_PLL_VT) && (mach64->pll_addr == PLL_TEST_CNTL) && !mach64_pll_test_mode(mach64))
                 val = 0;
             /* EXT_VPLL_UPDATE and EXT_V2PLL_UPDATE (bit 3) read 1 while the
                atomic divider update is pending (LT Pro RRG, RRG-G03300). The
                extended dividers are not modelled, so the update is done at
                once; ATI's Windows 2000 driver for the Rage Pro waits for it. */
-            if (mach64->ragepro && ((mach64->pll_addr == EXT_VPLL_MSB) || (mach64->pll_addr == EXT_V2PLL_MSB)))
+            if ((mach64->chip->ext_vpll != MACH64_EXT_VPLL_NONE) && ((mach64->pll_addr == EXT_VPLL_MSB) || (mach64->pll_addr == EXT_V2PLL_MSB)))
                 val &= ~0x08;
             mach64->pll_regs[mach64->pll_addr] = val;
             mach64_pll_recalc(mach64);
