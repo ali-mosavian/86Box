@@ -595,6 +595,27 @@ voodoo_tmu_fetch(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *stat
     voodoo_get_texture(voodoo, params, state, tmu, x);
 }
 
+/*The detail bias of tDetail, a signed 6-bit LOD, as an 8.8 LOD*/
+static inline int
+voodoo_detail_bias(const voodoo_params_t *params, int tmu)
+{
+    return ((params->detail_bias[tmu] ^ 0x20) - 0x20) * 256;
+}
+
+/*The detail factor at the TMU's clamped 8.8 LOD: below the detail bias the distance to it shifted by the detail
+  scale and held to the detail max, 0 from the bias on*/
+static inline int
+voodoo_detail_factor(const voodoo_params_t *params, const voodoo_state_t *state, int tmu)
+{
+    const int distance = voodoo_detail_bias(params, tmu) - ((state->lod << 8) | state->lod_frac[tmu]);
+    int       factor;
+
+    if (distance <= 0)
+        return 0;
+    factor = (distance << params->detail_scale[tmu]) >> 8;
+    return (factor > params->detail_max[tmu]) ? params->detail_max[tmu] : factor;
+}
+
 /*Perform texture fetch and blending for both TMUs*/
 static inline void
 voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int x)
@@ -645,10 +666,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
                 factor_r = factor_g = factor_b = state->tex_a[1];
                 break;
             case TC_MSELECT_DETAIL:
-                factor_r = (params->detail_bias[1] - state->lod) << params->detail_scale[1];
-                if (factor_r > params->detail_max[1])
-                    factor_r = params->detail_max[1];
-                factor_g = factor_b = factor_r;
+                factor_r = factor_g = factor_b = voodoo_detail_factor(params, state, 1);
                 break;
             case TC_MSELECT_LOD_FRAC:
                 factor_r = factor_g = factor_b = state->lod_frac[1];
@@ -694,9 +712,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
                 factor_a = state->tex_a[1];
                 break;
             case TCA_MSELECT_DETAIL:
-                factor_a = (params->detail_bias[1] - state->lod) << params->detail_scale[1];
-                if (factor_a > params->detail_max[1])
-                    factor_a = params->detail_max[1];
+                factor_a = voodoo_detail_factor(params, state, 1);
                 break;
             case TCA_MSELECT_LOD_FRAC:
                 factor_a = state->lod_frac[1];
@@ -751,10 +767,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
             factor_r = factor_g = factor_b = state->tex_a[0];
             break;
         case TC_MSELECT_DETAIL:
-            factor_r = (params->detail_bias[0] - state->lod) << params->detail_scale[0];
-            if (factor_r > params->detail_max[0])
-                factor_r = params->detail_max[0];
-            factor_g = factor_b = factor_r;
+            factor_r = factor_g = factor_b = voodoo_detail_factor(params, state, 0);
             break;
         case TC_MSELECT_LOD_FRAC:
             factor_r = factor_g = factor_b = state->lod_frac[0];
@@ -802,9 +815,7 @@ voodoo_tmu_fetch_and_blend(voodoo_t *voodoo, voodoo_params_t *params, voodoo_sta
             factor_a = state->tex_a[0];
             break;
         case TCA_MSELECT_DETAIL:
-            factor_a = (params->detail_bias[0] - state->lod) << params->detail_scale[0];
-            if (factor_a > params->detail_max[0])
-                factor_a = params->detail_max[0];
+            factor_a = voodoo_detail_factor(params, state, 0);
             break;
         case TCA_MSELECT_LOD_FRAC:
             factor_a = state->lod_frac[0];

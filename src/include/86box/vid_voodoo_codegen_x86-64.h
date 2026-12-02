@@ -106,14 +106,53 @@ codegen_table_disp(const void *table)
     return (int32_t) disp;
 }
 
+/*reg (EAX or EBX) = the TMU's detail factor, as voodoo_detail_factor() forms it; EDX is clobbered*/
+static inline int
+codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *params, int tmu, int reg)
+{
+    addbyte(0x8b); /*MOV EDX, state->lod*/
+    addbyte(0x97);
+    addlong(offsetof(voodoo_state_t, lod));
+    addbyte(0xc1); /*SHL EDX, 8*/
+    addbyte(0xe2);
+    addbyte(8);
+    addbyte(0x0b); /*OR EDX, state->lod_frac[tmu]*/
+    addbyte(0x97);
+    addlong(VOODOO_OFFSETOF_ARRAY(voodoo_state_t, lod_frac, tmu));
+    addbyte(0xb8 | reg); /*MOV reg, the detail bias*/
+    addlong(voodoo_detail_bias(params, tmu));
+    addbyte(0x29); /*SUB reg, EDX*/
+    addbyte(0xd0 | reg);
+    addbyte(0xba); /*MOV EDX, 0*/
+    addlong(0);
+    addbyte(0x0f); /*CMOVLE reg, EDX*/
+    addbyte(0x4e);
+    addbyte(0xc2 | (reg << 3));
+    addbyte(0xc1); /*SHL reg, params->detail_scale[tmu]*/
+    addbyte(0xe0 | reg);
+    addbyte(params->detail_scale[tmu]);
+    addbyte(0xc1); /*SHR reg, 8*/
+    addbyte(0xe8 | reg);
+    addbyte(8);
+    addbyte(0xba); /*MOV EDX, params->detail_max[tmu]*/
+    addlong(params->detail_max[tmu]);
+    addbyte(0x39); /*CMP reg, EDX*/
+    addbyte(0xd0 | reg);
+    addbyte(0x0f); /*CMOVNL reg, EDX*/
+    addbyte(0x4d);
+    addbyte(0xc2 | (reg << 3));
+    return block_pos;
+}
+
 static inline int
 codegen_texture_fetch(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, voodoo_state_t *state, int block_pos, int tmu)
 {
-    /*The TMU's combine reads the LOD for trilinear filtering and the detail factor, the LOD fraction for its factor*/
+    /*The TMU's combine reads the LOD for trilinear filtering and the detail factor, the LOD fraction for its factor
+      and the detail factor*/
     int tc_mselect_tmu  = (params->textureMode[tmu] >> 14) & 7;
     int tca_mselect_tmu = (params->textureMode[tmu] >> 23) & 7;
     int lod_read        = (params->textureMode[tmu] & TEXTUREMODE_TRILINEAR) || tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
-    int lod_frac_read   = tc_mselect_tmu == TC_MSELECT_LOD_FRAC || tca_mselect_tmu == TCA_MSELECT_LOD_FRAC;
+    int lod_frac_read   = tc_mselect_tmu == TC_MSELECT_LOD_FRAC || tca_mselect_tmu == TCA_MSELECT_LOD_FRAC || tc_mselect_tmu == TC_MSELECT_DETAIL || tca_mselect_tmu == TCA_MSELECT_DETAIL;
 
     if (params->textureMode[tmu] & 1) {
         int w_not_positive_jump_pos;
@@ -1350,21 +1389,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(0xff);
                     break;
                 case TC_MSELECT_DETAIL:
-                    addbyte(0xb8); /*MOV EAX, params->detail_bias[1]*/
-                    addlong(params->detail_bias[1]);
-                    addbyte(0x2b); /*SUB EAX, state->lod*/
-                    addbyte(0x87);
-                    addlong(offsetof(voodoo_state_t, lod));
-                    addbyte(0xba); /*MOV EDX, params->detail_max[1]*/
-                    addlong(params->detail_max[1]);
-                    addbyte(0xc1); /*SHL EAX, params->detail_scale[1]*/
-                    addbyte(0xe0);
-                    addbyte(params->detail_scale[1]);
-                    addbyte(0x39); /*CMP EAX, EDX*/
-                    addbyte(0xd0);
-                    addbyte(0x0f); /*CMOVNL EAX, EDX*/
-                    addbyte(0x4d);
-                    addbyte(0xc2);
+                    block_pos = codegen_detail_factor(code_block, block_pos, params, 1, 0);
                     addbyte(0x66); /*MOVD XMM0, EAX*/
                     addbyte(0x0f);
                     addbyte(0x6e);
@@ -1516,21 +1541,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(0xd8);
                     break;
                 case TCA_MSELECT_DETAIL:
-                    addbyte(0xb8); /*MOV EAX, params->detail_bias[1]*/
-                    addlong(params->detail_bias[1]);
-                    addbyte(0x2b); /*SUB EAX, state->lod*/
-                    addbyte(0x87);
-                    addlong(offsetof(voodoo_state_t, lod));
-                    addbyte(0xba); /*MOV EDX, params->detail_max[1]*/
-                    addlong(params->detail_max[1]);
-                    addbyte(0xc1); /*SHL EAX, params->detail_scale[1]*/
-                    addbyte(0xe0);
-                    addbyte(params->detail_scale[1]);
-                    addbyte(0x39); /*CMP EAX, EDX*/
-                    addbyte(0xd0);
-                    addbyte(0x0f); /*CMOVNL EAX, EDX*/
-                    addbyte(0x4d);
-                    addbyte(0xc2);
+                    block_pos = codegen_detail_factor(code_block, block_pos, params, 1, 0);
                     break;
                 case TCA_MSELECT_LOD_FRAC:
                     addbyte(0x8b); /*MOV EAX, state->lod_frac[1]*/
@@ -1682,21 +1693,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(0xff);
                     break;
                 case TC_MSELECT_DETAIL:
-                    addbyte(0xb8); /*MOV EAX, params->detail_bias[0]*/
-                    addlong(params->detail_bias[0]);
-                    addbyte(0x2b); /*SUB EAX, state->lod*/
-                    addbyte(0x87);
-                    addlong(offsetof(voodoo_state_t, lod));
-                    addbyte(0xba); /*MOV EDX, params->detail_max[0]*/
-                    addlong(params->detail_max[0]);
-                    addbyte(0xc1); /*SHL EAX, params->detail_scale[0]*/
-                    addbyte(0xe0);
-                    addbyte(params->detail_scale[0]);
-                    addbyte(0x39); /*CMP EAX, EDX*/
-                    addbyte(0xd0);
-                    addbyte(0x0f); /*CMOVNL EAX, EDX*/
-                    addbyte(0x4d);
-                    addbyte(0xc2);
+                    block_pos = codegen_detail_factor(code_block, block_pos, params, 0, 0);
                     addbyte(0x66); /*MOVD XMM4, EAX*/
                     addbyte(0x0f);
                     addbyte(0x6e);
@@ -1871,21 +1868,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                     addbyte(24);
                     break;
                 case TCA_MSELECT_DETAIL:
-                    addbyte(0xbb); /*MOV EBX, params->detail_bias[0]*/
-                    addlong(params->detail_bias[0]);
-                    addbyte(0x2b); /*SUB EBX, state->lod*/
-                    addbyte(0x9f);
-                    addlong(offsetof(voodoo_state_t, lod));
-                    addbyte(0xba); /*MOV EDX, params->detail_max[0]*/
-                    addlong(params->detail_max[0]);
-                    addbyte(0xc1); /*SHL EBX, params->detail_scale[0]*/
-                    addbyte(0xe3);
-                    addbyte(params->detail_scale[0]);
-                    addbyte(0x39); /*CMP EBX, EDX*/
-                    addbyte(0xd3);
-                    addbyte(0x0f); /*CMOVNL EBX, EDX*/
-                    addbyte(0x4d);
-                    addbyte(0xda);
+                    block_pos = codegen_detail_factor(code_block, block_pos, params, 0, 3);
                     break;
                 case TCA_MSELECT_LOD_FRAC:
                     addbyte(0x8b); /*MOV EBX, state->lod_frac[0]*/

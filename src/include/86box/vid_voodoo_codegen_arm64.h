@@ -1250,6 +1250,29 @@ static uint32_t          i_00_ff_w[2] = { 0, 0xff };
  *    happens after both TMUs have fetched their texels.
  * ======================================================================== */
 
+/* w<reg> = the TMU's detail factor, as voodoo_detail_factor() forms it; w10 and w11 are clobbered. */
+static inline int
+codegen_detail_factor(uint8_t *code_block, int block_pos, voodoo_params_t *params, int tmu, int reg)
+{
+    const uint32_t bias = (uint32_t) voodoo_detail_bias(params, tmu);
+
+    addlong(ARM64_LDR_W(10, 0, STATE_lod));
+    addlong(ARM64_LDR_W(11, 0, STATE_lod_frac_n(tmu)));
+    addlong(ARM64_ADD_REG_LSL(10, 11, 10, 8)); /* the 8.8 LOD */
+    addlong(ARM64_MOVZ_W(reg, bias & 0xFFFF));
+    if (bias >> 16)
+        addlong(ARM64_MOVK_W_16(reg, bias >> 16));
+    addlong(ARM64_SUBS_REG(reg, reg, 10));
+    addlong(ARM64_CSEL(reg, reg, 31, COND_GT)); /* 0 from the bias on */
+    if (params->detail_scale[tmu])
+        addlong(ARM64_LSL_IMM(reg, reg, params->detail_scale[tmu]));
+    addlong(ARM64_LSR_IMM(reg, reg, 8));
+    addlong(ARM64_MOVZ_W(11, params->detail_max[tmu]));
+    addlong(ARM64_CMP_REG(reg, 11));
+    addlong(ARM64_CSEL(reg, 11, reg, COND_GE));
+    return block_pos;
+}
+
 /* ========================================================================
  * codegen_texture_fetch() -- Phase 3: Texture fetch with LOD, bilinear
  *
@@ -2578,18 +2601,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                         addlong(ARM64_DUP_V4H_LANE(0, 3, 3));
                         break;
                     case TC_MSELECT_DETAIL:
-                        addlong(ARM64_MOVZ_W(4, params->detail_bias[1] & 0xFFFF));
-                        if (params->detail_bias[1] >> 16)
-                            addlong(ARM64_MOVK_W_16(4, params->detail_bias[1] >> 16));
-                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                        addlong(ARM64_SUB_REG(4, 4, 10));
-                        addlong(ARM64_MOVZ_W(11, params->detail_max[1] & 0xFFFF));
-                        if (params->detail_max[1] >> 16)
-                            addlong(ARM64_MOVK_W_16(11, params->detail_max[1] >> 16));
-                        if (params->detail_scale[1])
-                            addlong(ARM64_LSL_IMM(4, 4, params->detail_scale[1]));
-                        addlong(ARM64_CMP_REG(4, 11));
-                        addlong(ARM64_CSEL(4, 11, 4, COND_GE));
+                        block_pos = codegen_detail_factor(code_block, block_pos, params, 1, 4);
                         addlong(ARM64_DUP_V4H_GPR(0, 4));
                         break;
                     case TC_MSELECT_LOD_FRAC:
@@ -2674,18 +2686,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                         addlong(ARM64_MOV_REG(4, 5));
                         break;
                     case TCA_MSELECT_DETAIL:
-                        addlong(ARM64_MOVZ_W(4, params->detail_bias[1] & 0xFFFF));
-                        if (params->detail_bias[1] >> 16)
-                            addlong(ARM64_MOVK_W_16(4, params->detail_bias[1] >> 16));
-                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                        addlong(ARM64_SUB_REG(4, 4, 10));
-                        addlong(ARM64_MOVZ_W(11, params->detail_max[1] & 0xFFFF));
-                        if (params->detail_max[1] >> 16)
-                            addlong(ARM64_MOVK_W_16(11, params->detail_max[1] >> 16));
-                        if (params->detail_scale[1])
-                            addlong(ARM64_LSL_IMM(4, 4, params->detail_scale[1]));
-                        addlong(ARM64_CMP_REG(4, 11));
-                        addlong(ARM64_CSEL(4, 11, 4, COND_GE));
+                        block_pos = codegen_detail_factor(code_block, block_pos, params, 1, 4);
                         break;
                     case TCA_MSELECT_LOD_FRAC:
                         addlong(ARM64_LDR_W(4, 0, STATE_lod_frac_n(1)));
@@ -2792,18 +2793,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                         addlong(ARM64_DUP_V4H_LANE(4, 0, 3));
                         break;
                     case TC_MSELECT_DETAIL:
-                        addlong(ARM64_MOVZ_W(4, params->detail_bias[0] & 0xFFFF));
-                        if (params->detail_bias[0] >> 16)
-                            addlong(ARM64_MOVK_W_16(4, params->detail_bias[0] >> 16));
-                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                        addlong(ARM64_SUB_REG(4, 4, 10));
-                        addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
-                        if (params->detail_max[0] >> 16)
-                            addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
-                        if (params->detail_scale[0])
-                            addlong(ARM64_LSL_IMM(4, 4, params->detail_scale[0]));
-                        addlong(ARM64_CMP_REG(4, 11));
-                        addlong(ARM64_CSEL(4, 11, 4, COND_GE));
+                        block_pos = codegen_detail_factor(code_block, block_pos, params, 0, 4);
                         addlong(ARM64_DUP_V4H_GPR(4, 4));
                         break;
                     case TC_MSELECT_LOD_FRAC:
@@ -2880,18 +2870,7 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                         addlong(ARM64_MOV_REG(5, 13));
                         break;
                     case TCA_MSELECT_DETAIL:
-                        addlong(ARM64_MOVZ_W(5, params->detail_bias[0] & 0xFFFF));
-                        if (params->detail_bias[0] >> 16)
-                            addlong(ARM64_MOVK_W_16(5, params->detail_bias[0] >> 16));
-                        addlong(ARM64_LDR_W(10, 0, STATE_lod));
-                        addlong(ARM64_SUB_REG(5, 5, 10));
-                        addlong(ARM64_MOVZ_W(11, params->detail_max[0] & 0xFFFF));
-                        if (params->detail_max[0] >> 16)
-                            addlong(ARM64_MOVK_W_16(11, params->detail_max[0] >> 16));
-                        if (params->detail_scale[0])
-                            addlong(ARM64_LSL_IMM(5, 5, params->detail_scale[0]));
-                        addlong(ARM64_CMP_REG(5, 11));
-                        addlong(ARM64_CSEL(5, 11, 5, COND_GE));
+                        block_pos = codegen_detail_factor(code_block, block_pos, params, 0, 5);
                         break;
                     case TCA_MSELECT_LOD_FRAC:
                         addlong(ARM64_LDR_W(5, 0, STATE_lod_frac_n(0)));
