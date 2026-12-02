@@ -172,20 +172,15 @@ mach64_mem_cntl_reset(const mach64_t *mach64)
     }
 }
 
-/* The 3D Rage family's own: GENENA and GENVS and their ports, the VGA's
-   first clock, the DDC on GP_IO, and the 3D, timing, IDCT and bus master
-   engines. */
+/* The 3D Rage family's own: the VGA's first clock, the DDC on GP_IO, and
+   the 3D, timing, IDCT and bus master engines. */
 static void
 mach64_device_rage(mach64_t *mach64)
 {
     svga_t *svga = &mach64->svga;
 
-    mach64->genena = 0x08;
-    mach64->genvs  = 0x01;
     /* VGA starts at 25.175 MHz until the BIOS programs the PLL. */
     ics2595_setclock(svga->clock_gen, 25175000.0);
-    io_sethandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
-    io_sethandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
     mach64_gtb_gp_io_drive(mach64);
     mach64->render_threads = device_get_config_int("render_threads");
     mach64->gt3d           = mach64_3d_init(mach64);
@@ -313,6 +308,8 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
     }
     if (chip->pll >= MACH64_PLL_VT)
         mach64_vt_pll_reset(mach64);
+    if (chip->genena)
+        mach64_vga_sleep_init(mach64);
     if (chip->engine3d != MACH64_3D_NONE)
         mach64_device_rage(mach64);
 
@@ -352,9 +349,9 @@ mach64_close(void *priv)
     thread_destroy_event(mach64->wake_fifo_thread);
     thread_close_mutex(mach64->fifo_mutex);
 
+    if (mach64->chip->genena)
+        mach64_vga_sleep_close(mach64);
     if (mach64->gt3d) {
-        io_removehandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
-        io_removehandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
         mach64_3d_close(mach64->gt3d);
         mach64_timing_close(mach64->timing);
         mach64_idct_close(mach64->idct);

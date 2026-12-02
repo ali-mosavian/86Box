@@ -170,7 +170,7 @@ mach64_pci_read(UNUSED(int func), int addr, UNUSED(int len), void *priv)
         case PCI_REG_INT_PIN:
             return PCI_INTA;
         case MACH64_PCI_IOCONFIG:
-            if (mach64->chip->pci_40h_kept)
+            if (mach64->chip->genena)
                 return mach64->pci_regs[MACH64_PCI_IOCONFIG];
             return mach64->use_block_decoded_io | mach64->io_base;
         case PCI_REG_CAPS_PTR:
@@ -286,8 +286,8 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
             }
             break;
         case MACH64_PCI_IOCONFIG:
-            /* The GT-B has bit 3 too, the lock of GENENA. */
-            if (mach64->chip->pci_40h_kept)
+            /* Bit 3 turns GENENA's decoding off (VT RRG 7-4). */
+            if (mach64->chip->genena)
                 mach64->pci_regs[MACH64_PCI_IOCONFIG] = val & 0x0f;
             mach64->io_base = val & 0x03;
             if (mach64->chip->block_io)

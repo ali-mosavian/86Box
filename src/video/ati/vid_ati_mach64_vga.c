@@ -400,16 +400,16 @@ mach64_vga_write(uint32_t addr, uint8_t val, void *priv)
  * of GENENA off; here its writes are ignored. A read of GENENA has GENVS
  * bit 0 in bit 3.
  */
-uint8_t
-mach64_gtb_genvs_in(UNUSED(uint16_t port), void *priv)
+static uint8_t
+mach64_genvs_in(UNUSED(uint16_t port), void *priv)
 {
     const mach64_t *mach64 = (mach64_t *) priv;
 
     return mach64->genvs;
 }
 
-void
-mach64_gtb_genvs_out(UNUSED(uint16_t port), uint8_t val, void *priv)
+static void
+mach64_genvs_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
 
@@ -417,19 +417,36 @@ mach64_gtb_genvs_out(UNUSED(uint16_t port), uint8_t val, void *priv)
         mach64->genvs = val & 0x01;
 }
 
-uint8_t
-mach64_gtb_genena_in(UNUSED(uint16_t port), void *priv)
+static uint8_t
+mach64_genena_in(UNUSED(uint16_t port), void *priv)
 {
     const mach64_t *mach64 = (mach64_t *) priv;
 
     return (mach64->genena & ~0x08) | (mach64->genvs ? 0x08 : 0x00);
 }
 
-void
-mach64_gtb_genena_out(UNUSED(uint16_t port), uint8_t val, void *priv)
+static void
+mach64_genena_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
 
     if (!(mach64->pci_regs[MACH64_PCI_IOCONFIG] & 0x08))
         mach64->genena = val;
+}
+
+/* GENENA and GENVS at power-up, the VGA enabled, and their ports. */
+void
+mach64_vga_sleep_init(mach64_t *mach64)
+{
+    mach64->genena = 0x08;
+    mach64->genvs  = 0x01;
+    io_sethandler(0x0102, 0x0001, mach64_genvs_in, NULL, NULL, mach64_genvs_out, NULL, NULL, mach64);
+    io_sethandler(0x46e8, 0x0001, mach64_genena_in, NULL, NULL, mach64_genena_out, NULL, NULL, mach64);
+}
+
+void
+mach64_vga_sleep_close(mach64_t *mach64)
+{
+    io_removehandler(0x0102, 0x0001, mach64_genvs_in, NULL, NULL, mach64_genvs_out, NULL, NULL, mach64);
+    io_removehandler(0x46e8, 0x0001, mach64_genena_in, NULL, NULL, mach64_genena_out, NULL, NULL, mach64);
 }
