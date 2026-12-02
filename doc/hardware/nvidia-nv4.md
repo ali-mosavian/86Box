@@ -166,13 +166,45 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   writes `ATTBASE` (`5000h`) once at boot, and it toggles `B0h` bit 7 around
   each mapping. The resource manager writes `BEEFCAFEh` at the start of each
   new AGP allocation and reads it back. Each Direct3D texture is a linear AGP
-  DMA object over the aperture (`0003303Dh`, base `E0000000h`), and the
-  driver copies it once with M2MF into a 132 KB `TO_MEMORY` bounce buffer
-  (class `03h`). For its fences it draws a 1×1 rectangle (class `5Eh`,
-  colour format 1) whose colour is a running count into a Y32 surface at VRAM
-  `97000h`, and reads it back through BAR1. One subchannel switches between
-  the rectangle and class `54h` around every draw. Found with `NV4_TRACE`
-  and `BOX_VIDEO_TRACE` during NFS III's menus.
+  DMA object over the aperture (`0003303Dh`, base `E0000000h`). For its
+  fences it draws a 1×1 rectangle (class `5Eh`, colour format 1) whose
+  colour is a running count into a Y32 surface at VRAM `97000h`, and reads
+  it back through BAR1. One subchannel switches between the rectangle and
+  class `54h` around every draw. Found with `NV4_TRACE` and
+  `BOX_VIDEO_TRACE` during NFS III's menus.
+- **72.14 textures on the TNT** (`nv4_disp.dll` 6.14.10.7214; addresses
+  from its image base `10000h`): a texture keeps a linear copy, which Lock
+  returns, and a swizzled copy in AGP, which class `54h` samples. The
+  constructor (`A6F30h`) marks the swizzled copy current (+`F4h`); Unlock
+  (`B4920h`) marks the linear copy newer (+`F0h`). A Lock while the
+  swizzled copy is newer copies it into a 132 KB `TO_MEMORY` bounce with
+  M2MF (`B83C0h`) and deswizzles it on the CPU (`126700h`). The CPU swizzle
+  into AGP (`A3560h`, 32×32 blocks written through the aperture) runs only
+  in the draw validation (`1C8F00h` → `1C8D80h`), for the context's current
+  texture (+`26ECh`). The render state handler (`156F00h`) clears that
+  texture on every new `TEXTUREHANDLE` (Direct3D 5), and the validation
+  prepares before the state emission (`1F5130h`) looks the handle up again.
+  A texture bound through a new handle is therefore drawn unswizzled; only
+  one that stays bound across two draws gets swizzled. NFS III's DX5
+  renderer binds each menu tile through its own handle: over its menus
+  87,067 of 93,479 validations found no current texture, 22 textures were
+  swizzled (the font among them), and the tiles' AGP pages were never
+  written, so their draws sampled zeros or an earlier texture's pages.
+  This is the driver's own logic, the same on a real TNT: NFS III's menu
+  backgrounds stay black or garbled under 72.14 (matrix T3). Found with
+  watchpoints on those addresses, aperture write logging and the M2MF
+  copies' sources.
+- **71.84 on Win98, 3DMark2000** (`nvdd32.dll` 7.1.8.4, loaded at
+  `B00B1000h`): the default run ends in an unhandled access violation at
+  `B0196990h` (`mov ecx,[eax+24h]`, eax = the colour surface's +`18h` = 0)
+  as the fullscreen colour and depth surfaces are validated. `B00E7BA0h`
+  cleared that link: releasing a cached primary surface object clears the
+  shared object's +`18h` without checking that it still points back to the
+  releaser, after `B0103507h`–`B0103617h` reused the object for the
+  fullscreen chain. DirectDraw bookkeeping in the driver, with no chip
+  access on the path; NV15 under 71.84 fails the same way, and without the
+  Pentium III plug-in too. Found by logging the exception record at
+  KERNEL32's `UnhandledExceptionFilter`.
 
 ## Model choices
 
