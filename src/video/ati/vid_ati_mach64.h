@@ -264,8 +264,9 @@ typedef enum mach64_ddc_t {
 } mach64_ddc_t;
 
 typedef enum mach64_dp_pix_width_t {
-    MACH64_DP_PIX_WIDTH_3BIT,
-    MACH64_DP_PIX_WIDTH_PRO
+    MACH64_DP_PIX_WIDTH_3BIT, /* 3 bits */
+    MACH64_DP_PIX_WIDTH_GT,   /* 4 bits: adds Y8, YUV422 and aYUV444 */
+    MACH64_DP_PIX_WIDTH_PRO   /* 4 bits: also 9, 12 and aRGB4444 */
 } mach64_dp_pix_width_t;
 
 typedef enum mach64_engine3d_t {

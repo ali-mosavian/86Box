@@ -766,21 +766,33 @@ mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint
     return n;
 }
 
-/* XL RRG 5-49: the standard engine treats Y8/RGB8 intensity/RGB332 as
-   raw bytes and YUV422 as raw dwords. Do not truncate the extended pixel
-   format nibble and accidentally select mono/4-bit or 16-bit access. */
+/* The engine draws the 4-bit formats as raw bytes, words and dwords: from
+   the 3D Rage on Y8 (8) as bytes, YUV422 (11) and aYUV444 (14) as dwords
+   (RRG-G02700 4-92); the Pro also RGB332 (7) and 9 as bytes, 12 as dwords
+   and aRGB4444 (15) as words (XL RRG 5-49). The extended nibble must not
+   be truncated into mono, 4-bit or 16-bit access. */
 static int
 mach64_draw_width(const mach64_t *mach64, unsigned format)
 {
-    if (mach64->chip->dp_pix_width == MACH64_DP_PIX_WIDTH_PRO) {
+    const mach64_dp_pix_width_t decode = mach64->chip->dp_pix_width;
+
+    if (decode != MACH64_DP_PIX_WIDTH_3BIT) {
         switch (format & 15) {
-            case 7:
             case 8:
-            case 9:
                 return 2;
             case 11:
-            case 12:
             case 14:
+                return 6;
+            default:
+                break;
+        }
+    }
+    if (decode == MACH64_DP_PIX_WIDTH_PRO) {
+        switch (format & 15) {
+            case 7:
+            case 9:
+                return 2;
+            case 12:
                 return 6;
             case 15:
                 return 4;

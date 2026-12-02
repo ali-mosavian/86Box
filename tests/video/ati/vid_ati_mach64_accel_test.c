@@ -978,32 +978,53 @@ engine_reset_tests(void)
     card_close(mach64);
 }
 
+/* A fill of four pixels in one extended DP_*_PIX_WIDTH format: Y8/RGB332
+   and 9 are bytes, aRGB4444 words, the YUV formats and 12 dwords. */
+static void
+extended_raw_format_fill(unsigned c, const mach64_chip_t *chip, unsigned fmt)
+{
+    mach64_t *m     = card_create();
+    unsigned  bytes = fmt < 10 ? 1 : fmt == 15 ? 2 : 4;
+
+    m->chip = chip;
+    memset(m->svga.vram, 0x7e, 64);
+    write_reg(m, 0x2d0, fmt | (fmt << 8) | (fmt << 16));
+    write_reg(m, 0x100, 1u << 22); /* pitch 8 pixels */
+    write_reg(m, 0x2a8, 7u << 16);
+    write_reg(m, 0x2b4, 0);
+    write_reg(m, 0x2c8, ~0u);
+    write_reg(m, 0x2c4, 0x33333333);
+    write_reg(m, 0x2d8, 0x100); /* constant foreground */
+    write_reg(m, 0x2d4, 0x70007);
+    write_reg(m, 0x130, DST_X_DIR | DST_Y_DIR);
+    write_reg(m, 0x10c, 0);
+    write_reg(m, 0x118, 0x00040001);
+    fifo_run(m);
+    for (unsigned i = 0; i < 4 * bytes; i++)
+        CHECK(m->svga.vram[i] == 0x33, "chip %u format %u byte %u incorrectly addressed", c, fmt, i);
+    CHECK(m->svga.vram[4 * bytes] == 0x7e, "chip %u format %u overwrote the guard", c, fmt);
+    card_close(m);
+}
+
+/* Each extended format the chip has: the 3D Rage and Rage II have 7, 8,
+   11 and 14 (RRG-G02700 4-92), the Pro all seven (XL RRG 5-49). */
 static void
 extended_raw_format_tests(void)
 {
-    static const unsigned formats[] = { 7, 8, 9, 11, 12, 14, 15 };
-    for (unsigned n = 0; n < sizeof(formats)/sizeof(formats[0]); n++) {
-        mach64_t *m = card_create();
-        unsigned fmt = formats[n];
-        unsigned bytes = fmt < 10 ? 1 : fmt == 15 ? 2 : 4;
-        m->chip = &ragepro_gb_chip;
-        memset(m->svga.vram, 0x7e, 64);
-        write_reg(m, 0x2d0, fmt | (fmt << 8) | (fmt << 16));
-        write_reg(m, 0x100, 1u << 22); /* pitch 8 pixels */
-        write_reg(m, 0x2a8, 7u << 16);
-        write_reg(m, 0x2b4, 0);
-        write_reg(m, 0x2c8, ~0u);
-        write_reg(m, 0x2c4, 0x33333333);
-        write_reg(m, 0x2d8, 0x100); /* constant foreground */
-        write_reg(m, 0x2d4, 0x70007);
-        write_reg(m, 0x130, DST_X_DIR | DST_Y_DIR);
-        write_reg(m, 0x10c, 0);
-        write_reg(m, 0x118, 0x00040001);
-        fifo_run(m);
-        for (unsigned i = 0; i < 4 * bytes; i++)
-            CHECK(m->svga.vram[i] == 0x33, "format %u byte %u incorrectly addressed", fmt, i);
-        CHECK(m->svga.vram[4 * bytes] == 0x7e, "format %u overwrote the guard", fmt);
-        card_close(m);
+    static const unsigned gt_formats[]  = { 7, 8, 11, 14, 0 };
+    static const unsigned pro_formats[] = { 7, 8, 9, 11, 12, 14, 15, 0 };
+    static const struct {
+        const mach64_chip_t *chip;
+        const unsigned      *formats;
+    } chips[] = {
+        { &rage_chip, gt_formats },
+        { &rage2c_chip, gt_formats },
+        { &ragepro_gb_chip, pro_formats },
+    };
+
+    for (unsigned c = 0; c < sizeof(chips) / sizeof(chips[0]); c++) {
+        for (unsigned n = 0; chips[c].formats[n]; n++)
+            extended_raw_format_fill(c, chips[c].chip, chips[c].formats[n]);
     }
 }
 
