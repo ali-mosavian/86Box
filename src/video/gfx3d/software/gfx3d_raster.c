@@ -486,6 +486,10 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
 
     if (cbpp == 0)
         return src_a;
+    if (st->color_constant) {
+        write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
+        return src_a;
+    }
     if (st->blend || dest) {
         dst = gfx3d_unpack_color(st->color_format, read_pixel(flat, cmem, caddr, cbpp), NULL);
         if (st->dest_zero_extend)

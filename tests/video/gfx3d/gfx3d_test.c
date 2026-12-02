@@ -3961,6 +3961,62 @@ test_dest_key(void)
     CHECK((color == 0xfa10) && (z == 0x3fff));
 }
 
+/* A drawn pixel stores the state's constant, through the write mask, in place of its colour: no blend, dither or
+   destination alpha applies, and the tests, the keys and the depth write do as without it. */
+static void
+test_constant_color(void)
+{
+    gfx3d_state_t st;
+    uint32_t      color;
+    uint32_t      z;
+
+    state_rgb565(&st);
+    st.gouraud        = 0;
+    st.dither         = GFX3D_DITHER_TRUNCATED;
+    st.depth_bits     = 16;
+    st.depth_write    = 1;
+    st.blend          = 1;
+    st.blend_src      = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst      = GFX3D_BLEND_INV_SRC_ALPHA;
+    st.dest_alpha     = GFX3D_DEST_ALPHA_ONE;
+    st.color_constant = 1;
+    st.constant_color = 0x1234;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0x1234) && (z == 0x3fff));
+    st.color_write_mask = 0x00f0;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xff3f) && (z == 0x3fff));
+    st.color_write_mask = 0xffff;
+
+    /* the alpha test sees the pixel's own alpha, 80h, and the destination key its stored colour */
+    st.alpha_test = 1;
+    st.alpha_func = GFX3D_CMP_GREATER;
+    st.alpha_ref  = 0x80;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x5678));
+    st.alpha_ref = 0x7f;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0x1234) && (z == 0x3fff));
+    st.dest_key.mode = GFX3D_KEY_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0xffff;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x5678));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the span compilers leave it to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.color_constant = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* The Mach64's blend rounds the sum of its two products once: (1 * 100 + 1 * 100 + 127) / 255 is 1, where a sum of the
    two terms, each rounded, is 0. The factors are those of the state; the difference lasts through clamping. */
 static void
@@ -6475,6 +6531,7 @@ main(void)
     test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();
+    test_constant_color();
     test_dither_subtract();
     test_truncating_products();
     test_unit_products();

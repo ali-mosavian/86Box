@@ -1758,6 +1758,14 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dest_key.key  = 0x0000;
     refused_draw_lands_in_memory(backend, "refused destination key", &st, &refused, 0);
 
+    /* a constant in place of the pixel's colour */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.color_constant = 1;
+    refused.constant_color = 0x1234;
+    refused_draw_lands_in_memory(backend, "refused constant colour", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);

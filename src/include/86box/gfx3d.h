@@ -704,6 +704,11 @@ typedef struct gfx3d_state_t {
     gfx3d_buffer_t color_buffer;
     gfx3d_format_t color_format;
     uint32_t       color_write_mask;        /* in the destination format */
+    /* a drawn pixel stores constant_color, in the destination format and through color_write_mask, in place of its
+       colour: the colour's blend, destination alpha and dither do not apply, and the tests, the keys and the depth and
+       stencil writes do as without it */
+    int               color_constant;
+    uint32_t          constant_color;
     int               clip_left, clip_top;     /* inclusive */
     int               clip_right, clip_bottom; /* exclusive */
     unsigned int      clip_rects;              /* those of clip_rect that clip */
