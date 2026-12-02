@@ -21,7 +21,12 @@ records where the earlier chips differ and the evidence for it.
 From the VT on, every chip has GENENA (46E8h) and GENVS (102h). PCI 40h
 bit 3 turns off the decoding of GENENA (RRG-G02700 7-4 and 10-24). At
 power-up, PCI 40h has bit 2 set, block I/O, as the boards' strap sets
-it. The GX and CT have neither.
+it. The GX and CT have no GENENA or GENVS.
+
+## GP_IO
+
+From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
+which is 7AECh at the 2ECh base (RRG-G02700 4-4).
 
 ## Before the VT-B
 

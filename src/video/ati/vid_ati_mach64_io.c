@@ -98,14 +98,14 @@ mach64_ext_inb(uint16_t port, void *priv)
                     addr_or_value = 0x00; // must be 0
                 /* BUS_CNTL is I/O select 13h (4EECh) and CONFIG_STAT1 1Dh
                    (76ECh); select 1Eh (7AECh) is no register (RRG 2-6) but
-                   on the GT-B, where it is GP_IO as in the VT/RAGE RRG
-                   (4-4). All three fell through to CRTC_H_TOTAL_DISP. */
+                   on the chips with GP_IO, from the VT on (VT/RAGE RRG
+                   4-4). All three fell through to CRTC_H_TOTAL_DISP. */
                 else if (port_high == 0x4E)
                     addr_or_value = 0xa0;
                 else if (port_high == 0x76)
                     addr_or_value = 0xe8;
                 else if (port_high == 0x7A) {
-                    if (mach64->chip->gp_io != MACH64_GP_IO_GTB)
+                    if (mach64->chip->gp_io == MACH64_GP_IO_NONE)
                         break;
                     addr_or_value = 0x78;
                 }
@@ -227,14 +227,14 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
                 else if (port_high == 0x7e)
                     addr_or_value = 0x00; // must be 0
                 /* BUS_CNTL (13h, 4EECh), CONFIG_STAT1 (1Dh, 76ECh), and 1Eh
-                   (7AECh), which is no register (RRG 2-6) but the GT-B's
-                   GP_IO (VT/RAGE RRG 4-4). */
+                   (7AECh), which is no register (RRG 2-6) but GP_IO on the
+                   chips that have it, from the VT on (VT/RAGE RRG 4-4). */
                 else if (port_high == 0x4E)
                     addr_or_value = 0xa0;
                 else if (port_high == 0x76)
                     addr_or_value = 0xe8;
                 else if (port_high == 0x7A) {
-                    if (mach64->chip->gp_io != MACH64_GP_IO_GTB)
+                    if (mach64->chip->gp_io == MACH64_GP_IO_NONE)
                         break;
                     addr_or_value = 0x78;
                 }
