@@ -32,6 +32,30 @@ alpha's top bit pick the blend's source alpha: 00h when it is 0, the
 interpolated alpha when it is 1 (RRG-G03300 5-18). Setting it together
 with TEX_AMASK_AEN is invalid, and the mask then applies alone.
 
+## Triangle states without a measurement
+
+No driver trace or card capture shows these. What the emulator does, and
+what it rests on:
+
+- **Dither of RGB332 and ARGB4444** (SCALE_DITHER): the 4x4 Bayer stand-in.
+  The card's table was measured for 555 and 565 only. RED_DITHER_MAX holds
+  a dithered RGB332 red to 6. RRG-G02700 6-5 says it scales red to 2.75
+  bits, for colours 0 to 223, which gives the same largest value.
+- **X error diffusion** (DITHER_EN without SCALE_DITHER): not modelled. The
+  colour is rounded with ROUND_EN, else truncated.
+- **TEX_AMASK_AEN with a filter or a composite**: the low bit is that of
+  the alpha after both. The guides say only "the low order bit of texture
+  map alpha". The alpha test of the texture's alpha sees it unmasked.
+- **Destination types with no RGB source in RRG-G03300 table 5-9**: 2
+  (pseudo-colour) is written as RGB332 with its low bits dropped, 8 (Y8) as
+  luma, and 11 and 14 as 0.
+- **YUV textures**: converted as the scaler converts, full range. PRG-215R3
+  8-7 gives other equations (R = 9Y/8 + 25V/16 - 218 at 9300 K, and so on).
+  The scaler and the textures should change together.
+- **DP_FRGD_SRC of a colour register** (DP_MONO_SRC 0): the register is
+  stored as it is, through the write mask. The alpha test still sees the 3D
+  colour's alpha.
+
 ## Driver behaviour
 
 What guest software does with the Rage Pro family, by OS and program.

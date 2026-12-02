@@ -914,8 +914,8 @@ uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *s
 /* Before a triangle's state is made: the copies of its AGP textures start anew. */
 void mach64_gfx3d_begin(mach64_gfx3d_t *g);
 /* Puts a texture whose levels' offsets are from AGP_BASE, base, and size bytes long each in AGP memory: the GART's pages,
-   or a copy where one is not plain memory; 0 when there is none. */
-int mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_texture_t *t);
+   or a copy where one is not plain memory. */
+void mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_texture_t *t);
 /* The triangles drawn so far. */
 uint64_t         mach64_gfx3d_triangles(const mach64_gfx3d_t *g);
 int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
