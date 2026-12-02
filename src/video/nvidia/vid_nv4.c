@@ -139,6 +139,7 @@ const nv_chip_t nv4_chip = {
     .crtc_lock              = 0,
     .crtc_timing_extensions = 1,
     .ddc                    = 1,
+    .vga_bank_planar_32k    = 1,
     .rma_in                 = nv4_rma_in,
     .rma_out                = nv4_rma_out,
     .pcrtc_config_mask      = 5,

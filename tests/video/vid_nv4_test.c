@@ -69,6 +69,29 @@ test_display_start_and_offset(void)
     nv3_rig_destroy(r);
 }
 
+/* The TNT BIOS's write pixel (INT 10h 0Ch) in VBE mode 104h (1024x768, 4 bpp planar) sets CR1D-1E to 2 from line
+   512, 64 KB into each plane, as the RIVA 128's does: the banks count 32 KB of plane address in planar modes too. */
+static void
+test_display_planar_banks(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    nv3_rig_display_t display;
+
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x06); /* chain 4 off */
+    crtc_write(r, 0x1d, 2);
+    crtc_write(r, 0x1e, 3);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x10000 && display.read_bank == 0x18000, "planar banks at %x and %x",
+          display.write_bank, display.read_bank);
+    nv3_rig_out(r, 0x3c4, 4);
+    nv3_rig_out(r, 0x3c5, 0x0e); /* chain 4 */
+    crtc_write(r, 0x1d, 1);
+    nv3_rig_display(r, &display);
+    CHECK(display.write_bank == 0x8000, "chained bank at %x", display.write_bank);
+    nv3_rig_destroy(r);
+}
+
 typedef struct {
     const char *name;
     void (*run)(void);
@@ -77,6 +100,7 @@ typedef struct {
 static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
+    { "planar banks",     test_display_planar_banks     },
     { NULL,               NULL                          }
 };
 

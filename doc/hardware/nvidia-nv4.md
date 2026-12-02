@@ -41,6 +41,13 @@ writes CR25 = `15h` for its 1066-line total, and its 1600×1200 modes
 bit 21 to CR2D bit 5. Found by a VBE probe that draws every mode, with
 `BOX_VIDEO_TRACE` and `NV4_TRACE` logging the CRTC writes.
 
+## VGA window banks
+
+CR1D (writes) and CR1E (reads) move the `A0000h` window in 32 KB steps of
+plane address in every memory mode, as on NV3. The BIOS's write pixel
+(INT 10h `0Ch`) in VBE mode `104h` (1024×768, 4 bpp planar) sets both to 2
+from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
+
 ## Driver behaviour
 
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
@@ -56,6 +63,9 @@ bit 21 to CR2D bit 5. Found by a VBE probe that draws every mode, with
   and `11Ah` drew 1280×200 and modes `145h` and `146h` 1600×176. CR34–35 do
   not read the scan line (`crtc_scanline`, NV3 only): nothing shows NV4
   doing so.
+- CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
+  8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
+  overran into the bars above.
 
 ## Verify
 
