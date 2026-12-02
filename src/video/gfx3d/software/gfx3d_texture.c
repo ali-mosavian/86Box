@@ -70,6 +70,8 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
 static uint32_t
 texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
+    if (tex->order)
+        return tex->order[level].u[u] ^ tex->order[level].v[v];
     if (gfx3d_layout_morton(tex->layout))
         return gfx3d_morton_index(tex->layout, (uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));
@@ -250,7 +252,9 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
         *end = *begin + bands * (row << tex->log2_tile_height);
         return;
     }
-    if (gfx3d_layout_morton(tex->layout)) /* the last texel's index is the largest */
+    if (tex->order)
+        last = w * h - 1;
+    else if (gfx3d_layout_morton(tex->layout)) /* the last texel's index is the largest */
         last = gfx3d_morton_index(tex->layout, (uint32_t) w - 1, (uint32_t) h - 1, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));
     else

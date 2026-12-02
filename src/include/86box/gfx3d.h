@@ -559,6 +559,12 @@ typedef enum gfx3d_key_rule_t {
                                    sample in the level nearer it is keyed */
 } gfx3d_key_rule_t;
 
+/* A packed order of a level's texels: texel (u, v) is the u[u] ^ v[v] th, every one of the level's texels once. */
+typedef struct gfx3d_texel_order_t {
+    const uint32_t *u; /* one a column */
+    const uint32_t *v; /* one a row */
+} gfx3d_texel_order_t;
+
 #define GFX3D_TEXEL_KEYS 2
 
 typedef struct gfx3d_texture_t {
@@ -571,6 +577,9 @@ typedef struct gfx3d_texture_t {
     uint32_t             level_offset[GFX3D_MAX_LEVELS];
     uint32_t             level_pitch[GFX3D_MAX_LEVELS]; /* row pitch in texels; 0: the level width */
     gfx3d_layout_t       layout;                        /* rows: level_pitch apart */
+    /* one a level, in place of layout and level_pitch; they stay as they are while the texture is drawn with. NULL:
+       layout */
+    const gfx3d_texel_order_t *order;
     /* the levels stored in tiles, bit l for level l: tiles of 2^log2_tile_width bytes by 2^log2_tile_height rows
        side by side along bands of rows, as gfx3d_buffer_t tiles a buffer; a level's rows hold whole tiles */
     uint32_t             tiled_levels;

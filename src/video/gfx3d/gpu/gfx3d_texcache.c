@@ -61,9 +61,10 @@ key_of(const gfx3d_memory_t *tmem, const gfx3d_texture_t *tex, uint64_t *key)
     key[6] = (uint64_t) tex->layout;
     key[7] = tex->memory ? tex->memory_id : 0;
     key[8] = (uint64_t) gfx3d_texture_paletted(tex);
+    key[9] = (uint64_t) (uintptr_t) tex->order;
     for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
-        key[9 + 2 * k]  = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
-        key[10 + 2 * k] = tex->key[k].mask;
+        key[10 + 2 * k] = ((uint64_t) tex->key[k].func << 32) | (tex->key[k].key & tex->key[k].mask);
+        key[11 + 2 * k] = tex->key[k].mask;
     }
     for (unsigned int level = 0; level < gfx3d_level_count(tex); level++) {
         key[GFX3D_KEY_LEVELS + 2 * level]     = tex->level_offset[level];

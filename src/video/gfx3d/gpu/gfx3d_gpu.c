@@ -1224,7 +1224,7 @@ place(gpu_t *v, texture_t *t, int width, int height)
 static int
 plain_texels(const gfx3d_texture_t *tex, unsigned int level)
 {
-    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !gfx3d_level_tiled(tex, level)
+    return (tex->format == GFX3D_FMT_ARGB8888) && !tex->opaque && !gfx3d_layout_morton(tex->layout) && !tex->order && !gfx3d_level_tiled(tex, level)
         && !gfx3d_texture_keyed(tex)
         && (gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s) == gfx3d_level_size(tex->log2_width, level))
         && (gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t) == gfx3d_level_size(tex->log2_height, level));
