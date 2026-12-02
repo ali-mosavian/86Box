@@ -4654,11 +4654,16 @@ rr_mailbox(void)
     return v;
 }
 
+/* Drains, then waits for the executor to end the pass it may still run
+   (its idle flush), for up to 10 s of wall time: a host under load
+   stretches each 1 ms sleep, so a count of sleeps bounds nothing. */
 static void
 rr_quiesce(rage128_t *dev)
 {
+    const double t0 = slow_now_ms();
+
     drain_sync(dev);
-    for (int i = 0; i < 1000 && rage128_pm4_active(dev); i++)
+    while (rage128_pm4_active(dev) && ((slow_now_ms() - t0) < 10000.0))
         lap_msleep(1);
 }
 
