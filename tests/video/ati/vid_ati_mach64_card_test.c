@@ -299,6 +299,7 @@ dac_power_down_tests(void)
         memset(&card_host, 0, sizeof(card_host));
         card_host.board = cards[i].board;
         mach64          = cards[i].board->init(cards[i].board);
+        mach64->crtc_gen_cntl |= CRTC_ENABLE; /* out of reset, as the BIOS leaves it */
         mach64_ext_writeb(0x4c5, (mach64->dac_cntl >> 8) | 0x80, mach64);
         off = mach64->svga.dpms;
         mach64_ext_writeb(0x4c5, (mach64->dac_cntl >> 8) & 0x7f, mach64);
@@ -378,6 +379,59 @@ overlay_lock_tests(void)
     mach64vt2_device.close(mach64);
 }
 
+/* CRTC_ENABLE (CRTC_GEN_CNTL bit 25) clear resets the CRTC, which the
+   integrated VGA shares from the CT on: no picture, CRTC_CRNT_VLINE reads
+   0, and no blank or line status or interrupts (VT RRG 4-27). Its default
+   is 0, so the picture is off until the BIOS sets it. The GX's VGA has a
+   CRTC of its own. */
+static void
+crtc_reset_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        int             resets;
+    } cards[] = {
+        { &mach64gx_pci_device,  "mach64gx_pci_device",  0 },
+        { &mach64vt_device,      "mach64vt_device",      1 },
+        { &mach64ragepro_device, "mach64ragepro_device", 1 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        svga_t   *svga;
+        int       off;
+        int       vline;
+        int       blank;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board    = cards[i].board;
+        mach64             = cards[i].board->init(cards[i].board);
+        svga               = &mach64->svga;
+        off                = svga->dpms; /* at power-on, CRTC_ENABLE is 0 */
+        svga->vtotal       = 525;
+        svga->vc           = 100;
+        svga->dispon       = 0;
+        mach64->crtc_vline = 100;
+        mach64_line_callback(svga);
+        svga->vblank_start(svga);
+        vline = mach64_crnt_vline(mach64);
+        blank = !!(mach64_crtc_int_cntl_read(mach64) & 0x15); /* VBLANK, VBLANK_INT, VLINE_INT */
+        if ((off != cards[i].resets) || ((vline == 0) != cards[i].resets) || (blank == cards[i].resets)) {
+            printf("FAIL %s: with CRTC_ENABLE clear, picture %s, CRTC_CRNT_VLINE %d, status %s\n", cards[i].name,
+                   off ? "off" : "on", vline, blank ? "raised" : "quiet");
+            failures++;
+        }
+        mach64_ext_writeb(0x41f, (mach64->crtc_gen_cntl >> 24) | 0x02, mach64); /* CRTC_ENABLE */
+        if (svga->dpms || (mach64_crnt_vline(mach64) != 100)) {
+            printf("FAIL %s: with CRTC_ENABLE set, picture %s, CRTC_CRNT_VLINE %d\n", cards[i].name,
+                   svga->dpms ? "off" : "on", mach64_crnt_vline(mach64));
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
    included: svga starts a frame's first line with its counter still at
    vtotal, and wraps it after the line callback. */
@@ -399,6 +453,7 @@ vline_tests(void)
     memset(&card_host, 0, sizeof(card_host));
     card_host.board     = &mach64vt_device;
     mach64              = mach64vt_device.init(&mach64vt_device);
+    mach64->crtc_gen_cntl |= CRTC_ENABLE; /* out of reset, as the BIOS leaves it */
     mach64->svga.vtotal = 525;
     for (size_t i = 0; i < (sizeof(lines) / sizeof(lines[0])); i++) {
         mach64->crtc_int_cntl = 0;
@@ -682,6 +737,7 @@ main(int argc, char **argv)
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();
+    crtc_reset_tests();
     overlay_lock_tests();
     bus_error_ack_tests();
     vga_retrace_interrupt_tests();

@@ -33,6 +33,12 @@ From the CT on, the sequencer index at 3C4h is 3 bits wide (RRG-G02700
 
 ## CRTC
 
+From the CT on, the VGA shares the accelerator's CRTC. CRTC_ENABLE
+(CRTC_GEN_CNTL bit 25) defaults to 0, which holds the CRTC in reset: no
+picture, CRTC_CRNT_VLINE at 0, and no blank or line status or interrupts
+(RRG-G02700 4-27). The video BIOS sets it before it shows anything. The
+GX's VGA has a CRTC of its own and runs regardless.
+
 CRTC_VLINE_INT latches as the CRTC_VLINE line starts, line 0 included, on
 every chip. svga starts a frame's first line with its line count still at
 vtotal, and the card takes that count as line 0.
