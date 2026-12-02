@@ -230,6 +230,19 @@ aux_pixel(const voodoo_t *voodoo, int x, int y)
     return ((const uint16_t *) voodoo->fb_mem)[(FB_SIZE / 2 + y * ROW_BYTES) / 2 + x];
 }
 
+/* How many pixels of the triangle one pipeline draws. */
+static int
+drawn_pixels(voodoo_t *voodoo, const voodoo_params_t *params, int recompiled)
+{
+    int drawn = 0;
+
+    draw(voodoo, params, recompiled);
+    for (int y = 0; y < TRI_HEIGHT; y++)
+        for (int x = 0; x < TRI_WIDTH; x++)
+            drawn += pixel(voodoo, x, y) != 0xaaaa;
+    return drawn;
+}
+
 /* Draws with both and returns how many colour and aux values the recompiled pipeline got wrong. */
 static int
 recompiled_mismatches(voodoo_t *voodoo, const voodoo_params_t *params)
@@ -382,6 +395,24 @@ test_reserved_texture_factor_is_zero(voodoo_t *voodoo)
         memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
 }
 
+/* The depth source tests zaColor against the stored depth in place of the pixel's depth. The
+   interpreter's depth test macro took its operand bare, so the ternary kept the comparison in
+   its other branch and every pixel passed while zaColor's depth was non-zero. */
+static void
+test_depth_source_tests_za_color(voodoo_t *voodoo)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.fbzMode = FBZ_RGB_WMASK | FBZ_DEPTH_ENABLE | FBZ_DEPTH_SOURCE | (DEPTHOP_LESSTHAN << 5);
+    for (int recompiled = 0; recompiled < 2; recompiled++) {
+        params.zaColor = 0xa000; /*below the stored 0xaaaa*/
+        CHECK(drawn_pixels(voodoo, &params, recompiled) >= TRI_PIXELS / 4);
+        params.zaColor = 0xb000;
+        CHECK(drawn_pixels(voodoo, &params, recompiled) == 0);
+    }
+}
+
 int
 main(void)
 {
@@ -408,6 +439,7 @@ main(void)
     test_dither_matches_interpreter(voodoo);
     test_reserved_texture_factor_is_zero(voodoo);
     test_untextured_texture_alpha_is_zero(voodoo);
+    test_depth_source_tests_za_color(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
