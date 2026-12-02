@@ -120,6 +120,10 @@ The DP_PIX_WIDTH fields are 4 bits wide from the 3D Rage on (RRG-G02700
 4-92). The engine draws Y8 (8) as bytes, and YUV422 (11) and aYUV444 (14)
 as dwords. The Rage Pro adds more formats.
 
+CLR_CMP_SRC is 2 bits wide from the 3D Rage on (RRG-G02700 4-100). Value 2
+keys on the texel or scaler source. A 2D pixel has neither, so its compares
+are false and it is drawn. Value 3 is reserved and draws the same way.
+
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2
