@@ -373,11 +373,11 @@ mach64_updatemapping(mach64_t *mach64)
         mach64_mapping_off(&mach64->linear_mapping_big_endian);
     }
 
-    /* The 3D Rage II+'s third BAR: its registers again, 4K, block 1 at the
-       start and block 0 at 400h, as the RAGE LT PRO's auxiliary register
-       aperture (RRG-G03300 2-15). FFFFF000h is what a BAR sizing probe
-       leaves there, not an address. */
-    if (mach64->chip->bar2 == MACH64_BAR2_REGS) {
+    /* The third BAR of the VT-B and later: the registers again, 4K, block
+       1 at the start and block 0 at 400h, as the RAGE LT PRO's auxiliary
+       register aperture (RRG-G03300 2-15). FFFFF000h is what a BAR sizing
+       probe leaves there, not an address. */
+    if (mach64->chip->aux_aperture) {
         if (mach64->aux_base && (mach64->aux_base != 0xfffff000))
             mach64_mapping_set(&mach64->aux_mapping, mach64->aux_base, 0x1000);
         else
@@ -664,5 +664,9 @@ mach64_mem_init(mach64_t *mach64)
         mem_mapping_set_base_ignore(&svga->mapping, 0xfff00000);
     }
     mem_mapping_disable(&mach64->mmio_mapping);
+    if (mach64->chip->aux_aperture) {
+        mach64_mem_add_registers(mach64, &mach64->aux_mapping, 0, 0);
+        mem_mapping_disable(&mach64->aux_mapping);
+    }
     svga->translate_address = mach64_vga_translate;
 }

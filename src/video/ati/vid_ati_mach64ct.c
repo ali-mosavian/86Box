@@ -37,7 +37,7 @@ const mach64_chip_t mach64ct_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_NONE,
+    .aux_aperture     = 0,
     .pci_40h_kept     = 0,
     .rom_bar_64k      = 0,
     /* Registers */

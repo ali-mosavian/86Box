@@ -106,7 +106,7 @@ mach64_disable_handlers(mach64_t *dev)
     mem_mapping_disable(&dev->svga.mapping);
     if (dev->pci && !dev->on_board)
         mem_mapping_disable(&dev->bios_rom.mapping);
-    if (dev->chip->bar2 != MACH64_BAR2_NONE)
+    if (dev->chip->aux_aperture)
         mem_mapping_disable(&dev->aux_mapping);
 
     /* Save all the mappings and the timers because they are part of linked lists. */
@@ -185,8 +185,6 @@ mach64_device_rage(mach64_t *mach64)
     mach64->genvs                         = 0x01;
     /* VGA starts at 25.175 MHz until the BIOS programs the PLL. */
     ics2595_setclock(svga->clock_gen, 25175000.0);
-    mach64_mem_add_registers(mach64, &mach64->aux_mapping, 0, 0);
-    mem_mapping_disable(&mach64->aux_mapping);
     io_sethandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
     io_sethandler(0x46e8, 0x0001, mach64_gtb_genena_in, NULL, NULL, mach64_gtb_genena_out, NULL, NULL, mach64);
     mach64_gtb_gp_io_drive(mach64);
