@@ -212,6 +212,9 @@ a paged PCI object in system memory (flags `0002103Dh`).
 - Pattern ROPs work on 32-bit fills and on blits (`graph_2d_rop3`), as
   on NV10. Without them 3.68's 32-bit desktop stopped at its first GDI
   rectangle: no taskbar, then a hang.
+- The ROP and pattern classes (43h, 44h, 18h) bind a notifier at `180h`
+  (`NV_CLASS_NOTIFY_DMA`), as nouveau's class headers give them. Refused,
+  nouveau's NV04 EXA on Debian 7 left the bind in CACHE1 and X hung.
 - Class 12, NV1's beta, takes `BETA_1D31` (`300h`) into the beta factor
   (`nv1_ctx_beta_class`; BLEND_AND itself is not modelled). Missing,
   nouveau's NV04 EXA on Debian 7 left the method in CACHE1 and X stopped.

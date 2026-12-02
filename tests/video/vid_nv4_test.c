@@ -875,6 +875,23 @@ test_2d_beta1_class(void)
     nv3_rig_destroy(r);
 }
 
+/* nouveau's NV04 EXA (Debian 7) binds a notifier (180h) to its pattern object (class 44h), as nouveau's class headers
+   give it for the ROP and pattern classes; refused, the method stayed in CACHE1 and X hung. */
+static void
+test_2d_context_notify_bind(void)
+{
+    static const uint32_t classes[] = { 0x43, 0x44, 0x18 };
+
+    for (unsigned c = 0; c < 3; c++) {
+        nv3_rig_t *r = nv4_2d_setup(4, classes[c], 0);
+
+        nv4_method(r, 1, 0x180, H_VRAM);
+        CHECK(rd(r, 0x3210) == rd(r, 0x3270), "class %02x: CACHE1 PUT %03x GET %03x: the notifier bind waits",
+              classes[c], rd(r, 0x3210), rd(r, 0x3270));
+        nv3_rig_destroy(r);
+    }
+}
+
 #define H_NOTIFY_LINEAR 0x100bu
 
 /* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
@@ -1087,6 +1104,7 @@ static const test_t twod_tests[] = {
     { "linear notifier PTE",       test_2d_linear_notifier_pte     },
     { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
     { "beta1 class (12h)",         test_2d_beta1_class             },
+    { "context notifier binds",    test_2d_context_notify_bind     },
     { NULL,                        NULL                         }
 };
 

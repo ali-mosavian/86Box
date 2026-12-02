@@ -381,12 +381,14 @@ const nv_class_t nv_ctx_clip_class = {
 /* The context classes set state later drawing combines with: on a host GPU none of their methods gives VRAM back. */
 const nv_class_t nv_ctx_rop_class = {
     .id       = 0x43,
+    .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_ctx_rop_method
 };
 
 const nv_class_t nv_ctx_pattern_class = {
     .id       = 0x44,
+    .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_ctx_pattern_method
 };
@@ -394,6 +396,7 @@ const nv_class_t nv_ctx_pattern_class = {
 /* NV1's pattern class, which the TNT still takes: class 44's monochrome methods 300h-31Ch. */
 const nv_class_t nv1_ctx_pattern_class = {
     .id       = 0x18,
+    .rules    = NV_CLASS_NOTIFY_DMA,
     .gpu_safe = { 0, 0x1ffc },
     .method   = nv_ctx_pattern_method
 };
