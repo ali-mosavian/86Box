@@ -241,12 +241,6 @@ typedef enum mach64_pll_t {
     MACH64_PLL_VTB /* adds the XDIV post dividers */
 } mach64_pll_t;
 
-typedef enum mach64_ext_vpll_t {
-    MACH64_EXT_VPLL_NONE,
-    MACH64_EXT_VPLL_UPDATE, /* the update bit only */
-    MACH64_EXT_VPLL_DIVIDERS
-} mach64_ext_vpll_t;
-
 typedef enum mach64_gp_io_t {
     MACH64_GP_IO_NONE,
     MACH64_GP_IO_VT,
@@ -336,7 +330,7 @@ typedef struct mach64_chip_t {
 
     /* Clock */
     mach64_pll_t          pll;              /* the pixel clocks' source */
-    mach64_ext_vpll_t     ext_vpll;         /* the extended VPLL registers */
+    uint8_t               ext_vpll;         /* the extended VPLL, PLL 19h-1Ch */
     double                pll_ref_hz;       /* the PLL's reference crystal */
 
     /* General purpose I/O and DDC */
