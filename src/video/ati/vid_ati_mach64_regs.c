@@ -31,6 +31,15 @@ mach64_dac_cntl_ddc(const mach64_t *mach64)
     return (mach64->chip->ddc != MACH64_DDC_NONE) && (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3);
 }
 
+/* A byte of OVERLAY_Y_X_START or _END was written. Bit 31 of either, on the
+   chips that keep it, locks or unlocks the pair (RRG-G02700 5-6). */
+static void
+mach64_overlay_lock_write(mach64_t *mach64, uint32_t addr, uint8_t val)
+{
+    if (mach64->chip->overlay_lock && ((addr & 3) == 3))
+        mach64->overlay_locked = val >> 7;
+}
+
 /* The VT's register block 1 (VT/RAGE RRG chapter 5): each register reads
    back only its fields. Widths from the book and from ATI's M64DIAG
    register tables (VT-A3 at image 641BCh, VT-A4 at 64330h): the A4, our
@@ -875,9 +884,11 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
             switch (addr & 0x3ff) {
                 case 0x00 ... 0x03:
                     WRITE8(addr, mach64->overlay_y_x_start, val);
+                    mach64_overlay_lock_write(mach64, addr, val);
                     break;
                 case 0x04 ... 0x07:
                     WRITE8(addr, mach64->overlay_y_x_end, val);
+                    mach64_overlay_lock_write(mach64, addr, val);
                     break;
                 case 0x08 ... 0x0b:
                     WRITE8(addr, mach64->overlay_video_key_clr, val);

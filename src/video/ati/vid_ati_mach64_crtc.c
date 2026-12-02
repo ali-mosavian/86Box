@@ -350,12 +350,15 @@ mach64_vblank_start(svga_t *svga)
     mach64_update_irqs(mach64);
     mach64_update_overscan(mach64);
 
-    svga->overlay.x = (mach64->overlay_y_x_start >> 16) & 0x7ff;
-    svga->overlay.y = mach64->overlay_y_x_start & 0x7ff;
-
-    /* "The start and end coordinates are inclusive" (VT/RAGE RRG 5-7). */
-    svga->overlay.cur_xsize = ((mach64->overlay_y_x_end >> 16) & 0x7ff) - svga->overlay.x + 1;
-    svga->overlay.cur_ysize = (mach64->overlay_y_x_end & 0x7ff) - svga->overlay.y + 1;
+    /* The window is taken at the vertical sync unless OVERLAY_Y_X_LOCK holds
+       the last one (VT/RAGE RRG 5-6). "The start and end coordinates are
+       inclusive" (5-7). */
+    if (!mach64->overlay_locked) {
+        svga->overlay.x         = (mach64->overlay_y_x_start >> 16) & 0x7ff;
+        svga->overlay.y         = mach64->overlay_y_x_start & 0x7ff;
+        svga->overlay.cur_xsize = ((mach64->overlay_y_x_end >> 16) & 0x7ff) - svga->overlay.x + 1;
+        svga->overlay.cur_ysize = (mach64->overlay_y_x_end & 0x7ff) - svga->overlay.y + 1;
+    }
 
     if (mach64->chip->overlay >= MACH64_OVERLAY_VTB) {
         svga->overlay.addr  = mach64->scaler_buf_offset[0] & 0x3fffff;

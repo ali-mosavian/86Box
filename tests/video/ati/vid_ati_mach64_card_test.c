@@ -343,6 +343,41 @@ bus_error_ack_tests(void)
     mach64vt_device.close(mach64);
 }
 
+/* OVERLAY_Y_X_LOCK, bit 31 of OVERLAY_Y_X_START and _END on the VT2 (VT-A4):
+   writing either with it set locks the pair, so the overlay keeps the
+   window it has; writing either with it clear unlocks them, and the next
+   vertical sync takes both (RRG-G02700 5-6). */
+static void
+overlay_lock_tests(void)
+{
+    mach64_t *mach64;
+    svga_t   *svga;
+    int       before;
+    int       locked;
+    int       after;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64vt2_device;
+    mach64          = mach64vt2_device.init(&mach64vt2_device);
+    svga            = &mach64->svga;
+    mach64_ext_writel(0x000, (10 << 16) | 20, mach64); /* OVERLAY_Y_X_START */
+    mach64_ext_writel(0x004, (110 << 16) | 120, mach64);
+    svga->vblank_start(svga);
+    before = svga->overlay.x;
+    mach64_ext_writel(0x000, 0x80000000u | (50 << 16) | 60, mach64);
+    svga->vblank_start(svga);
+    locked = svga->overlay.x;
+    mach64_ext_writel(0x004, (150 << 16) | 160, mach64);
+    svga->vblank_start(svga);
+    after = svga->overlay.x;
+    if ((before != 10) || (locked != 10) || (after != 50) || (svga->overlay.cur_xsize != 101)) {
+        printf("FAIL OVERLAY_Y_X_LOCK: x %d, then %d locked and %d unlocked, %d wide\n", before, locked, after,
+               svga->overlay.cur_xsize);
+        failures++;
+    }
+    mach64vt2_device.close(mach64);
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
    included: svga starts a frame's first line with its counter still at
    vtotal, and wraps it after the line callback. */
@@ -647,6 +682,7 @@ main(int argc, char **argv)
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();
+    overlay_lock_tests();
     bus_error_ack_tests();
     vga_retrace_interrupt_tests();
     dac_power_down_tests();
