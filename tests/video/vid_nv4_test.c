@@ -10,7 +10,7 @@
  *          rig in vid_nv3_rig.h with Creative's TNT board: what its BIOS
  *          and NVIDIA's drivers program, as their traces show it.
  *
- *          Run with a group name (card, pfifo, display) for one group, or without for
+ *          Run with a group name (card, pfifo, 2d, display) for one group, or without for
  *          all of them.
  */
 #include <stdint.h>
@@ -94,6 +94,135 @@ test_pfifo_pio_channel_dma_ctl_valid(void)
     nv3_rig_destroy(r);
 }
 
+/* 2D, set up as the TNT probes (nv4_bios_smoke.asm) set it up, through PIO on channel 0: RAMHT at PRAMIN 10000h
+   (03020100h: 2K entries), a DMA object over the first 64 KB of video memory, a class 42 surface pair and the
+   drawing object, their instances at PRAMIN 14xxxh. */
+
+#define NV4_PRAMIN       0x700000u
+#define NV4_RAMHT        0x10000u
+#define NV4_USER         0x800000u
+#define H_SURFACE        0x1001u
+#define H_VRAM           0x1002u
+#define H_DRAW           0x1003u
+#define SURFACE_PITCH    256u
+
+static void
+nv4_ramht(nv3_rig_t *r, uint32_t handle, uint32_t instance)
+{
+    const unsigned bits = 11;
+    unsigned       index = 0;
+
+    for (uint32_t chunk = handle; chunk; chunk >>= bits)
+        index ^= chunk & ((1u << bits) - 1);
+    wr(r, NV4_PRAMIN + NV4_RAMHT + index * 8, handle);
+    wr(r, NV4_PRAMIN + NV4_RAMHT + index * 8 + 4, 0x80000000u | (1u << 16) | (instance >> 4));
+}
+
+static void
+nv4_method(nv3_rig_t *r, unsigned subchannel, uint32_t method, uint32_t data)
+{
+    wr(r, NV4_USER + (subchannel << 13) + method, data);
+}
+
+/* A PIO channel 0 with a surface pair of `format` (class 42 method 300h) at 0, SURFACE_PITCH bytes a row, on
+   subchannel 0, and the object of instance words draw0/draw1 on subchannel 1. */
+static nv3_rig_t *
+nv4_2d_setup(uint32_t format, uint32_t draw0, uint32_t draw1)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x2210, 0x03020100);
+    wr(r, 0x2504, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH1, 0);
+    wr(r, NV4_PFIFO_CACHE1_PUSH0, 1);
+    wr(r, 0x3250, 1);
+    wr(r, NV4_PFIFO_CACHES, 1);
+    wr(r, 0x400170, 0x10010000);
+    wr(r, 0x400720, 1);
+    nv4_ramht(r, H_VRAM, 0x14730);
+    wr(r, NV4_PRAMIN + 0x14730, 0x0000303d);
+    wr(r, NV4_PRAMIN + 0x14734, 0xffff);
+    wr(r, NV4_PRAMIN + 0x14738, 3);
+    nv4_ramht(r, H_SURFACE, 0x14770);
+    wr(r, NV4_PRAMIN + 0x14770, 0x42);
+    nv4_ramht(r, H_DRAW, 0x147e0);
+    wr(r, NV4_PRAMIN + 0x147e0, draw0);
+    wr(r, NV4_PRAMIN + 0x147e4, draw1);
+    nv4_method(r, 0, 0, H_SURFACE);
+    nv4_method(r, 0, 0x184, H_VRAM);
+    nv4_method(r, 0, 0x188, H_VRAM);
+    nv4_method(r, 0, 0x300, format);
+    nv4_method(r, 0, 0x304, SURFACE_PITCH << 16 | SURFACE_PITCH);
+    nv4_method(r, 0, 0x308, 0);
+    nv4_method(r, 0, 0x30c, 0);
+    nv4_method(r, 1, 0, H_DRAW);
+    return r;
+}
+
+static uint32_t
+vram32(nv3_rig_t *r, uint32_t address)
+{
+    const uint8_t *bytes = nv3_rig_vram(r);
+
+    return bytes[address] | (bytes[address + 1] << 8) | (bytes[address + 2] << 16) | ((uint32_t) bytes[address + 3] << 24);
+}
+
+/* XP's in-box nv4_disp at 32 bpp draws images from the CPU with class 61, X8R8G8B8 (instance word 1 0E00h) into an
+   X8R8G8B8 surface pair (SURFACE_FORMAT 77h); the TNT does 32-bit 2D. */
+static void
+test_2d_ifc_xrgb_into_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x01018061, 0x0e00);
+
+    nv4_method(r, 1, 0x304, 0x00010002);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    nv4_method(r, 1, 0x30c, 0x00010002);
+    nv4_method(r, 1, 0x400, 0x00ff8040);
+    nv4_method(r, 1, 0x404, 0x00102030);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0xff8040 && (vram32(r, SURFACE_PITCH + 12) & 0xffffff) == 0x102030,
+          "pixels %08x %08x", vram32(r, SURFACE_PITCH + 8), vram32(r, SURFACE_PITCH + 12));
+    CHECK(vram32(r, SURFACE_PITCH + 4) == 0 && vram32(r, SURFACE_PITCH + 16) == 0, "neighbours %08x %08x",
+          vram32(r, SURFACE_PITCH + 4), vram32(r, SURFACE_PITCH + 16));
+    nv3_rig_destroy(r);
+}
+
+/* The blit (class 5F) moves 32-bit pixels in an X8R8G8B8 surface pair. */
+static void
+test_2d_blit_32_bit(void)
+{
+    nv3_rig_t *r    = nv4_2d_setup(6, 0x0101805f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    for (unsigned i = 0; i < 8; i++)
+        vram[i] = (uint8_t) (0x11 * (i + 1));
+    nv4_method(r, 1, 0x300, 0x00000000);
+    nv4_method(r, 1, 0x304, 0x00020004);
+    nv4_method(r, 1, 0x308, 0x00010002);
+    CHECK(vram32(r, 2 * SURFACE_PITCH + 16) == 0x44332211 && vram32(r, 2 * SURFACE_PITCH + 20) == 0x88776655,
+          "copied %08x %08x", vram32(r, 2 * SURFACE_PITCH + 16), vram32(r, 2 * SURFACE_PITCH + 20));
+    CHECK(vram32(r, 2 * SURFACE_PITCH + 24) == 0, "past the copy %08x", vram32(r, 2 * SURFACE_PITCH + 24));
+    nv3_rig_destroy(r);
+}
+
+/* GDI's monochrome expansion (class 4A, XP's text) of X8R8G8B8 colours into a 32-bit surface. */
+static void
+test_2d_gdi_mono_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0101804a, 0x0e01);
+
+    nv4_method(r, 1, 0x7ec, 0);
+    nv4_method(r, 1, 0x7f0, 0x00640064);
+    nv4_method(r, 1, 0x7f4, 0x00336699);
+    nv4_method(r, 1, 0x7f8, 0x00010008);
+    nv4_method(r, 1, 0x7fc, 0x00010000);
+    nv4_method(r, 1, 0x800, 0xffffffff);
+    CHECK((vram32(r, SURFACE_PITCH) & 0xffffff) == 0x336699 && (vram32(r, SURFACE_PITCH + 28) & 0xffffff) == 0x336699,
+          "glyph row %08x .. %08x", vram32(r, SURFACE_PITCH), vram32(r, SURFACE_PITCH + 28));
+    CHECK(vram32(r, SURFACE_PITCH + 32) == 0, "past the glyph %08x", vram32(r, SURFACE_PITCH + 32));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -170,6 +299,13 @@ static const test_t pfifo_tests[] = {
     { NULL,                        NULL                                 }
 };
 
+static const test_t twod_tests[] = {
+    { "IFC X8R8G8B8 into 32 bits", test_2d_ifc_xrgb_into_32_bit },
+    { "blit 32 bits",              test_2d_blit_32_bit          },
+    { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
+    { NULL,                        NULL                         }
+};
+
 static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
@@ -183,6 +319,7 @@ static const struct {
 } groups[] = {
     { "card",    card_tests    },
     { "pfifo",   pfifo_tests   },
+    { "2d",      twod_tests    },
     { "display", display_tests }
 };
 

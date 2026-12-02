@@ -71,6 +71,13 @@ DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
 PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
 below).
 
+## 2D
+
+NV4's 2D classes are the shared ones ([2D chapter](nvidia-nv15-2d.md)) and
+draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
+32 bpp: images from the CPU (class 61) in X8R8G8B8 into an X8R8G8B8 surface
+pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there.
+
 ## Driver behaviour
 
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
@@ -113,14 +120,21 @@ below).
   as on NV10. Without it XP's in-box driver timed out after 6 s, enabled
   interrupts with the 3 s PTIMER alarm pending, and bugchecked
   (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
+- NV4's 2D takes NV10's surface formats (`graph_2d_formats`): X8R8G8B8
+  sources into 8-, 16- and 32-bit surfaces, GDI's Y16 and Y32 fills, 8- and
+  32-bit blits, and class 61 X8R8G8B8 images into 32-bit surfaces. With
+  16-bit 2D only, XP's in-box driver at 32 bpp stopped at its first image
+  from the CPU: black icons, half a taskbar, then a hang.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.
 
 ## Verify
 
-- `NV4.Display` ([`vid_nv4_test.c`](../../tests/video/vid_nv4_test.c))
-  drives the TNT board at register level on the NV3 tests' rig.
+- `NV4.Card`, `NV4.Pfifo`, `NV4.2D` and `NV4.Display`
+  ([`vid_nv4_test.c`](../../tests/video/vid_nv4_test.c)) drive the TNT board
+  at register level on the NV3 tests' rig; the 2D tests set up a PIO channel
+  and objects as the TNT probes do.
 - [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) boots the real
   BIOS with a small test OS (see the [NV15 reference](nvidia-nv15.md#verify)).
 
