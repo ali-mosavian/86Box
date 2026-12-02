@@ -14,9 +14,9 @@ uint8_t svga_in(uint16_t port, void *priv)
 int main(void)
 {
     mach64_t card = {0};
-    const int types[] = { MACH64_CT, MACH64_VT, MACH64_VT2, MACH64_VT3, MACH64_GTB };
-    for (unsigned i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
-        card.type = types[i];
+    const mach64_chip_t *const chips[] = { &mach64ct_chip, &mach64vt_chip, &mach64vt2_chip, &mach64vt3_chip, &rage2p_chip };
+    for (unsigned i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
+        card.chip = chips[i];
         card.dac_cntl = 0x0000010c;
         sense = 0x10;
         assert(mach64_dac_cntl_low(&card) == 0x8c);
@@ -26,7 +26,7 @@ int main(void)
         assert(mach64_dac_cntl_low(&card) == 0x0c);
     }
     /* GX uses its external RAMDAC; leave its control bits alone. */
-    card.type = MACH64_GX;
+    card.chip = &mach64gx_chip;
     card.dac_cntl = 0x85;
     reads = 0;
     assert(mach64_dac_cntl_low(&card) == 0x85);

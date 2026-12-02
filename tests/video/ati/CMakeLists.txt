@@ -59,6 +59,18 @@ foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests)
     endif()
 endforeach()
 
+# The chips' definitions, for the cards the tests model.
+set(MACH64_TEST_CHIPS
+    ../../../src/video/ati/vid_ati_mach64gx.c
+    ../../../src/video/ati/vid_ati_mach64ct.c
+    ../../../src/video/ati/vid_ati_mach64vt.c
+    ../../../src/video/ati/vid_ati_rage.c
+    ../../../src/video/ati/vid_ati_ragepro.c
+    ../../../src/video/ati/vid_ati_ragexl.c
+    ../../../src/video/ati/vid_ati_ragelt.c
+    vid_ati_mach64_test_chips.c
+)
+
 add_executable(mach64_display_tests vid_ati_mach64_display_test.c)
 target_include_directories(mach64_display_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
@@ -66,3 +78,7 @@ target_include_directories(mach64_display_tests PRIVATE
     ${PROJECT_BINARY_DIR}/src/include
 )
 add_test(NAME Mach64.Display COMMAND mach64_display_tests)
+
+foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests mach64_display_tests)
+    target_sources(${target} PRIVATE ${MACH64_TEST_CHIPS})
+endforeach()
