@@ -95,6 +95,12 @@ svga_recalc_remap_func(svga_t *svga)
 {
     int func_nr;
 
+    if (svga->remap_scanout) {
+        svga->remap_required = 1;
+        svga->remap_func = svga->remap_scanout;
+        return;
+    }
+
     if (svga->fb_only)
         func_nr = 0;
     else {

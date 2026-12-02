@@ -325,6 +325,7 @@ typedef struct svga_t {
 
     int remap_required;
     uint32_t (*remap_func)(struct svga_t *svga, uint32_t in_addr);
+    uint32_t (*remap_scanout)(struct svga_t *svga, uint32_t in_addr);
 
     void *ramdac;
     void *clock_gen;

@@ -130,6 +130,9 @@ add_library(vid OBJECT
     vid_ati_mach64_3d.c
     vid_ati_mach64_ragepro.c
     vid_ati_mach64_idct.c
+    vid_nv3.c
+    vid_nv4.c
+    vid_nv4_render.cpp
     vid_ati_rage128.c
     vid_ati_rage128_vga.c
     vid_ati_rage128_display.c
@@ -268,7 +271,12 @@ if(NOT MSVC)
         vid_ati_rage128_gpu.c
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
     )
+    # Keep Celsius combiner rounding the same in its vector and scalar paths.
+    set_source_files_properties(vid_nv4_render.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
+
+find_package(Threads REQUIRED)
+target_link_libraries(vid PUBLIC Threads::Threads)
 
 # ATI Rage 128: optional GPU raster backend (vid_ati_rage128_gpu.c) needs
 # Vulkan HEADERS only -- the library is dlopen'd at runtime (after the
@@ -312,3 +320,5 @@ add_library(voodoo OBJECT
 if(NOT MSVC AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "x86_64"))
     target_compile_options(voodoo PRIVATE "-msse2")
 endif()
+
+add_subdirectory(nv3)

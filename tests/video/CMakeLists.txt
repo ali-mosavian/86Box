@@ -114,6 +114,47 @@ if(BUILD_TESTING)
     )
     add_test(NAME Mach64.Display COMMAND mach64_display_tests)
 
+    set(GFX3D_REGISTER_COMBINER ../../src/video/gfx3d/gfx3d_register_combiner.cpp)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        set_source_files_properties(${GFX3D_REGISTER_COMBINER} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
+    set(GFX3D_TEST_SOURCES
+        ${GFX3D_REGISTER_COMBINER}
+        ../../src/video/gfx3d/gfx3d_raster.cpp
+        ../../src/video/gfx3d/gfx3d_renderer.cpp
+        ../../src/video/gfx3d/gfx3d_texture.cpp
+        ../../src/video/gfx3d/gfx3d_opengl.cpp
+    )
+
+    add_executable(gfx3d_combiner_tests gfx3d_combiner_test.cpp
+        ../../src/video/gfx3d/gfx3d_raster.cpp ../../src/video/gfx3d/gfx3d_texture.cpp
+        ${GFX3D_REGISTER_COMBINER})
+    add_test(NAME Gfx3D.Combiner COMMAND gfx3d_combiner_tests)
+
+    find_package(Threads REQUIRED)
+    add_executable(nv10_raster_batch_tests nv10_raster_batch_test.cpp
+        ../../src/video/vid_nv4_render.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(nv10_raster_batch_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    target_link_libraries(nv10_raster_batch_tests PRIVATE Threads::Threads)
+    add_test(NAME NV10.RasterBatch COMMAND nv10_raster_batch_tests)
+
+    # Skips itself where no OpenGL context can be made.
+    add_executable(gfx3d_opengl_tests gfx3d_opengl_test.cpp ${GFX3D_TEST_SOURCES})
+    target_include_directories(gfx3d_opengl_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include
+        ${PROJECT_BINARY_DIR}/src/include
+    )
+    if(APPLE)
+        find_library(GFX3D_OPENGL_FRAMEWORK OpenGL REQUIRED)
+        target_sources(gfx3d_opengl_tests PRIVATE ../../src/video/gfx3d/gfx3d_gl_cgl.cpp)
+        target_compile_definitions(gfx3d_opengl_tests PRIVATE USE_GFX3D_OPENGL)
+        target_link_libraries(gfx3d_opengl_tests PRIVATE ${GFX3D_OPENGL_FRAMEWORK})
+    endif()
+    add_test(NAME Gfx3D.OpenGL COMMAND gfx3d_opengl_tests)
+
 
     add_executable(ogc_deb_tests vid_ogc_deb_test.c)
     target_include_directories(ogc_deb_tests PRIVATE
@@ -141,4 +182,20 @@ if(BUILD_TESTING)
     add_test(NAME Voodoo.LodLog2 COMMAND voodoo_lod_log2_tests)
 
     add_subdirectory(rage128)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(nv3_core_tests
+        nv3_card_tests.cpp nv3_pfifo_tests.cpp nv3_pgraph_tests.cpp nv3_ramdac_tests.cpp
+        ../../src/video/nv3/nv3_card.cpp
+        ../../src/video/nv3/nv3_pfifo.cpp
+        ../../src/video/nv3/nv3_pgraph.cpp
+        ../../src/video/nv3/nv3_pgraph_2d.cpp
+        ../../src/video/nv3/nv3_pgraph_d3d.cpp
+        ../../src/video/nv3/nv3_ramdac.cpp
+        ${GFX3D_TEST_SOURCES})
+    target_include_directories(nv3_core_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/include ${PROJECT_BINARY_DIR}/src/include)
+    target_link_libraries(nv3_core_tests PRIVATE GTest::gtest_main)
+    add_test(NAME NV3.Core COMMAND nv3_core_tests)
 endif()

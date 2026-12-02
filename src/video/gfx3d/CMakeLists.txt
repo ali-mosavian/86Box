@@ -80,3 +80,5 @@ if(TARGET SDL3::SDL3)
 else()
     message(STATUS "gfx3d: SDL3 not found, software backend only")
 endif()
+
+include(gfx3d_cpp.cmake)

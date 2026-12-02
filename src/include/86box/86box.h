@@ -20,6 +20,7 @@
 #ifndef EMU_86BOX_H
 #define EMU_86BOX_H
 
+#include <stdint.h>
 #include <stdio.h>
 
 #if defined(__NetBSD__) || defined(__OpenBSD__)
