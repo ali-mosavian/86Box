@@ -246,10 +246,6 @@ mach64_common_init(const device_t *info)
     mach64->i2c_tv = i2c_gpio_init("tv_ati_mach64");
     mach64->ddc = ddc_init(i2c_gpio_get_bus(mach64->i2c));
 
-#ifdef DMA_BM
-    mach64->dma.lock = thread_create_mutex();
-#endif
-
     return mach64;
 }
 
@@ -683,17 +679,11 @@ mach64_close(void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
 
-#ifdef DMA_BM
-    mach64->dma.state = 0;
-#endif
     mach64->thread_run = 0;
     thread_set_event(mach64->wake_fifo_thread);
     thread_wait(mach64->fifo_thread);
     thread_destroy_event(mach64->wake_fifo_thread);
     thread_close_mutex(mach64->fifo_mutex);
-#ifdef DMA_BM
-    thread_close_mutex(mach64->dma.lock);
-#endif
 
     if (mach64->gt3d) {
         io_removehandler(0x0102, 0x0001, mach64_gtb_genvs_in, NULL, NULL, mach64_gtb_genvs_out, NULL, NULL, mach64);
