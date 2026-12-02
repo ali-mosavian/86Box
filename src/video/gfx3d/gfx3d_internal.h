@@ -254,8 +254,16 @@ extern int gfx3d_batch_conflicts(const gfx3d_batch_t *batch, const gfx3d_extent_
                                  const gfx3d_memory_t *written_memory, const gfx3d_extent_t *read,
                                  const gfx3d_memory_t *read_memory);
 
-/* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]. */
+/* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]; those of GFX3D_DITHER_2X2, [y & 1][x & 1]. */
 extern const uint8_t gfx3d_bayer4[4][4];
+extern const uint8_t gfx3d_bayer2[2][2];
+
+/* The threshold of the state's dither matrix at pixel (x, y). */
+static inline uint32_t
+gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)
+{
+    return (st->dither_matrix == GFX3D_DITHER_2X2) ? gfx3d_bayer2[y & 1][x & 1] : gfx3d_bayer4[y & 3][x & 3];
+}
 
 /* Little-endian load and store of 1-4 bytes. */
 static inline uint32_t

@@ -69,6 +69,11 @@
 #define SH_FLIP_ODD             1
 #define SH_FLIP_EVEN            2
 
+/* A draw's dither in one int: on, by the 2x2 matrix, spread over the destination's whole range. */
+#define SH_DITHER_ON         1
+#define SH_DITHER_2X2        2
+#define SH_DITHER_FULL_RANGE 4
+
 /* A combine of a unit in one int: its operands a, b, c and d from bit 0, SH_OPERAND_BITS each, then invert, the
    2-bit scale and signed_add. An operand is its source in 4 bits, then alpha and complement. */
 #define SH_OPERAND_BITS       6

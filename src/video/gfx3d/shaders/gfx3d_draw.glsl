@@ -47,7 +47,7 @@ GFX3D_UNIFORMS uniform Draw {
     int   alpha_ref;
     int   alpha_test_input;
     int   alpha_out;
-    int   dither;
+    int   dither; /* SH_DITHER_* */
     int   round_half;
     int   quantize;
     uint  zero_extend; /* ARGB8888 bits a target that widens with zero bits keeps of its unpacked colour; else all */

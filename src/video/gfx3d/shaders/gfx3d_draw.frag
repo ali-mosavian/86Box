@@ -41,6 +41,7 @@ layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_written;
 
 const uint kBayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
+const uint kBayer2[4]  = uint[4](2u, 10u, 14u, 6u);
 
 /* v, bits wide, replicated over 8 bits as gfx3d_unpack_color expands it */
 uint
@@ -608,11 +609,26 @@ add_step_fraction(uvec4 c, uint d)
     return c;
 }
 
+/* each channel spread over the bits the destination keeps of it, 255 at their largest, then t sixteenths of a step, as
+   gfx3d_state_t's dither_full_range says: the channel holds the result in those bits */
+uvec4
+spread_full_range(uvec4 c, uint t)
+{
+    uvec3 b  = uvec3(u.dither_bits.xyz);
+    uvec3 up = (c.rgb << (max(b, uvec3(4u)) - uvec3(4u))) >> (uvec3(4u) - min(b, uvec3(4u)));
+    uvec3 v  = (up - (c.rgb >> 4u) + (c.rgb >> (uvec3(12u) - b)) + uvec3(t)) >> 4u;
+
+    c.rgb = v << (uvec3(8u) - b);
+    return c;
+}
+
 uvec4
 dither(uvec4 c)
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    return add_step_fraction(c, kBayer[(p.y & 3) * 4 + (p.x & 3)]);
+    uint  t = ((u.dither & SH_DITHER_2X2) != 0) ? kBayer2[(p.y & 1) * 2 + (p.x & 1)] : kBayer[(p.y & 3) * 4 + (p.x & 3)];
+
+    return ((u.dither & SH_DITHER_FULL_RANGE) != 0) ? spread_full_range(c, t) : add_step_fraction(c, t);
 }
 
 /* (z clamped) * (2^bits - 1) rounded down as gfx3d_shade_span does, in units of 2^-bits so the value is exact */

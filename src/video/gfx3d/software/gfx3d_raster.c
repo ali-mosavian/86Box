@@ -50,6 +50,11 @@ const uint8_t gfx3d_bayer4[4][4] = {
     { 15, 7,  13, 5  }
 };
 
+const uint8_t gfx3d_bayer2[2][2] = {
+    { 2,  10 },
+    { 14, 6  }
+};
+
 /* 0 to 255, truncated; NaN is 0. A float out of int's range or NaN must not reach the conversion, whose result C
    leaves undefined and hosts disagree on. */
 static inline int
@@ -187,6 +192,36 @@ add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
         argb = (argb & ~(0xffu << sh)) | (c << sh);
     }
     return argb;
+}
+
+/* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
+   sixteenths of a step added, as gfx3d_state_t's dither_full_range says: the channel holds the result in those bits. */
+static uint32_t
+spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return argb;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const unsigned int b  = bits[i];
+        const uint32_t     c  = channel(argb, sh);
+        const uint32_t     up = (b >= 4) ? (c << (b - 4)) : (c >> (4 - b));
+        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) + t) >> 4;
+
+        argb = (argb & ~(0xffu << sh)) | ((v << (8 - b)) << sh);
+    }
+    return argb;
+}
+
+/* The colour at pixel (x, y) dithered to the destination's precision, as the state's dither says. */
+static uint32_t
+dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
+{
+    const uint32_t t = gfx3d_dither_threshold(st, x, y);
+
+    return st->dither_full_range ? spread_full_range(st->color_format, color, t) : add_step_fraction(st->color_format, color, t);
 }
 
 /* The texel's alpha under the mask the nearest texel's low alpha bit makes; 0 when no pixel is drawn. */
@@ -378,7 +413,7 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
     if (st->dither)
-        color = add_step_fraction(st->color_format, color, gfx3d_bayer4[y & 3][x & 3]);
+        color = dither_color(st, color, x, y);
     else if (st->round)
         color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
     write_pixel(flat, cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
