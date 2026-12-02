@@ -636,6 +636,14 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
     st->dither_subtract = (fbz & FBZ_DITHER_SUB) && voodoo->dithersub_enabled;
 
+    /* the stipple's pattern mode: byte y & 3 of the register for a row, its bit 7 - (x & 7) for a column, the frame
+       buffer's; the rotate mode, which the register's position through the pixels drawn decides, is not drawn */
+    if ((fbz & (FBZ_STIPPLE | FBZ_STIPPLE_PATT)) == (FBZ_STIPPLE | FBZ_STIPPLE_PATT)) {
+        st->stipple = 1;
+        for (int y = 0; y < 32; y++)
+            st->stipple_pattern[y] = ((params->stipple >> (8 * (y & 3))) & 0xff) * 0x01010101u;
+    }
+
     st->gouraud = 1;
     combiner_of(g, voodoo, params, st);
 

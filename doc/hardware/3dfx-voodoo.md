@@ -63,6 +63,15 @@ established.
   only weighs by 0 or 1 (`AFUNC_AONE`), so the alpha written is 0, the
   source's, the destination's, or their sum. A depth test still reads
   the aux words as depths.
+- Stipple (`FBZ_STIPPLE`). In pattern mode (`FBZ_STIPPLE_PATT`) a pixel
+  draws where bit `7 - (x & 7)` of byte `y & 3` of the stipple register
+  is set, with x and y the frame buffer's column and row (Voodoo2
+  specification, fbzMode). In rotate mode the spec has the pixel test
+  bit 31 and then rotate the register left, and the register keeps its
+  place across triangles. The renderer and both recompilers rotate
+  before they test and reload the register for every triangle. gfx3d
+  draws pattern mode and not rotate mode, which depends on the order
+  pixels are drawn in.
 - TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
   uncombined. Only the two-TMU path runs each TMU's combine.
 
