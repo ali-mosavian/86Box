@@ -1403,6 +1403,14 @@ main(int argc, char **argv)
         st.fog_color = 0x204080;
         check(gpu, "fog", &st, NULL, 1);
 
+        /* the 3dfx Voodoo's fog table at W, drawn by the device */
+        st.fog_from_table = GFX3D_FOG_TABLE_W;
+        for (int i = 0; i < 64; i++) {
+            st.fog_table[i]       = (uint8_t) (255 - i * 4);
+            st.fog_table_delta[i] = (uint8_t) (i * 37);
+        }
+        check_on_device(gpu, "fog table w", &st, NULL, 1);
+
         reset_memory();
         target(&st, format);
         st.alpha_test = 1;

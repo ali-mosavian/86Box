@@ -258,6 +258,27 @@ extern int gfx3d_batch_conflicts(const gfx3d_batch_t *batch, const gfx3d_extent_
 extern const uint8_t gfx3d_bayer4[4][4];
 extern const uint8_t gfx3d_bayer2[2][2];
 
+/* W as the 3dfx Voodoo's 16-bit float of its 32.32 fixed point: the leading zeros of the 16 bits below the point in
+   the top 4 bits, then the 12 bits after the leading one complemented, plus one, held at 0xffff; 0 for a W of 1 or
+   more, below 0 or not a number, 0xf001 under 2^-16. */
+static inline uint32_t
+gfx3d_w_float16(float w)
+{
+    uint32_t     f;
+    unsigned int zeros = 0;
+    uint32_t     v;
+
+    if (!(w >= 0.0f) || (w >= 1.0f))
+        return 0;
+    f = (uint32_t) ((double) w * 4294967296.0);
+    if (!(f >> 16))
+        return 0xf001;
+    while (!(f & (0x80000000u >> zeros)))
+        zeros++;
+    v = (zeros << 12) + ((~f >> (19 - zeros)) & 0xfff) + 1;
+    return (v > 0xffff) ? 0xffff : v;
+}
+
 /* The threshold of the state's dither matrix at pixel (x, y). */
 static inline uint32_t
 gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)

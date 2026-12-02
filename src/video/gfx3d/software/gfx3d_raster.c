@@ -435,6 +435,31 @@ table_fog(const gfx3d_state_t *st, float zc)
     return (st->fog_table[i] * (256 - t) + st->fog_table[(i < 255) ? (i + 1) : 255] * t) >> 8;
 }
 
+/* The fog of fog_table and fog_table_delta at a W, as GFX3D_FOG_TABLE_W says. */
+static uint32_t
+w_table_fog(const gfx3d_state_t *st, float w)
+{
+    const uint32_t d   = gfx3d_w_float16(w);
+    const uint32_t i   = d >> 10;
+    const uint32_t fog = st->fog_table[i] + ((st->fog_table_delta[i] * ((d >> 2) & 0xff)) >> 10);
+
+    return (fog > 255) ? 255 : fog;
+}
+
+/* A pixel's fog, 0 to 255: its interpolated fog, or the state's table's at its depth zc or W. */
+static uint32_t
+pixel_fog(const gfx3d_state_t *st, float fog, float zc)
+{
+    switch (st->fog_from_table) {
+        case GFX3D_FOG_TABLE_DEPTH:
+            return table_fog(st, zc);
+        case GFX3D_FOG_TABLE_W:
+            return w_table_fog(st, fog);
+        default:
+            return (uint32_t) clamp255(fog * 255.0f);
+    }
+}
+
 static uint32_t
 stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
 {
@@ -510,7 +535,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
         in.depth     = depth16(p.z);
-        in.fog       = st->fog_from_table ? table_fog(st, zc) : (uint32_t) clamp255(p.fog * 255.0f);
+        in.fog       = pixel_fog(st, p.fog, zc);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
             if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))

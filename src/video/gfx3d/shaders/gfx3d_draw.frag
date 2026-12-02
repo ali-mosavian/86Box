@@ -602,6 +602,36 @@ register_combine(uvec4 primary, uvec3 secondary, uint fog, uvec4 texel0, uvec4 t
 
 /* ---- The rest of the pixel ---- */
 
+/* W as gfx3d_w_float16 takes it to the 3dfx Voodoo's 16-bit float */
+uint
+w_float16(float w)
+{
+    if (!(w >= 0.0) || (w >= 1.0))
+        return 0u;
+    uint f = uint(w * 4294967296.0);
+    if ((f >> 16u) == 0u)
+        return 0xf001u;
+    uint zeros = 31u - uint(findMSB(f));
+    return min((zeros << 12u) + ((~f >> (19u - zeros)) & 0xfffu) + 1u, 0xffffu);
+}
+
+/* byte i of fog_entries from word base on */
+uint
+fog_entry(int base, uint i)
+{
+    return (u.fog_entries[base + int(i >> 4u)][(i >> 2u) & 3u] >> ((i & 3u) * 8u)) & 0xffu;
+}
+
+/* the fog of the table at W, as GFX3D_FOG_TABLE_W says */
+uint
+w_table_fog(float w)
+{
+    uint d = w_float16(w);
+    uint i = d >> 10u;
+
+    return min(fog_entry(0, i) + ((fog_entry(4, i) * ((d >> 2u) & 0xffu)) >> 10u), 255u);
+}
+
 uvec4
 add_step_fraction(uvec4 c, uint d)
 {
@@ -727,7 +757,7 @@ main()
     v.next     = uvec4(0u);
     v.texture  = uvec4(0u);
     v.color    = uvec4(0u);
-    v.fog      = clamp255(v_specular.a * 255.0);
+    v.fog      = (u.fog_table != 0) ? w_table_fog(v_specular.a) : clamp255(v_specular.a * 255.0);
     v.depth    = (v_depth <= 0.0) ? 0u : ((v_depth >= 256.0) ? 0xffffffu : uint(v_depth * 65535.0));
     if (u.register_combine != 0)
         color = register_combine(color, clamp255(vec4(specular, 0.0)).rgb, v.fog, (u.textures > 0) ? texel[0] : uvec4(0u),

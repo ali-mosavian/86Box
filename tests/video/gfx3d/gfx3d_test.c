@@ -679,6 +679,66 @@ test_guard_drew_triangle(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* The 3dfx Voodoo's depth of a W, as its renderer works it out from W's 32.32 fixed point. */
+static uint32_t
+voodoo_w_depth(float w)
+{
+    const int64_t fixed = (w == w) ? (int64_t) ((double) w * 4294967296.0) : (int64_t) 1 << 32;
+    uint32_t      bits;
+    int           zeros = 0;
+    uint32_t      d;
+
+    if (fixed & 0xffff00000000ll)
+        return 0;
+    if (!(fixed & 0xffff0000))
+        return 0xf001;
+    for (bits = (uint32_t) fixed >> 16; !(bits & 0x8000); bits <<= 1)
+        zeros++;
+    d = ((uint32_t) zeros << 12) + ((~(uint32_t) fixed >> (19 - zeros)) & 0xfff) + 1;
+    return (d > 0xffff) ? 0xffff : d;
+}
+
+/* The 3dfx Voodoo's fog table at W: an entry and its delta at W's depth, for W across its range, under 2^-16, at 1
+   and more, below 0 and not a number. */
+static void
+test_fog_table_w(void)
+{
+    static const float w[] = { 0.999f, 0.75f, 0.5f, 0.3f, 0.1f, 0.0123f, 1.0f / 300.0f, 1.0f / 4000.0f,
+                               1.0f / 65535.0f, 1.0f / 70000.0f, 1.0f, 1.5f, -0.25f, NAN };
+    gfx3d_state_t      st;
+
+    gfx3d_state_reset(&st);
+    st.color_format                  = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch            = WIDTH * 4;
+    st.clip_right                    = WIDTH;
+    st.clip_bottom                   = HEIGHT;
+    st.gouraud                       = 0;
+    st.fog                           = 1;
+    st.fog_from_table                = GFX3D_FOG_TABLE_W;
+    st.combine                       = 1;
+    st.combiner.product              = GFX3D_PRODUCT_SHIFT;
+    st.combiner.fog.rgb.a.source     = GFX3D_SOURCE_FOG; /* the fog itself, weighed by 255 */
+    st.combiner.fog.rgb.c.complement = 1;
+    for (int i = 0; i < 64; i++) {
+        st.fog_table[i]       = (uint8_t) (i * 4);
+        st.fog_table_delta[i] = (uint8_t) (i * 37);
+    }
+    for (size_t k = 0; k < (sizeof(w) / sizeof(w[0])); k++) {
+        gfx3d_vertex_t v[3] = { vertex(0, 0, 0.0f, 0xff000000), vertex(16, 0, 0.0f, 0xff000000),
+                                vertex(0, 16, 0.0f, 0xff000000) };
+        const uint32_t d    = voodoo_w_depth(w[k]);
+        const uint32_t i    = d >> 10;
+        uint32_t       want = st.fog_table[i] + ((st.fog_table_delta[i] * ((d >> 2) & 0xff)) >> 10);
+
+        want = (want > 255) ? 255 : want;
+        for (int n = 0; n < 3; n++)
+            v[n].attr.fog = w[k];
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK((gfx3d_load_le(vram + 1 * WIDTH * 4 + 1 * 4, 4) & 0xff) == want);
+    }
+}
+
 /* A flat colour dithered over the destination's whole range, by either matrix: every pixel of every 8-bit value as
    the 3dfx Voodoo's dither tables have it. */
 static void
@@ -2902,7 +2962,7 @@ test_stipple_and_table_fog(void)
     st.gouraud        = 0;
     st.fog            = 1;
     st.fog_color      = 0x204060;
-    st.fog_from_table = 1;
+    st.fog_from_table = GFX3D_FOG_TABLE_DEPTH;
     for (int i = 0; i < 256; i++)
         st.fog_table[i] = (i & 1) ? 255 : 0;
     memset(vram, 0, sizeof(vram));
@@ -2911,7 +2971,7 @@ test_stipple_and_table_fog(void)
     {
         gfx3d_vertex_t f[3] = { v[0], v[1], v[2] };
 
-        st.fog_from_table = 0;
+        st.fog_from_table = GFX3D_FOG_TABLE_NONE;
         for (int k = 0; k < 3; k++)
             f[k].attr.fog = 63.0f / 255.0f;
         memset(vram, 0, sizeof(vram));
@@ -4704,6 +4764,7 @@ main(void)
     test_guard();
     test_guard_drew_triangle();
     test_dither_full_range();
+    test_fog_table_w();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
