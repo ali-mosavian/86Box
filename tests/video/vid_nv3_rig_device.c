@@ -226,6 +226,22 @@ nv3_rig_vram(nv3_rig_t *rig)
     return rig->d->svga.vram;
 }
 
+void
+nv3_rig_hold_drawing(nv3_rig_t *rig)
+{
+    nv_gfx3d_t *gfx3d = &rig->d->gfx3d;
+
+    gfx3d_renderer_set_threads(gfx3d->renderer, 4);
+    gfx3d->host  = 1;
+    gfx3d->holds = 1;
+}
+
+int
+nv3_rig_holding(const nv3_rig_t *rig)
+{
+    return gfx3d_deferred(rig->d->gfx3d.renderer);
+}
+
 uint8_t *
 nv3_rig_system(nv3_rig_t *rig)
 {

@@ -10,7 +10,7 @@
  *          rig in vid_nv3_rig.h with Creative's TNT board: what its BIOS
  *          and NVIDIA's drivers program, as their traces show it.
  *
- *          Run with a group name (card, pfifo, 2d, display) for one group, or without for
+ *          Run with a group name (card, pfifo, 2d, 3d, display) for one group, or without for
  *          all of them.
  */
 #include <stdint.h>
@@ -531,6 +531,85 @@ test_card_pbus_agp_mirror(void)
     nv3_rig_destroy(r);
 }
 
+/* 3D */
+
+#define H_SURFACE_3D 0x1006u
+
+static uint32_t
+f32(float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+/* nv4_2d_setup's channel with an object of class `id` (54h or 55h) on subchannel 1, drawing into a class 53 surface
+   pair on subchannel 2: R5G6B5 colour at 0, 64x64, 128 bytes a row, no Z. */
+static nv3_rig_t *
+nv4_3d_setup(uint32_t id)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x01000000u | id, 0);
+
+    nv4_ramht(r, H_SURFACE_3D, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x53);
+    nv4_method(r, 2, 0, H_SURFACE_3D);
+    nv4_method(r, 2, 0x184, H_VRAM);
+    nv4_method(r, 2, 0x188, H_VRAM);
+    nv4_method(r, 2, 0x300, 0x00000103);
+    nv4_method(r, 2, 0x304, 0x00400040);
+    nv4_method(r, 2, 0x308, 0x00800080);
+    nv4_method(r, 2, 0x30c, 0);
+    nv4_method(r, 2, 0x310, 0x2000);
+    nv4_method(r, 1, 0x18c, H_SURFACE_3D);
+    return r;
+}
+
+/* On a host GPU the Direct3D classes' state, vertex and draw methods leave VRAM with the renderer: each one that gave
+   it back waited for the GPU and copied colour and depth back (49 times slower glxgears under NVIDIA 71.86); CPU and
+   scanout reads synchronize their own bytes. */
+static void
+test_3d_held_across_methods(void)
+{
+    static const struct {
+        uint32_t id, control, words, draw;
+    } classes[] = {
+        { 0x54, 0x314, 8,  0x600 },
+        { 0x55, 0x33c, 10, 0x540 }
+    };
+    static const float corners[3][2] = { { 8, 8 }, { 40, 8 }, { 8, 40 } };
+
+    for (unsigned c = 0; c < sizeof(classes) / sizeof(classes[0]); c++) {
+        nv3_rig_t *r = nv4_3d_setup(classes[c].id);
+
+        nv3_rig_hold_drawing(r);
+        nv4_method(r, 1, classes[c].control, 0x00100000);
+        for (unsigned v = 0; v < 3; v++) {
+            const uint32_t base = 0x400 + v * classes[c].words * 4;
+            nv4_method(r, 1, base, f32(corners[v][0]));
+            nv4_method(r, 1, base + 4, f32(corners[v][1]));
+            nv4_method(r, 1, base + 8, f32(0.5f));
+            nv4_method(r, 1, base + 12, f32(1.0f));
+            nv4_method(r, 1, base + 16, 0xffff0000);
+        }
+        nv4_method(r, 1, classes[c].draw, 0x210);
+        CHECK(nv3_rig_holding(r), "class %02x: the triangle is not held", classes[c].id);
+        nv4_method(r, 1, 0x400, f32(9.0f));
+        CHECK(nv3_rig_holding(r), "class %02x: a vertex method gave VRAM back", classes[c].id);
+        nv4_method(r, 1, classes[c].control, 0x00100000);
+        CHECK(nv3_rig_holding(r), "class %02x: a state method gave VRAM back", classes[c].id);
+        nv4_method(r, 1, classes[c].draw, 0x210);
+        CHECK(nv3_rig_holding(r), "class %02x: a draw method gave VRAM back", classes[c].id);
+        if (classes[c].id == 0x54) {
+            const uint8_t *vram = nv3_rig_vram(r);
+            CHECK((vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8) == 0xf800 && !nv3_rig_holding(r),
+                  "a read sees %04x, held %d", vram[12 * 128 + 16 * 2] | vram[12 * 128 + 16 * 2 + 1] << 8,
+                  nv3_rig_holding(r));
+        }
+        nv3_rig_destroy(r);
+    }
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -647,6 +726,11 @@ static const test_t twod_tests[] = {
     { NULL,                        NULL                         }
 };
 
+static const test_t threed_tests[] = {
+    { "held across methods", test_3d_held_across_methods },
+    { NULL,                  NULL                        }
+};
+
 static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
@@ -662,6 +746,7 @@ static const struct {
     { "card",    card_tests    },
     { "pfifo",   pfifo_tests   },
     { "2d",      twod_tests    },
+    { "3d",      threed_tests  },
     { "display", display_tests }
 };
 

@@ -1771,6 +1771,9 @@ These are choices and limits of the 86Box implementation, not hardware behavior.
 - Drawing: triangles go through the gfx3d bridge to gfx3d's software
   pipeline or to the host GPU backend chosen once per board (see
   [Verify](nvidia-nv15.md#verify)); there is no other renderer.
+- On a host GPU no method of `54h` or `55h` gives VRAM back to the CPU, as
+  for the 2D classes: drawing stays with the GPU until a CPU or scanout read,
+  or a DMA texture fetched from VRAM, synchronizes its bytes.
 - Sources: [Celsius methods and PIPE map](../../src/video/nvidia/vid_nv_celsius.c) · [Vertex transform](../../src/video/nvidia/vid_nv_celsius_xf.c) · [Combiner register decoding](../../src/video/nvidia/vid_nv_combiner.c) · [Legacy classes 54h and 55h](../../src/video/nvidia/vid_nv_d3d.c) · [The gfx3d bridge](../../src/video/nvidia/vid_nv_gfx3d.c)
 
 ## Open hardware checks

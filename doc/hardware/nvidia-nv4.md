@@ -197,16 +197,23 @@ PCI object in system memory (flags `0002103Dh`).
   their DMA object for each draw, as Celsius fetches them
   (`dma_textures`). Refused, every textured triangle of XP's in-box driver
   was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing.
+- On a host GPU, classes 54h and 55h keep VRAM with the renderer across
+  their methods (`gpu_safe`, as the 2D classes;
+  [Celsius chapter](nvidia-nv15-celsius.md)). Before, every vertex, state
+  and draw method waited for the GPU and copied colour and depth back:
+  NVIDIA 71.86's glxgears ran 49 times slower on Vulkan than in software,
+  nearly all host time in that wait.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.
 
 ## Verify
 
-- `NV4.Card`, `NV4.Pfifo`, `NV4.2D` and `NV4.Display`
+- `NV4.Card`, `NV4.Pfifo`, `NV4.2D`, `NV4.3D` and `NV4.Display`
   ([`vid_nv4_test.c`](../../tests/video/vid_nv4_test.c)) drive the TNT board
   at register level on the NV3 tests' rig; the 2D tests set up a PIO channel
-  and objects as the TNT probes do.
+  and objects as the TNT probes do, and the 3D test draws with the renderer
+  holding its work, as a host GPU does.
 - [`nv4_bios_smoke.py`](../../tests/video/nv4_bios_smoke.py) boots the real
   BIOS with a small test OS (see the [NV15 reference](nvidia-nv15.md#verify)).
 

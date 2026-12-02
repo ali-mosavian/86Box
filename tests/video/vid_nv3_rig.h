@@ -88,4 +88,9 @@ uint8_t *nv3_rig_system(nv3_rig_t *rig);
 /* The card's reads of system memory, as address and size, oldest first; returns their count. */
 unsigned nv3_rig_bus_reads(const nv3_rig_t *rig, uint32_t reads[][2], unsigned max);
 
+/* PGRAPH draws as on a host GPU: the renderer keeps what it draws until a reader synchronizes (the software renderer
+   on threads stands in). nv3_rig_holding says whether it keeps any. */
+void nv3_rig_hold_drawing(nv3_rig_t *rig);
+int  nv3_rig_holding(const nv3_rig_t *rig);
+
 #endif

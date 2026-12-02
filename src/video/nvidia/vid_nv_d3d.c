@@ -411,18 +411,22 @@ nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
     }
 }
 
+/* No method of either class needs VRAM back from a host GPU: binds read instance memory through its barrier, a DMA
+   texture in VRAM synchronizes its bytes as it is fetched, and CPU and scanout reads synchronize their own. */
 const nv_class_t nv_d3d5_class = {
-    .id     = 0x54,
-    .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d5_method,
-    .report = nv_d3d_report
+    .id       = 0x54,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d5_method,
+    .report   = nv_d3d_report
 };
 
 const nv_class_t nv_d3d6_class = {
-    .id     = 0x55,
-    .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d6_method,
-    .report = nv_d3d_report
+    .id       = 0x55,
+    .rules    = NV_CLASS_NOTIFY_DMA,
+    .gpu_safe = { 0, 0x1ffc },
+    .method   = nv_d3d6_method,
+    .report   = nv_d3d_report
 };
 
 /* NV3 (RIVA 128) class 17h, Direct3D 5 TLVERTEX triangles. The methods and their float conversions follow envytools
