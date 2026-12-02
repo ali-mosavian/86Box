@@ -183,7 +183,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   128) characters. The svga core compares from the first character, so the
   model moves such an end a cycle on. Ending where it started, modes `145h`
   and `146h` blanked nothing, shifted the picture right by 512 pixels and
-  lost its last 64 columns.
+  lost its last 64 columns. With CR25 bit 4 clear the end also compares
+  seven bits when it then comes within the line. NVIDIA's drivers end the
+  blank at the line's last character, over 64 characters on in their
+  1600-wide modes ([NV4](nvidia-nv4.md#model-choices)).
 - A line compare of `3FFh` never matches; any other value splits the screen
   as on a VGA. Matching at line 1024 repeated the top of 1600×1200 modes
   over their last 176 lines. No register is known to extend the line

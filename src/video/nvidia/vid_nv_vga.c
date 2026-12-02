@@ -41,9 +41,12 @@ nv10_scanout_address(svga_t *s, uint32_t address)
 /* CR19 and CR2D hold start address bits 16-20 and 21-22, CR19 and CR25 offset bits 8-10 and 11, and CR25 and CR2D
    a bit more of each timing: CR25 bit 4 horizontal blank end bit 6, CR2D bit 2 blank start bit 8. The end compare
    starts after the blank's first character, so an end equal to the start blanks a whole cycle of its bits; bit 7,
-   past the mask, makes the svga core compare seven bits for that. A line compare of 3FFh never matches: the BIOS's
-   and the X server's modes taller than 1024 lines leave it there. Scanout from PCRTC_START (NV4's PCRTC_CONFIG)
-   takes none of the VGA start address. */
+   past the mask, makes the svga core compare seven bits for that. With bit 6 clear the end also compares seven bits
+   when it then comes within the line: NVIDIA's drivers end the blank at the line's last character, which in their
+   1600-wide modes is over 64 characters on. The VGA modes' and the BIOSes' 640-wide ends would come only in the next
+   line on seven bits, and compare six. A line compare of 3FFh never matches: the BIOS's and the X server's modes
+   taller than 1024 lines leave it there. Scanout from PCRTC_START (NV4's PCRTC_CONFIG) takes none of the VGA start
+   address. */
 static void
 nv_vga_extend_timing(svga_t *s)
 {
@@ -66,6 +69,9 @@ nv_vga_extend_timing(svga_t *s)
     const uint32_t end_mask = (s->hblank_end_val & 0x40) ? 0x7f : 0x3f;
     if ((s->hblankstart & end_mask) == ((uint32_t) s->hblank_end_val & end_mask))
         s->hblank_end_val = (int) (((s->hblankstart + end_mask + 1) & 0x7f) | 0x80);
+    else if (!(s->hblank_end_val & 0x40) &&
+             s->hblankstart + (((uint32_t) s->hblank_end_val - s->hblankstart) & 0x7f) < (uint32_t) s->htotal)
+        s->hblank_end_val |= 0x80;
     if (s->split == 0x400)
         s->split = 0xffffff;
 }

@@ -349,7 +349,7 @@ test_ramdac_extended_timing(void)
     crtc_write(r, 0x2d, 0x0f);
     crtc_write(r, 0x25, 0x0f);
     nv3_rig_display(r, &display);
-    CHECK(display.htotal == 256 && display.hdisp == 256, "CR2D extends htotal and hdisp");
+    CHECK(display.htotal == 256 + 5 && display.hdisp == 256, "CR2D extends htotal and hdisp");
     CHECK(display.vtotal == 1024 && display.dispend == 1024 && display.vsyncstart == 1024 && display.vblankstart == 1024,
           "CR25 extends the vertical timings");
     nv3_rig_destroy(r);

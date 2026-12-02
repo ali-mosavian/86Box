@@ -172,6 +172,16 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   and `11Ah` drew 1280×200 and modes `145h` and `146h` 1600×176. CR34–35 do
   not read the scan line (`crtc_scanline`, NV3 only): nothing shows NV4
   doing so.
+- The horizontal blank end compares seven bits, with bit 6 from CR25 bit 4,
+  whenever that end comes within the line. NVIDIA's drivers end the blank at
+  the line's last character, as xf86-video-nv does (`htotal - 1`). XP's
+  in-box 1600×1200 blanks from 199 to 269 in a 270-character line, with
+  CR25 bit 4 clear. On six bits the blank ended at 205. The svga core then
+  drew the line's other 64 characters as a 512-pixel left border, past its
+  2048-pixel lines, and every 1600-wide Windows mode (XP in-box, 3.68,
+  71.84) lost its right 64 pixels. VGA text's ends and the BIOSes' 640-wide
+  ones still compare six bits: on seven they would come in the next line.
+  Found by tracing the CRTC writes (`NV4_TRACE`) of the mode.
 - `PMC_BOOT_0` has the foundry bits. Without them (`00044000h`) nouveau,
   which takes `(BOOT_0 & FF00FFF0h) == 20004000h` with major revision 0 as
   an NV04, said "Unsupported chipset". XP's in-box driver and Detonator 3.68

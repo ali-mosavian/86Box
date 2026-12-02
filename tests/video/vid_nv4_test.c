@@ -977,11 +977,44 @@ test_display_extended_timing(void)
     crtc_write(r, 0x2d, 0x0f);
     crtc_write(r, 0x25, 0x0f);
     nv3_rig_display(r, &display);
-    CHECK(display.htotal == 256 && display.hdisp == 256, "CR2D extends htotal %u and hdisp %u", display.htotal,
+    CHECK(display.htotal == 256 + 5 && display.hdisp == 256, "CR2D extends htotal %u and hdisp %u", display.htotal,
           display.hdisp);
     CHECK(display.vtotal == 1024 && display.dispend == 1024 && display.vsyncstart == 1024 && display.vblankstart == 1024,
           "CR25 extends the vertical timings: %u %u %u %u", display.vtotal, display.dispend, display.vsyncstart,
           display.vblankstart);
+    nv3_rig_destroy(r);
+}
+
+/* NVIDIA's drivers end the horizontal blank at the line's last character, a seven-bit end with bit 6 in CR25 bit 4.
+   XP's in-box 1600x1200 blanks from 199 to 269 (0x10D) in a 270-character line, CR25 bit 4 clear. On six bits the
+   blank ended at 205, and the svga core drew the rest of the line as a 512-pixel left border, past its 2048-pixel
+   lines: Windows' 1600-wide modes lost their right 64 pixels. VGA text's end fits six bits only. */
+static void
+test_display_long_horizontal_blank(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x00, 0x5f); /* mode 3 */
+    crtc_write(r, 0x02, 0x55);
+    crtc_write(r, 0x03, 0x81);
+    crtc_write(r, 0x05, 0xbf);
+    nv3_rig_display(r, &display);
+    CHECK(display.hblank_start == 0x55 && display.hblank_end == 0x21 && display.hblank_bits == 6,
+          "VGA blank %x to %x on %u bits", display.hblank_start, display.hblank_end, display.hblank_bits);
+    crtc_write(r, 0x28, 0x02);
+    crtc_write(r, 0x2d, 0x11);
+    crtc_write(r, 0x25, 0x0f);
+    crtc_write(r, 0x00, 0x09);
+    crtc_write(r, 0x01, 0xc7);
+    crtc_write(r, 0x02, 0xc7);
+    crtc_write(r, 0x03, 0x8d);
+    crtc_write(r, 0x05, 0x09);
+    nv3_rig_display(r, &display);
+    CHECK(display.htotal == 270 && display.hblank_start == 0xc7 && display.hblank_end == 0x0d &&
+              display.hblank_bits == 7,
+          "1600x1200 blank %x to %x on %u bits, htotal %u", display.hblank_start, display.hblank_end,
+          display.hblank_bits, display.htotal);
     nv3_rig_destroy(r);
 }
 
@@ -1169,6 +1202,7 @@ static const test_t display_tests[] = {
     { "general control",  test_display_general_control  },
     { "extended pel panning", test_display_extended_pel_panning },
     { "PCRTC config",     test_display_pcrtc_config     },
+    { "long horizontal blank", test_display_long_horizontal_blank },
     { NULL,               NULL                          }
 };
 
