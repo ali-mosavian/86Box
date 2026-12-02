@@ -3069,6 +3069,65 @@ test_stipple_and_table_fog(void)
     }
 }
 
+/* Pixel 1,1 of a flat triangle of alpha 0x80 drawn over white RGB565 and the depth word depth: the colour and depth
+   words it leaves. */
+static void
+draw_over_depth(const gfx3d_state_t *st, uint16_t depth, uint32_t *color, uint32_t *z)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.25f, 0x80ff4080), vertex(8, 0, 0.25f, 0x80ff4080), vertex(0, 8, 0.25f, 0x80ff4080) };
+    const uint32_t       at   = (1 * WIDTH + 1) * 2;
+
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 2, 0xffff);
+    gfx3d_store_le(vram + st->depth_buffer.offset + at, 2, depth);
+    gfx3d_draw_triangle(&mem, st, &v[0], &v[1], &v[2], 0.5f);
+    *color = gfx3d_load_le(vram + at, 2);
+    *z     = gfx3d_load_le(vram + st->depth_buffer.offset + at, 2);
+}
+
+/* The 3dfx Voodoo's alpha planes: the depth words hold the destination alpha in their low byte. A depth write stores
+   the alpha the pixel leaves there, its high byte 0, a blend reads the destination alpha there, and dest_alpha adds
+   the two, held to 255. */
+static void
+test_alpha_in_depth(void)
+{
+    gfx3d_state_t st;
+    uint32_t      color;
+    uint32_t      z;
+
+    state_rgb565(&st);
+    st.gouraud     = 0;
+    st.dither      = GFX3D_DITHER_NONE;
+    st.depth_bits  = 16;
+    st.depth_write = 1;
+
+    /* without: the depth, 0.25 of 0xffff */
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+
+    /* the pixel's alpha in place of the depth */
+    st.alpha_in_depth = 1;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x0080));
+
+    /* white weighed by the destination alpha 0x34 of the depth word, which the alpha added to it leaves at 0xb4 */
+    st.blend      = 1;
+    st.blend_src  = GFX3D_BLEND_ZERO;
+    st.blend_dst  = GFX3D_BLEND_DST_ALPHA;
+    st.dest_alpha = GFX3D_DEST_ALPHA_ADD;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0x31a6) && (z == 0x00b4));
+
+    /* the sum held to 255 */
+    draw_over_depth(&st, 0x12f0, &color, &z);
+    CHECK(z == 0x00ff);
+
+    /* without the depth write the word stays as it was, still read for the blend */
+    st.depth_write = 0;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0x31a6) && (z == 0x1234));
+}
+
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
    difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
    destination widened with zero low bits. */
@@ -3129,6 +3188,47 @@ test_blend_ops(void)
     gfx3d_store_le(vram + (1 * WIDTH + 1) * 2, 2, 0xffff);
     gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
     CHECK(gfx3d_load_le(vram + (1 * WIDTH + 1) * 2, 2) == 0xffff);
+}
+
+/* The alpha planes, blended by and adding to the destination alpha in the depth words, draw as the interpreter draws
+   them: the host's compiler leaves them to the interpreter. */
+static void
+test_jit_alpha_in_depth(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format        = GFX3D_FMT_RGB565;
+    st.color_buffer.pitch  = 64 * 2;
+    st.clip_right          = 64;
+    st.clip_bottom         = 64;
+    st.depth_write         = 1;
+    st.depth_bits          = 16;
+    st.depth_buffer.offset = COMPILED_BUFFER;
+    st.depth_buffer.pitch  = 64 * 2;
+    st.blend               = 1;
+    st.blend_src           = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst           = GFX3D_BLEND_DST_ALPHA;
+    st.alpha_in_depth      = 1;
+    st.dest_alpha          = GFX3D_DEST_ALPHA_ADD;
+
+    v[0] = vertex(0, 0, 0.1f, 0x80406080);
+    v[1] = vertex(48, 4, 0.5f, 0x2020c010);
+    v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    /* the sum alone, into the colour buffer's alpha */
+    st.alpha_in_depth = 0;
+    st.color_format   = GFX3D_FMT_ARGB4444;
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
 }
 
 /* A stage weighing its texel by its detail factor draws as the interpreter draws it: the host's compiler leaves it to
@@ -5014,7 +5114,9 @@ main(void)
     test_combine_units();
     test_detail_factor();
     test_jit_detail_factor();
+    test_jit_alpha_in_depth();
     test_blend_ops();
+    test_alpha_in_depth();
     test_register_combiner();
     test_register_combiner_nv4();
     test_register_combiner_draws();

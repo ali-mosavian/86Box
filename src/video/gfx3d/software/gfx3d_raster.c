@@ -172,6 +172,8 @@ dest_alpha(gfx3d_dest_alpha_t mode, uint32_t src, uint32_t dst)
             return dst;
         case GFX3D_DEST_ALPHA_INV_DST:
             return 0xff - dst;
+        case GFX3D_DEST_ALPHA_ADD:
+            return ((src + dst) > 0xff) ? 0xff : (src + dst);
         default:
             return src;
     }
@@ -403,8 +405,10 @@ pixel_address(int flat, const gfx3d_buffer_t *b, int x, int y, unsigned int byte
     return flat ? gfx3d_address_rows(b, x, y, bytes) : gfx3d_address(b, x, y, bytes);
 }
 
-__attribute__((always_inline)) static inline void
-write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color)
+/* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. planes is the destination alpha
+   of the depth word under alpha_in_depth. */
+__attribute__((always_inline)) static inline uint32_t
+write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t planes)
 {
     const gfx3d_memory_t *cmem  = gfx3d_buffer_memory(mem, &st->color_buffer);
     const unsigned int    cbpp  = gfx3d_bytes_per_pixel(st->color_format);
@@ -412,23 +416,28 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
     const int             dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
     const uint32_t        src_a = color >> 24;
     uint32_t              dst   = 0;
+    uint32_t              left;
 
     if (cbpp == 0)
-        return;
+        return src_a;
     if (st->blend || dest) {
         dst = gfx3d_unpack_color(st->color_format, read_pixel(flat, cmem, caddr, cbpp), NULL);
         if (st->dest_zero_extend)
             dst &= gfx3d_zero_extend_mask(st->color_format);
+        if (st->alpha_in_depth)
+            dst = (dst & 0xffffff) | (planes << 24);
     }
     if (st->blend)
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_wrap, color, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
+    left = color >> 24;
     if (st->dither != GFX3D_DITHER_NONE)
         color = dither_color(st, color, x, y);
     else if (st->round)
         color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
     write_pixel(flat, cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
+    return left;
 }
 
 /* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range, or its
@@ -543,7 +552,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
 
         if (st->stipple && !((st->stipple_pattern[y & 31] >> (31 - (x & 31))) & 1))
             continue;
-        if (st->depth_test || st->stencil_test)
+        if (st->depth_test || st->stencil_test || st->alpha_in_depth)
             cell = read_pixel(flat, zmem, zaddr, zbytes);
         if (st->depth_test)
             z_pass = gfx3d_compare(st->depth_func, st->depth_test_constant ? st->depth_constant : z, (cell >> zshift) & zmax);
@@ -589,9 +598,16 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
             if (!s_pass || !z_pass)
                 continue;
         }
+        if (st->alpha_in_depth) {
+            const uint32_t alpha = write_color(flat, mem, st, x, y, color, cell & 0xff);
+
+            if (st->depth_write)
+                write_pixel(flat, zmem, zaddr, zbytes, alpha << zshift, zmax << zshift);
+            continue;
+        }
         if (st->depth_write)
             write_pixel(flat, zmem, zaddr, zbytes, z << zshift, zmax << zshift);
-        write_color(flat, mem, st, x, y, color);
+        write_color(flat, mem, st, x, y, color, 0);
     }
 }
 

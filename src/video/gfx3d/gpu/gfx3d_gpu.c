@@ -122,6 +122,9 @@ GPU_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
 GPU_SAME(SH_SOURCE_LOD_FRACTION, GFX3D_SOURCE_LOD_FRACTION);
 GPU_SAME(SH_SOURCE_FOG, GFX3D_SOURCE_FOG);
 GPU_SAME(SH_SOURCE_DETAIL, GFX3D_SOURCE_DETAIL);
+GPU_SAME(SH_DEST_ALPHA_ZERO, GFX3D_DEST_ALPHA_ZERO);
+GPU_SAME(SH_DEST_ALPHA_ONE, GFX3D_DEST_ALPHA_ONE);
+GPU_SAME(SH_DEST_ALPHA_INV_SRC, GFX3D_DEST_ALPHA_INV_SRC);
 _Static_assert(GFX3D_SOURCE_DETAIL < (1 << SH_OPERAND_ALPHA), "a source fits an operand's bits");
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
@@ -226,6 +229,7 @@ typedef struct draw_t {
     int32_t  fog_table;
     int32_t  depth_source, depth_bias, depth_from_constant;
     uint32_t depth_constant;
+    int32_t  alpha_in_depth, dest_alpha;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -481,6 +485,9 @@ alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
             w->shader = SH_ALPHA_OUT_ONE;
             w->src    = GFX3D_BLEND_INV_DST_ALPHA;
             return !needed;
+        case GFX3D_DEST_ALPHA_ADD:
+            w->dst = GFX3D_BLEND_ONE; /* a unorm target saturates */
+            return 1;
         default: /* the alpha going into the blend */
             return 1;
     }
@@ -1499,6 +1506,8 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->depth_source        = (int32_t) st->depth_source;
     d->depth_bias          = st->depth_bias;
     d->depth_from_constant = st->depth_test_constant;
+    d->alpha_in_depth      = st->alpha_in_depth;
+    d->dest_alpha          = (int32_t) st->dest_alpha;
     d->depth_constant      = st->depth_constant;
     if (st->fog_from_table == GFX3D_FOG_TABLE_W)
         fill_fog_table(st, d);
@@ -1559,6 +1568,19 @@ splits_alpha(const gfx3d_state_t *st)
     const int after = st->blend && (reads_dest_alpha(st->blend_src) || reads_dest_alpha(st->blend_dst));
 
     return !after || !st->depth_write || passes_again(st->depth_func);
+}
+
+/* Whether the device draws the alpha planes: the shader stores the alpha the pixel leaves as its depth, so nothing may
+   read the destination alpha the depth words hold, nor test the depth they no longer hold. */
+static int
+planes_drawable(const gfx3d_state_t *st)
+{
+    const gfx3d_dest_alpha_t m = st->dest_alpha;
+
+    if (st->depth_test || st->stencil_test || (st->blend && (reads_dest_alpha(st->blend_src) || reads_dest_alpha(st->blend_dst))))
+        return 0;
+    return (m == GFX3D_DEST_ALPHA_ZERO) || (m == GFX3D_DEST_ALPHA_ONE) || (m == GFX3D_DEST_ALPHA_SRC)
+        || (m == GFX3D_DEST_ALPHA_INV_SRC) || ((m == GFX3D_DEST_ALPHA_RESULT) && !st->blend);
 }
 
 static void
@@ -1786,13 +1808,14 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH) || (st->blend && st->blend_wrap)
-        || (st->depth_test_constant && st->depth_write)
+        || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, blend the fixed function cannot do, nearest keys, split chains, buffers outside video memory,
-           pixels across pages, or a target of 10 bits a channel, whose low bits software clears */
+           fog table, blend the fixed function cannot do, alpha planes read or tested, nearest keys, split chains,
+           buffers outside video memory, pixels across pages, or a target of 10 bits a channel, whose low bits
+           software clears */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */

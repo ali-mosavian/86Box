@@ -149,6 +149,11 @@
 #define SH_ALPHA_OUT_ONE    1
 #define SH_ALPHA_OUT_INVERT 2
 
+/* gfx3d_dest_alpha_t: those the alpha planes write without the destination */
+#define SH_DEST_ALPHA_ZERO    1
+#define SH_DEST_ALPHA_ONE     2
+#define SH_DEST_ALPHA_INV_SRC 4
+
 /* How a target format keeps red, green and blue. */
 #define SH_MIX_CHANNELS  0
 #define SH_MIX_LUMA      1 /* one value of their weighted sum */

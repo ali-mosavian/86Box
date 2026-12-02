@@ -67,5 +67,7 @@ GFX3D_UNIFORMS uniform Draw {
     int   depth_bias;
     int   depth_from_constant; /* the depth written is depth_constant, as stored, for the depth test alone */
     uint  depth_constant;
+    int   alpha_in_depth; /* the depth written is the alpha dest_alpha leaves, as stored */
+    int   dest_alpha;     /* SH_DEST_ALPHA_*, of one that reads no destination */
 }
 u;

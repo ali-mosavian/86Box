@@ -731,6 +731,30 @@ depth(float z, float w)
     return float(q) * u.depth_unit;
 }
 
+/* the alpha dest_alpha leaves of the alpha a going into the blend, of the modes that read no destination, which the
+   alpha planes store as the depth, in units of 2^-bits */
+float
+planes_depth(uint a)
+{
+    uint q;
+
+    switch (u.dest_alpha) {
+        case SH_DEST_ALPHA_ZERO:
+            q = 0u;
+            break;
+        case SH_DEST_ALPHA_ONE:
+            q = 255u;
+            break;
+        case SH_DEST_ALPHA_INV_SRC:
+            q = 255u - a;
+            break;
+        default:
+            q = a;
+            break;
+    }
+    return float(q) * u.depth_unit;
+}
+
 uint
 tested_alpha(uvec4 color, uint texel_alpha, uint diffuse_alpha)
 {
@@ -775,6 +799,7 @@ main()
     vec3     specular            = (u.gouraud != 0) ? v_specular.rgb : v_flat_specular.rgb;
     uint     diffuse_alpha       = color.a;
     uint     texel_alpha         = 255u;
+    uint     blend_alpha; /* the alpha going into the blend */
     uvec4    texel[SH_MAX_TEXTURES];
     int      level[SH_MAX_TEXTURES];
     uint     fraction[SH_MAX_TEXTURES];
@@ -855,6 +880,7 @@ main()
     }
     if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(tested, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
         discard;
+    blend_alpha = color.a;
     if (u.alpha_out == SH_ALPHA_OUT_ONE)
         color.a = 255u;
     else if (u.alpha_out == SH_ALPHA_OUT_INVERT)
@@ -868,5 +894,5 @@ main()
 
     o_color      = vec4(color) / 255.0;
     o_written    = vec4(1.0);
-    gl_FragDepth = depth(v_depth, v_w);
+    gl_FragDepth = (u.alpha_in_depth != 0) ? planes_depth(blend_alpha) : depth(v_depth, v_w);
 }
