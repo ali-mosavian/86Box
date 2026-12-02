@@ -1913,8 +1913,9 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
-           table, alpha planes read or tested, destination key, nearest keys, split chains, buffers outside video
-           memory, pixels across pages, or a target of 10 bits a channel, whose low bits software clears */
+           table, alpha planes read or tested, destination key, blend rounding its sum once, dither the shader has
+           not, nearest keys, split chains, buffers outside video memory, pixels across pages, or a target of 10 bits
+           a channel, whose low bits software clears */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
