@@ -219,7 +219,7 @@ pipeline(sdl_gpu_t *s, SDL_GPUShader *vert, SDL_GPUShader *frag, const SDL_GPUCo
          Uint32 ncolors, const SDL_GPUDepthStencilState *depth, SDL_GPUTextureFormat depth_format, int vertex_input)
 {
     /* position, colour, specular and fog, each stage's coordinates, each stage's texture */
-    static const Uint32               floats[7] = { 3, 4, 4, 3, 3, 4, 4 };
+    static const Uint32               floats[7] = { 4, 4, 4, 3, 3, 4, 4 };
     SDL_GPUVertexBufferDescription    buffer;
     SDL_GPUVertexAttribute            attributes[7];
     SDL_GPUGraphicsPipelineCreateInfo info;

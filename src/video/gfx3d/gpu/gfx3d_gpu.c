@@ -1911,22 +1911,23 @@ append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices,
         out[0]  = vertices[i]->x + shift;
         out[1]  = vertices[i]->y + shift;
         out[2]  = a->z;
-        out[3]  = c->r;
-        out[4]  = c->g;
-        out[5]  = c->b;
-        out[6]  = c->a;
-        out[7]  = c->sr;
-        out[8]  = c->sg;
-        out[9]  = c->sb;
-        out[10] = a->fog;
+        out[3]  = a->w;
+        out[4]  = c->r;
+        out[5]  = c->g;
+        out[6]  = c->b;
+        out[7]  = c->a;
+        out[8]  = c->sr;
+        out[9]  = c->sg;
+        out[10] = c->sb;
+        out[11] = a->fog;
         for (int k = 0; k < GFX3D_MAX_TEXTURES; k++) {
             const gfx3d_coord_t *tc = &a->tex[k];
 
-            out[11 + 3 * k] = st->perspective ? (tc->s * tc->w) : tc->s;
-            out[12 + 3 * k] = st->perspective ? (tc->t * tc->w) : tc->t;
-            out[13 + 3 * k] = st->perspective ? tc->w : 1.0f;
+            out[12 + 3 * k] = st->perspective ? (tc->s * tc->w) : tc->s;
+            out[13 + 3 * k] = st->perspective ? (tc->t * tc->w) : tc->t;
+            out[14 + 3 * k] = st->perspective ? tc->w : 1.0f;
         }
-        memcpy(&out[11 + 3 * GFX3D_MAX_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
+        memcpy(&out[12 + 3 * GFX3D_MAX_TEXTURES], v->setup.texture_attr, sizeof(v->setup.texture_attr));
     }
     v->batch_floats += 3 * GFX3D_VERTEX_FLOATS;
 }

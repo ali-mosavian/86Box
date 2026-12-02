@@ -82,6 +82,7 @@ random_vertex(void)
     v.attr.b   = (float) (next() % 256);
     v.attr.a   = (float) (next() % 256);
     v.attr.fog = (float) (next() % 1000) / 1000.0f;
+    v.attr.w   = v.attr.fog; /* a W of 0 to 1, as random as the fog, the draws the same */
     for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
         v.attr.tex[i].w = 0.5f + (float) (next() % 1000) / 666.0f;
         v.attr.tex[i].s = (float) (next() % 3000) / 1000.0f - 1.0f;

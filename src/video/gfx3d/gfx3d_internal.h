@@ -404,13 +404,14 @@ gfx3d_depth_bytes(const gfx3d_state_t *st)
 }
 
 /* Every interpolated attribute, and the colours among them, for operations that treat them alike. */
-#define GFX3D_ATTR_FIELDS(X)                                                                  \
-    X(z)                                                                                      \
-    X(r)                                                                                      \
-    X(g)                                                                                      \
-    X(b)                                                                                      \
-    X(a) X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
-        X(tex[1].w)
+#define GFX3D_ATTR_FIELDS(X)                                                             \
+    X(z)                                                                                 \
+    X(r)                                                                                 \
+    X(g)                                                                                 \
+    X(b)                                                                                 \
+    X(a)                                                                                 \
+    X(sr) X(sg) X(sb) X(fog) X(tex[0].s) X(tex[0].t) X(tex[0].w) X(tex[1].s) X(tex[1].t) \
+        X(tex[1].w) X(w)
 #define GFX3D_COLOR_FIELDS(X) X(r) X(g) X(b) X(a) X(sr) X(sg) X(sb)
 
 /* Twice a triangle's signed area; one of 0, or not finite, draws nothing. */

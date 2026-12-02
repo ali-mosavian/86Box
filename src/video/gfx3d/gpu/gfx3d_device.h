@@ -23,7 +23,7 @@
 #include <86box/gfx3d.h>
 
 #define GFX3D_DEVICE_MAX_SIZE 8192 /* image width and height every device takes */
-#define GFX3D_VERTEX_FLOATS   25   /* x y z, r g b a, specular r g b, fog, each stage's s t w, each stage's texture */
+#define GFX3D_VERTEX_FLOATS   26   /* x y z w, r g b a, specular r g b, fog, each stage's s t w, each stage's texture */
 
 typedef enum gfx3d_image_kind_t {
     GFX3D_IMAGE_COLOR,         /* RGBA, 8 bits a channel; drawn into */
