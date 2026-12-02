@@ -1770,6 +1770,23 @@ test_fill_other_memory(gfx3d_renderer_t *gpu)
     }
 }
 
+/* YUV texels by BT.601 and by a matrix in its place, as the interpreter converts them. */
+static void
+test_yuv_matrix(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_YUYV, 4, 1, TEXELS);
+    st.texture_function = GFX3D_TEX_REPLACE;
+    check_on_device(gpu, "yuv", &st, NULL, 1);
+    st.texture[0].yuv.coef[0][0] = 1;
+    st.texture[0].yuv.coef[1][1] = 1;
+    st.texture[0].yuv.coef[2][2] = 1;
+    check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2465,6 +2482,7 @@ main(int argc, char **argv)
     test_synchronize_begin(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
+    test_yuv_matrix(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);

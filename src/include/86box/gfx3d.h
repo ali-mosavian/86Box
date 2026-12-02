@@ -593,6 +593,15 @@ typedef struct gfx3d_texel_order_t {
     const uint32_t *v; /* one a row */
 } gfx3d_texel_order_t;
 
+/* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,
+   0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1; a
+   4:2:0 texel (u, v) the chroma at (u >> 1, v >> 1) of its planes. All zero: ITU-R BT.601. */
+typedef struct gfx3d_yuv_matrix_t {
+    int32_t      coef[3][3];
+    int32_t      offset[3];
+    unsigned int shift;
+} gfx3d_yuv_matrix_t;
+
 #define GFX3D_ZERO_EXTEND_COLOR 2 /* a texture's zero_extend: the colours alone */
 
 #define GFX3D_TEXEL_KEYS 2
@@ -641,6 +650,7 @@ typedef struct gfx3d_texture_t {
        an axis */
     unsigned int       weight_bits;
     gfx3d_filter_rule_t filter_rule;
+    gfx3d_yuv_matrix_t  yuv;          /* of a YUYV, UYVY or AYUV8888 texel */
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
@@ -898,16 +908,6 @@ typedef enum gfx3d_convert_t {
        format as gfx3d_pack_color packs it */
     GFX3D_CONVERT_CHANNELS
 } gfx3d_convert_t;
-
-/* YUV to RGB: channel c (R, G, B) = clamp((coef[c][0] * Y + coef[c][1] * U + coef[c][2] * V + offset[c]) >> shift,
-   0, 255), alpha FFh or AYUV8888's own. A 4:2:2 pixel takes its pair's chroma, the pair texels u & ~1 and u | 1; a
-   4:2:0 texel (u, v) the chroma at (u >> 1, v >> 1) of its planes. All zero: ITU-R BT.601, as gfx3d_fetch_texel
-   converts. */
-typedef struct gfx3d_yuv_matrix_t {
-    int32_t      coef[3][3];
-    int32_t      offset[3];
-    unsigned int shift;
-} gfx3d_yuv_matrix_t;
 
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
    K is the nearest texel at the steps as the source format stores it, or with key_converted its S, and its S that

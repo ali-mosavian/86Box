@@ -5139,6 +5139,37 @@ test_texture_formats_more(void)
     }
 }
 
+/* A YUV texture converts by a matrix of its own, 4:2:2 and AYUV8888, and without one by BT.601. */
+static void
+test_yuv_matrix(void)
+{
+    /* red = Y, green = U, blue = V + 1 */
+    static const gfx3d_yuv_matrix_t own = {
+        .coef   = { { 2, 0, 0 }, { 0, 2, 0 }, { 0, 0, 2 } },
+        .offset = { 0, 0, 2 },
+        .shift  = 1
+    };
+    gfx3d_texture_t tex;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 0);
+    gfx3d_store_le(vram, 4, 0x80408060); /* 4:2:2: Y0 60, U 80, Y1 40, V 80 */
+    tex.format      = GFX3D_FMT_YUYV;
+    tex.pair_chroma = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, 0x40, 0x80, 0x80));
+    tex.yuv = own;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xff608081);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0xff408081);
+    tex.signed_chroma = 1; /* 80 is 128 below 0, which the conversion's unsigned chroma has at 0 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xff600001);
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_AYUV8888; /* A 80, Y 40, U 80, V 60 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == gfx3d_yuv_argb(&gfx3d_bt601, 0x80, 0x40, 0x80, 0x60));
+    tex.yuv = own;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80408061);
+}
+
 /* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
    4-bit alphas and DXT5's alphas with six between and with four and 0 and 255. Texel i of a block is (i & 3, i >> 2),
    its selector bits 2i. */
@@ -5649,6 +5680,15 @@ test_texcache_finds_and_orders(void)
     gfx3d_texcache_add(&cache, &entries[1], &mem, &tex);
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == &entries[1]);
     tex.codebook_id = 1;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+
+    /* and so are the same YUV texels by another matrix */
+    small_texture(&tex, 96);
+    tex.format = GFX3D_FMT_YUYV;
+    gfx3d_texcache_remove(&cache, &entries[2]);
+    gfx3d_texcache_add(&cache, &entries[2], &mem, &tex);
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == &entries[2]);
+    tex.yuv = gfx3d_bt601;
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
 }
 
@@ -6316,6 +6356,7 @@ main(void)
     test_texel_order();
     test_vq_texture();
     test_zero_extend_color();
+    test_yuv_matrix();
     test_filter_cells();
     test_lod_rules();
     test_triangle_lod();
