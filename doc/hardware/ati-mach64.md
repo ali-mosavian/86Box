@@ -35,6 +35,11 @@ CRTC_VLINE_INT latches as the CRTC_VLINE line starts, line 0 included, on
 every chip. svga starts a frame's first line with its line count still at
 vtotal, and the card takes that count as line 0.
 
+The VGA's vertical retrace interrupt reaches the card's interrupt line on
+every chip: INTA on PCI, the jumpered IRQ on ISA and VLB. CR11 bit 4 clear
+holds it clear, CR11 bit 5 disables it, and GENS0 bit 7 shows it pending
+(RRG-G02700 10-13, 10-27).
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,

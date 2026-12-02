@@ -31,6 +31,7 @@ typedef struct card_host_t {
     uint8_t         svga_in;  /* what the VGA core answers */
     uint16_t        svga_out_addr; /* the last write the card passed to it */
     uint8_t         svga_out_val;
+    int             inta; /* the card's PCI interrupt line */
 } card_host_t;
 
 extern card_host_t card_host;
