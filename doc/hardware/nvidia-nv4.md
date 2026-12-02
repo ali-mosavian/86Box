@@ -85,7 +85,9 @@ images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. Detonator
 3.68 at 32 bpp fills GDI rectangles with pattern ROPs (ROP object class 43,
 pattern class 44, operation ROP_AND).
 Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
-point pairs from `400h`).
+point pairs from `400h`). Linux 2.4's rivafb 0.9.2a sets its pattern through
+NV1's class 18 (object `01008018h`), which the TNT still takes: shape
+`308h`, colours `310h`/`314h`, bitmap `318h`/`31Ch`.
 
 ## Driver behaviour
 
@@ -144,6 +146,9 @@ point pairs from `400h`).
 - Pattern ROPs work on 32-bit fills and on blits (`graph_2d_rop3`), as
   on NV10. Without them 3.68's 32-bit desktop stopped at its first GDI
   rectangle: no taskbar, then a hang.
+- Class 18 runs class 44's monochrome pattern methods (`nv1_ctx_pattern_class`;
+  NV5 gains it too). Missing, it refused method `308h` and rivafb spun on
+  the FIFO's free count at modprobe.
 - NV4's class 5C draws lines as NV10's does, the class being the same on
   both (NV5 shares NV4's classes and gains it too). Without a method it
   refused its colour, and 3.68's desktop stopped drawing at its first line.

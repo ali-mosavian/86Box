@@ -488,7 +488,7 @@ static const test_t twod_tests[] = {
     { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
     { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
     { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
-    /* NV1_PATTERN_PENDING */
+    { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
     { NULL,                        NULL                         }
 };
 

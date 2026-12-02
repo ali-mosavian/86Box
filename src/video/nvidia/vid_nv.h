@@ -950,7 +950,7 @@ uint32_t                nv_ctx_register_read(nv_t *d, uint32_t addr, int complet
 void                    nv_ctx_register_write(nv_t *d, uint32_t addr, uint32_t value);
 extern const nv_class_t nv_ctx_clip_class;
 extern const nv_class_t nv_ctx_rop_class;
-extern const nv_class_t nv_ctx_pattern_class;
+extern const nv_class_t nv_ctx_pattern_class, nv1_ctx_pattern_class;
 extern const nv_class_t nv_ctx_chroma_class;
 extern const nv_class_t nv_ctx_beta4_class;
 

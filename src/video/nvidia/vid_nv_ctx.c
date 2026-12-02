@@ -373,6 +373,12 @@ const nv_class_t nv_ctx_pattern_class = {
     .method = nv_ctx_pattern_method
 };
 
+/* NV1's pattern class, which the TNT still takes: class 44's monochrome methods 300h-31Ch. */
+const nv_class_t nv1_ctx_pattern_class = {
+    .id     = 0x18,
+    .method = nv_ctx_pattern_method
+};
+
 const nv_class_t nv_ctx_chroma_class = {
     .id     = 0x57,
     .format = NV_FORMAT_CHROMA,

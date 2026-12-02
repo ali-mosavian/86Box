@@ -59,6 +59,7 @@ const nv_class_t *const nv4_classes[] = {
     &nv_surface_2d_class,
     &nv_ctx_rop_class,
     &nv_ctx_pattern_class,
+    &nv1_ctx_pattern_class,
     &nv4_gdi_class,
     &nv_surface_swizzled_class,
     &nv_surface_3d_class,
