@@ -1611,12 +1611,12 @@ passes_again(gfx3d_compare_t func)
     return (func == GFX3D_CMP_ALWAYS) || (func == GFX3D_CMP_EQUAL) || (func == GFX3D_CMP_LESS_EQUAL) || (func == GFX3D_CMP_GREATER_EQUAL);
 }
 
-/* Whether the shaders sample a texture as gfx3d does: not one keyed on the nearest texel alone, nor one whose chain
-   is split between memories. */
+/* Whether the shaders sample a texture as gfx3d does: not one keyed on the nearest texel alone or by a key rule of its
+   own, nor one whose chain is split between memories. */
 static int
 samplable(const gfx3d_texture_t *tex)
 {
-    return !(tex->key_nearest && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex);
+    return !((tex->key_nearest || (tex->key_rule != GFX3D_KEY_RULE_ZERO)) && gfx3d_texture_keyed(tex)) && !gfx3d_texture_split(tex);
 }
 
 static int

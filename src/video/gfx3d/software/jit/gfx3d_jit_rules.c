@@ -55,11 +55,11 @@ gfx3d_jit_step_adds(gfx3d_format_t format, uint32_t d)
 }
 
 /* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,
-   of a texture whose texels keep the alpha they store. */
+   of a texture whose texels keep the alpha they store and whose keyed texels count as 0. */
 static int
 keys_compiled(const gfx3d_texture_t *tex)
 {
-    return !gfx3d_texture_keyed(tex) || (!tex->key_nearest && !tex->opaque && (tex->key[1].func == GFX3D_CMP_NEVER));
+    return !gfx3d_texture_keyed(tex) || (!tex->key_nearest && (tex->key_rule == GFX3D_KEY_RULE_ZERO) && !tex->opaque && (tex->key[1].func == GFX3D_CMP_NEVER));
 }
 
 /* A unit the state draws with reads the source. */
