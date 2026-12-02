@@ -95,6 +95,29 @@ high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
   with `4112h` (640×480, 32 bpp, linear), `4F03h` and `4F01h` `4112h`, and
   draws at `PhysBasePtr`. With a wrong `PhysBasePtr` it clears physical
   memory and the machine resets.
+- **XP in-box `nv3`** (`nv3.sys`/`nv3.dll` 3.43, NVIDIA's Windows 2000
+  driver): the miniport reads the monitor's EDID through
+  `VideoPortDDCMonitorHelper` on CR3E–3F and writes
+  `HardwareInformation.ChipType`, `DacType`, `MemorySize` and `BiosString`,
+  which DxDiag shows ("NV3", "Integrated RAMDAC", 4 MB). It reaches the CRTC
+  and sequencer through BAR0's PRMCIO and PRMVIO aliases (`6013D4h`,
+  `0C03C4h`): over a million SR6 unlock and CR index writes in a short
+  session.
+  GDI drawing goes by PIO into channel 0's user area at `800000h`, mostly
+  long image-from-CPU runs (methods `400h`–`47Ch`). DirectDraw only: the
+  display driver has no Direct3D callbacks and names an OpenGL ICD,
+  `nv3oglnt.dll`, that XP does not ship.
+- **NVIDIA 3.37 for Windows 9x** (`nv3disp.drv`, `nv3.vxd`, `nv3rm.vxd`,
+  `nv3dd32.dll`, `nv3ogl.dll`): PIO into channel 0 as well. Methods for
+  objects the hardware does not take raise PFIFO's cache error; the resource
+  manager then handles them: `PMC_INTR_EN` off, `PFIFO_CACHES` and
+  `CACHE1_PULL0` off, `PFIFO_INTR` cleared, `CACHE1_GET` stepped on, pulling
+  and reassignment back on. A DxDiag Direct3D 7 test runs on class `17h`
+  (about 300,000 methods for 10,700 triangles, 24 dwords each at
+  `1000h`–`105Ch`); GDI uses classes `0Ch`, `1Ch`, `11h`, `15h`, `05h`,
+  `02h`, `06h`, `10h` and `0Dh`, with notifies (`104h`) on `0Ch`. The INF
+  writes no `INFO` values, so Win98's DxDiag shows Chip and DAC Type "n/a",
+  as it does for NVIDIA's later Win9x drivers.
 
 ## Model choices
 
