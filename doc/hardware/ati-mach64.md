@@ -61,6 +61,14 @@ The CT, VT and 3D Rage drive the DDC lines from DAC_CNTL bits 24-29. The
 GX has no DDC there, and a write to those bits leaves the bus alone. The
 VT3's DDC is on GP_IO instead.
 
+## Draw engine
+
+On every chip, a write to any draw engine register other than HOST_DATA
+ends a draw that is still waiting for host data. The manual says the draw
+"will panic and complete the draw operation with a garbage color"
+(RRG-G02700 4-80). Here the rest is drawn from zero host data, and
+BUS_HOST_ERR_INT (BUS_CNTL bit 23) sets.
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),

@@ -728,6 +728,13 @@ enum {
     DP_BYTE_PIX_ORDER = (1 << 24)
 };
 
+/* BUS_CNTL's interrupt status bits, which a written 1 acknowledges (RRG-G02700
+   4-8). */
+enum {
+    BUS_FIFO_ERR_INT = (1u << 21),
+    BUS_HOST_ERR_INT = (1u << 23)
+};
+
 #define WIDTH_1BIT 3
 #define WIDTH_4BIT 4
 
@@ -847,6 +854,7 @@ void     mach64_pci_write(int func, int addr, int len, uint8_t val, void *priv);
 void     mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val);
 void     mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val);
 void     mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val);
+void     mach64_accel_host_data_cut(mach64_t *mach64, uint32_t addr);
 void     mach64_reset_engine(mach64_t *mach64);
 
 /* The command FIFO (vid_ati_mach64_fifo.c). */

@@ -36,6 +36,11 @@ mach64_device_ready(mach64_t *mach64)
 }
 
 void
+mach64_update_irqs(UNUSED(mach64_t *mach64))
+{
+}
+
+void
 ati_eeprom_load(UNUSED(ati_eeprom_t *eeprom), UNUSED(char *fn), UNUSED(int type))
 {
 }
