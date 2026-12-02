@@ -105,7 +105,11 @@ capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
   unlocks the extended CRTC with SR6 = `57h`, after reading `3D0h` (it writes
   `5706h` there instead when that read is not `FFFFh`). It probes
-  `PMC_BOOT_0` and `PFB_BOOT_0` through RMA on every VBE call.
+  `PMC_BOOT_0` and `PFB_BOOT_0` through RMA on every VBE call. At POST it
+  writes `PFB_BOOT_0`, which the drivers then read: ELSA `06h` (4 MB SGRAM,
+  128-bit), Creative `23h` (bit 5 SDRAM, `RAM_AMOUNT` 3: 8 MB to
+  `riva_hw.c`). Creative's VBE `4F00h` still reports 4 MB: it maps
+  `RAM_AMOUNT` 1 to 2 MB and every other value to 4 MB.
 - **XP `vga.sys`** (VgaSave, used during boot, in Safe Mode and until the
   board's driver loads): VBE `4F00h`, `4F01h` for every mode, then `4F02h`
   with `4112h` (640×480, 32 bpp, linear), `4F03h` and `4F01h` `4112h`, and
@@ -191,6 +195,9 @@ capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
   `014Fh` and XP named the monitor "Default Monitor".
 - The cursor is 32×32 A1R5G5B5 in instance memory: a clear alpha bit XORs its
   colour, and its channels widen by repeating their top bits.
+- `PFB_BOOT_0` keeps what is written to it, every bit; its reset value is
+  the ELSA BIOS's for the RIVA 128 and `04h` for the 128ZX boards. Read-only,
+  it kept the CT6730 at `04h`, which the drivers read as 8 MB SGRAM.
 - Unknown PFB, PEXTDEV and PRAMDAC registers do not read back, and the PLL
   registers take every bit.
 - Cases left undefined, where the model's output is not checked: pattern

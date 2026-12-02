@@ -507,6 +507,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->ptimer_mul = chip->ptimer_multiplier;
     d->pmc_enable = chip->pmc_enable_reset;
     d->strap = chip->strap;
+    d->fb_boot = chip->pfb_boot;
     d->fb_config[0] = chip->pfb_config_reset;
     for (unsigned i = 0; i < 4; i++)
         d->pll[i] = chip->pll_reset[i];

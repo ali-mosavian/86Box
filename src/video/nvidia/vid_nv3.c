@@ -128,6 +128,7 @@ static const uint32_t nv3_trace_registers[] = {
     .pfb_config_reset      = 0x1114,                      \
     .pfb_cstatus           = 0,                           \
     .pfb_refctrl           = 0,                           \
+    .pfb_boot_writable     = 1,                           \
                                                           \
     .crtc_lock              = 1,                          \
     .crtc_timing_extensions = 1,                          \

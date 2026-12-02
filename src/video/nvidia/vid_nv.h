@@ -176,6 +176,7 @@ typedef struct nv_chip_t {
     uint16_t ptimer_divider, ptimer_multiplier; /* at reset */
     uint32_t pfb_config_reset;            /* PFB_CONFIG_0 at reset */
     uint8_t  pfb_cstatus;                 /* PFB_CSTATUS reports the VRAM size */
+    uint8_t  pfb_boot_writable;           /* the BIOS writes PFB_BOOT_0 once it has sized the memory */
     uint8_t  pfb_refctrl;                 /* PFB_REFCTRL keeps its auto-refresh bit */
 
     /* Display */
@@ -564,7 +565,7 @@ typedef struct nv_t {
     unsigned channel_mask; /* PFIFO and PGRAPH channel IDs */
     uint32_t bar[2];
     uint32_t rma_address, rma_data;
-    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_config[2], fb_refctrl;
+    uint32_t pbus_post[NV4_PBUS_POST_COUNT], strap, fb_boot, fb_config[2], fb_refctrl;
     uint32_t pbus_intr, pbus_intr_enable;
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
     int      crtc_unlocked;       /* SR06 */

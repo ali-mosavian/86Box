@@ -91,6 +91,23 @@ test_card_ct6730_agp(void)
     nv3_rig_destroy(r);
 }
 
+/* The BIOS sizes the memory and writes PFB_BOOT_0, which the drivers read (riva_hw.c's nv3GetConfig): ELSA's RIVA
+   128 BIOS writes 06h (4 MB SGRAM, 128-bit), Creative's CT6730 BIOS 23h (SDRAM, RAM_AMOUNT 3: 8 MB). */
+static void
+test_card_bios_memory_config(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_CT6730, MB8, 0);
+
+    wr(r, PFB_BOOT_0, 0x23);
+    CHECK(rd(r, PFB_BOOT_0) == 0x23, "PFB_BOOT_0 after the CT6730 BIOS: %08x", rd(r, PFB_BOOT_0));
+    nv3_rig_destroy(r);
+
+    r = nv3_rig_create(NV3_RIG_RIVA128, MB4, 0);
+    wr(r, PFB_BOOT_0, 0x06);
+    CHECK(rd(r, PFB_BOOT_0) == 0x06, "PFB_BOOT_0 after the ELSA BIOS: %08x", rd(r, PFB_BOOT_0));
+    nv3_rig_destroy(r);
+}
+
 static void
 test_card_driver_init_idle(void)
 {
@@ -1689,6 +1706,7 @@ typedef struct {
 static const test_t card_tests[] = {
     { "probe reads",                  test_card_probe_reads                       },
     { "CT6730 AGP",                   test_card_ct6730_agp                        },
+    { "BIOS memory config",           test_card_bios_memory_config                },
     { "driver init idle",             test_card_driver_init_idle                  },
     { "timer counts",                 test_card_timer_counts                      },
     { "timer alarm",                  test_card_timer_alarm                       },

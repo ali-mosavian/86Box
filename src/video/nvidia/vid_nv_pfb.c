@@ -239,7 +239,7 @@ nv_pfb_read(nv_t *d, uint32_t addr, int completes)
     if (d->chip->tiling && tile_offset < NV10_TILE_COUNT * 16)
         return nv10_pfb_tile_read(d->fb_tile, tile_offset);
     switch (addr) {
-        case 0x100000: return d->chip->pfb_boot;
+        case 0x100000: return d->fb_boot;
         case 0x100200: return d->fb_config[0];
         case 0x100204: return d->fb_config[1];
         case 0x10020c: return d->chip->pfb_cstatus ? d->chip->vram_size : 0;
@@ -258,6 +258,10 @@ nv_pfb_write(nv_t *d, uint32_t addr, uint32_t value)
         return;
     }
     switch (addr) {
+        case 0x100000:
+            if (d->chip->pfb_boot_writable)
+                d->fb_boot = value;
+            break;
         case 0x100200:
             if (d->fb_config[0] != value) {
                 d->fb_config[0] = value;
