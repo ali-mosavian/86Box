@@ -62,5 +62,9 @@ GFX3D_UNIFORMS uniform Draw {
     float y_dir; /* -1 where clip space y runs up from the last row */
     int   color_op;
     int   fog_table; /* the fog is fog_entries' at W */
+    int   depth_source; /* SH_DEPTH_* */
+    int   depth_bias;
+    int   depth_from_constant; /* the depth written is depth_constant, as stored, for the depth test alone */
+    uint  depth_constant;
 }
 u;

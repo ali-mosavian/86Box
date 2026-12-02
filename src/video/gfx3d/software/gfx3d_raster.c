@@ -431,6 +431,17 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
     write_pixel(flat, cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
 }
 
+/* A pixel's depth as stored, as the state's depth source and bias say: its z of 0 to 1 over the depth's range, or its
+   w as the 3dfx Voodoo's W buffer stores it; the bias added, held to the range. */
+static uint32_t
+pixel_depth(const gfx3d_state_t *st, float zc, float w, uint32_t zmax)
+{
+    int64_t d = (st->depth_source == GFX3D_DEPTH_W_FLOAT16) ? (int64_t) gfx3d_w_float16(w) : (int64_t) ((double) zc * zmax);
+
+    d += st->depth_bias;
+    return (d < 0) ? 0 : ((d > (int64_t) zmax) ? zmax : (uint32_t) d);
+}
+
 /* The fog of fog_table at a depth zc of 0 to 1. */
 static uint32_t
 table_fog(const gfx3d_state_t *st, float zc)
@@ -517,7 +528,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
     for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
         const uint32_t      zaddr       = pixel_address(flat, &st->depth_buffer, x, y, zbytes);
         const float         zc          = (p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f; /* NaN is 0 */
-        const uint32_t      z           = (uint32_t) ((double) zc * zmax);
+        const uint32_t      z           = pixel_depth(st, zc, p.w, zmax);
         const gfx3d_attr_t *c           = st->gouraud ? &p : start;
         uint32_t            color       = attr_color(c);
         const uint32_t      diffuse_a   = color >> 24;
@@ -535,7 +546,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         if (st->depth_test || st->stencil_test)
             cell = read_pixel(flat, zmem, zaddr, zbytes);
         if (st->depth_test)
-            z_pass = gfx3d_compare(st->depth_func, z, (cell >> zshift) & zmax);
+            z_pass = gfx3d_compare(st->depth_func, st->depth_test_constant ? st->depth_constant : z, (cell >> zshift) & zmax);
         if (st->stencil_test) {
             stencil = (cell >> st->stencil_shift) & 0xff;
             s_pass  = gfx3d_compare(st->stencil_func, st->stencil_ref & st->stencil_mask, stencil & st->stencil_mask);

@@ -682,9 +682,9 @@ dither(uvec4 c)
     return ((u.dither & SH_DITHER_FULL_RANGE) != 0) ? spread_full_range(c, t) : add_step_fraction(c, t);
 }
 
-/* (z clamped) * (2^bits - 1) rounded down as gfx3d_shade_span does, in units of 2^-bits so the value is exact */
-float
-depth(float z)
+/* (z clamped) * (2^bits - 1) rounded down as gfx3d_shade_span does */
+uint
+depth_of_z(float z)
 {
     float zc = clamp(z, 0.0, 1.0);
     float x;
@@ -698,6 +698,23 @@ depth(float z)
         i = floor(x);
         q = uint(i) - (((x - i) < zc) ? 1u : 0u);
     }
+    return q;
+}
+
+/* the pixel's depth as gfx3d_shade_span's pixel_depth has it, from z or w with the bias, held to the range; or the
+   constant the depth test compares; in units of 2^-bits so the value is exact */
+float
+depth(float z, float w)
+{
+    uint q   = (u.depth_source == SH_DEPTH_W_FLOAT16) ? w_float16(w) : depth_of_z(z);
+    uint max = uint(u.depth_max);
+
+    if (u.depth_from_constant != 0)
+        q = u.depth_constant;
+    else if (u.depth_bias < 0)
+        q = (q > uint(-u.depth_bias)) ? (q - uint(-u.depth_bias)) : 0u;
+    else
+        q = ((max - q) > uint(u.depth_bias)) ? (q + uint(u.depth_bias)) : max;
     return float(q) * u.depth_unit;
 }
 
@@ -836,5 +853,5 @@ main()
 
     o_color      = vec4(color) / 255.0;
     o_written    = vec4(1.0);
-    gl_FragDepth = depth(v_depth);
+    gl_FragDepth = depth(v_depth, v_w);
 }

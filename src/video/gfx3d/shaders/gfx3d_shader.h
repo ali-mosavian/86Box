@@ -69,6 +69,9 @@
 #define SH_FLIP_ODD             1
 #define SH_FLIP_EVEN            2
 
+#define SH_DEPTH_Z              0
+#define SH_DEPTH_W_FLOAT16      1
+
 /* A draw's dither in one int: on, by the 2x2 matrix, spread over the destination's whole range. */
 #define SH_DITHER_ON         1
 #define SH_DITHER_2X2        2

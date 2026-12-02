@@ -159,6 +159,7 @@ GPU_SAME(SH_RC_UNSIGNED, GFX3D_RC_UNSIGNED);
 GPU_SAME(SH_RC_STAGES, GFX3D_RC_STAGES);
 GPU_SAME(SH_MAX_CLIP_RECTS, GFX3D_MAX_CLIP_RECTS);
 GPU_SAME(SH_COMBINE_KEYS, GFX3D_COMBINE_KEYS);
+GPU_SAME(SH_DEPTH_W_FLOAT16, GFX3D_DEPTH_W_FLOAT16);
 
 typedef gfx3d_rect_t rect_t;
 
@@ -220,6 +221,8 @@ typedef struct draw_t {
     float    y_dir;
     int32_t  color_op;
     int32_t  fog_table;
+    int32_t  depth_source, depth_bias, depth_from_constant;
+    uint32_t depth_constant;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -1486,7 +1489,11 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     if (st->register_combine)
         fill_register_combiner(&st->register_combiner, d);
     d->specular         = st->specular;
-    d->fog              = st->fog;
+    d->fog                 = st->fog;
+    d->depth_source        = (int32_t) st->depth_source;
+    d->depth_bias          = st->depth_bias;
+    d->depth_from_constant = st->depth_test_constant;
+    d->depth_constant      = st->depth_constant;
     if (st->fog_from_table == GFX3D_FOG_TABLE_W)
         fill_fog_table(st, d);
     d->alpha_test       = st->alpha_test;
@@ -1773,6 +1780,7 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
         || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH) || (st->blend && st->blend_wrap)
+        || (st->depth_test_constant && st->depth_write)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))

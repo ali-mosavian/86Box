@@ -1404,6 +1404,24 @@ main(int argc, char **argv)
         st.fog_color = 0x204080;
         check(gpu, "fog", &st, NULL, 1);
 
+        /* a depth from w as the 3dfx Voodoo's W buffer stores it, a biased depth, and a depth test on a constant that
+           writes no depth, drawn by the device */
+        reset_memory();
+        target(&st, format);
+        st.depth_test   = 1;
+        st.depth_write  = 1;
+        st.depth_func   = GFX3D_CMP_LESS;
+        st.depth_source = GFX3D_DEPTH_W_FLOAT16;
+        check_on_device(gpu, "depth from w", &st, NULL, 1);
+        st.depth_source = GFX3D_DEPTH_Z;
+        st.depth_bias   = -3000;
+        check_on_device(gpu, "depth bias", &st, NULL, 1);
+        st.depth_bias          = 0;
+        st.depth_write         = 0;
+        st.depth_test_constant = 1;
+        st.depth_constant      = 0x8000;
+        check_on_device(gpu, "depth test on a constant", &st, NULL, 1);
+
         /* flat pixels dropped by combine keys on bit 7 of the iterated red and bit 0 of its alpha, drawn by the device */
         reset_memory();
         target(&st, format);
