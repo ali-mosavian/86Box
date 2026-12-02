@@ -301,7 +301,9 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
 uint32_t
 gfx3d_texel_mask(const gfx3d_texture_t *tex)
 {
-    return tex->zero_extend ? gfx3d_zero_extend_mask(tex->format) : 0xffffffff;
+    if (!tex->zero_extend)
+        return 0xffffffff;
+    return gfx3d_zero_extend_mask(tex->format) | ((tex->zero_extend == GFX3D_ZERO_EXTEND_COLOR) ? 0xff000000 : 0);
 }
 
 /* The alpha a texture's texels read with over the one they store. */

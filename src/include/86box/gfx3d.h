@@ -593,6 +593,8 @@ typedef struct gfx3d_texel_order_t {
     const uint32_t *v; /* one a row */
 } gfx3d_texel_order_t;
 
+#define GFX3D_ZERO_EXTEND_COLOR 2 /* a texture's zero_extend: the colours alone */
+
 #define GFX3D_TEXEL_KEYS 2
 
 typedef struct gfx3d_texture_t {
@@ -641,7 +643,8 @@ typedef struct gfx3d_texture_t {
     gfx3d_filter_rule_t filter_rule;
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
-    int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */
+    int                 zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits; of
+                                          GFX3D_ZERO_EXTEND_COLOR the colours alone, the alpha with its high bits */
     int                opaque;        /* a texel read from memory has an alpha of FFh; the border keeps its own */
     /* a texel matches the keys when any of them holds for its value: the palette index of CI4 and CI8 texels, else
        their ARGB8888 as stored, before opaque. A texel the filter reads that matches reads as 0, and the pixel is
