@@ -105,12 +105,18 @@ endforeach()
 # The card as a whole: every file of the Mach64, against stand-ins for the
 # 86Box services it calls.
 file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
-add_executable(mach64_card_tests vid_ati_mach64_card_test.c vid_ati_mach64_card_host.c ${MACH64_CARD_SOURCES})
+add_executable(mach64_card_tests
+    vid_ati_mach64_card_test.c
+    vid_ati_mach64_card_host.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+    ${MACH64_CARD_SOURCES}
+)
 target_include_directories(mach64_card_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
     ${PROJECT_BINARY_DIR}/src/include
 )
+target_link_libraries(mach64_card_tests PRIVATE gfx3d Threads::Threads)
 if(UNIX)
     target_link_libraries(mach64_card_tests PRIVATE m)
 endif()
