@@ -257,15 +257,34 @@ typedef struct gfx3d_unit_t {
     gfx3d_flip_t    flip;
 } gfx3d_unit_t;
 
+/* A key: a value matches when func(value & mask, key & mask) holds; a texture's on its texels, a combine key's on a
+   source of the combiner. */
+typedef struct gfx3d_texel_key_t {
+    gfx3d_compare_t func;
+    uint32_t        key;
+    uint32_t        mask;
+} gfx3d_texel_key_t;
+
+#define GFX3D_COMBINE_KEYS 2
+
+/* A key on a source of the combiner, read after the texture stages and before the colour unit: the pixel is dropped,
+   its colour and depth, where the source's ARGB8888 matches test, as the 3dfx Voodoo drops one by its chroma key on
+   the colour path's other input and by its alpha mask on the alpha path's. test.func GFX3D_CMP_NEVER: no key. */
+typedef struct gfx3d_combine_key_t {
+    gfx3d_source_t    source;
+    gfx3d_texel_key_t test;
+} gfx3d_combine_key_t;
+
 /* How the colour of a pixel is made: each texture stage from its texel and the next stage's output, from the last
    up, then the colour unit, then with the state's fog the fog unit. */
 typedef struct gfx3d_combiner_t {
-    gfx3d_product_t product;
-    gfx3d_unit_t    stage[GFX3D_MAX_TEXTURES];
-    gfx3d_unit_t    color;
-    gfx3d_unit_t    fog;
-    uint32_t        color0; /* ARGB8888 */
-    uint32_t        color1;
+    gfx3d_product_t     product;
+    gfx3d_unit_t        stage[GFX3D_MAX_TEXTURES];
+    gfx3d_unit_t        color;
+    gfx3d_unit_t        fog;
+    uint32_t            color0; /* ARGB8888 */
+    uint32_t            color1;
+    gfx3d_combine_key_t key[GFX3D_COMBINE_KEYS];
 } gfx3d_combiner_t;
 
 /* Register combiners: general stages that compute products of registers into registers, then a final stage that
@@ -505,13 +524,6 @@ typedef struct gfx3d_clip_rect_t {
 } gfx3d_clip_rect_t;
 
 #define GFX3D_TEXEL_KEYS 2
-
-/* A texel key: a texel matches when func(value & mask, key & mask) holds. */
-typedef struct gfx3d_texel_key_t {
-    gfx3d_compare_t func;
-    uint32_t        key;
-    uint32_t        mask;
-} gfx3d_texel_key_t;
 
 typedef struct gfx3d_texture_t {
     gfx3d_format_t       format;

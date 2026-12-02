@@ -68,7 +68,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
     const int depth = st->depth_test || st->depth_write;
 
     if ((st->textures > GFX3D_MAX_TEXTURES) || st->stencil_test || st->stipple || st->fog_from_table
-        || st->register_combine
+        || st->register_combine || (st->combine && gfx3d_combiner_keyed(&st->combiner))
         || ((st->dither != GFX3D_DITHER_NONE)
             && ((st->dither != GFX3D_DITHER_TRUNCATED) || (st->dither_matrix != GFX3D_DITHER_4X4)))) /* on the interpreter */
         return 0;

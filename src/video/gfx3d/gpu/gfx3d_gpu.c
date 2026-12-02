@@ -158,6 +158,7 @@ GPU_SAME(SH_RC_SCALE_HALF, GFX3D_RC_SCALE_HALF);
 GPU_SAME(SH_RC_UNSIGNED, GFX3D_RC_UNSIGNED);
 GPU_SAME(SH_RC_STAGES, GFX3D_RC_STAGES);
 GPU_SAME(SH_MAX_CLIP_RECTS, GFX3D_MAX_CLIP_RECTS);
+GPU_SAME(SH_COMBINE_KEYS, GFX3D_COMBINE_KEYS);
 
 typedef gfx3d_rect_t rect_t;
 
@@ -208,6 +209,7 @@ typedef struct draw_t {
     uint32_t rc_stages[GFX3D_RC_STAGES][4];
     uint32_t rc_final[4];
     uint32_t fog_entries[8][4];
+    uint32_t combine_keys[GFX3D_COMBINE_KEYS][4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
@@ -1463,6 +1465,12 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     gfx3d_combiner_of(st, &combiner);
     d->product        = (int32_t) combiner.product;
     d->units_rgb[0]   = unit_bits(&combiner.color.rgb);
+    for (int k = 0; k < GFX3D_COMBINE_KEYS; k++) {
+        d->combine_keys[k][0] = (uint32_t) combiner.key[k].source;
+        d->combine_keys[k][1] = (uint32_t) combiner.key[k].test.func;
+        d->combine_keys[k][2] = combiner.key[k].test.key;
+        d->combine_keys[k][3] = combiner.key[k].test.mask;
+    }
     d->units_alpha[0] = unit_bits(&combiner.color.alpha);
     for (int i = 0; i < GFX3D_MAX_TEXTURES; i++) {
         d->units_rgb[1 + i]   = unit_bits(&combiner.stage[i].rgb);

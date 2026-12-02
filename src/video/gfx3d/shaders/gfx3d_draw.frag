@@ -405,6 +405,26 @@ source(int s, values_t v)
     }
 }
 
+/* an r g b a colour as ARGB8888 */
+uint
+argb_word(uvec4 c)
+{
+    return (c.a << 24u) | (c.r << 16u) | (c.g << 8u) | c.b;
+}
+
+/* whether a combine key drops the pixel, its source read after the texture stages */
+bool
+combine_keyed(values_t v)
+{
+    for (int k = 0; k < SH_COMBINE_KEYS; k++) {
+        uvec4 key = u.combine_keys[k];
+
+        if ((int(key.y) != SH_CMP_NEVER) && compare(int(key.y), argb_word(source(int(key.x), v)) & key.w, key.z & key.w))
+            return true;
+    }
+    return false;
+}
+
 /* a / b rounded down for b above 0: integer division rounds toward 0, a step too high where it leaves a remainder
    below 0 */
 ivec4
@@ -771,7 +791,9 @@ main()
         v.texture  = v.next;
         v.texel    = uvec4(0u);
         v.fraction = 0u;
-        color      = unit(u.units_rgb.x, u.units_alpha.x, false, v);
+        if (combine_keyed(v))
+            discard;
+        color = unit(u.units_rgb.x, u.units_alpha.x, false, v);
     }
     if (u.textures > 0)
         texel_alpha = texel[0].a;

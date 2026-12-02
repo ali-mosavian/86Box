@@ -131,6 +131,7 @@
 
 #define SH_MAX_TEXTURES    2
 #define SH_MAX_CLIP_RECTS  4
+#define SH_COMBINE_KEYS             2
 #define SH_MAX_PAGES       16 /* the pages of the texture atlas */
 
 /* What the shader makes of its alpha before the blend. */
