@@ -800,6 +800,26 @@ genena_tests(void)
     }
 }
 
+/* A card reset empties the FIFO, and its timing model's with it: GUI_STAT
+   reads idle after one, whatever was queued before. */
+static void
+reset_timing_tests(void)
+{
+    mach64_t *mach64;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64ragepro_device;
+    mach64          = mach64ragepro_device.init(&mach64ragepro_device);
+    mach64_ext_writel(0x6c4, 0x12345678, mach64); /* DP_FRGD_CLR, left in the FIFO */
+    mach64_reset(mach64);
+    tsc += 1000000;
+    if (mach64_ext_readl(0x738, mach64) & 1) {
+        printf("FAIL GUI_STAT busy after a reset\n");
+        failures++;
+    }
+    mach64ragepro_device.close(mach64);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -831,6 +851,7 @@ main(int argc, char **argv)
     pci_40h_tests();
     aperture_register_tests();
     genena_tests();
+    reset_timing_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }
