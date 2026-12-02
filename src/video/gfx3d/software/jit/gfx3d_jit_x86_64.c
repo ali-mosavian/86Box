@@ -67,8 +67,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include "jit/gfx3d_jit.h"
-#include "jit/gfx3d_jit_x86_64.h"
+#include "software/jit/gfx3d_jit.h"
+#include "software/jit/gfx3d_jit_x86_64.h"
 
 /* the attributes as four vectors of four floats */
 _Static_assert(sizeof(gfx3d_attr_t) == 15 * sizeof(float), "gfx3d_attr_t is 15 floats");

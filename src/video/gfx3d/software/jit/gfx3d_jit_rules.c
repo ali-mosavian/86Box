@@ -21,7 +21,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
-#include "jit/gfx3d_jit_rules.h"
+#include "software/jit/gfx3d_jit_rules.h"
 
 int
 gfx3d_jit_layout_of(gfx3d_format_t format, gfx3d_jit_layout_t *l)

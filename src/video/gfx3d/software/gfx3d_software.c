@@ -21,7 +21,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "gfx3d_internal.h"
-#include "jit/gfx3d_jit.h"
+#include "software/jit/gfx3d_jit.h"
 
 typedef struct software_t {
     gfx3d_memory_t   mem;
