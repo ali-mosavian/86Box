@@ -1309,13 +1309,22 @@ mach64_3d_z_test(uint16_t src, uint16_t dst, int test)
     }
 }
 
+/* COLOR_OVERRIDE is the 3D Rage's: with TEX_MAP_AEN the colour
+   interpolators replace the texel's colour, and the texel gives only its
+   alpha (RRG-G02700 6-5). On the Pro bit 13 is ALPHA_BLEND_SAT. */
+static int
+mach64_3d_color_override(const mach64_chip_t *chip, uint32_t cntl)
+{
+    return (chip->engine3d == MACH64_3D_RAGE) && (cntl & TEX_MAP_AEN) && (cntl & COLOR_OVERRIDE);
+}
+
 /* TEX_LIGHT_FCN: 0 replaces with the texel, 1 modulates by the shading,
    2 blends towards the texel by its alpha. COLOR_OVERRIDE keeps the shading
    with the texel's alpha. */
 static inline rgba_t
-mach64_3d_texture_light(uint32_t cntl, rgba_t texel, rgba_t shade)
+mach64_3d_texture_light(uint32_t cntl, int color_override, rgba_t texel, rgba_t shade)
 {
-    if (cntl & COLOR_OVERRIDE) {
+    if (color_override) {
         int a = texel.a;
 
         texel   = shade;
@@ -2139,6 +2148,7 @@ typedef struct mach64_3d_pixel_t {
     int                 z_write;
     int                 dst_compare;
     uint32_t            dst_compare_mask;
+    int                 color_override;
     rgba_t              fog;
     mach64_3d_texture_t texture[11];
 } mach64_3d_pixel_t;
@@ -2156,6 +2166,7 @@ mach64_3d_pixel_init(mach64_3d_t *ctx, const mach64_3d_dst_t *dst, int z_pitch, 
     px->z_write          = px->z_enabled && (px->z_cntl & Z_MASK);
     px->dst_compare      = mach64_3d_destination_compare_enabled(mach64->clr_cmp_cntl);
     px->dst_compare_mask = (dst->bpp == 1) ? 0xff : ((dst->bpp == 2) ? 0xffff : 0xffffffff);
+    px->color_override   = mach64_3d_color_override(mach64->chip, px->cntl);
     px->fog.r            = (mach64->dp_frgd_clr >> 16) & 0xff;
     px->fog.g            = (mach64->dp_frgd_clr >> 8) & 0xff;
     px->fog.b            = mach64->dp_frgd_clr & 0xff;
@@ -2186,7 +2197,7 @@ mach64_3d_pixel_source(mach64_3d_t *ctx, const mach64_3d_pixel_t *px, rgba_t sha
 
         if (!draw || key_inhibit || !mach64_3d_texture_alpha(px->cntl, &texel, shade.a))
             return 0;
-        *src = mach64_3d_texture_light(px->cntl, texel, shade);
+        *src = mach64_3d_texture_light(px->cntl, px->color_override, texel, shade);
     }
     if (px->alpha_fog == ALPHA_FOG_FOG)
         *src = mach64_3d_lerp(px->fog, *src, shade.a);
