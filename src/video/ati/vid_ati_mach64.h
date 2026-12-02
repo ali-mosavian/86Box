@@ -221,6 +221,164 @@ enum {
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
 
 typedef struct mach64_3d_t     mach64_3d_t;
+/* What a chip of the mach64 family is and has: one mach64_chip_t for each,
+   in vid_ati_mach64gx.c, vid_ati_mach64ct.c, vid_ati_mach64vt.c,
+   vid_ati_rage.c, vid_ati_ragepro.c, vid_ati_ragexl.c and vid_ati_ragelt.c,
+   beside the boards built on it. */
+typedef enum mach64_mem_cntl_t {
+    MACH64_MEM_CNTL_NONE,
+    MACH64_MEM_CNTL_GX,
+    MACH64_MEM_CNTL_GT, /* 2 and 4 MB as 2 and 3 */
+    MACH64_MEM_CNTL_GTB /* 512K units less one */
+} mach64_mem_cntl_t;
+
+typedef enum mach64_bar2_t {
+    MACH64_BAR2_NONE,
+    MACH64_BAR2_BAR,
+    MACH64_BAR2_REGS /* the 4K register aperture */
+} mach64_bar2_t;
+
+typedef enum mach64_be_regs_t {
+    MACH64_BE_REGS_NONE,
+    MACH64_BE_REGS_LE, /* as in the little-endian aperture */
+    MACH64_BE_REGS_4K
+} mach64_be_regs_t;
+
+typedef enum mach64_dac_t {
+    MACH64_DAC_68860,
+    MACH64_DAC_INTERNAL
+} mach64_dac_t;
+
+typedef enum mach64_pll_t {
+    MACH64_PLL_ICS2595,
+    MACH64_PLL_CT,
+    MACH64_PLL_VT, /* adds VCLK_SRC_SEL and the test registers */
+    MACH64_PLL_VTB /* adds the XDIV post dividers */
+} mach64_pll_t;
+
+typedef enum mach64_ext_vpll_t {
+    MACH64_EXT_VPLL_NONE,
+    MACH64_EXT_VPLL_UPDATE, /* the update bit only */
+    MACH64_EXT_VPLL_DIVIDERS
+} mach64_ext_vpll_t;
+
+typedef enum mach64_gp_io_t {
+    MACH64_GP_IO_NONE,
+    MACH64_GP_IO_VT,
+    MACH64_GP_IO_VT3,
+    MACH64_GP_IO_GTB
+} mach64_gp_io_t;
+
+typedef enum mach64_ddc_t {
+    MACH64_DDC_NONE,
+    MACH64_DDC_DAC_CNTL,
+    MACH64_DDC_GP_IO_GTB,
+    MACH64_DDC_GP_IO_PRO,
+    MACH64_DDC_LT_GIO,
+    MACH64_DDC_GP_IO_VT3
+} mach64_ddc_t;
+
+typedef enum mach64_dp_pix_width_t {
+    MACH64_DP_PIX_WIDTH_3BIT,
+    MACH64_DP_PIX_WIDTH_PRO
+} mach64_dp_pix_width_t;
+
+typedef enum mach64_engine3d_t {
+    MACH64_3D_NONE,
+    MACH64_3D_RAGE,
+    MACH64_3D_PRO
+} mach64_engine3d_t;
+
+typedef enum mach64_fifo_t {
+    MACH64_FIFO_48,
+    MACH64_FIFO_128,
+    MACH64_FIFO_PRO
+} mach64_fifo_t;
+
+typedef enum mach64_busmaster_t {
+    MACH64_BM_NONE,
+    MACH64_BM_IIC,
+    MACH64_BM_PRO
+} mach64_busmaster_t;
+
+typedef enum mach64_overlay_t {
+    MACH64_OVERLAY_NONE,
+    MACH64_OVERLAY_VT,  /* masked read-back, BUF0_OFFSET */
+    MACH64_OVERLAY_VTB, /* latched, SCALER_BUF */
+    MACH64_OVERLAY_GTB  /* VTB with the bit 8 mixer */
+} mach64_overlay_t;
+
+typedef struct mach64_chip_t {
+    /* Identity */
+    uint16_t              pci_device;       /* PCI device ID */
+    uint32_t              config_chip_id;   /* CONFIG_CHIP_ID; the PCI revision is its 31:24 */
+    mach64_mem_cntl_t     mem_cntl;         /* MEM_CNTL's reset value and memory size code */
+    uint8_t               mem_bndry;        /* MEM_BNDRY in MEM_CNTL 18:16 */
+
+    /* Bus */
+    uint8_t               pci_status;       /* PCI STATUS, 06h */
+    uint8_t               pci_command_mask; /* writable PCI COMMAND bits */
+    uint8_t               agp_rates;        /* AGP capability at 50h: its rate bits; 0 none */
+    uint16_t              pci_pmc;          /* power management capability at 5Ch: its PMC; 0 none */
+    uint8_t               subsys_alias;     /* subsystem IDs at 2Ch from CONFIG_STAT1, written through 4Ch */
+    uint8_t               block_io;         /* block I/O in BAR1, PCI 40h bit 2 */
+    mach64_bar2_t         bar2;             /* BAR2 */
+    uint8_t               pci_40h_kept;     /* PCI 40h kept as written, bit 3 (the GENENA lock) included */
+    uint8_t               rom_bar_64k;      /* the ROM BAR decodes 31:16 only */
+
+    /* Registers */
+    uint8_t               config_ct;        /* the CT's CONFIG registers: CONFIG_CNTL alias, fixed 2x8 MB aperture, CFG_VGA_DIS, writable CONFIG_STAT0 */
+    uint8_t               blk1;             /* register block 1 (BUS_EXT_REG_EN) */
+    mach64_be_regs_t      be_regs;          /* registers at the top of the big-endian aperture */
+    uint8_t               gtb_regs;         /* the GT-B's block 0 additions: latched registers, GP_IO, I2C and LCD decode */
+    uint8_t               mpp;              /* the MPP at ECh-FBh */
+
+    /* VGA */
+    uint8_t               ati_vga_ext;      /* ATI extended VGA registers at 1CEh; without, CRTC_GEN_CNTL 27 and 30 */
+    uint8_t               cr12_v_disp;      /* CR12 writes CRTC_V_DISP (USE_SHADOWED_VEND) */
+
+    /* DAC and CRTC */
+    mach64_dac_t          dac;              /* the RAMDAC, and the cursor in it */
+    uint32_t              dac_cntl_mask;    /* writable DAC_CNTL bits */
+    uint8_t               palette_hicolor;  /* 15, 16 and 24 bpp through the palette */
+    uint8_t               crtc_h_9bit;      /* 9-bit CRTC_H_TOTAL and CRTC_H_SYNC_STRT_HI */
+    uint32_t              crtc_int_mask;    /* CRTC_INT_CNTL's interrupt enables */
+    uint8_t               vblank_bit2_int;  /* CRTC_VBLANK_BIT2_INT, CRTC_INT_CNTL 31 */
+    uint8_t               lcd_regs;         /* LCD_INDEX and LCD_DATA */
+    uint8_t               lt_crtc2;         /* the Rage LT Pro's shadow and second CRTC registers */
+    uint8_t               lt_pm;            /* the Rage LT Pro's POWER_MANAGEMENT */
+
+    /* Clock */
+    mach64_pll_t          pll;              /* the pixel clocks' source */
+    mach64_ext_vpll_t     ext_vpll;         /* the extended VPLL registers */
+    double                pll_ref_hz;       /* the PLL's reference; 0 is 14.31818 MHz */
+
+    /* General purpose I/O and DDC */
+    mach64_gp_io_t        gp_io;            /* GP_IO's decode */
+    mach64_ddc_t          ddc;              /* the pins the DDC bus is on */
+    uint32_t              lt_gio_sda;       /* LT_GIO's DDC data bit */
+    uint32_t              lt_gio_scl;       /* LT_GIO's DDC clock bit */
+
+    /* 2D engine */
+    uint8_t               gui_ct;           /* the CT's draw engine additions: HOST_BIG_ENDIAN_EN, POLYGON_RTEDGE_DIS, the GUI_STAT FIFO count */
+    uint8_t               vtb_packed;       /* DST_X_Y, DST_WIDTH_HEIGHT, DP_FRGD_CLR_MIX and DP_FRGD_BKGD_CLR */
+    uint8_t               sc_x_bits;        /* the scissors' X width */
+    mach64_dp_pix_width_t dp_pix_width;     /* DP_PIX_WIDTH's field decode */
+    uint8_t               brush_8x8x8;      /* SRC_8X8X8_BRUSH */
+    uint8_t               usr_dst_pitch;    /* USR_DST_PITCH, which DP_SET_GUI_ENGINE's pitch 0 takes */
+
+    /* 3D, FIFO and bus master */
+    mach64_engine3d_t     engine3d;         /* the 3D engine and front-end scaler; PRO adds the setup engine and the Rage Pro's registers */
+    mach64_fifo_t         fifo;             /* the command FIFO; PRO is GUI_CNTL's 192, 128 or 64 */
+    mach64_busmaster_t    busmaster;        /* the descriptor bus master */
+    uint8_t               i2c_engine;       /* the I2C_CNTL_0/1 engine */
+    uint8_t               idct;             /* the IDCT and motion compensation engine */
+
+    /* Video */
+    mach64_overlay_t      overlay;          /* the video overlay's registers */
+    uint8_t               overlay_lock;     /* OVERLAY_Y_X_START and _END keep bit 31 */
+} mach64_chip_t;
+
 typedef struct mach64_timing_t mach64_timing_t;
 typedef struct mach64_idct_t   mach64_idct_t;
 
@@ -238,6 +396,8 @@ typedef struct mach64_t {
     uint8_t regs[256];
     int     index;
     uint8_t ati_io[2]; /* GDC 50h and 51h: extended register address and offset */
+
+    const mach64_chip_t *chip; /* what the chip is and has */
 
     int type;
     int pci;
@@ -625,8 +785,18 @@ enum {
 };
 
 /* The card (vid_ati_mach64_device.c). */
+void    *mach64gx_init(const device_t *info, const mach64_chip_t *chip);
+void    *mach64ct_init(const device_t *info, const mach64_chip_t *chip);
+void    *mach64vt_init(const device_t *info, const mach64_chip_t *chip);
+void    *mach64vt2_init(const device_t *info, const mach64_chip_t *chip);
+void    *mach64gtb_init(const device_t *info, const mach64_chip_t *chip);
+void    *mach64vt3_onboard_init(const device_t *info, const mach64_chip_t *chip);
 void     mach64_update_irqs(mach64_t *mach64);
 void     mach64_ragepro_bm_eol(mach64_t *mach64); /* BUSMASTER_EOL_INT */
+void     mach64_reset(void *priv);
+void     mach64_close(void *priv);
+void     mach64_speed_changed(void *priv);
+void     mach64_force_redraw(void *priv);
 
 /* Registers (vid_ati_mach64_regs.c). */
 uint8_t  mach64_ext_readb(uint32_t addr, void *priv);
