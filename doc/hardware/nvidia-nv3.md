@@ -156,6 +156,16 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
   object: flags `03010000h` (AGP, page table), limit about 4 MB, page
   table entries aperture pages from `E2000000h`; the pushbuffer is at its
   start, the textures from `400000h`.
+- **NVIDIA 3.37 OpenGL ICD** (`nv3ogl.dll`, "RIVA 128/RIVA 128 ZX", "(AGP)"
+  on the CT6730): draws through class `17h` alone. In a window of Quake
+  III's `demo four`, 3,000,000 class `17h` methods carried 370,000 vertices
+  drawing 123,000 triangles. Other classes (`0Ch`, `11h`, `1Ch`, `15h`, `07h`)
+  draw the console and clears. It submits through the DMA pusher, not PIO:
+  two pushbuffers at `0` and `41400h` of one DMA object, about 9.8 KB a kick,
+  `CACHE1_DMA_TARGET` 2 on the PCI board and 3 (AGP memory) on the CT6730.
+  Textures go straight into video memory: the CPU writes them through BAR1,
+  in the layout class `17h` reads, and `TEXTURE_OFFSET` (`304h`) points at
+  them.
 
 ## Model choices
 
