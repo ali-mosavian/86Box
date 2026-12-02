@@ -625,7 +625,7 @@ enum {
     HOST_BYTE_ALIGN = (1 << 0)
 };
 
-/* The card (vid_ati_mach64.c). */
+/* The card (vid_ati_mach64_device.c). */
 void     mach64_update_irqs(mach64_t *mach64);
 void     mach64_ragepro_bm_eol(mach64_t *mach64); /* BUSMASTER_EOL_INT */
 
