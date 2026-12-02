@@ -682,6 +682,10 @@ void     mach64_ragexl_lt_gio_drive(mach64_t *mach64);
 void     mach64_gtb_gp_io_drive(mach64_t *mach64);
 uint8_t  mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr);
 
+/* Memory decode (vid_ati_mach64_mem.c). */
+void     mach64_mem_init(mach64_t *mach64);
+void     mach64_mem_add_registers(mach64_t *mach64, mem_mapping_t *map, uint32_t base, uint32_t size);
+
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
    is not the Rage Pro's own. */
@@ -719,9 +723,6 @@ void           mach64_idct_end_block(mach64_t *mach64);
 void           mach64_idct_draw_begin(mach64_t *mach64, int width, int height);
 int            mach64_idct_residual(const mach64_t *mach64, int dx, int dy);
 void           mach64_idct_draw_end(mach64_t *mach64);
-
-uint8_t  mach64_readb_be(uint32_t addr, void *priv);
-void     mach64_writeb_be(uint32_t addr, uint8_t val, void *priv);
 
 /* What a 3D draw takes from the GT-B's memory, for the timing model. */
 typedef struct mach64_3d_work_t {
