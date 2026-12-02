@@ -188,6 +188,53 @@ aux_aperture_tests(void)
     }
 }
 
+/* The VGA's vertical retrace interrupt on INTA: CR11 bit 4 clear holds it
+   clear, and bit 5 set disables it (VT RRG 10-13); GENS0 bit 7 shows it
+   pending (10-27). */
+static void
+vga_retrace_interrupt_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64gx_pci_device), BOARD(mach64vt_device), BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        svga_t   *svga;
+        int       raised;
+        int       disabled;
+        int       cleared;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        svga            = &mach64->svga;
+        /* Colour emulation, so the CRTC is at 3D5h; 3D4h is svga's, which
+           card_host stands in for. */
+        svga->miscout = 0x01;
+        svga->crtcreg = 0x11;
+        mach64_out(0x3d5, 0x10, mach64); /* armed, enabled */
+        if (svga->vert_int_update) {
+            svga->vert_int = 1; /* as svga sets it when the display ends */
+            svga->vert_int_update(svga);
+        }
+        raised = card_host.inta;
+        mach64_out(0x3d5, 0x30, mach64);
+        disabled = card_host.inta;
+        mach64_out(0x3d5, 0x00, mach64);
+        cleared = card_host.inta || svga->vert_int;
+        if (!raised || disabled || cleared) {
+            printf("FAIL %s: retrace interrupt raised %d, disabled %d, cleared %d\n", cards[i].name, raised, !disabled,
+                   !cleared);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
    included: svga starts a frame's first line with its counter still at
    vtotal, and wraps it after the line callback. */
@@ -452,6 +499,7 @@ main(int argc, char **argv)
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();
+    vga_retrace_interrupt_tests();
     pci_40h_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");

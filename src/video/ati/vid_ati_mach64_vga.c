@@ -283,6 +283,10 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                     val = (old & ~0x10) | (val & 0x10);
             }
             svga->crtc[svga->crtcreg] = val;
+            /* CR11 bits 4 and 5 hold clear and disable the vertical retrace
+               interrupt (VT RRG 10-13). */
+            if (svga->crtcreg == 0x11)
+                svga_vert_int_crtc_write(svga);
             /* On the Rage LT Pro and Rage XL the VGA's vertical display
                end (CR12) is the accelerator's too, CRTC_V_DISP 7:0
                (CRTC_V_TOTAL_DISP 23:16; XL/XC RRG 4-43, USE_SHADOWED_VEND:

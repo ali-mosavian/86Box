@@ -50,7 +50,7 @@ mach64_log(const char *fmt, ...);
 }
 #endif
 
-
+static void mach64_vert_int_update(svga_t *svga);
 
 void
 mach64_update_irqs(mach64_t *mach64)
@@ -64,7 +64,9 @@ mach64_update_irqs(mach64_t *mach64)
        Register Guide 5-21). */
     if (mach64->chip->ati_vga_ext && (mach64->regs[0x36] & 0x20))
         crtc_en |= 0x02;
-    pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)));
+    /* The VGA's vertical retrace interrupt shares the line (GENS0 bit 7,
+       VT RRG 10-27). */
+    pending = !!((mach64->crtc_int_cntl & (crtc_en << 1)) || (mach64->bus_cntl & (bus_en << 1)) || svga_vert_int_active(&mach64->svga));
 
     if (mach64->pci) {
         if (pending)
@@ -83,6 +85,13 @@ mach64_update_irqs(mach64_t *mach64)
     else
         picintc(1 << mach64->isa_irq);
     mach64->isa_irq_raised = pending;
+}
+
+/* The VGA's vertical retrace interrupt changed. */
+static void
+mach64_vert_int_update(svga_t *svga)
+{
+    mach64_update_irqs((mach64_t *) svga->priv);
 }
 
 /* The Rage Pro's bus master reached the end of its list:
@@ -252,6 +261,7 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
 
     svga->clock_gen         = device_add(&ics2595_device);
     svga->line_callback     = mach64_line_callback;
+    svga->vert_int_update   = mach64_vert_int_update;
 
     if (mach64->chip->palette_hicolor)
         svga->conv_16to32 = mach64_conv_16to32;

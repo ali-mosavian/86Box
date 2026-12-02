@@ -212,6 +212,24 @@ svga_recalctimings(UNUSED(svga_t *svga))
 {
 }
 
+/* As svga's: CR11 bit 4 clear holds the retrace interrupt clear, bit 5
+   set disables it. */
+void
+svga_vert_int_crtc_write(svga_t *svga)
+{
+    if (!svga->vert_int_update)
+        return;
+    if (!(svga->crtc[0x11] & 0x10))
+        svga->vert_int = 0;
+    svga->vert_int_update(svga);
+}
+
+int
+svga_vert_int_active(const svga_t *svga)
+{
+    return svga->vert_int && !(svga->crtc[0x11] & 0x20);
+}
+
 void
 svga_set_ramdac_type(UNUSED(svga_t *svga), UNUSED(int type))
 {
@@ -483,8 +501,9 @@ pci_add_card(UNUSED(uint8_t add_type), UNUSED(uint8_t (*read)(int func, int addr
 }
 
 void
-pci_irq(UNUSED(uint8_t slot), UNUSED(uint8_t pci_int), UNUSED(int level), UNUSED(int set), UNUSED(uint8_t *irq_state))
+pci_irq(UNUSED(uint8_t slot), UNUSED(uint8_t pci_int), UNUSED(int level), int set, UNUSED(uint8_t *irq_state))
 {
+    card_host.inta = set;
 }
 
 void
