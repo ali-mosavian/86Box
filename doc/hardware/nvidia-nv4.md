@@ -77,6 +77,8 @@ NV4's 2D classes are the shared ones ([2D chapter](nvidia-nv15-2d.md)) and
 draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 32 bpp: images from the CPU (class 61) in X8R8G8B8 into an X8R8G8B8 surface
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there.
+Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
+point pairs from `400h`).
 
 ## Driver behaviour
 
@@ -125,6 +127,9 @@ pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there.
   32-bit blits, and class 61 X8R8G8B8 images into 32-bit surfaces. With
   16-bit 2D only, XP's in-box driver at 32 bpp stopped at its first image
   from the CPU: black icons, half a taskbar, then a hang.
+- NV4's class 5C draws lines as NV10's does, the class being the same on
+  both (NV5 shares NV4's classes and gains it too). Without a method it
+  refused its colour, and 3.68's desktop stopped drawing at its first line.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

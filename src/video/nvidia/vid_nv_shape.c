@@ -90,7 +90,7 @@ nv4_graph_solid_clip(nv_t *d, unsigned subchannel, nv_2d_rect_t *bounds)
 }
 
 static int
-nv10_graph_draw_line(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_t x, int32_t y, int32_t end_x, int32_t end_y)
+nv_graph_draw_line(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_t x, int32_t y, int32_t end_x, int32_t end_y)
 {
     const int32_t from[] = { x, y };
     const int32_t to[] = { end_x, end_y };
@@ -102,7 +102,7 @@ nv10_graph_draw_line(nv_t *d, const nv_class_t *cls, unsigned subchannel, int32_
 }
 
 static int
-nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
+nv_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subchannel, unsigned method, uint32_t data)
 {
     nv_shape_state_t *shape = &d->graph.shape;
     if (method == 0x304) {
@@ -112,7 +112,7 @@ nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigne
     if (method >= 0x480 && method < 0x500) {
         const unsigned coordinate = (method >> 2) & 3;
         if (coordinate == 3)
-            return nv10_graph_draw_line(d, cls, subchannel, shape->line[0], shape->line[1], shape->line[2], (int32_t) data);
+            return nv_graph_draw_line(d, cls, subchannel, shape->line[0], shape->line[1], shape->line[2], (int32_t) data);
         shape->line[coordinate] = data;
         return 1;
     }
@@ -122,7 +122,7 @@ nv10_shape_line_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigne
         shape->point = data;
         return 1;
     }
-    return nv10_graph_draw_line(d, cls, subchannel, (int16_t) shape->point,
+    return nv_graph_draw_line(d, cls, subchannel, (int16_t) shape->point,
                                (int16_t) (shape->point >> 16), (int16_t) data, (int16_t) (data >> 16));
 }
 
@@ -182,7 +182,8 @@ const nv_class_t nv4_line_class = {
     .id       = 0x5c,
     .format   = NV_FORMAT_SOLID,
     .rules    = NV_CLASS_NOTIFY_DMA,
-    .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } }
+    .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
+    .method   = nv_shape_line_method
 };
 
 const nv_class_t nv10_line_class = {
@@ -195,7 +196,7 @@ const nv_class_t nv10_line_class = {
     .context_slots     = nv10_context_slots_solid,
     .operation_method  = 0x2fc,
     .software          = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
-    .method            = nv10_shape_line_method
+    .method            = nv_shape_line_method
 };
 
 const nv_class_t nv4_triangle_class = {

@@ -223,6 +223,30 @@ test_2d_gdi_mono_32_bit(void)
     nv3_rig_destroy(r);
 }
 
+static uint16_t
+vram16_at(nv3_rig_t *r, uint32_t address)
+{
+    const uint8_t *bytes = nv3_rig_vram(r);
+
+    return (uint16_t) (bytes[address] | (bytes[address + 1] << 8));
+}
+
+/* Detonator 3.68's 16-bit desktop draws lines with class 5C: colour (304h), then a point pair (400h, 404h). */
+static void
+test_2d_line(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101805c, 0x0c00);
+
+    nv4_method(r, 1, 0x304, 0xf800);
+    nv4_method(r, 1, 0x400, 0x00010000);
+    nv4_method(r, 1, 0x404, 0x00010004);
+    CHECK(vram16_at(r, SURFACE_PITCH) == 0xf800 && vram16_at(r, SURFACE_PITCH + 6) == 0xf800, "line %04x .. %04x",
+          vram16_at(r, SURFACE_PITCH), vram16_at(r, SURFACE_PITCH + 6));
+    CHECK(vram16_at(r, SURFACE_PITCH + 10) == 0 && vram16_at(r, 0) == 0, "around the line %04x %04x",
+          vram16_at(r, SURFACE_PITCH + 10), vram16_at(r, 0));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -303,6 +327,7 @@ static const test_t twod_tests[] = {
     { "IFC X8R8G8B8 into 32 bits", test_2d_ifc_xrgb_into_32_bit },
     { "blit 32 bits",              test_2d_blit_32_bit          },
     { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
+    { "line",                      test_2d_line                 },
     { NULL,                        NULL                         }
 };
 
