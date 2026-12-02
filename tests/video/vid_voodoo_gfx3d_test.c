@@ -186,6 +186,8 @@ params_textured(voodoo_params_t *params)
 #define MODULATE(shift) ((TC_MSELECT_CLOCAL << ((shift) + 2)) | (1u << ((shift) + 5)))
 /* (other - local) * fraction + local, blending TMU1's map into TMU0's by the level of detail fraction */
 #define TRILINEAR(shift) ((1u << ((shift) + 1)) | (TC_MSELECT_LOD_FRAC << ((shift) + 2)) | (1u << ((shift) + 5)) | (1u << ((shift) + 6)))
+/* (other - local) * detail factor + local, fading TMU1's detail map into TMU0's as Glide's detail textures do */
+#define DETAIL(shift) ((1u << ((shift) + 1)) | (TC_MSELECT_DETAIL << ((shift) + 2)) | (1u << ((shift) + 5)) | (1u << ((shift) + 6)))
 
 /* Map 0 to 8 split across the TMUs as voodoo_recalc_tex12() splits them: TMU0 holds the even maps, TMU1 the odd
    ones, and an entry for a map a TMU lacks holds the next one. Texels depend on the map alone, as the texture cache
@@ -524,7 +526,29 @@ main(int argc, char **argv)
     }
     check(voodoo, g, "trilinear", &params);
 
+    /* TMU1's detail map faded into TMU0's by the detail factor, below a detail bias of 2 at a level of detail about
+       1.7; past a bias of 1, and of -1, where the factor is 0 */
+    params.textureMode[0]  = DETAIL(12) | DETAIL(21) | 6;
+    params.detail_bias[0]  = 2;
+    params.detail_scale[0] = 6;
+    params.detail_max[0]   = 0xc0;
+    check(voodoo, g, "detail", &params);
+    params.detail_bias[0] = 1;
+    check(voodoo, g, "detail past the bias", &params);
+    params.detail_bias[0] = 0x3f;
+    check(voodoo, g, "detail below a negative bias", &params);
+
+    /* TMU1's own texel weighed by its detail factor, as TMU1 combines it, then times TMU0's */
+    params.textureMode[0]  = MODULATE(12) | MODULATE(21) | 6;
+    params.textureMode[1]  = DETAIL(12) | DETAIL(21) | 6;
+    params.detail_bias[1]  = 3;
+    params.detail_scale[1] = 5;
+    params.detail_max[1]   = 0xff;
+    check(voodoo, g, "detail on tmu1", &params);
+
     /* as 3DMark99 draws: the maps split across the TMUs, the level of detail about 1.7 */
+    params.textureMode[0] = TRILINEAR(12) | TRILINEAR(21) | TEXTUREMODE_TRILINEAR | 6;
+    params.textureMode[1] = TEXTUREMODE_LOCAL | 6;
     split_maps(voodoo, &params);
     check(voodoo, g, "trilinear split", &params);
 
