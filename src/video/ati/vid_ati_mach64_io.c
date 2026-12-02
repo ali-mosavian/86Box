@@ -63,7 +63,7 @@ mach64_ext_inb(uint16_t port, void *priv)
                     ret = mach64_ext_readb(0x400 | addr_or_value | 2, priv); /* WPS1 / RPS1 */
                 break;
             case 0x5e: // 5eec-5eef
-                if (mach64->type == MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_68860)
                     ret = ati68860_ramdac_in((lane) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                 else {
                     uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -105,7 +105,7 @@ mach64_ext_inb(uint16_t port, void *priv)
                 else if (port_high == 0x76)
                     addr_or_value = 0xe8;
                 else if (port_high == 0x7A) {
-                    if (mach64->type != MACH64_GTB)
+                    if (mach64->chip->gp_io != MACH64_GP_IO_GTB)
                         break;
                     addr_or_value = 0x78;
                 }
@@ -183,7 +183,7 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
                     mach64_ext_writeb(0x400 | 0xba, val, priv);
                 break;
             case 0x5e: // 5eec-5eef
-                if (mach64->type == MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_68860)
                     ati68860_ramdac_out((port & 3) | ((mach64->dac_cntl & 3) << 2), val, 0, svga->ramdac, svga);
                 else {
                     uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -234,7 +234,7 @@ mach64_ext_outb(uint16_t port, uint8_t val, void *priv)
                 else if (port_high == 0x76)
                     addr_or_value = 0xe8;
                 else if (port_high == 0x7A) {
-                    if (mach64->type != MACH64_GTB)
+                    if (mach64->chip->gp_io != MACH64_GP_IO_GTB)
                         break;
                     addr_or_value = 0x78;
                 }
@@ -365,7 +365,7 @@ mach64_io_unmap(mach64_t *mach64)
         io_removehandler((c << 10) + io_base, 0x0004, mach64_ext_inb, mach64->isa_8bit ? NULL : mach64_ext_inw, mach64->isa_8bit ? NULL : mach64_ext_inl,
                          mach64_ext_outb, mach64->isa_8bit ? NULL : mach64_ext_outw, mach64->isa_8bit ? NULL : mach64_ext_outl, mach64);
 
-    if (mach64->type == MACH64_GX)
+    if (mach64->chip->ati_vga_ext)
         io_removehandler(0x01ce, 0x0002, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
 
     if (mach64_block_io(mach64) && mach64_block_io(mach64) < 0x10000)
@@ -409,7 +409,7 @@ mach64_io_map(mach64_t *mach64)
     /* The ATI extended VGA registers are the GX/CX's; "the mach64CT and
        mach64ET do not contain the set of VGA extended registers" (VT/RAGE
        RRG 9-14), the small apertures page their memory instead. */
-    if (mach64->type == MACH64_GX)
+    if (mach64->chip->ati_vga_ext)
         io_sethandler(0x01ce, 0x0002, mach64_in, NULL, NULL, mach64_out, NULL, NULL, mach64);
 
     if (mach64->use_block_decoded_io && mach64_block_io(mach64) && mach64_block_io(mach64) < 0x10000)

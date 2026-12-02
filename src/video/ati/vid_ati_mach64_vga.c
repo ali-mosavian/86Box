@@ -134,7 +134,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
     if (((addr & 0xFFF0) == 0x3D0 || (addr & 0xFFF0) == 0x3B0) && !(svga->miscout & 1))
         addr ^= 0x60;
 
-    if (mach64->type == MACH64_GX) {
+    if (mach64->chip->ati_vga_ext) {
         const uint8_t ati38 = mach64->regs[0x38];
 
         /* ATI38 bit 2 write-protects the VGA registers but CRT0A-CRT0D, bit
@@ -217,7 +217,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
             }
             /* ATI38 bits 0 and 1 write-protect the palette registers ATTR00-0F
                and the overscan register ATTR11 (5-22). */
-            if ((mach64->type == MACH64_GX) && svga->attrff &&
+            if (mach64->chip->ati_vga_ext && svga->attrff &&
                 (((svga->attraddr < 0x10) && (mach64->regs[0x38] & 0x01)) ||
                  ((svga->attraddr == 0x11) && (mach64->regs[0x38] & 0x02)))) {
                 svga->attrff = 0;
@@ -227,7 +227,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
         case 0x3C6 ... 0x3C9:
             if (!mach64_vga_dac_decoded(mach64))
                 return;
-            if (mach64->type == MACH64_GX) {
+            if (mach64->chip->dac == MACH64_DAC_68860) {
                 if (mach64->regs[0x2b] & 0x10)
                     return; /* ATI2B bit 4 locks the DAC's write select (5-14) */
                 /* Through the VGA ports the 68860's RS3:2 come from ATI20 bits
@@ -244,7 +244,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                and GR1. They are kept, not decoded: every BIOS writes the
                default (1CEh, offset 2), and whether a GX latches them
                depends on its revision (GX-2 has the address fixed). */
-            if ((mach64->type == MACH64_GX) && ((svga->gdcaddr == 0x50) || (svga->gdcaddr == 0x51))) {
+            if (mach64->chip->ati_vga_ext && ((svga->gdcaddr == 0x50) || (svga->gdcaddr == 0x51))) {
                 mach64->ati_io[svga->gdcaddr & 1] = val;
                 return;
             }
@@ -267,7 +267,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                 return;
             }
             old = svga->crtc[svga->crtcreg];
-            if (mach64->type == MACH64_GX) {
+            if (mach64->chip->ati_vga_ext) {
                 if (!mach64_crtc_write_filter(mach64, svga->crtcreg, old, &val))
                     return;
             } else {
@@ -288,7 +288,7 @@ mach64_out(uint16_t addr, uint8_t val, void *priv)
                (113-72301-101 at 16A6h, tested at 15E8h) -- without it,
                mode 3 after a Windows driver's mode stayed in the driver's
                mode (a full-screen DOS box stayed blank). */
-            if (MACH64_LT_REGS(mach64) && (svga->crtcreg == 0x12))
+            if (mach64->chip->cr12_v_disp && (svga->crtcreg == 0x12))
                 mach64->crtc_v_total_disp = (mach64->crtc_v_total_disp & ~0x00ff0000) | ((uint32_t) val << 16);
 
             if (old != val) {
@@ -335,16 +335,16 @@ mach64_in(uint16_t addr, void *priv)
         case 0x3C6 ... 0x3C9:
             if (!mach64_vga_dac_decoded(mach64))
                 return 0xff;
-            if (mach64->type == MACH64_GX)
+            if (mach64->chip->dac == MACH64_DAC_68860)
                 return ati68860_ramdac_in((addr & 3) | (((mach64->regs[0x20] >> 5) & 3) << 2), 0, svga->ramdac, svga);
             return svga_in(addr, svga);
         case 0x3cc:
             /* ATI26 bit 7 forces GENMO bits 7:1 to read as 0 (5-11). */
-            if ((mach64->type == MACH64_GX) && (mach64->regs[0x26] & 0x80))
+            if (mach64->chip->ati_vga_ext && (mach64->regs[0x26] & 0x80))
                 return svga->miscout & 0x01;
             break;
         case 0x3cf:
-            if ((mach64->type == MACH64_GX) && ((svga->gdcaddr == 0x50) || (svga->gdcaddr == 0x51)))
+            if (mach64->chip->ati_vga_ext && ((svga->gdcaddr == 0x50) || (svga->gdcaddr == 0x51)))
                 return 0xff; /* write only */
             break;
         case 0x3D4:
