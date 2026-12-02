@@ -68,6 +68,11 @@ RGB565 for 16-bit scanout with bit 12 (NVIDIA's `nv4ref.h`; writable bits
 `11131113h`, as on NV3). The BIOS writes `00101100h` for its 16-bit VBE
 modes, `00100100h` for 32-bit ones and `00000110h` for 8-bit ones.
 
+`AR13` pel panning: the BIOS's VBE display start (`C000:6DE1h` onwards)
+writes 2 × (x mod 4) in 8 bpp modes and 4 × (x mod 2) in 16 bpp modes, a
+pan of whole bytes; 32 bpp modes get none. NVIDIA's Linux 71.86 leaves 8,
+from text mode, in its 32 bpp mode.
+
 ## VGA window banks
 
 CR1D (writes) and CR1E (reads) move the `A0000h` window in 32 KB steps of
@@ -203,6 +208,11 @@ PCI object in system memory (flags `0002103Dh`).
   and draw method waited for the GPU and copied colour and depth back:
   NVIDIA 71.86's glxgears ran 49 times slower on Vulkan than in software,
   nearly all host time in that wait.
+- Extended scanout (CR28 bits 1:0 set) does not pan by `AR13`, which
+  reads back as written ([display chapter](nvidia-nv15-display.md)); the
+  BIOS's byte pans in 8 and 16 bpp are not modelled. The svga core panned
+  71.86's 32 bpp desktop by 3 pixels into a left border of 0 and wrote
+  before its line buffer (AddressSanitizer, at X's exit).
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

@@ -573,6 +573,7 @@ typedef struct nv_t {
     uint32_t pbus_intr, pbus_intr_enable;
     uint32_t pmc_soft_intr;       /* PMC_INTR_0 bit 31 */
     int      crtc_unlocked;       /* SR06 */
+    uint8_t  ar13;                /* AR13 as written: VGA scanout pans by it, extended scanout does not */
     uint32_t pramdac_video_intr, pramdac_video_intr_enable;
     uint32_t scanout_bandwidth;   /* the bytes a second scanout reads */
     nv3_state_t nv3;

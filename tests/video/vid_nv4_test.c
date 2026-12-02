@@ -690,6 +690,50 @@ test_display_general_control(void)
     nv3_rig_destroy(r);
 }
 
+static unsigned
+ar13_read(nv3_rig_t *r)
+{
+    nv3_rig_in(r, 0x3da);
+    nv3_rig_out(r, 0x3c0, 0x33);
+    const unsigned value = nv3_rig_in(r, 0x3c1);
+    nv3_rig_in(r, 0x3da);
+    return value;
+}
+
+static void
+ar13_write(nv3_rig_t *r, uint8_t value)
+{
+    nv3_rig_in(r, 0x3da);
+    nv3_rig_out(r, 0x3c0, 0x33);
+    nv3_rig_out(r, 0x3c0, value);
+}
+
+/* NVIDIA's Linux 71.86 leaves AR13 at 8 from text mode in its 32 bpp mode. The svga core's 32 bpp renderer panned by
+   3 pixels into a left border of 0 and wrote before its line buffer (ASan). Extended scanout (CR28 bits 1:0 set) does
+   not pan by AR13; VGA scanout does, and AR13 reads back what was written. */
+static void
+test_display_extended_pel_panning(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    nv3_rig_display_t display;
+
+    ar13_write(r, 8);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 8, "VGA scanout pans by %u", display.pel_panning);
+    crtc_write(r, 0x28, 3);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 0, "32 bpp scanout pans by %u", display.pel_panning);
+    CHECK(ar13_read(r) == 8, "AR13 reads %02x", ar13_read(r));
+    ar13_write(r, 4);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 0 && ar13_read(r) == 4, "AR13 4 at 32 bpp: pans by %u, reads %02x",
+          display.pel_panning, ar13_read(r));
+    crtc_write(r, 0x28, 0);
+    nv3_rig_display(r, &display);
+    CHECK(display.pel_panning == 4, "VGA scanout again pans by %u", display.pel_panning);
+    nv3_rig_destroy(r);
+}
+
 typedef struct {
     const char *name;
     void (*run)(void);
@@ -736,6 +780,7 @@ static const test_t display_tests[] = {
     { "start and offset", test_display_start_and_offset },
     { "planar banks",     test_display_planar_banks     },
     { "general control",  test_display_general_control  },
+    { "extended pel panning", test_display_extended_pel_panning },
     { NULL,               NULL                          }
 };
 

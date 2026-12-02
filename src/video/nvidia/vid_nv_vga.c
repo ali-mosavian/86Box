@@ -86,6 +86,14 @@ nv_vga_scanout_bandwidth(nv_t *d, double pixel_clock)
                                        ((uint64_t) s->htotal * s->vtotal));
 }
 
+/* The AR13 the attribute controller pans by: what was written in VGA scanout, nothing with CR28 selecting an extended
+   pixel format. */
+static uint8_t
+nv_vga_panning(const nv_t *d)
+{
+    return (d->svga.crtc[0x28] & 3) ? 0 : d->ar13;
+}
+
 void
 nv_vga_recalc(svga_t *s)
 {
@@ -96,6 +104,9 @@ nv_vga_recalc(svga_t *s)
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
     s->remap_scanout = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
+    s->attrregs[0x13] = nv_vga_panning(d);
+    if (pixel_format)
+        s->scrollcache = s->half_pixel = 0;
     if (pixel_format) {
         const int rgb555 = nv_pramdac_rgb555(d);
         s->lowres = 0;
@@ -206,6 +217,8 @@ nv_vga_in(uint16_t port, void *priv)
             return (i2c_gpio_get_scl(ddc_gpio) << 2) | (i2c_gpio_get_sda(ddc_gpio) << 3);
         return s->crtcreg >= 0x19 ? s->crtc[s->crtcreg] : svga_crtc_read(s);
     }
+    if (port == 0x3c1 && (s->attraddr & 0x1f) == 0x13)
+        return d->ar13;
     return svga_in(port, s);
 }
 
@@ -251,6 +264,9 @@ nv_vga_out(uint16_t port, uint8_t value, void *priv)
             else if (s->crtcreg != 0x38 && s->crtcreg != 0x3e)
                 svga_recalctimings(s);
         }
+    } else if ((port == 0x3c0 || port == 0x3c1) && s->attrff && (s->attraddr & 0x1f) == 0x13) {
+        d->ar13 = value;
+        svga_out(port, nv_vga_panning(d), s);
     } else
         svga_out(port, value, s);
 }

@@ -69,6 +69,7 @@ typedef struct {
     unsigned vtotal, dispend, vsyncstart, vblankstart;
     unsigned line_compare; /* the scan line the VGA split restarts the scanout at; past vtotal for none */
     unsigned hblank_start, hblank_end, hblank_bits; /* character clocks; the end compares its low hblank_bits */
+    unsigned pel_panning; /* the AR13 the svga core pans the scanout by */
 } nv3_rig_display_t;
 
 void     nv3_rig_display(nv3_rig_t *rig, nv3_rig_display_t *display);

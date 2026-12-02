@@ -272,6 +272,11 @@ PAS (palette address source) in bit 5: write it as 0 while loading
 | `AR13` | Horizontal pixel panning | 3:0. |
 | `AR14` | Colour select | 1:0: colour bits 5:4. 3:2: colour bits 7:6. |
 
+The model pans VGA scanout by `AR13` and extended scanout (CR28 bits 1:0
+set) by nothing; `AR13` reads back as written. The NV4 BIOS's VBE display
+start writes `AR13` = 2 × (x mod 4) in its 8 bpp modes and 4 × (x mod 2) in
+its 16 bpp modes, a pan of whole bytes that the model does not apply.
+
 ### DAC ports and palette
 
 The palette holds 256 entries of red, green and blue. Write the entry

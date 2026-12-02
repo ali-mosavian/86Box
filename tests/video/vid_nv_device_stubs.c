@@ -528,6 +528,11 @@ svga_in(uint16_t addr, void *priv)
             return svga->seqregs[svga->seqaddr];
         case 0x3cc:
             return svga->miscout;
+        case 0x3c1: /* as svga_in */
+            return svga->attrregs[svga->attraddr];
+        case 0x3da:
+            svga->attrff = 0;
+            return 0;
         default:
             return 0xff;
     }
@@ -549,6 +554,14 @@ svga_out(uint16_t addr, uint8_t val, void *priv)
             svga->seqregs[svga->seqaddr] = val;
             if (svga->seqaddr == 4) /* as svga_out */
                 svga->chain4 = val & 8;
+            break;
+        case 0x3c0: /* the attribute controller's index and data, as svga_out */
+        case 0x3c1:
+            if (!svga->attrff)
+                svga->attraddr = val & 0x1f;
+            else
+                svga->attrregs[svga->attraddr & 0x1f] = val;
+            svga->attrff ^= 1;
             break;
         default:
             break;
