@@ -34,9 +34,6 @@ static video_timings_t timing_mach64_agp = { .type = VIDEO_AGP, .write_b = 2, .w
 
 mach64_t *reset_state[2] = { NULL, NULL };
 
-/* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
-int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
-
 #ifdef ENABLE_MACH64_LOG
 int mach64_do_log = ENABLE_MACH64_LOG;
 
