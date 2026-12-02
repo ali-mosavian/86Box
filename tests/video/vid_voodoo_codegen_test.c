@@ -413,6 +413,36 @@ test_depth_source_tests_za_color(voodoo_t *voodoo)
     }
 }
 
+/* A TMU's colour and alpha combine, at bit 0 of its field. */
+#define TMU_PASS_OTHER ((TC_MSELECT_ALOCAL << 2) | (1 << 5)) /*other * (alocal + 1)*/
+
+/* TMU1's alpha combine subtracts and weighs its texel's alpha, and holds the result to 0 to 255. The
+   arm64 recompiler took the alpha lane of TMU1's colour combine instead, which runs on that lane too,
+   or a stale register without a colour combine; and it held a negative alpha to 255. */
+static void
+test_tmu1_alpha_combine_takes_texel_alpha(voodoo_t *voodoo)
+{
+    const uint32_t  alpha = (1 << 1) | (TCA_MSELECT_ALOCAL << 2) | (1 << 6); /*sub_clocal, add_clocal*/
+    const uint32_t  color = (1 << 1) | (TC_MSELECT_CLOCAL << 2) | (1 << 6);
+    voodoo_params_t params;
+
+    for (int tmu = 0; tmu < 2; tmu++)
+        for (int i = 0; i < TEX_WORDS; i++)
+            voodoo->texture_cache[tmu][0].data[i] = 0x60c0a080;
+    params_triangle(&params);
+    params.fbzColorPath   = CC_LOCALSELECT_TEX | (1 << 2) | FBZCP_TEXTURE_ENABLED; /*cc_aselect: texture alpha*/
+    params.fbzMode        = FBZ_RGB_WMASK | FBZ_DEPTH_WMASK | FBZ_ALPHA_ENABLE;
+    params.textureMode[0] = 1 | (TMU_PASS_OTHER << 12); /*perspective*/
+    params.textureMode[1] = 1 | (color << 12) | (alpha << 21);
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    params.textureMode[1] = 1 | (alpha << 21);
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    params.textureMode[1] = 1 | ((1 << 1) << 21); /*0 - alpha*/
+    CHECK(recompiled_mismatches(voodoo, &params) == 0);
+    for (int tmu = 0; tmu < 2; tmu++)
+        memset(voodoo->texture_cache[tmu][0].data, 0, TEX_WORDS * 4);
+}
+
 int
 main(void)
 {
@@ -440,6 +470,7 @@ main(void)
     test_reserved_texture_factor_is_zero(voodoo);
     test_untextured_texture_alpha_is_zero(voodoo);
     test_depth_source_tests_za_color(voodoo);
+    test_tmu1_alpha_combine_takes_texel_alpha(voodoo);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

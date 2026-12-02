@@ -2532,6 +2532,8 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
             /* TMU1 result in v3 */
             addlong(ARM64_MOV_V(3, 0));
+            /* w13 = TMU1's texel alpha, the clocal of its tca combine (until TMU0's fetch) */
+            addlong(ARM64_LSR_IMM(13, 4, 24));
 
             /* ---- TMU1 texture combine (tc_*_1 / tca_*_1 vars) ---- */
             if ((params->textureMode[1] & TEXTUREMODE_TRILINEAR) && tc_sub_clocal_1) {
@@ -2648,19 +2650,14 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
                 /* Pack result back to bytes (v3), then unpack again for alpha combine */
                 addlong(ARM64_SQXTUN_8B_8H(3, 1));
 
-                /* If tca_sub_clocal_1, extract alpha from packed result */
-                if (tca_sub_clocal_1) {
-                    addlong(ARM64_FMOV_W_S(5, 3));  /* w5 = packed BGRA */
-                }
-
                 /* Unpack v3 back to 16-bit for further processing */
                 addlong(ARM64_UXTL_8H_8B(3, 3));
             }
 
             /* ---- TCA (texture combine alpha) for TMU1 ---- */
             if (tca_sub_clocal_1) {
-                /* w5 = packed result (from FMOV above), extract alpha */
-                addlong(ARM64_LSR_IMM(5, 5, 24));
+                /* w5 = TMU1's texel alpha: the colour combine above ran on the alpha lane too */
+                addlong(ARM64_MOV_REG(5, 13));
 
                 switch (tca_mselect_1) {
                     case TCA_MSELECT_ZERO:
@@ -2723,11 +2720,12 @@ voodoo_generate(uint8_t *code_block, voodoo_t *voodoo, voodoo_params_t *params, 
 
                 /* Clamp alpha to [0, 0xFF] */
                 addlong(ARM64_MOVZ_W(10, 0xFF));
-                addlong(ARM64_CMP_REG(10, 4));
-                addlong(ARM64_CSEL(10, 4, 10, COND_HI));  /* min(0xFF, alpha) */
+                addlong(ARM64_BIC_REG_ASR(4, 4, 4, 31)); /* zero if negative */
+                addlong(ARM64_CMP_IMM(4, 0xFF));
+                addlong(ARM64_CSEL(4, 10, 4, COND_HI)); /* cap at 0xFF */
 
                 /* Insert alpha into v3 lane 3 */
-                addlong(ARM64_INS_H(3, 3, 10));
+                addlong(ARM64_INS_H(3, 3, 4));
             }
 
             /* ---- Now fetch TMU0 ---- */
