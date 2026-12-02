@@ -45,11 +45,12 @@ extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
 
 /* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a
-   read sees it and a write lands on it. */
-extern void voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
+   read sees it and a write lands on it. The words of a command FIFO that is on are no pixels: an access to them
+   waits for nothing. */
+extern void voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset, uint32_t size);
 
 /* After the CPU wrote [offset, offset + size). */
-extern void voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
+extern void voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset, uint32_t size);
 
 /* Puts every pixel drawn into video memory, for the CPU to read and change anywhere. */
 extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);
