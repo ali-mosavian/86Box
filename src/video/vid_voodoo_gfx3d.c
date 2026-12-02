@@ -648,7 +648,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     {
         double scale;
 
-        st->fog       = (params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT) || fog_by_table(params);
+        st->fog       = (params->fogMode & FOG_ENABLE) && ((params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT) || fog_by_table(params));
         st->fog_color = ((uint32_t) params->fogColor.r << 16) | ((uint32_t) params->fogColor.g << 8) | params->fogColor.b;
     }
     fog_table_of(params, st);

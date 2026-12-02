@@ -35,7 +35,8 @@ established.
   no mismatches.
 - Fog table. Its 64 entries and their deltas are indexed by the 16-bit
   float of W shifted right by 10. The fraction is bits 9-2, and the fog
-  is `entry + (delta * fraction >> 10)`.
+  is `entry + (delta * fraction >> 10)`. Nothing fogs without `FOG_ENABLE`, not even
+  `FOG_CONSTANT`, which otherwise adds the fog colour.
 - Chroma key and alpha mask. The chroma key compares the colour path's
   other input (rgb_sel). The alpha mask tests bit 0 of the alpha path's
   other input (a_sel). Either drops the pixel's colour and depth.
