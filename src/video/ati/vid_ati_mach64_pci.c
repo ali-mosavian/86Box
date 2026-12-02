@@ -213,8 +213,8 @@ mach64_pci_write(UNUSED(int func), int addr, UNUSED(int len), uint8_t val, void 
 
     switch (addr) {
         case PCI_REG_COMMAND:
-            /* I/O and memory enables; the VT and VT2 have no bus master,
-               "Always 0" (VT/RAGE RRG 7-1). */
+            /* I/O and memory enables; the VT and 3D Rage have no bus
+               master, "Always 0" (VT/RAGE RRG 7-1). */
             mach64->pci_regs[PCI_REG_COMMAND] = val & mach64->chip->pci_command_mask;
             if (val & PCI_COMMAND_IO)
                 mach64_io_map(mach64);

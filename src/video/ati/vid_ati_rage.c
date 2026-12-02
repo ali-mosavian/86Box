@@ -37,7 +37,7 @@ const mach64_chip_t rage_chip = {
     .mem_bndry        = 0,
     /* Bus */
     .pci_status       = 0x00,
-    .pci_command_mask = 0x27,
+    .pci_command_mask = 0x23,
     .agp_rates        = 0,
     .pci_pmc          = 0,
     .subsys_alias     = 0,
