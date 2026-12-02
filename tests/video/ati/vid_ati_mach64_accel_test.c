@@ -1037,6 +1037,64 @@ extended_raw_format_tests(void)
     }
 }
 
+/* SRC_8x8x8_BRUSH (SRC_CNTL bit 5) takes an 8 bpp linear blit source as
+   an 8x8 brush, tiled on the destination. The VT-B, the Rage II and the
+   Pro have it (RRG-G03300 5-20 and 5.2.2); the VT and 3D Rage, without
+   the bit (RRG-G02700), read the source on linearly. A 16x8 blit: the
+   brush repeats at x = 8 only on the chips that have it. */
+static void
+brush_8x8x8_blit(unsigned c, const mach64_chip_t *chip, int brush)
+{
+    mach64_t *m     = card_create();
+    int       wrong = 0;
+
+    m->chip = chip;
+    for (int i = 0; i < 128; i++)
+        m->svga.vram[0x1000 + i] = 0x40 + i;
+    write_reg(m, 0x130, DST_X_DIR | DST_Y_DIR);           /* DST_CNTL */
+    write_reg(m, 0x2c8, 0xffffffff);                      /* DP_WRITE_MASK */
+    write_reg(m, 0x2d0, 0x00020202);                      /* DP_PIX_WIDTH: 8 bpp */
+    write_reg(m, 0x2a8, 63 << 16);                        /* SC_LEFT_RIGHT */
+    write_reg(m, 0x2b4, 63 << 16);                        /* SC_TOP_BOTTOM */
+    write_reg(m, 0x100, (64 / 8) << 22);                  /* DST_OFF_PITCH */
+    write_reg(m, 0x180, ((64 / 8) << 22) | (0x1000 / 8)); /* SRC_OFF_PITCH */
+    write_reg(m, 0x1b4, SRC_LINEAR_EN | SRC_8x8x8_BRUSH); /* SRC_CNTL */
+    write_reg(m, 0x2d8, 0x00000300);                      /* DP_SRC: the blit source */
+    write_reg(m, 0x2d4, 0x00070003);                      /* DP_MIX: S */
+    write_reg(m, 0x18c, 0);                               /* SRC_Y_X */
+    write_reg(m, 0x10c, 0);                               /* DST_Y_X */
+    write_reg(m, 0x118, (16 << 16) | 8);                  /* DST_HEIGHT_WIDTH */
+    fifo_run(m);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 16; x++) {
+            uint8_t want = brush ? (0x40 + (y * 8) + (x & 7)) : (0x40 + (y * 16) + x);
+
+            if ((m->svga.vram[(y * 64) + x] != want) && !wrong++)
+                fprintf(stderr, "8x8x8 brush, chip %u: at %d,%d %02x, not %02x\n", c, x, y, m->svga.vram[(y * 64) + x], want);
+        }
+    }
+    CHECK(!wrong, "8x8x8 brush, chip %u: %d pixels wrong", c, wrong);
+    card_close(m);
+}
+
+static void
+brush_8x8x8_tests(void)
+{
+    static const struct {
+        const mach64_chip_t *chip;
+        int                  brush;
+    } chips[] = {
+        { &mach64vt_chip,   0 },
+        { &mach64vt3_chip,  1 },
+        { &rage_chip,       0 },
+        { &rage2c_chip,     1 },
+        { &ragepro_gb_chip, 1 },
+    };
+
+    for (unsigned c = 0; c < sizeof(chips) / sizeof(chips[0]); c++)
+        brush_8x8x8_blit(c, chips[c].chip, chips[c].brush);
+}
+
 static void
 xl_planar_overlay_test(void)
 {
@@ -1071,6 +1129,7 @@ main(void)
 {
     key_tests();
     extended_raw_format_tests();
+    brush_8x8x8_tests();
     xl_planar_overlay_test();
     gui_engine_tests();
     composite_tests();

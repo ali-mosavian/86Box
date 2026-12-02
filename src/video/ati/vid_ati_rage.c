@@ -141,7 +141,7 @@ const mach64_chip_t rage2_chip = {
     .vtb_packed       = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_GT,
-    .brush_8x8x8      = 0,
+    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 0,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_RAGE,
@@ -204,7 +204,7 @@ const mach64_chip_t rage2p_chip = {
     .vtb_packed       = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_GT,
-    .brush_8x8x8      = 0,
+    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 0,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_RAGE,
@@ -269,7 +269,7 @@ const mach64_chip_t rage2c_chip = {
     .vtb_packed       = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_GT,
-    .brush_8x8x8      = 0,
+    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 0,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_RAGE,
@@ -333,7 +333,7 @@ const mach64_chip_t rage2c_agp_chip = {
     .vtb_packed       = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_GT,
-    .brush_8x8x8      = 0,
+    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 0,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_RAGE,

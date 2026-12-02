@@ -124,6 +124,10 @@ CLR_CMP_SRC is 2 bits wide from the 3D Rage on (RRG-G02700 4-100). Value 2
 keys on the texel or scaler source. A 2D pixel has neither, so its compares
 are false and it is drawn. Value 3 is reserved and draws the same way.
 
+SRC_8x8x8_BRUSH (SRC_CNTL bit 5) tiles an 8 bpp linear source as an 8x8
+brush. The Rage II, the VT-B and the Rage Pro have it (RRG-G03300 5-20 and
+5.2.2). The 3D Rage lacks the bit and reads the source linearly.
+
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2

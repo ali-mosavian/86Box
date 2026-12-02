@@ -75,7 +75,7 @@ const mach64_chip_t ragelt_chip = {
     .vtb_packed       = 1,
     .sc_x_bits        = 14,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_PRO,
-    .brush_8x8x8      = 0,
+    .brush_8x8x8      = 1,
     .usr_dst_pitch    = 1,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_PRO,
