@@ -401,6 +401,13 @@ main(void)
     params.textureMode[0] |= TEXTUREMODE_TCLAMPS | TEXTUREMODE_TCLAMPT | 6;
     check(voodoo, g, "texture bilinear clamp", &params);
 
+    /* S and T run 4 texels a pixel over map 0 again and again, every other time mirrored */
+    params_textured(&params);
+    params.tLOD[0] |= LOD_TMIRROR_S | LOD_TMIRROR_T;
+    params.tmu[0].dSdX = 4LL << 32;
+    params.tmu[0].dTdY = 4LL << 32;
+    check(voodoo, g, "texture point mirror", &params);
+
     /* texture times the iterated colour, alpha from colour 1 inverted, blended by it */
     params_textured(&params);
     params.fbzColorPath = FBZCP_TEXTURE_ENABLED | CC_LOCALSELECT_TEX | (CC_LOCALSELECT_COLOR1 << 2) | (CC_MSELECT_CLOCAL << 10) | (1 << 13)
