@@ -873,10 +873,12 @@ mach64_accel_common(mach64_t *mach64)
     mach64->accel.dp_bkgd_clr = mach64->dp_bkgd_clr;
     mach64->accel.write_mask  = mach64->write_mask;
 
+    /* CLR_CMP_SRC: 0 the destination, 1 the source; from the 3D Rage on 2
+       bits, where 2 is the texel or scaler source (RRG-G02700 4-100). */
     mach64->accel.clr_cmp_clr  = mach64->clr_cmp_clr & mach64->clr_cmp_mask;
     mach64->accel.clr_cmp_mask = mach64->clr_cmp_mask;
     mach64->accel.clr_cmp_fn   = mach64->clr_cmp_cntl & 7;
-    mach64->accel.clr_cmp_src  = mach64->clr_cmp_cntl & (1 << 24);
+    mach64->accel.clr_cmp_src  = (mach64->clr_cmp_cntl >> 24) & ((mach64->chip->engine3d != MACH64_3D_NONE) ? 3 : 1);
 
     mach64->accel.xinc = (mach64->dst_cntl & DST_X_DIR) ? 1 : -1;
     mach64->accel.yinc = (mach64->dst_cntl & DST_Y_DIR) ? 1 : -1;
@@ -967,6 +969,9 @@ mach64_start_line(mach64_t *mach64)
 int32_t
 mach64_blit_calc_cmp_clr(mach64_t* mach64, uint32_t src_dat, uint32_t dest_dat)
 {
+    /* A 2D pixel has no texel or scaler source: compares against it are
+       false. */
+    int     keyed   = mach64->accel.clr_cmp_src < 2;
     int32_t cmp_clr = 0;
 
     switch (mach64->accel.clr_cmp_fn) {
@@ -974,10 +979,10 @@ mach64_blit_calc_cmp_clr(mach64_t* mach64, uint32_t src_dat, uint32_t dest_dat)
             cmp_clr = 1;
             break;
         case 4: /*SELECTED_CLR != CLR_CMP_CLR*/
-            cmp_clr = (((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) != mach64->accel.clr_cmp_clr;
+            cmp_clr = keyed && ((((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) != mach64->accel.clr_cmp_clr);
             break;
         case 5: /*SELECTED_CLR == CLR_CMP_CLR*/
-            cmp_clr = (((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) == mach64->accel.clr_cmp_clr;
+            cmp_clr = keyed && ((((mach64->accel.clr_cmp_src) ? src_dat : dest_dat) & mach64->accel.clr_cmp_mask) == mach64->accel.clr_cmp_clr);
             break;
         default:
             break;

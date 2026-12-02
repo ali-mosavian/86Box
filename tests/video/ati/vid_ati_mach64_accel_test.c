@@ -220,6 +220,7 @@ typedef struct key_case_t {
     uint32_t    src[2];   /* in each region */
     uint32_t    dst[2];
     uint32_t    result[2]; /* the destination afterwards */
+    const mach64_chip_t *chip; /* the Rage II+ when NULL */
 } key_case_t;
 
 static const key_case_t key_cases[] = {
@@ -232,7 +233,13 @@ static const key_case_t key_cases[] = {
     { "false",                         32, 1, 0x00000000, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
     { "true",                          32, 1, 0x00000001, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x00ff0000 } },
     { "destination equal",             32, 1, 0x00000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
-    { "destination not equal, masked", 32, 1, 0x00000004, 0x00ffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0xa50000ff, 0x00ff0000 }, { 0x0000ff00, 0x00ff0000 } }
+    { "destination not equal, masked", 32, 1, 0x00000004, 0x00ffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0xa50000ff, 0x00ff0000 }, { 0x0000ff00, 0x00ff0000 } },
+    /* CLR_CMP_SRC is 2 bits from the 3D Rage on (RRG-G02700 4-100): 2 keys
+       on the texel or scaler source, which a 2D pixel lacks, and 3 is
+       reserved. The VT has bit 24 alone. */
+    { "texel source",                  32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x0000ff00, 0x0000ff00 } },
+    { "reserved source",               32, 1, 0x03000005, 0xffffffff, 0x000000ff, { 0x000000ff, 0x0000ff00 }, { 0x00ff0000, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 } },
+    { "VT: bit 25 is not the source",  32, 1, 0x02000005, 0xffffffff, 0x000000ff, { 0x0000ff00, 0x0000ff00 }, { 0x000000ff, 0x00ff0000 }, { 0x000000ff, 0x0000ff00 }, &mach64vt_chip }
 };
 
 typedef struct key_blit_t {
@@ -291,6 +298,8 @@ key_tests(void)
         int               bytes  = c->bpp >> 3;
         int               wrong  = 0;
 
+        if (c->chip)
+            mach64->chip = c->chip;
         for (int y = 0; y < b->size; y++) {
             for (int x = 0; x < b->size; x++) {
                 int r = key_region(c, b->size, x, y);
