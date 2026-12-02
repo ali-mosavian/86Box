@@ -244,6 +244,15 @@ mach64_recalctimings(svga_t *svga)
                 svga->vsyncstart >>= 1;
                 svga->vblankstart >>= 1;
             }
+        } else if (mach64->chip->pll != MACH64_PLL_ICS2595) {
+            /* From the CT the dot clock is the PLL's VCLK that GENMO bits
+               3:2 pick; CLOCK_SEL picks it only outside VGA modes (VT/RAGE
+               RRG 4-38). A clock nothing has programmed keeps the last
+               timing. */
+            const double freq = mach64->pll_freq[(svga->miscout >> 2) & 3];
+
+            if (freq > 0.0)
+                svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
         }
     }
 
