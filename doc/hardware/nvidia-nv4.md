@@ -162,6 +162,17 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   NV3's 3.37 on the same Win98 does. Found by tracing PCI configuration and
   PBUS accesses (`BOX_VIDEO_TRACE`) under each driver and reading the 3.68
   resource manager's and both XP display drivers' code.
+- **72.14 on XP** (and 71.84 on Win98, the same family): XP's `agp440`
+  writes `ATTBASE` (`5000h`) once at boot, and it toggles `B0h` bit 7 around
+  each mapping. The resource manager writes `BEEFCAFEh` at the start of each
+  new AGP allocation and reads it back. Each Direct3D texture is a linear AGP
+  DMA object over the aperture (`0003303Dh`, base `E0000000h`), and the
+  driver copies it once with M2MF into a 132 KB `TO_MEMORY` bounce buffer
+  (class `03h`). For its fences it draws a 1×1 rectangle (class `5Eh`,
+  colour format 1) whose colour is a running count into a Y32 surface at VRAM
+  `97000h`, and reads it back through BAR1. One subchannel switches between
+  the rectangle and class `54h` around every draw. Found with `NV4_TRACE`
+  and `BOX_VIDEO_TRACE` during NFS III's menus.
 
 ## Model choices
 
