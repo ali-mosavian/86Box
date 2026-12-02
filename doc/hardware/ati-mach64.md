@@ -70,6 +70,13 @@ ends a draw that is still waiting for host data. The manual says the draw
 BUS_HOST_ERR_INT (BUS_CNTL bit 23) sets. A 1 written to that bit, or to the
 FIFO error bit 21, acknowledges it, and a 0 leaves it (RRG-G02700 4-8).
 
+## Overlay
+
+The overlay takes its window from OVERLAY_Y_X_START and _END at the
+vertical sync. On the VT2 (VT-A4), writing either register with bit 31,
+OVERLAY_Y_X_LOCK, set holds the window it has. Writing either with the
+bit clear lets the next sync take the new pair (RRG-G02700 5-6).
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),

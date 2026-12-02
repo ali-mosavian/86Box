@@ -590,6 +590,7 @@ typedef struct mach64_t {
     uint32_t overlay_scale_cntl;
     uint32_t overlay_y_x_start;
     uint32_t overlay_y_x_end;
+    uint8_t  overlay_locked; /* OVERLAY_Y_X_LOCK: the pair's last written bit 31 */
 
     uint32_t scaler_height_width;
     int      scaler_format;
