@@ -887,6 +887,15 @@ tested_alpha(uvec4 color, uint texel_alpha, uint diffuse_alpha)
     return color.a;
 }
 
+/* whether the stipple keeps pixel p out: its row's bit for its column, bit 31 the first, is clear */
+bool
+stippled_out(ivec2 p)
+{
+    int row = p.y & 31;
+
+    return (u.stipple != 0) && (((u.stipple_rows[row >> 2][row & 3] >> uint(31 - (p.x & 31))) & 1u) == 0u);
+}
+
 /* whether the clip rectangles keep pixel p out */
 bool
 clipped_out(ivec2 p)
@@ -928,7 +937,7 @@ main()
     uint     fraction[SH_MAX_TEXTURES];
     values_t v;
 
-    if (clipped_out(ivec2(gl_FragCoord.xy)))
+    if (clipped_out(ivec2(gl_FragCoord.xy)) || stippled_out(ivec2(gl_FragCoord.xy)))
         discard;
     for (int stage = 0; stage < u.textures; stage++) {
         vec3  c  = coord_of(stage);

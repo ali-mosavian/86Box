@@ -1921,6 +1921,15 @@ main(int argc, char **argv)
         check_on_device(gpu, "blend prefog colour", &st, NULL, 0);
         st.fog = 0;
 
+        /* a stipple, each row its own pattern, a pixel drawn where the row's bit for its column is set, in the shader */
+        st.blend   = 0;
+        st.stipple = 1;
+        for (int y = 0; y < 32; y++)
+            st.stipple_pattern[y] = (0x9b5a3c71u * (uint32_t) (y + 1)) ^ (0x0f0f0f0fu << (y & 7));
+        check_on_device(gpu, "stipple", &st, NULL, 0);
+        st.stipple = 0;
+        st.blend   = 1;
+
         /* a combine weighing by truncated products: the iterated colour by colour 0's alpha */
         st.blend                      = 0;
         st.combine                    = 1;

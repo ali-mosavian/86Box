@@ -36,6 +36,7 @@ GFX3D_UNIFORMS uniform Draw {
     uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum, constant 0 and 1 */
     uvec4 fog_entries[8];                 /* GFX3D_FOG_TABLE_W's 64 entries, then their deltas, four bytes a word */
     uvec4 combine_keys[SH_COMBINE_KEYS];  /* a combine key's source, func, key and mask */
+    uvec4 stipple_rows[8];                /* the stipple's 32 rows, four a word, bit 31 the first column */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;
@@ -76,5 +77,6 @@ GFX3D_UNIFORMS uniform Draw {
     int   blend_product; /* SH_PRODUCT_* */
     int   blend_wrap;
     int   dither_subtract; /* 0, or SH_DITHER_ON with SH_DITHER_2X2 for the matrix the dither comes back by */
+    int   stipple;         /* a pixel draws where its stipple_rows bit is set */
 }
 u;
