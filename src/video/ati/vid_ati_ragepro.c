@@ -23,7 +23,17 @@
 
 #include "vid_ati_mach64.h"
 
-/* The 3D Rage Pro, AGP 2x BGA (GB). */
+/* The 3D Rage Pro: the GT-B's 2D and 3D engines and front-end scaler with
+   its own setup engine, second texture, bus master and AGP. "GB" (4742h) is
+   the BGA part on the AGP 2x, "GD" (4744h) the BGA one on the AGP 1x
+   (Controller Specifications 2.3.1, table 2-1), and "GP" (4750h) the PQFP
+   one on the PCI (PRG 3.3.1's table of IDs). Revision 5Ch is what field
+   reports of 4742h boards give; nothing we have checks it (diag compares
+   CONFIG_CHIP_ID 15:0, the BIOSes the type only). The memory is SDRAM,
+   CFG_MEM_TYPE 4, as on the Intel BL440ZX (TPS 1.7, "8 MB SDRAM") and the
+   "MACH64GB...SDU" BIOSes, or SGRAM, 5, for the "SGU" ones (113-40212-103,
+   and the PCI card's 113-41901-104). Midway's TouchMaster II used the AGP
+   chip: diag passes only 4742h and its dl.r2c is built -DRAGEPROAGP. */
 const mach64_chip_t ragepro_gb_chip = {
     /* Identity */
     .pci_device       = 0x4742,
@@ -212,22 +222,45 @@ const mach64_chip_t ragepro_gp_chip = {
     .overlay_lock     = 0,
 };
 
+
+/* The Rage Pro's boards: the block I/O is the user's; an on-board one has
+   SDRAM and its NVR, its video BIOS being part of the system BIOS; an
+   add-in card's CFG_MEM_TYPE goes with the BIOS chosen, its own 32K. */
+static void *
+ragepro_board_init(const device_t *info, const mach64_chip_t *chip, char *nvr)
+{
+    mach64_t *mach64 = mach64_device_init(info, chip);
+
+    mach64->fixed_io = device_get_config_hex16("fixed_io") & 0xff00;
+    if (info->local & MACH64_FLAG_ONBOARD) {
+        mach64->config_stat0 = 4 | (1 << 4);
+        ati_eeprom_load(&mach64->eeprom, "mach64ragepro_onboard.nvr", 1);
+    } else {
+        const char *bios = device_get_config_bios("bios_ver");
+
+        mach64->config_stat0 = device_get_bios_local(info, bios) | (1 << 4);
+        ati_eeprom_load(&mach64->eeprom, nvr, 1);
+        mach64_device_rom(mach64, device_get_bios_file(info, bios, 0), 0x8000);
+    }
+    return mach64_device_ready(mach64);
+}
+
 static void *
 ragepro_gb_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &ragepro_gb_chip);
+    return ragepro_board_init(info, &ragepro_gb_chip, "mach64ragepro.nvr");
 }
 
 static void *
 ragepro_gd_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &ragepro_gd_chip);
+    return ragepro_board_init(info, &ragepro_gd_chip, "mach64ragepro.nvr");
 }
 
 static void *
 ragepro_gp_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &ragepro_gp_chip);
+    return ragepro_board_init(info, &ragepro_gp_chip, "mach64ragepro_pci.nvr");
 }
 
 /* The 3D Rage Pro AGP card. */
@@ -447,7 +480,7 @@ const device_t mach64ragepro_device = {
     .name          = "ATI 3D Rage Pro AGP",
     .internal_name = "mach64_ragepro",
     .flags         = DEVICE_AGP,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO,
+    .local         = 0,
     .init          = ragepro_gb_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -463,7 +496,7 @@ const device_t mach64ragepro_pci_device = {
     .name          = "ATI 3D Rage Pro PCI",
     .internal_name = "mach64_ragepro_pci",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_PQFP,
+    .local         = 0,
     .init          = ragepro_gp_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -477,7 +510,7 @@ const device_t mach64ragepro_onboard_device = {
     .name          = "ATI Rage Pro Turbo AGP (On-Board)",
     .internal_name = "mach64_ragepro_onboard",
     .flags         = DEVICE_AGP,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = ragepro_gb_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -494,7 +527,7 @@ const device_t mach64ragepro_gd_onboard_device = {
     .name          = "ATI 3D Rage Pro AGP 1x (On-Board)",
     .internal_name = "mach64_ragepro_gd_onboard",
     .flags         = DEVICE_AGP,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_GD | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = ragepro_gd_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,

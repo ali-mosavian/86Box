@@ -89,7 +89,13 @@ const mach64_chip_t mach64ct_chip = {
 static void *
 mach64ct_chip_init(const device_t *info)
 {
-    return mach64ct_init(info, &mach64ct_chip);
+    mach64_t *mach64 = mach64_device_init(info, &mach64ct_chip);
+
+    mach64->config_stat0 = 1; /* CFG_MEM_TYPE 1 = DRAM; 4 is reserved on the CT (RRG 3-12) */
+    ati_eeprom_load(&mach64->eeprom, "mach64ct.nvr", 1);
+    if (!(info->local & MACH64_FLAG_ONBOARD))
+        mach64_device_rom(mach64, BIOS_ROMCT_PATH, 0x8000);
+    return mach64_device_ready(mach64);
 }
 
 static int
@@ -102,7 +108,7 @@ const device_t mach64ct_device = {
     .name          = "ATI Mach64CT",
     .internal_name = "mach64ct",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_CT,
+    .local         = 0,
     .init          = mach64ct_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -116,7 +122,7 @@ const device_t mach64ct_onboard_device = {
     .name          = "ATI Mach64CT (On-Board)",
     .internal_name = "mach64ct_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_CT | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = mach64ct_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,

@@ -212,22 +212,39 @@ const mach64_chip_t mach64vt3_chip = {
     .overlay_lock     = 0,
 };
 
+
+/* The VT family's boards: CFG_MEM_TYPE 4, and the CFG_VGA_EN strap, VGA on
+   (VT/RAGE RRG 4-18); the NVR and ROM of an add-in card, none on board,
+   where the system BIOS holds the card's. */
+static void *
+mach64vt_board_init(const device_t *info, const mach64_chip_t *chip, char *nvr, const char *rom)
+{
+    mach64_t *mach64 = mach64_device_init(info, chip);
+
+    mach64->config_stat0 = 4 | (1 << 4);
+    if (rom) {
+        ati_eeprom_load(&mach64->eeprom, nvr, 1);
+        mach64_device_rom(mach64, rom, 0x8000);
+    }
+    return mach64_device_ready(mach64);
+}
+
 static void *
 mach64vt_chip_init(const device_t *info)
 {
-    return mach64vt_init(info, &mach64vt_chip);
+    return mach64vt_board_init(info, &mach64vt_chip, "mach64vt1.nvr", BIOS_ROMVT_PATH);
 }
 
 static void *
 mach64vt2_chip_init(const device_t *info)
 {
-    return mach64vt2_init(info, &mach64vt2_chip);
+    return mach64vt_board_init(info, &mach64vt2_chip, "mach64vt.nvr", BIOS_ROMVT2_PATH);
 }
 
 static void *
 mach64vt3_chip_init(const device_t *info)
 {
-    return mach64vt3_onboard_init(info, &mach64vt3_chip);
+    return mach64vt_board_init(info, &mach64vt3_chip, NULL, NULL);
 }
 
 static int
@@ -265,7 +282,7 @@ const device_t mach64vt_device = {
     .name          = "ATI Mach64VT",
     .internal_name = "mach64vt",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_VT,
+    .local         = 0,
     .init          = mach64vt_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -279,7 +296,7 @@ const device_t mach64vt2_device = {
     .name          = "ATI Mach64VT2",
     .internal_name = "mach64vt2",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_VT2,
+    .local         = 0,
     .init          = mach64vt2_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -293,7 +310,7 @@ const device_t mach64vt3_onboard_device = {
     .name          = "ATI Mach64VT3 (On-Board)",
     .internal_name = "mach64vt3_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_VT3 | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = mach64vt3_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,

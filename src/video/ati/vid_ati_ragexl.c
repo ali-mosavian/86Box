@@ -23,7 +23,9 @@
 
 #include "vid_ati_mach64.h"
 
-/* The Rage XL (GR). */
+/* The Rage XL, "GR" (4752h), the PCI-33 BGA part (XL/XC RRG table 4-4),
+   ASIC ID 27h (TSMC B41, the OEM RRG's table 4-5, the last of its
+   revisions). */
 const mach64_chip_t ragexl_chip = {
     /* Identity */
     .pci_device       = 0x4752,
@@ -89,7 +91,23 @@ const mach64_chip_t ragexl_chip = {
 static void *
 ragexl_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &ragexl_chip);
+    mach64_t *mach64 = mach64_device_init(info, &ragexl_chip);
+
+    mach64->config_stat0 = 4 | (1 << 4); /* SDRAM, as the "...SDU" BIOS expects */
+    ati_eeprom_load(&mach64->eeprom, "mach64ragexl.nvr", 1);
+    /* The card's BIOS in the 64K ROM BAR: the whole part is there, and the
+       system BIOS copies the image's own length. */
+    mach64_device_rom(mach64, device_get_bios_file(info, device_get_config_bios("bios_ver"), 0), 0x10000);
+    /* The add-in card's "ROM based straps": the chip reads ROM bytes 4Ah-4Dh
+       after the PCI reset, the subsystem vendor and ID (Controller
+       Specifications 3.10.2, table 3-20), into CONFIG_STAT1. */
+    if (mach64->bios_rom.rom) {
+        mach64->gtb_regs[0x96] = mach64->bios_rom.rom[0x4a];
+        mach64->gtb_regs[0x97] = mach64->bios_rom.rom[0x4b];
+        mach64->gtb_regs[0x94] = mach64->bios_rom.rom[0x4c];
+        mach64->gtb_regs[0x95] = mach64->bios_rom.rom[0x4d];
+    }
+    return mach64_device_ready(mach64);
 }
 
 /* The Rage XL PCI card (BGA, 4752h), SDRAM. The XL takes up to 8 MB
@@ -156,7 +174,7 @@ const device_t mach64ragexl_pci_device = {
     .name          = "ATI Rage XL PCI",
     .internal_name = "mach64_ragexl_pci",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_RAGEXL,
+    .local         = 0,
     .init          = ragexl_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
