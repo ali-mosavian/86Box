@@ -10,7 +10,7 @@
  *          its bus master and its AGP interface.
  *
  *          The 3D Rage Pro is the GT-B's 2D and 3D engines and front-end
- *          scaler (vid_ati_mach64_accel.c, vid_ati_mach64_3d.c) with a
+ *          scaler (vid_ati_mach64_2d.c, vid_ati_mach64_3d.c) with a
  *          triangle setup engine, a second texture and the bus master of
  *          the VT-B/GT-B, which its drivers use as a "virtual FIFO": a ring
  *          of descriptors in system memory, each pointing at a run of

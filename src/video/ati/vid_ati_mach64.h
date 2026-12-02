@@ -18,7 +18,8 @@
  *          Copyright 2016-2019 Miran Grca.
  *          Copyright 2026 Connor Hyde.
  */
-
+#ifndef VIDEO_ATI_MACH64_H
+#define VIDEO_ATI_MACH64_H
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -475,7 +476,7 @@ typedef struct mach64_t {
 
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
-    mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_accel.c */
+    mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads drawing a large trapezoid's rows */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
@@ -686,6 +687,21 @@ uint8_t  mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr);
 void     mach64_mem_init(mach64_t *mach64);
 void     mach64_mem_add_registers(mach64_t *mach64, mem_mapping_t *map, uint32_t base, uint32_t size);
 
+/* The 2D engine (vid_ati_mach64_2d.c). */
+void     mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val);
+void     mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val);
+void     mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val);
+
+/* The command FIFO (vid_ati_mach64_fifo.c). */
+void     mach64_wait_fifo_entry(mach64_t *mach64, int idx);
+
+/* Engine timing (vid_ati_mach64_timing.c). */
+void     mach64_timing_reset(mach64_t *mach64);
+void     mach64_timing_entry(mach64_t *mach64, uint32_t idx);
+void     mach64_timing_before_write(mach64_t *mach64);
+void     mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx);
+void     mach64_timing_op(mach64_t *mach64, int op);
+
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
    is not the Rage Pro's own. */
@@ -885,3 +901,5 @@ mach64_dac_cntl_low(mach64_t *mach64)
     }
     return value;
 }
+
+#endif /*VIDEO_ATI_MACH64_H*/

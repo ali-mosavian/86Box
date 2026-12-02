@@ -13,7 +13,7 @@
  *          trapezoids and lines, and a front-end scaler that stretches and
  *          color converts video into the frame buffer. Its registers sit in
  *          the GUI register block next to the 2D ones; the 2D engine keeps
- *          those it shares with them (vid_ati_mach64_accel.c).
+ *          those it shares with them (vid_ati_mach64_2d.c).
  *
  *          Register layout and fixed-point formats are those of the
  *          "mach64 Register Reference Guide - ATI-264VT and 3D RAGE",
@@ -138,7 +138,7 @@
 #define CI4_RGB_HIGH_NIBBLE (1u << 27)
 
 /* The GT-B's horizontal scissors are 14 bits, as the 2D engine
-   has them (vid_ati_mach64_accel.c): SC_RIGHT 1FFFh opens the scissor, where
+   has them (vid_ati_mach64_2d.c): SC_RIGHT 1FFFh opens the scissor, where
    13 bits would make it -1 and clip every scaled or 3D pixel (Midway
    TouchMaster II's display server sets SC_LEFT_RIGHT to 1FFF3FFFh). */
 #define SC_X_BITS 14
