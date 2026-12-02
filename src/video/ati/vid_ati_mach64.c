@@ -1015,140 +1015,6 @@ mach64_line_callback(svga_t *svga)
 }
 
 
-#define PLL_REF_DIV    0x2
-#define PLL_VCLK_CNTL  0x5
-#define VCLK_POST_DIV  0x6
-#define VCLK0_FB_DIV   0x7
-#define PLL_XCLK_CNTL  0xb
-#define PLL_TEST_CNTL  0xe
-#define PLL_TEST_COUNT 0xf
-#define EXT_VPLL_MSB   0x1c
-#define EXT_V2PLL_MSB  0x27
-
-/* The four pixel clocks the PLL registers give. On the VT family
-   VCLK_SRC_SEL (PLL_VCLK_CNTL 1:0) picks the bus clock (CPUCLK), DCLK,
-   XTALIN or the PLL through its post divider, and PLL_PRESET (bit 2) holds
-   the PLL in reset (VT RRG B-2). DCLK is the feature connector's clock,
-   which nothing drives here. A clock of 0 keeps the last timing. */
-static void
-mach64_pll_recalc(mach64_t *mach64)
-{
-    for (uint8_t c = 0; c < 4; c++) {
-        /* From the VT-B (the GT-B and the VT3 here), PLL register 0Bh bits 7:4 are
-           VCLK0-3_XDIV: each picks the post dividers 3, 6 and 12 over
-           1, 2, 4 and 8, index 5 being unused. The VT RRG (B-3) has the
-           VT-A's 0Bh, which has no such bits; every driver for the
-           later chips programs them the same way (xf86-video-mach64
-           aticlock.c, atidsp.c; XFree86 3.3.6 mach64init.c; Haiku). */
-        static const uint8_t vtb_post_div[8] = { 1, 2, 4, 8, 3, 0, 6, 12 };
-        int                  idx = (mach64->pll_regs[VCLK_POST_DIV] >> (c * 2)) & 3;
-        double               m   = (double) mach64->pll_regs[PLL_REF_DIV];
-        double               n   = (double) mach64->pll_regs[VCLK0_FB_DIV + c];
-        double               r   = mach64->ragelt ? RAGELT_PLL_REF_HZ : 14318184.0;
-        double               p;
-
-        if (mach64->type >= MACH64_VT) {
-            switch (mach64->pll_regs[PLL_VCLK_CNTL] & 3) {
-                case 0:
-                    mach64->pll_freq[c] = (double) cpu_pci_speed;
-                    continue;
-                case 1:
-                    mach64->pll_freq[c] = 0.0;
-                    continue;
-                case 2:
-                    mach64->pll_freq[c] = r;
-                    continue;
-                default:
-                    if (mach64->pll_regs[PLL_VCLK_CNTL] & 4) {
-                        mach64->pll_freq[c] = 0.0;
-                        continue;
-                    }
-                    break;
-            }
-        }
-
-        if (mach64->type >= MACH64_GTB)
-            idx |= ((mach64->pll_regs[PLL_XCLK_CNTL] >> (4 + c)) & 1) << 2;
-        p = (double) vtb_post_div[idx];
-        /* The Rage XL's extended VPLL (XL/XC RRG 4-83..4-85): with
-           EXT_VPLL_EN (EXT_VPLL_CNTL, PLL 19h, bit 2) every clock takes the
-           10-bit reference and 11-bit feedback dividers of 1Ah-1Ch, the
-           feedback not doubled. (EXT_VPLL_VGA_EN, bit 3, would extend it to
-           the VGA modes, whose clocks are the VGA's here.) The reference
-           source (bits 1:0) is XTALIN here: the other two, PLLMCLK/2 and
-           PLLSCLK/2, are not used by the BIOS. */
-        if (MACH64_LT_REGS(mach64) && (mach64->pll_regs[0x19] & 0x04)) {
-            m = (double) (mach64->pll_regs[0x1a] | ((mach64->pll_regs[0x1c] & 0x03) << 8));
-            n = (double) (mach64->pll_regs[0x1b] | ((mach64->pll_regs[0x1c] & 0x70) << 4)) / 2.0;
-        }
-        if ((p == 0.0) || (m == 0.0)) {
-            mach64->pll_freq[c] = 0.0;
-            continue;
-        }
-
-        mach64_log("PLLfreq %i = %g  %g m=%02x n=%02x p=%02x\n", c, (2.0 * r * n) / (m * p), p, mach64->pll_regs[PLL_REF_DIV], mach64->pll_regs[VCLK0_FB_DIV + c], mach64->pll_regs[VCLK_POST_DIV]);
-        mach64->pll_freq[c] = (2.0 * r * n) / (m * p);
-    }
-}
-
-/* PLL_TEST_CNTL is forced to 00h outside the PLL test mode, GEN_TEST_MODE
-   (GEN_TEST_CNTL 19:16) = 1011b (VT RRG B-4, 4-14). */
-static int
-mach64_pll_test_mode(const mach64_t *mach64)
-{
-    return ((mach64->gen_test_cntl >> 16) & 0xf) == 0xb;
-}
-
-static void
-pll_write(mach64_t *mach64, uint32_t addr, uint8_t val)
-{
-    switch (addr & 3) {
-        case 0: /*Clock sel*/
-            break;
-        case 1: /*PLL_WR_EN (bit 9), PLL_ADDR (15:10)*/
-            mach64->pll_addr = (val >> 2) & 0x3f;
-            break;
-        case 2: /*PLL_DATA: written only with PLL_WR_EN, "read-only" otherwise (RRG-G02700 4-38)*/
-            if (!(mach64->clock_cntl & 0x200))
-                break;
-            mach64_log("pll_write %02x,%02x\n", mach64->pll_addr, val);
-            /* PLL_TEST_COUNT is a read-only counter that any write resets
-               (VT RRG B-4). What it counts is picked by TST_SRC_SEL, whose
-               codes the book does not give, so it stays at 0. */
-            if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_COUNT))
-                val = 0;
-            if ((mach64->type >= MACH64_VT) && (mach64->pll_addr == PLL_TEST_CNTL) && !mach64_pll_test_mode(mach64))
-                val = 0;
-            /* EXT_VPLL_UPDATE and EXT_V2PLL_UPDATE (bit 3) read 1 while the
-               atomic divider update is pending (LT Pro RRG, RRG-G03300). The
-               extended dividers are not modelled, so the update is done at
-               once; ATI's Windows 2000 driver for the Rage Pro waits for it. */
-            if (mach64->ragepro && ((mach64->pll_addr == EXT_VPLL_MSB) || (mach64->pll_addr == EXT_V2PLL_MSB)))
-                val &= ~0x08;
-            mach64->pll_regs[mach64->pll_addr] = val;
-            mach64_pll_recalc(mach64);
-            break;
-
-        default:
-            break;
-    }
-}
-
-/* The VT's PLL registers at reset (VT RRG B-2, B-3): VCLK_SRC_SEL 00, the
-   bus clock, "When RESETb goes active, all clocks switch to using CPUCLK
-   as their source" (B-1). */
-static void
-mach64_vt_pll_reset(mach64_t *mach64)
-{
-    static const uint8_t defaults[16] = {
-        0x00, 0xd4, 0x36, 0x4f, 0x97, 0x04, 0x6a, 0xbe,
-        0xd6, 0xee, 0x88, 0x00, 0x41, 0x00, 0x00, 0x00
-    };
-
-    memcpy(mach64->pll_regs, defaults, sizeof(defaults));
-    mach64_pll_recalc(mach64);
-}
-
 
 
 /* CRTC_VBLANK_INT (CRTC_INT_CNTL bit 2) sets as the display ends. */
@@ -2484,7 +2350,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         if ((addr & 3) == 0)
                             ics2595_write(svga->clock_gen, val & 0x40, val & 0xf);
                     } else {
-                        pll_write(mach64, addr, val);
+                        mach64_pll_write(mach64, addr, val);
                         ics2595_setclock(svga->clock_gen, mach64->pll_freq[mach64->clock_cntl & 3]);
                     }
                     svga_recalctimings(&mach64->svga);
@@ -2567,8 +2433,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     if (((addr & 3) == 1) && (mach64->gen_test_cntl & 0x100) && !(val & 0x01))
                         mach64_reset_engine(mach64);
                     WRITE8(addr, mach64->gen_test_cntl, val);
-                    if ((mach64->type >= MACH64_VT) && !mach64_pll_test_mode(mach64))
-                        mach64->pll_regs[PLL_TEST_CNTL] = 0;
+                    mach64_pll_gen_test_written(mach64);
                     /* GEN_EE_CHIP_SEL (bit 2) is the EEPROM's chip select and
                        GEN_EE_CLOCK (bit 1) its clock; the part sees either only
                        while GEN_EE_EN (bit 4) enables the interface, its pins
