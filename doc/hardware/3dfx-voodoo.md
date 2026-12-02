@@ -109,6 +109,12 @@ established.
   and the next retrace finishes it. An immediate swap (swapbufferCMD bit
   0 clear) shows the buffer from that retrace, where the board shows it
   at once, so such swaps do not tear. The FIFO thread does not wait.
+- A Banshee's and a Voodoo3's command FIFO lies in video memory, and
+  the guest writes its words through the linear frame buffer, about a
+  million a second in Quake III. With gfx3d drawing, an access to a
+  command FIFO that is on does not reach the renderer: the words are no
+  pixels, and each took the renderer's lock and made it compare its
+  copies with video memory again.
 - A blend that reads the destination under dither subtraction stays on
   the GPU. The shader blends it against a copy of the target, as
   software blends it, because fixed-function blending reads the

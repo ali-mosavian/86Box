@@ -893,10 +893,22 @@ voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
     return drawn;
 }
 
-void
-voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
+/* Whether [offset, offset + size) lies in a command FIFO that is on: its words are commands and no pixels of a buffer,
+   a draw over them overwriting the commands themselves. */
+static int
+in_command_fifo(const voodoo_t *voodoo, uint32_t offset, uint32_t size)
 {
-    gfx3d_guard_cpu_access(g->guard, offset, size);
+    const uint64_t end = (uint64_t) offset + size;
+
+    return (voodoo->cmdfifo_enabled && (offset >= voodoo->cmdfifo_base) && (end <= voodoo->cmdfifo_end))
+        || (voodoo->cmdfifo_enabled_2 && (offset >= voodoo->cmdfifo_base_2) && (end <= voodoo->cmdfifo_end_2));
+}
+
+void
+voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset, uint32_t size)
+{
+    if (!in_command_fifo(voodoo, offset, size))
+        gfx3d_guard_cpu_access(g->guard, offset, size);
 }
 
 voodoo_gfx3d_t *
@@ -971,7 +983,8 @@ voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g)
 }
 
 void
-voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
+voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset, uint32_t size)
 {
-    gfx3d_guard_cpu_written(g->guard, offset, size);
+    if (!in_command_fifo(voodoo, offset, size))
+        gfx3d_guard_cpu_written(g->guard, offset, size);
 }

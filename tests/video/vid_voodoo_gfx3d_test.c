@@ -261,7 +261,7 @@ check_within(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo
     memcpy(reference, voodoo->fb_mem, FB_SIZE);
 
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
-    voodoo_gfx3d_cpu_written(g, 0, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
     voodoo_gfx3d_triangle(g, voodoo, params);
     voodoo_gfx3d_synchronize(g);
 
@@ -314,14 +314,14 @@ check_held_drawing(voodoo_t *voodoo)
         voodoo_gfx3d_close(g);
         return;
     }
-    voodoo_gfx3d_cpu_access(g, at, 2);
+    voodoo_gfx3d_cpu_access(g, voodoo, at, 2);
     if (load16(voodoo->fb_mem, at) != drawn)
         fail("held: a CPU read missed the drawing under it");
 
     draw_into(voodoo, g, 0);
-    voodoo_gfx3d_cpu_access(g, at, 2);
+    voodoo_gfx3d_cpu_access(g, voodoo, at, 2);
     voodoo->fb_mem[at] ^= 0xff;
-    voodoo_gfx3d_cpu_written(g, at, 2);
+    voodoo_gfx3d_cpu_written(g, voodoo, at, 2);
     voodoo_gfx3d_synchronize(g);
     if (load16(voodoo->fb_mem, at) != (drawn ^ 0xff))
         fail("held: a CPU write under the drawing was drawn over");
@@ -341,6 +341,29 @@ check_held_drawing(voodoo_t *voodoo)
         fail("held: a retrace left the drawing into the shown buffer out");
     if (voodoo_gfx3d_retrace(g, voodoo))
         fail("held: a retrace twice for one drawing");
+
+    /* the words of a command FIFO that is on are commands: the CPU touching them waits for no drawing */
+    voodoo_gfx3d_synchronize(g);
+    memset(voodoo->fb_mem, 0x55, beside);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, beside);
+    draw_into(voodoo, g, 0);
+    voodoo->cmdfifo_end     = beside;
+    voodoo->cmdfifo_enabled = 1;
+    voodoo_gfx3d_cpu_access(g, voodoo, at, 4);
+    voodoo->cmdfifo_enabled   = 0;
+    voodoo->cmdfifo_end_2     = beside;
+    voodoo->cmdfifo_enabled_2 = 1;
+    voodoo_gfx3d_cpu_access(g, voodoo, at, 4);
+    voodoo->cmdfifo_enabled_2 = 0;
+    if (load16(voodoo->fb_mem, at) != 0x5555)
+        fail("held: an access to a command FIFO waited for the drawing");
+    voodoo->cmdfifo_base    = beside;
+    voodoo->cmdfifo_end     = 2 * beside;
+    voodoo->cmdfifo_enabled = 1;
+    voodoo_gfx3d_cpu_access(g, voodoo, at, 4);
+    voodoo->cmdfifo_enabled = 0;
+    if (load16(voodoo->fb_mem, at) != drawn)
+        fail("held: an access beside the command FIFO missed the drawing");
     voodoo_gfx3d_close(g);
 }
 
@@ -354,7 +377,7 @@ check_show_starts(voodoo_t *voodoo, voodoo_gfx3d_t *g, int starts)
 
     voodoo->row_width = ROW_BYTES;
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
-    voodoo_gfx3d_cpu_written(g, 0, FB_SIZE);
+    voodoo_gfx3d_cpu_written(g, voodoo, 0, FB_SIZE);
     draw_into(voodoo, g, 0);
     voodoo_gfx3d_show(g, voodoo, 0);
     started = gfx3d_transfers(voodoo_gfx3d_renderer(g)).started - before;

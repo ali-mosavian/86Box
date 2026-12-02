@@ -2471,7 +2471,7 @@ banshee_read_linear(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xff;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 1);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 1);
 
     cycles -= svga->monitor->mon_video_timing_read_b;
 
@@ -2513,7 +2513,7 @@ banshee_read_linear_w(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xff;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 2);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 2);
 
     cycles -= svga->monitor->mon_video_timing_read_w;
 
@@ -2556,7 +2556,7 @@ banshee_read_linear_l(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xff;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 4);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 4);
 
     cycles -= svga->monitor->mon_video_timing_read_l;
 
@@ -2599,11 +2599,11 @@ banshee_write_linear(uint32_t addr, uint8_t val, void *priv)
     cycles -= svga->monitor->mon_video_timing_write_b;
 
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 1);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 1);
     svga->changedvram[addr >> 12]      = changeframecount;
     svga->vram[addr & svga->vram_mask] = val;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_written(voodoo->gfx3d, addr, 1);
+        voodoo_gfx3d_cpu_written(voodoo->gfx3d, voodoo, addr, 1);
 }
 
 static void
@@ -2643,11 +2643,11 @@ banshee_write_linear_w(uint32_t addr, uint16_t val, void *priv)
     cycles -= svga->monitor->mon_video_timing_write_w;
 
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 2);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 2);
     svga->changedvram[addr >> 12]                     = changeframecount;
     *(uint16_t *) &svga->vram[addr & svga->vram_mask] = val;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_written(voodoo->gfx3d, addr, 2);
+        voodoo_gfx3d_cpu_written(voodoo->gfx3d, voodoo, addr, 2);
 }
 
 static void
@@ -2696,11 +2696,11 @@ banshee_write_linear_l(uint32_t addr, uint32_t val, void *priv)
     cycles -= svga->monitor->mon_video_timing_write_l;
 
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_access(voodoo->gfx3d, addr, 4);
+        voodoo_gfx3d_cpu_access(voodoo->gfx3d, voodoo, addr, 4);
     svga->changedvram[addr >> 12]                     = changeframecount;
     *(uint32_t *) &svga->vram[addr & svga->vram_mask] = val;
     if (voodoo->gfx3d)
-        voodoo_gfx3d_cpu_written(voodoo->gfx3d, addr, 4);
+        voodoo_gfx3d_cpu_written(voodoo->gfx3d, voodoo, addr, 4);
     if (voodoo->cmdfifo_enabled && addr >= voodoo->cmdfifo_base && addr < voodoo->cmdfifo_end) {
 #if 0
         banshee_log("CMDFIFO write %08x %08x  old amin=%08x amax=%08x hlcnt=%i depth_wr=%i rp=%08x\n", addr, val, voodoo->cmdfifo_amin, voodoo->cmdfifo_amax, voodoo->cmdfifo_holecount, voodoo->cmdfifo_depth_wr, voodoo->cmdfifo_rp);
