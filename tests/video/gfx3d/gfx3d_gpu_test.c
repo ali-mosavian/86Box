@@ -1298,8 +1298,8 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
    and the renderer stays on its backend, which runs the other two draws alone: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, one whose blend rounds its sum once, one with a destination key, and a
-   line. The device's draws are counted, since a blend rounded otherwise differs by no more than the steps allowed. */
+   its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
+   dithers, one with a destination key, and a line. The device's draws are counted, since a blend rounded otherwise differs by no more than the steps allowed. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
@@ -1440,6 +1440,28 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.blend_dst        = GFX3D_BLEND_INV_SRC_ALPHA;
     refused.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
     refused_draw_lands_in_memory(backend, "refused sum-once blend", &st, &refused, 0);
+
+    /* the Rage Pro's dither: its matrix, under a dither and a dither taken back, and its green */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused               = st;
+    refused.dither        = GFX3D_DITHER_TRUNCATED;
+    refused.dither_matrix = GFX3D_DITHER_4X8;
+    refused_draw_lands_in_memory(backend, "refused 4x8 dither", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                 = st;
+    refused.dither_matrix   = GFX3D_DITHER_4X8;
+    refused.dither_subtract = 1;
+    refused.blend           = 1;
+    refused.blend_src       = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst       = GFX3D_BLEND_INV_SRC_ALPHA;
+    refused_draw_lands_in_memory(backend, "refused 4x8 dither subtract", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_XRGB1555);
+    refused        = st;
+    refused.dither = GFX3D_DITHER_FULL_RANGE_GREEN;
+    refused_draw_lands_in_memory(backend, "refused green dither", &st, &refused, 0);
 
     /* a destination key, which compares the colours stored at each pixel */
     reset_memory();

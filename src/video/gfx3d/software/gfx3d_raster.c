@@ -209,9 +209,10 @@ add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
 }
 
 /* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
-   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says: the channel holds the result in those bits. */
+   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says, or GFX3D_DITHER_FULL_RANGE_GREEN with green_less: the
+   channel holds the result in those bits. */
 static uint32_t
-spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
+spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t, int green_less)
 {
     unsigned int bits[3];
 
@@ -222,7 +223,8 @@ spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
         const unsigned int b  = bits[i];
         const uint32_t     c  = channel(argb, sh);
         const uint32_t     up = (b >= 4) ? (c << (b - 4)) : (c >> (4 - b));
-        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) + t) >> 4;
+        const uint32_t     lo = (green_less && (i == 1) && (b == 5)) ? ((c >> 3) & ~(c >> 6) & 1) : 0;
+        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4;
 
         argb = (argb & ~(0xffu << sh)) | ((v << (8 - b)) << sh);
     }
@@ -237,7 +239,8 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
 
     switch (st->dither) {
         case GFX3D_DITHER_FULL_RANGE:
-            return spread_full_range(st->color_format, color, t);
+        case GFX3D_DITHER_FULL_RANGE_GREEN:
+            return spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
         default:
             return add_step_fraction(st->color_format, color, t);
     }

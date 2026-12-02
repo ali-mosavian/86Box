@@ -870,18 +870,21 @@ test_depth_sources(void)
     }
 }
 
-/* A flat colour dithered over the destination's whole range, by either matrix: every pixel of every 8-bit value as
-   the 3dfx Voodoo's dither tables have it. */
+/* The dither matrices, 0 to 15, as the chips have them: the 3dfx Voodoo's two, and the ATI Rage Pro's. */
+static const uint32_t dither_matrices[3][8][4] = {
+    { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 }, { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
+    { { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 } },
+    { { 15, 7, 13, 5 }, { 3, 11, 1, 9 },  { 12, 4, 14, 6 }, { 0, 8, 2, 10 },  { 13, 5, 15, 7 }, { 1, 9, 3, 11 },  { 14, 6, 12, 4 }, { 2, 10, 0, 8 }  }
+};
+
+/* A flat colour dithered over the destination's whole range, by each matrix: every pixel of every 8-bit value as
+   the 3dfx Voodoo's dither tables have it, and the Rage Pro's. */
 static void
 test_dither_full_range(void)
 {
-    static const uint32_t matrix[2][4][4] = {
-        { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
-        { { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 } }
-    };
     gfx3d_state_t st;
 
-    for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_2X2; m++) {
+    for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_4X8; m++) {
         int wrong = 0;
 
         for (uint32_t c = 0; c < 256; c++) {
@@ -893,9 +896,9 @@ test_dither_full_range(void)
             st.dither            = GFX3D_DITHER_FULL_RANGE;
             st.dither_matrix     = (gfx3d_dither_matrix_t) m;
             gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
-            for (int y = 0; y < 4; y++)
+            for (int y = 0; y < 8; y++)
                 for (int x = 0; x < 4; x++) {
-                    const uint32_t t  = matrix[m][y][x];
+                    const uint32_t t  = dither_matrices[m][y][x];
                     const uint32_t rb = ((c << 1) - (c >> 4) + (c >> 7) + t) >> 4;
                     const uint32_t g  = ((c << 2) - (c >> 4) + (c >> 6) + t) >> 4;
 
@@ -904,6 +907,54 @@ test_dither_full_range(void)
         }
         CHECK(!wrong);
     }
+}
+
+/* The ATI Rage Pro's dither on a 15-bit destination and on a 16-bit one: the full-range dither by its own matrix, and
+   on the 15-bit one a green less 1 before the threshold where the value has bit 3 set and bit 6 clear. Without the
+   dither the value is truncated. */
+static void
+test_dither_rage_pro(void)
+{
+    gfx3d_state_t st;
+
+    for (int fives = 0; fives <= 1; fives++) {
+        int wrong = 0;
+
+        for (uint32_t c = 0; c < 256; c++) {
+            const uint32_t       argb  = 0xff000000 | (c << 16) | (c << 8) | c;
+            const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0.0f, argb), vertex(16, 0, 0.0f, argb), vertex(0, 16, 0.0f, argb) };
+            const uint32_t       green = fives ? ((c << 1) - (c >> 4) + (c >> 7) - ((c >> 3) & ~(c >> 6) & 1))
+                                               : ((c << 2) - (c >> 4) + (c >> 6));
+
+            state_rgb565(&st);
+            st.color_format  = fives ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_RGB565;
+            st.gouraud       = 0;
+            st.dither        = GFX3D_DITHER_FULL_RANGE_GREEN;
+            st.dither_matrix = GFX3D_DITHER_4X8;
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 4; x++) {
+                    const uint32_t t  = dither_matrices[GFX3D_DITHER_4X8][y][x];
+                    const uint32_t rb = ((c << 1) - (c >> 4) + (c >> 7) + t) >> 4;
+                    const uint32_t g  = (green + t) >> 4;
+
+                    wrong += (pixel(x, y) & (fives ? 0x7fff : 0xffff)) != ((rb << (fives ? 10 : 11)) | (g << 5) | rb);
+                }
+        }
+        CHECK(!wrong);
+    }
+
+    /* the span compilers leave the matrix to the interpreter under any dither */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.dither = GFX3D_DITHER_TRUNCATED;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.dither_matrix = GFX3D_DITHER_4X4;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
 }
 
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
@@ -5524,6 +5575,7 @@ main(void)
     test_guard();
     test_guard_drew_triangle();
     test_dither_full_range();
+    test_dither_rage_pro();
     test_fog_table_w();
     test_combine_keys();
     test_depth_sources();
