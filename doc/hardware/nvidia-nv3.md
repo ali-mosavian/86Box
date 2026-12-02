@@ -93,12 +93,14 @@ pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
 
 ## AGP
 
-Strap bit 5 picks the host bus: 0 PCI, 1 AGP (envytools). On the RIVA 128ZX
-bit 3 picks PCI ID `0019h` and a power management capability, so Creative's
-`0018h` board has it clear: its straps are `72h`. The CT6730 has an AGP 1.0
-capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
-`04000001h` (1x, no SBA or fast writes), `AGP_COMMAND` at `4Ch`, mirrored at
-`MMIO 184Ch`, taking 1x, AGP enable and `RQ_DEPTH`.
+Strap bit 5 picks the host bus: 0 PCI, 1 AGP; on the RIVA 128ZX bit 9 adds
+AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
+(envytools). The CT6730 is a RIVA 128ZX (`PMC_BOOT_0` revision `20h`) with
+8 MB of SDRAM on AGP 2x (The Retro Web), and its BIOS's PCI data names
+`0018h`: bit 3 clear, straps `272h`. It has an AGP 1.0 capability at `44h`
+(the PCI boards have no capability list): `AGP_STATUS` `04000003h` (1x and
+2x, no SBA or fast writes), `AGP_COMMAND` at `4Ch`, mirrored at
+`MMIO 184Ch`, taking a rate, AGP enable and `RQ_DEPTH`.
 
 ## Driver behaviour
 
@@ -186,10 +188,10 @@ capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
   the chip does with them is not known. A pusher that took only target 2
   stopped at once on the CT6730 with AGP on, and DxDiag's Direct3D test
   waited forever on a notifier.
-- The CT6730's AGP status offers 1x only and a queue of 5 requests (RQ 4,
-  what 3.37 writes). Whether Creative strapped 2x (bit 9) is not known, and
-  3.37 does not read it. With strap bit 5 clear and no capability, 3.37 ran
-  the board as PCI: DxDiag showed AGP texture acceleration "Not Available".
+- The CT6730's AGP status asks for a queue of 5 requests (RQ 4, what 3.37
+  writes). 3.37 does not read strap bit 9; its own 440LX setup programs 1x.
+  With strap bit 5 clear and no capability, 3.37 ran the board as PCI:
+  DxDiag showed AGP texture acceleration "Not Available".
 - A DDC monitor with the shared EDID answers on CR3E–3F, as on NV4 and
   later. Without one, CR3E read back what CR3F drove: VBE `4F15h` returned
   `014Fh` and XP named the monitor "Default Monitor".
@@ -238,6 +240,8 @@ capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
 ## Sources
 
 - envytools: PSTRAPS (NV3 strap bits).
+- The Retro Web: Creative Graphics Blaster RIVA 128ZX (CT6730), 8 MB SDRAM,
+  AGP 2x.
 - envytools: `nvhw/pgraph.c` (draw-time checks), `hwtest/pgraph_class_d3d0.cc`
   and `nvhw/pgraph_d3d_nv3.c` (Direct3D 5 methods and float conversions).
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.

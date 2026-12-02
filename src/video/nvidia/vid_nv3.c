@@ -182,20 +182,20 @@ const nv_chip_t nv3t_chip = {
     .fifo_cache1_entries = 64,
 };
 
-/* Creative's AGP RIVA 128ZX keeps the RIVA 128's device ID: strap bit 3 clear, bit 5 AGP. An AGP 1.0 capability at
-   44h offers 1x and a queue of 5 requests (RQ 4, what NVIDIA 3.37 writes to AGP_COMMAND). */
+/* Creative's AGP RIVA 128ZX keeps the RIVA 128's device ID: strap bit 3 clear, bit 5 AGP, bit 9 AGP 2x. An AGP 1.0
+   capability at 44h offers 1x and 2x and a queue of 5 requests (RQ 4, what NVIDIA 3.37 writes to AGP_COMMAND). */
 const nv_chip_t nv3_ct6730_chip = {
     NV3_CHIP,
     .pci_device          = 0x0018,
     .pci_revision        = 0x20,
     .pci_status          = 0x0010,
     .pci_agp_version     = 0x10,
-    .pci_agp_status      = 0x04000001,
+    .pci_agp_status      = 0x04000003,
     .pmc_boot            = 0x00030120,
     .pfb_boot            = 0x4,
     .rom                 = CT6730_ROM,
     .vram_size           = 0x800000,
-    .strap               = 0x72,
+    .strap               = 0x272,
     .surface_offset_mask = 0x7ffff0,
     .graph_canvas_mask   = 0x7fff07ff,
     .fifo_cache1_entries = 64,

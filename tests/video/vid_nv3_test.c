@@ -61,7 +61,8 @@ test_card_probe_reads(void)
 }
 
 /* NVIDIA 3.37 takes the host bus from strap bit 5 (envytools: 1 AGP) and, on AGP, writes AGP_COMMAND through
-   MMIO 184Ch; strap bit 3 on the RIVA 128ZX gives PCI ID 0019h, so Creative's 0018h board has it clear. */
+   MMIO 184Ch; strap bit 3 on the RIVA 128ZX gives PCI ID 0019h, so Creative's 0018h board has it clear. The board
+   signals AGP 2x (The Retro Web), which the RIVA 128ZX takes from strap bit 9. */
 static void
 test_card_ct6730_agp(void)
 {
@@ -70,16 +71,17 @@ test_card_ct6730_agp(void)
     const uint32_t straps = rd(r, PEXTDEV_STRAPS);
     CHECK(straps & 0x20, "AGP strap: %08x", straps);
     CHECK(!(straps & 0x08), "strap bit 3 picks PCI ID 0019h: %08x", straps);
+    CHECK(straps & 0x200, "AGP 2x strap: %08x", straps);
     CHECK(nv3_rig_config_read(r, 0x02, 2) == 0x0018, "device ID %04x", nv3_rig_config_read(r, 0x02, 2));
     CHECK(nv3_rig_config_read(r, 0x06, 2) & 0x10, "STATUS %04x", nv3_rig_config_read(r, 0x06, 2));
     CHECK(nv3_rig_config_read(r, 0x34, 1) == 0x44, "capability pointer %02x", nv3_rig_config_read(r, 0x34, 1));
     CHECK(nv3_rig_config_read(r, 0x44, 4) == 0x00100002, "AGP 1.0, last in the list: %08x",
           nv3_rig_config_read(r, 0x44, 4));
-    CHECK(nv3_rig_config_read(r, 0x48, 4) == 0x04000001, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
+    CHECK(nv3_rig_config_read(r, 0x48, 4) == 0x04000003, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
     wr(r, PBUS_PCI + 0x4c, 0x04000101);
     CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x04000101, "AGP_COMMAND %08x", nv3_rig_config_read(r, 0x4c, 4));
     nv3_rig_config_write(r, 0x4c, 0x00000316, 4);
-    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x00000100, "1x only, no SBA or FW: %08x",
+    CHECK(nv3_rig_config_read(r, 0x4c, 4) == 0x00000102, "1x and 2x, no SBA or FW: %08x",
           nv3_rig_config_read(r, 0x4c, 4));
     nv3_rig_destroy(r);
 
