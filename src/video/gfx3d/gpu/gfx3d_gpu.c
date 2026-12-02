@@ -1637,7 +1637,7 @@ dither_drawable(const gfx3d_state_t *st)
         && ((st->dither_matrix != GFX3D_DITHER_4X8) || ((st->dither == GFX3D_DITHER_NONE) && !st->dither_subtract));
 }
 
-/* Whether the shader has the combiner's units: each with the combiner's product, no operand quantized. */
+/* Whether the shader has the combiner's units: each combine with the combiner's product, no operand quantized. */
 static int
 combiner_drawable(const gfx3d_state_t *st)
 {

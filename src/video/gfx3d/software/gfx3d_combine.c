@@ -105,7 +105,7 @@ operand(const gfx3d_operand_t *o, const values_t *v, unsigned int shift, int com
 static uint32_t
 combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift, int flip)
 {
-    int32_t x = gfx3d_weigh(product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
+    int32_t x = gfx3d_weigh(c->own_product ? c->product : product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
 
     x += operand(&c->d, v, shift, 0) - (c->signed_add ? 128 : 0);
     x *= 1 << c->scale;
@@ -116,11 +116,8 @@ combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, un
 static uint32_t
 unit(const gfx3d_unit_t *u, gfx3d_product_t product, const values_t *v, int flip)
 {
-    uint32_t out;
+    uint32_t out = combine(&u->alpha, product, v, 24, flip) << 24;
 
-    if (u->own_product)
-        product = u->product;
-    out = combine(&u->alpha, product, v, 24, flip) << 24;
     for (unsigned int shift = 0; shift < 24; shift += 8)
         out |= combine(&u->rgb, product, v, shift, flip) << shift;
     return out;
