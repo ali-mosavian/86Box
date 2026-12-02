@@ -1,0 +1,30 @@
+/*
+ * 86Box    A hypervisor and IBM PC system emulator that specializes in
+ *          running old operating systems and software designed for IBM
+ *          PC systems and compatibles from 1981 through fairly recent
+ *          system designs based on the PCI bus.
+ *
+ *          This file is part of the 86Box distribution.
+ *
+ *          What the card test's stand-ins for the 86Box services keep.
+ *
+ * Authors: Ali Mosavian
+ *
+ *          Copyright 2026 Ali Mosavian.
+ */
+#ifndef TESTS_VID_ATI_MACH64_CARD_HOST_H
+#define TESTS_VID_ATI_MACH64_CARD_HOST_H
+
+typedef struct card_host_t {
+    const device_t *board;    /* the board being made, whose config answers */
+    char            rom[256]; /* the ROM image init asked for */
+    int             rom_size;
+    char            nvr[256];        /* the NVR file init asked for */
+    int             svga_dac_cursor; /* svga_init was given no CRTC cursor */
+    uint32_t        io_ports[8];     /* the ports given handlers outside the card's own */
+    int             io_count;
+} card_host_t;
+
+extern card_host_t card_host;
+
+#endif /*TESTS_VID_ATI_MACH64_CARD_HOST_H*/

@@ -82,3 +82,17 @@ add_test(NAME Mach64.Display COMMAND mach64_display_tests)
 foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests mach64_display_tests)
     target_sources(${target} PRIVATE ${MACH64_TEST_CHIPS})
 endforeach()
+
+# The card as a whole: every file of the Mach64, against stand-ins for the
+# 86Box services it calls.
+file(GLOB MACH64_CARD_SOURCES ../../../src/video/ati/vid_ati_*.c)
+add_executable(mach64_card_tests vid_ati_mach64_card_test.c vid_ati_mach64_card_host.c ${MACH64_CARD_SOURCES})
+target_include_directories(mach64_card_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+)
+if(UNIX)
+    target_link_libraries(mach64_card_tests PRIVATE m)
+endif()
+add_test(NAME Mach64.Card COMMAND mach64_card_tests)
