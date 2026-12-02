@@ -644,6 +644,8 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->blend      = (params->alphaMode >> 4) & 1;
     st->blend_src  = source_factor((params->alphaMode >> 8) & 0xf);
     st->blend_dst  = dest_factor((params->alphaMode >> 12) & 0xf);
+    /* Glide's R = min(255, Rs sR + Rd dR) with factors in 255ths, each term truncated as ALPHA_BLEND has it */
+    st->blend_product = GFX3D_PRODUCT_TRUNCATE;
     if (st->blend && st->alpha_in_depth) /* the only alpha kept */
         st->dest_alpha = alpha_factors((params->alphaMode >> 16) & 0xf, (params->alphaMode >> 20) & 0xf);
     {
