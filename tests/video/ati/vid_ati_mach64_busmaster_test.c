@@ -270,7 +270,7 @@ main(void)
     m->svga.monitor              = &monitor;
     monitor.mon_changeframecount = 17;
     m->vram_mask                 = 0xffff;
-    m->rage2c                    = 1;
+    m->chip                      = &rage2c_chip;
     CHECK(mach64_has_busmaster(m));
     CHECK(!mach64_ragepro_blk1_write(m, RP1_SETUP_FIRST, 0, 4));
     CHECK(!mach64_ragepro_blk1_read(m, RP1_SETUP_FIRST, &value));
@@ -279,8 +279,7 @@ main(void)
     system_transfers(m);
     gui_transfers(m);
     /* The same transfer engine must continue to work for the Pro. */
-    m->rage2c  = 0;
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     mach64_ragepro_reset(m);
     CHECK(mach64_ragepro_blk1_write(m, RP1_AGP_BASE, 0x12300000, 4));
     CHECK(mach64_ragepro_blk1_read(m, RP1_AGP_BASE, &value) && value == 0x12300000);

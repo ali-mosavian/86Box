@@ -44,7 +44,7 @@ static int
 mach64_ragepro_blk1_reg(const mach64_t *mach64, uint32_t addr)
 {
     /* The IIC shares descriptor DMA, without the Pro-only registers. */
-    if (mach64->rage2c)
+    if (mach64->chip->busmaster == MACH64_BM_IIC)
         return ((addr >= RP1_BM_FRAME_BUF_OFFSET) && (addr <= RP1_BM_STATUS)) ||
                (addr == RP1_BM_GUI_TABLE) || (addr == RP1_BM_SYSTEM_TABLE);
     return ((addr >= RP1_MPP_CONFIG) && (addr <= RP1_MPP_DATA)) || ((addr >= RP1_AGP_BASE) && (addr <= RP1_SCALER_H_COEFF4)) || ((addr >= RP1_GUI_CMDFIFO_DEBUG) && (addr <= RP1_BM_STATUS)) ||
@@ -285,7 +285,7 @@ mach64_ragepro_dump(mach64_t *mach64)
         pclog("Rage Pro: PLL%s\n", pll);
         pclog("Rage Pro: CLOCK_CNTL %08X MEM_CNTL %08X pixel clocks %.0f %.0f %.0f %.0f Hz\n", mach64->clock_cntl, mach64->mem_cntl,
               mach64->pll_freq[0], mach64->pll_freq[1], mach64->pll_freq[2], mach64->pll_freq[3]);
-        if (MACH64_LT_REGS(mach64))
+        if (mach64->chip->lcd_regs)
             pclog("Rage XL/LT: CONFIG_STAT1 %02X%02X%02X%02X LCD_INDEX %02X, LCD 0-9 %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X\n",
                   mach64->gtb_regs[0x97], mach64->gtb_regs[0x96], mach64->gtb_regs[0x95], mach64->gtb_regs[0x94], mach64->gtb_regs[0xa4],
                   mach64->lcd_regs[0], mach64->lcd_regs[1], mach64->lcd_regs[2], mach64->lcd_regs[3], mach64->lcd_regs[4],

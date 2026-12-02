@@ -785,6 +785,24 @@ enum {
     HOST_BYTE_ALIGN = (1 << 0)
 };
 
+/* The chips (vid_ati_mach64gx.c, vid_ati_mach64ct.c, vid_ati_mach64vt.c,
+   vid_ati_rage.c, vid_ati_ragepro.c, vid_ati_ragexl.c, vid_ati_ragelt.c). */
+extern const mach64_chip_t mach64ct_chip;
+extern const mach64_chip_t mach64gx_chip;
+extern const mach64_chip_t mach64vt_chip;
+extern const mach64_chip_t mach64vt2_chip;
+extern const mach64_chip_t mach64vt3_chip;
+extern const mach64_chip_t rage_chip;
+extern const mach64_chip_t rage2_chip;
+extern const mach64_chip_t rage2p_chip;
+extern const mach64_chip_t rage2c_chip;
+extern const mach64_chip_t rage2c_agp_chip;
+extern const mach64_chip_t ragelt_chip;
+extern const mach64_chip_t ragepro_gb_chip;
+extern const mach64_chip_t ragepro_gd_chip;
+extern const mach64_chip_t ragepro_gp_chip;
+extern const mach64_chip_t ragexl_chip;
+
 /* The card (vid_ati_mach64_device.c). */
 void    *mach64gx_init(const device_t *info, const mach64_chip_t *chip);
 void    *mach64ct_init(const device_t *info, const mach64_chip_t *chip);
@@ -972,7 +990,7 @@ extern mach64_t* reset_state[2];
 static inline int
 mach64_has_busmaster(const mach64_t *mach64)
 {
-    return mach64->rage2c || mach64->ragepro;
+    return mach64->chip->busmaster != MACH64_BM_NONE;
 }
 
 /* The command FIFO's entries. The II+ has 48, the IIC has 128; the Pro's
@@ -982,9 +1000,9 @@ mach64_has_busmaster(const mach64_t *mach64)
 static inline uint32_t
 mach64_fifo_depth(const mach64_t *mach64)
 {
-    if (mach64->rage2c)
+    if (mach64->chip->fifo == MACH64_FIFO_128)
         return 128;
-    if (!mach64->ragepro)
+    if (mach64->chip->fifo == MACH64_FIFO_48)
         return 48;
     switch (mach64->rp.gui_cntl & 3) {
         case 1:
@@ -1003,7 +1021,7 @@ mach64_fifo_depth(const mach64_t *mach64)
 static inline int
 mach64_mem_bndry_en(const mach64_t *mach64)
 {
-    return (mach64->type <= MACH64_CT) && (mach64->mem_cntl & (1 << 18));
+    return mach64->chip->mem_bndry && (mach64->mem_cntl & (1 << 18));
 }
 
 static inline uint32_t
@@ -1087,7 +1105,7 @@ mach64_dac_cntl_low(mach64_t *mach64)
 {
     uint8_t value = mach64->dac_cntl;
 
-    if (mach64->type >= MACH64_CT) {
+    if (mach64->chip->dac == MACH64_DAC_INTERNAL) {
         value &= ~0x80;
         if (svga_in(0x3c2, &mach64->svga) & 0x10)
             value |= 0x80;

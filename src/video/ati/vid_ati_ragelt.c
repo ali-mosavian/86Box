@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The Rage LT Pro (LB). */
-static const mach64_chip_t ragelt_chip = {
+const mach64_chip_t ragelt_chip = {
     /* Identity */
     .pci_device       = 0x4c42,
     .config_chip_id   = 0xdc004c42,

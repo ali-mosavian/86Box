@@ -66,7 +66,7 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
     mach64->dp_pix_width = (mach64->dp_pix_width & ~(0xf << 8)) | ((mach64->dp_set_gui_engine & (1 << 6)) ? ((mach64->dp_pix_width & 7) << 8) : 0);
 
     mach64->dst_off_pitch = (262144 * ((mach64->dp_set_gui_engine >> 7) & 3)) & ((1 << 20) - 1);
-    if (mach64->ragepro && !((mach64->dp_set_gui_engine >> 10) & 0xf))
+    if (mach64->chip->usr_dst_pitch && !((mach64->dp_set_gui_engine >> 10) & 0xf))
         /* On the Rage Pro pitch 0 is USR_DST_PITCH's, in units of
            8 pixels as DST_PITCH: its Windows driver sets 80h at 1024 wide. */
         mach64->dst_off_pitch |= ((mach64->usr_dst_pitch * ((mach64->dp_set_gui_engine & (1 << 14)) ? 2 : 1)) & 0x3ff) << 22;
@@ -193,7 +193,7 @@ mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
             /* DST_X_Y (0_BA) and DST_WIDTH_HEIGHT (0_BB) are VT-B registers,
                in neither the GX nor the VT book. The GT-B (Rage II+) is of
                the same generation and keeps them. */
-            if (mach64->type >= MACH64_GTB)
+            if (mach64->chip->vtb_packed)
                 WRITE8(addr ^ 2, mach64->dst_y_x, val);
             break;
         case 0x110 ... 0x111:
@@ -220,7 +220,7 @@ start_blit_op:
             break;
 
         case 0x2ec ... 0x2ef:
-            if (mach64->type < MACH64_GTB)
+            if (!mach64->chip->vtb_packed)
                 break;
             WRITE8(addr ^ 2, mach64->dst_height_width, val);
             mach64->dst_bres_lnth = (mach64->dst_bres_lnth & ~0x7fff) | ((mach64->dst_height_width >> 16) & 0x1fff);
@@ -361,24 +361,24 @@ start_blit_op:
            disabled text with them at 15 bpp. */
         case 0x2dc ... 0x2dd:
         case 0x2e0 ... 0x2e1:
-            if (mach64->type >= MACH64_GTB)
+            if (mach64->chip->vtb_packed)
                 WRITE8(addr, mach64->dp_frgd_clr, val);
             break;
         case 0x2de:
-            if (mach64->type >= MACH64_GTB)
+            if (mach64->chip->vtb_packed)
                 mach64->dp_mix = (mach64->dp_mix & ~(0x1f << 16)) | ((val & 0x1f) << 16);
             break;
         case 0x2df:
-            if (mach64->type >= MACH64_GTB)
+            if (mach64->chip->vtb_packed)
                 mach64->dp_mix = (mach64->dp_mix & ~0x1f) | (val & 0x1f);
             break;
         case 0x2e2 ... 0x2e3:
-            if (mach64->type >= MACH64_GTB)
+            if (mach64->chip->vtb_packed)
                 WRITE8(addr - 2, mach64->dp_bkgd_clr, val);
             break;
         case 0x2f0 ... 0x2f3:
             /* USR_DST_PITCH, the Rage Pro's. */
-            if (mach64->ragepro)
+            if (mach64->chip->usr_dst_pitch)
                 WRITE8(addr, mach64->usr_dst_pitch, val);
             break;
         case 0x2fc ... 0x2ff:
@@ -410,7 +410,7 @@ start_blit_op:
             else
                 mach64->host_cntl &= ~HOST_BYTE_ALIGN;
             /* HOST_BIG_ENDIAN_EN, bit 29, on the CT and later (RRG 4-105). */
-            if (mach64->type >= MACH64_CT)
+            if (mach64->chip->gui_ct)
                 mach64->host_cntl = (mach64->host_cntl & ~2) | ((val & 0x20) ? 2 : 0);
             break;
 
@@ -726,7 +726,7 @@ mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint
     int nbytes = bits >> 3;
     int n      = 0;
 
-    if ((mach64->type >= MACH64_CT) && (mach64->host_cntl & 2) && (w >= 16)) {
+    if (mach64->chip->gui_ct && (mach64->host_cntl & 2) && (w >= 16)) {
         if (w == 16)
             val = ((val & 0x00ff00ff) << 8) | ((val & 0xff00ff00) >> 8);
         else
@@ -772,7 +772,7 @@ mach64_host_pixels(mach64_t *mach64, uint32_t val, int bits, uint32_t *out, uint
 static int
 mach64_draw_width(const mach64_t *mach64, unsigned format)
 {
-    if (mach64->ragepro) {
+    if (mach64->chip->dp_pix_width == MACH64_DP_PIX_WIDTH_PRO) {
         switch (format & 15) {
             case 7:
             case 8:
@@ -848,7 +848,7 @@ mach64_accel_common(mach64_t *mach64)
        DP_SET_GUI_ENGINE opens them with SC_RIGHT 1FFFh (5-54), which as 13
        bits would be -1 and clip everything the Rage II+ driver draws. */
     {
-        const int      sc_bits = (mach64->type >= MACH64_GTB) ? 14 : 13;
+        const int      sc_bits = mach64->chip->sc_x_bits;
         const uint32_t sc_mask = (1u << sc_bits) - 1;
 
         mach64->accel.sc_left  = mach64_sext(mach64->sc_left_right & sc_mask, sc_bits);
@@ -1040,7 +1040,7 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
         if (bound)
             mach64->accel.poly_draw = !mach64->accel.poly_draw;
         draw = was || mach64->accel.poly_draw;
-        if (bound && was && !mach64->accel.poly_draw && (mach64->type >= MACH64_CT) && (mach64->dst_cntl & DST_POLYGON_RTEDGE_DIS))
+        if (bound && was && !mach64->accel.poly_draw && mach64->chip->gui_ct && (mach64->dst_cntl & DST_POLYGON_RTEDGE_DIS))
             draw = 0;
     }
 
@@ -1051,7 +1051,7 @@ mach64_rect_pixel(mach64_t *mach64, uint32_t host)
                 src_dat = host;
                 break;
             case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->type == MACH64_VT3 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
+                if (mach64->accel.src_size == 0 && mach64->chip->brush_8x8x8 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
                     src_dat = mach64->accel.pattern_clr8x8[dst_y & 7][dst_x & 7];
                 else if (mach64->src_cntl & SRC_LINEAR_EN) {
                     READ(mach64->accel.src_offset + src_x, src_dat, mach64->accel.src_size);
@@ -1219,7 +1219,7 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
                 src_dat = host;
                 break;
             case SRC_BLITSRC:
-                if (mach64->accel.src_size == 0 && mach64->type == MACH64_VT3 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
+                if (mach64->accel.src_size == 0 && mach64->chip->brush_8x8x8 && (mach64->src_cntl & SRC_8x8x8_BRUSH))
                     src_dat = mach64->accel.pattern_clr8x8[mach64->accel.dst_y & 7][dx & 7];
                 else {
                     READ(mach64->accel.src_offset + (mach64->accel.src_y * mach64->accel.src_pitch) + mach64->accel.src_x, src_dat, mach64->accel.src_size);

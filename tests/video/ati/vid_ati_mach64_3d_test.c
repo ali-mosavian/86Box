@@ -39,7 +39,7 @@ monitor_t monitors[MONITORS_NUM];
 int       monitor_index_global;
 
 static int failures;
-static int card_type = MACH64_GTB;
+static const mach64_chip_t *card_chip = &rage2p_chip;
 static uint8_t test_agp[0x10000];
 
 /* Host services used by the Rage Pro path in the shared engine. */
@@ -213,7 +213,7 @@ card_create(void)
     }
     mach64->vram_size = VRAM_SIZE >> 20; /* MiB */
     mach64->vram_mask = VRAM_SIZE - 1;
-    mach64->type      = card_type;
+    mach64->chip      = card_chip;
     mach64->gt3d      = mach64_3d_init(mach64);
     return mach64;
 }
@@ -629,8 +629,7 @@ fifo_identity_tests(void)
     uint32_t value;
     const unsigned depths[] = { 48, 128, 192, 128, 64 };
     for (unsigned profile = 0; profile < 5; profile++) {
-        m->rage2c = profile == 1;
-        m->ragepro = profile >= 2;
+        m->chip = (profile == 1) ? &rage2c_chip : ((profile >= 2) ? &ragepro_gb_chip : card_chip);
         m->rp.gui_cntl = profile >= 2 ? profile - 2 : 0;
         expect_u32("FIFO physical capacity", mach64_fifo_depth(m), depths[profile]);
         for (unsigned used = 0; used <= depths[profile]; used++) {
@@ -1289,7 +1288,7 @@ static void
 xl_scaler_alias_tests(void)
 {
     mach64_t *m = card_create();
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     m->idct = mach64_idct_init();
     m->dp_pix_width = 0x80000808;
     m->dp_src = 0x500;
@@ -1326,7 +1325,7 @@ xl_idct_reconstruction_test(void)
 {
     mach64_t *m = card_create();
     mach64_3d_t *ctx = m->gt3d;
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     m->idct = mach64_idct_init();
     m->rp.gui_cntl = 1u << 16;
     m->dp_pix_width = 0x80080888;
@@ -1376,7 +1375,7 @@ ragepro_palette_upload_tests(void)
     mach64_3d_t *ctx = m->gt3d;
     const uint32_t staging = 0x20800;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     m->dp_pix_width = 0x80000003;
     m->dp_src = 0x505;
     m->dp_mix = 0x70007;
@@ -1429,12 +1428,12 @@ ragepro_palette_upload_tests(void)
     for (unsigned i = 0; i < 0x800; i += 32)
         (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
-    m->ragepro = 0;
+    m->chip = card_chip;
     ctx->regs[RP_TEX_CNTL >> 2] = RP_TEX_CACHE_SIZE_SELECT;
     for (unsigned i = 0; i < 0x800; i += 32)
         (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     uint32_t value;
     mach64_3d_write(m, RP_TEX_PALETTE_INDEX, 0xfffffc00u, FIFO_WRITE_DWORD);
     CHECK(mach64_3d_read(m, RP_TEX_PALETTE_INDEX, &value));
@@ -1461,7 +1460,7 @@ ragepro_palette_upload_tests(void)
     CHECK(mach64_3d_read(m, RP_TEX_PALETTE_INDEX, &value));
     expect_u32("palette read increments the index once", value, 0x235);
 
-    m->ragepro = 0;
+    m->chip = card_chip;
     mach64_3d_write(m, S_X_INC2, 7, FIFO_WRITE_DWORD);
     CHECK(mach64_3d_read(m, S_X_INC2, &value));
     expect_u32("older chip keeps S_X_INC2 at 0x340", value, 7);
@@ -1481,7 +1480,7 @@ ragepro_scaler_offset_acc_tests(void)
     const uint32_t source = 0x18000;
     const uint32_t colors[] = { 0x00ff0000, 0x0000ff00, 0x000000ff, 0x00ffffff };
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     m->dp_pix_width = 0x20000006;
     m->dp_src = 0x500;
     m->dp_mix = 0x70007;
@@ -1532,7 +1531,7 @@ ragepro_ci8_tiling_tests(void)
     const unsigned xb[] = {0, 1, 3, 6, 8, 10, 12, 14};
     const unsigned yb[] = {2, 4, 5, 7, 9, 11, 13, 15};
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     mach64_rp_map_level(ctx, &map, 2, 0x30000, 8, 8, 0, 0);
     mach64_rp_map_tiled(&map);
     for (unsigned i = 0; i < 256; i++)
@@ -1719,7 +1718,7 @@ ragepro_vq_real_card_tests(void)
     uint8_t             image[0x800];
     int                 bad = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned i = 0; i < 256; i++)
         for (unsigned p = 0; p < 4; p++) {
             unsigned word = ((i >> 3) << 11) | ((((i & 7) << 2 | p) << 1) << 5) | 21;
@@ -1758,7 +1757,7 @@ ragepro_vq_tests(void)
     uint8_t codebook[0x800];
     static const unsigned formats[] = {4, 3, 15};
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned b = 0; b < 256; b++)
         for (unsigned k = 0; k < 4; k++) {
             codebook[b * 8 + k * 2]     = vq_block_texel(b, k) & 255;
@@ -1972,7 +1971,7 @@ ragepro_dither_tests(void)
     mach64_t *m = card_create();
     int       bad;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
 
     /* Flat patches, dither on: every pixel of every gray. */
     dither_surface(m, 1);
@@ -2095,7 +2094,7 @@ dither_bayer_tests_one(const char *what, int ragepro, unsigned pix_width)
     int                   bad      = 0;
     int                   same_as_rage_pro = 0;
 
-    m->ragepro = ragepro;
+    m->chip = ragepro ? &ragepro_gb_chip : card_chip;
     dither_surface(m, 1);
     m->dp_pix_width = pix_width;
     for (int i = 0; i < 256; i++) {
@@ -2270,7 +2269,7 @@ ragepro_blend_tests(void)
             mach64_t *m = card_create();
             char      what[96];
 
-            m->ragepro = 1;
+            m->chip = &ragepro_gb_chip;
             blend_scene(m, test, fmt ? 4 : 3);
             snprintf(what, sizeof(what), "%s test %c patches differing from a real Rage Pro", fmt ? "565" : "555", names[test]);
             expect_int(what, blend_scene_bad_patches(m, test, fmt), 0);
@@ -2333,7 +2332,7 @@ ragepro_mip_tests(void)
     int                   known_seen = 0;
     int                   known_bad  = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     /* level k of each texture: tex 0 at MIP_TEX_BASE, tex 1 a MiB above */
     for (int tex = 0; tex < 2; tex++) {
         uint32_t base = MIP_TEX_BASE + (uint32_t) tex * 0x100000u;
@@ -2466,7 +2465,7 @@ ragepro_mip_chain_tests(void)
     int                   total[3] = { 0, 0, 0 };
     int                   shown    = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned i = 0; i < sizeof(mip_chain_vectors) / sizeof(mip_chain_vectors[0]); i++) {
         const struct mip_chain_vector *v   = &mip_chain_vectors[i];
         const struct mip_chain_layout *lay = &mip_chain_layouts[v->layout];
@@ -2606,7 +2605,7 @@ composite_tests(void)
     int          total     = 0;
     int          shown     = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned i = 0; i < sizeof(composite_vectors) / sizeof(composite_vectors[0]); i++) {
         const struct composite_vector *v = &composite_vectors[i];
         int                            bad = 0;
@@ -2741,7 +2740,7 @@ ragepro_vq_triangle_tests(void)
     int          bad_mip = 0;
     int          shown = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
 
     /* Test A */
     for (unsigned i = 0; i < 256; i++)
@@ -2910,7 +2909,7 @@ ragepro_bilinear_tests(void)
     int              bad_total = 0;
     int              probes_total = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned gi = 0; gi < sizeof(bilinear_groups) / sizeof(bilinear_groups[0]); gi++) {
         const struct bilinear_group *g   = &bilinear_groups[gi];
         int                          bad = 0;
@@ -3093,7 +3092,7 @@ ragepro_modulate_tests(void)
     int          bad_group[16] = { 0 };
     int          total[16]     = { 0 };
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (unsigned gi = 0; gi < sizeof(mod_groups) / sizeof(mod_groups[0]); gi++) {
         const struct mod_group *g = &mod_groups[gi];
         int                     kind = -1;
@@ -3177,7 +3176,7 @@ ragepro_filter_format_tests(void)
     mach64_t    *m   = card_create();
     mach64_3d_t *ctx = m->gt3d;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     ctx->texture_palette[0] = 0x00102030;
     ctx->texture_palette[1] = 0x00f0e0d0;
     for (unsigned i = 0; i < sizeof(fmt) / sizeof(fmt[0]); i++) {
@@ -3304,7 +3303,7 @@ ragepro_filter_edge_triangle_tests(void)
     mach64_3d_t     *ctx = m->gt3d;
     int              bad = 0;
 
-    m->ragepro = 1;
+    m->chip = &ragepro_gb_chip;
     for (int pi = 0; pi < 4; pi++)
         for (int ri = 0; ri < 3; ri++)
             for (int n = 1; n < 16; n += 2)
@@ -4934,7 +4933,7 @@ ragepro_parallel_dither_tests(void)
             mach64_3d_dither_t expected;
             uint8_t reference[4096];
 
-            m->ragepro = 1;
+            m->chip = &ragepro_gb_chip;
             tri.dst.pitch = 64;
             tri.dst.bpp = 2;
             tri.dst.format = 4;
@@ -5091,7 +5090,9 @@ main(int argc, char **argv)
         return failures ? 1 : 0;
     }
     /* Both generations use this register-driven draw engine and scaler. */
-    for (card_type = MACH64_GT; card_type <= MACH64_GTB; card_type++) {
+    static const mach64_chip_t *const cards[] = { &rage_chip, &rage2p_chip };
+    for (size_t c = 0; c < (sizeof(cards) / sizeof(cards[0])); c++) {
+        card_chip = cards[c];
         field_tests();
         data_path_tests();
         trapezoid_tests();
@@ -5108,7 +5109,7 @@ main(int argc, char **argv)
         draw_tests();
     }
     /* The Rage Pro's own paths are on the GT-B core. */
-    card_type = MACH64_GTB;
+    card_chip = &rage2p_chip;
     ragepro_point_coord_tests();
     ragepro_edge_step_tests();
     ragepro_parallel_dither_tests();

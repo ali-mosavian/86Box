@@ -155,7 +155,7 @@ card_create(void)
     mach64->svga.priv = mach64;
     mach64->vram_size = VRAM_SIZE >> 20;
     mach64->vram_mask = VRAM_SIZE - 1;
-    mach64->type      = MACH64_GTB;
+    mach64->chip      = &rage2p_chip;
     return mach64;
 }
 
@@ -501,7 +501,7 @@ static const uint32_t overlay_blue[(OVERLAY_SRC_H + 1) * (OVERLAY_PITCH / 2)] = 
 };
 
 static void
-overlay_draw(int type, int format, const uint32_t *source, int dwords, int ecp_div, uint32_t scale_cntl, uint32_t scale_inc)
+overlay_draw(const mach64_chip_t *chip, int format, const uint32_t *source, int dwords, int ecp_div, uint32_t scale_cntl, uint32_t scale_inc)
 {
     mach64_t *mach64 = card_create();
     bitmap_t *bitmap = calloc(1, sizeof(bitmap_t));
@@ -517,14 +517,14 @@ overlay_draw(int type, int format, const uint32_t *source, int dwords, int ecp_d
     monitors[0].target_buffer = bitmap;
     monitor_index_global      = 0;
 
-    mach64->type                         = type;
+    mach64->chip                         = chip;
     mach64->svga.overlay.pitch           = OVERLAY_PITCH;
     mach64->svga.overlay_latch.cur_xsize = OVERLAY_W;
     mach64->scaler_format                = format;
     mach64->scaler_height_width          = (OVERLAY_SRC_W << 16) | OVERLAY_SRC_H;
     mach64->overlay_scale_cntl           = scale_cntl;
     mach64->overlay_scale_inc            = scale_inc;
-    mach64->overlay_key_cntl             = (type == MACH64_GTB) ? 0x111 : 0x200;
+    mach64->overlay_key_cntl             = (chip->overlay == MACH64_OVERLAY_GTB) ? 0x111 : 0x200;
     mach64->pll_regs[5]                  = ecp_div << 4;
     mach64->scaler_update                = 1;
 
@@ -537,15 +537,15 @@ overlay_draw(int type, int format, const uint32_t *source, int dwords, int ecp_d
 }
 
 static void
-overlay_draw_rgb(int type, int ecp_div, uint32_t scale_inc)
+overlay_draw_rgb(const mach64_chip_t *chip, int ecp_div, uint32_t scale_inc)
 {
-    overlay_draw(type, 6, overlay_rgb, sizeof(overlay_rgb) / 4, ecp_div, 0, scale_inc);
+    overlay_draw(chip, 6, overlay_rgb, sizeof(overlay_rgb) / 4, ecp_div, 0, scale_inc);
 }
 
 static void
-overlay_draw_yuv(int type, const uint32_t *source, uint32_t scale_cntl, uint32_t scale_inc)
+overlay_draw_yuv(const mach64_chip_t *chip, const uint32_t *source, uint32_t scale_cntl, uint32_t scale_inc)
 {
-    overlay_draw(type, 0xb, source, sizeof(overlay_grey) / 4, 0, scale_cntl, scale_inc);
+    overlay_draw(chip, 0xb, source, sizeof(overlay_grey) / 4, 0, scale_cntl, scale_inc);
 }
 
 static void
@@ -563,12 +563,12 @@ static void
 overlay_tests(void)
 {
     static const struct {
-        int         type;
-        const char *name;
+        const mach64_chip_t *chip;
+        const char          *name;
     } cards[] = {
-        { MACH64_VT2, "VT2" },
-        { MACH64_GT, "3D Rage" },
-        { MACH64_GTB, "GT-B" }
+        { &mach64vt2_chip, "VT2" },
+        { &rage_chip, "3D Rage" },
+        { &rage2p_chip, "GT-B" }
     };
     static const uint32_t pairs[OVERLAY_W] = { 0x100000, 0x100000, 0x200000, 0x200000, 0x300000, 0x300000, 0x400000, 0x400000 };
     static const uint32_t quads[OVERLAY_W] = { 0x100000, 0x100000, 0x100000, 0x100000, 0x300000, 0x300000, 0x300000, 0x300000 };
@@ -588,48 +588,48 @@ overlay_tests(void)
     static const uint32_t blue[OVERLAY_W] = { 0x808080, 0x807b9c, 0x8075b8, 0x8070d4, 0x806af1, 0x806af1, 0x806af1, 0x806af1 };
 
     for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
-        int         type = cards[i].type;
-        const char *card = cards[i].name;
+        const mach64_chip_t *chip = cards[i].chip;
+        const char          *card = cards[i].name;
 
         /* A 2x zoom with ECP at VCLK / 2: the driver doubles HORZ_INC to
            1.0, and each step covers two pixels, as the Rage II+ Windows 95
            driver has it at 1280x960. RGB is replicated, blends or not. */
-        overlay_draw_rgb(type, 1, 0x10000800);
+        overlay_draw_rgb(chip, 1, 0x10000800);
         overlay_check(card, "ECP at VCLK / 2", 0, pairs);
 
         /* ECP at VCLK / 4: HORZ_INC four times as large, a step every four
            pixels. */
-        overlay_draw_rgb(type, 2, 0x20000800);
+        overlay_draw_rgb(chip, 2, 0x20000800);
         overlay_check(card, "ECP at VCLK / 4", 0, quads);
 
         /* Past the last pixel and line of the source, they are repeated. */
-        overlay_draw_rgb(type, 0, 0x10001000);
+        overlay_draw_rgb(chip, 0, 0x10001000);
         overlay_check(card, "last pixel", 0, edge);
         overlay_check(card, "last line", 2, last);
         overlay_check(card, "last line", 3, last);
 
         /* YUV at 2x, blended both ways. */
-        overlay_draw_yuv(type, overlay_grey, 0, 0x08000800);
+        overlay_draw_yuv(chip, overlay_grey, 0, 0x08000800);
         overlay_check(card, "blends", 0, grey_0);
         overlay_check(card, "blends", 1, grey_half);
         overlay_check(card, "blends", 2, grey_1);
         overlay_check(card, "blends", 3, grey_1);
 
         /* Replicated both ways, then one way each. */
-        overlay_draw_yuv(type, overlay_grey, SCALE_REPLICATE, 0x08000800);
+        overlay_draw_yuv(chip, overlay_grey, SCALE_REPLICATE, 0x08000800);
         overlay_check(card, "replication", 0, grey_0_rep);
         overlay_check(card, "replication", 1, grey_0_rep);
         overlay_check(card, "replication", 2, grey_1_rep);
-        overlay_draw_yuv(type, overlay_grey, SCALE_HORZ_MODE, 0x08000800);
+        overlay_draw_yuv(chip, overlay_grey, SCALE_HORZ_MODE, 0x08000800);
         overlay_check(card, "pixel replication", 1, half_rep);
-        overlay_draw_yuv(type, overlay_grey, SCALE_VERT_MODE, 0x08000800);
+        overlay_draw_yuv(chip, overlay_grey, SCALE_VERT_MODE, 0x08000800);
         overlay_check(card, "line replication", 1, grey_0);
 
         /* A step of two pixels takes the 50-50 blend. */
-        overlay_draw_yuv(type, overlay_grey, 0, 0x20001000);
+        overlay_draw_yuv(chip, overlay_grey, 0, 0x20001000);
         overlay_check(card, "2:1", 0, halved);
 
-        overlay_draw_yuv(type, overlay_blue, 0, 0x08000800);
+        overlay_draw_yuv(chip, overlay_blue, 0, 0x08000800);
         overlay_check(card, "U and V", 0, blue);
     }
 }
@@ -667,18 +667,24 @@ timing_used(mach64_t *mach64, uint64_t now, int *busy)
     return used;
 }
 
+/* The card a timing profile models: 0 the II+, 1 the IIC, 2 the Pro. */
+static const mach64_chip_t *
+profile_chip(int profile)
+{
+    static const mach64_chip_t *const chips[] = { &rage2p_chip, &rage2c_chip, &ragepro_gb_chip };
+
+    return chips[profile];
+}
+
 static void
 timing_fifo_tests(int profile)
 {
     mach64_t        *mach64 = card_create();
     mach64_timing_t *timing = mach64->timing = mach64_timing_init();
-    mach64->rage2c = profile == 1;
-    mach64->ragepro = profile == 2;
     uint32_t         used;
     int              busy;
 
-    mach64->rage2c = profile == 1;
-    mach64->ragepro = profile == 2;
+    mach64->chip = profile_chip(profile);
 
     /* The engine takes the first entry at once; the others wait for its
        10 ticks. */
@@ -708,8 +714,7 @@ timing_fifo_tests(int profile)
        it; until then it holds the entries behind it. */
     mach64 = card_create();
     timing = mach64->timing = mach64_timing_init();
-    mach64->rage2c = profile == 1;
-    mach64->ragepro = profile == 2;
+    mach64->chip = profile_chip(profile);
     timing_push(timing, 0, 1, 3, 0);
     timing_push(timing, 0, 0, 0, 5);
     used = timing_used(mach64, 1000, &busy);
@@ -724,8 +729,7 @@ timing_fifo_tests(int profile)
     /* A write to a full FIFO waits for the engine to take an entry. */
     mach64 = card_create();
     timing = mach64->timing = mach64_timing_init();
-    mach64->rage2c = profile == 1;
-    mach64->ragepro = profile == 2;
+    mach64->chip = profile_chip(profile);
     for (int i = 0; i <= mach64_fifo_depth(mach64); i++)
         timing_push(timing, 0, 0, 0, 100);
     tsc    = 0;
@@ -739,8 +743,7 @@ timing_fifo_tests(int profile)
     /* Entries that a reset of the draw engine FIFO took away are dropped. */
     mach64 = card_create();
     timing = mach64->timing = mach64_timing_init();
-    mach64->rage2c = profile == 1;
-    mach64->ragepro = profile == 2;
+    mach64->chip = profile_chip(profile);
     for (int i = 0; i < mach64_fifo_depth(mach64); i++)
         timing_push(timing, 0, 1, 100 + i, 0);
     mach64_timing_before_write(mach64);
@@ -972,7 +975,7 @@ extended_raw_format_tests(void)
         mach64_t *m = card_create();
         unsigned fmt = formats[n];
         unsigned bytes = fmt < 10 ? 1 : fmt == 15 ? 2 : 4;
-        m->ragepro = 1;
+        m->chip = &ragepro_gb_chip;
         memset(m->svga.vram, 0x7e, 64);
         write_reg(m, 0x2d0, fmt | (fmt << 8) | (fmt << 16));
         write_reg(m, 0x100, 1u << 22); /* pitch 8 pixels */

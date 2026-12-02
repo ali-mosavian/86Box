@@ -321,7 +321,7 @@ mach64_overlay_draw(svga_t *svga, int displine)
 
     p = &buffer32->line[displine][svga->x_add + mach64->svga.overlay_latch.x];
 
-    if (mach64->type == MACH64_GTB) {
+    if (mach64->chip->overlay == MACH64_OVERLAY_GTB) {
         /* The GT-B's mixer is OVERLAY_KEY_CNTL bit 8 alone: the graphics
            key, or the graphics and the video key (functions 0h and Ch). It
            compares 15 and 16-bit video in that format, the one its key is
