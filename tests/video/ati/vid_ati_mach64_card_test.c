@@ -99,6 +99,52 @@ board_tests(void)
     }
 }
 
+/* A PLL register write through CLOCK_CNTL (block 0, 24h): PLL_ADDR in
+   15:10 with PLL_WR_EN (bit 9), then PLL_DATA in 23:16. */
+static void
+pll_write(mach64_t *mach64, uint8_t reg, uint8_t val)
+{
+    mach64_ext_writeb(0x491, (reg << 2) | 0x02, mach64);
+    mach64_ext_writeb(0x492, val, mach64);
+}
+
+/* Every Rage Pro clocks its modes from the extended VPLL: ATI's 4.13
+   Windows 9x driver sets EXT_VPLL_EN (PLL 19h bit 2) and writes 640x480 as
+   reference 31, feedback 437 (1Ah-1Ch) and post divider 8, 25.23 MHz from
+   the 14.318 MHz crystal with the feedback not doubled. */
+static void
+ext_vpll_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } pros[] = {
+        BOARD(mach64ragepro_device), BOARD(mach64ragepro_gd_onboard_device), BOARD(mach64ragexl_pci_device),
+        BOARD(mach64ragelt_agp_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(pros) / sizeof(pros[0])); i++) {
+        mach64_t *mach64;
+        double    want;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = pros[i].board;
+        mach64          = pros[i].board->init(pros[i].board);
+        want            = (mach64->chip->pll_ref_hz * 437.0) / (31.0 * 8.0);
+        pll_write(mach64, 0x05, 0x03); /* PLL_VCLK_CNTL: VCLK from the PLL */
+        pll_write(mach64, 0x06, 0x03); /* VCLK_POST_DIV: VCLK0 by 8 */
+        pll_write(mach64, 0x19, 0x04); /* EXT_VPLL_CNTL: EXT_VPLL_EN */
+        pll_write(mach64, 0x1a, 31);
+        pll_write(mach64, 0x1b, 437 & 0xff);
+        pll_write(mach64, 0x1c, (437 >> 8) << 4);
+        if ((mach64->pll_freq[0] < (want - 1.0)) || (mach64->pll_freq[0] > (want + 1.0))) {
+            printf("FAIL %s: the extended VPLL gives %.0f Hz, not %.0f\n", pros[i].name, mach64->pll_freq[0], want);
+            failures++;
+        }
+        pros[i].board->close(mach64);
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -112,6 +158,7 @@ main(int argc, char **argv)
         return 0;
     }
     board_tests();
+    ext_vpll_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;
 }
