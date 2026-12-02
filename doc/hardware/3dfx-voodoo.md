@@ -81,6 +81,9 @@ established.
   does the same; point sampling equals a true mirror.
 - TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
   uncombined. Only the two-TMU path runs each TMU's combine.
+- TMU configuration (`trexInit1` bit 18). The TMU sends its configuration
+  word in place of its texel, a byte to a channel with blue lowest. Glide
+  sets the bit while it probes a board; a Voodoo2's word is 8D1h.
 
 ## Model choices
 

@@ -58,6 +58,8 @@ struct voodoo_gfx3d_t {
     volatile int      shown_drawn; /* drawn into since it was last put into video memory */
     gfx3d_memory_t    fb;
     gfx3d_memory_t    textures[2][TEX_CACHE_MAX]; /* the texture cache entries */
+    gfx3d_memory_t    config;                     /* a TMU's configuration, config_texel, as a texel */
+    uint32_t          config_texel;
 };
 
 #define COLOR_ONE (1.0 / 4096.0)       /* colour and depth iterators: 12 fraction bits */
@@ -458,6 +460,22 @@ texture_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *par
     tex->memory_id = voodoo->texture_cache[tmu][entry].id;
 }
 
+/* The configuration a TMU sends in place of its texels under trexInit1's TREXINIT1_SEND_CONFIG, which Glide sets
+   while it probes a board: the same texel everywhere, blue in its lowest byte. */
+static void
+config_texture(voodoo_gfx3d_t *g, const voodoo_t *voodoo, gfx3d_state_t *st)
+{
+    gfx3d_texture_t *tex = &st->texture[0];
+
+    g->config_texel = voodoo->tmuConfig;
+    st->textures    = 1;
+    st->perspective = 0; /* its coordinates do not matter */
+    gfx3d_texture_reset(tex);
+    tex->format    = GFX3D_FMT_ARGB8888;
+    tex->memory    = &g->config;
+    tex->memory_id = voodoo->tmuConfig;
+}
+
 /* Trilinear filtering across the TMUs flips a TMU's blend at odd maps; gfx3d counts from lod_min. */
 static gfx3d_flip_t
 trilinear_flip(const voodoo_params_t *params, int tmu)
@@ -572,10 +590,13 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
     color_unit(params->fbzColorPath, &c->color);
     fog_unit(params->fogMode, &c->fog);
     keys_of(params, c);
-    for (unsigned int i = 0; i < st->textures; i++) {
-        texture_of(g, voodoo, params, tmus[i], &st->texture[i]);
-        st->perspective = st->perspective || (params->textureMode[tmus[i]] & TEXTUREMODE_TPERSP_ST);
-    }
+    if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG)
+        config_texture(g, voodoo, st);
+    else
+        for (unsigned int i = 0; i < st->textures; i++) {
+            texture_of(g, voodoo, params, tmus[i], &st->texture[i]);
+            st->perspective = st->perspective || (params->textureMode[tmus[i]] & TEXTUREMODE_TPERSP_ST);
+        }
     if (st->textures < 2) {
         /* a TMU that samples alone passes its texel on as it is */
         c->stage[0].rgb   = texel_as_is();
@@ -872,6 +893,8 @@ voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend)
             g->textures[tmu][c].base = (uint8_t *) voodoo->texture_cache[tmu][c].data;
             g->textures[tmu][c].size = voodoo->texture_cache[tmu][c].data ? (texture_offset[LOD_MAX + 2] * 4) : 0;
         }
+    g->config.base = (uint8_t *) &g->config_texel;
+    g->config.size = sizeof(g->config_texel);
     g->renderer = gfx3d_renderer_create(&g->fb, gfx3d_backend_named(backend));
     if (g->renderer)
         g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);

@@ -605,6 +605,16 @@ main(int argc, char **argv)
     }
     check(voodoo, g, "3dmark99 floor", &params);
 
+    /* the TMU sending its configuration, a Voodoo2's, in place of its texels; textured and not */
+    voodoo->trexInit1[0] = TREXINIT1_SEND_CONFIG;
+    voodoo->tmuConfig    = 0x8d1;
+    params_textured(&params);
+    check_within(voodoo, g, "tmu config", &params, 0);
+    params_triangle(&params);
+    params.fbzColorPath = CC_LOCALSELECT_TEX;
+    check_within(voodoo, g, "tmu config untextured", &params, 0);
+    voodoo->trexInit1[0] = 0;
+
     /* fog from W, which runs from 60 to about 240 over the triangle, towards a colour */
     params_textured(&params);
     params.fogMode    = FOG_ENABLE | FOG_W;
