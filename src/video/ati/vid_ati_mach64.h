@@ -650,6 +650,7 @@ void     mach64_vt_pll_reset(mach64_t *mach64);
 
 /* The card (vid_ati_mach64.c). */
 void     mach64_update_irqs(mach64_t *mach64);
+void     mach64_sync_ap_loc(mach64_t *mach64);
 
 /* The Rage LT Pro's LCD controller (vid_ati_mach64_lcd.c). */
 uint32_t *mach64_lt_crtc_reg(mach64_t *mach64, uint32_t reg);
