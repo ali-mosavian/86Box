@@ -1708,7 +1708,8 @@ main(int argc, char **argv)
         }
 
         /* a subtraction that wraps modulo 256, which the device's fixed-function blend cannot do, drawn in memory;
-           a destination widened with zero bits, which a copy of its own holds so, drawn by the device */
+           a destination widened with zero bits, which a copy of its own holds so, drawn by the device, within two
+           steps as every blend it draws */
         reset_memory();
         target(&st, format);
         st.blend      = 1;
@@ -1720,7 +1721,7 @@ main(int argc, char **argv)
         st.blend_wrap       = 0;
         st.blend_op         = GFX3D_BLEND_OP_ADD;
         st.dest_zero_extend = 1;
-        check_on_device(gpu, "blend zero-extended destination", &st, NULL, 1);
+        check_on_device(gpu, "blend zero-extended destination", &st, NULL, 2);
 
         /* a stencil above a 24-bit depth and below one: draws that count where both tests pass and put the
            reference where the depth test fails, between draws that test the stencil through a mask, invert it
