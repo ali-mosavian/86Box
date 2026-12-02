@@ -172,6 +172,18 @@ mach64_recalc_dp_set_engine(mach64_t *mach64)
     mach64_accel_write_fifo_l(mach64, 0x330, mach64->gui_traj_cntl);
 }
 
+/* A write of the bits of DP_SET_GUI_ENGINE (0_BF) under mask. The register
+   is the VT-B's: the VT and 3D Rage book (RRG-G02700) has none, and the
+   earlier chips ignore the write. */
+static void
+mach64_dp_set_gui_engine_write(mach64_t *mach64, uint32_t val, uint32_t mask)
+{
+    if (!mach64->chip->gui_vtb)
+        return;
+    mach64->dp_set_gui_engine = (mach64->dp_set_gui_engine & ~mask) | (val & mask);
+    mach64_recalc_dp_set_engine(mach64);
+}
+
 void
 mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
 {
@@ -382,8 +394,7 @@ start_blit_op:
                 WRITE8(addr, mach64->usr_dst_pitch, val);
             break;
         case 0x2fc ... 0x2ff:
-            WRITE8(addr, mach64->dp_set_gui_engine, val);
-            mach64_recalc_dp_set_engine(mach64);
+            mach64_dp_set_gui_engine_write(mach64, (uint32_t) val << ((addr & 3) * 8), 0xffu << ((addr & 3) * 8));
             break;
         case 0x300 ... 0x303:
             WRITE8(addr, mach64->clr_cmp_clr, val);
@@ -430,12 +441,10 @@ mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val)
     else {
         switch (addr & 0x3fe) {
             case 0x2fc:
-                mach64->dp_set_gui_engine = (mach64->dp_set_gui_engine & 0xffff0000) | val;
-                mach64_recalc_dp_set_engine(mach64);
+                mach64_dp_set_gui_engine_write(mach64, val, 0x0000ffff);
                 break;
             case 0x2fe:
-                mach64->dp_set_gui_engine = (mach64->dp_set_gui_engine & 0xffff) | (val << 16);
-                mach64_recalc_dp_set_engine(mach64);
+                mach64_dp_set_gui_engine_write(mach64, (uint32_t) val << 16, 0xffff0000);
                 break;
             case 0x32c:
                 mach64->context_load_cntl = (mach64->context_load_cntl & 0xffff0000) | val;
@@ -469,8 +478,7 @@ mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val)
                     mach64_load_context(mach64);
                 break;
             case 0x2fc:
-                mach64->dp_set_gui_engine = val;
-                mach64_recalc_dp_set_engine(mach64);
+                mach64_dp_set_gui_engine_write(mach64, val, 0xffffffff);
                 break;
             default:
                 mach64_accel_write_fifo_w(mach64, addr, val);
