@@ -114,6 +114,11 @@ plays and returns to the visible registration dialog. The subsequent movie
 plays inside the VAIO interface with the surrounding controls visible, and
 the Exit controls return to the Windows desktop.
 
+## PCI
+
+The 3D Rage has no bus master. Its PCI COMMAND bus master enable is
+"Always 0" (RRG-G02700 7-1), as on the VT.
+
 ## Draw engine
 
 The DP_PIX_WIDTH fields are 4 bits wide from the 3D Rage on (RRG-G02700
