@@ -86,10 +86,63 @@ const mach64_chip_t mach64gx_chip = {
     .overlay_lock     = 0,
 };
 
+/* A GX card's EEPROM as ATI's INSTALL utility (mach64 driver CD, release
+   435) leaves it when it first sets the card up, taken word for word from
+   the nvr files it wrote for the VLB and the PCI card, which are the same:
+   the ATI88800CX EEPROM data structure (BIOS Kit BIO-888GX0-02, appendix
+   B) with a write count of 0, checksum 0BEh in word 1 (the bytes of all
+   the words sum to 0), table revision 2 in word 3, word 9 = 0040h, and no
+   aperture location, monitor, refresh rates or CRT tables chosen. Written
+   when the card has no file, instead of an erased part, which INSTALL and
+   M64DIAG report as invalid and which reads aperture location 4095 MB. */
+static const uint16_t mach64gx_eeprom_default[256] = {
+    [1] = 0x00be,
+    [3] = 0x0002,
+    [9] = 0x0040,
+};
+
 static void *
 mach64gx_chip_init(const device_t *info)
 {
-    return mach64gx_init(info, &mach64gx_chip);
+    mach64_t *mach64 = mach64_device_init(info, &mach64gx_chip);
+    const int dram   = !!(info->local & MACH64_FLAG_DRAM);
+    const int words  = sizeof(mach64gx_eeprom_default) / sizeof(mach64gx_eeprom_default[0]);
+
+    /* CFG_MEM_TYPE (CONFIG_STAT0 bits 5:3, RRG 3-10) is the board's memory:
+       1 VRAM (256Kx4, x8, x16) on the Graphics Pro Turbo, 3 DRAM (256Kx16)
+       on the Graphics Xpression (mach64 User's Guide). The BIOS takes each
+       mode's memory requirement from the VRAM or the DRAM column of its
+       table by it. */
+    mach64->config_stat0 = (5 << 9) | ((dram ? 3 : 1) << 3); /*ATI 68860*/
+    /* The board's straps (RRG 3-11): VGA and the chip enabled, the ROM at
+       C0000. VLB: local bus DAC writes enabled. ISA: no 4 GB aperture. */
+    mach64->config_stat0 |= (1u << 23) | (1u << 25) | (1u << 27);
+    if (info->flags & DEVICE_VLB)
+        mach64->config_stat0 |= (1u << 29);
+    else if (!(info->flags & DEVICE_PCI))
+        mach64->config_stat0 |= (1u << 31);
+    mach64->bus_cntl = 0x000000ff; /* BUS_WS and BUS_ROM_WS default Fh (RRG 3-2) */
+
+    if (info->flags & DEVICE_PCI) {
+        mach64->config_stat0 |= 7; /*PCI*/
+        ati_eeprom_load_default(&mach64->eeprom, "mach64_pci.nvr", 1, mach64gx_eeprom_default, words);
+        mach64_device_rom(mach64, BIOS_ROM_PATH, 0x8000);
+    } else if (info->flags & DEVICE_VLB) {
+        mach64->config_stat0 |= 6; /*VLB*/
+        ati_eeprom_load_default(&mach64->eeprom, dram ? "mach64_xpression_vlb.nvr" : "mach64_vlb.nvr", 1,
+                                mach64gx_eeprom_default, words);
+        /* The Graphics Xpression's BIOS is the user's choice. */
+        mach64_device_rom(mach64, dram ? device_get_bios_file(info, device_get_config_bios("bios_ver"), 0) : BIOS_VLB_ROM_PATH,
+                          0x8000);
+    } else {
+        ati_eeprom_load(&mach64->eeprom, "mach64.nvr", 1);
+        mach64_device_rom(mach64, BIOS_ISA_ROM_PATH, 0x8000);
+        if (mach64->isa_8bit) {
+            mem_mapping_set_handler(&mach64->bios_rom.mapping, rom_read, NULL, NULL, NULL, NULL, NULL);
+            mem_mapping_set_base_ignore(&mach64->bios_rom.mapping, 0xfff00000);
+        }
+    }
+    return mach64_device_ready(mach64);
 }
 
 static int
@@ -296,7 +349,7 @@ const device_t mach64gx_isa_device = {
     .name          = "ATI Mach64GX (Graphics Pro Turbo) ISA",
     .internal_name = "mach64gx_isa",
     .flags         = DEVICE_ISA16,
-    .local         = MACH64_GX,
+    .local         = 0,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -310,7 +363,7 @@ const device_t mach64gx_vlb_device = {
     .name          = "ATI Mach64GX (Graphics Pro Turbo) VLB",
     .internal_name = "mach64gx_vlb",
     .flags         = DEVICE_VLB,
-    .local         = MACH64_GX,
+    .local         = 0,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -324,7 +377,7 @@ const device_t mach64gx_vlb_onboard_device = {
     .name          = "ATI Mach64GX (On-Board) VLB",
     .internal_name = "mach64gx_vlb_onboard",
     .flags         = DEVICE_VLB,
-    .local         = MACH64_GX | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -338,7 +391,7 @@ const device_t mach64gx_xpression_vlb_device = {
     .name          = "ATI Mach64GX (Graphics Xpression) VLB",
     .internal_name = "mach64gx_xpression_vlb",
     .flags         = DEVICE_VLB,
-    .local         = MACH64_GX | MACH64_FLAG_DRAM,
+    .local         = MACH64_FLAG_DRAM,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -352,7 +405,7 @@ const device_t mach64gx_pci_device = {
     .name          = "ATI Mach64GX PCI",
     .internal_name = "mach64gx_pci",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GX | MACH64_FLAG_DRAM,
+    .local         = MACH64_FLAG_DRAM,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -367,7 +420,7 @@ const device_t mach64gx_pci_onboard_device = {
     .name          = "ATI Mach64GX (On-Board) PCI",
     .internal_name = "mach64gx_pci_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GX | MACH64_FLAG_DRAM | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_DRAM | MACH64_FLAG_ONBOARD,
     .init          = mach64gx_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
