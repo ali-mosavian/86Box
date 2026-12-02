@@ -349,6 +349,24 @@ mach64gx_vblank_start(svga_t *svga)
     mach64_update_overscan(mach64);
 }
 
+/* A frame starts: what the triangle pipeline holds over the memory it shows, the display, the cursor and the overlay's
+   source, goes there first. The rows are the accelerator's; a VGA mode's bytes are not known, and it shows all. */
+void
+mach64_vsync(svga_t *svga)
+{
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
+    if (((mach64->crtc_gen_cntl >> 24) & 3) != 3) {
+        mach64_vram_access_all(mach64);
+        return;
+    }
+    mach64_vram_access(mach64, svga->memaddr, ((uint32_t) svga->dispend << svga->interlace) * ((uint32_t) svga->rowoffset << 3));
+    if (svga->hwcursor.ena)
+        mach64_vram_access(mach64, svga->hwcursor.addr, 64 * 16);
+    if (svga->overlay.ena)
+        mach64_overlay_access(mach64);
+}
+
 void
 mach64_vblank_start(svga_t *svga)
 {

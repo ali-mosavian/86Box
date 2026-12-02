@@ -90,6 +90,8 @@ device_get_config_int(const char *name)
 {
     const device_config_t *c = config_of(card_host.board, name);
 
+    if (card_host.render_threads && !strcmp(name, "render_threads"))
+        return card_host.render_threads;
     return c ? c->default_int : 0;
 }
 
@@ -194,6 +196,7 @@ svga_init(UNUSED(const device_t *info), svga_t *svga, void *priv, int memsize,
     svga->vram                = calloc(1, memsize);
     svga->vram_max            = memsize;
     svga->vram_mask           = memsize - 1;
+    svga->decode_mask         = 0x7fffff;
     svga->changedvram         = calloc(memsize >> 12, 1);
     svga->monitor             = &monitors[0];
     card_host.svga_dac_cursor = !hwcursor_draw;
@@ -248,70 +251,95 @@ svga_out(uint16_t addr, uint8_t val, UNUSED(void *priv))
     card_host.svga_out_val  = val;
 }
 
-uint8_t
-svga_read(UNUSED(uint32_t addr), UNUSED(void *priv))
+/* The VGA core's memory handlers: the window shows video memory from its start, whatever the mode. */
+static uint32_t
+window_read(uint32_t addr, const void *priv, unsigned int bytes)
 {
-    return 0xff;
+    const svga_t *svga = (const svga_t *) priv;
+    uint32_t      val  = 0;
+
+    memcpy(&val, svga->vram + (addr & svga->vram_mask), bytes);
+    return val;
 }
 
-uint16_t
-svga_readw(UNUSED(uint32_t addr), UNUSED(void *priv))
+static void
+window_write(uint32_t addr, uint32_t val, void *priv, unsigned int bytes)
 {
-    return 0xffff;
-}
+    svga_t *svga = (svga_t *) priv;
 
-uint32_t
-svga_readl(UNUSED(uint32_t addr), UNUSED(void *priv))
-{
-    return 0xffffffff;
-}
-
-void
-svga_write(UNUSED(uint32_t addr), UNUSED(uint8_t val), UNUSED(void *priv))
-{
-}
-
-void
-svga_writew(UNUSED(uint32_t addr), UNUSED(uint16_t val), UNUSED(void *priv))
-{
-}
-
-void
-svga_writel(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv))
-{
+    memcpy(svga->vram + (addr & svga->vram_mask), &val, bytes);
 }
 
 uint8_t
-svga_read_linear(UNUSED(uint32_t addr), UNUSED(void *priv))
+svga_read(uint32_t addr, void *priv)
 {
-    return 0xff;
+    return (uint8_t) window_read(addr & 0xffff, priv, 1);
 }
 
 uint16_t
-svga_readw_linear(UNUSED(uint32_t addr), UNUSED(void *priv))
+svga_readw(uint32_t addr, void *priv)
 {
-    return 0xffff;
+    return (uint16_t) window_read(addr & 0xffff, priv, 2);
 }
 
 uint32_t
-svga_readl_linear(UNUSED(uint32_t addr), UNUSED(void *priv))
+svga_readl(uint32_t addr, void *priv)
 {
-    return 0xffffffff;
+    return window_read(addr & 0xffff, priv, 4);
 }
 
 void
-svga_writeb_linear(UNUSED(uint32_t addr), UNUSED(uint8_t val), UNUSED(void *priv))
+svga_write(uint32_t addr, uint8_t val, void *priv)
 {
+    window_write(addr & 0xffff, val, priv, 1);
 }
 
 void
-svga_writew_linear(UNUSED(uint32_t addr), UNUSED(uint16_t val), UNUSED(void *priv))
+svga_writew(uint32_t addr, uint16_t val, void *priv)
 {
+    window_write(addr & 0xffff, val, priv, 2);
 }
 
 void
-svga_writel_linear(UNUSED(uint32_t addr), UNUSED(uint32_t val), UNUSED(void *priv))
+svga_writel(uint32_t addr, uint32_t val, void *priv)
 {
+    window_write(addr & 0xffff, val, priv, 4);
+}
+
+uint8_t
+svga_read_linear(uint32_t addr, void *priv)
+{
+    return (uint8_t) window_read(addr, priv, 1);
+}
+
+uint16_t
+svga_readw_linear(uint32_t addr, void *priv)
+{
+    return (uint16_t) window_read(addr, priv, 2);
+}
+
+uint32_t
+svga_readl_linear(uint32_t addr, void *priv)
+{
+    return window_read(addr, priv, 4);
+}
+
+void
+svga_writeb_linear(uint32_t addr, uint8_t val, void *priv)
+{
+    window_write(addr, val, priv, 1);
+}
+
+void
+svga_writew_linear(uint32_t addr, uint16_t val, void *priv)
+{
+    window_write(addr, val, priv, 2);
+}
+
+void
+svga_writel_linear(uint32_t addr, uint32_t val, void *priv)
+{
+    window_write(addr, val, priv, 4);
 }
 
 uint32_t
@@ -443,17 +471,33 @@ io_removehandler(uint16_t base, uint16_t size, UNUSED(uint8_t (*inb)(uint16_t po
 }
 
 void
-mem_mapping_add(mem_mapping_t *map, uint32_t base, uint32_t size, UNUSED(uint8_t (*read_b)(uint32_t addr, void *priv)),
-                UNUSED(uint16_t (*read_w)(uint32_t addr, void *priv)), UNUSED(uint32_t (*read_l)(uint32_t addr, void *priv)),
-                UNUSED(void (*write_b)(uint32_t addr, uint8_t val, void *priv)),
-                UNUSED(void (*write_w)(uint32_t addr, uint16_t val, void *priv)),
-                UNUSED(void (*write_l)(uint32_t addr, uint32_t val, void *priv)), UNUSED(uint8_t *exec),
+mem_mapping_set_handler(mem_mapping_t *map, uint8_t (*read_b)(uint32_t addr, void *priv),
+                        uint16_t (*read_w)(uint32_t addr, void *priv), uint32_t (*read_l)(uint32_t addr, void *priv),
+                        void (*write_b)(uint32_t addr, uint8_t val, void *priv),
+                        void (*write_w)(uint32_t addr, uint16_t val, void *priv),
+                        void (*write_l)(uint32_t addr, uint32_t val, void *priv))
+{
+    map->read_b  = read_b;
+    map->read_w  = read_w;
+    map->read_l  = read_l;
+    map->write_b = write_b;
+    map->write_w = write_w;
+    map->write_l = write_l;
+}
+
+void
+mem_mapping_add(mem_mapping_t *map, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *priv),
+                uint16_t (*read_w)(uint32_t addr, void *priv), uint32_t (*read_l)(uint32_t addr, void *priv),
+                void (*write_b)(uint32_t addr, uint8_t val, void *priv),
+                void (*write_w)(uint32_t addr, uint16_t val, void *priv),
+                void (*write_l)(uint32_t addr, uint32_t val, void *priv), UNUSED(uint8_t *exec),
                 UNUSED(uint32_t flags), void *priv)
 {
     map->base   = base;
     map->size   = size;
     map->enable = (size != 0);
     map->priv   = priv;
+    mem_mapping_set_handler(map, read_b, read_w, read_l, write_b, write_w, write_l);
 }
 
 void
@@ -468,16 +512,6 @@ void
 mem_mapping_disable(mem_mapping_t *map)
 {
     map->enable = 0;
-}
-
-void
-mem_mapping_set_handler(UNUSED(mem_mapping_t *map), UNUSED(uint8_t (*read_b)(uint32_t addr, void *priv)),
-                        UNUSED(uint16_t (*read_w)(uint32_t addr, void *priv)),
-                        UNUSED(uint32_t (*read_l)(uint32_t addr, void *priv)),
-                        UNUSED(void (*write_b)(uint32_t addr, uint8_t val, void *priv)),
-                        UNUSED(void (*write_w)(uint32_t addr, uint16_t val, void *priv)),
-                        UNUSED(void (*write_l)(uint32_t addr, uint32_t val, void *priv)))
-{
 }
 
 void
@@ -518,19 +552,27 @@ picint_common(UNUSED(uint16_t num), UNUSED(int level), UNUSED(int set), UNUSED(u
 uint8_t *ram;
 
 const uint8_t *
-agpgart_bus_ptr(UNUSED(uint32_t addr), UNUSED(uint32_t len))
+agpgart_bus_ptr(uint32_t addr, uint32_t len)
 {
-    return NULL;
+    const uint64_t at = (uint64_t) addr + card_host.agp_shift;
+
+    if (!card_host.agp_plain || ((at + len) > sizeof(card_host.system_memory)))
+        return NULL;
+    return card_host.system_memory + at;
 }
 
 void
-dma_bm_read(UNUSED(uint32_t PhysAddress), UNUSED(uint8_t *DataRead), UNUSED(uint32_t TotalSize), UNUSED(int TransferSize))
+dma_bm_read(uint32_t PhysAddress, uint8_t *DataRead, uint32_t TotalSize, UNUSED(int TransferSize))
 {
+    if ((uint64_t) PhysAddress + TotalSize <= sizeof(card_host.system_memory))
+        memcpy(DataRead, card_host.system_memory + PhysAddress, TotalSize);
 }
 
 void
-dma_bm_write(UNUSED(uint32_t PhysAddress), UNUSED(const uint8_t *DataWrite), UNUSED(uint32_t TotalSize), UNUSED(int TransferSize))
+dma_bm_write(uint32_t PhysAddress, const uint8_t *DataWrite, uint32_t TotalSize, UNUSED(int TransferSize))
 {
+    if ((uint64_t) PhysAddress + TotalSize <= sizeof(card_host.system_memory))
+        memcpy(card_host.system_memory + PhysAddress, DataWrite, TotalSize);
 }
 
 void *
@@ -618,6 +660,8 @@ plat_timer_read(void)
     return 0;
 }
 
+/* The card's threads never run, unless the test has threads of its own (src/thread.cpp). */
+#ifndef CARD_HOST_THREADS
 thread_t *
 thread_create_named(UNUSED(void (*thread_func)(void *param)), UNUSED(void *param), UNUSED(const char *name))
 {
@@ -679,3 +723,4 @@ void
 thread_close_mutex(UNUSED(mutex_t *arg))
 {
 }
+#endif

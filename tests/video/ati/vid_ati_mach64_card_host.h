@@ -33,6 +33,10 @@ typedef struct card_host_t {
     uint8_t         svga_out_val;
     int             inta;      /* the card's PCI interrupt line */
     int             vga_ports; /* the VGA's ports at 3C0h are the card's */
+    int             render_threads; /* the board's render_threads; 0: its default */
+    int             agp_plain; /* bus memory is plain, as agp_shift bytes on in it */
+    uint32_t        agp_shift;
+    uint8_t         system_memory[0x10000]; /* what the bus master reads and writes, from bus address 0 */
 } card_host_t;
 
 extern card_host_t card_host;

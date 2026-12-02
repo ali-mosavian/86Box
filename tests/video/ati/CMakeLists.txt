@@ -121,3 +121,27 @@ if(UNIX)
     target_link_libraries(mach64_card_tests PRIVATE m)
 endif()
 add_test(NAME Mach64.Card COMMAND mach64_card_tests)
+
+# What reads and writes video memory while the triangle pipeline holds
+# triangles: the card again, with the FIFO thread and the threads that draw.
+add_executable(mach64_guard_tests
+    vid_ati_mach64_guard_test.c
+    vid_ati_mach64_card_host.c
+    ${PROJECT_SOURCE_DIR}/tests/video/gfx3d/gfx3d_test_host.c
+    ${PROJECT_SOURCE_DIR}/src/thread.cpp
+    ${MACH64_CARD_SOURCES}
+)
+target_compile_definitions(mach64_guard_tests PRIVATE CARD_HOST_THREADS)
+target_include_directories(mach64_guard_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/include
+    ${PROJECT_SOURCE_DIR}/src/cpu
+    ${PROJECT_BINARY_DIR}/src/include
+)
+target_link_libraries(mach64_guard_tests PRIVATE gfx3d Threads::Threads)
+if(UNIX)
+    target_link_libraries(mach64_guard_tests PRIVATE m)
+endif()
+add_test(NAME Mach64.Guard COMMAND mach64_guard_tests)
+# on a host GPU where there is one, else in software again
+add_test(NAME Mach64.Guard.Host COMMAND mach64_guard_tests)
+set_tests_properties(Mach64.Guard.Host PROPERTIES ENVIRONMENT MACH64_GFX3D=auto)

@@ -198,8 +198,11 @@ mach64_write(uint32_t addr, uint8_t val, void *priv)
     addr = mach64_decode_addr(mach64, addr, 1);
     /* Bytes take the fast path as words and dwords do (see
        mach64_vga_write()). */
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
         svga_writeb_linear(addr, val, svga);
+        mach64_vram_written_all(mach64);
+    }
 }
 
 static void
@@ -208,8 +211,11 @@ mach64_writew(uint32_t addr, uint16_t val, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
         svga_writew_linear(addr, val, svga);
+        mach64_vram_written_all(mach64);
+    }
 }
 
 static void
@@ -218,8 +224,11 @@ mach64_writel(uint32_t addr, uint32_t val, void *priv)
     mach64_t *mach64 = (mach64_t *) priv;
     svga_t   *svga   = &mach64->svga;
     addr = mach64_decode_addr(mach64, addr, 1);
-    if (addr != 0xffffffff)
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
         svga_writel_linear(addr, val, svga);
+        mach64_vram_written_all(mach64);
+    }
 }
 
 static uint8_t
@@ -229,8 +238,10 @@ mach64_read(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint8_t   ret    = 0xff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_read_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
+        ret = svga_read_linear(addr, svga);
+    }
     return ret;
 }
 
@@ -254,8 +265,10 @@ mach64_readw(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint16_t  ret    = 0xffff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readw_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
+        ret = svga_readw_linear(addr, svga);
+    }
     return ret;
 }
 
@@ -266,8 +279,10 @@ mach64_readl(uint32_t addr, void *priv)
     svga_t   *svga   = &mach64->svga;
     uint32_t  ret    = 0xffffffff;
     addr = mach64_decode_addr(mach64, addr, 0);
-    if (addr != 0xffffffff)
-        ret  = svga_readl_linear(addr, svga);
+    if (addr != 0xffffffff) {
+        mach64_vram_access_all(mach64);
+        ret = svga_readl_linear(addr, svga);
+    }
     return ret;
 }
 
@@ -334,8 +349,8 @@ mach64_updatemapping(mach64_t *mach64)
         mach64_mapping_set(&mach64->mmio_mapping, 0xc0000 - mach64_reg_window(mach64), mach64_reg_window(mach64));
     } else {
         if ((svga->mapping.write_b != mach64_vga_write) || (svga->mapping.priv != svga)) {
-            mem_mapping_set_handler(&svga->mapping, svga_read, mach64->isa_8bit ? NULL : svga_readw, mach64->isa_8bit ? NULL : svga_readl,
-                                    mach64_vga_write, mach64->isa_8bit ? NULL : svga_writew, mach64->isa_8bit ? NULL : svga_writel);
+            mem_mapping_set_handler(&svga->mapping, mach64_vga_read, mach64->isa_8bit ? NULL : mach64_vga_readw, mach64->isa_8bit ? NULL : mach64_vga_readl,
+                                    mach64_vga_write, mach64->isa_8bit ? NULL : mach64_vga_writew, mach64->isa_8bit ? NULL : mach64_vga_writel);
             mem_mapping_set_p(&svga->mapping, svga);
         }
         mach64_mapping_off(&mach64->mmio_mapping);
@@ -430,6 +445,7 @@ mach64_read_linear(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xff;
 
+    mach64_vram_access((mach64_t *) svga->priv, addr, 1);
     return svga->vram[addr & svga->vram_mask];
 }
 
@@ -444,6 +460,7 @@ mach64_readw_linear(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xffff;
 
+    mach64_vram_access((mach64_t *) svga->priv, addr, 2);
     return *(uint16_t *) &svga->vram[addr & svga->vram_mask];
 }
 
@@ -458,27 +475,33 @@ mach64_readl_linear(uint32_t addr, void *priv)
     if (addr >= svga->vram_max)
         return 0xffffffff;
 
+    mach64_vram_access((mach64_t *) svga->priv, addr, 4);
     return *(uint32_t *) &svga->vram[addr & svga->vram_mask];
 }
 
 static void
 mach64_write_linear(uint32_t addr, uint8_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t   *svga   = (svga_t *) priv;
+    mach64_t *mach64 = (mach64_t *) svga->priv;
+
     cycles -= svga->monitor->mon_video_timing_write_b;
 
     addr &= svga->decode_mask;
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_vram_access(mach64, addr, 1);
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
+    mach64_vram_written(mach64, addr, 1);
 }
 
 static void
 mach64_writew_linear(uint32_t addr, uint16_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t   *svga   = (svga_t *) priv;
+    mach64_t *mach64 = (mach64_t *) svga->priv;
 
     cycles -= svga->monitor->mon_video_timing_write_w;
 
@@ -486,8 +509,10 @@ mach64_writew_linear(uint32_t addr, uint16_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_vram_access(mach64, addr, 2);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint16_t *) &svga->vram[addr] = val;
+    mach64_vram_written(mach64, addr, 2);
 }
 
 static void
@@ -504,6 +529,7 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
             bswap32s(&val);
         if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x4) { // Y plane
             offset_from_base <<= 1;
+            mach64_vram_access(mach64, offset_from_base, 6);
             svga->vram[offset_from_base & svga->vram_mask] = (val & 0xFF);
             svga->vram[(offset_from_base + 1) & svga->vram_mask] = ((val >> 8) & 0xFF);
             svga->vram[(offset_from_base + 4) & svga->vram_mask] = ((val >> 16) & 0xFF);
@@ -511,6 +537,7 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
         }
         else if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x8 || ((mach64->scaler_yuv_aper >> 4) & 0xc) == 0xc) {
             offset_from_base <<= 2;
+            mach64_vram_access(mach64, offset_from_base, 16);
             if (((mach64->scaler_yuv_aper >> 4) & 0xc) == 0x8) { // U plane
                 svga->vram[(offset_from_base + 3) & svga->vram_mask] = (val & 0xFF);
                 svga->vram[(offset_from_base + 7) & svga->vram_mask] = ((val >> 8) & 0xFF);
@@ -523,6 +550,7 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
                 svga->vram[(offset_from_base + 14) & svga->vram_mask] = ((val >> 24) & 0xFF);
             }
         }
+        mach64_vram_written(mach64, offset_from_base, 16);
         return;
     }
 
@@ -530,8 +558,10 @@ mach64_writel_linear(uint32_t addr, uint32_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_vram_access(mach64, addr, 4);
     svga->changedvram[addr >> 12]   = svga->monitor->mon_changeframecount;
     *(uint32_t *) &svga->vram[addr] = val;
+    mach64_vram_written(mach64, addr, 4);
 }
 
 /*

@@ -404,6 +404,49 @@ mach64_in(uint16_t addr, void *priv)
     return svga_in(addr, svga);
 }
 
+/* The VGA window. The SVGA core finds the bytes by the mode, so an access is
+   one to all of video memory. */
+uint8_t
+mach64_vga_read(uint32_t addr, void *priv)
+{
+    mach64_vram_access_all((mach64_t *) ((svga_t *) priv)->priv);
+    return svga_read(addr, priv);
+}
+
+uint16_t
+mach64_vga_readw(uint32_t addr, void *priv)
+{
+    mach64_vram_access_all((mach64_t *) ((svga_t *) priv)->priv);
+    return svga_readw(addr, priv);
+}
+
+uint32_t
+mach64_vga_readl(uint32_t addr, void *priv)
+{
+    mach64_vram_access_all((mach64_t *) ((svga_t *) priv)->priv);
+    return svga_readl(addr, priv);
+}
+
+void
+mach64_vga_writew(uint32_t addr, uint16_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) ((svga_t *) priv)->priv;
+
+    mach64_vram_access_all(mach64);
+    svga_writew(addr, val, priv);
+    mach64_vram_written_all(mach64);
+}
+
+void
+mach64_vga_writel(uint32_t addr, uint32_t val, void *priv)
+{
+    mach64_t *mach64 = (mach64_t *) ((svga_t *) priv)->priv;
+
+    mach64_vram_access_all(mach64);
+    svga_writel(addr, val, priv);
+    mach64_vram_written_all(mach64);
+}
+
 /* A byte write to the VGA window. Reaching memory linearly (fb_only)
    with the raster operations off (fast), a byte goes straight to video memory
    as a word or dword already does: the sequencer's map mask does not apply.
@@ -414,10 +457,13 @@ mach64_in(uint16_t addr, void *priv)
 void
 mach64_vga_write(uint32_t addr, uint8_t val, void *priv)
 {
-    svga_t *svga = (svga_t *) priv;
+    svga_t   *svga   = (svga_t *) priv;
+    mach64_t *mach64 = (mach64_t *) svga->priv;
 
     if (!svga->fb_only || !svga->fast) {
+        mach64_vram_access_all(mach64);
         svga_write(addr, val, priv);
+        mach64_vram_written_all(mach64);
         return;
     }
     cycles -= svga->monitor->mon_video_timing_write_b;
@@ -430,8 +476,10 @@ mach64_vga_write(uint32_t addr, uint8_t val, void *priv)
     if (addr >= svga->vram_max)
         return;
     addr &= svga->vram_mask;
+    mach64_vram_access(mach64, addr, 1);
     svga->changedvram[addr >> 12] = svga->monitor->mon_changeframecount;
     svga->vram[addr]              = val;
+    mach64_vram_written(mach64, addr, 1);
 }
 
 /*
