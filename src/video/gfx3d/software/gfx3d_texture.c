@@ -715,7 +715,7 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
     c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
     c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
     *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
-    return gfx3d_lerp_argb(c0, c1, plan.fraction);
+    return (tex->filter_rule == GFX3D_FILTER_RULE_CELLS) ? lerp_rounded(c0, c1, plan.fraction) : gfx3d_lerp_argb(c0, c1, plan.fraction);
 }
 
 void

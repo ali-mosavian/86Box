@@ -1576,6 +1576,18 @@ test_lod_rules(void)
     tex.mip_filter = GFX3D_MIP_NEAREST;
     gfx3d_texture_plan(&tex, 1.0f, &plan);
     CHECK(plan.level[0] == 1);
+
+    /* the lerp between two levels rounds as well: level 0 is 0 and level 1 is 1 in its one texel, weighed 1/2 is 0.5 */
+    leveled_texture(&tex, 2);
+    tex.filter_rule = GFX3D_FILTER_RULE_CELLS;
+    tex.mip_filter  = GFX3D_MIP_LINEAR;
+    for (uint32_t i = 0; i < 64; i++)
+        gfx3d_store_le(vram + tex.level_offset[0] + i * 4, 4, 0xff000000u);
+    for (uint32_t i = 0; i < 16; i++)
+        gfx3d_store_le(vram + tex.level_offset[1] + i * 4, 4, 0xff010101u);
+    CHECK((gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.5f, NULL) & 0xff) == 1); /* (0 * 128 + 1 * 128 + 128) >> 8 */
+    tex.filter_rule = GFX3D_FILTER_RULE_FLOOR;
+    CHECK((gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.5f, NULL) & 0xff) == 0);
 }
 
 /* The level of detail of GFX3D_LOD_TRIANGLE_W is the first vertex's lod less log2 of w, in 16ths for the mantissa; one
