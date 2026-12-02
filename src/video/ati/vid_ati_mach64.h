@@ -297,7 +297,7 @@ typedef struct mach64_chip_t {
     uint8_t               subsys_alias;     /* subsystem IDs at 2Ch from CONFIG_STAT1, written through 4Ch */
     uint8_t               block_io;         /* block I/O in BAR1, PCI 40h bit 2 */
     uint8_t               aux_aperture;     /* the 4K auxiliary register aperture at BAR2 */
-    uint8_t               pci_40h_kept;     /* PCI 40h kept as written, bit 3 (the GENENA lock) included */
+    uint8_t               genena;           /* GENENA (46E8h), GENVS (102h), and PCI 40h kept as written with bit 3, the GENENA lock */
     uint8_t               rom_bar_64k;      /* the ROM BAR decodes 31:16 only */
 
     /* Registers */
@@ -804,10 +804,8 @@ void     mach64_sync_ap_loc(mach64_t *mach64);
 void     mach64_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t  mach64_in(uint16_t addr, void *priv);
 void     mach64_vga_write(uint32_t addr, uint8_t val, void *priv);
-uint8_t  mach64_gtb_genvs_in(uint16_t port, void *priv);
-void     mach64_gtb_genvs_out(uint16_t port, uint8_t val, void *priv);
-uint8_t  mach64_gtb_genena_in(uint16_t port, void *priv);
-void     mach64_gtb_genena_out(uint16_t port, uint8_t val, void *priv);
+void     mach64_vga_sleep_init(mach64_t *mach64);
+void     mach64_vga_sleep_close(mach64_t *mach64);
 
 /* The CRTC (vid_ati_mach64_crtc.c). */
 void     mach64_recalctimings(svga_t *svga);
