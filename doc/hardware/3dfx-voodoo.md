@@ -1,0 +1,72 @@
+# 3dfx Voodoo graphics cards
+
+The Voodoo Graphics, Voodoo 2, Banshee and Voodoo 3 share one pixel
+pipeline (`vid_voodoo_render.c`, with recompilers for x86-64 and arm64
+hosts). With the `gpu_renderer` option on, triangles are drawn through
+gfx3d instead (`vid_voodoo_gfx3d.c`): on the host GPU where it draws a
+state exactly, otherwise in gfx3d's software interpreter.
+
+## Pixel pipeline
+
+What each stage does, as the emulator models it, and how that was
+established.
+
+- Depth. The pixel's depth is `Z >> 12`, or with `FBZ_W_BUFFER` the
+  16-bit float of W. `FBZ_DEPTH_BIAS` adds zaColor[15:0] as a signed
+  value and holds the sum to 16 bits. `FBZ_DEPTH_SOURCE` tests
+  zaColor[15:0] against the stored depth in place of the pixel's depth,
+  but a write still stores the pixel's depth. The depth is written only
+  when `FBZ_DEPTH_ENABLE` and `FBZ_DEPTH_WMASK` are both set. Found by
+  comparing the renderer with gfx3d. The interpreter's `DEPTH_TEST()`
+  macro used its operand unparenthesised, so with the depth source every
+  pixel passed while zaColor's depth was non-zero. Both recompilers
+  compared correctly.
+- Detail factor (`tc_mselect` and `tca_mselect` 4). tDetail holds a
+  bias (a signed 6-bit LOD), a scale and a max. Below the bias the
+  factor is `((bias * 256 - lod) << scale) >> 8`, held to max; from the
+  bias on it is 0. Here `lod` is the TMU's clamped LOD in 8.8. Taken from
+  MAME's Voodoo renderer, with no hardware trace. The renderer used the
+  LOD's integer part, read the bias as unsigned, and went negative past
+  the bias, so distant detail-textured pixels blended with garbage.
+- Dither. A 5-bit channel is `((c << 1) - (c >> 4) + (c >> 7) + t) >> 4`
+  and a 6-bit one is `((c << 2) - (c >> 4) + (c >> 6) + t) >> 4`. `t` is
+  the 4x4 Bayer matrix (0 to 15), or the 2x2 matrix {2, 10}, {14, 6}.
+  These formulas were fitted against the renderer's dither tables, with
+  no mismatches.
+- Fog table. Its 64 entries and their deltas are indexed by the 16-bit
+  float of W shifted right by 10. The fraction is bits 9-2, and the fog
+  is `entry + (delta * fraction >> 10)`.
+- Chroma key and alpha mask. The chroma key compares the colour path's
+  other input (rgb_sel). The alpha mask tests bit 0 of the alpha path's
+  other input (a_sel). Either drops the pixel's colour and depth.
+- TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
+  uncombined. Only the two-TMU path runs each TMU's combine.
+
+## Model choices
+
+- The detail factor saturates at max. MAME keeps the shifted factor in
+  8 bits before comparing it with max, so it wraps past 255.
+- On gfx3d a TMU's levels start at whole map lod_min, and tLOD's lod_min
+  and lod_max are kept to whole maps. Glide never sets fractional ones.
+- The GPU leaves a depth test on zaColor with the depth write on to
+  software. Fixed-function depth tests and writes the same value.
+
+## Recompilers
+
+- arm64 took no factor for the reserved texture combine selects 6 and 7.
+  It now takes 0, as the interpreter and x86-64 do.
+- arm64 combined TMU1's alpha from the alpha lane of TMU1's colour
+  combine, or from a stale register, and held a negative alpha to 255.
+  It now takes the texel's alpha and holds the result to 0-255.
+
+## Verification
+
+- `Voodoo.Codegen` compares the interpreter with the host's recompiler.
+  On x86-64 hosts the arm64 recompiler runs under qemu-aarch64 with a
+  cross-built test.
+- `Voodoo.Gfx3D.<backend>` compares the renderer with gfx3d on software,
+  Vulkan and OpenGL.
+
+## Driver behaviour
+
+No driver has been traced yet.
