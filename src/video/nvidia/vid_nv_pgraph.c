@@ -166,7 +166,7 @@ nv_pgraph_method(nv_t *d, unsigned channel, uint32_t entry, uint32_t data)
                   nv_pgraph_object(d, subchannel)[1], nv_pgraph_object(d, subchannel)[2], nv_surface_formats(d),
                   graph->context_valid, nv_surface_type(d));
             if (cls->report)
-                cls->report(d, channel, method);
+                cls->report(d, channel, subchannel, method);
             d->trace_method_blocked = 1;
         }
         return 0;

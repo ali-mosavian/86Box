@@ -124,7 +124,7 @@ nv_scaled_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subc
 
 /* What a blocked upload shows under NV4_TRACE. */
 static void
-nv_scaled_report(nv_t *d, unsigned channel, unsigned method)
+nv_scaled_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
     const nv_scaled_state_t *image = &d->graph.scaled;
     if (method == 0x40c)

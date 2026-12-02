@@ -29,7 +29,7 @@ typedef int (*nv_class_method_fn)(struct nv_t *d, const struct nv_class_t *cls, 
                                   unsigned subchannel, unsigned method, uint32_t data);
 
 /* Logs the class state a blocked `method` shows, under NV4_TRACE. */
-typedef void (*nv_class_report_fn)(struct nv_t *d, unsigned channel, unsigned method);
+typedef void (*nv_class_report_fn)(struct nv_t *d, unsigned channel, unsigned subchannel, unsigned method);
 
 /* What method 300h (3E8h for indexed images) of a 2D class sets. */
 enum {

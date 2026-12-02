@@ -1216,7 +1216,7 @@ nv10_celsius_register_write(nv_t *d, uint32_t addr, uint32_t value)
 
 /* What a blocked inline vertex word shows under NV4_TRACE. */
 static void
-nv10_celsius_report(nv_t *d, unsigned channel, unsigned method)
+nv10_celsius_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
 {
     const nv10_celsius_t *state = &d->graph.celsius.channel[channel];
     const uint32_t *fmt = state->vertex_format;

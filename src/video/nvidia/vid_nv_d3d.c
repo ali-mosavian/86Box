@@ -378,16 +378,36 @@ nv_d3d6_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
     return method >= 0x540 && method < 0x600 && nv4_graph_draw_triangles(d, channel, subchannel, 1, data);
 }
 
+/* With NV4_TRACE=errors, after a refused method: the channel's texture, control and blend state, and the DMA objects
+   the object's textures come through. */
+static void
+nv_d3d_report(nv_t *d, unsigned channel, unsigned subchannel, unsigned method)
+{
+    const nv4_triangle_state_t *state = &d->graph.d3d.channel[channel];
+    const uint32_t              dmas  = nv_pgraph_object(d, subchannel)[2];
+    pclog("NV4 D3D method=%04x texture0 format=%08x filter=%08x offset=%08x texture1 format=%08x offset=%08x "
+          "control=%08x blend=%08x\n", method, state->texture[0].format, state->texture[0].filter,
+          state->texture[0].offset, state->texture[1].format, state->texture[1].offset, state->control, state->blend);
+    for (unsigned slot = 0; slot < 2; slot++) {
+        const uint32_t instance = (dmas >> (slot * 16)) & 0xffff;
+        pclog("NV4 D3D DMA %c instance=%04x flags=%08x limit=%08x pte=%08x\n", 'A' + slot, instance,
+              nv_ramin_readl(d, instance << 4), nv_ramin_readl(d, (instance << 4) + 4),
+              nv_ramin_readl(d, (instance << 4) + 8));
+    }
+}
+
 const nv_class_t nv_d3d5_class = {
     .id     = 0x54,
     .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d5_method
+    .method = nv_d3d5_method,
+    .report = nv_d3d_report
 };
 
 const nv_class_t nv_d3d6_class = {
     .id     = 0x55,
     .rules  = NV_CLASS_NOTIFY_DMA,
-    .method = nv_d3d6_method
+    .method = nv_d3d6_method,
+    .report = nv_d3d_report
 };
 
 /* NV3 (RIVA 128) class 17h, Direct3D 5 TLVERTEX triangles. The methods and their float conversions follow envytools
