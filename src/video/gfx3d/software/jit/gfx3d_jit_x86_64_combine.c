@@ -46,7 +46,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include "jit/gfx3d_jit_x86_64.h"
+#include "software/jit/gfx3d_jit_x86_64.h"
 
 /* The frame offset of the source's ARGB8888, V_NONE where it is 0 in the unit; COLOR0, COLOR1 and SELECTED have
    none. */

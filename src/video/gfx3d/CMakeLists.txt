@@ -6,9 +6,10 @@
 #
 #          This file is part of the 86Box distribution.
 #
-#          CMake build script for the triangle pipeline: the pipeline and
-#          its software backend here, the host GPU backends in gpu/, and
-#          the shaders they run in shaders/.
+#          CMake build script for the triangle pipeline: its front end,
+#          formats, memory and scanout here, the software backend and its
+#          span compiler in software/ and software/jit/, the host GPU
+#          backends in gpu/, and the shaders they run in shaders/.
 #
 # Authors: Ali Mosavian
 #
@@ -16,21 +17,21 @@
 #
 
 add_library(gfx3d OBJECT
-    gfx3d_batch.c
-    gfx3d_blit.c
-    gfx3d_blit_stretch.c
-    gfx3d_combine.c
     gfx3d_compose.c
     gfx3d_format.c
     gfx3d_guard.c
     gfx3d_memory.c
-    gfx3d_raster.c
-    gfx3d_register_combiner.c
     gfx3d_renderer.c
-    gfx3d_software.c
     gfx3d_state.c
-    gfx3d_texture.c
-    jit/gfx3d_jit.c
+    software/gfx3d_batch.c
+    software/gfx3d_blit.c
+    software/gfx3d_blit_stretch.c
+    software/gfx3d_combine.c
+    software/gfx3d_raster.c
+    software/gfx3d_register_combiner.c
+    software/gfx3d_software.c
+    software/gfx3d_texture.c
+    software/jit/gfx3d_jit.c
     gpu/gfx3d_atlas.c
     gpu/gfx3d_texcache.c
 )
@@ -45,12 +46,14 @@ endif()
 
 # the span compiler for the host, where there is one; elsewhere every row runs on the interpreter
 if(ARCH STREQUAL "x86_64")
-    target_sources(gfx3d PRIVATE jit/gfx3d_jit_rules.c jit/gfx3d_jit_x86_64.c jit/gfx3d_jit_x86_64_color.c
-        jit/gfx3d_jit_x86_64_combine.c jit/gfx3d_jit_x86_64_soa.c jit/gfx3d_jit_x86_64_texture.c)
+    target_sources(gfx3d PRIVATE software/jit/gfx3d_jit_rules.c software/jit/gfx3d_jit_x86_64.c
+        software/jit/gfx3d_jit_x86_64_color.c software/jit/gfx3d_jit_x86_64_combine.c software/jit/gfx3d_jit_x86_64_soa.c
+        software/jit/gfx3d_jit_x86_64_texture.c)
     target_compile_definitions(gfx3d PRIVATE GFX3D_JIT_X86_64)
 elseif(ARCH STREQUAL "arm64")
-    target_sources(gfx3d PRIVATE jit/gfx3d_jit_rules.c jit/gfx3d_jit_arm64.c jit/gfx3d_jit_arm64_color.c
-        jit/gfx3d_jit_arm64_combine.c jit/gfx3d_jit_arm64_soa.c jit/gfx3d_jit_arm64_texture.c)
+    target_sources(gfx3d PRIVATE software/jit/gfx3d_jit_rules.c software/jit/gfx3d_jit_arm64.c
+        software/jit/gfx3d_jit_arm64_color.c software/jit/gfx3d_jit_arm64_combine.c software/jit/gfx3d_jit_arm64_soa.c
+        software/jit/gfx3d_jit_arm64_texture.c)
     target_compile_definitions(gfx3d PRIVATE GFX3D_JIT_ARM64)
 endif()
 # the backends built in, for what tests them

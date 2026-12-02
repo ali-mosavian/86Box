@@ -24,9 +24,9 @@
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
 #include "gfx3d_texcache.h"
-#include "jit/gfx3d_jit.h"
+#include "software/jit/gfx3d_jit.h"
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
-#    include "jit/gfx3d_jit_rules.h"
+#    include "software/jit/gfx3d_jit_rules.h"
 #endif
 
 #define CHECK(cond)                                                    \

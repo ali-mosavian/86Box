@@ -27,7 +27,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
-#include "jit/gfx3d_jit_arm64.h"
+#include "software/jit/gfx3d_jit_arm64.h"
 
 /* v16-v21: 0, 255.0f, the dword 255, and the halfwords 255, 127 and 0x8081; v30 and v31 the bounds of a texel
    coordinate. Uses w5. */

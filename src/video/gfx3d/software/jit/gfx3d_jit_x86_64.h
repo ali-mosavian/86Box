@@ -25,8 +25,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "gfx3d_internal.h"
-#include "jit/gfx3d_jit_rules.h"
-#include "jit/gfx3d_x86_64.h"
+#include "software/jit/gfx3d_jit_rules.h"
+#include "software/jit/gfx3d_x86_64.h"
 
 #ifdef _WIN32
 #    define WIN64_ABI 1

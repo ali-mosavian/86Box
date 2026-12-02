@@ -84,7 +84,7 @@ struct gfx3d_span_memory_t {
     gfx3d_span_fn  paged; /* in a paged memory, the compiled span run a page at a time */
 };
 
-/* The span compiled for a state (jit/gfx3d_jit.h), and whether to check it against the interpreter. */
+/* The span compiled for a state (software/jit/gfx3d_jit.h), and whether to check it against the interpreter. */
 typedef struct gfx3d_compiled_t {
     gfx3d_span_fn fn; /* NULL: the interpreter */
     int           verify;

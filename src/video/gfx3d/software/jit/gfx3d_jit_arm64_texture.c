@@ -38,7 +38,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include "jit/gfx3d_jit_arm64.h"
+#include "software/jit/gfx3d_jit_arm64.h"
 
 _Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");

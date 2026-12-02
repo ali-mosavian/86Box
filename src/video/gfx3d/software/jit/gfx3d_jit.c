@@ -46,7 +46,7 @@
 #define HAVE_STDARG_H
 #include <86box/86box.h>
 #include <86box/plat.h>
-#include "jit/gfx3d_jit.h"
+#include "software/jit/gfx3d_jit.h"
 
 #define JIT_BLOCKS       512
 #define JIT_BLOCK_SIZE   (32 * 1024)

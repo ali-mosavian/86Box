@@ -34,7 +34,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
-#include "jit/gfx3d_jit_arm64.h"
+#include "software/jit/gfx3d_jit_arm64.h"
 
 /* GROUP's slots: each pixel's attribute vectors, then 16 bytes each with the four pixels in their lanes */
 #define G_ATTR  (GROUP + 0)   /* pixel k's z r g b at 32 k, its a sr sg sb after */

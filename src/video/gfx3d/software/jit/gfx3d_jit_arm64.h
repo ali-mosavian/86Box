@@ -25,8 +25,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "gfx3d_internal.h"
-#include "jit/gfx3d_arm64.h"
-#include "jit/gfx3d_jit_rules.h"
+#include "software/jit/gfx3d_arm64.h"
+#include "software/jit/gfx3d_jit_rules.h"
 
 /* the call's arguments, kept in the frame for the calls the span makes */
 enum {

@@ -22,7 +22,7 @@
  */
 #include <stddef.h>
 #include <stdint.h>
-#include "jit/gfx3d_jit_x86_64.h"
+#include "software/jit/gfx3d_jit_x86_64.h"
 
 /* Each float lane of v clamped as clamp255 does: (int) v for 0 < v < 255, 255 from 255 up, 0 for the rest and NaN.
    Uses t1 and t2. */
