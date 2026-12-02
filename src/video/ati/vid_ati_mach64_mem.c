@@ -50,6 +50,17 @@ mach64_reg_window(const mach64_t *mach64)
     return (mach64->chip->blk1 && (mach64->bus_cntl & (1u << 27))) ? 0x800 : 0x400;
 }
 
+/* The registers at the top of the linear aperture: none while
+   BUS_APER_REG_DIS (BUS_CNTL bit 4) leaves them to the auxiliary aperture,
+   and the addresses are memory (RRG-G03300 2-13). */
+static uint32_t
+mach64_linear_reg_window(const mach64_t *mach64)
+{
+    if (mach64->chip->aux_aperture && (mach64->bus_cntl & (1u << 4)))
+        return 0;
+    return mach64_reg_window(mach64);
+}
+
 /* Places a piece of the linear aperture, `off` bytes into it.
    CFG_MEM_AP_LOC gives the aperture's location in 4 MB steps, and "with
    8M apertures, bit 4 is ignored" (Register Reference Guide, CONFIG_CNTL):
@@ -358,10 +369,13 @@ mach64_updatemapping(mach64_t *mach64)
             }
         } else {
             /*2*8 MB aperture*/
-            const uint32_t win = mach64_reg_window(mach64);
+            const uint32_t win = mach64_linear_reg_window(mach64);
 
             mach64_map_aperture(mach64, &mach64->linear_mapping, 1, 0, (8 << 20) - win);
-            mach64_map_aperture(mach64, &mach64->mmio_linear_mapping, 1, (8 << 20) - win, win);
+            if (win)
+                mach64_map_aperture(mach64, &mach64->mmio_linear_mapping, 1, (8 << 20) - win, win);
+            else
+                mach64_mapping_off(&mach64->mmio_linear_mapping);
             /* The big-endian aperture, the second 8M, is memory (VT RRG
                figure 2.1), but for the registers again at its top on the VT
                and the 3D Rage II+ (mach64_be_regs). */

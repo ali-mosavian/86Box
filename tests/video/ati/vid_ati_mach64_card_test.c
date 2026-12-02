@@ -433,6 +433,45 @@ pci_command_tests(void)
     }
 }
 
+/* BUS_APER_REG_DIS (BUS_CNTL bit 4) takes the register blocks out of the
+   linear aperture, whose top 2K is then memory (RRG-G03300 2-13): the chips
+   with the auxiliary aperture have it, and the X driver sets it when it
+   uses that aperture. The VT keeps its registers there. */
+static void
+aperture_register_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+        int             drops;
+    } cards[] = {
+        { &mach64vt_device,      "mach64vt_device",      0 },
+        { &mach64ragepro_device, "mach64ragepro_device", 1 },
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        int       regs;
+        uint32_t  memory;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, PCI_REG_COMMAND, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, mach64);
+        mach64_pci_write(0, 0x13, 1, 0xe0, mach64);                        /* BAR0 at E0000000h */
+        mach64_ext_writeb(0x4a3, (mach64->bus_cntl >> 24) | 0x08, mach64); /* BUS_EXT_REG_EN: block 1 too */
+        mach64_ext_writeb(0x4a0, (mach64->bus_cntl & 0xff) | 0x10, mach64);
+        regs   = mach64->mmio_linear_mapping.enable;
+        memory = mach64->linear_mapping.size;
+        if ((regs == cards[i].drops) || (memory != (cards[i].drops ? (8u << 20) : ((8u << 20) - 0x800)))) {
+            printf("FAIL %s: BUS_APER_REG_DIS left the registers %s, memory %08x\n", cards[i].name,
+                   regs ? "in the aperture" : "out", memory);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* PCI 40h at power-up on the chips with block I/O: bit 2, block I/O,
    follows the strap, which these boards set (VT RRG 7-4). */
 static void
@@ -539,6 +578,7 @@ main(int argc, char **argv)
     vga_retrace_interrupt_tests();
     dac_power_down_tests();
     pci_40h_tests();
+    aperture_register_tests();
     genena_tests();
     printf("Mach64 card: %s\n", failures ? "checks failed" : "all checks passed");
     return failures ? 1 : 0;

@@ -10,7 +10,9 @@ records where the earlier chips differ and the evidence for it.
   block 1 at the start and block 0 at 400h. The X driver
   (xf86-video-mach64) sets BUS_APER_REG_DIS on the 264VTB and later. It
   then reads the registers from BAR2 alone, and gives up on the card when
-  BAR2 does not answer.
+  BAR2 does not answer. From the VT-B on, BUS_APER_REG_DIS (BUS_CNTL bit
+  4) takes the register blocks out of the linear aperture, and their 2K
+  there is memory again (RRG-G03300 2-13).
 - At power-on it loads the VT's PLL register defaults (VT RRG B-2, B-3).
 - It has the VT-B draw engine additions: DST_X_Y, DST_WIDTH_HEIGHT,
   DP_FRGD_CLR_MIX, DP_FRGD_BKGD_CLR, SRC_8x8x8_BRUSH and
