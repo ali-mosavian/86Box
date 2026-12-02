@@ -1164,6 +1164,8 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                             mach64_update_rom(mach64); /* BUS_ROM_DIS */
                         if (mach64->chip->blk1 && ((mach64->bus_cntl ^ old) & (1u << 27)))
                             mach64_updatemapping(mach64); /* BUS_EXT_REG_EN */
+                        else if (mach64->chip->aux_aperture && ((mach64->bus_cntl ^ old) & (1u << 4)))
+                            mach64_updatemapping(mach64); /* BUS_APER_REG_DIS */
                     }
                     break;
                 case 0xe8 ... 0xeb:
