@@ -176,6 +176,7 @@ typedef struct surface_t {
     int            stencil;       /* depth: the copy holds the stencil byte too */
     unsigned int   stencil_shift; /* depth: the stencil's lowest bit in the word */
     rect_t         valid;         /* region the copy holds; empty when video memory holds the only copy */
+    rect_t         reach;         /* colour: what batches drawn into it reached; kept when the copy is dropped */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
     int            blended;    /* blended into since the upload: the copy holds what memory will not */
@@ -302,6 +303,25 @@ rect_union(const rect_t *a, const rect_t *b)
     u.right  = (a->right > b->right) ? a->right : b->right;
     u.bottom = (a->bottom > b->bottom) ? a->bottom : b->bottom;
     return u;
+}
+
+static rect_t
+rect_intersect(const rect_t *a, const rect_t *b)
+{
+    rect_t r;
+
+    r.left   = (a->left > b->left) ? a->left : b->left;
+    r.top    = (a->top > b->top) ? a->top : b->top;
+    r.right  = (a->right < b->right) ? a->right : b->right;
+    r.bottom = (a->bottom < b->bottom) ? a->bottom : b->bottom;
+    return r;
+}
+
+/* The union of two rectangles either of which may be empty. */
+static rect_t
+rect_cover(const rect_t *a, const rect_t *b)
+{
+    return rect_empty(a) ? *b : (rect_empty(b) ? *a : rect_union(a, b));
 }
 
 static int
@@ -1667,9 +1687,41 @@ pages_hold(const gfx3d_memory_t *mem, const surface_t *target)
             && !((1u << mem->page_shift) % target->bytes));
 }
 
-/* Gets every GPU copy a draw needs, or says why it cannot run on the GPU. */
+/* The pixels a state lets a draw write, inside the images a device takes. */
+static rect_t
+clip_of(const gfx3d_state_t *st)
+{
+    rect_t clip;
+
+    clip.left   = (st->clip_left > 0) ? st->clip_left : 0;
+    clip.top    = (st->clip_top > 0) ? st->clip_top : 0;
+    clip.right  = (st->clip_right < GFX3D_DEVICE_MAX_SIZE) ? st->clip_right : GFX3D_DEVICE_MAX_SIZE;
+    clip.bottom = (st->clip_bottom < GFX3D_DEVICE_MAX_SIZE) ? st->clip_bottom : GFX3D_DEVICE_MAX_SIZE;
+    return clip;
+}
+
+static int
+pixel_bound(double x)
+{
+    return (x < -1.0) ? -1 : ((x > (GFX3D_DEVICE_MAX_SIZE + 1.0)) ? (GFX3D_DEVICE_MAX_SIZE + 1) : (int) x);
+}
+
+/* The pixels of columns left to right and rows top to bottom, exclusive, that a draw of the state may write. */
+static rect_t
+reach_of(const gfx3d_state_t *st, double left, double top, double right, double bottom)
+{
+    const rect_t box  = { pixel_bound(left), pixel_bound(top), pixel_bound(right), pixel_bound(bottom) };
+    const rect_t clip = clip_of(st);
+
+    return rect_intersect(&box, &clip);
+}
+
+/* Gets every GPU copy a draw that writes inside reach needs, or says why it cannot run on the GPU. The batch takes the
+   clip only as far as reach and what earlier batches into its colour target reached: a clip far wider than the
+   drawing, as a chip that clips to its whole canvas gives, would take memory the draws never write into the copies,
+   textures after the target among it. */
 static path_t
-begin(gpu_t *v, const gfx3d_state_t *st)
+begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
 {
     const int          uses_depth = st->depth_test || st->depth_write || st->stencil_test;
     const surface_t    ctarget    = color_target(st);
@@ -1686,10 +1738,13 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     flush(v);
     v->batch = 0;
 
-    clip.left   = (st->clip_left > 0) ? st->clip_left : 0;
-    clip.top    = (st->clip_top > 0) ? st->clip_top : 0;
-    clip.right  = (st->clip_right < GFX3D_DEVICE_MAX_SIZE) ? st->clip_right : GFX3D_DEVICE_MAX_SIZE;
-    clip.bottom = (st->clip_bottom < GFX3D_DEVICE_MAX_SIZE) ? st->clip_bottom : GFX3D_DEVICE_MAX_SIZE;
+    clip = clip_of(st);
+    {
+        const surface_t *c    = find(v, &ctarget);
+        const rect_t     area = c ? rect_cover(&c->reach, reach) : *reach;
+
+        clip = rect_intersect(&clip, &area);
+    }
     if (rect_empty(&clip) || !ctarget.bytes)
         return PATH_NOTHING;
     memset(&setup, 0, sizeof(setup));
@@ -1738,6 +1793,7 @@ begin(gpu_t *v, const gfx3d_state_t *st)
     }
     if (!setup.color || (uses_depth && !setup.depth) || !take_textures(v, st, setup.texture))
         return PATH_REFUSED;
+    setup.color->reach = rect_cover(&setup.color->reach, &clip);
 
     setup.color->dirty = 1;
     setup.color->write_mask |= st->color_write_mask;
@@ -1853,11 +1909,16 @@ append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices,
     v->batch_floats += 3 * GFX3D_VERTEX_FLOATS;
 }
 
-/* Readies the batch for a draw of the state: PATH_GPU, or PATH_NOTHING or PATH_REFUSED as begin says. */
+/* Readies the batch for a draw of the state that writes inside reach: PATH_GPU, or PATH_NOTHING or PATH_REFUSED as
+   begin says. */
 static path_t
-ready(gpu_t *v, const gfx3d_state_t *st)
+ready(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
 {
-    return continues_batch(v, st) ? PATH_GPU : begin(v, st);
+    if (rect_empty(reach))
+        return PATH_NOTHING;
+    if (v->batch && rect_contains(&v->setup.clip, reach) && continues_batch(v, st))
+        return PATH_GPU;
+    return begin(v, st, reach);
 }
 
 /* After the triangles of a draw: one that samples what it writes goes into video memory before the next. */
@@ -1877,11 +1938,15 @@ gpu_draw(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     gpu_t                      *v           = (gpu_t *) priv;
     const gfx3d_vertex_t *const vertices[3] = { v0, v1, v2 };
     const double                area        = gfx3d_triangle_area(v0, v1, v2);
+    rect_t                      reach;
     path_t                      path;
 
     if ((area == 0.0) || !isfinite(area))
         return 1;
-    path = ready(v, st);
+    /* the pixels whose centres lie in the triangle's box, as gfx3d_walk_triangle takes its rows and spans */
+    reach = reach_of(st, ceil(fmin(v0->x, fmin(v1->x, v2->x)) - pixel_center), ceil(fmin(v0->y, fmin(v1->y, v2->y)) - pixel_center),
+                     ceil(fmax(v0->x, fmax(v1->x, v2->x)) - pixel_center), ceil(fmax(v0->y, fmax(v1->y, v2->y)) - pixel_center));
+    path  = ready(v, st, &reach);
     if (path == PATH_GPU) {
         append(v, st, vertices, pixel_center);
         drawn(v);
@@ -1963,6 +2028,7 @@ gpu_draw_line(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, con
 {
     gpu_t      *v = (gpu_t *) priv;
     line_draw_t l;
+    rect_t      reach;
     path_t      path;
     int         x0;
     int         y0;
@@ -1971,7 +2037,8 @@ gpu_draw_line(void *priv, const gfx3d_state_t *st, const gfx3d_vertex_t *v0, con
 
     if (!gfx3d_line_bounds(v0, v1, last_pixel, pixel_center, &x0, &y0, &x1, &y1))
         return 1;
-    path = ready(v, st);
+    reach = reach_of(st, x0, y0, (double) x1 + 1.0, (double) y1 + 1.0);
+    path  = ready(v, st, &reach);
     if (path != PATH_GPU)
         return path != PATH_REFUSED;
     memset(&l, 0, sizeof(l));
