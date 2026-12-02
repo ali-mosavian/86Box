@@ -77,7 +77,8 @@ NV4's 2D classes are the shared ones ([2D chapter](nvidia-nv15-2d.md)) and
 draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 32 bpp: images from the CPU (class 61) in X8R8G8B8 into an X8R8G8B8 surface
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there,
-and A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10).
+A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
+rectangles into a Y32 pair (class 42 format 11) for its clears.
 Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
 point pairs from `400h`).
 
@@ -124,8 +125,8 @@ point pairs from `400h`).
   interrupts with the 3 s PTIMER alarm pending, and bugchecked
   (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
 - NV4's 2D takes NV10's surface formats (`graph_2d_formats`): X8R8G8B8
-  sources into 8-, 16- and 32-bit surfaces, GDI's Y16 and Y32 fills, 8- and
-  32-bit blits; and its class 61 takes NV10's image formats and operations
+  sources into 8-, 16- and 32-bit surfaces, GDI's Y8, Y16 and Y32 fills
+  (NV4's class 4A gains them with the field), 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
   (`NV_CLASS_FORMATS_IFC`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
   32-bit, Y8 and Y32 surfaces. With 16-bit 2D only, XP's in-box driver at
   32 bpp stopped at its first image from the CPU: black icons, half a

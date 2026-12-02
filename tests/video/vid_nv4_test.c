@@ -262,15 +262,15 @@ test_2d_ifc_argb_into_argb(void)
     nv3_rig_destroy(r);
 }
 
-/* ... and clears with GDI rectangles (class 4A, colour format word 0C01h) into a Y32 surface pair (class 42 format
-   11, SURFACE_FORMAT DDh). */
+/* ... and clears with GDI rectangles (class 4A, colour format word 0C01h; points and sizes x in the high half) into a
+   Y32 surface pair (class 42 format 11, SURFACE_FORMAT DDh). */
 static void
 test_2d_gdi_rect_y32(void)
 {
-    nv3_rig_t *r = nv4_2d_setup(11, 0x0100804a, 0x0c01);
+    nv3_rig_t *r = nv4_2d_setup(11, 0x0101804a, 0x0c01);
 
     nv4_method(r, 1, 0x3fc, 0x12345678);
-    nv4_method(r, 1, 0x400, 0x00010002);
+    nv4_method(r, 1, 0x400, 0x00020001); /* x 2, y 1 */
     nv4_method(r, 1, 0x404, 0x00010001);
     CHECK(vram32(r, SURFACE_PITCH + 8) == 0x12345678, "pixel %08x", vram32(r, SURFACE_PITCH + 8));
     CHECK(vram32(r, SURFACE_PITCH + 12) == 0 && vram32(r, SURFACE_PITCH + 4) == 0, "around %08x %08x",
@@ -360,7 +360,7 @@ static const test_t twod_tests[] = {
     { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
     { "line",                      test_2d_line                 },
     { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
-    /* GDI_Y32_PENDING */
+    { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
     { NULL,                        NULL                         }
 };
 
