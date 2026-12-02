@@ -33,7 +33,7 @@ mach64_vt_blk1_mask(const mach64_t *mach64, int reg)
     switch (reg) {
         case 0x00: /* OVERLAY_Y_X_START */
         case 0x01: /* OVERLAY_Y_X_END */
-            return (mach64->type == MACH64_VT2) ? 0x87ff07ff : 0x07ff07ff;
+            return mach64->chip->overlay_lock ? 0x87ff07ff : 0x07ff07ff;
         case 0x02: /* OVERLAY_VIDEO_KEY_CLR */
         case 0x03: /* OVERLAY_VIDEO_KEY_MSK */
         case 0x04: /* OVERLAY_GRAPHICS_KEY_CLR */
@@ -143,18 +143,18 @@ mach64_gtb_readb(mach64_t *mach64, uint32_t addr, uint8_t *val)
         *val = dword >> ((addr & 3) * 8);
     } else if ((reg & 0xfc) == 0x78)
         *val = mach64_gtb_gp_io_read(mach64, addr);
-    else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
+    else if (mach64->chip->i2c_engine && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
         *val = mach64_ragepro_i2c_readb(mach64, reg);
-    else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg))
+    else if (mach64->chip->lt_crtc2 && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg))
         *val = *mach64_lt_crtc_reg(mach64, reg) >> ((addr & 3) * 8);
-    else if (MACH64_LT_REGS(mach64) && ((reg & 0xfc) == 0xa8))
+    else if (mach64->chip->lcd_regs && ((reg & 0xfc) == 0xa8))
         /* The Rage XL's LCD_DATA (2Ah), the register LCD_INDEX (29h, kept
            as written) selects (XL/XC RRG 8-1). No panel: MONDET_SENSE and
            GUI_ACTIVE read 0 in LCD_INDEX. */
     {
         uint32_t lcd = mach64->lcd_regs[mach64->gtb_regs[0xa4] & 0x3f];
 
-        if (mach64->ragelt && ((mach64->gtb_regs[0xa4] & 0x3f) == RAGELT_LCD_POWER_MANAGEMENT))
+        if (mach64->chip->lt_pm && ((mach64->gtb_regs[0xa4] & 0x3f) == RAGELT_LCD_POWER_MANAGEMENT))
             lcd = (lcd & ~RAGELT_PWR_MGT_STATUS) | mach64_lt_pm_status(mach64);
 
         if ((mach64->gtb_regs[0xa4] & 0x3f) == RAGEXL_LCD_LT_GIO) {
@@ -181,29 +181,23 @@ mach64_gtb_writeb(mach64_t *mach64, uint32_t addr, uint8_t val)
     if ((reg & 0xfc) == 0x78) {
         WRITE8(addr, mach64->gp_io, val);
         mach64_gtb_gp_io_drive(mach64);
-    } else if (mach64->ragelt && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg)) {
+    } else if (mach64->chip->lt_crtc2 && (reg < 0x50) && mach64_lt_crtc_reg(mach64, reg)) {
         uint32_t *crtc = mach64_lt_crtc_reg(mach64, reg);
 
         WRITE8(addr, *crtc, val);
-    } else if (MACH64_LT_REGS(mach64) && ((reg & 0xfc) == 0xa8)) {
+    } else if (mach64->chip->lcd_regs && ((reg & 0xfc) == 0xa8)) {
         WRITE8(addr, mach64->lcd_regs[mach64->gtb_regs[0xa4] & 0x3f], val);
         if ((mach64->gtb_regs[0xa4] & 0x3f) == RAGEXL_LCD_LT_GIO)
             mach64_ragexl_lt_gio_drive(mach64);
-        if (mach64->ragelt && ((mach64->gtb_regs[0xa4] & 0x3f) == RAGELT_LCD_POWER_MANAGEMENT))
+        if (mach64->chip->lt_pm && ((mach64->gtb_regs[0xa4] & 0x3f) == RAGELT_LCD_POWER_MANAGEMENT))
             mach64_update_dpms(mach64);
-    } else if (mach64->ragepro && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
+    } else if (mach64->chip->i2c_engine && (((reg & 0xfc) == 0x3c) || ((reg & 0xfc) == 0xbc)))
         mach64_ragepro_i2c_writeb(mach64, reg, val);
     else if (mach64_gtb_latched(reg))
         mach64->gtb_regs[reg] = val;
     else
         return 0;
     return 1;
-}
-
-static int
-mach64_is_vt(const mach64_t *mach64)
-{
-    return (mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT);
 }
 
 uint8_t
@@ -217,15 +211,15 @@ mach64_ext_readb(uint32_t addr, void *priv)
     if ((addr >= 0x000a0000) && (addr < 0x000bf800))
         ret = svga->mapping.read_b(addr, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
-        if ((mach64->type == MACH64_GTB || (mach64->gt3d && ((addr & 0x3ff) >= 0x100))) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
+        if ((mach64->chip->gtb_regs || ((mach64->chip->engine3d != MACH64_3D_NONE) && ((addr & 0x3ff) >= 0x100))) && (addr & 0x400) && mach64_gtb_readb(mach64, addr, &ret))
             return ret;
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400)) {
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400)) {
             uint32_t dword;
 
             if (mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
                 return dword >> ((addr & 3) * 8);
         }
-        if (!(addr & 0x400) && mach64_is_vt(mach64)) {
+        if (!(addr & 0x400) && (mach64->chip->overlay == MACH64_OVERLAY_VT)) {
             ret = mach64->vt_blk1[(addr & 0x3ff) >> 2] >> ((addr & 3) * 8);
         } else if (!(addr & 0x400)) {
             mach64_log("mach64_ext_readb: addr=%04x\n", addr);
@@ -288,7 +282,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                        ONESHOT_BUF_OFFSET, VT/RAGE RRG 4-117): read back as
                        written. ATI's Rage Pro VxD (macxw4 4.11) reads
                        CAPTURE_CONFIG back for the buffer mode and field. */
-                    if (mach64->type >= MACH64_GTB) {
+                    if (mach64->chip->overlay >= MACH64_OVERLAY_VTB) {
                         READ8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2]);
                     } else
                         ret = 0xff;
@@ -369,7 +363,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     READ8(addr, mach64->cur_horz_vert_off);
                     break;
                 case 0x78 ... 0x7b:
-                    if (mach64_is_vt(mach64)) {
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT) {
                         READ8(addr, mach64->gp_io); /* GP_IO (VT/RAGE RRG 4-4) */
                         break;
                     }
@@ -378,7 +372,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     if ((addr & 3) >= 2)
                         goto gp_io_7a;
                     ret = 0x30;
-                    if (mach64->type == MACH64_VT3)
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
                     {
                         ret = (((i2c_gpio_get_scl(mach64->i2c_tv) << 3)) & (~(mach64->gp_io >> 24) & 0xFF)) | ((mach64->gp_io >> 8) & (mach64->gp_io >> 24) & 0xFF);
                         ret &= ~((1 << 4) | (1 << 5));
@@ -387,18 +381,18 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     }
                     break;
                 gp_io_78:
-                    if (mach64->type == MACH64_VT3)
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
                     {
                         ret = ((i2c_gpio_get_sda(mach64->i2c_tv) << 4) & (~(mach64->gp_io >> 16) & 0xFF)) | ((mach64->gp_io & 0xFF) & ((mach64->gp_io >> 16) & 0xFF));
                         break;
                     }
                 gp_io_7a:
-                    if (mach64->type == MACH64_VT3)
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3)
                         READ8(addr, mach64->gp_io);
                     //                pclog("GPIO READ 0x%X, 0x00\n", addr & 0x3ff);
                     break;
                 case 0x7c ... 0x7f:
-                    if (mach64_is_vt(mach64))
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT)
                         READ8(addr, mach64->gp_io_cntl);
                     break;
                 case 0x80 ... 0x83:
@@ -410,7 +404,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 case 0x90 ... 0x93:
                     /* PLL_DATA (23:16) reads the register PLL_ADDR selects
                        (RRG-G02700 B-1). */
-                    if ((mach64->type != MACH64_GX) && ((addr & 3) == 2))
+                    if ((mach64->chip->pll != MACH64_PLL_ICS2595) && ((addr & 3) == 2))
                         ret = mach64->pll_regs[mach64->pll_addr];
                     else
                         READ8(addr, mach64->clock_cntl);
@@ -431,7 +425,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     ret = (mach64->bank_r[1] >> 15); /* MEM_VGA_RP_SEL's RPS1 */
                     break;
                 case 0xc0 ... 0xc3:
-                    if (mach64->type == MACH64_GX)
+                    if (mach64->chip->dac == MACH64_DAC_68860)
                         ret = ati68860_ramdac_in((addr & 3) | ((mach64->dac_cntl & 3) << 2), 0, mach64->svga.ramdac, &mach64->svga);
                     else {
                         uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -448,7 +442,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     break;
                 case 0xc7:
                     READ8(addr, mach64->dac_cntl);
-                    if (mach64->type >= MACH64_CT && mach64->type != MACH64_VT3) {
+                    if ((mach64->chip->ddc != MACH64_DDC_NONE) && (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3)) {
                         ret &= 0xf9;
                         if (i2c_gpio_get_scl(mach64->i2c))
                             ret |= 0x04;
@@ -467,13 +461,13 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     ret = 0x00;
                     break;
                 case 0xec ... 0xfb:
-                    if (mach64->type >= MACH64_VT)
+                    if (mach64->chip->mpp)
                         ret = mach64_mpp_readb(mach64, addr);
                     break;
                 case 0xdc ... 0xdf:
                     /* "All except CONFIG_CNTL have memory mapped register
                        aliases" on the GX (RRG 1-3): reached through I/O only. */
-                    if (mach64->type == MACH64_GX)
+                    if (!mach64->chip->config_ct)
                         break;
                     mach64_sync_ap_loc(mach64);
                     READ8(addr, mach64->config_cntl);
@@ -507,14 +501,14 @@ mach64_ext_readb(uint32_t addr, void *priv)
                        registers: neither the GX nor the VT book has them.
                        The GT-B (Rage II+) is of the same generation. */
                     ret = 0;
-                    if (mach64->type < MACH64_GTB)
+                    if (!mach64->chip->vtb_packed)
                         break;
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr ^ 2, mach64->dst_y_x);
                     break;
                 case 0x2ec ... 0x2ef:
                     ret = 0;
-                    if (mach64->type < MACH64_GTB)
+                    if (!mach64->chip->vtb_packed)
                         break;
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr ^ 2, mach64->dst_height_width);
@@ -722,7 +716,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                        HOST_CNTL's two bits (VT/RAGE RRG 4-104). */
                     mach64_wait_fifo_idle(mach64);
                     ret = (mach64->pat_cntl & 7) | ((mach64->host_cntl & HOST_BYTE_ALIGN) ? 0x10 : 0);
-                    if ((mach64->type >= MACH64_CT) && (mach64->host_cntl & 2))
+                    if (mach64->chip->gui_ct && (mach64->host_cntl & 2))
                         ret |= 0x20;
                     break;
                 case 0x338:
@@ -736,7 +730,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                     /* DSTX/DSTY against the scissors, bits 8-11. */
                     int x  = ((int) (mach64->dst_y_x << 3)) >> 19;
                     int y  = ((int) (mach64->dst_y_x << 17)) >> 17;
-                    const int sc_shift = (mach64->type >= MACH64_GTB) ? 18 : 19;
+                    const int sc_shift = 32 - mach64->chip->sc_x_bits;
                     int sl = ((int) (mach64->sc_left_right << sc_shift)) >> sc_shift;
                     int sr = ((int) ((mach64->sc_left_right >> 16) << sc_shift)) >> sc_shift;
                     int st = ((int) (mach64->sc_top_bottom << 17)) >> 17;
@@ -748,7 +742,7 @@ mach64_ext_readb(uint32_t addr, void *priv)
                 }
                 case 0x33a:
                     /* The CT's FIFO count; nothing there on the GX (RRG 3-61). */
-                    ret = (mach64->type >= MACH64_CT) ? (FIFO_EMPTY ? 32 : 31) : 0;
+                    ret = mach64->chip->gui_ct ? (FIFO_EMPTY ? 32 : 31) : 0;
                     break;
                 default:
                     ret = 0;
@@ -774,9 +768,9 @@ mach64_ext_readw(uint32_t addr, void *priv)
         ret = svga->mapping.read_w(addr, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         /* A 3D register in one read, not two halves. */
-        if (mach64->gt3d && (addr & 0x400) && (addr & 0x300) && ((addr & 3) <= 2) && mach64_3d_read(mach64, addr, &dword))
+        if ((mach64->chip->engine3d != MACH64_3D_NONE) && (addr & 0x400) && (addr & 0x300) && ((addr & 3) <= 2) && mach64_3d_read(mach64, addr, &dword))
             return dword >> ((addr & 3) * 8);
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &dword))
             return dword >> ((addr & 3) * 8);
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_readw: addr=%04x\n", addr);
@@ -813,9 +807,9 @@ mach64_ext_readl(uint32_t addr, void *priv)
         ret = svga->mapping.read_l(addr, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         /* A 3D register in one read, not four bytes. */
-        if (mach64->gt3d && (addr & 0x400) && (addr & 0x300) && !(addr & 3) && mach64_3d_read(mach64, addr, &ret))
+        if ((mach64->chip->engine3d != MACH64_3D_NONE) && (addr & 0x400) && (addr & 0x300) && !(addr & 3) && mach64_3d_read(mach64, addr, &ret))
             return ret;
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &ret))
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_read(mach64, addr & 0x3ff, &ret))
             return ret;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_readl: addr=%04x\n", addr);
@@ -855,11 +849,11 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         mach64_log("mach64_ext_writeb : addr %08X val %02X\n", addr, val);
 
-        if ((mach64->type == MACH64_GTB) && ((addr & 0x700) == 0x400) && mach64_gtb_writeb(mach64, addr, val))
+        if (mach64->chip->gtb_regs && ((addr & 0x700) == 0x400) && mach64_gtb_writeb(mach64, addr, val))
             return;
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 1))
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 1))
             return;
-        if (!(addr & 0x400) && mach64_is_vt(mach64)) {
+        if (!(addr & 0x400) && (mach64->chip->overlay == MACH64_OVERLAY_VT)) {
             const int      reg   = (addr & 0x3ff) >> 2;
             const int      shift = (addr & 3) * 8;
             const uint32_t m     = mach64_vt_blk1_mask(mach64, reg);
@@ -868,7 +862,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
             mach64->vt_blk1[reg] = (mach64->vt_blk1[reg] & ~(0xffu << shift)) | ((uint32_t) val << shift);
         }
         if (!(addr & 0x400)) {
-            if ((mach64->type >= MACH64_GTB) && ((addr & 0x3ff) >= 0x40) && ((addr & 0x3ff) < 0x90))
+            if ((mach64->chip->overlay >= MACH64_OVERLAY_VTB) && ((addr & 0x3ff) >= 0x40) && ((addr & 0x3ff) < 0x90))
                 WRITE8(addr, mach64->gtb_capture[((addr & 0x3ff) - 0x40) >> 2], val);
             switch (addr & 0x3ff) {
                 case 0x00 ... 0x03:
@@ -980,7 +974,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
 
                     mach64->crtc_int_cntl = (mach64->crtc_int_cntl & ~(en & lane)) | (v & en);
                     mach64->crtc_int_cntl &= ~(v & (en << 1)); /* the acknowledges */
-                    if (mach64->ragepro)
+                    if (mach64->chip->vblank_bit2_int)
                         mach64->crtc_int_cntl &= ~(v & 0x80000000); /* CRTC_VBLANK_BIT2_INT */
                     mach64_update_irqs(mach64);
                     break;
@@ -994,7 +988,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                        register ends at bit 25, RRG 3-17, VT/RAGE RRG 4-28). The
                        SVGA core's fast write path depends on it too. */
                     svga->fb_only = (((mach64->crtc_gen_cntl >> 24) & 3) == 3) ||
-                                    ((mach64->type != MACH64_GX) && (mach64->crtc_gen_cntl & (1u << 27)));
+                                    (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 27)));
                     svga->fast    = (svga->gdcreg[8] == 0xff && !(svga->gdcreg[3] & 0x18) && !svga->gdcreg[1]) &&
                                     ((svga->chain4 && (svga->packed_chain4 || svga->force_old_addr)) || svga->fb_only) &&
                                     !(svga->adv_flags & FLAG_ADDR_BY8);
@@ -1034,14 +1028,14 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0x68 ... 0x6b:
                     WRITE8(addr, mach64->cur_offset, val);
-                    if (mach64->type == MACH64_GX)
+                    if (mach64->chip->dac == MACH64_DAC_68860)
                         svga->dac_hwcursor.addr = (mach64->cur_offset & 0xfffff) << 3;
                     else
                         svga->hwcursor.addr = (mach64->cur_offset & 0xfffff) << 3;
                     break;
                 case 0x6c ... 0x6f:
                     WRITE8(addr, mach64->cur_horz_vert_posn, val);
-                    if (mach64->type == MACH64_GX) {
+                    if (mach64->chip->dac == MACH64_DAC_68860) {
                         svga->dac_hwcursor.x = mach64->cur_horz_vert_posn & 0x7ff;
                         svga->dac_hwcursor.y = (mach64->cur_horz_vert_posn >> 16) & 0x7ff;
                     } else {
@@ -1051,7 +1045,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0x70 ... 0x73:
                     WRITE8(addr, mach64->cur_horz_vert_off, val);
-                    if (mach64->type == MACH64_GX) {
+                    if (mach64->chip->dac == MACH64_DAC_68860) {
                         svga->dac_hwcursor.xoff = mach64->cur_horz_vert_off & 0x3f;
                         svga->dac_hwcursor.yoff = (mach64->cur_horz_vert_off >> 16) & 0x3f;
                     } else {
@@ -1062,15 +1056,15 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                 case 0x7c ... 0x7f:
                     /* GP_IO_CNTL: GP_IO_EN (31), GP_IO_MODE (3:0) (VT/RAGE
                        RRG 4-3). */
-                    if (mach64_is_vt(mach64)) {
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT) {
                         WRITE8(addr, mach64->gp_io_cntl, val);
                         mach64->gp_io_cntl &= 0x8000000f;
                     }
                     break;
                 case 0x78 ... 0x7b:
-                    if (mach64_is_vt(mach64))
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT)
                         WRITE8(addr, mach64->gp_io, val); /* GP_IO (VT/RAGE RRG 4-4) */
-                    if (mach64->type == MACH64_VT3) {
+                    if (mach64->chip->gp_io == MACH64_GP_IO_VT3) {
                         WRITE8(addr, mach64->gp_io, val);
                         {
                             i2c_gpio_set(mach64->i2c_tv, !!(mach64->gp_io & (1 << 11)) || !(mach64->gp_io & (1 << (11 + 16))), !!(mach64->gp_io & (1 << 4)) || !(mach64->gp_io & (1 << (4 + 16))));
@@ -1088,7 +1082,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     WRITE8(addr, mach64->clock_cntl, val);
                     /* CLOCK_SEL, CLOCK_DIV and CLOCK_STROBE are all byte 0
                        (RRG 3-4): the other lanes would select clock 0. */
-                    if (mach64->type == MACH64_GX) {
+                    if (mach64->chip->pll == MACH64_PLL_ICS2595) {
                         if ((addr & 3) == 0)
                             ics2595_write(svga->clock_gen, val & 0x40, val & 0xf);
                     } else {
@@ -1118,7 +1112,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     mach64_log("mach64 :  read bank A8000-AFFFF set to %08X\n", mach64->bank_r[1]);
                     break;
                 case 0xc0 ... 0xc3:
-                    if (mach64->type == MACH64_GX)
+                    if (mach64->chip->dac == MACH64_DAC_68860)
                         ati68860_ramdac_out((addr & 3) | ((mach64->dac_cntl & 3) << 2), val, 0, svga->ramdac, svga);
                     else {
                         uint16_t port_list[4] = { 0x3c8, 0x3c9, 0x3c6, 0x3c7 };
@@ -1134,18 +1128,17 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                            CX (VT RRG 4-41). On the VT the read/write fields are
                            31, 29:24, 15:13, 8, 3 and 2, DAC_CMP_OUTPUT (7) is
                            read-only and the rest reserved (4-40). */
-                        if (mach64_is_vt(mach64))
-                            mach64->dac_cntl &= 0xbf00e10c;
-                        if (mach64->type != MACH64_GX)
+                        mach64->dac_cntl &= mach64->chip->dac_cntl_mask;
+                        if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                             mach64->dac_cntl = (mach64->dac_cntl & ~(7u << 16)) | type;
                     }
                     mach64_log("Ext RAMDAC TYPE write=%x, bit set=%03x.\n", addr & 0x3ff, mach64->dac_cntl & 0x100);
                     if ((addr & 3) >= 1) {
                         svga_set_ramdac_type(svga, !!(mach64->dac_cntl & 0x100));
-                        if (mach64->type == MACH64_GX)
+                        if (mach64->chip->dac == MACH64_DAC_68860)
                             ati68860_set_ramdac_type(svga->ramdac, !!(mach64->dac_cntl & 0x100));
                     }
-                    if (mach64->type != MACH64_VT3)
+                    if (mach64->chip->ddc != MACH64_DDC_GP_IO_VT3)
                         i2c_gpio_set(mach64->i2c, !(mach64->dac_cntl & 0x20000000) || (mach64->dac_cntl & 0x04000000), !(mach64->dac_cntl & 0x10000000) || (mach64->dac_cntl & 0x02000000));
                     break;
                 case 0xa0 ... 0xa3:
@@ -1160,14 +1153,14 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         mach64_update_irqs(mach64);
                         if ((mach64->bus_cntl ^ old) & (1u << 12))
                             mach64_update_rom(mach64); /* BUS_ROM_DIS */
-                        if ((mach64->type >= MACH64_VT) && ((mach64->bus_cntl ^ old) & (1u << 27)))
+                        if (mach64->chip->blk1 && ((mach64->bus_cntl ^ old) & (1u << 27)))
                             mach64_updatemapping(mach64); /* BUS_EXT_REG_EN */
                     }
                     break;
                 case 0xe8 ... 0xeb:
                     break; /* CONFIG_STAT1 is read-only */
                 case 0xec ... 0xfb:
-                    if (mach64->type >= MACH64_VT)
+                    if (mach64->chip->mpp)
                         mach64_mpp_writeb(mach64, addr, val);
                     break;
                 case 0xd0 ... 0xd3:
@@ -1188,13 +1181,13 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                                          ee_en && (mach64->gen_test_cntl & 0x02), mach64->gen_test_cntl & 0x01);
                     }
                     mach64->gen_test_cntl  = (mach64->gen_test_cntl & ~8) | (ati_eeprom_read(&mach64->eeprom) ? 8 : 0);
-                    if (mach64->type == MACH64_GX)
+                    if (mach64->chip->dac == MACH64_DAC_68860)
                         svga->dac_hwcursor.ena = !!(mach64->gen_test_cntl & 0x80);
                     else
                         svga->hwcursor.ena = !!(mach64->gen_test_cntl & 0x80);
                     break;
                 case 0xdc ... 0xdf:
-                    if (mach64->type == MACH64_GX)
+                    if (!mach64->chip->config_ct)
                         break; /* no memory mapped alias on the GX (RRG 1-3) */
                     {
                         uint32_t old = mach64->config_cntl;
@@ -1205,7 +1198,7 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     }
                     break;
                 case 0xe4 ... 0xe7:
-                    if (mach64->type != MACH64_GX)
+                    if (mach64->chip->config_ct)
                         WRITE8(addr, mach64->config_stat0, val);
                     break;
                 default:
@@ -1225,7 +1218,7 @@ mach64_ext_writew(uint32_t addr, uint16_t val, void *priv)
         svga->mapping.write_w(addr, val, svga->mapping.priv);
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         mach64_log("mach64_ext_writew : addr %08X val %04X\n", addr, val);
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 2))
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400) && ((addr & 3) <= 2) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 2))
             return;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_writew: addr=%04x val=%04x\n", addr, val);
@@ -1263,7 +1256,7 @@ mach64_ext_writel(uint32_t addr, uint32_t val, void *priv)
     else if ((addr < 0x000a0000) || ((addr >= 0x000bf800) && (addr <= 0x000bffff)) || (addr >= 0x00100000)) {
         if ((addr & 0x3c0) != 0x200)
             mach64_log("mach64_ext_writel : addr %08X val %08X\n", addr, val);
-        if (mach64_has_busmaster(mach64) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 4))
+        if ((mach64->chip->busmaster != MACH64_BM_NONE) && !(addr & 0x400) && !(addr & 3) && mach64_ragepro_blk1_write(mach64, addr & 0x3ff, val, 4))
             return;
         if (!(addr & 0x400)) {
             mach64_log("mach64_ext_writel: addr=%04x val=%08x\n", addr, val);
