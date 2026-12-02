@@ -17,7 +17,7 @@ nv4_graph_m2mf_transfer(nv_t *d, unsigned subchannel, unsigned notify)
         .input  = instances & 0xffff,
         .output = instances >> 16,
         .offset = { m2mf->offset[0], m2mf->offset[1] },
-        .pitch  = { m2mf->pitch[0], m2mf->pitch[1] },
+        .pitch  = { (int16_t) m2mf->pitch[0], (int16_t) m2mf->pitch[1] },
         .width  = m2mf->width,
         .rows   = m2mf->rows & 0x7ff,
     };
@@ -78,8 +78,9 @@ nv_m2mf_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subcha
         case 0x188: return nv_bind_dma(d, subchannel, NV_BIND_DMA_B, 3, data) ? 1 : -1;
         case 0x30c: copy->offset[0] = data; return 1;
         case 0x310: copy->offset[1] = data; return 1;
-        case 0x314: copy->pitch[0] = data & 0x7fff; return 1;
-        case 0x318: copy->pitch[1] = data & 0x7fff; return 1;
+        // The pitches are signed: NVIDIA's Linux 71.86 reads OpenGL's back buffer bottom-up with PITCH_IN -1280.
+        case 0x314: copy->pitch[0] = data & 0xffff; return 1;
+        case 0x318: copy->pitch[1] = data & 0xffff; return 1;
         case 0x31c: copy->width = data & 0x3fffff; return 1;
         case 0x320: copy->rows = data & 0x7ff; return 1;
         case 0x324: copy->format = data & 0x707; return 1;

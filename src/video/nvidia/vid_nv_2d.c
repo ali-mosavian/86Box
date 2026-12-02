@@ -1072,10 +1072,14 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
     if (!nv_dma_load(d, copy->input, &input) || !nv_dma_load(d, copy->output, &output))
         return 0;
     if (copy->width && rows) {
-        const uint64_t last_input = (uint64_t) copy->offset[0] + (uint64_t) (rows - 1) * copy->pitch[0] + copy->width - 1;
-        const uint64_t last_output = (uint64_t) copy->offset[1] + (uint64_t) (rows - 1) * copy->pitch[1] + copy->width - 1;
-        if (last_input > input.limit || last_output > output.limit)
-            return 0;
+        for (unsigned side = 0; side < 2; side++) {
+            // The first and the last row bound the bytes a side reaches, whichever way its pitch goes.
+            const int64_t first = copy->offset[side];
+            const int64_t last = first + (int64_t) (rows - 1) * copy->pitch[side];
+            const uint32_t limit = side ? output.limit : input.limit;
+            if (MIN(first, last) < 0 || (uint64_t) MAX(first, last) + copy->width - 1 > limit)
+                return 0;
+        }
     }
 
     nv_2d_copier_t *group = nv_2d_copier_open(input.target != 0, output.target != 0);
@@ -1083,8 +1087,8 @@ nv_2d_copy(nv_t *d, const nv_2d_copy_t *copy)
         return 0;
     int copied = 1;
     for (unsigned row = 0; row < rows && copied; row++) {
-        const uint64_t src_row = (uint64_t) copy->offset[0] + (uint64_t) row * copy->pitch[0];
-        const uint64_t dst_row = (uint64_t) copy->offset[1] + (uint64_t) row * copy->pitch[1];
+        const uint64_t src_row = (uint64_t) ((int64_t) copy->offset[0] + (int64_t) row * copy->pitch[0]);
+        const uint64_t dst_row = (uint64_t) ((int64_t) copy->offset[1] + (int64_t) row * copy->pitch[1]);
         for (unsigned done = 0; done < copy->width;) {
             uint32_t src, dst;
             const unsigned src_span = nv_dma_span(d, &input, src_row + done, 0, &src);

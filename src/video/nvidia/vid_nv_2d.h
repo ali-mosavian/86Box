@@ -225,10 +225,13 @@ typedef struct {
 
 /* A copy of `rows` rows of `width` bytes from DMA object `input` to DMA
    object `output`, with the rows of each `pitch` apart from its `offset`,
-   [0] for the input and [1] for the output. */
+   [0] for the input and [1] for the output. A negative pitch walks its rows
+   down through memory. */
 typedef struct {
     uint16_t input, output;
-    uint32_t offset[2], pitch[2], width, rows;
+    uint32_t offset[2];
+    int32_t  pitch[2];
+    uint32_t width, rows;
 } nv_2d_copy_t;
 
 /* 2D drawing. The functions returning int return 1 when done and 0 when

@@ -999,6 +999,35 @@ test_2d_context_notify_bind(void)
     }
 }
 
+/* NVIDIA 71.86's glReadPixels on the TNT walks the back buffer bottom-up with M2MF (class 39h): PITCH_IN FFFFFB00h,
+   -1280 bytes a line. The pitch is signed. Taken as 7B00h, every line read 31488 bytes on instead of 1280 back, and
+   Quake III's screenshots came out black with bands of unrelated VRAM. */
+static void
+test_2d_m2mf_negative_pitch(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x39, 0);
+    uint8_t   *vram;
+
+    vram = nv3_rig_vram(r);
+    for (unsigned line = 0; line < 3; line++)
+        for (unsigned i = 0; i < 4; i++)
+            vram[0x1000 + line * 0x100 + i] = (uint8_t) (0x10 * (line + 1) + i);
+    nv4_method(r, 1, 0x180, H_VRAM);
+    nv4_method(r, 1, 0x184, H_VRAM);
+    nv4_method(r, 1, 0x188, H_VRAM);
+    nv4_method(r, 1, 0x30c, 0x1200);
+    nv4_method(r, 1, 0x310, 0x2000);
+    nv4_method(r, 1, 0x314, 0xffffff00);
+    nv4_method(r, 1, 0x318, 0x100);
+    nv4_method(r, 1, 0x31c, 4);
+    nv4_method(r, 1, 0x320, 3);
+    nv4_method(r, 1, 0x324, 0x101);
+    nv4_method(r, 1, 0x328, 0);
+    CHECK(vram32(r, 0x2000) == 0x33323130 && vram32(r, 0x2100) == 0x23222120 && vram32(r, 0x2200) == 0x13121110,
+          "lines copied bottom-up %08x %08x %08x", vram32(r, 0x2000), vram32(r, 0x2100), vram32(r, 0x2200));
+    nv3_rig_destroy(r);
+}
+
 #define H_NOTIFY_LINEAR 0x100bu
 
 /* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
@@ -1245,6 +1274,7 @@ static const test_t twod_tests[] = {
     { "FIFO access at reset",      test_2d_fifo_access_at_reset    },
     { "beta1 class (12h)",         test_2d_beta1_class             },
     { "context notifier binds",    test_2d_context_notify_bind     },
+    { "M2MF negative pitch",       test_2d_m2mf_negative_pitch     },
     { NULL,                        NULL                         }
 };
 

@@ -990,16 +990,18 @@ DMA object with a limit of at least `1Fh` even when the driver never polls.
 | `0188h` | DMA_BUFFER_OUT | Handle of `03h`, `3Dh`, `30h` | Destination (word C bits 31:16). |
 | `030Ch` | OFFSET_IN | Byte offset | Start of the first source line. |
 | `0310h` | OFFSET_OUT | Byte offset | Start of the first destination line. |
-| `0314h` | PITCH_IN | 0–`7FFFh` | Bytes from one source line to the next. |
-| `0318h` | PITCH_OUT | 0–`7FFFh` | Bytes between destination lines. |
+| `0314h` | PITCH_IN | Signed, 16 bits kept | Bytes from one source line to the next. |
+| `0318h` | PITCH_OUT | Signed, 16 bits kept | Bytes between destination lines. |
 | `031Ch` | LINE_LENGTH_IN | Below `400000h` | Bytes per line. |
 | `0320h` | LINE_COUNT | Below `800h` | Lines. |
 | `0324h` | FORMAT | Input increment `[2:0]`, output increment `[10:8]`; each 1, 2 or 4; other bits 0 | `0101h` copies bytes. |
 | `0328h` | BUFFER_NOTIFY | 0 write notifier, 1 also interrupt | Starts the transfer. |
 
 Line `n` copies `LINE_LENGTH_IN` bytes from `OFFSET_IN + n*PITCH_IN` to
-`OFFSET_OUT + n*PITCH_OUT`. NVIDIA's headers declare the pitches signed;
-NV15 accepts only 0–`7FFFh`. With value 1 the completion also raises the
+`OFFSET_OUT + n*PITCH_OUT`. NVIDIA's headers declare the pitches signed,
+and the pitch register keeps 16 bits of each: NVIDIA's Linux 71.86 reads
+OpenGL's back buffer bottom-up on the TNT with PITCH_IN `FFFFFB00h`
+(−1280). With value 1 the completion also raises the
 PGRAPH BUFFER_NOTIFY interrupt (PGRAPH chapter). An access beyond a DMA
 object's limit or through an invalid page entry is a DMA fault; the
 resulting interrupt and notifier contents are not measured on NV15 (Open

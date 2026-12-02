@@ -547,7 +547,7 @@ run(const nv_2d_vector_t *v, int32_t *result, uint32_t *cursor)
                     .input  = (uint16_t) p[0],
                     .output = (uint16_t) p[1],
                     .offset = { (uint32_t) p[2], (uint32_t) p[3] },
-                    .pitch  = { (uint32_t) p[4], (uint32_t) p[5] },
+                    .pitch  = { (int32_t) p[4], (int32_t) p[5] },
                     .width  = (uint32_t) p[6],
                     .rows   = (uint32_t) p[7],
                 };

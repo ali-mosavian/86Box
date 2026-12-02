@@ -280,6 +280,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   `55h` combiner. The mask modes ignore the mask; no traced driver uses
   them. Found by logging each new 54h/55h state with its fetched texels
   during 3DMark's helicopter test.
+- M2MF's pitches (class 39h, `314h` and `318h`) are signed 16-bit values
+  ([2D chapter](nvidia-nv15-2d.md)). NVIDIA's Linux 71.86 reads OpenGL's back
+  buffer bottom-up with PITCH_IN `FFFFFB00h` (−1280) for `glReadPixels`.
+  Masked to `7FFFh`, every line read 31488 bytes on instead of 1280 back, and
+  Quake III's screenshots came out black with bands of unrelated VRAM. Found
+  by tracing the class 39h methods (`NV4_TRACE`) of a screenshot.
 - PGRAPH's method access (`PGRAPH_FIFO`, `400720h`) is enabled at reset
   (`graph_fifo_access_reset`; NVIDIA's `nv4ref.h` marks ENABLED the reset
   value). nouveau's NV04 PGRAPH init never writes it: with access off, its
