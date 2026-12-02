@@ -1504,6 +1504,147 @@ test_filter_cells(void)
     }
 }
 
+/* A texture of levels levels of 8 by 8 texels, each of one colour, the level's number times 16, past the rows of
+   RGB565 pixels drawn. */
+static void
+leveled_texture(gfx3d_texture_t *tex, unsigned int levels)
+{
+    uint32_t at = PITCH * HEIGHT;
+
+    small_texture(tex, 0);
+    tex->format      = GFX3D_FMT_ARGB8888;
+    tex->log2_width  = 3;
+    tex->log2_height = 3;
+    tex->levels      = levels;
+    for (unsigned int level = 0; level < levels; level++) {
+        const uint32_t side = 8u >> level;
+
+        tex->level_offset[level] = at;
+        for (uint32_t i = 0; i < side * side; i++)
+            gfx3d_store_le(vram + at + i * 4, 4, 0xff000000u | (level * 0x101010u));
+        at += side * side * 4;
+    }
+}
+
+/* What a texture samples at a level of detail under each rule: the levels, and the second's weight. */
+static void
+test_lod_rules(void)
+{
+    static const struct {
+        gfx3d_lod_rule_t   rule;
+        gfx3d_filter_t     min;
+        gfx3d_mip_filter_t mip;
+        float              lod;
+        unsigned int       levels;
+        unsigned int       first;
+        uint32_t           fraction;
+    } cases[] = {
+        { GFX3D_LOD_FOOTPRINT,        GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  0.5f,    2, 0, 128 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  0.5f,    2, 0, 106 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  1.75f,   2, 1, 174 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  3.0f,    1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0.0f,    1, 0, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0.0625f, 1, 1, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 1.0f,    1, 1, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 1.0625f, 1, 2, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 40.0f,   1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_NEAREST, 2.5f,    1, 1, 0   }, /* two short of 3 */
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  1.5625f, 2, 1, 144 },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  2.0f,    2, 2, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  3.0f,    1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  0.25f,   2, 0, 64  },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  1.0f,    1, 1, 0   },
+    };
+    gfx3d_texture_plan_t plan;
+    gfx3d_texture_t      tex;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        leveled_texture(&tex, 4);
+        tex.lod_rule   = cases[i].rule;
+        tex.min_filter = cases[i].min;
+        tex.mip_filter = cases[i].mip;
+        gfx3d_texture_plan(&tex, cases[i].lod, &plan);
+        CHECK((plan.levels == cases[i].levels) && (plan.level[0] == cases[i].first));
+        CHECK((plan.levels < 2) || (plan.level[1] == cases[i].first + 1));
+        CHECK(plan.fraction == cases[i].fraction);
+    }
+
+    /* two levels: a bilinear filter reaches the last */
+    leveled_texture(&tex, 2);
+    tex.lod_rule   = GFX3D_LOD_TRIANGLE_W;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_texture_plan(&tex, 1.0f, &plan);
+    CHECK(plan.level[0] == 1);
+}
+
+/* The level of detail of GFX3D_LOD_TRIANGLE_W is the first vertex's lod less log2 of w, in 16ths for the mantissa; one
+   state serves triangles of other values, drawn alike by the interpreter, on four threads and by a compiled span. */
+static void
+test_triangle_lod(void)
+{
+    static const struct {
+        float        lod;
+        float        w;
+        unsigned int level;
+    } cases[] = {
+        { 1.0f,    1.0f,  1 },
+        { 1.0625f, 1.0f,  2 },
+        { 0.0f,    1.0f,  0 },
+        { 0.0f,    0.5f,  1 },
+        { 1.0f,    0.5f,  2 },
+        { 0.0f,    0.75f, 1 }, /* 0.4375, above 0 */
+        { -1.0f,   0.75f, 0 }, /* below 0: the largest */
+        { 0.5f,    0.75f, 1 },
+        { 1.5f,    2.0f,  1 },
+        { 9.0f,    1.0f,  3 },
+        { 1.0f,    0.0f,  1 }, /* no w: no term */
+    };
+    gfx3d_state_t  st;
+    gfx3d_batch_t *batch;
+    gfx3d_vertex_t v[3];
+    uint8_t        serial[sizeof(vram)];
+
+    state_rgb565(&st);
+    st.gouraud          = 0;
+    st.textures         = 1;
+    st.perspective      = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    for (int mode = 0; mode < 2; mode++) {
+        memset(vram, 0, sizeof(vram));
+        leveled_texture(&st.texture[0], 4);
+        st.texture[0].lod_rule   = GFX3D_LOD_TRIANGLE_W;
+        st.texture[0].mip_filter = GFX3D_MIP_NEAREST;
+        batch                    = mode ? gfx3d_batch_create(&mem, 4) : NULL;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            const float y = (float) (i * 2) + 1.0f;
+
+            v[0] = vertex(0, y, 0.0f, 0xffffffff);
+            v[1] = vertex(6, y, 0.0f, 0xffffffff);
+            v[2] = vertex(0, y + 2, 0.0f, 0xffffffff);
+            for (int k = 0; k < 3; k++) {
+                v[k].lod[0]        = (k == 0) ? cases[i].lod : 77.0f; /* the first vertex's */
+                v[k].attr.tex[0].s = 0.0f;
+                v[k].attr.tex[0].t = 0.0f;
+                v[k].attr.tex[0].w = cases[i].w;
+            }
+            if (batch)
+                gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            if (!batch)
+                CHECK((pixel(0, (int) y) & 31) == (cases[i].level * 16) >> 3);
+        }
+        if (batch) {
+            CHECK(gfx3d_batch_pending(batch) == sizeof(cases) / sizeof(cases[0])); /* one state for all */
+            gfx3d_batch_flush(batch);
+            gfx3d_batch_close(batch);
+            CHECK(!memcmp(vram, serial, sizeof(vram)));
+        } else
+            memcpy(serial, vram, sizeof(serial));
+    }
+}
+
 /* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
    buffers in rows do, on the interpreter and on four threads. */
 static void
@@ -4001,6 +4142,57 @@ test_jit_filter_cells(void)
     gfx3d_jit_close(jit);
 }
 
+/* A texture of each level of detail rule draws as the interpreter draws it: the host's compiler samples it with a
+   call, with the triangle's own value under GFX3D_LOD_TRIANGLE_W. */
+static void
+test_jit_lod_rules(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_TRIANGLE_W; rule++) {
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch = 64 * 4;
+        st.clip_right         = 64;
+        st.clip_bottom        = 64;
+        st.perspective        = 1;
+        st.textures           = 1;
+        gfx3d_texture_reset(&st.texture[0]);
+        st.texture[0].format          = GFX3D_FMT_ARGB8888;
+        st.texture[0].log2_width      = 4;
+        st.texture[0].log2_height     = 4;
+        st.texture[0].levels          = 3;
+        st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+        st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 1024;
+        st.texture[0].level_offset[2] = COMPILED_BUFFER * 2 + 1024 + 256;
+        st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+        st.texture[0].mip_filter      = GFX3D_MIP_LINEAR;
+        st.texture[0].lod_rule        = (gfx3d_lod_rule_t) rule;
+        st.texture_function           = GFX3D_TEX_REPLACE;
+
+        v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+        v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+        v[2] = vertex(2, 44, 0.5f, 0xff802010);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+            v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+            v[k].attr.tex[0].w = 0.4f + 0.4f * (float) k;
+            v[k].lod[0]        = 0.75f;
+        }
+        CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -5994,6 +6186,8 @@ main(void)
     test_texel_order();
     test_vq_texture();
     test_filter_cells();
+    test_lod_rules();
+    test_triangle_lod();
     test_morton_buffers();
     test_memory_written();
     test_batch_other_pages();
@@ -6062,6 +6256,7 @@ main(void)
     test_jit_texel_order();
     test_jit_vq_texture();
     test_jit_filter_cells();
+    test_jit_lod_rules();
     test_blend_ops();
     test_blend_sum_once();
     test_alpha_in_depth();

@@ -611,12 +611,56 @@ gfx3d_fetch_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigne
     return tap.argb;
 }
 
+/* The weight of the second of two levels a fraction of a level apart, 0 to 255. */
+static uint32_t
+level_weight(const gfx3d_texture_t *tex, float fraction)
+{
+    uint32_t w;
+
+    if (tex->lod_rule != GFX3D_LOD_FOOTPRINT_LINEAR)
+        return (uint32_t) (fraction * 256.0f);
+    w = (uint32_t) ((exp2((double) fraction) - 1.0) * 256.0);
+    return (w > 255) ? 255 : w;
+}
+
+/* The plan of GFX3D_LOD_TRIANGLE_W at a biased level of detail. */
+static void
+triangle_w_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *plan)
+{
+    const unsigned int top  = gfx3d_last_level(tex);
+    const unsigned int last = ((tex->min_filter == GFX3D_FILTER_LINEAR) && (top >= 2)) ? (top - 2) : top;
+    unsigned int       level;
+
+    plan->filter   = (lod > 0.0f) ? tex->min_filter : tex->mag_filter;
+    plan->levels   = 1;
+    plan->fraction = 0;
+    if (!(lod > 0.0f) || (tex->mip_filter == GFX3D_MIP_NONE)) {
+        plan->level[0] = plan->level[1] = gfx3d_held_level(tex, 0);
+        return;
+    }
+    if (lod > (float) top)
+        lod = (float) top;
+    level = (unsigned int) ((tex->mip_filter == GFX3D_MIP_LINEAR) ? floorf(lod) : ceilf(lod));
+    if (level >= last)
+        level = last;
+    plan->level[0] = plan->level[1] = gfx3d_held_level(tex, level);
+    if ((tex->mip_filter == GFX3D_MIP_LINEAR) && (level < last)) {
+        plan->level[1] = gfx3d_held_level(tex, level + 1);
+        plan->levels   = 2;
+        plan->fraction = (uint32_t) ((lod - (float) level) * 16.0f) * 16;
+    }
+}
+
 void
 gfx3d_texture_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *plan)
 {
     unsigned int level;
 
-    lod            = biased_lod(tex, lod);
+    lod = biased_lod(tex, lod);
+    if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W) {
+        triangle_w_plan(tex, lod, plan);
+        return;
+    }
     plan->filter   = (lod > 0.0f) ? tex->min_filter : tex->mag_filter;
     lod            = bounded_lod(tex, lod);
     plan->levels   = 1;
@@ -631,7 +675,7 @@ gfx3d_texture_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *
         if (level < gfx3d_last_level(tex)) {
             plan->level[1] = gfx3d_held_level(tex, level + 1);
             plan->levels   = 2;
-            plan->fraction = (uint32_t) ((lod - (float) level) * 256.0f);
+            plan->fraction = level_weight(tex, lod - (float) level);
         }
     }
     if (plan->levels == 1)
