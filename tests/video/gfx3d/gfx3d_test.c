@@ -3645,6 +3645,87 @@ test_truncating_products(void)
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x404040);
 }
 
+/* The units of a combiner take products of their own, and the rest the combiner's: a modulate that truncates beside a
+   fog that rounds, as the ATI Rage Pro's. An operand quantized to its top 4 bits n, under the shifted product, weighs by
+   n + 1 16ths, none of n 0. */
+static void
+test_unit_products(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.color.rgb.a = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c = operand_of(GFX3D_SOURCE_COLOR0);
+    c.fog         = c.color;
+    c.color0      = 0x00646464;
+    in.iterated   = 0xfffefefe;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 100); /* 254 * 100 / 255 is 99.6: rounded */
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+    c.color.own_product = 1;
+    c.color.product     = GFX3D_PRODUCT_TRUNCATE;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 99);
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+    c.product         = GFX3D_PRODUCT_TRUNCATE;
+    c.fog.own_product = 1;
+    c.fog.product     = GFX3D_PRODUCT_ROUND;
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+
+    /* a stage's, and the texel stage beside it the combiner's */
+    memset(&c, 0, sizeof(c));
+    c.stage[1]               = c.stage[0];
+    c.stage[0].rgb.a         = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].rgb.c         = operand_of(GFX3D_SOURCE_COLOR0);
+    c.stage[0].own_product   = 1;
+    c.stage[0].product       = GFX3D_PRODUCT_TRUNCATE;
+    c.color0                 = 0x00646464;
+    c.color.rgb.a            = operand_of(GFX3D_SOURCE_TEXTURE);
+    c.color.rgb.c            = operand_of(GFX3D_SOURCE_ZERO);
+    c.color.rgb.c.complement = 1; /* as it is */
+    in.texel[0]              = 0x00fefefe;
+    CHECK((gfx3d_combine_pixel(&c, 1, &in) & 0xff) == 99);
+
+    /* the quantized operand: 0x7f is n 7, 0x0f n 0 */
+    memset(&c, 0, sizeof(c));
+    c.product              = GFX3D_PRODUCT_SHIFT;
+    c.color.rgb.a          = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c          = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.rgb.c.quantize = 1;
+    in.iterated            = 0xffc8c8c8; /* 200 */
+    c.color0               = 0x007f7f7f;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((16 * 8 * 200) >> 8));
+    c.color0 = 0x00ffffff;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 200);
+    c.color0 = 0x000f0f0f;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 0);
+    c.color0 = 0x00101010;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((16 * 2 * 200) >> 8));
+    c.color.rgb.c.quantize = 0;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((17 * 200) >> 8));
+
+    /* the compilers leave a combiner with either to the interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_state_t      st;
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        st.combine      = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.combiner.color.own_product = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.combiner.color.own_product    = 0;
+        st.combiner.color.rgb.c.quantize = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.combiner.color.rgb.c.quantize   = 0;
+        st.combiner.color.alpha.b.quantize = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
 /* Pixel x,y of a flat triangle drawn over rows of RGB565 red 30, green 62 and blue 0. */
 static uint32_t
 drawn_over_red_green(const gfx3d_state_t *st, int x, int y)
@@ -6263,6 +6344,7 @@ main(void)
     test_dest_key();
     test_dither_subtract();
     test_truncating_products();
+    test_unit_products();
     test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();

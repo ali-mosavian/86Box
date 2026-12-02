@@ -259,6 +259,9 @@ typedef struct gfx3d_operand_t {
     gfx3d_source_t source;
     uint8_t        alpha;
     uint8_t        complement;
+    /* the value's top 4 bits n as 16 n + 15, or -1 of n 0, which under GFX3D_PRODUCT_SHIFT weighs by n + 1 16ths, none
+       of n 0, as the ATI Rage Pro modulates by its composite texture */
+    uint8_t quantize;
 } gfx3d_operand_t;
 
 /* How a combine unit scales a value x by a factor f of 0 to 255. */
@@ -292,6 +295,8 @@ typedef struct gfx3d_unit_t {
     gfx3d_combine_t rgb;
     gfx3d_combine_t alpha;
     gfx3d_flip_t    flip;
+    int             own_product; /* scales by product in place of the combiner's */
+    gfx3d_product_t product;
 } gfx3d_unit_t;
 
 /* A key: a value matches when func(value & mask, key & mask) holds; a texture's on its texels, a combine key's on a

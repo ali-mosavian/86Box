@@ -87,13 +87,18 @@ source(gfx3d_source_t s, const values_t *v)
     }
 }
 
-/* An operand on the channel at shift, 24 for the alpha; complemented once more where complement says. */
+/* An operand on the channel at shift, 24 for the alpha; complemented once more where complement says, and quantized
+   then. */
 static int32_t
 operand(const gfx3d_operand_t *o, const values_t *v, unsigned int shift, int complement)
 {
-    const uint32_t x = channel(source(o->source, v), o->alpha ? 24 : shift);
+    uint32_t x = channel(source(o->source, v), o->alpha ? 24 : shift);
 
-    return (int32_t) (((o->complement != 0) != (complement != 0)) ? (x ^ 0xff) : x);
+    if ((o->complement != 0) != (complement != 0))
+        x ^= 0xff;
+    if (o->quantize)
+        return (x >> 4) ? (int32_t) (x | 0xf) : -1;
+    return (int32_t) x;
 }
 
 /* One channel of a combine, shift 24 for the alpha; flip complements c once more. */
@@ -111,8 +116,11 @@ combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, un
 static uint32_t
 unit(const gfx3d_unit_t *u, gfx3d_product_t product, const values_t *v, int flip)
 {
-    uint32_t out = combine(&u->alpha, product, v, 24, flip) << 24;
+    uint32_t out;
 
+    if (u->own_product)
+        product = u->product;
+    out = combine(&u->alpha, product, v, 24, flip) << 24;
     for (unsigned int shift = 0; shift < 24; shift += 8)
         out |= combine(&u->rgb, product, v, shift, flip) << shift;
     return out;
