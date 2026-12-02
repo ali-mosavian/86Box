@@ -177,6 +177,17 @@ order_of_8(void)
     return &order;
 }
 
+/* One of two codebooks of 256 blocks of 4 colours. */
+static const uint32_t *
+codebook_of(int k)
+{
+    static uint32_t blocks[2][1024];
+
+    for (uint32_t i = 0; i < 1024; i++)
+        blocks[k][i] = (i * 0x01040b13u) ^ (k ? 0x7f3a0055u : 0);
+    return blocks[k];
+}
+
 /* Stage 1 on a texture of its own, after stage 0's. */
 static void
 second_texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsigned int levels)
@@ -1739,6 +1750,17 @@ main(int argc, char **argv)
         check(gpu, "rows before an order", &st, NULL, 1);
         st.texture[0].order = order_of_8();
         check_on_device(gpu, "texel order", &st, NULL, 1);
+
+        /* indices of 2 x 2 texels by a codebook, and by another */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_VQ8, 4, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_REPLACE;
+        for (int k = 0; k < 2; k++) {
+            st.texture[0].codebook    = codebook_of(k);
+            st.texture[0].codebook_id = (uint64_t) k + 1;
+            check_on_device(gpu, k ? "another codebook" : "codebook", &st, NULL, 1);
+        }
 
         reset_memory();
         target(&st, format);

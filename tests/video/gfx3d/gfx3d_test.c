@@ -1364,6 +1364,73 @@ test_texel_order(void)
     }
 }
 
+static uint32_t vq_blocks[256][4];
+
+static void
+vq_blocks_init(void)
+{
+    for (uint32_t b = 0; b < 256; b++)
+        for (uint32_t k = 0; k < 4; k++)
+            vq_blocks[b][k] = (0x40000000u + (k << 28)) | (b << 16) | (k << 8) | (b ^ 0x55);
+}
+
+/* Texels of VQ8 levels of 8 by 8 texels and of 1 by 1, with the index of each 2 by 2 in rows, or where an order puts
+   it; a level spans the indices it has, and the key compares the texel's colour. */
+static void
+test_vq_texture(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    texel_orders_init();
+    vq_blocks_init();
+    for (int ordered = 0; ordered < 2; ordered++)
+        for (uint32_t pitch = 0; pitch < 2; pitch++) {
+            const uint32_t step  = pitch ? 8 : 4; /* bytes between rows of indices */
+            int            wrong = 0;
+
+            memset(vram, 0, sizeof(vram));
+            small_texture(&tex, 64);
+            tex.format         = GFX3D_FMT_VQ8;
+            tex.log2_width     = 3;
+            tex.log2_height    = 3;
+            tex.level_pitch[0] = pitch ? 16 : 0;
+            tex.codebook       = vq_blocks[0];
+            tex.order          = ordered ? (texel_orders + 1) : NULL; /* the order of 4 by 4 blocks */
+            for (uint32_t v = 0; v < 4; v++)
+                for (uint32_t u = 0; u < 4; u++)
+                    vram[64 + (ordered ? (order_u[1][u] ^ order_v[1][v]) : (v * step + u))] = (uint8_t) (u + 16 * v + 3);
+            for (uint32_t v = 0; v < 8; v++)
+                for (uint32_t u = 0; u < 8; u++)
+                    wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL)
+                        != vq_blocks[(u >> 1) + 16 * (v >> 1) + 3][(v & 1) * 2 + (u & 1)];
+            CHECK(!wrong);
+            gfx3d_level_bytes(&tex, 0, &begin, &end);
+            CHECK((end - begin) == ((ordered || !pitch) ? 16 : (3 * 8 + 4)));
+        }
+
+    /* a keyed texel reads as 0 */
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = vq_blocks[3][0];
+    tex.key[0].mask = 0xffffffff;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == vq_blocks[3][1]);
+
+    /* one texel, and no codebook */
+    small_texture(&tex, 64);
+    tex.format      = GFX3D_FMT_VQ8;
+    tex.log2_width  = 0;
+    tex.log2_height = 0;
+    tex.codebook    = vq_blocks[0];
+    vram[64]        = 9;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == vq_blocks[9][0]);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((end - begin) == 1);
+    tex.codebook = NULL;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0);
+}
+
 /* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
    buffers in rows do, on the interpreter and on four threads. */
 static void
@@ -3776,6 +3843,47 @@ test_jit_texel_order(void)
     gfx3d_jit_close(jit);
 }
 
+/* A VQ8 texture draws as the interpreter draws it: the host's compiler samples it with a call. */
+static void
+test_jit_vq_texture(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    vq_blocks_init();
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_VQ8;
+    st.texture[0].log2_width      = 4;
+    st.texture[0].log2_height     = 4;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].codebook        = vq_blocks[0];
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -5093,9 +5201,15 @@ test_texcache_finds_and_orders(void)
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
     CHECK((cache.oldest == &entries[2]) && (entries[2].older == NULL));
 
-    /* the same texels in another order are another texture */
+    /* the same texels in another order are another texture, and so are the same indices by another codebook */
     small_texture(&tex, 64);
     tex.order = texel_orders;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+    small_texture(&tex, 64);
+    tex.format = GFX3D_FMT_VQ8;
+    gfx3d_texcache_add(&cache, &entries[1], &mem, &tex);
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == &entries[1]);
+    tex.codebook_id = 1;
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
 }
 
@@ -5761,6 +5875,7 @@ main(void)
     test_morton_index();
     test_morton_texture();
     test_texel_order();
+    test_vq_texture();
     test_morton_buffers();
     test_memory_written();
     test_batch_other_pages();
@@ -5827,6 +5942,7 @@ main(void)
     test_jit_truncating_products();
     test_jit_wrap_mirror_complement();
     test_jit_texel_order();
+    test_jit_vq_texture();
     test_blend_ops();
     test_blend_sum_once();
     test_alpha_in_depth();

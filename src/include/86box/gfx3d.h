@@ -65,7 +65,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_ARGB2101010,
     /* intensity of 16 bits: as ARGB8888 its top 8 bits on red, green and blue, alpha FFh, packed as Y8's in its top
        byte and again below; its top 10 bits on each channel in a blit at GFX3D_BLIT_RGB10 */
-    GFX3D_FMT_Y16
+    GFX3D_FMT_Y16,
+    /* a texture's: a byte for each 2 x 2 texels, the number of one of the codebook's blocks of 4; a level's bytes lie in
+       rows of half its pitch of texels, or in its order of them, never in tiles */
+    GFX3D_FMT_VQ8
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -586,6 +589,11 @@ typedef struct gfx3d_texture_t {
     unsigned int         log2_tile_width;
     unsigned int         log2_tile_height;
     const uint32_t      *palette;                       /* 256 ARGB8888 entries for CI4 and CI8 */
+    /* VQ8's 256 blocks of 4 ARGB8888 texels, upper left, upper right, lower left, lower right; codebook_id names
+       what they hold: another id is another codebook, and the blocks stay as they are while drawing is pending that
+       names one. NULL: every texel is 0. */
+    const uint32_t *codebook;
+    uint64_t        codebook_id;
     /* a CI8 texel's palette index: index_base | ((byte >> index_shift) & index_mask) */
     uint8_t            index_shift;
     uint8_t            index_mask;

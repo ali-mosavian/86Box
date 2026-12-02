@@ -67,11 +67,18 @@ wrap_coord(int c, unsigned int size, gfx3d_wrap_t mode)
     }
 }
 
+/* The place of a level's texel (u, v) in its order. */
+static uint32_t
+ordered_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
+{
+    return tex->order[level].u[u] ^ tex->order[level].v[v];
+}
+
 static uint32_t
 texel_index(const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
     if (tex->order)
-        return tex->order[level].u[u] ^ tex->order[level].v[v];
+        return ordered_index(tex, level, u, v);
     if (gfx3d_layout_morton(tex->layout))
         return gfx3d_morton_index(tex->layout, (uint32_t) u, (uint32_t) v, gfx3d_level_log2(tex->log2_width, level),
                                   gfx3d_level_log2(tex->log2_height, level));
@@ -169,6 +176,26 @@ block_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int 
     return (a << 24) | rgb;
 }
 
+/* Indices a row of a VQ8 level's 2x2 texels takes. */
+static uint32_t
+vq_row(const gfx3d_texture_t *tex, unsigned int level)
+{
+    return (gfx3d_level_pitch(tex, level) + 1) >> 1;
+}
+
+/* Texel (u, v) of a VQ8 level, the one its block of the codebook has for it, as ARGB8888. */
+static uint32_t
+vq_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
+{
+    uint32_t index;
+
+    if (!tex->codebook)
+        return 0;
+    index = tex->order ? ordered_index(tex, level, u >> 1, v >> 1) : ((uint32_t) (v >> 1) * vq_row(tex, level) + (uint32_t) (u >> 1));
+    index = gfx3d_read_mem(mem, tex->level_offset[level] + index, 1);
+    return tex->codebook[index * 4 + (uint32_t) (v & 1) * 2 + (uint32_t) (u & 1)];
+}
+
 /* Raw texel in the texture's own format, or a compressed one's ARGB8888; coordinates already wrapped. */
 static uint32_t
 fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
@@ -179,6 +206,8 @@ fetch_raw(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int le
 
     if (gfx3d_block_bytes(tex->format))
         return block_texel(mem, tex, level, u, v);
+    if (tex->format == GFX3D_FMT_VQ8)
+        return vq_texel(mem, tex, level, u, v);
 
     if ((tex->format == GFX3D_FMT_CI4) && gfx3d_level_tiled(tex, level)) {
         const gfx3d_buffer_t b = tiled_level(tex, level, ci4_row_bytes(tex, level));
@@ -241,6 +270,13 @@ gfx3d_level_bytes(const gfx3d_texture_t *tex, unsigned int level, uint64_t *begi
     uint64_t       last;
 
     *begin = tex->level_offset[level];
+    if (tex->format == GFX3D_FMT_VQ8) {
+        const uint64_t cols = (w + 1) >> 1;
+        const uint64_t rows = (h + 1) >> 1;
+
+        *end = *begin + (tex->order ? (cols * rows) : ((rows - 1) * vq_row(tex, level) + cols));
+        return;
+    }
     if (gfx3d_block_bytes(tex->format)) { /* whole rows of whole blocks */
         *end = *begin + ((h + 3) >> 2) * ((pitch + 3) >> 2) * gfx3d_block_bytes(tex->format);
         return;
