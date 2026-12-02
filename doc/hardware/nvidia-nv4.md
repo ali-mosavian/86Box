@@ -176,6 +176,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 
 ## Model choices
 
+- A machine reset (PCIRST#, which XP's and Win98's Restart assert through
+  the chipset) returns every register to its power-on value
+  (`nv_device_reset`, all NV boards): PMC, PFIFO, PGRAPH, PCRTC, PRAMDAC,
+  the extended CRTC registers and PCI configuration. Before, a warm restart
+  after installing an NVIDIA driver over XP's in-box one kept the driver's
+  extended CRTC and PRAMDAC state: XP's VGA boot logo showed as a 1280×480
+  frame in two grey levels, and the new driver did not start.
 - CR19, CR25 and CR2D extend the start address, offset and timings
   (`crtc_timing_extensions`), as on NV3. With PCRTC `CONFIG` set
   (`START_ADDRESS_NON_VGA`), scanout starts at PCRTC `START` and the VGA

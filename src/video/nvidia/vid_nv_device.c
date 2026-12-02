@@ -473,35 +473,11 @@ nv_device_option(const device_t *info, const char *name, int otherwise)
     return otherwise;
 }
 
-void *
-nv_device_init(const device_t *info, const nv_chip_t *chip)
+/* The registers' power-on values that are not 0, as PCIRST# leaves them. */
+static void
+nv_device_power_on(nv_t *d)
 {
-    nv_t *d = calloc(1, sizeof(*d));
-    if (!d)
-        return NULL;
-    d->chip = chip;
-    if (!nv_pfb_init(d)) {
-        free(d);
-        return NULL;
-    }
-    d->channel_mask = chip->fifo_channels - 1;
-    nv_mmio_init(d);
-    if (chip->engines->init)
-        chip->engines->init(d);
-    if (chip->fifo_dma_ctl_valid)
-        d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
-    if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
-                 MEM_MAPPING_EXTERNAL) < 0) {
-        nv_pfb_close(d);
-        free(d);
-        return NULL;
-    }
-
-    // NV4_TRACE, or the RIVA 128's old name for it.
-    const char *trace = getenv("NV4_TRACE") ? getenv("NV4_TRACE") : getenv("NV3_TRACE");
-    d->trace_errors = trace != NULL;
-    d->trace = trace && strcmp(trace, "errors");
-    d->trace_bus = getenv("BOX_VIDEO_TRACE") != NULL;
+    const nv_chip_t *chip = d->chip;
     d->ptimer_tsc = tsc;
     d->ptimer_div = chip->ptimer_divider;
     d->ptimer_mul = chip->ptimer_multiplier;
@@ -511,6 +487,8 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->fb_config[0] = chip->pfb_config_reset;
     for (unsigned i = 0; i < 4; i++)
         d->pll[i] = chip->pll_reset[i];
+    if (chip->fifo_dma_ctl_valid)
+        d->fifo.dma_ctl = NV4_PFIFO_DMA_CTL_VALID;
     d->pci[0x00] = chip->pci_vendor & 0xff;
     d->pci[0x01] = chip->pci_vendor >> 8;
     d->pci[0x02] = chip->pci_device & 0xff;
@@ -527,6 +505,36 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->pci[0x3e] = chip->pci_min_grant;
     d->pci[0x3f] = chip->pci_max_latency;
     nv_pci_capabilities(d);
+}
+
+void *
+nv_device_init(const device_t *info, const nv_chip_t *chip)
+{
+    nv_t *d = calloc(1, sizeof(*d));
+    if (!d)
+        return NULL;
+    d->chip = chip;
+    if (!nv_pfb_init(d)) {
+        free(d);
+        return NULL;
+    }
+    d->channel_mask = chip->fifo_channels - 1;
+    nv_mmio_init(d);
+    if (chip->engines->init)
+        chip->engines->init(d);
+    if (rom_init(&d->rom, chip->rom, 0xc0000, chip->rom_size, chip->rom_size - 1, 0,
+                 MEM_MAPPING_EXTERNAL) < 0) {
+        nv_pfb_close(d);
+        free(d);
+        return NULL;
+    }
+
+    // NV4_TRACE, or the RIVA 128's old name for it.
+    const char *trace = getenv("NV4_TRACE") ? getenv("NV4_TRACE") : getenv("NV3_TRACE");
+    d->trace_errors = trace != NULL;
+    d->trace = trace && strcmp(trace, "errors");
+    d->trace_bus = getenv("BOX_VIDEO_TRACE") != NULL;
+    nv_device_power_on(d);
 
     if (chip->ddc) {
         d->ddc_gpio = i2c_gpio_init("ddc_nv4");
@@ -603,6 +611,53 @@ nv_device_dump_vram(nv_t *d)
     nv_gfx3d_finish(d);
     fwrite(d->svga.vram, 1, (size_t) d->svga.vram_mask + 1, file);
     fclose(file);
+}
+
+/* PCIRST#, which a warm restart asserts through the chipset: every register returns to its power-on value, as
+   nv_device_init leaves it; memory, the mappings' handlers and the renderer stay. */
+void
+nv_device_reset(void *priv)
+{
+    nv_t *d = priv;
+    const nv_engines_t *engines = d->chip->engines;
+    nv_pgraph_settle(d);
+    nv_gfx3d_flush(d);
+    nv_gfx3d_finish(d);
+    timer_disable(&d->fifo.dma_timer);
+    timer_disable(&d->ptimer_event);
+    timer_disable(&d->graph_event);
+    pci_clear_irq(d->slot, PCI_INTA, &d->irq);
+
+    memset(d->pci, 0, sizeof(d->pci));
+    memset(d->bar, 0, sizeof(d->bar));
+    d->rma_address = d->rma_data = 0;
+    memset(d->pbus_post, 0, sizeof(d->pbus_post));
+    d->pbus_intr = d->pbus_intr_enable = d->pmc_soft_intr = 0;
+    d->crtc_unlocked = 0;
+    d->ar13 = 0;
+    d->pramdac_video_intr = d->pramdac_video_intr_enable = 0;
+    memset(d->nv3.prm, 0, sizeof(d->nv3.prm));
+    memset(d->nv3.pme, 0, sizeof(d->nv3.pme));
+    d->ramdac_general = d->fp_tg_control = d->fp_debug_0 = 0;
+    d->pmc_intr_enable = d->ptimer_alarm = d->ptimer_intr = d->ptimer_intr_enable = 0;
+    d->ptimer_ticks = 0;
+    d->ptimer_fraction = 0.0;
+    d->pcrtc_intr = d->pcrtc_intr_enable = d->pcrtc_start = d->pcrtc_config = 0;
+    d->cursor_offset = d->cursor_config = d->cursor_position = 0;
+    if (engines->fifo_reset)
+        engines->fifo_reset(d);
+    if (engines->graph_reset)
+        engines->graph_reset(d);
+    nv_device_power_on(d);
+    nv_pfb_reset(d);
+    if (d->chip->pvideo)
+        nv10_pvideo_reset(d);
+    if (d->chip->cursor || d->chip->cursor_ramin)
+        nv10_cursor_update(d);
+    // The extended CRTC registers; the BIOS sets the VGA ones as it starts.
+    memset(&d->svga.crtc[0x19], 0, sizeof(d->svga.crtc) - 0x19);
+    nv_device_update_mappings(d);
+    svga_recalctimings(&d->svga);
 }
 
 void

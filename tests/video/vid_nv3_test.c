@@ -198,6 +198,22 @@ test_card_pmc_resets_pfifo(void)
     nv3_rig_destroy(r);
 }
 
+/* A warm restart from Win98 with NVIDIA's 3.37 resets the chipset, which asserts PCIRST#. Without a board reset,
+   PRAMDAC_GENERAL_CONTROL kept the driver's 00100100h and the boot logo came up garbled. */
+static void
+test_card_reset(void)
+{
+    nv3_rig_t *r = nv3_rig_create(0, MB4, 0);
+
+    wr(r, 0x680600, 0x00100100);
+    wr(r, PFIFO_RAMFC, 0x2200);
+    crtc_write(r, 0x28, 0x02);
+    nv3_rig_reset(r);
+    CHECK(rd(r, 0x680600) == 0 && rd(r, PFIFO_RAMFC) == 0x1c00 && crtc_read(r, 0x28) == 0,
+          "GENERAL_CONTROL %08x, RAMFC %08x, CR28 %02x", rd(r, 0x680600), rd(r, PFIFO_RAMFC), crtc_read(r, 0x28));
+    nv3_rig_destroy(r);
+}
+
 static void
 rma_put(nv3_rig_t *r, uint8_t cr38, uint32_t value)
 {
@@ -1778,6 +1794,7 @@ static const test_t card_tests[] = {
     { "timer alarm",                  test_card_timer_alarm                       },
     { "vblank and soft interrupts",   test_card_vblank_and_soft_interrupts        },
     { "PMC resets PFIFO",             test_card_pmc_resets_pfifo                  },
+    { "reset",                        test_card_reset                             },
     { "real mode access",             test_card_real_mode_access                  },
     { "real mode access high half",   test_card_real_mode_access_high_half_first  },
     { "instance memory",             test_card_instance_memory                   },

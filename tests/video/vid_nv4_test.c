@@ -106,6 +106,33 @@ test_card_software_interrupt(void)
     nv3_rig_destroy(r);
 }
 
+/* A warm restart (XP's Start > Restart) resets the chipset, which asserts PCIRST#: the board starts from its power-on
+   state. Without a reset, the extended CRTC and PRAMDAC kept the NVIDIA driver's mode, and XP's VGA boot logo showed
+   as a 1280x480 frame in two grey levels. */
+static void
+test_card_reset(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    wr(r, PMC_ENABLE, 0xffffffff);
+    wr(r, 0x680600, 0x00101100);  /* PRAMDAC_GENERAL_CONTROL: 8-bit DAC, RGB565 */
+    wr(r, 0x600804, 2);           /* PCRTC_CONFIG */
+    wr(r, 0x400720, 0);           /* PGRAPH_FIFO: method access off */
+    wr(r, 0x002500, 1);           /* PFIFO_CACHES */
+    crtc_write(r, 0x28, 0x03);    /* 32 bpp extended scanout */
+    crtc_write(r, 0x1a, 0xc4);    /* syncs off */
+    nv3_rig_reset(r);
+    CHECK(rd(r, PMC_ENABLE) == 0 && rd(r, 0x680600) == 0 && rd(r, 0x600804) == 0,
+          "PMC_ENABLE %08x, GENERAL_CONTROL %08x, PCRTC_CONFIG %08x", rd(r, PMC_ENABLE), rd(r, 0x680600),
+          rd(r, 0x600804));
+    wr(r, PMC_ENABLE, 0xffffffff);
+    CHECK(rd(r, 0x400720) == 1 && rd(r, 0x002500) == 0, "PGRAPH_FIFO %08x, PFIFO_CACHES %08x", rd(r, 0x400720),
+          rd(r, 0x002500));
+    CHECK(crtc_read(r, 0x28) == 0 && crtc_read(r, 0x1a) == 0, "CR28 %02x, CR1A %02x", crtc_read(r, 0x28),
+          crtc_read(r, 0x1a));
+    nv3_rig_destroy(r);
+}
+
 /* PFIFO */
 
 #define NV4_PFIFO_CACHES        0x002500u
@@ -1274,6 +1301,7 @@ static const test_t card_tests[] = {
     { "BIOS memory config", test_card_bios_memory_config },
     { "PMC_BOOT_0",         test_card_boot_0             },
     { "software interrupt", test_card_software_interrupt },
+    { "reset",              test_card_reset              },
     { "PBUS AGP mirror",    test_card_pbus_agp_mirror    },
     { "AGP",                test_card_agp                },
     { NULL,                 NULL                         }

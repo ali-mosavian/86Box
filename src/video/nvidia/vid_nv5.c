@@ -141,6 +141,7 @@ const device_t nv5_asus_v3800_ultra_device = {
     .flags         = DEVICE_AGP,
     .init          = nv5_init,
     .close         = nv_device_close,
+    .reset         = nv_device_reset,
     .available     = nv5_available,
     .speed_changed = nv_device_speed_changed,
     .force_redraw  = nv_device_force_redraw

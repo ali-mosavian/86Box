@@ -227,6 +227,7 @@ const device_t nv4_creative_tnt_device = {
     .flags         = DEVICE_AGP,
     .init          = nv4_init,
     .close         = nv_device_close,
+    .reset         = nv_device_reset,
     .available     = nv4_available,
     .speed_changed = nv_device_speed_changed,
     .force_redraw  = nv_device_force_redraw

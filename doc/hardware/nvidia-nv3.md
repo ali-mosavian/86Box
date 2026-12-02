@@ -171,6 +171,10 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
 
 ## Model choices
 
+- A machine reset returns every register to its power-on value, as on the
+  other NV boards ([NV4 reference](nvidia-nv4.md)). Before, a warm restart
+  from Win98 with 3.37 kept `PRAMDAC_GENERAL_CONTROL` at `00100100h`, and
+  the boot logo came up garbled.
 - A DATA read reaches the address at each byte, for both orders the BIOS
   reads in. A latch filled at `3D0h` gave the high half the previous
   address's (`PMC_BOOT_0`'s): `PhysBasePtr` read `30000h` on both boards,

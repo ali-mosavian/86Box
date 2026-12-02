@@ -198,6 +198,7 @@ const device_t nv10_asus_v6600_device = {
     .flags         = DEVICE_AGP,
     .init          = nv10_init,
     .close         = nv_device_close,
+    .reset         = nv_device_reset,
     .available     = nv10_available,
     .speed_changed = nv_device_speed_changed,
     .force_redraw  = nv_device_force_redraw

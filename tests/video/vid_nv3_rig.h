@@ -34,6 +34,7 @@ typedef enum {
    hardware; without, its work is done at once. */
 nv3_rig_t *nv3_rig_create(nv3_rig_board_t board, uint32_t vram_size, int timed);
 void       nv3_rig_destroy(nv3_rig_t *rig);
+void       nv3_rig_reset(nv3_rig_t *rig); /* PCIRST#, as a warm restart asserts it through the chipset */
 
 /* Accesses of size 1, 2 or 4 bytes, aligned to their size. */
 uint32_t nv3_rig_read(nv3_rig_t *rig, uint32_t offset, unsigned size); /* BAR0 */

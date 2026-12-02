@@ -157,6 +157,17 @@ nv10_update_fb_map(nv_t *d)
         d->svga.fullchange = d->svga.monitor->mon_changeframecount;
 }
 
+/* PCIRST#: no tile region, the refresh control at 0. */
+void
+nv_pfb_reset(nv_t *d)
+{
+    memset(d->fb_tile, 0, sizeof(d->fb_tile));
+    d->fb_config[1] = 0;
+    d->fb_refctrl = 0;
+    if (d->fb_map.blocks)
+        nv10_update_fb_map(d);
+}
+
 static void
 nv10_pfb_update_graph_map(nv_t *d)
 {

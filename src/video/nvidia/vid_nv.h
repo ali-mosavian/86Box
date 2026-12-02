@@ -755,6 +755,7 @@ extern const nv_register_block_t *const nv10_bar0[];
 /* vid_nv_device.c */
 void *nv_device_init(const device_t *info, const nv_chip_t *chip);
 void  nv_device_close(void *priv);
+void  nv_device_reset(void *priv);
 void  nv_device_speed_changed(void *priv);
 void  nv_device_force_redraw(void *priv);
 void  nv_device_update_mappings(nv_t *d);
@@ -802,6 +803,7 @@ extern const nv_register_block_t nv_ptimer_registers;
 /* vid_nv_pfb.c */
 int                              nv_pfb_init(nv_t *d);
 void                             nv_pfb_close(nv_t *d);
+void                             nv_pfb_reset(nv_t *d);
 void                             nv_pfb_vram_writel(nv_t *d, uint32_t addr, uint32_t value);
 unsigned                         nv_pfb_graph_span(const nv_t *d, uint32_t *address, unsigned length);
 uint32_t                         nv10_pfb_graph_tile_read(nv_t *d, uint32_t addr, int completes);

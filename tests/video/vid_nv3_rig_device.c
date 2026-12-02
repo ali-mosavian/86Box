@@ -38,6 +38,7 @@ nv3_rig_create(nv3_rig_board_t board, uint32_t vram_size, int timed)
     nv_test_reset();
     rig->info.name  = "RIVA 128";
     rig->info.flags = DEVICE_PCI;
+    rig->info.reset = nv_device_reset;
     rig->d          = nv_device_init(&rig->info, chip);
     if (!rig->d) {
         free(rig);
@@ -52,6 +53,12 @@ nv3_rig_destroy(nv3_rig_t *rig)
 {
     nv_device_close(rig->d);
     free(rig);
+}
+
+void
+nv3_rig_reset(nv3_rig_t *rig)
+{
+    rig->info.reset(rig->d);
 }
 
 uint32_t
