@@ -2119,8 +2119,8 @@ rage128_pm4_busy(rage128_t *dev)
    in the other cases they read idle. The test is a snapshot, not a
    lock: a wake already set can bring the CCE thread into a pass right
    after it reads 0, so the callers that then flush rely on
-   raster_flush_mtx, and on the backend's flush mutex, to keep two
-   flushes apart. */
+   raster_flush_mtx, and on the lane's guard, which takes every thread
+   through the renderer one at a time, to keep two flushes apart. */
 static inline int
 rage128_pm4_active(rage128_t *dev)
 {
