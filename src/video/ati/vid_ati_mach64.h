@@ -817,6 +817,8 @@ void     mach64_sync_ap_loc(mach64_t *mach64);
 
 /* VGA (vid_ati_mach64_vga.c). */
 int      mach64_vga_enabled(const mach64_t *mach64);
+int      mach64_vga_awake(const mach64_t *mach64);
+void     mach64_vga_decode_changed(mach64_t *mach64);
 void     mach64_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t  mach64_in(uint16_t addr, void *priv);
 void     mach64_vga_write(uint32_t addr, uint8_t val, void *priv);
