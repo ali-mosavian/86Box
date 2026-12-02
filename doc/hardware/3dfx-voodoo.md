@@ -39,6 +39,13 @@ established.
 - Chroma key and alpha mask. The chroma key compares the colour path's
   other input (rgb_sel). The alpha mask tests bit 0 of the alpha path's
   other input (a_sel). Either drops the pixel's colour and depth.
+- Alpha planes (`FBZ_ALPHA_ENABLE`). The aux buffer holds the
+  destination alpha in its words' low byte, and a blend reads it there.
+  With `FBZ_DEPTH_WMASK` the pixel's alpha is written to the aux buffer in
+  place of its depth, with or without `FBZ_DEPTH_ENABLE`. The alpha blend
+  only weighs by 0 or 1 (`AFUNC_AONE`), so the alpha written is 0, the
+  source's, the destination's, or their sum. A depth test still reads
+  the aux words as depths.
 - TMUs. TMU0 alone, or TMU1 behind a pass-through TMU0, gives its texel
   uncombined. Only the two-TMU path runs each TMU's combine.
 
@@ -48,8 +55,14 @@ established.
   8 bits before comparing it with max, so it wraps past 255.
 - On gfx3d a TMU's levels start at whole map lod_min, and tLOD's lod_min
   and lod_max are kept to whole maps. Glide never sets fractional ones.
+- The alpha planes' sum of source and destination alpha saturates at
+  255, as MAME does. The renderer and both recompilers store the 9-bit
+  sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
+- The GPU draws the alpha planes only when nothing reads the
+  destination alpha and no depth test reads the aux words, writing the
+  alpha as the depth. Other alpha-plane draws go to software.
 
 ## Recompilers
 
