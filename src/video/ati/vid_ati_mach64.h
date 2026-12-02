@@ -172,6 +172,18 @@ enum {
 #define RAGELT_SUSPEND_NOW           (1u << 28)
 #define RAGELT_PWR_MGT_STATUS        (3u << 29)
 
+/* The Rage XL's DDC is on MONID1/MONID2, GPIO_15 and GPIO_16 of
+   LT_GIO (LCD index 7, XL/XC RRG 8-13; MONID(3:0) are GPIO(17:14), Controller
+   Specifications table 3-11): data bits 13/14, directions 29/30. MONID1 is
+   the data, MONID2 the clock. GP_IO's pins carry no DDC there. The Rage LT
+   Pro card has them the other way round: its BIOS's VBE 4F15h starts with
+   GPIO_16 falling while GPIO_15 is high, and clocks GPIO_15. */
+#define RAGEXL_LCD_LT_GIO      7
+#define RAGEXL_LT_GIO_15       (1u << 13)
+#define RAGEXL_LT_GIO_16       (1u << 14)
+#define RAGEXL_LT_GIO_SDA(m)   ((m)->ragelt ? RAGEXL_LT_GIO_16 : RAGEXL_LT_GIO_15)
+#define RAGEXL_LT_GIO_SCL(m)   ((m)->ragelt ? RAGEXL_LT_GIO_15 : RAGEXL_LT_GIO_16)
+
 /* The chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
 
@@ -663,6 +675,11 @@ void     mach64gx_vblank_start(svga_t *svga);
 void     mach64_vblank_start(svga_t *svga);
 void     mach64_update_dpms(mach64_t *mach64);
 uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
+
+/* General purpose I/O and DDC (vid_ati_mach64_gpio.c). */
+void     mach64_ragexl_lt_gio_drive(mach64_t *mach64);
+void     mach64_gtb_gp_io_drive(mach64_t *mach64);
+uint8_t  mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr);
 
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
