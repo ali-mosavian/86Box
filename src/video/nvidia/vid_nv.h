@@ -54,7 +54,8 @@ enum {
 #define NV_CLASS_IFC_XRGB       (1u << 9)  /* X8R8G8B8 into 32-bit and Y32 surfaces (NV10 class 61h) */
 #define NV_CLASS_SWIZZLED       (1u << 10) /* its 2D surface method also binds a swizzled surface */
 #define NV_CLASS_PAIRED         (1u << 11) /* image data arrives 64 bits at a time, in pairs of methods */
-#define NV_CLASS_FORMATS_IFC    (1u << 12) /* NV10 image formats and operations on a chip with graph_2d_formats */
+#define NV_CLASS_FORMATS_2D     (1u << 12) /* on a chip with graph_2d_formats: NV10's image formats and operations,
+                                              and solid fills into Y8, Y16, Y32 and from X8R8G8B8 into R5G6B5 */
 
 /* What the solid fills of a class draw into, besides R5G6B5 from R5G6B5. */
 #define NV_SOLID_Y8         (1u << 0) /* Y8 surfaces, from X8R8G8B8 */

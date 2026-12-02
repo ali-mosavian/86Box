@@ -164,7 +164,7 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     const int legacy = legacy_format &&
                        !(context_a & 0x1000) && (operation == 0 || operation == 1 || operation == 3);
     const int native = (cls->rules & NV_CLASS_NATIVE_IFC) ||
-                       ((cls->rules & NV_CLASS_FORMATS_IFC) && d->chip->graph_2d_formats);
+                       ((cls->rules & NV_CLASS_FORMATS_2D) && d->chip->graph_2d_formats);
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;
     const int native_format = raw_y32 || ((format == 0xa || format == 0xd || format == 0xe) &&
                               (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
@@ -272,7 +272,7 @@ const nv_class_t nv_iifc_class = {
 const nv_class_t nv4_iifc_class = {
     .id       = 0x60,
     .format   = NV_FORMAT_INDEXED,
-    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_IFC,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_INDEXED | NV_CLASS_FORMATS_2D,
     .software = { { 0x188, 0x1a0 }, { 0x3e0, 0x3e4 } },
     .method   = nv_image_method
 };
@@ -302,7 +302,7 @@ const nv_class_t nv10_iifc64_class = {
 const nv_class_t nv4_ifc_class = {
     .id       = 0x61,
     .format   = NV_FORMAT_UPLOAD,
-    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_IFC,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .software = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
     .method   = nv_image_method
 };

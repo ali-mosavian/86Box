@@ -19,14 +19,13 @@ nv_shape_fill(nv_t *d, const nv_class_t *cls, unsigned subchannel, nv_2d_fill_t 
     const unsigned source_format = (nv_pgraph_object(d, subchannel)[1] >> 8) & 0x3f;
     const unsigned destination_format = nv_surface_formats(d) & 0xf;
     const int formats = d->chip->graph_2d_formats;
-    // GDI fills Y8, Y16 and Y32 surfaces on a chip whose 2D takes NV10's formats.
-    const unsigned solid = cls->solid |
-        (cls->format == NV_FORMAT_GDI && formats ? NV_SOLID_Y8 | NV_SOLID_Y16 | NV_SOLID_Y32 : 0);
+    const unsigned solid = cls->solid | ((cls->rules & NV_CLASS_FORMATS_2D) && formats ?
+                                         NV_SOLID_Y8 | NV_SOLID_Y16 | NV_SOLID_Y32 | NV_SOLID_RGB565 : 0);
     const int raw_y8 = destination_format == 1 && source_format == 0xe && (solid & NV_SOLID_Y8);
     const int raw_y16 = destination_format == 6 && (solid & NV_SOLID_Y16);
     const int raw_y32 = destination_format == 0xd && (solid & NV_SOLID_Y32);
     const int xrgb_fill = (destination_format == 7 || (destination_format == 0xc && formats)) && source_format == 0xe;
-    const int xrgb_to_565 = destination_format == 5 && source_format == 0xe && (cls->solid & NV_SOLID_RGB565);
+    const int xrgb_to_565 = destination_format == 5 && source_format == 0xe && (solid & NV_SOLID_RGB565);
     nv_2d_combine_t combine;
     nv_ctx_combine(d, context_a, &combine);
     nv_surface_linear(d, 0, raw_y8 ? 1 : raw_y32 || xrgb_fill ? 4 : 2, &fill->surface);
@@ -184,7 +183,7 @@ nv_shape_rectangle_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsi
 const nv_class_t nv4_line_class = {
     .id       = 0x5c,
     .format   = NV_FORMAT_SOLID,
-    .rules    = NV_CLASS_NOTIFY_DMA,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
     .method   = nv_shape_line_method
 };
@@ -205,7 +204,7 @@ const nv_class_t nv10_line_class = {
 const nv_class_t nv4_triangle_class = {
     .id       = 0x5d,
     .format   = NV_FORMAT_SOLID,
-    .rules    = NV_CLASS_NOTIFY_DMA,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },
     .method   = nv_shape_triangle_method
 };
@@ -225,7 +224,7 @@ const nv_class_t nv10_triangle_class = {
 const nv_class_t nv4_rect_class = {
     .id       = 0x5e,
     .format   = NV_FORMAT_SOLID,
-    .rules    = NV_CLASS_NOTIFY_DMA,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_2D,
     .solid    = NV_SOLID_Y16 | NV_SOLID_Y32 | NV_SOLID_Y32_PITCH,
     .gpu_safe = { 0, 0x1ffc },
     .software = { { 0x184, 0x198 }, { 0x2fc, 0x2fc } },

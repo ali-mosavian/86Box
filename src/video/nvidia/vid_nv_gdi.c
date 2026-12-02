@@ -236,7 +236,7 @@ nv_gdi_register_write(nv_t *d, uint32_t addr, uint32_t value)
 const nv_class_t nv4_gdi_class = {
     .id       = 0x4a,
     .format   = NV_FORMAT_GDI,
-    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_DMA_A | NV_CLASS_FORMATS_2D,
     .solid    = NV_SOLID_RGB565,
     .gpu_safe = { 0, 0x7e8 },
     .software = { { 0x188, 0x198 }, { 0x2fc, 0x2fc } },

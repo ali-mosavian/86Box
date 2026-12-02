@@ -401,6 +401,23 @@ test_2d_nv1_pattern(void)
     nv3_rig_destroy(r);
 }
 
+/* Detonator 3.68's 8-bit desktop draws lines (class 5C, colour format word 0E00h, X8R8G8B8) into a Y8 surface pair
+   (class 42 format 1): the colour's low byte. */
+static void
+test_2d_line_y8(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(1, 0x0101805c, 0x0e00);
+
+    nv4_method(r, 1, 0x304, 0x000000ab);
+    nv4_method(r, 1, 0x400, 0x00010000);
+    nv4_method(r, 1, 0x404, 0x00010004);
+    const uint8_t *vram = nv3_rig_vram(r);
+    CHECK(vram[SURFACE_PITCH] == 0xab && vram[SURFACE_PITCH + 3] == 0xab, "line %02x .. %02x", vram[SURFACE_PITCH],
+          vram[SURFACE_PITCH + 3]);
+    CHECK(vram[SURFACE_PITCH + 5] == 0, "past the line %02x", vram[SURFACE_PITCH + 5]);
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -489,6 +506,7 @@ static const test_t twod_tests[] = {
     { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
     { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
     { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
+    { "line into Y8",              test_2d_line_y8                 },
     { NULL,                        NULL                         }
 };
 

@@ -83,7 +83,8 @@ A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
 rectangles into a Y32 pair (class 42 format 11) for its clears, and indexed
 images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. Detonator
 3.68 at 32 bpp fills GDI rectangles with pattern ROPs (ROP object class 43,
-pattern class 44, operation ROP_AND).
+pattern class 44, operation ROP_AND), and at 8 bpp draws X8R8G8B8 lines into
+a Y8 surface pair.
 Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
 point pairs from `400h`). Linux 2.4's rivafb 0.9.2a sets its pattern through
 NV1's class 18 (object `01008018h`), which the TNT still takes: shape
@@ -136,11 +137,13 @@ NV1's class 18 (object `01008018h`), which the TNT still takes: shape
   interrupts with the 3 s PTIMER alarm pending, and bugchecked
   (`0x100000D1`, a DPC at address 0, IRQL 2) a few seconds after logon.
 - NV4's 2D takes NV10's surface formats (`graph_2d_formats`): X8R8G8B8
-  sources into 8-, 16- and 32-bit surfaces, GDI's Y8, Y16 and Y32 fills
-  (NV4's class 4A gains them with the field), 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
-  (`NV_CLASS_FORMATS_IFC`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
+  sources into 8-, 16- and 32-bit surfaces, 8- and 32-bit blits; and its class 61 takes NV10's image formats and operations
+  (`NV_CLASS_FORMATS_2D`): R5G6B5, A8R8G8B8 and X8R8G8B8 into R5G6B5,
   32-bit, Y8 and Y32 surfaces, as does its class 60 for palette entries
-  (`nv4_iifc_class`; NV10 keeps its own). With 16-bit 2D only, XP's in-box driver at
+  (`nv4_iifc_class`; NV10 keeps its own). Its solid classes (4A, 5C, 5D,
+  5E) carry the same rule: Y8, Y16 and Y32 fills, and X8R8G8B8 colours
+  into R5G6B5. Lines into Y8 refused, 3.68's 8-bit desktop stopped at its
+  first line. With 16-bit 2D only, XP's in-box driver at
   32 bpp stopped at its first image from the CPU: black icons, half a
   taskbar, then a hang.
 - Pattern ROPs work on 32-bit fills and on blits (`graph_2d_rop3`), as
