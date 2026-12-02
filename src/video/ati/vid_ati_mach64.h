@@ -218,8 +218,6 @@ enum {
 #define RAGEXL_LT_GIO_15       (1u << 13)
 #define RAGEXL_LT_GIO_16       (1u << 14)
 
-/* The chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
-#define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)
 
 typedef struct mach64_3d_t     mach64_3d_t;
 /* What a chip of the mach64 family is and has: one mach64_chip_t for each,
