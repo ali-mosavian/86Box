@@ -118,6 +118,22 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsig
     }
 }
 
+/* The blend of GFX3D_BLEND_SUM_ONCE: the two products' sum rounded once. */
+static uint32_t
+blend_sum_once(const gfx3d_state_t *st, uint32_t src, uint32_t prefog, uint32_t dst)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        const uint32_t sum = channel(src, sh) * blend_factor(st->blend_src, src, prefog, dst, sh)
+            + channel(dst, sh) * blend_factor(st->blend_dst, src, prefog, dst, sh) + 127;
+        const uint32_t c = sum / 255;
+
+        out |= (st->blend_wrap ? (c & 0xff) : min_u32(c, 255)) << sh;
+    }
+    return out;
+}
+
 uint32_t
 gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, gfx3d_product_t product, int wrap,
                   uint32_t src, uint32_t prefog, uint32_t dst)
@@ -458,7 +474,9 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
         if (st->dither_subtract)
             dst = subtract_dither(st, dst, x, y);
     }
-    if (st->blend)
+    if (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD))
+        color = blend_sum_once(st, color, prefog, dst);
+    else if (st->blend)
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);

@@ -630,6 +630,12 @@ typedef struct gfx3d_color_key_t {
     uint32_t         high;
 } gfx3d_color_key_t;
 
+/* How a blend's weighed source and destination make the result. */
+typedef enum gfx3d_blend_arithmetic_t {
+    GFX3D_BLEND_TERMS,   /* each weighed by blend_product, the results added */
+    GFX3D_BLEND_SUM_ONCE /* with GFX3D_BLEND_OP_ADD: (s * fs + d * fd + 127) / 255, the factors of 255 */
+} gfx3d_blend_arithmetic_t;
+
 typedef struct gfx3d_state_t {
     /* destination */
     gfx3d_buffer_t color_buffer;
@@ -706,6 +712,7 @@ typedef struct gfx3d_state_t {
     /* a pixel whose stored destination matches is dropped before its depth and colour are written (OFF: none) */
     gfx3d_color_key_t  dest_key;
     gfx3d_product_t    blend_product; /* how a blend weighs the source and the destination by their factors */
+    gfx3d_blend_arithmetic_t blend_arithmetic; /* how a blend adds the two */
     int                blend_wrap;    /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */

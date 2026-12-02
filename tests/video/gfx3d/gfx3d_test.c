@@ -3351,6 +3351,60 @@ test_dest_key(void)
     CHECK((color == 0xfa10) && (z == 0x3fff));
 }
 
+/* The Mach64's blend rounds the sum of its two products once: (1 * 100 + 1 * 100 + 127) / 255 is 1, where a sum of the
+   two terms, each rounded, is 0. The factors are those of the state; the difference lasts through clamping. */
+static void
+test_blend_sum_once(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x64010101), vertex(8, 0, 0, 0x64010101), vertex(0, 8, 0, 0x64010101) };
+    const uint32_t       at   = (1 * WIDTH + 1) * 4;
+    uint32_t             got;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.dither             = GFX3D_DITHER_NONE;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_op           = GFX3D_BLEND_OP_ADD;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00010101);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0x000000); /* the terms round to 0 */
+
+    st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00010101);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0x010101);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the span compilers leave it to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.blend_arithmetic = GFX3D_BLEND_TERMS;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    }
+#endif
+
+    /* clamped at 255, not wrapped */
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00ffffff);
+    st.blend_src = GFX3D_BLEND_ONE;
+    st.blend_dst = GFX3D_BLEND_ONE;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0xffffff);
+}
+
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
    difference below 0 taken as 0, and the unweighed lesser and greater of the two; wrapped modulo 256 instead; and a
    destination widened with zero low bits. */
@@ -5541,6 +5595,7 @@ main(void)
     test_jit_truncating_products();
     test_jit_wrap_mirror_complement();
     test_blend_ops();
+    test_blend_sum_once();
     test_alpha_in_depth();
     test_dest_key();
     test_dither_subtract();
