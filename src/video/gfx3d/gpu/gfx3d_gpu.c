@@ -301,6 +301,13 @@ typedef struct setup_t {
     rect_t     since_copy;             /* what the batch drew since the copy, which no draw after may meet */
 } setup_t;
 
+/* A read-back: the copies it takes, each with where its bytes start. */
+typedef struct pending_t {
+    surface_t *surface[GPU_MAX_SURFACES];
+    size_t     at[GPU_MAX_SURFACES];
+    int        n; /* 0: none */
+} pending_t;
+
 typedef struct gpu_t {
     gfx3d_memory_t        mem;
     const gfx3d_device_t *device;
@@ -329,6 +336,9 @@ typedef struct gpu_t {
     int           destination_width, destination_height;
 
     gfx3d_transfers_t transfers;
+    pending_t         pending; /* a read-back in flight, its bytes in pending_bytes; its copies stay dirty until it lands */
+    uint8_t          *pending_bytes;
+    size_t            pending_bytes_size;
 } gpu_t;
 
 /* ---- Rectangles and spans ---- */
@@ -893,34 +903,40 @@ selected(const surface_t *s, const span_t *range)
     return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
 }
 
-/* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
-   holds on to the copies that match it; the others are dropped. */
-static void
-write_back(gpu_t *v, const span_t *range, int keep)
+/* Downloads what was drawn into the copies over range, or into all of them when it is NULL, into bytes of a read-back
+   of the pending ones; their number, 0 when there are none or no memory for them. */
+static int
+read_back(gpu_t *v, const span_t *range, uint8_t **bytes, size_t *size, pending_t *p)
 {
-    size_t     at[GPU_MAX_SURFACES];
-    surface_t *picked[GPU_MAX_SURFACES];
-    size_t     total = 0;
-    int        n     = 0;
+    size_t total = 0;
 
+    p->n = 0;
     for (int i = 0; i < GPU_MAX_SURFACES; i++)
         if (selected(&v->surfaces[i], range)) {
-            picked[n] = &v->surfaces[i];
-            at[n++]   = total;
+            p->surface[p->n] = &v->surfaces[i];
+            p->at[p->n++]    = total;
             total += readback_size(&v->surfaces[i]);
         }
-    if (!n || !reserve(&v->readback, &v->readback_size, total))
-        return;
-    for (int k = 0; k < n; k++) {
-        v->device->download(v->dev, picked[k]->image, &picked[k]->valid, v->readback + at[k]);
-        if (!picked[k]->is_depth)
-            v->device->download(v->dev, picked[k]->written, &picked[k]->valid, v->readback + at[k] + readback_size(picked[k]) / 2);
-    }
-    submit(v);
-    for (int k = 0; k < n; k++) {
-        surface_t *s = picked[k];
+    if (!p->n || !reserve(bytes, size, total))
+        p->n = 0;
+    for (int k = 0; k < p->n; k++) {
+        const surface_t *s = p->surface[k];
 
-        store(v, s, v->readback + at[k]);
+        v->device->download(v->dev, s->image, &s->valid, *bytes + p->at[k]);
+        if (!s->is_depth)
+            v->device->download(v->dev, s->written, &s->valid, *bytes + p->at[k] + readback_size(s) / 2);
+    }
+    return p->n;
+}
+
+/* Stores a read-back that landed, as write_back does. */
+static void
+landed(gpu_t *v, pending_t *p, uint8_t *bytes, int keep)
+{
+    for (int k = 0; k < p->n; k++) {
+        surface_t *s = p->surface[k];
+
+        store(v, s, bytes + p->at[k]);
         v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
         s->dirty = 0;
         v->epoch++; /* video memory changed */
@@ -933,6 +949,44 @@ write_back(gpu_t *v, const span_t *range, int keep)
             s->checked = v->epoch;
         }
     }
+    p->n = 0;
+}
+
+/* Waits for the read-back in flight and stores it. */
+static void
+land(gpu_t *v)
+{
+    if (!v->pending.n)
+        return;
+    v->device->finish(v->dev);
+    landed(v, &v->pending, v->pending_bytes, 1);
+}
+
+/* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
+   holds on to the copies that match it; the others are dropped. */
+static void
+write_back(gpu_t *v, const span_t *range, int keep)
+{
+    pending_t now;
+
+    land(v);
+    if (!read_back(v, range, &v->readback, &v->readback_size, &now))
+        return;
+    submit(v);
+    landed(v, &now, v->readback, keep);
+}
+
+/* Whether the read-back in flight covers the span. */
+static int
+pending_overlaps(const gpu_t *v, const span_t *span)
+{
+    for (int k = 0; k < v->pending.n; k++) {
+        const span_t ss = surface_span(v->pending.surface[k], &v->pending.surface[k]->valid);
+
+        if (span_overlaps(&ss, span))
+            return 1;
+    }
+    return 0;
 }
 
 /* True when the span overlaps a GPU copy other than self. */
@@ -1940,6 +1994,10 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     /* a draw that samples what it writes goes one triangle at a time, each in video memory before the next */
     setup.feedback = spans_overlap(texels, ntexels, &cspan) || spans_overlap(texels, ntexels, &dspan);
 
+    /* what a read-back in flight covers lands before it is drawn over */
+    if (pending_overlaps(v, &cspan) || (uses_depth && pending_overlaps(v, &dspan)))
+        land(v);
+
     /* GPU copies never overlap one another, and textures read no drawing that video memory lacks */
     {
         const surface_t *c     = find(v, &ctarget);
@@ -2275,6 +2333,25 @@ gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
     return 0;
 }
 
+static void
+gpu_synchronize_begin(void *priv, uint32_t offset, uint32_t size)
+{
+    gpu_t       *v     = (gpu_t *) priv;
+    const span_t range = { offset, (uint64_t) offset + size };
+
+    if (!v->device->start || !v->live || !stale(v, &range, 1))
+        return;
+    flush(v);
+    v->batch = 0; /* the next draw looks at what is in flight */
+    land(v);
+    if (!read_back(v, &range, &v->pending_bytes, &v->pending_bytes_size, &v->pending))
+        return;
+    if (v->device->start(v->dev))
+        v->transfers.started++;
+    else
+        v->pending.n = 0; /* the copies are dirty still: the next synchronize takes them */
+}
+
 /* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
 static int
 clear_copy(gpu_t *v, surface_t *s, const rect_t *r, uint32_t value)
@@ -2321,6 +2398,8 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
 
     if (rect_empty(&r))
         return GFX3D_BLIT_LANDED;
+    if (pending_overlaps(v, &span))
+        land(v);
     for (int i = 0; i < GPU_MAX_SURFACES; i++) {
         surface_t   *s  = &v->surfaces[i];
         const span_t ss = surface_span(s, &s->valid);
@@ -2403,6 +2482,7 @@ gpu_close(void *priv)
     free(v->batch_vertices);
     free(v->staging);
     free(v->readback);
+    free(v->pending_bytes);
     free(v);
 }
 
@@ -2433,6 +2513,7 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
         .draw_line         = gpu_draw_line,         \
         .synchronize       = gpu_synchronize,       \
         .synchronize_range = gpu_synchronize_range, \
+        .synchronize_begin = gpu_synchronize_begin, \
         .cpu_written       = gpu_cpu_written,       \
         .fill              = gpu_fill,              \
         .deferred          = gpu_deferred,          \

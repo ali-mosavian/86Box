@@ -1226,6 +1226,171 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A triangle of the state from the top left corner, its legs of a length, drawn both ways. */
+static void
+draw_corner(gfx3d_renderer_t *gpu, const gfx3d_state_t *st, float leg)
+{
+    gfx3d_vertex_t v[3];
+
+    memset(v, 0, sizeof(v));
+    v[1].x      = leg;
+    v[2].y      = leg;
+    v[0].attr.g = v[1].attr.g = v[2].attr.g = 200.0f;
+    gfx3d_draw(gpu, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, st, &v[0], &v[1], &v[2], 0.5f);
+}
+
+/* Random triangles of the state drawn both ways. */
+static void
+draw_both(gfx3d_renderer_t *gpu, const gfx3d_state_t *st)
+{
+    for (int i = 0; i < 12; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, st, &a, &b, &c, 0.5f);
+    }
+}
+
+static void
+drawn_as_software(const char *what, const gfx3d_state_t *st)
+{
+    const int diff = differences(st, 1);
+
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "synchronize begin, %s: %d pixels differ\n", what, diff);
+        failures++;
+    }
+}
+
+/* A read-back begun without waiting: what is drawn after it elsewhere goes on, its bytes land at the next synchronize
+   that covers any of them, the renderer holds drawing until then, and what is drawn over them after it waits for it.
+   A renderer closed with one in flight drops it. */
+static void
+test_synchronize_begin(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    static const int  filled[4] = { 8, 4, 40, 30 };
+    gfx3d_renderer_t *closed;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    uint32_t          at;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    if (gfx3d_transfers(gpu).started != (before.started + (uint64_t) begins)) {
+        fprintf(stderr, "synchronize begin: %d read-backs started\n", (int) (gfx3d_transfers(gpu).started - before.started));
+        failures++;
+    }
+    if (!gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize begin: nothing held while it is in flight\n");
+        failures++;
+    }
+    draw_both(gpu, &second);
+    gfx3d_synchronize_range(gpu, first.color_buffer.offset, size);
+    drawn_as_software("range", &first);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("the buffer beside", &second);
+    if (gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize begin: drawing held after everything landed\n");
+        failures++;
+    }
+
+    /* over its bytes after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("drawn over", &first);
+
+    /* a reader of part of them */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    at = gfx3d_address(&first.color_buffer, 8, 8, 2);
+    gfx3d_synchronize_range(gpu, at, 2);
+    if (load(gpu_vram + at, 2) != load(cpu_vram + at, 2)) {
+        fprintf(stderr, "synchronize begin: a reader of one pixel read %04x, not %04x\n", load(gpu_vram + at, 2), load(cpu_vram + at, 2));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("after a partial read", &first);
+
+    /* sampled by a draw after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    second.textures                   = 1;
+    second.texture[0].format          = GFX3D_FMT_RGB565;
+    second.texture[0].log2_width      = 6;
+    second.texture[0].log2_height     = 6;
+    second.texture[0].level_offset[0] = first.color_buffer.offset;
+    second.texture[0].level_pitch[0]  = WIDTH;
+    second.texture[0].wrap_s          = GFX3D_WRAP_CLAMP;
+    second.texture[0].wrap_t          = GFX3D_WRAP_CLAMP;
+    draw_both(gpu, &second);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("sampled", &second);
+    drawn_as_software("sampled buffer", &first);
+    second.textures = 0;
+
+    /* it lands once: what the CPU writes into a depth buffer after it stays where drawing after that does not reach */
+    first.depth_test  = 1;
+    first.depth_write = 1;
+    first.depth_func  = GFX3D_CMP_ALWAYS;
+    draw_corner(gpu, &first, 2.0f * WIDTH);
+    gfx3d_synchronize_begin(gpu, DEPTH, (uint32_t) first.depth_buffer.pitch * HEIGHT);
+    gfx3d_synchronize_range(gpu, DEPTH, (uint32_t) first.depth_buffer.pitch * HEIGHT);
+    cpu_write(gpu, &first.depth_buffer, 2, 60);
+    draw_corner(gpu, &first, 8.0f);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("after a CPU write", &first);
+    first.depth_test  = 0;
+    first.depth_write = 0;
+
+    /* a fill over its bytes after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    fill_both(gpu, &first.color_buffer, 2, filled, 0x1234);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("filled over", &first);
+
+    /* a guard's CPU access */
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);
+    if (guard) {
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &first);
+        gfx3d_guard_drew(guard, &first, 0, HEIGHT);
+        gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, at, 2);
+        if (load(gpu_vram + at, 2) != load(cpu_vram + at, 2)) {
+            fprintf(stderr, "synchronize begin: a guard's access read %04x, not %04x\n", load(gpu_vram + at, 2), load(cpu_vram + at, 2));
+            failures++;
+        }
+        gfx3d_guard_synchronize(guard);
+        gfx3d_guard_close(guard);
+    }
+
+    closed = gfx3d_renderer_create(&gpu_mem, backend);
+    if (closed) {
+        draw_both(closed, &first);
+        gfx3d_synchronize_begin(closed, first.color_buffer.offset, size);
+        gfx3d_renderer_close(closed);
+    }
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -2252,6 +2417,7 @@ main(int argc, char **argv)
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
+    test_synchronize_begin(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     gfx3d_renderer_close(gpu);
