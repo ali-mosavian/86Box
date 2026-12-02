@@ -263,6 +263,21 @@ Versions:
 - **Emulator:** not involved.
 - **Report:** historical, unmaintained.
 
+### (DST_COLOR, ONE) drawn as a screen blend
+
+- **Linux:** the RIVA 128's D3D0 has no (DST_COLOR, ONE) blend. Utah draws it in two passes
+  (`rivaBlendXlate[DST_COLOR][ONE]`): DST_COLOR/ZERO with the source colour inverted (CONTROL0 `630315F2h`, Z
+  equal, no Z write), then ONE/ONE with saturation (`130310F2h`), with the same texture. That gives
+  dst + src − dst·src, not GL's dst + dst·src: Quake III's dynamic lights (a separate pass without multitexture)
+  come out saturated yellow; a dark wall (0.1) under a bright light (0.9) gives 0.91 against 0.19.
+- **Windows:** NVIDIA's 3.37 ICD draws the same demo frames without the saturation.
+- **Hardware:** the same: the methods ask for these two passes.
+- **Evidence:** `servGL/hwglx/nv/riva_ctx.c:109`; the alternating `630315F2h`/`130310F2h` pairs in the trace of
+  Quake III `demo four`; frames 550, 1150 and 1250 against Mesa 3.4.2 in software and NVIDIA 71.86 on the TNT.
+- **Emulator:** draws what the methods say (D3D0 CONTROL0 bits 11:10 colour inversion, bit 28 ONE/ONE, bits 31:29
+  DST_COLOR/ZERO).
+- **Report:** historical, unmaintained.
+
 ### glplanet draws fewer stars
 
 - **Linux:** Utah sends fewer points than woody's software Mesa 3.4 draws for the same client.
