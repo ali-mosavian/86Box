@@ -126,6 +126,12 @@ typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_INV_DST
 } gfx3d_dest_alpha_t;
 
+/* The thresholds an ordered dither adds at a pixel's position, in sixteenths of the destination's step. */
+typedef enum gfx3d_dither_matrix_t {
+    GFX3D_DITHER_4X4, /* the 4x4 Bayer matrix, 0 to 15 */
+    GFX3D_DITHER_2X2  /* {2, 10} over {14, 6} */
+} gfx3d_dither_matrix_t;
+
 /* What a pixel's colour becomes after the alpha test, which sees it as it was, and before fog. */
 typedef enum gfx3d_color_op_t {
     GFX3D_COLOR_AS_IS,
@@ -615,7 +621,12 @@ typedef struct gfx3d_state_t {
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
 
-    int dither;
+    int                   dither;
+    gfx3d_dither_matrix_t dither_matrix;
+    /* with dither, each channel c of b bits is spread over the destination's whole range, 255 at its largest value,
+       before the threshold t, as the 3dfx Voodoo dithers: ((c << (b - 4)) - (c >> 4) + (c >> (12 - b)) + t) >> 4,
+       c << (b - 4) being c >> (4 - b) under 4 bits; else t's fraction of a step is added before the low bits drop */
+    int dither_full_range;
     int round; /* without dither: round to the destination's precision, not truncate */
 } gfx3d_state_t;
 

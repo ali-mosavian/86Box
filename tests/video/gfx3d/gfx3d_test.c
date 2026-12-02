@@ -679,6 +679,43 @@ test_guard_drew_triangle(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A flat colour dithered over the destination's whole range, by either matrix: every pixel of every 8-bit value as
+   the 3dfx Voodoo's dither tables have it. */
+static void
+test_dither_full_range(void)
+{
+    static const uint32_t matrix[2][4][4] = {
+        { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
+        { { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 } }
+    };
+    gfx3d_state_t st;
+
+    for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_2X2; m++) {
+        int wrong = 0;
+
+        for (uint32_t c = 0; c < 256; c++) {
+            const uint32_t       argb = 0xff000000 | (c << 16) | (c << 8) | c;
+            const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.0f, argb), vertex(16, 0, 0.0f, argb), vertex(0, 16, 0.0f, argb) };
+
+            state_rgb565(&st);
+            st.gouraud           = 0;
+            st.dither            = 1;
+            st.dither_matrix     = (gfx3d_dither_matrix_t) m;
+            st.dither_full_range = 1;
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 4; x++) {
+                    const uint32_t t  = matrix[m][y][x];
+                    const uint32_t rb = ((c << 1) - (c >> 4) + (c >> 7) + t) >> 4;
+                    const uint32_t g  = ((c << 2) - (c >> 4) + (c >> 6) + t) >> 4;
+
+                    wrong += pixel(x, y) != ((rb << 11) | (g << 5) | rb);
+                }
+        }
+        CHECK(!wrong);
+    }
+}
+
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
    pixels of colour, then of 16-bit depth, then texels. */
 enum { PAGED_LOG2  = 5,
@@ -4667,6 +4704,7 @@ main(void)
     test_coverage();
     test_guard();
     test_guard_drew_triangle();
+    test_dither_full_range();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

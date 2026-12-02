@@ -1412,6 +1412,13 @@ fill_register_combiner(const gfx3d_register_combiner_t *rc, draw_t *d)
     d->rc_precision   = (int32_t) rc->precision;
 }
 
+/* The state's dither, SH_DITHER_*. */
+static int32_t
+dither_mode(const gfx3d_state_t *st)
+{
+    return SH_DITHER_ON | ((st->dither_matrix == GFX3D_DITHER_2X2) ? SH_DITHER_2X2 : 0) | (st->dither_full_range ? SH_DITHER_FULL_RANGE : 0);
+}
+
 static void
 fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t *d)
 {
@@ -1463,7 +1470,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->alpha_test_input = (int32_t) st->alpha_test_input;
     alpha_write_of(st, &alpha);
     d->alpha_out  = alpha.shader;
-    d->dither     = st->dither && reduce;
+    d->dither     = (st->dither && reduce) ? dither_mode(st) : 0;
     d->round_half = st->round && reduce;
     /* without blending the GPU copy keeps exactly what video memory would, so later draws read the same */
     d->quantize    = !st->blend;
