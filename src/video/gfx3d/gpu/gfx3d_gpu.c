@@ -40,11 +40,17 @@
  *          goes one triangle at a time, each put into video memory
  *          before the next decodes its texels. A destination alpha the
  *          blend cannot write goes in a second draw of the alpha alone.
+ *          A blend fixed function cannot do as software does, one that
+ *          wraps or reads a destination with the dither taken back, is
+ *          done in the shader against a copy of the target its batch
+ *          reaches, copied again before a draw that meets what the
+ *          batch drew since.
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil its depth's words do not hold apart or
  *          that a destination alpha drawn apart would run twice, a
- *          stipple, a fog table or a blend that wraps, is refused, and
- *          the renderer draws it in memory, that draw alone. A depth
+ *          stipple, a fog table, or alpha planes a blend or depth test
+ *          reads, is refused, and the renderer draws it in memory, that
+ *          draw alone. A depth
  *          above other bits of its word, as 24 bits over a stencil byte,
  *          is written back into its bits alone; a stencil draw's copy
  *          holds the stencil byte too, and draws without the stencil
@@ -122,9 +128,30 @@ GPU_SAME(SH_SOURCE_FOG_COLOR, GFX3D_SOURCE_FOG_COLOR);
 GPU_SAME(SH_SOURCE_LOD_FRACTION, GFX3D_SOURCE_LOD_FRACTION);
 GPU_SAME(SH_SOURCE_FOG, GFX3D_SOURCE_FOG);
 GPU_SAME(SH_SOURCE_DETAIL, GFX3D_SOURCE_DETAIL);
+GPU_SAME(SH_DEST_ALPHA_RESULT, GFX3D_DEST_ALPHA_RESULT);
 GPU_SAME(SH_DEST_ALPHA_ZERO, GFX3D_DEST_ALPHA_ZERO);
 GPU_SAME(SH_DEST_ALPHA_ONE, GFX3D_DEST_ALPHA_ONE);
+GPU_SAME(SH_DEST_ALPHA_SRC, GFX3D_DEST_ALPHA_SRC);
 GPU_SAME(SH_DEST_ALPHA_INV_SRC, GFX3D_DEST_ALPHA_INV_SRC);
+GPU_SAME(SH_DEST_ALPHA_DST, GFX3D_DEST_ALPHA_DST);
+GPU_SAME(SH_DEST_ALPHA_INV_DST, GFX3D_DEST_ALPHA_INV_DST);
+GPU_SAME(SH_DEST_ALPHA_ADD, GFX3D_DEST_ALPHA_ADD);
+GPU_SAME(SH_BLEND_ZERO, GFX3D_BLEND_ZERO);
+GPU_SAME(SH_BLEND_ONE, GFX3D_BLEND_ONE);
+GPU_SAME(SH_BLEND_SRC_COLOR, GFX3D_BLEND_SRC_COLOR);
+GPU_SAME(SH_BLEND_INV_SRC_COLOR, GFX3D_BLEND_INV_SRC_COLOR);
+GPU_SAME(SH_BLEND_SRC_ALPHA, GFX3D_BLEND_SRC_ALPHA);
+GPU_SAME(SH_BLEND_INV_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA);
+GPU_SAME(SH_BLEND_DST_ALPHA, GFX3D_BLEND_DST_ALPHA);
+GPU_SAME(SH_BLEND_INV_DST_ALPHA, GFX3D_BLEND_INV_DST_ALPHA);
+GPU_SAME(SH_BLEND_DST_COLOR, GFX3D_BLEND_DST_COLOR);
+GPU_SAME(SH_BLEND_INV_DST_COLOR, GFX3D_BLEND_INV_DST_COLOR);
+GPU_SAME(SH_BLEND_SRC_ALPHA_SATURATE, GFX3D_BLEND_SRC_ALPHA_SATURATE);
+GPU_SAME(SH_BLEND_OP_ADD, GFX3D_BLEND_OP_ADD);
+GPU_SAME(SH_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_SUBTRACT);
+GPU_SAME(SH_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT);
+GPU_SAME(SH_BLEND_OP_MIN, GFX3D_BLEND_OP_MIN);
+GPU_SAME(SH_BLEND_OP_MAX, GFX3D_BLEND_OP_MAX);
 _Static_assert(GFX3D_SOURCE_DETAIL < (1 << SH_OPERAND_ALPHA), "a source fits an operand's bits");
 GPU_SAME(SH_PRODUCT_ROUND, GFX3D_PRODUCT_ROUND);
 GPU_SAME(SH_PRODUCT_SHIFT, GFX3D_PRODUCT_SHIFT);
@@ -230,6 +257,7 @@ typedef struct draw_t {
     int32_t  depth_source, depth_bias, depth_from_constant;
     uint32_t depth_constant;
     int32_t  alpha_in_depth, dest_alpha;
+    int32_t  shader_blend, blend_src, blend_dst, blend_op, blend_wrap, dither_subtract;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -264,6 +292,8 @@ typedef struct setup_t {
     span_t     color_span, depth_span; /* video memory the draws write */
     int        split_alpha;            /* the destination alpha goes in a draw of its own */
     int        feedback;               /* the draws sample what they write: one triangle at a time */
+    int        shader_blend;           /* the draws blend in the shader against the destination copy */
+    rect_t     since_copy;             /* what the batch drew since the copy, which no draw after may meet */
 } setup_t;
 
 typedef struct gpu_t {
@@ -290,6 +320,8 @@ typedef struct gpu_t {
     setup_t       setup;
     float        *batch_vertices;
     size_t        batch_floats;
+    void         *destination; /* the copy of the target a shader blend reads */
+    int           destination_width, destination_height;
 
     gfx3d_transfers_t transfers;
 } gpu_t;
@@ -449,6 +481,23 @@ uses_source_alpha(gfx3d_blend_t f)
     return (f == GFX3D_BLEND_SRC_ALPHA) || (f == GFX3D_BLEND_INV_SRC_ALPHA) || (f == GFX3D_BLEND_SRC_ALPHA_SATURATE);
 }
 
+/* Whether the blend reads the destination's colour, which fixed function reads as it is stored. */
+static int
+blend_reads_dest_color(const gfx3d_state_t *st)
+{
+    return st->blend
+        && ((st->blend_dst != GFX3D_BLEND_ZERO) || (st->blend_src == GFX3D_BLEND_DST_COLOR) || (st->blend_src == GFX3D_BLEND_INV_DST_COLOR)
+            || (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX));
+}
+
+/* Whether the device blends the state in the shader, against a copy of the target: blends fixed function cannot do
+   as the interpreter does them. */
+static int
+shader_blended(const gfx3d_state_t *st)
+{
+    return st->blend && (st->blend_wrap || (st->dither_subtract && blend_reads_dest_color(st)));
+}
+
 /* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend
    still needs. */
 static int
@@ -460,6 +509,8 @@ alpha_write_of(const gfx3d_state_t *st, alpha_write_t *w)
     w->dst    = GFX3D_BLEND_ZERO;
     w->op     = GFX3D_BLEND_OP_ADD;
     w->shader = SH_ALPHA_OUT_KEEP;
+    if (shader_blended(st)) /* the shader writes the alpha it leaves */
+        return 1;
     switch (st->dest_alpha) {
         case GFX3D_DEST_ALPHA_RESULT:
             if (st->blend) {
@@ -1292,7 +1343,8 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
     gfx3d_pipeline_t key;
     alpha_write_t    alpha;
     int              bits[4];
-    const int        mix = target_layout(st->color_format, bits);
+    const int        mix   = target_layout(st->color_format, bits);
+    const int        fixed = st->blend && !shader_blended(st);
 
     memset(&key, 0, sizeof(key));
     alpha_write_of(st, &alpha);
@@ -1311,10 +1363,10 @@ pipeline_key(const gfx3d_state_t *st, int has_depth)
         key.stencil_depth_fail = (uint8_t) st->stencil_depth_fail;
         key.stencil_pass       = (uint8_t) st->stencil_pass;
     }
-    key.blend     = (uint8_t) (st->blend || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
-    key.src_color = (uint8_t) (st->blend ? st->blend_src : GFX3D_BLEND_ONE);
-    key.dst_color = (uint8_t) (st->blend ? st->blend_dst : GFX3D_BLEND_ZERO);
-    key.color_op  = (uint8_t) (st->blend ? st->blend_op : GFX3D_BLEND_OP_ADD);
+    key.blend     = (uint8_t) (fixed || (alpha.src != GFX3D_BLEND_ONE) || (alpha.dst != GFX3D_BLEND_ZERO));
+    key.src_color = (uint8_t) (fixed ? st->blend_src : GFX3D_BLEND_ONE);
+    key.dst_color = (uint8_t) (fixed ? st->blend_dst : GFX3D_BLEND_ZERO);
+    key.color_op  = (uint8_t) (fixed ? st->blend_op : GFX3D_BLEND_OP_ADD);
     key.src_alpha = (uint8_t) alpha.src;
     key.dst_alpha = (uint8_t) alpha.dst;
     key.alpha_op  = (uint8_t) alpha.op;
@@ -1508,6 +1560,12 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->depth_from_constant = st->depth_test_constant;
     d->alpha_in_depth      = st->alpha_in_depth;
     d->dest_alpha          = (int32_t) st->dest_alpha;
+    d->shader_blend        = setup->shader_blend;
+    d->blend_src           = (int32_t) st->blend_src;
+    d->blend_dst           = (int32_t) st->blend_dst;
+    d->blend_op            = (int32_t) st->blend_op;
+    d->blend_wrap          = st->blend_wrap;
+    d->dither_subtract     = st->dither_subtract ? (SH_DITHER_ON | ((st->dither_matrix == GFX3D_DITHER_2X2) ? SH_DITHER_2X2 : 0)) : 0;
     d->depth_constant      = st->depth_constant;
     if (st->fog_from_table == GFX3D_FOG_TABLE_W)
         fill_fog_table(st, d);
@@ -1520,7 +1578,7 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->dither     = ((st->dither != GFX3D_DITHER_NONE) && reduce) ? dither_mode(st) : 0;
     d->round_half = st->round && reduce;
     /* without blending the GPU copy keeps exactly what video memory would, so later draws read the same */
-    d->quantize    = !st->blend;
+    d->quantize    = !st->blend || setup->shader_blend;
     d->zero_extend = copy_mask(setup->color);
     d->depth_scale = scale;
     d->depth_unit  = 1.0f / scale;
@@ -1583,15 +1641,6 @@ planes_drawable(const gfx3d_state_t *st)
         || (m == GFX3D_DEST_ALPHA_INV_SRC) || ((m == GFX3D_DEST_ALPHA_RESULT) && !st->blend);
 }
 
-/* Whether the blend reads the destination's colour, which fixed function reads as it is stored. */
-static int
-blend_reads_dest_color(const gfx3d_state_t *st)
-{
-    return st->blend
-        && ((st->blend_dst != GFX3D_BLEND_ZERO) || (st->blend_src == GFX3D_BLEND_DST_COLOR) || (st->blend_src == GFX3D_BLEND_INV_DST_COLOR)
-            || (st->blend_op == GFX3D_BLEND_OP_MIN) || (st->blend_op == GFX3D_BLEND_OP_MAX));
-}
-
 static void
 draw_batch(gpu_t *v, gfx3d_batch_t *b, draw_t *draw, const gfx3d_pipeline_t *pipeline, int alpha_out)
 {
@@ -1624,6 +1673,15 @@ flush(gpu_t *v)
     b.vertex_count  = (unsigned int) (v->batch_floats / GFX3D_VERTEX_FLOATS);
     for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
         b.texture[i] = setup->texture[i] ? setup->texture[i]->page->image : NULL;
+    if (setup->shader_blend) {
+        const rect_t *r = &setup->since_copy;
+
+        v->device->copy(v->dev, setup->color->image, v->destination, r);
+        v->transfers.copies++;
+        v->transfers.copied += (uint64_t) (r->right - r->left) * (uint64_t) (r->bottom - r->top);
+        b.destination       = v->destination;
+        v->setup.since_copy = (rect_t) { 0, 0, 0, 0 };
+    }
     if (!setup->split_alpha)
         draw_batch(v, &b, &draw, &key, draw.alpha_out);
     else {
@@ -1786,6 +1844,19 @@ reach_of(const gfx3d_state_t *st, double left, double top, double right, double 
    clip only as far as reach and what earlier batches into its colour target reached: a clip far wider than the
    drawing, as a chip that clips to its whole canvas gives, would take memory the draws never write into the copies,
    textures after the target among it. */
+/* The destination image a shader blend reads, the size of the colour image; 0 when the device has none. */
+static int
+destination_of(gpu_t *v, int width, int height)
+{
+    if (v->destination && (v->destination_width == width) && (v->destination_height == height))
+        return 1;
+    v->device->release(v->dev, v->destination);
+    v->destination        = v->device->image(v->dev, GFX3D_IMAGE_DESTINATION, width, height);
+    v->destination_width  = v->destination ? width : 0;
+    v->destination_height = v->destination ? height : 0;
+    return v->destination != NULL;
+}
+
 static path_t
 begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
 {
@@ -1816,17 +1887,14 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
-        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH) || (st->blend && st->blend_wrap)
+        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
-        || (st->dither_subtract && blend_reads_dest_color(st))
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, blend the fixed function cannot do, alpha planes read or tested, a destination read with the
-           dither taken back, nearest keys, split chains,
-           buffers outside video memory, pixels across pages, or a target of 10 bits a channel, whose low bits
-           software clears */
+           fog table, alpha planes read or tested, nearest keys, split chains, buffers outside video memory, pixels
+           across pages, or a target of 10 bits a channel, whose low bits software clears */
         return PATH_REFUSED;
 
     /* colour and depth in the same bytes interleave pixel by pixel, which no device draws */
@@ -1861,7 +1929,9 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         if (setup.depth && ((setup.depth->width > setup.color->width) || (setup.depth->height > setup.color->height)))
             setup.color = acquire(v, &ctarget, &clip, setup.depth->width, setup.depth->height);
     }
-    if (!setup.color || (uses_depth && !setup.depth) || !take_textures(v, st, setup.texture))
+    setup.shader_blend = shader_blended(st);
+    if (!setup.color || (uses_depth && !setup.depth) || !take_textures(v, st, setup.texture)
+        || (setup.shader_blend && !destination_of(v, setup.color->width, setup.color->height)))
         return PATH_REFUSED;
     setup.color->reach = rect_cover(&setup.color->reach, &clip);
 
@@ -1982,14 +2052,32 @@ append(gpu_t *v, const gfx3d_state_t *st, const gfx3d_vertex_t *const *vertices,
 
 /* Readies the batch for a draw of the state that writes inside reach: PATH_GPU, or PATH_NOTHING or PATH_REFUSED as
    begin says. */
+/* A shader blend reads the copy its batch took: a draw that meets what the batch drew since goes after the batch so far
+   is drawn, to read a copy taken again. */
+static void
+meet_copy(gpu_t *v, const rect_t *reach)
+{
+    const rect_t met = rect_intersect(&v->setup.since_copy, reach);
+
+    if (!rect_empty(&met))
+        flush(v);
+    v->setup.since_copy = rect_cover(&v->setup.since_copy, reach);
+}
+
 static path_t
 ready(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
 {
+    path_t path;
+
     if (rect_empty(reach))
         return PATH_NOTHING;
     if (v->batch && rect_contains(&v->setup.clip, reach) && continues_batch(v, st))
-        return PATH_GPU;
-    return begin(v, st, reach);
+        path = PATH_GPU;
+    else
+        path = begin(v, st, reach);
+    if ((path == PATH_GPU) && v->setup.shader_blend)
+        meet_copy(v, reach);
+    return path;
 }
 
 /* After the triangles of a draw: one that samples what it writes goes into video memory before the next. */
@@ -2269,6 +2357,7 @@ gpu_close(void *priv)
         }
         for (int i = 0; i < GPU_MAX_PAGES; i++)
             free_page(v, &v->pages[i]);
+        v->device->release(v->dev, v->destination);
         v->device->close(v->dev);
     }
     while (v->cache.oldest) {

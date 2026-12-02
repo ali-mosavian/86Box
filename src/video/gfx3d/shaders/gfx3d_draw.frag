@@ -37,6 +37,7 @@ layout(location = 9) noperspective in float v_w;
 /* every level stacked, r g b a with 256 in alpha for a keyed texel */
 GFX3D_SAMPLER(0) uniform usampler2D u_stage0; /* the page each stage samples */
 GFX3D_SAMPLER(1) uniform usampler2D u_stage1;
+GFX3D_SAMPLER(2) uniform sampler2D u_destination; /* the copy of the target a shader blend reads */
 
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_written;
@@ -686,13 +687,136 @@ spread_full_range(uvec4 c, uint t)
     return c;
 }
 
+/* the threshold at the pixel of the dither matrix flags name, SH_DITHER_* */
+uint
+dither_threshold(int flags)
+{
+    ivec2 p = ivec2(gl_FragCoord.xy);
+
+    return ((flags & SH_DITHER_2X2) != 0) ? kBayer2[(p.y & 1) * 2 + (p.x & 1)] : kBayer[(p.y & 3) * 4 + (p.x & 3)];
+}
+
 uvec4
 dither(uvec4 c)
 {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    uint  t = ((u.dither & SH_DITHER_2X2) != 0) ? kBayer2[(p.y & 1) * 2 + (p.x & 1)] : kBayer[(p.y & 3) * 4 + (p.x & 3)];
+    uint t = dither_threshold(u.dither);
 
     return ((u.dither & SH_DITHER_FULL_RANGE) != 0) ? spread_full_range(c, t) : add_step_fraction(c, t);
+}
+
+/* ---- Blending in the shader, as the interpreter's write_color blends ---- */
+
+/* the destination with the dither taken back, as dither_subtract says: each colour channel of b bits under 8, 0
+   aside, raised by 2^(8-b) * (8 - t) / 16 rounded down, plus one, held to 255 */
+uvec4
+subtract_dither(uvec4 d)
+{
+    int t = int(dither_threshold(u.dither_subtract));
+
+    for (int i = 0; i < 3; i++) {
+        int b = u.dither_bits[i];
+
+        if ((d[i] != 0u) && (b < 8))
+            d[i] = uint(min(int(d[i]) + 1 + (((1 << (8 - b)) * (8 - t) + 128) >> 4) - 8, 255));
+    }
+    return d;
+}
+
+/* a blend factor for channel i, 3 the alpha */
+uint
+blend_factor(int f, uvec4 s, uvec4 d, int i)
+{
+    switch (f) {
+        case SH_BLEND_ZERO:
+            return 0u;
+        case SH_BLEND_SRC_COLOR:
+            return s[i];
+        case SH_BLEND_INV_SRC_COLOR:
+            return 255u - s[i];
+        case SH_BLEND_SRC_ALPHA:
+            return s.a;
+        case SH_BLEND_INV_SRC_ALPHA:
+            return 255u - s.a;
+        case SH_BLEND_DST_ALPHA:
+            return d.a;
+        case SH_BLEND_INV_DST_ALPHA:
+            return 255u - d.a;
+        case SH_BLEND_DST_COLOR:
+            return d[i];
+        case SH_BLEND_INV_DST_COLOR:
+            return 255u - d[i];
+        case SH_BLEND_SRC_ALPHA_SATURATE:
+            return (i == 3) ? 255u : min(s.a, 255u - d.a);
+        default:
+            return 255u;
+    }
+}
+
+uint
+mul8(uint a, uint b)
+{
+    return (a * b + 127u) / 255u;
+}
+
+/* the alpha the destination takes, as dest_alpha says, of the alpha going into the blend and the destination's */
+uint
+dest_alpha_of(int mode, uint src, uint dst)
+{
+    switch (mode) {
+        case SH_DEST_ALPHA_ZERO:
+            return 0u;
+        case SH_DEST_ALPHA_ONE:
+            return 255u;
+        case SH_DEST_ALPHA_INV_SRC:
+            return 255u - src;
+        case SH_DEST_ALPHA_DST:
+            return dst;
+        case SH_DEST_ALPHA_INV_DST:
+            return 255u - dst;
+        case SH_DEST_ALPHA_ADD:
+            return min(src + dst, 255u);
+        default:
+            return src;
+    }
+}
+
+/* s blended against the copy of the target: the destination as the target keeps it, the dither taken back, each
+   channel weighed and put together, wrapped or held to 0-255, then the destination alpha */
+uvec4
+blended(uvec4 s)
+{
+    uvec4 d = quantize(uvec4(texelFetch(u_destination, ivec2(gl_FragCoord.xy), 0) * 255.0 + 0.5));
+    uvec4 o;
+
+    if (u.dither_subtract != 0)
+        d = subtract_dither(d);
+    for (int i = 0; i < 4; i++) {
+        int sf = int(mul8(s[i], blend_factor(u.blend_src, s, d, i)));
+        int df = int(mul8(d[i], blend_factor(u.blend_dst, s, d, i)));
+        int c;
+
+        switch (u.blend_op) {
+            case SH_BLEND_OP_SUBTRACT:
+                c = sf - df;
+                break;
+            case SH_BLEND_OP_REVERSE_SUBTRACT:
+                c = df - sf;
+                break;
+            case SH_BLEND_OP_MIN:
+                c = int(min(s[i], d[i]));
+                break;
+            case SH_BLEND_OP_MAX:
+                c = int(max(s[i], d[i]));
+                break;
+            default:
+                c = sf + df;
+                break;
+        }
+        o[i] = uint((u.blend_wrap != 0) ? (c & 255) : clamp(c, 0, 255));
+    }
+    if (u.dest_alpha != SH_DEST_ALPHA_RESULT)
+        o.a = dest_alpha_of(u.dest_alpha, s.a, d.a);
+    return o;
 }
 
 /* (z clamped) * (2^bits - 1) rounded down as gfx3d_shade_span does */
@@ -736,23 +860,7 @@ depth(float z, float w)
 float
 planes_depth(uint a)
 {
-    uint q;
-
-    switch (u.dest_alpha) {
-        case SH_DEST_ALPHA_ZERO:
-            q = 0u;
-            break;
-        case SH_DEST_ALPHA_ONE:
-            q = 255u;
-            break;
-        case SH_DEST_ALPHA_INV_SRC:
-            q = 255u - a;
-            break;
-        default:
-            q = a;
-            break;
-    }
-    return float(q) * u.depth_unit;
+    return float(dest_alpha_of(u.dest_alpha, a, 0u)) * u.depth_unit;
 }
 
 uint
@@ -881,6 +989,8 @@ main()
     if ((u.alpha_test != 0) && !compare(u.alpha_func, tested_alpha(tested, texel_alpha, diffuse_alpha), uint(u.alpha_ref)))
         discard;
     blend_alpha = color.a;
+    if (u.shader_blend != 0)
+        color = blended(color);
     if (u.alpha_out == SH_ALPHA_OUT_ONE)
         color.a = 255u;
     else if (u.alpha_out == SH_ALPHA_OUT_INVERT)

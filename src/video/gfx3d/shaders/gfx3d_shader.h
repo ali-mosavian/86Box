@@ -149,10 +149,33 @@
 #define SH_ALPHA_OUT_ONE    1
 #define SH_ALPHA_OUT_INVERT 2
 
-/* gfx3d_dest_alpha_t: those the alpha planes write without the destination */
+/* gfx3d_dest_alpha_t */
+#define SH_DEST_ALPHA_RESULT  0
 #define SH_DEST_ALPHA_ZERO    1
 #define SH_DEST_ALPHA_ONE     2
+#define SH_DEST_ALPHA_SRC     3
 #define SH_DEST_ALPHA_INV_SRC 4
+#define SH_DEST_ALPHA_DST     5
+#define SH_DEST_ALPHA_INV_DST 6
+#define SH_DEST_ALPHA_ADD     7
+
+/* gfx3d_blend_t and gfx3d_blend_op_t, for a blend in the shader */
+#define SH_BLEND_ZERO                0
+#define SH_BLEND_ONE                 1
+#define SH_BLEND_SRC_COLOR           2
+#define SH_BLEND_INV_SRC_COLOR       3
+#define SH_BLEND_SRC_ALPHA           4
+#define SH_BLEND_INV_SRC_ALPHA       5
+#define SH_BLEND_DST_ALPHA           6
+#define SH_BLEND_INV_DST_ALPHA       7
+#define SH_BLEND_DST_COLOR           8
+#define SH_BLEND_INV_DST_COLOR       9
+#define SH_BLEND_SRC_ALPHA_SATURATE  10
+#define SH_BLEND_OP_ADD              0
+#define SH_BLEND_OP_SUBTRACT         1
+#define SH_BLEND_OP_REVERSE_SUBTRACT 2
+#define SH_BLEND_OP_MIN              3
+#define SH_BLEND_OP_MAX              4
 
 /* How a target format keeps red, green and blue. */
 #define SH_MIX_CHANNELS  0

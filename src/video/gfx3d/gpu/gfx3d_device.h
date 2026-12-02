@@ -29,7 +29,8 @@ typedef enum gfx3d_image_kind_t {
     GFX3D_IMAGE_COLOR,         /* RGBA, 8 bits a channel; drawn into */
     GFX3D_IMAGE_DEPTH,         /* 32-bit float; drawn into */
     GFX3D_IMAGE_DEPTH_STENCIL, /* 32-bit float depth and an 8-bit stencil; drawn into */
-    GFX3D_IMAGE_TEXELS         /* RGBA, 16-bit unsigned a channel; sampled */
+    GFX3D_IMAGE_TEXELS,        /* RGBA, 16-bit unsigned a channel; sampled */
+    GFX3D_IMAGE_DESTINATION    /* RGBA, 8 bits a channel; a colour image copied, which a shader blend samples */
 } gfx3d_image_kind_t;
 
 typedef struct gfx3d_rect_t {
@@ -58,6 +59,7 @@ typedef struct gfx3d_batch_t {
     const void      *uniforms; /* the Draw block of gfx3d_draw.glsl */
     size_t           uniform_bytes;               /* at most GFX3D_MAX_UNIFORMS */
     void            *texture[GFX3D_MAX_TEXTURES]; /* the texel image each stage samples, or NULL */
+    void            *destination;                 /* the destination image a shader blend reads, or NULL */
     const float     *vertices;
     unsigned int     vertex_count;
 } gfx3d_batch_t;
@@ -75,6 +77,8 @@ typedef struct gfx3d_device_t {
     void (*download)(void *dev, void *image, const gfx3d_rect_t *r, void *pixels);
     /* Red, green, blue and alpha from 0 to 1, or depth, or depth and stencil. */
     void (*clear)(void *dev, void *image, const gfx3d_rect_t *r, const float value[4]);
+    /* A colour image's pixels in r into a destination image's, at the same place. */
+    void (*copy)(void *dev, void *color, void *destination, const gfx3d_rect_t *r);
     void (*draw)(void *dev, const gfx3d_batch_t *batch);
     void (*finish)(void *dev);
 } gfx3d_device_t;
