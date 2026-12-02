@@ -1491,6 +1491,21 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dither = GFX3D_DITHER_FULL_RANGE_GREEN;
     refused_draw_lands_in_memory(backend, "refused green dither", &st, &refused, 0);
 
+    /* a combiner with a unit's own product, and one with a quantized operand */
+    for (int k = 0; k < 2; k++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        refused                             = st;
+        refused.combine                     = 1;
+        refused.combiner.color.rgb.a.source = GFX3D_SOURCE_ITERATED;
+        refused.combiner.color.rgb.c.source = GFX3D_SOURCE_ITERATED;
+        if (k)
+            refused.combiner.color.rgb.c.quantize = 1;
+        else
+            refused.combiner.color.own_product = 1;
+        refused_draw_lands_in_memory(backend, k ? "refused quantized operand" : "refused unit product", &st, &refused, 0);
+    }
+
     /* a texture of the Rage Pro's filter rule */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);

@@ -594,6 +594,20 @@ extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
 
+/* Whether an operand, or a unit's operand or product, is one the compilers and the shaders have: no operand quantized,
+   the unit's product the combiner's. */
+static inline int
+gfx3d_combine_plain(const gfx3d_combine_t *c)
+{
+    return !c->a.quantize && !c->b.quantize && !c->c.quantize && !c->d.quantize;
+}
+
+static inline int
+gfx3d_unit_plain(const gfx3d_unit_t *u)
+{
+    return !u->own_product && gfx3d_combine_plain(&u->rgb) && gfx3d_combine_plain(&u->alpha);
+}
+
 /* A raw texel, a palette index for CI4 and CI8, as ARGB8888; not of a 4:2:2 format, which needs its pair. */
 extern uint32_t gfx3d_decode_texel(const gfx3d_texture_t *tex, uint32_t raw);
 

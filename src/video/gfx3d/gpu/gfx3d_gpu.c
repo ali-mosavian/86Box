@@ -1637,6 +1637,18 @@ dither_drawable(const gfx3d_state_t *st)
         && ((st->dither_matrix != GFX3D_DITHER_4X8) || ((st->dither == GFX3D_DITHER_NONE) && !st->dither_subtract));
 }
 
+/* Whether the shader has the combiner's units: each with the combiner's product, no operand quantized. */
+static int
+combiner_drawable(const gfx3d_state_t *st)
+{
+    if (!st->combine)
+        return 1;
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (!gfx3d_unit_plain(&st->combiner.stage[i]))
+            return 0;
+    return gfx3d_unit_plain(&st->combiner.color) && (!st->fog || gfx3d_unit_plain(&st->combiner.fog));
+}
+
 /* Whether the destination alpha the blend cannot write can go in a draw of its own over the same pixels: before the
    colour, unless the colour blend reads it; after, when the depth test passes again where the colour's drew. */
 static int
@@ -1909,13 +1921,13 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
         || (st->dest_key.mode != GFX3D_KEY_OFF) || (st->blend && (st->blend_arithmetic != GFX3D_BLEND_TERMS))
-        || !dither_drawable(st)
+        || !dither_drawable(st) || !combiner_drawable(st)
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
         /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
-           table, alpha planes read or tested, destination key, blend rounding its sum once, dither the shader has
-           not, nearest keys, split chains, buffers outside video memory, pixels across pages, or a target of 10 bits
+           table, alpha planes read or tested, destination key, blend rounding its sum once, dither or combiner the
+           shader has not, nearest keys, split chains, buffers outside video memory, pixels across pages, or a target of 10 bits
            a channel, whose low bits software clears */
         return PATH_REFUSED;
 
