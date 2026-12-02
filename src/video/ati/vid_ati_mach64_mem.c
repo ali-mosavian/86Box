@@ -341,6 +341,10 @@ mach64_updatemapping(mach64_t *mach64)
         mach64_mapping_off(&mach64->mmio_mapping);
     }
 
+    /* With the VGA off, the window answers for the small apertures alone. */
+    if (!mach64_vga_enabled(mach64) && !(mach64->config_cntl & 4))
+        mach64_mapping_off(&svga->mapping);
+
     /* No LA17-LA23 in an 8-bit slot: nothing above 1 MB reaches the card,
        whatever CONFIG_CNTL says. */
     if (mach64->linear_base && !mach64->isa_8bit) {
