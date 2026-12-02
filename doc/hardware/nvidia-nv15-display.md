@@ -277,6 +277,10 @@ set) by nothing; `AR13` reads back as written. The NV4 BIOS's VBE display
 start writes `AR13` = 2 × (x mod 4) in its 8 bpp modes and 4 × (x mod 2) in
 its 16 bpp modes, a pan of whole bytes that the model does not apply.
 
+Extended scanout with the screen off (`SR01` bit 5) or the CRTC stopped
+(`CR17` bit 7 clear) shows a blank frame of the mode's size. nouveau's DPMS
+off writes both and turns the syncs off in `CR1A`, leaving the timings.
+
 ### DAC ports and palette
 
 The palette holds 256 entries of red, green and blue. Write the entry

@@ -121,6 +121,12 @@ nv_vga_recalc(svga_t *s)
                     pixel_format == 2 ? (rgb555 ? svga_render_15bpp_highres : svga_render_16bpp_highres) :
                     svga_render_32bpp_highres;
         s->rowoffset |= (s->crtc[0x19] & 0xe0) << 3;
+        if (s->scrblank || !(s->crtc[0x17] & 0x80)) {
+            /* DPMS and screen off keep the mode's size: the svga core leaves the width in character clocks then. */
+            s->hdisp *= 8;
+            s->dots_per_clock = 8;
+            s->render = svga_render_blank;
+        }
     }
     if (d->chip->crtc_timing_extensions)
         nv_vga_extend_timing(s);

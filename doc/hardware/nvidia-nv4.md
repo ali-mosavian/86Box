@@ -316,6 +316,12 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   BIOS's byte pans in 8 and 16 bpp are not modelled. The svga core panned
   71.86's 32 bpp desktop by 3 pixels into a left border of 0 and wrote
   before its line buffer (AddressSanitizer, at X's exit).
+- Extended scanout blanks at the mode's size while `SR01` bit 5 is set or
+  `CR17` bit 7 is clear ([display chapter](nvidia-nv15-display.md)). The
+  svga core leaves the width in character clocks then: after nouveau's DPMS
+  off (Debian 7, `xset dpms force off`) the 16 bpp renderer showed 80 pixels
+  of the old 640×480 frame. Found by reading the VGA registers before and
+  after through `/dev/port`.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.
