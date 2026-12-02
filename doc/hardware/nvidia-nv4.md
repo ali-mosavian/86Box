@@ -26,14 +26,17 @@ from the BIOS (ROM `54h`), bits 3–2 memory type, bit 4 128-bit memory,
 bit 5 AGP, bit 6 the 14.318 MHz crystal (clear: 13.5 MHz), bits 8–7 the
 TV format (3: none), bits 10–9 the AGP features exposed (0 2x with
 sideband, 1 1x with sideband, 2 2x pipelined, 3 1x pipelined), bit 11
-OVERWRITE. Strapped for AGP, the chip has an AGP 1.0 capability at `44h`,
-the only one (`STATUS` bit 4, `CAP_PTR` `44h`, next 0), with RQ 4;
-without, `CAP_PTR` reads 0. The BIOS's init script read-modify-writes the
-straps: bit 10 clear, OVERWRITE set.
+OVERWRITE. Strapped for AGP, the chip has an AGP 1.0 capability at `44h`
+(`STATUS` bit 4, next 0), with RQ 4, after a power management capability
+at `60h` (`CAP_PTR` `60h`, next `44h`); the datasheet draft shows `44h`
+alone. The BIOS's init script read-modify-writes the straps: bit 10
+clear, OVERWRITE set.
 
 PBUS mirrors PCI configuration space at `1800h`–`18FFh`. XP's in-box
 resource manager reads the AGP capability (`1844h`), `AGP_STATUS` (`1848h`)
-and `AGP_COMMAND` (`184Ch`) there.
+and `AGP_COMMAND` (`184Ch`) there. NVIDIA's resource managers take the bus
+as AGP only when `1860h` bits 15:8 are `44h`, the power management
+capability's next pointer.
 
 ## BIOS
 
@@ -114,8 +117,8 @@ xf86-video-nv 2.1.17 binds no DMA object to its class 42 surfaces, writes
 
 Classes 54h and 55h are the shared ones, drawn through gfx3d
 ([Celsius chapter](nvidia-nv15-celsius.md)). Their textures come through
-DMA object A or B; XP's in-box driver, without AGP, puts them in a paged
-PCI object in system memory (flags `0002103Dh`).
+DMA object A or B; XP's in-box driver, running the TNT as PCI, put them in
+a paged PCI object in system memory (flags `0002103Dh`).
 
 ## Driver behaviour
 
@@ -131,6 +134,21 @@ PCI object in system memory (flags `0002103Dh`).
   `PMC_INTR_0` and timing each poll on PTIMER, 250,000 times (about 6 s).
   Found by recording the board's inputs (`NV_TRACE_RECORD`) up to the crash
   and reading the minidumps on the guest's disk.
+- **AGP** (XP in-box 5.6.7.3 and 72.14, Win98 Detonator 3.68 and 71.84):
+  XP's `agp440` and Win98's PCI driver enable AGP 2x with sideband on the
+  440BX (`A8h` = `302h`) and the TNT (`4Ch`) at boot. Detonator 3.68's
+  resource manager sets its bus type to AGP (4) only when PBUS `1860h`
+  bits 15:8 are `44h`; only then does it reserve AGP memory through the
+  VMM's GART services. Its display driver, like XP's, sizes the AGP heap as
+  the smaller of `MAXAGPHEAPSIZE` (default 512 MB, at most half of RAM)
+  and the resource manager's configuration value `2Eh` (the AGP limit).
+  With 0 at `1860h`, 3.68, 71.84 and XP's 5.6.7.3 showed DxDiag "AGP
+  Texture Acceleration: Not Available", and Quake III named "RIVA
+  TNT/PCI"; 72.14, which also reads `1860h`, showed "Enabled". None
+  programmed the 440BX's GART table (`ATTBASE`) during DxDiag's tests, while
+  NV3's 3.37 on the same Win98 does. Found by tracing PCI configuration and
+  PBUS accesses (`BOX_VIDEO_TRACE`) under each driver and reading the 3.68
+  resource manager's and both XP display drivers' code.
 
 ## Model choices
 
@@ -153,6 +171,10 @@ PCI object in system memory (flags `0002103Dh`).
 - `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
   value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
   wrote `1Fh`.
+- The capability list starts with power management at `60h`, then AGP at
+  `44h` (`pci_pm`), as on NV10. Without it NVIDIA's Windows drivers ran the
+  board as PCI (see Driver behaviour); NVIDIA's drivers decide over the
+  datasheet draft, which ends the list at `44h`.
 - PBUS mirrors 256 bytes of configuration space (`pbus_mirror_size`), as
   on NV3 and NV10. With 64, the AGP capability read 0 through `1844h` and
   `1848h`.

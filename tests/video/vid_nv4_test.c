@@ -49,8 +49,11 @@ test_card_bios_memory_config(void)
 }
 
 /* The RIVA TNT datasheet (NVIDIA, 1997-98): straps on TVD[10:0], bit 5 AGP; with it, STATUS has CAP_LIST, the
-   66 MHz bit follows strap bit 0, and CAP_PTR names an AGP 1.0 capability at 44h, the last in the list, with RQ 4.
-   NVIDIA's drivers take the bus type from strap bit 5, and riva_hw.c the memory width from bit 4. */
+   66 MHz bit follows strap bit 0, and an AGP 1.0 capability at 44h ends the list, with RQ 4. riva_hw.c takes the
+   memory width from strap bit 4. NVIDIA's resource managers (Detonator 3.68 for Win9x, XP's in-box 5.6.7.3) take the
+   bus as AGP only when PBUS 1860h, PCI 60h, has 44h in bits 15:8: the next pointer of a capability at 60h, power
+   management, as on NV10. Without it both ran the TNT as a PCI card: DxDiag "AGP Texture Acceleration: Not
+   Available", Quake III "RIVA TNT/PCI". */
 static void
 test_card_agp(void)
 {
@@ -60,7 +63,10 @@ test_card_agp(void)
     CHECK(straps & 0x20, "AGP strap: %08x", straps);
     CHECK(straps & 0x10, "128-bit memory strap: %08x", straps);
     CHECK(nv3_rig_config_read(r, 0x06, 2) == 0x0230, "STATUS %04x", nv3_rig_config_read(r, 0x06, 2));
-    CHECK(nv3_rig_config_read(r, 0x34, 1) == 0x44, "capability pointer %02x", nv3_rig_config_read(r, 0x34, 1));
+    CHECK(nv3_rig_config_read(r, 0x34, 1) == 0x60, "capability pointer %02x", nv3_rig_config_read(r, 0x34, 1));
+    CHECK((nv3_rig_config_read(r, 0x60, 4) & 0xffff) == 0x4401, "power management, then AGP: %08x",
+          nv3_rig_config_read(r, 0x60, 4));
+    CHECK((rd(r, 0x1860) & 0xff00) == 0x4400, "PBUS 1860h %08x: the drivers' AGP test", rd(r, 0x1860));
     CHECK(nv3_rig_config_read(r, 0x44, 4) == 0x00100002, "AGP 1.0, last in the list: %08x",
           nv3_rig_config_read(r, 0x44, 4));
     CHECK(nv3_rig_config_read(r, 0x48, 4) == 0x04000203, "AGP_STATUS %08x", nv3_rig_config_read(r, 0x48, 4));
