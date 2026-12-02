@@ -159,13 +159,12 @@ nv_image_method(nv_t *d, const nv_class_t *cls, unsigned channel, unsigned subch
     const unsigned rop = combine.rop;
     const unsigned surface_format = nv_surface_formats(d) & 0xf;
     const int raw_y32 = surface_format == 0xd && format == 0xd && rop == 0xcc && operation < 4;
-    // NV10's class 61, and every image from CPU of a chip whose 2D takes X8R8G8B8 into 32-bit surfaces.
-    const int xrgb = (cls->rules & NV_CLASS_IFC_XRGB) || (!indexed && d->chip->graph_2d_formats);
     const int legacy_format = (format == (indexed ? 0xe : 0xa) && surface_format == 5) ||
-                              (xrgb && ((format == 0xe && surface_format == 7) || raw_y32));
+                              ((cls->rules & NV_CLASS_IFC_XRGB) && ((format == 0xe && surface_format == 7) || raw_y32));
     const int legacy = legacy_format &&
                        !(context_a & 0x1000) && (operation == 0 || operation == 1 || operation == 3);
-    const int native = cls->rules & NV_CLASS_NATIVE_IFC;
+    const int native = (cls->rules & NV_CLASS_NATIVE_IFC) ||
+                       ((cls->rules & NV_CLASS_FORMATS_IFC) && d->chip->graph_2d_formats);
     const int raw_y8 = !indexed && surface_format == 1 && format == 0xe && operation < 4;
     const int native_format = raw_y32 || ((format == 0xa || format == 0xd || format == 0xe) &&
                               (surface_format == 5 || surface_format == 7 || surface_format == 0xc));
@@ -294,7 +293,7 @@ const nv_class_t nv10_iifc64_class = {
 const nv_class_t nv4_ifc_class = {
     .id       = 0x61,
     .format   = NV_FORMAT_UPLOAD,
-    .rules    = NV_CLASS_NOTIFY_DMA,
+    .rules    = NV_CLASS_NOTIFY_DMA | NV_CLASS_FORMATS_IFC,
     .software = { { 0x184, 0x19c }, { 0x2fc, 0x2fc } },
     .method   = nv_image_method
 };

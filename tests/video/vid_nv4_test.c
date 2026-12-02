@@ -247,6 +247,37 @@ test_2d_line(void)
     nv3_rig_destroy(r);
 }
 
+/* XP's in-box driver at 32 bpp also uploads A8R8G8B8 images (class 61 format word 0D00h) into an A8R8G8B8 surface
+   pair (class 42 format 10, SURFACE_FORMAT CCh). */
+static void
+test_2d_ifc_argb_into_argb(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(10, 0x01018061, 0x0d00);
+
+    nv4_method(r, 1, 0x304, 0x00010001);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    nv4_method(r, 1, 0x30c, 0x00010001);
+    nv4_method(r, 1, 0x400, 0x80ff8040);
+    CHECK(vram32(r, SURFACE_PITCH + 4) == 0x80ff8040, "pixel %08x", vram32(r, SURFACE_PITCH + 4));
+    nv3_rig_destroy(r);
+}
+
+/* ... and clears with GDI rectangles (class 4A, colour format word 0C01h) into a Y32 surface pair (class 42 format
+   11, SURFACE_FORMAT DDh). */
+static void
+test_2d_gdi_rect_y32(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(11, 0x0100804a, 0x0c01);
+
+    nv4_method(r, 1, 0x3fc, 0x12345678);
+    nv4_method(r, 1, 0x400, 0x00010002);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram32(r, SURFACE_PITCH + 8) == 0x12345678, "pixel %08x", vram32(r, SURFACE_PITCH + 8));
+    CHECK(vram32(r, SURFACE_PITCH + 12) == 0 && vram32(r, SURFACE_PITCH + 4) == 0, "around %08x %08x",
+          vram32(r, SURFACE_PITCH + 4), vram32(r, SURFACE_PITCH + 12));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -328,6 +359,8 @@ static const test_t twod_tests[] = {
     { "blit 32 bits",              test_2d_blit_32_bit          },
     { "GDI mono 32 bits",          test_2d_gdi_mono_32_bit      },
     { "line",                      test_2d_line                 },
+    { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
+    /* GDI_Y32_PENDING */
     { NULL,                        NULL                         }
 };
 
