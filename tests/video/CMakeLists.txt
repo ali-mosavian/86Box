@@ -189,6 +189,14 @@ if(BUILD_TESTING)
         target_link_libraries(voodoo_gfx3d_tests PRIVATE m)
     endif()
     add_test(NAME Voodoo.Gfx3D COMMAND voodoo_gfx3d_tests)
+    # again on each host GPU backend gfx3d is built with
+    get_target_property(voodoo_gfx3d_backends gfx3d GFX3D_BACKENDS)
+    foreach(backend IN LISTS voodoo_gfx3d_backends)
+        if(NOT backend STREQUAL "software")
+            add_test(NAME Voodoo.Gfx3D.${backend} COMMAND voodoo_gfx3d_tests ${backend})
+            set_tests_properties(Voodoo.Gfx3D.${backend} PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
+    endforeach()
 
     # The Voodoo recompiler test includes the renderer and the host's recompiler.
     add_executable(voodoo_codegen_tests vid_voodoo_codegen_test.c)
