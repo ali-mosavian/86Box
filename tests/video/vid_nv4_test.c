@@ -750,6 +750,33 @@ test_3d_held_across_surfaces(void)
     nv3_rig_destroy(r);
 }
 
+/* The context classes (ROP 43h, patterns 44h and 18h, chroma key 57h, beta 72h) set state later drawing combines
+   with; on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_contexts(void)
+{
+    static const struct {
+        uint32_t word0, word1;
+        unsigned count;
+        uint32_t methods[6][2];
+    } contexts[] = {
+        { 0x43, 0, 1, { { 0x300, 0xcc } } },
+        { 0x44, 2, 6, { { 0x300, 3 }, { 0x304, 1 }, { 0x308, 0 }, { 0x30c, 1 }, { 0x310, 0x00ff0000 }, { 0x318, 0xaa55aa55 } } },
+        { 0x18, 2, 3, { { 0x308, 0 }, { 0x314, 0x0000ff00 }, { 0x31c, 0x55aa55aa } } },
+        { 0x57, 0, 2, { { 0x300, 1 }, { 0x304, 0x00123456 } } },
+        { 0x72, 0, 1, { { 0x300, 0x7f7f7f7f } } },
+    };
+
+    for (unsigned c = 0; c < sizeof(contexts) / sizeof(contexts[0]); c++) {
+        nv3_rig_t *r = nv4_held_setup(contexts[c].word0, contexts[c].word1);
+        uint32_t   gave_back;
+
+        CHECK(nv4_held_through(r, contexts[c].methods, contexts[c].count, &gave_back),
+              "class %02x: method %03x gave VRAM back", contexts[c].word0, gave_back);
+        nv3_rig_destroy(r);
+    }
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -917,6 +944,7 @@ static const test_t threed_tests[] = {
     { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
     { "held across texture from CPU", test_3d_held_across_texture_from_cpu },
     { "held across surfaces", test_3d_held_across_surfaces },
+    { "held across contexts", test_3d_held_across_contexts },
     { NULL,                  NULL                        }
 };
 
