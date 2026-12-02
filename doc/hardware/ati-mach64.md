@@ -28,7 +28,11 @@ apertures stay. A BIOS sets the bit to make its card a secondary one.
 ## VGA sleep
 
 From the VT on, every chip has GENENA (46E8h) and GENVS (102h). PCI 40h
-bit 3 turns off the decoding of GENENA (RRG-G02700 7-4 and 10-24). At
+bit 3 turns off the decoding of GENENA (RRG-G02700 7-4 and 10-24). The VGA
+decodes its ports and memory window only while GENENA bit 3 and GENVS bit
+0 are both set. GENVS takes writes only while GENENA bit 4 is set
+(10-22, 10-24). The two ports stay decoded, so that software can wake the
+VGA. At
 power-up, PCI 40h has bit 2 set, block I/O, as the boards' strap sets
 it. The GX and CT have no GENENA or GENVS.
 

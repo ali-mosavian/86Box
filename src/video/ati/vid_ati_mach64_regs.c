@@ -1223,11 +1223,10 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                         uint32_t old = mach64->config_cntl;
 
                         WRITE8(addr, mach64->config_cntl, val);
-                        if (mach64->config_cntl != old)
+                        if ((mach64->config_cntl ^ old) & (1u << 19))
+                            mach64_vga_decode_changed(mach64); /* CFG_VGA_DIS */
+                        else if (mach64->config_cntl != old)
                             mach64_updatemapping(mach64);
-                        /* CFG_VGA_DIS moves the VGA's ports. */
-                        if (((mach64->config_cntl ^ old) & (1u << 19)) && (!mach64->pci || (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO)))
-                            mach64_io_map(mach64);
                     }
                     break;
                 case 0xe4 ... 0xe7:
