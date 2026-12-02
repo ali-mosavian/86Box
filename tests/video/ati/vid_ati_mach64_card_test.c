@@ -108,6 +108,46 @@ pll_write(mach64_t *mach64, uint8_t reg, uint8_t val)
     mach64_ext_writeb(0x492, val, mach64);
 }
 
+/* In VGA modes the dot clock is the PLL's VCLK that GENMO bits 3:2 pick,
+   CLOCK_SEL picking it only outside them (VT RRG 4-38): the BIOS's
+   132-column modes program VCLK2 and select it there. */
+static void
+vga_clock_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64ct_device), BOARD(mach64vt_device), BOARD(mach64ragepro_device)
+    };
+    extern double cpuclock;
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        double    vclk2;
+        double    got;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        pll_write(mach64, 0x02, 33);   /* PLL_REF_DIV */
+        pll_write(mach64, 0x05, 0x03); /* PLL_VCLK_CNTL: VCLK from the PLL */
+        pll_write(mach64, 0x06, 0x10); /* VCLK_POST_DIV: VCLK2 by 2 */
+        pll_write(mach64, 0x09, 0xa0); /* VCLK2_FB_DIV */
+        vclk2                 = mach64->pll_freq[2];
+        mach64->crtc_gen_cntl = 0; /* VGA mode */
+        mach64->svga.miscout  = 0x0b;
+        mach64->svga.clock    = 0;
+        mach64_recalctimings(&mach64->svga);
+        got = (mach64->svga.clock > 0.0) ? (cpuclock * (double) (1ULL << 32)) / mach64->svga.clock : 0.0;
+        if ((vclk2 <= 0.0) || (got < (vclk2 - 1.0)) || (got > (vclk2 + 1.0))) {
+            printf("FAIL %s: a VGA mode on VCLK2 runs at %.0f Hz, not %.0f\n", cards[i].name, got, vclk2);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* Every Rage Pro clocks its modes from the extended VPLL: ATI's 4.13
    Windows 9x driver sets EXT_VPLL_EN (PLL 19h bit 2) and writes 640x480 as
    reference 31, feedback 437 (1Ah-1Ch) and post divider 8, 25.23 MHz from
@@ -569,6 +609,7 @@ main(int argc, char **argv)
     }
     board_tests();
     ext_vpll_tests();
+    vga_clock_tests();
     aux_aperture_tests();
     pci_command_tests();
     gp_io_sparse_tests();
