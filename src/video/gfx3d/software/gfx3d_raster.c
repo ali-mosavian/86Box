@@ -286,7 +286,23 @@ mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffu
     return 1;
 }
 
-/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates. */
+/* -log2 of w as GFX3D_LOD_TRIANGLE_W takes it: w's exponent, and a 16th by the top 3 bits of its mantissa; 0 of a w
+   that is not positive and finite. */
+static float
+w_lod(float w)
+{
+    static const uint8_t sixteenths[8] = { 0, 2, 5, 7, 9, 11, 13, 14 };
+    int                  e;
+    int                  j;
+
+    if (!(w > 0.0f) || !isfinite(w))
+        return 0.0f;
+    j = (int) ((frexpf(w, &e) * 2.0f - 1.0f) * 8.0f);
+    return (float) (1 - e) - (float) sixteenths[j] / 16.0f;
+}
+
+/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates, or as the
+   texture's rule says. */
 static float
 texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
             const gfx3d_coord_t *dy, float s, float t)
@@ -300,6 +316,8 @@ texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coo
     float       rho_x;
     float       rho_y;
 
+    if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
+        return tex->lod + w_lod(p->w);
     if (st->perspective && (p->w != 0.0f)) {
         const float iw = 1.0f / p->w;
 
@@ -1063,6 +1081,24 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     return d.covered;
 }
 
+/* The state a triangle of a first vertex v draws with: st, or own, st with the vertex's lod in its textures of
+   GFX3D_LOD_TRIANGLE_W. */
+static const gfx3d_state_t *
+triangle_state(const gfx3d_state_t *st, const gfx3d_vertex_t *v, gfx3d_state_t *own)
+{
+    const gfx3d_state_t *drawn = st;
+
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (st->texture[i].lod_rule == GFX3D_LOD_TRIANGLE_W) {
+            if (drawn == st) {
+                *own  = *st;
+                drawn = own;
+            }
+            own->texture[i].lod = v->lod[i];
+        }
+    return drawn;
+}
+
 unsigned int
 gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                          const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
@@ -1076,8 +1112,9 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     gfx3d_attr_t a0;
     gfx3d_attr_t a1;
     gfx3d_attr_t a2;
-    draw_t       d;
-    double       inv_area;
+    gfx3d_state_t own;
+    draw_t        d;
+    double        inv_area;
 
     if (!has_area(area))
         return 0;
@@ -1101,7 +1138,7 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
 #undef FLAT
     }
 
-    draw_init(&d, mem, st, pixel_center, row, rows, compiled);
+    draw_init(&d, mem, triangle_state(st, v0, &own), pixel_center, row, rows, compiled);
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }

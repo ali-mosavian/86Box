@@ -216,6 +216,16 @@ typedef enum gfx3d_filter_rule_t {
     GFX3D_FILTER_RULE_CELLS
 } gfx3d_filter_rule_t;
 
+/* Where a texture's level of detail comes from, and how it picks the levels. */
+typedef enum gfx3d_lod_rule_t {
+    GFX3D_LOD_FOOTPRINT,        /* log2 of the texels a pixel's footprint covers; its fraction weighs two levels */
+    GFX3D_LOD_FOOTPRINT_LINEAR, /* the same, but the second of two levels weighs 2^f - 1, f the fraction */
+    /* as the ATI Rage Pro's: lod of the triangle's first vertex, plus -log2 of the pixel's w, its exponent and a 16th
+       for its mantissa's top 3 bits; one level is the lowest at or above it, two weigh by its 16ths, and a bilinear
+       minifying filter goes no further than the last level but two */
+    GFX3D_LOD_TRIANGLE_W
+} gfx3d_lod_rule_t;
+
 typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_NONE,
     GFX3D_MIP_NEAREST,
@@ -614,6 +624,7 @@ typedef struct gfx3d_texture_t {
     gfx3d_filter_t     mag_filter;
     gfx3d_filter_t     min_filter;
     gfx3d_mip_filter_t mip_filter;
+    gfx3d_lod_rule_t   lod_rule;
     gfx3d_parity_t     level_parity;
     float              texel_offset; /* added to a coordinate in texels of the level sampled, as NV3 samples */
     int                fixed_lod; /* use lod instead of deriving it from the texture coordinates */
@@ -783,6 +794,7 @@ typedef struct gfx3d_attr_t {
 typedef struct gfx3d_vertex_t {
     float        x, y; /* screen position in pixels */
     gfx3d_attr_t attr;
+    float        lod[GFX3D_MAX_TEXTURES]; /* a triangle's, under GFX3D_LOD_TRIANGLE_W, its first vertex's; else unread */
 } gfx3d_vertex_t;
 
 /* A rectangle of pixels in video memory that all become one value. */
