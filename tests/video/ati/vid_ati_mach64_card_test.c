@@ -312,6 +312,37 @@ dac_power_down_tests(void)
     }
 }
 
+/* BUS_HOST_ERR_INT (BUS_CNTL 23) reads its status, a written 1
+   acknowledges it and a 0 leaves it, and with BUS_HOST_ERR_INT_EN (22) it
+   holds INTA (RRG-G02700 4-8). */
+static void
+bus_error_ack_tests(void)
+{
+    mach64_t *mach64;
+    uint8_t   byte2;
+    int       kept;
+    int       held;
+
+    memset(&card_host, 0, sizeof(card_host));
+    card_host.board = &mach64vt_device;
+    mach64          = mach64vt_device.init(&mach64vt_device);
+    byte2           = (mach64->bus_cntl >> 16) & 0x7f;
+    mach64_ext_writeb(0x4a2, byte2 | 0x40, mach64); /* BUS_HOST_ERR_INT_EN */
+    mach64->bus_cntl |= BUS_HOST_ERR_INT;           /* as a cut-short draw raises it */
+    mach64_update_irqs(mach64);
+    held = card_host.inta;
+    mach64_ext_writeb(0x4a2, byte2 | 0x40, mach64);
+    mach64_ext_writeb(0x4a0, mach64->bus_cntl & 0xff, mach64); /* another byte */
+    kept = !!(mach64->bus_cntl & BUS_HOST_ERR_INT) && card_host.inta;
+    mach64_ext_writeb(0x4a2, byte2 | 0xc0, mach64);
+    if (!held || !kept || (mach64->bus_cntl & BUS_HOST_ERR_INT) || card_host.inta) {
+        printf("FAIL BUS_HOST_ERR_INT: INTA %d, kept by a 0 %d, %s by a 1\n", held, kept,
+               (mach64->bus_cntl & BUS_HOST_ERR_INT) ? "kept" : "cleared");
+        failures++;
+    }
+    mach64vt_device.close(mach64);
+}
+
 /* CRTC_VLINE_INT (CRTC_INT_CNTL bit 4) as each line starts, line 0
    included: svga starts a frame's first line with its counter still at
    vtotal, and wraps it after the line callback. */
@@ -616,6 +647,7 @@ main(int argc, char **argv)
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();
+    bus_error_ack_tests();
     vga_retrace_interrupt_tests();
     dac_power_down_tests();
     pci_40h_tests();

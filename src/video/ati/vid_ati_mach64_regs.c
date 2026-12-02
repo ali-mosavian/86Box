@@ -1152,13 +1152,15 @@ mach64_ext_writeb(uint32_t addr, uint8_t val, void *priv)
                     break;
                 case 0xa0 ... 0xa3:
                     /* BUS_CNTL (RRG 3-2): bits 21 and 23 read as the FIFO and
-                       host data error interrupts, which nothing raises here,
-                       and a write to them acknowledges. */
+                       host data error interrupts, and a written 1 acknowledges
+                       one; a 0 leaves it (RRG-G02700 4-8). */
                     {
-                        uint32_t old = mach64->bus_cntl;
+                        const uint32_t status = BUS_FIFO_ERR_INT | BUS_HOST_ERR_INT;
+                        const uint32_t ack    = status & ((uint32_t) val << ((addr & 3) * 8));
+                        uint32_t       old    = mach64->bus_cntl;
 
                         WRITE8(addr, mach64->bus_cntl, val);
-                        mach64->bus_cntl &= ~((1u << 21) | (1u << 23));
+                        mach64->bus_cntl = (mach64->bus_cntl & ~status) | (old & status & ~ack);
                         mach64_update_irqs(mach64);
                         if ((mach64->bus_cntl ^ old) & (1u << 12))
                             mach64_update_rom(mach64); /* BUS_ROM_DIS */
