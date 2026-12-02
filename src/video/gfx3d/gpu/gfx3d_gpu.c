@@ -147,6 +147,7 @@ GPU_SAME(SH_BLEND_INV_DST_ALPHA, GFX3D_BLEND_INV_DST_ALPHA);
 GPU_SAME(SH_BLEND_DST_COLOR, GFX3D_BLEND_DST_COLOR);
 GPU_SAME(SH_BLEND_INV_DST_COLOR, GFX3D_BLEND_INV_DST_COLOR);
 GPU_SAME(SH_BLEND_SRC_ALPHA_SATURATE, GFX3D_BLEND_SRC_ALPHA_SATURATE);
+GPU_SAME(SH_BLEND_PREFOG_COLOR, GFX3D_BLEND_PREFOG_COLOR);
 GPU_SAME(SH_BLEND_OP_ADD, GFX3D_BLEND_OP_ADD);
 GPU_SAME(SH_BLEND_OP_SUBTRACT, GFX3D_BLEND_OP_SUBTRACT);
 GPU_SAME(SH_BLEND_OP_REVERSE_SUBTRACT, GFX3D_BLEND_OP_REVERSE_SUBTRACT);
@@ -496,7 +497,9 @@ blend_reads_dest_color(const gfx3d_state_t *st)
 static int
 shader_blended(const gfx3d_state_t *st)
 {
-    return st->blend && (st->blend_wrap || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->dither_subtract && blend_reads_dest_color(st)));
+    return st->blend
+        && (st->blend_wrap || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
+            || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR) || (st->dither_subtract && blend_reads_dest_color(st)));
 }
 
 /* How the GPU writes the destination's alpha; 0 when the shader would have to change an alpha the colour blend

@@ -1912,6 +1912,15 @@ main(int argc, char **argv)
         check_on_device(gpu, "blend truncated", &st, NULL, 0);
         st.blend_product = GFX3D_PRODUCT_ROUND;
 
+        /* the destination weighed by the source as it was before the fog, as Glide's GR_BLEND_PREFOG_COLOR, in the
+           shader */
+        st.fog       = 1;
+        st.fog_color = 0x204060;
+        st.blend_src = GFX3D_BLEND_ONE;
+        st.blend_dst = GFX3D_BLEND_PREFOG_COLOR;
+        check_on_device(gpu, "blend prefog colour", &st, NULL, 0);
+        st.fog = 0;
+
         /* a combine weighing by truncated products: the iterated colour by colour 0's alpha */
         st.blend                      = 0;
         st.combine                    = 1;
