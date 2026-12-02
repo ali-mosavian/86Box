@@ -289,14 +289,14 @@ typedef struct gfx3d_combine_t {
     int             signed_add;
     unsigned int    scale; /* 0 to 2 */
     int             invert;
+    int             own_product; /* scales by product in place of the combiner's */
+    gfx3d_product_t product;
 } gfx3d_combine_t;
 
 typedef struct gfx3d_unit_t {
     gfx3d_combine_t rgb;
     gfx3d_combine_t alpha;
     gfx3d_flip_t    flip;
-    int             own_product; /* scales by product in place of the combiner's */
-    gfx3d_product_t product;
 } gfx3d_unit_t;
 
 /* A key: a value matches when func(value & mask, key & mask) holds; a texture's on its texels, a combine key's on a

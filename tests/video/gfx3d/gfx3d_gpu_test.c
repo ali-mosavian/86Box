@@ -1502,7 +1502,7 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
         if (k)
             refused.combiner.color.rgb.c.quantize = 1;
         else
-            refused.combiner.color.own_product = 1;
+            refused.combiner.color.rgb.own_product = 1;
         refused_draw_lands_in_memory(backend, k ? "refused quantized operand" : "refused unit product", &st, &refused, 0);
     }
 

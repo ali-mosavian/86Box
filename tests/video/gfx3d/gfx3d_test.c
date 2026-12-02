@@ -3645,7 +3645,7 @@ test_truncating_products(void)
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x404040);
 }
 
-/* The units of a combiner take products of their own, and the rest the combiner's: a modulate that truncates beside a
+/* The combines of a combiner take products of their own, and the rest the combiner's: a modulate that truncates beside a
    fog that rounds, as the ATI Rage Pro's. An operand quantized to its top 4 bits n, under the shifted product, weighs by
    n + 1 16ths, none of n 0. */
 static void
@@ -3663,22 +3663,34 @@ test_unit_products(void)
     in.iterated   = 0xfffefefe;
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 100); /* 254 * 100 / 255 is 99.6: rounded */
     CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
-    c.color.own_product = 1;
-    c.color.product     = GFX3D_PRODUCT_TRUNCATE;
+    c.color.rgb.own_product = 1;
+    c.color.rgb.product     = GFX3D_PRODUCT_TRUNCATE;
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 99);
     CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
     c.product         = GFX3D_PRODUCT_TRUNCATE;
-    c.fog.own_product = 1;
-    c.fog.product     = GFX3D_PRODUCT_ROUND;
+    c.fog.rgb.own_product = 1;
+    c.fog.rgb.product     = GFX3D_PRODUCT_ROUND;
     CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+
+    /* a unit's alpha takes the combiner's where its colour has its own */
+    memset(&c, 0, sizeof(c));
+    c.color.rgb.a           = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c           = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.alpha           = c.color.rgb;
+    c.color.rgb.own_product = 1;
+    c.color.rgb.product     = GFX3D_PRODUCT_TRUNCATE;
+    c.color0                = 0x64646464;
+    in.iterated             = 0xfefefefe;
+    CHECK(gfx3d_combine_pixel(&c, 0, &in) == 0x64636363);
+    in.iterated = 0xfffefefe;
 
     /* a stage's, and the texel stage beside it the combiner's */
     memset(&c, 0, sizeof(c));
     c.stage[1]               = c.stage[0];
     c.stage[0].rgb.a         = operand_of(GFX3D_SOURCE_TEXEL);
     c.stage[0].rgb.c         = operand_of(GFX3D_SOURCE_COLOR0);
-    c.stage[0].own_product   = 1;
-    c.stage[0].product       = GFX3D_PRODUCT_TRUNCATE;
+    c.stage[0].rgb.own_product = 1;
+    c.stage[0].rgb.product     = GFX3D_PRODUCT_TRUNCATE;
     c.color0                 = 0x00646464;
     c.color.rgb.a            = operand_of(GFX3D_SOURCE_TEXTURE);
     c.color.rgb.c            = operand_of(GFX3D_SOURCE_ZERO);
@@ -3714,9 +3726,9 @@ test_unit_products(void)
         st.color_format = GFX3D_FMT_RGB565;
         st.combine      = 1;
         CHECK(gfx3d_jit_covered(&st, &layout));
-        st.combiner.color.own_product = 1;
+        st.combiner.color.rgb.own_product = 1;
         CHECK(!gfx3d_jit_covered(&st, &layout));
-        st.combiner.color.own_product    = 0;
+        st.combiner.color.rgb.own_product = 0;
         st.combiner.color.rgb.c.quantize = 1;
         CHECK(!gfx3d_jit_covered(&st, &layout));
         st.combiner.color.rgb.c.quantize   = 0;
