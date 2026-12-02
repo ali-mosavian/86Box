@@ -1292,6 +1292,24 @@ test_display_dpms(void)
     nv3_rig_destroy(r);
 }
 
+/* Detonator 6.50 for Windows 2000 leaves CR17 at A3h (word mode) in its 1024x768x32 mode, where 72.14 writes E3h;
+   both show their desktops on a TNT, so extended scanout reads video memory linearly whatever CR17 and CR14 say.
+   Before, the svga core applied word-mode addressing to it: two side-by-side copies of the desktop, lines doubled. */
+static void
+test_display_extended_linear(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    nv3_rig_display_t display;
+
+    crtc_write(r, 0x17, 0xa3);
+    nv3_rig_display(r, &display);
+    CHECK(!display.linear, "VGA scanout with CR17 A3h addresses linearly");
+    crtc_write(r, 0x28, 0x03);
+    nv3_rig_display(r, &display);
+    CHECK(display.linear, "32 bpp scanout with CR17 A3h does not address linearly");
+    nv3_rig_destroy(r);
+}
+
 typedef struct {
     const char *name;
     void (*run)(void);
@@ -1357,6 +1375,7 @@ static const test_t display_tests[] = {
     { "PCRTC config",     test_display_pcrtc_config     },
     { "long horizontal blank", test_display_long_horizontal_blank },
     { "DPMS",             test_display_dpms             },
+    { "extended linear",  test_display_extended_linear  },
     { NULL,               NULL                          }
 };
 

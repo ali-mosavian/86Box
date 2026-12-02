@@ -75,7 +75,9 @@ component, and the DAC drives the analog outputs at the VPLL rate.
   attribute controller format text and planar modes exactly as a VGA does.
   The start address comes from `CR0C`/`CR0D` (and `CR19` bits 4:0).
 - `CR28` = 1, 2 or 3: extended packed-pixel modes with 8, 16 or 32 bits per
-  pixel. Pixels are read linearly from VRAM. The pitch is the offset field
+  pixel. Pixels are read linearly from VRAM, whatever the word and dword
+  modes of `CR17` and `CR14` say (Detonator 6.50 leaves `CR17` = `A3h`,
+  word mode, at 32 bpp). The pitch is the offset field
   (`CR13`, `CR19` bits 7:5) times 8 bytes. Drivers place the whole byte
   start address in PCRTC START (`MMIO 600800h`) and keep `CR0C`, `CR0D` and
   `CR19` bits 4:0 at zero. Timing still comes from `CR00`–`CR18`, widened

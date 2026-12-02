@@ -355,6 +355,13 @@ Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.
   BIOS's byte pans in 8 and 16 bpp are not modelled. The svga core panned
   71.86's 32 bpp desktop by 3 pixels into a left border of 0 and wrote
   before its line buffer (AddressSanitizer, at X's exit).
+- Extended scanout and the `A0000h` window address video memory linearly
+  (the svga core's `fb_only`), whatever `CR14` and `CR17` say. Detonator
+  6.50 for Windows 2000 leaves `CR17` = `A3h` (word mode) at 1024×768×32,
+  where 72.14 writes `E3h`; the svga core applied word-mode addressing and
+  6.50's desktop showed as two side-by-side copies with doubled lines after
+  its first mode switch. Found by comparing both drivers' CRTC writes for the
+  same mode (`NV4_TRACE`).
 - `CR1A` bits 7:6 (sync off) put the display in DPMS: a black frame of
   the screen's last size ([display chapter](nvidia-nv15-display.md)), and
   extended scanout with the screen off keeps the mode's width. nouveau's DPMS

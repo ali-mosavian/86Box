@@ -128,6 +128,9 @@ nv_vga_recalc(svga_t *s)
     s->write_bank = (uint32_t) s->crtc[0x1d] << bank_shift;
     const unsigned pixel_format = s->crtc[0x28] & 3;
     s->remap_scanout = pixel_format && nv10_pfb_aperture_tiled(d) ? nv10_scanout_address : NULL;
+    // Extended modes address video memory linearly, whatever CR14 and CR17 say: Detonator 6.50 leaves CR17 in word
+    // mode at 32 bpp.
+    s->fb_only = pixel_format != 0;
     s->attrregs[0x13] = nv_vga_panning(d);
     // CR1A bits 7:6 turn the horizontal and vertical syncs off: DPMS standby, suspend and off (nouveau's
     // nv_crtc_dpms). With no sync the monitor shows nothing.
