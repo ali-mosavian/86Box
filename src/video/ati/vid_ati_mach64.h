@@ -133,25 +133,11 @@ typedef struct fifo_entry_t {
     uint32_t val;
 } fifo_entry_t;
 
-enum {
-    MACH64_GX = 0,
-    MACH64_CT,
-    MACH64_VT,
-    MACH64_VT2,
-    MACH64_GT, /* Original 3D Rage (GT-A2), VT-style overlay. */
-    MACH64_GTB, /* 3D Rage II/II+; before the VT3, whose GP_IO DDC it does not have */
-    MACH64_VT3
-};
-
-#define MACH64_FLAG_RAGE2   (1 << 26) /* GT-B before the II+ DVD (GT PCI ID); not bit 20, the Rage IIC's */
+/* A board's device_t local: it is on a motherboard, whose BIOS holds the
+   card's; its memory is DRAM (256Kx16), not VRAM (the GX's Graphics
+   Xpression). */
 #define MACH64_FLAG_ONBOARD (1 << 19)
-#define MACH64_FLAG_DRAM    (1 << 17) /* the board's memory is DRAM (256Kx16), not VRAM */
-#define MACH64_FLAG_RAGE2C  (1 << 20) /* 3D Rage IIC, the GT-B under PCI ID GV (4756h) */
-#define MACH64_FLAG_RAGEPRO (1 << 21) /* 3D Rage Pro, the GT-B core plus its own setup engine, bus master and AGP */
-#define MACH64_FLAG_PQFP    (1 << 22) /* The Rage Pro's PCI PQFP package, PCI ID GP (4750h) */
-#define MACH64_FLAG_GD      (1 << 23) /* The Rage Pro's AGP 1x-only BGA package, PCI ID GD (4744h) */
-#define MACH64_FLAG_RAGEXL  (1 << 24) /* Rage XL, the Rage Pro core with the LT Pro's PLL and LCD registers */
-#define MACH64_FLAG_RAGELT  (1 << 25) /* Rage LT Pro, the mobile Rage Pro: LCD registers, shadow and second CRTC, power management */
+#define MACH64_FLAG_DRAM    (1 << 17)
 #define MACH64_PCI_IOCONFIG 0x40        // "User Defined Configuration"
 
 /* The Rage LT Pro card's PLL reference, a 29.498928 MHz crystal (as
@@ -398,7 +384,6 @@ typedef struct mach64_t {
 
     const mach64_chip_t *chip; /* what the chip is and has */
 
-    int type;
     int pci;
     int vlb;
 
@@ -409,12 +394,6 @@ typedef struct mach64_t {
     int     isa_irq_raised;
 
     uint8_t on_board;
-    uint8_t rage2c;  /* Rage IIC: shared bus master, without Pro setup/AGP textures */
-    uint8_t ragepro; /* 3D Rage Pro identity, setup engine and bus master */
-    uint8_t gd;      /* Rage Pro GD: the AGP 1x-only BGA part (4744h) */
-    uint8_t agp;     /* On the AGP: its capability and timings */
-    uint8_t ragexl;  /* Rage XL: extended VPLL, LCD_INDEX/LCD_DATA, subsystem IDs */
-    uint8_t ragelt;  /* Rage LT Pro: the XL's LT registers plus shadow/second CRTC and power management */
 
     uint8_t pci_regs[256];
     uint8_t int_line;
@@ -802,12 +781,9 @@ extern const mach64_chip_t ragepro_gp_chip;
 extern const mach64_chip_t ragexl_chip;
 
 /* The card (vid_ati_mach64_device.c). */
-void    *mach64gx_init(const device_t *info, const mach64_chip_t *chip);
-void    *mach64ct_init(const device_t *info, const mach64_chip_t *chip);
-void    *mach64vt_init(const device_t *info, const mach64_chip_t *chip);
-void    *mach64vt2_init(const device_t *info, const mach64_chip_t *chip);
-void    *mach64gtb_init(const device_t *info, const mach64_chip_t *chip);
-void    *mach64vt3_onboard_init(const device_t *info, const mach64_chip_t *chip);
+mach64_t *mach64_device_init(const device_t *info, const mach64_chip_t *chip);
+void      mach64_device_rom(mach64_t *mach64, const char *rom, int size);
+mach64_t *mach64_device_ready(mach64_t *mach64);
 void     mach64_update_irqs(mach64_t *mach64);
 void     mach64_ragepro_bm_eol(mach64_t *mach64); /* BUSMASTER_EOL_INT */
 void     mach64_reset(void *priv);

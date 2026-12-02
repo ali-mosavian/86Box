@@ -23,7 +23,12 @@
 
 #include "vid_ati_mach64.h"
 
-/* The 3D Rage (264GT). */
+/*
+ * The 3D Rage family shares the draw engine and front-end scaler. The
+ * original GT-A2 uses the VT-style video registers and EDO DRAM. GT-B
+ * adds the separate scaler buffers and register aperture; Rage II retains
+ * the GT PCI ID, while the II+ DVD identifies as GU and uses SGRAM.
+ */
 const mach64_chip_t rage_chip = {
     /* Identity */
     .pci_device       = 0x4754,
@@ -212,7 +217,9 @@ const mach64_chip_t rage2p_chip = {
     .overlay_lock     = 0,
 };
 
-/* The 3D Rage IIC, PCI (GV). */
+/* The 3D Rage IIC (PCI PQFP), "GV". Midway TouchMaster II's kernel only
+   attaches to this ID. ATI PRG Appendix B BIOS ASIC code 473Ah: IIC, not
+   II+ (479Ah). */
 const mach64_chip_t rage2c_chip = {
     /* Identity */
     .pci_device       = 0x4756,
@@ -275,7 +282,8 @@ const mach64_chip_t rage2c_chip = {
     .overlay_lock     = 0,
 };
 
-/* The 3D Rage IIC, AGP (GZ). */
+/* The AGP IIC, "GZ": PCI-66/FRAME only (AMD article 18872), so it has
+   neither the Pro's AGP capability nor its texture/setup engine. */
 const mach64_chip_t rage2c_agp_chip = {
     /* Identity */
     .pci_device       = 0x475a,
@@ -338,34 +346,71 @@ const mach64_chip_t rage2c_agp_chip = {
     .overlay_lock     = 0,
 };
 
+
+/* The 3D Rage family's boards: CFG_MEM_TYPE, EDO DRAM (4) or SGRAM (5),
+   and the CFG_VGA_EN strap; an add-in card's NVR and ROM, or an on-board
+   one's NVR, its video BIOS being part of the system BIOS. */
+static void *
+rage_board_init(const device_t *info, const mach64_chip_t *chip, uint32_t mem_type, char *nvr, char *onboard_nvr, const char *rom,
+                int rom_size)
+{
+    mach64_t *mach64 = mach64_device_init(info, chip);
+
+    mach64->config_stat0 = mem_type | (1 << 4);
+    if (info->local & MACH64_FLAG_ONBOARD)
+        ati_eeprom_load(&mach64->eeprom, onboard_nvr, 1);
+    else {
+        ati_eeprom_load(&mach64->eeprom, nvr, 1);
+        mach64_device_rom(mach64, rom, rom_size);
+    }
+    return mach64_device_ready(mach64);
+}
+
+/* The 3D Rage IIC's boards: CFG_MEM_TYPE goes with the BIOS chosen, the
+   block I/O is the user's (Midway TouchMaster II's kernel hard-codes
+   D800h), and the card's own BIOS is 32K at the bottom of a 27C512. */
+static void *
+rage2c_board_init(const device_t *info, const mach64_chip_t *chip, char *nvr)
+{
+    mach64_t   *mach64 = mach64_device_init(info, chip);
+    const char *bios   = device_get_config_bios("bios_ver");
+
+    mach64->config_stat0 = device_get_bios_local(info, bios) | (1 << 4);
+    mach64->fixed_io     = device_get_config_hex16("fixed_io") & 0xff00;
+    ati_eeprom_load(&mach64->eeprom, nvr, 1);
+    mach64_device_rom(mach64, device_get_bios_file(info, bios, 0), 0x8000);
+    return mach64_device_ready(mach64);
+}
+
 static void *
 rage_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &rage_chip);
+    return rage_board_init(info, &rage_chip, 4, "mach64rage.nvr", "mach64rage_onboard.nvr", BIOS_ROMGT_PATH, 0x8000);
 }
 
 static void *
 rage2_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &rage2_chip);
+    return rage_board_init(info, &rage2_chip, 4, "mach64rage2.nvr", "mach64rage2_onboard.nvr", BIOS_ROMRAGE2_PATH, 0x8000);
 }
 
 static void *
 rage2p_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &rage2p_chip);
+    /* ARS2D is 36K, 48h blocks of 512 bytes by its PCI data structure. */
+    return rage_board_init(info, &rage2p_chip, 5, "mach64rage2p_ars2d.nvr", "mach64rage2p_onboard.nvr", BIOS_ROMGTB_PATH, 0x9000);
 }
 
 static void *
 rage2c_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &rage2c_chip);
+    return rage2c_board_init(info, &rage2c_chip, "mach64rage2c.nvr");
 }
 
 static void *
 rage2c_agp_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &rage2c_agp_chip);
+    return rage2c_board_init(info, &rage2c_agp_chip, "mach64rage2c_agp.nvr");
 }
 
 static int
@@ -699,7 +744,7 @@ const device_t mach64gt_device = {
     .name          = "ATI 3D Rage",
     .internal_name = "mach64_rage",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GT,
+    .local         = 0,
     .init          = rage_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -713,7 +758,7 @@ const device_t mach64gt_onboard_device = {
     .name          = "ATI 3D Rage (On-Board)",
     .internal_name = "mach64_rage_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GT | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = rage_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -726,7 +771,7 @@ const device_t mach64rage2_device = {
     .name          = "ATI 3D Rage II",
     .internal_name = "mach64_rage2",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGE2,
+    .local         = 0,
     .init          = rage2_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -740,7 +785,7 @@ const device_t mach64rage2_onboard_device = {
     .name          = "ATI 3D Rage II (On-Board)",
     .internal_name = "mach64_rage2_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGE2 | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = rage2_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -753,7 +798,7 @@ const device_t mach64gtb_device = {
     .name          = "ATI 3D Rage II+ DVD",
     .internal_name = "mach64_rage2p",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB,
+    .local         = 0,
     .init          = rage2p_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -769,7 +814,7 @@ const device_t mach64gtc_device = {
     .name          = "ATI Rage IIc PCI",
     .internal_name = "mach64_rage2c",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGE2C,
+    .local         = 0,
     .init          = rage2c_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -784,7 +829,7 @@ const device_t mach64gtc_agp_device = {
     .name          = "ATI Rage IIc AGP",
     .internal_name = "mach64_rage2c_agp",
     .flags         = DEVICE_AGP,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGE2C,
+    .local         = 0,
     .init          = rage2c_agp_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
@@ -798,7 +843,7 @@ const device_t mach64gtb_onboard_device = {
     .name          = "ATI 3D Rage II+ DVD (On-Board)",
     .internal_name = "mach64_rage2p_onboard",
     .flags         = DEVICE_PCI,
-    .local         = MACH64_GTB | MACH64_FLAG_ONBOARD,
+    .local         = MACH64_FLAG_ONBOARD,
     .init          = rage2p_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,

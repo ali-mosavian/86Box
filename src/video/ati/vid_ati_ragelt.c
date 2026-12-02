@@ -23,7 +23,9 @@
 
 #include "vid_ati_mach64.h"
 
-/* The Rage LT Pro (LB). */
+/* The Rage LT Pro, "LB" (4C42h), the AGP-133 BGA-312 part (LT Pro RRG
+   tables 4-4, 6-1), ASIC ID DCh: CFG_CHIP_REV 3 (the A22 production part),
+   foundry UMC (3), major version 4 (RRG 4-27). */
 const mach64_chip_t ragelt_chip = {
     /* Identity */
     .pci_device       = 0x4c42,
@@ -89,7 +91,22 @@ const mach64_chip_t ragelt_chip = {
 static void *
 ragelt_chip_init(const device_t *info)
 {
-    return mach64gtb_init(info, &ragelt_chip);
+    mach64_t *mach64 = mach64_device_init(info, &ragelt_chip);
+
+    /* CONFIG_STAT0: SDRAM, as the "...SDU" BIOS expects, the VGA,
+       FULLAGP_STRAP (bit 23, the 312-ball package), panel ID 0. The
+       subsystem IDs are the chip's power-up default, 6987h/1002h (PCI 2Ch,
+       RRG 6-6): the card's ROM holds none at 4Ah. */
+    mach64->config_stat0   = 4 | (1 << 4) | (1 << 23);
+    mach64->gtb_regs[0x94] = 0x87;
+    mach64->gtb_regs[0x95] = 0x69;
+    mach64->gtb_regs[0x96] = 0x02;
+    mach64->gtb_regs[0x97] = 0x10;
+    ati_eeprom_load(&mach64->eeprom, "mach64ragelt.nvr", 1);
+    /* The full 64K flash image: the shorter shadow dump has already removed
+       its one-shot power-on initialization calls. */
+    mach64_device_rom(mach64, device_get_bios_file(info, device_get_config_bios("bios_ver"), 0), 0x10000);
+    return mach64_device_ready(mach64);
 }
 
 /* The Rage LT Pro AGP card (BGA-312, 4C42h), SDRAM. The LT Pro
@@ -157,7 +174,7 @@ const device_t mach64ragelt_agp_device = {
     .name          = "ATI Rage LT Pro AGP",
     .internal_name = "mach64_ragelt_agp",
     .flags         = DEVICE_AGP,
-    .local         = MACH64_GTB | MACH64_FLAG_RAGEPRO | MACH64_FLAG_RAGELT,
+    .local         = 0,
     .init          = ragelt_chip_init,
     .close         = mach64_close,
     .reset         = mach64_reset,
