@@ -26,10 +26,11 @@ struct nv3_rig_t {
 };
 
 nv3_rig_t *
-nv3_rig_create(int zx, uint32_t vram_size, int timed)
+nv3_rig_create(nv3_rig_board_t board, uint32_t vram_size, int timed)
 {
-    nv3_rig_t       *rig  = calloc(1, sizeof(*rig));
-    const nv_chip_t *chip = zx ? &nv3t_chip : &nv3_chip;
+    static const nv_chip_t *const chips[] = { &nv3_chip, &nv3t_chip, &nv3_ct6730_chip };
+    nv3_rig_t                    *rig     = calloc(1, sizeof(*rig));
+    const nv_chip_t              *chip    = chips[board];
 
     if (!rig)
         return NULL;
@@ -118,6 +119,13 @@ nv3_rig_config_read(nv3_rig_t *rig, uint8_t reg, unsigned size)
     for (unsigned i = 0; i < size; i++)
         value |= (uint32_t) nv_pci_read(0, (uint8_t) (reg + i), 1, rig->d) << (8 * i);
     return value;
+}
+
+void
+nv3_rig_config_write(nv3_rig_t *rig, uint8_t reg, uint32_t value, unsigned size)
+{
+    for (unsigned i = 0; i < size; i++)
+        nv_pci_write(0, (uint8_t) (reg + i), 1, (uint8_t) (value >> (8 * i)), rig->d);
 }
 
 uint64_t

@@ -147,7 +147,10 @@ typedef struct nv_chip_t {
     uint8_t  pci_max_latency;     /* 3Fh */
     uint8_t  pci_subsystem_alias; /* the subsystem IDs at 2Ch are written through these four bytes; 0: none */
     uint8_t  pci_rom_shadow;      /* ROM_SHADOW_ENABLE at 50h */
-    uint8_t  pci_capabilities;    /* PM and AGP capability lists; PM_CONTROL powers the BARs off */
+    uint16_t pci_status;          /* STATUS (06h) at reset, bit 4 set with a capability list */
+    uint8_t  pci_pm;              /* a PM capability at 60h, first in the list; PM_CONTROL powers the BARs off */
+    uint8_t  pci_agp_version;     /* an AGP capability at 44h of this version (10h AGP 1.0, 20h 2.0); 0: none */
+    uint32_t pci_agp_status;      /* its AGP_STATUS; AGP_COMMAND takes the rates, FW and SBA it offers */
     uint16_t pbus_mirror_size;    /* bytes of PCI configuration space PBUS mirrors at 1800h */
     uint8_t  pbus_post;           /* the BIOS POST scratch registers at 1080h-10FFh */
     uint8_t  pbus_intr;           /* PBUS_INTR (1100h) and PBUS_INTR_EN (1140h), on PMC_INTR_0 bit 28 */
@@ -766,6 +769,7 @@ uint32_t                         nv_pbus_read(nv_t *d, uint32_t addr, int comple
 int                              nv_pbus_pending(const nv_t *d);
 void                             nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value);
 void                             nv_pci_write(int func, int addr, int len, uint8_t value, void *priv);
+void                             nv_pci_capabilities(nv_t *d);
 extern const nv_register_block_t nv_pbus_registers;
 
 /* vid_nv_pmc.c */

@@ -21,9 +21,16 @@ typedef struct nv3_rig_t nv3_rig_t;
 #define NV3_RIG_SYSTEM_SIZE 0x10000u /* bytes of system memory the card's DMA reaches */
 #define NV3_RIG_BUS_READS   64u      /* system memory reads a rig records */
 
-/* A RIVA 128, or with zx a RIVA 128ZX, on PCI with vram_size bytes of video memory. With timed, PGRAPH takes guest
-   time for its work, as on the hardware; without, its work is done at once. */
-nv3_rig_t *nv3_rig_create(int zx, uint32_t vram_size, int timed);
+/* The boards: the RIVA 128 and RIVA 128ZX on PCI, Creative's RIVA 128ZX on AGP. */
+typedef enum {
+    NV3_RIG_RIVA128,
+    NV3_RIG_RIVA128ZX,
+    NV3_RIG_CT6730
+} nv3_rig_board_t;
+
+/* A board with vram_size bytes of video memory. With timed, PGRAPH takes guest time for its work, as on the
+   hardware; without, its work is done at once. */
+nv3_rig_t *nv3_rig_create(nv3_rig_board_t board, uint32_t vram_size, int timed);
 void       nv3_rig_destroy(nv3_rig_t *rig);
 
 /* Accesses of size 1, 2 or 4 bytes, aligned to their size. */
@@ -34,6 +41,7 @@ void     nv3_rig_bar1_write(nv3_rig_t *rig, uint32_t offset, uint32_t value, uns
 uint8_t  nv3_rig_in(nv3_rig_t *rig, uint16_t port); /* VGA ports, in colour mode */
 void     nv3_rig_out(nv3_rig_t *rig, uint16_t port, uint8_t value);
 uint32_t nv3_rig_config_read(nv3_rig_t *rig, uint8_t reg, unsigned size);
+void     nv3_rig_config_write(nv3_rig_t *rig, uint8_t reg, uint32_t value, unsigned size);
 
 /* Guest time in nanoseconds. nv3_rig_run_to sets it and delivers the wakeups the card asked for up to then;
    nv3_rig_wakeup is the time from now to the next one, 0 for none. */

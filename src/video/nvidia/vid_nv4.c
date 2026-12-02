@@ -108,7 +108,6 @@ static const nv_chip_t nv4_chip = {
     .pci_max_latency     = 0,
     .pci_subsystem_alias = 0,
     .pci_rom_shadow      = 1,
-    .pci_capabilities    = 0,
     .pbus_mirror_size    = 0x40,
     .pbus_post           = 1,
     .pbus_intr           = 0,

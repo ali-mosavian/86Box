@@ -10,7 +10,7 @@ the choices the model makes for it.
 | --- | --- | --- | --- | --- |
 | RIVA 128 PCI | `nv3_pci` | `12D2:0018`, `10h` | 4 MB | `ver15500._rv` |
 | RIVA 128ZX PCI | `nv3t_pci` | `12D2:0019`, `20h` | 8 MB | `nv3t182b.rom` (not available: unit tests only) |
-| Creative Graphics Blaster RIVA 128ZX (CT6730) | `nv3_ct6730` | `12D2:0018`, `20h`, AGP | 8 MB | `creative-ct6730.vbi` |
+| Creative Graphics Blaster RIVA 128ZX (CT6730) | `nv3_ct6730` | `12D2:0018`, `20h`, AGP 1.0 | 8 MB | `creative-ct6730.vbi` |
 
 ## The model
 
@@ -91,6 +91,15 @@ PCI, 3 for AGP, whose page table holds aperture addresses the bridge's GART
 translates. NVIDIA 3.37 uses 2 on PCI boards; on an AGP board Direct3D's
 pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
 
+## AGP
+
+Strap bit 5 picks the host bus: 0 PCI, 1 AGP (envytools). On the RIVA 128ZX
+bit 3 picks PCI ID `0019h` and a power management capability, so Creative's
+`0018h` board has it clear: its straps are `72h`. The CT6730 has an AGP 1.0
+capability at `44h` (the PCI boards have no capability list): `AGP_STATUS`
+`04000001h` (1x, no SBA or fast writes), `AGP_COMMAND` at `4Ch`, mirrored at
+`MMIO 184Ch`, taking 1x, AGP enable and `RQ_DEPTH`.
+
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
@@ -124,7 +133,18 @@ pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
   `1000h`–`105Ch`); GDI uses classes `0Ch`, `1Ch`, `11h`, `15h`, `05h`,
   `02h`, `06h`, `10h` and `0Dh`, with notifies (`104h`) on `0Ch`. The INF
   writes no `INFO` values, so Win98's DxDiag shows Chip and DAC Type "n/a",
-  as it does for NVIDIA's later Win9x drivers.
+  as it does for NVIDIA's later Win9x drivers. `nv3rm.vxd` takes the bus
+  type from strap bit 5 (1 PCI, 4 AGP). With an `NVAGP` aperture address in
+  the registry and an AGP strap, it programs an Intel 440LX (`8086:7180`)
+  itself, GART included, and writes `04000101h` (RQ 4, AGP on, 1x) to
+  `MMIO 184Ch`. Without one it leaves the GART to Windows: Win98 SE's own
+  440BX GART miniport (`PCIMP.PCI`) is enough, and DxDiag shows AGP texture
+  acceleration "Enabled" with the PCI package on an AGP board. The AGP
+  package only adds Intel's `VGARTD.VXD`; its binaries are the PCI
+  package's. On AGP, Direct3D's pushbuffer and textures share one DMA
+  object: flags `03010000h` (AGP, page table), limit about 4 MB, page
+  table entries aperture pages from `E2000000h`; the pushbuffer is at its
+  start, the textures from `400000h`.
 
 ## Model choices
 
@@ -162,6 +182,10 @@ pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
   the chip does with them is not known. A pusher that took only target 2
   stopped at once on the CT6730 with AGP on, and DxDiag's Direct3D test
   waited forever on a notifier.
+- The CT6730's AGP status offers 1x only and a queue of 5 requests (RQ 4,
+  what 3.37 writes). Whether Creative strapped 2x (bit 9) is not known, and
+  3.37 does not read it. With strap bit 5 clear and no capability, 3.37 ran
+  the board as PCI: DxDiag showed AGP texture acceleration "Not Available".
 - A DDC monitor with the shared EDID answers on CR3E–3F, as on NV4 and
   later. Without one, CR3E read back what CR3F drove: VBE `4F15h` returned
   `014Fh` and XP named the monitor "Default Monitor".
@@ -206,6 +230,7 @@ pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
 
 ## Sources
 
+- envytools: PSTRAPS (NV3 strap bits).
 - envytools: `nvhw/pgraph.c` (draw-time checks), `hwtest/pgraph_class_d3d0.cc`
   and `nvhw/pgraph_d3d_nv3.c` (Direct3D 5 methods and float conversions).
 - xf86-video-nv `riva_hw.c`: initialisation and object setup.

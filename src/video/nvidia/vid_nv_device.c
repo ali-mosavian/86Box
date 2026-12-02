@@ -525,18 +525,7 @@ nv_device_init(const device_t *info, const nv_chip_t *chip)
     d->pci[0x3d] = PCI_INTA;
     d->pci[0x3e] = chip->pci_min_grant;
     d->pci[0x3f] = chip->pci_max_latency;
-    if (chip->pci_capabilities) {
-        d->pci[0x06] = 0xb0;
-        d->pci[0x07] = 0x02;
-        d->pci[0x34] = NV10_PCI_PM_CAP;
-        d->pci[NV10_PCI_PM_CAP] = 0x01;
-        d->pci[NV10_PCI_PM_CAP + 1] = NV10_PCI_AGP_CAP;
-        d->pci[NV10_PCI_PM_CAP + 2] = 0x01;
-        d->pci[NV10_PCI_AGP_CAP] = 0x02;
-        d->pci[NV10_PCI_AGP_CAP + 2] = 0x20;
-        d->pci[NV10_PCI_AGP_CAP + 4] = 0x17;
-        d->pci[NV10_PCI_AGP_CAP + 7] = 0x1f;
-    }
+    nv_pci_capabilities(d);
 
     if (chip->ddc) {
         d->ddc_gpio = i2c_gpio_init("ddc_nv4");

@@ -71,6 +71,30 @@ nv_pbus_write(nv_t *d, uint32_t addr, uint32_t value)
     }
 }
 
+/* The capability list: PM at 60h, then AGP at 44h, each when the chip has it. */
+void
+nv_pci_capabilities(nv_t *d)
+{
+    const nv_chip_t *chip = d->chip;
+    uint8_t         *next = &d->pci[0x34];
+
+    d->pci[0x06] = chip->pci_status & 0xff;
+    d->pci[0x07] = chip->pci_status >> 8;
+    if (chip->pci_pm) {
+        *next                       = NV10_PCI_PM_CAP;
+        d->pci[NV10_PCI_PM_CAP]     = 0x01;
+        d->pci[NV10_PCI_PM_CAP + 2] = 0x01;
+        next                        = &d->pci[NV10_PCI_PM_CAP + 1];
+    }
+    if (chip->pci_agp_version) {
+        *next                        = NV10_PCI_AGP_CAP;
+        d->pci[NV10_PCI_AGP_CAP]     = 0x02;
+        d->pci[NV10_PCI_AGP_CAP + 2] = chip->pci_agp_version;
+        for (unsigned i = 0; i < 4; i++)
+            d->pci[NV10_PCI_AGP_CAP + 4 + i] = (uint8_t) (chip->pci_agp_status >> (8 * i));
+    }
+}
+
 void
 nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
 {
@@ -82,9 +106,11 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
         d->pci[0x2c + addr - alias] = value;
         return;
     }
-    if (d->chip->pci_capabilities && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
-        static const uint8_t mask[] = { 0x17, 1, 0, 0xff };
-        d->pci[addr] = value & mask[addr - NV10_PCI_AGP_COMMAND];
+    if (d->chip->pci_agp_version && addr >= NV10_PCI_AGP_COMMAND && addr < NV10_PCI_AGP_COMMAND + 4) {
+        /* Rates and FW, AGP enable and SBA, RQ_DEPTH. */
+        const uint32_t status  = d->chip->pci_agp_status;
+        const uint8_t  mask[4] = { status & 0x17, 0x01 | ((status >> 8) & 0x02), 0, 0xff };
+        d->pci[addr]           = value & mask[addr - NV10_PCI_AGP_COMMAND];
         return;
     }
     switch (addr) {
@@ -102,7 +128,7 @@ nv_pci_write(int func, int addr, int len, uint8_t value, void *priv)
             value &= 1;
             break;
         case NV10_PCI_PM_CONTROL:
-            if (!d->chip->pci_capabilities || ((value & 3) != 0 && (value & 3) != 3))
+            if (!d->chip->pci_pm || ((value & 3) != 0 && (value & 3) != 3))
                 return;
             value &= 3;
             break;
