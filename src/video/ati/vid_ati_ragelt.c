@@ -39,7 +39,7 @@ const mach64_chip_t ragelt_chip = {
     .pci_pmc          = 0x0601,
     .subsys_alias     = 1,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */

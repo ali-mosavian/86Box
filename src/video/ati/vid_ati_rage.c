@@ -42,7 +42,7 @@ const mach64_chip_t rage_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_NONE,
+    .aux_aperture     = 0,
     .pci_40h_kept     = 0,
     .rom_bar_64k      = 0,
     /* Registers */
@@ -104,7 +104,7 @@ const mach64_chip_t rage2_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
@@ -166,7 +166,7 @@ const mach64_chip_t rage2p_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
@@ -230,7 +230,7 @@ const mach64_chip_t rage2c_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
@@ -293,7 +293,7 @@ const mach64_chip_t rage2c_agp_chip = {
     .pci_pmc          = 0,
     .subsys_alias     = 0,
     .block_io         = 1,
-    .bar2             = MACH64_BAR2_REGS,
+    .aux_aperture     = 1,
     .pci_40h_kept     = 1,
     .rom_bar_64k      = 1,
     /* Registers */
