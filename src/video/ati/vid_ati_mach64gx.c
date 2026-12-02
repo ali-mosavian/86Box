@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The mach64 GX (88800GX). */
-static const mach64_chip_t mach64gx_chip = {
+const mach64_chip_t mach64gx_chip = {
     /* Identity */
     .pci_device       = 0x4758,
     .config_chip_id   = 0x000000d7,

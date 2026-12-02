@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The Rage XL (GR). */
-static const mach64_chip_t ragexl_chip = {
+const mach64_chip_t ragexl_chip = {
     /* Identity */
     .pci_device       = 0x4752,
     .config_chip_id   = 0x27004752,

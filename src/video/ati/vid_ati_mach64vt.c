@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The mach64 VT (264VT). */
-static const mach64_chip_t mach64vt_chip = {
+const mach64_chip_t mach64vt_chip = {
     /* Identity */
     .pci_device       = 0x5654,
     .config_chip_id   = 0x08005654,
@@ -87,7 +87,7 @@ static const mach64_chip_t mach64vt_chip = {
 };
 
 /* The mach64 VT2 (264VT, rev. A4). */
-static const mach64_chip_t mach64vt2_chip = {
+const mach64_chip_t mach64vt2_chip = {
     /* Identity */
     .pci_device       = 0x5654,
     .config_chip_id   = 0x40005654,
@@ -150,7 +150,7 @@ static const mach64_chip_t mach64vt2_chip = {
 };
 
 /* The mach64 VT3 (264VT-B, on-board). */
-static const mach64_chip_t mach64vt3_chip = {
+const mach64_chip_t mach64vt3_chip = {
     /* Identity */
     .pci_device       = 0x5655,
     .config_chip_id   = 0x9a005655,

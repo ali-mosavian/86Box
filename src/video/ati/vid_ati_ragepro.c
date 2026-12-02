@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The 3D Rage Pro, AGP 2x BGA (GB). */
-static const mach64_chip_t ragepro_gb_chip = {
+const mach64_chip_t ragepro_gb_chip = {
     /* Identity */
     .pci_device       = 0x4742,
     .config_chip_id   = 0x5c004742,
@@ -87,7 +87,7 @@ static const mach64_chip_t ragepro_gb_chip = {
 };
 
 /* The 3D Rage Pro, AGP 1x BGA (GD). */
-static const mach64_chip_t ragepro_gd_chip = {
+const mach64_chip_t ragepro_gd_chip = {
     /* Identity */
     .pci_device       = 0x4744,
     .config_chip_id   = 0x5c004744,
@@ -150,7 +150,7 @@ static const mach64_chip_t ragepro_gd_chip = {
 };
 
 /* The 3D Rage Pro, PCI PQFP (GP). */
-static const mach64_chip_t ragepro_gp_chip = {
+const mach64_chip_t ragepro_gp_chip = {
     /* Identity */
     .pci_device       = 0x4750,
     .config_chip_id   = 0x5c004750,

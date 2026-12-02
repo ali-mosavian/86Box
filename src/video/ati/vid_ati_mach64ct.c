@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The mach64 CT (264CT). */
-static const mach64_chip_t mach64ct_chip = {
+const mach64_chip_t mach64ct_chip = {
     /* Identity */
     .pci_device       = 0x4354,
     .config_chip_id   = 0x00004354,

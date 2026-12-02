@@ -1062,9 +1062,9 @@ static inline uint32_t
 mach64_3d_pack(mach64_3d_t *ctx, mach64_3d_dither_t *dither, int format, rgba_t c, int x, int y)
 {
     uint32_t cntl = ctx->regs[SCALE_3D_CNTL >> 2];
-    int      measured = ctx->mach64->ragepro && ((format == 3) || (format == 4));
+    int      measured = (ctx->mach64->chip->engine3d == MACH64_3D_PRO) && ((format == 3) || (format == 4));
 #ifndef MACH64_RAGEPRO_ERROR_DIFFUSION
-    int      track_diffusion = !ctx->mach64->ragepro;
+    int      track_diffusion = (ctx->mach64->chip->engine3d != MACH64_3D_PRO);
 #else
     const int track_diffusion = 1;
 #endif
@@ -1181,7 +1181,7 @@ mach64_3d_write_dst(mach64_3d_t *ctx, mach64_3d_dither_t *dither, uint32_t addr,
      * dithers the blended value like any other, which can land a level off
      * the stored one.
      */
-    if (!mach64->ragepro && ((format == 3) || (format == 4)) && (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND) &&
+    if ((mach64->chip->engine3d != MACH64_3D_PRO) && ((format == 3) || (format == 4)) && (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND) &&
         ((cntl & (DITHER_EN | SCALE_DITHER)) == (DITHER_EN | SCALE_DITHER))) {
         uint32_t old  = mach64_3d_vram_read16(mach64, addr);
         rgba_t   dst  = mach64_3d_unpack(ctx, format, old, 0);
@@ -2975,7 +2975,7 @@ mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t 
         return black;
     addr = base + (y * pitch + x) * bpp;
     raw  = mach64_3d_vram_read(mach64, addr, bpp);
-    if (mach64->ragepro && format == 8 && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEX_CACHE_SIZE_SELECT)) {
+    if ((mach64->chip->engine3d == MACH64_3D_PRO) && format == 8 && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEX_CACHE_SIZE_SELECT)) {
         /* A cache fill brings in the whole line, including the bytes
            between the scaler's samples (32 source bytes per pixel in
            ATI's palette upload). */
@@ -3317,7 +3317,7 @@ mach64_scaler_draw(mach64_3d_t *ctx)
     mach64_t       *mach64     = ctx->mach64;
     const uint32_t *regs       = ctx->regs;
     int             replicate  = !!(regs[SCALE_3D_CNTL >> 2] & SCALE_PIX_REP);
-    uint32_t        src_base   = regs[SCALE_Y_OFF >> 2] & (mach64->ragepro ? ~3u : ~7u);
+    uint32_t        src_base   = regs[SCALE_Y_OFF >> 2] & ((mach64->chip->engine3d == MACH64_3D_PRO) ? ~3u : ~7u);
     int             src_width  = regs[SCALE_WIDTH >> 2] & 0x1fff;
     int             src_height = regs[SCALE_HEIGHT >> 2] & 0x1fff;
     uint32_t        src_pitch  = regs[SCALE_Y_PITCH >> 2] & 0x1fff;
@@ -3713,7 +3713,7 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
                at once. */
             if (!mach64_timing_status(mach64, &used, &busy))
                 return 0;
-            if (mach64->ragepro || mach64->rage2c) {
+            if (mach64->chip->fifo != MACH64_FIFO_48) {
                 /* The IIC/Pro's 16 bits stand for their whole FIFO, a
                    sixteenth of it each, filling from bit 0 (the DRI
                    driver waits for "slots <= 0x8000 >> entries"). */
@@ -3738,7 +3738,7 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
             *val = ctx->regs[DST_BRES_LNTH >> 2];
             return 1;
         default:
-            if (mach64->ragepro && (reg == RP_TEX_PALETTE_INDEX || reg == TEX_PALETTE)) {
+            if ((mach64->chip->engine3d == MACH64_3D_PRO) && (reg == RP_TEX_PALETTE_INDEX || reg == TEX_PALETTE)) {
                 mach64_3d_sync(ctx);
                 if (reg == RP_TEX_PALETTE_INDEX)
                     *val = ctx->texture_palette_index;
@@ -3748,7 +3748,7 @@ mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val)
                 }
                 return 1;
             }
-            if (mach64->ragepro && mach64_3d_ragepro_register(reg)) {
+            if ((mach64->chip->engine3d == MACH64_3D_PRO) && mach64_3d_ragepro_register(reg)) {
                 mach64_3d_sync(ctx);
                 *val = ctx->regs[reg >> 2];
                 return 1;
@@ -3814,7 +3814,7 @@ mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type)
 
     /* The Rage Pro's own block 0 registers; its bus master's
        (vid_ati_mach64_ragepro.c) have been seen before the FIFO. */
-    if (mach64->ragepro) {
+    if (mach64->chip->engine3d == MACH64_3D_PRO) {
         if (reg == RP_TEX_PALETTE_INDEX) {
             ctx->texture_palette_index = mach64_3d_merge_write(ctx->texture_palette_index, addr, val, type) &
                                          RP_TEX_PALETTE_INDEX_MASK;

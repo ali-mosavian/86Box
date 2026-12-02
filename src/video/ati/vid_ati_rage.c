@@ -24,7 +24,7 @@
 #include "vid_ati_mach64.h"
 
 /* The 3D Rage (264GT). */
-static const mach64_chip_t rage_chip = {
+const mach64_chip_t rage_chip = {
     /* Identity */
     .pci_device       = 0x4754,
     .config_chip_id   = 0x40004754,
@@ -87,7 +87,7 @@ static const mach64_chip_t rage_chip = {
 };
 
 /* The 3D Rage II (264GT-B, GT PCI ID). */
-static const mach64_chip_t rage2_chip = {
+const mach64_chip_t rage2_chip = {
     /* Identity */
     .pci_device       = 0x4754,
     .config_chip_id   = 0x9a004754,
@@ -150,7 +150,7 @@ static const mach64_chip_t rage2_chip = {
 };
 
 /* The 3D Rage II+ DVD (264GT-B). */
-static const mach64_chip_t rage2p_chip = {
+const mach64_chip_t rage2p_chip = {
     /* Identity */
     .pci_device       = 0x4755,
     .config_chip_id   = 0x9a004755,
@@ -213,7 +213,7 @@ static const mach64_chip_t rage2p_chip = {
 };
 
 /* The 3D Rage IIC, PCI (GV). */
-static const mach64_chip_t rage2c_chip = {
+const mach64_chip_t rage2c_chip = {
     /* Identity */
     .pci_device       = 0x4756,
     .config_chip_id   = 0x3a004756,
@@ -276,7 +276,7 @@ static const mach64_chip_t rage2c_chip = {
 };
 
 /* The 3D Rage IIC, AGP (GZ). */
-static const mach64_chip_t rage2c_agp_chip = {
+const mach64_chip_t rage2c_agp_chip = {
     /* Identity */
     .pci_device       = 0x475a,
     .config_chip_id   = 0x3a00475a,
