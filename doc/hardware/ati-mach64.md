@@ -29,6 +29,12 @@ From the CT on, the sequencer index at 3C4h is 3 bits wide (RRG-G02700
 10-25). The DAC state at 3C7h reads bit 0 alone: 1 after a write to 3C7h,
 0 after one to 3C8h (10-29).
 
+## CRTC
+
+CRTC_VLINE_INT latches as the CRTC_VLINE line starts, line 0 included, on
+every chip. svga starts a frame's first line with its line count still at
+vtotal, and the card takes that count as line 0.
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,
