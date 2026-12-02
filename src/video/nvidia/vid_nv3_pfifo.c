@@ -306,8 +306,9 @@ nv3_push_cache1(nv_t *d, uint32_t address, uint32_t data)
         pclog("NV3 CACHE1 METHOD ch=%u method=%04x data=%08x\n", nv3_current_channel(f), address & 0xfffc, data);
 }
 
-/* The DMA pusher takes a word from system memory into CACHE1: a method header, or a method's data. Returns whether
-   it did something. */
+/* The DMA pusher takes a word from system memory into CACHE1: a method header, or a method's data. It reads over
+   PCI (target 2) or AGP (3), whose page table holds aperture addresses the bridge's GART translates; a VRAM target
+   stops it. Returns whether it did something. */
 static int
 nv3_push_dma_word(nv_t *d)
 {
@@ -318,7 +319,7 @@ nv3_push_dma_word(nv_t *d)
 
     if (!(*control & 1) || (f->intr & NV3_INTR_DMA_PTE))
         return 0;
-    if (*remaining < 4 || *nv3_dma_register(f, NV3_CACHE1_DMA_TARGET) != 2) {
+    if (*remaining < 4 || (*nv3_dma_register(f, NV3_CACHE1_DMA_TARGET) & 3) < 2) {
         *control &= ~1u;
         if (*remaining >= 4)
             *state |= 1u << 30;

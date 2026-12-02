@@ -639,8 +639,10 @@ test_pfifo_channel_switch_saves_ramfc(void)
     nv3_rig_destroy(r);
 }
 
+/* The pusher fetches a pushbuffer from the host bus: PCI (target 2), or AGP (3), where the bridge's GART translates
+   the page table's aperture addresses. NVIDIA 3.37 puts Direct3D's pushbuffer in AGP memory on an AGP board. */
 static void
-test_pfifo_dma_pusher(void)
+dma_pusher_run(unsigned target)
 {
     static const uint32_t words[] = { (1u << 18) | 0x4304, 0x5a, (2u << 18) | 0x4400, (2u << 16) | 3,
                                       (1u << 16) | 2 };
@@ -659,7 +661,7 @@ test_pfifo_dma_pusher(void)
     wr(r, PFIFO_CACHE1_PT_INST, 0x9888);
     wr(r, PFIFO_CACHE1_TLB_TAG, 0xffffffff);
     wr(r, PFIFO_CACHE1_TLB_PTE, 1);
-    wr(r, PFIFO_CACHE1_DMA_TGT, 2);
+    wr(r, PFIFO_CACHE1_DMA_TGT, target);
     wr(r, PFIFO_CACHE1_DMA_ST, 0);
     wr(r, PFIFO_CACHE1_DMA_GET, 0x180);
     wr(r, PFIFO_CACHE1_DMA_COUNT, sizeof(words));
@@ -676,6 +678,18 @@ test_pfifo_dma_pusher(void)
               reads[i][1]);
     CHECK(px8(r, 3, 2) == 0x5a && px8(r, 4, 2) == 0x5a && px8(r, 5, 2) == 0, "the rectangle the packets fill");
     nv3_rig_destroy(r);
+}
+
+static void
+test_pfifo_dma_pusher(void)
+{
+    dma_pusher_run(2);
+}
+
+static void
+test_pfifo_dma_pusher_agp(void)
+{
+    dma_pusher_run(3);
 }
 
 static void
@@ -1678,6 +1692,7 @@ static const test_t pfifo_tests[] = {
     { "partial write runs out",     test_pfifo_partial_write_runs_out     },
     { "channel switch saves RAMFC", test_pfifo_channel_switch_saves_ramfc },
     { "DMA pusher",                 test_pfifo_dma_pusher                 },
+    { "DMA pusher from AGP",        test_pfifo_dma_pusher_agp             },
     { "DMA page fault",             test_pfifo_dma_page_fault             },
     { "page table instance",        test_pfifo_page_table_instance        },
     { "CACHE0 recovery",            test_pfifo_cache0_recovery            },

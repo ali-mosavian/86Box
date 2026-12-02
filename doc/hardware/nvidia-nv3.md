@@ -84,6 +84,13 @@ xf86-video-nv's `riva_dac.c` and envytools have it. The ELSA BIOS's VBE
 `4F15h` sets CR3F bit 0 while it runs, waits up to 400 polls for SCL to go
 high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
 
+## DMA pusher
+
+The pusher reads its pushbuffer over the host bus: `CACHE1_DMA_TARGET` 2 for
+PCI, 3 for AGP, whose page table holds aperture addresses the bridge's GART
+translates. NVIDIA 3.37 uses 2 on PCI boards; on an AGP board Direct3D's
+pushbuffer is in AGP memory (target 3, aperture `E2000000h` on the 440BX).
+
 ## Driver behaviour
 
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
@@ -151,6 +158,10 @@ high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
   point sampling with ZOH_MS samples at a texel offset of 0, the other filters
   at 0.5. Texels stay in VRAM where the texture DMA object maps them in one
   run, else they are fetched through it.
+- Pusher targets 0 and 1 (video memory) stop it with `DMA_PUSHER`; what
+  the chip does with them is not known. A pusher that took only target 2
+  stopped at once on the CT6730 with AGP on, and DxDiag's Direct3D test
+  waited forever on a notifier.
 - A DDC monitor with the shared EDID answers on CR3E–3F, as on NV4 and
   later. Without one, CR3E read back what CR3F drove: VBE `4F15h` returned
   `014Fh` and XP named the monitor "Default Monitor".
@@ -175,7 +186,7 @@ high (clock stretching) and 40 for SDA, and reports DDC2 (`BL` = 2).
 
 ## Open hardware checks
 
-- The DMA pusher, against what NVIDIA's drivers send.
+- The DMA pusher's video memory targets.
 
 ## Verify
 
