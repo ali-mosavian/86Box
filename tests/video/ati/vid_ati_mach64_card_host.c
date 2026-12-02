@@ -515,6 +515,8 @@ picint_common(UNUSED(uint16_t num), UNUSED(int level), UNUSED(int set), UNUSED(u
 {
 }
 
+uint8_t *ram;
+
 const uint8_t *
 agpgart_bus_ptr(UNUSED(uint32_t addr), UNUSED(uint32_t len))
 {
