@@ -115,7 +115,10 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
                 if (voodoo->gfx3d) /* the overlay shows it, addressed as colBufferAddr is */
                     voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->leftOverlayBuf & 0xfffff0);
                 if (!(val & 1)) {
-                    banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
+                    if (voodoo->gfx3d)
+                        voodoo_flip_at_retrace(voodoo, voodoo->leftOverlayBuf);
+                    else
+                        banshee_set_overlay_addr(voodoo->priv, voodoo->leftOverlayBuf);
                     thread_wait_mutex(voodoo->swap_mutex);
                     if (voodoo->swap_count > 0)
                         voodoo->swap_count--;
@@ -158,8 +161,12 @@ voodoo_reg_writel(uint32_t addr, uint32_t val, void *priv)
             if (voodoo->gfx3d)
                 voodoo_gfx3d_show(voodoo->gfx3d, voodoo, voodoo->params.front_offset);
             if (!(val & 1)) {
-                memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
-                voodoo->front_offset = voodoo->params.front_offset;
+                if (voodoo->gfx3d)
+                    voodoo_flip_at_retrace(voodoo, voodoo->params.front_offset);
+                else {
+                    memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+                    voodoo->front_offset = voodoo->params.front_offset;
+                }
                 thread_wait_mutex(voodoo->swap_mutex);
                 if (voodoo->swap_count > 0)
                     voodoo->swap_count--;

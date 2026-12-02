@@ -535,6 +535,7 @@ voodoo_doblit(voodoo_t *voodoo, int dirty)
 void
 voodoo_callback(void *priv)
 {
+    uint32_t         flip_offset;
     voodoo_t        *voodoo  = (voodoo_t *) priv;
     const monitor_t *monitor = &monitors[voodoo->monitor_index];
     int              v_y_add = (monitor->mon_overscan_y >> 1);
@@ -611,6 +612,10 @@ skip_draw:
 #endif
         voodoo->retrace_count++;
         voodoo_retrace_drawing(voodoo);
+        if (voodoo_flip_due(voodoo, &flip_offset)) {
+            voodoo->front_offset = flip_offset;
+            memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+        }
         if (SLI_ENABLED && (voodoo->fbiInit2 & FBIINIT2_SWAP_ALGORITHM_MASK) == FBIINIT2_SWAP_ALGORITHM_SLI_SYNC) {
             if (voodoo == voodoo->set->voodoos[0]) {
                 voodoo_t *voodoo_1 = voodoo->set->voodoos[1];

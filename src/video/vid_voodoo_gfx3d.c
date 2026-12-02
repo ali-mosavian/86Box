@@ -849,13 +849,20 @@ voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
     gfx3d_guard_give(g->guard);
 }
 
+/* The bytes of the colour buffer scan-out shows. */
+static uint32_t
+shown_bytes(const voodoo_t *voodoo)
+{
+    const uint32_t rows = voodoo->col_tiled ? (uint32_t) ((voodoo->v_disp + 31) >> 5) : (uint32_t) voodoo->v_disp;
+
+    return rows * (uint32_t) voodoo->row_width;
+}
+
 /* Puts what was drawn into the colour buffer at shown, which scan-out shows, into video memory. */
 static void
 synchronize_shown(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t shown)
 {
-    const uint32_t rows = voodoo->col_tiled ? (uint32_t) ((voodoo->v_disp + 31) >> 5) : (uint32_t) voodoo->v_disp;
-
-    gfx3d_guard_cpu_access(g->guard, shown, rows * (uint32_t) voodoo->row_width);
+    gfx3d_guard_cpu_access(g->guard, shown, shown_bytes(voodoo));
 }
 
 void
@@ -863,9 +870,9 @@ voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
 {
     gfx3d_guard_take(g->guard);
     g->shown       = offset;
-    g->shown_drawn = 0;
+    g->shown_drawn = 1;
+    gfx3d_synchronize_begin(g->renderer, offset, shown_bytes(voodoo));
     gfx3d_guard_give(g->guard);
-    synchronize_shown(g, voodoo, offset);
 }
 
 int

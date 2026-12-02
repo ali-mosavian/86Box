@@ -327,6 +327,30 @@ voodoo_retrace_drawing(voodoo_t *voodoo)
         memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
 }
 
+/* Shows the buffer at offset from the next retrace. */
+static __inline void
+voodoo_flip_at_retrace(voodoo_t *voodoo, uint32_t offset)
+{
+    thread_wait_mutex(voodoo->swap_mutex);
+    voodoo->flip_offset  = offset;
+    voodoo->flip_pending = 1;
+    thread_release_mutex(voodoo->swap_mutex);
+}
+
+/* At a retrace, after its drawing landed: whether a buffer waits to be shown, and where it is. */
+static __inline int
+voodoo_flip_due(voodoo_t *voodoo, uint32_t *offset)
+{
+    int due;
+
+    thread_wait_mutex(voodoo->swap_mutex);
+    due                  = voodoo->flip_pending;
+    *offset              = voodoo->flip_offset;
+    voodoo->flip_pending = 0;
+    thread_release_mutex(voodoo->swap_mutex);
+    return due;
+}
+
 /* Waits for the render threads, then puts every pixel drawn into video memory, which the CPU may then read and change
    anywhere. */
 static __inline void

@@ -3514,7 +3514,7 @@ banshee_overlay_draw(svga_t *svga, int displine)
 }
 
 void
-banshee_set_overlay_addr(void *priv, UNUSED(uint32_t addr))
+banshee_set_overlay_addr(void *priv, uint32_t addr)
 {
     banshee_t *banshee = (banshee_t *) priv;
     voodoo_t  *voodoo  = banshee->voodoo;
@@ -3522,8 +3522,8 @@ banshee_set_overlay_addr(void *priv, UNUSED(uint32_t addr))
     if (banshee->vmi_timer_registered && (banshee->vidProcCfg & (1u << 9)))
         return;
 
-    banshee->svga.overlay.addr       = banshee->voodoo->leftOverlayBuf & 0xfffffff;
-    banshee->svga.overlay_latch.addr = banshee->voodoo->leftOverlayBuf & 0xfffffff;
+    banshee->svga.overlay.addr       = addr & 0xfffffff;
+    banshee->svga.overlay_latch.addr = addr & 0xfffffff;
     memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
 }
 
@@ -3531,6 +3531,7 @@ static void
 banshee_vsync_callback(svga_t *svga)
 {
     banshee_t *banshee = (banshee_t *) svga->priv;
+    uint32_t   flip_offset;
     voodoo_t  *voodoo  = banshee->voodoo;
 
     /* The capture driver handles completed fields on the VMI interrupt
@@ -3542,6 +3543,8 @@ banshee_vsync_callback(svga_t *svga)
 
     voodoo->retrace_count++;
     voodoo_retrace_drawing(voodoo);
+    if (voodoo_flip_due(voodoo, &flip_offset))
+        banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
     if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {
         if (voodoo->swap_count > 0)
