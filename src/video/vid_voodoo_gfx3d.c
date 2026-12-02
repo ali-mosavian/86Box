@@ -553,7 +553,9 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->depth_write = (fbz & FBZ_DEPTH_WMASK) != 0;
     st->depth_func  = (gfx3d_compare_t) ((fbz >> 5) & 7);
     st->depth_bits  = 16;
-    st->dither      = (fbz & FBZ_DITHER) != 0;
+
+    st->dither        = (fbz & FBZ_DITHER) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
+    st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
 
     st->gouraud = 1;
     combiner_of(g, voodoo, params, st);
