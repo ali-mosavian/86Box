@@ -1766,6 +1766,14 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.constant_color = 0x1234;
     refused_draw_lands_in_memory(backend, "refused constant colour", &st, &refused, 0);
 
+    /* a dither that holds the red to a largest */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.dither         = GFX3D_DITHER_TRUNCATED;
+    refused.dither_red_max = 6;
+    refused_draw_lands_in_memory(backend, "refused red limit", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
