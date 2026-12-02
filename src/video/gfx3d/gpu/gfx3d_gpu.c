@@ -1691,12 +1691,15 @@ dither_drawable(const gfx3d_state_t *st)
         && ((st->dither_matrix != GFX3D_DITHER_4X8) || ((st->dither == GFX3D_DITHER_NONE) && !st->dither_subtract));
 }
 
-/* Whether the shader has the combiner's units: each combine with the combiner's product, no operand quantized. */
+/* Whether the shader has the combiner's units: each combine with the combiner's product, no operand quantized, a colour
+   selected by bit 7. */
 static int
 combiner_drawable(const gfx3d_state_t *st)
 {
     if (!st->combine)
         return 1;
+    if (st->combiner.select_bits)
+        return 0;
     for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
         if (!gfx3d_unit_plain(&st->combiner.stage[i]))
             return 0;

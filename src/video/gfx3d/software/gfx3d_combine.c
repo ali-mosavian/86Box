@@ -71,7 +71,8 @@ source(gfx3d_source_t s, const values_t *v)
             depth = v->in->depth >> 8;
             return ((depth > 0xff) ? 0xff : depth) * 0x01010101u;
         case GFX3D_SOURCE_SELECTED:
-            return (v->texture & 0x80000000) ? v->combiner->color0 : v->in->iterated;
+            return ((v->texture >> 24) & (v->combiner->select_bits ? v->combiner->select_bits : 0x80)) ? v->combiner->color0
+                                                                                                        : v->in->iterated;
         case GFX3D_SOURCE_COLOR:
             return v->color;
         case GFX3D_SOURCE_FOG_COLOR:

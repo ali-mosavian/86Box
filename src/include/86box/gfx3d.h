@@ -245,7 +245,8 @@ typedef enum gfx3d_source_t {
     GFX3D_SOURCE_NEXT_STAGE,   /* a texture stage: the next stage's output, 0 after the last */
     GFX3D_SOURCE_TEXTURE,      /* stage 0's output */
     GFX3D_SOURCE_DEPTH,        /* bits 15-8 of the iterated depth, saturating */
-    GFX3D_SOURCE_SELECTED,     /* colour 0 where stage 0's output alpha has bit 7 set, else the iterated colour */
+    GFX3D_SOURCE_SELECTED,     /* colour 0 where stage 0's output alpha has bit 7, or the combiner's select_bits, set,
+                                  else the iterated colour */
     GFX3D_SOURCE_COLOR,        /* the fog unit: the colour unit's output */
     GFX3D_SOURCE_FOG_COLOR,    /* the state's fog_color */
     GFX3D_SOURCE_LOD_FRACTION, /* a texture stage: the fraction of its level of detail, on every channel */
@@ -335,6 +336,7 @@ typedef struct gfx3d_combiner_t {
     gfx3d_unit_t        fog;
     uint32_t            color0; /* ARGB8888 */
     uint32_t            color1;
+    uint8_t             select_bits; /* the bits, any of which set selects in GFX3D_SOURCE_SELECTED; 0: bit 7 */
     gfx3d_combine_key_t key[GFX3D_COMBINE_KEYS];
     gfx3d_detail_t      detail[GFX3D_MAX_TEXTURES]; /* a stage's */
 } gfx3d_combiner_t;

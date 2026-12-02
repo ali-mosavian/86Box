@@ -1714,6 +1714,20 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
         refused_draw_lands_in_memory(backend, k ? "refused quantized operand" : "refused unit product", &st, &refused, 0);
     }
 
+    /* a combiner that selects a colour by other bits than the shader */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_ARGB8888, 4, 1, TEXELS);
+    refused                                  = st;
+    refused.combine                          = 1;
+    refused.combiner.stage[0].alpha.a.source = GFX3D_SOURCE_TEXEL;
+    refused.combiner.stage[0].alpha.c.source = GFX3D_SOURCE_TEXEL;
+    refused.combiner.color.rgb.a.source      = GFX3D_SOURCE_SELECTED;
+    refused.combiner.color.rgb.c.source      = GFX3D_SOURCE_SELECTED;
+    refused.combiner.color0                  = 0x00ff8040;
+    refused.combiner.select_bits             = 1;
+    refused_draw_lands_in_memory(backend, "refused selecting bits", &st, &refused, 0);
+
     /* a texture of the Rage Pro's filter rule */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
