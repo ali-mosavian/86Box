@@ -390,14 +390,14 @@ texel_fraction(float c, int u, float one)
 }
 
 /* s in texels of a level, on an axis of log2_size that wraps by wrap, moved on by the texture's texel offset; in
-   GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -s - 1/4096 first. */
+   GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first. */
 static float
 level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned int log2_size, unsigned int level)
 {
     const float r = floorf(s);
 
     if ((wrap == GFX3D_WRAP_MIRROR_COMPLEMENT) && (fabsf(r) < (float) GFX3D_TEXEL_LIMIT) && ((int32_t) r & 1))
-        s = -s - (1.0f / 4096.0f);
+        s = -(floorf(s * 4096.0f) + 1.0f) / 4096.0f;
     return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
 }
 
