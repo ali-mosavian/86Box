@@ -52,7 +52,7 @@ mach64_lt_vga_shadowed(const mach64_t *mach64, uint8_t index)
 {
     const uint32_t gen = mach64->lcd_regs[RAGELT_LCD_GEN_CTRL];
 
-    if (!mach64->ragelt || !(gen & RAGELT_SHADOW_RW_EN) || (gen & RAGELT_CRTC_RW_SELECT))
+    if (!mach64->chip->lt_crtc2 || !(gen & RAGELT_SHADOW_RW_EN) || (gen & RAGELT_CRTC_RW_SELECT))
         return 0;
     switch (index) {
         case 0x00 ... 0x07:
