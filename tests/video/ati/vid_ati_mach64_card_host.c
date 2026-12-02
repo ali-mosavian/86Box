@@ -507,9 +507,9 @@ dma_bm_write(UNUSED(uint32_t PhysAddress), UNUSED(const uint8_t *DataWrite), UNU
 }
 
 void *
-i2c_gpio_init(UNUSED(char *bus_name))
+i2c_gpio_init(char *bus_name)
 {
-    return &handle;
+    return strncmp(bus_name, "ddc", 3) ? (void *) &handle : (void *) &card_host.ddc_bus;
 }
 
 void
@@ -536,8 +536,10 @@ i2c_gpio_get_sda(UNUSED(void *dev_handle))
 }
 
 void
-i2c_gpio_set(UNUSED(void *dev_handle), UNUSED(uint8_t scl), UNUSED(uint8_t sda))
+i2c_gpio_set(void *dev_handle, UNUSED(uint8_t scl), UNUSED(uint8_t sda))
 {
+    if (dev_handle == &card_host.ddc_bus)
+        card_host.ddc_sets++;
 }
 
 uint8_t
