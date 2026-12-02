@@ -1431,6 +1431,79 @@ test_vq_texture(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0);
 }
 
+/* A texture of 4 by 1 texels of ARGB8888 levels 0, 40, 80 and 120, in rows, filtered by the Rage Pro's rule. */
+static void
+cells_texture(gfx3d_texture_t *tex, unsigned int bits, gfx3d_filter_t filter)
+{
+    small_texture(tex, 64);
+    tex->format      = GFX3D_FMT_ARGB8888;
+    tex->log2_width  = 2;
+    tex->log2_height = 0;
+    tex->filter_rule = GFX3D_FILTER_RULE_CELLS;
+    tex->weight_bits = bits;
+    tex->mag_filter  = filter;
+    tex->min_filter  = filter;
+    for (uint32_t u = 0; u < 4; u++)
+        gfx3d_store_le(vram + 64 + u * 4, 4, 0xff000000u | ((u * 40) * 0x10101u));
+}
+
+/* The ATI Rage Pro's filter: an edge between texels, and between the cells a bilinear fraction lies in, is the lower
+   one's, and the lerps round. */
+static void
+test_filter_cells(void)
+{
+    static const float edges[6]  = { 0.0f, 1.0f, 2.0f, 3.0f, 1.0f + 1.0f / 1024.0f, 0.5f };
+    static const int   texels[6] = { 0, 0, 1, 2, 1, 0 };
+    gfx3d_texture_t    tex;
+    int                wrong = 0;
+
+    cells_texture(&tex, 4, GFX3D_FILTER_NEAREST);
+    for (int i = 0; i < 6; i++) /* 2^-10 texel beyond an edge is the texel beyond it */
+        wrong += (gfx3d_sample_texture(&mem, &tex, edges[i] / 4.0f, 0.5f, 0.0f, NULL) & 0xff) != (uint32_t) (texels[i] * 40);
+    CHECK(wrong == 0);
+    tex.filter_rule = GFX3D_FILTER_RULE_FLOOR;
+    CHECK((gfx3d_sample_texture(&mem, &tex, 1.0f / 4.0f, 0.5f, 0.0f, NULL) & 0xff) == 40);
+
+    /* a = u - 1/2, the cell of a number m - 1 above ceil(a L) - 1; the right texel weighs m % L parts of L */
+    for (unsigned int bits = 3; bits <= 4; bits++) {
+        const int one = 1 << bits;
+
+        cells_texture(&tex, bits, GFX3D_FILTER_LINEAR);
+        wrong = 0;
+        for (int i = 1; i < 4 * 2048 - 1; i++) { /* a coordinate a multiple of 1/2048, so an edge now and then */
+            const double a    = i / 2048.0;
+            const int    m    = (int) ceil(a * one) - 1;
+            const int    left = m >> bits;
+            const int    w    = (m & (one - 1)) << (8 - bits);
+            const int    l    = (left < 0) ? 0 : left; /* clamped, as the texture wraps */
+            const int    r    = ((left + 1) > 3) ? 3 : (left + 1);
+            const int    want = ((l * 40) * (256 - w) + (r * 40) * w + 128) >> 8;
+            const float  s    = (float) ((a + 0.5) / 4.0);
+
+            tex.wrap_s = GFX3D_WRAP_CLAMP;
+            wrong += (gfx3d_sample_texture(&mem, &tex, s, 0.5f, 0.0f, NULL) & 0xff) != (uint32_t) want;
+        }
+        CHECK(wrong == 0);
+    }
+
+    /* the fraction in 256ths, the lerps rounded: 4/256 of 0 and 40 is 1, where the truncated lerp is 0 */
+    cells_texture(&tex, 8, GFX3D_FILTER_LINEAR);
+    CHECK((gfx3d_sample_texture(&mem, &tex, (0.5f + 0.015625f) / 4.0f, 0.5f, 0.0f, NULL) & 0xff) == 1);
+
+    /* the key is of the texel that weighs more: 40 is keyed, and the cell below the middle is the left's */
+    cells_texture(&tex, 4, GFX3D_FILTER_LINEAR);
+    tex.key_rule    = GFX3D_KEY_RULE_NEARER_LEVEL;
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0xff282828;
+    tex.key[0].mask = 0xffffffff;
+    for (int right = 0; right < 2; right++) {
+        int keyed = 0;
+
+        gfx3d_sample_texture(&mem, &tex, (1.0f + (right ? 1.0f : 0.0f) * 0.01f) / 4.0f, 0.5f, 0.0f, &keyed);
+        CHECK(keyed == right);
+    }
+}
+
 /* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
    buffers in rows do, on the interpreter and on four threads. */
 static void
@@ -3884,6 +3957,50 @@ test_jit_vq_texture(void)
     gfx3d_jit_close(jit);
 }
 
+/* Textures of the Rage Pro's filter rule draw as the interpreter draws them: the host's compiler samples them with a
+   call. */
+static void
+test_jit_filter_cells(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 3;
+    st.texture[0].log2_height     = 3;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].filter_rule     = GFX3D_FILTER_RULE_CELLS;
+    st.texture[0].weight_bits     = 4;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -5876,6 +5993,7 @@ main(void)
     test_morton_texture();
     test_texel_order();
     test_vq_texture();
+    test_filter_cells();
     test_morton_buffers();
     test_memory_written();
     test_batch_other_pages();
@@ -5943,6 +6061,7 @@ main(void)
     test_jit_wrap_mirror_complement();
     test_jit_texel_order();
     test_jit_vq_texture();
+    test_jit_filter_cells();
     test_blend_ops();
     test_blend_sum_once();
     test_alpha_in_depth();
