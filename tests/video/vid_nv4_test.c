@@ -696,6 +696,28 @@ test_3d_held_across_scaled_images(void)
     nv3_rig_destroy(r);
 }
 
+/* Detonator 3.68 draws its desktop's lines with class 5Ch, and triangles come through class 5Dh; both draw only
+   through gfx3d, so on a host GPU none of their methods needs VRAM back. */
+static void
+test_3d_held_across_lines_and_triangles(void)
+{
+    static const uint32_t line[][2] = { { 0x304, 0x07e0 }, { 0x400, 0x00640000 }, { 0x404, 0x00640004 } };
+    static const uint32_t triangle[][2] = {
+        { 0x304, 0x001f }, { 0x310, 0x00700000 }, { 0x314, 0x00700008 }, { 0x318, 0x00780000 }
+    };
+    nv3_rig_t *r = nv4_held_setup(0x0101805c, 0x0c00);
+    uint32_t   gave_back;
+
+    CHECK(nv4_held_through(r, line, 3, &gave_back), "class 5C: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 100 * SURFACE_PITCH) == 0x07e0 && vram16_at(r, 100 * SURFACE_PITCH + 6) == 0x07e0,
+          "line %04x .. %04x", vram16_at(r, 100 * SURFACE_PITCH), vram16_at(r, 100 * SURFACE_PITCH + 6));
+    nv3_rig_destroy(r);
+    r = nv4_held_setup(0x0101805d, 0x0c00);
+    CHECK(nv4_held_through(r, triangle, 4, &gave_back), "class 5D: method %03x gave VRAM back", gave_back);
+    CHECK(vram16_at(r, 0x71 * SURFACE_PITCH + 2) == 0x001f, "triangle %04x", vram16_at(r, 0x71 * SURFACE_PITCH + 2));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -860,6 +882,7 @@ static const test_t threed_tests[] = {
     { "held across methods", test_3d_held_across_methods },
     { "held across images",  test_3d_held_across_images  },
     { "held across scaled images", test_3d_held_across_scaled_images },
+    { "held across lines and triangles", test_3d_held_across_lines_and_triangles },
     { NULL,                  NULL                        }
 };
 
