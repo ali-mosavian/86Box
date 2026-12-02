@@ -43,18 +43,14 @@ extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_
 /* At a retrace: puts what was drawn into the shown buffer since into video memory; 1 when anything was. */
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
 
-/* The CPU reads [offset, offset + size) next: puts what was drawn over it into video memory. Before a write, so
-   that the CPU's bytes land on what was drawn. */
-extern void voodoo_gfx3d_cpu_reads(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
+/* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a
+   read sees it and a write lands on it. */
+extern void voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
 
-/* Puts every pixel drawn into video memory. */
-extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);
-
-/* Video memory changed other than by drawing. */
+/* After the CPU wrote [offset, offset + size). */
 extern void voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size);
 
-/* Puts every pixel drawn into video memory for the CPU to read and change; the GPU takes in what changes before
-   it next draws. */
-extern void voodoo_gfx3d_hand_over(voodoo_gfx3d_t *g);
+/* Puts every pixel drawn into video memory, for the CPU to read and change anywhere. */
+extern void voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g);
 
 #endif /*VIDEO_VOODOO_GFX3D_H*/

@@ -334,7 +334,7 @@ voodoo_wait_for_video_memory(voodoo_t *voodoo)
 {
     voodoo_wait_for_render_thread_idle(voodoo);
     if (voodoo->gfx3d) {
-        voodoo_gfx3d_hand_over(voodoo->gfx3d);
+        voodoo_gfx3d_synchronize(voodoo->gfx3d);
         memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
     }
 }

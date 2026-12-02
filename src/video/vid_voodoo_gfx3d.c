@@ -53,10 +53,7 @@
 
 struct voodoo_gfx3d_t {
     gfx3d_renderer_t *renderer;
-    mutex_t          *lock;        /* the render thread draws while the FIFO and CPU threads hand pixels over */
-    volatile int      live;        /* drawing may wait outside video memory */
-    volatile uint32_t guard_begin; /* while live, the bytes of the buffers drawn into; */
-    volatile uint32_t guard_end;   /* the CPU touching others needs nothing from the renderer */
+    gfx3d_guard_t    *guard;       /* the render thread draws while the FIFO and CPU threads touch video memory */
     uint32_t          shown;       /* the colour buffer scan-out shows */
     volatile int      shown_drawn; /* drawn into since it was last put into video memory */
     gfx3d_memory_t    fb;
@@ -646,31 +643,6 @@ vertex_of(const vertex_setup_t *vs, int32_t vx, int32_t vy, gfx3d_vertex_t *v)
         coord_of(p, &vs->stage[i], x, y, &v->attr.tex[i]);
 }
 
-/* Drawing goes on into rows 0 to bottom - 1 of a buffer; the caller holds the lock. */
-static void
-guard(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int bottom)
-{
-    const uint32_t band = 1u << ((b->layout == GFX3D_LAYOUT_TILES) ? b->log2_tile_height : 0);
-    const uint32_t end  = b->offset + ((uint32_t) (bottom > 0 ? bottom : 0) + band - 1) / band * b->pitch;
-
-    if (!g->live) {
-        g->guard_begin = UINT32_MAX;
-        g->guard_end   = 0;
-    }
-    if (b->offset < g->guard_begin)
-        g->guard_begin = b->offset;
-    if (end > g->guard_end)
-        g->guard_end = end;
-    g->live = 1;
-}
-
-/* Whether the CPU touching [offset, offset + size) needs the renderer. */
-static int
-guarded(const voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
-{
-    return g->live && (offset < g->guard_end) && ((offset + size) > g->guard_begin);
-}
-
 void
 voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params)
 {
@@ -683,17 +655,15 @@ voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
     vertex_of(&vs, params->vertexAx, params->vertexAy, &v[0]);
     vertex_of(&vs, params->vertexBx, params->vertexBy, &v[1]);
     vertex_of(&vs, params->vertexCx, params->vertexCy, &v[2]);
-    thread_wait_mutex(g->lock);
+    gfx3d_guard_take(g->guard);
     gfx3d_draw(g->renderer, &st, &v[0], &v[1], &v[2], 0.5f);
-    guard(g, &st.color_buffer, st.clip_bottom);
-    if (st.depth_test || st.depth_write)
-        guard(g, &st.depth_buffer, st.clip_bottom);
+    gfx3d_guard_drew_triangle(g->guard, &st, &v[0], &v[1], &v[2]);
     if (params->draw_offset == g->shown)
         g->shown_drawn = 1;
-    thread_release_mutex(g->lock);
+    gfx3d_guard_give(g->guard);
 }
 
-/* Fills a rectangle of 16-bit pixels, through the renderer when it takes the fill; the caller holds the lock. */
+/* Fills a rectangle of 16-bit pixels; the caller holds the guard. */
 static void
 fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, int bottom, uint32_t value)
 {
@@ -707,12 +677,8 @@ fill(voodoo_gfx3d_t *g, const gfx3d_buffer_t *b, int left, int top, int right, i
     f.right  = right;
     f.bottom = bottom;
     f.value  = value;
-    if (!gfx3d_fill(g->renderer, &f)) {
-        gfx3d_synchronize(g->renderer);
-        gfx3d_fill_memory(&g->fb, &f);
-        gfx3d_cpu_written(g->renderer, 0, g->fb.size);
-    }
-    guard(g, b, bottom);
+    gfx3d_fill(g->renderer, &f);
+    gfx3d_guard_filled(g->guard, &f);
 }
 
 /* As voodoo_fastfill() addresses the buffers: by the layout in force, not the triangle's. */
@@ -728,7 +694,7 @@ voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
         low_y  = y_origin_of(voodoo) + 1 - params->clipHighY;
         high_y = y_origin_of(voodoo) + 1 - params->clipLowY;
     }
-    thread_wait_mutex(g->lock);
+    gfx3d_guard_take(g->guard);
     if (fbz & FBZ_RGB_WMASK) {
         const uint32_t r  = (params->color1 >> 19) & 0x1f;
         const uint32_t g6 = (params->color1 >> 10) & 0x3f;
@@ -743,59 +709,50 @@ voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
         buffer_of(&b, params->aux_offset, voodoo->aux_row_width, voodoo->aux_tiled);
         fill(g, &b, params->clipLeft, low_y, params->clipRight, high_y, params->zaColor & 0xffff);
     }
-    thread_release_mutex(g->lock);
+    gfx3d_guard_give(g->guard);
 }
 
-/* Puts what was drawn over the bytes into video memory; the caller holds the lock. */
+/* Puts what was drawn into the colour buffer at shown, which scan-out shows, into video memory. */
 static void
-synchronize_range(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
-{
-    if (g->live)
-        g->live = gfx3d_synchronize_range(g->renderer, offset, size);
-}
-
-/* The colour buffer scan-out shows, at shown. */
-static void
-synchronize_shown(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
+synchronize_shown(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t shown)
 {
     const uint32_t rows = voodoo->col_tiled ? (uint32_t) ((voodoo->v_disp + 31) >> 5) : (uint32_t) voodoo->v_disp;
 
-    g->shown_drawn = 0;
-    synchronize_range(g, g->shown, rows * (uint32_t) voodoo->row_width);
+    gfx3d_guard_cpu_access(g->guard, shown, rows * (uint32_t) voodoo->row_width);
 }
 
 void
 voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
 {
-    thread_wait_mutex(g->lock);
-    g->shown = offset;
-    synchronize_shown(g, voodoo);
-    thread_release_mutex(g->lock);
+    gfx3d_guard_take(g->guard);
+    g->shown       = offset;
+    g->shown_drawn = 0;
+    gfx3d_guard_give(g->guard);
+    synchronize_shown(g, voodoo, offset);
 }
 
 int
 voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
 {
-    int drawn;
+    uint32_t shown;
+    int      drawn;
 
     if (!g->shown_drawn)
         return 0;
-    thread_wait_mutex(g->lock);
-    drawn = g->shown_drawn;
+    gfx3d_guard_take(g->guard);
+    shown          = g->shown;
+    drawn          = g->shown_drawn;
+    g->shown_drawn = 0;
+    gfx3d_guard_give(g->guard);
     if (drawn)
-        synchronize_shown(g, voodoo);
-    thread_release_mutex(g->lock);
+        synchronize_shown(g, voodoo, shown);
     return drawn;
 }
 
 void
-voodoo_gfx3d_cpu_reads(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
+voodoo_gfx3d_cpu_access(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
 {
-    if (!guarded(g, offset, size))
-        return;
-    thread_wait_mutex(g->lock);
-    synchronize_range(g, offset, size);
-    thread_release_mutex(g->lock);
+    gfx3d_guard_cpu_access(g->guard, offset, size);
 }
 
 voodoo_gfx3d_t *
@@ -813,11 +770,12 @@ voodoo_gfx3d_open(voodoo_t *voodoo, const char *backend)
             g->textures[tmu][c].size = voodoo->texture_cache[tmu][c].data ? (texture_offset[LOD_MAX + 2] * 4) : 0;
         }
     g->renderer = gfx3d_renderer_create(&g->fb, gfx3d_backend_named(backend));
-    if (!g->renderer) {
-        free(g);
+    if (g->renderer)
+        g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);
+    if (!g->guard) {
+        voodoo_gfx3d_close(g);
         return NULL;
     }
-    g->lock  = thread_create_mutex();
     g->shown = UINT32_MAX;
     return g;
 }
@@ -843,8 +801,8 @@ voodoo_gfx3d_close(voodoo_gfx3d_t *g)
 {
     if (!g)
         return;
+    gfx3d_guard_close(g->guard);
     gfx3d_renderer_close(g->renderer);
-    thread_close_mutex(g->lock);
     free(g);
 }
 
@@ -863,29 +821,11 @@ voodoo_gfx3d_renderer(voodoo_gfx3d_t *g)
 void
 voodoo_gfx3d_synchronize(voodoo_gfx3d_t *g)
 {
-    thread_wait_mutex(g->lock);
-    gfx3d_synchronize(g->renderer);
-    g->live = 0;
-    thread_release_mutex(g->lock);
+    gfx3d_guard_synchronize(g->guard);
 }
 
-/* A renderer that holds nothing back compares video memory with its copies before it next draws. */
 void
 voodoo_gfx3d_cpu_written(voodoo_gfx3d_t *g, uint32_t offset, uint32_t size)
 {
-    if (!guarded(g, offset, size))
-        return;
-    thread_wait_mutex(g->lock);
-    gfx3d_cpu_written(g->renderer, offset, size);
-    thread_release_mutex(g->lock);
-}
-
-void
-voodoo_gfx3d_hand_over(voodoo_gfx3d_t *g)
-{
-    thread_wait_mutex(g->lock);
-    gfx3d_synchronize(g->renderer);
-    gfx3d_cpu_written(g->renderer, 0, g->fb.size);
-    g->live = 0;
-    thread_release_mutex(g->lock);
+    gfx3d_guard_cpu_written(g->guard, offset, size);
 }

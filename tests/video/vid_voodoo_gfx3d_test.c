@@ -20,6 +20,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* before the renderer, whose shorthands name gfx3d fields */
+#include <86box/gfx3d.h>
 #include "../../src/video/vid_voodoo_render.c"
 #include <86box/vid_voodoo_gfx3d.h>
 
@@ -33,6 +35,13 @@
 
 static int      failures;
 static uint8_t *reference;
+
+static void
+fail(const char *what)
+{
+    fprintf(stderr, "%s\n", what);
+    failures++;
+}
 
 /* Stubs for what the renderer calls outside this test. */
 rgba8_t rgb565[0x10000];
@@ -256,6 +265,84 @@ check(voodoo_t *voodoo, voodoo_gfx3d_t *g, const char *name, const voodoo_params
     }
 }
 
+/* A triangle into the colour buffer at offset. */
+static void
+draw_into(voodoo_t *voodoo, voodoo_gfx3d_t *g, uint32_t offset)
+{
+    voodoo_params_t params;
+
+    params_triangle(&params);
+    params.draw_offset = offset;
+    voodoo_gfx3d_triangle(g, voodoo, &params);
+}
+
+/* On a renderer that holds draws back: the CPU touching a buffer drawn into sees the drawing and its write lands on
+   it; showing a buffer puts its drawing into video memory, and a retrace again only after drawing into it. */
+static void
+check_held_drawing(voodoo_t *voodoo)
+{
+    voodoo_gfx3d_t *g      = voodoo_gfx3d_open(voodoo, "software");
+    const uint32_t  at     = address(0, 0, ROW_BYTES, 40, 30);
+    const uint32_t  beside = ROW_BYTES * HEIGHT;
+    voodoo_params_t params;
+    uint16_t        drawn;
+
+    params_triangle(&params);
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo_triangle(voodoo, &params, 0);
+    drawn = load16(voodoo->fb_mem, at);
+    memset(voodoo->fb_mem, 0x55, FB_SIZE);
+    voodoo->row_width = ROW_BYTES;
+    gfx3d_renderer_set_threads(voodoo_gfx3d_renderer(g), 4);
+
+    draw_into(voodoo, g, 0);
+    if (load16(voodoo->fb_mem, at) != 0x5555) { /* no worker threads on this host: nothing is held */
+        voodoo_gfx3d_close(g);
+        return;
+    }
+    voodoo_gfx3d_cpu_access(g, at, 2);
+    if (load16(voodoo->fb_mem, at) != drawn)
+        fail("held: a CPU read missed the drawing under it");
+
+    draw_into(voodoo, g, 0);
+    voodoo_gfx3d_cpu_access(g, at, 2);
+    voodoo->fb_mem[at] ^= 0xff;
+    voodoo_gfx3d_cpu_written(g, at, 2);
+    voodoo_gfx3d_synchronize(g);
+    if (load16(voodoo->fb_mem, at) != (drawn ^ 0xff))
+        fail("held: a CPU write under the drawing was drawn over");
+
+    memset(voodoo->fb_mem, 0x55, beside);
+    draw_into(voodoo, g, 0);
+    voodoo_gfx3d_show(g, voodoo, 0);
+    if (load16(voodoo->fb_mem, at) != drawn)
+        fail("held: showing a buffer left its drawing out");
+    draw_into(voodoo, g, beside);
+    if (voodoo_gfx3d_retrace(g, voodoo))
+        fail("held: a retrace after drawing beside the shown buffer");
+    voodoo_gfx3d_synchronize(g);
+    memset(voodoo->fb_mem, 0x55, beside);
+    draw_into(voodoo, g, 0);
+    if (!voodoo_gfx3d_retrace(g, voodoo) || (load16(voodoo->fb_mem, at) != drawn))
+        fail("held: a retrace left the drawing into the shown buffer out");
+    if (voodoo_gfx3d_retrace(g, voodoo))
+        fail("held: a retrace twice for one drawing");
+    voodoo_gfx3d_close(g);
+}
+
+/* The config asking for no host GPU renderer opens none. */
+static void
+check_open_host_unasked(voodoo_t *voodoo)
+{
+    voodoo_gfx3d_t *g;
+
+    voodoo->gpu_renderer = 0;
+    if ((g = voodoo_gfx3d_open_host(voodoo))) {
+        fail("open host: opened a renderer the config does not ask for");
+        voodoo_gfx3d_close(g);
+    }
+}
+
 int
 main(void)
 {
@@ -392,6 +479,8 @@ main(void)
     check(voodoo, g, "fog constant", &params);
 
     voodoo_gfx3d_close(g);
+    check_held_drawing(voodoo);
+    check_open_host_unasked(voodoo);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
