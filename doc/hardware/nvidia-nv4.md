@@ -59,6 +59,11 @@ writes CR25 = `15h` for its 1066-line total, and its 1600×1200 modes
 bit 21 to CR2D bit 5. Found by a VBE probe that draws every mode, with
 `BOX_VIDEO_TRACE` and `NV4_TRACE` logging the CRTC writes.
 
+`PRAMDAC_GENERAL_CONTROL` (`680600h`) picks an 8-bit DAC with bit 20 and
+RGB565 for 16-bit scanout with bit 12 (NVIDIA's `nv4ref.h`; writable bits
+`11131113h`, as on NV3). The BIOS writes `00101100h` for its 16-bit VBE
+modes, `00100100h` for 32-bit ones and `00000110h` for 8-bit ones.
+
 ## VGA window banks
 
 CR1D (writes) and CR1E (reads) move the `A0000h` window in 32 KB steps of
@@ -155,6 +160,10 @@ NV1's class 18 (object `01008018h`), which the TNT still takes: shape
 - NV4's class 5C draws lines as NV10's does, the class being the same on
   both (NV5 shares NV4's classes and gains it too). Without a method it
   refused its colour, and 3.68's desktop stopped drawing at its first line.
+- `PRAMDAC_GENERAL_CONTROL` takes its bits (`pramdac_general`): the DAC
+  width and the 16-bit format follow it. Ignored, the DAC stayed 6-bit and
+  3.68's 8-bit desktop, which loads an 8-bit palette, lost every colour
+  channel above 63: a black desktop and taskbar.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

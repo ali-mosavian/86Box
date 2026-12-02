@@ -478,6 +478,26 @@ test_display_planar_banks(void)
     nv3_rig_destroy(r);
 }
 
+/* NVIDIA's nv4ref.h: PRAMDAC_GENERAL_CONTROL bit 20 picks an 8-bit DAC and bit 12 RGB565 for 16-bit scanout. The TNT
+   BIOS writes 00101100h for its 16-bit VBE modes, 00100100h for 32-bit ones and 00000110h for 8-bit ones;
+   Detonator 3.68 loads an 8-bit palette for its 8-bit desktop. */
+static void
+test_display_general_control(void)
+{
+    nv3_rig_t        *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+    nv3_rig_display_t display;
+
+    wr(r, 0x680600, 0x00101100);
+    crtc_write(r, 0x28, 2);
+    nv3_rig_display(r, &display);
+    CHECK(display.dac8 && display.rgb565, "16-bit VBE mode: DAC 8 %d, RGB565 %d", display.dac8, display.rgb565);
+    CHECK(rd(r, 0x680600) == 0x00101100, "GENERAL_CONTROL reads %08x", rd(r, 0x680600));
+    wr(r, 0x680600, 0x00000110);
+    nv3_rig_display(r, &display);
+    CHECK(!display.dac8 && !display.rgb565, "8-bit VBE mode: DAC 8 %d, RGB565 %d", display.dac8, display.rgb565);
+    nv3_rig_destroy(r);
+}
+
 typedef struct {
     const char *name;
     void (*run)(void);
@@ -514,6 +534,7 @@ static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
     { "planar banks",     test_display_planar_banks     },
+    { "general control",  test_display_general_control  },
     { NULL,               NULL                          }
 };
 
