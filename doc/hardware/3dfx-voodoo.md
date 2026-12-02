@@ -39,7 +39,8 @@ established.
   per channel, with factors in 255ths (Glide 3.0 Reference Manual,
   `grAlphaBlendFunction`). The renderer and both recompilers weigh each
   term as `x * f / 255` truncated, matching the specification's
-  truncating datapath, and gfx3d does the same. The alpha channel's
+  truncating datapath, and gfx3d's software does the same (a host GPU
+  rounds, see Model choices). The alpha channel's
   factors are only zero and one (Voodoo2 specification, `alphaMode`).
   The destination factor `A_COLORBEFOREFOG` (Glide's
   `GR_BLEND_PREFOG_COLOR`) weighs by the source colour before the fog
@@ -99,6 +100,11 @@ established.
   store the 9-bit sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
+- On a host GPU a blend that only truncates is the device's own blending,
+  which rounds: within one 565 step of the renderer for a layer. Layers
+  add up. Blending it in the shader, as it did, is exact but takes a
+  copy of the target for every batch, and Quake III's demo four on a
+  Voodoo3 then took 1.5 times as long.
 - A blend that reads the destination under dither subtraction stays on
   the GPU. The shader blends it against a copy of the target, as
   software blends it, because fixed-function blending reads the
