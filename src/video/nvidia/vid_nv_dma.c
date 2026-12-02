@@ -34,7 +34,8 @@ nv_dma_span(nv_t *d, const nv_dma_t *dma, uint64_t offset, int write, uint32_t *
     const uint32_t pte_address = dma->object + 8 + (linear ? 0 : (adjusted >> 12) * 4);
     const uint32_t pte = pte_address < NV4_PRAMIN_SIZE ? nv_ramin_readl(d, pte_address) : 0;
     const uint64_t physical = (pte & ~0xfffu) + (linear ? adjusted : adjusted & 0xfff);
-    if (!(pte & 1) || (write && !(pte & 2)) ||
+    // A linear object's one PTE needs no present bit, as for the pusher: nouveau's notifiers leave it clear.
+    if ((!linear && !(pte & 1)) || (write && !(pte & 2)) ||
         physical > (dma->target ? UINT32_MAX : d->svga.vram_mask))
         return 0;
 

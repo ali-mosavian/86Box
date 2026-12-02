@@ -1167,7 +1167,11 @@ The worked control example above runs as a scratch probe; the
 - A paged pushbuffer object's PTE with bit 0 clear raises DMA_PTE; a linear
   object's one PTE needs no present bit. Other fetch faults raise
   DMA_PUSHER. Both set error 6 and SUSPENDED. An object with P clear or
-  target 1 faults. PGRAPH DMA requires PTE bit 0. NVIDIA's drivers always
+  target 1 faults. PGRAPH DMA (notifiers, M2MF, textures, image sources)
+  requires PTE bit 0 in a paged object and not in a linear one, as the
+  pusher does: with nouveau's NV04 notifier, a linear object with PTE
+  `00040002h`, a NOTIFY otherwise wrote no record and held PGRAPH at the
+  next method. NVIDIA's drivers always
   set PTE bit 0 and P; nouveau and xf86-video-nv leave bit 0 clear in their
   linear pushbuffer objects, and their channels run on the hardware
   (nouveau stopped at `PFIFO_INTR 00010000h` on the TNT while linear PTEs

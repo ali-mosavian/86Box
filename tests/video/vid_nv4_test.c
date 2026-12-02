@@ -851,6 +851,37 @@ test_3d_held_across_m2mf(void)
     nv3_rig_destroy(r);
 }
 
+#define H_NOTIFY_LINEAR 0x100bu
+
+/* nouveau's NV04 notifier is a linear DMA object over 32 bytes of VRAM whose one PTE, 00040002h, leaves the present
+   bit clear, as its pushbuffer object's does (0a7ed783a5). NOTIFY then NOP completes into it; refusing the PTE, PGRAPH
+   wrote no record and held the next method for good. */
+static void
+test_2d_linear_notifier_pte(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(4, 0x0101804a, 0x0c01);
+    uint8_t   *vram;
+
+    nv4_ramht(r, H_NOTIFY_LINEAR, 0x14a00);
+    wr(r, NV4_PRAMIN + 0x14a00, 0x0000303d);
+    wr(r, NV4_PRAMIN + 0x14a04, 0x1f);
+    wr(r, NV4_PRAMIN + 0x14a08, 0x00040002);
+    wr(r, NV4_PRAMIN + 0x14a0c, 0x00040002);
+    vram = nv3_rig_vram(r);
+    memset(vram + 0x40000, 0xff, 16);
+    nv4_method(r, 1, 0x180, H_NOTIFY_LINEAR);
+    nv4_method(r, 1, 0x104, 0);
+    nv4_method(r, 1, 0x100, 0);
+    nv3_rig_run_to(r, nv3_rig_now(r) + 1000000);
+    vram = nv3_rig_vram(r);
+    CHECK(!vram[0x4000e] && !vram[0x4000f], "notification status %02x%02x", vram[0x4000f], vram[0x4000e]);
+    nv4_method(r, 1, 0x3fc, 0xf800);
+    nv4_method(r, 1, 0x400, 0x00080000); /* x 8, y 0 */
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK(vram16_at(r, 16) == 0xf800, "a rectangle after it %04x", vram16_at(r, 16));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -1008,6 +1039,7 @@ static const test_t twod_tests[] = {
     { "NV1 pattern (class 18)",    test_2d_nv1_pattern             },
     { "line into Y8",              test_2d_line_y8                 },
     { "unbound surfaces",          test_2d_unbound_surfaces        },
+    { "linear notifier PTE",       test_2d_linear_notifier_pte     },
     { NULL,                        NULL                         }
 };
 

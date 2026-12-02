@@ -88,8 +88,9 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
 NV4's PFIFO is the shared one ([PFIFO chapter](nvidia-nv15-pfifo.md)),
 DMA_CTL VALID included: while PFIFO is enabled, a PIO channel selected in
 PUSH1 reads VALID set. XP's in-box resource manager waits for it on NV4 (see
-below). A linear pushbuffer object's PTE needs no present bit: nouveau's
-NV04 channels leave it clear.
+below). A linear DMA object's PTE needs no present bit, for the pusher and
+for PGRAPH's DMA alike: nouveau's NV04 pushbuffers and notifiers leave it
+clear.
 
 ## 2D
 
@@ -224,6 +225,10 @@ a paged PCI object in system memory (flags `0002103Dh`).
   their DMA object for each draw, as Celsius fetches them
   (`dma_textures`). Refused, every textured triangle of XP's in-box driver
   was dropped: DxDiag's Direct3D 7 and 9 tests drew nothing.
+- PGRAPH's DMA takes a linear object's PTE without its present bit, as the
+  pusher does since 0a7ed783a5. Requiring it, a NOTIFY into an object like
+  nouveau's notifier (linear, PTE `00040002h`) wrote no record, and PGRAPH
+  held the next method for good.
 - On a host GPU, classes 54h and 55h keep VRAM with the renderer across
   their methods (`gpu_safe`, as the 2D classes;
   [Celsius chapter](nvidia-nv15-celsius.md)). Before, every vertex, state
