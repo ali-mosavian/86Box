@@ -633,6 +633,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
 
     st->dither        = (fbz & FBZ_DITHER) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
     st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
+    st->dither_subtract = (fbz & FBZ_DITHER_SUB) && voodoo->dithersub_enabled;
 
     st->gouraud = 1;
     combiner_of(g, voodoo, params, st);
