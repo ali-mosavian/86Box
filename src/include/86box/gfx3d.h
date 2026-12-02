@@ -206,6 +206,16 @@ typedef enum gfx3d_filter_t {
     GFX3D_FILTER_DISCARD /* no texel: the pixel is not drawn */
 } gfx3d_filter_t;
 
+/* Which texels a coordinate reads, and how a bilinear filter weighs them. */
+typedef enum gfx3d_filter_rule_t {
+    GFX3D_FILTER_RULE_FLOOR, /* the texel the coordinate lies in, and the fraction beyond it as weight_bits says */
+    /* as the ATI Rage Pro: a nearest coordinate rounds to 65536ths of a texel and scales down by 2^-20, so that an edge
+       above 0 belongs to the texel below it; a bilinear one rounds, less half a texel, to 4096ths of a cell of
+       1/2^weight_bits of a texel, weight_bits being 1 to 7, and an edge between two cells belongs to the lower, the
+       cell's number being the weight; with weight_bits 0 or 8 the fraction weighs by 256ths. Both lerps round. */
+    GFX3D_FILTER_RULE_CELLS
+} gfx3d_filter_rule_t;
+
 typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_NONE,
     GFX3D_MIP_NEAREST,
@@ -612,6 +622,7 @@ typedef struct gfx3d_texture_t {
     /* bilinear weights: 0 lerps twice with 8-bit weights; n weighs the four texels in one sum, with n fraction bits
        an axis */
     unsigned int       weight_bits;
+    gfx3d_filter_rule_t filter_rule;
     int                signed_chroma; /* YUV: U and V are two's complement */
     int                pair_chroma;   /* 4:2:2: an odd texel takes its own pair's chroma, not the mean with the next */
     int                zero_extend;   /* channels under 8 bits widen with zero low bits, not their high bits */

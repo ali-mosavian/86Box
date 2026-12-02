@@ -1491,6 +1491,17 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dither = GFX3D_DITHER_FULL_RANGE_GREEN;
     refused_draw_lands_in_memory(backend, "refused green dither", &st, &refused, 0);
 
+    /* a texture of the Rage Pro's filter rule */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter       = GFX3D_FILTER_LINEAR;
+    refused                        = st;
+    refused.texture[0].filter_rule = GFX3D_FILTER_RULE_CELLS;
+    refused.texture[0].weight_bits = 4;
+    refused_draw_lands_in_memory(backend, "refused filter cells", &st, &refused, 0);
+
     /* a destination key, which compares the colours stored at each pixel */
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);

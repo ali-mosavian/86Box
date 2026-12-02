@@ -429,6 +429,52 @@ texel_fraction(float c, int u, float one)
     return ((d > 0.0f) && (d < 1.0f)) ? (uint32_t) (d * one) : 0;
 }
 
+/* A lerp of each channel by fraction 256ths, rounded. */
+static uint32_t
+lerp_rounded(uint32_t a, uint32_t b, uint32_t fraction)
+{
+    const uint32_t rb = ((a & 0x00ff00ff) * (256 - fraction) + (b & 0x00ff00ff) * fraction + 0x00800080) >> 8;
+    const uint32_t ag = (((a >> 8) & 0x00ff00ff) * (256 - fraction) + ((b >> 8) & 0x00ff00ff) * fraction + 0x00800080) >> 8;
+
+    return (rb & 0x00ff00ff) | ((ag & 0x00ff00ff) << 8);
+}
+
+/* The texel of a nearest coordinate of GFX3D_FILTER_RULE_CELLS, in texels. */
+static int
+nearest_cell(float c)
+{
+    const double limit = (double) GFX3D_TEXEL_LIMIT;
+    int64_t      fixed;
+
+    if (!(c >= -limit) || !(c <= limit))
+        return (c > 0.0f) ? GFX3D_TEXEL_LIMIT : ((c < 0.0f) ? -GFX3D_TEXEL_LIMIT : 0);
+    fixed = (int64_t) floor((double) c * 65536.0 + 0.5);
+    return (int) ((fixed - ((fixed + (1 << 20) - 1) >> 20)) >> 16);
+}
+
+/* The texel to the left of a bilinear coordinate of GFX3D_FILTER_RULE_CELLS, in texels less half a texel, and in *weight
+   how many 256ths the texel to the right weighs. */
+static int
+linear_cell(const gfx3d_texture_t *tex, float c, uint32_t *weight)
+{
+    const unsigned int bits  = tex->weight_bits;
+    const double       limit = (double) GFX3D_TEXEL_LIMIT;
+    int64_t            m;
+
+    *weight = 0;
+    if (!(c >= -limit) || !(c <= limit))
+        return (c > 0.0f) ? GFX3D_TEXEL_LIMIT : ((c < 0.0f) ? -GFX3D_TEXEL_LIMIT : 0);
+    if (!bits || (bits >= 8)) {
+        const int u = texel_floor(c);
+
+        *weight = texel_fraction(c, u, 256.0f);
+        return u;
+    }
+    m       = (((int64_t) floor((double) c * (double) (4096 << bits) + 0.5) + 4095) >> 12) - 1; /* the cell below an edge */
+    *weight = (uint32_t) (m & ((1 << bits) - 1)) << (8 - bits);
+    return (int) (m >> bits);
+}
+
 /* s in texels of a level, on an axis of log2_size that wraps by wrap, moved on by the texture's texel offset; in
    GFX3D_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 first. */
 static float
@@ -441,15 +487,32 @@ level_texels(const gfx3d_texture_t *tex, float s, gfx3d_wrap_t wrap, unsigned in
     return s * (float) gfx3d_level_size(log2_size, level) + tex->texel_offset;
 }
 
-/* Whether the keys match the texel the nearest filter reads at (s, t) in a level, the border colour included. */
+/* The texel nearest a coordinate in texels, as the filter reads it: GFX3D_FILTER_RULE_CELLS takes the one of the two
+   that weighs more, the lower where they weigh as much as each other. */
 static int
-nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t)
+nearest_coord(const gfx3d_texture_t *tex, float c, gfx3d_filter_t filter)
+{
+    uint32_t weight;
+    int      u;
+
+    if (tex->filter_rule != GFX3D_FILTER_RULE_CELLS)
+        return texel_floor(c);
+    if (filter != GFX3D_FILTER_LINEAR)
+        return nearest_cell(c);
+    u = linear_cell(tex, c - 0.5f, &weight);
+    return u + (weight >= 128);
+}
+
+/* Whether the keys match the texel the filter reads nearest (s, t) in a level, the border colour included. */
+static int
+nearest_keyed(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
+              gfx3d_filter_t filter)
 {
     uint32_t value;
     int      border;
 
-    read_wrapped(mem, tex, level, texel_floor(level_texels(tex, s, tex->wrap_s, tex->log2_width, level)),
-                 texel_floor(level_texels(tex, t, tex->wrap_t, tex->log2_height, level)), &value, &border);
+    read_wrapped(mem, tex, level, nearest_coord(tex, level_texels(tex, s, tex->wrap_s, tex->log2_width, level), filter),
+                 nearest_coord(tex, level_texels(tex, t, tex->wrap_t, tex->log2_height, level), filter), &value, &border);
     return texel_keyed(tex, value);
 }
 
@@ -457,8 +520,9 @@ static uint32_t
 sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, float s, float t,
              gfx3d_filter_t filter, int *keyed)
 {
-    const float fu = level_texels(tex, s, tex->wrap_s, tex->log2_width, level);
-    const float fv = level_texels(tex, t, tex->wrap_t, tex->log2_height, level);
+    const float fu    = level_texels(tex, s, tex->wrap_s, tex->log2_width, level);
+    const float fv    = level_texels(tex, t, tex->wrap_t, tex->log2_height, level);
+    const int   cells = tex->filter_rule == GFX3D_FILTER_RULE_CELLS;
     float       uu;
     float       vv;
     int         u0;
@@ -475,21 +539,28 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
         return 0;
     }
     if (filter == GFX3D_FILTER_NEAREST) {
-        t00    = fetch_wrapped(mem, tex, level, texel_floor(fu), texel_floor(fv));
+        t00    = fetch_wrapped(mem, tex, level, nearest_coord(tex, fu, filter), nearest_coord(tex, fv, filter));
         *keyed = t00.keyed;
         return t00.argb;
     }
 
-    uu     = fu - 0.5f;
-    vv     = fv - 0.5f;
-    u0     = texel_floor(uu);
-    v0     = texel_floor(vv);
+    uu = fu - 0.5f;
+    vv = fv - 0.5f;
+    if (cells) {
+        u0 = linear_cell(tex, uu, &fx);
+        v0 = linear_cell(tex, vv, &fy);
+    } else {
+        u0 = texel_floor(uu);
+        v0 = texel_floor(vv);
+    }
     t00    = fetch_wrapped(mem, tex, level, u0, v0);
     t10    = fetch_wrapped(mem, tex, level, u0 + 1, v0);
     t01    = fetch_wrapped(mem, tex, level, u0, v0 + 1);
     t11    = fetch_wrapped(mem, tex, level, u0 + 1, v0 + 1);
     *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (t00.keyed || t10.keyed || t01.keyed || t11.keyed)
                                                    : (t00.keyed && t10.keyed && t01.keyed && t11.keyed);
+    if (cells)
+        return lerp_rounded(lerp_rounded(t00.argb, t10.argb, fx), lerp_rounded(t01.argb, t11.argb, fx), fy);
     if (tex->weight_bits) {
         const uint32_t texel[4] = { t00.argb, t10.argb, t01.argb, t11.argb };
         const float    one      = (float) (1u << tex->weight_bits);
@@ -591,7 +662,7 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
         keyed = &unused;
     gfx3d_texture_plan(tex, lod, &plan);
     if ((tex->key_nearest || (tex->key_rule == GFX3D_KEY_RULE_NEARER_LEVEL)) && gfx3d_texture_keyed(tex)
-        && nearest_keyed(mem, tex, keyed_level(tex, &plan), s, t)) {
+        && nearest_keyed(mem, tex, keyed_level(tex, &plan), s, t, plan.filter)) {
         *keyed = 1;
         return 0;
     }
