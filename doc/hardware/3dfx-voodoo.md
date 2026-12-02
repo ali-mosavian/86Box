@@ -68,9 +68,10 @@ established.
   sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
-- The GPU leaves a blend that reads the destination colour under dither
-  subtraction to software. Fixed-function blending reads the destination
-  as it is stored.
+- A blend that reads the destination under dither subtraction stays on
+  the GPU. The shader blends it against a copy of the target, as
+  software blends it, because fixed-function blending reads the
+  destination as it is stored.
 - The GPU draws the alpha planes only when nothing reads the
   destination alpha and no depth test reads the aux words, writing the
   alpha as the depth. Other alpha-plane draws go to software.
