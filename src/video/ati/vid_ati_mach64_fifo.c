@@ -112,13 +112,13 @@ mach64_wait_fifo_entry(mach64_t *mach64, int idx)
 void
 mach64_wait_fifo_idle(mach64_t *mach64)
 {
-    if (FIFO_EMPTY)
-        return;
-
-    thread_wait_mutex(mach64->fifo_mutex);
-    while (!FIFO_EMPTY)
-        mach64_fifo_run_one(mach64);
-    thread_release_mutex(mach64->fifo_mutex);
+    if (!FIFO_EMPTY) {
+        thread_wait_mutex(mach64->fifo_mutex);
+        while (!FIFO_EMPTY)
+            mach64_fifo_run_one(mach64);
+        thread_release_mutex(mach64->fifo_mutex);
+    }
+    mach64_vram_idle(mach64);
 }
 
 void

@@ -946,6 +946,7 @@ mach64_start_fill(mach64_t *mach64)
     mach64->accel.src_height2 = mach64->src_height2_width2 & 0x7fff;
 
     if ((mach64->src_cntl & SRC_8x8x8_BRUSH) && !(mach64->src_cntl & SRC_8x8x8_BRUSH_LOADED)) {
+        mach64_vram_access(mach64, mach64->accel.src_offset & ~7, 64);
         for (int y = 0; y < 8; y++)
             for (int x = 0; x < 8; x++)
                 mach64->accel.pattern_clr8x8[y][x] = mach64->svga.vram[((mach64->accel.src_offset & ~7) + (y * 8) + x) & mach64->vram_mask];
@@ -1343,6 +1344,7 @@ mach64_blit(uint32_t cpu_dat, int count, mach64_t *mach64)
         return;
     }
 
+    mach64_vram_access_all(mach64);
     if (count == -1) {
         while (mach64->accel.busy && !mach64_pixel(mach64, 0))
             ;
@@ -1403,6 +1405,7 @@ mach64_load_context(mach64_t *mach64)
     cmd = (cntl >> 16) & 3;
     while (cmd) {
         addr                 = ((chunks - 1 - ((cntl & 0xffff) % chunks)) * 256) & mach64->vram_mask;
+        mach64_vram_access(mach64, addr, 256);
         mach64->context_mask = *(uint32_t *) &svga->vram[addr];
         mach64_log("mach64_load_context %08X from %08X : mask %08X\n", cntl, addr, mach64->context_mask);
 
