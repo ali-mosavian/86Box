@@ -123,23 +123,42 @@ flipped(gfx3d_flip_t flip, unsigned int level)
     return ((flip == GFX3D_FLIP_ODD) && (level & 1)) || ((flip == GFX3D_FLIP_EVEN) && !(level & 1));
 }
 
+/* The values the colour unit reads: the texture stages' outputs, from the last up. */
+static void
+run_stages(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in, values_t *v)
+{
+    memset(v, 0, sizeof(values_t));
+    v->combiner = c;
+    v->in       = in;
+    for (int i = (int) stages - 1; i >= 0; i--) {
+        v->texel    = in->texel[i];
+        v->fraction = in->fraction[i];
+        v->next     = unit(&c->stage[i], c->product, v, flipped(c->stage[i].flip, in->level[i]));
+    }
+    v->texture  = v->next;
+    v->texel    = 0;
+    v->fraction = 0;
+}
+
 uint32_t
 gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in)
 {
     values_t v;
 
-    memset(&v, 0, sizeof(v));
-    v.combiner = c;
-    v.in       = in;
-    for (int i = (int) stages - 1; i >= 0; i--) {
-        v.texel    = in->texel[i];
-        v.fraction = in->fraction[i];
-        v.next     = unit(&c->stage[i], c->product, &v, flipped(c->stage[i].flip, in->level[i]));
-    }
-    v.texture  = v.next;
-    v.texel    = 0;
-    v.fraction = 0;
+    run_stages(c, stages, in, &v);
     return unit(&c->color, c->product, &v, 0);
+}
+
+int
+gfx3d_combine_drops(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in)
+{
+    values_t v;
+
+    run_stages(c, stages, in, &v);
+    for (int k = 0; k < GFX3D_COMBINE_KEYS; k++)
+        if ((c->key[k].test.func != GFX3D_CMP_NEVER) && gfx3d_key_matches(&c->key[k].test, source(c->key[k].source, &v)))
+            return 1;
+    return 0;
 }
 
 uint32_t

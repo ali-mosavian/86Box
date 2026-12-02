@@ -332,13 +332,20 @@ apply_specular(uint32_t color, const gfx3d_attr_t *c)
         | (min_u32(channel(color, 8) + (uint32_t) clamp255(c->sg), 255) << 8) | min_u32(channel(color, 0) + (uint32_t) clamp255(c->sb), 255);
 }
 
+/* Whether the combiner, not the register combiner, makes a pixel's colour. */
+static inline int
+uses_combiner(int flat, const gfx3d_state_t *st)
+{
+    return flat || !st->register_combine;
+}
+
 /* The colour a pixel's inputs make: through the register combiner, or through the combiner's first stages texture
    stages and its colour unit; flat, never the register combiner. */
 static inline uint32_t
 combine_inputs(int flat, const gfx3d_state_t *st, const gfx3d_combiner_t *combiner, unsigned int stages,
                const gfx3d_inputs_t *in, const gfx3d_attr_t *c)
 {
-    if (!flat && st->register_combine)
+    if (!uses_combiner(flat, st))
         return gfx3d_register_combine_pixel(&st->register_combiner, in, apply_specular(0, c));
     return gfx3d_combine_pixel(combiner, stages, in);
 }
@@ -495,11 +502,13 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
     const int             xs     = (x0 > st->clip_left) ? x0 : st->clip_left;
     const int             xe     = (x1 < st->clip_right) ? x1 : st->clip_right;
     gfx3d_combiner_t      combiner;
+    int                   keyed;
     gfx3d_attr_t          p;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
         return;
     gfx3d_combiner_of(st, &combiner);
+    keyed = uses_combiner(flat, st) && gfx3d_combiner_keyed(&combiner);
 
     p = *start;
     if (xs != x0)
@@ -540,7 +549,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
             if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))
                 break;
-        if (stage < st->textures)
+        if ((stage < st->textures) || (keyed && gfx3d_combine_drops(&combiner, stage, &in)))
             continue;
         if (st->textures)
             texel_alpha = in.texel[0] >> 24;

@@ -34,6 +34,7 @@ GFX3D_UNIFORMS uniform Draw {
     uvec4 rc_stages[SH_RC_STAGES];        /* a general stage's colour inputs, alpha inputs, colour and alpha outputs */
     uvec4 rc_final;                       /* the final stage's a b c d, its e f g and clamp_sum, constant 0 and 1 */
     uvec4 fog_entries[8];                 /* GFX3D_FOG_TABLE_W's 64 entries, then their deltas, four bytes a word */
+    uvec4 combine_keys[SH_COMBINE_KEYS];  /* a combine key's source, func, key and mask */
     vec2  size;                           /* of the GPU copy, in pixels */
     int   target_mix;
     int   gouraud;

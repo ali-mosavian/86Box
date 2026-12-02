@@ -1403,6 +1403,27 @@ main(int argc, char **argv)
         st.fog_color = 0x204080;
         check(gpu, "fog", &st, NULL, 1);
 
+        /* flat pixels dropped by combine keys on bit 7 of the iterated red and bit 0 of its alpha, drawn by the device */
+        reset_memory();
+        target(&st, format);
+        st.gouraud                   = 0;
+        st.combine                   = 1;
+        st.combiner.color.rgb        = pass(GFX3D_SOURCE_ITERATED);
+        st.combiner.color.alpha      = pass(GFX3D_SOURCE_ITERATED);
+        st.combiner.key[0].source    = GFX3D_SOURCE_ITERATED;
+        st.combiner.key[0].test.func = GFX3D_CMP_EQUAL;
+        st.combiner.key[0].test.mask = 0x00800000;
+        st.combiner.key[1].source    = GFX3D_SOURCE_ITERATED;
+        st.combiner.key[1].test.func = GFX3D_CMP_EQUAL;
+        st.combiner.key[1].test.key  = 0x01000000;
+        st.combiner.key[1].test.mask = 0x01000000;
+        check_on_device(gpu, "combine keys", &st, NULL, 0);
+
+        reset_memory();
+        target(&st, format);
+        st.fog       = 1;
+        st.fog_color = 0x204080;
+
         /* the 3dfx Voodoo's fog table at W, drawn by the device */
         st.fog_from_table = GFX3D_FOG_TABLE_W;
         for (int i = 0; i < 64; i++) {

@@ -321,12 +321,9 @@ weigh_argb(const uint32_t texel[4], uint32_t fx, uint32_t fy, unsigned int bits)
 static int
 texel_keyed(const gfx3d_texture_t *tex, uint32_t value)
 {
-    for (int k = 0; k < GFX3D_TEXEL_KEYS; k++) {
-        const gfx3d_texel_key_t *key = &tex->key[k];
-
-        if (gfx3d_compare(key->func, value & key->mask, key->key & key->mask))
+    for (int k = 0; k < GFX3D_TEXEL_KEYS; k++)
+        if (gfx3d_key_matches(&tex->key[k], value))
             return 1;
-    }
     return 0;
 }
 

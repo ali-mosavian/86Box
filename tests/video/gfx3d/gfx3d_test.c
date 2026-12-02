@@ -679,6 +679,46 @@ test_guard_drew_triangle(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* Combine keys on the iterated colour drop a pixel, its colour and depth, where they match: the whole colour, or bit 0
+   of its alpha clear; the pixel is drawn where none matches. */
+static void
+test_combine_keys(void)
+{
+    static const struct {
+        uint32_t argb;
+        uint32_t key, mask;
+        int      drawn;
+    } cases[] = {
+        { 0xff4080c0, 0x004080c0, 0x00ffffff, 0 },
+        { 0xff4080c0, 0x004080c1, 0x00ffffff, 1 },
+        { 0x804080c0, 0x00000000, 0x01000000, 0 },
+        { 0x814080c0, 0x00000000, 0x01000000, 1 }
+    };
+    gfx3d_state_t st;
+
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.25f, cases[i].argb), vertex(16, 0, 0.25f, cases[i].argb),
+                                      vertex(0, 16, 0.25f, cases[i].argb) };
+
+        state_rgb565(&st);
+        st.gouraud                         = 0;
+        st.depth_test                      = 1;
+        st.depth_write                     = 1;
+        st.depth_func                      = GFX3D_CMP_ALWAYS;
+        st.combine                         = 1;
+        st.combiner.color.rgb.a.source     = GFX3D_SOURCE_ITERATED;
+        st.combiner.color.rgb.c.complement = 1;
+        st.combiner.key[i & 1].source      = GFX3D_SOURCE_ITERATED;
+        st.combiner.key[i & 1].test.func   = GFX3D_CMP_EQUAL;
+        st.combiner.key[i & 1].test.key    = cases[i].key;
+        st.combiner.key[i & 1].test.mask   = cases[i].mask;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK((pixel(1, 1) != 0) == cases[i].drawn);
+        CHECK((gfx3d_load_le(vram + PITCH * HEIGHT + PITCH + 2, 2) != 0) == cases[i].drawn);
+    }
+}
+
 /* The 3dfx Voodoo's depth of a W, as its renderer works it out from W's 32.32 fixed point. */
 static uint32_t
 voodoo_w_depth(float w)
@@ -4765,6 +4805,7 @@ main(void)
     test_guard_drew_triangle();
     test_dither_full_range();
     test_fog_table_w();
+    test_combine_keys();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();

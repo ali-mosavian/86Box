@@ -583,6 +583,26 @@ extern void gfx3d_combiner_of(const gfx3d_state_t *st, gfx3d_combiner_t *c);
 /* A pixel's colour from its inputs, through the first stages texture stages and the colour unit. */
 extern uint32_t gfx3d_combine_pixel(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
 
+/* Whether a key of the combiner drops a pixel of these inputs, through the first stages texture stages. */
+extern int gfx3d_combine_drops(const gfx3d_combiner_t *c, unsigned int stages, const gfx3d_inputs_t *in);
+
+/* Whether a value matches a key. */
+static inline int
+gfx3d_key_matches(const gfx3d_texel_key_t *key, uint32_t value)
+{
+    return gfx3d_compare(key->func, value & key->mask, key->key & key->mask);
+}
+
+/* Whether the combiner has a key. */
+static inline int
+gfx3d_combiner_keyed(const gfx3d_combiner_t *c)
+{
+    for (int k = 0; k < GFX3D_COMBINE_KEYS; k++)
+        if (c->key[k].test.func != GFX3D_CMP_NEVER)
+            return 1;
+    return 0;
+}
+
 /* A pixel's colour from its inputs and its specular colour (RGB888) through the register combiner. */
 extern uint32_t gfx3d_register_combine_pixel(const gfx3d_register_combiner_t *rc, const gfx3d_inputs_t *in,
                                              uint32_t secondary);
