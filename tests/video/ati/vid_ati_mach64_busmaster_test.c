@@ -1,6 +1,8 @@
 /* Descriptor DMA used by Rage IIC and Rage Pro. Exercise actual guest
    tables, partial register writes, enable gates and register packets. */
 #include "../../../src/video/ati/vid_ati_mach64_ragepro.c"
+#include "../../../src/video/ati/vid_ati_mach64_bm.c"
+#include "../../../src/video/ati/vid_ati_mach64_i2c.c"
 
 static uint8_t  test_ram[0x20000];
 static unsigned failures, eols, writes, waits;

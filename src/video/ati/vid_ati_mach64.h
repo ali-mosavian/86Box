@@ -160,6 +160,38 @@ enum {
    MHz as 218 and 246 over a reference divider of 64, which only that gives. */
 #define RAGELT_PLL_REF_HZ 29498928.0
 
+/* The 3D Rage Pro's register offsets. */
+/* Block 1 (byte offsets in the 1K block below block 0). */
+#define RP1_MPP_CONFIG         0x0c0 /* MPP_CONFIG ... MPP_DATA again */
+#define RP1_MPP_DATA           0x0cc
+#define RP1_AGP_BASE           0x148
+#define RP1_AGP_CNTL           0x14c
+#define RP1_SCALER_COLOUR_CNTL 0x150
+#define RP1_SCALER_H_COEFF4    0x164
+#define RP1_GUI_CMDFIFO_DEBUG  0x170
+#define RP1_GUI_CMDFIFO_DATA   0x174
+#define RP1_GUI_CNTL           0x178
+#define RP1_BM_FRAME_BUF_OFFSET 0x180
+#define RP1_BM_SYSTEM_MEM_ADDR 0x184
+#define RP1_BM_COMMAND         0x188
+#define RP1_BM_STATUS          0x18c
+#define RP1_BM_GUI_TABLE       0x1b8
+#define RP1_BM_SYSTEM_TABLE    0x1bc
+#define RP1_SCALER_BUF0_OFFSET_U 0x1d4
+#define RP1_SCALER_BUF1_OFFSET_V 0x1e0
+#define RP1_SETUP_FIRST        0x240 /* VERTEX_1_S */
+#define RP1_SETUP_LAST         0x33c /* VERTEX_2_SECONDARY_W */
+
+/* Block 0 (byte offsets in block 0). */
+#define RP0_DST_WIDTH        0x110
+#define RP0_DST_HEIGHT_WIDTH 0x118
+#define RP0_SRC_CNTL         0x1b4
+#define RP0_DP_SET_GUI_ENGINE 0x2fc
+#define RP0_HOST_DATA0       0x200
+#define RP0_BM_HOSTDATA      0x244
+#define RP0_BM_ADDR          0x248
+#define RP0_BM_GUI_TABLE_CMD 0x24c
+
 /* OVERLAY_EN, OVERLAY_SCALE_CNTL bit 30 (VT/RAGE RRG 5-8). */
 #define OVERLAY_EN (1 << 30)
 
@@ -701,6 +733,12 @@ void     mach64_timing_entry(mach64_t *mach64, uint32_t idx);
 void     mach64_timing_before_write(mach64_t *mach64);
 void     mach64_timing_after_write(mach64_t *mach64, int queued, int fifo_idx);
 void     mach64_timing_op(mach64_t *mach64, int op);
+
+/* The bus master (vid_ati_mach64_bm.c). */
+void     mach64_ragepro_gui_master(mach64_t *mach64);
+void     mach64_ragepro_system_master(mach64_t *mach64, uint32_t table);
+void     mach64_ragepro_gui_copy(mach64_t *mach64, int to_host);
+int      mach64_ragepro_bm_enabled(const mach64_t *mach64);
 
 /* The 3D Rage Pro (vid_ati_mach64_ragepro.c). Block 1 offsets
    are within the 1K block, 0-3FCh; the writes return 0 for a register that
