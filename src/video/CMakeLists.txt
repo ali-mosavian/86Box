@@ -125,11 +125,6 @@ add_library(vid OBJECT
     vid_ati18800.c
     vid_ati28800.c
     vid_ati_mach8.c
-    vid_ati_mach64.c
-    vid_ati_mach64_accel.c
-    vid_ati_mach64_3d.c
-    vid_ati_mach64_ragepro.c
-    vid_ati_mach64_idct.c
     vid_ati_rage128.c
     vid_ati_rage128_vga.c
     vid_ati_rage128_display.c
@@ -293,6 +288,9 @@ endif()
 
 # Triangle pipeline shared by the 3D engines, with its host backends
 add_subdirectory(gfx3d)
+
+# ATI
+add_subdirectory(ati)
 
 # 3Dfx Voodoo
 add_library(voodoo OBJECT

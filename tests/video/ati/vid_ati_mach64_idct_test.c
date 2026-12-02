@@ -1,6 +1,6 @@
 /* Protocol vectors evaluated from installed CINMST32 2.0.36.6152's
    instructions, plus reset/failure and documented parser control checks. */
-#include "../../src/video/vid_ati_mach64_idct.c"
+#include "../../../src/video/ati/vid_ati_mach64_idct.c"
 
 static unsigned failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%d: %s\n", __LINE__, #c); failures++; } } while (0)
