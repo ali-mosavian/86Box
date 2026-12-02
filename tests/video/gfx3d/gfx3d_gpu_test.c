@@ -1360,6 +1360,30 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.texture[0].key_nearest = 1;
     refused_draw_lands_in_memory(backend, "refused nearest key", &st, &refused, 0);
 
+    /* the same keys under the rules that leave the texels' colour as it is */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].key[0].func   = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key    = 0x40;
+    st.texture[0].key[0].mask   = 0xc0;
+    refused                     = st;
+    refused.texture[0].key_rule = GFX3D_KEY_RULE_ANY;
+    refused_draw_lands_in_memory(backend, "refused any key", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].key[0].func   = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key    = 0x40;
+    st.texture[0].key[0].mask   = 0xc0;
+    refused                     = st;
+    refused.texture[0].key_rule = GFX3D_KEY_RULE_NEARER_LEVEL;
+    refused_draw_lands_in_memory(backend, "refused nearer level key", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);

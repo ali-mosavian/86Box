@@ -2596,8 +2596,8 @@ test_jit_register_combiner(void)
 }
 
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
-   compile: the second key, a key on an opaque texture's stored alpha, and a key on the nearest texel. Each keys
-   the ARGB1555 texels whose alpha is 0. */
+   compile: the second key, a key on an opaque texture's stored alpha, a key on the nearest texel, and the two rules
+   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. */
 static void
 test_jit_texel_keys(void)
 {
@@ -2617,17 +2617,19 @@ test_jit_texel_keys(void)
         v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
         v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
     }
-    for (int variant = 0; variant < 3; variant++) {
+    for (int variant = 0; variant < 5; variant++) {
         gfx3d_state_t      st;
         gfx3d_texture_t   *tex = &st.texture[0];
         gfx3d_texel_key_t *key = &tex->key[(variant == 0) ? 1 : 0];
 
         compiled_texture_state(&st);
         tex->format      = GFX3D_FMT_ARGB1555;
-        tex->mag_filter  = (variant == 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+        tex->mag_filter  = (variant >= 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
         tex->min_filter  = tex->mag_filter;
         tex->opaque      = variant == 1;
         tex->key_nearest = variant == 2;
+        if (variant >= 3)
+            tex->key_rule = (variant == 3) ? GFX3D_KEY_RULE_ANY : GFX3D_KEY_RULE_NEARER_LEVEL;
         key->func        = GFX3D_CMP_EQUAL;
         key->key         = 0;
         key->mask        = 0xff000000;
@@ -4559,6 +4561,79 @@ test_texel_keys(void)
     CHECK(!keyed);
 }
 
+/* The rules a keyed texel takes: under ANY the taps keep their colour and one keyed tap of any level discards the
+   pixel; under NEARER_LEVEL only the texel nearest the sample counts, in the level the fraction is nearer to. Both
+   leave the fetch of a texel as it is, keyed or not. */
+static void
+test_key_rules(void)
+{
+    gfx3d_texture_t tex;
+    uint32_t        plain;
+    int             keyed;
+
+    /* ARGB8888, 4x4, bilinear: texel (1, 1) keyed, at (1.2 / 4, 1.7 / 4) among the four the filter reads */
+    small_texture(&tex, 128);
+    tex.format     = GFX3D_FMT_ARGB8888;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + 128 + 4 * i, 4, 0xff000000u | (uint32_t) (i * 0x0f0f0f));
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0xff000000u | 5 * 0x0f0f0f;
+
+    /* ZERO, the default: one keyed tap does not discard */
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+
+    /* ANY: it does, and the fetched texel keeps its colour */
+    tex.key_rule = GFX3D_KEY_RULE_ANY;
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == tex.key[0].key) && keyed);
+
+    /* ANY: no keyed tap draws as the texture without a key would */
+    tex.key[0].key = 0x12345678;
+    plain          = gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+    tex.key[0].func = GFX3D_CMP_NEVER;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, NULL) == plain);
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+
+    /* with a 2x2 level 1, trilinear at (0.6, 0.6): texel (2, 2) of level 0 and (1, 1) of level 1 are nearest */
+    tex.levels          = 2;
+    tex.level_offset[1] = 192;
+    tex.mip_filter      = GFX3D_MIP_LINEAR;
+    for (int i = 0; i < 4; i++)
+        gfx3d_store_le(vram + 192 + 4 * i, 4, 0xff100000u | (uint32_t) i);
+
+    /* ANY: a tap of level 1 alone discards */
+    tex.key[0].key = 0xff100003u;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.5f, &keyed);
+    CHECK(keyed);
+
+    /* NEARER_LEVEL: level 0 is nearer below the half, level 1 above it */
+    tex.key_rule   = GFX3D_KEY_RULE_NEARER_LEVEL;
+    tex.key[0].key = 0xff100003u;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
+    CHECK(!keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.7f, &keyed);
+    CHECK(keyed);
+    tex.key[0].key = 0xff000000u | 10 * 0x0f0f0f;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.7f, &keyed);
+    CHECK(!keyed);
+
+    /* NEARER_LEVEL, one level: the nearest texel alone, not the others the filter reads */
+    tex.mip_filter = GFX3D_MIP_NONE;
+    tex.levels     = 1;
+    tex.key[0].key = 0xff000000u | 5 * 0x0f0f0f;
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.8f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+}
+
 /* A level in a memory of its own is read there, the others in the texture's: by a fetch, by a sample at its level
    of detail, and in a batch after a draw that wrote the level the texture's memory holds, which the batch draws
    first. */
@@ -5480,6 +5555,7 @@ main(void)
     test_far_texture_coordinates();
     test_texture_border();
     test_texel_keys();
+    test_key_rules();
     test_texture_formats_more();
     test_texture_blocks();
     test_texture_tiled_levels();

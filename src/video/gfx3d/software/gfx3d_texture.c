@@ -363,8 +363,8 @@ fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned in
     tap_t    tap;
 
     tap.argb  = read_wrapped(mem, tex, level, u, v, &value, &border);
-    tap.keyed = !border && !tex->key_nearest && texel_keyed(tex, value);
-    if (tap.keyed)
+    tap.keyed = !border && !tex->key_nearest && (tex->key_rule != GFX3D_KEY_RULE_NEARER_LEVEL) && texel_keyed(tex, value);
+    if (tap.keyed && (tex->key_rule == GFX3D_KEY_RULE_ZERO))
         tap.argb = 0;
     return tap;
 }
@@ -448,7 +448,8 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     t10    = fetch_wrapped(mem, tex, level, u0 + 1, v0);
     t01    = fetch_wrapped(mem, tex, level, u0, v0 + 1);
     t11    = fetch_wrapped(mem, tex, level, u0 + 1, v0 + 1);
-    *keyed = t00.keyed && t10.keyed && t01.keyed && t11.keyed;
+    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (t00.keyed || t10.keyed || t01.keyed || t11.keyed)
+                                                   : (t00.keyed && t10.keyed && t01.keyed && t11.keyed);
     if (tex->weight_bits) {
         const uint32_t texel[4] = { t00.argb, t10.argb, t01.argb, t11.argb };
         const float    one      = (float) (1u << tex->weight_bits);
@@ -526,6 +527,16 @@ gfx3d_texture_plan(const gfx3d_texture_t *tex, float lod, gfx3d_texture_plan_t *
         plan->level[1] = plan->level[0];
 }
 
+/* The level whose nearest texel keys the pixel under key_nearest or GFX3D_KEY_RULE_NEARER_LEVEL: the first sampled, or
+   the level the fraction between two lies nearer to. */
+static unsigned int
+keyed_level(const gfx3d_texture_t *tex, const gfx3d_texture_plan_t *plan)
+{
+    if (tex->key_nearest || (plan->levels < 2))
+        return plan->level[0];
+    return plan->level[plan->fraction >= 128];
+}
+
 uint32_t
 gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, float s, float t, float lod, int *keyed)
 {
@@ -539,7 +550,8 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
     if (!keyed)
         keyed = &unused;
     gfx3d_texture_plan(tex, lod, &plan);
-    if (tex->key_nearest && gfx3d_texture_keyed(tex) && nearest_keyed(mem, tex, plan.level[0], s, t)) {
+    if ((tex->key_nearest || (tex->key_rule == GFX3D_KEY_RULE_NEARER_LEVEL)) && gfx3d_texture_keyed(tex)
+        && nearest_keyed(mem, tex, keyed_level(tex, &plan), s, t)) {
         *keyed = 1;
         return 0;
     }
@@ -547,7 +559,7 @@ gfx3d_sample_texture(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, floa
         return sample_level(mem, tex, plan.level[0], s, t, plan.filter, keyed);
     c0     = sample_level(mem, tex, plan.level[0], s, t, plan.filter, &k0);
     c1     = sample_level(mem, tex, plan.level[1], s, t, plan.filter, &k1);
-    *keyed = k0 && k1;
+    *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (k0 || k1) : (k0 && k1);
     return gfx3d_lerp_argb(c0, c1, plan.fraction);
 }
 
