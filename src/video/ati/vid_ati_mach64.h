@@ -217,8 +217,6 @@ enum {
 #define RAGEXL_LCD_LT_GIO      7
 #define RAGEXL_LT_GIO_15       (1u << 13)
 #define RAGEXL_LT_GIO_16       (1u << 14)
-#define RAGEXL_LT_GIO_SDA(m)   ((m)->ragelt ? RAGEXL_LT_GIO_16 : RAGEXL_LT_GIO_15)
-#define RAGEXL_LT_GIO_SCL(m)   ((m)->ragelt ? RAGEXL_LT_GIO_15 : RAGEXL_LT_GIO_16)
 
 /* The chips with the LT register block (LCD_INDEX/LCD_DATA, the extended VPLL). */
 #define MACH64_LT_REGS(m) ((m)->ragexl || (m)->ragelt)

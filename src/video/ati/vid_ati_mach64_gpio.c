@@ -53,8 +53,8 @@ mach64_ragexl_lt_gio_drive(mach64_t *mach64)
     const uint32_t gio = mach64->lcd_regs[RAGEXL_LCD_LT_GIO];
 
     /* A pin's direction bit is its data bit's plus 16. */
-    i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SCL(mach64), RAGEXL_LT_GIO_SCL(mach64) << 16),
-                 mach64_gtb_gp_io_pin(gio, RAGEXL_LT_GIO_SDA(mach64), RAGEXL_LT_GIO_SDA(mach64) << 16));
+    i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gio, mach64->chip->lt_gio_scl, mach64->chip->lt_gio_scl << 16),
+                 mach64_gtb_gp_io_pin(gio, mach64->chip->lt_gio_sda, mach64->chip->lt_gio_sda << 16));
 }
 
 void
@@ -62,9 +62,9 @@ mach64_gtb_gp_io_drive(mach64_t *mach64)
 {
     const uint32_t gp_io = mach64->gp_io;
 
-    if (MACH64_LT_REGS(mach64))
+    if (mach64->chip->ddc == MACH64_DDC_LT_GIO)
         return;
-    if (mach64->ragepro) {
+    if (mach64->chip->ddc == MACH64_DDC_GP_IO_PRO) {
         i2c_gpio_set(mach64->i2c, mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SCL_D, GTB_GP_IO_DIR_SCL_D),
                      mach64_gtb_gp_io_pin(gp_io, GTB_GP_IO_SDA_C, GTB_GP_IO_DIR_SDA_C));
         return;
@@ -83,9 +83,9 @@ mach64_gtb_gp_io_read(mach64_t *mach64, uint32_t addr)
     int     scl = i2c_gpio_get_scl(mach64->i2c);
     int     sda = i2c_gpio_get_sda(mach64->i2c);
 
-    if (MACH64_LT_REGS(mach64))
+    if (mach64->chip->ddc == MACH64_DDC_LT_GIO)
         return ret;
-    if (mach64->ragepro) {
+    if (mach64->chip->ddc == MACH64_DDC_GP_IO_PRO) {
         if ((addr & 3) == 1) /* GP_IO_C, GP_IO_D */
             ret = (ret & ~0x30) | (sda ? 0x10 : 0x00) | (scl ? 0x20 : 0x00);
         return ret;

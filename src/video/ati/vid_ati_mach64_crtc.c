@@ -100,13 +100,13 @@ mach64_recalctimings(svga_t *svga)
         /* CRTC_H_TOTAL is 8 bits on the GX, CX and CT (RRG 3-20) and 9 from
            the VT, where CRTC_H_SYNC_STRT gains CRTC_H_SYNC_STRT_HI in bit 12;
            CRTC_H_DISP stays 8 (VT/RAGE RRG 4-20, 4-21). */
-        svga->htotal     = (mach64->crtc_h_total_disp & ((mach64->type >= MACH64_VT) ? 0x1ff : 0xff)) + 1;
+        svga->htotal     = (mach64->crtc_h_total_disp & (mach64->chip->crtc_h_9bit ? 0x1ff : 0xff)) + 1;
         svga->hdisp_time = svga->hdisp = ((mach64->crtc_h_total_disp >> 16) & 255) + 1;
         /* CRTC_H_SYNC_STRT (7:0) is in characters; CRTC_H_SYNC_DLY (10:8)
            delays the sync by pixels within that character (RRG 3-22), finer
            than the character counter this blanking runs on. */
         svga->hblankstart              = (mach64->crtc_h_sync_strt_wid & 255) |
-                                         ((mach64->type >= MACH64_VT) ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0);
+                                         (mach64->chip->crtc_h_9bit ? ((mach64->crtc_h_sync_strt_wid >> 4) & 0x100) : 0);
         svga->hblank_end_val           = (svga->hblankstart +
                                          ((mach64->crtc_h_sync_strt_wid >> 16) & 31) - 1) & 63;
         svga->vsyncstart               = ((mach64->crtc_v_sync_strt_wid & 2047) + 1) >> ilace;
@@ -116,7 +116,7 @@ mach64_recalctimings(svga_t *svga)
 
             /* CLOCK_DIV (bits 5:4): divide by 1, 2 or 4 (RRG 3-4). A clock
                entry nothing has programmed is 0 Hz: keep the last timing. */
-            if ((mach64->type == MACH64_GX) && (((mach64->clock_cntl >> 4) & 3) < 3))
+            if ((mach64->chip->pll == MACH64_PLL_ICS2595) && (((mach64->clock_cntl >> 4) & 3) < 3))
                 freq /= (double) (1 << ((mach64->clock_cntl >> 4) & 3));
             if (freq > 0.0)
                 svga->clock = (cpuclock * (double) (1ULL << 32)) / freq;
@@ -127,10 +127,10 @@ mach64_recalctimings(svga_t *svga)
         svga->split                    = 0xffffff;
         svga->vblankstart              = svga->dispend;
         svga->rowcount                 = mach64->crtc_gen_cntl & 1;
-        svga->lut_map                  = (mach64->type >= MACH64_VT);
+        svga->lut_map                  = mach64->chip->palette_hicolor;
         svga->rowoffset <<= 1;
 
-        if (mach64->type == MACH64_GX)
+        if (mach64->chip->dac == MACH64_DAC_68860)
             ati68860_ramdac_set_render(svga->ramdac, svga);
 
         svga->packed_4bpp = !!(((mach64->crtc_gen_cntl >> 8) & 7) == BPP_4);
@@ -142,33 +142,33 @@ mach64_recalctimings(svga_t *svga)
                 svga->bpp = 4;
                 break;
             case BPP_8:
-                if (mach64->type != MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                     svga->render = svga_render_8bpp_clone_highres;
                 svga->hdisp <<= 3;
                 svga->rowoffset >>= 1;
                 svga->bpp = 8;
                 break;
             case BPP_15:
-                if (mach64->type != MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                     svga->render = svga_render_15bpp_highres;
                 svga->hdisp <<= 3;
                 svga->bpp = 15;
                 break;
             case BPP_16:
-                if (mach64->type != MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                     svga->render = svga_render_16bpp_highres;
                 svga->hdisp <<= 3;
                 svga->bpp = 16;
                 break;
             case BPP_24:
-                if (mach64->type != MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                     svga->render = svga_render_24bpp_highres;
                 svga->hdisp <<= 3;
                 svga->rowoffset = (svga->rowoffset * 3) >> 1;
                 svga->bpp = 24;
                 break;
             case BPP_32:
-                if (mach64->type != MACH64_GX)
+                if (mach64->chip->dac == MACH64_DAC_INTERNAL)
                     svga->render = svga_render_32bpp_highres;
                 svga->hdisp <<= 3;
                 svga->rowoffset <<= 1;
@@ -191,8 +191,8 @@ mach64_recalctimings(svga_t *svga)
            unless ATI36 bit 0 on the GX (VGA Register Guide 5-21) or, from the
            CT, VGA_XCRT_CNT_EN (CRTC_GEN_CNTL bit 30, RRG 3-18, VT/RAGE RRG
            4-28) extends it: the VESA 16-colour modes past 800x600 need it. */
-        svga->vram_display_mask = (((mach64->type == MACH64_GX) && (mach64->regs[0x36] & 0x01)) ||
-                                   ((mach64->type != MACH64_GX) && (mach64->crtc_gen_cntl & (1u << 30)))) ?
+        svga->vram_display_mask = ((mach64->chip->ati_vga_ext && (mach64->regs[0x36] & 0x01)) ||
+                                   (!mach64->chip->ati_vga_ext && (mach64->crtc_gen_cntl & (1u << 30)))) ?
                                       mach64->vram_mask : 0x3ffff;
         svga->lut_map           = 0;
         svga->bpp               = 8;
@@ -201,7 +201,7 @@ mach64_recalctimings(svga_t *svga)
            (ATI23 bit 4), the 256-colour mode (ATI30 bit 5) and interlace
            (ATI3E bit 1) (VGA Register Guide 5-8, 5-15, 5-27). The CT and
            later have none of these registers (VT/RAGE RRG 9-14). */
-        if (mach64->type != MACH64_GX)
+        if (!mach64->chip->ati_vga_ext)
             svga->interlace = 0;
         else if (mach64->regs[0x30] & 0x40)
             svga->memaddr_latch |= 0x10000;
@@ -212,12 +212,12 @@ mach64_recalctimings(svga_t *svga)
             svga->map8   = svga->pallook;
             svga->render = svga->lowres ? svga_render_8bpp_lowres : svga_render_8bpp_highres;
         }
-        if (mach64->type == MACH64_GX)
+        if (mach64->chip->ati_vga_ext)
             svga->interlace = !!(mach64->regs[0x3e] & 0x02);
         if (svga->interlace)
             svga->dispend >>= 1;
 
-        if (mach64->type == MACH64_GX) {
+        if (mach64->chip->ati_vga_ext) {
             /* The dot clock is one of the clock chip's 16 entries: GENMO bits
                3:2 are select bits 1:0, ATI39 bit 1 select bit 2 and ATI3E bit 4
                select bit 3 (VGA Register Guide 4-2, 5-23, 5-27); ATI38 bit 6
@@ -265,14 +265,7 @@ mach64_recalctimings(svga_t *svga)
 uint32_t
 mach64_crtc_int_en(const mach64_t *mach64)
 {
-    if (mach64->type == MACH64_GX)
-        return 0x0000000a;
-    if ((mach64->type == MACH64_VT) || (mach64->type == MACH64_VT2) || (mach64->type == MACH64_GT))
-        return 0x0055000a;
-    /* The IIC/Pro bus master end of list, BUSMASTER_EOL_INT_EN (24). */
-    if (mach64_has_busmaster(mach64))
-        return 0x0155028a;
-    return 0x0055028a;
+    return mach64->chip->crtc_int_mask;
 }
 
 /* The line of the frame the CRTC is on: in an interlaced mode each field
@@ -335,7 +328,7 @@ mach64_vblank_start(svga_t *svga)
     /* The Rage Pro's second vertical blank flag, CRTC_VBLANK_BIT2_INT (31),
        which ATI's DirectDraw driver for it waits on after a flip instead of
        CRTC_VBLANK_INT. */
-    if (mach64->ragepro)
+    if (mach64->chip->vblank_bit2_int)
         mach64->crtc_int_cntl |= 0x80000000;
     mach64_update_irqs(mach64);
     mach64_update_overscan(mach64);
@@ -347,7 +340,7 @@ mach64_vblank_start(svga_t *svga)
     svga->overlay.cur_xsize = ((mach64->overlay_y_x_end >> 16) & 0x7ff) - svga->overlay.x + 1;
     svga->overlay.cur_ysize = (mach64->overlay_y_x_end & 0x7ff) - svga->overlay.y + 1;
 
-    if (mach64->type >= MACH64_GTB) {
+    if (mach64->chip->overlay >= MACH64_OVERLAY_VTB) {
         svga->overlay.addr  = mach64->scaler_buf_offset[0] & 0x3fffff;
         svga->overlay.pitch = mach64->scaler_buf_pitch & 0xfff;
     } else {
@@ -357,7 +350,7 @@ mach64_vblank_start(svga_t *svga)
 
     /* OVERLAY_CMP_MIX 1 hides the overlay; the GT-B's mixer, bit 8 alone
        (mach64_overlay_draw), has no such function. */
-    svga->overlay.ena = (mach64->overlay_scale_cntl & OVERLAY_EN) && ((mach64->type == MACH64_GTB) || (overlay_cmp_mix != 1));
+    svga->overlay.ena = (mach64->overlay_scale_cntl & OVERLAY_EN) && ((mach64->chip->overlay == MACH64_OVERLAY_GTB) || (overlay_cmp_mix != 1));
 
     mach64->overlay_v_acc   = 0;
     mach64->scaler_update   = 1;
@@ -371,7 +364,7 @@ mach64_update_dpms(mach64_t *mach64)
 {
     svga_t *svga = &mach64->svga;
 
-    svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->ragelt && mach64_lt_pm_status(mach64));
+    svga->dpms = !!(mach64->crtc_gen_cntl & 0x0c) || (mach64->chip->lt_pm && mach64_lt_pm_status(mach64));
 }
 
 uint32_t
