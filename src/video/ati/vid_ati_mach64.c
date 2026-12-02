@@ -112,7 +112,6 @@ mach64_ragepro_bm_eol(mach64_t *mach64)
     mach64_update_irqs(mach64);
 }
 
-
 static void
 mach64_disable_handlers(mach64_t *dev)
 {
