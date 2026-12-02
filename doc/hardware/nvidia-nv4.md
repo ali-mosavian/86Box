@@ -79,7 +79,9 @@ draw into 8-, 16- and 32-bit surfaces. XP's in-box driver runs its desktop at
 pair (class 42 format 6), blits (class 5F) and GDI text (class 4A) there,
 A8R8G8B8 images into an A8R8G8B8 pair (class 42 format 10), and GDI
 rectangles into a Y32 pair (class 42 format 11) for its clears, and indexed
-images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces.
+images (class 60) with A8R8G8B8 palettes into R5G6B5 surfaces. Detonator
+3.68 at 32 bpp fills GDI rectangles with pattern ROPs (ROP object class 43,
+pattern class 44, operation ROP_AND).
 Detonator 3.68's 16-bit desktop draws lines with class 5C (colour `304h`,
 point pairs from `400h`).
 
@@ -133,6 +135,9 @@ point pairs from `400h`).
   (`nv4_iifc_class`; NV10 keeps its own). With 16-bit 2D only, XP's in-box driver at
   32 bpp stopped at its first image from the CPU: black icons, half a
   taskbar, then a hang.
+- Pattern ROPs work on 32-bit fills and on blits (`graph_2d_rop3`), as
+  on NV10. Without them 3.68's 32-bit desktop stopped at its first GDI
+  rectangle: no taskbar, then a hang.
 - NV4's class 5C draws lines as NV10's does, the class being the same on
   both (NV5 shares NV4's classes and gains it too). Without a method it
   refused its colour, and 3.68's desktop stopped drawing at its first line.

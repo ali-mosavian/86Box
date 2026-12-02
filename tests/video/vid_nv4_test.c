@@ -304,6 +304,63 @@ test_2d_indexed_argb_palette_into_565(void)
     nv3_rig_destroy(r);
 }
 
+#define H_ROP     0x1004u
+#define H_PATTERN 0x1005u
+
+/* A ROP object (class 43) on subchannel 2 set to `rop`, and a monochrome 8x8 pattern (class 44) on subchannel 3,
+   every bit set, colour 1 `color`. */
+static void
+nv4_2d_pattern_rop(nv3_rig_t *r, uint32_t rop, uint32_t color)
+{
+    nv4_ramht(r, H_ROP, 0x14800);
+    wr(r, NV4_PRAMIN + 0x14800, 0x43);
+    nv4_ramht(r, H_PATTERN, 0x14810);
+    wr(r, NV4_PRAMIN + 0x14810, 0x44);
+    wr(r, NV4_PRAMIN + 0x14814, 0x0001);
+    nv4_method(r, 2, 0, H_ROP);
+    nv4_method(r, 2, 0x300, rop);
+    nv4_method(r, 3, 0, H_PATTERN);
+    nv4_method(r, 3, 0x304, 1);
+    nv4_method(r, 3, 0x308, 0);
+    nv4_method(r, 3, 0x30c, 1);
+    nv4_method(r, 3, 0x310, 0);
+    nv4_method(r, 3, 0x314, color);
+    nv4_method(r, 3, 0x318, 0xffffffff);
+    nv4_method(r, 3, 0x31c, 0xffffffff);
+}
+
+/* Detonator 3.68's 32-bit desktop fills GDI rectangles (class 4A, operation ROP_AND) with pattern ROPs into an
+   X8R8G8B8 surface pair. */
+static void
+test_2d_gdi_pattern_rop_32_bit(void)
+{
+    nv3_rig_t *r = nv4_2d_setup(6, 0x0100804a, 0x0e01);
+
+    nv4_2d_pattern_rop(r, 0xf0, 0x00445566);
+    nv4_method(r, 1, 0x3fc, 0x00112233);
+    nv4_method(r, 1, 0x400, 0x00020001);
+    nv4_method(r, 1, 0x404, 0x00010001);
+    CHECK((vram32(r, SURFACE_PITCH + 8) & 0xffffff) == 0x445566, "PATCOPY pixel %08x", vram32(r, SURFACE_PITCH + 8));
+    nv3_rig_destroy(r);
+}
+
+/* ... and blits with them: DSTINVERT is no pattern ROP, but PATINVERT (5Ah) is. */
+static void
+test_2d_blit_pattern_rop_32_bit(void)
+{
+    nv3_rig_t *r    = nv4_2d_setup(6, 0x0100805f, 0);
+    uint8_t   *vram = nv3_rig_vram(r);
+
+    nv4_2d_pattern_rop(r, 0x5a, 0x00ffffff);
+    vram[2 * SURFACE_PITCH + 16] = 0x0f;
+    nv4_method(r, 1, 0x300, 0x00000000);
+    nv4_method(r, 1, 0x304, 0x00020004);
+    nv4_method(r, 1, 0x308, 0x00010001);
+    CHECK((vram32(r, 2 * SURFACE_PITCH + 16) & 0xffffff) == 0xfffff0, "PATINVERT pixel %08x",
+          vram32(r, 2 * SURFACE_PITCH + 16));
+    nv3_rig_destroy(r);
+}
+
 /* Display */
 
 /* The TNT BIOS's VBE mode 107h (1280x1024, 8 bpp) sets CR25 to 15h: vertical total bit 10 (a total of 1066 lines),
@@ -388,6 +445,8 @@ static const test_t twod_tests[] = {
     { "IFC A8R8G8B8 into A8R8G8B8", test_2d_ifc_argb_into_argb  },
     { "GDI rectangle into Y32",    test_2d_gdi_rect_y32         },
     { "indexed A8R8G8B8 palette into R5G6B5", test_2d_indexed_argb_palette_into_565 },
+    { "GDI pattern ROP 32 bits",   test_2d_gdi_pattern_rop_32_bit  },
+    { "blit pattern ROP 32 bits",  test_2d_blit_pattern_rop_32_bit },
     { NULL,                        NULL                         }
 };
 
