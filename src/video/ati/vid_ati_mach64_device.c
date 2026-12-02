@@ -612,6 +612,7 @@ mach64vt3_onboard_init(const device_t *info, const mach64_chip_t *chip)
     mach64->dac_cntl             = 1 << 16; /*Internal 24-bit DAC*/
     mach64->config_stat0         = 4 | (1 << 4); /* CFG_MEM_TYPE, and the CFG_VGA_EN strap: VGA on (VT/RAGE RRG 4-18) */
     mach64->use_block_decoded_io = 4;
+    mach64_vt_pll_reset(mach64);
 
     mem_mapping_disable(&mach64->bios_rom.mapping);
 
