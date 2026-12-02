@@ -30,6 +30,7 @@
 #define WIDTH     160
 #define HEIGHT    96
 #define TEX_WORDS (256 * 256 + 256 * 256 + 128 * 128 + 64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2)
+#define SKIPPED   77 /* the exit code ctest counts as skipped */
 /* pixels a case may differ in by more than a step: an edge or a rounding right on a boundary */
 #define OUTLIERS 8
 
@@ -169,11 +170,13 @@ params_textured(voodoo_params_t *params)
     params->fbzColorPath   = FBZCP_TEXTURE_ENABLED | CC_LOCALSELECT_TEX | (CC_LOCALSELECT_TEX << 2);
     params->textureMode[0] = TEXTUREMODE_LOCAL;
     params->textureMode[1] = TEXTUREMODE_LOCAL;
+    /* S and T a thousandth of a texel off the texel edges their steps would put pixel centres on, where a host GPU's
+       interpolation in floats rounds either way */
     for (int tmu = 0; tmu < 2; tmu++) {
-        params->tmu[tmu].startS = (3LL + tmu) << 32;
+        params->tmu[tmu].startS = ((3LL + tmu) << 32) + (1LL << 32) / 1000;
         params->tmu[tmu].dSdX   = 0x18000000LL;
         params->tmu[tmu].dSdY   = 0x08000000LL >> tmu;
-        params->tmu[tmu].startT = 5LL << 32;
+        params->tmu[tmu].startT = (5LL << 32) + (1LL << 32) / 1000;
         params->tmu[tmu].dTdX   = -0x04000000LL;
         params->tmu[tmu].dTdY   = 0x14000000LL + (tmu << 26);
     }
@@ -350,13 +353,21 @@ check_open_host_unasked(voodoo_t *voodoo)
     }
 }
 
+/* The front end on the backend the first argument names, software by default; skipped where that does not start. */
 int
-main(void)
+main(int argc, char **argv)
 {
-    voodoo_t       *voodoo = voodoo_create();
-    voodoo_gfx3d_t *g      = voodoo_gfx3d_open(voodoo, "software");
+    const char     *backend = (argc > 1) ? argv[1] : "software";
+    const int       host    = strcmp(backend, "software") != 0;
+    voodoo_t       *voodoo  = voodoo_create();
+    voodoo_gfx3d_t *g       = voodoo_gfx3d_open(voodoo, backend);
     voodoo_params_t params;
 
+    if (!g || strcmp(voodoo_gfx3d_backend(g), backend)) {
+        printf("%s cannot run here: skipped\n", backend);
+        voodoo_gfx3d_close(g);
+        return SKIPPED;
+    }
     reference              = malloc(FB_SIZE);
     voodoo->use_recompiler = 0;
     voodoo_lod_table_init();
@@ -516,8 +527,10 @@ main(void)
     check(voodoo, g, "fog table", &params);
 
     voodoo_gfx3d_close(g);
-    check_held_drawing(voodoo);
-    check_open_host_unasked(voodoo);
+    if (!host) { /* on a renderer of their own */
+        check_held_drawing(voodoo);
+        check_open_host_unasked(voodoo);
+    }
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
