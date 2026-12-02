@@ -501,14 +501,14 @@ mach64_ext_readb(uint32_t addr, void *priv)
                        registers: neither the GX nor the VT book has them.
                        The GT-B (Rage II+) is of the same generation. */
                     ret = 0;
-                    if (!mach64->chip->vtb_packed)
+                    if (!mach64->chip->gui_vtb)
                         break;
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr ^ 2, mach64->dst_y_x);
                     break;
                 case 0x2ec ... 0x2ef:
                     ret = 0;
-                    if (!mach64->chip->vtb_packed)
+                    if (!mach64->chip->gui_vtb)
                         break;
                     mach64_wait_fifo_idle(mach64);
                     READ8(addr ^ 2, mach64->dst_height_width);

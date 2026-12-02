@@ -341,10 +341,9 @@ typedef struct mach64_chip_t {
 
     /* 2D engine */
     uint8_t               gui_ct;           /* the CT's draw engine additions: HOST_BIG_ENDIAN_EN, POLYGON_RTEDGE_DIS, the GUI_STAT FIFO count */
-    uint8_t               vtb_packed;       /* DST_X_Y, DST_WIDTH_HEIGHT, DP_FRGD_CLR_MIX and DP_FRGD_BKGD_CLR */
+    uint8_t               gui_vtb;          /* the VT-B's draw engine additions: DST_X_Y, DST_WIDTH_HEIGHT, DP_FRGD_CLR_MIX, DP_FRGD_BKGD_CLR, SRC_8x8x8_BRUSH */
     uint8_t               sc_x_bits;        /* the scissors' X width */
     mach64_dp_pix_width_t dp_pix_width;     /* DP_PIX_WIDTH's field decode */
-    uint8_t               brush_8x8x8;      /* SRC_8X8X8_BRUSH */
     uint8_t               usr_dst_pitch;    /* USR_DST_PITCH, which DP_SET_GUI_ENGINE's pitch 0 takes */
 
     /* 3D, FIFO and bus master */

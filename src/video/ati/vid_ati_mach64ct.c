@@ -70,10 +70,9 @@ const mach64_chip_t mach64ct_chip = {
     .lt_gio_scl       = 0,
     /* 2D engine */
     .gui_ct           = 1,
-    .vtb_packed       = 0,
+    .gui_vtb          = 0,
     .sc_x_bits        = 13,
     .dp_pix_width     = MACH64_DP_PIX_WIDTH_3BIT,
-    .brush_8x8x8      = 0,
     .usr_dst_pitch    = 0,
     /* 3D, FIFO and bus master */
     .engine3d         = MACH64_3D_NONE,
