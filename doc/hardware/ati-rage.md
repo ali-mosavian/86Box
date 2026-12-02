@@ -128,6 +128,11 @@ SRC_8x8x8_BRUSH (SRC_CNTL bit 5) tiles an 8 bpp linear source as an 8x8
 brush. The Rage II, the VT-B and the Rage Pro have it (RRG-G03300 5-20 and
 5.2.2). The 3D Rage lacks the bit and reads the source linearly.
 
+COLOR_OVERRIDE (SCALE_3D_CNTL bit 13) works only with TEX_MAP_AEN
+(RRG-G02700 6-5). The colour interpolators replace the texel's colour, and
+the texel gives only its alpha. On the Rage Pro the same bit is
+ALPHA_BLEND_SAT.
+
 ## Validation
 
 The Mach64 accelerator tests cover the original GT overlay as well as VT2

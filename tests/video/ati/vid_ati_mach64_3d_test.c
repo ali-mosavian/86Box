@@ -692,6 +692,14 @@ control_tests(void)
     expect_int("multipass LOD alpha", mach64_3d_uses_lod_alpha(1, 3), 1);
     expect_int("no LOD alpha without blending", mach64_3d_uses_lod_alpha(0, 3), 0);
     expect_int("no LOD alpha for nearest-map mode", mach64_3d_uses_lod_alpha(1, 2), 0);
+
+    /* COLOR_OVERRIDE, SCALE_3D_CNTL bit 13, acts with TEX_MAP_AEN on the
+     * 3D Rage and Rage II (RRG-G02700 6-5). On the Pro the bit is
+     * ALPHA_BLEND_SAT. */
+    expect_int("3D Rage COLOR_OVERRIDE", mach64_3d_color_override(&rage_chip, COLOR_OVERRIDE | TEX_MAP_AEN), 1);
+    expect_int("Rage II COLOR_OVERRIDE", mach64_3d_color_override(&rage2c_chip, COLOR_OVERRIDE | TEX_MAP_AEN), 1);
+    expect_int("COLOR_OVERRIDE without TEX_MAP_AEN", mach64_3d_color_override(&rage_chip, COLOR_OVERRIDE), 0);
+    expect_int("Rage Pro ALPHA_BLEND_SAT", mach64_3d_color_override(&ragepro_gb_chip, RP_ALPHA_BLEND_SAT | TEX_MAP_AEN), 0);
 }
 
 /* The texel path's packed forms against the component ones. */
