@@ -418,6 +418,14 @@ main(int argc, char **argv)
     params.fbzMode |= 1 << 17;
     check(voodoo, g, "y origin", &params);
 
+    /* the stipple's 4x8 pattern, by the frame buffer's row and column, with the origin at the top and at the bottom */
+    params_triangle(&params);
+    params.fbzMode |= FBZ_STIPPLE | FBZ_STIPPLE_PATT;
+    params.stipple = 0x5a3cf00f;
+    check(voodoo, g, "stipple pattern", &params);
+    params.fbzMode |= 1 << 17;
+    check(voodoo, g, "stipple pattern y origin", &params);
+
     /* one colour, so that every pixel is exact: dithered by either matrix */
     for (int two = 0; two < 2; two++) {
         params_triangle(&params);
