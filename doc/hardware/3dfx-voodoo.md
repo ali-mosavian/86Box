@@ -2,9 +2,11 @@
 
 The Voodoo Graphics, Voodoo 2, Banshee and Voodoo 3 share one pixel
 pipeline (`vid_voodoo_render.c`, with recompilers for x86-64 and arm64
-hosts). With the `gpu_renderer` option on, triangles are drawn through
-gfx3d instead (`vid_voodoo_gfx3d.c`): on the host GPU where it draws a
-state exactly, otherwise in gfx3d's software interpreter.
+hosts). With the `gpu_renderer` option on, the default, triangles are
+drawn through gfx3d instead (`vid_voodoo_gfx3d.c`): on the host GPU
+where it draws a state exactly, otherwise in gfx3d's software
+interpreter. Without a host GPU that starts, and with SLI, the pipeline
+above draws them.
 
 ## Pixel pipeline
 
