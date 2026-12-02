@@ -128,6 +128,10 @@ SRC_8x8x8_BRUSH (SRC_CNTL bit 5) tiles an 8 bpp linear source as an 8x8
 brush. The Rage II, the VT-B and the Rage Pro have it (RRG-G03300 5-20 and
 5.2.2). The 3D Rage lacks the bit and reads the source linearly.
 
+DP_SET_GUI_ENGINE (0_BF) sets up the engine in one write. The Rage II has
+it, and ATI's Rage II+ Windows 95 driver writes it before each fill. The
+3D Rage has no such register (RRG-G02700) and ignores the write.
+
 COLOR_OVERRIDE (SCALE_3D_CNTL bit 13) works only with TEX_MAP_AEN
 (RRG-G02700 6-5). The colour interpolators replace the texel's colour, and
 the texel gives only its alpha. On the Rage Pro the same bit is
