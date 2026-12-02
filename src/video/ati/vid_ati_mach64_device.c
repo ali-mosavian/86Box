@@ -157,7 +157,7 @@ mach64_reset(void *priv)
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
         dev->svga.dpms = 1;
         svga_recalctimings(&dev->svga);
-        dev->svga.dpms = 0;
+        mach64_update_dpms(dev);
         mach64_updatemapping(dev);
         thread_release_mutex(fifo_mutex);
     }
@@ -344,6 +344,7 @@ mach64_device_ready(mach64_t *mach64)
 {
     if (mach64->pci)
         mem_mapping_disable(&mach64->bios_rom.mapping);
+    mach64_update_dpms(mach64);
     *reset_state[monitor_index_global] = *mach64;
     return mach64;
 }
