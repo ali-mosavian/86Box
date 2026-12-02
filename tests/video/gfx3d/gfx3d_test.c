@@ -281,9 +281,10 @@ test_wrap_modes(void)
     CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 5, 0, NULL) == 0xff303030);
 }
 
-/* The 3dfx TMU's mirror under a bilinear filter: in an odd repeat the coordinate s samples as a repeat samples
-   -s - 1/4096, in an even one as a repeat samples s, so the taps at the mirror's edge are the last texel and the
-   first, where a true mirror's are the last twice. */
+/* The 3dfx TMU's mirror: in an odd repeat the coordinate s samples as a repeat samples -(floor(4096 s) + 1) / 4096,
+   in an even one as a repeat samples s, so a bilinear filter's taps at the mirror's edge are the last texel and the
+   first, where a true mirror's are the last twice; the nearest texel is the mirror's, even within the last 4096th of
+   the map below a texel's edge, where a complement of s itself would reach the next. */
 static void
 test_wrap_mirror_complement(void)
 {
@@ -308,13 +309,19 @@ test_wrap_mirror_complement(void)
     repeat.wrap_s  = GFX3D_WRAP_REPEAT;
     for (size_t i = 0; i < sizeof(odd) / sizeof(odd[0]); i++)
         wrong += gfx3d_sample_texture(&mem, &tex, odd[i], 0.5f, 0.0f, &keyed)
-            != gfx3d_sample_texture(&mem, &repeat, -odd[i] - 1.0f / 4096.0f, 0.5f, 0.0f, &keyed);
+            != gfx3d_sample_texture(&mem, &repeat, -(floorf(odd[i] * 4096.0f) + 1.0f) / 4096.0f, 0.5f, 0.0f, &keyed);
     for (size_t i = 0; i < sizeof(even) / sizeof(even[0]); i++)
         wrong += gfx3d_sample_texture(&mem, &tex, even[i], 0.5f, 0.0f, &keyed) != gfx3d_sample_texture(&mem, &repeat, even[i], 0.5f, 0.0f, &keyed);
     CHECK(wrong == 0);
     /* at 1.0625, -1.0625 - 1/4096 in texels -4.25 less a half: the last texel and the first, unlike a true mirror */
     repeat.wrap_s = GFX3D_WRAP_MIRROR;
     CHECK(gfx3d_sample_texture(&mem, &tex, 1.0625f, 0.5f, 0.0f, &keyed) != gfx3d_sample_texture(&mem, &repeat, 1.0625f, 0.5f, 0.0f, &keyed));
+    /* nearest: texel 2.9995 of the second repeat, within a 4096th of the map below texel 3, is the mirror's texel 1 */
+    tex.mag_filter    = GFX3D_FILTER_NEAREST;
+    tex.min_filter    = GFX3D_FILTER_NEAREST;
+    repeat.mag_filter = GFX3D_FILTER_NEAREST;
+    repeat.min_filter = GFX3D_FILTER_NEAREST;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.749875f, 0.5f, 0.0f, &keyed) == gfx3d_sample_texture(&mem, &repeat, 1.749875f, 0.5f, 0.0f, &keyed));
 }
 
 static void

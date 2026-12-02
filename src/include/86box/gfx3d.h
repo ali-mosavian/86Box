@@ -411,8 +411,8 @@ typedef enum gfx3d_wrap_t {
     GFX3D_WRAP_MIRROR,
     GFX3D_WRAP_CLAMP,
     GFX3D_WRAP_BORDER, /* a texel outside the map is the texture's border_color */
-    /* the odd repeats complemented in 4096ths of the map, s becoming -s - 1/4096, then repeated: a filter's taps
-       wrap rather than mirror, as the 3dfx TMU mirrors its S and T */
+    /* the odd repeats complemented in whole 4096ths of the map, s becoming -(floor(4096 s) + 1) / 4096, then
+       repeated: a filter's taps wrap rather than mirror, as the 3dfx TMU mirrors its S and T */
     GFX3D_WRAP_MIRROR_COMPLEMENT
 } gfx3d_wrap_t;
 

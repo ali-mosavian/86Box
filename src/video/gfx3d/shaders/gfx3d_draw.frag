@@ -149,13 +149,14 @@ wrap_coord(int c, int n, int mode)
     return c & (n - 1);
 }
 
-/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -s - 1/4096 */
+/* s as the axis's wrap reads it: in SH_WRAP_MIRROR_COMPLEMENT's odd repeats, -(floor(4096 s) + 1) / 4096 */
 float
 axis_coord(int mode, float s)
 {
     float r = floor(s);
 
-    return ((mode == SH_WRAP_MIRROR_COMPLEMENT) && (abs(r) < 1073741824.0) && ((int(r) & 1) != 0)) ? (-s - 1.0 / 4096.0) : s;
+    return ((mode == SH_WRAP_MIRROR_COMPLEMENT) && (abs(r) < 1073741824.0) && ((int(r) & 1) != 0)) ? (-(floor(s * 4096.0) + 1.0) / 4096.0)
+                                                                                                       : s;
 }
 
 ivec2
