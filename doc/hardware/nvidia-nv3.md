@@ -105,6 +105,8 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
 
 ## Driver behaviour
 
+Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).
+
 - **BIOS** (ELSA 1.55.00 on the RIVA 128, Creative 1.72.3D on the CT6730):
   unlocks the extended CRTC with SR6 = `57h` when `3D0h` reads `FFFFh`
   (locked); otherwise (unlocked) it writes `5706h` to `3D0h`, a no-op. It probes

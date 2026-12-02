@@ -128,6 +128,8 @@ a paged PCI object in system memory (flags `0002103Dh`).
 
 ## Driver behaviour
 
+Where the Linux drivers differ from these: [Linux drivers](nvidia-linux-drivers.md).
+
 - **BIOS** (Creative 2.04.6.18): see above. On every VBE call it unlocks
   with CR1F = `57h` and writes CR2C; it never writes PCRTC `START` or
   `CONFIG`, so VGA and VBE modes scan out from the VGA start address.

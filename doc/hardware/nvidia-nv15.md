@@ -28,6 +28,7 @@ measurement are listed in each chapter's *Model choices*.
 | [Celsius 3D](nvidia-nv15-celsius.md) | The 3D classes, transform and lighting, textures, combiners, fragment tests |
 | [Validation](nvidia-nv15-validation.md) | Probes, traces, driver and runtime matrix, scores |
 | [Driver bring-up guide](nvidia-nv15-bringup.md) | Issues found while running real drivers on the model |
+| [Linux drivers](nvidia-linux-drivers.md) | Where the Linux drivers on NV3 and NV4 differ from NVIDIA's Windows drivers |
 
 The RIVA 128 (NV3) shares this model; [its page](nvidia-nv3.md) lists what differs.
 
