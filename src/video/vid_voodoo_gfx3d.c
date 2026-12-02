@@ -351,6 +351,16 @@ color_unit(uint32_t path, gfx3d_unit_t *u)
     u->alpha.invert = (path >> 25) & 1;
 }
 
+/* How a TMU takes a coordinate past a map on an axis: clamped, or repeating the map, every other time mirrored. Both
+   clamped and mirrored, a coordinate below 0 mirrors before it clamps, which no wrap mode is; that draws clamped. */
+static gfx3d_wrap_t
+wrap_of(int clamp, int mirror)
+{
+    if (clamp)
+        return GFX3D_WRAP_CLAMP;
+    return mirror ? GFX3D_WRAP_MIRROR : GFX3D_WRAP_REPEAT;
+}
+
 /* The maps a TMU draws from: tLOD's lod_min and lod_max, whole maps. */
 static void
 lod_range(const voodoo_params_t *params, int tmu, int *lod_min, int *lod_max)
@@ -409,8 +419,8 @@ texture_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *par
     }
     if (params->tLOD[tmu] & LOD_SPLIT)
         tex->level_parity = (!!(params->tLOD[tmu] & LOD_ODD) != (lod_min & 1)) ? GFX3D_PARITY_ODD : GFX3D_PARITY_EVEN;
-    tex->wrap_s      = (params->textureMode[tmu] & TEXTUREMODE_TCLAMPS) ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
-    tex->wrap_t      = (params->textureMode[tmu] & TEXTUREMODE_TCLAMPT) ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
+    tex->wrap_s      = wrap_of(params->textureMode[tmu] & TEXTUREMODE_TCLAMPS, params->tLOD[tmu] & LOD_TMIRROR_S);
+    tex->wrap_t      = wrap_of(params->textureMode[tmu] & TEXTUREMODE_TCLAMPT, params->tLOD[tmu] & LOD_TMIRROR_T);
     tex->mag_filter  = linear ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
     tex->min_filter  = tex->mag_filter;
     tex->weight_bits = 4;
