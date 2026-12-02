@@ -1000,6 +1000,40 @@ engine_reset_tests(void)
     card_close(mach64);
 }
 
+/* "If a draw operation expects host data and any other draw engine
+   register is written, the draw operation will panic and complete the
+   draw operation with a garbage color. This condition is interruptible
+   through BUS_CNTL" (RRG-G02700 4-80): here the rest is drawn from zero
+   host data and BUS_HOST_ERR_INT (BUS_CNTL 23) sets. */
+static void
+host_data_cut_tests(void)
+{
+    mach64_t *m = card_create();
+
+    memset(m->svga.vram, 0x7e, 32);
+    write_reg(m, 0x2d0, 0x00060606); /* DP_PIX_WIDTH: 32 bpp */
+    write_reg(m, 0x100, (64 / 8) << 22);
+    write_reg(m, 0x2a8, 63 << 16);
+    write_reg(m, 0x2b4, 63 << 16);
+    write_reg(m, 0x2c8, ~0u);
+    write_reg(m, 0x2d8, 0x00000200); /* DP_SRC: host data */
+    write_reg(m, 0x2d4, 0x00070003); /* DP_MIX: S */
+    write_reg(m, 0x130, DST_X_DIR | DST_Y_DIR);
+    write_reg(m, 0x10c, 0);
+    write_reg(m, 0x118, (4 << 16) | 1); /* four pixels, owed host data */
+    write_reg(m, 0x200, 0x11111111);    /* one of them */
+    fifo_run(m);
+    CHECK(m->accel.busy, "the blit did not wait for host data");
+    write_reg(m, 0x2c4, 0x00abcdef); /* DP_FRGD_CLR */
+    fifo_run(m);
+    CHECK(!m->accel.busy, "another register write left the starved blit running");
+    CHECK(m->bus_cntl & (1u << 23), "BUS_HOST_ERR_INT not set: BUS_CNTL %08x", m->bus_cntl);
+    CHECK(vram_read(m, 32, 0) == 0x11111111, "the host pixel is %08x", vram_read(m, 32, 0));
+    for (int x = 1; x < 4; x++)
+        CHECK(vram_read(m, 32, x * 4) == 0, "pixel %d after the cut is %08x", x, vram_read(m, 32, x * 4));
+    card_close(m);
+}
+
 /* A fill of four pixels in one extended DP_*_PIX_WIDTH format: Y8/RGB332
    and 9 are bytes, aRGB4444 words, the YUV formats and 12 dwords. */
 static void
@@ -1141,6 +1175,7 @@ int
 main(void)
 {
     key_tests();
+    host_data_cut_tests();
     extended_raw_format_tests();
     brush_8x8x8_tests();
     xl_planar_overlay_test();

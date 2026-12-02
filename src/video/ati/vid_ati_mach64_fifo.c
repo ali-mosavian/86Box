@@ -55,6 +55,8 @@ mach64_fifo_run_one(mach64_t *mach64)
     else if (addr & FIFO_ADDR_IDCT_END)
         mach64_idct_end_block(mach64);
     else if (!mach64->gt3d || (type == FIFO_INVALID) || !mach64_3d_write(mach64, addr, val, type)) {
+        if (type != FIFO_INVALID)
+            mach64_accel_host_data_cut(mach64, addr);
         switch (type) {
             case FIFO_WRITE_BYTE:
                 mach64_accel_write_fifo(mach64, addr, val);

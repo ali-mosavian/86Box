@@ -184,6 +184,21 @@ mach64_dp_set_gui_engine_write(mach64_t *mach64, uint32_t val, uint32_t mask)
     mach64_recalc_dp_set_engine(mach64);
 }
 
+/* A draw engine register at addr was written. While a draw waits for host
+   data, any other one but HOST_DATA (200h-23Fh) makes it "panic and
+   complete the draw operation with a garbage color", which BUS_CNTL can
+   interrupt on (RRG-G02700 4-80): the rest is drawn from zero host data
+   and BUS_HOST_ERR_INT sets. */
+void
+mach64_accel_host_data_cut(mach64_t *mach64, uint32_t addr)
+{
+    if (!mach64->accel.busy || !mach64->accel.source_host || ((addr >= 0x200) && (addr < 0x240)))
+        return;
+    mach64_blit(0, -1, mach64);
+    mach64->bus_cntl |= BUS_HOST_ERR_INT;
+    mach64_update_irqs(mach64);
+}
+
 void
 mach64_accel_write_fifo(mach64_t *mach64, uint32_t addr, uint8_t val)
 {
