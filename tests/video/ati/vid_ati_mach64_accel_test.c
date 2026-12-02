@@ -138,6 +138,21 @@ mach64_ragepro_gui_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t
     return 0;
 }
 
+/* Nor a triangle pipeline. */
+void
+mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    (void) g;
+    (void) addr;
+    (void) size;
+}
+
+void
+mach64_gfx3d_idle(mach64_gfx3d_t *g)
+{
+    (void) g;
+}
+
 static mach64_t *
 card_create(void)
 {

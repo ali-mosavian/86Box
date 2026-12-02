@@ -154,6 +154,7 @@ mach64_reset(void *priv)
         mach64_timing_reset(dev);
         mach64_idct_reset(dev);
         mach64_io_map(dev);
+        mach64_vram_access_all(dev);
         memset(dev->svga.vram, 0, dev->svga.vram_max);
         memset(dev->svga.changedvram, 0, (dev->svga.vram_max >> 12) + 1);
         dev->svga.dpms = 1;
@@ -293,6 +294,7 @@ mach64_device_init(const device_t *info, const mach64_chip_t *chip)
         svga->hwcursor.cur_ysize = 64;
         svga->hwcursor.cur_xsize = 64;
         svga->vblank_start       = mach64_vblank_start;
+        svga->vsync_callback     = mach64_vsync;
         svga->adv_flags         |= FLAG_PANNING_ATI;
         mach64->dac_cntl         = 1 << 16; /* the internal 24-bit DAC */
     }

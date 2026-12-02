@@ -208,6 +208,22 @@ mach64_overlay_uv_line(mach64_t *mach64, uint8_t *src, uint32_t y)
     return src;
 }
 
+/* Before the overlay's source is read: its lines, and those of its U and V planes, or of the packed ones after them. */
+void
+mach64_overlay_access(mach64_t *mach64)
+{
+    const svga_t  *svga  = &mach64->svga;
+    const uint32_t lines = mach64->scaler_height_width & 0x3ff;
+    const uint32_t pitch = svga->overlay.pitch;
+
+    if (mach64_overlay_planar(mach64)) {
+        mach64_vram_access(mach64, svga->overlay.addr, lines * pitch);
+        mach64_vram_access(mach64, mach64->rp.blk1[0x1d4 >> 2], ((lines + 1) >> 1) * (pitch >> 1));
+        mach64_vram_access(mach64, mach64->rp.blk1[0x1d8 >> 2], ((lines + 1) >> 1) * (pitch >> 1));
+    } else
+        mach64_vram_access(mach64, svga->overlay.addr, (lines + 1) * pitch * ((mach64->scaler_format == 6) ? 4 : 2));
+}
+
 static uint32_t
 mach64_overlay_y2r(uint32_t yuv)
 {

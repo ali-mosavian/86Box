@@ -10,6 +10,12 @@
  *          its triangles with. The engine translates its registers into a
  *          state and three vertices; this draws them into video memory.
  *
+ *          With more than one thread, or on a host GPU, triangles wait
+ *          outside video memory, and a guard puts those over the bytes
+ *          anything else is about to read or write there first
+ *          (mach64_vram_access). The draws run on the FIFO thread or on
+ *          the CPU's, the accesses on the CPU's.
+ *
  * Authors: Ali Mosavian
  *
  *          Copyright 2026 Ali Mosavian.
@@ -23,9 +29,10 @@
 #define AGP_WINDOW     (1u << 28) /* bytes after AGP_BASE a texture is looked for in */
 
 struct mach64_gfx3d_t {
-    mach64_t         *mach64;
     gfx3d_memory_t    vram;
     gfx3d_renderer_t *renderer;
+    gfx3d_guard_t    *guard;     /* the accesses to video memory triangles may be held over */
+    int               batches;   /* triangles wait to be drawn by threads, and read their textures then */
     uint64_t          triangles; /* drawn */
 
     /* The window at AGP_BASE as the GART maps it: a page is where its bytes are, from the start of the guest's memory.
@@ -39,32 +46,50 @@ struct mach64_gfx3d_t {
     uint32_t       copy_room;
 };
 
-/* Whether the triangle pipeline draws: MACH64_GFX3D, a developer's switch, off unless it is set and not 0. */
-static int
+/* MACH64_GFX3D, a developer's switch: unset or 0 the triangle pipeline does not draw, 1 it draws in software, else on
+   the backend it names. */
+static const char *
 switched_on(void)
 {
     const char *env = getenv("MACH64_GFX3D");
 
-    return env && env[0] && strcmp(env, "0");
+    if (!env || !env[0] || !strcmp(env, "0"))
+        return NULL;
+    return strcmp(env, "1") ? env : "software";
+}
+
+/* The guard tells colour bytes drawn, now in video memory: their pages changed for the display. */
+static void
+mark_drawn(void *priv, uint32_t offset, uint32_t size)
+{
+    const mach64_t *mach64 = (const mach64_t *) priv;
+    const uint64_t  end    = (uint64_t) offset + size;
+    const uint32_t  last   = ((end > mach64->vram_mask) ? mach64->vram_mask : (uint32_t) (end - 1)) >> 12;
+
+    for (uint32_t page = offset >> 12; page <= last; page++)
+        mach64->svga.changedvram[page] = mach64->svga.monitor->mon_changeframecount;
 }
 
 mach64_gfx3d_t *
 mach64_gfx3d_init(mach64_t *mach64)
 {
+    const char     *backend = switched_on();
     mach64_gfx3d_t *g;
 
-    if (!switched_on())
+    if (!backend)
         return NULL;
     g = (mach64_gfx3d_t *) calloc(1, sizeof(mach64_gfx3d_t));
     if (!g)
         fatal("Mach64: out of memory for the 3D engine\n");
-    g->mach64    = mach64;
     g->vram.base = mach64->svga.vram;
     g->vram.size = mach64->vram_mask + 1;
-    g->renderer  = gfx3d_renderer_create(&g->vram, GFX3D_BACKEND_SOFTWARE);
-    if (!g->renderer)
+    g->renderer  = gfx3d_renderer_create(&g->vram, gfx3d_backend_named(backend));
+    if (g->renderer)
+        g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, mach64);
+    if (!g->guard)
         fatal("Mach64: out of memory for the 3D engine\n");
-    gfx3d_renderer_set_threads(g->renderer, 1);
+    g->batches = (gfx3d_renderer_backend(g->renderer) == GFX3D_BACKEND_SOFTWARE) && (mach64->render_threads > 1);
+    gfx3d_renderer_set_threads(g->renderer, mach64->render_threads);
     gfx3d_renderer_set_coverage(g->renderer, 1);
     return g;
 }
@@ -74,7 +99,8 @@ mach64_gfx3d_close(mach64_gfx3d_t *g)
 {
     if (!g)
         return;
-    gfx3d_synchronize(g->renderer);
+    mach64_gfx3d_synchronize(g);
+    gfx3d_guard_close(g->guard);
     gfx3d_renderer_close(g->renderer);
     free(g->agp_pages);
     free(g->copy.base);
@@ -116,7 +142,7 @@ agp_map(mach64_gfx3d_t *g, uint32_t base, uint32_t addr, uint32_t size)
         if (offset > (0xffffffffu - AGP_PAGE))
             return 0;
         if (g->agp_pages[page] != (uint32_t) offset) {
-            gfx3d_synchronize(g->renderer); /* what was drawn reads the page as it was */
+            mach64_gfx3d_synchronize(g); /* what was drawn reads the page as it was */
             g->agp_pages[page] = (uint32_t) offset;
         }
     }
@@ -169,23 +195,54 @@ mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_t
         t->memory = &g->agp;
         return;
     }
-    gfx3d_synchronize(g->renderer); /* the copies of drawn triangles may move */
+    mach64_gfx3d_synchronize(g); /* the copies of drawn triangles may move */
     for (unsigned int level = 0; level < t->levels; level++)
         t->level_offset[level] = agp_copy(g, base + t->level_offset[level], size[level]);
     t->memory = &g->copy;
 }
 
-/* Marks the pages of a buffer's rows for the display. */
-static void
-mark_rows(mach64_t *mach64, const gfx3d_buffer_t *b, unsigned int bytes, int left, int right, int top, int bottom)
+void
+mach64_gfx3d_synchronize(mach64_gfx3d_t *g)
 {
-    for (int y = top; y < bottom; y++) {
-        const uint32_t from = b->offset + (uint32_t) y * b->pitch + (uint32_t) left * bytes;
-        const uint32_t to   = b->offset + (uint32_t) y * b->pitch + (uint32_t) right * bytes - 1;
+    gfx3d_guard_synchronize(g->guard);
+}
 
-        for (uint32_t page = from >> 12; page <= (to >> 12); page++)
-            mach64->svga.changedvram[(page << 12 & mach64->vram_mask) >> 12] = mach64->svga.monitor->mon_changeframecount;
-    }
+void
+mach64_gfx3d_idle(mach64_gfx3d_t *g)
+{
+    if (g->batches)
+        mach64_gfx3d_synchronize(g);
+}
+
+/* Wraps at the end of video memory: all of it. */
+static int
+wraps(const mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    return ((uint64_t) addr + size) > g->vram.size;
+}
+
+void
+mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    if (wraps(g, addr, size))
+        gfx3d_guard_cpu_access(g->guard, 0, g->vram.size);
+    else
+        gfx3d_guard_cpu_access(g->guard, addr, size);
+}
+
+void
+mach64_gfx3d_written(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    if (wraps(g, addr, size))
+        gfx3d_guard_cpu_written(g->guard, 0, g->vram.size);
+    else
+        gfx3d_guard_cpu_written(g->guard, addr, size);
+}
+
+int
+mach64_gfx3d_holds(const mach64_gfx3d_t *g)
+{
+    return gfx3d_guard_holds(g->guard);
 }
 
 uint64_t
@@ -197,12 +254,16 @@ mach64_gfx3d_triangles(const mach64_gfx3d_t *g)
 uint32_t
 mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows)
 {
-    const gfx3d_coverage_t covered = gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
-    float                  y0      = v[0].y;
-    float                  y1      = v[0].y;
-    int                    top;
-    int                    bottom;
+    gfx3d_coverage_t covered;
+    float            y0 = v[0].y;
+    float            y1 = v[0].y;
+    int              top;
+    int              bottom;
 
+    gfx3d_guard_take(g->guard);
+    covered = gfx3d_draw(g->renderer, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_guard_drew_triangle(g->guard, st, &v[0], &v[1], &v[2]);
+    gfx3d_guard_give(g->guard);
     for (int i = 1; i < 3; i++) {
         y0 = (v[i].y < y0) ? v[i].y : y0;
         y1 = (v[i].y > y1) ? v[i].y : y1;
@@ -211,7 +272,5 @@ mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_ve
     bottom = (y1 > (float) st->clip_bottom) ? st->clip_bottom : ((int) y1 + 1);
     g->triangles++;
     *rows  = (top < bottom) ? (uint32_t) (bottom - top) : 0;
-    if (covered.fragments && *rows)
-        mark_rows(g->mach64, &st->color_buffer, gfx3d_bytes_per_pixel(st->color_format), st->clip_left, st->clip_right, top, bottom);
     return covered.fragments;
 }

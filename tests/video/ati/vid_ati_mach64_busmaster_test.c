@@ -22,6 +22,20 @@ pclog(const char *fmt, ...)
     (void) fmt;
 }
 void
+mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    (void) g;
+    (void) addr;
+    (void) size;
+}
+void
+mach64_gfx3d_written(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
+{
+    (void) g;
+    (void) addr;
+    (void) size;
+}
+void
 mach64_wait_fifo_idle(mach64_t *m)
 {
     (void) m;

@@ -330,7 +330,6 @@ struct mach64_3d_t {
     mach64_rp_span_t      rp_spans[MACH64_3D_ROWS];
     int                   rp_nspans;
 
-    mach64_gfx3d_t *gfx3d;             /* draws the Rage Pro's triangles; NULL: the old spans do */
     uint32_t        palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
     uint32_t        codebook[1024];    /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
     uint64_t        codebook_id;       /* counts the codebooks decoded */
@@ -2571,6 +2570,7 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
 
     if (!len || !fcn || !mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)))
         return;
+    mach64_vram_access_all(mach64);
     if ((fcn == FCN_TEXTURE) && !mach64_3d_bytes_per_pixel(mach64_3d_src_format(mach64)))
         return;
 
@@ -2764,6 +2764,7 @@ mach64_3d_draw_line(mach64_3d_t *ctx, uint32_t cmd)
     /* Without a pixel type the line draws nothing, as for a trapezoid. */
     if (!len || !mach64_3d_bytes_per_pixel(mach64_3d_dst_format(mach64)))
         return;
+    mach64_vram_access_all(mach64);
     if ((((ctx->regs[SCALE_3D_CNTL >> 2] >> SCALE_3D_FCN_SHIFT) & 3) == FCN_TEXTURE) && !mach64_3d_bytes_per_pixel(mach64_3d_src_format(mach64)))
         return;
     if (!mach64_3d_dst_init(mach64, &dst))
@@ -3383,6 +3384,7 @@ mach64_scaler_draw(mach64_3d_t *ctx)
         return;
     if (src_width && src_height && src_pitch && dst_width && dst_height && mach64_scaler_source_bpp(src_format) && dst_bpp &&
         mach64_scaler_destination_supported(dst_format)) {
+        mach64_vram_access_all(mach64);
         if (idct)
             mach64_idct_draw_begin(mach64, dst_width, dst_height);
         for (int dy = 0; dy < dst_height; dy++) {
@@ -3688,6 +3690,9 @@ mach64_3d_gui_stat(mach64_t *mach64)
         mach64_wake_fifo_thread(mach64);
     if (!mach64_timing_status(mach64, &used, &busy))
         busy = used || mach64->blitter_busy;
+
+    if (!busy)
+        mach64_vram_idle(mach64);
 
     ret = ((used >= mach64_fifo_depth(mach64)) ? 0 : (mach64_fifo_depth(mach64) - used)) << 16;
     if (busy || mach64->accel.busy)
@@ -5676,6 +5681,7 @@ mach64_rp_gfx3d_codebook(mach64_3d_t *ctx, const mach64_3d_texture_t *map, gfx3d
     const uint32_t of = 0x100 | ((uint32_t) map->format << 1) | (map->dynamic_range != 0);
 
     if (ctx->codebook_of != of) {
+        mach64_gfx3d_synchronize(ctx->mach64->gfx3d); /* triangles drawn have yet to read the one there is */
         for (unsigned i = 0; i < 256; i++)
             for (unsigned k = 0; k < 4; k++) {
                 const uint16_t raw = mach64_3d_texture_palette_word(ctx, mach64_rp_vq_word_offset(i, k >> 1, k & 1));
@@ -5753,7 +5759,7 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
         t->order = mach64_rp_order[depth][(l2w > 0) ? l2w : 0][(l2h > 0) ? l2h : 0];
     }
     if (largest->agp)
-        mach64_gfx3d_agp(ctx->gfx3d, ctx->mach64->rp.agp_base, size, t);
+        mach64_gfx3d_agp(ctx->mach64->gfx3d, ctx->mach64->rp.agp_base, size, t);
     if (largest->vq)
         mach64_rp_gfx3d_codebook(ctx, &largest->tex, t);
     t->wrap_s      = largest->clamp_s ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
@@ -6056,7 +6062,7 @@ mach64_rp_gfx3d_state(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, gfx3d_state_
     mach64_t      *mach64     = ctx->mach64;
     const uint32_t pixel_mask = (tri->dst.bpp == 4) ? 0xffffffff : ((1u << (tri->dst.bpp * 8)) - 1);
 
-    mach64_gfx3d_begin(ctx->gfx3d);
+    mach64_gfx3d_begin(mach64->gfx3d);
     gfx3d_state_reset(st);
     st->color_format        = mach64_rp_gfx3d_format(tri->dst.format);
     st->color_buffer.offset = tri->dst.base;
@@ -6340,14 +6346,14 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
         ctx->regs[RP_LOG_MAX_INC >> 2] = ((uint32_t) (lmi >> 16) & 0xff) << 16 | (((uint32_t) lmi >> 12) & 15) << 12;
     }
 
-    if (ctx->gfx3d) {
+    if (mach64->gfx3d) {
         gfx3d_state_t  st;
         gfx3d_vertex_t v[3];
         const int32_t  lmi = tri.textured ? tri.texture_lmi + 4096 * tri.tex.bias16 : 0;
 
         mach64_rp_gfx3d_state(ctx, &tri, &st);
         mach64_rp_gfx3d_vertices(&tri, vx, vy, a, lmi, v);
-        pixels = mach64_gfx3d_triangle(ctx->gfx3d, &st, v, &rows);
+        pixels = mach64_gfx3d_triangle(mach64->gfx3d, &st, v, &rows);
         mach64->rp.triangles++;
         mach64->rp.pixels += pixels;
         mach64->rp.last_dst   = tri.dst.base;
@@ -6579,9 +6585,9 @@ mach64_3d_init(mach64_t *mach64)
     mach64_3d_expand_table_init();
     mach64_3d_dither_table_init();
     mach64_rp_tile_init();
-    ctx->mach64  = mach64;
-    ctx->gfx3d   = mach64_gfx3d_init(mach64);
-    ctx->threads = ((mach64->render_threads == 2) || (mach64->render_threads == 4)) ? mach64->render_threads : 1;
+    ctx->mach64   = mach64;
+    ctx->threads  = ((mach64->render_threads == 2) || (mach64->render_threads == 4)) ? mach64->render_threads : 1;
+    mach64->gfx3d = mach64_gfx3d_init(mach64);
     return ctx;
 }
 
@@ -6589,6 +6595,6 @@ void
 mach64_3d_close(mach64_3d_t *ctx)
 {
     mach64_3d_helpers_close(ctx);
-    mach64_gfx3d_close(ctx->gfx3d);
+    mach64_gfx3d_close(ctx->mach64->gfx3d);
     free(ctx);
 }

@@ -281,8 +281,8 @@ static void
 card_close(mach64_t *mach64)
 {
     /* every triangle went through the pipeline when it draws */
-    if (mach64->gt3d->gfx3d)
-        CHECK(mach64_gfx3d_triangles(mach64->gt3d->gfx3d) == mach64->rp.triangles);
+    if (mach64->gfx3d)
+        CHECK(mach64_gfx3d_triangles(mach64->gfx3d) == mach64->rp.triangles);
     mach64_3d_close(mach64->gt3d);
     free(mach64->svga.monitor);
     free(mach64->svga.changedvram);
@@ -2553,8 +2553,8 @@ ragepro_agp_triangle_tests(void)
             for (uint32_t i = 0; i < 64 * 64 * 2; i++)
                 wrong += m->svga.vram[i] != m->svga.vram[0x4000 + i];
             expect_int("AGP texture differing from the same texels in video memory", wrong, 0);
-            if (m->gt3d->gfx3d)
-                CHECK(mach64_gfx3d_triangles(m->gt3d->gfx3d) == 2); /* both through the pipeline when it draws */
+            if (m->gfx3d)
+                CHECK(mach64_gfx3d_triangles(m->gfx3d) == 2); /* both through the pipeline when it draws */
             card_close(m);
         }
     test_gart_reset();

@@ -625,9 +625,10 @@ typedef struct mach64_t {
 
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
+    mach64_gfx3d_t  *gfx3d;       /* draws the Rage Pro's triangles, vid_ati_mach64_gfx3d.c; NULL: the old spans do */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
-    int              render_threads; /* threads drawing a large trapezoid's rows */
+    int              render_threads; /* threads drawing a large trapezoid's rows, or the triangle pipeline's */
     mem_mapping_t    aux_mapping; /* the register aperture at BAR2 */
     uint32_t         aux_base;
     uint8_t          gtb_regs[256]; /* control registers kept as written */
@@ -823,7 +824,12 @@ int      mach64_vga_awake(const mach64_t *mach64);
 void     mach64_vga_decode_changed(mach64_t *mach64);
 void     mach64_out(uint16_t addr, uint8_t val, void *priv);
 uint8_t  mach64_in(uint16_t addr, void *priv);
+uint8_t  mach64_vga_read(uint32_t addr, void *priv);
+uint16_t mach64_vga_readw(uint32_t addr, void *priv);
+uint32_t mach64_vga_readl(uint32_t addr, void *priv);
 void     mach64_vga_write(uint32_t addr, uint8_t val, void *priv);
+void     mach64_vga_writew(uint32_t addr, uint16_t val, void *priv);
+void     mach64_vga_writel(uint32_t addr, uint32_t val, void *priv);
 void     mach64_vga_sleep_init(mach64_t *mach64);
 void     mach64_vga_sleep_close(mach64_t *mach64);
 
@@ -836,6 +842,7 @@ uint32_t mach64_crtc_int_cntl_read(const mach64_t *mach64);
 void     mach64_line_callback(svga_t *svga);
 void     mach64gx_vblank_start(svga_t *svga);
 void     mach64_vblank_start(svga_t *svga);
+void     mach64_vsync(svga_t *svga);
 void     mach64_update_dpms(mach64_t *mach64);
 uint32_t mach64_conv_16to32(svga_t* svga, uint16_t color, uint8_t bpp);
 
@@ -901,6 +908,7 @@ void     mach64_timing_dump(mach64_t *mach64);
 
 /* The video overlay (vid_ati_mach64_overlay.c). */
 void     mach64_overlay_draw(svga_t *svga, int displine);
+void     mach64_overlay_access(mach64_t *mach64);
 
 /* The 3D engine (vid_ati_mach64_3d.c). */
 mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
@@ -918,6 +926,56 @@ void mach64_gfx3d_begin(mach64_gfx3d_t *g);
 void mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_texture_t *t);
 /* The triangles drawn so far. */
 uint64_t         mach64_gfx3d_triangles(const mach64_gfx3d_t *g);
+/* Puts every triangle drawn into video memory. */
+void mach64_gfx3d_synchronize(mach64_gfx3d_t *g);
+/* The engine is idle to the guest, which may change the textures it drew with: triangles that have yet to read theirs
+   are drawn. */
+void mach64_gfx3d_idle(mach64_gfx3d_t *g);
+/* Whether triangles drawn wait outside video memory. */
+int  mach64_gfx3d_holds(const mach64_gfx3d_t *g);
+void mach64_gfx3d_access(mach64_gfx3d_t *g, uint32_t addr, uint32_t size);
+void mach64_gfx3d_written(mach64_gfx3d_t *g, uint32_t addr, uint32_t size);
+
+/* Before anything but the triangle pipeline reads or writes size bytes of video memory at addr, on any thread: the
+   triangles drawn over them are put there first. */
+static inline void
+mach64_vram_access(mach64_t *mach64, uint32_t addr, uint32_t size)
+{
+    if (mach64->gfx3d)
+        mach64_gfx3d_access(mach64->gfx3d, addr & mach64->vram_mask, size);
+}
+
+/* After it wrote them. */
+static inline void
+mach64_vram_written(mach64_t *mach64, uint32_t addr, uint32_t size)
+{
+    if (mach64->gfx3d)
+        mach64_gfx3d_written(mach64->gfx3d, addr & mach64->vram_mask, size);
+}
+
+/* The same of all of video memory, for an access whose addresses are not known. After mach64_vram_access_all nothing
+   is held, and the thread that draws need not tell of what it writes before it draws again. */
+static inline void
+mach64_vram_access_all(mach64_t *mach64)
+{
+    mach64_vram_access(mach64, 0, mach64->vram_mask + 1);
+}
+
+static inline void
+mach64_vram_written_all(mach64_t *mach64)
+{
+    mach64_vram_written(mach64, 0, mach64->vram_mask + 1);
+}
+
+/* The engine reads as idle to the guest. */
+static inline void
+mach64_vram_idle(mach64_t *mach64)
+{
+    if (mach64->gfx3d)
+        mach64_gfx3d_idle(mach64->gfx3d);
+}
+
+/* The 3D engine's registers (vid_ati_mach64_3d.c). */
 int              mach64_3d_read(mach64_t *mach64, uint32_t addr, uint32_t *val);
 int              mach64_3d_write(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
 
