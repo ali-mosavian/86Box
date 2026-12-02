@@ -11,8 +11,9 @@ choices the model makes for it.
 | --- | --- | --- | --- | --- |
 | Creative Graphics Blaster RIVA TNT (CT6710), AGP | `nv4_creative_tnt` | `10DE:0020`, `04h` | 16 MB | `creative-tnt-agp.rom` |
 
-`PMC_BOOT_0` reads `00044000h` and `PFB_BOOT_0` `17h` (`RAM_AMOUNT` 3,
-16 MB, 128-bit). The board is described by `nv4_chip` in
+`PMC_BOOT_0` reads `00044000h`. `PFB_BOOT_0` is read-write (NVIDIA's
+`nv4ref.h`): `RAM_AMOUNT` in bits 1–0 (3: 16 MB), `RAM_WIDTH_128` in bit 2
+and `RAM_TYPE` in bits 4–3. The board is described by `nv4_chip` in
 [`vid_nv4.c`](../../src/video/nvidia/vid_nv4.c).
 
 ## BIOS
@@ -22,8 +23,10 @@ checksum 0, PCIR at `2DFh` naming `10DE:0020`, subsystem `1102:1015`.
 
 - It reaches BAR0 through real mode access (CR38 3, 5 and 7 on ports
   `3D0h`–`3D3h`) after unlocking the extended CRTC with CR1F = `57h`.
-- POST sizes memory with `PFB_BOOT_0` = `1Fh`, writes `NV4A` at the start of
-  video memory, reads it back, and puts `17h` back.
+- POST sizes memory (`C000:75AEh`): it writes `PFB_BOOT_0` = `1Fh`
+  (`RAM_TYPE` 3, 128-bit, 16 MB), writes `NV4A` at the start of video
+  memory and reads it back; on a mismatch it clears bits 0 and 2 (8 MB,
+  64-bit). It leaves `1Fh`, and its sign-on reads "16.0MB SDRAM".
 - VBE `4F00h` reports 4 MB (64 blocks of 64 KB) whatever the memory: the
   routine at `C000:0536h` returns the constant `40h`. A real board reports
   the same.
@@ -63,6 +66,9 @@ from line 512, 64 KB into each plane, and mode `106h` goes on to 4.
   and `11Ah` drew 1280×200 and modes `145h` and `146h` 1600×176. CR34–35 do
   not read the scan line (`crtc_scanline`, NV3 only): nothing shows NV4
   doing so.
+- `PFB_BOOT_0` keeps what is written to it (`pfb_boot_writable`); its reset
+  value is `17h`. Read-only, it kept `17h` (`RAM_TYPE` 2) after the BIOS
+  wrote `1Fh`.
 - CR1D–1E count 32 KB in planar modes too (`vga_bank_planar_32k`). With the
   8 KB unit, mode `104h` lost its bottom quarter and mode `106h`'s rows
   overran into the bars above.

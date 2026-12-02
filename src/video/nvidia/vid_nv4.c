@@ -133,6 +133,7 @@ const nv_chip_t nv4_chip = {
     .ptimer_multiplier     = 0,
     .pfb_config_reset      = 0,
     .pfb_cstatus           = 0,
+    .pfb_boot_writable     = 1,
     .pfb_refctrl           = 0,
 
     /* Display */

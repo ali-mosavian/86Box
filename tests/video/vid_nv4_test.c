@@ -10,7 +10,7 @@
  *          rig in vid_nv3_rig.h with Creative's TNT board: what its BIOS
  *          and NVIDIA's drivers program, as their traces show it.
  *
- *          Run with a group name (display) for one group, or without for
+ *          Run with a group name (card, display) for one group, or without for
  *          all of them.
  */
 #include <stdint.h>
@@ -31,6 +31,22 @@
     } while (0)
 
 static int failures;
+
+/* Card */
+
+/* The TNT BIOS's memory sizing (C000:75AEh) writes PFB_BOOT_0 = 1Fh (RAM_TYPE 3, 128 bits wide, 16 MB), checks a
+   pattern at the start of video memory and writes the result back; the drivers read what it left. NVIDIA's nv4ref.h
+   marks PFB_BOOT_0 read-write. */
+static void
+test_card_bios_memory_config(void)
+{
+    nv3_rig_t *r = nv3_rig_create(NV3_RIG_TNT, 0, 0);
+
+    CHECK(rd(r, PFB_BOOT_0) == 0x17, "PFB_BOOT_0 at reset %08x", rd(r, PFB_BOOT_0));
+    wr(r, PFB_BOOT_0, 0x1f);
+    CHECK(rd(r, PFB_BOOT_0) == 0x1f, "PFB_BOOT_0 keeps the BIOS's 1Fh: %08x", rd(r, PFB_BOOT_0));
+    nv3_rig_destroy(r);
+}
 
 /* Display */
 
@@ -97,6 +113,11 @@ typedef struct {
     void (*run)(void);
 } test_t;
 
+static const test_t card_tests[] = {
+    { "BIOS memory config", test_card_bios_memory_config },
+    { NULL,                 NULL                         }
+};
+
 static const test_t display_tests[] = {
     { "extended timing",  test_display_extended_timing  },
     { "start and offset", test_display_start_and_offset },
@@ -108,6 +129,7 @@ static const struct {
     const char   *name;
     const test_t *tests;
 } groups[] = {
+    { "card",    card_tests    },
     { "display", display_tests }
 };
 
