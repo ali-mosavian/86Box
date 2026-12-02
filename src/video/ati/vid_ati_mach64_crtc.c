@@ -268,16 +268,21 @@ mach64_crtc_int_en(const mach64_t *mach64)
     return mach64->chip->crtc_int_mask;
 }
 
-/* The line of the frame the CRTC is on: in an interlaced mode each field
-   scans every other one (CRTC_CRNT_VLINE, RRG 3-25). */
+/* The line of the frame at svga's line count vc: in an interlaced mode
+   each field scans every other one (CRTC_CRNT_VLINE, RRG 3-25). */
+static uint32_t
+mach64_vline(const svga_t *svga, int vc)
+{
+    if (svga->interlace)
+        return ((vc << 1) | (svga->oddeven & 1)) & 0x7ff;
+    return vc & 0x7ff;
+}
+
+/* The line of the frame the CRTC is on. */
 uint32_t
 mach64_crnt_vline(const mach64_t *mach64)
 {
-    const svga_t *svga = &mach64->svga;
-
-    if (svga->interlace)
-        return ((svga->vc << 1) | (svga->oddeven & 1)) & 0x7ff;
-    return svga->vc & 0x7ff;
+    return mach64_vline(&mach64->svga, mach64->svga.vc);
 }
 
 uint32_t
@@ -300,8 +305,11 @@ void
 mach64_line_callback(svga_t *svga)
 {
     mach64_t *mach64 = (mach64_t *) svga->priv;
+    /* svga starts a frame's first line with its count still at vtotal and
+       wraps it after this call. */
+    const int vc = (svga->vc == svga->vtotal) ? 0 : svga->vc;
 
-    if (mach64_crnt_vline(mach64) != (mach64->crtc_vline & 0x7ff))
+    if (mach64_vline(svga, vc) != (mach64->crtc_vline & 0x7ff))
         return;
     mach64->crtc_int_cntl |= 0x10;
     mach64_update_irqs(mach64);
