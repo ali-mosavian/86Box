@@ -1323,6 +1323,18 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dest_alpha         = GFX3D_DEST_ALPHA_ONE;
     refused_draw_lands_in_memory(backend, "refused stencil with alpha apart", &st, &refused, 0);
 
+    /* the alpha planes, whose destination alpha the blend reads from the depth words */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_write         = 1;
+    refused                = st;
+    refused.alpha_in_depth = 1;
+    refused.blend          = 1;
+    refused.blend_src      = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst      = GFX3D_BLEND_DST_ALPHA;
+    refused.dest_alpha     = GFX3D_DEST_ALPHA_ADD;
+    refused_draw_lands_in_memory(backend, "refused alpha planes read", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
@@ -1421,6 +1433,40 @@ main(int argc, char **argv)
         st.depth_test_constant = 1;
         st.depth_constant      = 0x8000;
         check_on_device(gpu, "depth test on a constant", &st, NULL, 1);
+
+        /* the 3dfx Voodoo's alpha planes: the alpha the pixel leaves in place of its depth, as it is, and as one, its
+           complement, zero and itself under a blend that reads no destination alpha, which rounds as "blend" does;
+           drawn by the device */
+        st.depth_test          = 0;
+        st.depth_test_constant = 0;
+        st.depth_write         = 1;
+        st.alpha_in_depth      = 1;
+        check_on_device(gpu, "alpha in depth", &st, NULL, 1);
+        st.blend     = 1;
+        st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+        {
+            static const struct {
+                gfx3d_dest_alpha_t mode;
+                const char        *name;
+            } planes[] = {
+                { GFX3D_DEST_ALPHA_ONE,     "alpha in depth one"      },
+                { GFX3D_DEST_ALPHA_INV_SRC, "alpha in depth inverted" },
+                { GFX3D_DEST_ALPHA_ZERO,    "alpha in depth zero"     },
+                { GFX3D_DEST_ALPHA_SRC,     "alpha in depth blended"  },
+            };
+
+            for (size_t i = 0; i < sizeof(planes) / sizeof(planes[0]); i++) {
+                st.dest_alpha = planes[i].mode;
+                check_on_device(gpu, planes[i].name, &st, NULL, 2);
+            }
+        }
+
+        /* the destination alpha the alpha going into the blend adds to, held to 255 */
+        st.alpha_in_depth = 0;
+        st.depth_write    = 0;
+        st.dest_alpha     = GFX3D_DEST_ALPHA_ADD;
+        check_on_device(gpu, "dest alpha add", &st, NULL, 2);
 
         /* flat pixels dropped by combine keys on bit 7 of the iterated red and bit 0 of its alpha, drawn by the device */
         reset_memory();

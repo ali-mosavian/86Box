@@ -123,7 +123,8 @@ typedef enum gfx3d_dest_alpha_t {
     GFX3D_DEST_ALPHA_SRC, /* the alpha going into the blend */
     GFX3D_DEST_ALPHA_INV_SRC,
     GFX3D_DEST_ALPHA_DST, /* the destination keeps its alpha */
-    GFX3D_DEST_ALPHA_INV_DST
+    GFX3D_DEST_ALPHA_INV_DST,
+    GFX3D_DEST_ALPHA_ADD /* the alpha going into the blend plus the destination's, held to 255 */
 } gfx3d_dest_alpha_t;
 
 /* How a draw dithers each colour channel c to the b bits the destination keeps of it, by the threshold t, 0 to 15, of
@@ -673,6 +674,10 @@ typedef struct gfx3d_state_t {
     int                blend_wrap; /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
     int                dest_zero_extend; /* the destination's channels under 8 bits widen as a texture's zero_extend */
+    /* the depth buffer holds the destination alpha in its words' low byte, as the 3dfx Voodoo's alpha planes: a blend
+       and dest_alpha read the destination alpha there, and a depth write stores the alpha the pixel leaves, its other
+       bits 0, in place of its depth, after the colour */
+    int alpha_in_depth;
 
     gfx3d_dither_kind_t   dither;
     gfx3d_dither_matrix_t dither_matrix;
