@@ -48,7 +48,7 @@ typedef struct gfx3d_pipeline_t {
     uint8_t stencil_fail, stencil_depth_fail, stencil_pass;
 } gfx3d_pipeline_t;
 
-#define GFX3D_MAX_UNIFORMS 768 /* bytes of a draw's uniforms */
+#define GFX3D_MAX_UNIFORMS 1024 /* bytes of a draw's uniforms */
 
 /* Triangles into a colour image, the image recording what they wrote, and a depth image, with or without a stencil,
    or NULL, all one size. */

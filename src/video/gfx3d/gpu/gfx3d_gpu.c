@@ -47,15 +47,15 @@
  *          batch drew since.
  *          A draw the device cannot run at all, colour and depth in the
  *          same bytes, a stencil its depth's words do not hold apart or
- *          that a destination alpha drawn apart would run twice, a
- *          stipple, a fog table, or alpha planes a blend or depth test
- *          reads, is refused, and the renderer draws it in memory, that
- *          draw alone. A depth
- *          above other bits of its word, as 24 bits over a stencil byte,
- *          is written back into its bits alone; a stencil draw's copy
- *          holds the stencil byte too, and draws without the stencil
- *          share it. A target whose destination widens with zero bits
- *          has a copy of its own that holds its pixels so.
+ *          that a destination alpha drawn apart would run twice, a fog
+ *          table, or alpha planes a blend or depth test reads, is
+ *          refused, and the renderer draws it in memory, that draw
+ *          alone. A depth above other bits of its word, as 24 bits over
+ *          a stencil byte, is written back into its bits alone; a
+ *          stencil draw's copy holds the stencil byte too, and draws
+ *          without the stencil share it. A target whose destination
+ *          widens with zero bits has a copy of its own that holds its
+ *          pixels so.
  *
  *          Approximate: dithering comes before the blend, which is
  *          fixed function at 8 bits a channel, and 32-bit depth keeps 24
@@ -246,6 +246,7 @@ typedef struct draw_t {
     uint32_t rc_final[4];
     uint32_t fog_entries[8][4];
     uint32_t combine_keys[GFX3D_COMBINE_KEYS][4];
+    uint32_t stipple_rows[8][4];
     float    size[2];
     int32_t  target_mix, gouraud, textures, product, alpha_mask, diffuse_texel;
     int32_t  specular, fog, alpha_test, alpha_func, alpha_ref, alpha_test_input, alpha_out, dither, round_half, quantize;
@@ -260,6 +261,7 @@ typedef struct draw_t {
     uint32_t depth_constant;
     int32_t  alpha_in_depth, dest_alpha;
     int32_t  shader_blend, blend_src, blend_dst, blend_op, blend_product, blend_wrap, dither_subtract;
+    int32_t  stipple;
 } draw_t;
 _Static_assert(sizeof(draw_t) <= GFX3D_MAX_UNIFORMS, "a draw's uniforms fit a queued draw");
 
@@ -1571,6 +1573,8 @@ fill_draw(const gpu_t *v, const gfx3d_state_t *st, const setup_t *setup, draw_t 
     d->blend_product       = (int32_t) st->blend_product;
     d->blend_wrap          = st->blend_wrap;
     d->dither_subtract     = st->dither_subtract ? (SH_DITHER_ON | ((st->dither_matrix == GFX3D_DITHER_2X2) ? SH_DITHER_2X2 : 0)) : 0;
+    d->stipple             = st->stipple;
+    memcpy(d->stipple_rows, st->stipple_pattern, sizeof(d->stipple_rows));
     d->depth_constant      = st->depth_constant;
     if (st->fog_from_table == GFX3D_FOG_TABLE_W)
         fill_fog_table(st, d);
@@ -1892,13 +1896,13 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
     memset(&setup, 0, sizeof(setup));
     setup.split_alpha = !alpha_write_of(st, &alpha);
     if ((setup.split_alpha && (!splits_alpha(st) || st->stencil_test)) || (st->textures > GFX3D_MAX_TEXTURES)
-        || (st->stencil_test && !stencil_fits(&dtarget)) || st->stipple || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
+        || (st->stencil_test && !stencil_fits(&dtarget)) || (st->fog_from_table == GFX3D_FOG_TABLE_DEPTH)
         || (st->depth_test_constant && st->depth_write) || (st->alpha_in_depth && !planes_drawable(st))
         || !textures_samplable(st) || st->color_buffer.memory || (uses_depth && st->depth_buffer.memory)
         || !pages_hold(&v->mem, &ctarget) || (uses_depth && !pages_hold(&v->mem, &dtarget))
         || gfx3d_format_ten_bits(st->color_format))
-        /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, stipple,
-           fog table, alpha planes read or tested, nearest keys, split chains, buffers outside video memory, pixels
+        /* no stencil that would run in both of a split alpha's draws or that its words do not hold apart, fog
+           table, alpha planes read or tested, nearest keys, split chains, buffers outside video memory, pixels
            across pages, or a target of 10 bits a channel, whose low bits software clears */
         return PATH_REFUSED;
 
