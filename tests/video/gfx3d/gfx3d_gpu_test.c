@@ -1296,14 +1296,16 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 }
 
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
-   and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
+   and the renderer stays on its backend, which runs the other two draws alone: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, one with a destination key, and a line. */
+   its destination alpha in a draw of its own, one whose blend rounds its sum once, one with a destination key, and a
+   line. The device's draws are counted, since a blend rounded otherwise differs by no more than the steps allowed. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    uint64_t          draws;
     int               diff;
 
     for (int i = 0; i < 3; i++) {
@@ -1323,6 +1325,11 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
     gfx3d_synchronize(gpu);
     if (gfx3d_renderer_backend(gpu) != backend) {
         fprintf(stderr, "%s: now drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    draws = gfx3d_transfers(gpu).draws;
+    if (draws > 2) {
+        fprintf(stderr, "%s: %d draws on the device\n", name, (int) draws);
         failures++;
     }
     diff = differences(st, 1);
@@ -1423,6 +1430,16 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.blend_dst      = GFX3D_BLEND_DST_ALPHA;
     refused.dest_alpha     = GFX3D_DEST_ALPHA_ADD;
     refused_draw_lands_in_memory(backend, "refused alpha planes read", &st, &refused, 0);
+
+    /* a blend that rounds the sum of its two products once */
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    refused                  = st;
+    refused.blend            = 1;
+    refused.blend_src        = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst        = GFX3D_BLEND_INV_SRC_ALPHA;
+    refused.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    refused_draw_lands_in_memory(backend, "refused sum-once blend", &st, &refused, 0);
 
     /* a destination key, which compares the colours stored at each pixel */
     reset_memory();
