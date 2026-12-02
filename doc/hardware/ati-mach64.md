@@ -23,6 +23,12 @@ bit 3 turns off the decoding of GENENA (RRG-G02700 7-4 and 10-24). At
 power-up, PCI 40h has bit 2 set, block I/O, as the boards' strap sets
 it. The GX and CT have no GENENA or GENVS.
 
+## Integrated VGA and DAC
+
+From the CT on, the sequencer index at 3C4h is 3 bits wide (RRG-G02700
+10-25). The DAC state at 3C7h reads bit 0 alone: 1 after a write to 3C7h,
+0 after one to 3C8h (10-29).
+
 ## GP_IO
 
 From the VT on, GP_IO (block 0, 1Eh) also answers at sparse I/O select 1Eh,

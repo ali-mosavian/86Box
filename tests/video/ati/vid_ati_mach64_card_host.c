@@ -220,12 +220,14 @@ svga_set_ramdac_type(UNUSED(svga_t *svga), UNUSED(int type))
 uint8_t
 svga_in(UNUSED(uint16_t addr), UNUSED(void *priv))
 {
-    return 0xff;
+    return card_host.svga_in;
 }
 
 void
-svga_out(UNUSED(uint16_t addr), UNUSED(uint8_t val), UNUSED(void *priv))
+svga_out(uint16_t addr, uint8_t val, UNUSED(void *priv))
 {
+    card_host.svga_out_addr = addr;
+    card_host.svga_out_val  = val;
 }
 
 uint8_t
