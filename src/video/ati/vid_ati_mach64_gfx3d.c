@@ -123,20 +123,18 @@ agp_map(mach64_gfx3d_t *g, uint32_t base, uint32_t addr, uint32_t size)
     return 1;
 }
 
-/* Copies size bytes at a bus address into the copies, for a texture; where they are, or 0xffffffff without memory. */
+/* Copies size bytes at a bus address into the copies, for a texture; where they are. */
 static uint32_t
 agp_copy(mach64_gfx3d_t *g, uint32_t addr, uint32_t size)
 {
     const uint32_t at = g->copy_used;
 
-    if ((size > 0x10000000) || (at > (0x10000000 - size)))
-        return 0xffffffff;
     if ((at + size) > g->copy_room) {
         const uint32_t room = (at + size) * 2;
         uint8_t       *base = (uint8_t *) realloc(g->copy.base, room);
 
         if (!base)
-            return 0xffffffff;
+            fatal("Mach64: out of memory for the 3D engine\n");
         g->copy.base = base;
         g->copy_room = room;
     }
@@ -154,12 +152,11 @@ mach64_gfx3d_begin(mach64_gfx3d_t *g)
     g->copy_used = 0;
 }
 
-int
+void
 mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_texture_t *t)
 {
     const uint32_t in_page = base & (AGP_PAGE - 1);
-    uint32_t       at[GFX3D_MAX_LEVELS];
-    int            plain = 1;
+    int            plain   = 1;
 
     for (unsigned int level = 0; level < t->levels; level++)
         if (!size[level] || !agp_map(g, base, t->level_offset[level] + in_page, size[level])) {
@@ -170,18 +167,12 @@ mach64_gfx3d_agp(mach64_gfx3d_t *g, uint32_t base, const uint32_t *size, gfx3d_t
         for (unsigned int level = 0; level < t->levels; level++)
             t->level_offset[level] += in_page;
         t->memory = &g->agp;
-        return 1;
+        return;
     }
     gfx3d_synchronize(g->renderer); /* the copies of drawn triangles may move */
-    for (unsigned int level = 0; level < t->levels; level++) {
-        at[level] = agp_copy(g, base + t->level_offset[level], size[level]);
-        if (at[level] == 0xffffffff)
-            return 0;
-    }
     for (unsigned int level = 0; level < t->levels; level++)
-        t->level_offset[level] = at[level];
+        t->level_offset[level] = agp_copy(g, base + t->level_offset[level], size[level]);
     t->memory = &g->copy;
-    return 1;
 }
 
 /* Marks the pages of a buffer's rows for the display. */
