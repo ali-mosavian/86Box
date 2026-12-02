@@ -9,7 +9,8 @@
  *          Triangle pipeline: what the host GPU backend asks of a
  *          graphics API. A device keeps images, and takes uploads,
  *          downloads, clears and draws in the order they come; the GPU
- *          runs them by the next finish, which a download waits for.
+ *          runs them by the next finish, which a download waits for, or
+ *          from a start, which does not wait.
  *
  * Authors: Ali Mosavian
  *
@@ -80,6 +81,9 @@ typedef struct gfx3d_device_t {
     /* A colour image's pixels in r into a destination image's, at the same place. */
     void (*copy)(void *dev, void *color, void *destination, const gfx3d_rect_t *r);
     void (*draw)(void *dev, const gfx3d_batch_t *batch);
+    /* Runs what the device was given without waiting for it, until the next start or finish; its downloads' pixels are
+       written then. 0 when it could not. NULL: no device runs without waiting. */
+    int (*start)(void *dev);
     void (*finish)(void *dev);
 } gfx3d_device_t;
 
