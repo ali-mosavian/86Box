@@ -424,6 +424,15 @@ pixel_address(int flat, const gfx3d_buffer_t *b, int x, int y, unsigned int byte
     return flat ? gfx3d_address_rows(b, x, y, bytes) : gfx3d_address(b, x, y, bytes);
 }
 
+/* A destination pixel as stored. */
+static inline uint32_t
+dest_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y)
+{
+    const unsigned int cbpp = gfx3d_bytes_per_pixel(st->color_format);
+
+    return read_pixel(flat, gfx3d_buffer_memory(mem, &st->color_buffer), pixel_address(flat, &st->color_buffer, x, y, cbpp), cbpp);
+}
+
 /* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
    fog, and planes the destination alpha of the depth word under alpha_in_depth. */
 __attribute__((always_inline)) static inline uint32_t
@@ -622,6 +631,8 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
             if (!s_pass || !z_pass)
                 continue;
         }
+        if ((st->dest_key.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&st->dest_key, dest_pixel(flat, mem, st, x, y)))
+            continue;
         if (st->alpha_in_depth) {
             const uint32_t alpha = write_color(flat, mem, st, x, y, color, prefog, cell & 0xff);
 

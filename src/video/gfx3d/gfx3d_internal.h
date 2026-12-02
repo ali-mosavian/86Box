@@ -318,6 +318,33 @@ gfx3d_memory_at(const gfx3d_memory_t *mem, uint32_t addr)
     return mem->pages[addr >> mem->page_shift] + (addr & ((1u << mem->page_shift) - 1));
 }
 
+/* Whether a key matches the value v as stored. */
+static inline int
+gfx3d_color_key_matches(const gfx3d_color_key_t *key, uint32_t v)
+{
+    uint32_t c;
+    uint32_t low;
+    uint32_t high;
+
+    switch (key->mode) {
+        case GFX3D_KEY_EQUAL:
+            return !((v ^ key->key) & key->mask);
+        case GFX3D_KEY_NOT_EQUAL:
+            return !!((v ^ key->key) & key->mask);
+        case GFX3D_KEY_RANGE:
+            /* unpacking keeps each channel's order, so these compare as the stored channels do */
+            c    = gfx3d_unpack_color(key->format, v, NULL);
+            low  = gfx3d_unpack_color(key->format, key->low, NULL);
+            high = gfx3d_unpack_color(key->format, key->high, NULL);
+            for (unsigned int shift = 0; shift < 32; shift += 8)
+                if ((((c >> shift) & 0xff) < ((low >> shift) & 0xff)) || (((c >> shift) & 0xff) > ((high >> shift) & 0xff)))
+                    return 0;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static inline uint8_t *
 gfx3d_memory_ptr(const gfx3d_memory_t *mem, uint32_t addr)
 {

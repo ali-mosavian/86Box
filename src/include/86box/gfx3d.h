@@ -603,6 +603,23 @@ typedef struct gfx3d_texture_t {
     const gfx3d_memory_t *level_memory[GFX3D_MAX_LEVELS];
 } gfx3d_texture_t;
 
+/* Compares a value as stored, a texel's or a destination pixel's, with a key. */
+typedef enum gfx3d_key_mode_t {
+    GFX3D_KEY_OFF,      /* never matches */
+    GFX3D_KEY_EQUAL,    /* (v & mask) == (key & mask) */
+    GFX3D_KEY_RANGE,    /* every channel of v within those of low and high, as format unpacks them */
+    GFX3D_KEY_NOT_EQUAL /* (v & mask) != (key & mask) */
+} gfx3d_key_mode_t;
+
+typedef struct gfx3d_color_key_t {
+    gfx3d_key_mode_t mode;
+    gfx3d_format_t   format; /* RANGE */
+    uint32_t         mask;   /* EQUAL */
+    uint32_t         key;
+    uint32_t         low; /* RANGE */
+    uint32_t         high;
+} gfx3d_color_key_t;
+
 typedef struct gfx3d_state_t {
     /* destination */
     gfx3d_buffer_t color_buffer;
@@ -676,6 +693,8 @@ typedef struct gfx3d_state_t {
     gfx3d_blend_t      blend_src;
     gfx3d_blend_t      blend_dst;
     gfx3d_blend_op_t   blend_op;
+    /* a pixel whose stored destination matches is dropped before its depth and colour are written (OFF: none) */
+    gfx3d_color_key_t  dest_key;
     gfx3d_product_t    blend_product; /* how a blend weighs the source and the destination by their factors */
     int                blend_wrap;    /* a blended channel wraps modulo 256 instead of clamping to 0-255 */
     gfx3d_dest_alpha_t dest_alpha;
@@ -852,21 +871,6 @@ typedef struct gfx3d_blit_source_t {
     int32_t slope_x[4];
     int32_t slope_y[4];
 } gfx3d_blit_source_t;
-
-typedef enum gfx3d_key_mode_t {
-    GFX3D_KEY_OFF,   /* never matches */
-    GFX3D_KEY_EQUAL, /* (v & mask) == (key & mask) */
-    GFX3D_KEY_RANGE  /* every channel of v within those of low and high, as format unpacks them */
-} gfx3d_key_mode_t;
-
-typedef struct gfx3d_color_key_t {
-    gfx3d_key_mode_t mode;
-    gfx3d_format_t   format; /* RANGE */
-    uint32_t         mask;   /* EQUAL */
-    uint32_t         key;
-    uint32_t         low; /* RANGE */
-    uint32_t         high;
-} gfx3d_color_key_t;
 
 typedef enum gfx3d_blit_action_t {
     GFX3D_BLIT_STORE_ROP, /* rop3(rop, P, S, D) */
