@@ -82,7 +82,8 @@ voodoo_create(void)
 
     voodoo->type             = VOODOO_3;
     voodoo->dual_tmus        = 1;
-    voodoo->bilinear_enabled = 1;
+    voodoo->bilinear_enabled  = 1;
+    voodoo->dithersub_enabled = 1;
     voodoo->render_threads   = 1;
     voodoo->v_disp           = HEIGHT;
     voodoo->y_origin_swap    = HEIGHT - 1;
@@ -426,6 +427,11 @@ main(int argc, char **argv)
         params.startB = 0xd3 << 12;
         params.dRdX = params.dGdY = params.dBdX = params.dBdY = 0;
         check_within(voodoo, g, two ? "dither 2x2" : "dither", &params, 0);
+
+        /* the destination kept by a blend, with the dither taken back from it by the same matrix, then dithered */
+        params.fbzMode |= FBZ_DITHER_SUB;
+        params.alphaMode = (1 << 4) | (AFUNC_AZERO << 8) | (AFUNC_AONE << 12);
+        check_within(voodoo, g, two ? "dither subtract 2x2" : "dither subtract", &params, 0);
     }
 
     params_triangle(&params);

@@ -33,6 +33,13 @@ established.
   the 4x4 Bayer matrix (0 to 15), or the 2x2 matrix {2, 10}, {14, 6}.
   These formulas were fitted against the renderer's dither tables, with
   no mismatches.
+- Dither subtraction (`FBZ_DITHER_SUB`, with the `dithersub` option on).
+  Before a blend, each destination colour channel of b bits that is not
+  0 is raised by `2^(8-b) * (8 - t) / 16` rounded down, plus one, and
+  held to 255. `t` is the threshold of the dither matrix `FBZ_DITHER_2x2`
+  selects, and this applies whether or not the draw itself dithers.
+  Fitted against the renderer's subtraction tables, with no mismatches
+  in the 1920 entries a 16-bit destination reaches.
 - Fog table. Its 64 entries and their deltas are indexed by the 16-bit
   float of W shifted right by 10. The fraction is bits 9-2, and the fog
   is `entry + (delta * fraction >> 10)`. Nothing fogs without `FOG_ENABLE`, not even
@@ -61,6 +68,9 @@ established.
   sum in the aux word.
 - The GPU leaves a depth test on zaColor with the depth write on to
   software. Fixed-function depth tests and writes the same value.
+- The GPU leaves a blend that reads the destination colour under dither
+  subtraction to software. Fixed-function blending reads the destination
+  as it is stored.
 - The GPU draws the alpha planes only when nothing reads the
   destination alpha and no depth test reads the aux words, writing the
   alpha as the depth. Other alpha-plane draws go to software.
