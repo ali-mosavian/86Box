@@ -31,6 +31,25 @@ mach64_vga_enabled(const mach64_t *mach64)
     return !(mach64->chip->config_ct && (mach64->config_cntl & (1u << 19)));
 }
 
+/* Whether the VGA decodes its ports and memory: enabled, and from the VT on
+   awake, GENENA bit 3 and GENVS bit 0 both set (VT/RAGE RRG 10-22, 10-24). */
+int
+mach64_vga_awake(const mach64_t *mach64)
+{
+    if (mach64->chip->genena && (!(mach64->genena & 0x08) || !(mach64->genvs & 0x01)))
+        return 0;
+    return mach64_vga_enabled(mach64);
+}
+
+/* CFG_VGA_DIS, GENENA or GENVS changed: the VGA's ports and window follow. */
+void
+mach64_vga_decode_changed(mach64_t *mach64)
+{
+    mach64_updatemapping(mach64);
+    if (!mach64->pci || (mach64->pci_regs[PCI_REG_COMMAND] & PCI_COMMAND_IO))
+        mach64_io_map(mach64);
+}
+
 // x86 I/O port output function
 /* In accelerator mode (CRTC_EXT_DISP_EN) the DAC answers at the VGA
    addresses 3C6-3C9 only while DAC_VGA_ADR_EN (DAC_CNTL bit 13) is set;
@@ -436,8 +455,10 @@ mach64_genvs_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
 
-    if (mach64->genena & 0x10)
+    if (mach64->genena & 0x10) {
         mach64->genvs = val & 0x01;
+        mach64_vga_decode_changed(mach64);
+    }
 }
 
 static uint8_t
@@ -453,8 +474,10 @@ mach64_genena_out(UNUSED(uint16_t port), uint8_t val, void *priv)
 {
     mach64_t *mach64 = (mach64_t *) priv;
 
-    if (!(mach64->pci_regs[MACH64_PCI_IOCONFIG] & 0x08))
+    if (!(mach64->pci_regs[MACH64_PCI_IOCONFIG] & 0x08)) {
         mach64->genena = val;
+        mach64_vga_decode_changed(mach64);
+    }
 }
 
 /* GENENA and GENVS at power-up, the VGA enabled, and their ports. */

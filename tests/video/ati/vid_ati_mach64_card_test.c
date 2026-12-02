@@ -99,6 +99,22 @@ board_tests(void)
     }
 }
 
+/* A byte from or to one of the ports card_host keeps, or -1 when the
+   board gave it no handler. */
+static int
+host_port(uint16_t port, int val)
+{
+    for (int i = 0; i < card_host.io_count; i++) {
+        if (card_host.io_ports[i] != port)
+            continue;
+        if (val < 0)
+            return card_host.io_in[i](port, card_host.io_priv[i]);
+        card_host.io_out[i](port, val, card_host.io_priv[i]);
+        return val;
+    }
+    return -1;
+}
+
 /* A PLL register write through CLOCK_CNTL (block 0, 24h): PLL_ADDR in
    15:10 with PLL_WR_EN (bit 9), then PLL_DATA in 23:16. */
 static void
@@ -574,6 +590,51 @@ vga_disable_tests(void)
     }
 }
 
+/* VGA sleep, from the VT on: the VGA answers only while GENENA (46E8h) bit
+   3 and GENVS (102h) bit 0 are set, and GENVS takes writes only while
+   GENENA bit 4 is set (VT RRG 10-22, 10-24). The two ports stay decoded,
+   to wake it. */
+static void
+vga_sleep_tests(void)
+{
+    static const struct {
+        const device_t *board;
+        const char     *name;
+    } cards[] = {
+        BOARD(mach64vt_device), BOARD(mach64ragepro_device)
+    };
+
+    for (size_t i = 0; i < (sizeof(cards) / sizeof(cards[0])); i++) {
+        mach64_t *mach64;
+        int       awake;
+        int       slept;
+        int       vs_off;
+        int       woke;
+
+        memset(&card_host, 0, sizeof(card_host));
+        card_host.board = cards[i].board;
+        mach64          = cards[i].board->init(cards[i].board);
+        mach64_pci_write(0, PCI_REG_COMMAND, 1, PCI_COMMAND_IO | PCI_COMMAND_MEM, mach64);
+        awake = card_host.vga_ports && mach64->svga.mapping.enable;
+        host_port(0x46e8, 0x00); /* GENENA: video off */
+        slept = !card_host.vga_ports && !mach64->svga.mapping.enable;
+        host_port(0x46e8, 0x10); /* setup: GENVS writable */
+        host_port(0x0102, 0x00);
+        host_port(0x46e8, 0x08);
+        vs_off = !card_host.vga_ports && !mach64->svga.mapping.enable;
+        host_port(0x46e8, 0x10);
+        host_port(0x0102, 0x01);
+        host_port(0x46e8, 0x08);
+        woke = card_host.vga_ports && mach64->svga.mapping.enable;
+        if (!awake || !slept || !vs_off || !woke) {
+            printf("FAIL %s: VGA awake %d, slept by GENENA %d, by GENVS %d, woke %d\n", cards[i].name, awake, slept,
+                   vs_off, woke);
+            failures++;
+        }
+        cards[i].board->close(mach64);
+    }
+}
+
 /* GP_IO through sparse I/O select 1Eh, 7AECh at the 2ECh base: the VT and
    the 3D Rage have it there (VT/RAGE RRG 4-4), as do the later chips. */
 static void
@@ -701,22 +762,6 @@ pci_40h_tests(void)
     }
 }
 
-/* A byte from or to one of the ports card_host keeps, or -1 when the
-   board gave it no handler. */
-static int
-host_port(uint16_t port, int val)
-{
-    for (int i = 0; i < card_host.io_count; i++) {
-        if (card_host.io_ports[i] != port)
-            continue;
-        if (val < 0)
-            return card_host.io_in[i](port, card_host.io_priv[i]);
-        card_host.io_out[i](port, val, card_host.io_priv[i]);
-        return val;
-    }
-    return -1;
-}
-
 /* GENENA (46E8h) and its lock, PCI 40h bit 3, which turns its decoding
    off: the VT and the 3D Rage have both (VT RRG 7-4, 10-24), as do the
    later chips. A read of GENENA has GENVS bit 0 in bit 3. */
@@ -774,6 +819,7 @@ main(int argc, char **argv)
     pci_command_tests();
     gp_io_sparse_tests();
     vga_disable_tests();
+    vga_sleep_tests();
     dac_cntl_ddc_tests();
     vga_width_tests();
     vline_tests();
