@@ -203,6 +203,9 @@ AGP 2x, and bit 3 picks PCI ID `0019h` and a power management capability
   locked, `3D0h` showed the signature after xf86-video-nv locked the chip
   on exit, the ELSA BIOS took its "unlocked" branch, CR3E stayed locked
   (reading 0), and Linux `vesa` started after `nv` spun in VBE `4F15h`.
+  The ELSA BIOS's VBE `4F00h` also reported 2048 kB then: its memory size
+  comes from `PFB_BOOT_0` read through RMA after the same unlock (`RAM_AMOUNT`
+  0, 1 and 2–3 give 1, 2 and 4 MB).
 - Pusher targets 0 and 1 (video memory) stop it with `DMA_PUSHER`; what
   the chip does with them is not known. A pusher that took only target 2
   stopped at once on the CT6730 with AGP on, and DxDiag's Direct3D test
