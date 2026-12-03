@@ -89,6 +89,24 @@ established.
   drawn, whatever the display height. Glide's probe draws before it sets
   a display mode.
 
+## Linear frame buffer writes
+
+With lfbMode's pixel pipeline bit set, a pixel written goes through the
+pixel pipeline as if the triangle iterators had made it (Glide 2
+reference, `grLfbLock`). The colour and alpha written are the colour
+path's other inputs, whatever is selected, and the iterated ones too. The
+depth is the one written, or zaColor's where the format carries none.
+This is the renderer's model, whose colour combine upstream verified on
+hardware.
+
+- No clip rectangle, alpha mask, alpha planes, depth bias or dither
+  subtraction applies. The depth is tested as it is and stored wherever
+  `FBZ_DEPTH_WMASK` lets it. The fog table is read at the depth, taken as
+  W's 16-bit float, and fog by W is none.
+- The stipple's pattern mode reads the register at the pixel's column, as
+  a triangle's pixel does. The renderer read it at the write's byte
+  offset in the row, twice the column.
+
 ## Model choices
 
 - The detail factor saturates at max. MAME keeps the shifted factor in
