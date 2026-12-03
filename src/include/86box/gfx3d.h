@@ -1043,6 +1043,17 @@ typedef enum gfx3d_alpha_mask_t {
     GFX3D_ALPHA_MASK_OPAQUE /* set: the blend's source alpha is FFh */
 } gfx3d_alpha_mask_t;
 
+/* A residual added to a surface's colour, as the ATI Rage XL's IDCT adds its decoded blocks to the scaled prediction:
+   at pixel i, j of a rectangle, the signed byte at texel (u, v) of surface, u at the x step from 0 at i and v at the y
+   step from 0 at j, added to each of S's colour channels (Y, U and V into 4:2:2) and held to 0 to 255, before the
+   blend. Only a surface that converts takes it. */
+typedef struct gfx3d_blit_residual_t {
+    int             enable;
+    gfx3d_surface_t surface; /* a byte a texel, its format unread */
+    gfx3d_step_t    x;       /* a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t    y;
+} gfx3d_blit_residual_t;
+
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
    K is the nearest texel at the steps as the source format stores it, or with key_converted its S, and its S that
    texel, filtered, as convert makes it. */
@@ -1077,8 +1088,9 @@ typedef struct gfx3d_blit_source_t {
     int          rows_first;  /* SURFACE, LINEAR: along y first, as that scaler does */
     gfx3d_step_t chroma_x;    /* YUV_FILTERED: the pairs U and V are read at */
     int          signed_chroma;
-    gfx3d_key_taps_t   key_taps;   /* SURFACE */
-    gfx3d_alpha_mask_t alpha_mask; /* SURFACE */
+    gfx3d_key_taps_t      key_taps;   /* SURFACE */
+    gfx3d_alpha_mask_t    alpha_mask; /* SURFACE */
+    gfx3d_blit_residual_t residual;   /* SURFACE that converts */
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {

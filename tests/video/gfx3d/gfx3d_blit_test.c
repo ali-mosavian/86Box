@@ -1336,6 +1336,27 @@ ref_tapped_key(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, in
     return ref_tap(op, u, v, m, view);
 }
 
+/* The residual's memory, and what it held before the rectangle under AS_COPIED, while ref_blit draws rectangles;
+   NULL while lines and triangles draw, which read no residual. */
+static const gfx3d_memory_t *ref_res_mem;
+static const gfx3d_memory_t *ref_res_view;
+
+/* A colour with the residual at pixel i, j added to its colour channels, each held to 0 to 255. */
+static uint32_t
+ref_residual(const gfx3d_blit_t *op, int64_t i, int64_t j, uint32_t c)
+{
+    const gfx3d_blit_residual_t *res = &op->source.residual;
+    const int                    u   = ref_texel(&res->x, 0, i);
+    const int                    v   = ref_texel(&res->y, 0, j);
+    const int64_t                d   = (int8_t) ref_load(1, ref_res_mem, ref_res_view, res->surface.wrap,
+                                                         ref_address(&res->surface.buffer, u, v, 1), 1);
+    uint32_t                     out = c & 0xff000000;
+
+    for (int sh = 0; sh < 24; sh += 8)
+        out |= (uint32_t) ref_clamp255((int64_t) ((c >> sh) & 0xff) + d) << sh;
+    return out;
+}
+
 /* A surface's sample at pixel i, j of rectangle r; 0 when it stores nothing. */
 static int
 ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_t j, const gfx3d_memory_t *m,
@@ -1368,8 +1389,12 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
         c = ref_filter(src, c, ref_value(op, u1, v, m, view), ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx,
                        ref_weight(&src->y, j));
     }
+    if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES) && !ref_passes(op)) /* Y, U and V */
+        c = ref_rgb_yuv(&op->to_yuv, c);
+    if (src->residual.enable && (src->convert != GFX3D_CONVERT_BYTES) && ref_res_mem)
+        c = ref_residual(op, i, j, c);
     if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES)) { /* Y, U and V, which the pixel's place packs */
-        out->s      = ref_passes(op) ? c : ref_rgb_yuv(&op->to_yuv, c);
+        out->s      = c;
         out->yuv    = 1;
         out->k_is_s = src->key_converted;
         out->argb   = ref_source_color(op, out->s, i, j);
@@ -1631,6 +1656,9 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
     const gfx3d_memory_t *src      = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
     const gfx3d_memory_t *sel      = op->select.surface.buffer.memory ? op->select.surface.buffer.memory : mem;
     const gfx3d_memory_t *bnd      = op->boundary.surface.buffer.memory ? op->boundary.surface.buffer.memory : mem;
+    const gfx3d_memory_t *res      = op->source.residual.surface.buffer.memory ? op->source.residual.surface.buffer.memory : mem;
+    uint8_t              *res_copy = (uint8_t *) malloc(res->size);
+    const gfx3d_memory_t  res_held = { res_copy, res->size };
     uint8_t              *copy     = (uint8_t *) malloc(src->size);
     uint8_t              *sel_copy = (uint8_t *) malloc(sel->size);
     uint8_t              *bnd_copy = (uint8_t *) malloc(bnd->size);
@@ -1644,8 +1672,13 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
         const gfx3d_memory_t    *sel_view = sel;
         const gfx3d_memory_t    *bnd_view = bnd;
 
-        /* as copied: the source, the selector and the boundary as memory held them before the rectangle */
+        ref_res_mem  = res;
+        ref_res_view = res;
+        /* as copied: the source, the selector, the boundary and the residual as memory held them before the
+           rectangle */
         if (op->order == GFX3D_BLIT_AS_COPIED) {
+            memcpy(res_copy, res->base, res->size);
+            ref_res_view = &res_held;
             memcpy(copy, src->base, src->size);
             memcpy(sel_copy, sel->base, sel->size);
             memcpy(bnd_copy, bnd->base, bnd->size);
@@ -1669,6 +1702,8 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
             }
         }
     }
+    ref_res_mem = ref_res_view = NULL;
+    free(res_copy);
     free(copy);
     free(sel_copy);
     free(bnd_copy);
@@ -4032,6 +4067,108 @@ test_yuv_destination(void)
     }
 }
 
+/* A residual of signed bytes on a surface that converts, at copy steps or any, in the memory drawn to or in its own:
+   random blits of RGB and 4:2:2 sources into RGB and 4:2:2, blended and keyed at times, against the reference; and the
+   ATI Rage XL's IDCT, transcribed: a residual added to each component of the scaled pixel and held, RGB or Y, U and V
+   after the scaler's RGB to YUV. */
+static void
+test_residual(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 1200; i++) {
+        random_blit(&op, (i % 3) ? rgb_formats[i % RGB_FORMATS] : ((i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY));
+        if (i % 4)
+            random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        else
+            random_yuv_filtered(&op);
+        /* a source of bytes, which takes no residual, at times */
+        op.source.convert         = (i % 7) ? ((op.source.convert == GFX3D_CONVERT_BYTES) ? GFX3D_CONVERT_CHANNELS : op.source.convert)
+                                            : GFX3D_CONVERT_BYTES;
+        op.source.residual.enable = 1;
+        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (next() % 4) ? 0 : (int) (1 + next() % 2)); /* a byte a texel */
+        if ((i % 5) == 0) { /* the source in memory of its own, the residual in the memory drawn to */
+            op.source.surface.buffer.offset %= OTHER / 2;
+            op.source.surface.buffer.memory = &other_mem;
+        } else if (next() % 3)
+            op.source.residual.surface.buffer.memory = &other_mem;
+        if (next() % 2) {
+            random_step(&op.source.residual.x);
+            random_step(&op.source.residual.y);
+        }
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        if (!(i % 4)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        random_rgb_yuv(&op.to_yuv);
+        compare("residual", &op);
+    }
+    summary("residual");
+
+    for (int n = 0; n < 1000; n++) {
+        const int      yuv = n % 2;
+        uint32_t       t[8];
+        int8_t         resid[8];
+        gfx3d_blit_rect_t row = { 0, 0, 8, 1, 0, 0, 0, 0 };
+
+        for (int k = 0; k < 8; k++) {
+            t[k]     = next();
+            resid[k] = (int8_t) next();
+        }
+        memcpy(vram, t, sizeof(t));
+        memcpy(vram + 128, resid, sizeof(resid));
+        memset(vram + 256, 0, 32);
+        gfx3d_blit_reset(&op);
+        op.dst.format                          = yuv ? GFX3D_FMT_YUYV : GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset                   = 256;
+        op.dst.buffer.pitch                    = 64;
+        op.source.kind                         = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format               = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch         = 64;
+        op.source.convert                      = GFX3D_CONVERT_CHANNELS;
+        op.source.residual.enable              = 1;
+        op.source.residual.surface.buffer.offset = 128;
+        op.source.residual.surface.buffer.pitch  = 64;
+        op.to_yuv                              = mach64_r2y;
+        op.rects                               = &row;
+        op.rect_count                          = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int k = 0; k < 8; k++) {
+            /* mach64_scaler_add_residual on the pixel, RGB, or Y, U and V after mach64_scaler_rgb_to_yuv */
+            int      c[3] = { (int) ((t[k] >> 16) & 0xff), (int) ((t[k] >> 8) & 0xff), (int) (t[k] & 0xff) };
+            uint32_t want;
+            uint32_t got;
+
+            if (yuv) {
+                const int y = (77 * c[0] + 150 * c[1] + 29 * c[2] + 128) >> 8;
+
+                c[1] = (int) ref_clamp255(floor_div((c[2] - y) * 144, 256) + 128); /* U */
+                c[2] = (int) ref_clamp255(floor_div(((int) ((t[k] >> 16) & 0xff) - y) * 183, 256) + 128); /* V */
+                c[0] = y;
+            }
+            for (int ch = 0; ch < 3; ch++)
+                c[ch] = (int) ref_clamp255(c[ch] + resid[k]);
+            if (yuv) {
+                want = (uint32_t) c[0] | ((uint32_t) ((k & 1) ? c[2] : c[1]) << 8);
+                got  = vram[256 + 2 * k] | ((uint32_t) vram[257 + 2 * k] << 8);
+            } else {
+                want = (t[k] & 0xff000000) | ((uint32_t) c[0] << 16) | ((uint32_t) c[1] << 8) | (uint32_t) c[2];
+                memcpy(&got, vram + 256 + 4 * k, 4);
+            }
+            if (got != want) {
+                fprintf(stderr, "IDCT residual into %s, pixel %d: %08x, not %08x\n", yuv ? "YUYV" : "ARGB8888", k, got, want);
+                failures++;
+                n = 1000;
+                break;
+            }
+        }
+    }
+}
+
 /* Channels between every pair of RGB formats gfx3d packs, nearest and linear; CI8 through a palette or as grey;
    YUYV, UYVY and AYUV8888 through the chips' matrices, BT.601 and any other. */
 static void
@@ -4377,6 +4514,19 @@ test_footprint(void)
         random_blit(&op, formats[i % FORMATS]);
         random_boundary(&op);
         op.boundary.surface.buffer.memory = NULL;
+        footprint_case(&op);
+    }
+    /* and of a residual in the memory drawn to, at steps of its own */
+    for (int i = 0; i < 300; i++) {
+        random_blit(&op, rgb_formats[i % RGB_FORMATS]);
+        random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        op.source.convert         = GFX3D_CONVERT_CHANNELS;
+        op.source.residual.enable = 1;
+        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (int) (next() % 3));
+        if (next() % 2) {
+            random_step(&op.source.residual.x);
+            random_step(&op.source.residual.y);
+        }
         footprint_case(&op);
     }
     /* and of 4:2:2 sources filtered before conversion, whose chroma reads pairs at steps of its own, into 4:2:2 from
@@ -5787,6 +5937,9 @@ test_reset(void)
             CHECK(got == (kept ? 0xa5a5u : 0));
         }
     }
+    /* no residual, its steps copies */
+    CHECK(!op.source.residual.enable && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
+          && (op.source.residual.x.limit == INT32_MAX));
     /* nothing reduced, no carry */
     CHECK(!op.reduce.dither && !op.reduce.diffuse && !op.reduce.round && !op.reduce.red_max && !op.carry);
     /* BT.601 into 4:2:2 */
@@ -8349,6 +8502,7 @@ main(void)
         test_yuv_destination();
         test_key_taps();
         test_reduce();
+        test_residual();
         test_conversions();
         test_converted_keys();
         test_rgb10();
