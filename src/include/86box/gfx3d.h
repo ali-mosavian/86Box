@@ -1113,9 +1113,10 @@ typedef struct gfx3d_blit_outcome_t {
 
 /* A surface source's S blended with D under a GFX3D_BLIT_STORE_ROP outcome, before the raster operation, as the 3D
    blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
-   format under BYTES) through the rgb and alpha combines, and D unpacked, the result packed to the destination
-   format (0 for one gfx3d_pack_color does not pack), or at RGB10 its channels widened with zero low bits. Other
-   sources blend only at factor_bits.
+   format under BYTES) through the rgb and alpha combines, and D unpacked, each weighed by its factor of 255 and
+   rounded (GFX3D_PRODUCT_ROUND), or with arithmetic GFX3D_BLEND_SUM_ONCE and GFX3D_BLEND_OP_ADD the two products'
+   sum rounded once, as a span state's; the result packed to the destination format (0 for one gfx3d_pack_color does
+   not pack), or at RGB10 its channels widened with zero low bits. Other sources blend only at factor_bits.
 
    At GFX3D_BLIT_RGB10 with factor_bits n, any source blends, each factor weighing by its top n bits f, of 2^n for
    f = 2^n - 1 and 2^n - f inverse: S and D by their channels' top 8 bits, the source alpha the alpha combine's
@@ -1133,6 +1134,7 @@ typedef struct gfx3d_blit_blend_t {
     gfx3d_blend_t    dst;
     gfx3d_blend_op_t op;
     int              wrap; /* a channel wraps modulo 256 instead of clamping to 0-255 */
+    gfx3d_blend_arithmetic_t arithmetic; /* but at factor_bits */
     /* the source colour on each channel and its alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the
        sample, its alpha FFh without texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i +
        alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line) on every channel,

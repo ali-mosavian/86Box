@@ -999,6 +999,11 @@ ref_blend(const gfx3d_blit_blend_t *bl, uint32_t src, uint32_t dst)
         const int64_t df = ref_scale(d, ref_factor(bl->dst, src, dst, c));
         int64_t       v;
 
+        if ((bl->arithmetic == GFX3D_BLEND_SUM_ONCE) && (bl->op == GFX3D_BLEND_OP_ADD)) { /* the sum rounded once */
+            v = (s * ref_factor(bl->src, src, dst, c) + d * ref_factor(bl->dst, src, dst, c) + 127) / 255;
+            out |= (uint32_t) (bl->wrap ? (v & 0xff) : ref_clamp255(v)) << c;
+            continue;
+        }
         switch (bl->op) {
             case GFX3D_BLEND_OP_SUBTRACT:
                 v = sf - df;
@@ -2267,6 +2272,7 @@ random_blend(gfx3d_blit_blend_t *bl)
     bl->dst              = (gfx3d_blend_t) (next() % (GFX3D_BLEND_SRC_ALPHA_SATURATE + 1));
     bl->op               = (gfx3d_blend_op_t) (next() % (GFX3D_BLEND_OP_MAX + 1));
     bl->wrap             = next() % 2;
+    bl->arithmetic       = (next() % 3) ? GFX3D_BLEND_TERMS : GFX3D_BLEND_SUM_ONCE;
     bl->alpha.a          = random_operand();
     bl->alpha.b          = random_operand();
     bl->alpha.c          = random_operand();
@@ -4482,6 +4488,35 @@ test_blend(void)
         op.blend.alpha.c.complement = 0;
         compare("blend", &op);
     }
+    for (int once = 0; once < 2; once++) {
+        /* S 66010101h by its alpha onto D 01010101h by the same: each product rounded, or their sum once */
+        static const gfx3d_blit_rect_t px = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        const uint32_t                 s  = 0x66010101;
+        const uint32_t                 d  = 0x01010101;
+        uint32_t                       got;
+
+        memcpy(vram, &s, 4);
+        memcpy(vram + 64, &d, 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 64;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.blend.enable                = 1;
+        op.blend.src                   = GFX3D_BLEND_SRC_ALPHA;
+        op.blend.dst                   = GFX3D_BLEND_SRC_ALPHA;
+        op.blend.alpha                 = op.blend.rgb;
+        op.blend.texel_alpha           = 1;
+        op.blend.arithmetic            = once ? GFX3D_BLEND_SUM_ONCE : GFX3D_BLEND_TERMS;
+        op.rects                       = &px;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 64, 4);
+        CHECK(got == (once ? 0x29010101u : 0x29000000u));
+    }
     for (int i = 0; i < 300; i++) {
         /* Y8 aside, whose packing gfx3d.h leaves unsaid */
         random_blit(&op, (formats[i % FORMATS] == GFX3D_FMT_Y8) ? GFX3D_FMT_CI8 : formats[i % FORMATS]);
@@ -6092,8 +6127,8 @@ test_reset(void)
             CHECK(got == (kept ? 0xa5a5u : 0));
         }
     }
-    /* K before the blend */
-    CHECK(!op.source.key_after_blend);
+    /* K before the blend, and each of the blend's products rounded */
+    CHECK(!op.source.key_after_blend && (op.blend.arithmetic == GFX3D_BLEND_TERMS));
     /* no residual, its steps copies */
     CHECK(!op.source.residual.enable && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
           && (op.source.residual.x.limit == INT32_MAX));
