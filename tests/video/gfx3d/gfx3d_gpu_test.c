@@ -2012,45 +2012,57 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* A copy the device takes, but selected, which no device draws: it lands in memory after the drawing in its source,
-   as software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected or averaged, which no device draws: each lands in memory after the
+   drawing in its source, as software draws it, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    const gfx3d_blit_rect_t r = { 10, 8, 50, 40, 4, 6, 0, 0 };
-    gfx3d_state_t           first;
-    gfx3d_state_t           second;
-    gfx3d_blit_t            op;
-    int                     taken;
+    static const char *const names[2] = { "selected copy", "averaged copy" };
+    const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    reset_memory();
-    target(&first, GFX3D_FMT_RGB565);
-    target(&second, GFX3D_FMT_RGB565);
-    second.color_buffer.offset = TEXELS;
-    draw_both(gpu, &first);
-    gfx3d_blit_reset(&op);
-    op.dst.buffer                   = second.color_buffer;
-    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
-    op.source.surface.buffer        = first.color_buffer;
-    op.pattern.kind                 = GFX3D_PATTERN_MONO;
-    op.select.kind                  = GFX3D_SELECT_PATTERN;
-    op.select.branch[0].source      = GFX3D_BRANCH_SOURCE;
-    op.select.branch[0].outcome.rop = 0xcc;
-    op.select.branch[1].value       = 0xf81f;
-    op.select.branch[1].outcome.rop = 0xcc;
-    for (int i = 0; i < 32; i++)
-        op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
-    op.rects      = &r;
-    op.rect_count = 1;
-    gfx3d_blit_memory(&cpu_mem, &op);
-    taken = gfx3d_blit(gpu, &op);
-    gfx3d_synchronize(gpu);
-    if ((taken != GFX3D_BLIT_LANDED) || (gfx3d_renderer_backend(gpu) != backend)) {
-        fprintf(stderr, "selected copy: taken as %d, drawing with %s\n", taken, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
-        failures++;
+    for (int variant = 0; variant < 2; variant++) {
+        gfx3d_state_t first;
+        gfx3d_state_t second;
+        gfx3d_blit_t  op;
+        char          what[64];
+        int           taken;
+
+        reset_memory();
+        target(&first, GFX3D_FMT_RGB565);
+        target(&second, GFX3D_FMT_RGB565);
+        second.color_buffer.offset = TEXELS;
+        draw_both(gpu, &first);
+        gfx3d_blit_reset(&op);
+        op.dst.buffer            = second.color_buffer;
+        op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer = first.color_buffer;
+        if (variant == 0) {
+            op.pattern.kind                 = GFX3D_PATTERN_MONO;
+            op.select.kind                  = GFX3D_SELECT_PATTERN;
+            op.select.branch[0].source      = GFX3D_BRANCH_SOURCE;
+            op.select.branch[0].outcome.rop = 0xcc;
+            op.select.branch[1].value       = 0xf81f;
+            op.select.branch[1].outcome.rop = 0xcc;
+            for (int i = 0; i < 32; i++)
+                op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
+        } else {
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+            op.average_breaks    = 0x0821; /* 565's channels */
+        }
+        op.rects      = &r;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&cpu_mem, &op);
+        taken = gfx3d_blit(gpu, &op);
+        gfx3d_synchronize(gpu);
+        if ((taken != GFX3D_BLIT_LANDED) || (gfx3d_renderer_backend(gpu) != backend)) {
+            fprintf(stderr, "%s: taken as %d, drawing with %s\n", names[variant], taken, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+            failures++;
+        }
+        snprintf(what, sizeof(what), "%s, its source", names[variant]);
+        drawn_as_software(what, &first);
+        snprintf(what, sizeof(what), "%s, its destination", names[variant]);
+        drawn_as_software(what, &second);
     }
-    drawn_as_software("selected copy, its source", &first);
-    drawn_as_software("selected copy, its destination", &second);
 }
 
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read

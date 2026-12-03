@@ -1021,7 +1021,11 @@ typedef struct gfx3d_blit_source_t {
 typedef enum gfx3d_blit_action_t {
     GFX3D_BLIT_STORE_ROP, /* rop3(rop, P, S, D) */
     GFX3D_BLIT_STORE_NOTHING,
-    GFX3D_BLIT_STORE_KEY_XOR /* K ^ xor_value, in place of the raster operation */
+    GFX3D_BLIT_STORE_KEY_XOR, /* K ^ xor_value, in place of the raster operation */
+    /* (S + D) / 2 in pieces: each run of bits up to a set bit of average_breaks, or to the pixel's top bit, sums S's and
+       D's alone and keeps the sum's top bits, its carry not reaching the next, as the ATI Mach64's mix 17h does with
+       DP_CHAIN_MASK */
+    GFX3D_BLIT_STORE_AVERAGE
 } gfx3d_blit_action_t;
 
 typedef struct gfx3d_blit_outcome_t {
@@ -1164,6 +1168,7 @@ typedef struct gfx3d_blit_t {
     const gfx3d_blit_rect_t *rects;
     unsigned int             rect_count;
     gfx3d_blit_select_t      select;
+    uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the

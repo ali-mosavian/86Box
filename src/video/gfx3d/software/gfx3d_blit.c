@@ -1113,6 +1113,25 @@ blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x,
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
+/* (s + d) / 2 of a pixel of bits bits in the pieces breaks ends, as GFX3D_BLIT_STORE_AVERAGE says. */
+static uint32_t
+average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
+{
+    const uint32_t ends = breaks | (1u << (bits - 1));
+    uint32_t       r    = 0;
+    unsigned int   lo   = 0;
+
+    for (unsigned int i = 0; i < bits; i++) {
+        if ((ends >> i) & 1) {
+            const uint64_t m = (UINT64_C(1) << (i + 1 - lo)) - 1;
+
+            r |= (uint32_t) (((((uint64_t) s >> lo) & m) + (((uint64_t) d >> lo) & m)) >> 1) << lo;
+            lo = i + 1;
+        }
+    }
+    return r;
+}
+
 /* Draws pixel (x, y) with its P, S and K, and chosen, when not NULL, in place of a GFX3D_BLIT_STORE_ROP outcome. */
 static void
 blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
@@ -1150,6 +1169,9 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
             return;
         case GFX3D_BLIT_STORE_KEY_XOR:
             r = sample->k ^ op->xor_value;
+            break;
+        case GFX3D_BLIT_STORE_AVERAGE:
+            r = average(b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw, op->average_breaks, 8 * b->bytes);
             break;
         default:
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw);
@@ -1507,6 +1529,9 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
         case GFX3D_BLIT_STORE_KEY_XOR:
             r = k ^ b->op->xor_value;
             break;
+        case GFX3D_BLIT_STORE_AVERAGE:
+            r = average(s, d, b->op->average_breaks, 8 * b->bytes);
+            break;
         default:
             r = gfx3d_rop3(outcome->rop, p, s, d);
             break;
@@ -1518,9 +1543,10 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
 }
 
 /* What a pixel of P, S and K leaves whatever D holds: 1 when it stores *v, 0 when it keeps D, -1 when that depends
-   on D. The outcomes and the mask work bit by bit, so D all clear and all set tell every bit's case; a destination
-   key may pick either of two outcomes, which must then agree, and the result key sees a result only as a whole, so
-   it may not read D. */
+   on D. A raster operation, a key's xor and the mask work bit by bit, so D all clear and all set tell every bit's
+   case. An average does not, its carries crossing bits, but each of its pieces grows with D's, so that it stores
+   alike over those two only when it stores alike over every D. A destination key may pick either of two outcomes,
+   which must then agree, and the result key sees a result only as a whole, so it may not read D. */
 static int
 fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
 {
@@ -1533,11 +1559,13 @@ fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
     if (b->blends)
         return -1;
     for (int i = first; i <= last; i++) {
-        const uint32_t lo    = outcome_store(b, &op->outcome[i], p, s, k, 0) & ones;
-        const uint32_t hi    = outcome_store(b, &op->outcome[i], p, s, k, ones) & ones;
-        const int      whole = (op->result_key.mode == GFX3D_KEY_OFF) || (op->outcome[i].action != GFX3D_BLIT_STORE_ROP)
-            || !(gfx3d_rop_operands(op->outcome[i].rop) & GFX3D_ROP_D);
-        const int      is    = !whole ? -1 : ((lo == hi) ? 1 : ((!lo && (hi == ones)) ? 0 : -1));
+        const gfx3d_blit_outcome_t *outcome = &op->outcome[i];
+        const int                   average = outcome->action == GFX3D_BLIT_STORE_AVERAGE;
+        const uint32_t              lo      = outcome_store(b, outcome, p, s, k, 0) & ones;
+        const uint32_t              hi      = outcome_store(b, outcome, p, s, k, ones) & ones;
+        const int                   whole   = (op->result_key.mode == GFX3D_KEY_OFF)
+            || (!average && ((outcome->action != GFX3D_BLIT_STORE_ROP) || !(gfx3d_rop_operands(outcome->rop) & GFX3D_ROP_D)));
+        const int is = !whole ? -1 : ((lo == hi) ? 1 : ((!average && !lo && (hi == ones)) ? 0 : -1));
 
         if ((is < 0) || ((i > first) && ((is != kind) || (is && (lo != *v)))))
             return -1;

@@ -1092,6 +1092,23 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
     return 1;
 }
 
+/* (s + d) / 2 of a pixel of bits bits, each piece up to a set bit of breaks or the top bit summed alone. */
+static uint32_t
+ref_average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
+{
+    uint32_t     r  = 0;
+    unsigned int lo = 0;
+
+    for (unsigned int hi = 0; hi < bits; hi++)
+        if (((breaks >> hi) & 1) || (hi == (bits - 1))) {
+            const uint64_t piece = (UINT64_C(2) << (hi - lo)) - 1;
+
+            r |= (uint32_t) (((((uint64_t) s >> lo) & piece) + (((uint64_t) d >> lo) & piece)) / 2) << lo;
+            lo = hi + 1;
+        }
+    return r;
+}
+
 /* Pixel (x, y) of the destination in dst, with its P and sample, from the keys on; chosen, when not NULL, the
    outcome of its selected branch, in place of a ROP's. A selected blit does not blend. */
 static void
@@ -1139,7 +1156,12 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
-    result = (outcome.action == GFX3D_BLIT_STORE_KEY_XOR) ? (sample->k ^ op->xor_value) : ref_rop(outcome.rop, p, s, dw);
+    if (outcome.action == GFX3D_BLIT_STORE_KEY_XOR)
+        result = sample->k ^ op->xor_value;
+    else if (outcome.action == GFX3D_BLIT_STORE_AVERAGE)
+        result = ref_average(s, dw, op->average_breaks, 8 * bytes);
+    else
+        result = ref_rop(outcome.rop, p, s, dw);
     if (ref_key(&op->result_key, result))
         return;
     if (wide)
@@ -1869,7 +1891,7 @@ random_select(gfx3d_blit_t *op)
 
         br->source         = (gfx3d_branch_source_t) (next() % 3);
         br->value          = random_pixel(bytes);
-        br->outcome.action = (next() % 4) ? GFX3D_BLIT_STORE_ROP : (gfx3d_blit_action_t) (next() % 3);
+        br->outcome.action = (next() % 4) ? GFX3D_BLIT_STORE_ROP : (gfx3d_blit_action_t) (next() % 4);
         br->outcome.rop    = (uint8_t) next();
     }
 }
@@ -1939,6 +1961,131 @@ test_select(void)
             compare_draw((order == GFX3D_BLIT_AS_COPIED) ? "selected over itself, as copied" : "selected over itself, walked", &op,
                          NULL, NULL);
         }
+    }
+}
+
+/* The ATI Mach64's mix 17h, (DST + SRC) / 2, transcribed: an add whose carry DP_CHAIN_MASK breaks at every set bit,
+   and at the top of each 16 bits, shifted within each piece. */
+static uint32_t
+mach64_mix_avg(uint32_t chain_mask, unsigned int bits, uint32_t s, uint32_t d)
+{
+    uint32_t chain = (chain_mask & 0x7fff) | 0x8000;
+    uint32_t ret   = 0;
+    int      start = 0;
+
+    if (bits < 16)
+        chain |= 1u << (bits - 1);
+    for (int i = 0; i < ((bits < 16) ? (int) bits : 32); i++) {
+        if (((chain >> (i & 15)) & 1) || (i == ((bits < 16) ? (int) bits : 32) - 1)) {
+            const int      w   = i - start + 1;
+            const uint32_t m   = (w >= 32) ? 0xffffffff : ((1u << w) - 1);
+            const uint32_t sum = ((s >> start) & m) + ((d >> start) & m);
+
+            ret |= ((sum >> 1) & m) << start;
+            start = i + 1;
+        }
+    }
+    return ret;
+}
+
+/* GFX3D_BLIT_STORE_AVERAGE: random blits of every format with averages among their outcomes and a selector's, against
+   the reference; and a pixel of 8, 16 and 32 bits averaged as the ATI Mach64's mix 17h averages it, its DP_CHAIN_MASK
+   as breaks of 16 bits, twice for 32. */
+static void
+test_average(void)
+{
+    static const gfx3d_format_t widths[3] = { GFX3D_FMT_RGB332, GFX3D_FMT_RGB565, GFX3D_FMT_ARGB8888 };
+    static const unsigned int   bits[3]   = { 8, 16, 32 };
+
+    for (int n = 0; n < 2000; n++) {
+        gfx3d_blit_t op;
+
+        random_blit(&op, formats[next() % FORMATS]);
+        for (int k = 0; k < 4; k++)
+            if (next() % 2)
+                op.outcome[k].action = GFX3D_BLIT_STORE_AVERAGE;
+        op.average_breaks = (next() % 3) ? (uint32_t) next() : 0;
+        if (!(next() % 3)) {
+            op.dest_key.mode = GFX3D_KEY_EQUAL;
+            op.dest_key.mask = (1u << (next() % 16)) | (1u << (next() % 16));
+            op.dest_key.key  = (uint32_t) next();
+        }
+        if (!(next() % 4))
+            random_select(&op);
+        compare("averaged", &op);
+    }
+    summary("averaged");
+
+    for (int n = 0; n < 3000; n++) {
+        static const gfx3d_blit_rect_t r     = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        const int                      w     = n % 3;
+        const unsigned int             bytes = bits[w] / 8;
+        const uint32_t                 chain = (uint32_t) next() & 0xffff;
+        const uint32_t                 s     = (uint32_t) next() & (uint32_t) (((uint64_t) 1 << bits[w]) - 1);
+        const uint32_t                 d     = (uint32_t) next() & (uint32_t) (((uint64_t) 1 << bits[w]) - 1);
+        const uint32_t                 piece = (chain & 0x7fff) | 0x8000;
+        gfx3d_blit_t                   op;
+        uint32_t                       got = 0;
+
+        gfx3d_blit_reset(&op);
+        op.dst.format        = widths[w];
+        op.dst.buffer.pitch  = 64;
+        op.source.kind       = GFX3D_BLIT_SRC_SOLID;
+        op.source.value      = s;
+        op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        op.average_breaks    = (bits[w] >= 32) ? (piece | (piece << 16)) : piece;
+        op.rects             = &r;
+        op.rect_count        = 1;
+        memcpy(vram, &d, bytes);
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram, bytes);
+        if (got != mach64_mix_avg(chain, bits[w], s, d)) {
+            fprintf(stderr, "average of %08x and %08x, %u bits, chain %04x: %08x, not %08x\n", s, d, bits[w], chain, got,
+                    mach64_mix_avg(chain, bits[w], s, d));
+            failures++;
+            break;
+        }
+    }
+
+    /* no bit by bit outcome, through a mono expansion and a line: bit 7 of 1's average over D clear and D set keeps D's,
+       but (1 + 80h) / 2 clears it, stored through a write mask of that bit; and 0's average over D clear and D set
+       stores 0 with every bit of the result cleared, but (0 + 1) / 2 is 0, which a result key of 0 keeps D from */
+    for (int c = 0; c < 4; c++) {
+        static const gfx3d_blit_rect_t r    = { 0, 0, 8, 1, 0, 0, 0, 0 };
+        static const gfx3d_line_walk_t walk = { 0, 0, 8, 0, 1, 1, 0, 0, 0, 0 };
+        const int                      line = c & 1;
+        const int                      key  = c >> 1;
+        gfx3d_blit_t                   op;
+
+        gfx3d_blit_reset(&op);
+        op.dst.format                   = GFX3D_FMT_RGB332;
+        op.dst.buffer.pitch             = 16;
+        op.write_mask                   = key ? 0xff : 0x80;
+        op.result_clear                 = key ? 0xff : 0;
+        op.result_key.mode              = key ? GFX3D_KEY_EQUAL : GFX3D_KEY_OFF;
+        op.result_key.key               = 0;
+        op.outcome[0].action            = GFX3D_BLIT_STORE_AVERAGE;
+        op.source.kind                  = line ? GFX3D_BLIT_SRC_SOLID : GFX3D_BLIT_SRC_MONO;
+        op.source.value                 = key ? 0 : 1;
+        op.source.surface.buffer.offset = 256;
+        op.source.surface.buffer.pitch  = 1;
+        op.source.foreground            = op.source.value;
+        op.source.background            = op.source.value;
+        op.rects                        = &r;
+        op.rect_count                   = 1;
+        memset(vram, key ? 0x01 : 0x80, 8);
+        vram[256] = 0xff;
+        if (line)
+            gfx3d_blit_line_memory(&vram_mem, &op, &walk, NULL);
+        else
+            gfx3d_blit_memory(&vram_mem, &op);
+        for (int i = 0; i < 8; i++)
+            if (vram[i] != (key ? 0x01 : 0x00)) {
+                fprintf(stderr, "average of %d over %02x, %s: pixel %d is %02x\n", key ? 0 : 1, key ? 0x01 : 0x80,
+                        line ? "line" : "mono", i, vram[i]);
+                failures++;
+                break;
+            }
     }
 }
 
@@ -3746,9 +3893,9 @@ test_reset(void)
     for (int k = 0; k < 4; k++)
         CHECK((op.outcome[k].action == GFX3D_BLIT_STORE_ROP) && (op.outcome[k].rop == 0xcc));
     CHECK((op.source_key.mode == GFX3D_KEY_OFF) && (op.dest_key.mode == GFX3D_KEY_OFF));
-    /* no selector; its steps copies, as the source's */
+    /* no selector, its steps copies as the source's; no average's breaks */
     CHECK((op.select.kind == GFX3D_SELECT_NONE) && (op.select.x.step == 1) && (op.select.y.denominator == 1)
-          && (op.select.x.limit == INT32_MAX));
+          && (op.select.x.limit == INT32_MAX) && !op.average_breaks);
 
     randomize(vram, VRAM);
     memcpy(before_vram, vram, VRAM);
@@ -6283,6 +6430,7 @@ main(void)
         test_rops();
         test_outcomes();
         test_select();
+        test_average();
         test_formats_and_masks();
         test_clip();
         test_mono_sources();
