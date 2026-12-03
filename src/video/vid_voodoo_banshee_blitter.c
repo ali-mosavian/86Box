@@ -1888,6 +1888,13 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
                     banshee_do_screen_to_screen_blt(voodoo);
                     break;
 
+                case COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT:
+                    voodoo->banshee_blt.srcXY = val;
+                    voodoo->banshee_blt.srcX  = ((int32_t) (val << 19)) >> 19;
+                    voodoo->banshee_blt.srcY  = ((int32_t) (val << 3)) >> 19;
+                    banshee_do_screen_to_screen_stretch_blt(voodoo);
+                    break;
+
                 case COMMAND_CMD_HOST_TO_SCREEN_BLT:
                     banshee_do_2d_blit(voodoo, 32, val);
                     break;
