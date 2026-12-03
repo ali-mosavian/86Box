@@ -693,6 +693,35 @@ check_lfb_constant_fog(voodoo_t *voodoo)
     }
 }
 
+/* Leaves bytes that are not 0 where the next call's variables lie. */
+static void
+dirty_the_stack(void)
+{
+    volatile uint8_t bytes[1024];
+
+    for (unsigned int i = 0; i < sizeof(bytes); i++)
+        bytes[i] = 0xa5;
+}
+
+/* A 32-bit write of two depths through the pixel pipeline draws black with them, as two 16-bit writes do: the
+   format carries no colour. The renderer drew what its stack held. */
+static void
+check_lfb_depth_pair_colour(voodoo_t *voodoo)
+{
+    lfb_setup(voodoo, LFB_FORMAT_DEPTH, 0);
+    memset(voodoo->fb_mem, 0xff, FB_SIZE);
+    dirty_the_stack();
+    voodoo_fb_writel(lfb_address(LFB_FORMAT_DEPTH, 6, 3), 0x12345678, voodoo);
+    for (int x = 6; x < 8; x++) {
+        const uint16_t got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, 3));
+
+        if (got != 0) {
+            fprintf(stderr, "lfb depth pair, pixel %d: colour %04x, expected black\n", x, got);
+            failures++;
+        }
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1012,6 +1041,7 @@ main(int argc, char **argv)
     check_lfb_stipple(voodoo);
     check_lfb_fog_by_alpha(voodoo);
     check_lfb_constant_fog(voodoo);
+    check_lfb_depth_pair_colour(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
