@@ -563,7 +563,8 @@ dest_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, 
 
 /* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
    fog, and planes the destination alpha of the depth word under alpha_in_depth. With fixed, a span's pixel, which
-   span_diffuse dithers by carry and span_keep_equal keeps channels of. */
+   span_diffuse dithers by carry and span_keep_equal keeps channels of; its colour is reduced, carrying the diffusion on,
+   even where the constant colour is written in its place. */
 __attribute__((always_inline)) static inline uint32_t
 write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t prefog,
             uint32_t planes, gfx3d_dither_carry_t *carry)
@@ -581,7 +582,7 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
 
     if (cbpp == 0)
         return src_a;
-    if (st->color_constant) {
+    if (st->color_constant && !fixed) {
         write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
@@ -613,6 +614,10 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
             carry->valid = 0;
         if (st->round)
             color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
+    }
+    if (st->color_constant) { /* a span's */
+        write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
+        return src_a;
     }
     write_pixel(flat, cmem, caddr, cbpp, (gfx3d_pack_color(st->color_format, color) & ~kept) | (old & kept), st->color_write_mask);
     return left;

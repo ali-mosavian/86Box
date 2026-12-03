@@ -7433,8 +7433,9 @@ gt_format(int format)
 /* Spans reduce their pixels as the 3D Rage does: its table's dither (GFX3D_DITHER_FIFTEENTHS), its X error diffusion
    carried across spans and draws, from no error at a new row under DITHER_INIT and ended by a draw that does not
    dither, RED_DITHER_MAX on RGB332, rounding, and a blended channel of 15 and 16 bits equal to the destination's
-   keeping its bits under the table's dither; random draws of random spans against the 3D Rage's own reduction,
-   transcribed. */
+   keeping its bits under the table's dither; a constant colour in place of the engine's, as DP_SRC puts one, written
+   as it is while the engine's colour is reduced all the same, carrying the diffusion on; random draws of random spans
+   against the 3D Rage's own reduction, transcribed. */
 static void
 test_spans_pack_as_the_3d_rage(void)
 {
@@ -7453,6 +7454,8 @@ test_spans_pack_as_the_3d_rage(void)
         const unsigned int bpp    = gfx3d_bytes_per_pixel(gt_format(format));
         const unsigned int cntl   = next_random(&seed) & 63;
         const int          alpha  = next_random(&seed) & 1; /* SRC_ALPHA, INV_SRC_ALPHA; else ONE, ONE */
+        const int          dp     = (next_random(&seed) % 6) == 0; /* DP_SRC's constant colour */
+        const uint32_t     dp_clr = next_random(&seed) * 2654435761u;
         gfx3d_fixed_span_t spans[3];
         const unsigned int count = 1 + next_random(&seed) % 3;
         gfx3d_state_t      st;
@@ -7475,6 +7478,8 @@ test_spans_pack_as_the_3d_rage(void)
         st.round                  = !(cntl & GT_DITHER_EN) && (cntl & GT_ROUND_EN);
         st.dither_red_max         = ((format == 7) && (cntl & GT_DITHER_EN) && (cntl & GT_RED_DITHER_MAX)) ? 6 : 0;
         st.span_keep_equal        = (cntl & GT_BLEND) && ((format == 3) || (format == 4)) && (cntl & GT_DITHER_EN) && (cntl & GT_SCALE_DITHER);
+        st.color_constant         = dp;
+        st.constant_color         = dp_clr;
         for (unsigned int i = 0; i < count; i++) {
             memset(&spans[i], 0, sizeof(spans[i]));
             spans[i].y      = (int) (next_random(&seed) % 4); /* rows repeat and change */
@@ -7516,7 +7521,9 @@ test_spans_pack_as_the_3d_rage(void)
                     c = o;
                 }
                 raw = gt_pack(&gt, cntl, format, c, x, q.y);
-                if (st.span_keep_equal) {
+                if (dp)
+                    raw = dp_clr;
+                else if (st.span_keep_equal) {
                     const uint32_t d    = gfx3d_unpack_color(gt_format(format), old, NULL);
                     uint32_t       keep = 0;
 
