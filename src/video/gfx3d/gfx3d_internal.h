@@ -231,6 +231,66 @@ extern void gfx3d_blit_stretch_row(const gfx3d_stretch_row_t *row, int vector);
 /* The vector loops built: 0 none, 1 Advanced SIMD, 2 SSE2. */
 extern int gfx3d_blit_stretch_vector(void);
 
+/* gfx3d_blit_rop.c: runs of a blit whose every outcome works bit by bit on a pixel's P, S and D. */
+
+/* What an outcome leaves of a pixel, or nothing: bit j of it is bit j of table[p << 2 | s << 1 | d], for the pixel's
+   bits j of P, S and D; result the same of its result before the result bits and the write mask, which is what the
+   result key compares. */
+typedef struct gfx3d_rop_store_t {
+    int      stores;
+    uint32_t table[8];
+    uint32_t result[8];
+} gfx3d_rop_store_t;
+
+/* A key as the runs compare it: whether (v ^ key) & mask is 0, or with differs is not, which a key that is off
+   never is under a mask of no bits; with fields a range, by the bits that hold each channel and the channel's
+   bounds in them; with whole a range of a format whose channels do not compare in place, by
+   gfx3d_color_key_matches. */
+typedef struct gfx3d_rop_key_t {
+    int                      on;
+    uint32_t                 mask;
+    uint32_t                 key;
+    int                      differs;
+    unsigned int             fields;
+    uint32_t                 field[4];
+    uint32_t                 low[4];
+    uint32_t                 high[4];
+    const gfx3d_color_key_t *whole;
+} gfx3d_rop_key_t;
+
+typedef struct gfx3d_rop_t {
+    unsigned int      bytes;      /* of a pixel, 1 to 4 */
+    gfx3d_rop_store_t outcome[4]; /* [source key matched * 2 + destination key matched] */
+    gfx3d_rop_key_t   source_key; /* compares S */
+    gfx3d_rop_key_t   dest_key;
+    gfx3d_rop_key_t   result_key;
+    int               keyed; /* a key is on: each pixel takes its outcome */
+} gfx3d_rop_t;
+
+/* n pixels that follow one another in memory, drawn in walk order, back from the last with reverse. */
+typedef struct gfx3d_rop_run_t {
+    uint8_t       *d; /* the first */
+    const uint8_t *s; /* their texels; NULL: every S is s_value */
+    uint32_t       s_value;
+    /* P: p_value, or with p not NULL the pattern's row, p_period bytes of it and then its first 8 again, the run's
+       first pixel at byte p_at of it */
+    const uint8_t *p;
+    uint32_t       p_value;
+    size_t         p_at;
+    size_t         p_period;
+    int            n;
+    int            reverse;
+} gfx3d_rop_run_t;
+
+/* An outcome's store, of a pixel of ones' bits: its raster operation or its key's xor, of a K that is S, then the
+   blit's result bits and write mask. 0 for an outcome that does not work bit by bit. */
+extern int gfx3d_blit_rop_store(const gfx3d_blit_t *op, const gfx3d_blit_outcome_t *outcome, uint32_t ones,
+                                gfx3d_rop_store_t *store);
+/* A key for the runs. */
+extern void gfx3d_blit_rop_key(const gfx3d_color_key_t *key, gfx3d_rop_key_t *out);
+/* Draws a run: what drawing its pixels one at a time in walk order leaves. */
+extern void gfx3d_blit_rop_run(const gfx3d_rop_t *rop, const gfx3d_rop_run_t *run);
+
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
    other buffers) waits for the batch first, as does work drawn at once that gfx3d_batch_conflicts names. */
@@ -281,11 +341,11 @@ gfx3d_w_float16(float w)
     return (v > 0xffff) ? 0xffff : v;
 }
 
-/* The threshold of the state's dither matrix at pixel (x, y). */
+/* The threshold of a dither matrix at pixel (x, y). */
 static inline uint32_t
-gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)
+gfx3d_matrix_threshold(gfx3d_dither_matrix_t matrix, int x, int y)
 {
-    switch (st->dither_matrix) {
+    switch (matrix) {
         case GFX3D_DITHER_2X2:
             return gfx3d_bayer2[y & 1][x & 1];
         case GFX3D_DITHER_4X8:
@@ -293,6 +353,13 @@ gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)
         default:
             return gfx3d_bayer4[y & 3][x & 3];
     }
+}
+
+/* The threshold of the state's dither matrix at pixel (x, y). */
+static inline uint32_t
+gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)
+{
+    return gfx3d_matrix_threshold(st->dither_matrix, x, y);
 }
 
 /* Little-endian load and store of 1-4 bytes. */
@@ -724,6 +791,20 @@ extern const gfx3d_yuv_matrix_t *gfx3d_yuv_matrix_of(const gfx3d_yuv_matrix_t *m
 extern uint32_t gfx3d_pair_luma(gfx3d_format_t format, uint32_t pair, unsigned int odd);
 extern uint32_t gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair);
 
+/* ITU-R BT.601 as an RGB to YUV matrix, Y 16-235: the inverse of gfx3d_bt601. */
+extern const gfx3d_rgb_yuv_matrix_t gfx3d_rgb_bt601;
+
+/* The matrix an RGB to YUV conversion takes: m, or BT.601 when m is all zero. */
+extern const gfx3d_rgb_yuv_matrix_t *gfx3d_rgb_yuv_matrix_of(const gfx3d_rgb_yuv_matrix_t *m);
+
+/* ARGB8888 through a matrix to Y in red, U in green and V in blue, its alpha kept. */
+extern uint32_t gfx3d_rgb_yuv(const gfx3d_rgb_yuv_matrix_t *m, uint32_t argb);
+
+/* A YUYV or UYVY pixel, its pair's first (odd 0) or second, of a colour of Y in red, U in green and V in blue: its Y
+   and its U or V, in the format's byte order. And such a pixel as that colour, the chroma it lacks 128, alpha FFh. */
+extern uint32_t gfx3d_pair_pixel(gfx3d_format_t format, uint32_t yuv, unsigned int odd);
+extern uint32_t gfx3d_pair_color(gfx3d_format_t format, uint32_t pixel, unsigned int odd);
+
 /* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
 extern int gfx3d_format_has_alpha(gfx3d_format_t format);
 
@@ -737,5 +818,108 @@ extern int gfx3d_dither_bits(gfx3d_format_t format, unsigned int *r, unsigned in
    of the channel's step, or under GFX3D_DITHER_FIFTEENTHS (t * (step - 1) + 7) / 15; 0 where gfx3d_dither_bits has
    none. */
 extern uint32_t gfx3d_dither_adds(gfx3d_format_t format, gfx3d_dither_kind_t kind, uint32_t t);
+
+/* A colour reduced to a destination format of fewer bits a channel, as a span state reduces it, its pieces shared by
+   the spans and the blitter. */
+
+/* Each colour channel raised by its byte of adds, saturating. */
+static inline uint32_t
+gfx3d_add_bytes(uint32_t argb, uint32_t adds)
+{
+    for (unsigned int sh = 0; sh < 24; sh += 8) {
+        const uint32_t v = ((argb >> sh) & 0xff) + ((adds >> sh) & 0xff);
+
+        argb = (argb & ~(0xffu << sh)) | (((v < 255) ? v : 255) << sh);
+    }
+    return argb;
+}
+
+/* d/16 of a 15/16-bit destination's step added to each colour channel, saturating. */
+static inline uint32_t
+gfx3d_add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
+{
+    return gfx3d_add_bytes(argb, gfx3d_dither_adds(format, GFX3D_DITHER_TRUNCATED, d));
+}
+
+/* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
+   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says, or GFX3D_DITHER_FULL_RANGE_GREEN with green_less: the
+   channel holds the result in those bits. */
+static inline uint32_t
+gfx3d_spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t, int green_less)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return argb;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh = 16 - 8 * i;
+        const unsigned int b  = bits[i];
+        const uint32_t     c  = (argb >> sh) & 0xff;
+        const uint32_t     up = (b >= 4) ? (c << (b - 4)) : (c >> (4 - b));
+        const uint32_t     lo = (green_less && (i == 1) && (b == 5)) ? ((c >> 3) & ~(c >> 6) & 1) : 0;
+        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4;
+
+        argb = (argb & ~(0xffu << sh)) | ((v << (8 - b)) << sh);
+    }
+    return argb;
+}
+
+/* A colour whose red, in the bits the destination keeps of it, is no more than max. */
+static inline uint32_t
+gfx3d_limit_red(gfx3d_format_t format, uint32_t argb, uint32_t max)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]) || ((((argb >> 16) & 0xff) >> (8 - bits[0])) <= max))
+        return argb;
+    return (argb & ~0xff0000u) | (max << (24 - bits[0]));
+}
+
+/* The colour at pixel (x, y) dithered to a format's precision by an ordered dither of a kind at the thresholds of a
+   matrix, its red no more than red_max (0: any). */
+static inline uint32_t
+gfx3d_dithered_color(gfx3d_format_t format, gfx3d_dither_kind_t kind, gfx3d_dither_matrix_t matrix, uint32_t red_max, uint32_t color,
+                     int x, int y)
+{
+    const uint32_t t = gfx3d_matrix_threshold(matrix, x, y);
+
+    switch (kind) {
+        case GFX3D_DITHER_FULL_RANGE:
+        case GFX3D_DITHER_FULL_RANGE_GREEN:
+            color = gfx3d_spread_full_range(format, color, t, kind == GFX3D_DITHER_FULL_RANGE_GREEN);
+            break;
+        default:
+            color = gfx3d_add_bytes(color, gfx3d_dither_adds(format, kind, t));
+            break;
+    }
+    return red_max ? gfx3d_limit_red(format, color, red_max) : color;
+}
+
+/* The colour at a pixel of row y reduced to a format by X error diffusion, by the errors in carry from the pixel
+   before, which it leaves there for the next; a new row from no error with row_reset; its red no more than red_max
+   (0: any). */
+static inline uint32_t
+gfx3d_diffused_color(gfx3d_format_t format, int row_reset, uint32_t red_max, gfx3d_dither_carry_t *carry, uint32_t color, int y)
+{
+    unsigned int bits[3];
+
+    if (!carry->valid || ((y != carry->y) && row_reset))
+        carry->err[0] = carry->err[1] = carry->err[2] = 0;
+    carry->valid = 1;
+    carry->y     = y;
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return color;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh  = 16 - 8 * i;
+        const int          max = (1 << bits[i]) - 1;
+        const int          e   = (int) ((color >> sh) & 0xff) + carry->err[i];
+        const int          a   = (e < 0) ? 0 : ((e > 255) ? 255 : e);
+        const int          q   = a >> (8 - bits[i]);
+
+        carry->err[i] = a - (q * 255 + max / 2) / max;
+        color         = (color & ~(0xffu << sh)) | ((uint32_t) q << (8 - bits[i]) << sh);
+    }
+    return red_max ? gfx3d_limit_red(format, color, red_max) : color;
+}
 
 #endif /*VIDEO_GFX3D_INTERNAL_H*/

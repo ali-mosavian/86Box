@@ -25,6 +25,8 @@ add_library(gfx3d OBJECT
     gfx3d_state.c
     software/gfx3d_batch.c
     software/gfx3d_blit.c
+    software/gfx3d_blit_rop.c
+    software/gfx3d_blit_scaled.c
     software/gfx3d_blit_stretch.c
     software/gfx3d_combine.c
     software/gfx3d_raster.c
@@ -42,6 +44,13 @@ target_include_directories(gfx3d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} gpu shaders
 # the flag.
 if(NOT MSVC)
     target_compile_options(gfx3d PRIVATE -ffp-contract=off)
+endif()
+
+# The blitter's paths lean on GCC inlining their helpers into each pixel step. Past its unit growth budget, 40% of the
+# file, GCC leaves whichever helpers it reaches last out of line, so code added anywhere in gfx3d_blit.c moved calls
+# into some pixel loop. The file inlines all it would at about half again its size; Clang and MSVC keep no such budget.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(software/gfx3d_blit.c PROPERTIES COMPILE_OPTIONS "--param=inline-unit-growth=100")
 endif()
 
 # the span compiler for the host, where there is one; elsewhere every row runs on the interpreter

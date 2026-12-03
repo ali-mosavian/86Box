@@ -669,6 +669,52 @@ test_copy_on_paged_memory(gfx3d_backend_t backend)
     }
 }
 
+/* 24-bit depths of odd value in the upper half of the range, which a draw's test keeps, come back from the copy as
+   they were: past 2^23 a float holds no half. */
+static void
+test_odd_upper_depth_kept(gfx3d_renderer_t *gpu)
+{
+    static const uint32_t kept[] = { 0x800001a5, 0xffc607a5, 0xfffffda5 };
+    gfx3d_state_t         st;
+    gfx3d_vertex_t        a;
+    gfx3d_vertex_t        b;
+    gfx3d_vertex_t        c;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_bits         = 24;
+    st.depth_shift        = 8;
+    st.depth_buffer.pitch = WIDTH * 4;
+    st.depth_test         = 1;
+    st.depth_write        = 1;
+    st.depth_func         = GFX3D_CMP_GREATER;
+    memset(&a, 0, sizeof(a));
+    a.attr.z = 0.25f;
+    a.attr.g = 255.0f;
+    b        = a;
+    c        = a;
+    b.x      = 10;
+    c.y      = 10;
+    for (unsigned int i = 0; i < (sizeof(kept) / sizeof(kept[0])); i++) {
+        const uint32_t at = gfx3d_address(&st.depth_buffer, 1 + (int) i, 1, 4);
+
+        for (unsigned int k = 0; k < 4; k++)
+            gpu_vram[at + k] = cpu_vram[at + k] = (uint8_t) (kept[i] >> (8 * k));
+    }
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    for (unsigned int i = 0; i < (sizeof(kept) / sizeof(kept[0])); i++) {
+        const uint32_t at = gfx3d_address(&st.depth_buffer, 1 + (int) i, 1, 4);
+
+        if ((load(gpu_vram + at, 4) != kept[i]) || (load(cpu_vram + at, 4) != kept[i])) {
+            fprintf(stderr, "odd upper depth kept: %08x, software %08x, expected %08x\n", load(gpu_vram + at, 4),
+                    load(cpu_vram + at, 4), kept[i]);
+            failures++;
+        }
+    }
+}
+
 /* A 24-bit depth in bits 31:8 of its word, under a byte the draws keep: one pixel's depth passes and is written
    above the byte, another's fails and leaves the word. */
 static void
@@ -715,6 +761,84 @@ test_depth_above_a_byte(gfx3d_renderer_t *gpu)
     }
     if (gfx3d_renderer_backend(gpu) == GFX3D_BACKEND_SOFTWARE) {
         fprintf(stderr, "depth above a byte: drawn by software\n");
+        failures++;
+    }
+}
+
+/* A renderer's first draw, a stencil test under a 24-bit depth as a GeForce probe lays them: an X8R8G8B8 target of 16
+   pixels a row from 0x2100, the depth 32 a row from 0x2200, an 8 by 8 clip. Its vertex buffer is made after the small
+   images of the copies, beside them in the device's memory, and the draw takes its vertices as they were uploaded: the
+   word that passes both tests takes the reference and the depth, the one whose depth fails is inverted and the one
+   whose stencil fails zeroed, through the write mask, and the pixel that passes is drawn. The process's first device,
+   as an emulator's renderer finds its memory. */
+static void
+test_first_draw_beside_small_copies(gfx3d_backend_t backend)
+{
+    static const struct {
+        int      x, y;
+        uint32_t before, after;
+    } pixels[] = {
+        { 2, 2, 0x9000007d, 0x7fffff4d },
+        { 3, 2, 0x7000005d, 0x700000ad },
+        { 2, 3, 0x9000007c, 0x9000000c },
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    a;
+    gfx3d_vertex_t    b;
+    gfx3d_vertex_t    c;
+    uint32_t          at;
+
+    if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
+        gfx3d_renderer_close(gpu);
+        return; /* main skips the backend */
+    }
+    reset_memory();
+    target(&st, GFX3D_FMT_XRGB8888);
+    depth_stencil(&st, 1);
+    st.color_buffer.offset = 0x2100;
+    st.color_buffer.pitch  = 0x40;
+    st.depth_buffer.offset = 0x2200;
+    st.depth_buffer.pitch  = 0x80;
+    st.clip_right = st.clip_bottom = 8;
+    st.stencil_test       = 1;
+    st.stencil_func       = GFX3D_CMP_EQUAL;
+    st.stencil_ref        = 0x4d;
+    st.stencil_mask       = 0x0f;
+    st.stencil_write_mask = 0xf0;
+    st.stencil_fail       = GFX3D_STENCIL_ZERO;
+    st.stencil_depth_fail = GFX3D_STENCIL_INVERT;
+    st.stencil_pass       = GFX3D_STENCIL_REPLACE;
+    memset(&a, 0, sizeof(a));
+    a.attr.z = 0.5f;
+    a.attr.g = 255.0f;
+    a.attr.a = 255.0f;
+    a.x = a.y = 2.0f;
+    b         = a;
+    c         = a;
+    b.x       = 6.0f;
+    c.y       = 6.0f;
+    for (unsigned int i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        at = gfx3d_address(&st.depth_buffer, pixels[i].x, pixels[i].y, 4);
+        for (unsigned int k = 0; k < 4; k++)
+            gpu_vram[at + k] = cpu_vram[at + k] = (uint8_t) (pixels[i].before >> (8 * k));
+    }
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    gfx3d_renderer_close(gpu);
+    for (unsigned int i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        at = gfx3d_address(&st.depth_buffer, pixels[i].x, pixels[i].y, 4);
+        if ((load(gpu_vram + at, 4) != pixels[i].after) || (load(cpu_vram + at, 4) != pixels[i].after)) {
+            fprintf(stderr, "first draw beside small copies, depth %d,%d: %08x, software %08x, expected %08x\n", pixels[i].x,
+                    pixels[i].y, load(gpu_vram + at, 4), load(cpu_vram + at, 4), pixels[i].after);
+            failures++;
+        }
+    }
+    at = gfx3d_address(&st.color_buffer, 2, 2, 4);
+    if (((load(gpu_vram + at, 4) & 0xffffff) != 0x00ff00) || ((load(cpu_vram + at, 4) & 0xffffff) != 0x00ff00)) {
+        fprintf(stderr, "first draw beside small copies, colour 2,2: %08x, software %08x\n", load(gpu_vram + at, 4),
+                load(cpu_vram + at, 4));
         failures++;
     }
 }
@@ -2012,20 +2136,24 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded or of packed 24 bpp, which no device
-   draws: each lands in memory after the drawing in its source, as software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2,
+   into 4:2:2 or diffused into a carry, which no device draws: each lands in memory after the drawing in its source and
+   its destination, as software draws it, the carry's errors left by the time it returns, and the backend keeps
+   drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[5] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
-                                          "copy of packed 24 bpp" };
+    static const char *const names[8] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 5; variant++) {
+    for (int variant = 0; variant < 8; variant++) {
         const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
         gfx3d_state_t        first;
         gfx3d_state_t        second;
         gfx3d_blit_t         op;
+        gfx3d_dither_carry_t carry;
+        gfx3d_dither_carry_t cpu_carry;
         char                 what[64];
         int                  taken;
 
@@ -2056,16 +2184,36 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
         } else if (variant == 3) { /* by the bits of the source's own drawing */
             op.boundary.enable         = 1;
             op.boundary.surface.buffer = first.color_buffer;
-        } else { /* its bytes as 8 bpp, the write mask's taken by turns */
+        } else if (variant == 4) { /* its bytes as 8 bpp, the write mask's taken by turns */
             op.dst.format            = GFX3D_FMT_RGB332;
             op.source.surface.format = GFX3D_FMT_RGB332;
             op.write_mask            = 0x00ff00ff;
             op.triples.enable        = 1;
+        } else if (variant == 6) { /* into the drawing as 4:2:2: each pixel the source colour's Y and its U or V */
+            op.dst.format     = GFX3D_FMT_YUYV;
+            op.source.convert = GFX3D_CONVERT_CHANNELS;
+        } else if (variant == 7) { /* its colours by X error diffusion, the errors into the caller's carry */
+            op.source.convert  = GFX3D_CONVERT_CHANNELS;
+            op.reduce.diffuse  = 1;
+            op.carry           = &cpu_carry;
+        } else { /* the drawing read as 4:2:2: its Y of one column, its chroma along pairs to the right of it alone */
+            static const gfx3d_step_t still = { 0, 0, 1, INT32_MAX, 0 };
+
+            op.source.surface.format = GFX3D_FMT_YUYV;
+            op.source.convert        = GFX3D_CONVERT_YUV_FILTERED;
+            op.source.x              = still;
         }
         op.rects      = &r;
         op.rect_count = 1;
+        memset(&cpu_carry, 0, sizeof(cpu_carry));
         gfx3d_blit_memory(&cpu_mem, &op);
-        taken = gfx3d_blit(gpu, &op);
+        memset(&carry, 0, sizeof(carry));
+        op.carry = (variant == 7) ? &carry : NULL;
+        taken    = gfx3d_blit(gpu, &op);
+        if ((variant == 7) && memcmp(&carry, &cpu_carry, sizeof(carry))) { /* left on return, as in memory */
+            fprintf(stderr, "%s: the carry not as software leaves it on return\n", names[variant]);
+            failures++;
+        }
         gfx3d_synchronize(gpu);
         if ((taken != GFX3D_BLIT_LANDED) || (gfx3d_renderer_backend(gpu) != backend)) {
             fprintf(stderr, "%s: taken as %d, drawing with %s\n", names[variant], taken, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
@@ -2474,11 +2622,13 @@ int
 main(int argc, char **argv)
 {
     const gfx3d_backend_t backend = gfx3d_backend_named((argc > 1) ? argv[1] : NULL);
-    gfx3d_renderer_t     *gpu     = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_renderer_t     *gpu;
     gfx3d_state_t         st;
     gfx3d_state_t         other;
 
     test_queue_growth();
+    test_first_draw_beside_small_copies(backend);
+    gpu = gfx3d_renderer_create(&gpu_mem, backend);
     if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
         printf("%s cannot run here: skipped\n", gfx3d_backend_name(backend));
         gfx3d_renderer_close(gpu);
@@ -3168,6 +3318,7 @@ main(int argc, char **argv)
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
+    test_odd_upper_depth_kept(gpu);
     test_unrelated_range_keeps_batch(gpu);
     test_read_back_of_what_was_drawn(gpu);
     test_synchronize_begin(gpu, backend);

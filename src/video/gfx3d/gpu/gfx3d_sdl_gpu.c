@@ -37,6 +37,11 @@
 
 #define SDL_MAX_PIPELINES 64
 #define SDL_DEPTH_STENCIL SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT
+/* SDL_gpu binds a buffer right after an image in the same device memory, heedless of bufferImageGranularity: the
+   buffer begins in the page the image ends in, and drawing into the image writes there (pages of 1 KiB on NVIDIA,
+   where an 8 by 8 depth and stencil image overwrote the first vertex of a renderer's first draw). The vertices keep
+   this far from either end of the vertex buffer, the most the limit may be. */
+#define SDL_VERTEX_GUARD 131072
 
 typedef struct image_t {
     SDL_GPUTexture    *texture;
@@ -867,7 +872,7 @@ record_draw(sdl_gpu_t *s, pass_t *p, const gfx3d_op_t *op)
     textures[GFX3D_MAX_TEXTURES].sampler = s->sampler;
     SDL_BindGPUFragmentSamplers(p->render, 0, textures, GFX3D_MAX_TEXTURES + 1);
     vertices.buffer = s->vertex_buffer;
-    vertices.offset = 0;
+    vertices.offset = SDL_VERTEX_GUARD;
     SDL_BindGPUVertexBuffers(p->render, 0, &vertices, 1);
     SDL_PushGPUVertexUniformData(p->cmd, 0, b->uniforms, (Uint32) b->uniform_bytes);
     SDL_PushGPUFragmentUniformData(p->cmd, 0, b->uniforms, (Uint32) b->uniform_bytes);
@@ -926,9 +931,9 @@ stage(sdl_gpu_t *s, pass_t *p)
         SDL_ReleaseGPUBuffer(s->device, s->vertex_buffer);
         memset(&info, 0, sizeof(info));
         info.usage       = SDL_GPU_BUFFERUSAGE_VERTEX;
-        info.size        = (Uint32) (2 * bytes);
+        info.size        = (Uint32) (2 * bytes + 2 * SDL_VERTEX_GUARD);
         s->vertex_buffer = SDL_CreateGPUBuffer(s->device, &info);
-        s->vertex_bytes  = s->vertex_buffer ? info.size : 0;
+        s->vertex_bytes  = s->vertex_buffer ? (Uint32) (2 * bytes) : 0;
         if (!s->vertex_buffer)
             return 0;
     }
@@ -937,7 +942,7 @@ stage(sdl_gpu_t *s, pass_t *p)
     from.transfer_buffer = s->vertex_transfer.buffer;
     from.offset          = 0;
     to.buffer            = s->vertex_buffer;
-    to.offset            = 0;
+    to.offset            = SDL_VERTEX_GUARD;
     to.size              = (Uint32) bytes;
     SDL_UploadToGPUBuffer(copy_pass(p), &from, &to, false);
     return 1;

@@ -477,13 +477,14 @@ to_depth(uint32_t z, float unit)
     return (float) z * unit;
 }
 
-/* scale is 2^bits; both ways exact up to 24 bits */
+/* scale is 2^bits; both ways exact up to 24 bits. Rounded in double: from 2^23 a float holds no half, and an odd z
+   plus 0.5 would round up to the even one above. */
 static inline uint32_t
 from_depth(float d, float scale, uint32_t zmax)
 {
-    const float z = d * scale + 0.5f;
+    const double z = (double) d * scale + 0.5;
 
-    return (z <= 0.0f) ? 0 : ((z >= (float) zmax) ? zmax : (uint32_t) z);
+    return (z <= 0.0) ? 0 : ((z >= (double) zmax) ? zmax : (uint32_t) z);
 }
 
 static uint32_t

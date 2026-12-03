@@ -621,6 +621,16 @@ typedef struct gfx3d_yuv_matrix_t {
     unsigned int shift;
 } gfx3d_yuv_matrix_t;
 
+/* RGB to YUV, as a YUYV or UYVY destination stores a colour: Y = clamp((coef[0][0] * R + coef[0][1] * G
+   + coef[0][2] * B + offset[0]) >> shift, 0, 255), then U (row 1) and V (row 2) the same with coef[c][3] times that Y
+   added; a negative sum is 0, and coef[0][3] is not read. All zero: ITU-R BT.601 at Y 16-235, as gfx3d_bt601 takes it
+   back. */
+typedef struct gfx3d_rgb_yuv_matrix_t {
+    int32_t      coef[3][4];
+    int32_t      offset[3];
+    unsigned int shift;
+} gfx3d_rgb_yuv_matrix_t;
+
 #define GFX3D_ZERO_EXTEND_COLOR 2 /* a texture's zero_extend: the colours alone */
 
 #define GFX3D_TEXEL_KEYS 2
@@ -876,6 +886,18 @@ typedef struct gfx3d_dither_carry_t {
     int err[3]; /* red, green, blue */
 } gfx3d_dither_carry_t;
 
+/* How a colour reduces to a destination format of fewer bits a channel, as a span state with the same dither,
+   dither_matrix, dither_red_max, span_diffuse, span_diffuse_row_reset and round reduces its pixels. All zero:
+   truncated. */
+typedef struct gfx3d_reduce_t {
+    gfx3d_dither_kind_t   dither;
+    gfx3d_dither_matrix_t matrix;
+    uint8_t               red_max; /* the largest red a dither or the diffusion gives, in the destination's bits; 0: any */
+    int                   diffuse; /* X error diffusion in place of dither */
+    int                   diffuse_row_reset;
+    int                   round;
+} gfx3d_reduce_t;
+
 /* A fixed-point sum along a span: at its first pixel, its change from a pixel to the next, and that change's own change
    from a pixel to the next, 0 for a sum that changes evenly. */
 typedef struct gfx3d_fixed_t {
@@ -983,16 +1005,54 @@ typedef enum gfx3d_blit_source_kind_t {
 } gfx3d_blit_source_kind_t;
 
 /* What a surface source makes of its texels. A linear filter weighs two texels along x on the nearest texel's row
-   and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8, or with the source's round
-   (t0 * (256 - w) + t1 * w + 128) >> 8. */
+   and on the next, then those two along y, or with the source's rows_first along y on the nearest texel's column and
+   on the next, then those two along x. Each weighing is (t0 * (2^n - w) + t1 * w) >> n, or with the source's round
+   (t0 * (2^n - w) + t1 * w + 2^(n-1)) >> n, n the source's weight_bits and w the top n bits of the weight. */
 typedef enum gfx3d_convert_t {
     /* the texel's bytes, as many as the destination's (its bits, I1 and I4), those past the texel's 0; linear: each
        byte filtered */
     GFX3D_CONVERT_BYTES,
     /* the texel as ARGB8888 (through palette or yuv), linear: each channel filtered, packed to the destination
        format as gfx3d_pack_color packs it */
-    GFX3D_CONVERT_CHANNELS
+    GFX3D_CONVERT_CHANNELS,
+    /* a YUYV or UYVY texel's Y, U and V filtered apart, then converted by yuv as CHANNELS converts: Y of the texels at
+       the source's steps, U and V of the pairs at chroma_x's steps from pair floor(src_x / 2), the rows at the source's
+       y steps; U and V about 0, stored less 128 or with signed_chroma as signed bytes, weighed as signed values,
+       halves away from 0 under round, else toward 0; alpha FFh. Into a YUYV or UYVY destination Y, U and V go through
+       unconverted: U and V as stored, weighed unsigned, a pixel's at the chroma steps of its pair's first pixel, and
+       an AYUV8888 texel's bytes as they are. An AYUV8888 texel otherwise converts as CHANNELS converts it, its U and
+       V read as signed_chroma says; any other format as CHANNELS. (The ATI Mach64's scaler.) */
+    GFX3D_CONVERT_YUV_FILTERED
 } gfx3d_convert_t;
+
+/* Which of the texels a surface's filter reads the source key compares, as K (gfx3d_blit_source_t.key_taps). A tap's
+   value is a CI8 texel's index, else its colour as ARGB8888, as CHANNELS converts it, a YUYV, UYVY or AYUV8888 one's U
+   and V read as YUV_FILTERED's signed_chroma says. The nearest tap is the texel at the steps, the others the next
+   along x, along y and both, as the linear filter reads them. */
+typedef enum gfx3d_key_taps_t {
+    GFX3D_KEY_TAPS_NONE,    /* K as the source makes it */
+    GFX3D_KEY_TAPS_ANY,     /* the first tap the key matches, nearest, along x, along y, both, else the nearest one */
+    GFX3D_KEY_TAPS_HEAVIEST /* the tap the filter weighs most: on each axis the next texel from a weight of half on */
+} gfx3d_key_taps_t;
+
+/* What the lowest bit of a surface's nearest texel's alpha does, its colour as ARGB8888 as a tap's
+   (gfx3d_blit_source_t.alpha_mask). */
+typedef enum gfx3d_alpha_mask_t {
+    GFX3D_ALPHA_MASK_OFF,
+    GFX3D_ALPHA_MASK_DROP,  /* clear: the pixel stores nothing */
+    GFX3D_ALPHA_MASK_OPAQUE /* set: the blend's source alpha is FFh */
+} gfx3d_alpha_mask_t;
+
+/* A residual added to a surface's colour, as the ATI Rage XL's IDCT adds its decoded blocks to the scaled prediction:
+   at pixel i, j of a rectangle, the signed byte at texel (u, v) of surface, u at the x step from 0 at i and v at the y
+   step from 0 at j, added to each of S's colour channels (Y, U and V into 4:2:2) and held to 0 to 255, before the
+   blend. Only a surface that converts takes it. */
+typedef struct gfx3d_blit_residual_t {
+    int             enable;
+    gfx3d_surface_t surface; /* a byte a texel, its format unread */
+    gfx3d_step_t    x;       /* a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t    y;
+} gfx3d_blit_residual_t;
 
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
    K is the nearest texel at the steps as the source format stores it, or with key_converted its S, and its S that
@@ -1024,6 +1084,16 @@ typedef struct gfx3d_blit_source_t {
     int64_t start[4];
     int32_t slope_x[4];
     int32_t slope_y[4];
+    unsigned int weight_bits; /* SURFACE, LINEAR: 1 to 8, as the ATI Mach64's scaler weighs by 4; 0, or past 8: 8 */
+    int          rows_first;  /* SURFACE, LINEAR: along y first, as that scaler does */
+    gfx3d_step_t chroma_x;    /* YUV_FILTERED: the pairs U and V are read at */
+    int          signed_chroma;
+    gfx3d_key_taps_t      key_taps;   /* SURFACE */
+    gfx3d_alpha_mask_t    alpha_mask; /* SURFACE */
+    gfx3d_blit_residual_t residual;   /* SURFACE that converts */
+    /* SURFACE that converts, at GFX3D_BLIT_STORED: K is the pixel as the blit stores it, S blended with D, reduced and
+       packed, as the ATI Mach64's CLR_CMP_SRC 1 compares it, and the blit blends first; key_taps take precedence */
+    int key_after_blend;
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {
@@ -1170,6 +1240,26 @@ typedef struct gfx3d_blit_triples_t {
     unsigned int phase;
 } gfx3d_blit_triples_t;
 
+/* A YUYV or UYVY destination stores 4:2:2 pairs: pixel x is its pair's first when x is even, else its second, and
+   holds its Y and the pair's U (first) or V (second). It draws at GFX3D_BLIT_STORED whatever precision says.
+   - S as a colour, of a gradient or of a surface source that converts (CHANNELS, YUV_FILTERED), is Y, U and V: the
+     colour through to_yuv, or YUV_FILTERED's through unconverted. The pixel stores its Y and its U or V, and K is
+     that pixel where it is S (a gradient's; a surface's under key_converted).
+   - Any other S, P, xor_value, the keys and the masks are the pixel's two bytes, as D is.
+   - A blend takes S from a surface that converts alone, and sees D as Y in red, its U in green or V in blue, the
+     other 128, alpha FFh. The result is stored as S is. */
+
+/* A colour S, of a gradient or of a surface that converts, packs to the destination at each pixel as it is drawn, in
+   walk order, where the destination is YUYV or UYVY, the blit's reduce is not all zero or the source keys after the
+   blend (key_after_blend). Such a blit blends first:
+   at every pixel S stores, the blend reads D and the result reduces and packs before the depth test and the keys,
+   and a raster operation takes it as S. A key-converted K is still S before the blend and the reduce, packed as
+   gfx3d_pack_color packs it, or into 4:2:2 by its place. reduce works at GFX3D_BLIT_STORED as a
+   span state's would, the diffusion's errors carried from each pixel it reduces to the next in *carry, the caller's
+   (NULL: one of the blit's own, from no error); a pixel it packs undithered ends the carry. Every backend draws a blit
+   that reduces in memory by the time gfx3d_blit returns: the software one draws every blit so, and the GPU leaves
+   such a blit to memory. */
+
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
@@ -1207,6 +1297,9 @@ typedef struct gfx3d_blit_t {
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
+    gfx3d_rgb_yuv_matrix_t   to_yuv; /* a YUYV or UYVY destination's, of S's colour */
+    gfx3d_reduce_t           reduce; /* of S's colour and the blend's result into the destination */
+    gfx3d_dither_carry_t    *carry;  /* reduce's diffusion; NULL: the blit's own */
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the

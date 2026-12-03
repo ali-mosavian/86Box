@@ -385,14 +385,46 @@ ref_write(const gfx3d_memory_t *m, const gfx3d_surface_t *sf, int x, int y, uint
     ref_store(m, sf->wrap, a, ref_bytes(sf->format), v);
 }
 
+/* Whether a blit stores 4:2:2 pairs, a YUYV or UYVY destination, which draws at GFX3D_BLIT_STORED. */
+static int
+ref_pairs(const gfx3d_blit_t *op)
+{
+    return (op->dst.format == GFX3D_FMT_YUYV) || (op->dst.format == GFX3D_FMT_UYVY);
+}
+
+/* Whether a blit draws at GFX3D_BLIT_RGB10. */
+static int
+ref_at_rgb10(const gfx3d_blit_t *op)
+{
+    return (op->precision == GFX3D_BLIT_RGB10) && !ref_pairs(op);
+}
+
+/* Whether YUV_FILTERED passes a source's Y, U and V into a 4:2:2 destination unconverted. */
+static int
+ref_passes(const gfx3d_blit_t *op)
+{
+    const gfx3d_format_t f = op->source.surface.format;
+
+    return ref_pairs(op) && (op->source.convert == GFX3D_CONVERT_YUV_FILTERED)
+        && ((f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY) || (f == GFX3D_FMT_AYUV8888));
+}
+
+/* Whether a blit blends S with D: a selected one does not, nor one into 4:2:2 of a source that is not a colour. */
+static int
+ref_blending(const gfx3d_blit_t *op)
+{
+    return op->blend.enable && (op->select.kind == GFX3D_SELECT_NONE)
+        && (!ref_pairs(op) || (op->source.convert != GFX3D_CONVERT_BYTES));
+}
+
 /* Whether a blit draws, as gfx3d_surface_t says of pixels under a byte: in rows, at GFX3D_BLIT_STORED, S not blended
    with D, a source of them nearest by bytes. */
 static int
 ref_draws(const gfx3d_blit_t *op)
 {
     const gfx3d_blit_source_t *src    = &op->source;
-    const int                  blends = op->blend.enable && (op->select.kind == GFX3D_SELECT_NONE)
-        && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || ((op->precision == GFX3D_BLIT_RGB10) && op->blend.factor_bits));
+    const int                  blends = ref_blending(op)
+        && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || (ref_at_rgb10(op) && op->blend.factor_bits));
 
     if (ref_sub(op->dst.format)
         && ((op->dst.buffer.layout != GFX3D_LAYOUT_ROWS) || (op->precision != GFX3D_BLIT_STORED) || blends))
@@ -529,7 +561,7 @@ ref_gradient(const gfx3d_blit_t *op, int64_t i, int64_t j)
 {
     const uint32_t argb = ref_gradient_argb(&op->source, i, j);
 
-    return (op->precision == GFX3D_BLIT_RGB10) ? ref_rgb10(argb) : gfx3d_pack_color(op->dst.format, argb);
+    return ref_at_rgb10(op) ? ref_rgb10(argb) : gfx3d_pack_color(op->dst.format, argb);
 }
 
 /* The top 8 bits of each channel of a colour at 10 bits, as RGB888. */
@@ -544,6 +576,8 @@ ref_key(const gfx3d_color_key_t *key, uint32_t v)
 {
     if (key->mode == GFX3D_KEY_EQUAL)
         return (v & key->mask) == (key->key & key->mask);
+    if (key->mode == GFX3D_KEY_NOT_EQUAL)
+        return (v & key->mask) != (key->key & key->mask);
     if (key->mode != GFX3D_KEY_RANGE)
         return 0;
     for (int f = 0; f < FIELDS; f++) {
@@ -732,6 +766,57 @@ ref_yuv(const gfx3d_yuv_matrix_t *m, uint32_t a, int64_t y, int64_t u, int64_t v
         | (uint32_t) ref_clamp255(rgb[2]);
 }
 
+/* ARGB8888 through an RGB to YUV matrix to Y in red, U in green and V in blue, its alpha kept: all zero, BT.601 at Y
+   16-235. */
+static uint32_t
+ref_rgb_yuv(const gfx3d_rgb_yuv_matrix_t *m, uint32_t argb)
+{
+    static const gfx3d_rgb_yuv_matrix_t zero;
+    const int64_t                       r = (argb >> 16) & 0xff;
+    const int64_t                       g = (argb >> 8) & 0xff;
+    const int64_t                       b = argb & 0xff;
+    int64_t                             yuv[3];
+
+    if (!memcmp(m, &zero, sizeof(zero))) { /* BT.601 */
+        yuv[0] = ref_clamp255(floor_div(66 * r + 129 * g + 25 * b + 128, 256) + 16);
+        yuv[1] = ref_clamp255(floor_div(-38 * r - 74 * g + 112 * b + 128, 256) + 128);
+        yuv[2] = ref_clamp255(floor_div(112 * r - 94 * g - 18 * b + 128, 256) + 128);
+    } else
+        for (int c = 0; c < 3; c++)
+            yuv[c] = ref_clamp255(floor_div(m->coef[c][0] * r + m->coef[c][1] * g + m->coef[c][2] * b
+                                                + (c ? (m->coef[c][3] * yuv[0]) : 0) + m->offset[c],
+                                            (int64_t) 1 << m->shift));
+    return (argb & 0xff000000) | ((uint32_t) yuv[0] << 16) | ((uint32_t) yuv[1] << 8) | (uint32_t) yuv[2];
+}
+
+/* Whether pixel x is the second of its pair. */
+static int
+ref_odd(int64_t x)
+{
+    return (int) (x - 2 * floor_div(x, 2));
+}
+
+/* A 4:2:2 destination's pixel x of a colour of Y, U and V: its Y and its U (first of the pair) or V, YUYV's Y in its
+   low byte, UYVY's in its high. */
+static uint32_t
+ref_pair_pixel(gfx3d_format_t format, uint32_t yuv, int64_t x)
+{
+    const uint32_t y = (yuv >> 16) & 0xff;
+    const uint32_t c = ref_odd(x) ? (yuv & 0xff) : ((yuv >> 8) & 0xff);
+
+    return (format == GFX3D_FMT_YUYV) ? (y | (c << 8)) : (c | (y << 8));
+}
+
+/* And such a pixel as Y, U and V, the chroma it lacks 128, alpha FFh. */
+static uint32_t
+ref_pair_color(gfx3d_format_t format, uint32_t d, int64_t x)
+{
+    const uint32_t y = (format == GFX3D_FMT_YUYV) ? (d & 0xff) : ((d >> 8) & 0xff);
+    const uint32_t c = (format == GFX3D_FMT_YUYV) ? ((d >> 8) & 0xff) : (d & 0xff);
+
+    return 0xff000000 | (y << 16) | (ref_odd(x) ? ((128u << 8) | c) : ((c << 8) | 128));
+}
+
 /* Texel (u, v) of the source as its conversion takes it. */
 static uint32_t
 ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const gfx3d_memory_t *view)
@@ -745,7 +830,10 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
     uint32_t                   hi;
     int                        yuyv;
 
-    if (src->convert != GFX3D_CONVERT_CHANNELS)
+    /* under YUV_FILTERED signed U and V, which a flip of the top bit takes about 128 */
+    const uint32_t             flip = ((src->convert == GFX3D_CONVERT_YUV_FILTERED) && src->signed_chroma) ? 0x80 : 0;
+
+    if (src->convert == GFX3D_CONVERT_BYTES)
         return raw;
     switch (sf->format) {
         case GFX3D_FMT_YUYV: /* Y0 U Y1 V */
@@ -758,27 +846,43 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
             b[2] = hi & 0xff;
             b[3] = hi >> 8;
             yuyv = sf->format == GFX3D_FMT_YUYV;
-            return ref_yuv(&src->yuv, 0xff, b[(yuyv ? 0 : 1) + 2 * (u - even)], b[yuyv ? 1 : 0], b[yuyv ? 3 : 2]);
-        case GFX3D_FMT_AYUV8888:
-            return ref_yuv(&src->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
+            return ref_yuv(&src->yuv, 0xff, b[(yuyv ? 0 : 1) + 2 * (u - even)], b[yuyv ? 1 : 0] ^ flip, b[yuyv ? 3 : 2] ^ flip);
+        case GFX3D_FMT_AYUV8888: /* into 4:2:2 under YUV_FILTERED, its bytes as Y, U and V */
+            return ref_passes(op) ? raw
+                                  : ref_yuv(&src->yuv, raw >> 24, (raw >> 16) & 0xff, ((raw >> 8) & 0xff) ^ flip, (raw & 0xff) ^ flip);
         case GFX3D_FMT_YUV420: /* the chroma of the 2 x 2 texels about it */
             lo = ref_load(1, m, view, sf->wrap, ref_address(&src->chroma[0], (int) floor_div(u, 2), (int) floor_div(v, 2), 1), 1);
             hi = ref_load(1, m, view, sf->wrap, ref_address(&src->chroma[1], (int) floor_div(u, 2), (int) floor_div(v, 2), 1), 1);
             return ref_yuv(&src->yuv, 0xff, raw & 0xff, lo, hi);
         default:
-            return ref_unpack_as(sf->format, raw, src->palette, op->precision == GFX3D_BLIT_RGB10);
+            return ref_unpack_as(sf->format, raw, src->palette, ref_at_rgb10(op));
     }
 }
 
-/* Each byte of a towards b's by w of 256, rounded down, or to the nearest with round. */
+/* Each byte of a towards b's by the top n bits of w of 256, of 2^n, rounded down, or to the nearest with round. */
 static uint32_t
-ref_lerp(uint32_t a, uint32_t b, uint32_t w, int round)
+ref_lerp_bits(uint32_t a, uint32_t b, uint32_t w, int round, unsigned int n)
 {
-    uint32_t out = 0;
+    const uint32_t wn  = w >> (8 - n);
+    uint32_t       out = 0;
 
     for (int c = 0; c < 32; c += 8)
-        out |= ((((a >> c) & 0xff) * (256 - w) + ((b >> c) & 0xff) * w + (round ? 128 : 0)) / 256) << c;
+        out |= ((((a >> c) & 0xff) * ((1u << n) - wn) + ((b >> c) & 0xff) * wn + (round ? (1u << n) / 2 : 0)) >> n) << c;
     return out;
+}
+
+/* A linear filter's texels, t00 the nearest, t10 the next column's and t01 the next row's, weighed by wx and wy as
+   the source says: along x then y, or rows first, by the weights' top weight_bits bits (0: 8). */
+static uint32_t
+ref_filter(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t wx, uint32_t wy)
+{
+    const unsigned int n = (src->weight_bits && (src->weight_bits < 8)) ? src->weight_bits : 8;
+
+    if (src->rows_first)
+        return ref_lerp_bits(ref_lerp_bits(t00, t01, wy, src->round, n), ref_lerp_bits(t10, t11, wy, src->round, n), wx,
+                             src->round, n);
+    return ref_lerp_bits(ref_lerp_bits(t00, t10, wx, src->round, n), ref_lerp_bits(t01, t11, wx, src->round, n), wy, src->round,
+                         n);
 }
 
 /* The next texel's weight of 256 at distance i, and the next texel after t. */
@@ -1001,7 +1105,7 @@ static uint32_t
 ref_weighed_alpha(const gfx3d_blit_t *op, uint32_t a, int x, int y, uint32_t *top)
 {
     const gfx3d_blit_blend_t *bl   = &op->blend;
-    const int                 bits = (op->precision == GFX3D_BLIT_RGB10) && bl->factor_bits;
+    const int                 bits = ref_at_rgb10(op) && bl->factor_bits;
     unsigned int              channel[4];
 
     ref_channel_bits(op->dst.format, channel);
@@ -1100,7 +1204,158 @@ typedef struct ref_sample_t {
     uint32_t s;
     uint32_t k;
     uint32_t argb;
+    int      yuv;    /* into 4:2:2, S is Y, U and V, which the pixel's place packs */
+    int      k_is_s; /* and K is that pixel */
 } ref_sample_t;
+
+/* a towards b by the top n bits of w of 256, unsigned or signed: (a (2^n - w) + b w) / 2^n, under round to the
+   nearest, halves up, or signed halves away from 0, else down, or signed toward 0. */
+static int64_t
+ref_weigh(int64_t a, int64_t b, uint32_t w, int round, unsigned int n, int is_signed)
+{
+    const int64_t wn   = w >> (8 - n);
+    const int64_t sum  = a * ((1 << n) - wn) + b * wn;
+    const int64_t half = round ? (1 << (n - 1)) : 0;
+
+    if (is_signed && (sum < 0))
+        return -((-sum + half) / (1 << n));
+    return (sum + half) / (1 << n);
+}
+
+/* Four values filtered as the source says, along x then y, or rows first. */
+static int64_t
+ref_filter_value(const gfx3d_blit_source_t *src, int64_t t00, int64_t t10, int64_t t01, int64_t t11, uint32_t wx, uint32_t wy,
+                 int is_signed)
+{
+    const unsigned int n = (src->weight_bits && (src->weight_bits < 8)) ? src->weight_bits : 8;
+
+    if (src->rows_first)
+        return ref_weigh(ref_weigh(t00, t01, wy, src->round, n, is_signed), ref_weigh(t10, t11, wy, src->round, n, is_signed), wx,
+                         src->round, n, is_signed);
+    return ref_weigh(ref_weigh(t00, t10, wx, src->round, n, is_signed), ref_weigh(t01, t11, wx, src->round, n, is_signed), wy,
+                     src->round, n, is_signed);
+}
+
+/* A 4:2:2 source's Y of pixel (x, y), and the U (index 0) or V of pair p of row y about 0, read from view. */
+static int64_t
+ref_luma(const gfx3d_blit_source_t *src, int x, int y, const gfx3d_memory_t *m, const gfx3d_memory_t *view)
+{
+    const uint32_t raw = ref_load(1, m, view, src->surface.wrap, ref_address(&src->surface.buffer, x, y, 2), 2);
+
+    return (src->surface.format == GFX3D_FMT_YUYV) ? (raw & 0xff) : (raw >> 8); /* Y0 U Y1 V, or U Y0 V Y1 */
+}
+
+static int64_t
+ref_chroma(const gfx3d_blit_source_t *src, int p, int y, unsigned int index, int raw_bytes, const gfx3d_memory_t *m,
+           const gfx3d_memory_t *view)
+{
+    const uint32_t pair = ref_load(1, m, view, src->surface.wrap, ref_address(&src->surface.buffer, p, y, 4), 4);
+    const uint32_t raw  = (pair >> (((src->surface.format == GFX3D_FMT_YUYV) ? 8 : 0) + 16 * index)) & 0xff;
+
+    if (raw_bytes)
+        return raw;
+    return src->signed_chroma ? (int64_t) (int8_t) raw : ((int64_t) raw - 128);
+}
+
+/* GFX3D_CONVERT_YUV_FILTERED of a 4:2:2 source at pixel i, j of rectangle r, its nearest texel (u, v): Y, U and V
+   filtered apart, the chroma at its own steps from pair floor(src_x / 2), then converted; into 4:2:2 the chroma as
+   stored, at the steps of the pixel's pair's first, and Y, U and V as they come. */
+static uint32_t
+ref_yuv_filtered(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_t j, int u, int v, const gfx3d_memory_t *m,
+                 const gfx3d_memory_t *view)
+{
+    const gfx3d_blit_source_t *src    = &op->source;
+    const int                  origin = (int) floor_div(r->src_x, 2);
+    const int                  passes = ref_passes(op);
+    const int64_t              ci     = passes ? (i - ref_odd((int64_t) r->left + i)) : i;
+    const int                  p      = ref_texel(&src->chroma_x, origin, ci);
+    int64_t                    y;
+    int64_t                    c[2];
+
+    if (src->filter == GFX3D_FILTER_LINEAR) {
+        const int      u1 = ref_held(&src->x, ref_next(&src->x, ref_placed(&src->x, r->src_x, i)));
+        const int      v1 = ref_held(&src->y, ref_next(&src->y, ref_placed(&src->y, r->src_y, j)));
+        const int      p1 = ref_held(&src->chroma_x, ref_next(&src->chroma_x, ref_placed(&src->chroma_x, origin, ci)));
+        const uint32_t wx = ref_weight(&src->x, i);
+        const uint32_t wy = ref_weight(&src->y, j);
+        const uint32_t wc = ref_weight(&src->chroma_x, ci);
+
+        y = ref_filter_value(src, ref_luma(src, u, v, m, view), ref_luma(src, u1, v, m, view), ref_luma(src, u, v1, m, view),
+                             ref_luma(src, u1, v1, m, view), wx, wy, 0);
+        for (unsigned int k = 0; k < 2; k++)
+            c[k] = ref_filter_value(src, ref_chroma(src, p, v, k, passes, m, view), ref_chroma(src, p1, v, k, passes, m, view),
+                                    ref_chroma(src, p, v1, k, passes, m, view), ref_chroma(src, p1, v1, k, passes, m, view), wc, wy,
+                                    !passes);
+    } else {
+        y = ref_luma(src, u, v, m, view);
+        for (unsigned int k = 0; k < 2; k++)
+            c[k] = ref_chroma(src, p, v, k, passes, m, view);
+    }
+    if (passes)
+        return 0xff000000 | ((uint32_t) y << 16) | ((uint32_t) c[0] << 8) | (uint32_t) c[1];
+    return ref_yuv(&src->yuv, 0xff, y, c[0] + 128, c[1] + 128);
+}
+
+/* Texel (u, v), of raw bits raw, as ARGB8888: converted, or unpacked; and as a tap of the source key: a CI8 one's
+   index, else that colour. */
+static uint32_t
+ref_texel_color(const gfx3d_blit_t *op, int u, int v, uint32_t raw, const gfx3d_memory_t *m, const gfx3d_memory_t *view)
+{
+    return (op->source.convert != GFX3D_CONVERT_BYTES) ? ref_value(op, u, v, m, view) : ref_unpack(op->source.surface.format, raw, NULL);
+}
+
+static uint32_t
+ref_tap(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const gfx3d_memory_t *view)
+{
+    const uint32_t raw = ref_read(1, m, view, &op->source.surface, u, v);
+
+    return (op->source.surface.format == GFX3D_FMT_CI8) ? raw : ref_texel_color(op, u, v, raw, m, view);
+}
+
+/* K under key_taps at pixel i, j of rectangle r, its nearest texel (u, v): of the taps the filter reads, the first the
+   key matches, else the nearest; or the one weighed most, the next texel on an axis from half its weight on. */
+static uint32_t
+ref_tapped_key(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_t j, int u, int v, const gfx3d_memory_t *m,
+               const gfx3d_memory_t *view)
+{
+    const gfx3d_blit_source_t *src = &op->source;
+    int                        tu[4];
+    int                        tv[4];
+
+    if (src->filter != GFX3D_FILTER_LINEAR)
+        return ref_tap(op, u, v, m, view);
+    tu[0] = tu[2] = u;
+    tv[0] = tv[1] = v;
+    tu[1] = tu[3] = ref_held(&src->x, ref_next(&src->x, ref_placed(&src->x, r->src_x, i)));
+    tv[2] = tv[3] = ref_held(&src->y, ref_next(&src->y, ref_placed(&src->y, r->src_y, j)));
+    if (src->key_taps == GFX3D_KEY_TAPS_HEAVIEST)
+        return ref_tap(op, (ref_weight(&src->x, i) >= 128) ? tu[1] : u, (ref_weight(&src->y, j) >= 128) ? tv[2] : v, m, view);
+    for (int k = 0; k < 4; k++)
+        if (ref_key(&op->source_key, ref_tap(op, tu[k], tv[k], m, view)))
+            return ref_tap(op, tu[k], tv[k], m, view);
+    return ref_tap(op, u, v, m, view);
+}
+
+/* The residual's memory, and what it held before the rectangle under AS_COPIED, while ref_blit draws rectangles;
+   NULL while lines and triangles draw, which read no residual. */
+static const gfx3d_memory_t *ref_res_mem;
+static const gfx3d_memory_t *ref_res_view;
+
+/* A colour with the residual at pixel i, j added to its colour channels, each held to 0 to 255. */
+static uint32_t
+ref_residual(const gfx3d_blit_t *op, int64_t i, int64_t j, uint32_t c)
+{
+    const gfx3d_blit_residual_t *res = &op->source.residual;
+    const int                    u   = ref_texel(&res->x, 0, i);
+    const int                    v   = ref_texel(&res->y, 0, j);
+    const int64_t                d   = (int8_t) ref_load(1, ref_res_mem, ref_res_view, res->surface.wrap,
+                                                         ref_address(&res->surface.buffer, u, v, 1), 1);
+    uint32_t                     out = c & 0xff000000;
+
+    for (int sh = 0; sh < 24; sh += 8)
+        out |= (uint32_t) ref_clamp255((int64_t) ((c >> sh) & 0xff) + d) << sh;
+    return out;
+}
 
 /* A surface's sample at pixel i, j of rectangle r; 0 when it stores nothing. */
 static int
@@ -1110,6 +1365,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     const gfx3d_blit_source_t *src = &op->source;
     const int                  u   = ref_texel(&src->x, r->src_x, i);
     const int                  v   = ref_texel(&src->y, r->src_y, j);
+    const int                  filtered_yuv = (src->convert == GFX3D_CONVERT_YUV_FILTERED)
+        && ((src->surface.format == GFX3D_FMT_YUYV) || (src->surface.format == GFX3D_FMT_UYVY));
     unsigned int               shift;
     const uint32_t             a = ref_place(&src->surface, u, v, &shift);
     uint32_t                   c;
@@ -1117,31 +1374,53 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
     if (src->bounded && !ref_inside(view, src->surface.wrap, a, ref_bytes(src->surface.format)))
         return 0;
     out->k = ref_read(1, m, view, &src->surface, u, v);
-    c      = ref_value(op, u, v, m, view);
-    if (src->filter == GFX3D_FILTER_LINEAR) {
+    /* a clear lowest alpha bit of the nearest texel stores nothing; a set one makes the source alpha FFh */
+    if ((src->alpha_mask == GFX3D_ALPHA_MASK_DROP) && !((ref_texel_color(op, u, v, out->k, m, view) >> 24) & 1))
+        return 0;
+    if (filtered_yuv)
+        c = ref_yuv_filtered(op, r, i, j, u, v, m, view); /* which reads the pixel's Y alone, not its pair */
+    else
+        c = ref_value(op, u, v, m, view);
+    if ((src->filter == GFX3D_FILTER_LINEAR) && !filtered_yuv) {
         const int      u1 = ref_held(&src->x, ref_next(&src->x, ref_placed(&src->x, r->src_x, i)));
         const int      v1 = ref_held(&src->y, ref_next(&src->y, ref_placed(&src->y, r->src_y, j)));
         const uint32_t wx = ref_weight(&src->x, i);
 
-        c = ref_lerp(ref_lerp(c, ref_value(op, u1, v, m, view), wx, src->round),
-                     ref_lerp(ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx, src->round),
-                     ref_weight(&src->y, j), src->round);
+        c = ref_filter(src, c, ref_value(op, u1, v, m, view), ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx,
+                       ref_weight(&src->y, j));
     }
-    if (src->convert != GFX3D_CONVERT_CHANNELS)
-        c &= ref_ones(op->dst.format);
-    if ((op->precision == GFX3D_BLIT_RGB10) && (src->convert == GFX3D_CONVERT_CHANNELS)
-        && ((src->surface.format == GFX3D_FMT_XRGB8888_LOW2) || (src->surface.format == GFX3D_FMT_ARGB2101010)
-            || (src->surface.format == GFX3D_FMT_Y16))
-        && (src->filter != GFX3D_FILTER_LINEAR))
-        out->s = ref_wide(src->surface.format, out->k);
-    else if (op->precision == GFX3D_BLIT_RGB10)
-        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? ref_rgb10(c) : ref_wide(op->dst.format, c);
-    else
-        out->s = (src->convert == GFX3D_CONVERT_CHANNELS) ? ref_pack(op->dst.format, c) : c;
-    if (src->key_converted)
-        out->k = out->s;
-    out->argb = (src->convert == GFX3D_CONVERT_CHANNELS) ? c : ref_unpack(op->dst.format, c, NULL);
-    out->argb = ref_source_color(op, out->argb, i, j);
+    if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES) && !ref_passes(op)) /* Y, U and V */
+        c = ref_rgb_yuv(&op->to_yuv, c);
+    if (src->residual.enable && (src->convert != GFX3D_CONVERT_BYTES) && ref_res_mem)
+        c = ref_residual(op, i, j, c);
+    if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES)) { /* Y, U and V, which the pixel's place packs */
+        out->s      = c;
+        out->yuv    = 1;
+        out->k_is_s = src->key_converted;
+        out->argb   = ref_source_color(op, out->s, i, j);
+    } else {
+        if (src->convert == GFX3D_CONVERT_BYTES)
+            c &= ref_ones(op->dst.format);
+        if (ref_at_rgb10(op) && (src->convert != GFX3D_CONVERT_BYTES)
+            && ((src->surface.format == GFX3D_FMT_XRGB8888_LOW2) || (src->surface.format == GFX3D_FMT_ARGB2101010)
+                || (src->surface.format == GFX3D_FMT_Y16))
+            && (src->filter != GFX3D_FILTER_LINEAR))
+            out->s = ref_wide(src->surface.format, out->k);
+        else if (ref_at_rgb10(op))
+            out->s = (src->convert != GFX3D_CONVERT_BYTES) ? ref_rgb10(c) : ref_wide(op->dst.format, c);
+        else
+            out->s = (src->convert != GFX3D_CONVERT_BYTES) ? ref_pack(op->dst.format, c) : c;
+        if (src->key_converted)
+            out->k = out->s;
+        out->argb = (src->convert != GFX3D_CONVERT_BYTES) ? c : ref_unpack(op->dst.format, c, NULL);
+        out->argb = ref_source_color(op, out->argb, i, j);
+    }
+    if (src->key_taps != GFX3D_KEY_TAPS_NONE) { /* K the tap the key compares */
+        out->k      = ref_tapped_key(op, r, i, j, u, v, m, view);
+        out->k_is_s = 0;
+    }
+    if ((src->alpha_mask == GFX3D_ALPHA_MASK_OPAQUE) && ((ref_texel_color(op, u, v, ref_read(1, m, view, &src->surface, u, v), m, view) >> 24) & 1))
+        out->argb |= 0xff000000;
     return 1;
 }
 
@@ -1176,13 +1455,20 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
     const gfx3d_blit_source_t *src = &op->source;
     int                        set;
 
-    out->argb = 0;
+    out->argb   = 0;
+    out->yuv    = 0;
+    out->k_is_s = 0;
     switch (src->kind) {
         case GFX3D_BLIT_SRC_SOLID:
             out->s = src->value;
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
-            out->s = ref_gradient(op, i, j);
+            if (ref_pairs(op)) { /* Y, U and V, K them as the pixel stores them */
+                out->s      = ref_rgb_yuv(&op->to_yuv, ref_gradient_argb(src, i, j));
+                out->yuv    = 1;
+                out->k_is_s = 1;
+            } else
+                out->s = ref_gradient(op, i, j);
             break;
         case GFX3D_BLIT_SRC_SURFACE:
             return ref_surface(op, r, i, j, m, view, out);
@@ -1225,16 +1511,32 @@ static void
 ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint32_t p, const ref_sample_t *sample,
           const gfx3d_blit_outcome_t *chosen, uint32_t write_mask)
 {
-    const int            wide   = op->precision == GFX3D_BLIT_RGB10;
-    const int            blend  = op->blend.enable && (op->select.kind == GFX3D_SELECT_NONE);
+    const int            pairs  = ref_pairs(op);
+    const int            wide   = ref_at_rgb10(op);
+    const int            blend  = ref_blending(op);
     const int            bits   = wide && op->blend.factor_bits;
     const int            blends = blend && ((op->source.kind == GFX3D_BLIT_SRC_SURFACE) || bits);
     const uint32_t       alpha  = (bits && op->blend.alpha_table) ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
-    const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, sample->k)) ? 2 : 0;
+    /* a colour into 4:2:2, or of a source keying after the blend, blended first with D as it is held, before the depth
+       test and the keys, and packed, into 4:2:2 by the pixel's place; K that packed pixel after the blend, unless taps
+       chose it, else a key-converted one S before the blend */
+    const int            after  = op->source.key_after_blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
+        && (op->source.convert != GFX3D_CONVERT_BYTES) && !wide;
+    const int            first  = ((pairs && sample->yuv) || after) && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
+    const uint32_t       d0     = first ? ref_read(0, dst, dst, &op->dst, x, y) : 0;
+    const uint32_t       color  = !first ? sample->s
+                                         : ref_blend(&op->blend, sample->argb,
+                                                     pairs ? ref_pair_color(op->dst.format, d0, x) : ref_unpack(op->dst.format, d0, NULL));
+    const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, color, x)
+                                                         : (first ? ref_pack(op->dst.format, color) : sample->s);
+    const uint32_t       k      = (after && (op->source.key_taps == GFX3D_KEY_TAPS_NONE))
+             ? packed
+             : ((pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->k);
+    const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
     uint32_t             d;
     uint32_t             dw;
-    uint32_t             s = sample->s;
+    uint32_t             s = packed;
     uint32_t             result;
 
     if (op->depth.enable) {
@@ -1260,12 +1562,12 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     else if (blend && bits)
         s = ref_blend_bits(&op->blend, (alpha << 24) | ref_top8(sample->s), sample->s,
                            (ref_unpack(op->dst.format, d, NULL) & 0xff000000) | ref_top8(dw), dw);
-    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
+    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && !pairs && !first) {
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
     if (outcome.action == GFX3D_BLIT_STORE_KEY_XOR)
-        result = sample->k ^ op->xor_value;
+        result = k ^ op->xor_value;
     else if (outcome.action == GFX3D_BLIT_STORE_AVERAGE)
         result = ref_average(s, dw, op->average_breaks, ref_bits(op->dst.format));
     else
@@ -1321,9 +1623,11 @@ ref_rect_pixel(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, const gfx3d_m
     if (!ref_pattern(&pat, ref_pattern_x(op, x), y, &p))
         return;
     if (br && (br->source != GFX3D_BRANCH_SOURCE)) {
-        s.s    = (br->source == GFX3D_BRANCH_PATTERN) ? p : br->value;
-        s.k    = s.s;
-        s.argb = 0;
+        s.s      = (br->source == GFX3D_BRANCH_PATTERN) ? p : br->value;
+        s.k      = s.s;
+        s.argb   = 0;
+        s.yuv    = 0;
+        s.k_is_s = 0;
         if (op->triples.enable && (br->source == GFX3D_BRANCH_VALUE))
             s.s = s.k = ref_triple(op, br->value, x);
     } else if (!ref_source(op, r, i, j, src, view, &s))
@@ -1359,6 +1663,9 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
     const gfx3d_memory_t *src      = op->source.surface.buffer.memory ? op->source.surface.buffer.memory : mem;
     const gfx3d_memory_t *sel      = op->select.surface.buffer.memory ? op->select.surface.buffer.memory : mem;
     const gfx3d_memory_t *bnd      = op->boundary.surface.buffer.memory ? op->boundary.surface.buffer.memory : mem;
+    const gfx3d_memory_t *res      = op->source.residual.surface.buffer.memory ? op->source.residual.surface.buffer.memory : mem;
+    uint8_t              *res_copy = (uint8_t *) malloc(res->size);
+    const gfx3d_memory_t  res_held = { res_copy, res->size };
     uint8_t              *copy     = (uint8_t *) malloc(src->size);
     uint8_t              *sel_copy = (uint8_t *) malloc(sel->size);
     uint8_t              *bnd_copy = (uint8_t *) malloc(bnd->size);
@@ -1372,8 +1679,13 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
         const gfx3d_memory_t    *sel_view = sel;
         const gfx3d_memory_t    *bnd_view = bnd;
 
-        /* as copied: the source, the selector and the boundary as memory held them before the rectangle */
+        ref_res_mem  = res;
+        ref_res_view = res;
+        /* as copied: the source, the selector, the boundary and the residual as memory held them before the
+           rectangle */
         if (op->order == GFX3D_BLIT_AS_COPIED) {
+            memcpy(res_copy, res->base, res->size);
+            ref_res_view = &res_held;
             memcpy(copy, src->base, src->size);
             memcpy(sel_copy, sel->base, sel->size);
             memcpy(bnd_copy, bnd->base, bnd->size);
@@ -1397,6 +1709,8 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
             }
         }
     }
+    ref_res_mem = ref_res_view = NULL;
+    free(res_copy);
     free(copy);
     free(sel_copy);
     free(bnd_copy);
@@ -3045,6 +3359,925 @@ test_stretch(void)
     summary("stretch");
 }
 
+/* A linear filter by fewer bits, and rows first: random stretches of every format by 1 to 8 bits, either way, against
+   the reference; and the ATI Mach64 scaler's filter, transcribed: 4-bit coefficients, (a (16 - c) + b c + 8) >> 4,
+   between the rows and then between those, of 16.16 accumulators. */
+static void
+test_filter_weights(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 800; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_blit(&op, format);
+        random_stretch(&op, (i % 5) ? format : formats[next() % FORMATS]);
+        op.source.filter      = GFX3D_FILTER_LINEAR;
+        op.source.weight_bits = (unsigned int) range(0, 13); /* past 8 at times, which weighs as 8 */
+        op.source.rows_first  = next() % 2;
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        compare("filter weights", &op);
+    }
+    summary("filter weights");
+
+    for (int n = 0; n < 2000; n++) {
+        static const gfx3d_blit_rect_t r = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        uint32_t                       t[4];
+        uint32_t                       expected = 0;
+        uint32_t                       got;
+        const uint32_t                 hacc = (uint32_t) next() & 0xffff; /* the fractions; texels 0 and 1 */
+        const uint32_t                 vacc = (uint32_t) next() & 0xffff;
+        const unsigned int             hc   = (hacc >> 12) & 15;
+        const unsigned int             vc   = (vacc >> 12) & 15;
+
+        for (int k = 0; k < 4; k++)
+            t[k] = (uint32_t) next();
+        for (int c = 0; c < 32; c += 8) { /* mach64_scaler_lerp4 between the rows, then between those */
+            const uint32_t left  = ((((t[0] >> c) & 0xff) * (16 - vc) + ((t[2] >> c) & 0xff) * vc + 8) >> 4);
+            const uint32_t right = ((((t[1] >> c) & 0xff) * (16 - vc) + ((t[3] >> c) & 0xff) * vc + 8) >> 4);
+
+            expected |= ((left * (16 - hc) + right * hc + 8) >> 4) << c;
+        }
+        memcpy(vram, &t[0], 4); /* texels (0, 0) and (1, 0), and (0, 1) and (1, 1) a row of 16 bytes on */
+        memcpy(vram + 4, &t[1], 4);
+        memcpy(vram + 16, &t[2], 4);
+        memcpy(vram + 20, &t[3], 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 16;
+        op.source.filter               = GFX3D_FILTER_LINEAR;
+        op.source.round                = 1;
+        op.source.weight_bits          = 4;
+        op.source.rows_first           = 1;
+        op.source.x                    = (gfx3d_step_t) { hacc, 0, 65536, INT32_MAX, 0 };
+        op.source.y                    = (gfx3d_step_t) { vacc, 0, 65536, INT32_MAX, 0 };
+        op.rects                       = &r;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != expected) {
+            fprintf(stderr, "scaler filter: %08x %08x %08x %08x at %04x, %04x: %08x, not %08x\n", t[0], t[1], t[2], t[3], hacc, vacc, got,
+                    expected);
+            failures++;
+            break;
+        }
+    }
+}
+
+/* The ATI Mach64's YUV matrix (vid_ati_mach64.h, mach64_y2r), not all 9300 */
+static const gfx3d_yuv_matrix_t mach64_y2r = {
+    .coef   = { { 72, 0, 200 }, { 72, -25, -52 }, { 72, 128, 0 } },
+    .offset = { -418 * 64,      136 * 64,         -274 * 64      },
+    .shift  = 6
+};
+
+/* A random YUV_FILTERED source of a 4:2:2 format, its chroma at steps of its own. */
+static void
+random_yuv_filtered(gfx3d_blit_t *op)
+{
+    random_stretch(op, (next() % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
+    op->source.convert       = GFX3D_CONVERT_YUV_FILTERED;
+    op->source.weight_bits   = (unsigned int) range(0, 9);
+    op->source.rows_first    = next() % 2;
+    op->source.signed_chroma = next() % 2;
+    random_step(&op->source.chroma_x);
+    if (next() % 2)
+        op->source.yuv = mach64_y2r;
+    else
+        random_matrix(&op->source.yuv);
+}
+
+/* YUV filtered before conversion: random 4:2:2 sources at random steps, their chroma at its own, by every weighing
+   and order, signed or not, nearest or linear, blended at times, into every RGB format, against the reference, and
+   YUV_FILTERED of an RGB source as CHANNELS; and the ATI Mach64 scaler's sample of 4:2:2 pairs, transcribed: Y between the rows then the
+   columns, U and V the same about 0 at the chroma's own accumulator, 4-bit coefficients, through its matrix. */
+static void
+test_yuv_filtered(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 800; i++) {
+        random_blit(&op, rgb_formats[i % RGB_FORMATS]); /* into the formats colours pack to */
+        if (i % 8)
+            random_yuv_filtered(&op);
+        else { /* an RGB source, which converts as CHANNELS */
+            random_stretch(&op, GFX3D_FMT_RGB565);
+            op.source.convert = GFX3D_CONVERT_YUV_FILTERED;
+        }
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        if (!(i % 4)) { /* blended, at times nearest into a plain store, as the blend path would take it */
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+            if ((i % 8) == 4) {
+                op.source.filter  = GFX3D_FILTER_NEAREST;
+                op.outcome[0].rop = 0xcc;
+            }
+        }
+        compare("yuv filtered", &op);
+    }
+    summary("yuv filtered");
+
+    for (int n = 0; n < 2000; n++) {
+        static const gfx3d_blit_rect_t r         = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        const int                      yuyv      = n % 2;
+        const int                      signed_uv = (n >> 1) % 2;
+        const uint32_t                 hacc      = (uint32_t) next() % (2 << 16); /* pixel 0 or 1, the next on */
+        const uint32_t                 vacc      = (uint32_t) next() & 0xffff;
+        const uint32_t                 uvacc     = (uint32_t) next() & 0xffff; /* pair 0, the next 1 */
+        const int                      x         = (int) (hacc >> 16);
+        const unsigned int             hf        = (hacc >> 12) & 15;
+        const unsigned int             vf        = (vacc >> 12) & 15;
+        const unsigned int             cf        = (uvacc >> 12) & 15;
+        uint8_t                        rows[2][8];
+        int                            yy[4];
+        int                            cu[4];
+        int                            cv[4];
+        int                            luma;
+        int                            c[2];
+        uint32_t                       expected = 0xff000000;
+        uint32_t                       got;
+
+        for (int k = 0; k < 16; k++)
+            rows[k / 8][k % 8] = (uint8_t) next();
+        /* the transcription's taps: Y at (x, 0), (x + 1, 0), (x, 1), (x + 1, 1); chroma of pairs 0 and 1 of both rows */
+        for (int k = 0; k < 4; k++) {
+            const int      px = x + (k & 1);
+            const int      ry = k >> 1;
+            const uint8_t *pr = rows[ry] + (k & 1) * 4; /* pair k & 1 */
+
+            yy[k] = yuyv ? rows[ry][px * 2] : rows[ry][px * 2 + 1];
+            cu[k] = yuyv ? pr[1] : pr[0];
+            cv[k] = yuyv ? pr[3] : pr[2];
+            cu[k] = signed_uv ? (int) (int8_t) cu[k] : (cu[k] - 128);
+            cv[k] = signed_uv ? (int) (int8_t) cv[k] : (cv[k] - 128);
+        }
+        /* mach64_scaler_lerp4 and _lerp4_signed, between the rows, then the columns */
+#define LERP4(a, b, k)  (((a) * (16 - (int) (k)) + (b) * (int) (k) + 8) >> 4)
+#define SLERP4(a, b, k) ((((a) * (16 - (int) (k)) + (b) * (int) (k)) >= 0) ? ((((a) * (16 - (int) (k)) + (b) * (int) (k)) + 8) / 16) \
+                                                                           : -((-((a) * (16 - (int) (k)) + (b) * (int) (k)) + 8) / 16))
+        luma = LERP4(LERP4(yy[0], yy[2], vf), LERP4(yy[1], yy[3], vf), hf);
+        c[0] = SLERP4(SLERP4(cu[0], cu[2], vf), SLERP4(cu[1], cu[3], vf), cf);
+        c[1] = SLERP4(SLERP4(cv[0], cv[2], vf), SLERP4(cv[1], cv[3], vf), cf);
+#undef LERP4
+#undef SLERP4
+        for (int ch = 0; ch < 3; ch++) { /* mach64_y2r_rgb */
+            const int sum = mach64_y2r.coef[ch][0] * luma + mach64_y2r.coef[ch][1] * (c[0] + 128) + mach64_y2r.coef[ch][2] * (c[1] + 128)
+                + mach64_y2r.offset[ch];
+            const int v = (sum < 0) ? 0 : (sum >> mach64_y2r.shift);
+
+            expected |= (uint32_t) ((v > 255) ? 255 : v) << (16 - 8 * ch);
+        }
+        memcpy(vram, rows[0], 8);
+        memcpy(vram + 16, rows[1], 8);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
+        op.source.surface.buffer.pitch = 16;
+        op.source.filter               = GFX3D_FILTER_LINEAR;
+        op.source.convert              = GFX3D_CONVERT_YUV_FILTERED;
+        op.source.round                = 1;
+        op.source.weight_bits          = 4;
+        op.source.rows_first           = 1;
+        op.source.signed_chroma        = signed_uv;
+        op.source.yuv                  = mach64_y2r;
+        op.source.x                    = (gfx3d_step_t) { hacc, 0, 65536, INT32_MAX, 0 };
+        op.source.y                    = (gfx3d_step_t) { vacc, 0, 65536, INT32_MAX, 0 };
+        op.source.chroma_x             = (gfx3d_step_t) { uvacc, 0, 65536, INT32_MAX, 0 };
+        op.rects                       = &r;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != expected) {
+            fprintf(stderr, "scaler 4:2:2 sample, %s, %ssigned: %08x, not %08x\n", yuyv ? "YUYV" : "UYVY", signed_uv ? "" : "un", got,
+                    expected);
+            failures++;
+            break;
+        }
+    }
+}
+
+/* Keys on the filter's taps, and alpha masks: random surfaces of the formats a key compares, CI8 by its index through
+   a palette, 4:2:2 and AYUV8888 under YUV_FILTERED with signed chroma or not, nearest or linear, under EQUAL, NOT_EQUAL
+   and RANGE keys whose match stores nothing or a raster operation, against the reference. Then the ATI Mach64 scaler's
+   key on texels, transcribed: any of the four taps, or the nearest by the 4-bit fractions (NEAREST_TEX_VIS), on their
+   colours; and an alpha mask's dropped and opaque pixels. */
+static void
+test_key_taps(void)
+{
+    static const gfx3d_format_t from[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888,
+                                           GFX3D_FMT_CI8,    GFX3D_FMT_YUYV,     GFX3D_FMT_UYVY,     GFX3D_FMT_AYUV8888 };
+    static uint32_t             palette[256];
+    gfx3d_blit_t                op;
+
+    randomize(vram, VRAM);
+    for (int k = 0; k < 256; k++)
+        palette[k] = next();
+    for (int i = 0; i < 1600; i++) {
+        const gfx3d_format_t f = from[i % 8];
+
+        /* into the formats colours pack to, and 4:2:2 */
+        random_blit(&op, (i % 3) ? rgb_formats[i % RGB_FORMATS] : ((next() % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY));
+        if ((f == GFX3D_FMT_YUYV) || (f == GFX3D_FMT_UYVY)) {
+            random_yuv_filtered(&op);
+            place(&op.source.surface, f, (next() % 4) ? 0 : (int) (1 + next() % 2));
+            op.source.convert = (next() % 3) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
+        } else {
+            random_stretch(&op, f);
+            op.source.convert = (next() % 4) ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+            if (f == GFX3D_FMT_AYUV8888) {
+                op.source.convert       = (next() % 2) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
+                op.source.signed_chroma = next() % 2;
+                random_matrix(&op.source.yuv);
+            }
+        }
+        op.source.palette    = palette;
+        op.source.key_taps   = (i % 5) ? (gfx3d_key_taps_t) (1 + next() % 2) : GFX3D_KEY_TAPS_NONE;
+        op.source.alpha_mask = (gfx3d_alpha_mask_t) (next() % 3);
+        switch (next() % 3) {
+            case 0:
+                random_range(&op.source_key, GFX3D_FMT_ARGB8888);
+                break;
+            default:
+                op.source_key.mode = (next() % 2) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL;
+                op.source_key.mask = (1u << (next() % 24)) | (1u << (next() % 24));
+                op.source_key.key  = next();
+                break;
+        }
+        /* the match storing nothing, a raster operation, or K itself, which shows which tap it is */
+        op.outcome[2]           = (gfx3d_blit_outcome_t) { (gfx3d_blit_action_t) (next() % 3), (uint8_t) next() };
+        op.xor_value            = next();
+        op.source.key_converted = next() % 2;
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        if (!(i % 4)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        compare("key taps", &op);
+    }
+    summary("key taps");
+
+    for (int n = 0; n < 2000; n++) {
+        const int      nearest = n % 2;
+        const int      equal   = (n >> 1) % 2;
+        const uint32_t hacc    = (uint32_t) next() & 0xffff; /* texel 0, the next 1 */
+        const uint32_t vacc    = (uint32_t) next() & 0xffff;
+        const unsigned int hf  = (hacc >> 12) & 15;
+        const unsigned int vf  = (vacc >> 12) & 15;
+        const uint32_t key     = next() & 0xffffff;
+        const uint32_t mask    = (n % 5) ? ((1u << (next() % 24)) | (1u << (next() % 24))) : 0xffffff;
+        const uint32_t d       = next();
+        uint32_t       t[4]; /* the taps: (0, 0), (1, 0), (0, 1), (1, 1) */
+        int            p[4];
+        int            inhibits = 0;
+        uint32_t       expected = 0;
+        uint32_t       got;
+
+        for (int k = 0; k < 4; k++) {
+            t[k] = next();
+            if (!(next() % 3)) /* matching at times */
+                t[k] = (t[k] & ~mask) | (key & mask);
+            /* mach64_3d_texel_key_match: (r << 16 | g << 8 | b) & mask against the key's, CLR_CMP_FN 5 (==) or 4 (!=) */
+            p[k] = equal ? ((t[k] & mask) == (key & mask)) : ((t[k] & mask) != (key & mask));
+        }
+        /* mach64_scaler_source_inhibits */
+        if (nearest)
+            inhibits = (vf >= 8) ? ((hf >= 8) ? p[3] : p[2]) : ((hf >= 8) ? p[1] : p[0]);
+        else
+            inhibits = p[0] || p[1] || p[2] || p[3];
+#define LERP4(a, b, k) (((a) * (16 - (int) (k)) + (b) * (int) (k) + 8) >> 4)
+        for (unsigned int sh = 0; sh < 32; sh += 8) { /* rows first, then the columns */
+            const int c00 = (int) ((t[0] >> sh) & 0xff);
+            const int c10 = (int) ((t[1] >> sh) & 0xff);
+            const int c01 = (int) ((t[2] >> sh) & 0xff);
+            const int c11 = (int) ((t[3] >> sh) & 0xff);
+
+            expected |= (uint32_t) LERP4(LERP4(c00, c01, vf), LERP4(c10, c11, vf), hf) << sh;
+        }
+#undef LERP4
+        expected = inhibits ? d : expected;
+        memcpy(vram, &t[0], 8);
+        memcpy(vram + 16, &t[2], 8);
+        memcpy(vram + 256, &d, 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 16;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.source.filter               = GFX3D_FILTER_LINEAR;
+        op.source.round                = 1;
+        op.source.weight_bits          = 4;
+        op.source.rows_first           = 1;
+        op.source.x                    = (gfx3d_step_t) { hacc, 0, 65536, 1, 1 };
+        op.source.y                    = (gfx3d_step_t) { vacc, 0, 65536, 1, 1 };
+        op.source.key_taps             = nearest ? GFX3D_KEY_TAPS_HEAVIEST : GFX3D_KEY_TAPS_ANY;
+        op.source_key.mode             = equal ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL;
+        op.source_key.key              = key;
+        op.source_key.mask             = mask;
+        op.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        op.outcome[3].action           = GFX3D_BLIT_STORE_NOTHING;
+        rects[0]                       = (gfx3d_blit_rect_t) { 0, 0, 1, 1, 0, 0, 0, 0 };
+        op.rects                       = rects;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != expected) {
+            fprintf(stderr, "scaler texel key, %s, CLR_CMP_FN %d: %08x, not %08x\n", nearest ? "nearest" : "any", equal ? 5 : 4, got,
+                    expected);
+            failures++;
+            break;
+        }
+    }
+
+    for (int n = 0; n < 200; n++) { /* each pixel's own texel, its alpha's lowest bit dropping it or making it opaque */
+        const int opaque = n % 2;
+        uint32_t  t[8];
+        uint32_t  d[8];
+
+        for (int k = 0; k < 8; k++) {
+            t[k] = next();
+            d[k] = next();
+        }
+        memcpy(vram, t, sizeof(t));
+        memcpy(vram + 256, d, sizeof(d));
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.source.alpha_mask           = opaque ? GFX3D_ALPHA_MASK_OPAQUE : GFX3D_ALPHA_MASK_DROP;
+        if (opaque) { /* S by its alpha over D, the alpha 0 but where the mask makes it FFh */
+            op.blend.enable         = 1;
+            op.blend.src            = GFX3D_BLEND_SRC_ALPHA;
+            op.blend.dst            = GFX3D_BLEND_INV_SRC_ALPHA;
+            op.blend.alpha.a.source = GFX3D_SOURCE_ITERATED;
+        }
+        rects[0]      = (gfx3d_blit_rect_t) { 0, 0, 8, 1, 0, 0, 0, 0 };
+        op.rects      = rects;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int k = 0; k < 8; k++) {
+            const uint32_t set  = (t[k] >> 24) & 1;
+            const uint32_t want = opaque ? (set ? (0xff000000 | t[k]) : d[k]) : (set ? t[k] : d[k]);
+            uint32_t       got;
+
+            memcpy(&got, vram + 256 + 4 * k, 4);
+            if ((got & (opaque ? 0x00ffffff : 0xffffffff)) != (want & (opaque ? 0x00ffffff : 0xffffffff))) {
+                fprintf(stderr, "alpha mask, %s, texel %08x over %08x: %08x, not %08x\n", opaque ? "opaque" : "drop", t[k], d[k], got, want);
+                failures++;
+                n = 200;
+                break;
+            }
+        }
+    }
+}
+
+/* A colour reduced into its destination as a span state with the same fields reduces it: rows of ARGB8888 texels copied
+   by CHANNELS, and gradients, blended at times, into the formats a dither reaches, by every dither kind and matrix, a
+   red limit, X error diffusion from a carry of the caller's or the blit's own, a reset of each row, and rounding;
+   against the same colours drawn as spans of a pixel each, their carry the same, its errors left alike. */
+static void
+test_reduce(void)
+{
+    static const gfx3d_format_t into[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555, GFX3D_FMT_RGB332, GFX3D_FMT_ARGB4444 };
+    static const gfx3d_blend_t  factors[][2] = {
+        { GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA }, { GFX3D_BLEND_ONE, GFX3D_BLEND_ONE }, { GFX3D_BLEND_DST_COLOR, GFX3D_BLEND_ZERO }
+    };
+    gfx3d_memory_t oracle_mem = vram_mem;
+
+    oracle_mem.base = expected_vram;
+    randomize(vram, VRAM);
+    for (int n = 0; n < 3000; n++) {
+        const gfx3d_format_t format   = into[n % 5];
+        const unsigned int   bytes    = gfx3d_bytes_per_pixel(format);
+        const int            w        = range(1, 13);
+        const int            x0       = range(0, 20);
+        const int            y        = range(0, 4);
+        const int            gradient = (n % 4) == 3;
+        const int            blend    = !gradient && !(next() % 3);
+        const int            own      = !(next() % 4); /* the blit's own carry, from no error */
+        gfx3d_dither_carry_t carry;
+        gfx3d_dither_carry_t span_carry;
+        gfx3d_fixed_span_t   spans[12];
+        gfx3d_state_t        st;
+        gfx3d_blit_t         op;
+        gfx3d_blit_rect_t    r = { x0, y, x0 + w, y + 1, 0, 0, 0, 0 };
+
+        gfx3d_blit_reset(&op);
+        op.dst.format        = format;
+        op.dst.buffer.offset = 4096;
+        op.dst.buffer.pitch  = 64 * bytes;
+        op.reduce.dither     = (gfx3d_dither_kind_t) (next() % 5);
+        op.reduce.matrix     = (gfx3d_dither_matrix_t) (next() % 3);
+        op.reduce.red_max    = (format == GFX3D_FMT_RGB332) && (next() % 2) ? (uint8_t) range(1, 7) : 0;
+        op.reduce.diffuse    = !(next() % 3);
+        op.reduce.diffuse_row_reset = next() % 2;
+        op.reduce.round      = next() % 2;
+        if (!op.reduce.diffuse && (op.reduce.dither == GFX3D_DITHER_NONE) && !op.reduce.round)
+            op.reduce.round = 1; /* a reduce that does something */
+        memset(&carry, 0, sizeof(carry));
+        carry.valid  = next() % 2;
+        carry.y      = range(0, 4);
+        carry.err[0] = range(-8, 9);
+        carry.err[1] = range(-8, 9);
+        carry.err[2] = range(-8, 9);
+        span_carry   = own ? (gfx3d_dither_carry_t) { 0 } : carry;
+        op.carry     = own ? NULL : &carry;
+        if (gradient) {
+            op.source.kind = GFX3D_BLIT_SRC_GRADIENT;
+            for (int c = 0; c < 4; c++) {
+                op.source.start[c]   = (int64_t) range(0, 256) << 16;
+                op.source.slope_x[c] = range(-0x60000, 0x60000);
+            }
+        } else {
+            op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format       = GFX3D_FMT_ARGB8888;
+            op.source.surface.buffer.pitch = 256;
+            op.source.convert              = GFX3D_CONVERT_CHANNELS;
+            r.src_x                        = range(0, 40);
+            r.src_y                        = range(0, 8);
+        }
+        if (blend) {
+            const int k = (int) (next() % 3);
+
+            op.blend.enable = 1;
+            op.blend.src    = factors[k][0];
+            op.blend.dst    = factors[k][1];
+        }
+        op.rects      = &r;
+        op.rect_count = 1;
+
+        /* the same colours as spans of a pixel each, through a span state reducing as the blit does */
+        gfx3d_state_reset(&st);
+        st.color_format           = format;
+        st.color_buffer           = op.dst.buffer;
+        st.clip_right             = 1024;
+        st.clip_bottom            = 1024;
+        st.span_color             = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+        st.dither                 = op.reduce.dither;
+        st.dither_matrix          = op.reduce.matrix;
+        st.dither_red_max         = op.reduce.red_max;
+        st.span_diffuse           = op.reduce.diffuse;
+        st.span_diffuse_row_reset = op.reduce.diffuse_row_reset;
+        st.round                  = op.reduce.round;
+        st.blend                  = blend;
+        st.blend_src              = op.blend.src;
+        st.blend_dst              = op.blend.dst;
+        st.blend_op               = GFX3D_BLEND_OP_ADD;
+        st.blend_product          = GFX3D_PRODUCT_ROUND;
+        for (int k = 0; k < w; k++) {
+            uint32_t c = 0;
+
+            if (gradient)
+                for (int ch = 0; ch < 4; ch++)
+                    c |= (uint32_t) ref_clamp255(floor_div(op.source.start[ch] + (int64_t) op.source.slope_x[ch] * k, 65536)) << (24 - 8 * ch);
+            else
+                memcpy(&c, vram + r.src_y * 256 + (r.src_x + k) * 4, 4);
+            memset(&spans[k], 0, sizeof(spans[k]));
+            spans[k].y    = y;
+            spans[k].x    = x0 + k;
+            spans[k].n    = 1;
+            spans[k].a.at = (int64_t) (c >> 24) << 16;
+            spans[k].r.at = (int64_t) ((c >> 16) & 0xff) << 16;
+            spans[k].g.at = (int64_t) ((c >> 8) & 0xff) << 16;
+            spans[k].b.at = (int64_t) (c & 0xff) << 16;
+        }
+        memcpy(expected_vram, vram, VRAM);
+        gfx3d_draw_fixed_spans(&oracle_mem, &st, spans, (unsigned int) w, &span_carry);
+        gfx3d_blit_memory(&vram_mem, &op);
+        if (memcmp(vram + 4096 + y * 64 * bytes, expected_vram + 4096 + y * 64 * bytes, (size_t) 64 * bytes)
+            || (!own && memcmp(&carry, &span_carry, sizeof(carry)))) {
+            fprintf(stderr, "reduce case %d: format %d, dither %d matrix %d red %d diffuse %d reset %d round %d, %s, blend %d: not as spans reduce\n", n,
+                    format, op.reduce.dither, op.reduce.matrix, op.reduce.red_max, op.reduce.diffuse, op.reduce.diffuse_row_reset,
+                    op.reduce.round, gradient ? "gradient" : "copy", blend);
+            failures++;
+            if (failures > 8)
+                break;
+        }
+        cases++;
+    }
+    summary("reduce");
+}
+
+/* The ATI Mach64 scaler's RGB to YUV, as vid_ati_mach64_3d.c's mach64_scaler_rgb_to_yuv converts: y = (77 r + 150 g
+   + 29 b + 128) >> 8, u = (((b - y) * 144) >> 8) + 128 and v = (((r - y) * 183) >> 8) + 128, clamped. */
+static const gfx3d_rgb_yuv_matrix_t mach64_r2y = {
+    .coef   = { { 77, 150, 29, 0 }, { 0, 0, 144, -144 }, { 183, 0, 0, -183 } },
+    .offset = { 128, 32768, 32768 },
+    .shift  = 8
+};
+
+static void random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop);
+
+/* An RGB to YUV matrix: the Mach64's, BT.601 (all zero), or any. */
+static void
+random_rgb_yuv(gfx3d_rgb_yuv_matrix_t *m)
+{
+    memset(m, 0, sizeof(gfx3d_rgb_yuv_matrix_t));
+    switch (next() % 3) {
+        case 0:
+            *m = mach64_r2y;
+            break;
+        case 1:
+            break;
+        default:
+            for (int c = 0; c < 3; c++) {
+                for (int k = 0; k < 4; k++)
+                    m->coef[c][k] = range(-300, 300);
+                m->offset[c] = range(-70000, 70000);
+            }
+            m->shift = (unsigned int) range(0, 13);
+            break;
+    }
+}
+
+/* Into YUYV and UYVY: random blits of every source into 4:2:2, against the reference. Colours of RGB surfaces, of
+   gradients and of AYUV8888 through to_yuv, BT.601 or any; YUV_FILTERED's Y, U and V through; the rest as bytes;
+   under keys, raster operations, averages, blends and RGB10, which 4:2:2 does not take. Then BT.601's white and black,
+   and the ATI Mach64 scaler's writes, transcribed: an RGB pixel's Y and its U or V by its place, copied or averaged
+   byte by byte (DP_MIX 17h), and 4:2:2 through, a pair's pixels at one chroma sample. */
+static void
+test_yuv_destination(void)
+{
+    gfx3d_blit_t                        op;
+    static const gfx3d_rgb_yuv_matrix_t zero;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        random_blit(&op, (i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
+        switch (i % 6) {
+            case 0:
+            case 1:
+                random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+                op.source.convert = GFX3D_CONVERT_CHANNELS;
+                break;
+            case 2:
+                random_yuv_filtered(&op);
+                break;
+            case 3:
+                random_stretch(&op, GFX3D_FMT_AYUV8888);
+                op.source.convert = (next() % 2) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
+                random_matrix(&op.source.yuv);
+                break;
+            case 4:
+                random_source(&op, GFX3D_BLIT_SRC_GRADIENT, 0);
+                break;
+            default: /* as random_blit has it: bytes, mono bits or a value */
+                break;
+        }
+        random_rgb_yuv(&op.to_yuv);
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        random_source_key(&op, GFX3D_BLIT_STORE_KEY_XOR, 0);
+        op.source.key_converted = !(next() % 3);
+        if (!(i % 4)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        if (!(i % 7)) { /* each byte averaged */
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+            op.average_breaks    = 0x80;
+        }
+        if (!(i % 9))
+            op.precision = GFX3D_BLIT_RGB10;
+        compare("yuv destination", &op);
+    }
+    summary("yuv destination");
+
+    CHECK(gfx3d_rgb_yuv(gfx3d_rgb_yuv_matrix_of(&zero), 0xffffffff) == 0xffeb8080);
+    CHECK(gfx3d_rgb_yuv(gfx3d_rgb_yuv_matrix_of(&zero), 0x00000000) == 0x00108080);
+    CHECK(gfx3d_rgb_yuv_matrix_of(&mach64_r2y) == &mach64_r2y);
+
+    for (int n = 0; n < 2000; n++) {
+        const int      yuyv    = n % 2;
+        const int      x       = (n >> 1) % 2; /* the pixel, the first or second of its pair */
+        const int      average = (n >> 2) % 2;
+        const uint32_t argb    = next();
+        const uint32_t d       = next() & 0xffff;
+        const int      rr      = (argb >> 16) & 0xff;
+        const int      gg      = (argb >> 8) & 0xff;
+        const int      bb      = argb & 0xff;
+        /* mach64_scaler_rgb_to_yuv, then mach64_scaler_write_pixel_yuv422's packing in VYUY's order (YVYU swaps each
+           half's bytes) and mach64_scaler_mix_bytes */
+        const int y       = (77 * rr + 150 * gg + 29 * bb + 128) >> 8;
+        const int u       = (int) ref_clamp255(floor_div((bb - y) * 144, 256) + 128);
+        const int v       = (int) ref_clamp255(floor_div((rr - y) * 183, 256) + 128);
+        uint32_t  packed  = (uint32_t) y | ((uint32_t) (x ? v : u) << 8);
+        uint32_t  expected;
+        uint32_t  got;
+
+        if (!yuyv)
+            packed = ((packed & 0xff) << 8) | (packed >> 8);
+        expected = average ? ((((packed & 0xff) + (d & 0xff)) >> 1) | ((((packed >> 8) + (d >> 8)) >> 1) << 8)) : packed;
+        memcpy(vram, &argb, 4);
+        vram[256 + 2 * x]     = (uint8_t) d;
+        vram[256 + 2 * x + 1] = (uint8_t) (d >> 8);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.to_yuv                      = mach64_r2y;
+        if (average) {
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+            op.average_breaks    = 0x80;
+        }
+        rects[0]      = (gfx3d_blit_rect_t) { x, 0, x + 1, 1, 0, 0, 0, 0 };
+        op.rects      = rects;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        got = vram[256 + 2 * x] | ((uint32_t) vram[256 + 2 * x + 1] << 8);
+        if (got != expected) {
+            fprintf(stderr, "scaler RGB into %s, pixel %d, %s: %04x, not %04x\n", yuyv ? "YUYV" : "UYVY", x, average ? "averaged" : "copied",
+                    got, expected);
+            failures++;
+            break;
+        }
+    }
+
+    for (int n = 0; n < 2000; n++) {
+        const int      yuyv   = n % 2;
+        const int      x0     = range(0, 4); /* the row's first pixel, the first or the second of its pair */
+        const int      width  = range(1, 6);
+        const uint32_t h      = (uint32_t) next() % (4 << 16);
+        const uint32_t h_inc  = (uint32_t) range(0, 3 << 16);
+        const uint32_t uv     = (uint32_t) next() % (2 << 16);
+        const uint32_t uv_inc = (uint32_t) range(0, 2 << 16);
+        uint8_t        pairs[4][4];
+        int            fail = 0;
+
+        for (int k = 0; k < 16; k++)
+            pairs[k / 4][k % 4] = (uint8_t) next();
+        memcpy(vram, pairs, 16);
+        memset(vram + 256, 0, 32);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = op.dst.format;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_YUV_FILTERED;
+        op.source.x                    = (gfx3d_step_t) { h, h_inc, 65536, 7, 1 };
+        op.source.y                    = (gfx3d_step_t) { 0, 0, 65536, 0, 1 };
+        op.source.chroma_x             = (gfx3d_step_t) { uv, uv_inc, 65536, 3, 1 };
+        rects[0]                       = (gfx3d_blit_rect_t) { x0, 0, x0 + width, 1, 0, 0, 0, 0 };
+        op.rects                       = rects;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int dx = 0; dx < width; dx++) {
+            /* mach64_scaler_draw, replicating: Y at HACC, the chroma at UV_HACC of the pair's first pixel, dx - 1 for a
+               second, held to the source; both as stored, in VYUY's order */
+            const int      xx     = x0 + dx;
+            const int      pair   = (xx & 1) ? (dx - 1) : dx;
+            const int64_t  hacc   = (int64_t) h + (int64_t) dx * h_inc;
+            const int64_t  uvacc  = (int64_t) uv + (int64_t) pair * uv_inc;
+            const int      sx     = (int) ((hacc >> 16) > 7 ? 7 : (hacc >> 16));
+            const int      ux     = (int) ((uvacc < 0) ? 0 : (((uvacc >> 16) > 3) ? 3 : (uvacc >> 16)));
+            const uint8_t *py     = pairs[sx >> 1];
+            const uint8_t *pc     = pairs[ux];
+            const int      luma   = yuyv ? py[(sx & 1) * 2] : py[(sx & 1) * 2 + 1];
+            const int      chroma = yuyv ? pc[(xx & 1) ? 3 : 1] : pc[(xx & 1) ? 2 : 0];
+            const uint32_t want   = yuyv ? ((uint32_t) luma | ((uint32_t) chroma << 8)) : ((uint32_t) chroma | ((uint32_t) luma << 8));
+            const uint32_t got    = vram[256 + 2 * xx] | ((uint32_t) vram[256 + 2 * xx + 1] << 8);
+
+            if (got != want) {
+                fprintf(stderr, "scaler 4:2:2 through into %s, pixel %d of a row from %d: %04x, not %04x\n", yuyv ? "YUYV" : "UYVY", xx,
+                        x0, got, want);
+                fail = 1;
+            }
+        }
+        if (fail) {
+            failures++;
+            break;
+        }
+    }
+}
+
+/* A residual of signed bytes on a surface that converts, at copy steps or any, in the memory drawn to or in its own:
+   random blits of RGB and 4:2:2 sources into RGB and 4:2:2, blended and keyed at times, against the reference; and the
+   ATI Rage XL's IDCT, transcribed: a residual added to each component of the scaled pixel and held, RGB or Y, U and V
+   after the scaler's RGB to YUV. */
+static void
+test_residual(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 1200; i++) {
+        random_blit(&op, (i % 3) ? rgb_formats[i % RGB_FORMATS] : ((i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY));
+        if (i % 4)
+            random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        else
+            random_yuv_filtered(&op);
+        /* a source of bytes, which takes no residual, at times */
+        op.source.convert         = (i % 7) ? ((op.source.convert == GFX3D_CONVERT_BYTES) ? GFX3D_CONVERT_CHANNELS : op.source.convert)
+                                            : GFX3D_CONVERT_BYTES;
+        op.source.residual.enable = 1;
+        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (next() % 4) ? 0 : (int) (1 + next() % 2)); /* a byte a texel */
+        if ((i % 5) == 0) { /* the source in memory of its own, the residual in the memory drawn to */
+            op.source.surface.buffer.offset %= OTHER / 2;
+            op.source.surface.buffer.memory = &other_mem;
+        } else if (next() % 3)
+            op.source.residual.surface.buffer.memory = &other_mem;
+        if (next() % 2) {
+            random_step(&op.source.residual.x);
+            random_step(&op.source.residual.y);
+        }
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        if (!(i % 4)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        random_rgb_yuv(&op.to_yuv);
+        compare("residual", &op);
+    }
+    summary("residual");
+
+    for (int n = 0; n < 1000; n++) {
+        const int      yuv = n % 2;
+        uint32_t       t[8];
+        int8_t         resid[8];
+        gfx3d_blit_rect_t row = { 0, 0, 8, 1, 0, 0, 0, 0 };
+
+        for (int k = 0; k < 8; k++) {
+            t[k]     = next();
+            resid[k] = (int8_t) next();
+        }
+        memcpy(vram, t, sizeof(t));
+        memcpy(vram + 128, resid, sizeof(resid));
+        memset(vram + 256, 0, 32);
+        gfx3d_blit_reset(&op);
+        op.dst.format                          = yuv ? GFX3D_FMT_YUYV : GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset                   = 256;
+        op.dst.buffer.pitch                    = 64;
+        op.source.kind                         = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format               = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch         = 64;
+        op.source.convert                      = GFX3D_CONVERT_CHANNELS;
+        op.source.residual.enable              = 1;
+        op.source.residual.surface.buffer.offset = 128;
+        op.source.residual.surface.buffer.pitch  = 64;
+        op.to_yuv                              = mach64_r2y;
+        op.rects                               = &row;
+        op.rect_count                          = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int k = 0; k < 8; k++) {
+            /* mach64_scaler_add_residual on the pixel, RGB, or Y, U and V after mach64_scaler_rgb_to_yuv */
+            int      c[3] = { (int) ((t[k] >> 16) & 0xff), (int) ((t[k] >> 8) & 0xff), (int) (t[k] & 0xff) };
+            uint32_t want;
+            uint32_t got;
+
+            if (yuv) {
+                const int y = (77 * c[0] + 150 * c[1] + 29 * c[2] + 128) >> 8;
+
+                c[1] = (int) ref_clamp255(floor_div((c[2] - y) * 144, 256) + 128); /* U */
+                c[2] = (int) ref_clamp255(floor_div(((int) ((t[k] >> 16) & 0xff) - y) * 183, 256) + 128); /* V */
+                c[0] = y;
+            }
+            for (int ch = 0; ch < 3; ch++)
+                c[ch] = (int) ref_clamp255(c[ch] + resid[k]);
+            if (yuv) {
+                want = (uint32_t) c[0] | ((uint32_t) ((k & 1) ? c[2] : c[1]) << 8);
+                got  = vram[256 + 2 * k] | ((uint32_t) vram[257 + 2 * k] << 8);
+            } else {
+                want = (t[k] & 0xff000000) | ((uint32_t) c[0] << 16) | ((uint32_t) c[1] << 8) | (uint32_t) c[2];
+                memcpy(&got, vram + 256 + 4 * k, 4);
+            }
+            if (got != want) {
+                fprintf(stderr, "IDCT residual into %s, pixel %d: %08x, not %08x\n", yuv ? "YUYV" : "ARGB8888", k, got, want);
+                failures++;
+                n = 1000;
+                break;
+            }
+        }
+    }
+}
+
+/* K after the blend: random blits of colours into RGB and 4:2:2, blended at times, under keys on the pixel as stored
+   whose match stores nothing, a raster operation or K, with key_converted and taps at times, which taps take over,
+   against the reference. Then a blend that stores 0 keyed on 0, and a rounded colour keyed on its rounding, K being
+   the pixel as stored. */
+static void
+test_key_after_blend(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        const gfx3d_format_t format = (i % 3) ? rgb_formats[i % RGB_FORMATS] : ((i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
+
+        random_blit(&op, format);
+        if (i % 4)
+            random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        else
+            random_yuv_filtered(&op);
+        if (op.source.convert == GFX3D_CONVERT_BYTES)
+            op.source.convert = GFX3D_CONVERT_CHANNELS;
+        op.source.key_after_blend = 1;
+        op.source.key_converted   = next() % 2;
+        op.source.key_taps        = (i % 6) ? GFX3D_KEY_TAPS_NONE : GFX3D_KEY_TAPS_ANY;
+        if ((format != GFX3D_FMT_YUYV) && (format != GFX3D_FMT_UYVY) && !(next() % 3))
+            random_range(&op.source_key, format);
+        else {
+            op.source_key.mode = (next() % 2) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL;
+            op.source_key.mask = (1u << (next() % 16)) | (1u << (next() % 16));
+            op.source_key.key  = next();
+        }
+        op.outcome[2] = (gfx3d_blit_outcome_t) { (gfx3d_blit_action_t) (next() % 3), (uint8_t) next() };
+        op.xor_value  = next();
+        if (i % 2) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        random_rgb_yuv(&op.to_yuv);
+        if ((i % 9) == 1) /* into RGB, which keys as key_converted says at RGB10 */
+            op.precision = GFX3D_BLIT_RGB10;
+        compare("key after blend", &op);
+    }
+    summary("key after blend");
+
+    for (int k = 0; k < 4; k++) { /* a key on 0 drops every pixel the blend makes 0; a key on a texel drops none */
+        static const uint16_t texels[4] = { 0x1234, 0x8410, 0xf81f, 0x07e0 };
+        const int             yuyv      = k / 2;
+        gfx3d_blit_rect_t     row       = { 0, 0, 4, 1, 0, 0, 0, 0 };
+
+        memcpy(vram, texels, sizeof(texels));
+        memset(vram + 256, 0xa5, 8);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_RGB565;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.source.key_after_blend      = 1;
+        op.source_key.mode             = GFX3D_KEY_EQUAL;
+        op.source_key.mask             = 0xffff;
+        op.source_key.key              = (k % 2) ? texels[1] : 0;
+        op.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        op.blend.enable                = 1;
+        op.blend.src                   = GFX3D_BLEND_ZERO;
+        op.blend.dst                   = GFX3D_BLEND_ZERO;
+        op.rects                       = &row;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int x = 0; x < 4; x++) {
+            const uint32_t got = vram[256 + 2 * x] | ((uint32_t) vram[257 + 2 * x] << 8);
+
+            CHECK(got == ((k % 2) ? 0 : 0xa5a5u));
+        }
+    }
+
+    { /* rounded, half a step added: K the rounded pixel, not the truncated one */
+        const uint32_t    c   = 0xff0c0c0c; /* 12: red and blue keep 8 of 5 bits, 16 rounded; green 12, 14 rounded */
+        gfx3d_blit_rect_t one = { 0, 0, 1, 1, 0, 0, 0, 0 };
+
+        memcpy(vram, &c, 4);
+        memset(vram + 256, 0xa5, 2);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_RGB565;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.reduce.round                = 1;
+        op.source.key_after_blend      = 1;
+        op.source_key.mode             = GFX3D_KEY_EQUAL;
+        op.source_key.mask             = 0xffff;
+        op.source_key.key              = gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff100e10);
+        op.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        op.rects                       = &one;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        CHECK((vram[256] == 0xa5) && (vram[257] == 0xa5));
+    }
+}
+
 /* Channels between every pair of RGB formats gfx3d packs, nearest and linear; CI8 through a palette or as grey;
    YUYV, UYVY and AYUV8888 through the chips' matrices, BT.601 and any other. */
 static void
@@ -3392,6 +4625,26 @@ test_footprint(void)
         op.boundary.surface.buffer.memory = NULL;
         footprint_case(&op);
     }
+    /* and of a residual in the memory drawn to, at steps of its own */
+    for (int i = 0; i < 300; i++) {
+        random_blit(&op, rgb_formats[i % RGB_FORMATS]);
+        random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        op.source.convert         = GFX3D_CONVERT_CHANNELS;
+        op.source.residual.enable = 1;
+        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (int) (next() % 3));
+        if (next() % 2) {
+            random_step(&op.source.residual.x);
+            random_step(&op.source.residual.y);
+        }
+        footprint_case(&op);
+    }
+    /* and of 4:2:2 sources filtered before conversion, whose chroma reads pairs at steps of its own, into 4:2:2 from
+       the pair of a row's first pixel when it is the second of its pair */
+    for (int i = 0; i < 300; i++) {
+        random_blit(&op, (i % 3) ? formats[i % FORMATS] : ((i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY));
+        random_yuv_filtered(&op);
+        footprint_case(&op);
+    }
     /* none of a rectangle wholly left of them, whose bits lie apart from the other's */
     random_blit(&op, GFX3D_FMT_RGB565);
     random_boundary(&op);
@@ -3641,6 +4894,37 @@ blend_or_generic(const gfx3d_blit_t *op)
         : NULL;
 }
 
+/* The path of a blit that the fill, copy, stretch and blend paths leave: the raster operation path for a solid or no
+   source, or a surface's raw texels at unit steps along x; with an opaque pattern; without a blend; and without an
+   average among the outcomes its keys reach. Else the generic path. */
+static const char *
+rop_or_generic(const gfx3d_blit_t *op)
+{
+    const gfx3d_blit_source_t *src   = &op->source;
+    const unsigned int         bytes = gfx3d_bytes_per_pixel(op->dst.format);
+    const int                  sk    = (op->source_key.mode != GFX3D_KEY_OFF) && (src->kind != GFX3D_BLIT_SRC_NONE);
+    const int                  dk    = op->dest_key.mode != GFX3D_KEY_OFF;
+    const gfx3d_format_t       sf    = src->surface.format;
+
+    if (op->blend.enable || ((op->pattern.kind == GFX3D_PATTERN_MONO) && op->pattern.transparent))
+        return NULL;
+    if (src->kind == GFX3D_BLIT_SRC_SURFACE) {
+        const int packs_back = (sf == GFX3D_FMT_RGB332) || (sf == GFX3D_FMT_ARGB1555) || (sf == GFX3D_FMT_RGB565)
+            || (sf == GFX3D_FMT_ARGB4444) || (sf == GFX3D_FMT_RGB888) || (sf == GFX3D_FMT_ARGB8888);
+
+        if ((src->filter == GFX3D_FILTER_LINEAR) || (gfx3d_bytes_per_pixel(sf) != bytes) || (src->x.step != 1)
+            || (src->x.denominator > 1)
+            || ((src->convert != GFX3D_CONVERT_BYTES)
+                && ((src->convert != GFX3D_CONVERT_CHANNELS) || (sf != op->dst.format) || !packs_back)))
+            return NULL;
+    } else if ((src->kind != GFX3D_BLIT_SRC_SOLID) && (src->kind != GFX3D_BLIT_SRC_NONE))
+        return NULL;
+    for (int k = 0; k < 4; k++)
+        if ((!(k & 2) || sk) && (!(k & 1) || dk) && (op->outcome[k].action == GFX3D_BLIT_STORE_AVERAGE))
+            return NULL;
+    return "rop";
+}
+
 /* A source key, and an outcome for its match, at times. */
 static void
 random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop)
@@ -3732,7 +5016,7 @@ test_fill_path(void)
                 op.pattern.kind      = GFX3D_PATTERN_SOLID;
                 break;
         }
-        compare_path("fill path near", &op, NULL);
+        compare_path("fill path near", &op, rop_or_generic(&op));
     }
     summary("fill path");
 }
@@ -3870,9 +5154,9 @@ test_copy_path(void)
                 op.pattern.transparent = 1;
                 break;
             case 4:
-                /* Y8 aside, whose packing gfx3d.h leaves unsaid */
-                op.blend.enable = format != GFX3D_FMT_Y8;
-                op.outcome[0].rop ^= (format == GFX3D_FMT_Y8);
+                /* Y8 aside, whose packing gfx3d.h leaves unsaid, and 4:2:2, which blends colours alone */
+                op.blend.enable = (format != GFX3D_FMT_Y8) && (format != GFX3D_FMT_YUYV);
+                op.outcome[0].rop ^= !op.blend.enable;
                 break;
             case 5:
                 op.dst.format            = GFX3D_FMT_XRGB8888;
@@ -3883,7 +5167,7 @@ test_copy_path(void)
                 op.source.surface.format = (bytes == 2) ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
                 break;
         }
-        compare_path("copy path near", &op, blend_or_generic(&op));
+        compare_path("copy path near", &op, op.blend.enable ? blend_or_generic(&op) : rop_or_generic(&op));
     }
     summary("copy path");
 }
@@ -3908,9 +5192,10 @@ test_key_copy_path(void)
         displace(&op.dst, i / FORMATS);
         if ((i % 3) == 1)
             op.source.surface = op.dst;
+        /* each outcome the texel, nothing, or the raster operation that leaves D, which stores nothing as well */
         for (int k = 0; k < 4; k++) {
-            op.outcome[k].action = (next() % 2) ? GFX3D_BLIT_STORE_NOTHING : GFX3D_BLIT_STORE_ROP;
-            op.outcome[k].rop    = 0xcc;
+            op.outcome[k].action = (next() % 3) ? GFX3D_BLIT_STORE_ROP : GFX3D_BLIT_STORE_NOTHING;
+            op.outcome[k].rop    = (next() % 2) ? 0xcc : 0xaa;
         }
         op.source_key.mode = (gfx3d_key_mode_t) (next() % 3);
         op.dest_key.mode   = (op.source_key.mode == GFX3D_KEY_OFF) ? (gfx3d_key_mode_t) range(1, 3) : (gfx3d_key_mode_t) (next() % 3);
@@ -3928,13 +5213,152 @@ test_key_copy_path(void)
         else if (op.dest_key.mode == GFX3D_KEY_RANGE)
             op.dest_key.mode = GFX3D_KEY_EQUAL;
         random_clip_rects(&op);
-        compare_path("key copy path", &op, "key copy");
+        /* a range's channels compare in place on the raster operation path */
+        compare_path("key copy path", &op,
+                     ((op.source_key.mode == GFX3D_KEY_RANGE) || (op.dest_key.mode == GFX3D_KEY_RANGE)) ? "rop" : "key copy");
 
-        /* a step away: an outcome that stores another value */
-        op.outcome[(op.source_key.mode != GFX3D_KEY_OFF) ? 2 : 1].action = GFX3D_BLIT_STORE_KEY_XOR;
-        compare_path("key copy path near", &op, NULL);
+        /* a step away: an outcome that stores another value, or that leaves D but for a result bit */
+        {
+            gfx3d_blit_outcome_t *matched = &op.outcome[(op.source_key.mode != GFX3D_KEY_OFF) ? 2 : 1];
+
+            if (i % 2)
+                matched->action = GFX3D_BLIT_STORE_KEY_XOR;
+            else {
+                matched->action = GFX3D_BLIT_STORE_ROP;
+                matched->rop    = 0xaa;
+                op.result_set   = 1u << (next() % (8 * bytes));
+            }
+        }
+        compare_path("key copy path near", &op, rop_or_generic(&op));
     }
     summary("key copy path");
+}
+
+/* A range key's alpha held to one value at times, where its format stores one: random_range leaves a channel of a
+   bit or two open. */
+static void
+narrow_alpha(gfx3d_color_key_t *key)
+{
+    for (int f = 0; (key->mode == GFX3D_KEY_RANGE) && (f < FIELDS); f++)
+        if ((fields[f].format == key->format) && (fields[f].channels == 4) && (next() % 2)) {
+            const uint32_t top   = (1u << fields[f].bits[0]) - 1;
+            const uint32_t alpha = (next() % (top + 1)) << fields[f].shift[0];
+
+            key->low  = (key->low & ~(top << fields[f].shift[0])) | alpha;
+            key->high = (key->high & ~(top << fields[f].shift[0])) | alpha;
+        }
+}
+
+/* A raster operation that reads D whatever P and S hold, and does not leave it: D's two cases differ in each of the
+   four of P and S. */
+static uint8_t
+rop_through_d(void)
+{
+    uint8_t rop = 0;
+
+    for (int pair = 0; pair < 4; pair++)
+        rop |= (uint8_t) (((next() % 2) ? 1 : 2) << (2 * pair));
+    return (rop == 0xaa) ? 0x55 : rop;
+}
+
+/* ROP: the raw texels at unit steps along x, a solid source or none; any raster operation, a key's xor or nothing in
+   each outcome, among them the one that leaves D; the result bits and a mask of any bits; any opaque pattern.
+   Through keys of every mode, with a key on the result at times, or without keys. Onto itself in either order, from
+   host memory, in tiles, and held along x. The first outcome reads D in a bit the mask and the result bits
+   leave, which keeps a surface from the copy paths; a fixed S, whose key picks its outcomes once for the blit, has
+   every outcome read D or store nothing, which keeps it from the fill path. */
+static void
+test_rop_path(void)
+{
+    static const gfx3d_blit_action_t actions[4] = { GFX3D_BLIT_STORE_ROP, GFX3D_BLIT_STORE_ROP, GFX3D_BLIT_STORE_NOTHING,
+                                                    GFX3D_BLIT_STORE_KEY_XOR };
+    gfx3d_blit_t                     op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 3000; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+        const int            keyed  = (i % 4) != 0;
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, ((i % 3) == 0) ? GFX3D_BLIT_SRC_SURFACE : (((i % 3) == 1) ? GFX3D_BLIT_SRC_SOLID : GFX3D_BLIT_SRC_NONE), 0);
+        op.pattern.transparent = 0;
+        displace(&op.dst, i / FORMATS);
+        if (op.source.kind == GFX3D_BLIT_SRC_SURFACE) {
+            displace(&op.source.surface, i / FORMATS / 5);
+            if ((i % 2) == 1)
+                op.source.surface = op.dst; /* onto itself */
+            if ((i % 7) == 3) {
+                /* host data, which does not wrap: its size is no power of two */
+                op.source.surface.buffer.memory = &host_mem;
+                op.source.surface.buffer.offset = (uint32_t) range(0, 600);
+                op.source.surface.buffer.pitch  = (uint32_t) range(4, 24) * bytes;
+                op.source.surface.wrap          = 0;
+                op.source.bounded               = next() % 2;
+            }
+            if ((i % 5) == 2) {
+                random_step(&op.source.y);
+                op.source.x.phase = (uint32_t) range(0, 8);
+            }
+            if ((i % 11) == 4) { /* held along x: a run that leaves the limit goes pixel by pixel */
+                op.source.x.clamp = 1;
+                op.source.x.limit = (i % 2) ? 2 * CANVAS_W : range(4, 40);
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            const int surface = op.source.kind == GFX3D_BLIT_SRC_SURFACE;
+
+            op.outcome[k].action = surface ? actions[next() % 4] : actions[next() % 3];
+            op.outcome[k].rop    = surface ? (((next() % 8) == 0) ? 0xaa : (uint8_t) next()) : rop_through_d();
+        }
+        op.outcome[0].action = GFX3D_BLIT_STORE_ROP;
+        op.outcome[0].rop    = rop_through_d();
+        op.xor_value         = next();
+        op.write_mask        = (next() % 2) ? open_mask(bytes) : next();
+        random_result_bits(&op);
+        {
+            const uint32_t kept = 1u << (next() % (8 * bytes));
+
+            op.write_mask |= kept;
+            op.result_clear &= ~kept;
+            op.result_set &= ~kept;
+        }
+        if (keyed) {
+            op.source_key.mode = (gfx3d_key_mode_t) (next() % 4);
+            op.dest_key.mode   = (gfx3d_key_mode_t) (next() % 4);
+            op.source_key.mask = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+            op.source_key.key  = next();
+            op.dest_key.mask   = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+            op.dest_key.key    = next();
+            /* range keys over the formats the reference knows the channels of */
+            if ((op.source_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+                random_range(&op.source_key, format);
+            else if (op.source_key.mode == GFX3D_KEY_RANGE)
+                op.source_key.mode = GFX3D_KEY_EQUAL;
+            if ((op.dest_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+                random_range(&op.dest_key, format);
+            else if (op.dest_key.mode == GFX3D_KEY_RANGE)
+                op.dest_key.mode = GFX3D_KEY_EQUAL;
+            narrow_alpha(&op.source_key);
+            narrow_alpha(&op.dest_key);
+            if (format != GFX3D_FMT_YUYV)
+                random_result_key(&op, format);
+        }
+        random_clip_rects(&op);
+        compare_path("rop path", &op, "rop");
+
+        /* a step away: an average, a transparent pattern */
+        if (i % 2)
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        else {
+            random_pattern(&op.pattern, GFX3D_PATTERN_MONO, bytes);
+            op.pattern.transparent = 1;
+        }
+        compare_path("rop path near", &op, NULL);
+    }
+    summary("rop path");
 }
 
 /* MONO: host and video memory bits at unit steps along x, a solid pattern, each bit storing a value or keeping D:
@@ -4100,9 +5524,14 @@ test_line_path(void)
         const gfx3d_format_t format = formats[i % FORMATS];
         const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
         const char          *taken;
+        int                  packs;
 
         random_blit(&op, format);
         random_source(&op, (gfx3d_blit_source_kind_t) (next() % 5), next() % 2);
+        /* a colour into 4:2:2 packs at each pixel's place in its pair, which the line path does not */
+        packs = (format == GFX3D_FMT_YUYV)
+            && ((op.source.kind == GFX3D_BLIT_SRC_GRADIENT)
+                || ((op.source.kind == GFX3D_BLIT_SRC_SURFACE) && (op.source.convert != GFX3D_CONVERT_BYTES)));
         if (reads_memory_kind(op.source.kind))
             op.order = GFX3D_BLIT_AS_COPIED;
         op.outcome[0].rop = (next() % 2) ? rops[next() % 4] : rop_without_d();
@@ -4113,7 +5542,7 @@ test_line_path(void)
         random_walk(&walk);
         random_line_pattern(&pattern, bytes);
         taken = gfx3d_blit_path(&vram_mem, &op, &walk, &pattern);
-        CHECK(!walk.pixels || (taken && !strcmp(taken, "line")));
+        CHECK(!walk.pixels || (packs ? !taken : (taken && !strcmp(taken, "line"))));
         compare_draw("line path", &op, &walk, &pattern);
 
         /* without a pattern of its own, the blit's: one P, unless an operation of P reads a mono or colour one */
@@ -4121,7 +5550,7 @@ test_line_path(void)
         op.pattern.transparent = 0;
         taken                  = gfx3d_blit_path(&vram_mem, &op, &walk, NULL);
         CHECK(!walk.pixels
-              || (((op.pattern.kind == GFX3D_PATTERN_SOLID) || !(gfx3d_rop_operands(op.outcome[0].rop) & GFX3D_ROP_P))
+              || ((!packs && ((op.pattern.kind == GFX3D_PATTERN_SOLID) || !(gfx3d_rop_operands(op.outcome[0].rop) & GFX3D_ROP_P)))
                       ? (taken && !strcmp(taken, "line"))
                       : !taken));
         compare_draw("line path", &op, &walk, NULL);
@@ -4451,6 +5880,7 @@ test_verify(void)
     test_fill_path();
     test_copy_path();
     test_key_copy_path();
+    test_rop_path();
     test_mono_path();
     test_stretch_path();
     test_line_path();
@@ -4565,8 +5995,69 @@ test_reset(void)
           && (op.select.x.limit == INT32_MAX) && !op.average_breaks);
     /* pixels under a byte from its top bits */
     CHECK(!op.dst.lsb_first && !op.source.surface.lsb_first && !op.select.surface.lsb_first);
-    /* nor packed 24 bpp */
-    CHECK(!op.triples.enable && !op.triples.phase);
+    /* nor packed 24 bpp, and a linear filter by 8 bits along x first */
+    CHECK(!op.triples.enable && !op.triples.phase && !op.source.weight_bits && !op.source.rows_first);
+    /* no keys on taps, no alpha mask */
+    CHECK((op.source.key_taps == GFX3D_KEY_TAPS_NONE) && (op.source.alpha_mask == GFX3D_ALPHA_MASK_OFF));
+    /* a key-converted K is S before the blend, into RGB565 and into 4:2:2 alike: the blend makes every pixel 0, so a key
+       on a texel drops that pixel alone and a key of 0 drops none */
+    for (int k = 0; k < 4; k++) {
+        static const uint16_t texels[4] = { 0x1234, 0x8410, 0xf81f, 0x07e0 };
+        const int             yuyv      = k / 2;
+        const uint32_t        key       = (k % 2) ? 0 : (yuyv ? 0 : texels[1]);
+        gfx3d_blit_t          kb;
+        gfx3d_blit_rect_t     row = { 0, 0, 4, 1, 0, 0, 0, 0 };
+        uint8_t               s_bytes[8];
+
+        memcpy(s_bytes, texels, sizeof(texels));
+        memcpy(vram, s_bytes, sizeof(s_bytes));
+        memset(vram + 256, 0xa5, 8);
+        gfx3d_blit_reset(&kb);
+        kb.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_RGB565;
+        kb.dst.buffer.offset           = 256;
+        kb.dst.buffer.pitch            = 64;
+        kb.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        kb.source.surface.buffer.pitch = 64;
+        kb.source.convert              = GFX3D_CONVERT_CHANNELS;
+        kb.source.key_converted        = 1;
+        kb.source_key.mode             = GFX3D_KEY_EQUAL;
+        kb.source_key.mask             = 0xffff;
+        kb.source_key.key              = key;
+        kb.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        kb.blend.enable                = 1;
+        kb.blend.src                   = GFX3D_BLEND_ZERO;
+        kb.blend.dst                   = GFX3D_BLEND_ZERO;
+        kb.rects                       = &row;
+        kb.rect_count                  = 1;
+        if (yuyv) { /* the key on pixel 1's own two bytes, as S packs into 4:2:2 */
+            gfx3d_blit_t probe = kb;
+
+            probe.source_key.mode = GFX3D_KEY_OFF;
+            probe.blend.enable    = 0;
+            gfx3d_blit_memory(&vram_mem, &probe);
+            kb.source_key.key = (k % 2) ? 0 : (uint32_t) (vram[258] | (vram[259] << 8));
+            memset(vram + 256, 0xa5, 8);
+        }
+        gfx3d_blit_memory(&vram_mem, &kb);
+        for (int x = 0; x < 4; x++) {
+            const uint32_t got  = vram[256 + 2 * x] | ((uint32_t) vram[257 + 2 * x] << 8);
+            const int      kept = !(k % 2) && (x == 1); /* D left; else the blend's 0 */
+
+            CHECK(got == (kept ? 0xa5a5u : 0));
+        }
+    }
+    /* K before the blend */
+    CHECK(!op.source.key_after_blend);
+    /* no residual, its steps copies */
+    CHECK(!op.source.residual.enable && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
+          && (op.source.residual.x.limit == INT32_MAX));
+    /* nothing reduced, no carry */
+    CHECK(!op.reduce.dither && !op.reduce.diffuse && !op.reduce.round && !op.reduce.red_max && !op.carry);
+    /* BT.601 into 4:2:2 */
+    CHECK(!memcmp(&op.to_yuv, &(gfx3d_rgb_yuv_matrix_t) { 0 }, sizeof(op.to_yuv)));
+    /* nor YUV filtered before conversion, its chroma at copies */
+    CHECK((op.source.convert == GFX3D_CONVERT_BYTES) && !op.source.signed_chroma && (op.source.chroma_x.step == 1)
+          && (op.source.chroma_x.denominator == 1) && (op.source.chroma_x.limit == INT32_MAX));
     /* no boundary, its steps copies */
     CHECK(!op.boundary.enable && !op.boundary.last_edge_off && (op.boundary.x.step == 1) && (op.boundary.y.denominator == 1)
           && (op.boundary.y.limit == INT32_MAX));
@@ -7117,6 +8608,13 @@ main(void)
         test_bounded();
         test_steps();
         test_stretch();
+        test_filter_weights();
+        test_yuv_filtered();
+        test_yuv_destination();
+        test_key_taps();
+        test_reduce();
+        test_residual();
+        test_key_after_blend();
         test_conversions();
         test_converted_keys();
         test_rgb10();
@@ -7137,6 +8635,7 @@ main(void)
     test_fill_path();
     test_copy_path();
     test_key_copy_path();
+    test_rop_path();
     test_mono_path();
     test_stretch_path();
     test_line_path();
