@@ -1082,7 +1082,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
 {
     const gfx3d_blit_source_t *src = &op->source;
 
-    memset(b, 0, sizeof(blit_t));
+    memset(b, 0, offsetof(blit_t, rop)); /* which the raster operation path sets when it takes the blit */
     b->op        = op;
     b->dst_mem   = gfx3d_buffer_memory(mem, &op->dst.buffer);
     b->src_mem   = gfx3d_buffer_memory(mem, &src->surface.buffer);
@@ -1605,6 +1605,7 @@ fills(blit_t *b)
         if ((op->pattern.kind != GFX3D_PATTERN_SOLID) || (fixed_store(b, op->pattern.foreground, s, s, &b->value[0]) != 1))
             return 0;
         b->value[1] = b->value[0];
+        b->value[2] = b->value[0];
         b->period   = 1;
         return 1;
     }
@@ -1614,6 +1615,9 @@ fills(blit_t *b)
     b->period = ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]))
         ? 1
         : (1u << pattern_log2_width(&op->pattern));
+    /* a solid P, or one that no bit of the store reads, stores one pixel everywhere; a pattern a pixel wide has a
+       period of 1 too, but a pixel a row */
+    b->value[2] = (op->pattern.foreground & b->value[1]) | (~op->pattern.foreground & b->value[0]);
     return 1;
 }
 
@@ -1969,15 +1973,26 @@ page_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int x0, int
     return p;
 }
 
-/* Writes len bytes at d of a stamp of period bytes, over and over: the stamp, then what is written so far, doubled
-   each time. */
+/* Writes len bytes at d of a stamp of period bytes, over and over: a stamp that a machine word holds a whole number
+   of times a word at a time, as a solid fill's pixel is; else the stamp, then what is written so far, doubled each
+   time. */
 static void
 stamp_row(uint8_t *d, const uint8_t *stamp, size_t period, size_t len)
 {
     size_t done = (period < len) ? period : len;
 
-    if (period == 1) {
-        memset(d, stamp[0], len);
+    if ((period <= 8) && !(period & (period - 1))) {
+        uint8_t  bytes[8];
+        uint64_t word;
+        size_t   at = 0;
+
+        for (unsigned int i = 0; i < 8; i++)
+            bytes[i] = stamp[i & (period - 1)];
+        memcpy(&word, bytes, 8);
+        for (; (at + 8) <= len; at += 8)
+            memcpy(d + at, &word, 8);
+        for (; at < len; at++)
+            d[at] = bytes[at & 7];
         return;
     }
     memcpy(d, stamp, done);
@@ -2016,7 +2031,10 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
 
     (void) r;
     (void) reverse;
-    pattern_stamp(pat, y, b->period, 2 * b->period, bytes, b->value[1], b->value[0], stamp);
+    if ((pat->kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1])) /* one pixel, on every row */
+        gfx3d_store_le(stamp, bytes, b->value[2]);
+    else
+        pattern_stamp(pat, y, b->period, 2 * b->period, bytes, b->value[1], b->value[0], stamp);
     while (x0 < x1) {
         const uint8_t *from = stamp + (pattern_column(pat, x0) & (b->period - 1)) * bytes;
         int            n    = piece_length(b, r, x0, x1, 0, 0);

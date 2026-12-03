@@ -58,8 +58,8 @@ typedef struct blit_t {
     int                       blend_over;
     int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
     path_t                    path;
-    /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
-       and a set bit; LINE: each P of the pattern (line_index) */
+    /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them, and [2] the pixel
+       a solid P, or a store that reads no P, stores everywhere; MONO: a clear and a set bit; LINE: each P of the pattern (line_index) */
     uint32_t     value[8];
     int          stores[8]; /* MONO, LINE: whether value[i] is stored; KEY_COPY: whether outcome[i] stores */
     unsigned int period;    /* FILL: pixels after which a row repeats */
