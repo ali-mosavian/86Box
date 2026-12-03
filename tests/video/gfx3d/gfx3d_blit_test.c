@@ -392,6 +392,15 @@ ref_pairs(const gfx3d_blit_t *op)
     return (op->dst.format == GFX3D_FMT_YUYV) || (op->dst.format == GFX3D_FMT_UYVY);
 }
 
+/* Whether a Y8 destination stores the Y of a colour by to_yuv: one not all zero, at GFX3D_BLIT_STORED. */
+static int
+ref_lumas(const gfx3d_blit_t *op)
+{
+    static const gfx3d_rgb_yuv_matrix_t none;
+
+    return (op->dst.format == GFX3D_FMT_Y8) && (op->precision == GFX3D_BLIT_STORED) && memcmp(&op->to_yuv, &none, sizeof(none));
+}
+
 /* Whether a blit draws at GFX3D_BLIT_RGB10. */
 static int
 ref_at_rgb10(const gfx3d_blit_t *op)
@@ -1210,6 +1219,7 @@ typedef struct ref_sample_t {
     uint32_t k;
     uint32_t argb;
     int      yuv;    /* into 4:2:2, S is Y, U and V, which the pixel's place packs */
+    int      luma;   /* into Y8 under to_yuv, S is a colour, which the pixel packs as its Y */
     int      k_is_s; /* and K is that pixel */
 } ref_sample_t;
 
@@ -1398,7 +1408,12 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
         c = ref_rgb_yuv(&op->to_yuv, c);
     if (src->residual.enable && (src->convert != GFX3D_CONVERT_BYTES) && ref_res_mem)
         c = ref_residual(op, i, j, c);
-    if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES)) { /* Y, U and V, which the pixel's place packs */
+    if (ref_lumas(op) && (src->convert != GFX3D_CONVERT_BYTES)) { /* a colour, which the pixel packs as its Y */
+        out->s      = c;
+        out->luma   = 1;
+        out->k_is_s = src->key_converted;
+        out->argb   = ref_source_color(op, out->s, i, j);
+    } else if (ref_pairs(op) && (src->convert != GFX3D_CONVERT_BYTES)) { /* Y, U and V, which the pixel's place packs */
         out->s      = c;
         out->yuv    = 1;
         out->k_is_s = src->key_converted;
@@ -1462,6 +1477,7 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
 
     out->argb   = 0;
     out->yuv    = 0;
+    out->luma   = 0;
     out->k_is_s = 0;
     switch (src->kind) {
         case GFX3D_BLIT_SRC_SOLID:
@@ -1471,6 +1487,10 @@ ref_source(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64_
             if (ref_pairs(op)) { /* Y, U and V, K them as the pixel stores them */
                 out->s      = ref_rgb_yuv(&op->to_yuv, ref_gradient_argb(src, i, j));
                 out->yuv    = 1;
+                out->k_is_s = 1;
+            } else if (ref_lumas(op)) { /* the colour, K its Y as the pixel stores it */
+                out->s      = ref_gradient_argb(src, i, j);
+                out->luma   = 1;
                 out->k_is_s = 1;
             } else
                 out->s = ref_gradient(op, i, j);
@@ -1510,6 +1530,13 @@ ref_average(uint32_t s, uint32_t d, uint32_t breaks, unsigned int bits)
     return r;
 }
 
+/* The Y to_yuv makes of a colour, as a Y8 destination stores it. */
+static uint32_t
+ref_y_of(const gfx3d_blit_t *op, uint32_t argb)
+{
+    return (ref_rgb_yuv(&op->to_yuv, argb) >> 16) & 0xff;
+}
+
 /* Pixel (x, y) of the destination in dst, with its P and sample, from the keys on, through write_mask; chosen, when
    not NULL, the outcome of its selected branch, in place of a ROP's. A selected blit does not blend. */
 static void
@@ -1527,16 +1554,17 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
        chose it, else a key-converted one S before the blend */
     const int            after  = op->source.key_after_blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
         && (op->source.convert != GFX3D_CONVERT_BYTES) && !wide;
-    const int            first  = ((pairs && sample->yuv) || after) && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
+    const int            first  = ((pairs && sample->yuv) || sample->luma || after) && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
     const uint32_t       d0     = first ? ref_read(0, dst, dst, &op->dst, x, y) : 0;
     const uint32_t       color  = !first ? sample->s
                                          : ref_blend(&op->blend, sample->argb,
                                                      pairs ? ref_pair_color(op->dst.format, d0, x) : ref_unpack(op->dst.format, d0, NULL));
     const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, color, x)
-                                                         : (first ? ref_pack(op->dst.format, color) : sample->s);
+                                 : (sample->luma ? ref_y_of(op, color) : (first ? ref_pack(op->dst.format, color) : sample->s));
     const uint32_t       k      = (after && (op->source.key_taps == GFX3D_KEY_TAPS_NONE))
              ? packed
-             : ((pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->k);
+             : ((pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x)
+                                                         : ((sample->luma && sample->k_is_s) ? ref_y_of(op, sample->s) : sample->k));
     const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
     uint32_t             d;
@@ -1632,6 +1660,7 @@ ref_rect_pixel(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, const gfx3d_m
         s.k      = s.s;
         s.argb   = 0;
         s.yuv    = 0;
+        s.luma   = 0;
         s.k_is_s = 0;
         if (op->triples.enable && (br->source == GFX3D_BRANCH_VALUE))
             s.s = s.k = ref_triple(op, br->value, x);
@@ -4016,6 +4045,72 @@ random_rgb_yuv(gfx3d_rgb_yuv_matrix_t *m)
    under keys, raster operations, averages, blends and RGB10, which 4:2:2 does not take. Then BT.601's white and black,
    and the ATI Mach64 scaler's writes, transcribed: an RGB pixel's Y and its U or V by its place, copied or averaged
    byte by byte (DP_MIX 17h), and 4:2:2 through, a pair's pixels at one chroma sample. */
+/* Y8 destinations under a to_yuv not all zero, which store the Y of a colour: random sources that convert and
+   gradients, keyed, blended and averaged, against the reference; and a colour's green by a matrix of it, and its Y as
+   gfx3d_pack_color packs Y8 under a to_yuv all zero. */
+static void
+test_y8_destination(void)
+{
+    static const gfx3d_blit_rect_t      px    = { 0, 0, 1, 1, 0, 0, 0, 0 };
+    static const gfx3d_rgb_yuv_matrix_t green = { .coef = { { 0, 256, 0, 0 } }, .shift = 8 };
+    static const gfx3d_rgb_yuv_matrix_t zero;
+    gfx3d_blit_t                        op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        random_blit(&op, GFX3D_FMT_Y8);
+        switch (i % 4) {
+            case 0:
+            case 1:
+                random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+                op.source.convert = GFX3D_CONVERT_CHANNELS;
+                break;
+            case 2:
+                random_yuv_filtered(&op);
+                break;
+            default:
+                random_source(&op, GFX3D_BLIT_SRC_GRADIENT, 0);
+                break;
+        }
+        do
+            random_rgb_yuv(&op.to_yuv);
+        while (!memcmp(&op.to_yuv, &zero, sizeof(zero)));
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        random_source_key(&op, GFX3D_BLIT_STORE_KEY_XOR, 0);
+        op.source.key_converted   = !(next() % 3);
+        op.source.key_after_blend = !(next() % 5);
+        if (!(i % 4)) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        if (!(i % 7))
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        compare("y8 destination", &op);
+    }
+    summary("y8 destination");
+
+    for (int matrix = 0; matrix < 2; matrix++) {
+        const uint32_t s = 0xff123456;
+
+        memcpy(vram, &s, 4);
+        vram[64] = 0;
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_Y8;
+        op.dst.buffer.offset           = 64;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.to_yuv                      = matrix ? green : zero;
+        op.rects                       = &px;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        CHECK(vram[64] == (matrix ? 0x34 : gfx3d_pack_color(GFX3D_FMT_Y8, s)));
+    }
+}
+
 static void
 test_yuv_destination(void)
 {
@@ -8794,6 +8889,7 @@ main(void)
         test_zero_extend();
         test_yuv_filtered();
         test_yuv_destination();
+        test_y8_destination();
         test_key_taps();
         test_reduce();
         test_residual();

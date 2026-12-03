@@ -84,6 +84,7 @@ typedef struct blit_t {
     int                           packs;
     int                           passes_yuv;
     const gfx3d_rgb_yuv_matrix_t *to_yuv;
+    int                           lumas; /* a Y8 destination stores to_yuv's Y of a colour sample */
     int                           reduces; /* reduce is not all zero */
     int                           residual; /* a converting surface's residual, of rectangles */
     const gfx3d_memory_t         *res_mem;
