@@ -1094,6 +1094,9 @@ typedef struct gfx3d_blit_source_t {
     /* SURFACE that converts, at GFX3D_BLIT_STORED: K is the pixel as the blit stores it, S blended with D, reduced and
        packed, as the ATI Mach64's CLR_CMP_SRC 1 compares it, and the blit blends first; key_taps take precedence */
     int key_after_blend;
+    /* SURFACE that converts: red, green and blue of under 8 bits widen with zero low bits, as at GFX3D_BLIT_RGB10 and as
+       a texture's GFX3D_ZERO_EXTEND_COLOR, not with their high bits again; the alpha as ever */
+    int zero_extend;
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {

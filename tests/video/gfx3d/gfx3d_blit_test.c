@@ -855,7 +855,7 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
             hi = ref_load(1, m, view, sf->wrap, ref_address(&src->chroma[1], (int) floor_div(u, 2), (int) floor_div(v, 2), 1), 1);
             return ref_yuv(&src->yuv, 0xff, raw & 0xff, lo, hi);
         default:
-            return ref_unpack_as(sf->format, raw, src->palette, ref_at_rgb10(op));
+            return ref_unpack_as(sf->format, raw, src->palette, ref_at_rgb10(op) || src->zero_extend);
     }
 }
 
@@ -3363,6 +3363,55 @@ test_stretch(void)
         compare("stretch", &op);
     }
     summary("stretch");
+}
+
+/* Channels of under 8 bits widened with zero low bits: random stretches that convert, of every format, nearest and
+   linear, against the reference; and a white RGB565 texel, its alpha kept. */
+static void
+test_zero_extend(void)
+{
+    static const gfx3d_blit_rect_t px = { 0, 0, 1, 1, 0, 0, 0, 0 };
+    gfx3d_blit_t                   op;
+    uint32_t                       got;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 800; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_blit(&op, rgb_formats[i % RGB_FORMATS]);
+        random_stretch(&op, format);
+        op.source.convert     = GFX3D_CONVERT_CHANNELS;
+        op.source.zero_extend = !(i % 4) ? 0 : 1;
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        if (i % 2) /* blended: in rows, or as any blit */
+            random_blend(&op.blend);
+        compare("zero extend", &op);
+    }
+    summary("zero extend");
+
+    for (int zero = 0; zero < 2; zero++) {
+        static const gfx3d_format_t from[2]   = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB4444 };
+        static const uint32_t       want[2][2] = { { 0xffffffffu, 0xfff8fcf8u }, { 0xffffffffu, 0xfff0f0f0u } };
+
+        for (int f = 0; f < 2; f++) {
+            vram[0] = vram[1] = 0xff;
+            gfx3d_blit_reset(&op);
+            op.dst.format                  = GFX3D_FMT_ARGB8888;
+            op.dst.buffer.offset           = 64;
+            op.dst.buffer.pitch            = 64;
+            op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format       = from[f];
+            op.source.surface.buffer.pitch = 64;
+            op.source.convert              = GFX3D_CONVERT_CHANNELS;
+            op.source.zero_extend          = zero;
+            op.rects                       = &px;
+            op.rect_count                  = 1;
+            gfx3d_blit_memory(&vram_mem, &op);
+            memcpy(&got, vram + 64, 4);
+            CHECK(got == want[f][zero]);
+        }
+    }
 }
 
 /* A linear filter by fewer bits, and rows first: random stretches of every format by 1 to 8 bits, either way, against
@@ -6127,6 +6176,8 @@ test_reset(void)
             CHECK(got == (kept ? 0xa5a5u : 0));
         }
     }
+    /* channels widened with their high bits again */
+    CHECK(!op.source.zero_extend);
     /* K before the blend, and each of the blend's products rounded */
     CHECK(!op.source.key_after_blend && (op.blend.arithmetic == GFX3D_BLEND_TERMS));
     /* no residual, its steps copies */
@@ -8690,6 +8741,7 @@ main(void)
         test_steps();
         test_stretch();
         test_filter_weights();
+        test_zero_extend();
         test_yuv_filtered();
         test_yuv_destination();
         test_key_taps();
