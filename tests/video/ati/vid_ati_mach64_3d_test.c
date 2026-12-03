@@ -4122,6 +4122,35 @@ rectangle(mach64_t *m)
     write_reg(m, LEAD_BRES_LNTH, DRAW_TRAP | 1);
 }
 
+/* A Rage Pro's trapezoids reduce as its triangles do: SCALE_DITHER by the table measured on a real card, and DITHER_EN
+   alone without X error diffusion, which the Pro does not have; a flat gray 16 x 8 into ARGB1555. */
+static void
+ragepro_trapezoid_dither_tests(void)
+{
+    mach64_t *m      = card_create();
+    int       bad[2] = { 0, 0 };
+
+    m->chip = &ragepro_gb_chip;
+    for (int table = 0; table < 2; table++)
+        for (int i = 0; i < 256; i += 3) {
+            setup(m, 3);
+            write_reg(m, Z_CNTL, 0);
+            write_reg(m, SCALE_3D_CNTL, SHADE | DITHER_EN | (table ? SCALE_DITHER : 0));
+            write_reg(m, RED_START, (uint32_t) i << 16);
+            write_reg(m, GREEN_START, (uint32_t) i << 16);
+            write_reg(m, BLUE_START, (uint32_t) i << 16);
+            write_reg(m, DST_Y_X_ALIAS, xy(0, 0));
+            write_reg(m, DST_BRES_LNTH, LINE_DIS | (16u << 16) | DRAW_TRAP | 8);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 16; x++)
+                    bad[table] += (load_pixel(m, (unsigned) (y * SIZE + x) * 2, 2) & 0x7fff)
+                        != (table ? dither_expected(i, x, y) : (unsigned) (((i >> 3) << 10) | ((i >> 3) << 5) | (i >> 3)));
+        }
+    expect_int("a Rage Pro's trapezoids, DITHER_EN alone, not truncated", bad[0], 0);
+    expect_int("a Rage Pro's trapezoids, differing from the real card's table", bad[1], 0);
+    card_close(m);
+}
+
 static void
 depth_case(mach64_t *m, int format, int enabled, int write_enabled,
            unsigned function, unsigned relation)
@@ -5826,6 +5855,7 @@ main(int argc, char **argv)
             ragepro_reduce_tests();
             ragepro_dither_tests();
             dither_bayer_tests();
+            ragepro_trapezoid_dither_tests();
             ragepro_blend_tests();
         }
         if (selected & MODE_COMPOSITE)
@@ -5881,6 +5911,7 @@ main(int argc, char **argv)
     ragepro_vq_triangle_tests();
     ragepro_dither_tests();
     dither_bayer_tests();
+    ragepro_trapezoid_dither_tests();
     ragepro_blend_tests();
     ragepro_mip_tests();
     ragepro_mip_chain_tests();
