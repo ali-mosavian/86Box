@@ -1211,6 +1211,63 @@ test_wide_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A random fixed-point sum of a span: a value of a field from bit shift, stepping by up to a sixteenth of a unit. */
+static gfx3d_fixed_t
+random_fixed(int shift, uint32_t range)
+{
+    gfx3d_fixed_t f;
+
+    f.at    = (int64_t) (next() % range) << shift;
+    f.step  = (int64_t) (next() % (2u << (shift - 4))) - ((int64_t) 1 << (shift - 4));
+    f.step2 = 0;
+    return f;
+}
+
+/* Spans, which every backend draws in memory, land between the triangles the backend draws as on software. */
+static void
+test_spans(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t      st;
+    gfx3d_state_t      sp;
+    gfx3d_fixed_span_t s[8];
+    int                diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    sp             = st;
+    sp.span_color  = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+    sp.span_depth  = (gfx3d_fixed_rule_t) { 12, 17, 16 };
+    for (int i = 0; i < 30; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        for (int k = 0; k < 8; k++) {
+            s[k].y = (int) (next() % HEIGHT);
+            s[k].x = (int) (next() % WIDTH) - 8;
+            s[k].n = (int) (next() % 64);
+            s[k].r = random_fixed(16, 256);
+            s[k].g = random_fixed(16, 256);
+            s[k].b = random_fixed(16, 256);
+            s[k].a = random_fixed(16, 256);
+            s[k].z = random_fixed(12, 65536);
+        }
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_spans(gpu, &sp, s, 8, NULL);
+        gfx3d_draw_fixed_spans(&cpu_mem, &sp, s, 8, NULL);
+    }
+    gfx3d_synchronize(gpu);
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "spans: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -2259,16 +2316,25 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.texture[0].filter_rule = GFX3D_FILTER_RULE_CELLS;
     refused.texture[0].weight_bits = 4;
     refused_draw_lands_in_memory(backend, "refused filter cells", &st, &refused, 0);
-    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_TRIANGLE_W; rule++) {
+    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_MAX_DERIVATIVE; rule++) {
+        static const char *const names[] = { "refused linear lod", "refused triangle lod", "refused span lod" };
+
         reset_memory();
         target(&st, GFX3D_FMT_RGB565);
         texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
         st.texture[0].mip_filter    = GFX3D_MIP_LINEAR;
         refused                     = st;
         refused.texture[0].lod_rule = (gfx3d_lod_rule_t) rule;
-        refused_draw_lands_in_memory(backend, (rule == GFX3D_LOD_TRIANGLE_W) ? "refused triangle lod" : "refused linear lod", &st,
-                                     &refused, 0);
+        refused_draw_lands_in_memory(backend, names[rule - GFX3D_LOD_FOOTPRINT_LINEAR], &st, &refused, 0);
     }
+    /* a rule of spans, which a triangle takes as GFX3D_MIP_LINEAR */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
+    st.texture[0].mip_filter      = GFX3D_MIP_LINEAR;
+    refused                       = st;
+    refused.texture[0].mip_filter = GFX3D_MIP_OTHER_ALPHA;
+    refused_draw_lands_in_memory(backend, "refused span mip filter", &st, &refused, 0);
 
     /* a destination key, which compares the colours stored at each pixel */
     reset_memory();
@@ -2376,6 +2442,12 @@ main(int argc, char **argv)
         target(&st, format);
         st.dither = GFX3D_DITHER_TRUNCATED;
         check(gpu, "dither", &st, NULL, 1);
+
+        /* the ATI 3D Rage's table, which the shaders take as the truncated dither: within a step */
+        reset_memory();
+        target(&st, format);
+        st.dither = GFX3D_DITHER_FIFTEENTHS;
+        check(gpu, "dither fifteenths", &st, NULL, 1);
 
         /* flat, so that every pixel is exact: dithered over the destination's whole range, by either matrix */
         for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_2X2; m++) {
@@ -3025,6 +3097,7 @@ main(int argc, char **argv)
     test_wide_clip(gpu);
     test_points(gpu);
     test_wide_lines(gpu);
+    test_spans(gpu);
     test_color_op_and_texel_offset(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);

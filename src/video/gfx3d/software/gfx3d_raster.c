@@ -191,21 +191,20 @@ dest_alpha(gfx3d_dest_alpha_t mode, uint32_t src, uint32_t dst)
     }
 }
 
+/* Each colour channel raised by its byte of adds, saturating. */
+static uint32_t
+add_bytes(uint32_t argb, uint32_t adds)
+{
+    for (unsigned int sh = 0; sh < 24; sh += 8)
+        argb = (argb & ~(0xffu << sh)) | (min_u32(channel(argb, sh) + channel(adds, sh), 255) << sh);
+    return argb;
+}
+
 /* d/16 of a 15/16-bit destination's step added to each colour channel, saturating. */
 static uint32_t
 add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
 {
-    unsigned int bits[3];
-
-    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
-        return argb;
-    for (unsigned int i = 0; i < 3; i++) {
-        const unsigned int sh = 16 - 8 * i;
-        const uint32_t     c  = min_u32(channel(argb, sh) + ((d * (256u >> bits[i])) >> 4), 255);
-
-        argb = (argb & ~(0xffu << sh)) | (c << sh);
-    }
-    return argb;
+    return add_bytes(argb, gfx3d_dither_adds(format, GFX3D_DITHER_TRUNCATED, d));
 }
 
 /* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
@@ -254,10 +253,48 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
             color = spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
             break;
         default:
-            color = add_step_fraction(st->color_format, color, t);
+            color = add_bytes(color, gfx3d_dither_adds(st->color_format, st->dither, t));
             break;
     }
     return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
+}
+
+/* The colour at a pixel of row y as span_diffuse dithers it, by the errors in carry from the pixel before, which it
+   leaves there for the next. */
+static uint32_t
+diffuse_color(const gfx3d_state_t *st, gfx3d_dither_carry_t *carry, uint32_t color, int y)
+{
+    unsigned int bits[3];
+
+    if (!carry->valid || ((y != carry->y) && st->span_diffuse_row_reset))
+        carry->err[0] = carry->err[1] = carry->err[2] = 0;
+    carry->valid = 1;
+    carry->y     = y;
+    if (!gfx3d_dither_bits(st->color_format, &bits[0], &bits[1], &bits[2]))
+        return color;
+    for (unsigned int i = 0; i < 3; i++) {
+        const unsigned int sh  = 16 - 8 * i;
+        const int          max = (1 << bits[i]) - 1;
+        const int          e   = (int) channel(color, sh) + carry->err[i];
+        const int          a   = (e < 0) ? 0 : ((e > 255) ? 255 : e);
+        const int          q   = a >> (8 - bits[i]);
+
+        carry->err[i] = a - (q * 255 + max / 2) / max;
+        color         = (color & ~(0xffu << sh)) | ((uint32_t) q << (8 - bits[i]) << sh);
+    }
+    return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
+}
+
+/* The packed bits of the colour channels two colours hold alike, in a format. */
+static uint32_t
+equal_channels(gfx3d_format_t format, uint32_t a, uint32_t b)
+{
+    uint32_t bits = 0;
+
+    for (unsigned int sh = 0; sh < 24; sh += 8)
+        if (channel(a, sh) == channel(b, sh))
+            bits |= gfx3d_pack_color(format, 0xffu << sh);
+    return bits;
 }
 
 /* The destination a blend reads with the dither taken back, as dither_subtract says: each colour channel of b bits
@@ -359,6 +396,29 @@ attr_color(const gfx3d_attr_t *c)
         | (uint32_t) clamp255(c->b);
 }
 
+/* Whether stage i's texel alpha takes the texel alpha mask. */
+static inline int
+masks_alpha(const gfx3d_state_t *st, unsigned int i)
+{
+    return (i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF);
+}
+
+/* Stage i's texel into a pixel's inputs, at a level of detail of the whole level and fraction given: under the texel
+   alpha mask, which reads the alpha of masked_by, and diffuse_texel. 0 when no pixel is drawn. */
+static int
+stage_texel(const gfx3d_state_t *st, unsigned int i, uint32_t texel, uint32_t masked_by, unsigned int level,
+            unsigned int fraction, gfx3d_inputs_t *in)
+{
+    if (masks_alpha(st, i) && !mask_texel_alpha(st->texel_alpha_mask, masked_by, in->iterated, &texel))
+        return 0;
+    if ((i == 0) && st->diffuse_texel)
+        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
+    in->texel[i]    = texel;
+    in->level[i]    = level;
+    in->fraction[i] = fraction;
+    return 1;
+}
+
 int
 gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned int i, const gfx3d_attr_t *p,
                    const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, gfx3d_inputs_t *in)
@@ -371,6 +431,8 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     float                  t         = c->t;
     float                  lod;
     uint32_t               texel;
+    unsigned int           level;
+    unsigned int           fraction;
     int                    keyed = 0;
 
     if (st->perspective && (c->w != 0.0f)) {
@@ -381,14 +443,28 @@ gfx3d_sample_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, unsigned 
     texel = gfx3d_sample_texture(tmem, tex, s, t, lod, &keyed);
     if (keyed)
         return 0;
-    if ((i == 0) && (st->texel_alpha_mask != GFX3D_TEXEL_ALPHA_OFF)
-        && !mask_texel_alpha(st->texel_alpha_mask, gfx3d_nearest_texel(tmem, tex, s, t, lod), in->iterated, &texel))
+    gfx3d_texture_detail(tex, lod, &level, &fraction);
+    return stage_texel(st, i, texel, masks_alpha(st, i) ? gfx3d_nearest_texel(tmem, tex, s, t, lod) : 0, level, fraction, in);
+}
+
+/* The first stage of a span's pixel, its coordinates and their derivatives the span's sums at it, as
+   gfx3d_sample_stage samples a triangle's; span_mask_filtered masks by the filtered texel. */
+static int
+sample_span_stage(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *q, gfx3d_inputs_t *in)
+{
+    const gfx3d_texture_t    *tex       = &st->texture[0];
+    const gfx3d_fixed_coord_t c         = { q->s.at, q->t.at, q->s.step, q->t.step, q->sy.at, q->ty.at };
+    const int                 nearest   = masks_alpha(st, 0) && !st->span_mask_filtered;
+    uint32_t                  masked_by = 0;
+    uint32_t                  texel;
+    unsigned int              level;
+    unsigned int              fraction;
+    int                       keyed = 0;
+
+    texel = gfx3d_sample_fixed(tex->memory ? tex->memory : mem, tex, &c, &keyed, nearest ? &masked_by : NULL, &level, &fraction);
+    if (keyed)
         return 0;
-    if ((i == 0) && st->diffuse_texel)
-        texel = (texel & 0xff000000) | (in->iterated & 0xffffff);
-    in->texel[i] = texel;
-    gfx3d_texture_detail(tex, lod, &in->level[i], &in->fraction[i]);
-    return 1;
+    return stage_texel(st, 0, texel, nearest ? masked_by : texel, level, fraction, in);
 }
 
 /* The iterated depth in 16 bits, as far beyond them as it lies. */
@@ -486,17 +562,21 @@ dest_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, 
 }
 
 /* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
-   fog, and planes the destination alpha of the depth word under alpha_in_depth. */
+   fog, and planes the destination alpha of the depth word under alpha_in_depth. With fixed, a span's pixel, which
+   span_diffuse dithers by carry and span_keep_equal keeps channels of. */
 __attribute__((always_inline)) static inline uint32_t
-write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t prefog,
-            uint32_t planes)
+write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y, uint32_t color, uint32_t prefog,
+            uint32_t planes, gfx3d_dither_carry_t *carry)
 {
     const gfx3d_memory_t *cmem  = gfx3d_buffer_memory(mem, &st->color_buffer);
     const unsigned int    cbpp  = gfx3d_bytes_per_pixel(st->color_format);
     const uint32_t        caddr = pixel_address(flat, &st->color_buffer, x, y, cbpp);
     const int             dest  = st->dest_alpha != GFX3D_DEST_ALPHA_RESULT;
+    const int             keeps = fixed && st->span_keep_equal;
     const uint32_t        src_a = color >> 24;
+    uint32_t              old   = 0;
     uint32_t              dst   = 0;
+    uint32_t              kept  = 0;
     uint32_t              left;
 
     if (cbpp == 0)
@@ -505,8 +585,9 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
         write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
         return src_a;
     }
-    if (st->blend || dest) {
-        dst = gfx3d_unpack_color(st->color_format, read_pixel(flat, cmem, caddr, cbpp), NULL);
+    if (st->blend || dest || keeps) {
+        old = read_pixel(flat, cmem, caddr, cbpp);
+        dst = gfx3d_unpack_color(st->color_format, old, NULL);
         if (st->dest_zero_extend)
             dst &= gfx3d_zero_extend_mask(st->color_format);
         if (st->alpha_in_depth)
@@ -520,12 +601,20 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
+    if (keeps)
+        kept = equal_channels(st->color_format, color, gfx3d_unpack_color(st->color_format, old, NULL));
     left = color >> 24;
-    if (st->dither != GFX3D_DITHER_NONE)
+    if (fixed && st->span_diffuse)
+        color = diffuse_color(st, carry, color, y);
+    else if (st->dither != GFX3D_DITHER_NONE)
         color = dither_color(st, color, x, y);
-    else if (st->round)
-        color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
-    write_pixel(flat, cmem, caddr, cbpp, gfx3d_pack_color(st->color_format, color), st->color_write_mask);
+    else {
+        if (fixed)
+            carry->valid = 0;
+        if (st->round)
+            color = add_step_fraction(st->color_format, color, 8); /* half a step: truncation rounds */
+    }
+    write_pixel(flat, cmem, caddr, cbpp, (gfx3d_pack_color(st->color_format, color) & ~kept) | (old & kept), st->color_write_mask);
     return left;
 }
 
@@ -599,10 +688,52 @@ stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
     }
 }
 
-/* gfx3d_shade_span's pixels, flat as read_pixel has it; inlined at each call, a copy for each flat. */
+/* A span's sum read by its rule. */
+static inline uint32_t
+fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
+{
+    const uint32_t v = (uint32_t) (((uint64_t) sum >> rule->shift) & ((UINT64_C(1) << rule->bits) - 1));
+
+    return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
+}
+
+/* A span's colour at a pixel, as ARGB8888: each channel its sum read by span_color, held to 255. */
+static inline uint32_t
+fixed_color(const gfx3d_state_t *st, const gfx3d_fixed_span_t *q)
+{
+    return (min_u32(fixed_value(&st->span_color, q->a.at), 255) << 24) | (min_u32(fixed_value(&st->span_color, q->r.at), 255) << 16)
+        | (min_u32(fixed_value(&st->span_color, q->g.at), 255) << 8) | min_u32(fixed_value(&st->span_color, q->b.at), 255);
+}
+
+/* A sum moved on k pixels. */
+static inline void
+fixed_skip(gfx3d_fixed_t *f, int64_t k)
+{
+    f->at += k * f->step + (k * (k - 1) / 2) * f->step2;
+    f->step += k * f->step2;
+}
+
+/* A span's sums moved on k pixels. */
+static inline void
+span_skip(gfx3d_fixed_span_t *q, int64_t k)
+{
+    fixed_skip(&q->r, k);
+    fixed_skip(&q->g, k);
+    fixed_skip(&q->b, k);
+    fixed_skip(&q->a, k);
+    fixed_skip(&q->z, k);
+    fixed_skip(&q->s, k);
+    fixed_skip(&q->t, k);
+    fixed_skip(&q->sy, k);
+    fixed_skip(&q->ty, k);
+}
+
+/* gfx3d_shade_span's pixels, flat as read_pixel has it, or with fixed those of a span of gfx3d_draw_fixed_spans, its
+   sums at span->x: one pipeline from the pixel's inputs on, inlined at each call, a copy for each flat and fixed. */
 __attribute__((always_inline)) static inline void
-shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
-             const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
+shade_pixels(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1,
+             const gfx3d_attr_t *start, const gfx3d_attr_t *dx, const gfx3d_attr_t *dy, const gfx3d_fixed_span_t *span,
+             gfx3d_dither_carry_t *carry)
 {
     const unsigned int    zbytes = gfx3d_depth_bytes(st);
     const uint32_t        zmax   = (st->depth_bits >= 32) ? 0xffffffff : ((1u << st->depth_bits) - 1);
@@ -613,22 +744,29 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
     gfx3d_combiner_t      combiner;
     int                   keyed;
     gfx3d_attr_t          p;
+    gfx3d_fixed_span_t    q;
 
     if ((y < st->clip_top) || (y >= st->clip_bottom) || (xs >= xe))
         return;
     gfx3d_combiner_of(st, &combiner);
     keyed = uses_combiner(flat, st) && gfx3d_combiner_keyed(&combiner);
 
-    p = *start;
-    if (xs != x0)
-        attr_step(&p, dx, (float) (xs - x0));
+    if (fixed) { /* p unread: no float coordinates, specular or register combiner */
+        memset(&p, 0, sizeof(p));
+        q = *span;
+        span_skip(&q, xs - span->x);
+    } else {
+        p = *start;
+        if (xs != x0)
+            attr_step(&p, dx, (float) (xs - x0));
+    }
 
-    for (int x = xs; x < xe; x++, attr_step(&p, dx, 1.0f)) {
+    for (int x = xs; x < xe; x++, fixed ? span_skip(&q, 1) : attr_step(&p, dx, 1.0f)) {
         const uint32_t      zaddr       = pixel_address(flat, &st->depth_buffer, x, y, zbytes);
-        const float         zc          = (p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f; /* NaN is 0 */
-        const uint32_t      z           = pixel_depth(st, zc, p.w, zmax);
-        const gfx3d_attr_t *c           = st->gouraud ? &p : start;
-        uint32_t            color       = attr_color(c);
+        const float         zc          = fixed ? 0.0f : ((p.z > 0.0f) ? ((p.z < 1.0f) ? p.z : 1.0f) : 0.0f); /* NaN is 0 */
+        const uint32_t      z           = fixed ? min_u32(fixed_value(&st->span_depth, q.z.at), zmax) : pixel_depth(st, zc, p.w, zmax);
+        const gfx3d_attr_t *c           = (fixed || st->gouraud) ? &p : start;
+        uint32_t            color       = fixed ? fixed_color(st, &q) : attr_color(c);
         const uint32_t      diffuse_a   = color >> 24;
         uint32_t            texel_alpha = 0xff;
         gfx3d_inputs_t      in;
@@ -653,11 +791,11 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
             continue;
         memset(&in, 0, sizeof(in));
         in.iterated  = color;
-        in.depth     = depth16(p.z);
-        in.fog       = pixel_fog(st, p.fog, zc, p.w);
+        in.depth     = fixed ? z : depth16(p.z);
+        in.fog       = fixed ? 0 : pixel_fog(st, p.fog, zc, p.w);
         in.fog_color = st->fog_color;
         for (stage = 0; (stage < st->textures) && (stage < GFX3D_MAX_TEXTURES); stage++)
-            if (!gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in))
+            if (!(fixed ? sample_span_stage(mem, st, &q, &in) : gfx3d_sample_stage(mem, st, stage, &p, dx, dy, &in)))
                 break;
         if ((stage < st->textures) || (keyed && gfx3d_combine_drops(&combiner, stage, &in)))
             continue;
@@ -692,7 +830,7 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         if ((st->dest_key.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&st->dest_key, dest_pixel(flat, mem, st, x, y)))
             continue;
         if (st->alpha_in_depth) {
-            const uint32_t alpha = write_color(flat, mem, st, x, y, color, prefog, cell & 0xff);
+            const uint32_t alpha = write_color(flat, fixed, mem, st, x, y, color, prefog, cell & 0xff, carry);
 
             if (st->depth_write)
                 write_pixel(flat, zmem, zaddr, zbytes, alpha << zshift, zmax << zshift);
@@ -700,34 +838,52 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
         }
         if (st->depth_write)
             write_pixel(flat, zmem, zaddr, zbytes, z << zshift, zmax << zshift);
-        write_color(flat, mem, st, x, y, color, prefog, 0);
+        write_color(flat, fixed, mem, st, x, y, color, prefog, 0, carry);
     }
 }
 
-/* The two copies of shade_pixels, each a function of its own, so each keeps its registers as if alone. */
+/* The copies of shade_pixels, each a function of its own, so each keeps its registers as if alone. */
 __attribute__((noinline)) static void
 shade_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
            const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    shade_pixels(1, mem, st, y, x0, x1, start, dx, dy);
+    shade_pixels(1, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL);
 }
 
 __attribute__((noinline)) static void
 shade_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
           const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    shade_pixels(0, mem, st, y, x0, x1, start, dx, dy);
+    shade_pixels(0, 0, mem, st, y, x0, x1, start, dx, dy, NULL, NULL);
+}
+
+__attribute__((noinline)) static void
+shade_fixed_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
+                 gfx3d_dither_carry_t *carry)
+{
+    shade_pixels(1, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry);
+}
+
+__attribute__((noinline)) static void
+shade_fixed_any(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *span, int x0, int x1,
+                gfx3d_dither_carry_t *carry)
+{
+    shade_pixels(0, 1, mem, st, span->y, x0, x1, NULL, NULL, NULL, span, carry);
+}
+
+/* Whether the state's pixels take shade_pixels' flat copy. */
+static int
+shades_flat(const gfx3d_memory_t *mem, const gfx3d_state_t *st)
+{
+    return !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages
+        && !gfx3d_layout_morton(st->color_buffer.layout) && !gfx3d_layout_morton(st->depth_buffer.layout) && !st->register_combine;
 }
 
 void
 gfx3d_shade_span(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
                  const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
-    const int flat = !mem->pages && !gfx3d_buffer_memory(mem, &st->color_buffer)->pages
-        && !gfx3d_buffer_memory(mem, &st->depth_buffer)->pages && !gfx3d_layout_morton(st->color_buffer.layout)
-        && !gfx3d_layout_morton(st->depth_buffer.layout) && !st->register_combine;
-
-    if (flat)
+    if (shades_flat(mem, st))
         shade_flat(mem, st, y, x0, x1, start, dx, dy);
     else
         shade_any(mem, st, y, x0, x1, start, dx, dy);
@@ -1351,20 +1507,78 @@ held_pixel(double p, int lo, int hi)
     return (p >= (double) hi) ? hi : ((p > (double) lo) ? (int) p : lo);
 }
 
+/* The runs of x0 <= x < x1 of row y the clip rectangles let through: the whole row without them. */
+static unsigned int
+clipped_runs(const gfx3d_state_t *st, int y, int x0, int x1, gfx3d_clip_run_t runs[2 * GFX3D_MAX_CLIP_RECTS])
+{
+    if (st->clip_rects)
+        return gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs);
+    runs[0].x0 = x0;
+    runs[0].x1 = x1;
+    return 1;
+}
+
 /* Shades pixels x0 <= x < x1 of row y through the clip rectangles. */
 static void
 shade_clipped(const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *at,
               const gfx3d_attr_t *dx, const gfx3d_attr_t *dy)
 {
     gfx3d_clip_run_t   runs[2 * GFX3D_MAX_CLIP_RECTS];
-    const unsigned int n = st->clip_rects ? gfx3d_clip_runs(st->clip_rect, st->clip_rects, y, x0, x1, runs) : 1;
+    const unsigned int n = clipped_runs(st, y, x0, x1, runs);
 
-    if (!st->clip_rects) {
-        runs[0].x0 = x0;
-        runs[0].x1 = x1;
-    }
     for (unsigned int k = 0; k < n; k++)
         gfx3d_shade_span(mem, st, y, runs[k].x0, runs[k].x1, at, dx, dy);
+}
+
+/* Whether a span state's texture samples from the spans' fixed-point coordinates. */
+static int
+span_texture(const gfx3d_texture_t *tex)
+{
+    return (tex->lod_rule == GFX3D_LOD_MAX_DERIVATIVE) && (tex->span_coord_shift >= 8) && (tex->span_coord_shift <= 32) && !tex->weight_bits
+        && (tex->wrap_s != GFX3D_WRAP_MIRROR_COMPLEMENT) && (tex->wrap_t != GFX3D_WRAP_MIRROR_COMPLEMENT);
+}
+
+int
+gfx3d_spans_drawn(const gfx3d_state_t *st)
+{
+    return st->span_color.bits && !st->specular && !st->register_combine && !st->stencil_test && !st->stipple && !st->fog_from_table
+        && (!st->textures || ((st->textures == 1) && span_texture(&st->texture[0])));
+}
+
+unsigned int
+gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
+                       gfx3d_dither_carry_t *carry)
+{
+    const int            flat    = shades_flat(mem, st);
+    unsigned int         covered = 0;
+    gfx3d_dither_carry_t own;
+    gfx3d_clip_run_t     runs[2 * GFX3D_MAX_CLIP_RECTS];
+
+    if (!gfx3d_spans_drawn(st))
+        return 0;
+    if (!carry) {
+        memset(&own, 0, sizeof(own));
+        carry = &own;
+    }
+    for (unsigned int i = 0; i < count; i++) {
+        const gfx3d_fixed_span_t *sp  = &spans[i];
+        const int64_t             end = (int64_t) sp->x + sp->n;
+        const int                 cx0 = (sp->x > st->clip_left) ? sp->x : st->clip_left;
+        const int                 cx1 = (end < st->clip_right) ? (int) end : st->clip_right;
+        unsigned int              n;
+
+        if ((sp->n <= 0) || (cx0 >= cx1) || (sp->y < st->clip_top) || (sp->y >= st->clip_bottom))
+            continue;
+        n = clipped_runs(st, sp->y, cx0, cx1, runs);
+        for (unsigned int k = 0; k < n; k++) {
+            covered += (unsigned int) (runs[k].x1 - runs[k].x0);
+            if (flat)
+                shade_fixed_flat(mem, st, sp, runs[k].x0, runs[k].x1, carry);
+            else
+                shade_fixed_any(mem, st, sp, runs[k].x0, runs[k].x1, carry);
+        }
+    }
+    return covered;
 }
 
 unsigned int

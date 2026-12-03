@@ -141,7 +141,10 @@ typedef enum gfx3d_dither_kind_t {
     GFX3D_DITHER_FULL_RANGE,
     /* as GFX3D_DITHER_FULL_RANGE, a green of 5 bits less 1 before t where c has bit 3 set and bit 6 clear, as the
        ATI Rage Pro dithers */
-    GFX3D_DITHER_FULL_RANGE_GREEN
+    GFX3D_DITHER_FULL_RANGE_GREEN,
+    /* (t * (2^(8 - b) - 1) + 7) / 15 added, t fifteenths of the step less one rounded, then the low bits dropped, as the
+       ATI 3D Rage dithers by its table */
+    GFX3D_DITHER_FIFTEENTHS
 } gfx3d_dither_kind_t;
 
 /* Which table gives a pixel's fog in place of the interpolated fog. */
@@ -223,14 +226,25 @@ typedef enum gfx3d_lod_rule_t {
     /* as the ATI Rage Pro's: lod of the triangle's first vertex, plus -log2 of the pixel's w, its exponent and a 16th
        for its mantissa's top 3 bits; one level is the lowest at or above it, two weigh by its 16ths, and a bilinear
        minifying filter goes no further than the last level but two */
-    GFX3D_LOD_TRIANGLE_W
+    GFX3D_LOD_TRIANGLE_W,
+    /* of gfx3d_draw_spans, as the ATI 3D Rage's: rho the largest of |dS/dx|, |dT/dx|, |dS/dy| and |dT/dy| in texels of
+       the base level, 2^span_coord_shift; minified past one texel. The whole level l is the last within the levels whose
+       2^l texels rho reaches, the fraction ((rho - 2^l) * 255 + 2^(l - 1)) / 2^l short of the last level, the nearest
+       level the next one from a fraction of 106 on; two levels blend in 255ths, rounded, and the keys of key_nearest
+       and GFX3D_KEY_RULE_NEARER_LEVEL compare a texel of the nearest. fixed_lod and lod_bias are not read; a triangle
+       takes it as GFX3D_LOD_FOOTPRINT. */
+    GFX3D_LOD_MAX_DERIVATIVE
 } gfx3d_lod_rule_t;
 
 typedef enum gfx3d_mip_filter_t {
     GFX3D_MIP_NONE,
     GFX3D_MIP_NEAREST,
     GFX3D_MIP_LINEAR,
-    GFX3D_MIP_FLOOR /* the level below the level of detail */
+    GFX3D_MIP_FLOOR, /* the level below the level of detail */
+    /* of GFX3D_LOD_MAX_DERIVATIVE: the filter in the level on the other side of the level of detail from the nearest,
+       the texel's alpha the level of detail's distance from the nearest in 255ths, the weight of that level in a blend
+       of the two (one pass of the 3D Rage's two-pass trilinear filter); a triangle takes it as GFX3D_MIP_LINEAR */
+    GFX3D_MIP_OTHER_ALPHA
 } gfx3d_mip_filter_t;
 
 #define GFX3D_MAX_TEXTURES 2
@@ -674,6 +688,9 @@ typedef struct gfx3d_texture_t {
     /* a level's texel memory in place of memory, for a chain split between memories; NULL: memory. A texture with
        one is sampled by the interpreter. */
     const gfx3d_memory_t *level_memory[GFX3D_MAX_LEVELS];
+    /* gfx3d_draw_spans: the fraction bits of a span's S and T in a texel of the base level, 8 to 32; a texel of level l
+       is 2^(span_coord_shift + l) */
+    unsigned int span_coord_shift;
 } gfx3d_texture_t;
 
 /* Compares a value as stored, a texel's or a destination pixel's, with a key. */
@@ -698,6 +715,16 @@ typedef enum gfx3d_blend_arithmetic_t {
     GFX3D_BLEND_TERMS,   /* each weighed by blend_product, the results added */
     GFX3D_BLEND_SUM_ONCE /* with GFX3D_BLEND_OP_ADD: (s * fs + d * fd + 127) / 255, the factors of 255 */
 } gfx3d_blend_arithmetic_t;
+
+/* How a fixed-point sum of a span (gfx3d_fixed_span_t) reads: bits of it from shift up, 0 where bit zero_bit of those
+   is set, a sum that left its field at a thin draw's edge and comes back at the next pixel; zero_bit at or past bits,
+   no such bit. As the ATI 3D Rage reads a colour channel, { 16, 9, 8 }, held to 255, and its depth, { 12, 17, 16 }.
+   All zero, as gfx3d_state_reset leaves them: not a span state. */
+typedef struct gfx3d_fixed_rule_t {
+    uint8_t shift;
+    uint8_t bits;
+    uint8_t zero_bit;
+} gfx3d_fixed_rule_t;
 
 typedef struct gfx3d_state_t {
     /* destination */
@@ -797,6 +824,21 @@ typedef struct gfx3d_state_t {
        added taken back, with or without a dither of this draw's */
     int                   dither_subtract;
     int                   round; /* without dither: round to the destination's precision, not truncate */
+
+    /* how gfx3d_draw_spans reads the sums of its spans' colour channels and depth; a state that sets span_color is a
+       span state, which gfx3d_draw, gfx3d_line and the other primitives draw nothing of */
+    gfx3d_fixed_rule_t span_color;
+    gfx3d_fixed_rule_t span_depth;
+    int                span_mask_filtered; /* a span state's texel alpha mask reads the filtered texel, not the nearest */
+    /* a span state dithers by X error diffusion in place of dither: each colour channel of b bits under 8, the error
+       carried from the pixel before added, held to 0 to 255 and taken to b bits; the error it leaves is the difference
+       from that level widened back, (q * 255 + max / 2) / max; a new row starts from no error with
+       span_diffuse_row_reset. Without it, a span state that packs a pixel undithered ends the carry. */
+    int span_diffuse;
+    int span_diffuse_row_reset;
+    /* a span state's colour channel that after the blend equals the destination's as read keeps the destination's bits,
+       dithered or not, as the 3D Rage keeps a blended channel of 15 and 16 bits */
+    int span_keep_equal;
 } gfx3d_state_t;
 
 /* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
@@ -822,6 +864,33 @@ typedef struct gfx3d_vertex_t {
     gfx3d_attr_t attr;
     float        lod[GFX3D_MAX_TEXTURES]; /* a triangle's, under GFX3D_LOD_TRIANGLE_W, its first vertex's; else unread */
 } gfx3d_vertex_t;
+
+/* The errors X error diffusion carries from a span's pixel to the next, across spans and draws: the caller's, from no
+   error while valid is 0; y the row of the last pixel. */
+typedef struct gfx3d_dither_carry_t {
+    int valid;
+    int y;
+    int err[3]; /* red, green, blue */
+} gfx3d_dither_carry_t;
+
+/* A fixed-point sum along a span: at its first pixel, its change from a pixel to the next, and that change's own change
+   from a pixel to the next, 0 for a sum that changes evenly. */
+typedef struct gfx3d_fixed_t {
+    int64_t at;
+    int64_t step;
+    int64_t step2;
+} gfx3d_fixed_t;
+
+/* Pixels x to x + n - 1 of row y, drawn from x up, with their sums at x: each colour channel's and the depth's, read
+   as the state's span rules say, and the first texture's S and T by its span_coord_shift, their change along the
+   row at a pixel being dS/dx and dT/dx there; sy and ty are dS/dy and dT/dy along the row, for the level of detail. */
+typedef struct gfx3d_fixed_span_t {
+    int           y;
+    int           x;
+    int           n;
+    gfx3d_fixed_t r, g, b, a, z;
+    gfx3d_fixed_t s, t, sy, ty;
+} gfx3d_fixed_span_t;
 
 /* A rectangle of pixels in video memory that all become one value. */
 typedef struct gfx3d_fill_t {
@@ -1170,6 +1239,13 @@ extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state
 extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                         const gfx3d_vertex_t *v1, float width, float pixel_center);
 
+/* Draws spans of a span state, the rows of a trapezoid engine such as the ATI 3D Rage's, each with its sums: in memory
+   on every backend, on the caller's thread, after what was drawn over their bytes, as gfx3d_wide_line draws. The pixels
+   are in memory on return. A state gfx3d_spans_drawn refuses draws nothing. carry is the X error diffusion's, which
+   span_diffuse reads and changes and an undithered draw ends; NULL: the draw's own, from no error. */
+extern gfx3d_coverage_t gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
+                                         const gfx3d_fixed_span_t *spans, unsigned int count, gfx3d_dither_carry_t *carry);
+
 /* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
 extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
@@ -1334,6 +1410,10 @@ extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, i
 extern void gfx3d_guard_drew_triangle(gfx3d_guard_t *guard, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2);
 
+/* after a draw of spans of the state, as gfx3d_guard_drew over the rows they are on; */
+extern void gfx3d_guard_drew_spans(gfx3d_guard_t *guard, const gfx3d_state_t *state, const gfx3d_fixed_span_t *spans,
+                                   unsigned int count);
+
 /* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, or a gfx3d_blit_line of the walk when walk
    is not NULL, or a gfx3d_blit_triangle, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
@@ -1403,6 +1483,17 @@ extern unsigned int gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state
 extern unsigned int gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, float width, float pixel_center);
 
+/* Rasterizes spans of a span state, each pixel's colour and depth its sums read as the state's span rules say, inside
+   the clip; a state gfx3d_draw_spans draws nothing of draws nothing here either. Returns the pixels inside the clip,
+   before depth and alpha tests. */
+extern unsigned int gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
+                                           const gfx3d_fixed_span_t *spans, unsigned int count, gfx3d_dither_carry_t *carry);
+
+/* Whether gfx3d_draw_spans draws spans of the state: a span state without specular, a register combiner, a stencil, a
+   stipple or table fog, of one texture at most, of GFX3D_LOD_MAX_DERIVATIVE and a span_coord_shift of 8 to 32, without
+   weight_bits or GFX3D_WRAP_MIRROR_COMPLEMENT. Spans read no perspective: S and T are as they give them. */
+extern int gfx3d_spans_drawn(const gfx3d_state_t *state);
+
 /* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
    rows clip_top <= y < clip_bottom are visited; x0 <= x < x1 is not clipped. */
 typedef void (*gfx3d_span_t)(void *priv, int y, int x0, int x1);
@@ -1471,6 +1562,18 @@ extern void gfx3d_texture_detail(const gfx3d_texture_t *texture, float lod, unsi
 /* The texel nearest (s, t) in the map nearest lod, unfiltered, as ARGB8888. */
 extern uint32_t gfx3d_nearest_texel(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, float s, float t,
                                     float lod);
+
+/* A pixel's fixed-point coordinates in a span, by the texture's span_coord_shift, and their derivatives. */
+typedef struct gfx3d_fixed_coord_t {
+    int64_t s, t;
+    int64_t dsdx, dtdx, dsdy, dtdy;
+} gfx3d_fixed_coord_t;
+
+/* The texel at a span's fixed-point coordinates under GFX3D_LOD_MAX_DERIVATIVE, as ARGB8888, as gfx3d_sample_texture
+   samples float ones: keyed set when the keys hide the pixel; level and fraction the level of detail's whole level and
+   fraction, 0 to 255; nearest, when not NULL, the texel the nearest filter reads in the nearest level. */
+extern uint32_t gfx3d_sample_fixed(const gfx3d_memory_t *mem, const gfx3d_texture_t *texture, const gfx3d_fixed_coord_t *c,
+                                   int *keyed, uint32_t *nearest, unsigned int *level, unsigned int *fraction);
 
 #ifdef __cplusplus
 }

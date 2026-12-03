@@ -235,6 +235,22 @@ gfx3d_format_has_alpha(gfx3d_format_t format)
     }
 }
 
+uint32_t
+gfx3d_dither_adds(gfx3d_format_t format, gfx3d_dither_kind_t kind, uint32_t t)
+{
+    unsigned int bits[3];
+    uint32_t     adds = 0;
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]))
+        return 0;
+    for (unsigned int i = 0; i < 3; i++) {
+        const uint32_t step = 256u >> bits[i];
+
+        adds |= ((kind == GFX3D_DITHER_FIFTEENTHS) ? ((t * (step - 1) + 7) / 15) : ((t * step) >> 4)) << (16 - 8 * i);
+    }
+    return adds;
+}
+
 int
 gfx3d_format_ten_bits(gfx3d_format_t format)
 {
