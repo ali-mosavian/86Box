@@ -1597,6 +1597,36 @@ copies(blit_t *b)
     return 1;
 }
 
+/* ROP: the raw texels at unit steps along x, or a fixed S; an opaque P; and every outcome the keys reach working
+   bit by bit on P, S and D. */
+static int
+rops(blit_t *b)
+{
+    const gfx3d_blit_t *op      = b->op;
+    const int           surface = op->source.kind == GFX3D_BLIT_SRC_SURFACE;
+    gfx3d_color_key_t   none    = op->source_key;
+
+    if (surface ? (!raw_texels(b) || (op->source.x.step != 1) || (op->source.x.denominator > 1))
+                : ((op->source.kind != GFX3D_BLIT_SRC_SOLID) && (op->source.kind != GFX3D_BLIT_SRC_NONE)))
+        return 0;
+    none.mode    = GFX3D_KEY_OFF; /* no source has no K to match */
+    b->rop.bytes = b->bytes;
+    b->rop.keyed = !keys_off(op) || (op->result_key.mode != GFX3D_KEY_OFF);
+    if (b->blends || !opaque(&op->pattern))
+        return 0;
+    gfx3d_blit_rop_key((op->source.kind == GFX3D_BLIT_SRC_NONE) ? &none : &op->source_key, &b->rop.source_key);
+    gfx3d_blit_rop_key(&op->dest_key, &b->rop.dest_key);
+    gfx3d_blit_rop_key(&op->result_key, &b->rop.result_key);
+    for (int k = 0; k < 4; k++) {
+        b->rop.outcome[k].stores = 0;
+        if (((k & 2) && !b->rop.source_key.on) || ((k & 1) && !b->rop.dest_key.on))
+            continue; /* never reached */
+        if (!gfx3d_blit_rop_store(op, &op->outcome[k], b->ones, &b->rop.outcome[k]))
+            return 0;
+    }
+    return 1;
+}
+
 /* STRETCH: same-format texels at 16.16 steps along x from untiled rows, stored as they are, as
    gfx3d_blit_stretch_row draws them: nearest texels of two or four bytes, or linear RGB 565 channels or four
    bytes. */
@@ -1726,15 +1756,22 @@ select_path(blit_t *b, int line, const gfx3d_line_pattern_t *pattern)
     switch (b->op->source.kind) {
         case GFX3D_BLIT_SRC_NONE:
         case GFX3D_BLIT_SRC_SOLID:
-            return fills(b) ? PATH_FILL : PATH_GENERIC;
+            return fills(b) ? PATH_FILL : (rops(b) ? PATH_ROP : PATH_GENERIC);
         case GFX3D_BLIT_SRC_MONO:
             return expands(b) ? PATH_MONO : PATH_GENERIC;
         case GFX3D_BLIT_SRC_SURFACE:
             if (b->blends)
                 return blends_rows(b) ? PATH_BLEND : PATH_GENERIC;
-            if (copies(b))
-                return (keys_off(b->op) && b->stores[0]) ? PATH_COPY : PATH_KEY_COPY;
-            return stretches(b) ? PATH_STRETCH : PATH_GENERIC;
+            if (copies(b)) {
+                if (keys_off(b->op) && b->stores[0])
+                    return PATH_COPY;
+                /* a range's channels compare in place on the raster operation path */
+                if ((b->op->source_key.mode != GFX3D_KEY_RANGE) && (b->op->dest_key.mode != GFX3D_KEY_RANGE))
+                    return PATH_KEY_COPY;
+            }
+            if (stretches(b))
+                return PATH_STRETCH;
+            return rops(b) ? PATH_ROP : PATH_GENERIC;
         default:
             return PATH_GENERIC;
     }
@@ -1890,6 +1927,22 @@ stamp_row(uint8_t *d, const uint8_t *stamp, size_t period, size_t len)
     }
 }
 
+/* A pattern's row of pixel row y as count pixels of bytes from its column 0, repeating every period: each what a P
+   of set bits and of clear bits stores, its P's bits picking between them. */
+static void
+pattern_stamp(const gfx3d_pattern_t *pat, int y, uint32_t period, uint32_t count, unsigned int bytes, uint32_t set,
+              uint32_t clear, uint8_t *stamp)
+{
+    const uint32_t row = pattern_row(pat, y);
+
+    for (uint32_t c = 0; c < count; c++) {
+        uint32_t p;
+
+        pattern_cell(pat, c & (period - 1), row, &p);
+        gfx3d_store_le(stamp + c * bytes, bytes, (p & set) | (~p & clear));
+    }
+}
+
 /* FILL: each piece the row's stamp from its pattern column on, two periods of it so that any column starts one. */
 static void
 run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
@@ -1897,17 +1950,11 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
     const gfx3d_blit_t    *op    = b->op;
     const gfx3d_pattern_t *pat   = &op->pattern;
     const unsigned int     bytes = b->bytes;
-    const uint32_t         row   = pattern_row(pat, y);
     uint8_t                stamp[2 * 64 * 4];
 
     (void) r;
     (void) reverse;
-    for (uint32_t c = 0; c < (2 * b->period); c++) {
-        uint32_t p;
-
-        pattern_cell(pat, c & (b->period - 1), row, &p);
-        gfx3d_store_le(stamp + c * bytes, bytes, (p & b->value[1]) | (~p & b->value[0]));
-    }
+    pattern_stamp(pat, y, b->period, 2 * b->period, bytes, b->value[1], b->value[0], stamp);
     while (x0 < x1) {
         const uint8_t *from = stamp + (pattern_column(pat, x0) & (b->period - 1)) * bytes;
         int            n    = piece_length(b, r, x0, x1, 0, 0);
@@ -2037,6 +2084,61 @@ run_key_copy(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1,
                     key_copy_pixels(b, d, s, n, reverse, 4);
                     break;
             }
+        if (reverse)
+            x1 -= n;
+        else
+            x0 += n;
+    }
+}
+
+/* ROP: each piece a run of gfx3d_blit_rop_run, its P the pattern's row. */
+static void
+run_rop(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int reverse)
+{
+    const gfx3d_blit_t    *op      = b->op;
+    const gfx3d_pattern_t *pat     = &op->pattern;
+    const int              surface = op->source.kind == GFX3D_BLIT_SRC_SURFACE;
+    const int              v       = surface ? row_of(b, r, y) : 0;
+    uint8_t                row[(64 + 8) * 4];
+    gfx3d_rop_run_t        run;
+
+    memset(&run, 0, sizeof(run));
+    run.s_value = (op->source.kind == GFX3D_BLIT_SRC_SOLID) ? op->source.value : 0;
+    run.p_value = pat->foreground;
+    run.reverse = reverse;
+    if (pat->kind != GFX3D_PATTERN_SOLID) {
+        const uint32_t period = 1u << pattern_log2_width(pat);
+
+        /* the row's P as it is, and its first 8 bytes again, for a word read from any pixel of it */
+        run.p        = row;
+        run.p_period = (size_t) period * b->bytes;
+        pattern_stamp(pat, y, period, period + 8, b->bytes, UINT32_MAX, 0, row);
+    }
+    while (x0 < x1) {
+        int            n = piece_length(b, r, x0, x1, reverse, surface);
+        int            x = reverse ? (x1 - n) : x0;
+        uint8_t       *d = dst_run(b, x, y, n);
+        const uint8_t *s = surface ? src_run(b, column_of(b, r, x), v, (uint64_t) n) : NULL;
+
+        if ((!d || (surface && !s)) && paged(b, surface)) { /* to a page's end */
+            const piece_t p = page_runs(b, r, y, v, x0, x1, reverse, surface, n);
+
+            n = p.n;
+            x = p.x;
+            d = p.d;
+            s = p.s;
+        }
+
+        if (!d || (surface && !s)
+            || (surface && op->source.x.clamp && !held_inside(&op->source.x, r->src_x, (uint32_t) x - (uint32_t) r->left, (uint32_t) (x + n - 1) - (uint32_t) r->left)))
+            run_generic(b, r, y, x, x + n, reverse);
+        else {
+            run.d    = d;
+            run.s    = s;
+            run.n    = n;
+            run.p_at = (size_t) pattern_column(pat, x) * b->bytes;
+            gfx3d_blit_rop_run(&b->rop, &run);
+        }
         if (reverse)
             x1 -= n;
         else
@@ -2424,6 +2526,7 @@ static const struct {
     [PATH_STRETCH]  = { "stretch",  run_stretch,  0 },
     [PATH_LINE]     = { "line",     NULL,         0 },
     [PATH_BLEND]    = { "blend",    run_blend,    1 },
+    [PATH_ROP]      = { "rop",      run_rop,      1 },
     [PATH_SELECTED] = { NULL,       run_selected, 1 }
 };
 

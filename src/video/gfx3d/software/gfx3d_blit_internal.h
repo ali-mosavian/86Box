@@ -33,6 +33,7 @@ typedef enum path_t {
     PATH_STRETCH,  /* same-format texels at 16.16 steps along x, stored as they are: gfx3d_blit_stretch_row */
     PATH_LINE,     /* a line of fixed S, each P storing a value or nothing whatever D holds */
     PATH_BLEND,    /* nearest texels blended over D and stored as they come, through a source key at most */
+    PATH_ROP,      /* the raw texels along x or a fixed S, every outcome working bit by bit on P, S and D */
     PATH_SELECTED  /* the generic path's, each pixel by its selected branch */
 } path_t;
 
@@ -83,6 +84,7 @@ typedef struct blit_t {
     int                           packs;
     int                           passes_yuv;
     const gfx3d_rgb_yuv_matrix_t *to_yuv;
+    gfx3d_rop_t                   rop; /* ROP: its outcomes and keys */
 } blit_t;
 
 /* A pixel's S and K, and whether its source lets it store; under a selector, its branch. Small, as a copy of a

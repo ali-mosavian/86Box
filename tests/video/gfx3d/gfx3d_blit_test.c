@@ -4505,6 +4505,37 @@ blend_or_generic(const gfx3d_blit_t *op)
         : NULL;
 }
 
+/* The path of a blit that the fill, copy, stretch and blend paths leave: the raster operation path for a solid or no
+   source, or a surface's raw texels at unit steps along x; with an opaque pattern; without a blend; and without an
+   average among the outcomes its keys reach. Else the generic path. */
+static const char *
+rop_or_generic(const gfx3d_blit_t *op)
+{
+    const gfx3d_blit_source_t *src   = &op->source;
+    const unsigned int         bytes = gfx3d_bytes_per_pixel(op->dst.format);
+    const int                  sk    = (op->source_key.mode != GFX3D_KEY_OFF) && (src->kind != GFX3D_BLIT_SRC_NONE);
+    const int                  dk    = op->dest_key.mode != GFX3D_KEY_OFF;
+    const gfx3d_format_t       sf    = src->surface.format;
+
+    if (op->blend.enable || ((op->pattern.kind == GFX3D_PATTERN_MONO) && op->pattern.transparent))
+        return NULL;
+    if (src->kind == GFX3D_BLIT_SRC_SURFACE) {
+        const int packs_back = (sf == GFX3D_FMT_RGB332) || (sf == GFX3D_FMT_ARGB1555) || (sf == GFX3D_FMT_RGB565)
+            || (sf == GFX3D_FMT_ARGB4444) || (sf == GFX3D_FMT_RGB888) || (sf == GFX3D_FMT_ARGB8888);
+
+        if ((src->filter == GFX3D_FILTER_LINEAR) || (gfx3d_bytes_per_pixel(sf) != bytes) || (src->x.step != 1)
+            || (src->x.denominator > 1)
+            || ((src->convert != GFX3D_CONVERT_BYTES)
+                && ((src->convert != GFX3D_CONVERT_CHANNELS) || (sf != op->dst.format) || !packs_back)))
+            return NULL;
+    } else if ((src->kind != GFX3D_BLIT_SRC_SOLID) && (src->kind != GFX3D_BLIT_SRC_NONE))
+        return NULL;
+    for (int k = 0; k < 4; k++)
+        if ((!(k & 2) || sk) && (!(k & 1) || dk) && (op->outcome[k].action == GFX3D_BLIT_STORE_AVERAGE))
+            return NULL;
+    return "rop";
+}
+
 /* A source key, and an outcome for its match, at times. */
 static void
 random_source_key(gfx3d_blit_t *op, gfx3d_blit_action_t action, uint8_t rop)
@@ -4596,7 +4627,7 @@ test_fill_path(void)
                 op.pattern.kind      = GFX3D_PATTERN_SOLID;
                 break;
         }
-        compare_path("fill path near", &op, NULL);
+        compare_path("fill path near", &op, rop_or_generic(&op));
     }
     summary("fill path");
 }
@@ -4747,13 +4778,12 @@ test_copy_path(void)
                 op.source.surface.format = (bytes == 2) ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565;
                 break;
         }
-        compare_path("copy path near", &op, blend_or_generic(&op));
+        compare_path("copy path near", &op, op.blend.enable ? blend_or_generic(&op) : rop_or_generic(&op));
     }
     summary("copy path");
 }
 
-/* KEY_COPY: a copy through equal or range keys whose every outcome stores the texel or nothing, written as nothing
-   or as the raster operation that leaves D. */
+/* KEY_COPY: a copy through equal or range keys whose every outcome stores the texel or nothing. */
 static void
 test_key_copy_path(void)
 {
@@ -4794,7 +4824,9 @@ test_key_copy_path(void)
         else if (op.dest_key.mode == GFX3D_KEY_RANGE)
             op.dest_key.mode = GFX3D_KEY_EQUAL;
         random_clip_rects(&op);
-        compare_path("key copy path", &op, "key copy");
+        /* a range's channels compare in place on the raster operation path */
+        compare_path("key copy path", &op,
+                     ((op.source_key.mode == GFX3D_KEY_RANGE) || (op.dest_key.mode == GFX3D_KEY_RANGE)) ? "rop" : "key copy");
 
         /* a step away: an outcome that stores another value, or that leaves D but for a result bit */
         {
@@ -4808,9 +4840,136 @@ test_key_copy_path(void)
                 op.result_set   = 1u << (next() % (8 * bytes));
             }
         }
-        compare_path("key copy path near", &op, NULL);
+        compare_path("key copy path near", &op, rop_or_generic(&op));
     }
     summary("key copy path");
+}
+
+/* A range key's alpha held to one value at times, where its format stores one: random_range leaves a channel of a
+   bit or two open. */
+static void
+narrow_alpha(gfx3d_color_key_t *key)
+{
+    for (int f = 0; (key->mode == GFX3D_KEY_RANGE) && (f < FIELDS); f++)
+        if ((fields[f].format == key->format) && (fields[f].channels == 4) && (next() % 2)) {
+            const uint32_t top   = (1u << fields[f].bits[0]) - 1;
+            const uint32_t alpha = (next() % (top + 1)) << fields[f].shift[0];
+
+            key->low  = (key->low & ~(top << fields[f].shift[0])) | alpha;
+            key->high = (key->high & ~(top << fields[f].shift[0])) | alpha;
+        }
+}
+
+/* A raster operation that reads D whatever P and S hold, and does not leave it: D's two cases differ in each of the
+   four of P and S. */
+static uint8_t
+rop_through_d(void)
+{
+    uint8_t rop = 0;
+
+    for (int pair = 0; pair < 4; pair++)
+        rop |= (uint8_t) (((next() % 2) ? 1 : 2) << (2 * pair));
+    return (rop == 0xaa) ? 0x55 : rop;
+}
+
+/* ROP: the raw texels at unit steps along x, a solid source or none; any raster operation, a key's xor or nothing in
+   each outcome, among them the one that leaves D; the result bits and a mask of any bits; any opaque pattern.
+   Through keys of every mode, with a key on the result at times, or without keys. Onto itself in either order, from
+   host memory, in tiles, and held along x. The first outcome reads D in a bit the mask and the result bits
+   leave, which keeps a surface from the copy paths; a fixed S, whose key picks its outcomes once for the blit, has
+   every outcome read D or store nothing, which keeps it from the fill path. */
+static void
+test_rop_path(void)
+{
+    static const gfx3d_blit_action_t actions[4] = { GFX3D_BLIT_STORE_ROP, GFX3D_BLIT_STORE_ROP, GFX3D_BLIT_STORE_NOTHING,
+                                                    GFX3D_BLIT_STORE_KEY_XOR };
+    gfx3d_blit_t                     op;
+
+    randomize(vram, VRAM);
+    randomize(other, OTHER);
+    for (int i = 0; i < 3000; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+        const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+        const int            keyed  = (i % 4) != 0;
+
+        random_blit(&op, format);
+        random_rects(&op, range(1, RECTS + 1), 80, 24);
+        random_source(&op, ((i % 3) == 0) ? GFX3D_BLIT_SRC_SURFACE : (((i % 3) == 1) ? GFX3D_BLIT_SRC_SOLID : GFX3D_BLIT_SRC_NONE), 0);
+        op.pattern.transparent = 0;
+        displace(&op.dst, i / FORMATS);
+        if (op.source.kind == GFX3D_BLIT_SRC_SURFACE) {
+            displace(&op.source.surface, i / FORMATS / 5);
+            if ((i % 2) == 1)
+                op.source.surface = op.dst; /* onto itself */
+            if ((i % 7) == 3) {
+                /* host data, which does not wrap: its size is no power of two */
+                op.source.surface.buffer.memory = &host_mem;
+                op.source.surface.buffer.offset = (uint32_t) range(0, 600);
+                op.source.surface.buffer.pitch  = (uint32_t) range(4, 24) * bytes;
+                op.source.surface.wrap          = 0;
+                op.source.bounded               = next() % 2;
+            }
+            if ((i % 5) == 2) {
+                random_step(&op.source.y);
+                op.source.x.phase = (uint32_t) range(0, 8);
+            }
+            if ((i % 11) == 4) { /* held along x: a run that leaves the limit goes pixel by pixel */
+                op.source.x.clamp = 1;
+                op.source.x.limit = (i % 2) ? 2 * CANVAS_W : range(4, 40);
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            const int surface = op.source.kind == GFX3D_BLIT_SRC_SURFACE;
+
+            op.outcome[k].action = surface ? actions[next() % 4] : actions[next() % 3];
+            op.outcome[k].rop    = surface ? (((next() % 8) == 0) ? 0xaa : (uint8_t) next()) : rop_through_d();
+        }
+        op.outcome[0].action = GFX3D_BLIT_STORE_ROP;
+        op.outcome[0].rop    = rop_through_d();
+        op.xor_value         = next();
+        op.write_mask        = (next() % 2) ? open_mask(bytes) : next();
+        random_result_bits(&op);
+        {
+            const uint32_t kept = 1u << (next() % (8 * bytes));
+
+            op.write_mask |= kept;
+            op.result_clear &= ~kept;
+            op.result_set &= ~kept;
+        }
+        if (keyed) {
+            op.source_key.mode = (gfx3d_key_mode_t) (next() % 4);
+            op.dest_key.mode   = (gfx3d_key_mode_t) (next() % 4);
+            op.source_key.mask = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+            op.source_key.key  = next();
+            op.dest_key.mask   = (1u << (next() % (8 * bytes))) | (1u << (next() % 8));
+            op.dest_key.key    = next();
+            /* range keys over the formats the reference knows the channels of */
+            if ((op.source_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+                random_range(&op.source_key, format);
+            else if (op.source_key.mode == GFX3D_KEY_RANGE)
+                op.source_key.mode = GFX3D_KEY_EQUAL;
+            if ((op.dest_key.mode == GFX3D_KEY_RANGE) && (format != GFX3D_FMT_YUYV))
+                random_range(&op.dest_key, format);
+            else if (op.dest_key.mode == GFX3D_KEY_RANGE)
+                op.dest_key.mode = GFX3D_KEY_EQUAL;
+            narrow_alpha(&op.source_key);
+            narrow_alpha(&op.dest_key);
+            if (format != GFX3D_FMT_YUYV)
+                random_result_key(&op, format);
+        }
+        random_clip_rects(&op);
+        compare_path("rop path", &op, "rop");
+
+        /* a step away: an average, a transparent pattern */
+        if (i % 2)
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+        else {
+            random_pattern(&op.pattern, GFX3D_PATTERN_MONO, bytes);
+            op.pattern.transparent = 1;
+        }
+        compare_path("rop path near", &op, NULL);
+    }
+    summary("rop path");
 }
 
 /* MONO: host and video memory bits at unit steps along x, a solid pattern, each bit storing a value or keeping D:
@@ -5332,6 +5491,7 @@ test_verify(void)
     test_fill_path();
     test_copy_path();
     test_key_copy_path();
+    test_rop_path();
     test_mono_path();
     test_stretch_path();
     test_line_path();
@@ -8029,6 +8189,7 @@ main(void)
     test_fill_path();
     test_copy_path();
     test_key_copy_path();
+    test_rop_path();
     test_mono_path();
     test_stretch_path();
     test_line_path();
