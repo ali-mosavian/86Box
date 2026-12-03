@@ -29,6 +29,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -234,6 +235,22 @@ gfx3d_guard_drew_triangle(gfx3d_guard_t *g, const gfx3d_state_t *st, const gfx3d
 
     gfx3d_guard_drew(g, st, row_within(floorf(top) - 1.0f, st->clip_top, st->clip_bottom, st->clip_top),
                      row_within(ceilf(bottom) + 1.0f, st->clip_top, st->clip_bottom, st->clip_bottom));
+}
+
+void
+gfx3d_guard_drew_spans(gfx3d_guard_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count)
+{
+    int y0 = INT_MAX;
+    int y1 = INT_MIN;
+
+    for (unsigned int i = 0; i < count; i++) {
+        if (spans[i].n <= 0)
+            continue;
+        y0 = (spans[i].y < y0) ? spans[i].y : y0;
+        y1 = (spans[i].y > y1) ? spans[i].y : y1;
+    }
+    if (y0 <= y1)
+        gfx3d_guard_drew(g, st, y0, y1);
 }
 
 void

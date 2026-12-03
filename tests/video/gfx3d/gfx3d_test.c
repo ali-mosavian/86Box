@@ -6592,6 +6592,443 @@ test_wide_line(void)
     }
 }
 
+/* FNV-1a of the bytes. */
+static uint32_t
+bytes_hash(const uint8_t *b, size_t n)
+{
+    uint32_t h = 2166136261u;
+
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+/* States from gfx3d_state_reset draw triangles, lines and wide lines as they drew before span states came: the scene's
+   bytes as they were, on the interpreter and compiled, on one thread and on four. */
+static void
+test_triangles_unchanged_by_spans(void)
+{
+    static const uint32_t before = 0x2c0f3235; /* the scene's hash before span states */
+
+    for (int jit = GFX3D_JIT_OFF; jit <= GFX3D_JIT_ON; jit++)
+        for (int threads = 1; threads <= 4; threads += 3) {
+            gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+            uint32_t          seed     = 31;
+            gfx3d_state_t     st;
+            gfx3d_vertex_t    v[3];
+
+            CHECK(renderer != NULL);
+            if (!renderer)
+                return;
+            gfx3d_renderer_set_jit(renderer, (gfx3d_jit_mode_t) jit);
+            gfx3d_renderer_set_threads(renderer, threads);
+            memset(vram, 0, sizeof(vram));
+            for (int i = 0; i < 64; i++)
+                vram[sizeof(vram) - 32 + i % 32] = (uint8_t) (i * 37);
+            for (int i = 0; i < 300; i++) {
+                textured_state(&st, sizeof(vram) - 32);
+                st.clip_bottom      = HEIGHT - 1; /* the texture is in the depth buffer's last row */
+                st.textures         = (i % 5) != 0;
+                st.blend            = (i % 3) == 0;
+                st.blend_src        = GFX3D_BLEND_SRC_ALPHA;
+                st.blend_dst        = GFX3D_BLEND_INV_SRC_ALPHA;
+                st.fog              = (i % 4) == 1;
+                st.fog_color        = 0x00406080;
+                st.dither           = (i % 7) ? GFX3D_DITHER_NONE : GFX3D_DITHER_TRUNCATED;
+                st.alpha_test       = (i % 6) == 2;
+                st.alpha_func       = GFX3D_CMP_GREATER;
+                st.alpha_ref        = 0x80;
+                st.texture_function = (gfx3d_tex_func_t) (i % 4);
+                random_triangle(&seed, v);
+                v[0].attr.a   = (float) (next_random(&seed) & 0xff);
+                v[0].attr.fog = (float) (next_random(&seed) & 0xff) / 255.0f;
+                gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+                if ((i % 10) == 0)
+                    gfx3d_line(renderer, &st, &v[0], &v[1], i & 1, 0.5f);
+                if ((i % 25) == 0)
+                    gfx3d_wide_line(renderer, &st, &v[1], &v[2], 2.5f, 0.5f);
+            }
+            gfx3d_synchronize(renderer);
+            if (bytes_hash(vram, sizeof(vram)) != before) {
+                fprintf(stderr, "span states: jit %d, %d threads: triangles drew %08x, %08x before\n", jit, threads,
+                        bytes_hash(vram, sizeof(vram)), before);
+                failures++;
+            }
+            gfx3d_renderer_close(renderer);
+        }
+}
+
+/* A state drawing spans as the ATI 3D Rage reads its sums: ARGB8888 colour 16 pixels wide, a 16-bit depth after it. */
+static void
+span_state(gfx3d_state_t *st)
+{
+    gfx3d_state_reset(st);
+    st->color_format        = GFX3D_FMT_ARGB8888;
+    st->color_buffer.pitch  = 16 * 4;
+    st->clip_right          = 16;
+    st->clip_bottom         = HEIGHT;
+    st->depth_buffer.offset = 16 * 4 * HEIGHT;
+    st->depth_buffer.pitch  = 16 * 2;
+    st->depth_test          = 1;
+    st->depth_write         = 1;
+    st->depth_func          = GFX3D_CMP_LESS;
+    st->span_color          = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+    st->span_depth          = (gfx3d_fixed_rule_t) { 12, 17, 16 };
+}
+
+/* A sum k pixels on, from its words. */
+static int64_t
+ref_fixed_at(const gfx3d_fixed_t *f, int64_t k)
+{
+    int64_t at   = f->at;
+    int64_t step = f->step;
+
+    for (int64_t i = 0; i < k; i++) {
+        at += step;
+        step += f->step2;
+    }
+    return at;
+}
+
+/* A sum read by the 3D Rage's rule of a field from bit shift of bits, 0 where its top bit is set. */
+static uint32_t
+ref_rage_field(int64_t sum, int shift, int bits)
+{
+    const uint32_t v = (uint32_t) ((uint64_t) sum >> shift) & ((1u << bits) - 1);
+
+    return (v >> (bits - 1)) ? 0 : v;
+}
+
+/* Whether pixel (x, y) is inside the state's clip and clip rectangles. */
+static int
+ref_clipped_in(const gfx3d_state_t *st, int x, int y)
+{
+    int including = 0;
+    int in        = 0;
+
+    if ((x < st->clip_left) || (x >= st->clip_right) || (y < st->clip_top) || (y >= st->clip_bottom))
+        return 0;
+    for (unsigned int i = 0; i < st->clip_rects; i++) {
+        const gfx3d_clip_rect_t *r      = &st->clip_rect[i];
+        const int                inside = (x >= r->left) && (x < r->right) && (y >= r->top) && (y < r->bottom);
+
+        if (r->exclude && inside)
+            return 0;
+        including |= !r->exclude;
+        in |= !r->exclude && inside;
+    }
+    return !including || in;
+}
+
+/* A random sum: anywhere in 40 bits, a step that may carry a channel past its field within a few pixels. */
+static gfx3d_fixed_t
+random_fixed(uint32_t *seed)
+{
+    gfx3d_fixed_t f;
+
+    f.at    = ((int64_t) next_random(seed) << 16) ^ next_random(seed);
+    f.step  = (int64_t) (next_random(seed) % (1u << 22)) - (1 << 21);
+    f.step2 = (next_random(seed) & 1) ? 0 : ((int64_t) (next_random(seed) % 4096) - 2048);
+    return f;
+}
+
+/* Spans draw their sums as the state's rules read them: a channel bits 24:16, 0 where bit 8 of it is set, depth bits
+   28:12, 0 where bit 16 of it is set, the sums stepped to second order from the span's first pixel, through the depth
+   test, clip and clip rectangles, in the order given; random spans against the words of the rules, in memory and
+   through renderers of one and of four threads after a triangle, what they cover counted. */
+static void
+test_spans_read_their_sums(void)
+{
+    static uint8_t     expected[sizeof(vram)];
+    static uint8_t     depth0[16 * 2 * HEIGHT];
+    gfx3d_fixed_span_t spans[24];
+    uint32_t           seed = 5;
+    gfx3d_state_t      st;
+
+    for (int n = 0; n < 400; n++) {
+        unsigned int count   = 1 + next_random(&seed) % 24;
+        unsigned int covered = 0;
+        unsigned int pixels;
+
+        span_state(&st);
+        st.clip_left    = (n % 3) ? 0 : 2;
+        st.clip_top     = (n % 3) ? 0 : 3;
+        st.clip_right   = (n % 3) ? 16 : 13;
+        st.clip_bottom  = (n % 3) ? HEIGHT : 29;
+        st.clip_rects   = (n % 4) ? 0 : 2;
+        st.clip_rect[0] = (gfx3d_clip_rect_t) { .left = 1, .top = 2, .right = 12, .bottom = 30 };
+        st.clip_rect[1] = (gfx3d_clip_rect_t) { .left = 5, .top = 6, .right = 9, .bottom = 20, .exclude = 1 };
+        for (unsigned int i = 0; i < 24; i++) {
+            spans[i].y = (int) (next_random(&seed) % (HEIGHT + 4)) - 2;
+            spans[i].x = (int) (next_random(&seed) % 24) - 4;
+            spans[i].n = (int) (next_random(&seed) % 22) - 1;
+            spans[i].r = random_fixed(&seed);
+            spans[i].g = random_fixed(&seed);
+            spans[i].b = random_fixed(&seed);
+            spans[i].a = random_fixed(&seed);
+            spans[i].z = random_fixed(&seed);
+        }
+        for (size_t i = 0; i < sizeof(depth0); i++)
+            depth0[i] = (uint8_t) next_random(&seed);
+
+        /* the words of the rules */
+        memset(expected, 0, sizeof(expected));
+        memcpy(expected + st.depth_buffer.offset, depth0, sizeof(depth0));
+        for (unsigned int i = 0; i < count; i++)
+            for (int k = 0; k < spans[i].n; k++) {
+                const int x = spans[i].x + k;
+                const int y = spans[i].y;
+                uint8_t  *c;
+                uint8_t  *d;
+                uint32_t  z;
+
+                if (!ref_clipped_in(&st, x, y))
+                    continue;
+                covered++;
+                c = &expected[y * 64 + x * 4];
+                d = &expected[st.depth_buffer.offset + y * 32 + x * 2];
+                z = ref_rage_field(ref_fixed_at(&spans[i].z, k), 12, 17);
+                if (z >= (uint32_t) (d[0] | (d[1] << 8)))
+                    continue;
+                c[0] = (uint8_t) ref_rage_field(ref_fixed_at(&spans[i].b, k), 16, 9);
+                c[1] = (uint8_t) ref_rage_field(ref_fixed_at(&spans[i].g, k), 16, 9);
+                c[2] = (uint8_t) ref_rage_field(ref_fixed_at(&spans[i].r, k), 16, 9);
+                c[3] = (uint8_t) ref_rage_field(ref_fixed_at(&spans[i].a, k), 16, 9);
+                d[0] = (uint8_t) z;
+                d[1] = (uint8_t) (z >> 8);
+            }
+
+        memset(vram, 0, sizeof(vram));
+        memcpy(vram + st.depth_buffer.offset, depth0, sizeof(depth0));
+        pixels = gfx3d_draw_fixed_spans(&mem, &st, spans, count);
+        if (memcmp(vram, expected, sizeof(vram)) || (pixels != covered)) {
+            fprintf(stderr, "spans %d: not as the rules read them (%u pixels, %u covered)\n", n, pixels, covered);
+            failures++;
+            return;
+        }
+    }
+
+    /* through renderers, after a triangle a batch holds */
+    {
+        const gfx3d_vertex_t t[3] = { vertex(1, 1, 0.25f, 0xff00ff00), vertex(15, 4, 0.25f, 0xffff0000), vertex(3, 29, 0.25f, 0xff0000ff) };
+        gfx3d_state_t        tri;
+
+        span_state(&tri);
+        tri.span_color = (gfx3d_fixed_rule_t) { 0, 0, 0 };
+        tri.span_depth = (gfx3d_fixed_rule_t) { 0, 0, 0 };
+        memset(vram, 0xff, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &tri, &t[0], &t[1], &t[2], 0.5f);
+        gfx3d_draw_fixed_spans(&mem, &st, spans, 24);
+        memcpy(expected, vram, sizeof(vram));
+        for (int threads = 1; threads <= 4; threads += 3) {
+            gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+            gfx3d_coverage_t  c;
+
+            CHECK(renderer != NULL);
+            if (!renderer)
+                return;
+            gfx3d_renderer_set_threads(renderer, threads);
+            gfx3d_renderer_set_coverage(renderer, 1);
+            memset(vram, 0xff, sizeof(vram));
+            gfx3d_draw(renderer, &tri, &t[0], &t[1], &t[2], 0.5f);
+            c = gfx3d_draw_spans(renderer, &st, spans, 24);
+            gfx3d_synchronize(renderer);
+            CHECK(!memcmp(vram, expected, sizeof(vram)));
+            CHECK(c.fragments == gfx3d_draw_fixed_spans(&mem, &st, spans, 24));
+            gfx3d_renderer_close(renderer);
+        }
+    }
+}
+
+/* A span of even sums draws what a flat triangle of its colour draws over its pixels: one pipeline after the pixel's
+   inputs, through blend, destination key, alpha test, colour operation, write mask, fog and dither. */
+static void
+test_spans_share_the_pixel_pipeline(void)
+{
+    static uint8_t dest[sizeof(vram)];
+    static uint8_t drawn[sizeof(vram)];
+    uint32_t       seed = 8;
+
+    for (size_t i = 0; i < sizeof(dest); i++)
+        dest[i] = (uint8_t) next_random(&seed);
+    for (int variant = 0; variant < 7; variant++) {
+        gfx3d_state_t st;
+
+        state_rgb565(&st);
+        st.gouraud = 0;
+        switch (variant) {
+            case 1:
+                st.blend     = 1;
+                st.blend_src = GFX3D_BLEND_SRC_ALPHA;
+                st.blend_dst = GFX3D_BLEND_INV_SRC_ALPHA;
+                break;
+            case 2:
+                st.dest_key.mode = GFX3D_KEY_EQUAL;
+                st.dest_key.mask = 0x0000f800;
+                st.dest_key.key  = dest[0] << 8;
+                break;
+            case 3:
+                st.alpha_test = 1;
+                st.alpha_func = GFX3D_CMP_GREATER;
+                st.alpha_ref  = 0x80;
+                break;
+            case 4:
+                st.color_op         = GFX3D_COLOR_INVERT;
+                st.color_write_mask = 0x00f0f0f0;
+                break;
+            case 5:
+                st.fog       = 1;
+                st.fog_color = 0x00c08040;
+                break;
+            case 6:
+                st.dither        = GFX3D_DITHER_TRUNCATED;
+                st.dither_matrix = GFX3D_DITHER_4X4;
+                break;
+        }
+        for (int span = 0; span < 2; span++) {
+            uint32_t colors = 100 + (uint32_t) variant; /* the same colours for both */
+
+            memcpy(vram, dest, sizeof(vram));
+            for (int y = 1; y < HEIGHT - 1; y++) {
+                const uint32_t argb = next_random(&colors) * 2654435761u;
+                const int      x    = y % 5;
+                const int      n    = 6 + (y * 7) % 20;
+
+                if (span) {
+                    gfx3d_state_t      sp = st;
+                    gfx3d_fixed_span_t s;
+
+                    memset(&s, 0, sizeof(s));
+                    sp.span_color = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+                    s.y           = y;
+                    s.x           = x;
+                    s.n           = n;
+                    s.a.at        = (int64_t) (argb >> 24) << 16;
+                    s.r.at        = (int64_t) ((argb >> 16) & 0xff) << 16;
+                    s.g.at        = (int64_t) ((argb >> 8) & 0xff) << 16;
+                    s.b.at        = (int64_t) (argb & 0xff) << 16;
+                    gfx3d_draw_fixed_spans(&mem, &sp, &s, 1);
+                } else {
+                    const gfx3d_vertex_t v[4] = { vertex((float) x, (float) y, 0, argb), vertex((float) (x + n), (float) y, 0, argb),
+                                                  vertex((float) x, (float) (y + 1), 0, argb),
+                                                  vertex((float) (x + n), (float) (y + 1), 0, argb) };
+
+                    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+                    gfx3d_draw_triangle(&mem, &st, &v[1], &v[3], &v[2], 0.5f);
+                }
+            }
+            if (!span)
+                memcpy(drawn, vram, sizeof(vram));
+            else if (memcmp(vram, drawn, sizeof(vram))) {
+                fprintf(stderr, "spans: variant %d draws other than a flat triangle\n", variant);
+                failures++;
+            }
+        }
+    }
+}
+
+/* Only gfx3d_draw_spans draws a span state, and it draws only a span state it can: a span state draws nothing through
+   gfx3d_draw, gfx3d_point, gfx3d_line or gfx3d_wide_line, and gfx3d_draw_spans draws nothing of a triangle state or
+   of a span state with textures, specular, a register combiner, a stencil, a stipple or table fog. */
+static void
+test_span_states_refused(void)
+{
+    static const uint8_t zeros[sizeof(vram)];
+    gfx3d_renderer_t    *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    const gfx3d_vertex_t v[3]     = { vertex(1, 1, 0.25f, 0xff00ff00), vertex(15, 4, 0.25f, 0xffff0000), vertex(3, 29, 0.25f, 0xff0000ff) };
+    gfx3d_fixed_span_t   s;
+    gfx3d_state_t        st;
+    gfx3d_coverage_t     c[5];
+
+    CHECK(renderer != NULL);
+    if (!renderer)
+        return;
+    gfx3d_renderer_set_coverage(renderer, 1);
+    memset(&s, 0, sizeof(s));
+    s.y    = 4;
+    s.x    = 2;
+    s.n    = 8;
+    s.g.at = 0x7f0000;
+    span_state(&st);
+    st.depth_test = 0;
+    memset(vram, 0, sizeof(vram));
+    c[0] = gfx3d_draw(renderer, &st, &v[0], &v[1], &v[2], 0.5f);
+    c[1] = gfx3d_point(renderer, &st, &v[0], 4.0f, 0.5f);
+    c[2] = gfx3d_line(renderer, &st, &v[0], &v[1], 1, 0.5f);
+    c[3] = gfx3d_wide_line(renderer, &st, &v[0], &v[2], 3.0f, 0.5f);
+    gfx3d_synchronize(renderer);
+    for (int i = 0; i < 4; i++)
+        CHECK(!c[i].fragments && !c[i].bytes);
+    CHECK(!memcmp(vram, zeros, sizeof(vram)));
+
+    for (int refusal = 0; refusal < 7; refusal++) {
+        span_state(&st);
+        st.depth_test = 0;
+        switch (refusal) {
+            case 0:
+                st.span_color = (gfx3d_fixed_rule_t) { 0, 0, 0 };
+                break;
+            case 1:
+                st.textures = 1;
+                break;
+            case 2:
+                st.specular = 1;
+                break;
+            case 3:
+                st.register_combine = 1;
+                break;
+            case 4:
+                st.stencil_test = 1;
+                break;
+            case 5:
+                st.stipple = 1;
+                memset(st.stipple_pattern, 0xff, sizeof(st.stipple_pattern));
+                break;
+            case 6:
+                st.fog_from_table = GFX3D_FOG_TABLE_DEPTH;
+                break;
+        }
+        c[4] = gfx3d_draw_spans(renderer, &st, &s, 1);
+        CHECK(!c[4].fragments && !gfx3d_spans_drawn(&st) && !gfx3d_draw_fixed_spans(&mem, &st, &s, 1));
+    }
+    gfx3d_synchronize(renderer);
+    CHECK(!memcmp(vram, zeros, sizeof(vram)));
+
+    span_state(&st);
+    st.depth_test = 0;
+    c[4]          = gfx3d_draw_spans(renderer, &st, &s, 1);
+    CHECK((c[4].fragments == 8) && (vram[4 * 64 + 2 * 4 + 1] == 0x7f) && (vram[4 * 64 + 9 * 4 + 1] == 0x7f));
+    gfx3d_renderer_close(renderer);
+}
+
+/* A guard told of spans marks the rows they are on, inside the clip: none for spans that cover nothing. */
+static void
+test_guard_drew_spans(void)
+{
+    gfx3d_renderer_t  *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
+    gfx3d_fixed_span_t s[3];
+    guard_log_t        log;
+    gfx3d_guard_t     *guard;
+    gfx3d_state_t      st;
+
+    if (!renderer)
+        return;
+    guard = gfx3d_guard_create(renderer, GFX3D_GUARD_SAME_THREAD, guard_drawn, NULL, &log);
+    span_state(&st);
+    memset(s, 0, sizeof(s));
+    s[0] = (gfx3d_fixed_span_t) { .y = 9, .x = 2, .n = 4 };
+    s[1] = (gfx3d_fixed_span_t) { .y = 3, .x = 2, .n = 0 }; /* covers nothing */
+    s[2] = (gfx3d_fixed_span_t) { .y = 6, .x = 0, .n = 1 };
+    memset(&log, 0, sizeof(log));
+    gfx3d_guard_drew_spans(guard, &st, s, 3);
+    CHECK(log.told && (log.lo == 6 * 64) && (log.hi == 10 * 64));
+    memset(&log, 0, sizeof(log));
+    gfx3d_guard_drew_spans(guard, &st, &s[1], 1);
+    CHECK(!log.told);
+    gfx3d_guard_close(guard);
+    gfx3d_renderer_close(renderer);
+}
+
 /* A point is the square of its size about it, as two triangles of its attributes: on one thread and on four, of
    sizes whole and not, at pixel centres of 0 and 0.5, what it covers counted. */
 static void
@@ -6985,6 +7422,11 @@ main(void)
     test_point();
     test_color_op_and_texel_offset();
     test_wide_line();
+    test_triangles_unchanged_by_spans();
+    test_spans_read_their_sums();
+    test_spans_share_the_pixel_pipeline();
+    test_span_states_refused();
+    test_guard_drew_spans();
     test_batch_matches_serial();
     test_batch_flushes_before_overlap();
     test_batch_flushes_across_buffers();
