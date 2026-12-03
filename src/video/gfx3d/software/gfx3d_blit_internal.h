@@ -85,6 +85,8 @@ typedef struct blit_t {
     int                           passes_yuv;
     const gfx3d_rgb_yuv_matrix_t *to_yuv;
     int                           reduces; /* reduce is not all zero */
+    int                           residual; /* a converting surface's residual, of rectangles */
+    const gfx3d_memory_t         *res_mem;
     gfx3d_dither_carry_t         *carry;   /* the caller's, or own_carry */
     gfx3d_dither_carry_t          own_carry;
     gfx3d_rop_t                   rop; /* ROP: its outcomes and keys */
@@ -420,10 +422,10 @@ surface_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *o
         out->argb = blend_source(b, colour ? c : gfx3d_unpack_color(format, c, NULL), i, j);
 }
 
-/* gfx3d_blit_scaled.c. A blit's scaled fields resolved (filtered_yuv, packs, passes_yuv, to_yuv), and whether its
-   source is scaled: a surface with a linear filter of other weights (weight_bits, rows_first), GFX3D_CONVERT_YUV_FILTERED, or
+/* gfx3d_blit_scaled.c. A blit's scaled fields resolved (filtered_yuv, packs, passes_yuv, to_yuv, residual), into mem,
+   and whether its source is scaled: a surface with a linear filter of other weights (weight_bits, rows_first), GFX3D_CONVERT_YUV_FILTERED, or
    one that converts into a YUYV or UYVY destination. */
-extern int gfx3d_blit_setup_scaled(blit_t *b);
+extern int gfx3d_blit_setup_scaled(const gfx3d_memory_t *mem, blit_t *b);
 
 /* A scaled source's S and K at pixel i, j of rectangle r. */
 extern void gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out);

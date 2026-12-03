@@ -93,6 +93,8 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->boundary.x            = copy;
     op->boundary.y            = copy;
     op->source.chroma_x       = copy;
+    op->source.residual.x     = copy;
+    op->source.residual.y     = copy;
     op->source.filter         = GFX3D_FILTER_NEAREST;
     op->source.convert        = GFX3D_CONVERT_BYTES;
     op->source_key.format     = GFX3D_FMT_RGB565;
@@ -1102,7 +1104,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects
         && (!b->pairs || converts(src));
     b->weighs    = b->blends && !b->bits && !passes_texel(&op->blend.rgb);
-    b->scaled        = gfx3d_blit_setup_scaled(b);
+    b->scaled        = gfx3d_blit_setup_scaled(mem, b);
     b->plain         = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted && !b->scaled;
     b->path          = b->selects ? PATH_SELECTED : PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE)) && draws_sub(b)
@@ -1132,10 +1134,12 @@ reads_destination(const blit_t *b)
 
     const uintptr_t k = (uintptr_t) b->sel_mem->base;
     const uintptr_t n = (uintptr_t) b->bnd_mem->base;
+    const uintptr_t e = (uintptr_t) b->res_mem->base;
 
     return (reads_memory(&b->op->source) && (s < (d + b->dst_mem->size)) && (d < (s + b->src_mem->size)))
         || (b->selects && (b->op->select.kind == GFX3D_SELECT_MONO) && (k < (d + b->dst_mem->size)) && (d < (k + b->sel_mem->size)))
-        || (b->bounds && (n < (d + b->dst_mem->size)) && (d < (n + b->bnd_mem->size)));
+        || (b->bounds && (n < (d + b->dst_mem->size)) && (d < (n + b->bnd_mem->size)))
+        || (b->residual && (e < (d + b->dst_mem->size)) && (d < (e + b->res_mem->size)));
 }
 
 /* The bytes a blit touches. */
@@ -1325,6 +1329,32 @@ grow_boundary(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, uint32_
     grow_bits(span, &bnd->surface, b->bnd_bit_pitch, &bnd->x, &bnd->y, r->src_x, r->src_y, 0,
               (uint32_t) r->right - (uint32_t) r->left - 1, (uint32_t) y0 - (uint32_t) r->top, (uint32_t) (y1 - 1) - (uint32_t) r->top,
               size);
+}
+
+/* Grows span by the bytes of its surface a rectangle's residual reads. */
+static void
+grow_residual(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t size)
+{
+    const gfx3d_blit_residual_t *res   = &b->op->source.residual;
+    uint32_t                     first = 0;
+    uint32_t                     last  = 0;
+    int                          x0;
+    int                          y0;
+    int                          x1;
+    int                          y1;
+    int                          u0;
+    int                          v0;
+    int                          u1;
+    int                          v1;
+
+    if (!b->residual || !clipped(b->op, r, &x0, &y0, &x1, &y1))
+        return;
+    if (texel_range(&res->x, 0, (uint32_t) x0 - (uint32_t) r->left, (uint32_t) (x1 - 1) - (uint32_t) r->left, &u0, &u1)
+        && texel_range(&res->y, 0, (uint32_t) y0 - (uint32_t) r->top, (uint32_t) (y1 - 1) - (uint32_t) r->top, &v0, &v1)) {
+        box_bytes(&res->surface.buffer, 1, u0, v0, u1, v1, &first, &last);
+        grow(span, &res->surface, 0, first, last, size);
+    } else
+        grow(span, &res->surface, 1, 0, 0, size);
 }
 
 /* Grows d and s by the bytes a rectangle's pixels inside the clip bounds write and read. */
@@ -2696,12 +2726,13 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
 
     if (!clipped(op, r, &x0, &y0, &x1, &y1))
         return;
-    /* a selected or bounded rectangle is taken to read what it writes, and drawn from a copy */
-    if (reads_destination(b) && (!b->fast || b->selects || b->bounds || reads_written(b, r, x0, y0, x1, y1))) {
+    /* a selected or bounded rectangle, or one adding a residual, is taken to read what it writes, and drawn from a
+       copy */
+    if (reads_destination(b) && (!b->fast || b->selects || b->bounds || b->residual || reads_written(b, r, x0, y0, x1, y1))) {
         if (!paths[path].in_order)
             path = PATH_GENERIC;
         if (op->order == GFX3D_BLIT_AS_COPIED) {
-            if (!b->fast || b->selects || b->bounds || !address_order(b, r, x0, y0, x1, y1, &x_reverse)) {
+            if (!b->fast || b->selects || b->bounds || b->residual || !address_order(b, r, x0, y0, x1, y1, &x_reverse)) {
                 blit_rect_copied(b, r, x0, y0, x1, y1);
                 return;
             }
@@ -2905,8 +2936,8 @@ draw_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, const shape_t *sha
     if ((shape->walk ? !shape->walk->pixels : (!shape->v[0] && !op->rects)) || !blit_setup(mem, op, b))
         return 0;
     b->fast = fast;
-    if (shape->v[0] || shape->walk) /* lines and triangles read no packed 24 bpp's bytes */
-        b->triples = 0;
+    if (shape->v[0] || shape->walk) /* lines and triangles read no packed 24 bpp's bytes, nor a residual */
+        b->triples = b->residual = 0;
     if (fast)
         b->path = select_path(b, shape->walk != NULL, shape->pattern);
     if ((shape->v[0] || shape->walk) && (b->path == PATH_SELECTED)) /* nor a selector */
@@ -3118,6 +3149,7 @@ footprint(const gfx3d_blit_t *op, const shape_t *shape, uint32_t size, gfx3d_ext
     span_t s = no_span;
     span_t k = no_span; /* the selector's */
     span_t n = no_span; /* the boundary's */
+    span_t e = no_span; /* the residual's */
     blit_t b;
 
     if (blit_setup(NULL, op, &b)) {
@@ -3125,6 +3157,7 @@ footprint(const gfx3d_blit_t *op, const shape_t *shape, uint32_t size, gfx3d_ext
         for (unsigned int i = 0; !shape->walk && !shape->v[0] && op->rects && (i < op->rect_count); i++) {
             grow_selector(&k, &b, &op->rects[i], size);
             grow_boundary(&n, &b, &op->rects[i], size);
+            grow_residual(&e, &b, &op->rects[i], size);
         }
     }
     /* none of a buffer in memory of its own */
@@ -3136,10 +3169,14 @@ footprint(const gfx3d_blit_t *op, const shape_t *shape, uint32_t size, gfx3d_ext
         k = no_span;
     if (op->boundary.surface.buffer.memory)
         n = no_span;
+    if (op->source.residual.surface.buffer.memory)
+        e = no_span;
     s.lo = (k.lo < s.lo) ? k.lo : s.lo;
     s.hi = (k.hi > s.hi) ? k.hi : s.hi;
     s.lo = (n.lo < s.lo) ? n.lo : s.lo;
     s.hi = (n.hi > s.hi) ? n.hi : s.hi;
+    s.lo = (e.lo < s.lo) ? e.lo : s.lo;
+    s.hi = (e.hi > s.hi) ? e.hi : s.hi;
     *dst = extent_of(&d);
     *src = extent_of(&s);
 }
