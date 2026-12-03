@@ -629,7 +629,7 @@ voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
             if (params->fogMode & FOG_ENABLE) {
                 int32_t z       = new_depth << 12;
                 int64_t w_depth = (int64_t) (int32_t) new_depth;
-                int32_t ia      = write_data.a << 12;
+                int32_t ia      = alpha_data << 12; /* the alpha written is the iterated one, which fogs */
 
                 APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
             }
@@ -840,7 +840,7 @@ voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
             if (params->fogMode & FOG_ENABLE) {
                 int32_t z       = new_depth << 12;
                 int64_t w_depth = new_depth;
-                int32_t ia      = write_data.a << 12;
+                int32_t ia      = alpha_data[c] << 12; /* the alpha written is the iterated one, which fogs */
 
                 APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
             }

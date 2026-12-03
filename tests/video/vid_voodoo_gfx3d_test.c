@@ -651,6 +651,28 @@ check_lfb_stipple(voodoo_t *voodoo)
     }
 }
 
+/* Fog by alpha on a pixel written through the pixel pipeline takes the alpha written, which is the iterated one, as a
+   triangle's fog takes the iterated alpha, not the alpha the alpha combine made of it: here its complement. A fog
+   of 64 moves 40, 80, 120 by 65 256ths of the way to 200. The renderer fogged by the combine's 191. */
+static void
+check_lfb_fog_by_alpha(voodoo_t *voodoo)
+{
+    const uint16_t expected = (uint16_t) (((80 >> 3) << 11) | ((110 >> 2) << 5) | (140 >> 3));
+    uint16_t       got;
+
+    lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
+    voodoo->params.fbzColorPath = 1u << 25; /* the alpha path's output inverted */
+    voodoo->params.fogMode      = FOG_ENABLE | FOG_ALPHA;
+    voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 200;
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0x40285078, voodoo);
+    got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
+    if (got != expected) {
+        fprintf(stderr, "lfb fog by alpha: %04x, expected %04x\n", got, expected);
+        failures++;
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -968,6 +990,7 @@ main(int argc, char **argv)
     check(voodoo, g, "fog table", &params);
 
     check_lfb_stipple(voodoo);
+    check_lfb_fog_by_alpha(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
