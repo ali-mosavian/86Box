@@ -571,9 +571,9 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
             break;
         case GFX3D_BLIT_SRC_GRADIENT:
             out->argb = gradient_at(src, i, j);
-            if (b->pairs) { /* Y, U and V, which the pixel's place packs, and K them too */
-                out->s   = gfx3d_rgb_yuv(b->to_yuv, out->argb);
-                out->yuv = SAMPLE_YUV_S | SAMPLE_YUV_K;
+            if (b->packs) { /* the colour, into 4:2:2 Y, U and V, which the pixel packs, and K it too */
+                out->s     = b->pairs ? gfx3d_rgb_yuv(b->to_yuv, out->argb) : out->argb;
+                out->color = SAMPLE_COLOR | SAMPLE_COLOR_K;
             } else
                 out->s = b->wide ? rgb10_of(out->argb) : gfx3d_pack_color(b->op->dst.format, out->argb);
             break;
@@ -657,7 +657,7 @@ selected_at(const blit_t *b, const gfx3d_blit_rect_t *r, int x, int y, uint32_t 
             out->k      = out->s;
             out->argb   = 0;
             out->stores = 1;
-            out->yuv    = 0;
+            out->color  = 0;
             break;
     }
     out->branch = (uint8_t) (branch - b->op->select.branch);
@@ -852,23 +852,21 @@ blended_at_bits(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw
 
 /* S blended with D at pixel (x, y), d as stored and dw at the blit's precision: at factor bits, at RGB10 or at the
    destination's bits widened, or as the 3D blend unit blends a pixel with the destination, packed, or at RGB10
-   widened; into a 4:2:2 destination D's Y and its U or V, packed back at the pixel's place in its pair. */
+   widened; a sample a blit that packs has blended already as it is. */
 static inline uint32_t
 blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x, int y)
 {
     const gfx3d_blit_blend_t *bl     = &b->op->blend;
     const gfx3d_format_t      format = b->op->dst.format;
-    const unsigned int        odd    = (unsigned int) x & 1;
     uint32_t                  argb;
 
+    if (b->packs && (sample->color & SAMPLE_BLENDED)) /* a blit that packs sets color on every sample */
+        return sample->s;
     if (b->bits && bl->at_destination)
         return widened(format, blended_at_destination(b, sample, d, x, y));
     if (b->bits)
         return blended_at_bits(b, sample, d, dw);
-    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb,
-                             b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
-    if (b->pairs)
-        return gfx3d_pair_pixel(format, argb, odd);
+    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb, gfx3d_unpack_color(format, d, NULL));
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
@@ -967,29 +965,61 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, co
     write_pixel(b->dst_mem, wrap, addr, b->bytes, r);
 }
 
-/* Draws pixel (x, y) of a blit that packs: a sample of Y, U and V packed at the pixel's place in its pair. Out of line,
-   so that neither the pixel step nor its callers keep a copy of a sample of their own. */
-__attribute__((noinline)) static void
-blit_pair_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
+/* A colour at pixel (x, y) reduced to the destination as the blit's reduce says: diffused by its carry, dithered, or
+   rounded or truncated, which ends the carry. */
+static uint32_t
+reduced(const blit_t *b, uint32_t argb, int x, int y)
 {
-    sample_t packed = *sample;
+    const gfx3d_reduce_t *rd     = &b->op->reduce;
+    const gfx3d_format_t  format = b->op->dst.format;
 
-    if (!sample->stores || !sample->yuv) {
+    if (rd->diffuse)
+        return gfx3d_diffused_color(format, rd->diffuse_row_reset, rd->red_max, b->carry, argb, y);
+    if (rd->dither != GFX3D_DITHER_NONE)
+        return gfx3d_dithered_color(format, rd->dither, rd->matrix, rd->red_max, argb, x, y);
+    b->carry->valid = 0;
+    return rd->round ? gfx3d_add_step_fraction(format, argb, 8) : argb; /* half a step: truncation rounds */
+}
+
+/* Draws pixel (x, y) of a blit that packs. A colour sample is blended with D first where the blit blends, reduced and
+   packed at the pixel, into 4:2:2 by its place in its pair, then drawn by the pixel step, whose blend takes it as it
+   is. Out of line, so that neither the pixel step nor its callers keep a copy of a sample of their own. */
+__attribute__((noinline)) static void
+blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
+{
+    const gfx3d_blit_t  *op     = b->op;
+    const gfx3d_format_t format = op->dst.format;
+    const unsigned int   odd    = (unsigned int) x & 1;
+    sample_t             packed = *sample;
+    uint32_t             color  = sample->s;
+
+    if (!sample->stores || !sample->color) {
         blit_pixel(b, x, y, p, sample, chosen);
         return;
     }
-    packed.s   = gfx3d_pair_pixel(b->op->dst.format, sample->s, (unsigned int) x & 1);
-    packed.k   = (sample->yuv & SAMPLE_YUV_K) ? packed.s : sample->k;
-    packed.yuv = 0;
+    packed.color = 0;
+    if (b->blends) { /* D as it is held, before the depth test and the keys */
+        const uint32_t d = read_pixel(b->dst_mem, op->dst.wrap, place(&op->dst, b->bytes, 0, x, y), b->bytes);
+
+        color        = gfx3d_blend_color(op->blend.src, op->blend.dst, op->blend.op, GFX3D_PRODUCT_ROUND, op->blend.wrap, sample->argb,
+                                         sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
+        packed.color = SAMPLE_BLENDED;
+    }
+    if (b->reduces)
+        color = reduced(b, color, x, y);
+    packed.s = b->pairs ? gfx3d_pair_pixel(format, color, odd) : gfx3d_pack_color(format, color);
+    /* a key-converted K is S before the blend and the reduce */
+    packed.k = !(sample->color & SAMPLE_COLOR_K) ? sample->k
+                                                 : (b->pairs ? gfx3d_pair_pixel(format, sample->s, odd) : gfx3d_pack_color(format, sample->s));
     blit_pixel(b, x, y, p, &packed, chosen);
 }
 
-/* Draws pixel (x, y) of a sample by the pixel step, through blit_pair_pixel where the blit packs. */
+/* Draws pixel (x, y) of a sample by the pixel step, through blit_packed_pixel where the blit packs. */
 __attribute__((always_inline)) static inline void
 draw_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample, const gfx3d_blit_outcome_t *chosen)
 {
     if (UNLIKELY(b->packs))
-        blit_pair_pixel(b, x, y, p, sample, chosen);
+        blit_packed_pixel(b, x, y, p, sample, chosen);
     else
         blit_pixel(b, x, y, p, sample, chosen);
 }

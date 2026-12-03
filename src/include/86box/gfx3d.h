@@ -886,6 +886,18 @@ typedef struct gfx3d_dither_carry_t {
     int err[3]; /* red, green, blue */
 } gfx3d_dither_carry_t;
 
+/* How a colour reduces to a destination format of fewer bits a channel, as a span state with the same dither,
+   dither_matrix, dither_red_max, span_diffuse, span_diffuse_row_reset and round reduces its pixels. All zero:
+   truncated. */
+typedef struct gfx3d_reduce_t {
+    gfx3d_dither_kind_t   dither;
+    gfx3d_dither_matrix_t matrix;
+    uint8_t               red_max; /* the largest red a dither or the diffusion gives, in the destination's bits; 0: any */
+    int                   diffuse; /* X error diffusion in place of dither */
+    int                   diffuse_row_reset;
+    int                   round;
+} gfx3d_reduce_t;
+
 /* A fixed-point sum along a span: at its first pixel, its change from a pixel to the next, and that change's own change
    from a pixel to the next, 0 for a sum that changes evenly. */
 typedef struct gfx3d_fixed_t {
@@ -1222,6 +1234,16 @@ typedef struct gfx3d_blit_triples_t {
    - A blend takes S from a surface that converts alone, and sees D as Y in red, its U in green or V in blue, the
      other 128, alpha FFh. The result is stored as S is. */
 
+/* A colour S, of a gradient or of a surface that converts, packs to the destination at each pixel as it is drawn, in
+   walk order, where the destination is YUYV or UYVY or the blit's reduce is not all zero. Such a blit blends first:
+   at every pixel S stores, the blend reads D and the result reduces and packs before the depth test and the keys,
+   and a raster operation takes it as S. A key-converted K is still S before the blend and the reduce, packed as
+   gfx3d_pack_color packs it, or into 4:2:2 by its place. reduce works at GFX3D_BLIT_STORED as a
+   span state's would, the diffusion's errors carried from each pixel it reduces to the next in *carry, the caller's
+   (NULL: one of the blit's own, from no error); a pixel it packs undithered ends the carry. Every backend draws a blit
+   that reduces in memory by the time gfx3d_blit returns: the software one draws every blit so, and the GPU leaves
+   such a blit to memory. */
+
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
@@ -1260,6 +1282,8 @@ typedef struct gfx3d_blit_t {
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
     gfx3d_rgb_yuv_matrix_t   to_yuv; /* a YUYV or UYVY destination's, of S's colour */
+    gfx3d_reduce_t           reduce; /* of S's colour and the blend's result into the destination */
+    gfx3d_dither_carry_t    *carry;  /* reduce's diffusion; NULL: the blit's own */
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the

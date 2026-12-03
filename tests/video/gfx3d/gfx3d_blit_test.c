@@ -1492,9 +1492,14 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     const int            bits   = wide && op->blend.factor_bits;
     const int            blends = blend && ((op->source.kind == GFX3D_BLIT_SRC_SURFACE) || bits);
     const uint32_t       alpha  = (bits && op->blend.alpha_table) ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
-    /* into 4:2:2 a colour's Y and its U or V by the pixel's place, and K that pixel where it is S */
-    const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->s;
-    const uint32_t       k      = (pairs && sample->yuv && sample->k_is_s) ? packed : sample->k;
+    /* into 4:2:2 a colour blended first with D as it is held, before the depth test and the keys; then its Y and its U
+       or V by the pixel's place, and K that pixel where it is S */
+    const int            first  = pairs && sample->yuv && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
+    const uint32_t       color  = first ? ref_blend(&op->blend, sample->argb, ref_pair_color(op->dst.format, ref_read(0, dst, dst, &op->dst, x, y), x))
+                                        : sample->s;
+    const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, color, x) : sample->s;
+    /* a key-converted K is S before the blend */
+    const uint32_t       k      = (pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->k;
     const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
     uint32_t             d;
@@ -1525,9 +1530,7 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     else if (blend && bits)
         s = ref_blend_bits(&op->blend, (alpha << 24) | ref_top8(sample->s), sample->s,
                            (ref_unpack(op->dst.format, d, NULL) & 0xff000000) | ref_top8(dw), dw);
-    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && pairs)
-        s = ref_pair_pixel(op->dst.format, ref_blend(&op->blend, sample->argb, ref_pair_color(op->dst.format, d, x)), x);
-    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)) {
+    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && !pairs) {
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
@@ -3704,6 +3707,133 @@ test_key_taps(void)
     }
 }
 
+/* A colour reduced into its destination as a span state with the same fields reduces it: rows of ARGB8888 texels copied
+   by CHANNELS, and gradients, blended at times, into the formats a dither reaches, by every dither kind and matrix, a
+   red limit, X error diffusion from a carry of the caller's or the blit's own, a reset of each row, and rounding;
+   against the same colours drawn as spans of a pixel each, their carry the same, its errors left alike. */
+static void
+test_reduce(void)
+{
+    static const gfx3d_format_t into[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555, GFX3D_FMT_RGB332, GFX3D_FMT_ARGB4444 };
+    static const gfx3d_blend_t  factors[][2] = {
+        { GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA }, { GFX3D_BLEND_ONE, GFX3D_BLEND_ONE }, { GFX3D_BLEND_DST_COLOR, GFX3D_BLEND_ZERO }
+    };
+    gfx3d_memory_t oracle_mem = vram_mem;
+
+    oracle_mem.base = expected_vram;
+    randomize(vram, VRAM);
+    for (int n = 0; n < 3000; n++) {
+        const gfx3d_format_t format   = into[n % 5];
+        const unsigned int   bytes    = gfx3d_bytes_per_pixel(format);
+        const int            w        = range(1, 13);
+        const int            x0       = range(0, 20);
+        const int            y        = range(0, 4);
+        const int            gradient = (n % 4) == 3;
+        const int            blend    = !gradient && !(next() % 3);
+        const int            own      = !(next() % 4); /* the blit's own carry, from no error */
+        gfx3d_dither_carry_t carry;
+        gfx3d_dither_carry_t span_carry;
+        gfx3d_fixed_span_t   spans[12];
+        gfx3d_state_t        st;
+        gfx3d_blit_t         op;
+        gfx3d_blit_rect_t    r = { x0, y, x0 + w, y + 1, 0, 0, 0, 0 };
+
+        gfx3d_blit_reset(&op);
+        op.dst.format        = format;
+        op.dst.buffer.offset = 4096;
+        op.dst.buffer.pitch  = 64 * bytes;
+        op.reduce.dither     = (gfx3d_dither_kind_t) (next() % 5);
+        op.reduce.matrix     = (gfx3d_dither_matrix_t) (next() % 3);
+        op.reduce.red_max    = (format == GFX3D_FMT_RGB332) && (next() % 2) ? (uint8_t) range(1, 7) : 0;
+        op.reduce.diffuse    = !(next() % 3);
+        op.reduce.diffuse_row_reset = next() % 2;
+        op.reduce.round      = next() % 2;
+        if (!op.reduce.diffuse && (op.reduce.dither == GFX3D_DITHER_NONE) && !op.reduce.round)
+            op.reduce.round = 1; /* a reduce that does something */
+        memset(&carry, 0, sizeof(carry));
+        carry.valid  = next() % 2;
+        carry.y      = range(0, 4);
+        carry.err[0] = range(-8, 9);
+        carry.err[1] = range(-8, 9);
+        carry.err[2] = range(-8, 9);
+        span_carry   = own ? (gfx3d_dither_carry_t) { 0 } : carry;
+        op.carry     = own ? NULL : &carry;
+        if (gradient) {
+            op.source.kind = GFX3D_BLIT_SRC_GRADIENT;
+            for (int c = 0; c < 4; c++) {
+                op.source.start[c]   = (int64_t) range(0, 256) << 16;
+                op.source.slope_x[c] = range(-0x60000, 0x60000);
+            }
+        } else {
+            op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+            op.source.surface.format       = GFX3D_FMT_ARGB8888;
+            op.source.surface.buffer.pitch = 256;
+            op.source.convert              = GFX3D_CONVERT_CHANNELS;
+            r.src_x                        = range(0, 40);
+            r.src_y                        = range(0, 8);
+        }
+        if (blend) {
+            const int k = (int) (next() % 3);
+
+            op.blend.enable = 1;
+            op.blend.src    = factors[k][0];
+            op.blend.dst    = factors[k][1];
+        }
+        op.rects      = &r;
+        op.rect_count = 1;
+
+        /* the same colours as spans of a pixel each, through a span state reducing as the blit does */
+        gfx3d_state_reset(&st);
+        st.color_format           = format;
+        st.color_buffer           = op.dst.buffer;
+        st.clip_right             = 1024;
+        st.clip_bottom            = 1024;
+        st.span_color             = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+        st.dither                 = op.reduce.dither;
+        st.dither_matrix          = op.reduce.matrix;
+        st.dither_red_max         = op.reduce.red_max;
+        st.span_diffuse           = op.reduce.diffuse;
+        st.span_diffuse_row_reset = op.reduce.diffuse_row_reset;
+        st.round                  = op.reduce.round;
+        st.blend                  = blend;
+        st.blend_src              = op.blend.src;
+        st.blend_dst              = op.blend.dst;
+        st.blend_op               = GFX3D_BLEND_OP_ADD;
+        st.blend_product          = GFX3D_PRODUCT_ROUND;
+        for (int k = 0; k < w; k++) {
+            uint32_t c = 0;
+
+            if (gradient)
+                for (int ch = 0; ch < 4; ch++)
+                    c |= (uint32_t) ref_clamp255(floor_div(op.source.start[ch] + (int64_t) op.source.slope_x[ch] * k, 65536)) << (24 - 8 * ch);
+            else
+                memcpy(&c, vram + r.src_y * 256 + (r.src_x + k) * 4, 4);
+            memset(&spans[k], 0, sizeof(spans[k]));
+            spans[k].y    = y;
+            spans[k].x    = x0 + k;
+            spans[k].n    = 1;
+            spans[k].a.at = (int64_t) (c >> 24) << 16;
+            spans[k].r.at = (int64_t) ((c >> 16) & 0xff) << 16;
+            spans[k].g.at = (int64_t) ((c >> 8) & 0xff) << 16;
+            spans[k].b.at = (int64_t) (c & 0xff) << 16;
+        }
+        memcpy(expected_vram, vram, VRAM);
+        gfx3d_draw_fixed_spans(&oracle_mem, &st, spans, (unsigned int) w, &span_carry);
+        gfx3d_blit_memory(&vram_mem, &op);
+        if (memcmp(vram + 4096 + y * 64 * bytes, expected_vram + 4096 + y * 64 * bytes, (size_t) 64 * bytes)
+            || (!own && memcmp(&carry, &span_carry, sizeof(carry)))) {
+            fprintf(stderr, "reduce case %d: format %d, dither %d matrix %d red %d diffuse %d reset %d round %d, %s, blend %d: not as spans reduce\n", n,
+                    format, op.reduce.dither, op.reduce.matrix, op.reduce.red_max, op.reduce.diffuse, op.reduce.diffuse_row_reset,
+                    op.reduce.round, gradient ? "gradient" : "copy", blend);
+            failures++;
+            if (failures > 8)
+                break;
+        }
+        cases++;
+    }
+    summary("reduce");
+}
+
 /* The ATI Mach64 scaler's RGB to YUV, as vid_ati_mach64_3d.c's mach64_scaler_rgb_to_yuv converts: y = (77 r + 150 g
    + 29 b + 128) >> 8, u = (((b - y) * 144) >> 8) + 128 and v = (((r - y) * 183) >> 8) + 128, clamped. */
 static const gfx3d_rgb_yuv_matrix_t mach64_r2y = {
@@ -5610,6 +5740,55 @@ test_reset(void)
     CHECK(!op.triples.enable && !op.triples.phase && !op.source.weight_bits && !op.source.rows_first);
     /* no keys on taps, no alpha mask */
     CHECK((op.source.key_taps == GFX3D_KEY_TAPS_NONE) && (op.source.alpha_mask == GFX3D_ALPHA_MASK_OFF));
+    /* a key-converted K is S before the blend, into RGB565 and into 4:2:2 alike: the blend makes every pixel 0, so a key
+       on a texel drops that pixel alone and a key of 0 drops none */
+    for (int k = 0; k < 4; k++) {
+        static const uint16_t texels[4] = { 0x1234, 0x8410, 0xf81f, 0x07e0 };
+        const int             yuyv      = k / 2;
+        const uint32_t        key       = (k % 2) ? 0 : (yuyv ? 0 : texels[1]);
+        gfx3d_blit_t          kb;
+        gfx3d_blit_rect_t     row = { 0, 0, 4, 1, 0, 0, 0, 0 };
+        uint8_t               s_bytes[8];
+
+        memcpy(s_bytes, texels, sizeof(texels));
+        memcpy(vram, s_bytes, sizeof(s_bytes));
+        memset(vram + 256, 0xa5, 8);
+        gfx3d_blit_reset(&kb);
+        kb.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_RGB565;
+        kb.dst.buffer.offset           = 256;
+        kb.dst.buffer.pitch            = 64;
+        kb.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        kb.source.surface.buffer.pitch = 64;
+        kb.source.convert              = GFX3D_CONVERT_CHANNELS;
+        kb.source.key_converted        = 1;
+        kb.source_key.mode             = GFX3D_KEY_EQUAL;
+        kb.source_key.mask             = 0xffff;
+        kb.source_key.key              = key;
+        kb.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        kb.blend.enable                = 1;
+        kb.blend.src                   = GFX3D_BLEND_ZERO;
+        kb.blend.dst                   = GFX3D_BLEND_ZERO;
+        kb.rects                       = &row;
+        kb.rect_count                  = 1;
+        if (yuyv) { /* the key on pixel 1's own two bytes, as S packs into 4:2:2 */
+            gfx3d_blit_t probe = kb;
+
+            probe.source_key.mode = GFX3D_KEY_OFF;
+            probe.blend.enable    = 0;
+            gfx3d_blit_memory(&vram_mem, &probe);
+            kb.source_key.key = (k % 2) ? 0 : (uint32_t) (vram[258] | (vram[259] << 8));
+            memset(vram + 256, 0xa5, 8);
+        }
+        gfx3d_blit_memory(&vram_mem, &kb);
+        for (int x = 0; x < 4; x++) {
+            const uint32_t got  = vram[256 + 2 * x] | ((uint32_t) vram[257 + 2 * x] << 8);
+            const int      kept = !(k % 2) && (x == 1); /* D left; else the blend's 0 */
+
+            CHECK(got == (kept ? 0xa5a5u : 0));
+        }
+    }
+    /* nothing reduced, no carry */
+    CHECK(!op.reduce.dither && !op.reduce.diffuse && !op.reduce.round && !op.reduce.red_max && !op.carry);
     /* BT.601 into 4:2:2 */
     CHECK(!memcmp(&op.to_yuv, &(gfx3d_rgb_yuv_matrix_t) { 0 }, sizeof(op.to_yuv)));
     /* nor YUV filtered before conversion, its chroma at copies */
@@ -8169,6 +8348,7 @@ main(void)
         test_yuv_filtered();
         test_yuv_destination();
         test_key_taps();
+        test_reduce();
         test_conversions();
         test_converted_keys();
         test_rgb10();
