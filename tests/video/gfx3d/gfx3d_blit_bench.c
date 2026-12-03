@@ -238,6 +238,8 @@ setup(bench_t *bench, const char *name, gfx3d_format_t format)
     rects[0].top                           = 0;
     rects[0].right                         = WIDTH;
     rects[0].bottom                        = HEIGHT;
+    rects[0].src_x                         = 0;
+    rects[0].src_y                         = 0; /* not the case before's: a scroll down read the rows it wrote */
 }
 
 static void
