@@ -1272,6 +1272,7 @@ banshee_2d_begin(voodoo_t *voodoo)
     voodoo->gfx3d       = NULL;
     voodoo->vram        = voodoo->fb_mem;
     voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
+    changeframecount    = 2; /* what the engine marks a page it wrote with */
 }
 
 static void
@@ -1579,17 +1580,20 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     return cmd;
 }
 
-/* The engine's vectors. With BANSHEE_2D_VECTORS naming a file, writes the vectors the engine gives there and checks
-   nothing: for taking them again. */
+/* The engine's vectors, and the pages it marks for the display: a case marks every page of video memory it changes.
+   With BANSHEE_2D_VECTORS naming a file, writes the vectors the engine gives there and checks none: for taking them
+   again. */
 static void
 check_banshee_2d(voodoo_t *voodoo)
 {
-    const char *path   = getenv("BANSHEE_2D_VECTORS");
-    FILE       *out    = path ? fopen(path, "w") : NULL;
-    uint8_t    *before = malloc(FB_SIZE);
-    uint32_t    seed   = 0x6a09e667;
-    uint64_t    h      = 0;
-    int         wrong  = 0;
+    const char *path     = getenv("BANSHEE_2D_VECTORS");
+    FILE       *out      = path ? fopen(path, "w") : NULL;
+    uint8_t    *before   = malloc(FB_SIZE);
+    uint8_t    *held     = malloc(FB_SIZE);
+    uint32_t    seed     = 0x6a09e667;
+    uint64_t    h        = 0;
+    int         wrong    = 0;
+    int         unmarked = 0;
 
     for (uint32_t i = 0; i < FB_SIZE; i += 4) {
         const uint32_t v = lfb_random(&seed);
@@ -1607,7 +1611,14 @@ check_banshee_2d(voodoo_t *voodoo)
             memcpy(voodoo->fb_mem, before, FB_SIZE);
             h = 0;
         }
+        memcpy(held, voodoo->fb_mem, FB_SIZE);
+        memset(voodoo->changedvram, 0, FB_SIZE >> 12);
         b2d_case(voodoo, &seed);
+        for (uint32_t page = 0; page < (FB_SIZE >> 12); page++)
+            if (!voodoo->changedvram[page] && memcmp(held + (page << 12), voodoo->fb_mem + (page << 12), 4096) && (unmarked++ < 4)) {
+                fprintf(stderr, "banshee 2d: case %d changed page %u and did not mark it\n", n, page);
+                failures++;
+            }
         if ((n % B2D_GROUP) != (B2D_GROUP - 1))
             continue;
         h = b2d_digest(voodoo->fb_mem, FB_SIZE, h);
@@ -1626,6 +1637,7 @@ check_banshee_2d(voodoo_t *voodoo)
         fprintf(out, "};\n");
         fclose(out);
     }
+    free(held);
     free(before);
 }
 

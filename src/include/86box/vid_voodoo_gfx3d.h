@@ -84,9 +84,16 @@ typedef struct voodoo_gfx3d_copy_t {
    renderer does. */
 extern int voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy);
 
-/* Draws a blit of the 2D engine after what was drawn before it. */
+/* Draws a blit of a 2D engine into the board's video memory: through the renderer, after what it drew before, or at
+   once on a board without one. 1 when video memory holds the pixels on return, 0 while the renderer does: a retrace
+   brings those that scan-out shows. */
 struct gfx3d_blit_t;
-extern void voodoo_gfx3d_blit(voodoo_gfx3d_t *g, const struct gfx3d_blit_t *op);
+extern int voodoo_gfx3d_blit(voodoo_t *voodoo, const struct gfx3d_blit_t *op);
+
+/* A blit's rectangle of count pixels along a row from x and of rows along a column from y, each way by its
+   direction, 1 or -1. */
+struct gfx3d_blit_rect_t;
+extern void voodoo_gfx3d_rect(struct gfx3d_blit_rect_t *r, int x, int x_dir, int count, int y, int y_dir, int rows);
 
 /* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a
    read sees it and a write lands on it. The words of a command FIFO that is on are no pixels: an access to them
