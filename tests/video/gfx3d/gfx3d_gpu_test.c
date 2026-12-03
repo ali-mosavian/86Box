@@ -411,6 +411,39 @@ fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, co
     gfx3d_fill(gpu, &f);
 }
 
+/* A rectangle of one 565 buffer into another, its corner from (src_x, src_y), under a raster operation, drawn both
+   ways in the memories given; a guard is told of it. What the renderer made of it. */
+static int
+copy_both(gfx3d_renderer_t *gpu, const gfx3d_memory_t *cpu, gfx3d_guard_t *guard, const gfx3d_buffer_t *from,
+          const gfx3d_buffer_t *to, const int rect[4], int src_x, int src_y, uint8_t rop)
+{
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t r;
+    int               taken;
+
+    gfx3d_blit_reset(&op);
+    op.dst.buffer            = *to;
+    op.dst.format            = GFX3D_FMT_RGB565;
+    op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.buffer = *from;
+    op.source.surface.format = GFX3D_FMT_RGB565;
+    for (int i = 0; i < 4; i++)
+        op.outcome[i].rop = rop;
+    r.left        = rect[0];
+    r.top         = rect[1];
+    r.right       = rect[2];
+    r.bottom      = rect[3];
+    r.src_x       = src_x;
+    r.src_y       = src_y;
+    op.rects      = &r;
+    op.rect_count = 1;
+    gfx3d_blit_memory(cpu, &op);
+    taken = gfx3d_blit(gpu, &op);
+    if (guard)
+        gfx3d_guard_blitted(guard, &op, NULL);
+    return taken;
+}
+
 /* A depth fill's word, a step deeper each round: a 16-bit depth, or a 24-bit one beside a stencil byte. */
 static uint32_t
 depth_fill(const gfx3d_state_t *st, int round)
@@ -585,6 +618,53 @@ test_paged_memory(gfx3d_backend_t backend)
     diff = differences(&st, 1);
     if (diff > OUTLIERS) {
         fprintf(stderr, "paged memory: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
+/* A copy held on the device over a paged video memory lands where the pages put its destination's pixels, as a CPU
+   that reads them finds. */
+static void
+test_copy_on_paged_memory(gfx3d_backend_t backend)
+{
+    static const int  rect[4]   = { 6, 3, 70, 60 };
+    gfx3d_memory_t    gpu_paged = gpu_mem;
+    gfx3d_memory_t    cpu_paged = cpu_mem;
+    gfx3d_renderer_t *gpu;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    int               taken;
+    int               diff;
+
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
+    gpu_paged.pages = cpu_paged.pages = pages;
+    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
+    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    for (int i = 0; i < 12; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &first, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_paged, &first, &a, &b, &c, 0.5f);
+    }
+    taken = copy_both(gpu, &cpu_paged, NULL, &first.color_buffer, &second.color_buffer, rect, 9, 7, 0xcc);
+    gfx3d_synchronize_range(gpu, second.color_buffer.offset, (uint32_t) second.color_buffer.pitch * HEIGHT);
+    gfx3d_synchronize(gpu);
+    gfx3d_renderer_close(gpu);
+    unpage();
+    if (taken != GFX3D_BLIT_HELD) {
+        fprintf(stderr, "copy on paged memory: taken as %d\n", taken);
+        failures++;
+    }
+    diff = differences(&first, 1) + differences(&second, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "copy on paged memory: %d pixels differ\n", diff);
         failures++;
     }
 }
@@ -1725,6 +1805,156 @@ test_synchronize_try(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     gfx3d_guard_close(guard);
 }
 
+/* A plain copy from a buffer that holds drawing video memory lacks goes from one image to another on the device:
+   it is held, nothing lands for it, and the destination ends as a copy in memory leaves it. So does one from a
+   buffer with a read-back in flight, into one with a read-back in flight, and of more than was drawn, the rest
+   from memory. Overlapping rectangles and another raster operation are drawn in memory, the latter reading what a
+   held copy wrote. A draw samples a held copy's pixels, and a CPU store to the source after it leaves the copy. */
+static void
+test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    static const int  part[4]  = { 10, 8, 50, 40 };
+    static const int  most[4]  = { 2, 4, 54, 44 };
+    static const int  again[4] = { 20, 12, 60, 44 };
+    const int         begins   = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    gfx3d_renderer_t *fresh;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    int               taken;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    draw_both(gpu, &first);
+    before = gfx3d_transfers(gpu);
+    taken  = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    if ((taken != GFX3D_BLIT_HELD) || (gfx3d_transfers(gpu).read_back != before.read_back)) {
+        fprintf(stderr, "copy on the device: taken as %d, %d bytes landed for it\n", taken, (int) (gfx3d_transfers(gpu).read_back - before.read_back));
+        failures++;
+    }
+    /* another raster operation reads what the held copy wrote */
+    taken = copy_both(gpu, &cpu_mem, NULL, &second.color_buffer, &first.color_buffer, part, 12, 10, 0x66);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: a raster operation over the source taken as %d\n", taken);
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy, its source", &first);
+    drawn_as_software("copy, its destination", &second);
+
+    /* from a buffer whose drawing is in memory, nothing is gained on the device */
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, again, 8, 2, 0xcc);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: from a buffer with nothing held taken as %d\n", taken);
+        failures++;
+    }
+
+    /* inside one buffer, the rectangles overlapping */
+    draw_both(gpu, &first);
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &first.color_buffer, part, 14, 12, 0xcc);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: overlapping rectangles taken as %d\n", taken);
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy over itself", &first);
+
+    /* from a buffer with a read-back in flight, then into one with a read-back in flight */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    gfx3d_synchronize(gpu);
+    draw_both(gpu, &first);
+    copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    gfx3d_synchronize_begin(gpu, second.color_buffer.offset, size);
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &first);
+    if ((copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, again, 30, 20, 0xcc) != GFX3D_BLIT_HELD)
+        || (taken != GFX3D_BLIT_HELD) || (begins && (gfx3d_transfers(gpu).read_back != before.read_back))) {
+        fprintf(stderr, "copy on the device: with a read-back in flight, from its buffer taken as %d, into its buffer %d bytes landed\n",
+                taken, (int) (gfx3d_transfers(gpu).read_back - before.read_back));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy from and into a read-back in flight, its source", &first);
+    drawn_as_software("copy from and into a read-back in flight, its destination", &second);
+
+    /* a draw samples the pixels of a held copy */
+    draw_both(gpu, &second);
+    copy_both(gpu, &cpu_mem, NULL, &second.color_buffer, &first.color_buffer, most, 3, 5, 0xcc);
+    second.textures                   = 1;
+    second.texture[0].format          = GFX3D_FMT_RGB565;
+    second.texture[0].log2_width      = 6;
+    second.texture[0].log2_height     = 6;
+    second.texture[0].level_offset[0] = first.color_buffer.offset;
+    second.texture[0].level_pitch[0]  = WIDTH;
+    second.texture[0].wrap_s          = GFX3D_WRAP_CLAMP;
+    second.texture[0].wrap_t          = GFX3D_WRAP_CLAMP;
+    draw_both(gpu, &second);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy sampled, the draw", &second);
+    drawn_as_software("copy sampled, the copy", &first);
+    second.textures = 0;
+
+    /* blended pixels are not as memory holds them once landed: the destination's copy takes them from memory again */
+    first.blend         = 1;
+    first.blend_src     = GFX3D_BLEND_SRC_ALPHA;
+    first.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
+    first.blend_product = GFX3D_PRODUCT_TRUNCATE;
+    draw_corner(gpu, &first, 60.0f);
+    first.blend = 0;
+    copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, most, 3, 5, 0xcc);
+    gfx3d_synchronize(gpu);
+    before = gfx3d_transfers(gpu);
+    draw_corner(gpu, &second, 8.0f);
+    gfx3d_synchronize(gpu);
+    if (gfx3d_transfers(gpu).uploaded == before.uploaded) {
+        fprintf(stderr, "copy on the device: a copy of blended pixels drawn on as the device held them\n");
+        failures++;
+    }
+    drawn_as_software("copy of blended pixels, its source", &first);
+    drawn_as_software("copy of blended pixels, its destination", &second);
+
+    /* a CPU store to the source after it, read before and after through a guard */
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);
+    if (guard) {
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &first);
+        gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+        copy_both(gpu, &cpu_mem, guard, &first.color_buffer, &second.color_buffer, most, 40, 10, 0xcc);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+        cpu_write(gpu, &first.color_buffer, 2, 20);
+        gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+        gfx3d_guard_synchronize(guard);
+        drawn_as_software("copy and a CPU store to its source, the source", &first);
+        drawn_as_software("copy and a CPU store to its source, the copy", &second);
+        gfx3d_guard_close(guard);
+    }
+
+    /* more than was drawn: the rest as memory holds it */
+    fresh = gfx3d_renderer_create(&gpu_mem, backend);
+    if (fresh) {
+        draw_corner(fresh, &first, 20.0f);
+        taken = copy_both(fresh, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, most, 0, 0, 0xcc);
+        gfx3d_synchronize(fresh);
+        gfx3d_renderer_close(fresh);
+        if (taken != GFX3D_BLIT_HELD) {
+            fprintf(stderr, "copy on the device: more than was drawn taken as %d\n", taken);
+            failures++;
+        }
+        drawn_as_software("copy of more than was drawn, its source", &first);
+        drawn_as_software("copy of more than was drawn, its destination", &second);
+    }
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -2804,12 +3034,14 @@ main(int argc, char **argv)
     test_synchronize_begin(gpu, backend);
     test_drawing_over_a_read_back(gpu, backend);
     test_synchronize_try(gpu, backend);
+    test_copy_on_the_device(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);
+    test_copy_on_paged_memory(backend);
     test_copy_to_a_position(backend);
 
     if (failures) {

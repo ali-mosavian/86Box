@@ -2491,6 +2491,100 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     return GFX3D_BLIT_HELD;
 }
 
+static int
+step_of_one(const gfx3d_step_t *s)
+{
+    return !s->phase && s->denominator && (s->step == s->denominator) && (s->limit == INT32_MAX);
+}
+
+/* Whether a blit only copies a rectangle of pixels between buffers of one format in the memory drawn to, every bit of
+   which the format packs. */
+static int
+plain_copy(const gfx3d_blit_t *op)
+{
+    const gfx3d_format_t format = op->dst.format;
+    const unsigned int   bytes  = gfx3d_bytes_per_pixel(format);
+    const uint32_t       all    = (bytes >= 4) ? 0xffffffffu : ((1u << (8 * bytes)) - 1);
+
+    return (op->rect_count == 1) && !op->clip_rects && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
+        && !op->source.surface.buffer.memory && !op->dst.buffer.memory && !op->source.surface.wrap && !op->dst.wrap
+        && (op->source.surface.format == format) && (gfx3d_pack_color(format, 0xffffffff) == all)
+        && !gfx3d_format_ten_bits(format) && (op->source.convert == GFX3D_CONVERT_BYTES)
+        && (op->source.filter != GFX3D_FILTER_LINEAR) && step_of_one(&op->source.x) && step_of_one(&op->source.y)
+        && (op->precision == GFX3D_BLIT_STORED) && ((op->write_mask & all) == all)
+        && (op->source_key.mode == GFX3D_KEY_OFF) && (op->dest_key.mode == GFX3D_KEY_OFF)
+        && (op->result_key.mode == GFX3D_KEY_OFF) && (op->outcome[0].action == GFX3D_BLIT_STORE_ROP)
+        && (op->outcome[0].rop == 0xcc) && !op->result_clear && !op->result_set && !op->blend.enable
+        && !op->depth.enable;
+}
+
+/* A plain copy from a buffer whose copy holds drawing video memory lacks goes from that copy's image into the
+   destination's on the device, held as a fill into a copy is, and waits for no read-back. Any other blit is refused,
+   and drawn in memory after what it reads and writes over. */
+static int
+gpu_blit(void *priv, const gfx3d_blit_t *op)
+{
+    static const float       every_byte[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    gpu_t                   *v             = (gpu_t *) priv;
+    const gfx3d_blit_rect_t *r             = op->rects;
+    surface_t                source;
+    surface_t                target;
+    surface_t               *src;
+    surface_t               *dst;
+    rect_t                   to;
+    rect_t                   from;
+    rect_t                   held;
+    span_t                   to_span;
+    span_t                   from_span;
+
+    if (!plain_copy(op))
+        return 0;
+    to.left   = (r->left > op->clip_left) ? r->left : op->clip_left;
+    to.top    = (r->top > op->clip_top) ? r->top : op->clip_top;
+    to.right  = (r->right < op->clip_right) ? r->right : op->clip_right;
+    to.bottom = (r->bottom < op->clip_bottom) ? r->bottom : op->clip_bottom;
+    if (rect_empty(&to))
+        return GFX3D_BLIT_LANDED;
+    from.left   = r->src_x + (to.left - r->left);
+    from.top    = r->src_y + (to.top - r->top);
+    from.right  = from.left + (to.right - to.left);
+    from.bottom = from.top + (to.bottom - to.top);
+    if ((to.left < 0) || (to.top < 0) || (from.left < 0) || (from.top < 0))
+        return 0;
+    memset(&source, 0, sizeof(source));
+    source.buffer = op->source.surface.buffer;
+    source.bytes  = gfx3d_bytes_per_pixel(op->dst.format);
+    source.format = op->dst.format;
+    target        = source;
+    target.buffer = op->dst.buffer;
+    src           = find(v, &source);
+    dst           = find(v, &target);
+    if (!src || !src->dirty || !pages_hold(&v->mem, &target))
+        return 0;
+    /* each copy as far as it will hold, apart from the other and from every other copy, inside the memory */
+    held      = rect_cover(&src->valid, &from);
+    from_span = surface_span(&source, &held);
+    held      = dst ? rect_cover(&dst->valid, &to) : to;
+    to_span   = surface_span(&target, &held);
+    if (span_overlaps(&from_span, &to_span) || (from_span.end > v->mem.size) || (to_span.end > v->mem.size)
+        || conflicts(v, &from_span, src) || conflicts(v, &to_span, dst))
+        return 0;
+    flush(v);
+    v->batch = 0; /* the copies may grow under it */
+    src      = acquire(v, &source, &from, src->width, src->height);
+    dst      = src ? acquire(v, &target, &to, 0, 0) : NULL;
+    if (!dst || (find(v, &source) != src) || !rect_contains(&src->valid, &from))
+        return 0; /* no image for either, or the source's went for the destination's */
+    v->device->copy(v->dev, src->image, dst->image, &from, to.left, to.top);
+    v->device->clear(v->dev, dst->written, &to, every_byte);
+    mark_drawn(dst, &to);
+    dst->write_mask |= 0xffffffff;
+    dst->blended = dst->blended || src->blended;
+    dst->used    = v->epoch;
+    v->live      = 1;
+    return GFX3D_BLIT_HELD;
+}
+
 static void
 gpu_cpu_written(void *priv, uint32_t offset, uint32_t size)
 {
@@ -2579,6 +2673,7 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
         .synchronize_try   = gpu_synchronize_try,   \
         .cpu_written       = gpu_cpu_written,       \
         .fill              = gpu_fill,              \
+        .blit              = gpu_blit,              \
         .deferred          = gpu_deferred,          \
         .transfers         = gpu_transfers          \
     }
