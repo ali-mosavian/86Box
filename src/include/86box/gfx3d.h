@@ -1008,9 +1008,28 @@ typedef enum gfx3d_convert_t {
        y steps; U and V about 0, stored less 128 or with signed_chroma as signed bytes, weighed as signed values,
        halves away from 0 under round, else toward 0; alpha FFh. Into a YUYV or UYVY destination Y, U and V go through
        unconverted: U and V as stored, weighed unsigned, a pixel's at the chroma steps of its pair's first pixel, and
-       an AYUV8888 texel's bytes as they are. Any other format as CHANNELS. (The ATI Mach64's scaler.) */
+       an AYUV8888 texel's bytes as they are. An AYUV8888 texel otherwise converts as CHANNELS converts it, its U and
+       V read as signed_chroma says; any other format as CHANNELS. (The ATI Mach64's scaler.) */
     GFX3D_CONVERT_YUV_FILTERED
 } gfx3d_convert_t;
+
+/* Which of the texels a surface's filter reads the source key compares, as K (gfx3d_blit_source_t.key_taps). A tap's
+   value is a CI8 texel's index, else its colour as ARGB8888, as CHANNELS converts it, a YUYV, UYVY or AYUV8888 one's U
+   and V read as YUV_FILTERED's signed_chroma says. The nearest tap is the texel at the steps, the others the next
+   along x, along y and both, as the linear filter reads them. */
+typedef enum gfx3d_key_taps_t {
+    GFX3D_KEY_TAPS_NONE,    /* K as the source makes it */
+    GFX3D_KEY_TAPS_ANY,     /* the first tap the key matches, nearest, along x, along y, both, else the nearest one */
+    GFX3D_KEY_TAPS_HEAVIEST /* the tap the filter weighs most: on each axis the next texel from a weight of half on */
+} gfx3d_key_taps_t;
+
+/* What the lowest bit of a surface's nearest texel's alpha does, its colour as ARGB8888 as a tap's
+   (gfx3d_blit_source_t.alpha_mask). */
+typedef enum gfx3d_alpha_mask_t {
+    GFX3D_ALPHA_MASK_OFF,
+    GFX3D_ALPHA_MASK_DROP,  /* clear: the pixel stores nothing */
+    GFX3D_ALPHA_MASK_OPAQUE /* set: the blend's source alpha is FFh */
+} gfx3d_alpha_mask_t;
 
 /* S, and K, the value the source key compares, at pixel i, j of a rectangle from its unclipped top left. A surface's
    K is the nearest texel at the steps as the source format stores it, or with key_converted its S, and its S that
@@ -1046,6 +1065,8 @@ typedef struct gfx3d_blit_source_t {
     int          rows_first;  /* SURFACE, LINEAR: along y first, as that scaler does */
     gfx3d_step_t chroma_x;    /* YUV_FILTERED: the pairs U and V are read at */
     int          signed_chroma;
+    gfx3d_key_taps_t   key_taps;   /* SURFACE */
+    gfx3d_alpha_mask_t alpha_mask; /* SURFACE */
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {

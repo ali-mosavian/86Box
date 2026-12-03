@@ -310,7 +310,16 @@ converts(const gfx3d_blit_source_t *src)
     return src->convert != GFX3D_CONVERT_BYTES;
 }
 
-/* Texel (u, v) of a surface as its conversion takes it, raw its bits: those, or under CHANNELS its colour. */
+/* What a YUV texel's stored U and V take to lie about 128: under YUV_FILTERED with signed_chroma, their top bits
+   flipped, a signed byte plus 128. */
+static inline uint32_t
+chroma_flip(const gfx3d_blit_source_t *src)
+{
+    return ((src->convert == GFX3D_CONVERT_YUV_FILTERED) && src->signed_chroma) ? 0x80 : 0;
+}
+
+/* Texel (u, v) of a surface as its conversion takes it, raw its bits: those, or under CHANNELS its colour; under
+   YUV_FILTERED a YUYV, UYVY or AYUV8888 one's U and V read as signed_chroma says. */
 static uint32_t
 converted(const blit_t *b, int u, int v, uint32_t raw)
 {
@@ -327,10 +336,12 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
             /* both pixels of a pair take its chroma */
             pair = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, (int) ((uint32_t) u & ~1u), v, 2), 2)
                 | (read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, (int) ((uint32_t) u | 1u), v, 2), 2) << 16);
-            uv = gfx3d_pair_chroma(sf->format, pair);
+            uv = gfx3d_pair_chroma(sf->format, pair) ^ (chroma_flip(src) * 0x101);
             return gfx3d_yuv_argb(b->yuv, 0xff, gfx3d_pair_luma(sf->format, pair, (unsigned int) u & 1), uv & 0xff, uv >> 8);
         case GFX3D_FMT_AYUV8888: /* into a 4:2:2 destination its Y, U and V as they are */
-            return b->passes_yuv ? raw : gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff);
+            return b->passes_yuv ? raw
+                                 : gfx3d_yuv_argb(b->yuv, raw >> 24, (raw >> 16) & 0xff, ((raw >> 8) & 0xff) ^ chroma_flip(src),
+                                                  (raw & 0xff) ^ chroma_flip(src));
         case GFX3D_FMT_YUV420:
             return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
