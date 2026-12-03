@@ -615,82 +615,107 @@ lfb_setup(voodoo_t *voodoo, int format, int tiled)
     voodoo->params.fbzMode    = FBZ_RGB_WMASK;
 }
 
+/* The pixel pipeline both ways: the renderer's, then gfx3d's. */
+#define LFB_PATHS 2
+static const char *const lfb_paths[LFB_PATHS] = { "voodoo", "gfx3d" };
+
+static void
+lfb_path_begin(voodoo_t *voodoo, voodoo_gfx3d_t *g, int with_gfx3d)
+{
+    voodoo->gfx3d = with_gfx3d ? g : NULL;
+    if (with_gfx3d)
+        voodoo_gfx3d_synchronize(g); /* as voodoo_wait_for_video_memory() does before a write */
+}
+
 /* The stipple's pattern mode on pixels written through the pixel pipeline: byte y & 3 of the register at bit
    7 - (x & 7), x the pixel's column, as a triangle's pixels read it. The renderer read it at the write's byte offset
    in the row, twice the column, and at that plus one for the second pixel of a 32-bit write. */
 static void
-check_lfb_stipple(voodoo_t *voodoo)
+check_lfb_stipple(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
     const uint32_t pattern = 0x96c3a50f;
 
-    for (int pairs = 0; pairs < 2; pairs++) {
-        lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
-        voodoo->params.fbzMode |= FBZ_STIPPLE | FBZ_STIPPLE_PATT;
-        voodoo->params.stipple = pattern;
-        memset(voodoo->fb_mem, 0, FB_SIZE);
-        for (int y = 0; y < 8; y++)
-            for (int x = 0; x < 16; x += pairs + 1) {
-                if (pairs)
-                    voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffffffff, voodoo);
-                else
-                    voodoo_fb_writew(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffff, voodoo);
-            }
-        for (int y = 0; y < 8; y++)
-            for (int x = 0; x < 16; x++) {
-                const int      drawn = (pattern >> (((y & 3) << 3) | (7 - (x & 7)))) & 1;
-                const uint16_t got   = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, y));
-
-                if (got != (drawn ? 0xffff : 0)) {
-                    fprintf(stderr, "lfb stipple, %s, pixel %d,%d: %04x, expected %s\n", pairs ? "pairs" : "words", x, y, got,
-                            drawn ? "drawn" : "dropped");
-                    failures++;
-                    y = 8;
-                    break;
+    for (int path = 0; path < LFB_PATHS; path++)
+        for (int pairs = 0; pairs < 2; pairs++) {
+            lfb_setup(voodoo, LFB_FORMAT_RGB565, 0);
+            voodoo->params.fbzMode |= FBZ_STIPPLE | FBZ_STIPPLE_PATT;
+            voodoo->params.stipple = pattern;
+            memset(voodoo->fb_mem, 0, FB_SIZE);
+            lfb_path_begin(voodoo, g, path);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 16; x += pairs + 1) {
+                    if (pairs)
+                        voodoo_fb_writel(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffffffff, voodoo);
+                    else
+                        voodoo_fb_writew(lfb_address(LFB_FORMAT_RGB565, x, y), 0xffff, voodoo);
                 }
-            }
-    }
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 16; x++) {
+                    const int      drawn = (pattern >> (((y & 3) << 3) | (7 - (x & 7)))) & 1;
+                    const uint16_t got   = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, y));
+
+                    if (got != (drawn ? 0xffff : 0)) {
+                        fprintf(stderr, "lfb stipple, %s, %s, pixel %d,%d: %04x, expected %s\n", lfb_paths[path],
+                                pairs ? "pairs" : "words", x, y, got, drawn ? "drawn" : "dropped");
+                        failures++;
+                        y = 8;
+                        break;
+                    }
+                }
+        }
+    voodoo->gfx3d = NULL;
 }
 
 /* Fog by alpha on a pixel written through the pixel pipeline takes the alpha written, which is the iterated one, as a
    triangle's fog takes the iterated alpha, not the alpha the alpha combine made of it: here its complement. A fog
    of 64 moves 40, 80, 120 by 65 256ths of the way to 200. The renderer fogged by the combine's 191. */
 static void
-check_lfb_fog_by_alpha(voodoo_t *voodoo)
+check_lfb_fog_by_alpha(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
     const uint16_t expected = (uint16_t) (((80 >> 3) << 11) | ((110 >> 2) << 5) | (140 >> 3));
-    uint16_t       got;
 
-    lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
-    voodoo->params.fbzColorPath = 1u << 25; /* the alpha path's output inverted */
-    voodoo->params.fogMode      = FOG_ENABLE | FOG_ALPHA;
-    voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 200;
-    memset(voodoo->fb_mem, 0, FB_SIZE);
-    voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0x40285078, voodoo);
-    got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
-    if (got != expected) {
-        fprintf(stderr, "lfb fog by alpha: %04x, expected %04x\n", got, expected);
-        failures++;
+    for (int path = 0; path < LFB_PATHS; path++) {
+        uint16_t got;
+
+        lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
+        voodoo->params.fbzColorPath = 1u << 25; /* the alpha path's output inverted */
+        voodoo->params.fogMode      = FOG_ENABLE | FOG_ALPHA;
+        voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 200;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        lfb_path_begin(voodoo, g, path);
+        voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0x40285078, voodoo);
+        got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
+        if (got != expected) {
+            fprintf(stderr, "lfb fog by alpha, %s: %04x, expected %04x\n", lfb_paths[path], got, expected);
+            failures++;
+        }
     }
+    voodoo->gfx3d = NULL;
 }
 
 /* A constant fog colour added to a pixel written through the pixel pipeline is held to 255, as a triangle's: 200, 100
    and 20 with 100 added are 255, 200 and 120. The renderer added it in the pixel's bytes, where 300 wrapped to 44. */
 static void
-check_lfb_constant_fog(voodoo_t *voodoo)
+check_lfb_constant_fog(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
     const uint16_t expected = (uint16_t) (((255 >> 3) << 11) | ((200 >> 2) << 5) | (120 >> 3));
-    uint16_t       got;
 
-    lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
-    voodoo->params.fogMode    = FOG_ENABLE | FOG_CONSTANT;
-    voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 100;
-    memset(voodoo->fb_mem, 0, FB_SIZE);
-    voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0xffc86414, voodoo);
-    got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
-    if (got != expected) {
-        fprintf(stderr, "lfb constant fog: %04x, expected %04x\n", got, expected);
-        failures++;
+    for (int path = 0; path < LFB_PATHS; path++) {
+        uint16_t got;
+
+        lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
+        voodoo->params.fogMode    = FOG_ENABLE | FOG_CONSTANT;
+        voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 100;
+        memset(voodoo->fb_mem, 0, FB_SIZE);
+        lfb_path_begin(voodoo, g, path);
+        voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0xffc86414, voodoo);
+        got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
+        if (got != expected) {
+            fprintf(stderr, "lfb constant fog, %s: %04x, expected %04x\n", lfb_paths[path], got, expected);
+            failures++;
+        }
     }
+    voodoo->gfx3d = NULL;
 }
 
 /* Leaves bytes that are not 0 where the next call's variables lie. */
@@ -706,20 +731,169 @@ dirty_the_stack(void)
 /* A 32-bit write of two depths through the pixel pipeline draws black with them, as two 16-bit writes do: the
    format carries no colour. The renderer drew what its stack held. */
 static void
-check_lfb_depth_pair_colour(voodoo_t *voodoo)
+check_lfb_depth_pair_colour(voodoo_t *voodoo, voodoo_gfx3d_t *g)
 {
-    lfb_setup(voodoo, LFB_FORMAT_DEPTH, 0);
-    memset(voodoo->fb_mem, 0xff, FB_SIZE);
-    dirty_the_stack();
-    voodoo_fb_writel(lfb_address(LFB_FORMAT_DEPTH, 6, 3), 0x12345678, voodoo);
-    for (int x = 6; x < 8; x++) {
-        const uint16_t got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, 3));
+    for (int path = 0; path < LFB_PATHS; path++) {
+        lfb_setup(voodoo, LFB_FORMAT_DEPTH, 0);
+        memset(voodoo->fb_mem, 0xff, FB_SIZE);
+        lfb_path_begin(voodoo, g, path);
+        dirty_the_stack();
+        voodoo_fb_writel(lfb_address(LFB_FORMAT_DEPTH, 6, 3), 0x12345678, voodoo);
+        for (int x = 6; x < 8; x++) {
+            const uint16_t got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, x, 3));
 
-        if (got != 0) {
-            fprintf(stderr, "lfb depth pair, pixel %d: colour %04x, expected black\n", x, got);
-            failures++;
+            if (got != 0) {
+                fprintf(stderr, "lfb depth pair, %s, pixel %d: colour %04x, expected black\n", lfb_paths[path], x, got);
+                failures++;
+            }
         }
     }
+    voodoo->gfx3d = NULL;
+}
+
+static uint32_t
+lfb_random(uint32_t *seed)
+{
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    return *seed;
+}
+
+/* A write of a sweep's case: 16 or 32 bits at an address. */
+typedef struct lfb_write_t {
+    uint32_t addr, val;
+    int      wide;
+} lfb_write_t;
+
+#define LFB_WRITES 48
+
+/* A state of the pixel pipeline for pixels written through it, and writes of the format into it, some of the key
+   colour. Every register bit is taken at random, but an alpha local select of 3, which selects nothing, blend factors
+   the register does not name, and a fog table that passes 255, which gfx3d holds there. */
+static void
+lfb_case(voodoo_t *voodoo, uint32_t *seed, lfb_write_t writes[LFB_WRITES])
+{
+    static const int formats[]  = { LFB_FORMAT_RGB565, LFB_FORMAT_ARGB1555, LFB_FORMAT_XRGB8888, LFB_FORMAT_ARGB8888,
+                                    LFB_FORMAT_DEPTH_RGB565, LFB_FORMAT_DEPTH_ARGB1555, LFB_FORMAT_DEPTH };
+    static const int sources[9] = { AFUNC_AZERO, AFUNC_ASRC_ALPHA, AFUNC_A_COLOR, AFUNC_ADST_ALPHA, AFUNC_AONE,
+                                    AFUNC_AOMSRC_ALPHA, AFUNC_AOM_COLOR, AFUNC_AOMDST_ALPHA, AFUNC_ASATURATE };
+    static const int dests[9]   = { AFUNC_AZERO, AFUNC_ASRC_ALPHA, AFUNC_A_COLOR, AFUNC_ADST_ALPHA, AFUNC_AONE,
+                                    AFUNC_AOMSRC_ALPHA, AFUNC_AOM_COLOR, AFUNC_AOMDST_ALPHA, AFUNC_ACOLORBEFOREFOG };
+    const int        format     = formats[lfb_random(seed) % (sizeof(formats) / sizeof(formats[0]))];
+    const uint16_t   key16      = (uint16_t) lfb_random(seed);
+    voodoo_params_t *p          = &voodoo->params;
+
+    lfb_setup(voodoo, format, lfb_random(seed) & 1);
+    p->fbzColorPath = lfb_random(seed) & 0x03ffffff;
+    if (((p->fbzColorPath >> 5) & 3) == 3)
+        p->fbzColorPath &= ~(1u << 5);
+    p->fbzMode   = lfb_random(seed) & ~(FBZ_DRAW_MASK);
+    p->alphaMode = (lfb_random(seed) & 0xff0000ff) | ((uint32_t) sources[lfb_random(seed) % 9] << 8)
+        | ((uint32_t) dests[lfb_random(seed) % 9] << 12);
+    p->fogMode    = lfb_random(seed) & (FOG_ENABLE | FOG_ADD | FOG_MULT | FOG_CONSTANT | FOG_Z | FOG_ALPHA);
+    p->fogColor.r = (uint8_t) lfb_random(seed);
+    p->fogColor.g = (uint8_t) lfb_random(seed);
+    p->fogColor.b = (uint8_t) lfb_random(seed);
+    for (int i = 0; i < 64; i++) {
+        p->fogTable[i].fog  = (uint8_t) (lfb_random(seed) % 192);
+        p->fogTable[i].dfog = (uint8_t) lfb_random(seed);
+    }
+    p->color0      = lfb_random(seed);
+    p->zaColor     = lfb_random(seed);
+    p->stipple     = lfb_random(seed);
+    p->chromaKey_r = rgb565[key16].r;
+    p->chromaKey_g = rgb565[key16].g;
+    p->chromaKey_b = rgb565[key16].b;
+    p->chromaKey   = ((uint32_t) p->chromaKey_r << 16) | ((uint32_t) p->chromaKey_g << 8) | (uint32_t) p->chromaKey_b;
+
+    for (int i = 0; i < LFB_WRITES; i++) {
+        const int x     = (int) (lfb_random(seed) % WIDTH);
+        const int y     = (int) (lfb_random(seed) % HEIGHT);
+        const int keyed = !(lfb_random(seed) & 3);
+
+        writes[i].val  = lfb_random(seed);
+        writes[i].wide = (lfb_random(seed) & 1) || (format == LFB_FORMAT_XRGB8888) || (format == LFB_FORMAT_ARGB8888);
+        writes[i].addr = lfb_address(format, (writes[i].wide && !lfb_wide(format)) ? (x & ~1) : x, y); /* a pair */
+        /* a 16-bit write of a format with a depth and a colour takes one of the two */
+        if (!writes[i].wide && lfb_wide(format))
+            writes[i].addr |= lfb_random(seed) & 2;
+        if (keyed && lfb_wide(format) && (format != LFB_FORMAT_DEPTH_RGB565) && (format != LFB_FORMAT_DEPTH_ARGB1555))
+            writes[i].val = (writes[i].val & 0xff000000) | p->chromaKey;
+        else if (keyed && (format == LFB_FORMAT_RGB565 || format == LFB_FORMAT_DEPTH_RGB565))
+            writes[i].val = (writes[i].val & 0xffff0000) | key16;
+    }
+}
+
+/* The first count writes of a case into video memory as it was before, through one of the paths. */
+static void
+lfb_write_some(voodoo_t *voodoo, voodoo_gfx3d_t *g, int path, const uint8_t *before, uint32_t stipple,
+               const lfb_write_t writes[LFB_WRITES], int count)
+{
+    memcpy(voodoo->fb_mem, before, FB_SIZE);
+    voodoo->params.stipple = stipple; /* which the rotate mode turns */
+    lfb_path_begin(voodoo, g, path);
+    for (int i = 0; i < count; i++) {
+        if (writes[i].wide)
+            voodoo_fb_writel(writes[i].addr, writes[i].val, voodoo);
+        else
+            voodoo_fb_writew(writes[i].addr, (uint16_t) writes[i].val, voodoo);
+    }
+}
+
+/* Whether the first count writes of a case leave video memory alike through both paths. */
+static int
+lfb_alike(voodoo_t *voodoo, voodoo_gfx3d_t *g, const uint8_t *before, uint32_t stipple, const lfb_write_t writes[LFB_WRITES],
+          int count)
+{
+    lfb_write_some(voodoo, g, 0, before, stipple, writes, count);
+    memcpy(reference, voodoo->fb_mem, FB_SIZE);
+    lfb_write_some(voodoo, g, 1, before, stipple, writes, count);
+    return !memcmp(reference, voodoo->fb_mem, FB_SIZE);
+}
+
+/* Pixels written through the pixel pipeline come out of gfx3d as out of the renderer, in every byte of video memory,
+   over states and writes taken at random. */
+static void
+check_lfb_pipeline(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    uint8_t    *before = malloc(FB_SIZE);
+    uint32_t    seed   = 0x2545f491;
+    lfb_write_t writes[LFB_WRITES];
+    int         reported = 0;
+
+    for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+        const uint32_t v = lfb_random(&seed);
+
+        memcpy(before + i, &v, 4);
+    }
+    for (int n = 0; (n < 2000) && (reported < 4); n++) {
+        uint32_t stipple;
+        uint32_t at    = 0;
+        int      count = 1;
+
+        lfb_case(voodoo, &seed, writes);
+        stipple = voodoo->params.stipple;
+        if (lfb_alike(voodoo, g, before, stipple, writes, LFB_WRITES))
+            continue;
+        /* the first write that comes out differently, and its first word that does */
+        while (lfb_alike(voodoo, g, before, stipple, writes, count))
+            count++;
+        while (reference[at] == voodoo->fb_mem[at])
+            at++;
+        at &= ~1u;
+        fprintf(stderr,
+                "lfb pipeline, case %d, write %d of %s %08x at %06x: %04x at %06x, the renderer's %04x, was %04x; lfbMode %x "
+                "fbzMode %08x path %08x alphaMode %08x fogMode %02x zaColor %08x color0 %08x chromaKey %06x\n",
+                n, count, writes[count - 1].wide ? "32 bits" : "16 bits", writes[count - 1].val, writes[count - 1].addr,
+                load16(voodoo->fb_mem, at), at, load16(reference, at), load16(before, at), voodoo->lfbMode, voodoo->params.fbzMode,
+                voodoo->params.fbzColorPath, voodoo->params.alphaMode, voodoo->params.fogMode, voodoo->params.zaColor,
+                voodoo->params.color0, voodoo->params.chromaKey);
+        failures++;
+        reported++;
+    }
+    voodoo->gfx3d = NULL;
+    free(before);
 }
 
 int
@@ -1038,10 +1212,11 @@ main(int argc, char **argv)
     }
     check(voodoo, g, "fog table", &params);
 
-    check_lfb_stipple(voodoo);
-    check_lfb_fog_by_alpha(voodoo);
-    check_lfb_constant_fog(voodoo);
-    check_lfb_depth_pair_colour(voodoo);
+    check_lfb_stipple(voodoo, g);
+    check_lfb_fog_by_alpha(voodoo, g);
+    check_lfb_constant_fog(voodoo, g);
+    check_lfb_depth_pair_colour(voodoo, g);
+    check_lfb_pipeline(voodoo, g);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));

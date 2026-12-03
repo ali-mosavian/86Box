@@ -310,6 +310,21 @@ lfb_fog(const voodoo_params_t *params, rgba8_t *colour, uint16_t depth, uint8_t 
     colour->b = (uint8_t) b;
 }
 
+/* A pixel a write puts through the pixel pipeline, as gfx3d draws it: past the stipple, which is the register's. */
+static void
+lfb_pixel_through_gfx3d(voodoo_t *voodoo, int x, int y, rgba8_t colour, uint8_t alpha, uint16_t depth)
+{
+    voodoo_gfx3d_lfb_t lfb;
+
+    if (lfb_stipple_drops(voodoo, x, y))
+        return;
+    lfb.x     = x;
+    lfb.y     = y;
+    lfb.color = ((uint32_t) alpha << 24) | ((uint32_t) colour.r << 16) | ((uint32_t) colour.g << 8) | colour.b;
+    lfb.depth = depth;
+    voodoo_gfx3d_lfb_pixel(voodoo->gfx3d, voodoo, &lfb);
+}
+
 /*Colour combine for LFB writes with the pixel pipeline enabled. This isn't
   obviously documented in any 3dfx/Glide documentation, but has been verified
   on hardware. It functions as in normal rendering, except the written colour
@@ -617,6 +632,11 @@ voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
 
     //        voodoo_fb_log("fb_writew %08x %i %i %i %08x\n", addr, x, y, voodoo->row_width, write_addr);
 
+    if ((voodoo->lfbMode & 0x100) && voodoo->gfx3d) {
+        lfb_pixel_through_gfx3d(voodoo, x >> 1, y, colour_data, alpha_data, depth_data);
+        return;
+    }
+
     if (voodoo->lfbMode & 0x100) {
         {
             rgba8_t  write_data = colour_data;
@@ -824,6 +844,12 @@ voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
 #if 0
     voodoo_fb_log("fb_writel %08x x=%i y=%i rw=%i %08x wo=%08x\n", addr, x, y, voodoo->row_width, write_addr, voodoo->fb_write_offset);
 #endif
+
+    if ((voodoo->lfbMode & 0x100) && voodoo->gfx3d) {
+        for (int c = 0; c < count; c++)
+            lfb_pixel_through_gfx3d(voodoo, (x >> 1) + c, y, colour_data[c], alpha_data[c], depth_data[c]);
+        return;
+    }
 
     if (voodoo->lfbMode & 0x100) {
         for (int c = 0; c < count; c++) {

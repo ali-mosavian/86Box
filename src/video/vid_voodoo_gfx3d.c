@@ -51,6 +51,13 @@
 #include <86box/gfx3d.h>
 #include <86box/vid_voodoo_gfx3d.h>
 
+/* What the state of a linear frame buffer pixel put through the pixel pipeline is made from. */
+typedef struct lfb_key_t {
+    uint32_t fbzMode, path, alphaMode, fogMode, fog_color, chromaKey, color0;
+    uint32_t color_offset, aux_offset;
+    int32_t  row_width, aux_row_width, col_tiled, aux_tiled;
+} lfb_key_t;
+
 struct voodoo_gfx3d_t {
     gfx3d_renderer_t *renderer;
     gfx3d_guard_t    *guard;       /* the render thread draws while the FIFO and CPU threads touch video memory */
@@ -62,6 +69,9 @@ struct voodoo_gfx3d_t {
     gfx3d_memory_t    textures[2][TEX_CACHE_MAX]; /* the texture cache entries */
     gfx3d_memory_t    config;                     /* a TMU's configuration, config_texel, as a texel */
     uint32_t          config_texel;
+    gfx3d_state_t     lfb_state; /* of the last linear frame buffer pixel put through the pixel pipeline, */
+    lfb_key_t         lfb_key;   /* made from this, */
+    int               lfb_keyed; /* once one was */
 };
 
 #define COLOR_ONE (1.0 / 4096.0)       /* colour and depth iterators: 12 fraction bits */
@@ -333,23 +343,49 @@ color_other(int select)
     }
 }
 
+/* The inputs of the colour path that what is drawn decides. */
+typedef struct path_inputs_t {
+    gfx3d_source_t other;       /* what rgb_sel takes */
+    gfx3d_source_t alpha_other; /* what a_sel takes */
+    gfx3d_source_t texture;     /* the texture, as a factor */
+} path_inputs_t;
+
+/* A triangle's, as fbzColorPath selects them. */
+static path_inputs_t
+triangle_inputs(uint32_t path)
+{
+    const path_inputs_t in = { color_other(path & 3), color_other((path >> 2) & 3), GFX3D_SOURCE_TEXTURE };
+
+    return in;
+}
+
+/* A linear frame buffer pixel's: the colour and alpha written, whatever is selected, as voodoo_fb_cca_process() has
+   them, which are its iterated ones too (Glide 2 reference, grLfbLock). */
+static path_inputs_t
+lfb_inputs(void)
+{
+    const path_inputs_t in = { GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_ITERATED };
+
+    return in;
+}
+
 /* The colour unit, from fbzColorPath. */
 static void
-color_unit(uint32_t path, gfx3d_unit_t *u)
+color_unit(uint32_t path, const path_inputs_t *in, gfx3d_unit_t *u)
 {
     static const gfx3d_source_t alpha_locals[4]  = { GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_COLOR0, GFX3D_SOURCE_DEPTH, GFX3D_SOURCE_ITERATED };
     const gfx3d_operand_t       zero             = operand_of(GFX3D_SOURCE_ZERO, 0);
     const gfx3d_operand_t       local            = operand_of((path & (1 << 7)) ? GFX3D_SOURCE_SELECTED : ((path & (1 << 4)) ? GFX3D_SOURCE_COLOR0 : GFX3D_SOURCE_ITERATED), 0);
-    const gfx3d_operand_t       alpha_other      = operand_of(color_other((path >> 2) & 3), 1);
+    const gfx3d_operand_t       alpha_other      = operand_of(in->alpha_other, 1);
     const gfx3d_operand_t       alpha_local      = operand_of(alpha_locals[(path >> 5) & 3], 1);
-    const gfx3d_operand_t       texture_alpha    = operand_of(GFX3D_SOURCE_TEXTURE, 1);
-    const gfx3d_operand_t       rgb_factors[8]   = { zero, local, alpha_other, alpha_local, texture_alpha, operand_of(GFX3D_SOURCE_TEXTURE, 0), zero, zero };
+    const gfx3d_operand_t       texture_alpha    = operand_of(in->texture, 1);
+    const gfx3d_operand_t       rgb_factors[8]   = { zero, local, alpha_other, alpha_local, texture_alpha, operand_of(in->texture, 0), zero, zero };
     const gfx3d_operand_t       alpha_factors[8] = { zero, alpha_local, alpha_other, alpha_local, texture_alpha, zero, zero, zero };
     const int                   rgb_add          = (path >> 14) & 3;
 
     memset(u, 0, sizeof(gfx3d_unit_t));
     if (!((path >> 8) & 1))
-        u->rgb.a.source = color_other(path & 3);
+        u->rgb.a.source = in->other;
     if ((path >> 9) & 1)
         u->rgb.b = local;
     u->rgb.c            = rgb_factors[(path >> 10) & 7];
@@ -557,21 +593,24 @@ fog_unit(uint32_t mode, gfx3d_unit_t *u)
     }
 }
 
-/* The keys voodoo_half_triangle() tests before the colour combine: the chroma key on the colour path's other input,
-   the alpha mask on bit 0 of the alpha path's. */
+/* The keys voodoo_half_triangle() tests before the colour combine: the chroma key on the colour path's other input, */
 static void
-keys_of(const voodoo_params_t *params, gfx3d_combiner_t *c)
+chroma_key_of(uint32_t fbz, uint32_t key, gfx3d_source_t other, gfx3d_combiner_t *c)
 {
-    const uint32_t path = params->fbzColorPath;
-
-    if (params->fbzMode & FBZ_CHROMAKEY) {
-        c->key[0].source    = color_other(path & 3);
+    if (fbz & FBZ_CHROMAKEY) {
+        c->key[0].source    = other;
         c->key[0].test.func = GFX3D_CMP_EQUAL;
-        c->key[0].test.key  = params->chromaKey;
+        c->key[0].test.key  = key;
         c->key[0].test.mask = 0x00ffffff;
     }
-    if (params->fbzMode & FBZ_ALPHA_MASK) {
-        c->key[1].source    = color_other((path >> 2) & 3);
+}
+
+/* and the alpha mask on bit 0 of the alpha path's. */
+static void
+alpha_mask_of(uint32_t fbz, gfx3d_source_t alpha_other, gfx3d_combiner_t *c)
+{
+    if (fbz & FBZ_ALPHA_MASK) {
+        c->key[1].source    = alpha_other;
         c->key[1].test.func = GFX3D_CMP_EQUAL;
         c->key[1].test.mask = 0x01000000; /* bit 0 clear */
     }
@@ -581,17 +620,19 @@ keys_of(const voodoo_params_t *params, gfx3d_combiner_t *c)
 static void
 combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *params, gfx3d_state_t *st)
 {
-    gfx3d_combiner_t *c = &st->combiner;
-    int               tmus[GFX3D_MAX_TEXTURES];
+    const path_inputs_t in = triangle_inputs(params->fbzColorPath);
+    gfx3d_combiner_t   *c  = &st->combiner;
+    int                 tmus[GFX3D_MAX_TEXTURES];
 
     st->combine  = 1;
     c->product   = GFX3D_PRODUCT_SHIFT;
     c->color0    = params->color0;
     c->color1    = params->color1;
     st->textures = sampled_tmus(voodoo, params, tmus);
-    color_unit(params->fbzColorPath, &c->color);
+    color_unit(params->fbzColorPath, &in, &c->color);
     fog_unit(params->fogMode, &c->fog);
-    keys_of(params, c);
+    chroma_key_of(params->fbzMode, params->chromaKey, in.other, c);
+    alpha_mask_of(params->fbzMode, in.alpha_other, c);
     if (voodoo->trexInit1[0] & TREXINIT1_SEND_CONFIG)
         config_texture(g, voodoo, st);
     else
@@ -611,6 +652,34 @@ combiner_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *pa
         c->stage[tmu].flip  = trilinear_flip(params, tmu);
         c->detail[tmu]      = detail_of(params, tmu);
     }
+}
+
+/* The dither fbzMode asks for. */
+static void
+dither_of(uint32_t fbz, gfx3d_state_t *st)
+{
+    st->dither        = (fbz & FBZ_DITHER) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
+    st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
+}
+
+/* The alpha test and the blend of alphaMode. */
+static void
+alpha_mode_of(uint32_t mode, gfx3d_state_t *st)
+{
+    st->alpha_test = mode & 1;
+    st->alpha_func = (gfx3d_compare_t) ((mode >> 1) & 7);
+    st->alpha_ref  = (int) (mode >> 24);
+    st->blend      = (mode >> 4) & 1;
+    st->blend_src  = source_factor((mode >> 8) & 0xf);
+    st->blend_dst  = dest_factor((mode >> 12) & 0xf);
+    /* Glide's R = min(255, Rs sR + Rd dR) with factors in 255ths, each term truncated as ALPHA_BLEND has it */
+    st->blend_product = GFX3D_PRODUCT_TRUNCATE;
+}
+
+static uint32_t
+fog_color_of(const voodoo_params_t *params)
+{
+    return ((uint32_t) params->fogColor.r << 16) | ((uint32_t) params->fogColor.g << 8) | params->fogColor.b;
 }
 
 /* The row past the last one a triangle's vertices reach. */
@@ -668,8 +737,7 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->depth_test_constant = (fbz & FBZ_DEPTH_SOURCE) != 0;
     st->depth_constant      = params->zaColor & 0xffff;
 
-    st->dither        = (fbz & FBZ_DITHER) ? GFX3D_DITHER_FULL_RANGE : GFX3D_DITHER_NONE;
-    st->dither_matrix = (fbz & FBZ_DITHER_2x2) ? GFX3D_DITHER_2X2 : GFX3D_DITHER_4X4;
+    dither_of(fbz, st);
     st->dither_subtract = (fbz & FBZ_DITHER_SUB) && voodoo->dithersub_enabled;
 
     /* the stipple's pattern mode: byte y & 3 of the register for a row, its bit 7 - (x & 7) for a column, the frame
@@ -683,21 +751,14 @@ state_of(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_params_t *param
     st->gouraud = 1;
     combiner_of(g, voodoo, params, st);
 
-    st->alpha_test = params->alphaMode & 1;
-    st->alpha_func = (gfx3d_compare_t) ((params->alphaMode >> 1) & 7);
-    st->alpha_ref  = (int) (params->alphaMode >> 24);
-    st->blend      = (params->alphaMode >> 4) & 1;
-    st->blend_src  = source_factor((params->alphaMode >> 8) & 0xf);
-    st->blend_dst  = dest_factor((params->alphaMode >> 12) & 0xf);
-    /* Glide's R = min(255, Rs sR + Rd dR) with factors in 255ths, each term truncated as ALPHA_BLEND has it */
-    st->blend_product = GFX3D_PRODUCT_TRUNCATE;
+    alpha_mode_of(params->alphaMode, st);
     if (st->blend && st->alpha_in_depth) /* the only alpha kept */
         st->dest_alpha = alpha_factors((params->alphaMode >> 16) & 0xf, (params->alphaMode >> 20) & 0xf);
     {
         double scale;
 
         st->fog       = (params->fogMode & FOG_ENABLE) && ((params->fogMode & FOG_CONSTANT) || (fog_source(params, &scale) != IT_COUNT) || fog_by_table(params));
-        st->fog_color = ((uint32_t) params->fogColor.r << 16) | ((uint32_t) params->fogColor.g << 8) | params->fogColor.b;
+        st->fog_color = fog_color_of(params);
     }
     fog_table_of(params, st);
 }
@@ -800,6 +861,118 @@ voodoo_gfx3d_triangle(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_pa
     if (params->draw_offset == g->shown)
         g->shown_drawn = 1;
     gfx3d_guard_give(g->guard);
+}
+
+/* The colour path of a linear frame buffer pixel: under the local colour's override the alpha written selects, colour 0
+   with its bit 7 set, as the texture's alpha selects for a triangle. */
+static uint32_t
+lfb_path(uint32_t path, uint32_t alpha)
+{
+    if (!(path & (1u << 7)))
+        return path;
+    return (path & ~((1u << 7) | (1u << 4))) | ((alpha & 0x80) ? (1u << 4) : 0);
+}
+
+static void
+lfb_key_of(const voodoo_t *voodoo, uint32_t path, lfb_key_t *k)
+{
+    const voodoo_params_t *params = &voodoo->params;
+
+    k->fbzMode       = params->fbzMode;
+    k->path          = path;
+    k->alphaMode     = params->alphaMode;
+    k->fogMode       = params->fogMode;
+    k->fog_color     = fog_color_of(params);
+    k->chromaKey     = params->chromaKey;
+    k->color0        = params->color0;
+    k->color_offset  = voodoo->fb_write_offset;
+    k->aux_offset    = params->aux_offset;
+    k->row_width     = voodoo->row_width;
+    k->aux_row_width = voodoo->aux_row_width;
+    k->col_tiled     = voodoo->col_tiled;
+    k->aux_tiled     = voodoo->aux_tiled;
+}
+
+/* The state of a linear frame buffer pixel put through the pixel pipeline, as voodoo_fb_writew() and
+   voodoo_fb_writel() put one: into the buffer lfbMode writes and the aux buffer, addressed as a triangle's, unclipped;
+   its depth tested as it is and stored wherever the mask lets it; the colour path on the colour written; without the
+   alpha mask, alpha planes or dither subtraction. The stipple is the writer's, and the fog the pixel's own. */
+static void
+lfb_state_of(const lfb_key_t *k, gfx3d_state_t *st)
+{
+    const path_inputs_t in = lfb_inputs();
+    gfx3d_combiner_t   *c  = &st->combiner;
+
+    gfx3d_state_reset(st);
+    buffer_of(&st->color_buffer, k->color_offset, k->row_width, k->col_tiled);
+    buffer_of(&st->depth_buffer, k->aux_offset, k->aux_tiled ? k->aux_row_width : k->row_width, k->aux_tiled);
+    st->color_format     = GFX3D_FMT_RGB565;
+    st->color_write_mask = (k->fbzMode & FBZ_RGB_WMASK) ? 0xffff : 0;
+    st->clip_right       = INT32_MAX;
+    st->clip_bottom      = INT32_MAX;
+    st->depth_test       = (k->fbzMode & FBZ_DEPTH_ENABLE) != 0;
+    st->depth_write      = (k->fbzMode & FBZ_DEPTH_WMASK) != 0;
+    st->depth_func       = (gfx3d_compare_t) ((k->fbzMode >> 5) & 7);
+    st->depth_bits       = 16;
+    dither_of(k->fbzMode, st);
+
+    st->combine = 1;
+    c->product  = GFX3D_PRODUCT_SHIFT;
+    c->color0   = k->color0;
+    color_unit(k->path, &in, &c->color);
+    fog_unit(k->fogMode, &c->fog);
+    chroma_key_of(k->fbzMode, k->chromaKey, in.other, c);
+    alpha_mode_of(k->alphaMode, st);
+    st->fog       = (k->fogMode & FOG_ENABLE) != 0;
+    st->fog_color = k->fog_color;
+}
+
+/* The fog of a linear frame buffer pixel, 0 to 255, as APPLY_FOG finds it for one: the table's at the depth, read as
+   W's 16-bit float is, held to 255 as a triangle's; bits 15 to 8 of the depth; the alpha written; or none of W,
+   which no write carries. */
+static uint32_t
+lfb_fog(const voodoo_params_t *params, const voodoo_gfx3d_lfb_t *lfb)
+{
+    switch (params->fogMode & (FOG_Z | FOG_ALPHA)) {
+        case FOG_Z:
+            return lfb->depth >> 8;
+        case FOG_ALPHA:
+            return lfb->color >> 24;
+        case FOG_W:
+            return 0;
+        default:
+            {
+                const unsigned int i    = lfb->depth >> 10;
+                const uint32_t     step = (params->fogTable[i].dfog * ((lfb->depth >> 2) & 0xffu)) >> 10;
+                const uint32_t     fog  = params->fogTable[i].fog + step;
+
+                return (fog > 255) ? 255 : fog;
+            }
+    }
+}
+
+void
+voodoo_gfx3d_lfb_pixel(voodoo_gfx3d_t *g, const voodoo_t *voodoo, const voodoo_gfx3d_lfb_t *lfb)
+{
+    static const gfx3d_attr_t level; /* nothing changes along one pixel */
+    gfx3d_attr_t              at;
+    lfb_key_t                 key;
+
+    lfb_key_of(voodoo, lfb_path(voodoo->params.fbzColorPath, lfb->color >> 24), &key);
+    if (!g->lfb_keyed || memcmp(&key, &g->lfb_key, sizeof(key))) {
+        lfb_state_of(&key, &g->lfb_state);
+        g->lfb_key   = key;
+        g->lfb_keyed = 1;
+    }
+    memset(&at, 0, sizeof(at));
+    at.a = (float) (lfb->color >> 24);
+    at.r = (float) ((lfb->color >> 16) & 0xff);
+    at.g = (float) ((lfb->color >> 8) & 0xff);
+    at.b = (float) (lfb->color & 0xff);
+    /* half a step up, so that truncating finds the depth and the fog again */
+    at.z   = ((float) lfb->depth + 0.5f) / 65535.0f;
+    at.fog = ((float) lfb_fog(&voodoo->params, lfb) + 0.5f) / 255.0f;
+    gfx3d_shade_span(&g->fb, &g->lfb_state, lfb->y, lfb->x, lfb->x + 1, &at, &level, &level);
 }
 
 /* Fills a rectangle of 16-bit pixels; the caller holds the guard. */
