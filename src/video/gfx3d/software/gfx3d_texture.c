@@ -397,6 +397,73 @@ read_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     return color | opaque_alpha(tex);
 }
 
+int gfx3d_texel_fast = 1;
+
+/* A level read by its texels' places alone: whole-byte texels, each decoded by itself, in rows or an order, not in
+   tiles, unkeyed, and wrapped within the map (not to the border). */
+static int
+reads_alone(const gfx3d_texture_t *tex, unsigned int level)
+{
+    switch (tex->format) {
+        case GFX3D_FMT_CI4:
+        case GFX3D_FMT_VQ8:
+        case GFX3D_FMT_YUYV:
+        case GFX3D_FMT_UYVY:
+            return 0;
+        default:
+            break;
+    }
+    return gfx3d_texel_fast && !gfx3d_block_bytes(tex->format) && !gfx3d_level_tiled(tex, level) && !gfx3d_texture_keyed(tex)
+        && (tex->order || !gfx3d_layout_morton(tex->layout)) && (tex->wrap_s != GFX3D_WRAP_BORDER) && (tex->wrap_t != GFX3D_WRAP_BORDER);
+}
+
+/* Such a level's place, taken once for the taps sample_level reads of it. */
+typedef struct reader_t {
+    const gfx3d_memory_t  *mem;
+    const gfx3d_texture_t *tex;
+    unsigned int           level;
+    unsigned int           bpp;
+    uint32_t               offset;
+    uint32_t               pitch;
+    unsigned int           w; /* texels wrap within, across and down */
+    unsigned int           h;
+    uint32_t               mask;   /* gfx3d_texel_mask's */
+    uint32_t               opaque; /* opaque_alpha's */
+} reader_t;
+
+static void
+reader_of(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, reader_t *r)
+{
+    r->mem    = gfx3d_level_memory(mem, tex, level);
+    r->tex    = tex;
+    r->level  = level;
+    r->bpp    = gfx3d_bytes_per_pixel(tex->format);
+    r->offset = tex->level_offset[level];
+    r->pitch  = gfx3d_level_pitch(tex, level);
+    r->w      = gfx3d_wrap_size(tex->log2_width, tex->clamp_width, level, tex->wrap_s);
+    r->h      = gfx3d_wrap_size(tex->log2_height, tex->clamp_height, level, tex->wrap_t);
+    r->mask   = gfx3d_texel_mask(tex);
+    r->opaque = opaque_alpha(tex);
+}
+
+/* Texel (x, y) of the level, wrapped already, as fetch_wrapped reads it. */
+static tap_t
+read_alone(const reader_t *r, int x, int y)
+{
+    const gfx3d_texture_t *tex   = r->tex;
+    const uint32_t         index = tex->order ? ordered_index(tex, r->level, x, y) : ((uint32_t) y * r->pitch + (uint32_t) x);
+    uint32_t               raw   = gfx3d_read_mem(r->mem, r->offset + index * r->bpp, r->bpp);
+    tap_t                  tap;
+
+    if (tex->format == GFX3D_FMT_CI8)
+        raw = tex->index_base | ((raw >> tex->index_shift) & tex->index_mask);
+    /* decode_stored, its mask taken once */
+    tap.argb  = ((tex->format == GFX3D_FMT_AYUV8888) ? decode_stored(tex, raw) : (gfx3d_unpack_color(tex->format, raw, tex->palette) & r->mask))
+        | r->opaque;
+    tap.keyed = 0;
+    return tap;
+}
+
 static tap_t
 fetch_wrapped(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int level, int u, int v)
 {
@@ -535,13 +602,21 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
     tap_t       t10;
     tap_t       t01;
     tap_t       t11;
+    reader_t    r;
 
     if (filter == GFX3D_FILTER_DISCARD) {
         *keyed = 1;
         return 0;
     }
+    if (reads_alone(tex, level))
+        reader_of(mem, tex, level, &r);
+    else
+        r.mem = NULL;
     if (filter == GFX3D_FILTER_NEAREST) {
-        t00    = fetch_wrapped(mem, tex, level, nearest_coord(tex, fu, filter), nearest_coord(tex, fv, filter));
+        u0     = nearest_coord(tex, fu, filter);
+        v0     = nearest_coord(tex, fv, filter);
+        t00    = r.mem ? read_alone(&r, wrap_coord(u0, r.w, tex->wrap_s), wrap_coord(v0, r.h, tex->wrap_t))
+                       : fetch_wrapped(mem, tex, level, u0, v0);
         *keyed = t00.keyed;
         return t00.argb;
     }
@@ -555,10 +630,22 @@ sample_level(const gfx3d_memory_t *mem, const gfx3d_texture_t *tex, unsigned int
         u0 = texel_floor(uu);
         v0 = texel_floor(vv);
     }
-    t00    = fetch_wrapped(mem, tex, level, u0, v0);
-    t10    = fetch_wrapped(mem, tex, level, u0 + 1, v0);
-    t01    = fetch_wrapped(mem, tex, level, u0, v0 + 1);
-    t11    = fetch_wrapped(mem, tex, level, u0 + 1, v0 + 1);
+    if (r.mem) {
+        const int x0 = wrap_coord(u0, r.w, tex->wrap_s);
+        const int x1 = wrap_coord(u0 + 1, r.w, tex->wrap_s);
+        const int y0 = wrap_coord(v0, r.h, tex->wrap_t);
+        const int y1 = wrap_coord(v0 + 1, r.h, tex->wrap_t);
+
+        t00 = read_alone(&r, x0, y0);
+        t10 = read_alone(&r, x1, y0);
+        t01 = read_alone(&r, x0, y1);
+        t11 = read_alone(&r, x1, y1);
+    } else {
+        t00 = fetch_wrapped(mem, tex, level, u0, v0);
+        t10 = fetch_wrapped(mem, tex, level, u0 + 1, v0);
+        t01 = fetch_wrapped(mem, tex, level, u0, v0 + 1);
+        t11 = fetch_wrapped(mem, tex, level, u0 + 1, v0 + 1);
+    }
     *keyed = (tex->key_rule == GFX3D_KEY_RULE_ANY) ? (t00.keyed || t10.keyed || t01.keyed || t11.keyed)
                                                    : (t00.keyed && t10.keyed && t01.keyed && t11.keyed);
     if (cells)

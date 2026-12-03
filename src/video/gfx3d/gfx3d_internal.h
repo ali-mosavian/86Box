@@ -595,6 +595,10 @@ extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
 
+/* The samplers read a level whose texels read each by itself, unkeyed, through a reader that takes the level's place
+   once for its taps; 0 reads every tap the general way. The tests compare the two. */
+extern int gfx3d_texel_fast;
+
 /* Whether a combine, or a unit's two, is one the compilers and the shaders have: no operand quantized, the product the
    combiner's. */
 static inline int
