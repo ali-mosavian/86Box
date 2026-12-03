@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "../../../src/video/ati/vid_ati_mach64_3d.c"
+#include "../../../src/video/ati/vid_ati_mach64_scaler.c"
 #include "vid_ati_mach64_y2r_reference.h"
 
 #define VRAM_SIZE (4 << 20)
