@@ -63,7 +63,11 @@ log2i(uint32_t value)
 void
 pclog(const char *fmt, ...)
 {
-    (void) fmt;
+    /* under MACH64_JIT=verify gfx3d keeps the interpreter's bytes and logs a compiled row that differs */
+    if (strstr(fmt, "differs from the interpreter")) {
+        fprintf(stderr, "gfx3d: a compiled row differs from the interpreter\n");
+        failures++;
+    }
 }
 
 void
@@ -633,6 +637,37 @@ yuv_conversion_tests(void)
         failures += !!wrong;
     }
     card_close(m);
+}
+
+/* The JIT mode of the triangle pipeline: the "recompiler" option, or MACH64_JIT where it is set. */
+static void
+jit_mode_tests(void)
+{
+    static const struct {
+        int              recompiler;
+        const char      *env;
+        gfx3d_jit_mode_t want;
+    } cases[] = {
+        { 1, NULL, GFX3D_JIT_ON }, { 0, NULL, GFX3D_JIT_OFF }, { 1, "0", GFX3D_JIT_OFF }, { 0, "1", GFX3D_JIT_ON }, { 1, "verify", GFX3D_JIT_VERIFY }
+    };
+    const char *was   = getenv("MACH64_JIT");
+    char       *saved = was ? strdup(was) : NULL;
+    mach64_t    m;
+
+    memset(&m, 0, sizeof(m));
+    for (size_t i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++) {
+        m.recompiler = cases[i].recompiler;
+        if (cases[i].env)
+            setenv("MACH64_JIT", cases[i].env, 1);
+        else
+            unsetenv("MACH64_JIT");
+        expect_int(cases[i].env ? cases[i].env : "the option", (int) mach64_gfx3d_jit_mode(&m), (int) cases[i].want);
+    }
+    if (saved)
+        setenv("MACH64_JIT", saved, 1);
+    else
+        unsetenv("MACH64_JIT");
+    free(saved);
 }
 
 /* The texture palette, and the CI4 banks. */
@@ -5684,6 +5719,7 @@ main(int argc, char **argv)
         mipmap_tests();
         yuv_tests();
         yuv_conversion_tests();
+        jit_mode_tests();
         palette_tests();
         fifo_identity_tests();
         control_tests();

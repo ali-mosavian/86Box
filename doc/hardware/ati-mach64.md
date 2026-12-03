@@ -189,6 +189,13 @@ family's in [ati-ragepro.md](ati-ragepro.md).
 - The GX BIOS's VESA window call keeps ATI32 bit 0, which the VGA Register
   Guide says must be zero.
 
+## Developer switches
+
+| Variable | Values | Effect |
+|---|---|---|
+| `MACH64_GFX3D` | unset or `0`, `1`, a backend name | The Rage Pro's triangles go through gfx3d: `1` in software, a name on that backend. Unset, the old spans draw them. |
+| `MACH64_JIT` | `0`, `1`, `verify` | Overrides the 3D boards' "recompiler" option, which compiles gfx3d's software spans. `verify` draws every compiled row with the interpreter too and keeps its bytes; it draws on one thread. |
+
 ## Before the VT-B
 
 The GX, CT, VT and VT2 have no DP_SET_GUI_ENGINE and no BAR2 (RRG-G02700),
