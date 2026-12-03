@@ -4483,14 +4483,12 @@ mach64_3d_init(mach64_t *mach64)
     mach64_3d_expand_table_init();
     mach64_3d_dither_table_init();
     mach64_rp_tile_init();
-    ctx->mach64   = mach64;
-    mach64->gfx3d = mach64_gfx3d_init(mach64);
+    ctx->mach64 = mach64;
     return ctx;
 }
 
 void
 mach64_3d_close(mach64_3d_t *ctx)
 {
-    mach64_gfx3d_close(ctx->mach64->gfx3d);
     free(ctx);
 }

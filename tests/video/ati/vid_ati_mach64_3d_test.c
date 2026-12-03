@@ -269,6 +269,7 @@ card_create(void)
     mach64->vram_mask = VRAM_SIZE - 1;
     mach64->chip      = card_chip;
     mach64->gt3d      = mach64_3d_init(mach64);
+    mach64->gfx3d     = mach64_gfx3d_init(mach64);
     return mach64;
 }
 
@@ -278,6 +279,7 @@ card_close(mach64_t *mach64)
     /* every triangle went through the pipeline when it draws */
     if (mach64->gfx3d)
         CHECK(mach64_gfx3d_triangles(mach64->gfx3d) == mach64->rp.triangles);
+    mach64_gfx3d_close(mach64->gfx3d);
     mach64_3d_close(mach64->gt3d);
     free(mach64->svga.monitor);
     free(mach64->svga.changedvram);
@@ -3614,8 +3616,10 @@ clear_surfaces(mach64_t *m, int format)
 static void
 setup(mach64_t *m, int format)
 {
+    mach64_gfx3d_close(m->gfx3d);
     mach64_3d_close(m->gt3d);
     m->gt3d          = mach64_3d_init(m);
+    m->gfx3d         = mach64_gfx3d_init(m);
     m->dp_pix_width  = 0x60000600u | (unsigned) format;
     m->dp_src        = 0x00000500u;
     m->dp_mix        = 0x00070007u;
