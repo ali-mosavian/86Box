@@ -286,6 +286,16 @@ iterated(int64_t start, int32_t slope_x, int32_t slope_y, uint32_t i, uint32_t j
     return (uint32_t) ((v > 255) ? 255 : v);
 }
 
+/* The blend's iterated alpha, its sum in 64 bits wrapping, read by its rule and held to 255. */
+static uint32_t
+ruled(const gfx3d_blit_blend_t *bl, uint32_t i, uint32_t j)
+{
+    const uint64_t sum = (uint64_t) bl->alpha_start + (uint64_t) (int64_t) bl->alpha_slope_x * i + (uint64_t) (int64_t) bl->alpha_slope_y * j;
+    const uint32_t v   = gfx3d_fixed_value(&bl->alpha_rule, (int64_t) sum);
+
+    return (v > 255) ? 255 : v;
+}
+
 /* A colour's red, green and blue at RGB10, each widened with zero low bits. */
 static uint32_t
 rgb10_of(uint32_t argb)
@@ -387,7 +397,7 @@ blend_source(const blit_t *b, uint32_t argb, uint32_t i, uint32_t j)
 {
     const gfx3d_blit_blend_t *bl    = &b->op->blend;
     const uint32_t            texel = (argb & 0xffffff) | ((bl->texel_alpha ? (argb >> 24) : 0xff) << 24);
-    const uint32_t            ai    = iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
+    const uint32_t            ai    = bl->alpha_rule.bits ? ruled(bl, i, j) : iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
     const uint32_t            out   = gfx3d_combine_color(b->weighs ? &bl->rgb : NULL, &bl->alpha, GFX3D_PRODUCT_ROUND, texel,
                                                           ai * 0x01010101u, bl->color0);
 

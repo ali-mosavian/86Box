@@ -1140,8 +1140,8 @@ typedef struct gfx3d_blit_blend_t {
     gfx3d_blend_arithmetic_t arithmetic; /* but at factor_bits */
     /* the source colour on each channel and its alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the
        sample, its alpha FFh without texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i +
-       alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line) on every channel,
-       GFX3D_SOURCE_COLOR0 color0, and every other source 0 */
+       alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line), or that sum read by alpha_rule as a
+       span's, held to 255, on every channel, GFX3D_SOURCE_COLOR0 color0, and every other source 0 */
     gfx3d_combine_t rgb;
     gfx3d_combine_t alpha;
     uint32_t        color0; /* ARGB8888 */
@@ -1149,6 +1149,7 @@ typedef struct gfx3d_blit_blend_t {
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
     int32_t         alpha_slope_y;
+    gfx3d_fixed_rule_t alpha_rule; /* all zero: none */
 
     /* at GFX3D_BLIT_RGB10, the factors' bits, 1 to 8; 0: the factors as the 3D blend unit weighs them */
     unsigned int          factor_bits;
