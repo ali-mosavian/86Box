@@ -1435,7 +1435,12 @@ banshee_do_host_to_screen_stretch_blt(voodoo_t *voodoo, UNUSED(int count), uint3
         data = (data >> 16) | (data << 16);
 
     if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_PACKING_MASK) == SRC_FORMAT_PACKING_STRIDE) {
-        int last_byte = (voodoo->banshee_blt.srcX & 3) + voodoo->banshee_blt.host_data_size_src;
+        int last_byte;
+
+        if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP)
+            last_byte = ((voodoo->banshee_blt.srcX & 31) + voodoo->banshee_blt.srcSizeX + 7) >> 3;
+        else
+            last_byte = (voodoo->banshee_blt.srcX & 3) + voodoo->banshee_blt.host_data_size_src;
 
         *(uint32_t *) &voodoo->banshee_blt.host_data[voodoo->banshee_blt.host_data_count] = data;
         voodoo->banshee_blt.host_data_count += 4;
