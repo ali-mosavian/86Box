@@ -1428,6 +1428,20 @@ check_banshee_stretch_launch(voodoo_t *voodoo)
     b2d_expect(voodoo, "stretch from the launch area", 23, 13, 0x0303);
 }
 
+/* A stretch reads a colour pattern as the destination's pixels, as every command does: 16-bit pixels two a pattern
+   register, the pattern's pixel 0, 0 at a destination column and row that are multiples of 8. */
+static void
+check_banshee_stretch_pattern(voodoo_t *voodoo)
+{
+    b2d_stretch_canvas(voodoo, 16, 8);
+    for (uint32_t i = 0; i < 32; i++)
+        voodoo_2d_reg_writel(voodoo, 0x100 + i * 4, (0x4000 + i * 2) | ((0x4001 + i * 2) << 16));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | (0xf0u << 24));
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            b2d_expect(voodoo, "stretch of a colour pattern", 16 + x, 8 + y, (uint16_t) (0x4000 + y * 8 + x));
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -1947,6 +1961,7 @@ main(int argc, char **argv)
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_launch(voodoo);
+        check_banshee_stretch_pattern(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
     }
