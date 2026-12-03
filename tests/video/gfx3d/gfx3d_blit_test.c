@@ -770,15 +770,30 @@ ref_value(const gfx3d_blit_t *op, int u, int v, const gfx3d_memory_t *m, const g
     }
 }
 
-/* Each byte of a towards b's by w of 256, rounded down, or to the nearest with round. */
+/* Each byte of a towards b's by the top n bits of w of 256, of 2^n, rounded down, or to the nearest with round. */
 static uint32_t
-ref_lerp(uint32_t a, uint32_t b, uint32_t w, int round)
+ref_lerp_bits(uint32_t a, uint32_t b, uint32_t w, int round, unsigned int n)
 {
-    uint32_t out = 0;
+    const uint32_t wn  = w >> (8 - n);
+    uint32_t       out = 0;
 
     for (int c = 0; c < 32; c += 8)
-        out |= ((((a >> c) & 0xff) * (256 - w) + ((b >> c) & 0xff) * w + (round ? 128 : 0)) / 256) << c;
+        out |= ((((a >> c) & 0xff) * ((1u << n) - wn) + ((b >> c) & 0xff) * wn + (round ? (1u << n) / 2 : 0)) >> n) << c;
     return out;
+}
+
+/* A linear filter's texels, t00 the nearest, t10 the next column's and t01 the next row's, weighed by wx and wy as
+   the source says: along x then y, or rows first, by the weights' top weight_bits bits (0: 8). */
+static uint32_t
+ref_filter(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t t01, uint32_t t11, uint32_t wx, uint32_t wy)
+{
+    const unsigned int n = (src->weight_bits && (src->weight_bits < 8)) ? src->weight_bits : 8;
+
+    if (src->rows_first)
+        return ref_lerp_bits(ref_lerp_bits(t00, t01, wy, src->round, n), ref_lerp_bits(t10, t11, wy, src->round, n), wx,
+                             src->round, n);
+    return ref_lerp_bits(ref_lerp_bits(t00, t10, wx, src->round, n), ref_lerp_bits(t01, t11, wx, src->round, n), wy, src->round,
+                         n);
 }
 
 /* The next texel's weight of 256 at distance i, and the next texel after t. */
@@ -1123,9 +1138,8 @@ ref_surface(const gfx3d_blit_t *op, const gfx3d_blit_rect_t *r, int64_t i, int64
         const int      v1 = ref_held(&src->y, ref_next(&src->y, ref_placed(&src->y, r->src_y, j)));
         const uint32_t wx = ref_weight(&src->x, i);
 
-        c = ref_lerp(ref_lerp(c, ref_value(op, u1, v, m, view), wx, src->round),
-                     ref_lerp(ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx, src->round),
-                     ref_weight(&src->y, j), src->round);
+        c = ref_filter(src, c, ref_value(op, u1, v, m, view), ref_value(op, u, v1, m, view), ref_value(op, u1, v1, m, view), wx,
+                       ref_weight(&src->y, j));
     }
     if (src->convert != GFX3D_CONVERT_CHANNELS)
         c &= ref_ones(op->dst.format);
@@ -3045,6 +3059,77 @@ test_stretch(void)
     summary("stretch");
 }
 
+/* A linear filter by fewer bits, and rows first: random stretches of every format by 1 to 8 bits, either way, against
+   the reference; and the ATI Mach64 scaler's filter, transcribed: 4-bit coefficients, (a (16 - c) + b c + 8) >> 4,
+   between the rows and then between those, of 16.16 accumulators. */
+static void
+test_filter_weights(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 800; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_blit(&op, format);
+        random_stretch(&op, (i % 5) ? format : formats[next() % FORMATS]);
+        op.source.filter      = GFX3D_FILTER_LINEAR;
+        op.source.weight_bits = (unsigned int) range(0, 13); /* past 8 at times, which weighs as 8 */
+        op.source.rows_first  = next() % 2;
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        compare("filter weights", &op);
+    }
+    summary("filter weights");
+
+    for (int n = 0; n < 2000; n++) {
+        static const gfx3d_blit_rect_t r = { 0, 0, 1, 1, 0, 0, 0, 0 };
+        uint32_t                       t[4];
+        uint32_t                       expected = 0;
+        uint32_t                       got;
+        const uint32_t                 hacc = (uint32_t) next() & 0xffff; /* the fractions; texels 0 and 1 */
+        const uint32_t                 vacc = (uint32_t) next() & 0xffff;
+        const unsigned int             hc   = (hacc >> 12) & 15;
+        const unsigned int             vc   = (vacc >> 12) & 15;
+
+        for (int k = 0; k < 4; k++)
+            t[k] = (uint32_t) next();
+        for (int c = 0; c < 32; c += 8) { /* mach64_scaler_lerp4 between the rows, then between those */
+            const uint32_t left  = ((((t[0] >> c) & 0xff) * (16 - vc) + ((t[2] >> c) & 0xff) * vc + 8) >> 4);
+            const uint32_t right = ((((t[1] >> c) & 0xff) * (16 - vc) + ((t[3] >> c) & 0xff) * vc + 8) >> 4);
+
+            expected |= ((left * (16 - hc) + right * hc + 8) >> 4) << c;
+        }
+        memcpy(vram, &t[0], 4); /* texels (0, 0) and (1, 0), and (0, 1) and (1, 1) a row of 16 bytes on */
+        memcpy(vram + 4, &t[1], 4);
+        memcpy(vram + 16, &t[2], 4);
+        memcpy(vram + 20, &t[3], 4);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 16;
+        op.source.filter               = GFX3D_FILTER_LINEAR;
+        op.source.round                = 1;
+        op.source.weight_bits          = 4;
+        op.source.rows_first           = 1;
+        op.source.x                    = (gfx3d_step_t) { hacc, 0, 65536, INT32_MAX, 0 };
+        op.source.y                    = (gfx3d_step_t) { vacc, 0, 65536, INT32_MAX, 0 };
+        op.rects                       = &r;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        memcpy(&got, vram + 256, 4);
+        if (got != expected) {
+            fprintf(stderr, "scaler filter: %08x %08x %08x %08x at %04x, %04x: %08x, not %08x\n", t[0], t[1], t[2], t[3], hacc, vacc, got,
+                    expected);
+            failures++;
+            break;
+        }
+    }
+}
+
 /* Channels between every pair of RGB formats gfx3d packs, nearest and linear; CI8 through a palette or as grey;
    YUYV, UYVY and AYUV8888 through the chips' matrices, BT.601 and any other. */
 static void
@@ -4565,8 +4650,8 @@ test_reset(void)
           && (op.select.x.limit == INT32_MAX) && !op.average_breaks);
     /* pixels under a byte from its top bits */
     CHECK(!op.dst.lsb_first && !op.source.surface.lsb_first && !op.select.surface.lsb_first);
-    /* nor packed 24 bpp */
-    CHECK(!op.triples.enable && !op.triples.phase);
+    /* nor packed 24 bpp, and a linear filter by 8 bits along x first */
+    CHECK(!op.triples.enable && !op.triples.phase && !op.source.weight_bits && !op.source.rows_first);
     /* no boundary, its steps copies */
     CHECK(!op.boundary.enable && !op.boundary.last_edge_off && (op.boundary.x.step == 1) && (op.boundary.y.denominator == 1)
           && (op.boundary.y.limit == INT32_MAX));
@@ -7117,6 +7202,7 @@ main(void)
         test_bounded();
         test_steps();
         test_stretch();
+        test_filter_weights();
         test_conversions();
         test_converted_keys();
         test_rgb10();

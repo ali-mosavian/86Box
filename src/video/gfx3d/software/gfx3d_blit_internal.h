@@ -75,6 +75,7 @@ typedef struct blit_t {
     const gfx3d_memory_t *bnd_mem;
     uint64_t              bnd_bit_pitch;
     int                   triples; /* packed 24 bpp's bytes, of rectangles */
+    int                   scaled;  /* a surface source sampled by gfx3d_blit_sample_scaled */
 } blit_t;
 
 /* A pixel's S and K, and whether its source lets it store; under a selector, its branch. Small, as a copy of a
@@ -362,5 +363,10 @@ surface_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *o
     if (b->blends)
         out->argb = blend_source(b, colour ? c : gfx3d_unpack_color(format, c, NULL), i, j);
 }
+
+/* gfx3d_blit_scaled.c: whether a surface source is scaled, a linear filter of other weights (weight_bits, rows_first),
+   and its S and K at pixel i, j of rectangle r. */
+extern int  gfx3d_blit_scaled(const gfx3d_blit_source_t *src);
+extern void gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out);
 
 #endif /* VIDEO_GFX3D_BLIT_INTERNAL_H */

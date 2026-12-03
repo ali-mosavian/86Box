@@ -983,8 +983,9 @@ typedef enum gfx3d_blit_source_kind_t {
 } gfx3d_blit_source_kind_t;
 
 /* What a surface source makes of its texels. A linear filter weighs two texels along x on the nearest texel's row
-   and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8, or with the source's round
-   (t0 * (256 - w) + t1 * w + 128) >> 8. */
+   and on the next, then those two along y, or with the source's rows_first along y on the nearest texel's column and
+   on the next, then those two along x. Each weighing is (t0 * (2^n - w) + t1 * w) >> n, or with the source's round
+   (t0 * (2^n - w) + t1 * w + 2^(n-1)) >> n, n the source's weight_bits and w the top n bits of the weight. */
 typedef enum gfx3d_convert_t {
     /* the texel's bytes, as many as the destination's (its bits, I1 and I4), those past the texel's 0; linear: each
        byte filtered */
@@ -1024,6 +1025,8 @@ typedef struct gfx3d_blit_source_t {
     int64_t start[4];
     int32_t slope_x[4];
     int32_t slope_y[4];
+    unsigned int weight_bits; /* SURFACE, LINEAR: 1 to 8, as the ATI Mach64's scaler weighs by 4; 0, or past 8: 8 */
+    int          rows_first;  /* SURFACE, LINEAR: along y first, as that scaler does */
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {

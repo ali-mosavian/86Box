@@ -510,7 +510,7 @@ passes_texel(const gfx3d_combine_t *c)
         && !c->d.complement && !c->signed_add && !c->scale && !c->invert;
 }
 
-/* Each byte of a and b weighed, b by f of 256 and a by the rest, as the source's filter weighs them. */
+/* Each byte of a and b weighed, b by f of 256 and a by the rest, as the source's filter weighs them by 8 bits. */
 static inline uint32_t
 weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f)
 {
@@ -523,7 +523,7 @@ weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t 
     return out;
 }
 
-/* S and K of a surface at pixel i, j of rectangle r. A plain source, of steps not held, a filter that rounds down and its raw texel for K, samples with that arithmetic
+/* S and K of a surface at pixel i, j of rectangle r, by a filter of 8 bits along x first. A plain source, of steps not held, a filter that rounds down and its raw texel for K, samples with that arithmetic
    alone, which the compiler keeps apart from the rest. */
 __attribute__((always_inline)) static inline void
 sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out, const int plain)
@@ -556,6 +556,8 @@ surface_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, 
 {
     if (b->plain)
         sample_surface(b, r, i, j, out, 1);
+    else if (b->scaled)
+        gfx3d_blit_sample_scaled(b, r, i, j, out);
     else
         sample_surface(b, r, i, j, out, 0);
 }
@@ -1048,7 +1050,8 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bits      = b->wide && op->blend.enable && op->blend.factor_bits;
     b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects;
     b->weighs    = b->blends && !b->bits && !passes_texel(&op->blend.rgb);
-    b->plain     = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted;
+    b->scaled        = gfx3d_blit_scaled(src);
+    b->plain         = !src->x.clamp && !src->y.clamp && !src->round && !src->key_converted && !b->scaled;
     b->path          = b->selects ? PATH_SELECTED : PATH_GENERIC;
     return b->bytes && (b->src_bytes || (src->kind != GFX3D_BLIT_SRC_SURFACE)) && draws_sub(b)
         && (!b->triples || ((gfx3d_bytes_per_pixel(op->dst.format) == 1) && !b->wide && !b->blends));
@@ -1566,7 +1569,7 @@ stretches(const blit_t *b)
         return 0;
     if (src->filter != GFX3D_FILTER_LINEAR)
         return raw_texels(b) && ((b->bytes == 2) || (b->bytes == 4));
-    if (src->round)
+    if (src->round || b->scaled)
         return 0;
     if (b->bytes == 2)
         return (src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == GFX3D_FMT_RGB565)
