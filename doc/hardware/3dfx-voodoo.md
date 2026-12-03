@@ -178,6 +178,9 @@ of upstream's blitter from the specification, each fixed with a test:
 - A write to the launch area starts a screen-to-screen stretch from the
   source corner it holds, as it starts a blit. The blitter started one
   only from the command's initiate bit.
+- A stretch reads a colour pattern as the destination's pixels, as
+  every other command does. Between surfaces of one depth the blitter
+  read a whole pattern register a pixel, right at 32 bpp alone.
 
 ## Model choices
 
