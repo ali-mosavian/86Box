@@ -1202,6 +1202,7 @@ check_v2_blits(voodoo_t *voodoo, voodoo_gfx3d_t *g)
             voodoo_v2_blit_start(voodoo);
             for (int i = 0; i < words; i++)
                 voodoo_v2_blit_data(voodoo, data[i]);
+            voodoo_v2_blit_flush(voodoo); /* a row the words left under way */
             voodoo_gfx3d_synchronize(g);
             if (!memcmp(reference, voodoo->fb_mem, FB_SIZE))
                 continue;
@@ -1222,6 +1223,42 @@ check_v2_blits(voodoo_t *voodoo, voodoo_gfx3d_t *g)
     voodoo->set      = NULL;
     voodoo->fbiInit1 = 0;
     free(before);
+}
+
+/* A CPU-to-screen blit's pixels wait for their row to end, and a flush, which every register write but a data word
+   starts with, draws those that wait, where the row left off: two words of a row of ten pixels, a flush after each,
+   are its first four pixels, and a flush with nothing waiting draws nothing. */
+static void
+check_v2_blit_flush(voodoo_t *voodoo)
+{
+    static const uint16_t expected[6] = { 0x1111, 0x2222, 0x3333, 0x4444, 0, 0 };
+
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    voodoo->gfx3d          = NULL;
+    voodoo->set            = NULL;
+    voodoo->bltCommand     = BLIT_COMMAND_CPU_TO_SCREEN | BLIT_SRC_16BPP;
+    voodoo->bltDstBaseAddr = 0;
+    voodoo->bltDstXYStride = ROW_BYTES;
+    voodoo->bltDstX        = 4;
+    voodoo->bltDstY        = 3;
+    voodoo->bltSizeX       = 9;
+    voodoo->bltSizeY       = 0;
+    for (int i = 0; i < 4; i++)
+        voodoo->bltRop[i] = 0xc;
+    voodoo_v2_blit_start(voodoo);
+    voodoo_v2_blit_data(voodoo, 0x22221111);
+    voodoo_v2_blit_flush(voodoo);
+    voodoo_v2_blit_flush(voodoo);
+    voodoo_v2_blit_data(voodoo, 0x44443333);
+    voodoo_v2_blit_flush(voodoo);
+    for (int x = 0; x < 6; x++) {
+        const uint16_t got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 4 + x, 3));
+
+        if (got != expected[x]) {
+            fprintf(stderr, "v2 blit flush, pixel %d: %04x, expected %04x\n", x, got, expected[x]);
+            failures++;
+        }
+    }
 }
 
 int
@@ -1546,6 +1583,7 @@ main(int argc, char **argv)
     check_lfb_depth_pair_colour(voodoo, g);
     check_lfb_pipeline(voodoo, g);
     check_v2_blits(voodoo, g);
+    check_v2_blit_flush(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));

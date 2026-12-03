@@ -141,11 +141,16 @@ was drawn before. The model is upstream's blitter, with no hardware trace:
   draw the board's own rows, a row apart. The clip rectangle's rows are
   the blit's.
 
+A CPU-to-screen blit's pixels wait for their row to end, and each row is
+drawn as one blit. Any register write but a data word draws those that
+wait first, so nothing reads the registers or video memory ahead of them.
+A row left unfinished when the FIFO runs dry waits for the next write.
+
 `Voodoo.Gfx3D` holds the blits to these rules over random registers and
 data, in memory and through each renderer. Copies and fills take gfx3d's
-fast paths. A keyed screen-to-screen blit of 640 by 480 takes 8.5 ms
-against the old loops' 0.6, and a CPU-to-screen blit of 16-bit pixels,
-drawn a word at a time, 25 ms against 1.5.
+fast paths, a keyed blit its raster operation path. At 640 by 480 a keyed
+screen-to-screen blit takes 1.1 ms against the old loops' 0.6, and a
+CPU-to-screen blit of 16-bit pixels 1.1 ms against 1.5.
 
 ## Model choices
 

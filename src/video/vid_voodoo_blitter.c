@@ -321,16 +321,46 @@ v2_pixel_of_24(const voodoo_t *voodoo, uint32_t data, int x, int y)
 }
 
 void
-voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
+voodoo_v2_blit_flush(voodoo_t *voodoo)
 {
-    int               src_bits  = 32;
-    uint32_t          base_addr = (voodoo->bltCommand & BLTCMD_DST_TILED) ? ((voodoo->bltDstBaseAddr & 0x3ff) << 12) : (voodoo->bltDstBaseAddr & 0x3ffff8);
-    uint32_t          addr;
-    uint16_t          pixels[32]; /* the word's, as the destination stores them */
-    int               count = 0;
-    gfx3d_memory_t    word;
+    const int         held = voodoo->blt.held;
+    gfx3d_memory_t    row;
     gfx3d_blit_rect_t r;
     gfx3d_blit_t      op;
+
+    if (!held)
+        return;
+    voodoo->blt.held = 0;
+    if (v2_other_boards_row(voodoo, voodoo->blt.dst_y))
+        return;
+    memset(&row, 0, sizeof(row));
+    row.base = (uint8_t *) voodoo->blt.row;
+    row.size = sizeof(voodoo->blt.row);
+    v2_blit_reset(voodoo, &op);
+    op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.buffer.memory = &row;
+    op.source.surface.buffer.pitch  = sizeof(voodoo->blt.row);
+    op.source.surface.format        = GFX3D_FMT_RGB565;
+    v2_blit_mix(voodoo, &op);
+    /* the clip rectangle's rows are the blit's own, which an SLI pair's board keeps a row apart */
+    if ((voodoo->bltCommand & BLIT_CLIPPING_ENABLED) && SLI_ENABLED) {
+        op.clip_top    = (voodoo->blt.dst_y >= voodoo->bltClipLowY) ? INT32_MIN : INT32_MAX;
+        op.clip_bottom = (voodoo->blt.dst_y < voodoo->bltClipHighY) ? INT32_MAX : INT32_MIN;
+    }
+    v2_rect(&r, voodoo->blt.dst_x + voodoo->blt.cur_x - held, 1, held, voodoo->blt.dst_y >> (SLI_ENABLED ? 1 : 0), 1, 1);
+    op.rects      = &r;
+    op.rect_count = 1;
+    v2_blit(voodoo, &op);
+}
+
+/* A word of a CPU-to-screen blit: its pixels join the row under way, which is drawn as one blit when it ends; a row
+   takes the pixels 0 to its size, the word that passes it ends it, and a size below 0 takes none. */
+void
+voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
+{
+    int      src_bits  = 32;
+    uint32_t base_addr = (voodoo->bltCommand & BLTCMD_DST_TILED) ? ((voodoo->bltDstBaseAddr & 0x3ff) << 12) : (voodoo->bltDstBaseAddr & 0x3ffff8);
+    uint32_t addr;
 
     if ((voodoo->bltCommand & BLIT_COMMAND_MASK) != BLIT_COMMAND_CPU_TO_SCREEN)
         return;
@@ -358,14 +388,13 @@ voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
             voodoo->dirty_line[y] = 2;
     }
 
-    /* the word's pixels, up to the row's size: a row takes the pixels 0 to its size, and a size below 0 none */
-    while (src_bits && ((voodoo->blt.cur_x + count) <= voodoo->blt.size_x)) {
-        const int x = voodoo->blt.dst_x + voodoo->blt.cur_x + count;
+    while (src_bits && (voodoo->blt.cur_x <= voodoo->blt.size_x)) {
+        uint16_t *pixel = &voodoo->blt.row[voodoo->blt.held];
 
         switch (voodoo->bltCommand & BLIT_SRC_FORMAT) {
             case BLIT_SRC_1BPP:
             case BLIT_SRC_1BPP_BYTE_PACKED:
-                pixels[count] = (data & 1) ? voodoo->bltColorFg : voodoo->bltColorBg;
+                *pixel = (data & 1) ? voodoo->bltColorFg : voodoo->bltColorBg;
                 data >>= 1;
                 src_bits--;
                 break;
@@ -373,11 +402,11 @@ voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
                 switch (voodoo->bltCommand & BLIT_SRC_RGB_FORMAT) {
                     case BLIT_SRC_RGB_ARGB:
                     case BLIT_SRC_RGB_RGBA:
-                        pixels[count] = data & 0xffff;
+                        *pixel = data & 0xffff;
                         break;
                     case BLIT_SRC_RGB_ABGR:
                     case BLIT_SRC_RGB_BGRA:
-                        pixels[count] = ((data & 0xf800) >> 11) | (data & 0x07c0) | ((data & 0x0038) << 11);
+                        *pixel = ((data & 0xf800) >> 11) | (data & 0x07c0) | ((data & 0x0038) << 11);
                         break;
 
                     default:
@@ -389,40 +418,20 @@ voodoo_v2_blit_data(voodoo_t *voodoo, uint32_t data)
             case BLIT_SRC_24BPP:
             case BLIT_SRC_24BPP_DITHER_2X2:
             case BLIT_SRC_24BPP_DITHER_4X4:
-                pixels[count] = v2_pixel_of_24(voodoo, data, x, voodoo->blt.dst_y);
-                src_bits      = 0;
+                *pixel   = v2_pixel_of_24(voodoo, data, voodoo->blt.dst_x + voodoo->blt.cur_x, voodoo->blt.dst_y);
+                src_bits = 0;
                 break;
 
             default: /* no format: black */
-                pixels[count] = 0;
+                *pixel = 0;
                 break;
         }
-        count++;
+        voodoo->blt.held++;
+        voodoo->blt.cur_x++;
     }
-
-    if (count && !v2_other_boards_row(voodoo, voodoo->blt.dst_y)) {
-        memset(&word, 0, sizeof(word));
-        word.base = (uint8_t *) pixels;
-        word.size = sizeof(pixels);
-        v2_blit_reset(voodoo, &op);
-        op.source.kind                  = GFX3D_BLIT_SRC_SURFACE;
-        op.source.surface.buffer.memory = &word;
-        op.source.surface.buffer.pitch  = sizeof(pixels);
-        op.source.surface.format        = GFX3D_FMT_RGB565;
-        v2_blit_mix(voodoo, &op);
-        /* the clip rectangle's rows are the blit's own, which an SLI pair's board keeps a row apart */
-        if ((voodoo->bltCommand & BLIT_CLIPPING_ENABLED) && SLI_ENABLED) {
-            op.clip_top    = (voodoo->blt.dst_y >= voodoo->bltClipLowY) ? INT32_MIN : INT32_MAX;
-            op.clip_bottom = (voodoo->blt.dst_y < voodoo->bltClipHighY) ? INT32_MAX : INT32_MIN;
-        }
-        v2_rect(&r, voodoo->blt.dst_x + voodoo->blt.cur_x, 1, count, voodoo->blt.dst_y >> (SLI_ENABLED ? 1 : 0), 1, 1);
-        op.rects      = &r;
-        op.rect_count = 1;
-        v2_blit(voodoo, &op);
-    }
-    voodoo->blt.cur_x += count;
 
     if (voodoo->blt.cur_x > voodoo->blt.size_x) {
+        voodoo_v2_blit_flush(voodoo);
         voodoo->blt.size_y--;
         if (voodoo->blt.size_y >= 0) {
             voodoo->blt.cur_x = 0;

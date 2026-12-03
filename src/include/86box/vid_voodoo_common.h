@@ -586,6 +586,9 @@ typedef struct voodoo_t {
         int x_dir;
         int y_dir;
         int dst_stride;
+        /* the pixels of the row under way that are not drawn yet, the last of them at cur_x - 1 */
+        int      held;
+        uint16_t row[2048];
     } blt;
 
     struct {
