@@ -2959,6 +2959,11 @@ test_jit_host_matches_interpreter(void)
         st.blend_dst           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
 #if defined(GFX3D_JIT_X86_64)
+        st.blend_product       = (gfx3d_product_t) (next_random(&seed) % 3);
+        st.blend_arithmetic    = (gfx3d_blend_arithmetic_t) (next_random(&seed) & 1);
+        st.dest_key.mode       = (next_random(&seed) % 4) ? GFX3D_KEY_OFF : ((next_random(&seed) & 1) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL);
+        st.dest_key.mask       = next_random(&seed) * 2654435761u;
+        st.dest_key.key        = next_random(&seed);
         st.dither              = ((next_random(&seed) % 3) == 0) ? (gfx3d_dither_kind_t) (1 + next_random(&seed) % 3) : GFX3D_DITHER_NONE;
         st.dither_matrix       = (gfx3d_dither_matrix_t) (next_random(&seed) % 3);
         st.dither_red_max      = (next_random(&seed) % 4) ? 0 : (uint8_t) (1 + next_random(&seed) % 7);
@@ -4230,14 +4235,14 @@ test_dest_key(void)
     CHECK((color == 0xfa10) && (z == 0x3fff));
 
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
-    /* the span compilers leave a keyed state to the interpreter */
+    /* the x86-64 compiler compiles a keyed state; the arm64 one leaves it to the interpreter */
     {
         gfx3d_jit_layout_t layout;
         gfx3d_state_t      jit_st = st;
 
         jit_st.depth_write   = 0;
         jit_st.dest_key.mode = GFX3D_KEY_EQUAL;
-        CHECK(!gfx3d_jit_covered(&jit_st, &layout));
+        CHECK(gfx3d_jit_covered(&jit_st, &layout) == defined_x86_64_jit());
         jit_st.dest_key.mode = GFX3D_KEY_OFF;
         CHECK(gfx3d_jit_covered(&jit_st, &layout));
     }
@@ -4343,11 +4348,11 @@ test_blend_sum_once(void)
     CHECK((got & 0xffffff) == 0x010101);
 
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
-    /* the span compilers leave it to the interpreter */
+    /* the x86-64 compiler compiles it; the arm64 one leaves it to the interpreter */
     {
         gfx3d_jit_layout_t layout;
 
-        CHECK(!gfx3d_jit_covered(&st, &layout));
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
         st.blend_arithmetic = GFX3D_BLEND_TERMS;
         CHECK(gfx3d_jit_covered(&st, &layout));
         st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
@@ -4974,6 +4979,62 @@ test_jit_blends(void)
                     failures++;
                 }
             }
+    gfx3d_jit_close(jit);
+}
+
+/* A blend under every product and both arithmetics, with every pair of factors and every operation, and the
+   destination key's two modes on stored colours, draw as the interpreter draws them; the x86-64 compiler compiles each,
+   the arm64 one only the rounded terms without a key. */
+static void
+test_jit_blend_arithmetic(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888 };
+    gfx3d_jit_t                *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t              v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff8000);
+    v[1] = vertex(40, 2, 0.6f, 0xf000ff40);
+    v[2] = vertex(3, 30, 0.9f, 0x8040a0ff);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (int product = GFX3D_PRODUCT_ROUND; product <= GFX3D_PRODUCT_TRUNCATE; product++)
+            for (int arithmetic = GFX3D_BLEND_TERMS; arithmetic <= GFX3D_BLEND_SUM_ONCE; arithmetic++)
+                for (int fsrc = GFX3D_BLEND_ZERO; fsrc <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fsrc++)
+                    for (int fdst = GFX3D_BLEND_ZERO; fdst <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fdst += 3) {
+                        const uint32_t bpp = gfx3d_bytes_per_pixel(formats[f]);
+                        const int      key = (fsrc + fdst + product) % 3; /* none, equal, not equal */
+                        gfx3d_state_t  st;
+                        int            match;
+
+                        gfx3d_state_reset(&st);
+                        st.color_format       = formats[f];
+                        st.color_buffer.pitch = 64 * bpp;
+                        st.clip_right         = 64;
+                        st.clip_bottom        = 64;
+                        st.gouraud            = 1;
+                        st.blend              = 1;
+                        st.blend_src          = (gfx3d_blend_t) fsrc;
+                        st.blend_dst          = (gfx3d_blend_t) fdst;
+                        st.blend_op           = (gfx3d_blend_op_t) ((fsrc + fdst) % 5);
+                        st.blend_wrap         = (fsrc >> 2) & 1;
+                        st.blend_product      = (gfx3d_product_t) product;
+                        st.blend_arithmetic   = (gfx3d_blend_arithmetic_t) arithmetic;
+                        st.dither             = (fdst & 1) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+                        st.dest_key.mode      = (key == 0) ? GFX3D_KEY_OFF : ((key == 1) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL);
+                        st.dest_key.mask      = (bpp == 2) ? 0x0f0f : 0x0000ff00;
+                        st.dest_key.key       = (uint32_t) (fsrc * 0x1111);
+                        match                 = compiled_draw_matches(jit, &st, v);
+                        if ((match == 0) || (defined_x86_64_jit() && (match != 1))) {
+                            fprintf(stderr, "compiled blend %s: format %d product %d arithmetic %d factors %d %d op %d key %d\n",
+                                    match ? "not compiled" : "differs", formats[f], product, arithmetic, fsrc, fdst, st.blend_op, key);
+                            failures++;
+                        }
+                    }
     gfx3d_jit_close(jit);
 }
 
@@ -6861,6 +6922,7 @@ main(void)
     test_jit_unit_products();
     test_jit_depth_shift();
     test_jit_blends();
+    test_jit_blend_arithmetic();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
     test_jit_footprint_edges();

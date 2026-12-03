@@ -81,6 +81,28 @@ dither_compiled(const gfx3d_state_t *st)
 #endif
 }
 
+/* The blends and destination keys a compiler emits: on x86-64 every product and arithmetic, and the keys EQUAL and
+   NOT_EQUAL; on arm64, so far, the rounded terms and no key. Neither has a destination with the dither taken back,
+   the colour before the fog as a factor or a key of ranges. */
+static int
+blend_compiled(const gfx3d_state_t *st)
+{
+#if defined(GFX3D_JIT_ARM64)
+    const int arm64 = 1;
+#else
+    const int arm64 = 0;
+#endif
+
+    if (st->dest_key.mode != GFX3D_KEY_OFF)
+        if (arm64 || ((st->dest_key.mode != GFX3D_KEY_EQUAL) && (st->dest_key.mode != GFX3D_KEY_NOT_EQUAL)))
+            return 0;
+    if (!st->blend)
+        return 1;
+    if (st->dither_subtract || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR) || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR))
+        return 0;
+    return !arm64 || ((st->blend_arithmetic == GFX3D_BLEND_TERMS) && (st->blend_product == GFX3D_PRODUCT_ROUND));
+}
+
 /* The keys of a texture are those a compiler compares: none, or the first alone, on every texel the filter reads,
    of a texture whose texels keep the alpha they store and whose keyed texels count as 0. */
 static int
@@ -152,10 +174,7 @@ gfx3d_jit_covered(const gfx3d_state_t *st, gfx3d_jit_layout_t *layout)
         || st->register_combine || (st->combine && (gfx3d_combiner_keyed(&st->combiner) || combiner_reads(st, GFX3D_SOURCE_DETAIL)))
         || (st->depth_source != GFX3D_DEPTH_Z)
         || st->depth_bias || st->depth_test_constant || st->alpha_in_depth || (st->dest_alpha == GFX3D_DEST_ALPHA_ADD)
-        || (st->dest_key.mode != GFX3D_KEY_OFF) || st->color_constant
-        || (st->blend
-            && (st->dither_subtract || (st->blend_arithmetic != GFX3D_BLEND_TERMS) || (st->blend_product != GFX3D_PRODUCT_ROUND) || (st->blend_src == GFX3D_BLEND_PREFOG_COLOR)
-                || (st->blend_dst == GFX3D_BLEND_PREFOG_COLOR)))
+        || st->color_constant || !blend_compiled(st)
         || (st->combine && !combine_compiled(st))
         || !dither_compiled(st)) /* on the interpreter */
         return 0;
@@ -226,7 +245,8 @@ gfx3d_jit_soa(const gfx3d_state_t *st)
 {
     gfx3d_combiner_t c;
 
-    if (st->textures || st->fog || (st->color_buffer.layout == GFX3D_LAYOUT_TILES) || gfx3d_jit_full_range(st) || st->dither_red_max)
+    if (st->textures || st->fog || (st->color_buffer.layout == GFX3D_LAYOUT_TILES) || gfx3d_jit_full_range(st) || st->dither_red_max
+        || (st->dest_key.mode != GFX3D_KEY_OFF) || (st->blend && ((st->blend_arithmetic != GFX3D_BLEND_TERMS) || (st->blend_product != GFX3D_PRODUCT_ROUND))))
         return 0;
     if ((st->depth_test || st->depth_write) && ((st->depth_buffer.layout == GFX3D_LAYOUT_TILES) || (st->depth_bits > 24) || st->depth_shift))
         return 0;
