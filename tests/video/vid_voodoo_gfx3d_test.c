@@ -1265,6 +1265,93 @@ check_v2_blit_flush(voodoo_t *voodoo)
     }
 }
 
+/* The Banshee's and the Voodoo3's 2D engine draws into the test's memory at once, with no renderer. */
+static void
+banshee_2d_begin(voodoo_t *voodoo)
+{
+    voodoo->gfx3d       = NULL;
+    voodoo->vram        = voodoo->fb_mem;
+    voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
+}
+
+static void
+banshee_2d_end(voodoo_t *voodoo)
+{
+    free(voodoo->changedvram);
+    voodoo->changedvram = NULL;
+    voodoo->vram        = NULL;
+}
+
+#define B2D_BASE 0x10000u
+
+static uint32_t
+b2d_xy(int x, int y)
+{
+    return ((uint32_t) x & 0x1fff) | (((uint32_t) y & 0x1fff) << 16);
+}
+
+/* The engine's registers as a reset leaves them, but for a destination of 16-bit pixels in rows of ROW_BYTES at
+   B2D_BASE, zeroed, with nothing clipped. */
+static void
+b2d_canvas(voodoo_t *voodoo)
+{
+    memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
+    memset(voodoo->fb_mem + B2D_BASE, 0, 64 * ROW_BYTES);
+    voodoo_2d_reg_writel(voodoo, 0x10, B2D_BASE);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | (3 << 16));
+    voodoo_2d_reg_writel(voodoo, 0x0c, 0x0fff0fff);
+}
+
+static void
+b2d_expect(const voodoo_t *voodoo, const char *what, int x, int y, uint16_t expected)
+{
+    uint16_t got;
+
+    memcpy(&got, voodoo->fb_mem + B2D_BASE + (uint32_t) y * ROW_BYTES + (uint32_t) x * 2, 2);
+    if (got != expected) {
+        fprintf(stderr, "banshee 2d, %s: pixel %d, %d is %04x, expected %04x\n", what, x, y, got, expected);
+        failures++;
+    }
+}
+
+/* The source key has no say in a fill, a line, a polygon or a blit of a monochrome source, which the specification
+   has under commandExtra: "Enabling source colorkeying with monochrome source, or in line, polyline, polygon, or
+   rectangle modes has no effect." With the key on and every colour in its range, each still draws by ROP0. */
+static void
+check_banshee_source_key(voodoo_t *voodoo)
+{
+    static const struct {
+        const char *name;
+        uint32_t    command;
+        uint32_t    launch[2];
+        int         launches;
+        int         y; /* of the row a pixel is looked for in, at column 20 */
+    } modes[5] = {
+        { "fill",            COMMAND_CMD_RECTFILL,                    { 0x000a0014, 0 },          1, 10 },
+        { "line",            COMMAND_CMD_LINE,                        { 0x000a001b, 0 },          1, 10 },
+        { "polyline",        COMMAND_CMD_POLYLINE,                    { 0x000a001b, 0 },          1, 10 },
+        /* from 20, 10 down to 20, 14 on the left and to 28, 14 on the right */
+        { "polygon",         COMMAND_CMD_POLYFILL | COMMAND_INITIATE, { 0x000e0014, 0x000e001c }, 2, 11 },
+        { "monochrome blit", COMMAND_CMD_HOST_TO_SCREEN_BLT,          { 0x000000ff, 0 },          1, 10 }
+    };
+
+    for (int m = 0; m < 5; m++) {
+        b2d_canvas(voodoo);
+        voodoo_2d_reg_writel(voodoo, 0x1c, 0xffffff); /* the source key's range: every colour */
+        voodoo_2d_reg_writel(voodoo, 0x38, CMDEXTRA_SRC_COLORKEY);
+        voodoo_2d_reg_writel(voodoo, 0x30, 0x555555); /* a key that matched would invert the destination */
+        voodoo_2d_reg_writel(voodoo, 0x64, 0x1234);
+        voodoo_2d_reg_writel(voodoo, 0x54, SRC_FORMAT_COL_1_BPP | SRC_FORMAT_PACKING_BYTE);
+        voodoo_2d_reg_writel(voodoo, 0x5c, (modes[m].command == COMMAND_CMD_HOST_TO_SCREEN_BLT) ? 0 : b2d_xy(20, 10));
+        voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(8, 1));
+        voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+        voodoo_2d_reg_writel(voodoo, 0x70, modes[m].command | (0xccu << 24));
+        for (int i = 0; i < modes[m].launches; i++)
+            voodoo_2d_reg_writel(voodoo, 0x80, modes[m].launch[i]);
+        b2d_expect(voodoo, modes[m].name, 20, modes[m].y, 0x1234);
+    }
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -1287,12 +1374,6 @@ b2d_digest(const uint8_t *bytes, size_t len, uint64_t h)
         h ^= h >> 29;
     }
     return h;
-}
-
-static uint32_t
-b2d_xy(int x, int y)
-{
-    return ((uint32_t) x & 0x1fff) | (((uint32_t) y & 0x1fff) << 16);
 }
 
 /* A case: every register a blit reads, a command, and what its launch area takes: a source or destination corner, a
@@ -1422,9 +1503,6 @@ check_banshee_2d(voodoo_t *voodoo)
 
         memcpy(before + i, &v, 4);
     }
-    voodoo->gfx3d       = NULL;
-    voodoo->vram        = voodoo->fb_mem;
-    voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
     memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
     if (out)
         fprintf(out, "/* The Banshee 2D engine's digests, a group of %d cases each: vid_voodoo_gfx3d_test.c takes them with\n"
@@ -1455,9 +1533,6 @@ check_banshee_2d(voodoo_t *voodoo)
         fprintf(out, "};\n");
         fclose(out);
     }
-    free(voodoo->changedvram);
-    voodoo->changedvram = NULL;
-    voodoo->vram        = NULL;
     free(before);
 }
 
@@ -1788,8 +1863,12 @@ main(int argc, char **argv)
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
-    if (!host) /* in memory, whatever the renderer */
+    if (!host) { /* in memory, whatever the renderer */
+        banshee_2d_begin(voodoo);
+        check_banshee_source_key(voodoo);
         check_banshee_2d(voodoo);
+        banshee_2d_end(voodoo);
+    }
     if (!host) { /* on a renderer of their own */
         check_held_drawing(voodoo);
         check_flip_at_retrace(voodoo);

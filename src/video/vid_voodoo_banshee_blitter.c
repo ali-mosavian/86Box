@@ -103,7 +103,8 @@
 enum {
     COLORKEY_8,
     COLORKEY_16,
-    COLORKEY_32
+    COLORKEY_32,
+    COLORKEY_NONE /* a source no key compares: the foreground of a fill, a line or a polygon, and a monochrome one */
 };
 
 #ifdef ENABLE_BANSHEEBLT_LOG
@@ -454,7 +455,7 @@ banshee_do_rectfill(voodoo_t *voodoo)
                 int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
 
                 if (dst_x >= clip->x_min && dst_x < clip->x_max && pattern_trans)
-                    PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, voodoo->banshee_blt.colorFore, COLORKEY_32);
+                    PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, voodoo->banshee_blt.colorFore, COLORKEY_NONE);
 
                 dst_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
                 pat_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
@@ -574,6 +575,9 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
     int            src_colorkey;
 
     switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
+        case SRC_FORMAT_COL_1_BPP:
+            src_colorkey = COLORKEY_NONE;
+            break;
         case SRC_FORMAT_COL_8_BPP:
             src_colorkey = COLORKEY_8;
             break;
@@ -994,6 +998,9 @@ do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, in
     int             src_colorkey;
 
     switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
+        case SRC_FORMAT_COL_1_BPP:
+            src_colorkey = COLORKEY_NONE;
+            break;
         case SRC_FORMAT_COL_8_BPP:
             src_colorkey = COLORKEY_8;
             break;
@@ -1358,7 +1365,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
             int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
 
             if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_32);
+                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
 
             error -= dy;
             if (error < 0) {
@@ -1376,7 +1383,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
             int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
 
             if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_32);
+                PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
 
             error -= dx;
             if (error < 0) {
@@ -1393,7 +1400,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
         int pattern_trans = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) ? mask : 1;
 
         if (y >= clip->y_min && y < clip->y_max && x >= clip->x_min && x < clip->x_max && pattern_trans)
-            PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_32);
+            PLOT_LINE(voodoo, x, y, rop, mask ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack, COLORKEY_NONE);
     }
 
     voodoo->banshee_blt.srcXY = (x & 0xffff) | (y << 16);
@@ -1470,7 +1477,7 @@ banshee_polyfill_continue(voodoo_t *voodoo, uint32_t data)
                 int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
 
                 if (x >= clip->x_min && x < clip->x_max && pattern_trans)
-                    PLOT(voodoo, x, y, pat_x, pat_y, pattern_mask, rop, voodoo->banshee_blt.colorFore, COLORKEY_32);
+                    PLOT(voodoo, x, y, pat_x, pat_y, pattern_mask, rop, voodoo->banshee_blt.colorFore, COLORKEY_NONE);
             }
         }
 
