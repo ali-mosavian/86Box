@@ -26,6 +26,7 @@
 #include "../../src/video/vid_voodoo_render.c"
 #include "../../src/video/vid_voodoo_fb.c"
 #include "../../src/video/vid_voodoo_blitter.c"
+#include "../../src/video/vid_voodoo_banshee_blitter.c"
 #include <86box/vid_voodoo_gfx3d.h>
 
 #define FB_SIZE   (1 << 21)
@@ -54,6 +55,9 @@ rgba8_t bgr565[0x10000];
 rgba8_t abgr1555[0x10000];
 rgba8_t rgba1555[0x10000];
 rgba8_t bgra1555[0x10000];
+/* the frame count the Banshee's 2D engine marks the pages it writes with */
+monitor_t monitors[MONITORS_NUM];
+int       monitor_index_global;
 int     tris;
 
 uint64_t
@@ -1261,6 +1265,202 @@ check_v2_blit_flush(voodoo_t *voodoo)
     }
 }
 
+/* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
+   area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
+   positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
+   were taken, so they pin what it draws, right or not: a change that means to draw otherwise says so, and takes them
+   again. */
+#define B2D_CASES 2048
+#define B2D_GROUP 16
+
+#include "vid_voodoo_banshee_2d_vectors.h"
+
+static uint64_t
+b2d_digest(const uint8_t *bytes, size_t len, uint64_t h)
+{
+    for (size_t i = 0; i < len; i += 8) {
+        uint64_t w = 0;
+
+        for (unsigned int k = 0; k < 8; k++)
+            w |= (uint64_t) bytes[i + k] << (8 * k);
+        h = (h ^ w) * UINT64_C(0x100000001b3);
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+static uint32_t
+b2d_xy(int x, int y)
+{
+    return ((uint32_t) x & 0x1fff) | (((uint32_t) y & 0x1fff) << 16);
+}
+
+/* A case: every register a blit reads, a command, and what its launch area takes: a source or destination corner, a
+   line's ends, a polygon's vertices down the screen, or a host blit's data words. Rectangles of up to 48 by 10
+   pixels in a canvas of 1024 bytes a row, at 8, 16, 24 and 32 bits a pixel, in rows or in tiles. Returns the
+   command, for the count of each. */
+static uint32_t
+b2d_case(voodoo_t *voodoo, uint32_t *seed)
+{
+    static const uint32_t dst_formats[4] = { 1, 3, 4, 5 };
+    static const uint32_t src_formats[7] = { 0, 1, 3, 4, 5, 8, 9 };
+    static const uint32_t commands[11]   = { COMMAND_CMD_SCREEN_TO_SCREEN_BLT, COMMAND_CMD_SCREEN_TO_SCREEN_BLT,
+                                             COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT, COMMAND_CMD_HOST_TO_SCREEN_BLT,
+                                             COMMAND_CMD_HOST_TO_SCREEN_BLT, COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT,
+                                             COMMAND_CMD_RECTFILL, COMMAND_CMD_RECTFILL, COMMAND_CMD_LINE,
+                                             COMMAND_CMD_POLYLINE, COMMAND_CMD_POLYFILL };
+    const uint32_t        cmd            = commands[lfb_random(seed) % 11];
+    const int             host           = (cmd == COMMAND_CMD_HOST_TO_SCREEN_BLT) || (cmd == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT);
+    const uint32_t        dst_fmt        = dst_formats[lfb_random(seed) % 4];
+    const uint32_t        src_fmt        = (lfb_random(seed) & 1) ? dst_fmt : src_formats[lfb_random(seed) % 7];
+    const uint32_t        src_bits       = (src_fmt == 0) ? 1 : ((src_fmt == 1) ? 8 : ((src_fmt == 3) ? 16 : ((src_fmt == 4) ? 24 : 32)));
+    const uint32_t        dst_tiled      = !(lfb_random(seed) % 4) ? 0x80000000u : 0;
+    const uint32_t        src_tiled      = !(lfb_random(seed) % 4) ? 0x80000000u : 0;
+    const uint32_t        dst_base       = 0x10000u * (1 + lfb_random(seed) % 3);
+    const uint32_t        src_base       = (lfb_random(seed) % 4) ? (0x80000u + 0x10000u * (lfb_random(seed) % 3)) : dst_base;
+    const int             w              = 1 + (int) (lfb_random(seed) % 48);
+    const int             h              = 1 + (int) (lfb_random(seed) % 10);
+    const int             sw             = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) || (cmd == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT)
+                                ? (1 + (int) (lfb_random(seed) % 48))
+                                : w;
+    const int             sh             = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) ? (1 + (int) (lfb_random(seed) % 10)) : h;
+    const int             dx             = 16 + (int) (lfb_random(seed) % 164);
+    const int             dy             = 8 + (int) (lfb_random(seed) % 92);
+    const int             sx             = host ? (int) (lfb_random(seed) % 8) : (16 + (int) (lfb_random(seed) % 164));
+    /* a polygon's two edges start on one row */
+    const int      sy        = host ? 0 : ((cmd == COMMAND_CMD_POLYFILL) ? dy : (8 + (int) (lfb_random(seed) % 92)));
+    const uint32_t row_bytes = (((uint32_t) sw * src_bits + 31) / 32) * 4;
+    const int      initiate  = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) || (!host && !(lfb_random(seed) % 3));
+    uint32_t       command;
+    int            launches = 0;
+
+    voodoo_2d_reg_writel(voodoo, 0x10, dst_base | dst_tiled);
+    voodoo_2d_reg_writel(voodoo, 0x14, (dst_tiled ? 8 : 1024) | (dst_fmt << 16));
+    voodoo_2d_reg_writel(voodoo, 0x34, src_base | src_tiled);
+    /* host data in rows of its stride, or packed to bytes, words or double words, its words' bytes swapped at times;
+       video memory in rows of its stride */
+    if (host)
+        voodoo_2d_reg_writel(voodoo, 0x54, (row_bytes + 4 * (lfb_random(seed) % 2)) | (src_fmt << 16) | ((lfb_random(seed) & 0xf) << 20));
+    else
+        voodoo_2d_reg_writel(voodoo, 0x54, (src_tiled ? 8 : 1024) | (src_fmt << 16));
+    voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(sw, sh));
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(sx, sy));
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(w, h));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(dx, dy));
+    for (int c = 0; c < 2; c++) {
+        const int open = !(lfb_random(seed) % 4);
+        const int x0   = open ? 0 : (dx - 8 + (int) (lfb_random(seed) % 24));
+        const int y0   = open ? 0 : (dy - 4 + (int) (lfb_random(seed) % 8));
+        const int x1   = open ? 4095 : (x0 + (int) (lfb_random(seed) % 60));
+        const int y1   = open ? 4095 : (y0 + (int) (lfb_random(seed) % 14));
+
+        voodoo_2d_reg_writel(voodoo, c ? 0x4c : 0x08, ((uint32_t) x0 & 0xfff) | (((uint32_t) y0 & 0xfff) << 16));
+        voodoo_2d_reg_writel(voodoo, c ? 0x50 : 0x0c, ((uint32_t) x1 & 0xfff) | (((uint32_t) y1 & 0xfff) << 16));
+    }
+    /* the keys' ranges about the middle of each channel, on in a case of three */
+    voodoo_2d_reg_writel(voodoo, 0x18, lfb_random(seed) & 0x5f5f5f);
+    voodoo_2d_reg_writel(voodoo, 0x1c, lfb_random(seed) | 0xa0a0a0);
+    voodoo_2d_reg_writel(voodoo, 0x20, lfb_random(seed) & 0x5f5f5f);
+    voodoo_2d_reg_writel(voodoo, 0x24, lfb_random(seed) | 0xa0a0a0);
+    voodoo_2d_reg_writel(voodoo, 0x38, (lfb_random(seed) % 3) ? (lfb_random(seed) & 8) : (lfb_random(seed) & 0xb));
+    voodoo_2d_reg_writel(voodoo, 0x30, lfb_random(seed) & 0xffffff);
+    voodoo_2d_reg_writel(voodoo, 0x60, lfb_random(seed));
+    voodoo_2d_reg_writel(voodoo, 0x64, lfb_random(seed));
+    for (uint32_t i = 0; i < 64; i++)
+        voodoo_2d_reg_writel(voodoo, 0x100 + i * 4, lfb_random(seed));
+    voodoo_2d_reg_writel(voodoo, 0x3c, lfb_random(seed));
+    voodoo_2d_reg_writel(voodoo, 0x40, (lfb_random(seed) % 4) | ((lfb_random(seed) % 32) << 8) | ((lfb_random(seed) % 4) << 16) | ((lfb_random(seed) % 32) << 24));
+    voodoo_2d_reg_writel(voodoo, 0x28, lfb_random(seed) % 12);
+
+    command = cmd | (lfb_random(seed) & 0x00fffc00) | (lfb_random(seed) & 0xff000000) | (initiate ? COMMAND_INITIATE : 0);
+    voodoo_2d_reg_writel(voodoo, 0x70, command);
+    switch (cmd) {
+        case COMMAND_CMD_SCREEN_TO_SCREEN_BLT:
+            launches = (int) (lfb_random(seed) % 2) + !initiate;
+            break;
+        case COMMAND_CMD_RECTFILL:
+        case COMMAND_CMD_LINE:
+        case COMMAND_CMD_POLYLINE:
+            launches = 1 + (int) (lfb_random(seed) % 3);
+            break;
+        case COMMAND_CMD_POLYFILL:
+            launches = 3 + (int) (lfb_random(seed) % 4);
+            break;
+        case COMMAND_CMD_HOST_TO_SCREEN_BLT:
+        case COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT:
+            launches = (int) (lfb_random(seed) % ((uint32_t) h * (row_bytes / 4 + 2) + 8));
+            break;
+        default:
+            break;
+    }
+    for (int i = 0, y = dy; i < launches; i++) {
+        if (host)
+            voodoo_2d_reg_writel(voodoo, 0x80, lfb_random(seed));
+        else if (cmd == COMMAND_CMD_POLYFILL) {
+            y += 1 + (int) (lfb_random(seed) % 5); /* each vertex below the last, so no edge is level */
+            voodoo_2d_reg_writel(voodoo, 0x80, b2d_xy(16 + (int) (lfb_random(seed) % 164), y));
+        } else
+            voodoo_2d_reg_writel(voodoo, 0x80, b2d_xy(16 + (int) (lfb_random(seed) % 164), 8 + (int) (lfb_random(seed) % 92)));
+    }
+    return cmd;
+}
+
+/* The engine's vectors. With BANSHEE_2D_VECTORS naming a file, writes the vectors the engine gives there and checks
+   nothing: for taking them again. */
+static void
+check_banshee_2d(voodoo_t *voodoo)
+{
+    const char *path   = getenv("BANSHEE_2D_VECTORS");
+    FILE       *out    = path ? fopen(path, "w") : NULL;
+    uint8_t    *before = malloc(FB_SIZE);
+    uint32_t    seed   = 0x6a09e667;
+    uint64_t    h      = 0;
+    int         wrong  = 0;
+
+    for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+        const uint32_t v = lfb_random(&seed);
+
+        memcpy(before + i, &v, 4);
+    }
+    voodoo->gfx3d       = NULL;
+    voodoo->vram        = voodoo->fb_mem;
+    voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
+    memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
+    if (out)
+        fprintf(out, "/* The Banshee 2D engine's digests, a group of %d cases each: vid_voodoo_gfx3d_test.c takes them with\n"
+                     "   BANSHEE_2D_VECTORS naming this file. */\n"
+                     "static const uint64_t banshee_2d_vectors[%d] = {\n",
+                B2D_GROUP, B2D_CASES / B2D_GROUP);
+    for (int n = 0; n < B2D_CASES; n++) {
+        if (!(n % B2D_GROUP)) {
+            memcpy(voodoo->fb_mem, before, FB_SIZE);
+            h = 0;
+        }
+        b2d_case(voodoo, &seed);
+        if ((n % B2D_GROUP) != (B2D_GROUP - 1))
+            continue;
+        h = b2d_digest(voodoo->fb_mem, FB_SIZE, h);
+        h = b2d_digest((const uint8_t *) &voodoo->banshee_blt.srcXY, 8, h) ^ voodoo->banshee_blt.dstXY;
+        h = (h * 31) + (uint64_t) voodoo->banshee_blt.line_pix_pos * 64 + (uint64_t) voodoo->banshee_blt.line_bit_pos;
+        if (out)
+            fprintf(out, "    UINT64_C(0x%016llx),\n", (unsigned long long) h);
+        else if (h != banshee_2d_vectors[n / B2D_GROUP]) {
+            if (wrong++ < 4)
+                fprintf(stderr, "banshee 2d: cases %d to %d give %016llx, the vector %016llx\n", n - B2D_GROUP + 1, n,
+                        (unsigned long long) h, (unsigned long long) banshee_2d_vectors[n / B2D_GROUP]);
+            failures++;
+        }
+    }
+    if (out) {
+        fprintf(out, "};\n");
+        fclose(out);
+    }
+    free(voodoo->changedvram);
+    voodoo->changedvram = NULL;
+    voodoo->vram        = NULL;
+    free(before);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1588,6 +1788,8 @@ main(int argc, char **argv)
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
+    if (!host) /* in memory, whatever the renderer */
+        check_banshee_2d(voodoo);
     if (!host) { /* on a renderer of their own */
         check_held_drawing(voodoo);
         check_flip_at_retrace(voodoo);
