@@ -190,6 +190,164 @@ boundary_clip(const mach64_t *mach64, gfx3d_blit_t *op)
     op->clip_rects   = 2;
 }
 
+/* Whether bytes first to last lie in video memory, so that a surface's addresses need not wrap. */
+static int
+inside(const mach64_t *mach64, int64_t first, int64_t last)
+{
+    return (first >= 0) && (last <= (int64_t) mach64->vram_mask);
+}
+
+/* The bytes of pixels x0 to x1 of rows y0 to y1 of the engine's pixels from pixel address offset, rows pitch pixels
+   apart, of bits each. */
+static int
+pixels_inside(const mach64_t *mach64, uint32_t offset, uint32_t pitch, unsigned int bits, int64_t x0, int64_t y0, int64_t x1,
+              int64_t y1)
+{
+    const int64_t first = (((int64_t) offset + y0 * pitch + x0) * bits) >> 3;
+    const int64_t last  = (((int64_t) offset + y1 * pitch + x1) * bits + bits - 1) >> 3;
+
+    return inside(mach64, first, last);
+}
+
+/* A raster operation of S and D with P in place of S: the colour pattern a branch stores. */
+static uint8_t
+rop_of_pattern(uint8_t rop)
+{
+    uint8_t out = 0;
+
+    for (unsigned int m = 0; m < 8; m++) {
+        const unsigned int p = (m >> 2) & 1;
+
+        out |= (uint8_t) (((rop >> ((p << 2) | (p << 1) | (m & 1))) & 1) << m);
+    }
+    return out;
+}
+
+/* Under a mono bit that is always set, the foreground's source and mix as the blit's own, which its fast paths take:
+   a value as a solid source, a colour pattern's S folded into the raster operation. 0 where that cannot be: a
+   pattern's average, or its colour meeting the source key, which K would not be. */
+static int
+fold_constant(const mach64_t *mach64, gfx3d_blit_t *op)
+{
+    gfx3d_blit_branch_t *branch  = &op->select.branch[1];
+    gfx3d_blit_outcome_t outcome = branch->outcome;
+
+    if (branch->source == GFX3D_BRANCH_PATTERN) {
+        if ((outcome.action != GFX3D_BLIT_STORE_ROP) || (op->source_key.mode != GFX3D_KEY_OFF))
+            return 0;
+        outcome.rop = rop_of_pattern(outcome.rop);
+    }
+    if (branch->source != GFX3D_BRANCH_SOURCE) {
+        op->source.kind  = GFX3D_BLIT_SRC_SOLID;
+        op->source.value = (branch->source == GFX3D_BRANCH_VALUE) ? branch->value : 0;
+    }
+    for (int k = 0; k < 4; k++)
+        if (op->outcome[k].action == GFX3D_BLIT_STORE_ROP)
+            op->outcome[k] = outcome;
+    op->select.kind = GFX3D_SELECT_NONE;
+    (void) mach64;
+    return 1;
+}
+
+/* Whether a mix leaves D as it is: 3, and those past Fh but 17h. */
+static int
+leaves_d(int mix)
+{
+    return (mix == 3) || ((mix >= 0x10) && (mix != 0x17));
+}
+
+/* Under a mono bit from host data or the mono pattern whose branches are values under one mix, or whose clear bits
+   leave D: the bit as a mono source's foreground and background (host data) or P's (the pattern), its mix the blit's
+   own, which the mono and fill paths take. Not in packed 24 bpp, whose values those do not turn, nor a pattern's
+   average or its colour meeting the source key. */
+static void
+fold_mono(mach64_t *mach64, gfx3d_blit_t *op)
+{
+    mach64_2d_batch_t         *batch       = mach64->batch2d;
+    const gfx3d_blit_branch_t *bg          = &op->select.branch[0];
+    const gfx3d_blit_branch_t *fg          = &op->select.branch[1];
+    const int                  transparent = leaves_d(mach64->accel.mix_bg);
+    const int                  host        = mach64->accel.source_mix == MONO_SRC_HOST;
+    gfx3d_blit_outcome_t       outcome     = fg->outcome;
+
+    /* under a boundary the rectangles' source place is video memory's, which staged bits are not at */
+    if ((fg->source != GFX3D_BRANCH_VALUE) || (!transparent && ((bg->source != GFX3D_BRANCH_VALUE) || (mach64->accel.mix_bg != mach64->accel.mix_fg)))
+        || op->triples.enable || (host && (mach64->dst_cntl & DST_POLYGON_EN)))
+        return;
+    if (host) { /* the staged bits from their start, whatever source the background's branch had set */
+        static const gfx3d_step_t copy = { 0, 1, 1, INT32_MAX, 0 };
+
+        memset(&op->source.surface, 0, sizeof(gfx3d_surface_t));
+        op->source.x                     = copy;
+        op->source.y                     = copy;
+        op->source.kind                  = GFX3D_BLIT_SRC_MONO;
+        op->source.surface.buffer.memory = &batch->bits_mem;
+        op->source.bit_pitch             = MACH64_2D_STAGED;
+        op->source.lsb_first             = 1;
+        op->source.foreground            = fg->value;
+        op->source.background            = bg->value;
+        op->source.transparent           = transparent;
+        batch->source_bits               = 1;
+    } else {
+        if ((outcome.action != GFX3D_BLIT_STORE_ROP) || (op->source_key.mode != GFX3D_KEY_OFF))
+            return;
+        outcome.rop             = rop_of_pattern(outcome.rop);
+        op->pattern.foreground  = fg->value;
+        op->pattern.background  = bg->value;
+        op->pattern.transparent = transparent;
+        op->source.kind         = GFX3D_BLIT_SRC_SOLID;
+    }
+    for (int k = 0; k < 4; k++)
+        if (op->outcome[k].action == GFX3D_BLIT_STORE_ROP)
+            op->outcome[k] = outcome;
+    op->select.kind = GFX3D_SELECT_NONE;
+}
+
+/* Whether the surfaces of the operation started lie in video memory, so that their addresses need not wrap as the
+   engine masks them: the destination's pixels over the operation's extent inside the scissors, and the source's,
+   its mono bits' and the boundary's, over the columns and rows its walk reaches. */
+static void
+unwrapped(const mach64_t *mach64, int line, gfx3d_blit_t *op)
+{
+    const unsigned int dbits = (unsigned int) mach64_pix_bits(mach64->accel.dst_size);
+    const unsigned int sbits = (unsigned int) mach64_pix_bits(mach64->accel.src_size);
+    const int64_t      w     = line ? mach64->accel.x_count : mach64->accel.dst_width;
+    const int64_t      h     = line ? mach64->accel.x_count : mach64->accel.dst_height;
+    const int64_t      x     = line ? mach64->accel.dst_x : mach64->accel.dst_x_start;
+    const int64_t      y     = line ? mach64->accel.dst_y : mach64->accel.dst_y_start;
+    int64_t            x0    = (line || (mach64->accel.xinc < 0)) ? (x - w) : x;
+    int64_t            x1    = (line || (mach64->accel.xinc > 0)) ? (x + w) : x;
+    int64_t            y0    = (line || (mach64->accel.yinc < 0)) ? (y - h) : y;
+    int64_t            y1    = (line || (mach64->accel.yinc > 0)) ? (y + h) : y;
+    const int64_t      sx    = mach64_sext((mach64->src_y_x >> 16) & 0x1fff, 13);
+    const int64_t      sy    = mach64_sext(mach64->src_y_x & 0x7fff, 15);
+    const int64_t      sx2   = mach64_sext((mach64->src_y_x_start >> 16) & 0x1fff, 13);
+    const int64_t      sy2   = mach64_sext(mach64->src_y_x_start & 0x7fff, 15);
+    const int64_t      reach = 0x2000 + w + h; /* a column or row of the walk lies within this of its starts */
+    int64_t            u0    = ((sx < sx2) ? sx : sx2) - reach;
+    int64_t            u1    = ((sx > sx2) ? sx : sx2) + reach;
+    const int64_t      v0    = ((sy < sy2) ? sy : sy2) - reach;
+    const int64_t      v1    = ((sy > sy2) ? sy : sy2) + reach;
+    int64_t            rows  = 1; /* the source and its bits have rows; a linear one has not, but the boundary keeps them */
+
+    x0 = (x0 > mach64->accel.sc_left) ? x0 : mach64->accel.sc_left;
+    x1 = (x1 < mach64->accel.sc_right) ? x1 : mach64->accel.sc_right;
+    y0 = (y0 > mach64->accel.sc_top) ? y0 : mach64->accel.sc_top;
+    y1 = (y1 < mach64->accel.sc_bottom) ? y1 : mach64->accel.sc_bottom;
+    if (!line && (mach64->src_cntl & SRC_LINEAR_EN)) { /* the source counts on through the rows, from 0 */
+        u0   = 0;
+        u1   = w * (h + 1) * 8;
+        rows = 0;
+    }
+    op->dst.wrap = (x0 > x1) || (y0 > y1) || !pixels_inside(mach64, mach64->accel.dst_offset, mach64->accel.dst_pitch, dbits, x0, y0, x1, y1);
+    if (op->source.surface.buffer.memory == NULL)
+        op->source.surface.wrap = !pixels_inside(mach64, mach64->accel.src_offset, op->source.surface.buffer.pitch ? mach64->accel.src_pitch : 0,
+                                                 sbits, u0, v0 * rows, u1, v1 * rows);
+    if (op->select.surface.buffer.memory == NULL)
+        op->select.surface.wrap = !pixels_inside(mach64, mach64->accel.src_offset, op->select.bit_pitch, 1, u0, v0 * rows, u1 + 8, v1 * rows);
+    op->boundary.surface.wrap = !pixels_inside(mach64, mach64->accel.poly_offset, mach64->accel.src_pitch, 1, u0, v0, u1, v1);
+}
+
 /* The steps a source walks its texels at: one a pixel, or under SRC_LINEAR_EN right to left one back a pixel, the
    linear source counting up as the destination walks down. */
 static gfx3d_step_t
@@ -285,11 +443,20 @@ mach64_2d_begin(mach64_t *mach64, int line)
         }
     }
 
-    if (line) /* "the line draw engine does not function in 24bpp packed mode" (PRG 4-7) */
-        return;
-    if ((mach64->dst_cntl & DST_24_ROT_EN) && (mach64->accel.dst_size == 0)) {
+    if (!line && (mach64->dst_cntl & DST_24_ROT_EN) && (mach64->accel.dst_size == 0)) {
         op->triples.enable = 1;
         op->triples.phase  = (unsigned int) (((mach64->accel.rot0 - mach64->accel.dst_x_start) % 3 + 3) % 3);
+    }
+    batch->source_bits = 0;
+    if (mono == MONO_SRC_1) /* the background's branch never taken */
+        fold_constant(mach64, op);
+    else if ((mono == MONO_SRC_HOST) || ((mono == MONO_SRC_PAT) && !colour && !line))
+        fold_mono(mach64, op);
+    if (line) { /* "the line draw engine does not function in 24bpp packed mode" (PRG 4-7) */
+        unwrapped(mach64, line, op);
+        batch->walk_line = !(mach64->dst_cntl & DST_POLYGON_EN) && (op->select.kind == GFX3D_SELECT_NONE)
+            && (op->source.kind == GFX3D_BLIT_SRC_SOLID);
+        return;
     }
     if (mach64->dst_cntl & DST_POLYGON_EN) { /* the boundary at the source's place (PRG 2-43) */
         op->boundary.enable = 1;
@@ -299,6 +466,31 @@ mach64_2d_begin(mach64_t *mach64, int line)
         op->boundary.x             = walk_step(mach64, line);
         op->boundary.last_edge_off = mach64->chip->gui_ct && (mach64->dst_cntl & DST_POLYGON_RTEDGE_DIS);
     }
+    unwrapped(mach64, line, op);
+    batch->places = ((op->source.kind == GFX3D_BLIT_SRC_SURFACE) && !batch->stage_values)
+        || ((op->select.kind == GFX3D_SELECT_MONO) && !batch->stage_bits) || op->boundary.enable;
+}
+
+/* The line started, as gfx3d walks it: its error steps the minor axis while positive, or at 0 without DST_BRES_SIGN,
+   and takes DEC then, INC else (RRG 3-42..3-47), its last pixel drawn under DST_LAST_PEL alone. */
+void
+mach64_2d_line(mach64_t *mach64)
+{
+    gfx3d_line_walk_t walk;
+
+    memset(&walk, 0, sizeof(walk));
+    walk.x            = mach64->accel.dst_x;
+    walk.y            = mach64->accel.dst_y;
+    walk.pixels       = (unsigned int) mach64->accel.x_count - !(mach64->dst_cntl & DST_LAST_PEL);
+    walk.y_major      = !!(mach64->dst_cntl & DST_Y_MAJOR);
+    walk.x_step       = mach64->accel.xinc;
+    walk.y_step       = mach64->accel.yinc;
+    walk.error        = mach64->accel.err;
+    walk.increment    = mach64->accel.inc;
+    walk.decrement    = (int32_t) ((uint32_t) mach64->accel.dec - (uint32_t) mach64->accel.inc);
+    walk.step_on_zero = !(mach64->dst_cntl & DST_BRES_SIGN);
+    if (walk.pixels)
+        mach64_gfx3d_blit_line(mach64->gfx3d, &mach64->batch2d->op, &walk);
 }
 
 void
@@ -348,8 +540,12 @@ mach64_2d_rect(mach64_t *mach64, int left, int top, int right, int bottom, int u
     const int      biased = batch->stage_values && op->boundary.enable;
     const uint32_t bias   = (uint32_t) staged_at - (uint32_t) u;
 
-    if (biased && batch->count && (batch->bias != bias))
+    if (biased && batch->count && (batch->bias != bias)) { /* the row's values staged stay, for its rectangles to come */
+        const unsigned int staged = batch->staged;
+
         mach64_2d_flush(mach64);
+        batch->staged = staged;
+    }
     if (biased) {
         batch->bias                      = bias;
         op->source.surface.buffer.offset = bias * 4;
@@ -359,8 +555,8 @@ mach64_2d_rect(mach64_t *mach64, int left, int top, int right, int bottom, int u
     r->top    = top;
     r->right  = right;
     r->bottom = bottom;
-    r->src_x  = (batch->stage_values && !biased) ? staged_at : u;
-    r->src_y  = (batch->stage_values && !biased) ? 0 : v;
+    r->src_x  = ((batch->stage_values || batch->source_bits) && !biased) ? staged_at : u;
+    r->src_y  = ((batch->stage_values || batch->source_bits) && !biased) ? 0 : v;
     r->sel_x  = batch->stage_bits ? staged_at : (int) ((uint32_t) u + (mach64->accel.src_offset & 7));
     r->sel_y  = batch->stage_bits ? 0 : v;
     if (batch->count == MACH64_2D_RECTS)

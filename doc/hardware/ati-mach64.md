@@ -98,7 +98,10 @@ blit:
 
 The engine's walk gives the rectangles: a piece of a row up to where its
 source wraps, a block of whole rows, or a pixel of a line. Host data is
-staged a row at a time.
+staged by rows, drawn when the staging fills or the operation ends. A mono
+bit that is always set, or that picks between two colours under one mix,
+becomes the blit's own source, so fills, copies and text take gfx3d's fast
+paths. A line of a fixed source without a polygon outline is one gfx3d line.
 
 Drawing the old pixel code and the blits from the same 20,000 random
 register states (about 9,000 drew) leaves these differences:
