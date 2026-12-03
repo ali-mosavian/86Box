@@ -191,6 +191,7 @@ typedef struct fifo_entry_t {
 #define RP1_BM_GUI_TABLE       0x1b8
 #define RP1_BM_SYSTEM_TABLE    0x1bc
 #define RP1_SCALER_BUF0_OFFSET_U 0x1d4
+#define RP1_SCALER_BUF0_OFFSET_V 0x1d8
 #define RP1_SCALER_BUF1_OFFSET_V 0x1e0
 #define RP1_SETUP_FIRST        0x240 /* VERTEX_1_S */
 #define RP1_SETUP_LAST         0x33c /* VERTEX_2_SECONDARY_W */
@@ -628,8 +629,6 @@ typedef struct mach64_t {
     uint32_t cur_clr0;
     uint32_t cur_clr1;
 
-    uint32_t overlay_dat[2048];
-    uint32_t overlay_dat_next[2048]; /* the source line after it, for the vertical blend */
     uint32_t overlay_graphics_key_clr;
     uint32_t overlay_graphics_key_msk;
     uint32_t overlay_video_key_clr;
@@ -643,7 +642,6 @@ typedef struct mach64_t {
 
     uint32_t scaler_height_width;
     int      scaler_format;
-    int      scaler_update;
     int      scaler_yuv_aper;
 
     uint32_t buf_offset[2];
@@ -659,10 +657,7 @@ typedef struct mach64_t {
     uint32_t dsp_config;
     uint32_t dsp_on_off;
 
-    int overlay_v_acc;
-
-    uint32_t overlay_uv_addr;
-    uint32_t overlay_cur_y;
+    uint32_t overlay_line; /* the overlay's lines drawn since the vertical blank */
     uint32_t overlay_base;
 
     uint8_t thread_run;
@@ -994,6 +989,9 @@ uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *s
 /* the 2D engine's blits, as the triangles are drawn */
 void mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op);
 void mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
+/* the cursor and the overlay onto a display line, from video memory as it holds them */
+void mach64_gfx3d_compose_cursor(mach64_gfx3d_t *g, const gfx3d_cursor_t *cursor, int y, uint32_t *line, int left, int right);
+void mach64_gfx3d_compose_overlay(mach64_gfx3d_t *g, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left, int right);
 void mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                         gfx3d_dither_carry_t *carry);
 /* Before a triangle's state is made: the copies of its AGP textures start anew. */

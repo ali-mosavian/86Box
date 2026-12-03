@@ -21,25 +21,19 @@
 
 #include "vid_ati_mach64.h"
 
+/*
+ * The cursor's display line: 2 bits a pixel, four to a byte from its bit 0 up,
+ * or two to a byte in its low nibble in a packed 4 bpp mode: 0 CUR_CLR0, 1
+ * CUR_CLR1, 2 the screen, 3 the screen inverted. Its pixels from
+ * CUR_HORZ_OFF on are shown, the first at CUR_HORZ_POSN.
+ */
 void
 mach64_int_hwcursor_draw(svga_t *svga, int displine)
 {
-    const mach64_t          *mach64 = (mach64_t *) svga->priv;
-    int                      comb;
-    int                      offset;
-    int                      x_pos;
-    int                      y_pos;
-    int                      shift = 0;
-    int                      line;
-    uint16_t                 dat;
-    uint32_t                 col0 = makecol32((mach64->cur_clr0 >> 24) & 0xff, (mach64->cur_clr0 >> 16) & 0xff, (mach64->cur_clr0 >> 8) & 0xff);
-    uint32_t                 col1 = makecol32((mach64->cur_clr1 >> 24) & 0xff, (mach64->cur_clr1 >> 16) & 0xff, (mach64->cur_clr1 >> 8) & 0xff);
-    uint32_t                *p;
-
-    offset = svga->hwcursor_latch.x - svga->hwcursor_latch.xoff;
-    if (svga->packed_4bpp)
-        shift = 1;
-    line = (svga->hwcursor_latch.cur_xsize / (8 >> shift)) * 2;
+    const mach64_t *mach64 = (mach64_t *) svga->priv;
+    const int       packed = !!svga->packed_4bpp;
+    const int       line   = (svga->hwcursor_latch.cur_xsize / (8 >> packed)) * 2;
+    gfx3d_cursor_t  c;
 
     /* Line n of the cursor definition is on display line CUR_VERT_POSN + n
        (a cursor moved up by n lines starts n lines further on, Programmer's
@@ -52,42 +46,20 @@ mach64_int_hwcursor_draw(svga_t *svga, int displine)
     if (svga->interlace && svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += line;
 
-    for (int x = 0; x < svga->hwcursor_latch.cur_xsize; x += (8 >> shift)) {
-        if (shift) {
-            dat = svga->vram[(svga->hwcursor_latch.addr) & svga->vram_mask] & 0x0f;
-            dat |= (svga->vram[(svga->hwcursor_latch.addr + 1) & svga->vram_mask] << 4);
-            dat |= (svga->vram[(svga->hwcursor_latch.addr + 2) & svga->vram_mask] << 8);
-            dat |= (svga->vram[(svga->hwcursor_latch.addr + 3) & svga->vram_mask] << 12);
-        } else {
-            dat = svga->vram[svga->hwcursor_latch.addr & svga->vram_mask];
-            dat |= (svga->vram[(svga->hwcursor_latch.addr + 1) & svga->vram_mask] << 8);
-        }
-        for (int xx = 0; xx < (8 >> shift); xx++) {
-            comb = (dat >> (xx << 1)) & 0x03;
-
-            y_pos = displine;
-            x_pos = offset + svga->x_add;
-            p     = buffer32->line[y_pos];
-
-            if (offset >= svga->hwcursor_latch.x) {
-                switch (comb) {
-                    case 0:
-                        p[x_pos] = col0;
-                        break;
-                    case 1:
-                        p[x_pos] = col1;
-                        break;
-                    case 3:
-                        p[x_pos] ^= 0xffffff;
-                        break;
-                    default:
-                        break;
-                }
-            }
-            offset++;
-        }
-        svga->hwcursor_latch.addr += 2;
-    }
+    memset(&c, 0, sizeof(c));
+    c.kind          = GFX3D_CURSOR_PAIRS;
+    c.nibbles       = packed;
+    c.x             = svga->hwcursor_latch.x - svga->hwcursor_latch.xoff;
+    c.y             = displine;
+    c.width         = (unsigned int) svga->hwcursor_latch.cur_xsize;
+    c.height        = 1;
+    c.buffer.offset = svga->hwcursor_latch.addr & mach64->vram_mask;
+    c.buffer.pitch  = (uint32_t) line;
+    c.colors[0]     = makecol32((mach64->cur_clr0 >> 24) & 0xff, (mach64->cur_clr0 >> 16) & 0xff, (mach64->cur_clr0 >> 8) & 0xff);
+    c.colors[1]     = makecol32((mach64->cur_clr1 >> 24) & 0xff, (mach64->cur_clr1 >> 16) & 0xff, (mach64->cur_clr1 >> 8) & 0xff);
+    mach64_gfx3d_compose_cursor(mach64->gfx3d, &c, displine, buffer32->line[displine] + svga->x_add, svga->hwcursor_latch.x,
+                                c.x + (int) c.width);
+    svga->hwcursor_latch.addr += line;
 
     if (svga->interlace && !svga->hwcursor_oddeven)
         svga->hwcursor_latch.addr += line;
