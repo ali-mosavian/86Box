@@ -165,6 +165,32 @@ leaves these differences:
 - With DP_SRC's constant colour, a destination colour key and X error
   diffusion together, a pixel the key hides does not carry the diffusion on.
 
+The front-end scaler draws a rectangle as one gfx3d blit, on every chip that
+has it:
+- the accumulators are held steps;
+- the filter weighs by 4 bits, between the lines first;
+- YUV is filtered before conversion;
+- CLR_CMP and DP_MIX are keys and outcomes;
+- the dither is the engine's reduction, on the spans' carry;
+- the iterated alpha reads through its register's field;
+- the Rage XL's IDCT residual is staged by pixel.
+
+The old per-pixel scaler and the blit were drawn on 20,000 random register
+states (3D Rage II+, Rage Pro, Rage XL with the IDCT). These differences are
+left:
+- An accumulator below 0 makes both filter taps the edge pixel; the old code
+  weighed in the next one. An odd pixel at the left edge takes its pair's
+  chroma, so it is affected too.
+- A pseudo-colour destination under a blend is read as RGB332, as the spans
+  read it.
+- An intra IDCT draw ignores the source's alpha mask.
+- With TEX_BLEND_FCN 3 under a blend and TEX_AMASK_AEN, the alpha is the
+  filtered one; the old code took the nearest pixel's.
+- Two old bugs are fixed:
+  - the old code read a packed 24 bpp destination as 0, so the write mask
+    lost D's bits;
+  - DP_MIX 17h at 32 bpp lost the carry out of the top byte.
+
 ## Driver behaviour
 
 What guest software does with the 3D Rage and Rage II, by OS and program.
