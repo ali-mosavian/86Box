@@ -4752,7 +4752,8 @@ test_copy_path(void)
     summary("copy path");
 }
 
-/* KEY_COPY: a copy through equal or range keys whose every outcome stores the texel or nothing. */
+/* KEY_COPY: a copy through equal or range keys whose every outcome stores the texel or nothing, written as nothing
+   or as the raster operation that leaves D. */
 static void
 test_key_copy_path(void)
 {
@@ -4772,9 +4773,10 @@ test_key_copy_path(void)
         displace(&op.dst, i / FORMATS);
         if ((i % 3) == 1)
             op.source.surface = op.dst;
+        /* each outcome the texel, nothing, or the raster operation that leaves D, which stores nothing as well */
         for (int k = 0; k < 4; k++) {
-            op.outcome[k].action = (next() % 2) ? GFX3D_BLIT_STORE_NOTHING : GFX3D_BLIT_STORE_ROP;
-            op.outcome[k].rop    = 0xcc;
+            op.outcome[k].action = (next() % 3) ? GFX3D_BLIT_STORE_ROP : GFX3D_BLIT_STORE_NOTHING;
+            op.outcome[k].rop    = (next() % 2) ? 0xcc : 0xaa;
         }
         op.source_key.mode = (gfx3d_key_mode_t) (next() % 3);
         op.dest_key.mode   = (op.source_key.mode == GFX3D_KEY_OFF) ? (gfx3d_key_mode_t) range(1, 3) : (gfx3d_key_mode_t) (next() % 3);
@@ -4794,8 +4796,18 @@ test_key_copy_path(void)
         random_clip_rects(&op);
         compare_path("key copy path", &op, "key copy");
 
-        /* a step away: an outcome that stores another value */
-        op.outcome[(op.source_key.mode != GFX3D_KEY_OFF) ? 2 : 1].action = GFX3D_BLIT_STORE_KEY_XOR;
+        /* a step away: an outcome that stores another value, or that leaves D but for a result bit */
+        {
+            gfx3d_blit_outcome_t *matched = &op.outcome[(op.source_key.mode != GFX3D_KEY_OFF) ? 2 : 1];
+
+            if (i % 2)
+                matched->action = GFX3D_BLIT_STORE_KEY_XOR;
+            else {
+                matched->action = GFX3D_BLIT_STORE_ROP;
+                matched->rop    = 0xaa;
+                op.result_set   = 1u << (next() % (8 * bytes));
+            }
+        }
         compare_path("key copy path near", &op, NULL);
     }
     summary("key copy path");

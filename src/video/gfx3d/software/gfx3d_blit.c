@@ -1509,6 +1509,15 @@ packs_back(gfx3d_format_t format)
     }
 }
 
+/* Whether an outcome leaves D as it is: nothing, or the raster operation that is D with no result bits on it. */
+static int
+stores_nothing(const blit_t *b, const gfx3d_blit_outcome_t *outcome)
+{
+    return (outcome->action == GFX3D_BLIT_STORE_NOTHING)
+        || ((outcome->action == GFX3D_BLIT_STORE_ROP) && (outcome->rop == 0xaa)
+            && !((b->op->result_clear | b->op->result_set) & b->ones));
+}
+
 /* Whether a surface's S is its raw nearest texel. */
 static int
 raw_texels(const blit_t *b)
@@ -1581,9 +1590,9 @@ copies(blit_t *b)
         b->stores[k] = 0;
         if (((k & 2) && (op->source_key.mode == GFX3D_KEY_OFF)) || ((k & 1) && (op->dest_key.mode == GFX3D_KEY_OFF)))
             continue; /* never reached */
-        if ((outcome->action != GFX3D_BLIT_STORE_NOTHING) && !stores_source(b, outcome))
+        if (!stores_nothing(b, outcome) && !stores_source(b, outcome))
             return 0;
-        b->stores[k] = outcome->action != GFX3D_BLIT_STORE_NOTHING;
+        b->stores[k] = !stores_nothing(b, outcome);
     }
     return 1;
 }
