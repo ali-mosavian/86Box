@@ -194,7 +194,10 @@ mach64_device_rage(mach64_t *mach64)
     ics2595_setclock(svga->clock_gen, 25175000.0);
     mach64_gtb_gp_io_drive(mach64);
     mach64->render_threads = device_get_config_int("render_threads");
-    mach64->gt3d           = mach64_3d_init(mach64);
+#if MACH64_HAVE_RECOMPILER
+    mach64->recompiler = device_get_config_int("recompiler");
+#endif
+    mach64->gt3d = mach64_3d_init(mach64);
     mach64->timing         = mach64_timing_init();
     if (mach64->chip->idct)
         mach64->idct = mach64_idct_init();
