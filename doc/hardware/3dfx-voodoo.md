@@ -224,6 +224,10 @@ with a test:
   the bit srcXY names in the row's first word. The blitter drew a row
   that ended in a later word before the word had come.
 
+Upstream's blitter also wrote past the 16384 bytes it holds of a host
+blit's row, and never returned from a row packed to no bytes: the words
+of such rows are dropped.
+
 Where the specification is silent the choice is the model's:
 
 - 4:2:2 becomes red, green and blue by ITU-R BT.601 over the whole of 0
