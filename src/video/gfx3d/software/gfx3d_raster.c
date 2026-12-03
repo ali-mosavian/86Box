@@ -118,18 +118,17 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsig
     }
 }
 
-/* The blend of GFX3D_BLEND_SUM_ONCE: the two products' sum rounded once. */
-static uint32_t
-blend_sum_once(const gfx3d_state_t *st, uint32_t src, uint32_t prefog, uint32_t dst)
+uint32_t
+gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog, uint32_t dst)
 {
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8) {
-        const uint32_t sum = channel(src, sh) * blend_factor(st->blend_src, src, prefog, dst, sh)
-            + channel(dst, sh) * blend_factor(st->blend_dst, src, prefog, dst, sh) + 127;
+        const uint32_t sum = channel(src, sh) * blend_factor(src_factor, src, prefog, dst, sh)
+            + channel(dst, sh) * blend_factor(dst_factor, src, prefog, dst, sh) + 127;
         const uint32_t c = sum / 255;
 
-        out |= (st->blend_wrap ? (c & 0xff) : min_u32(c, 255)) << sh;
+        out |= (wrap ? (c & 0xff) : min_u32(c, 255)) << sh;
     }
     return out;
 }
@@ -518,7 +517,7 @@ write_color(int flat, int fixed, const gfx3d_memory_t *mem, const gfx3d_state_t 
             dst = subtract_dither(st, dst, x, y);
     }
     if (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD))
-        color = blend_sum_once(st, color, prefog, dst);
+        color = gfx3d_blend_sum_once(st->blend_src, st->blend_dst, st->blend_wrap, color, prefog, dst);
     else if (st->blend)
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
     if (dest)
@@ -618,9 +617,7 @@ stencil_op(gfx3d_stencil_op_t op, uint32_t s, uint32_t ref)
 static inline uint32_t
 fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
 {
-    const uint32_t v = (uint32_t) (((uint64_t) sum >> rule->shift) & ((UINT64_C(1) << rule->bits) - 1));
-
-    return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
+    return gfx3d_fixed_value(rule, sum);
 }
 
 /* A span's colour at a pixel, as ARGB8888: each channel its sum read by span_color, held to 255. */

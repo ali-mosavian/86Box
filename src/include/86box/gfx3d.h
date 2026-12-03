@@ -985,9 +985,9 @@ typedef struct gfx3d_pattern_t {
 /* A source's texel along an axis: origin + acc / denominator, acc = phase + i * step modulo 2^32, i the pixel's
    distance from its rectangle's unclipped left (top) edge, a denominator of 0 taken as 1. A linear filter weighs in
    the next texel by (acc % denominator) * 256 / denominator, rounded down, and from limit on the texel itself. With
-   clamp, step is signed, acc does not wrap and texel = origin + floor(acc / denominator), a step back taking the
-   texels from the right as a mirror does; the texel and the next one are then held to 0 to limit. A copy is 0, 1,
-   1, INT32_MAX. */
+   clamp, phase and step are signed, acc does not wrap and texel = origin + floor(acc / denominator), a phase below 0
+   starting before the texel at origin and a step back taking the texels from the right as a mirror does; the texel
+   and the next one are then held to 0 to limit. A copy is 0, 1, 1, INT32_MAX. */
 typedef struct gfx3d_step_t {
     uint32_t phase;
     uint32_t step;
@@ -1044,12 +1044,12 @@ typedef enum gfx3d_alpha_mask_t {
 } gfx3d_alpha_mask_t;
 
 /* A residual added to a surface's colour, as the ATI Rage XL's IDCT adds its decoded blocks to the scaled prediction:
-   at pixel i, j of a rectangle, the signed byte at texel (u, v) of surface, u at the x step from 0 at i and v at the y
+   at pixel i, j of a rectangle, the signed 16-bit value, little endian, at texel (u, v) of surface, u at the x step from 0 at i and v at the y
    step from 0 at j, added to each of S's colour channels (Y, U and V into 4:2:2) and held to 0 to 255, before the
    blend. Only a surface that converts takes it. */
 typedef struct gfx3d_blit_residual_t {
     int             enable;
-    gfx3d_surface_t surface; /* a byte a texel, its format unread */
+    gfx3d_surface_t surface; /* two bytes a texel, its format unread */
     gfx3d_step_t    x;       /* a copy is 0, 1, 1, INT32_MAX */
     gfx3d_step_t    y;
 } gfx3d_blit_residual_t;
@@ -1094,6 +1094,9 @@ typedef struct gfx3d_blit_source_t {
     /* SURFACE that converts, at GFX3D_BLIT_STORED: K is the pixel as the blit stores it, S blended with D, reduced and
        packed, as the ATI Mach64's CLR_CMP_SRC 1 compares it, and the blit blends first; key_taps take precedence */
     int key_after_blend;
+    /* SURFACE that converts: red, green and blue of under 8 bits widen with zero low bits, as at GFX3D_BLIT_RGB10 and as
+       a texture's GFX3D_ZERO_EXTEND_COLOR, not with their high bits again; the alpha as ever */
+    int zero_extend;
 } gfx3d_blit_source_t;
 
 typedef enum gfx3d_blit_action_t {
@@ -1113,9 +1116,10 @@ typedef struct gfx3d_blit_outcome_t {
 
 /* A surface source's S blended with D under a GFX3D_BLIT_STORE_ROP outcome, before the raster operation, as the 3D
    blend unit blends a pixel: the sample as ARGB8888 (before packing under CHANNELS, S unpacked in the destination
-   format under BYTES) through the rgb and alpha combines, and D unpacked, the result packed to the destination
-   format (0 for one gfx3d_pack_color does not pack), or at RGB10 its channels widened with zero low bits. Other
-   sources blend only at factor_bits.
+   format under BYTES) through the rgb and alpha combines, and D unpacked, each weighed by its factor of 255 and
+   rounded (GFX3D_PRODUCT_ROUND), or with arithmetic GFX3D_BLEND_SUM_ONCE and GFX3D_BLEND_OP_ADD the two products'
+   sum rounded once, as a span state's; the result packed to the destination format (0 for one gfx3d_pack_color does
+   not pack), or at RGB10 its channels widened with zero low bits. Other sources blend only at factor_bits.
 
    At GFX3D_BLIT_RGB10 with factor_bits n, any source blends, each factor weighing by its top n bits f, of 2^n for
    f = 2^n - 1 and 2^n - f inverse: S and D by their channels' top 8 bits, the source alpha the alpha combine's
@@ -1133,10 +1137,11 @@ typedef struct gfx3d_blit_blend_t {
     gfx3d_blend_t    dst;
     gfx3d_blend_op_t op;
     int              wrap; /* a channel wraps modulo 256 instead of clamping to 0-255 */
+    gfx3d_blend_arithmetic_t arithmetic; /* but at factor_bits */
     /* the source colour on each channel and its alpha, products GFX3D_PRODUCT_ROUND: GFX3D_SOURCE_TEXEL is the
        sample, its alpha FFh without texel_alpha, GFX3D_SOURCE_ITERATED clamp((alpha_start + alpha_slope_x * i +
-       alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line) on every channel,
-       GFX3D_SOURCE_COLOR0 color0, and every other source 0 */
+       alpha_slope_y * j) >> 16, 0, 255) in 64 bits wrapping (i, j 0 along a line), or that sum read by alpha_rule as a
+       span's, held to 255, on every channel, GFX3D_SOURCE_COLOR0 color0, and every other source 0 */
     gfx3d_combine_t rgb;
     gfx3d_combine_t alpha;
     uint32_t        color0; /* ARGB8888 */
@@ -1144,6 +1149,7 @@ typedef struct gfx3d_blit_blend_t {
     int64_t         alpha_start;
     int32_t         alpha_slope_x;
     int32_t         alpha_slope_y;
+    gfx3d_fixed_rule_t alpha_rule; /* all zero: none */
 
     /* at GFX3D_BLIT_RGB10, the factors' bits, 1 to 8; 0: the factors as the 3D blend unit weighs them */
     unsigned int          factor_bits;
@@ -1250,8 +1256,9 @@ typedef struct gfx3d_blit_triples_t {
      other 128, alpha FFh. The result is stored as S is. */
 
 /* A colour S, of a gradient or of a surface that converts, packs to the destination at each pixel as it is drawn, in
-   walk order, where the destination is YUYV or UYVY, the blit's reduce is not all zero or the source keys after the
-   blend (key_after_blend). Such a blit blends first:
+   walk order, where the destination is YUYV or UYVY, or Y8 under a to_yuv not all zero at GFX3D_BLIT_STORED, which
+   stores the Y of the colour, the blit's reduce is not all zero or the source keys after the blend (key_after_blend). Such a blit blends
+   first:
    at every pixel S stores, the blend reads D and the result reduces and packs before the depth test and the keys,
    and a raster operation takes it as S. A key-converted K is still S before the blend and the reduce, packed as
    gfx3d_pack_color packs it, or into 4:2:2 by its place. reduce works at GFX3D_BLIT_STORED as a
@@ -1297,7 +1304,8 @@ typedef struct gfx3d_blit_t {
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
-    gfx3d_rgb_yuv_matrix_t   to_yuv; /* a YUYV or UYVY destination's, of S's colour */
+    /* a YUYV or UYVY destination's, of S's colour; not all zero, a Y8 one's too, which stores its Y */
+    gfx3d_rgb_yuv_matrix_t   to_yuv;
     gfx3d_reduce_t           reduce; /* of S's colour and the blend's result into the destination */
     gfx3d_dither_carry_t    *carry;  /* reduce's diffusion; NULL: the blit's own */
 } gfx3d_blit_t;

@@ -761,6 +761,20 @@ gfx3d_weigh(gfx3d_product_t product, int32_t x, int32_t f)
     }
 }
 
+/* A fixed-point sum read by a rule (gfx3d_fixed_rule_t): bits of it from shift up, 0 where bit zero_bit of those is
+   set. */
+static inline uint32_t
+gfx3d_fixed_value(const gfx3d_fixed_rule_t *rule, int64_t sum)
+{
+    const uint32_t v = (uint32_t) (((uint64_t) sum >> rule->shift) & ((UINT64_C(1) << rule->bits) - 1));
+
+    return ((rule->zero_bit < rule->bits) && ((v >> rule->zero_bit) & 1)) ? 0 : v;
+}
+
+/* The blend of GFX3D_BLEND_SUM_ONCE on each channel: (s * fs + d * fd + 127) / 255, wrapped or held to 255. */
+extern uint32_t gfx3d_blend_sum_once(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, int wrap, uint32_t src, uint32_t prefog,
+                                     uint32_t dst);
+
 /* A source colour blended with a destination colour, both ARGB8888, by the factors, product and operation of the 3D
    blend unit, each channel wrapping or clamped; prefog is the source as it was before the fog. */
 extern uint32_t gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op,

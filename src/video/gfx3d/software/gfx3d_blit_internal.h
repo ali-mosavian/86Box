@@ -58,8 +58,8 @@ typedef struct blit_t {
     int                       blend_over;
     int                       fast;      /* the fast paths, and walks that need no copy of the source, allowed */
     path_t                    path;
-    /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them; MONO: a clear
-       and a set bit; LINE: each P of the pattern (line_index) */
+    /* FILL: what a P of clear bits [0] and of set bits [1] stores, a P's bits picking between them, and [2] the pixel
+       a solid P, or a store that reads no P, stores everywhere; MONO: a clear and a set bit; LINE: each P of the pattern (line_index) */
     uint32_t     value[8];
     int          stores[8]; /* MONO, LINE: whether value[i] is stored; KEY_COPY: whether outcome[i] stores */
     unsigned int period;    /* FILL: pixels after which a row repeats */
@@ -84,6 +84,7 @@ typedef struct blit_t {
     int                           packs;
     int                           passes_yuv;
     const gfx3d_rgb_yuv_matrix_t *to_yuv;
+    int                           lumas; /* a Y8 destination stores to_yuv's Y of a colour sample */
     int                           reduces; /* reduce is not all zero */
     int                           residual; /* a converting surface's residual, of rectangles */
     const gfx3d_memory_t         *res_mem;
@@ -163,11 +164,11 @@ plain_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
-/* A held axis's accumulator at distance i: its step signed, in 64 bits. */
+/* A held axis's accumulator at distance i: its phase and step signed, in 64 bits. */
 static int64_t
 held_accumulated(const gfx3d_step_t *s, int64_t i)
 {
-    return (int64_t) s->phase + (int64_t) i * (int32_t) s->step;
+    return (int64_t) (int32_t) s->phase + (int64_t) i * (int32_t) s->step;
 }
 
 /* acc / den rounded down, and what is left, 0 to den - 1. */
@@ -285,6 +286,16 @@ iterated(int64_t start, int32_t slope_x, int32_t slope_y, uint32_t i, uint32_t j
     return (uint32_t) ((v > 255) ? 255 : v);
 }
 
+/* The blend's iterated alpha, its sum in 64 bits wrapping, read by its rule and held to 255. */
+static uint32_t
+ruled(const gfx3d_blit_blend_t *bl, uint32_t i, uint32_t j)
+{
+    const uint64_t sum = (uint64_t) bl->alpha_start + (uint64_t) (int64_t) bl->alpha_slope_x * i + (uint64_t) (int64_t) bl->alpha_slope_y * j;
+    const uint32_t v   = gfx3d_fixed_value(&bl->alpha_rule, (int64_t) sum);
+
+    return (v > 255) ? 255 : v;
+}
+
 /* A colour's red, green and blue at RGB10, each widened with zero low bits. */
 static uint32_t
 rgb10_of(uint32_t argb)
@@ -310,6 +321,15 @@ static int
 half(int u)
 {
     return (int) (((int64_t) u - (u & 1)) / 2);
+}
+
+/* S blended with D, both ARGB8888, as the blit's blend weighs them at 8 bits. */
+static inline uint32_t
+blit_blend(const gfx3d_blit_blend_t *bl, uint32_t s, uint32_t d)
+{
+    if ((bl->arithmetic == GFX3D_BLEND_SUM_ONCE) && (bl->op == GFX3D_BLEND_OP_ADD))
+        return gfx3d_blend_sum_once(bl->src, bl->dst, bl->wrap, s, s, d);
+    return gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, s, s, d);
 }
 
 /* Whether a source's texels become colours: CHANNELS, and YUV_FILTERED, which is CHANNELS but of a 4:2:2 source. */
@@ -355,9 +375,9 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
             return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[1], half(u), half(v), 1), 1));
-        default: /* at RGB10, the colour's channels widen with zero low bits */
+        default: /* at RGB10 or under zero_extend, the colour's channels widen with zero low bits */
             return gfx3d_unpack_color(sf->format, raw, src->palette)
-                & (b->wide ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
+                & ((b->wide || src->zero_extend) ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
     }
 }
 
@@ -377,7 +397,7 @@ blend_source(const blit_t *b, uint32_t argb, uint32_t i, uint32_t j)
 {
     const gfx3d_blit_blend_t *bl    = &b->op->blend;
     const uint32_t            texel = (argb & 0xffffff) | ((bl->texel_alpha ? (argb >> 24) : 0xff) << 24);
-    const uint32_t            ai    = iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
+    const uint32_t            ai    = bl->alpha_rule.bits ? ruled(bl, i, j) : iterated(bl->alpha_start, bl->alpha_slope_x, bl->alpha_slope_y, i, j);
     const uint32_t            out   = gfx3d_combine_color(b->weighs ? &bl->rgb : NULL, &bl->alpha, GFX3D_PRODUCT_ROUND, texel,
                                                           ai * 0x01010101u, bl->color0);
 

@@ -346,14 +346,14 @@ steps_forward(const gfx3d_step_t *s)
     return !s->clamp || ((int32_t) s->step > 0);
 }
 
-/* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits, so
-   that it reads them as it would unheld; an axis that is not held always. */
+/* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits and
+   not below 0, so that it reads them as it would unheld; an axis that is not held always. */
 __attribute__((noinline)) static int
 held_inside(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1)
 {
     if (!s->clamp)
         return 1;
-    return ((int32_t) s->step > 0) && (((uint64_t) s->phase + (uint64_t) i1 * s->step) <= UINT32_MAX)
+    return ((int32_t) s->step > 0) && ((int32_t) s->phase >= 0) && (((uint64_t) s->phase + (uint64_t) i1 * s->step) <= UINT32_MAX)
         && (plain_texel(s, origin, i0) >= 0) && (plain_texel(s, origin, i1) <= s->limit);
 }
 
@@ -868,7 +868,7 @@ blended(const blit_t *b, const sample_t *sample, uint32_t d, uint32_t dw, int x,
         return widened(format, blended_at_destination(b, sample, d, x, y));
     if (b->bits)
         return blended_at_bits(b, sample, d, dw);
-    argb = gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, sample->argb, sample->argb, gfx3d_unpack_color(format, d, NULL));
+    argb = blit_blend(bl, sample->argb, gfx3d_unpack_color(format, d, NULL));
     return b->wide ? rgb10_of(argb) : gfx3d_pack_color(format, argb);
 }
 
@@ -983,6 +983,18 @@ reduced(const blit_t *b, uint32_t argb, int x, int y)
     return rd->round ? gfx3d_add_step_fraction(format, argb, 8) : argb; /* half a step: truncation rounds */
 }
 
+/* A colour sample of a blit that packs as the destination stores it: into 4:2:2 by its place in its pair (odd), into
+   Y8 its to_yuv's Y, else packed. */
+static uint32_t
+packed_color(const blit_t *b, uint32_t color, unsigned int odd)
+{
+    const gfx3d_format_t format = b->op->dst.format;
+
+    if (b->pairs)
+        return gfx3d_pair_pixel(format, color, odd);
+    return b->lumas ? ((gfx3d_rgb_yuv(b->to_yuv, color) >> 16) & 0xff) : gfx3d_pack_color(format, color);
+}
+
 /* Draws pixel (x, y) of a blit that packs. A colour sample is blended with D first where the blit blends, reduced and
    packed at the pixel, into 4:2:2 by its place in its pair, then drawn by the pixel step, whose blend takes it as it
    is. Out of line, so that neither the pixel step nor its callers keep a copy of a sample of their own. */
@@ -1003,18 +1015,17 @@ blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sam
     if (b->blends) { /* D as it is held, before the depth test and the keys */
         const uint32_t d = read_pixel(b->dst_mem, op->dst.wrap, place(&op->dst, b->bytes, 0, x, y), b->bytes);
 
-        color        = gfx3d_blend_color(op->blend.src, op->blend.dst, op->blend.op, GFX3D_PRODUCT_ROUND, op->blend.wrap, sample->argb,
-                                         sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
+        color        = blit_blend(&op->blend, sample->argb, b->pairs ? gfx3d_pair_color(format, d, odd) : gfx3d_unpack_color(format, d, NULL));
         packed.color = SAMPLE_BLENDED;
     }
     if (b->reduces)
         color = reduced(b, color, x, y);
-    packed.s = b->pairs ? gfx3d_pair_pixel(format, color, odd) : gfx3d_pack_color(format, color);
+    packed.s = packed_color(b, color, odd);
     /* K the pixel as stored, or a key-converted one S before the blend and the reduce */
     if (sample->color & SAMPLE_COLOR_KR)
         packed.k = packed.s;
     else if (sample->color & SAMPLE_COLOR_K)
-        packed.k = b->pairs ? gfx3d_pair_pixel(format, sample->s, odd) : gfx3d_pack_color(format, sample->s);
+        packed.k = packed_color(b, sample->s, odd);
     blit_pixel(b, x, y, p, &packed, chosen);
 }
 
@@ -1082,7 +1093,7 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
 {
     const gfx3d_blit_source_t *src = &op->source;
 
-    memset(b, 0, sizeof(blit_t));
+    memset(b, 0, offsetof(blit_t, rop)); /* which the raster operation path sets when it takes the blit */
     b->op        = op;
     b->dst_mem   = gfx3d_buffer_memory(mem, &op->dst.buffer);
     b->src_mem   = gfx3d_buffer_memory(mem, &src->surface.buffer);
@@ -1353,7 +1364,7 @@ grow_residual(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, uint32_
         return;
     if (texel_range(&res->x, 0, (uint32_t) x0 - (uint32_t) r->left, (uint32_t) (x1 - 1) - (uint32_t) r->left, &u0, &u1)
         && texel_range(&res->y, 0, (uint32_t) y0 - (uint32_t) r->top, (uint32_t) (y1 - 1) - (uint32_t) r->top, &v0, &v1)) {
-        box_bytes(&res->surface.buffer, 1, u0, v0, u1, v1, &first, &last);
+        box_bytes(&res->surface.buffer, 2, u0, v0, u1, v1, &first, &last);
         grow(span, &res->surface, 0, first, last, size);
     } else
         grow(span, &res->surface, 1, 0, 0, size);
@@ -1605,6 +1616,7 @@ fills(blit_t *b)
         if ((op->pattern.kind != GFX3D_PATTERN_SOLID) || (fixed_store(b, op->pattern.foreground, s, s, &b->value[0]) != 1))
             return 0;
         b->value[1] = b->value[0];
+        b->value[2] = b->value[0];
         b->period   = 1;
         return 1;
     }
@@ -1614,6 +1626,9 @@ fills(blit_t *b)
     b->period = ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]))
         ? 1
         : (1u << pattern_log2_width(&op->pattern));
+    /* a solid P, or one that no bit of the store reads, stores one pixel everywhere; a pattern a pixel wide has a
+       period of 1 too, but a pixel a row */
+    b->value[2] = (op->pattern.foreground & b->value[1]) | (~op->pattern.foreground & b->value[0]);
     return 1;
 }
 
@@ -1969,15 +1984,26 @@ page_runs(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int v, int x0, int
     return p;
 }
 
-/* Writes len bytes at d of a stamp of period bytes, over and over: the stamp, then what is written so far, doubled
-   each time. */
+/* Writes len bytes at d of a stamp of period bytes, over and over: a stamp that a machine word holds a whole number
+   of times a word at a time, as a solid fill's pixel is; else the stamp, then what is written so far, doubled each
+   time. */
 static void
 stamp_row(uint8_t *d, const uint8_t *stamp, size_t period, size_t len)
 {
     size_t done = (period < len) ? period : len;
 
-    if (period == 1) {
-        memset(d, stamp[0], len);
+    if ((period <= 8) && !(period & (period - 1))) {
+        uint8_t  bytes[8];
+        uint64_t word;
+        size_t   at = 0;
+
+        for (unsigned int i = 0; i < 8; i++)
+            bytes[i] = stamp[i & (period - 1)];
+        memcpy(&word, bytes, 8);
+        for (; (at + 8) <= len; at += 8)
+            memcpy(d + at, &word, 8);
+        for (; at < len; at++)
+            d[at] = bytes[at & 7];
         return;
     }
     memcpy(d, stamp, done);
@@ -2016,7 +2042,10 @@ run_fill(const blit_t *b, const gfx3d_blit_rect_t *r, int y, int x0, int x1, int
 
     (void) r;
     (void) reverse;
-    pattern_stamp(pat, y, b->period, 2 * b->period, bytes, b->value[1], b->value[0], stamp);
+    if ((pat->kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1])) /* one pixel, on every row */
+        gfx3d_store_le(stamp, bytes, b->value[2]);
+    else
+        pattern_stamp(pat, y, b->period, 2 * b->period, bytes, b->value[1], b->value[0], stamp);
     while (x0 < x1) {
         const uint8_t *from = stamp + (pattern_column(pat, x0) & (b->period - 1)) * bytes;
         int            n    = piece_length(b, r, x0, x1, 0, 0);
@@ -2444,7 +2473,7 @@ blend_pixel(const blit_t *b, uint32_t c, uint32_t d, uint32_t i, uint32_t j)
                 argb |= weigh255((c >> sh) & 0xff, (bl->color0 >> sh) & 0xff) << sh;
     }
     if (!b->blend_over)
-        return pack_inline(format, gfx3d_blend_color(bl->src, bl->dst, bl->op, GFX3D_PRODUCT_ROUND, bl->wrap, argb, argb, dst));
+        return pack_inline(format, blit_blend(bl, argb, dst));
     /* S over D by the rest of its alpha, or S alone: S at ONE is itself */
     for (unsigned int sh = 0; sh < 32; sh += 8) {
         const uint32_t v = ((argb >> sh) & 0xff) + ((bl->dst == GFX3D_BLEND_ZERO) ? 0 : weigh255((dst >> sh) & 0xff, 255 - (argb >> 24)));
@@ -2711,6 +2740,68 @@ blit_rect_copied(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, in
     free(copied);
 }
 
+/* Whether pixels x0 <= x < x1 of rows y0 <= y < y1 of a surface are rows of bytes a pitch apart in host memory:
+   rows of a memory that is not paged, all inside it, where a surface that wraps has nothing to wrap; *first the
+   first row's. */
+static int
+flat_rows(const gfx3d_memory_t *mem, const gfx3d_surface_t *sf, unsigned int bytes, int x0, int y0, int x1, int y1,
+          uint8_t **first)
+{
+    const uint32_t at  = gfx3d_address(&sf->buffer, x0, y0, bytes);
+    const uint64_t end = (uint64_t) at + (uint64_t) ((int64_t) y1 - 1 - y0) * sf->buffer.pitch
+        + (uint64_t) ((int64_t) x1 - x0) * bytes;
+
+    if ((sf->buffer.layout != GFX3D_LAYOUT_ROWS) || mem->pages || (end > mem->size))
+        return 0;
+    *first = gfx3d_memory_ptr(mem, at);
+    return 1;
+}
+
+/* Draws the clipped pixels of a rectangle whose rows are flat in memory, without a row's bookkeeping: a fill of
+   one pixel everywhere, or a copy at unit steps from rows as flat, each row as the copy path moves it. 0 when the
+   rectangle is not one of those, or the memory asks to be told of what is written. */
+static int
+flat_rect(const blit_t *b, const gfx3d_blit_rect_t *r, path_t path, int x0, int y0, int x1, int y1, int x_reverse,
+          int y_reverse)
+{
+    const gfx3d_blit_t *op    = b->op;
+    const size_t        len   = (size_t) ((int64_t) x1 - x0) * b->bytes;
+    const int64_t       rows  = (int64_t) y1 - y0;
+    const int           fills = (path == PATH_FILL) && ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]));
+    const int           moves = (path == PATH_COPY) && unit_step(&op->source.x) && unit_step(&op->source.y);
+    uint8_t             pixel[4];
+    uint8_t            *d;
+    uint8_t            *s;
+
+    if ((!fills && !moves) || op->clip_rects || b->dst_mem->written
+        || !flat_rows(b->dst_mem, &op->dst, b->bytes, x0, y0, x1, y1, &d))
+        return 0;
+    if (fills) {
+        gfx3d_store_le(pixel, b->bytes, b->value[2]);
+        for (int64_t n = 0; n < rows; n++)
+            stamp_row(d + (size_t) n * op->dst.buffer.pitch, pixel, b->bytes, len);
+        return 1;
+    }
+    if (!flat_rows(b->src_mem, &op->source.surface, b->bytes, column_of(b, r, x0), row_of(b, r, y0),
+                   column_of(b, r, x0) + (x1 - x0), row_of(b, r, y0) + (y1 - y0), &s))
+        return 0;
+    for (int64_t n = 0; n < rows; n++) {
+        const size_t   row = (size_t) (y_reverse ? (rows - 1 - n) : n);
+        uint8_t       *dr  = d + row * op->dst.buffer.pitch;
+        const uint8_t *sr  = s + row * op->source.surface.buffer.pitch;
+
+        if (moves_whole(dr, sr, len, x_reverse))
+            memmove(dr, sr, len);
+        else
+            for (int64_t i = 0; i < ((int64_t) x1 - x0); i++) {
+                const size_t at = (size_t) (x_reverse ? ((int64_t) x1 - x0 - 1 - i) : i) * b->bytes;
+
+                gfx3d_store_le(dr + at, b->bytes, gfx3d_load_le(sr + at, b->bytes));
+            }
+    }
+    return 1;
+}
+
 /* Draws a rectangle by the blit's path. A source that reads what the rectangle writes keeps to the generic path's
    order of reads and writes: walked as the generic path walks it, or as copied, in the order that reads every
    texel before it is written, or else from a copy. */
@@ -2741,7 +2832,8 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
             y_reverse = x_reverse;
         }
     }
-    walk_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse);
+    if (!flat_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse))
+        walk_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse);
 }
 
 /* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE; P from its pattern, or without

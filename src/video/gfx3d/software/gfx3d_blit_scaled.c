@@ -37,17 +37,18 @@ gfx3d_blit_setup_scaled(const gfx3d_memory_t *mem, blit_t *b)
 
     b->filtered_yuv = (src->convert == GFX3D_CONVERT_YUV_FILTERED) && yuv422;
     b->reduces      = !b->wide && ((rd->dither != GFX3D_DITHER_NONE) || rd->diffuse || rd->round);
-    b->packs        = (b->pairs || b->reduces || (src->key_after_blend && !b->wide)) && !b->sub
+    b->to_yuv       = gfx3d_rgb_yuv_matrix_of(&b->op->to_yuv);
+    b->lumas        = (b->op->dst.format == GFX3D_FMT_Y8) && (b->to_yuv == &b->op->to_yuv) && !b->wide;
+    b->packs        = (b->pairs || b->lumas || b->reduces || (src->key_after_blend && !b->wide)) && !b->sub
         && (((src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src)) || (src->kind == GFX3D_BLIT_SRC_GRADIENT));
     b->carry        = b->op->carry ? b->op->carry : &b->own_carry;
     b->residual     = src->residual.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src);
     b->res_mem      = gfx3d_buffer_memory(mem, &src->residual.surface.buffer);
     b->passes_yuv   = b->pairs && (src->convert == GFX3D_CONVERT_YUV_FILTERED) && (yuv422 || (from == GFX3D_FMT_AYUV8888));
-    b->to_yuv       = gfx3d_rgb_yuv_matrix_of(&b->op->to_yuv);
     return (src->kind == GFX3D_BLIT_SRC_SURFACE)
         && (((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
             || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || b->packs || (src->key_taps != GFX3D_KEY_TAPS_NONE)
-            || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF) || b->residual);
+            || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF) || b->residual || (src->zero_extend && converts(src)));
 }
 
 /* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them: unsigned, under
@@ -170,7 +171,7 @@ residual_added(const blit_t *b, uint32_t i, uint32_t j, uint32_t c)
     const gfx3d_blit_residual_t *res = &b->op->source.residual;
     const int                    u   = texel_at(&res->x, 0, i);
     const int                    v   = texel_at(&res->y, 0, j);
-    const int32_t                d   = (int8_t) read_pixel(b->res_mem, res->surface.wrap, gfx3d_address(&res->surface.buffer, u, v, 1), 1);
+    const int32_t                d   = (int16_t) read_pixel(b->res_mem, res->surface.wrap, gfx3d_address(&res->surface.buffer, u, v, 2), 2);
 
     for (unsigned int sh = 0; sh < 24; sh += 8) {
         const int32_t x = (int32_t) ((c >> sh) & 0xff) + d;
