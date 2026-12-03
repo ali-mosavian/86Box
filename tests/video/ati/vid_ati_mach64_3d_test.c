@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "../../../src/video/ati/vid_ati_mach64_3d.c"
+#include "vid_ati_mach64_y2r_reference.h"
 
 #define VRAM_SIZE (4 << 20)
 
@@ -587,17 +588,6 @@ mipmap_tests(void)
 /* YUV. */
 
 static void
-expect_rgb(const char *name, mach64_yuv_rgb_t actual,
-           int r, int g, int b)
-{
-    if (actual.r != r || actual.g != g || actual.b != b) {
-        fprintf(stderr, "%s: %u,%u,%u, not %d,%d,%d\n",
-                name, actual.r, actual.g, actual.b, r, g, b);
-        failures++;
-    }
-}
-
-static void
 yuv_tests(void)
 {
     const uint32_t yuyv = 0xDC963C28u; /* Y0=40 U=60 Y1=150 V=220 */
@@ -612,11 +602,37 @@ yuv_tests(void)
     expect_int("signed neutral U", mach64_yuv_chroma(0x00, 1), 0);
     expect_int("signed negative U", mach64_yuv_chroma(0x80, 1), -128);
     expect_int("signed positive U", mach64_yuv_chroma(0x7f, 1), 127);
+}
 
-    expect_rgb("unsigned neutral grey",
-               mach64_yuv_to_rgb(100, 128, 128, 0), 100, 100, 100);
-    expect_rgb("APPLE signed neutral grey",
-               mach64_yuv_to_rgb(100, 0, 0, 1), 100, 100, 100);
+/* YUV to RGB by DP_CONVERSION_TEMP's equations (PRG-215R3 8-7): clear, red at
+   6500 K and green and blue at 9300 K; set, all at 9300 K. APPLE_YUV_MODE's U
+   and V are two's complement about zero. */
+static void
+yuv_conversion_tests(void)
+{
+    mach64_t *m = card_create();
+
+    for (int k = 0; k < 4; k++) {
+        const int all_9300 = k & 1;
+        const int apple    = k >> 1;
+        int       wrong    = 0;
+
+        m->dp_pix_width                   = all_9300 ? DP_CONVERSION_TEMP : 0;
+        m->gt3d->regs[SCALE_3D_CNTL >> 2] = apple ? APPLE_YUV_MODE : 0;
+        for (int y = 0; y < 256; y += 5)
+            for (int u = 0; u < 256; u += 15)
+                for (int v = 0; v < 256; v += 15) {
+                    const int    flip = apple ? 0x80 : 0;
+                    const rgba_t c    = mach64_3d_yuv_to_rgba(m->gt3d, y, u ^ flip, v ^ flip, 0x40);
+
+                    wrong += ((uint32_t) ((c.r << 16) | (c.g << 8) | c.b) != y2r_reference(all_9300, y, u, v)) || (c.a != 0x40);
+                }
+        if (wrong)
+            fprintf(stderr, "YUV to RGB, %s%s: %d conversions wrong\n", all_9300 ? "all at 9300 K" : "red at 6500 K",
+                    apple ? ", signed U and V" : "", wrong);
+        failures += !!wrong;
+    }
+    card_close(m);
 }
 
 /* The texture palette, and the CI4 banks. */
@@ -929,14 +945,6 @@ write_yuyv_pair(mach64_t *mach64, uint32_t address,
     mach64->svga.vram[(address + 3) & mach64->vram_mask] = v;
 }
 
-static uint32_t
-argb_from_centered_yuv(int y, int u, int v)
-{
-    mach64_yuv_rgb_t rgb = mach64_yuv_centered_to_rgb(y, u, v);
-
-    return 0xff000000u | ((uint32_t) rgb.r << 16) | ((uint32_t) rgb.g << 8) | rgb.b;
-}
-
 static int
 write_scaler_register(mach64_t *mach64, uint32_t address, uint32_t value)
 {
@@ -1007,17 +1015,19 @@ run_rgb_scaler_test(mach64_t *mach64)
     return wrong;
 }
 
+/* U from 80h to C0h over two pairs, scaled 2x; V A0h, which the red takes at
+   DP_CONVERSION_TEMP's temperature. */
 static int
-run_yuyv_scaler_test(mach64_t *mach64)
+run_yuyv_scaler_test(mach64_t *mach64, int all_9300)
 {
-    static const int expected_u[4] = { 0, 32, 64, 64 };
+    static const int expected_u[4] = { 128, 160, 192, 192 };
     int              wrong         = 0;
 
     memset(mach64->svga.vram, 0, 64u * 4u);
-    write_yuyv_pair(mach64, SOURCE_OFFSET + 0, 100, 128, 100, 128);
-    write_yuyv_pair(mach64, SOURCE_OFFSET + 4, 100, 192, 100, 128);
+    write_yuyv_pair(mach64, SOURCE_OFFSET + 0, 100, 128, 100, 160);
+    write_yuyv_pair(mach64, SOURCE_OFFSET + 4, 100, 192, 100, 160);
 
-    mach64->dp_pix_width  = 0xb0000606u; /* SCALE=YUYV, DST=ARGB8888 */
+    mach64->dp_pix_width  = 0xb0000606u | (all_9300 ? DP_CONVERSION_TEMP : 0); /* SCALE=YUYV, DST=ARGB8888 */
     mach64->dst_y_x       = 0;
     mach64->sc_left_right = 0x00030000u;
     mach64->sc_top_bottom = 0x00000000u;
@@ -1041,13 +1051,13 @@ run_yuyv_scaler_test(mach64_t *mach64)
     }
 
     for (int x = 0; x < 4; x++) {
-        uint32_t expected = argb_from_centered_yuv(100, expected_u[x], 0);
+        uint32_t expected = 0xff000000u | y2r_reference(all_9300, 100, expected_u[x], 160);
         uint32_t actual   = *pixel32(mach64, (uint32_t) x * 4u);
 
         if (actual != expected) {
             fprintf(stderr,
-                    "YUYV pixel %d: expected %08x, got %08x\n",
-                    x, expected, actual);
+                    "YUYV pixel %d, %s: expected %08x, got %08x\n",
+                    x, all_9300 ? "all at 9300 K" : "red at 6500 K", expected, actual);
             wrong++;
         }
     }
@@ -1058,7 +1068,7 @@ static int
 run_apple_yuv_test(mach64_t *mach64)
 {
     int            wrong    = 0;
-    const uint32_t expected = argb_from_centered_yuv(100, 0, 0);
+    const uint32_t expected = 0xff000000u | y2r_reference((mach64->dp_pix_width & DP_CONVERSION_TEMP) != 0, 100, 128, 128);
 
     memset(mach64->svga.vram, 0, 64u * 4u);
     write_yuyv_pair(mach64, SOURCE_OFFSET + 0, 100, 0, 100, 0);
@@ -1354,18 +1364,19 @@ run_scaler_intensity_and_24_test(mach64_t *m)
    YUV 422 source scaled 1:1 into a YUV 422 destination passes through
    unconverted, so either order shows in the other. */
 static int
-run_yuv422_order_test(mach64_t *mach64, unsigned src_format, unsigned dst_format, const uint8_t in[8], const uint8_t want[8])
+run_yuv422_order_test(mach64_t *mach64, unsigned src_format, unsigned dst_format, const uint8_t *in, size_t in_bytes,
+                      const uint8_t want[8])
 {
     const uint32_t src   = 0x10000;
     const uint32_t dst   = 0x20000;
     int            wrong = 0;
 
-    memcpy(mach64->svga.vram + src, in, 8);
+    memcpy(mach64->svga.vram + src, in, in_bytes);
     memset(mach64->svga.vram + dst, 0x55, 8);
     wrong += yuv422_mc_blit(mach64, (src_format << 28) | (dst_format << 4) | dst_format, src, dst, 0x00000040u, 0x00070007u);
     for (int i = 0; i < 8; i++) {
         if (mach64->svga.vram[dst + i] != want[i]) {
-            fprintf(stderr, "YUV 422 %u to %u, byte %d: %02x, not %02x\n", src_format, dst_format, i, mach64->svga.vram[dst + i],
+            fprintf(stderr, "YUV %u to %u, byte %d: %02x, not %02x\n", src_format, dst_format, i, mach64->svga.vram[dst + i],
                     want[i]);
             wrong++;
         }
@@ -1378,8 +1389,16 @@ run_yuv422_order_tests(mach64_t *mach64)
 {
     static const uint8_t vyuy[8] = { 0x10, 0x40, 0x20, 0xc0, 0x30, 0x40, 0x40, 0xc0 };
     static const uint8_t yvyu[8] = { 0x40, 0x10, 0xc0, 0x20, 0x40, 0x30, 0xc0, 0x40 };
+    /* AYUV 8888, V U Y A from the low byte up, goes through as well (RRG-G03300 table 5-9 has YUV444 to YUV422):
+       each pixel its Y, and by its place in the pair its U or V. */
+    static const uint8_t ayuv[16]     = { 0xc0, 0x40, 0x10, 0xff, 0xb0, 0x50, 0x20, 0xff,
+                                          0xa0, 0x60, 0x30, 0xff, 0x90, 0x70, 0x40, 0xff };
+    static const uint8_t ayuv_vyuy[8] = { 0x10, 0x40, 0x20, 0xb0, 0x30, 0x60, 0x40, 0x90 };
+    static const uint8_t ayuv_yvyu[8] = { 0x40, 0x10, 0xb0, 0x20, 0x60, 0x30, 0x90, 0x40 };
 
-    return run_yuv422_order_test(mach64, 12, 11, yvyu, vyuy) + run_yuv422_order_test(mach64, 11, 12, vyuy, yvyu);
+    return run_yuv422_order_test(mach64, 12, 11, yvyu, sizeof(yvyu), vyuy) + run_yuv422_order_test(mach64, 11, 12, vyuy, sizeof(vyuy), yvyu)
+           + run_yuv422_order_test(mach64, 14, 11, ayuv, sizeof(ayuv), ayuv_vyuy)
+           + run_yuv422_order_test(mach64, 14, 12, ayuv, sizeof(ayuv), ayuv_yvyu);
 }
 
 static void
@@ -1389,7 +1408,8 @@ scaler_tests(void)
 
     failures += run_rgb_scaler_test(mach64);
     failures += run_scaler_intensity_and_24_test(mach64);
-    failures += run_yuyv_scaler_test(mach64);
+    failures += run_yuyv_scaler_test(mach64, 0);
+    failures += run_yuyv_scaler_test(mach64, 1);
     failures += run_apple_yuv_test(mach64);
     failures += run_scaler_color_compare_test(mach64);
     failures += run_scaler_visibility_test(mach64);
@@ -1540,12 +1560,12 @@ ragepro_palette_upload_tests(void)
     uint32_t saved[256];
     memcpy(saved, ctx->texture_palette, sizeof(saved));
     for (unsigned i = 0; i < 0x800; i += 32)
-        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0);
+        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0, 0);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
     m->chip = card_chip;
     ctx->regs[RP_TEX_CNTL >> 2] = RP_TEX_CACHE_SIZE_SELECT;
     for (unsigned i = 0; i < 0x800; i += 32)
-        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0);
+        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0, 0);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
     m->chip = &ragepro_gb_chip;
     uint32_t value;
@@ -5443,18 +5463,20 @@ ragepro_texel_alpha_tests(void)
     state_composite("a composite added, with the texture's alpha", TEX_MAP_AEN, 2u << RP_COMP_COMBINE_SHIFT, 0, 7, 6, 0x07909090u);
 }
 
-/* YUV textures: 4:2:2 as Y0 U Y1 V, an odd texel with its pair's chroma, and AYUV, converted as the scaler's. */
+/* YUV textures: 4:2:2 as Y0 U Y1 V, an odd texel with its pair's chroma, and AYUV, converted as the scaler's, by
+   DP_CONVERSION_TEMP's equations. */
 static void
 ragepro_yuv_texture_tests(void)
 {
-    for (int k = 0; k < 4; k++) {
-        const int apple  = k & 1;
-        const int ayuv   = k >> 1;
+    for (int k = 0; k < 8; k++) {
+        const int apple    = k & 1;
+        const int ayuv     = (k >> 1) & 1;
+        const int all_9300 = k >> 2;
         mach64_t *m      = state_card(6, (FCN_TEXTURE << SCALE_3D_FCN_SHIFT) | MIP_MAP_DISABLE | TEX_MAP_AEN | (apple ? APPLE_YUV_MODE : 0));
         int       wrong  = 0;
         uint8_t  *texels = m->svga.vram + STATE_TEX;
 
-        m->dp_pix_width = 6u | ((ayuv ? 14u : 11u) << 28);
+        m->dp_pix_width = 6u | ((ayuv ? 14u : 11u) << 28) | (all_9300 ? DP_CONVERSION_TEMP : 0);
         for (int i = 0; i < (ayuv ? 64 : 32); i++)
             for (int c = 0; c < 4; c++)
                 texels[i * 4 + c] = (uint8_t) (i * 37 + c * 91 + 20);
@@ -5469,9 +5491,10 @@ ragepro_yuv_texture_tests(void)
                 const int      cr    = mach64_yuv_chroma(ayuv ? p[0] : p[3], apple);
                 const uint32_t alpha = ayuv ? p[3] : 0xff;
 
-                wrong += state_pixel(m, x, y, 4) != ((alpha << 24) | (argb_from_centered_yuv(luma, cb, cr) & 0xffffff));
+                wrong += state_pixel(m, x, y, 4) != ((alpha << 24) | y2r_reference(all_9300, luma, cb + 128, cr + 128));
             }
-        expect_int(ayuv ? "AYUV texture" : "4:2:2 texture", wrong, 0);
+        expect_int(ayuv ? (all_9300 ? "AYUV texture, all at 9300 K" : "AYUV texture") : (all_9300 ? "4:2:2 texture, all at 9300 K" : "4:2:2 texture"),
+                   wrong, 0);
         card_close(m);
     }
 }
@@ -5660,6 +5683,7 @@ main(int argc, char **argv)
         trapezoid_tests();
         mipmap_tests();
         yuv_tests();
+        yuv_conversion_tests();
         palette_tests();
         fifo_identity_tests();
         control_tests();

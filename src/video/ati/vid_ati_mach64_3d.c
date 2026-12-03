@@ -132,8 +132,9 @@
 #define ALPHA_FOG_BLEND 1
 #define ALPHA_FOG_FOG   2
 
-/* DP_PIX_WIDTH, the bank and nibble of a 4-bit texel */
+/* DP_PIX_WIDTH, the bank and nibble of a 4-bit texel, and the temperature of the YUV conversion (mach64_y2r()) */
 #define CI4_RGB_INDEX_SHIFT 20
+#define DP_CONVERSION_TEMP  (1u << 25)
 #define CI4_RGB_LOW_NIBBLE  (1u << 26)
 #define CI4_RGB_HIGH_NIBBLE (1u << 27)
 
@@ -670,33 +671,10 @@ mach64_3d_argb4444(uint32_t raw, int dynamic_range)
  * YUV. APPLE_YUV_MODE makes U and V two's complement around zero instead of
  * unsigned around 128.
  */
-typedef struct mach64_yuv_rgb_t {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-} mach64_yuv_rgb_t;
-
 static int
 mach64_yuv_chroma(uint8_t raw, int signed_uv)
 {
     return signed_uv ? (int) (int8_t) raw : ((int) raw - 128);
-}
-
-static mach64_yuv_rgb_t
-mach64_yuv_centered_to_rgb(int y, int u, int v)
-{
-    mach64_yuv_rgb_t rgb;
-
-    rgb.r = mach64_3d_clamp8(y + ((359 * v) >> 8));
-    rgb.g = mach64_3d_clamp8(y - ((88 * u + 183 * v) >> 8));
-    rgb.b = mach64_3d_clamp8(y + ((454 * u) >> 8));
-    return rgb;
-}
-
-static mach64_yuv_rgb_t
-mach64_yuv_to_rgb(uint8_t y, uint8_t u, uint8_t v, int signed_uv)
-{
-    return mach64_yuv_centered_to_rgb(y, mach64_yuv_chroma(u, signed_uv), mach64_yuv_chroma(v, signed_uv));
 }
 
 /* YUV 422 pixel pairs are Y0, U, Y1, V from the low byte up. */
@@ -718,11 +696,12 @@ mach64_yuyv_v(uint32_t packed)
     return packed >> 24;
 }
 
+/* Y, and U and V about zero, to RGB by DP_CONVERSION_TEMP's equations. */
 static rgba_t
-mach64_3d_yuv_rgba(int y, int u, int v, int a)
+mach64_3d_yuv_rgba(const mach64_t *mach64, int y, int u, int v, int a)
 {
-    mach64_yuv_rgb_t rgb = mach64_yuv_centered_to_rgb(y, u, v);
-    rgba_t           c   = { rgb.r, rgb.g, rgb.b, mach64_3d_clamp8(a) };
+    const uint32_t rgb = mach64_y2r_rgb(mach64->dp_pix_width & DP_CONVERSION_TEMP, y, u + 128, v + 128);
+    rgba_t         c   = { (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, mach64_3d_clamp8(a) };
 
     return c;
 }
@@ -883,14 +862,13 @@ mach64_3d_uses_lod_alpha(unsigned alpha_fog, unsigned tex_blend_fcn)
     return ((alpha_fog & 3) == ALPHA_FOG_BLEND) && ((tex_blend_fcn & 3) == 3);
 }
 
+/* Y, U and V as stored. */
 static rgba_t
 mach64_3d_yuv_to_rgba(mach64_3d_t *ctx, int y, int u, int v, int a)
 {
-    int              signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
-    mach64_yuv_rgb_t rgb       = mach64_yuv_to_rgb(y, u, v, signed_uv);
-    rgba_t           c         = { rgb.r, rgb.g, rgb.b, mach64_3d_clamp8(a) };
+    int signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
 
-    return c;
+    return mach64_3d_yuv_rgba(ctx->mach64, y, mach64_yuv_chroma(u, signed_uv), mach64_yuv_chroma(v, signed_uv), a);
 }
 
 /* Unpacks a pixel to 8 bits a component, as 0xAARRGGBB. A destination pixel
@@ -2941,6 +2919,13 @@ mach64_scaler_yuv422(int format)
     return (format == 11) || (format == 12);
 }
 
+/* The YUV sources: those and 14, AYUV 8888. */
+static int
+mach64_scaler_yuv(int format)
+{
+    return mach64_scaler_yuv422(format) || (format == 14);
+}
+
 /* YVYU is VYUY with each 16-bit half's bytes swapped: the swap takes
    either order to the other. The scaler works in VYUY's. */
 static uint32_t
@@ -2992,8 +2977,9 @@ mach64_scaler_destination_supported(int format)
     }
 }
 
+/* A source pixel; with yuv, an AYUV 8888 one as stored, Y, U and V in the red, green and blue lanes. */
 static rgba_t
-mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t pitch, int x, int y)
+mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t pitch, int x, int y, int yuv)
 {
     mach64_t *mach64 = ctx->mach64;
     int    bpp   = mach64_scaler_source_bpp(format);
@@ -3013,6 +2999,11 @@ mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t 
             uint32_t fetch = (addr & ~31u) + i;
             mach64_3d_texture_palette_cache_byte(ctx, fetch, mach64_3d_vram_read8(mach64, fetch));
         }
+    }
+    if (yuv) {
+        rgba_t c = { (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff, raw >> 24 };
+
+        return c;
     }
     return mach64_3d_unpack(ctx, format, raw, 1);
 }
@@ -3092,7 +3083,7 @@ mach64_scaler_sample_yuyv(mach64_3d_t *ctx, int format, int passthrough, uint32_
 
         return c;
     }
-    return mach64_3d_yuv_rgba(luma, u, v, 255);
+    return mach64_3d_yuv_rgba(mach64, luma, u, v, 255);
 }
 
 /* The source color key (CLR_CMP_SRC 2) on one source pixel. */
@@ -3114,10 +3105,10 @@ mach64_scaler_source_key_inhibits(mach64_3d_t *ctx, int format, uint32_t base, u
         uint32_t raw       = mach64_scaler_yuyv_pair(mach64, format, base, pitch, x >> 1, y);
         int      signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
 
-        color = mach64_3d_yuv_rgba(mach64_yuyv_y(raw, x), mach64_yuv_chroma(mach64_yuyv_u(raw), signed_uv),
+        color = mach64_3d_yuv_rgba(mach64, mach64_yuyv_y(raw, x), mach64_yuv_chroma(mach64_yuyv_u(raw), signed_uv),
                                    mach64_yuv_chroma(mach64_yuyv_v(raw), signed_uv), 255);
     } else
-        color = mach64_scaler_read_source(ctx, format, base, pitch, x, y);
+        color = mach64_scaler_read_source(ctx, format, base, pitch, x, y, 0);
 
     return mach64_3d_texel_key_match(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, mach64_3d_clamp8(color.r),
                                      mach64_3d_clamp8(color.g), mach64_3d_clamp8(color.b));
@@ -3172,7 +3163,7 @@ mach64_scaler_lerp_rgba(rgba_t first, rgba_t second, unsigned coefficient)
 /*
  * A YUV 422 destination pixel: its Y, and U or V by its place in the pair,
  * U first in both types, in VYUY's byte order. The pipeline carries Y, U and V in
- * the red, green and blue lanes, as a YUV 422 source passes them on
+ * the red, green and blue lanes, as a YUV source passes them on
  * unconverted; an RGB source is converted. ATI's DirectDraw driver
  * (macxdd32 4.11) does its MPEG motion compensation on packed YUV surfaces
  * so: copies, ONE/ONE adds of the error blocks and averages (DP_MIX 17h).
@@ -3196,7 +3187,8 @@ mach64_scaler_yuv422_read_dst(mach64_t *mach64, uint32_t addr, int format)
     return c;
 }
 
-/* BT.601, full range, the inverse of mach64_yuv_centered_to_rgb(). */
+/* An RGB source into a YUV 422 destination, which RRG-G03300 table 5-9 does
+   not list, and no guide gives equations for: BT.601, full range. */
 static rgba_t
 mach64_scaler_rgb_to_yuv(rgba_t c)
 {
@@ -3353,8 +3345,8 @@ mach64_scaler_draw(mach64_3d_t *ctx)
     int             src_format = mach64_3d_src_format(mach64);
     int             dst_format = mach64_3d_dst_format(mach64);
     int             dst_bpp    = mach64_scaler_destination_bpp(dst_format);
-    /* YUV 422 in and out: Y, U and V go through as they are. */
-    int             passthrough = mach64_scaler_yuv422(src_format) && mach64_scaler_yuv422(dst_format);
+    /* YUV in and YUV 422 out: Y, U and V go through as they are. */
+    int             passthrough = mach64_scaler_yuv(src_format) && mach64_scaler_yuv422(dst_format);
     int             dst_pitch  = ((mach64->dst_off_pitch >> 22) & 0x3ff) << 3;
     uint32_t        dst_base   = (mach64->dst_off_pitch & 0xfffff) << 3;
     int             dst_x      = mach64_3d_sign_extend(mach64->dst_y_x >> 16, 13);
@@ -3446,13 +3438,15 @@ mach64_scaler_draw(mach64_3d_t *ctx)
                 } else {
                     rgba_t nearest;
 
-                    src     = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y);
+                    src     = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y, passthrough);
                     nearest = src;
                     if (!replicate) {
-                        rgba_t below       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y_next);
-                        rgba_t right       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x_next, src_y);
+                        rgba_t below       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y_next,
+                                                                       passthrough);
+                        rgba_t right       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x_next, src_y,
+                                                                       passthrough);
                         rgba_t below_right = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x_next,
-                                                                       src_y_next);
+                                                                       src_y_next, passthrough);
 
                         src = mach64_scaler_lerp_rgba(mach64_scaler_lerp_rgba(src, below, v_fraction),
                                                       mach64_scaler_lerp_rgba(right, below_right, v_fraction), h_fraction);
@@ -5648,13 +5642,6 @@ mach64_rp_gfx3d_texel(int format)
     }
 }
 
-/* mach64_yuv_centered_to_rgb, of chroma about 128. */
-static const gfx3d_yuv_matrix_t mach64_rp_gfx3d_yuv = {
-    .coef   = { { 256, 0, 359 }, { 256, -88, -183 }, { 256, 454, 0 } },
-    .offset = { -359 * 128,      271 * 128 + 255,     -454 * 128      },
-    .shift  = 8
-};
-
 /* A stored value's bits, or a mask of them, as those of the ARGB8888 its channels widen to. */
 static uint32_t
 mach64_rp_gfx3d_widen(int format, uint32_t v)
@@ -5765,7 +5752,7 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
     t->wrap_s      = largest->clamp_s ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
     t->wrap_t      = largest->clamp_t ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
     t->zero_extend = largest->tex.dynamic_range ? 0 : GFX3D_ZERO_EXTEND_COLOR;
-    t->yuv           = mach64_rp_gfx3d_yuv;
+    t->yuv           = *mach64_y2r(ctx->mach64->dp_pix_width & DP_CONVERSION_TEMP);
     t->pair_chroma   = 1;
     t->signed_chroma = (ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE) != 0;
     if (t->format == GFX3D_FMT_CI8) {
