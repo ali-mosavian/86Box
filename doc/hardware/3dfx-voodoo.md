@@ -106,6 +106,8 @@ hardware.
 - The stipple's pattern mode reads the register at the pixel's column, as
   a triangle's pixel does. The renderer read it at the write's byte
   offset in the row, twice the column.
+- Fog by alpha takes the alpha written, the iterated one. The renderer
+  took the alpha combine's output.
 
 ## Model choices
 
