@@ -621,6 +621,16 @@ typedef struct gfx3d_yuv_matrix_t {
     unsigned int shift;
 } gfx3d_yuv_matrix_t;
 
+/* RGB to YUV, as a YUYV or UYVY destination stores a colour: Y = clamp((coef[0][0] * R + coef[0][1] * G
+   + coef[0][2] * B + offset[0]) >> shift, 0, 255), then U (row 1) and V (row 2) the same with coef[c][3] times that Y
+   added; a negative sum is 0, and coef[0][3] is not read. All zero: ITU-R BT.601 at Y 16-235, as gfx3d_bt601 takes it
+   back. */
+typedef struct gfx3d_rgb_yuv_matrix_t {
+    int32_t      coef[3][4];
+    int32_t      offset[3];
+    unsigned int shift;
+} gfx3d_rgb_yuv_matrix_t;
+
 #define GFX3D_ZERO_EXTEND_COLOR 2 /* a texture's zero_extend: the colours alone */
 
 #define GFX3D_TEXEL_KEYS 2
@@ -996,8 +1006,9 @@ typedef enum gfx3d_convert_t {
     /* a YUYV or UYVY texel's Y, U and V filtered apart, then converted by yuv as CHANNELS converts: Y of the texels at
        the source's steps, U and V of the pairs at chroma_x's steps from pair floor(src_x / 2), the rows at the source's
        y steps; U and V about 0, stored less 128 or with signed_chroma as signed bytes, weighed as signed values,
-       halves away from 0 under round, else toward 0; alpha FFh. Any other format as CHANNELS. (The ATI Mach64's
-       scaler.) */
+       halves away from 0 under round, else toward 0; alpha FFh. Into a YUYV or UYVY destination Y, U and V go through
+       unconverted: U and V as stored, weighed unsigned, a pixel's at the chroma steps of its pair's first pixel, and
+       an AYUV8888 texel's bytes as they are. Any other format as CHANNELS. (The ATI Mach64's scaler.) */
     GFX3D_CONVERT_YUV_FILTERED
 } gfx3d_convert_t;
 
@@ -1181,6 +1192,15 @@ typedef struct gfx3d_blit_triples_t {
     unsigned int phase;
 } gfx3d_blit_triples_t;
 
+/* A YUYV or UYVY destination stores 4:2:2 pairs: pixel x is its pair's first when x is even, else its second, and
+   holds its Y and the pair's U (first) or V (second). It draws at GFX3D_BLIT_STORED whatever precision says.
+   - S as a colour, of a gradient or of a surface source that converts (CHANNELS, YUV_FILTERED), is Y, U and V: the
+     colour through to_yuv, or YUV_FILTERED's through unconverted. The pixel stores its Y and its U or V, and K is
+     that pixel where it is S (a gradient's; a surface's under key_converted).
+   - Any other S, P, xor_value, the keys and the masks are the pixel's two bytes, as D is.
+   - A blend takes S from a surface that converts alone, and sees D as Y in red, its U in green or V in blue, the
+     other 128, alpha FFh. The result is stored as S is. */
+
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
    through takes P and S, either of which may store nothing, then its depth test, then the outcome of whether the
@@ -1218,6 +1238,7 @@ typedef struct gfx3d_blit_t {
     uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
     gfx3d_blit_boundary_t    boundary;
     gfx3d_blit_triples_t     triples;
+    gfx3d_rgb_yuv_matrix_t   to_yuv; /* a YUYV or UYVY destination's, of S's colour */
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the

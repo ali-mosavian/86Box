@@ -2136,16 +2136,17 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded or of packed 24 bpp, which no device
-   draws: each lands in memory after the drawing in its source, as software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2
+   or into 4:2:2, which no device draws: each lands in memory after the drawing in its source and its destination, as
+   software draws it, and the backend keeps drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[6] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
-                                          "copy of packed 24 bpp", "YUV filtered" };
+    static const char *const names[7] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 6; variant++) {
+    for (int variant = 0; variant < 7; variant++) {
         const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
         gfx3d_state_t        first;
         gfx3d_state_t        second;
@@ -2185,6 +2186,9 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
             op.source.surface.format = GFX3D_FMT_RGB332;
             op.write_mask            = 0x00ff00ff;
             op.triples.enable        = 1;
+        } else if (variant == 6) { /* into the drawing as 4:2:2: each pixel the source colour's Y and its U or V */
+            op.dst.format     = GFX3D_FMT_YUYV;
+            op.source.convert = GFX3D_CONVERT_CHANNELS;
         } else { /* the drawing read as 4:2:2: its Y of one column, its chroma along pairs to the right of it alone */
             static const gfx3d_step_t still = { 0, 0, 1, INT32_MAX, 0 };
 

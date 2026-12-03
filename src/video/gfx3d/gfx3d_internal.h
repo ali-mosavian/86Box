@@ -724,6 +724,20 @@ extern const gfx3d_yuv_matrix_t *gfx3d_yuv_matrix_of(const gfx3d_yuv_matrix_t *m
 extern uint32_t gfx3d_pair_luma(gfx3d_format_t format, uint32_t pair, unsigned int odd);
 extern uint32_t gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair);
 
+/* ITU-R BT.601 as an RGB to YUV matrix, Y 16-235: the inverse of gfx3d_bt601. */
+extern const gfx3d_rgb_yuv_matrix_t gfx3d_rgb_bt601;
+
+/* The matrix an RGB to YUV conversion takes: m, or BT.601 when m is all zero. */
+extern const gfx3d_rgb_yuv_matrix_t *gfx3d_rgb_yuv_matrix_of(const gfx3d_rgb_yuv_matrix_t *m);
+
+/* ARGB8888 through a matrix to Y in red, U in green and V in blue, its alpha kept. */
+extern uint32_t gfx3d_rgb_yuv(const gfx3d_rgb_yuv_matrix_t *m, uint32_t argb);
+
+/* A YUYV or UYVY pixel, its pair's first (odd 0) or second, of a colour of Y in red, U in green and V in blue: its Y
+   and its U or V, in the format's byte order. And such a pixel as that colour, the chroma it lacks 128, alpha FFh. */
+extern uint32_t gfx3d_pair_pixel(gfx3d_format_t format, uint32_t yuv, unsigned int odd);
+extern uint32_t gfx3d_pair_color(gfx3d_format_t format, uint32_t pixel, unsigned int odd);
+
 /* Texture formats whose alpha GFX3D_TEX_MODULATE takes. */
 extern int gfx3d_format_has_alpha(gfx3d_format_t format);
 

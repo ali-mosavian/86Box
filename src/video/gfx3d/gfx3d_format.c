@@ -210,6 +210,60 @@ gfx3d_pair_chroma(gfx3d_format_t format, uint32_t pair)
     return ((pair >> at) & 0xff) | (((pair >> (at + 16)) & 0xff) << 8);
 }
 
+/* y = ((66 r + 129 g + 25 b + 128) >> 8) + 16, and so on, the offsets gathered: the inverse of gfx3d_bt601 */
+const gfx3d_rgb_yuv_matrix_t gfx3d_rgb_bt601 = {
+    .coef   = { { 66, 129, 25, 0 }, { -38, -74, 112, 0 }, { 112, -94, -18, 0 } },
+    .offset = { 4224,               32896,              32896              },
+    .shift  = 8
+};
+
+const gfx3d_rgb_yuv_matrix_t *
+gfx3d_rgb_yuv_matrix_of(const gfx3d_rgb_yuv_matrix_t *m)
+{
+    for (unsigned int c = 0; c < 3; c++)
+        if (m->coef[c][0] || m->coef[c][1] || m->coef[c][2] || m->coef[c][3] || m->offset[c])
+            return m;
+    return m->shift ? m : &gfx3d_rgb_bt601;
+}
+
+uint32_t
+gfx3d_rgb_yuv(const gfx3d_rgb_yuv_matrix_t *m, uint32_t argb)
+{
+    const int64_t rgb[3] = { (argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff };
+    uint32_t      out    = argb & 0xff000000;
+    int64_t       y      = 0;
+
+    for (unsigned int c = 0; c < 3; c++) {
+        const int64_t sum = m->coef[c][0] * rgb[0] + m->coef[c][1] * rgb[1] + m->coef[c][2] * rgb[2]
+            + (c ? (m->coef[c][3] * y) : 0) + m->offset[c];
+        /* a negative sum shifts down to a negative channel, which clamps to 0 */
+        const int64_t x = ((sum < 0) || (m->shift > 63)) ? 0 : (sum >> m->shift);
+        const int64_t v = (x > 255) ? 255 : x;
+
+        y = c ? y : v;
+        out |= (uint32_t) v << (16 - 8 * c);
+    }
+    return out;
+}
+
+uint32_t
+gfx3d_pair_pixel(gfx3d_format_t format, uint32_t yuv, unsigned int odd)
+{
+    const uint32_t y = (yuv >> 16) & 0xff;
+    const uint32_t c = (odd & 1) ? (yuv & 0xff) : ((yuv >> 8) & 0xff);
+
+    return (format == GFX3D_FMT_YUYV) ? (y | (c << 8)) : (c | (y << 8));
+}
+
+uint32_t
+gfx3d_pair_color(gfx3d_format_t format, uint32_t pixel, unsigned int odd)
+{
+    const uint32_t y = (format == GFX3D_FMT_YUYV) ? (pixel & 0xff) : ((pixel >> 8) & 0xff);
+    const uint32_t c = (format == GFX3D_FMT_YUYV) ? ((pixel >> 8) & 0xff) : (pixel & 0xff);
+
+    return 0xff000000 | (y << 16) | ((odd & 1) ? (0x8000 | c) : ((c << 8) | 0x80));
+}
+
 int
 gfx3d_format_has_alpha(gfx3d_format_t format)
 {
