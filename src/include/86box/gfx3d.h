@@ -68,7 +68,10 @@ typedef enum gfx3d_format_t {
     GFX3D_FMT_Y16,
     /* a texture's: a byte for each 2 x 2 texels, the number of one of the codebook's blocks of 4; a level's bytes lie in
        rows of half its pitch of texels, or in its order of them, never in tiles */
-    GFX3D_FMT_VQ8
+    GFX3D_FMT_VQ8,
+    /* values of 1 and 4 bits, a blit's alone (gfx3d_surface_t) */
+    GFX3D_FMT_I1,
+    GFX3D_FMT_I4
 } gfx3d_format_t;
 
 typedef enum gfx3d_compare_t {
@@ -921,11 +924,15 @@ typedef enum gfx3d_blit_precision_t {
     GFX3D_BLIT_RGB10
 } gfx3d_blit_precision_t;
 
-/* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing. */
+/* Pixels of a format in a buffer. A format without whole bytes a pixel (CI4, compressed) blits nothing, but I1 and
+   I4: pixel x of a row of those, of n bits, is bits x * n to x * n + n - 1 along it, a byte's first pixel in its top
+   bits, or with lsb_first in its low ones. They blit in rows (GFX3D_LAYOUT_ROWS) at GFX3D_BLIT_STORED with no blend
+   of S, a source of them nearest by GFX3D_CONVERT_BYTES; any other blit of them draws nothing. */
 typedef struct gfx3d_surface_t {
     gfx3d_buffer_t buffer; /* memory NULL: the memory drawn to */
     gfx3d_format_t format;
     int            wrap; /* addresses wrap modulo the memory's size, a power of two, instead of missing it */
+    int            lsb_first; /* I1, I4 */
 } gfx3d_surface_t;
 
 typedef enum gfx3d_pattern_kind_t {
@@ -979,7 +986,8 @@ typedef enum gfx3d_blit_source_kind_t {
    and on the next, then those two along y, each as (t0 * (256 - w) + t1 * w) >> 8, or with the source's round
    (t0 * (256 - w) + t1 * w + 128) >> 8. */
 typedef enum gfx3d_convert_t {
-    /* the texel's bytes, as many as the destination's, those past the texel's 0; linear: each byte filtered */
+    /* the texel's bytes, as many as the destination's (its bits, I1 and I4), those past the texel's 0; linear: each
+       byte filtered */
     GFX3D_CONVERT_BYTES,
     /* the texel as ARGB8888 (through palette or yuv), linear: each channel filtered, packed to the destination
        format as gfx3d_pack_color packs it */
@@ -1021,7 +1029,11 @@ typedef struct gfx3d_blit_source_t {
 typedef enum gfx3d_blit_action_t {
     GFX3D_BLIT_STORE_ROP, /* rop3(rop, P, S, D) */
     GFX3D_BLIT_STORE_NOTHING,
-    GFX3D_BLIT_STORE_KEY_XOR /* K ^ xor_value, in place of the raster operation */
+    GFX3D_BLIT_STORE_KEY_XOR, /* K ^ xor_value, in place of the raster operation */
+    /* (S + D) / 2 in pieces: each run of bits up to a set bit of average_breaks, or to the pixel's top bit, sums S's and
+       D's alone and keeps the sum's top bits, its carry not reaching the next, as the ATI Mach64's mix 17h does with
+       DP_CHAIN_MASK */
+    GFX3D_BLIT_STORE_AVERAGE
 } gfx3d_blit_action_t;
 
 typedef struct gfx3d_blit_outcome_t {
@@ -1091,7 +1103,72 @@ typedef enum gfx3d_blit_order_t {
 typedef struct gfx3d_blit_rect_t {
     int left, top, right, bottom; /* destination pixels, unclipped; right and bottom exclusive */
     int src_x, src_y;             /* the source's texel at the top left */
+    int sel_x, sel_y;             /* GFX3D_SELECT_MONO: the selector's bit at the top left */
 } gfx3d_blit_rect_t;
+
+/* Where a branch of a selected blit takes its S and K (gfx3d_blit_select_t). */
+typedef enum gfx3d_branch_source_t {
+    GFX3D_BRANCH_VALUE,  /* value, destination format */
+    GFX3D_BRANCH_SOURCE, /* the blit's source, as it is without a selector */
+    GFX3D_BRANCH_PATTERN /* P */
+} gfx3d_branch_source_t;
+
+typedef struct gfx3d_blit_branch_t {
+    gfx3d_branch_source_t source;
+    uint32_t              value;
+    gfx3d_blit_outcome_t  outcome; /* what the pixel does in place of a GFX3D_BLIT_STORE_ROP outcome */
+} gfx3d_blit_branch_t;
+
+typedef enum gfx3d_select_kind_t {
+    GFX3D_SELECT_NONE,
+    GFX3D_SELECT_PATTERN, /* the mono pattern's bit at the pixel */
+    /* bit (u, v) of the selector's surface, u at its x step from the rectangle's sel_x, v at its y step from its
+       sel_y, read as a MONO source reads its bits */
+    GFX3D_SELECT_MONO
+} gfx3d_select_kind_t;
+
+/* A mono bit picking each pixel's branch, branch[bit], as the ATI Mach64's DP_SRC and DP_MIX give set and clear bits a
+   source and a mix each, and S3's FRGD_MIX and BKGD_MIX: the branch's S and K stand for the source's, and the keys
+   decide the outcome as ever, but for a GFX3D_BLIT_STORE_ROP one, in whose place the branch's outcome stores. Under
+   GFX3D_SELECT_PATTERN the pattern is read for its bit alone, never transparent, P its foreground or background. A
+   selected blit does not blend; gfx3d_blit_line and gfx3d_blit_triangle read no selector. */
+typedef struct gfx3d_blit_select_t {
+    gfx3d_select_kind_t kind;
+    gfx3d_surface_t     surface; /* MONO */
+    gfx3d_step_t        x;       /* MONO, as a source's: a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t        y;
+    uint32_t            bit_pitch; /* MONO: as a MONO source's */
+    int                 lsb_first;
+    gfx3d_blit_branch_t branch[2]; /* [bit] */
+} gfx3d_blit_select_t;
+
+/* Polygon fill, as the ATI Mach64's DST_POLYGON_EN fills: a pixel of a rectangle draws by the bits of a boundary.
+   Each row of the rectangle inside the clip bounds is read in walk order from its unclipped first pixel, clipped
+   pixels too: at pixel i, j from the rectangle's top left, bit (u, v) of the surface, read as a MONO source reads its
+   bits, u at its x step from the rectangle's src_x and v at its y step from its src_y. A running bit, 0 at a row's
+   first pixel, flips at each set bit; a pixel draws where the running bit is set before it or after it, so that both
+   edges draw, but with last_edge_off not where a set bit clears it (the CT's DST_POLYGON_RTEDGE_DIS). A pixel that
+   does not draw stores nothing. Under GFX3D_BLIT_AS_COPIED the bits are read as memory held them before the
+   rectangle, walked as each pixel finds them. gfx3d_blit_line and gfx3d_blit_triangle read no boundary. */
+typedef struct gfx3d_blit_boundary_t {
+    int             enable;
+    gfx3d_surface_t surface;
+    gfx3d_step_t    x; /* a copy is 0, 1, 1, INT32_MAX */
+    gfx3d_step_t    y;
+    uint32_t        bit_pitch; /* as a MONO source's */
+    int             lsb_first;
+    int             last_edge_off;
+} gfx3d_blit_boundary_t;
+
+/* Packed 24 bpp drawn a byte a pixel, as the ATI Mach64 draws it under DST_24_ROT_EN: at pixel x of a rectangle, byte
+   (phase + x) mod 3 of the SOLID source's value, of a selector branch's VALUE and of the write mask stands for each,
+   and a mono pattern, P's or the selector's, takes its column at floor(x / 3). Only a destination of a byte a pixel
+   at GFX3D_BLIT_STORED with no blend of S draws with it, any other blit nothing; gfx3d_blit_line and
+   gfx3d_blit_triangle read no more of it. */
+typedef struct gfx3d_blit_triples_t {
+    int          enable;
+    unsigned int phase;
+} gfx3d_blit_triples_t;
 
 /* A blit draws its rectangles in order, and each pixel (x, y) of one in walk order: rows top to bottom, each left to
    right, or the other way with y_reverse and x_reverse. A pixel inside the clip bounds that the clip rectangles let
@@ -1126,6 +1203,10 @@ typedef struct gfx3d_blit_t {
     int                      y_reverse;
     const gfx3d_blit_rect_t *rects;
     unsigned int             rect_count;
+    gfx3d_blit_select_t      select;
+    uint32_t                 average_breaks; /* GFX3D_BLIT_STORE_AVERAGE's */
+    gfx3d_blit_boundary_t    boundary;
+    gfx3d_blit_triples_t     triples;
 } gfx3d_blit_t;
 
 /* A line's walk: pixels pixels from (x, y). After each, when error is positive (or zero, with step_on_zero) the

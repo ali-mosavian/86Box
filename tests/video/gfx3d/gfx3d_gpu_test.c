@@ -2012,6 +2012,72 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
+/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded or of packed 24 bpp, which no device
+   draws: each lands in memory after the drawing in its source, as software draws it, and the backend keeps drawing. */
+static void
+test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    static const char *const names[5] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp" };
+    const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
+
+    for (int variant = 0; variant < 5; variant++) {
+        const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
+        gfx3d_state_t        first;
+        gfx3d_state_t        second;
+        gfx3d_blit_t         op;
+        char                 what[64];
+        int                  taken;
+
+        reset_memory();
+        target(&first, format);
+        target(&second, format);
+        second.color_buffer.offset = TEXELS;
+        draw_both(gpu, &first);
+        gfx3d_blit_reset(&op);
+        op.dst.buffer            = second.color_buffer;
+        op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer = first.color_buffer;
+        if (variant == 0) {
+            op.pattern.kind                 = GFX3D_PATTERN_MONO;
+            op.select.kind                  = GFX3D_SELECT_PATTERN;
+            op.select.branch[0].source      = GFX3D_BRANCH_SOURCE;
+            op.select.branch[0].outcome.rop = 0xcc;
+            op.select.branch[1].value       = 0xf81f;
+            op.select.branch[1].outcome.rop = 0xcc;
+            for (int i = 0; i < 32; i++)
+                op.pattern.rows[i] = 0x5a3c00ffu >> (i & 7);
+        } else if (variant == 1) {
+            op.outcome[0].action = GFX3D_BLIT_STORE_AVERAGE;
+            op.average_breaks    = 0x0821; /* 565's channels */
+        } else if (variant == 2) {
+            op.dst.format            = GFX3D_FMT_I4;
+            op.source.surface.format = GFX3D_FMT_I4;
+        } else if (variant == 3) { /* by the bits of the source's own drawing */
+            op.boundary.enable         = 1;
+            op.boundary.surface.buffer = first.color_buffer;
+        } else { /* its bytes as 8 bpp, the write mask's taken by turns */
+            op.dst.format            = GFX3D_FMT_RGB332;
+            op.source.surface.format = GFX3D_FMT_RGB332;
+            op.write_mask            = 0x00ff00ff;
+            op.triples.enable        = 1;
+        }
+        op.rects      = &r;
+        op.rect_count = 1;
+        gfx3d_blit_memory(&cpu_mem, &op);
+        taken = gfx3d_blit(gpu, &op);
+        gfx3d_synchronize(gpu);
+        if ((taken != GFX3D_BLIT_LANDED) || (gfx3d_renderer_backend(gpu) != backend)) {
+            fprintf(stderr, "%s: taken as %d, drawing with %s\n", names[variant], taken, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+            failures++;
+        }
+        snprintf(what, sizeof(what), "%s, its source", names[variant]);
+        drawn_as_software(what, &first);
+        snprintf(what, sizeof(what), "%s, its destination", names[variant]);
+        drawn_as_software(what, &second);
+    }
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -3109,6 +3175,7 @@ main(int argc, char **argv)
     test_synchronize_try(gpu, backend);
     test_copy_on_the_device(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
+    test_selected_copy_lands(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
     gfx3d_renderer_close(gpu);
