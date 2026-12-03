@@ -3023,6 +3023,18 @@ banshee_set_overlay_addr(void *priv, uint32_t addr)
     memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
 }
 
+/* The bytes of video memory the desktop's visible rows take from vidDesktopStartAddr on; of a tiled desktop, the
+   strips of those rows. */
+static uint32_t
+banshee_desktop_bytes(const banshee_t *banshee)
+{
+    const uint32_t rows = (uint32_t) ((banshee->svga.dispend > 0) ? banshee->svga.dispend : 0);
+
+    if (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE)
+        return ((rows + 31) >> 5) * banshee->desktop_stride_tiled;
+    return rows * (banshee->vidDesktopOverlayStride & 0x3fff);
+}
+
 uint32_t
 banshee_shown(void *priv, uint32_t addr)
 {
@@ -3038,9 +3050,11 @@ banshee_vsync_callback(svga_t *svga)
     int        drawing;
 
     voodoo->retrace_count++;
+    if (voodoo->gfx3d)
+        voodoo_gfx3d_scan_out(voodoo->gfx3d, banshee->vidDesktopStartAddr, banshee_desktop_bytes(banshee));
     drawing = voodoo_retrace_drawing(voodoo);
-    if (drawing & VOODOO_GFX3D_COPIED)
-        svga->fullchange = changeframecount; /* the desktop may show what a copy wrote */
+    if (drawing & VOODOO_GFX3D_DESKTOP)
+        svga->fullchange = changeframecount; /* the desktop took what was drawn or copied into it */
     if (voodoo_flip_due(voodoo, drawing, &flip_offset))
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);

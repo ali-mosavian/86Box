@@ -43,13 +43,17 @@ extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
 #define VOODOO_GFX3D_NOTHING 0xffffffffu
 extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
 
-/* At a retrace: puts what was drawn into the shown buffer since, and what copies wrote, into video memory as far as
-   the host has it, and waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, with
-   VOODOO_GFX3D_COPIED when that was a copy's pixels, which lie where the copy put them and not in the shown buffer;
-   VOODOO_GFX3D_BEHIND while it lacks some still, which a later retrace brings. */
-#define VOODOO_GFX3D_LANDED 1
-#define VOODOO_GFX3D_BEHIND 2
-#define VOODOO_GFX3D_COPIED 4
+/* Scan-out shows [offset, offset + bytes) too, as a Banshee shows its desktop, whatever is drawn or copied into it
+   and whichever buffer a flip makes it; none at 0 bytes. */
+extern void voodoo_gfx3d_scan_out(voodoo_gfx3d_t *g, uint32_t offset, uint32_t bytes);
+
+/* At a retrace: puts what was drawn into the shown buffer since, and what the desktop's bytes lack, into video memory
+   as far as the host has it, and waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, with
+   VOODOO_GFX3D_DESKTOP when the desktop's bytes did; VOODOO_GFX3D_BEHIND while it lacks some still, which a later
+   retrace brings. */
+#define VOODOO_GFX3D_LANDED  1
+#define VOODOO_GFX3D_BEHIND  2
+#define VOODOO_GFX3D_DESKTOP 4
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
 
 /* A rectangle of 16-bit pixels copied from one buffer of video memory into another, as the 2D engine's
@@ -63,7 +67,8 @@ typedef struct voodoo_gfx3d_copy_t {
 } voodoo_gfx3d_copy_t;
 
 /* Copies it after what was drawn before. A host GPU that holds the source's drawing copies there and waits for
-   nothing: a retrace brings the pixels. 1 when video memory holds the copy on return, 0 while the renderer does. */
+   nothing: a retrace brings the pixels that scan-out shows. 1 when video memory holds the copy on return, 0 while the
+   renderer does. */
 extern int voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy);
 
 /* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a
