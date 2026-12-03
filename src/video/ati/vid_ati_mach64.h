@@ -1047,6 +1047,15 @@ mach64_vram_written_all(mach64_t *mach64)
     mach64_vram_written(mach64, 0, mach64->vram_mask + 1);
 }
 
+/* DP_MIX's mixes 0-Fh as raster operations of S and D (RRG 3-35). */
+static inline uint8_t
+mach64_mix_rop(int mix)
+{
+    static const uint8_t rops[16] = { 0x55, 0x00, 0xff, 0xaa, 0x33, 0x66, 0x99, 0xcc, 0x77, 0xbb, 0xdd, 0xee, 0x88, 0x44, 0x22, 0x11 };
+
+    return rops[mix & 15];
+}
+
 /* The engine reads as idle to the guest. */
 static inline void
 mach64_vram_idle(mach64_t *mach64)
@@ -1138,6 +1147,7 @@ void           mach64_idct_end_block(mach64_t *mach64);
 void           mach64_idct_draw_begin(mach64_t *mach64, int width, int height);
 int            mach64_idct_residual(const mach64_t *mach64, int dx, int dy);
 void           mach64_idct_draw_end(mach64_t *mach64);
+int            mach64_idct_draw_rows(const mach64_t *mach64);
 
 #ifdef ENABLE_MACH64_LOG
 extern int mach64_do_log;

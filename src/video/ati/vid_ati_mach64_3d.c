@@ -262,32 +262,20 @@ struct mach64_3d_t {
     uint32_t one_over_area;
 
     uint32_t        palette_argb[256]; /* texture_palette, opaque, as a triangle drawn through it reads it */
+
+    /* The scaler's blit; the texture palette as its pseudo-colour source reads it; the IDCT's residuals staged for it,
+       and the grey an intra draw reconstructs around. */
+    gfx3d_blit_t   scaler_op;
+    uint32_t       scaler_palette[256];
+    int16_t       *residual;
+    size_t         residual_room;
+    gfx3d_memory_t residual_mem;
+    uint32_t       grey;
+    gfx3d_memory_t grey_mem;
     uint32_t        codebook[1024];    /* the VQ codebook in texture_palette_ram, decoded by codebook_of */
     uint64_t        codebook_id;       /* counts the codebooks decoded */
     uint32_t        codebook_of;       /* what it was decoded by: 0 when texture_palette_ram has changed since */
 };
-
-static int
-mach64_3d_clamp8(int v)
-{
-    return (v < 0) ? 0 : ((v > 255) ? 255 : v);
-}
-
-/* A color as 0xAARRGGBB, which the texture path carries, and back; the
-   components must be 0 to 255. */
-static inline rgba_t
-mach64_3d_argb_rgba(uint32_t argb)
-{
-    rgba_t c = { (argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff, argb >> 24 };
-
-    return c;
-}
-
-static inline uint32_t
-mach64_3d_rgba_argb(rgba_t c)
-{
-    return ((uint32_t) c.a << 24) | ((uint32_t) c.r << 16) | ((uint32_t) c.g << 8) | (uint32_t) c.b;
-}
 
 static int
 mach64_3d_sign_extend(uint32_t v, unsigned bits)
@@ -367,21 +355,6 @@ mach64_3d_s8_12_encode(int64_t value)
     return (uint32_t) value & 0x01fffff0;
 }
 
-/*
- * An interpolated color goes through the register's own field before it is
- * clamped: ATI's set-up can carry an interpolator outside the field beyond
- * the edge of a thin triangle and back to a valid color at the next sample,
- * which a clamp of the wide sum would lose. Only the sign and the eight
- * integer bits matter here.
- */
-static int
-mach64_3d_s8_12_color(int64_t value)
-{
-    uint32_t integer = ((uint32_t) value >> 16) & 0x1ff;
-
-    return (integer & 0x100) ? 0 : (int) integer;
-}
-
 /* Z: S.16.12 in bits 28:0. */
 static int32_t
 mach64_3d_s16_12_decode(uint32_t raw)
@@ -403,81 +376,6 @@ static uint8_t
 mach64_3d_vram_read8(mach64_t *mach64, uint32_t addr)
 {
     return mach64->svga.vram[addr & mach64->vram_mask];
-}
-
-/* Only a value at the very end of video memory wraps to its start. */
-static inline uint16_t
-mach64_3d_vram_read16(mach64_t *mach64, uint32_t addr)
-{
-    const uint8_t *vram = mach64->svga.vram;
-    uint32_t       mask = mach64->vram_mask;
-    uint32_t       a    = addr & mask;
-
-    if (a < mask)
-        return vram[a] | (vram[a + 1] << 8);
-    return vram[a] | (vram[0] << 8);
-}
-
-static inline uint32_t
-mach64_3d_vram_read32(mach64_t *mach64, uint32_t addr)
-{
-    const uint8_t *vram = mach64->svga.vram;
-    uint32_t       mask = mach64->vram_mask;
-    uint32_t       a    = addr & mask;
-
-    if (a < (mask - 2))
-        return vram[a] | (vram[a + 1] << 8) | (vram[a + 2] << 16) | ((uint32_t) vram[a + 3] << 24);
-    return vram[a] | (vram[(addr + 1) & mask] << 8) | (vram[(addr + 2) & mask] << 16) | ((uint32_t) vram[(addr + 3) & mask] << 24);
-}
-
-static uint32_t
-mach64_3d_vram_read(mach64_t *mach64, uint32_t addr, int bpp)
-{
-    switch (bpp) {
-        case 1:
-            return mach64_3d_vram_read8(mach64, addr);
-        case 2:
-            return mach64_3d_vram_read16(mach64, addr);
-        case 4:
-            return mach64_3d_vram_read32(mach64, addr);
-        default:
-            return 0;
-    }
-}
-
-/* A page already marked is not written again, so threads drawing rows of
-   the same pages do not fight over its cache line. */
-static inline void
-mach64_3d_vram_changed(mach64_t *mach64, uint32_t addr, unsigned bytes)
-{
-    uint32_t first = addr & mach64->vram_mask;
-    uint32_t last  = (addr + bytes - 1) & mach64->vram_mask;
-    uint8_t  stamp = mach64->svga.monitor->mon_changeframecount;
-
-    if (mach64->svga.changedvram[first >> 12] != stamp)
-        mach64->svga.changedvram[first >> 12] = stamp;
-    if (((first >> 12) != (last >> 12)) && (mach64->svga.changedvram[last >> 12] != stamp))
-        mach64->svga.changedvram[last >> 12] = stamp;
-}
-
-static inline void
-mach64_3d_vram_write(mach64_t *mach64, uint32_t addr, uint32_t val, int bpp)
-{
-    uint32_t mask = mach64->vram_mask;
-    uint8_t *vram = mach64->svga.vram;
-    uint32_t a    = addr & mask;
-
-    if ((bpp == 2) && (a < mask)) {
-        uint16_t v = val;
-
-        memcpy(&vram[a], &v, 2); /* little endian, as the loop stores it */
-    } else if ((bpp == 4) && (a < (mask - 2)))
-        memcpy(&vram[a], &val, 4);
-    else {
-        for (int i = 0; i < bpp; i++)
-            vram[(addr + i) & mask] = val >> (i * 8);
-    }
-    mach64_3d_vram_changed(mach64, addr, bpp);
 }
 
 /* DP_DST_PIX_WIDTH is the frame buffer's pixel type, DP_SCALE_PIX_WIDTH
@@ -586,45 +484,6 @@ mach64_3d_argb4444(uint32_t raw, int dynamic_range)
 }
 
 /*
- * YUV. APPLE_YUV_MODE makes U and V two's complement around zero instead of
- * unsigned around 128.
- */
-static int
-mach64_yuv_chroma(uint8_t raw, int signed_uv)
-{
-    return signed_uv ? (int) (int8_t) raw : ((int) raw - 128);
-}
-
-/* YUV 422 pixel pairs are Y0, U, Y1, V from the low byte up. */
-static uint8_t
-mach64_yuyv_y(uint32_t packed, unsigned pixel)
-{
-    return packed >> ((pixel & 1) ? 16 : 0);
-}
-
-static uint8_t
-mach64_yuyv_u(uint32_t packed)
-{
-    return packed >> 8;
-}
-
-static uint8_t
-mach64_yuyv_v(uint32_t packed)
-{
-    return packed >> 24;
-}
-
-/* Y, and U and V about zero, to RGB by DP_CONVERSION_TEMP's equations. */
-static rgba_t
-mach64_3d_yuv_rgba(const mach64_t *mach64, int y, int u, int v, int a)
-{
-    const uint32_t rgb = mach64_y2r_rgb(mach64->dp_pix_width & DP_CONVERSION_TEMP, y, u + 128, v + 128);
-    rgba_t         c   = { (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, mach64_3d_clamp8(a) };
-
-    return c;
-}
-
-/*
  * Texture palette. CI4 texels use the CI8 path: DP_PIX_WIDTH 23:20 picks a
  * bank of 16 entries, and bit 26 or 27 whether a byte gives its low or high
  * nibble. With neither, or the undocumented both, the byte is a CI8 index.
@@ -671,56 +530,12 @@ mach64_3d_texture_palette_cache_byte(mach64_3d_t *ctx, uint32_t addr, uint8_t va
     ctx->texture_palette[index] = mach64_3d_argb565(packed, 1) & 0x00ffffff;
 }
 
-/*
- * The color comparator (CLR_CMP_CNTL). CLR_CMP_FCN 1 is "always", 4 "not
- * equal" and 5 "equal"; a true compare keeps the destination, so the write
- * is inhibited. CLR_CMP_SRC 0 compares the destination, 2 the texel or the
- * scaler source; a pseudo-color source compares its index.
- */
-static int
-mach64_3d_color_compare_inhibits(uint32_t cntl, uint32_t key, uint32_t mask, uint32_t selected)
-{
-    uint32_t reference = key & mask;
-
-    selected &= mask;
-    switch (cntl & 7) {
-        case 1:
-            return 1;
-        case 4:
-            return selected != reference;
-        case 5:
-            return selected == reference;
-        default:
-            return 0;
-    }
-}
-
 static int
 mach64_3d_destination_compare_enabled(uint32_t cntl)
 {
     unsigned fcn = cntl & 7;
 
     return (((cntl >> 24) & 3) == 0) && ((fcn == 1) || (fcn == 4) || (fcn == 5));
-}
-
-static int
-mach64_3d_texel_key_compare(uint32_t cntl, uint32_t key, uint32_t mask, uint32_t selected)
-{
-    if (((cntl >> 24) & 3) != 2)
-        return 0;
-    return mach64_3d_color_compare_inhibits(cntl, key, mask, selected);
-}
-
-static int
-mach64_3d_texel_key_match(uint32_t cntl, uint32_t key, uint32_t mask, uint8_t red, uint8_t green, uint8_t blue)
-{
-    return mach64_3d_texel_key_compare(cntl, key, mask, (red << 16) | (green << 8) | blue);
-}
-
-static int
-mach64_3d_texel_key_match_index(uint32_t cntl, uint32_t key, uint32_t mask, uint8_t index)
-{
-    return mach64_3d_texel_key_compare(cntl, key, mask, index);
 }
 
 /*
@@ -744,334 +559,12 @@ mach64_3d_dp_select_source(uint32_t dp_src, uint32_t bkgd_clr, uint32_t frgd_clr
     }
 }
 
-/* RED_DITHER_MAX keeps a dithered RGB 332 red below 7, leaving palette
-   entries 224-255 alone. */
-static unsigned
-mach64_3d_rgb8_red_code(unsigned red, int dithering, int red_dither_max)
-{
-    red &= 7;
-    if (dithering && red_dither_max && (red > 6))
-        red = 6;
-    return red;
-}
-
 /* TEX_BLEND_FCN 3 with alpha blending takes alpha from the mip map
    distance, for ATI's two-pass trilinear filter. */
 static int
 mach64_3d_uses_lod_alpha(unsigned alpha_fog, unsigned tex_blend_fcn)
 {
     return ((alpha_fog & 3) == ALPHA_FOG_BLEND) && ((tex_blend_fcn & 3) == 3);
-}
-
-/* Y, U and V as stored. */
-static rgba_t
-mach64_3d_yuv_to_rgba(mach64_3d_t *ctx, int y, int u, int v, int a)
-{
-    int signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
-
-    return mach64_3d_yuv_rgba(ctx->mach64, y, mach64_yuv_chroma(u, signed_uv), mach64_yuv_chroma(v, signed_uv), a);
-}
-
-/* Unpacks a pixel to 8 bits a component, as 0xAARRGGBB. A destination pixel
-   is always range corrected, a texel or scaler source one per
-   SCALE_PIX_EXPAND. */
-static uint32_t
-mach64_3d_unpack_argb(mach64_3d_t *ctx, int format, uint32_t raw, int source)
-{
-    int      dynamic = !source || (ctx->regs[SCALE_3D_CNTL >> 2] & SCALE_PIX_EXPAND);
-    uint32_t p;
-
-    switch (format) {
-        case 2:
-            if (source)
-                return 0xff000000 | (ctx->texture_palette[mach64_3d_texture_palette_texel_index(ctx->mach64->dp_pix_width, raw)] & 0x00ffffff);
-            p = ctx->mach64->svga.pallook[raw & 0xff];
-            return 0xff000000 | ((uint32_t) getcolr(p) << 16) | ((uint32_t) getcolg(p) << 8) | (uint32_t) getcolb(p);
-        case 3:
-            return mach64_3d_argb1555(raw, dynamic);
-        case 4:
-            return mach64_3d_argb565(raw, dynamic);
-        case 6:
-            return raw;
-        case 7:
-            return 0xff000000 | ((uint32_t) mach64_3d_expand_table[dynamic][3][(raw >> 5) & 7] << 16) |
-                   ((uint32_t) mach64_3d_expand_table[dynamic][3][(raw >> 2) & 7] << 8) | mach64_3d_expand_table[dynamic][2][raw & 3];
-        case 8:
-        case 9: /* RGB8 intensity, like Y8 on reads (XL RRG 5-45). */
-            return 0xff000000 | ((raw & 0xff) * 0x010101);
-        case 14:
-            return mach64_3d_rgba_argb(mach64_3d_yuv_to_rgba(ctx, (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff, (raw >> 24) & 0xff));
-        case 15:
-            return mach64_3d_argb4444(raw, dynamic);
-        default:
-            return 0xff000000;
-    }
-}
-
-static rgba_t
-mach64_3d_unpack(mach64_3d_t *ctx, int format, uint32_t raw, int source)
-{
-    return mach64_3d_argb_rgba(mach64_3d_unpack_argb(ctx, format, raw, source));
-}
-
-/*
- * The reduction of the 24-bit pipeline to the frame buffer's pixel type,
- * SCALE_3D_CNTL 4:1: DITHER_EN dithers, by X error diffusion or, with
- * SCALE_DITHER, a fixed two-dimensional table; DITHER_INIT clears the error
- * at each scan line; ROUND_EN rounds when not dithering.
- *
- * Two tables exist for SCALE_DITHER, one function each. The ordered
- * (4x4 Bayer) table is the stand-in used for every chip and format that has no
- * measurement. The Rage Pro 555 and 565 tables are used only on a Rage Pro
- * writing a 16 bpp surface, the cases measured on a real card.
- */
-static const uint8_t mach64_3d_bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-
-/* What the Bayer table adds before the low bits are dropped, by [bits
-   dropped][Y and X in the cell], made by mach64_3d_dither_table_init. */
-static uint8_t mach64_3d_dither_add[8][16];
-
-static void
-mach64_3d_dither_table_init(void)
-{
-    for (int drop = 0; drop < 8; drop++) {
-        int span = (1 << drop) - 1;
-
-        for (int i = 0; i < 16; i++)
-            mach64_3d_dither_add[drop][i] = (mach64_3d_bayer4[i] * span + 7) / 15;
-    }
-}
-
-static inline int
-mach64_3d_quantize_bayer(int v, int bits, int x, int y)
-{
-    int drop = 8 - bits;
-    int max  = (1 << bits) - 1;
-    int q    = (mach64_3d_clamp8(v) + mach64_3d_dither_add[drop][((y & 3) << 2) | (x & 3)]) >> drop;
-
-    return (q > max) ? max : q;
-}
-
-/*
- * The Rage Pro 555 table. It is 4 pixels wide and 8 rows tall, indexed
- * by the absolute screen X and Y, and holds a rank 0..15 per pixel. A real
- * Rage Pro (ATI driver 5.30, 3DCIF 4.11.1.2692, 555 surface) reduces an
- * 8-bit component v to min(31, (M(v) + rank) >> 4): M is v scaled to the
- * output range in 4 fractional bits, and the rank is added in the last of
- * them. M is not the exact quotient v * 31 * 16 / 255 but a shift-and-add
- * form of it:
- *   red, blue  M = 2 v - (v >> 4) + (v >> 7)
- *   green      the same, less 1 where bit 3 of v is set and bit 6 is clear.
- * Dithering off, the component is truncated, v >> 3.
- */
-static const uint8_t mach64_3d_dither_rank[8][4] = {
-    { 15, 7, 13, 5 }, { 3, 11, 1, 9 }, { 12, 4, 14, 6 }, { 0, 8, 2, 10 },
-    { 13, 5, 15, 7 }, { 1, 9, 3, 11 }, { 14, 6, 12, 4 }, { 2, 10, 0, 8 }
-};
-
-static inline int
-mach64_3d_quantize_ragepro555(int v, int channel, int x, int y)
-{
-    int m;
-    int q;
-
-    v = mach64_3d_clamp8(v);
-    m = 2 * v - (v >> 4) + (v >> 7);
-    if (channel == 1)
-        m -= (v >> 3) & ~(v >> 6) & 1;
-    q = (m + mach64_3d_dither_rank[y & 7][x & 3]) >> 4;
-    return (q > 31) ? 31 : q;
-}
-
-/*
- * The Rage Pro 565 table. Red and blue are the 555 table unchanged. Green has six
- * bits: the same rank is added to v scaled to 0..63 in 4 fractional bits,
- *   M = 4 v - (v >> 4) + (v >> 6)
- * with no further correction, and the sum is shifted down by 4 and capped at
- * 63. Read off the same real-card captures as the 555 table, drawing into a
- * surface the driver was told is 565 (green: the count of pixels at the upper
- * of two adjacent levels is M mod 16).
- */
-static inline int
-mach64_3d_quantize_ragepro565_green(int v, int x, int y)
-{
-    int m;
-    int q;
-
-    v = mach64_3d_clamp8(v);
-    m = 4 * v - (v >> 4) + (v >> 6);
-    q = (m + mach64_3d_dither_rank[y & 7][x & 3]) >> 4;
-    return (q > 63) ? 63 : q;
-}
-
-static inline int
-mach64_3d_quantize_round(int v, int bits)
-{
-    int drop = 8 - bits;
-    int max  = (1 << bits) - 1;
-    int q    = (mach64_3d_clamp8(v) + (1 << (drop - 1))) >> drop;
-
-    return (q > max) ? max : q;
-}
-
-/* The quantization error carries into the next pixel in X. */
-static inline int
-mach64_3d_quantize_diffuse(int v, int bits, int *err)
-{
-    int max = (1 << bits) - 1;
-    int a   = mach64_3d_clamp8(v + *err);
-    int q   = a >> (8 - bits);
-
-    if (q > max)
-        q = max;
-    *err = a - (q * 255 + max / 2) / max;
-    return q;
-}
-
-static inline int
-mach64_3d_quantize(mach64_3d_dither_t *dither, uint32_t cntl, int measured, int v, int bits, int channel, int x, int y)
-{
-    if (cntl & DITHER_EN) {
-        if (cntl & SCALE_DITHER) {
-            if (!measured)
-                return mach64_3d_quantize_bayer(v, bits, x, y);
-            return (bits == 6) ? mach64_3d_quantize_ragepro565_green(v, x, y) : mach64_3d_quantize_ragepro555(v, channel, x, y);
-        }
-        return mach64_3d_quantize_diffuse(v, bits, &dither->err[channel]);
-    }
-    if (cntl & ROUND_EN)
-        return mach64_3d_quantize_round(v, bits);
-    return v >> (8 - bits);
-}
-
-static inline uint32_t
-mach64_3d_pack(mach64_3d_t *ctx, mach64_3d_dither_t *dither, int format, rgba_t c, int x, int y)
-{
-    uint32_t cntl = ctx->regs[SCALE_3D_CNTL >> 2];
-    int      measured = (ctx->mach64->chip->engine3d == MACH64_3D_PRO) && ((format == 3) || (format == 4));
-#ifndef MACH64_RAGEPRO_ERROR_DIFFUSION
-    int      track_diffusion = (ctx->mach64->chip->engine3d != MACH64_3D_PRO);
-#else
-    const int track_diffusion = 1;
-#endif
-    int      r;
-    int      g;
-    int      b;
-
-    c.r = mach64_3d_clamp8(c.r);
-    c.g = mach64_3d_clamp8(c.g);
-    c.b = mach64_3d_clamp8(c.b);
-    c.a = mach64_3d_clamp8(c.a);
-
-    if (!track_diffusion) {
-        /* Keep ordered dithering and the normal ROUND_EN quantization. */
-        if (!(cntl & SCALE_DITHER))
-            cntl &= ~DITHER_EN;
-    } else if (!(cntl & DITHER_EN))
-        dither->valid = 0;
-    else if (!(cntl & SCALE_DITHER)) {
-        if (!dither->valid) {
-            dither->valid  = 1;
-            dither->y      = y;
-            dither->err[0] = dither->err[1] = dither->err[2] = 0;
-        } else if (y != dither->y) {
-            if (cntl & DITHER_INIT)
-                dither->err[0] = dither->err[1] = dither->err[2] = 0;
-            dither->y = y;
-        }
-    }
-
-    switch (format) {
-        case 3:
-            r = mach64_3d_quantize(dither, cntl, measured, c.r, 5, 0, x, y);
-            g = mach64_3d_quantize(dither, cntl, measured, c.g, 5, 1, x, y);
-            b = mach64_3d_quantize(dither, cntl, measured, c.b, 5, 2, x, y);
-            return ((c.a >= 128) ? 0x8000 : 0) | (r << 10) | (g << 5) | b;
-        case 4:
-            r = mach64_3d_quantize(dither, cntl, measured, c.r, 5, 0, x, y);
-            g = mach64_3d_quantize(dither, cntl, measured, c.g, 6, 1, x, y);
-            b = mach64_3d_quantize(dither, cntl, measured, c.b, 5, 2, x, y);
-            return (r << 11) | (g << 5) | b;
-        case 6:
-            return ((uint32_t) c.a << 24) | (c.r << 16) | (c.g << 8) | c.b;
-        case 7:
-            r = mach64_3d_quantize(dither, cntl, measured, c.r, 3, 0, x, y);
-            g = mach64_3d_quantize(dither, cntl, measured, c.g, 3, 1, x, y);
-            b = mach64_3d_quantize(dither, cntl, measured, c.b, 2, 2, x, y);
-            r = mach64_3d_rgb8_red_code(r, !!(cntl & DITHER_EN), !!(cntl & RED_DITHER_MAX));
-            return (r << 5) | (g << 2) | b;
-        case 8:
-            return (c.r * 77 + c.g * 150 + c.b * 29) >> 8;
-        case 9: /* RGB8 intensity writes use the green channel. */
-            return c.g;
-        case 5: /* Packed BGR24, scaler destination only. */
-            return (c.r << 16) | (c.g << 8) | c.b;
-        case 15:
-            r = mach64_3d_quantize(dither, cntl, measured, c.r, 4, 0, x, y);
-            g = mach64_3d_quantize(dither, cntl, measured, c.g, 4, 1, x, y);
-            b = mach64_3d_quantize(dither, cntl, measured, c.b, 4, 2, x, y);
-            return ((c.a >> 4) << 12) | (r << 8) | (g << 4) | b;
-        default:
-            return 0;
-    }
-}
-
-static int
-mach64_3d_component(rgba_t c, int channel)
-{
-    switch (channel) {
-        case 0:
-            return c.r;
-        case 1:
-            return c.g;
-        case 2:
-            return c.b;
-        default:
-            return c.a;
-    }
-}
-
-/* ALPHA_BLEND_SRC and _DST: zero, one, the other side's color, one minus
-   it, source alpha and one minus source alpha. */
-static int
-mach64_3d_blend_factor(int code, rgba_t src, rgba_t dst, int channel, int is_source)
-{
-    int other = mach64_3d_component(is_source ? dst : src, channel);
-
-    switch (code) {
-        case 0:
-            return 0;
-        case 1:
-            return 255;
-        case 2:
-            return other;
-        case 3:
-            return 255 - other;
-        case 4:
-            return src.a;
-        case 5:
-            return 255 - src.a;
-        default:
-            return 255;
-    }
-}
-
-static rgba_t
-mach64_3d_blend(uint32_t cntl, rgba_t src, rgba_t dst)
-{
-    int    src_code = (cntl >> ALPHA_BLEND_SRC) & 7;
-    int    dst_code = (cntl >> ALPHA_BLEND_DST) & 7;
-    int    out[4];
-    rgba_t o;
-
-    for (int ch = 0; ch < 4; ch++)
-        out[ch] = mach64_3d_clamp8((mach64_3d_component(src, ch) * mach64_3d_blend_factor(src_code, src, dst, ch, 1) +
-                                    mach64_3d_component(dst, ch) * mach64_3d_blend_factor(dst_code, src, dst, ch, 0) + 127) / 255);
-    o.r = out[0];
-    o.g = out[1];
-    o.b = out[2];
-    o.a = out[3];
-    return o;
 }
 
 /* Z_TEST: never, <, <=, ==, >=, >, != and always. */
@@ -1105,33 +598,6 @@ static int
 mach64_3d_color_override(const mach64_chip_t *chip, uint32_t cntl)
 {
     return (chip->engine3d == MACH64_3D_RAGE) && (cntl & TEX_MAP_AEN) && (cntl & COLOR_OVERRIDE);
-}
-
-/*
- * The texel's alpha. Without TEX_MAP_AEN it is the interpolated alpha.
- * TEX_AMASK_AEN makes the texel's low alpha bit a mask: with TEX_AMASK_MODE
- * clear a 0 drops the pixel, set a 1 makes it opaque. Returns 0 to drop.
- */
-static inline int
-mach64_3d_texture_alpha(uint32_t cntl, rgba_t *texel, int alpha)
-{
-    if (mach64_3d_uses_lod_alpha((cntl >> ALPHA_FOG_SHIFT) & 3, (cntl >> TEX_BLEND_FCN) & 3))
-        return 1;
-    if (!(cntl & TEX_MAP_AEN)) {
-        texel->a = alpha;
-        return 1;
-    }
-    if (cntl & TEX_AMASK_AEN) {
-        int mask = texel->a & 1;
-
-        if (!(cntl & TEX_AMASK_MODE)) {
-            if (!mask)
-                return 0;
-            texel->a = alpha;
-        } else
-            texel->a = mask ? 255 : alpha;
-    }
-    return 1;
 }
 
 /*
@@ -1874,27 +1340,62 @@ mach64_3d_span_blend(uint32_t cntl, gfx3d_state_t *st)
     st->blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
 }
 
-/* Reducing the colour to the destination: DITHER_EN's table (SCALE_DITHER) or X error diffusion, cleared at each scan
-   line by DITHER_INIT, RED_DITHER_MAX on RGB332, and a blended channel of 15 and 16 bits the table leaves as it was;
-   ROUND_EN without it; nothing of a pseudo-colour destination. */
+#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
+#    define MACH64_3D_PRO_DIFFUSES 1 /* a developer's switch: the Rage Pro diffuses as the 3D Rage does */
+#else
+#    define MACH64_3D_PRO_DIFFUSES 0
+#endif
+
+/* Whether the engine has X error diffusion: the Rage Pro's is not modelled. */
+static int
+mach64_3d_diffuses(const mach64_t *mach64)
+{
+    return (mach64->chip->engine3d != MACH64_3D_PRO) || MACH64_3D_PRO_DIFFUSES;
+}
+
+/* Reducing the colour to the destination, as the engine packs a pixel (SCALE_3D_CNTL 4:1): DITHER_EN's table
+   (SCALE_DITHER) or X error diffusion, cleared at each scan line by DITHER_INIT, RED_DITHER_MAX keeping a dithered
+   RGB332 red below 7 (palette entries 224-255 left alone); ROUND_EN without it; nothing of a pseudo-colour
+   destination. The table is a 4x4 Bayer stand-in for what was not measured. A Rage Pro (pro) writing 15 or 16 bits
+   has its own, 4 by 8 and by the absolute screen position, measured on a real card (ATI driver 5.30, 3DCIF
+   4.11.1.2692): GFX3D_DITHER_FULL_RANGE_GREEN. Without diffusion (diffuses) DITHER_EN without the table is off. */
+static void
+mach64_3d_reduce(int pro, int diffuses, uint32_t cntl, int format, gfx3d_reduce_t *rd)
+{
+    memset(rd, 0, sizeof(gfx3d_reduce_t));
+    if (format == 2)
+        return;
+    if (!(cntl & DITHER_EN) || (!(cntl & SCALE_DITHER) && !diffuses)) {
+        rd->round = (cntl & ROUND_EN) != 0;
+        return;
+    }
+    if (!(cntl & SCALE_DITHER)) {
+        rd->diffuse           = 1;
+        rd->diffuse_row_reset = (cntl & DITHER_INIT) != 0;
+    } else if (pro && ((format == 3) || (format == 4))) {
+        rd->dither = GFX3D_DITHER_FULL_RANGE_GREEN;
+        rd->matrix = GFX3D_DITHER_4X8;
+    } else
+        rd->dither = GFX3D_DITHER_FIFTEENTHS;
+    if ((format == 7) && (cntl & RED_DITHER_MAX))
+        rd->red_max = 6;
+}
+
+/* A draw's reduction, as the 3D Rage reduces, a Rage Pro's trapezoids too; and a blended channel of 15 and 16 bits the
+   table leaves as it was. */
 static void
 mach64_3d_span_reduce(uint32_t cntl, int format, gfx3d_state_t *st)
 {
-    if (format == 2)
-        return;
-    if (!(cntl & DITHER_EN)) {
-        st->round = (cntl & ROUND_EN) != 0;
-        return;
-    }
-    if (cntl & SCALE_DITHER) {
-        st->dither          = GFX3D_DITHER_FIFTEENTHS;
-        st->span_keep_equal = st->blend && ((format == 3) || (format == 4));
-    } else {
-        st->span_diffuse           = 1;
-        st->span_diffuse_row_reset = (cntl & DITHER_INIT) != 0;
-    }
-    if ((format == 7) && (cntl & RED_DITHER_MAX))
-        st->dither_red_max = 6;
+    gfx3d_reduce_t rd;
+
+    mach64_3d_reduce(0, 1, cntl, format, &rd);
+    st->dither                 = rd.dither;
+    st->dither_matrix          = rd.matrix;
+    st->dither_red_max         = rd.red_max;
+    st->span_diffuse           = rd.diffuse;
+    st->span_diffuse_row_reset = rd.diffuse_row_reset;
+    st->round                  = rd.round;
+    st->span_keep_equal        = st->blend && (rd.dither != GFX3D_DITHER_NONE) && ((format == 3) || (format == 4));
 }
 
 /* The state of a draw of the 3D Rage's into dst: its depth (Z_EN with a Z pitch), its spans' colour and depth fields,
@@ -2227,12 +1728,15 @@ mach64_3d_draw_line(mach64_3d_t *ctx, uint32_t cmd)
 }
 
 /*
- * The front-end scaler (SCALE_3D_FCN 1). The X and Y accumulators keep a
- * 16-bit fraction as stored, the low four bits reserved. ATI's later Rage
- * Pro and derivatives guide describes the Rage II/II+ scaler's filter as 2
- * taps with 4-bit coefficients, where the 1996 register guide says 5 bits;
- * the later book is taken here, the top four fraction bits.
+ * The front-end scaler (SCALE_3D_FCN 1), as a gfx3d blit. A scaled rectangle is started like a 2D one by the
+ * destination size: its source is SCALE_Y_OFF, SCALE_WIDTH by SCALE_HEIGHT in SCALE_Y_PITCH, read at the X and Y
+ * accumulators from SCALE_HACC and SCALE_VACC, which keep a 16-bit fraction as stored, the low four bits reserved; a
+ * pixel past the source's edge repeats the edge. ATI's later Rage Pro and derivatives guide describes the Rage II/II+
+ * scaler's filter as 2 taps with 4-bit coefficients, where the 1996 register guide says 5 bits; the later book is
+ * taken here, the top four fraction bits, rounded, between the lines first.
  */
+
+/* An accumulator's pixel: its integer part, rounded down. */
 static int
 mach64_scaler_accum_pixel(int32_t accumulator)
 {
@@ -2243,78 +1747,8 @@ mach64_scaler_accum_pixel(int32_t accumulator)
     return pixel;
 }
 
-static unsigned
-mach64_scaler_accum_fraction4(int32_t accumulator)
-{
-    return ((uint32_t) accumulator >> 12) & 15;
-}
-
-static uint8_t
-mach64_scaler_lerp4(uint8_t first, uint8_t second, unsigned coefficient)
-{
-    coefficient &= 15;
-    return (first * (16 - coefficient) + second * coefficient + 8) >> 4;
-}
-
-/* Signed U and V (APPLE_YUV_MODE) are interpolated about zero. */
-static int
-mach64_scaler_lerp4_signed(int first, int second, unsigned coefficient)
-{
-    int value;
-
-    coefficient &= 15;
-    value = first * (int) (16 - coefficient) + second * (int) coefficient;
-    if (value >= 0)
-        return (value + 8) / 16;
-    return -((-value + 8) / 16);
-}
-
-/* DP_MIX's functions; 17h averages source and destination. */
-static uint32_t
-mach64_scaler_mix(uint32_t src, uint32_t dst, unsigned function)
-{
-    switch (function & 0x1f) {
-        case 0x00:
-            return ~dst;
-        case 0x01:
-            return 0;
-        case 0x02:
-            return 0xffffffff;
-        case 0x03:
-            return dst;
-        case 0x04:
-            return ~src;
-        case 0x05:
-            return src ^ dst;
-        case 0x06:
-            return ~(src ^ dst);
-        case 0x07:
-            return src;
-        case 0x08:
-            return ~(src & dst);
-        case 0x09:
-            return ~src | dst;
-        case 0x0a:
-            return src | ~dst;
-        case 0x0b:
-            return src | dst;
-        case 0x0c:
-            return src & dst;
-        case 0x0d:
-            return src & ~dst;
-        case 0x0e:
-            return ~src & dst;
-        case 0x0f:
-            return ~(src | dst);
-        case 0x17:
-            return (src + dst) >> 1;
-        default:
-            return src;
-    }
-}
-
-/* The scaler's two YUV 422 types: 11, VYUY 422, pairs of Y0 U Y1 V from
-   the low byte up; 12, YVYU 422, pairs of U Y0 V Y1 (PRG-215R3 8-7). */
+/* The scaler's two YUV 422 types: 11, VYUY 422, pairs of Y0 U Y1 V from the low byte up; 12, YVYU 422, pairs of U Y0
+   V Y1 (PRG-215R3 8-7). */
 static int
 mach64_scaler_yuv422(int format)
 {
@@ -2328,568 +1762,521 @@ mach64_scaler_yuv(int format)
     return mach64_scaler_yuv422(format) || (format == 14);
 }
 
-/* YVYU is VYUY with each 16-bit half's bytes swapped: the swap takes
-   either order to the other. The scaler works in VYUY's. */
-static uint32_t
-mach64_scaler_yuv422_order(uint32_t raw, int format)
-{
-    if (format != 12)
-        return raw;
-    return ((raw & 0x00ff00ffu) << 8) | ((raw >> 8) & 0x00ff00ffu);
-}
-
-/* YUV 422 takes 2 bytes a pixel in the scaler, read in 4-byte pairs. */
+/* A source type as gfx3d reads it, RGB8 (9) as Y8 (XL RRG 5-45); 0 for one the scaler does not read. */
 static int
-mach64_scaler_source_bpp(int format)
-{
-    if (format == 9)
-        return 1;
-    return mach64_scaler_yuv422(format) ? 2 : mach64_3d_bytes_per_pixel(format);
-}
-
-/* And writes 2 bytes a pixel: its Y and the pair's U or V. */
-static int
-mach64_scaler_destination_bpp(int format)
-{
-    if (format == 5)
-        return 3;
-    if (format == 9)
-        return 1;
-    return mach64_scaler_yuv422(format) ? 2 : mach64_3d_bytes_per_pixel(format);
-}
-
-static int
-mach64_scaler_destination_supported(int format)
+mach64_scaler_source_type(int format, gfx3d_format_t *type)
 {
     switch (format) {
         case 2:
+            *type = GFX3D_FMT_CI8;
+            return 1;
+        case 9:
+            *type = GFX3D_FMT_Y8;
+            return 1;
+        case 11:
+            *type = GFX3D_FMT_YUYV;
+            return 1;
+        case 12:
+            *type = GFX3D_FMT_UYVY;
+            return 1;
+        case 14:
+            *type = GFX3D_FMT_AYUV8888;
+            return 1;
         case 3:
         case 4:
-        case 5:
         case 6:
         case 7:
         case 8:
-        case 9:
-        case 11:
-        case 12:
         case 15:
+            *type = mach64_3d_gfx3d_format(format);
             return 1;
         default:
             return 0;
     }
 }
 
-/* A source pixel; with yuv, an AYUV 8888 one as stored, Y, U and V in the red, green and blue lanes. */
-static rgba_t
-mach64_scaler_read_source(mach64_3d_t *ctx, int format, uint32_t base, uint32_t pitch, int x, int y, int yuv)
+/* A destination type: the 3D engine's, packed 24 bpp (5), RGB8 (9) and YUV 422; 0 for one the scaler does not
+   write. */
+static int
+mach64_scaler_destination_type(int format, gfx3d_format_t *type)
 {
-    mach64_t *mach64 = ctx->mach64;
-    int    bpp   = mach64_scaler_source_bpp(format);
-    rgba_t black = { 0, 0, 0, 255 };
-    uint32_t addr;
-    uint32_t raw;
+    switch (format) {
+        case 5:
+            *type = GFX3D_FMT_RGB888;
+            return 1;
+        case 9:
+            *type = GFX3D_FMT_Y8;
+            return 1;
+        case 11:
+            *type = GFX3D_FMT_YUYV;
+            return 1;
+        case 12:
+            *type = GFX3D_FMT_UYVY;
+            return 1;
+        case 2:
+        case 3:
+        case 4:
+        case 6:
+        case 7:
+        case 8:
+        case 15:
+            *type = mach64_3d_gfx3d_format(format);
+            return 1;
+        default:
+            return 0;
+    }
+}
 
-    if ((bpp != 1) && (bpp != 2) && (bpp != 4))
-        return black;
-    addr = base + (y * pitch + x) * bpp;
-    raw  = mach64_3d_vram_read(mach64, addr, bpp);
-    if ((mach64->chip->engine3d == MACH64_3D_PRO) && format == 8 && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEX_CACHE_SIZE_SELECT)) {
-        /* A cache fill brings in the whole line, including the bytes
-           between the scaler's samples (32 source bytes per pixel in
-           ATI's palette upload). */
-        for (unsigned i = 0; i < 32; i++) {
-            uint32_t fetch = (addr & ~31u) + i;
-            mach64_3d_texture_palette_cache_byte(ctx, fetch, mach64_3d_vram_read8(mach64, fetch));
+/* A scaled rectangle's registers. The destination walks DST_X_DIR and DST_Y_DIR's way from DST_Y_X, pixel dx, dy of
+   the walk the accumulators' start plus dx and dy of their increments. */
+typedef struct mach64_scaler_t {
+    int            src_format;
+    int            dst_format;
+    gfx3d_format_t src_type;
+    gfx3d_format_t dst_type;
+    uint32_t       src_base;
+    uint32_t       src_pitch;
+    int            src_width;
+    int            src_height;
+    int32_t        h_start;
+    int32_t        uv_start;
+    int32_t        v_start;
+    uint32_t       x_inc; /* unsigned, 8.12 (RAGE PRO and Derivatives Programmer's Guide 8-14) */
+    uint32_t       xuv_inc;
+    uint32_t       y_inc;
+    uint32_t       dst_base;
+    uint32_t       dst_pitch;
+    int            dst_x;
+    int            dst_y;
+    int            width;
+    int            height;
+    int            x_dir;
+    int            y_dir;
+    int            idct;  /* the Rage XL's IDCT adds its residual */
+    int            intra; /* around 128 grey */
+} mach64_scaler_t;
+
+static void
+mach64_scaler_decode(mach64_3d_t *ctx, mach64_scaler_t *sc)
+{
+    const mach64_t *mach64 = ctx->mach64;
+    const uint32_t *regs   = ctx->regs;
+    const uint32_t  cntl   = regs[SCALE_3D_CNTL >> 2];
+    const int       blends = ((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND;
+
+    sc->src_format = mach64_3d_src_format(mach64);
+    sc->dst_format = mach64_3d_dst_format(mach64);
+    sc->src_base   = regs[SCALE_Y_OFF >> 2] & ((mach64->chip->engine3d == MACH64_3D_PRO) ? ~3u : ~7u);
+    sc->src_pitch  = regs[SCALE_Y_PITCH >> 2] & 0x1fff;
+    sc->src_width  = (int) (regs[SCALE_WIDTH >> 2] & 0x1fff);
+    sc->src_height = (int) (regs[SCALE_HEIGHT >> 2] & 0x1fff);
+    sc->h_start    = mach64_3d_sign_extend(regs[SCALE_HACC >> 2], 21);
+    sc->uv_start   = mach64_3d_sign_extend(regs[SCALE_UV_HACC >> 2], 21);
+    sc->v_start    = mach64_3d_sign_extend(regs[SCALE_VACC >> 2], 21);
+    sc->x_inc      = regs[SCALE_X_INC >> 2] & 0x00fffff0;
+    sc->xuv_inc    = regs[SCALE_XUV_INC >> 2] & 0x00fffff0;
+    sc->y_inc      = regs[SCALE_Y_INC >> 2] & 0x00fffff0;
+    sc->dst_pitch  = ((mach64->dst_off_pitch >> 22) & 0x3ff) << 3;
+    sc->dst_base   = (mach64->dst_off_pitch & 0xfffff) << 3;
+    sc->dst_x      = mach64_3d_sign_extend(mach64->dst_y_x >> 16, 13);
+    sc->dst_y      = mach64_3d_sign_extend(mach64->dst_y_x, 15);
+    sc->width      = (int) ((mach64->dst_height_width >> 16) & 0x1fff);
+    sc->height     = (int) (mach64->dst_height_width & 0x1fff);
+    sc->x_dir      = (mach64->dst_cntl & DST_X_DIR) ? 1 : -1;
+    sc->y_dir      = (mach64->dst_cntl & DST_Y_DIR) ? 1 : -1;
+    /* inter draws add residuals to the scaled prediction; native intra draws reconstruct around 128 even with alpha
+       blending disabled */
+    sc->idct  = mach64->idct && (regs[RP_ALPHA_TST_CNTL >> 2] & RP_IDCT_EN) && (blends || ctx->idct_render_intra);
+    sc->intra = sc->idct && ctx->idct_render_intra;
+}
+
+/* Whether a rectangle draws: a source and a destination of a type the scaler has, of a size. */
+static int
+mach64_scaler_draws(mach64_scaler_t *sc)
+{
+    return sc->src_width && sc->src_height && sc->src_pitch && sc->width && sc->height
+        && mach64_scaler_source_type(sc->src_format, &sc->src_type) && mach64_scaler_destination_type(sc->dst_format, &sc->dst_type);
+}
+
+/* An RGB source into a YUV 422 destination, which RRG-G03300 table 5-9 does not list, and no guide gives equations
+   for: BT.601, full range, U and V of B - Y and R - Y. */
+static const gfx3d_rgb_yuv_matrix_t mach64_scaler_r2y = {
+    .coef   = { { 77, 150, 29, 0 }, { 0, 0, 144, -144 }, { 183, 0, 0, -183 } },
+    .offset = { 128, 128 << 8, 128 << 8 },
+    .shift  = 8
+};
+
+/* Y8 (8) stores the luma of 77, 150 and 29 in 256ths, and RGB8 (9) the green (XL RRG 5-45). */
+static const gfx3d_rgb_yuv_matrix_t mach64_scaler_intensity[2] = {
+    { .coef = { { 77, 150, 29, 0 } }, .shift = 8 },
+    { .coef = { { 0, 256, 0, 0 } }, .shift = 8 }
+};
+
+/* An accumulator as a held step of the blit: from start, inc a pixel along the walk, dir its way across n pixels from
+   the edge of the rectangle the blit counts from, its pixel held to 0 to limit. */
+static gfx3d_step_t
+mach64_scaler_step(int32_t start, uint32_t inc, int dir, int n, int limit)
+{
+    gfx3d_step_t s;
+
+    s.phase       = (dir > 0) ? (uint32_t) start : ((uint32_t) start + (uint32_t) (n - 1) * inc);
+    s.step        = (dir > 0) ? inc : (0u - inc);
+    s.denominator = 0x10000;
+    s.limit       = limit;
+    s.clamp       = 1;
+    return s;
+}
+
+/* The source: its pixels from SCALE_Y_OFF, at the accumulators, the nearest with SCALE_PIX_REP or else filtered, and
+   as colours: SCALE_PIX_EXPAND's channels, DP_CONVERSION_TEMP's YUV with APPLE_YUV_MODE's chroma, a YUV 422 one's at
+   SCALE_UV_HACC and SCALE_XUV_INC, a pseudo-colour one's through the texture palette by DP_PIX_WIDTH's CI4 nibble. */
+static void
+mach64_scaler_source(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_source_t *src)
+{
+    const mach64_t *mach64 = ctx->mach64;
+    const uint32_t  cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
+
+    src->kind                  = GFX3D_BLIT_SRC_SURFACE;
+    src->surface.format        = sc->src_type;
+    src->surface.buffer.offset = sc->src_base;
+    src->surface.buffer.pitch  = sc->src_pitch * gfx3d_bytes_per_pixel(sc->src_type);
+    src->surface.wrap          = 1;
+    src->x                     = mach64_scaler_step(sc->h_start, sc->x_inc, sc->x_dir, sc->width, sc->src_width - 1);
+    src->y                     = mach64_scaler_step(sc->v_start, sc->y_inc, sc->y_dir, sc->height, sc->src_height - 1);
+    src->chroma_x    = mach64_scaler_step(sc->uv_start, sc->xuv_inc, sc->x_dir, sc->width, ((sc->src_width + 1) >> 1) - 1);
+    src->filter      = (cntl & SCALE_PIX_REP) ? GFX3D_FILTER_NEAREST : GFX3D_FILTER_LINEAR;
+    src->round       = 1;
+    src->weight_bits = 4;
+    src->rows_first  = 1;
+    src->convert     = mach64_scaler_yuv(sc->src_format) ? GFX3D_CONVERT_YUV_FILTERED : GFX3D_CONVERT_CHANNELS;
+    src->yuv         = *mach64_y2r(mach64->dp_pix_width & DP_CONVERSION_TEMP);
+    src->signed_chroma = (cntl & APPLE_YUV_MODE) != 0;
+    src->zero_extend   = !(cntl & SCALE_PIX_EXPAND);
+    if (sc->src_type == GFX3D_FMT_CI8) {
+        for (int i = 0; i < 256; i++)
+            ctx->scaler_palette[i] = 0xff000000 | (ctx->texture_palette[mach64_3d_texture_palette_texel_index(mach64->dp_pix_width, (uint8_t) i)] & 0x00ffffff);
+        src->palette = ctx->scaler_palette;
+    }
+}
+
+/* An intra draw's source: 128 grey, which its residual is added to. */
+static void
+mach64_scaler_grey(mach64_3d_t *ctx, gfx3d_blit_source_t *src)
+{
+    static const gfx3d_step_t still = { 0, 0, 1, 0, 0 };
+
+    memset(&src->surface, 0, sizeof(gfx3d_surface_t));
+    src->surface.buffer.memory = &ctx->grey_mem;
+    src->surface.format        = GFX3D_FMT_ARGB8888;
+    src->x                     = still;
+    src->y                     = still;
+    src->filter                = GFX3D_FILTER_NEAREST;
+    src->convert               = GFX3D_CONVERT_CHANNELS;
+    src->zero_extend           = 0;
+    src->palette               = NULL;
+}
+
+/* The Rage XL's IDCT_EN: the IDCT's residual takes the place of the destination in the blend, which becomes Src + Dst,
+   clamped to 0-255 (XL/XC RRG: ALPHA_TST_CNTL, p. 5-19 / PDF 163), in every component the pixel has. Its residuals are
+   staged by dx and dy of the walk: the rows its blocks reach, then a row of 0 for the rows past them. */
+static void
+mach64_scaler_residual(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_residual_t *res)
+{
+    mach64_t    *mach64 = ctx->mach64;
+    const int    reach  = mach64_idct_draw_rows(mach64);
+    const int    rows   = (reach < sc->height) ? reach : sc->height;
+    const size_t n      = (size_t) sc->width * (size_t) (rows + 1);
+
+    if (n > ctx->residual_room) {
+        int16_t *plane = (int16_t *) realloc(ctx->residual, n * sizeof(int16_t));
+
+        if (!plane)
+            fatal("Mach64: out of memory for the IDCT's residuals\n");
+        ctx->residual      = plane;
+        ctx->residual_room = n;
+    }
+    for (int dy = 0; dy <= rows; dy++)
+        for (int dx = 0; dx < sc->width; dx++)
+            ctx->residual[(size_t) dy * (size_t) sc->width + (size_t) dx] = (dy < rows) ? (int16_t) mach64_idct_residual(mach64, dx, dy) : 0;
+    ctx->residual_mem.base     = (uint8_t *) ctx->residual;
+    ctx->residual_mem.size     = (uint32_t) (n * sizeof(int16_t));
+    res->enable                = 1;
+    res->surface.buffer.memory = &ctx->residual_mem;
+    res->surface.buffer.pitch  = (uint32_t) sc->width * sizeof(int16_t);
+    res->x                     = mach64_scaler_step(0, 0x10000, sc->x_dir, sc->width, sc->width - 1);
+    res->y                     = mach64_scaler_step(0, 0x10000, sc->y_dir, sc->height, rows);
+}
+
+/* The scaled pixel's alpha and ALPHA_FOG_EN's blend. The alpha follows the texel rules: without TEX_MAP_AEN it is the
+   interpolated one (ALPHA_START and its increments), and TEX_AMASK_AEN makes the nearest source pixel's low alpha
+   bit a mask, which with TEX_AMASK_MODE clear drops the pixel where it is clear and else makes it opaque where it is
+   set, the interpolated alpha elsewhere; but for TEX_BLEND_FCN 3 under a blend the texel's. Midway TouchMaster II fades
+   1555 images through ALPHA_START with the mask on, and masks its 1555 glyphs. A YUV 422 or intra pixel is opaque.
+   The blend is (s f + d g + 127) / 255 of the Rage Pro's first six factors, 1 for the others; where the destination
+   keeps an alpha that is not the texel's, one of 1 and 0 carries it. */
+static void
+mach64_scaler_blend(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_t *op)
+{
+    const uint32_t      cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
+    const int           blends = !sc->idct && (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND);
+    const int           kept   = (sc->dst_format == 3) || (sc->dst_format == 6) || (sc->dst_format == 15);
+    const int32_t       a_x    = mach64_3d_s8_12_decode(ctx->regs[ALPHA_X_INC >> 2]);
+    const int32_t       a_y    = mach64_3d_s8_12_decode(ctx->regs[ALPHA_Y_INC >> 2]);
+    gfx3d_blit_blend_t *bl     = &op->blend;
+    gfx3d_source_t      alpha  = GFX3D_SOURCE_TEXEL;
+    const int           src    = (cntl >> ALPHA_BLEND_SRC) & 7;
+    const int           dst    = (cntl >> ALPHA_BLEND_DST) & 7;
+
+    if (!mach64_scaler_yuv422(sc->src_format) && !sc->intra && !mach64_3d_uses_lod_alpha((cntl >> ALPHA_FOG_SHIFT) & 3, (cntl >> TEX_BLEND_FCN) & 3)) {
+        if (!(cntl & TEX_MAP_AEN))
+            alpha = GFX3D_SOURCE_ITERATED;
+        else if (cntl & TEX_AMASK_AEN) {
+            alpha                 = GFX3D_SOURCE_ITERATED;
+            op->source.alpha_mask = (cntl & TEX_AMASK_MODE) ? GFX3D_ALPHA_MASK_OPAQUE : GFX3D_ALPHA_MASK_DROP;
         }
     }
-    if (yuv) {
-        rgba_t c = { (raw >> 16) & 0xff, (raw >> 8) & 0xff, raw & 0xff, raw >> 24 };
-
-        return c;
-    }
-    return mach64_3d_unpack(ctx, format, raw, 1);
+    if (!blends && !(kept && (alpha != GFX3D_SOURCE_TEXEL)))
+        return;
+    bl->enable        = 1;
+    bl->src           = blends ? ((src < 6) ? (gfx3d_blend_t) mach64_3d_gfx3d_factor(src, 1, 0) : GFX3D_BLEND_ONE) : GFX3D_BLEND_ONE;
+    bl->dst           = blends ? ((dst < 6) ? (gfx3d_blend_t) mach64_3d_gfx3d_factor(dst, 0, 0) : GFX3D_BLEND_ONE) : GFX3D_BLEND_ZERO;
+    bl->op            = GFX3D_BLEND_OP_ADD;
+    bl->arithmetic    = GFX3D_BLEND_SUM_ONCE;
+    bl->rgb           = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+    bl->alpha         = mach64_3d_gfx3d_pass(alpha);
+    bl->texel_alpha   = 1;
+    bl->alpha_start   = mach64_3d_s8_12_decode(ctx->regs[ALPHA_START >> 2]);
+    bl->alpha_slope_x = sc->x_dir * a_x;
+    bl->alpha_slope_y = sc->y_dir * a_y;
+    bl->alpha_rule    = (gfx3d_fixed_rule_t) { 16, 9, 8 }; /* through the register's own field, as a span's colour */
+    if (sc->x_dir < 0)
+        bl->alpha_start += (int64_t) (sc->width - 1) * a_x;
+    if (sc->y_dir < 0)
+        bl->alpha_start += (int64_t) (sc->height - 1) * a_y;
 }
 
-/* A pair of pixels in VYUY's byte order. */
-static uint32_t
-mach64_scaler_yuyv_pair(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int pair_x, int y)
-{
-    return mach64_scaler_yuv422_order(mach64_3d_vram_read32(mach64, base + (y * pitch + pair_x * 2) * 2), format);
-}
-
-static uint8_t
-mach64_scaler_yuyv_luma(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int x, int y)
-{
-    return mach64_yuyv_y(mach64_scaler_yuyv_pair(mach64, format, base, pitch, x >> 1, y), x);
-}
-
+/* CLR_CMP_CNTL's compare of a value, as a key that matches where the pixel is not drawn: CLR_CMP_FCN 1 always, 4
+   where the value differs from CLR_CMP_CLR in CLR_CMP_MASK's bits, 5 where it does not, the others never; never_equal
+   where the value cannot equal it. */
 static void
-mach64_scaler_yuyv_chroma(mach64_t *mach64, int format, uint32_t base, uint32_t pitch, int pair_x, int y, int signed_uv,
-                          int passthrough, int *u, int *v)
+mach64_scaler_compare(uint32_t cntl, uint32_t clr, uint32_t mask, int never_equal, gfx3d_color_key_t *key)
 {
-    uint32_t raw = mach64_scaler_yuyv_pair(mach64, format, base, pitch, pair_x, y);
-    uint8_t  ru  = mach64_yuyv_u(raw);
-    uint8_t  rv  = mach64_yuyv_v(raw);
+    const unsigned fcn = cntl & 7;
 
-    *u = passthrough ? ru : mach64_yuv_chroma(ru, signed_uv);
-    *v = passthrough ? rv : mach64_yuv_chroma(rv, signed_uv);
+    key->mode = GFX3D_KEY_OFF;
+    key->key  = clr;
+    key->mask = mask;
+    if ((fcn == 1) || ((fcn == 4) && never_equal)) { /* of no bits */
+        key->mode = GFX3D_KEY_EQUAL;
+        key->mask = 0;
+    } else if ((fcn == 4) || (fcn == 5))
+        key->mode = never_equal ? GFX3D_KEY_OFF : ((fcn == 4) ? GFX3D_KEY_NOT_EQUAL : GFX3D_KEY_EQUAL);
 }
 
-/*
- * A YUV 422 sample: Y by the X accumulator, U and V by their own one
- * (SCALE_XUV_INC, SCALE_UV_HACC), each filtered over two lines and two
- * samples unless SCALE_PIX_REP replicates the nearest.
- */
-static rgba_t
-mach64_scaler_sample_yuyv(mach64_3d_t *ctx, int format, int passthrough, uint32_t base, uint32_t pitch, int x, int x_next, int uv_x,
-                          int uv_x_next, int y, int y_next, unsigned h_fraction, unsigned uv_fraction, unsigned v_fraction,
-                          int replicate)
-{
-    mach64_t *mach64    = ctx->mach64;
-    int       signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
-    int       u00;
-    int       v00;
-    int       luma;
-    int       u;
-    int       v;
-
-    mach64_scaler_yuyv_chroma(mach64, format, base, pitch, uv_x, y, signed_uv, passthrough, &u00, &v00);
-    if (replicate) {
-        luma = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y);
-        u    = u00;
-        v    = v00;
-    } else {
-        int y00 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y);
-        int y01 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x_next, y);
-        int y10 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x, y_next);
-        int y11 = mach64_scaler_yuyv_luma(mach64, format, base, pitch, x_next, y_next);
-        int u01;
-        int v01;
-        int u10;
-        int v10;
-        int u11;
-        int v11;
-
-        mach64_scaler_yuyv_chroma(mach64, format, base, pitch, uv_x_next, y, signed_uv, passthrough, &u01, &v01);
-        mach64_scaler_yuyv_chroma(mach64, format, base, pitch, uv_x, y_next, signed_uv, passthrough, &u10, &v10);
-        mach64_scaler_yuyv_chroma(mach64, format, base, pitch, uv_x_next, y_next, signed_uv, passthrough, &u11, &v11);
-        luma = mach64_scaler_lerp4(mach64_scaler_lerp4(y00, y10, v_fraction), mach64_scaler_lerp4(y01, y11, v_fraction), h_fraction);
-        u    = mach64_scaler_lerp4_signed(mach64_scaler_lerp4_signed(u00, u10, v_fraction),
-                                          mach64_scaler_lerp4_signed(u01, u11, v_fraction), uv_fraction);
-        v    = mach64_scaler_lerp4_signed(mach64_scaler_lerp4_signed(v00, v10, v_fraction),
-                                          mach64_scaler_lerp4_signed(v01, v11, v_fraction), uv_fraction);
-    }
-    if (passthrough) {
-        /* Y, U and V as stored, in the red, green and blue lanes. */
-        rgba_t c = { luma, mach64_3d_clamp8(u), mach64_3d_clamp8(v), 255 };
-
-        return c;
-    }
-    return mach64_3d_yuv_rgba(mach64, luma, u, v, 255);
-}
-
-/* The source color key (CLR_CMP_SRC 2) on one source pixel. */
-static int
-mach64_scaler_source_key_inhibits(mach64_3d_t *ctx, int format, uint32_t base, uint32_t pitch, int x, int y)
-{
-    mach64_t *mach64 = ctx->mach64;
-    rgba_t    color;
-
-    if (((mach64->clr_cmp_cntl >> 24) & 3) != 2)
-        return 0;
-
-    if (format == 2)
-        return mach64_3d_texel_key_match_index(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask,
-                                               mach64_3d_texture_palette_texel_index(mach64->dp_pix_width,
-                                                                                     mach64_3d_vram_read8(mach64, base + y * pitch + x)));
-
-    if (mach64_scaler_yuv422(format)) {
-        uint32_t raw       = mach64_scaler_yuyv_pair(mach64, format, base, pitch, x >> 1, y);
-        int      signed_uv = !!(ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE);
-
-        color = mach64_3d_yuv_rgba(mach64, mach64_yuyv_y(raw, x), mach64_yuv_chroma(mach64_yuyv_u(raw), signed_uv),
-                                   mach64_yuv_chroma(mach64_yuyv_v(raw), signed_uv), 255);
-    } else
-        color = mach64_scaler_read_source(ctx, format, base, pitch, x, y, 0);
-
-    return mach64_3d_texel_key_match(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, mach64_3d_clamp8(color.r),
-                                     mach64_3d_clamp8(color.g), mach64_3d_clamp8(color.b));
-}
-
-/* As for a texture: any of the filtered pixels, or with NEAREST_TEX_VIS
-   only the nearest one, can hide a destination pixel. */
-static int
-mach64_scaler_source_inhibits(mach64_3d_t *ctx, int format, uint32_t base, uint32_t pitch, int x, int x_next, int y, int y_next,
-                              unsigned h_fraction, unsigned v_fraction, int replicate)
-{
-    int p00;
-    int p10;
-    int p01;
-    int p11;
-
-    if (((ctx->mach64->clr_cmp_cntl >> 24) & 3) != 2)
-        return 0;
-
-    p00 = mach64_scaler_source_key_inhibits(ctx, format, base, pitch, x, y);
-    if (replicate)
-        return p00;
-    p10 = mach64_scaler_source_key_inhibits(ctx, format, base, pitch, x_next, y);
-    p01 = mach64_scaler_source_key_inhibits(ctx, format, base, pitch, x, y_next);
-    p11 = mach64_scaler_source_key_inhibits(ctx, format, base, pitch, x_next, y_next);
-
-    if (ctx->regs[SCALE_3D_CNTL >> 2] & NEAREST_TEX_VIS) {
-        if (v_fraction >= 8)
-            return (h_fraction >= 8) ? p11 : p01;
-        return (h_fraction >= 8) ? p10 : p00;
-    }
-    return p00 || p10 || p01 || p11;
-}
-
-static rgba_t
-mach64_scaler_lerp_rgba(rgba_t first, rgba_t second, unsigned coefficient)
-{
-    rgba_t result;
-
-    result.r = mach64_scaler_lerp4(mach64_3d_clamp8(first.r), mach64_3d_clamp8(second.r), coefficient);
-    result.g = mach64_scaler_lerp4(mach64_3d_clamp8(first.g), mach64_3d_clamp8(second.g), coefficient);
-    result.b = mach64_scaler_lerp4(mach64_3d_clamp8(first.b), mach64_3d_clamp8(second.b), coefficient);
-    result.a = mach64_scaler_lerp4(mach64_3d_clamp8(first.a), mach64_3d_clamp8(second.a), coefficient);
-    return result;
-}
-
-/*
- * One destination pixel: blended when ALPHA_FOG_EN says so, compared,
- * mixed by DP_MIX's foreground function and written through WRITE_MASK.
- * CLR_CMP_SRC 1 compares the scaled pixel itself; 3 is reserved.
- */
-/*
- * A YUV 422 destination pixel: its Y, and U or V by its place in the pair,
- * U first in both types, in VYUY's byte order. The pipeline carries Y, U and V in
- * the red, green and blue lanes, as a YUV source passes them on
- * unconverted; an RGB source is converted. ATI's DirectDraw driver
- * (macxdd32 4.11) does its MPEG motion compensation on packed YUV surfaces
- * so: copies, ONE/ONE adds of the error blocks and averages (DP_MIX 17h).
- */
-static int
-mach64_scaler_yuv422_pixel_is_v(uint32_t addr)
-{
-    return (addr >> 1) & 1;
-}
-
-static rgba_t
-mach64_scaler_yuv422_read_dst(mach64_t *mach64, uint32_t addr, int format)
-{
-    uint32_t raw = mach64_scaler_yuv422_order(mach64_3d_vram_read(mach64, addr, 2), format);
-    rgba_t   c   = { raw & 0xff, 128, 128, 255 };
-
-    if (mach64_scaler_yuv422_pixel_is_v(addr))
-        c.b = raw >> 8;
-    else
-        c.g = raw >> 8;
-    return c;
-}
-
-/* An RGB source into a YUV 422 destination, which RRG-G03300 table 5-9 does
-   not list, and no guide gives equations for: BT.601, full range. */
-static rgba_t
-mach64_scaler_rgb_to_yuv(rgba_t c)
-{
-    int    r   = mach64_3d_clamp8(c.r);
-    int    g   = mach64_3d_clamp8(c.g);
-    int    b   = mach64_3d_clamp8(c.b);
-    int    y   = (77 * r + 150 * g + 29 * b + 128) >> 8;
-    rgba_t yuv = { y, mach64_3d_clamp8((((b - y) * 144) >> 8) + 128), mach64_3d_clamp8((((r - y) * 183) >> 8) + 128), c.a };
-
-    return yuv;
-}
-
-/* DP_MIX on a YUV 422 pixel works on its two bytes apart; 17h averages
-   each, as MPEG's bidirectional prediction wants. */
-static uint32_t
-mach64_scaler_mix_bytes(uint32_t src, uint32_t dst, unsigned function, int bytes)
-{
-    uint32_t ret = 0;
-
-    if ((function & 0x1f) != 0x17)
-        return mach64_scaler_mix(src, dst, function);
-    for (int i = 0; i < bytes; i++)
-        ret |= ((((src >> (i * 8)) & 0xff) + ((dst >> (i * 8)) & 0xff)) >> 1) << (i * 8);
-    return ret;
-}
-
-/*
- * The Rage XL's IDCT_EN: the IDCT's residual sample takes the place of the
- * destination in the blend, which becomes Src + Dst, clamped to 0-255
- * (XL/XC RRG: ALPHA_TST_CNTL, p. 5-19 / PDF 163). It goes into every
- * component the pixel has.
- */
-static rgba_t
-mach64_scaler_add_residual(rgba_t src, int resid)
-{
-    src.r = mach64_3d_clamp8(src.r + resid);
-    src.g = mach64_3d_clamp8(src.g + resid);
-    src.b = mach64_3d_clamp8(src.b + resid);
-    return src;
-}
-
+/* CLR_CMP_SRC 2 on the source's pixels: their colour as RGB888, or a pseudo-colour one's index as DP_PIX_WIDTH's CI4
+   nibble and bank make it of its byte, a bit of the key above those a 0; any of the pixels the filter reads, or with
+   NEAREST_TEX_VIS the one it weighs most, can hide a destination pixel. */
 static void
-mach64_scaler_write_pixel_yuv422(mach64_3d_t *ctx, uint32_t addr, int format, rgba_t src, int src_is_yuv, int source_inhibits, int idct,
-                                 int resid)
+mach64_scaler_source_key(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_t *op)
 {
-    mach64_t *mach64 = ctx->mach64;
-    uint32_t  cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
-    uint32_t  dst    = mach64_3d_vram_read(mach64, addr, 2);
-    int       is_v   = mach64_scaler_yuv422_pixel_is_v(addr);
-    uint32_t  packed;
-    uint32_t  result;
-    int       inhibits;
+    const mach64_t *mach64 = ctx->mach64;
+    const int       index  = sc->src_type == GFX3D_FMT_CI8;
+    const uint32_t  width  = index ? 0xff : 0xffffff;
+    const uint32_t  ci4    = mach64->dp_pix_width & (CI4_RGB_LOW_NIBBLE | CI4_RGB_HIGH_NIBBLE);
+    uint32_t        clr    = mach64->clr_cmp_clr;
+    uint32_t        mask   = mach64->clr_cmp_mask;
+    int             never  = (clr & mask & ~width) != 0;
 
-    if (!src_is_yuv)
-        src = mach64_scaler_rgb_to_yuv(src);
-    if (idct)
-        src = mach64_scaler_add_residual(src, resid);
-    else if (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND)
-        src = mach64_3d_blend(cntl, src, mach64_scaler_yuv422_read_dst(mach64, addr, format));
-    packed = mach64_scaler_yuv422_order(mach64_3d_clamp8(src.r) | ((uint32_t) mach64_3d_clamp8(is_v ? src.b : src.g) << 8), format);
+    if (index && ((ci4 == CI4_RGB_LOW_NIBBLE) || (ci4 == CI4_RGB_HIGH_NIBBLE))) {
+        const uint32_t bank  = ((mach64->dp_pix_width >> CI4_RGB_INDEX_SHIFT) & 0x0f) << 4;
+        const unsigned shift = (ci4 == CI4_RGB_HIGH_NIBBLE) ? 4 : 0;
+
+        never |= ((bank ^ clr) & mask & 0xf0) != 0;
+        clr  = (clr & 0x0f) << shift;
+        mask = (mask & 0x0f) << shift;
+    }
+    mach64_scaler_compare(mach64->clr_cmp_cntl, clr, mask & width, never, &op->source_key);
+    op->source.key_taps = (ctx->regs[SCALE_3D_CNTL >> 2] & NEAREST_TEX_VIS) ? GFX3D_KEY_TAPS_HEAVIEST : GFX3D_KEY_TAPS_ANY;
+}
+
+/* CLR_CMP_CNTL: CLR_CMP_SRC 0 compares the destination, 1 the blended, packed pixel, 2 the source's pixels; 3 is
+   reserved. A match draws nothing. */
+static void
+mach64_scaler_keys(mach64_3d_t *ctx, const mach64_scaler_t *sc, gfx3d_blit_t *op)
+{
+    const mach64_t *mach64 = ctx->mach64;
 
     switch ((mach64->clr_cmp_cntl >> 24) & 3) {
         case 0:
-            inhibits = mach64_3d_color_compare_inhibits(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, dst);
+            mach64_scaler_compare(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, 0, &op->dest_key);
             break;
         case 1:
-            inhibits = mach64_3d_color_compare_inhibits(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, packed);
+            mach64_scaler_compare(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, 0, &op->source_key);
+            op->source.key_after_blend = 1;
             break;
         case 2:
-            inhibits = source_inhibits;
+            if (!sc->intra)
+                mach64_scaler_source_key(ctx, sc, op);
             break;
         default:
-            inhibits = 0;
             break;
     }
-    if (inhibits)
-        return;
-
-    result = mach64_scaler_mix_bytes(packed, dst, (mach64->dp_mix >> 16) & 0x1f, 2) & 0xffff;
-    result = (result & mach64->write_mask) | (dst & ~mach64->write_mask);
-    mach64_3d_vram_write(mach64, addr, result & 0xffff, 2);
+    for (int k = 0; k < 4; k++)
+        if (((k & 2) && (op->source_key.mode != GFX3D_KEY_OFF)) || ((k & 1) && (op->dest_key.mode != GFX3D_KEY_OFF)))
+            op->outcome[k].action = GFX3D_BLIT_STORE_NOTHING;
 }
 
+/* DP_MIX's foreground function as the pixel's store: 0-Fh a raster operation of S and D (RRG 3-35), 17h their
+   average, of each byte of a YUV 422 pixel apart, as MPEG's bidirectional prediction wants, and the others S. ATI's
+   DirectDraw driver (macxdd32 4.11) does its MPEG motion compensation on packed YUV surfaces so: copies, ONE/ONE adds
+   of the error blocks and averages. An average takes the blended pixel. */
 static void
-mach64_scaler_write_pixel(mach64_3d_t *ctx, uint32_t addr, int format, int x, int y, rgba_t src, int source_inhibits, int idct, int resid)
+mach64_scaler_mix(const mach64_t *mach64, const mach64_scaler_t *sc, gfx3d_blit_t *op)
 {
-    mach64_t *mach64     = ctx->mach64;
-    uint32_t  cntl       = ctx->regs[SCALE_3D_CNTL >> 2];
-    int       bpp        = mach64_scaler_destination_bpp(format);
-    uint32_t  pixel_mask = bpp == 4 ? 0xffffffffu : ((1u << (bpp * 8)) - 1);
-    uint32_t  dst        = mach64_3d_vram_read(mach64, addr, bpp);
-    uint32_t  packed;
-    uint32_t  result;
-    int       inhibits;
+    const int            mix     = (mach64->dp_mix >> 16) & 0x1f;
+    gfx3d_blit_outcome_t outcome = { GFX3D_BLIT_STORE_ROP, 0xcc };
 
-    if (idct)
-        src = mach64_scaler_add_residual(src, resid);
-    else if (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND)
-        src = mach64_3d_blend(cntl, src, mach64_3d_unpack(ctx, format, dst, 0));
-
-    if (format == 2)
-        packed = ((mach64_3d_clamp8(src.r) >> 5) << 5) | ((mach64_3d_clamp8(src.g) >> 5) << 2) | (mach64_3d_clamp8(src.b) >> 6);
-    else
-        packed = mach64_3d_pack(ctx, &ctx->dither, format, src, x, y);
-    packed &= pixel_mask;
-
-    switch ((mach64->clr_cmp_cntl >> 24) & 3) {
-        case 0:
-            inhibits = mach64_3d_color_compare_inhibits(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, dst);
-            break;
-        case 1:
-            inhibits = mach64_3d_color_compare_inhibits(mach64->clr_cmp_cntl, mach64->clr_cmp_clr, mach64->clr_cmp_mask, packed);
-            break;
-        case 2:
-            inhibits = source_inhibits;
-            break;
-        default:
-            inhibits = 0;
-            break;
+    if (mix < 16)
+        outcome.rop = mach64_mix_rop(mix);
+    else if (mix == 0x17) {
+        outcome.action             = GFX3D_BLIT_STORE_AVERAGE;
+        op->average_breaks         = mach64_scaler_yuv422(sc->dst_format) ? 0x8080 : 0;
+        op->source.key_after_blend = op->blend.enable;
     }
-    if (inhibits || (bpp < 1) || (bpp > 4))
-        return;
+    for (int k = 0; k < 4; k++)
+        if (op->outcome[k].action != GFX3D_BLIT_STORE_NOTHING)
+            op->outcome[k] = outcome;
+}
 
-    result = mach64_scaler_mix(packed, dst, (mach64->dp_mix >> 16) & 0x1f) & pixel_mask;
-    result = (result & mach64->write_mask) | (dst & ~mach64->write_mask);
-    mach64_3d_vram_write(mach64, addr, result & pixel_mask, bpp);
+/* The 32-byte line of video memory at addr into the Rage Pro's texture cache, but for the line last brought in. */
+static void
+mach64_scaler_cache_line(mach64_3d_t *ctx, uint32_t addr, uint32_t *last)
+{
+    const uint32_t line = addr & ~31u;
+
+    if (line == *last)
+        return;
+    *last = line;
+    for (unsigned i = 0; i < 32; i++)
+        mach64_3d_texture_palette_cache_byte(ctx, line + i, mach64_3d_vram_read8(ctx->mach64, line + i));
+}
+
+/* A pixel of an accumulator's walk: at dx of its increments from start, held to 0 to limit. */
+static int
+mach64_scaler_held(int32_t start, uint32_t inc, int d, int limit)
+{
+    const int p = mach64_scaler_accum_pixel(start + (int32_t) ((uint32_t) d * inc));
+
+    return (p < 0) ? 0 : ((p > limit) ? limit : p);
 }
 
 /*
- * A scaled rectangle, started like a 2D one by the destination size: the
- * source is SCALE_Y_OFF, SCALE_WIDTH by SCALE_HEIGHT in SCALE_Y_PITCH, read
- * by the X and Y accumulators from SCALE_HACC and SCALE_VACC; a pixel past
- * the source's edge repeats the edge.
+ * The Rage Pro's texture cache: with TEX_CACHE_SIZE_SELECT a Y8 source's reads bring in the whole 32-byte line of each,
+ * and the texture palette's image with it (32 source bytes a pixel in ATI's palette upload). The scaler reads, at each
+ * pixel inside the scissors, the source pixels CLR_CMP_SRC 2 compares, the nearest and those to the right, below and
+ * both, and then those the filter weighs: the nearest, and unless SCALE_PIX_REP those below, to the right and both.
  */
+static void
+mach64_scaler_cache_fills(mach64_3d_t *ctx, const mach64_scaler_t *sc, int left, int top, int right, int bottom)
+{
+    static const int keyed_order[4]  = { 0, 1, 2, 3 };
+    static const int filter_order[4] = { 0, 2, 1, 3 };
+    mach64_t        *mach64          = ctx->mach64;
+    const int        taps            = (ctx->regs[SCALE_3D_CNTL >> 2] & SCALE_PIX_REP) ? 1 : 4;
+    const int        keyed           = ((mach64->clr_cmp_cntl >> 24) & 3) == 2;
+    uint32_t         last            = 1; /* no line */
+
+    mach64_vram_access_all(mach64);
+    for (int dy = 0; dy < sc->height; dy++) {
+        const int y = sc->dst_y + dy * sc->y_dir;
+        int       v[2];
+
+        if ((y < top) || (y >= bottom))
+            continue;
+        v[0] = mach64_scaler_held(sc->v_start, sc->y_inc, dy, sc->src_height - 1);
+        v[1] = (v[0] + 1 < sc->src_height) ? (v[0] + 1) : v[0];
+        for (int dx = 0; dx < sc->width; dx++) {
+            const int x = sc->dst_x + dx * sc->x_dir;
+            int       u[2];
+
+            if ((x < left) || (x >= right))
+                continue;
+            u[0] = mach64_scaler_held(sc->h_start, sc->x_inc, dx, sc->src_width - 1);
+            u[1] = (u[0] + 1 < sc->src_width) ? (u[0] + 1) : u[0];
+            for (int t = 0; keyed && (t < taps); t++)
+                mach64_scaler_cache_line(ctx, sc->src_base + (uint32_t) v[keyed_order[t] >> 1] * sc->src_pitch + (uint32_t) u[keyed_order[t] & 1], &last);
+            for (int t = 0; t < taps; t++)
+                mach64_scaler_cache_line(ctx, sc->src_base + (uint32_t) v[filter_order[t] >> 1] * sc->src_pitch + (uint32_t) u[filter_order[t] & 1], &last);
+        }
+    }
+}
+
+/* Draws a scaled rectangle, and moves SCALE_VACC on by the lines it drew. */
 static void
 mach64_scaler_draw(mach64_3d_t *ctx)
 {
-    mach64_t       *mach64     = ctx->mach64;
-    const uint32_t *regs       = ctx->regs;
-    int             replicate  = !!(regs[SCALE_3D_CNTL >> 2] & SCALE_PIX_REP);
-    uint32_t        src_base   = regs[SCALE_Y_OFF >> 2] & ((mach64->chip->engine3d == MACH64_3D_PRO) ? ~3u : ~7u);
-    int             src_width  = regs[SCALE_WIDTH >> 2] & 0x1fff;
-    int             src_height = regs[SCALE_HEIGHT >> 2] & 0x1fff;
-    uint32_t        src_pitch  = regs[SCALE_Y_PITCH >> 2] & 0x1fff;
-    /* The increments are unsigned, 12 fraction bits and 8
-       integer ones (RAGE PRO and Derivatives Programmer's Guide 8-14, for
-       the RAGE II/II+/IIC; RED_X_INC's S.8.12, RRG-G02700 6-12). */
-    uint32_t        x_inc      = regs[SCALE_X_INC >> 2] & 0x00fffff0;
-    uint32_t        xuv_inc    = regs[SCALE_XUV_INC >> 2] & 0x00fffff0;
-    uint32_t        y_inc      = regs[SCALE_Y_INC >> 2] & 0x00fffff0;
-    int32_t         h_start    = mach64_3d_sign_extend(regs[SCALE_HACC >> 2], 21);
-    int32_t         uv_start   = mach64_3d_sign_extend(regs[SCALE_UV_HACC >> 2], 21);
-    int32_t         v_start    = mach64_3d_sign_extend(regs[SCALE_VACC >> 2], 21);
-    int             src_format = mach64_3d_src_format(mach64);
-    int             dst_format = mach64_3d_dst_format(mach64);
-    int             dst_bpp    = mach64_scaler_destination_bpp(dst_format);
-    /* YUV in and YUV 422 out: Y, U and V go through as they are. */
-    int             passthrough = mach64_scaler_yuv(src_format) && mach64_scaler_yuv422(dst_format);
-    int             dst_pitch  = ((mach64->dst_off_pitch >> 22) & 0x3ff) << 3;
-    uint32_t        dst_base   = (mach64->dst_off_pitch & 0xfffff) << 3;
-    int             dst_x      = mach64_3d_sign_extend(mach64->dst_y_x >> 16, 13);
-    int             dst_y      = mach64_3d_sign_extend(mach64->dst_y_x, 15);
-    int             dst_width  = (mach64->dst_height_width >> 16) & 0x1fff;
-    int             dst_height = mach64->dst_height_width & 0x1fff;
-    int             x_dir      = (mach64->dst_cntl & DST_X_DIR) ? 1 : -1;
-    int             y_dir      = (mach64->dst_cntl & DST_Y_DIR) ? 1 : -1;
-    int             sc_left    = mach64_3d_sign_extend(mach64->sc_left_right, SC_X_BITS);
-    int             sc_right   = mach64_3d_sign_extend(mach64->sc_left_right >> 16, SC_X_BITS);
-    int             sc_top     = mach64_3d_sign_extend(mach64->sc_top_bottom, 15);
-    int             sc_bottom  = mach64_3d_sign_extend(mach64->sc_top_bottom >> 16, 15);
-    uint64_t        vram_size  = (uint64_t) mach64->vram_mask + 1;
-    uint32_t        cntl       = regs[SCALE_3D_CNTL >> 2];
-    int32_t         a_start    = mach64_3d_s8_12_decode(regs[ALPHA_START >> 2]);
-    int32_t         a_x_inc    = mach64_3d_s8_12_decode(regs[ALPHA_X_INC >> 2]);
-    int32_t         a_y_inc    = mach64_3d_s8_12_decode(regs[ALPHA_Y_INC >> 2]);
-    /* Inter draws add residuals to the scaled prediction; native intra
-       draws reconstruct around 128 even with alpha blending disabled. */
-    int             idct       = mach64->idct && (regs[RP_ALPHA_TST_CNTL >> 2] & RP_IDCT_EN) &&
-                                 ((((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND) || ctx->idct_render_intra);
-    uint32_t        vacc_advanced;
+    mach64_t         *mach64 = ctx->mach64;
+    const uint32_t    cntl   = ctx->regs[SCALE_3D_CNTL >> 2];
+    gfx3d_blit_t     *op     = &ctx->scaler_op;
+    gfx3d_blit_rect_t rect;
+    mach64_scaler_t   sc;
+    uint32_t          vacc;
 
-    /* XL RRG 5-45 permits packed 24-bit output only for scaling, without
-       alpha blending. Keep it out of the 3D pixel-width table. */
-    if (dst_format == 5 && (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND))
+    mach64_scaler_decode(ctx, &sc);
+    if ((sc.dst_format == 5) && (((cntl >> ALPHA_FOG_SHIFT) & 3) == ALPHA_FOG_BLEND))
         return;
-    if (src_width && src_height && src_pitch && dst_width && dst_height && mach64_scaler_source_bpp(src_format) && dst_bpp &&
-        mach64_scaler_destination_supported(dst_format)) {
-        mach64_vram_access_all(mach64);
-        if (idct)
-            mach64_idct_draw_begin(mach64, dst_width, dst_height);
-        for (int dy = 0; dy < dst_height; dy++) {
-            int      y          = dst_y + dy * y_dir;
-            int32_t  v_acc      = v_start + (int32_t) (dy * y_inc);
-            int      src_y      = mach64_scaler_accum_pixel(v_acc);
-            unsigned v_fraction = mach64_scaler_accum_fraction4(v_acc);
-            int      src_y_next;
-
-            if (src_y < 0)
-                src_y = 0;
-            if (src_y >= src_height)
-                src_y = src_height - 1;
-            src_y_next = (src_y + 1 >= src_height) ? (src_height - 1) : (src_y + 1);
-
-            for (int dx = 0; dx < dst_width; dx++) {
-                int      x          = dst_x + dx * x_dir;
-                int32_t  h_acc      = h_start + (int32_t) (dx * x_inc);
-                int      src_x      = mach64_scaler_accum_pixel(h_acc);
-                unsigned h_fraction = mach64_scaler_accum_fraction4(h_acc);
-                int      src_x_next;
-                int      inhibits;
-                int      resid;
-                int64_t  addr;
-                rgba_t   src;
-
-                if ((x < 0) || (y < 0) || (x < sc_left) || (x > sc_right) || (y < sc_top) || (y > sc_bottom))
-                    continue;
-
-                if (src_x < 0)
-                    src_x = 0;
-                if (src_x >= src_width)
-                    src_x = src_width - 1;
-                src_x_next = (src_x + 1 >= src_width) ? (src_width - 1) : (src_x + 1);
-
-                inhibits = mach64_scaler_source_inhibits(ctx, src_format, src_base, src_pitch, src_x, src_x_next, src_y,
-                                                         src_y_next, h_fraction, v_fraction, replicate);
-
-                if (mach64_scaler_yuv422(src_format)) {
-                    int      uv_width    = (src_width + 1) >> 1;
-                    /* Into a YUV 422 destination a pixel pair takes one
-                       chroma sample, at its first pixel: the second one's
-                       V (or U) comes from the same source pair. */
-                    int      pair_dx     = (passthrough && (((dst_base >> 1) + (uint32_t) (y * (dst_pitch >> 1)) + (uint32_t) x) & 1))
-                                               ? (dx - x_dir) : dx;
-                    int32_t  uv_acc      = uv_start + (int32_t) (pair_dx * xuv_inc);
-                    int      uv_x        = mach64_scaler_accum_pixel(uv_acc);
-                    unsigned uv_fraction = mach64_scaler_accum_fraction4(uv_acc);
-                    int      uv_x_next;
-
-                    if (uv_x < 0)
-                        uv_x = 0;
-                    if (uv_x >= uv_width)
-                        uv_x = uv_width - 1;
-                    uv_x_next = (uv_x + 1 >= uv_width) ? (uv_width - 1) : (uv_x + 1);
-
-                    src = mach64_scaler_sample_yuyv(ctx, src_format, passthrough, src_base, src_pitch, src_x, src_x_next, uv_x,
-                                                    uv_x_next, src_y, src_y_next, h_fraction, uv_fraction, v_fraction, replicate);
-                } else {
-                    rgba_t nearest;
-
-                    src     = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y, passthrough);
-                    nearest = src;
-                    if (!replicate) {
-                        rgba_t below       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x, src_y_next,
-                                                                       passthrough);
-                        rgba_t right       = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x_next, src_y,
-                                                                       passthrough);
-                        rgba_t below_right = mach64_scaler_read_source(ctx, src_format, src_base, src_pitch, src_x_next,
-                                                                       src_y_next, passthrough);
-
-                        src = mach64_scaler_lerp_rgba(mach64_scaler_lerp_rgba(src, below, v_fraction),
-                                                      mach64_scaler_lerp_rgba(right, below_right, v_fraction), h_fraction);
-                    }
-
-                    /* The scaled pixel's alpha follows the texel
-                       rules: without TEX_MAP_AEN it is the interpolated alpha
-                       (ALPHA_START and its increments), and TEX_AMASK_AEN
-                       makes the source's alpha bit a mask, taken from the
-                       nearest source pixel. Midway TouchMaster II fades 1555
-                       images through ALPHA_START with the mask on, and masks
-                       its 1555 glyphs. */
-                    if (cntl & TEX_AMASK_AEN)
-                        src.a = nearest.a;
-                    if (!mach64_3d_texture_alpha(cntl, &src, mach64_3d_s8_12_color((int64_t) a_start + (int64_t) dx * a_x_inc +
-                                                                                       (int64_t) dy * a_y_inc)))
-                        continue;
-                }
-
-                if (idct && ctx->idct_render_intra) {
-                    src.r = src.g = src.b = 128;
-                    src.a = 255;
-                    inhibits = 0;
-                }
-                addr = (int64_t) dst_base + ((int64_t) y * dst_pitch + x) * dst_bpp;
-                if ((addr < 0) || (((uint64_t) addr + dst_bpp) > vram_size))
-                    continue;
-                resid = idct ? mach64_idct_residual(mach64, dx, dy) : 0;
-                if (mach64_scaler_yuv422(dst_format))
-                    mach64_scaler_write_pixel_yuv422(ctx, addr, dst_format, src, passthrough, inhibits, idct, resid);
-                else
-                    mach64_scaler_write_pixel(ctx, addr, dst_format, x, y, src, inhibits, idct, resid);
-            }
+    if (mach64_scaler_draws(&sc)) {
+        gfx3d_blit_reset(op);
+        op->dst.buffer.offset = sc.dst_base;
+        op->dst.buffer.pitch  = sc.dst_pitch * gfx3d_bytes_per_pixel(sc.dst_type);
+        op->dst.format        = sc.dst_type;
+        op->write_mask        = mach64->write_mask;
+        op->clip_left         = mach64_3d_sign_extend(mach64->sc_left_right, SC_X_BITS);
+        op->clip_right        = mach64_3d_sign_extend(mach64->sc_left_right >> 16, SC_X_BITS) + 1;
+        op->clip_top          = mach64_3d_sign_extend(mach64->sc_top_bottom, 15);
+        op->clip_bottom       = mach64_3d_sign_extend(mach64->sc_top_bottom >> 16, 15) + 1;
+        op->clip_left         = (op->clip_left > 0) ? op->clip_left : 0;
+        op->clip_top          = (op->clip_top > 0) ? op->clip_top : 0;
+        op->order             = GFX3D_BLIT_WALKED; /* each pixel reads what those before it wrote */
+        op->x_reverse         = sc.x_dir < 0;
+        op->y_reverse         = sc.y_dir < 0;
+        rect.left             = (sc.x_dir > 0) ? sc.dst_x : (sc.dst_x - sc.width + 1);
+        rect.top              = (sc.y_dir > 0) ? sc.dst_y : (sc.dst_y - sc.height + 1);
+        rect.right            = rect.left + sc.width;
+        rect.bottom           = rect.top + sc.height;
+        rect.src_x = rect.src_y = rect.sel_x = rect.sel_y = 0;
+        op->rects             = &rect;
+        op->rect_count        = 1;
+        if ((mach64->chip->engine3d == MACH64_3D_PRO) && (sc.src_format == 8) && (ctx->regs[RP_TEX_CNTL >> 2] & RP_TEX_CACHE_SIZE_SELECT))
+            mach64_scaler_cache_fills(ctx, &sc, op->clip_left, op->clip_top, op->clip_right, op->clip_bottom);
+        mach64_scaler_source(ctx, &sc, &op->source);
+        if (sc.intra)
+            mach64_scaler_grey(ctx, &op->source);
+        if (mach64_scaler_yuv422(sc.dst_format))
+            op->to_yuv = mach64_scaler_r2y; /* RGB into YUV 422 */
+        else if ((sc.dst_format == 8) || (sc.dst_format == 9))
+            op->to_yuv = mach64_scaler_intensity[sc.dst_format == 9];
+        if ((sc.dst_format != 2) && !mach64_scaler_yuv422(sc.dst_format))
+            mach64_3d_reduce(mach64->chip->engine3d == MACH64_3D_PRO, mach64_3d_diffuses(mach64), cntl, sc.dst_format, &op->reduce);
+        if (mach64_3d_diffuses(mach64)) { /* on the X error diffusion of the draws before, which a pixel packed
+                                               undithered ends */
+            op->carry = &ctx->dither;
+            if (!(cntl & DITHER_EN) && (sc.dst_format != 2) && !mach64_scaler_yuv422(sc.dst_format))
+                ctx->dither.valid = 0;
         }
-        if (idct)
+        mach64_scaler_blend(ctx, &sc, op);
+        mach64_scaler_keys(ctx, &sc, op);
+        mach64_scaler_mix(mach64, &sc, op);
+        if (sc.idct) {
+            mach64_idct_draw_begin(mach64, sc.width, sc.height);
+            mach64_scaler_residual(ctx, &sc, &op->source.residual);
+        }
+        mach64_gfx3d_blit(mach64->gfx3d, op);
+        if (sc.idct)
             mach64_idct_draw_end(mach64);
     }
-
-    /* SCALE_VACC moves on by the lines drawn. */
-    vacc_advanced              = (uint32_t) ((int64_t) v_start + (int64_t) dst_height * y_inc);
-    ctx->regs[SCALE_VACC >> 2] = (ctx->regs[SCALE_VACC >> 2] & ~0x001ffff0) | (vacc_advanced & 0x001ffff0);
+    vacc = (uint32_t) ((int64_t) sc.v_start + (int64_t) sc.height * sc.y_inc);
+    ctx->regs[SCALE_VACC >> 2] = (ctx->regs[SCALE_VACC >> 2] & ~0x001ffff0) | (vacc & 0x001ffff0);
 }
 
 /* XL queues reconstruction rectangles ahead of their coefficient blocks.
@@ -4481,14 +3868,18 @@ mach64_3d_init(mach64_t *mach64)
     mach64_3d_t *ctx = calloc(1, sizeof(mach64_3d_t));
 
     mach64_3d_expand_table_init();
-    mach64_3d_dither_table_init();
     mach64_rp_tile_init();
-    ctx->mach64 = mach64;
+    ctx->mach64        = mach64;
+    ctx->grey          = 0xff808080;
+    ctx->grey_mem.base = (uint8_t *) &ctx->grey;
+    ctx->grey_mem.size = sizeof(ctx->grey);
     return ctx;
 }
 
 void
 mach64_3d_close(mach64_3d_t *ctx)
 {
+    if (ctx)
+        free(ctx->residual);
     free(ctx);
 }
