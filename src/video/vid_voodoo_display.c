@@ -611,8 +611,7 @@ skip_draw:
         voodoodisp_log("retrace %i %i %08x %i\n", voodoo->retrace_count, voodoo->swap_interval, voodoo->swap_offset, voodoo->swap_pending);
 #endif
         voodoo->retrace_count++;
-        voodoo_retrace_drawing(voodoo);
-        if (voodoo_flip_due(voodoo, &flip_offset)) {
+        if (voodoo_flip_due(voodoo, voodoo_retrace_drawing(voodoo), &flip_offset)) {
             voodoo->front_offset = flip_offset;
             memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
         }

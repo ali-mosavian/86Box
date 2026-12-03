@@ -319,12 +319,16 @@ voodoo_wait_for_render_thread_idle(voodoo_t *voodoo)
     }
 }
 
-/* At a retrace: what was drawn into the shown buffer since the last one goes to video memory, to be shown. */
-static __inline void
+/* At a retrace: what was drawn into the shown buffer since the last one goes to video memory, to be shown, as far
+   as the host has it; what voodoo_gfx3d_retrace() returns. */
+static __inline int
 voodoo_retrace_drawing(voodoo_t *voodoo)
 {
-    if (voodoo->gfx3d && voodoo_gfx3d_retrace(voodoo->gfx3d, voodoo))
+    const int state = voodoo->gfx3d ? voodoo_gfx3d_retrace(voodoo->gfx3d, voodoo) : 0;
+
+    if (state & VOODOO_GFX3D_LANDED)
         memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+    return state;
 }
 
 /* Shows the buffer at offset from the next retrace. */
@@ -337,12 +341,15 @@ voodoo_flip_at_retrace(voodoo_t *voodoo, uint32_t offset)
     thread_release_mutex(voodoo->swap_mutex);
 }
 
-/* At a retrace, after its drawing landed: whether a buffer waits to be shown, and where it is. */
+/* At a retrace whose drawing is as voodoo_retrace_drawing() returned: whether a buffer waits to be shown, and where it
+   is. None is shown while its drawing is behind: it waits for a later retrace. */
 static __inline int
-voodoo_flip_due(voodoo_t *voodoo, uint32_t *offset)
+voodoo_flip_due(voodoo_t *voodoo, int drawing, uint32_t *offset)
 {
     int due;
 
+    if (drawing & VOODOO_GFX3D_BEHIND)
+        return 0;
     thread_wait_mutex(voodoo->swap_mutex);
     due                  = voodoo->flip_pending;
     *offset              = voodoo->flip_offset;

@@ -41,7 +41,11 @@ extern void voodoo_gfx3d_fastfill(voodoo_gfx3d_t *g, const voodoo_t *voodoo, con
    retrace finishes. */
 extern void voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset);
 
-/* At a retrace: puts what was drawn into the shown buffer since into video memory; 1 when anything was. */
+/* At a retrace: puts what was drawn into the shown buffer since into video memory as far as the host has it, and
+   waits for no host GPU. VOODOO_GFX3D_LANDED when video memory took any of it, VOODOO_GFX3D_BEHIND while it lacks
+   some still, which a later retrace brings. */
+#define VOODOO_GFX3D_LANDED 1
+#define VOODOO_GFX3D_BEHIND 2
 extern int voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo);
 
 /* Before the CPU reads or writes [offset, offset + size): puts what was drawn over it into video memory, so that a

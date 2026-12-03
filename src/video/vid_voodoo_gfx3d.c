@@ -858,13 +858,6 @@ shown_bytes(const voodoo_t *voodoo)
     return rows * (uint32_t) voodoo->row_width;
 }
 
-/* Puts what was drawn into the colour buffer at shown, which scan-out shows, into video memory. */
-static void
-synchronize_shown(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t shown)
-{
-    gfx3d_guard_cpu_access(g->guard, shown, shown_bytes(voodoo));
-}
-
 void
 voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
 {
@@ -880,17 +873,20 @@ voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
 {
     uint32_t shown;
     int      drawn;
+    int      state = 0;
 
     if (!g->shown_drawn)
         return 0;
     gfx3d_guard_take(g->guard);
     shown          = g->shown;
     drawn          = g->shown_drawn;
-    g->shown_drawn = 0;
+    g->shown_drawn = 0; /* what is drawn into it from here on sets it again */
     gfx3d_guard_give(g->guard);
     if (drawn)
-        synchronize_shown(g, voodoo, shown);
-    return drawn;
+        state = gfx3d_guard_cpu_access_try(g->guard, shown, shown_bytes(voodoo));
+    if (state & GFX3D_SYNC_BEHIND)
+        g->shown_drawn = 1;
+    return ((state & GFX3D_SYNC_LANDED) ? VOODOO_GFX3D_LANDED : 0) | ((state & GFX3D_SYNC_BEHIND) ? VOODOO_GFX3D_BEHIND : 0);
 }
 
 /* Whether [offset, offset + size) lies in a command FIFO that is on: its words are commands and no pixels of a buffer,
