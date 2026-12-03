@@ -279,13 +279,27 @@ weighs_in_words(const gfx3d_texture_t *tex, gfx3d_filter_t filter)
     return (filter != GFX3D_FILTER_LINEAR) || (tex->weight_bits < 8);
 }
 
+/* The filter and level of detail rules and the orders a compiler samples in the span: on x86-64 every filter rule,
+   GFX3D_LOD_FOOTPRINT, GFX3D_LOD_TRIANGLE_W of a level of detail not fixed, and an order of levels in rows; on arm64,
+   so far, GFX3D_FILTER_RULE_FLOOR and GFX3D_LOD_FOOTPRINT without an order. */
+static int
+rules_inline(const gfx3d_texture_t *tex)
+{
+#if defined(GFX3D_JIT_ARM64)
+    return !tex->order && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT);
+#else
+    return (!tex->order || !tex->tiled_levels)
+        && ((tex->lod_rule == GFX3D_LOD_FOOTPRINT) || ((tex->lod_rule == GFX3D_LOD_TRIANGLE_W) && !tex->fixed_lod));
+#endif
+}
+
 int
 gfx3d_jit_stage_inline(const gfx3d_state_t *st, unsigned int i)
 {
     const gfx3d_texture_t *tex = &st->texture[i];
     gfx3d_jit_layout_t     layout;
 
-    return !gfx3d_layout_morton(tex->layout) && !tex->order && (tex->filter_rule == GFX3D_FILTER_RULE_FLOOR) && (tex->lod_rule == GFX3D_LOD_FOOTPRINT)
+    return !gfx3d_layout_morton(tex->layout) && rules_inline(tex)
         && !(tex->tiled_levels && (tex->format == GFX3D_FMT_CI4)) && !(tex->memory && tex->memory->pages)
         && (gfx3d_jit_decode_of(tex, &layout) != GFX3D_JIT_DECODE_NONE) && weighs_in_words(tex, tex->min_filter)
         && weighs_in_words(tex, tex->mag_filter);

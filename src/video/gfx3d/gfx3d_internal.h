@@ -599,6 +599,9 @@ extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
    once for its taps; 0 reads every tap the general way. The tests compare the two. */
 extern int gfx3d_texel_fast;
 
+/* GFX3D_LOD_TRIANGLE_W's 16ths of a level by the top 3 bits of w's mantissa. */
+extern const uint8_t gfx3d_w_sixteenths[8];
+
 /* Whether a combine, or a unit's two, is one the compilers and the shaders have: no operand quantized, the product the
    combiner's. */
 static inline int

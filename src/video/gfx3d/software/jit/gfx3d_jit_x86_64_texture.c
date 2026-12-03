@@ -20,7 +20,13 @@
  *          gfx3d_texture_plan plans. Then its coordinates are divided by
  *          w, floored as texel_floor floors them, wrapped, and its texels
  *          read as gfx3d_read_mem reads them, decoded, keyed, filtered
- *          and masked by the texel alpha mask.
+ *          and masked by the texel alpha mask. Under
+ *          GFX3D_FILTER_RULE_CELLS a coordinate takes its cell in doubles,
+ *          as linear_cell and nearest_cell do, and the lerps round; under
+ *          GFX3D_LOD_TRIANGLE_W the level of detail is the triangle's, from
+ *          the call's state, and w's, and plans as triangle_w_plan plans;
+ *          a level in an order of its own addresses its texels through the
+ *          order of the call's state.
  *
  *          A level is sampled through its entry in a table of every
  *          level of the stage the compiler places before the span's
@@ -56,6 +62,7 @@
 _Static_assert(GFX3D_MAX_TEXTURES == 2, "TEXMEM and PALETTE hold two stages");
 _Static_assert(offsetof(gfx3d_attr_t, tex[0]) == 36, "stage 0's coordinates are lanes 1-3 of the third vector");
 _Static_assert(offsetof(gfx3d_attr_t, tex[1]) == 48, "stage 1's coordinates are lanes 0-2 of the fourth vector");
+_Static_assert(sizeof(gfx3d_texel_order_t) == 16, "a level's order is two pointers");
 
 /* An entry of a stage's level table: the level that holds the texels of a level of detail's level. */
 enum {
@@ -67,7 +74,8 @@ enum {
     ENTRY_OFFSET    = 20, /* bytes of its first texel */
     ENTRY_TILE_ROWS = 24, /* rows of a band of its tiles, less one */
     ENTRY_TILE_STEP = 28, /* bytes a tile lies from the one before it across the band */
-    ENTRY_SIZE      = 32
+    ENTRY_LEVEL     = 32, /* the level it is, for its order */
+    ENTRY_SIZE      = 36
 };
 
 static void
@@ -113,13 +121,14 @@ x64jit_stage_tables(x64_t *a, const gfx3d_state_t *st, x64jit_stage_tables_t tab
             x64_u32(a, tex->level_offset[held]);
             x64_u32(a, rows);
             x64_u32(a, step);
+            x64_u32(a, held);
         }
     }
 }
 
-/* For each stage sampled in the span: TEXMEM its texel memory's base and size and PALETTE its palette, from the
-   call's state, and for a fixed level of detail IN_LEVEL and IN_FRACTION those of it; C_TEXEL. Uses rax, rcx and
-   rdx. */
+/* For each stage sampled in the span: TEXMEM its texel memory's base and size, PALETTE its palette and ORDER its order,
+   from the call's state, and for a fixed level of detail IN_LEVEL and IN_FRACTION those of it; C_TEXEL and C_LERP.
+   Uses rax, rcx, rdx and xmm4. */
 void
 x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st)
 {
@@ -134,6 +143,10 @@ x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st)
         x64_mov_ri32(a, X64_RCX, bits);
         x64_store(a, 32, frame(C_TEXEL + 4 * k), X64_RCX);
     }
+    x64_mov_ri32(a, X64_RCX, 128);
+    x64_movd_to_xmm(a, 0, 4, X64_RCX);
+    x64_pshufd(a, 4, 4, 0);
+    x64_movups_store(a, frame(C_LERP), 4);
     for (unsigned int i = 0; i < st->textures; i++) {
         const int32_t texture = (int32_t) (offsetof(gfx3d_state_t, texture) + i * sizeof(gfx3d_texture_t));
 
@@ -151,6 +164,8 @@ x64jit_stage_setup(x64_t *a, const gfx3d_state_t *st)
         x64_store(a, 32, frame(TEXMEM + 16 * i + 8), X64_RDX);
         x64_load(a, 64, X64_RDX, x64_at(X64_RAX, texture + (int32_t) offsetof(gfx3d_texture_t, palette)));
         x64_store(a, 64, frame(PALETTE + 8 * i), X64_RDX);
+        x64_load(a, 64, X64_RDX, x64_at(X64_RAX, texture + (int32_t) offsetof(gfx3d_texture_t, order)));
+        x64_store(a, 64, frame(ORDER + 8 * i), X64_RDX);
 
         if (gfx3d_stage_needs_lod(&st->texture[i]))
             continue;
@@ -358,6 +373,76 @@ emit_fraction(x64_t *a, int x, int u, float one, int dst)
     x64_patch(a, none[1], a->pos);
 }
 
+/* r11 = the double d, xmm x = it. */
+static void
+emit_double(x64_t *a, int x, double d)
+{
+    uint64_t bits;
+
+    memcpy(&bits, &d, 8);
+    x64_mov_ri64(a, X64_R11, bits);
+    x64_movd_to_xmm(a, 1, x, X64_R11);
+}
+
+/* dst = the cell of GFX3D_FILTER_RULE_CELLS of xmm x's float c: linear_cell(c) with weight_bits bits, its weight
+   stored at the frame offset weight, when linear; else nearest_cell(c). Within the limits m = floor(c * 2^k + 0.5) is
+   exact in doubles. Uses r11, xmm6 and xmm7. */
+static void
+emit_cell(x64_t *a, int x, unsigned int bits, int linear, int dst, int32_t weight)
+{
+    size_t big;
+    size_t small;
+    size_t whole;
+    size_t done[3];
+
+    if (linear) {
+        x64_mov_ri32(a, X64_R11, 0);
+        x64_store(a, 32, frame(weight), X64_R11);
+    }
+    x64_ucomiss_mem(a, x, frame(C_TEXEL));
+    big = x64_jcc(a, X64_CC_A); /* above the limit */
+    x64_ucomiss_mem(a, x, frame(C_TEXEL + 4));
+    small = x64_jcc(a, X64_CC_B); /* below the negative limit, or NaN */
+    x64_cvtss2sd(a, 6, x);
+    emit_double(a, 7, linear ? (double) (4096 << bits) : 65536.0);
+    x64_sse_rr(a, X64_SD, 0, 0x59, 6, 7); /* mulsd */
+    emit_double(a, 7, 0.5);
+    x64_sse_rr(a, X64_SD, 0, 0x58, 6, 7); /* addsd */
+    x64_cvttsd2si64(a, dst, 6);
+    x64_sse_rr(a, X64_SD, 1, 0x2a, 7, dst); /* cvtsi2sd */
+    x64_sse_rr(a, X64_PD, 0, 0x2e, 7, 6);   /* ucomisd */
+    whole = x64_jcc(a, X64_CC_BE);
+    x64_alu_ri(a, X64_SUB, 1, dst, 1); /* truncated up, towards 0 */
+    x64_patch(a, whole, a->pos);
+    if (linear) { /* m = ((that + 4095) >> 12) - 1, the cell below an edge */
+        x64_alu_ri(a, X64_ADD, 1, dst, 4095);
+        x64_shift_ri(a, 7, 1, dst, 12); /* sar */
+        x64_alu_ri(a, X64_SUB, 1, dst, 1);
+        x64_mov_rr(a, 0, X64_R11, dst);
+        x64_alu_ri(a, X64_AND, 0, X64_R11, (int32_t) ((1u << bits) - 1));
+        x64_shl(a, 0, X64_R11, (uint8_t) (8 - bits));
+        x64_store(a, 32, frame(weight), X64_R11);
+        x64_shift_ri(a, 7, 1, dst, (uint8_t) bits);
+    } else { /* (fixed - ((fixed + 2^20 - 1) >> 20)) >> 16 */
+        x64_mov_rr(a, 1, X64_R11, dst);
+        x64_alu_ri(a, X64_ADD, 1, X64_R11, (1 << 20) - 1);
+        x64_shift_ri(a, 7, 1, X64_R11, 20);
+        x64_alu_rr(a, X64_SUB, 1, dst, X64_R11);
+        x64_shift_ri(a, 7, 1, dst, 16);
+    }
+    done[0] = x64_jmp(a);
+    x64_patch(a, big, a->pos);
+    x64_mov_ri32(a, dst, GFX3D_TEXEL_LIMIT);
+    done[1] = x64_jmp(a);
+    x64_patch(a, small, a->pos);
+    x64_mov_ri32(a, dst, 0);
+    x64_ucomiss(a, x, X_ZERO);
+    done[2] = x64_jcc(a, X64_CC_P); /* NaN is 0 */
+    x64_mov_ri32(a, dst, (uint32_t) -GFX3D_TEXEL_LIMIT);
+    for (int k = 0; k < 3; k++)
+        x64_patch(a, done[k], a->pos);
+}
+
 /* reg = wrap_coord(reg, n, mode), n at field of the level's entry in rdi; under the border wrap reg stays, for
    emit_border to test. Uses r11. */
 static void
@@ -493,12 +578,24 @@ emit_tap(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, uint64_t decode_t
     emit_border(a, X64_RAX, ENTRY_WRAP_S, tex->wrap_s, border, &borders);
     emit_border(a, X64_RCX, ENTRY_WRAP_T, tex->wrap_t, border, &borders);
 
-    /* edx = the texel's address; in rows, ecx its index in the level */
+    /* edx = the texel's address; in rows or an order, ecx its index in the level */
     if (tex->tiled_levels)
         emit_tiled_address(a, tex, bpp);
     else {
-        x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
-        x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RAX);
+        if (tex->order) { /* order[level].u[u] ^ order[level].v[v] */
+            x64_load(a, 64, X64_R11, frame(ORDER + 8 * i));
+            x64_load(a, 32, X64_R8, x64_at(X64_RDI, ENTRY_LEVEL));
+            x64_shl(a, 1, X64_R8, 4);
+            x64_alu_rr(a, X64_ADD, 1, X64_R11, X64_R8);
+            x64_load(a, 64, X64_R8, x64_at(X64_R11, offsetof(gfx3d_texel_order_t, u)));
+            x64_load(a, 32, X64_RDX, x64_at_index(X64_R8, X64_RAX, 2, 0));
+            x64_load(a, 64, X64_R8, x64_at(X64_R11, offsetof(gfx3d_texel_order_t, v)));
+            x64_load(a, 32, X64_RCX, x64_at_index(X64_R8, X64_RCX, 2, 0));
+            x64_alu_rr(a, X64_XOR, 0, X64_RCX, X64_RDX);
+        } else {
+            x64_imul_rm(a, 0, X64_RCX, x64_at(X64_RDI, ENTRY_PITCH));
+            x64_alu_rr(a, X64_ADD, 0, X64_RCX, X64_RAX);
+        }
         x64_mov_rr(a, 0, X64_RDX, X64_RCX);
         if (ci4)
             x64_shr(a, 0, X64_RDX, 1);
@@ -583,32 +680,35 @@ emit_weights(x64_t *a, int32_t at, int w)
     x64_pshufd(a, w, w, 0);
 }
 
-/* The low dword of xmm x = lerp_argb of the ARGB8888 in x and y by the weights in xmm w. */
+/* The low dword of xmm x = lerp_argb of the ARGB8888 in x and y by the weights in xmm w, or lerp_rounded where
+   rounded. */
 static void
-emit_lerp(x64_t *a, int x, int y, int w)
+emit_lerp(x64_t *a, int x, int y, int w, int rounded)
 {
     x64_pop_rr(a, X64_PUNPCKLBW, x, y);
     x64_pop_rr(a, X64_PUNPCKLBW, x, X_ZERO);
     x64_pop_rr(a, X64_PMADDWD, x, w);
+    if (rounded)
+        x64_pop_rm(a, X64_PADDD, x, frame(C_LERP));
     x64_sse_shift(a, 0x72, 2, x, 8);
     x64_pop_rr(a, X64_PACKSSDW, x, x);
     x64_pop_rr(a, X64_PACKUSWB, x, x);
 }
 
-/* eax = the four texels at TAPS lerped across by SPOT's fraction of u, then down by that of v. Uses ecx, edx and
-   xmm4-xmm7. */
+/* eax = the four texels at TAPS lerped across by SPOT's fraction of u, then down by that of v, each lerp rounded
+   where rounded. Uses ecx, edx and xmm4-xmm7. */
 static void
-emit_bilerp(x64_t *a)
+emit_bilerp(x64_t *a, int rounded)
 {
     emit_weights(a, SPOT + 8, 6);
     x64_movd_load(a, 4, frame(TAPS));
     x64_movd_load(a, 5, frame(TAPS + 4));
-    emit_lerp(a, 4, 5, 6);
+    emit_lerp(a, 4, 5, 6, rounded);
     x64_movd_load(a, 5, frame(TAPS + 8));
     x64_movd_load(a, 7, frame(TAPS + 12));
-    emit_lerp(a, 5, 7, 6);
+    emit_lerp(a, 5, 7, 6, rounded);
     emit_weights(a, SPOT + 12, 6);
-    emit_lerp(a, 4, 5, 6);
+    emit_lerp(a, 4, 5, 6, rounded);
     x64_movd_from_xmm(a, X64_RAX, 4);
 }
 
@@ -663,7 +763,9 @@ emit_weigh(x64_t *a, unsigned int bits)
 static void
 emit_level(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t filter, uint64_t decode_table)
 {
-    const float one = tex->weight_bits ? (float) (1u << tex->weight_bits) : 256.0f;
+    const int          cells = tex->filter_rule == GFX3D_FILTER_RULE_CELLS;
+    const unsigned int bits  = tex->weight_bits;
+    const float        one   = (!cells && bits) ? (float) (1u << bits) : 256.0f;
 
     x64_movaps(a, 4, X_T2);
     x64_sse_rm(a, X64_SS, 0, 0x59, 4, x64_at(X64_RDI, ENTRY_SCALE_S)); /* mulss */
@@ -675,8 +777,13 @@ emit_level(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t 
         x64_sse_rr(a, X64_SS, 0, 0x58, 5, 6);
     }
     if (filter == GFX3D_FILTER_NEAREST) {
-        emit_floor(a, 4, X64_RAX);
-        emit_floor(a, 5, X64_RCX);
+        if (cells) {
+            emit_cell(a, 4, 0, 0, X64_RAX, 0);
+            emit_cell(a, 5, 0, 0, X64_RCX, 0);
+        } else {
+            emit_floor(a, 4, X64_RAX);
+            emit_floor(a, 5, X64_RCX);
+        }
         emit_tap(a, tex, i, decode_table);
         return;
     }
@@ -684,14 +791,21 @@ emit_level(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t 
     /* bilinear: the texel at u - 0.5, v - 0.5, the three after it, and the fractions towards them */
     x64_sse_rm(a, X64_SS, 0, 0x5c, 4, frame(C_TEXEL + 8)); /* subss 0.5 */
     x64_sse_rm(a, X64_SS, 0, 0x5c, 5, frame(C_TEXEL + 8));
-    emit_floor(a, 4, X64_RAX);
-    x64_store(a, 32, frame(SPOT), X64_RAX);
-    emit_fraction(a, 4, X64_RAX, one, X64_RCX);
-    x64_store(a, 32, frame(SPOT + 8), X64_RCX);
-    emit_floor(a, 5, X64_RAX);
-    x64_store(a, 32, frame(SPOT + 4), X64_RAX);
-    emit_fraction(a, 5, X64_RAX, one, X64_RCX);
-    x64_store(a, 32, frame(SPOT + 12), X64_RCX);
+    if (cells && bits && (bits < 8)) { /* the cells of linear_cell, their weights quantized */
+        emit_cell(a, 4, bits, 1, X64_RAX, SPOT + 8);
+        x64_store(a, 32, frame(SPOT), X64_RAX);
+        emit_cell(a, 5, bits, 1, X64_RAX, SPOT + 12);
+        x64_store(a, 32, frame(SPOT + 4), X64_RAX);
+    } else {
+        emit_floor(a, 4, X64_RAX);
+        x64_store(a, 32, frame(SPOT), X64_RAX);
+        emit_fraction(a, 4, X64_RAX, one, X64_RCX);
+        x64_store(a, 32, frame(SPOT + 8), X64_RCX);
+        emit_floor(a, 5, X64_RAX);
+        x64_store(a, 32, frame(SPOT + 4), X64_RAX);
+        emit_fraction(a, 5, X64_RAX, one, X64_RCX);
+        x64_store(a, 32, frame(SPOT + 12), X64_RCX);
+    }
     for (int k = 0; k < 4; k++) {
         x64_load(a, 32, X64_RAX, frame(SPOT));
         if (k & 1)
@@ -702,20 +816,23 @@ emit_level(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, gfx3d_filter_t 
         emit_tap(a, tex, i, decode_table);
         x64_store(a, 32, frame(TAPS + 4 * k), X64_RAX);
     }
-    if (tex->weight_bits)
-        emit_weigh(a, tex->weight_bits);
+    if (cells)
+        emit_bilerp(a, 1);
+    else if (bits)
+        emit_weigh(a, bits);
     else
-        emit_bilerp(a);
+        emit_bilerp(a, 0);
 }
 
 /* eax = lerp_argb of the ARGB8888 in eax and at the frame offset first, first's at the weight 256 - f, by the
-   weights in xmm6. Uses xmm4 and xmm5. */
+   weights in xmm6; rounded, as gfx3d_sample_texture blends two levels, under GFX3D_FILTER_RULE_CELLS. Uses xmm4 and
+   xmm5. */
 static void
-emit_blend_levels(x64_t *a, int32_t first)
+emit_blend_levels(x64_t *a, const gfx3d_texture_t *tex, int32_t first)
 {
     x64_movd_load(a, 4, frame(first));
     x64_movd_to_xmm(a, 0, 5, X64_RAX);
-    emit_lerp(a, 4, 5, 6);
+    emit_lerp(a, 4, 5, 6, tex->filter_rule == GFX3D_FILTER_RULE_CELLS);
     x64_movd_from_xmm(a, X64_RAX, 4);
 }
 
@@ -744,7 +861,29 @@ emit_fixed(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, const gfx3d_tex
     x64_mov_ri32(a, X64_RCX, (plan->fraction << 16) | (256 - plan->fraction));
     x64_movd_to_xmm(a, 0, 6, X64_RCX);
     x64_pshufd(a, 6, 6, 0);
-    emit_blend_levels(a, IN_TEXEL(i));
+    emit_blend_levels(a, tex, IN_TEXEL(i));
+}
+
+/* IN_LEVEL and IN_FRACTION of stage i = gfx3d_texture_detail's of the positive biased level of detail in xmm4: within
+   the levels, its whole and 256ths. Uses rax, rcx, r11, xmm5 and xmm6. */
+static void
+emit_detail(x64_t *a, const gfx3d_texture_t *tex, unsigned int i)
+{
+    if (tex->mip_filter == GFX3D_MIP_NONE)
+        x64_pop_rr(a, X64_PXOR, 6, 6);
+    else {
+        x64_movaps(a, 6, 4);
+        x64_load_float(a, 5, (float) gfx3d_last_level(tex), X64_R11);
+        x64_minss(a, 6, 5);
+    }
+    x64_cvttss2si(a, X64_RAX, 6);
+    x64_store(a, 32, frame(IN_LEVEL(i)), X64_RAX);
+    x64_cvtsi2ss(a, 5, X64_RAX);
+    x64_subss(a, 6, 5);
+    x64_load_float(a, 5, 256.0f, X64_R11);
+    x64_mulss(a, 6, 5);
+    x64_cvttss2si(a, X64_RCX, 6);
+    x64_store(a, 32, frame(IN_FRACTION(i)), X64_RCX);
 }
 
 /* eax = stage i sampled with the minification filter at the positive level of detail in xmm4, biased, planned as
@@ -757,22 +896,12 @@ emit_minified(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, const x64jit
     const int          two  = (tex->mip_filter == GFX3D_MIP_LINEAR) && last;
     size_t             one;
 
-    /* xmm4 = the level of detail within the levels; IN_LEVEL and IN_FRACTION its whole and fraction */
-    if (tex->mip_filter == GFX3D_MIP_NONE)
-        x64_pop_rr(a, X64_PXOR, 4, 4);
-    else {
+    /* IN_LEVEL and IN_FRACTION, eax the first's; xmm4 the level of detail within the levels */
+    emit_detail(a, tex, i);
+    if (tex->mip_filter != GFX3D_MIP_NONE) {
         x64_load_float(a, 5, (float) last, X64_R11);
         x64_minss(a, 4, 5);
     }
-    x64_cvttss2si(a, X64_RAX, 4);
-    x64_store(a, 32, frame(IN_LEVEL(i)), X64_RAX);
-    x64_cvtsi2ss(a, 5, X64_RAX);
-    x64_movaps(a, 6, 4);
-    x64_subss(a, 6, 5);
-    x64_load_float(a, 5, 256.0f, X64_R11);
-    x64_mulss(a, 6, 5);
-    x64_cvttss2si(a, X64_RCX, 6);
-    x64_store(a, 32, frame(IN_FRACTION(i)), X64_RCX);
 
     /* PLAN = the first level's: the nearest, the one below, or the one below and its next */
     if ((tex->mip_filter == GFX3D_MIP_NEAREST) || (tex->mip_filter == GFX3D_MIP_FLOOR)) {
@@ -806,7 +935,110 @@ emit_minified(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, const x64jit
     emit_entry(a, tables->levels, PLAN + 4);
     emit_level(a, tex, i, tex->min_filter, tables->decode);
     emit_weights(a, IN_FRACTION(i), 6);
-    emit_blend_levels(a, IN_TEXEL(i));
+    emit_blend_levels(a, tex, IN_TEXEL(i));
+    x64_patch(a, one, a->pos);
+}
+
+/* xmm4 = stage i's level of detail before its bias under GFX3D_LOD_TRIANGLE_W, as texture_lod takes it: the
+   triangle's, its texture's lod in the call's state, plus w_lod of the pixel's w. w_lod is taken from w as a double,
+   normal for every w a float has: its exponent and the top 3 bits of its mantissa. Uses rax, rcx, rdx, r11, xmm5-xmm7
+   and TAPS. */
+static void
+emit_w_lod(x64_t *a, unsigned int i)
+{
+    const int32_t texture = (int32_t) (offsetof(gfx3d_state_t, texture) + i * sizeof(gfx3d_texture_t));
+    size_t        none[2];
+
+    x64_load(a, 64, X64_RAX, frame(SLOT(ARG_STATE)));
+    x64_movss_load(a, 4, x64_at(X64_RAX, texture + (int32_t) offsetof(gfx3d_texture_t, lod)));
+    emit_coordinate(a, i, 2, 6);
+    x64_pop_rr(a, X64_PXOR, 5, 5);
+    x64_ucomiss(a, 6, X_ZERO);
+    none[0] = x64_jcc(a, X64_CC_BE); /* not positive, or NaN */
+    x64_cvtss2sd(a, 7, 6);
+    x64_sse_rr(a, X64_PD, 1, 0x7e, 7, X64_RAX); /* movq rax, xmm7 */
+    x64_mov_rr(a, 1, X64_RCX, X64_RAX);
+    x64_shr(a, 1, X64_RCX, 52); /* the exponent, the sign clear */
+    x64_alu_ri(a, X64_CMP, 0, X64_RCX, 0x7ff);
+    none[1] = x64_jcc(a, X64_CC_E); /* infinite */
+    x64_shr(a, 1, X64_RAX, 49);
+    x64_alu_ri(a, X64_AND, 0, X64_RAX, 7);
+    x64_mov_ri64(a, X64_R11, (uint64_t) (uintptr_t) gfx3d_w_sixteenths);
+    x64_load(a, 8, X64_RDX, x64_at_index(X64_R11, X64_RAX, 0, 0));
+    x64_mov_ri32(a, X64_RAX, 1023); /* (1 - e) 16ths less the mantissa's, e = exponent - 1022 */
+    x64_alu_rr(a, X64_SUB, 0, X64_RAX, X64_RCX);
+    x64_shl(a, 0, X64_RAX, 4);
+    x64_alu_rr(a, X64_SUB, 0, X64_RAX, X64_RDX);
+    x64_cvtsi2ss(a, 5, X64_RAX);
+    x64_load_float(a, 6, 1.0f / 16.0f, X64_R11);
+    x64_mulss(a, 5, 6); /* exact: a power of two */
+    x64_patch(a, none[0], a->pos);
+    x64_patch(a, none[1], a->pos);
+    x64_addss(a, 4, 5);
+}
+
+/* eax = stage i sampled with the minification filter at the positive biased level of detail in xmm4, planned as
+   triangle_w_plan plans it: the level its whole lies in (GFX3D_MIP_LINEAR) or the one above, no further than two
+   short of the last under a bilinear minification, blended with the next by 16ths of a level. Uses rcx, rdx, rdi, r8,
+   r10, r11, xmm4-xmm7 and PLAN. */
+static void
+emit_minified_w(x64_t *a, const gfx3d_texture_t *tex, unsigned int i, const x64jit_stage_tables_t *tables)
+{
+    const unsigned int top    = gfx3d_last_level(tex);
+    const unsigned int last   = ((tex->min_filter == GFX3D_FILTER_LINEAR) && (top >= 2)) ? (top - 2) : top;
+    const int          linear = tex->mip_filter == GFX3D_MIP_LINEAR;
+    size_t             one;
+    size_t             whole;
+
+    emit_detail(a, tex, i);
+    x64_mov_ri32(a, X64_RAX, 0);
+    if (tex->mip_filter != GFX3D_MIP_NONE) {
+        x64_load_float(a, 5, (float) top, X64_R11);
+        x64_minss(a, 4, 5);
+        x64_cvttss2si(a, X64_RAX, 4); /* positive: the floor */
+        if (!linear) {                /* the ceiling */
+            x64_cvtsi2ss(a, 5, X64_RAX);
+            x64_ucomiss(a, 5, 4);
+            whole = x64_jcc(a, X64_CC_AE);
+            x64_alu_ri(a, X64_ADD, 0, X64_RAX, 1);
+            x64_patch(a, whole, a->pos);
+        }
+        x64_mov_ri32(a, X64_RCX, last);
+        x64_alu_rr(a, X64_CMP, 0, X64_RAX, X64_RCX);
+        x64_cmov(a, X64_CC_A, 0, X64_RAX, X64_RCX);
+    }
+    x64_store(a, 32, frame(PLAN), X64_RAX);
+    if (linear) { /* PLAN + 4 the next level, PLAN + 8 whether there is one, PLAN + 16 its 16ths in 256ths */
+        x64_lea(a, X64_RCX, x64_at(X64_RAX, 1));
+        x64_store(a, 32, frame(PLAN + 4), X64_RCX);
+        x64_mov_ri32(a, X64_RCX, 0);
+        x64_mov_ri32(a, X64_RDX, 1);
+        x64_alu_ri(a, X64_CMP, 0, X64_RAX, (int32_t) last);
+        x64_cmov(a, X64_CC_B, 0, X64_RCX, X64_RDX);
+        x64_store(a, 32, frame(PLAN + 8), X64_RCX);
+        x64_cvtsi2ss(a, 5, X64_RAX);
+        x64_movaps(a, 6, 4);
+        x64_subss(a, 6, 5);
+        x64_load_float(a, 5, 16.0f, X64_R11);
+        x64_mulss(a, 6, 5);
+        x64_cvttss2si(a, X64_RCX, 6);
+        x64_shl(a, 0, X64_RCX, 4);
+        x64_store(a, 32, frame(PLAN + 16), X64_RCX);
+    }
+    if (tex->min_filter == GFX3D_FILTER_DISCARD)
+        return;
+    emit_entry(a, tables->levels, PLAN);
+    emit_level(a, tex, i, tex->min_filter, tables->decode);
+    if (!linear)
+        return;
+    x64_load(a, 32, X64_RCX, frame(PLAN + 8));
+    x64_alu_rr(a, X64_OR, 0, X64_RCX, X64_RCX);
+    one = x64_jcc(a, X64_CC_E);
+    x64_store(a, 32, frame(IN_TEXEL(i)), X64_RAX);
+    emit_entry(a, tables->levels, PLAN + 4);
+    emit_level(a, tex, i, tex->min_filter, tables->decode);
+    emit_weights(a, PLAN + 16, 6);
+    emit_blend_levels(a, tex, IN_TEXEL(i));
     x64_patch(a, one, a->pos);
 }
 
@@ -895,7 +1127,10 @@ x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_st
         emit_fixed(a, tex, i, &plan, tables);
     else {
         /* minified above a level of detail of 0, else magnified at the base level */
-        emit_lod(a, st, i);
+        if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
+            emit_w_lod(a, i);
+        else
+            emit_lod(a, st, i);
         if (tex->lod_bias != 0.0f) {
             x64_load_float(a, 5, tex->lod_bias, X64_R11);
             x64_addss(a, 4, 5);
@@ -904,7 +1139,10 @@ x64jit_sample(x64_t *a, const gfx3d_state_t *st, unsigned int i, const x64jit_st
         x64_store(a, 32, frame(PLAN + 12), X64_RAX);
         x64_ucomiss(a, 4, X_ZERO);
         magnified = x64_jcc(a, X64_CC_BE);
-        emit_minified(a, tex, i, tables);
+        if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
+            emit_minified_w(a, tex, i, tables);
+        else
+            emit_minified(a, tex, i, tables);
         if (tex->min_filter == GFX3D_FILTER_DISCARD)
             skips[n++] = x64_jmp(a);
         done = x64_jmp(a);
