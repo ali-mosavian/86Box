@@ -19,6 +19,7 @@
  *
  *          Copyright 2026 Ali Mosavian.
  */
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -221,6 +222,13 @@ bound(float v, int past, int whole)
     return (past < 0) ? ((int) floorf(v) - 1) : ((int) ceilf(v) + 1);
 }
 
+/* Whether the state is a span state, which only gfx3d_draw_spans draws. */
+static inline int
+span_state(const gfx3d_state_t *state)
+{
+    return state->span_color.bits != 0;
+}
+
 /* A triangle the backend refused, drawn in memory: out of line, so a draw the backend takes pays nothing for it. */
 __attribute__((noinline)) static void
 draw_refused(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0, const gfx3d_vertex_t *v1,
@@ -242,6 +250,8 @@ gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
 {
     gfx3d_coverage_t covered = { 0, 0 };
 
+    if (span_state(state))
+        return covered;
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, gfx3d_count_triangle(state, v0, v1, v2, pixel_center));
     if (!renderer->ops->draw(renderer->priv, state, v0, v1, v2, pixel_center))
@@ -295,6 +305,8 @@ gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_v
 {
     gfx3d_coverage_t covered = { 0, 0 };
 
+    if (span_state(state))
+        return covered;
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, gfx3d_count_line(state, v0, v1, last_pixel, pixel_center));
     if (!renderer->ops->draw_line || !renderer->ops->draw_line(renderer->priv, state, v0, v1, last_pixel, pixel_center))
@@ -312,12 +324,51 @@ gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gf
     gfx3d_coverage_t covered = { 0, 0 };
     unsigned int     pixels;
 
+    if (span_state(state))
+        return covered;
     /* in memory, as a draw the backend refused: the box about its ends, half its width out */
     nwrites = draw_in_memory(renderer, state, bound(fminf(v0->x, v1->x) - half, -1, state->clip_left),
                              bound(fminf(v0->y, v1->y) - half, -1, state->clip_top),
                              bound(fmaxf(v0->x, v1->x) + half, 1, state->clip_right),
                              bound(fmaxf(v0->y, v1->y) + half, 1, state->clip_bottom), writes);
     pixels  = gfx3d_draw_wide_line(&renderer->mem, state, v0, v1, width, pixel_center);
+    after_memory(renderer, writes, nwrites);
+    if (renderer->coverage)
+        covered = gfx3d_coverage_of(state, pixels);
+    return covered;
+}
+
+gfx3d_coverage_t
+gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_fixed_span_t *spans,
+                 unsigned int count)
+{
+    gfx3d_extent_t   writes[2];
+    unsigned int     nwrites;
+    gfx3d_coverage_t covered = { 0, 0 };
+    unsigned int     pixels;
+    int              x0 = INT_MAX;
+    int              y0 = INT_MAX;
+    int              x1 = INT_MIN;
+    int              y1 = INT_MIN;
+
+    if (!gfx3d_spans_drawn(state))
+        return covered;
+    for (unsigned int i = 0; i < count; i++) {
+        const gfx3d_fixed_span_t *sp   = &spans[i];
+        const int64_t             last = (int64_t) sp->x + sp->n - 1;
+
+        if (sp->n <= 0)
+            continue;
+        x0 = (sp->x < x0) ? sp->x : x0;
+        x1 = (last > x1) ? (int) ((last < INT_MAX) ? last : INT_MAX) : x1;
+        y0 = (sp->y < y0) ? sp->y : y0;
+        y1 = (sp->y > y1) ? sp->y : y1;
+    }
+    if (x0 > x1)
+        return covered;
+    /* in memory, as a draw the backend refused: the spans' box */
+    nwrites = draw_in_memory(renderer, state, x0, y0, x1, y1, writes);
+    pixels  = gfx3d_draw_fixed_spans(&renderer->mem, state, spans, count);
     after_memory(renderer, writes, nwrites);
     if (renderer->coverage)
         covered = gfx3d_coverage_of(state, pixels);

@@ -699,6 +699,16 @@ typedef enum gfx3d_blend_arithmetic_t {
     GFX3D_BLEND_SUM_ONCE /* with GFX3D_BLEND_OP_ADD: (s * fs + d * fd + 127) / 255, the factors of 255 */
 } gfx3d_blend_arithmetic_t;
 
+/* How a fixed-point sum of a span (gfx3d_fixed_span_t) reads: bits of it from shift up, 0 where bit zero_bit of those
+   is set, a sum that left its field at a thin draw's edge and comes back at the next pixel; zero_bit at or past bits,
+   no such bit. As the ATI 3D Rage reads a colour channel, { 16, 9, 8 }, held to 255, and its depth, { 12, 17, 16 }.
+   All zero, as gfx3d_state_reset leaves them: not a span state. */
+typedef struct gfx3d_fixed_rule_t {
+    uint8_t shift;
+    uint8_t bits;
+    uint8_t zero_bit;
+} gfx3d_fixed_rule_t;
+
 typedef struct gfx3d_state_t {
     /* destination */
     gfx3d_buffer_t color_buffer;
@@ -797,6 +807,11 @@ typedef struct gfx3d_state_t {
        added taken back, with or without a dither of this draw's */
     int                   dither_subtract;
     int                   round; /* without dither: round to the destination's precision, not truncate */
+
+    /* how gfx3d_draw_spans reads the sums of its spans' colour channels and depth; a state that sets span_color is a
+       span state, which gfx3d_draw, gfx3d_line and the other primitives draw nothing of */
+    gfx3d_fixed_rule_t span_color;
+    gfx3d_fixed_rule_t span_depth;
 } gfx3d_state_t;
 
 /* A texture stage's coordinates. With perspective, s and t hold s*w and t*w across a span and w is the reciprocal
@@ -822,6 +837,23 @@ typedef struct gfx3d_vertex_t {
     gfx3d_attr_t attr;
     float        lod[GFX3D_MAX_TEXTURES]; /* a triangle's, under GFX3D_LOD_TRIANGLE_W, its first vertex's; else unread */
 } gfx3d_vertex_t;
+
+/* A fixed-point sum along a span: at its first pixel, its change from a pixel to the next, and that change's own change
+   from a pixel to the next, 0 for a sum that changes evenly. */
+typedef struct gfx3d_fixed_t {
+    int64_t at;
+    int64_t step;
+    int64_t step2;
+} gfx3d_fixed_t;
+
+/* Pixels x to x + n - 1 of row y, drawn from x up, with their sums at x: each colour channel's and the depth's, read
+   as the state's span rules say. */
+typedef struct gfx3d_fixed_span_t {
+    int           y;
+    int           x;
+    int           n;
+    gfx3d_fixed_t r, g, b, a, z;
+} gfx3d_fixed_span_t;
 
 /* A rectangle of pixels in video memory that all become one value. */
 typedef struct gfx3d_fill_t {
@@ -1170,6 +1202,13 @@ extern gfx3d_coverage_t gfx3d_draw(gfx3d_renderer_t *renderer, const gfx3d_state
 extern gfx3d_coverage_t gfx3d_wide_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                         const gfx3d_vertex_t *v1, float width, float pixel_center);
 
+/* Draws spans of a span state, the rows of a trapezoid engine such as the ATI 3D Rage's, each with its sums: in memory
+   on every backend, on the caller's thread, after what was drawn over their bytes, as gfx3d_wide_line draws. The pixels
+   are in memory on return. A state that is not a span state, or that has textures, specular, a register combiner, a
+   stencil, a stipple or table fog, draws nothing. */
+extern gfx3d_coverage_t gfx3d_draw_spans(gfx3d_renderer_t *renderer, const gfx3d_state_t *state,
+                                         const gfx3d_fixed_span_t *spans, unsigned int count);
+
 /* As gfx3d_draw_line, as gfx3d_draw draws a triangle. */
 extern gfx3d_coverage_t gfx3d_line(gfx3d_renderer_t *renderer, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                    const gfx3d_vertex_t *v1, int last_pixel, float pixel_center);
@@ -1334,6 +1373,10 @@ extern void gfx3d_guard_drew(gfx3d_guard_t *guard, const gfx3d_state_t *state, i
 extern void gfx3d_guard_drew_triangle(gfx3d_guard_t *guard, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                       const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2);
 
+/* after a draw of spans of the state, as gfx3d_guard_drew over the rows they are on; */
+extern void gfx3d_guard_drew_spans(gfx3d_guard_t *guard, const gfx3d_state_t *state, const gfx3d_fixed_span_t *spans,
+                                   unsigned int count);
+
 /* after a gfx3d_fill the renderer took, its rectangle; after a gfx3d_blit, or a gfx3d_blit_line of the walk when walk
    is not NULL, or a gfx3d_blit_triangle, what it wrote of the memory drawn to. */
 extern void gfx3d_guard_filled(gfx3d_guard_t *guard, const gfx3d_fill_t *fill);
@@ -1402,6 +1445,16 @@ extern unsigned int gfx3d_draw_line(const gfx3d_memory_t *mem, const gfx3d_state
    rectangle, before depth and alpha tests. */
 extern unsigned int gfx3d_draw_wide_line(const gfx3d_memory_t *mem, const gfx3d_state_t *state, const gfx3d_vertex_t *v0,
                                          const gfx3d_vertex_t *v1, float width, float pixel_center);
+
+/* Rasterizes spans of a span state, each pixel's colour and depth its sums read as the state's span rules say, inside
+   the clip; a state gfx3d_draw_spans draws nothing of draws nothing here either. Returns the pixels inside the clip,
+   before depth and alpha tests. */
+extern unsigned int gfx3d_draw_fixed_spans(const gfx3d_memory_t *mem, const gfx3d_state_t *state,
+                                           const gfx3d_fixed_span_t *spans, unsigned int count);
+
+/* Whether gfx3d_draw_spans draws spans of the state: a span state without textures, specular, a register combiner, a
+   stencil, a stipple or table fog. */
+extern int gfx3d_spans_drawn(const gfx3d_state_t *state);
 
 /* Calls span(priv, y, x0, x1) for every row a triangle covers, with the fill rule of gfx3d_draw_triangle. Only
    rows clip_top <= y < clip_bottom are visited; x0 <= x < x1 is not clipped. */

@@ -1211,6 +1211,63 @@ test_wide_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A random fixed-point sum of a span: a value of a field from bit shift, stepping by up to a sixteenth of a unit. */
+static gfx3d_fixed_t
+random_fixed(int shift, uint32_t range)
+{
+    gfx3d_fixed_t f;
+
+    f.at    = (int64_t) (next() % range) << shift;
+    f.step  = (int64_t) (next() % (2u << (shift - 4))) - ((int64_t) 1 << (shift - 4));
+    f.step2 = 0;
+    return f;
+}
+
+/* Spans, which every backend draws in memory, land between the triangles the backend draws as on software. */
+static void
+test_spans(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t      st;
+    gfx3d_state_t      sp;
+    gfx3d_fixed_span_t s[8];
+    int                diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    st.depth_test  = 1;
+    st.depth_write = 1;
+    st.depth_func  = GFX3D_CMP_LESS;
+    sp             = st;
+    sp.span_color  = (gfx3d_fixed_rule_t) { 16, 9, 8 };
+    sp.span_depth  = (gfx3d_fixed_rule_t) { 12, 17, 16 };
+    for (int i = 0; i < 30; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        for (int k = 0; k < 8; k++) {
+            s[k].y = (int) (next() % HEIGHT);
+            s[k].x = (int) (next() % WIDTH) - 8;
+            s[k].n = (int) (next() % 64);
+            s[k].r = random_fixed(16, 256);
+            s[k].g = random_fixed(16, 256);
+            s[k].b = random_fixed(16, 256);
+            s[k].a = random_fixed(16, 256);
+            s[k].z = random_fixed(12, 65536);
+        }
+        gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+        gfx3d_draw_spans(gpu, &sp, s, 8);
+        gfx3d_draw_fixed_spans(&cpu_mem, &sp, s, 8);
+    }
+    gfx3d_synchronize(gpu);
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "spans: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
 /* A GPU backend counts what draws cover as software draws them: random triangles, clipped by rectangles, and lines,
    which it draws in memory. */
 static void
@@ -3025,6 +3082,7 @@ main(int argc, char **argv)
     test_wide_clip(gpu);
     test_points(gpu);
     test_wide_lines(gpu);
+    test_spans(gpu);
     test_color_op_and_texel_offset(gpu);
     test_guard(gpu);
     test_morton_synchronize_range(gpu);
