@@ -127,6 +127,8 @@ Build `mach64_accel_tests` and `mach64_3d_tests` with `BUILD_TESTING=ON`, then r
 
 `video/ati/vid_ati_mach64_3d_test.c` stubs the draw engine FIFO, the timing model and the render threads, so its card draws on one thread. It checks the 3D registers' fixed-point fields, the texture palette and keys, the texel path's packed forms (the 2x2 filter's blend two components at a time, every 16-bit texel unpacked through the expansion tables, and reads that wrap at the end of video memory), mip level selection, YUV and the scaler, then 1,077 draw cases through the registers against the whole frame and Z buffers: triangles of two trapezoids in ARGB1555, RGB565 and ARGB8888, shaded, textured and additive, in both directions and clipped; all eight Z tests; texel keys, alpha masks and the destination compare; the `DST_BRES_LNTH` commands of RRG-G02700 4-46; signed scissors; color and Z fields that wrap; textured lines; bilinear texel centers; and eight register streams of ATI3DCIF 4.03.2510's triangle setup against the color and depth planes of their vertices. The expected images are closed forms, not the engine's own helpers. The tests establish the documented register behavior and the engine's consistency, not the chip's undocumented rounding or dither.
 
+`video/ati/vid_ati_idct_test.c` (`ATI.IDCT`) checks a block the Mach64 and the Rage 128 share: the MPEG-2 scans against ISO/IEC 13818-2, the IDCT against the direct two-dimensional sum, and the DVD decoder's authentication port, its sessions, failures and coefficient scramble.
+
 # 3dfx Voodoo LOD log2
 
 Build `voodoo_lod_log2_tests` with `BUILD_TESTING=ON`, then run

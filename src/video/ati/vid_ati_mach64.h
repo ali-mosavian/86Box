@@ -50,6 +50,7 @@
 #include <86box/vid_ati_eeprom.h>
 #include <86box/gfx3d.h>
 #include <86box/bswap.h>
+#include "vid_ati.h"
 
 #ifdef CLAMP
 #    undef CLAMP

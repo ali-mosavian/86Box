@@ -68,7 +68,14 @@ target_include_directories(mach64_busmaster_tests PRIVATE
 )
 add_test(NAME Mach64.BusMaster COMMAND mach64_busmaster_tests)
 
-add_executable(mach64_idct_tests vid_ati_mach64_idct_test.c)
+# The IDCT and authentication port the Mach64 and the Rage 128 share
+add_executable(ati_idct_tests vid_ati_idct_test.c ../../../src/video/ati/vid_ati_idct.c)
+add_test(NAME ATI.IDCT COMMAND ati_idct_tests)
+if(UNIX)
+    target_link_libraries(ati_idct_tests PRIVATE m)
+endif()
+
+add_executable(mach64_idct_tests vid_ati_mach64_idct_test.c ../../../src/video/ati/vid_ati_idct.c)
 target_include_directories(mach64_idct_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include
     ${PROJECT_SOURCE_DIR}/src/cpu
@@ -80,7 +87,7 @@ if(UNIX)
 endif()
 
 foreach(target mach64_accel_tests mach64_3d_tests mach64_busmaster_tests)
-    target_sources(${target} PRIVATE ../../../src/video/ati/vid_ati_mach64_idct.c)
+    target_sources(${target} PRIVATE ../../../src/video/ati/vid_ati_mach64_idct.c ../../../src/video/ati/vid_ati_idct.c)
     if(UNIX)
         target_link_libraries(${target} PRIVATE m)
     endif()

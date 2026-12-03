@@ -67,6 +67,7 @@ esac
     "$SRC/video/ati/vid_ati_rage128_raster.c" \
     "$SRC/video/ati/vid_ati_rage128_mem.c" \
     "$SRC/video/ati/vid_ati_rage128_gfx3d.c" \
+    "$SRC/video/ati/vid_ati_idct.c" \
     -I "$GFX3D" -I "$GFX3D/gpu" -I "$GFX3D/shaders" $GFX3D_SRCS $GFX3D_JIT \
     "$SRC/device/i2c.c" \
     "$SRC/device/i2c_gpio.c" \
