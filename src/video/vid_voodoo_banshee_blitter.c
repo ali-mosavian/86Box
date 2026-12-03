@@ -13,7 +13,6 @@
  *          Copyright 2008-2020 Sarah Walker.
  */
 /*Current issues :
-  - missing YUV blits (YUV -> 32-bit, 24-bit, or 16-bit RGB now done)
   - missing wait for vsync
   - missing reversible lines
 
@@ -101,13 +100,6 @@
 #define BRES_ERROR_MASK                          (0xffff)
 #define BRES_ERROR_USE                           (1 << 31)
 
-enum {
-    COLORKEY_8,
-    COLORKEY_16,
-    COLORKEY_32,
-    COLORKEY_NONE /* a source no key compares: the foreground of a fill, a line or a polygon, and a monochrome one */
-};
-
 #ifdef ENABLE_BANSHEEBLT_LOG
 int bansheeblt_do_log = ENABLE_BANSHEEBLT_LOG;
 
@@ -125,162 +117,6 @@ bansheeblt_log(const char *fmt, ...)
 #else
 #    define bansheeblt_log(fmt, ...)
 #endif
-
-static int
-colorkey(voodoo_t *voodoo, uint32_t src, int src_notdst, int color_format)
-{
-    uint32_t min = src_notdst ? voodoo->banshee_blt.srcColorkeyMin : voodoo->banshee_blt.dstColorkeyMin;
-    uint32_t max = src_notdst ? voodoo->banshee_blt.srcColorkeyMax : voodoo->banshee_blt.dstColorkeyMax;
-
-    if (!(voodoo->banshee_blt.commandExtra & (src_notdst ? CMDEXTRA_SRC_COLORKEY : CMDEXTRA_DST_COLORKEY)))
-        return 0;
-
-    switch (color_format) {
-        case COLORKEY_8:
-            return ((src & 0xff) >= (min & 0xff)) && ((src & 0xff) <= (max & 0xff));
-
-        case COLORKEY_16:
-            {
-                int r = (src >> 11) & 0x1f;
-                int r_min = (min >> 11) & 0x1f;
-                int r_max = (max >> 11) & 0x1f;
-                int g = (src >> 5) & 0x3f;
-                int g_min = (min >> 5) & 0x3f;
-                int g_max = (max >> 5) & 0x3f;
-                int b = src & 0x1f;
-                int b_min = min & 0x1f;
-                int b_max = max & 0x1f;
-
-                return (r >= r_min) && (r <= r_max) && (g >= g_min) && (g <= g_max) && (b >= b_min) && (b <= b_max);
-            }
-
-        case COLORKEY_32:
-            {
-                int r = (src >> 16) & 0xff;
-                int r_min = (min >> 16) & 0xff;
-                int r_max = (max >> 16) & 0xff;
-                int g = (src >> 8) & 0xff;
-                int g_min = (min >> 8) & 0xff;
-                int g_max = (max >> 8) & 0xff;
-                int b = src & 0xff;
-                int b_min = min & 0xff;
-                int b_max = max & 0xff;
-
-                return (r >= r_min) && (r <= r_max) && (g >= g_min) && (g <= g_max) && (b >= b_min) && (b <= b_max);
-            }
-
-        default:
-            return 0;
-    }
-}
-
-static uint32_t
-MIX(voodoo_t *voodoo, uint32_t dest, uint32_t src, uint32_t pattern, int colour_format_src, int colour_format_dest)
-{
-    int      rop_nr = 0;
-    uint32_t result = 0;
-    uint32_t rop;
-
-    if (colorkey(voodoo, src, 1, colour_format_src))
-        rop_nr |= 2;
-    if (colorkey(voodoo, dest, 0, colour_format_dest))
-        rop_nr |= 1;
-
-    rop = voodoo->banshee_blt.rops[rop_nr];
-
-    if (rop & 0x01)
-        result |= (~pattern & ~src & ~dest);
-    if (rop & 0x02)
-        result |= (~pattern & ~src & dest);
-    if (rop & 0x04)
-        result |= (~pattern & src & ~dest);
-    if (rop & 0x08)
-        result |= (~pattern & src & dest);
-    if (rop & 0x10)
-        result |= (pattern & ~src & ~dest);
-    if (rop & 0x20)
-        result |= (pattern & ~src & dest);
-    if (rop & 0x40)
-        result |= (pattern & src & ~dest);
-    if (rop & 0x80)
-        result |= (pattern & src & dest);
-
-    return result;
-}
-
-static uint32_t
-get_addr(voodoo_t *voodoo, int x, int y, int src_notdst, uint32_t src_stride)
-{
-    uint32_t stride    = src_notdst ? src_stride : voodoo->banshee_blt.dst_stride;
-    uint32_t base_addr = src_notdst ? voodoo->banshee_blt.srcBaseAddr : voodoo->banshee_blt.dstBaseAddr;
-
-    if (src_notdst ? voodoo->banshee_blt.srcBaseAddr_tiled : voodoo->banshee_blt.dstBaseAddr_tiled)
-        return (base_addr + (x & 127) + ((x >> 7) * 128 * 32) + ((y & 31) * 128) + (y >> 5) * stride) & voodoo->fb_mask;
-    else
-        return (base_addr + x + y * stride) & voodoo->fb_mask;
-}
-
-static void
-PLOT(voodoo_t *voodoo, int x, int y, int pat_x, int pat_y, uint8_t pattern_mask, UNUSED(uint8_t rop), uint32_t src, int src_colorkey)
-{
-    switch (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) {
-        case DST_FORMAT_COL_8_BPP:
-            {
-                uint32_t addr    = get_addr(voodoo, x, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x + y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                uint32_t dest    = voodoo->vram[addr];
-                uint32_t pattern = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern8[(pat_x & 7) + (pat_y & 7) * 8];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                voodoo->vram[addr]              = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_8);
-                voodoo->changedvram[addr >> 12] = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_16_BPP:
-            {
-                uint32_t addr    = get_addr(voodoo, x * 2, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*2 + y*voodoo->banshee_blt.dst_stride)  & voodoo->fb_mask;
-                uint32_t dest    = *(uint16_t *) &voodoo->vram[addr];
-                uint32_t pattern = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern16[(pat_x & 7) + (pat_y & 7) * 8];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint16_t *) &voodoo->vram[addr] = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_16);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_24_BPP:
-            {
-                uint32_t addr    = get_addr(voodoo, x * 3, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*3 + y*voodoo->banshee_blt.dst_stride)  & voodoo->fb_mask;
-                uint32_t dest    = *(uint32_t *) &voodoo->vram[addr];
-                uint32_t pattern = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern24[(pat_x & 7) + (pat_y & 7) * 8];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint32_t *) &voodoo->vram[addr] = (MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-        case DST_FORMAT_COL_32_BPP:
-            {
-                uint32_t addr    = get_addr(voodoo, x * 4, y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + x*4 + y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                uint32_t dest    = *(uint32_t *) &voodoo->vram[addr];
-                uint32_t pattern = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern[(pat_x & 7) + (pat_y & 7) * 8];
-
-                if (addr > voodoo->fb_mask)
-                    break;
-
-                *(uint32_t *) &voodoo->vram[addr] = MIX(voodoo, dest, src, pattern, src_colorkey, COLORKEY_32);
-                voodoo->changedvram[addr >> 12]   = changeframecount;
-                break;
-            }
-
-        default:
-            break;
-    }
-}
 
 static void
 update_src_stride(voodoo_t *voodoo)
@@ -301,12 +137,10 @@ update_src_stride(voodoo_t *voodoo)
             bpp = 24;
             break;
         case SRC_FORMAT_COL_32_BPP:
-        case SRC_FORMAT_COL_YUYV:
-        case SRC_FORMAT_COL_UYVY:
             bpp = 32;
             break;
 
-        default:
+        default: /* a 4:2:2 pixel among them */
             bpp = 16;
             break;
     }
@@ -396,20 +230,19 @@ dst_format(const voodoo_t *voodoo, gfx3d_format_t *format)
     }
 }
 
-/* A surface of the engine's: pixels from a base in rows a stride of bytes apart, or with the base's tiled bit in
-   tiles of 128 bytes by 32 rows, a stride of bytes from a band of them to the next. */
+/* A buffer of the engine's in video memory: pixels from a base in rows a stride of bytes apart, or with the base's
+   tiled bit in tiles of 128 bytes by 32 rows, a stride of bytes from a band of them to the next. */
 static void
-surface_of(gfx3d_surface_t *s, gfx3d_format_t format, uint32_t base, int stride, int tiled)
+buffer_of(gfx3d_buffer_t *b, uint32_t base, int stride, int tiled)
 {
-    memset(s, 0, sizeof(gfx3d_surface_t));
-    s->buffer.offset = base;
-    s->buffer.pitch  = (uint32_t) stride;
+    memset(b, 0, sizeof(gfx3d_buffer_t));
+    b->offset = base;
+    b->pitch  = (uint32_t) stride;
     if (tiled) {
-        s->buffer.layout           = GFX3D_LAYOUT_TILES;
-        s->buffer.log2_tile_width  = 7;
-        s->buffer.log2_tile_height = 5;
+        b->layout           = GFX3D_LAYOUT_TILES;
+        b->log2_tile_width  = 7;
+        b->log2_tile_height = 5;
     }
-    s->format = format;
 }
 
 /* Whether a pixel of a surface in video memory may lie past its end, where an address wraps: one of columns left
@@ -487,7 +320,8 @@ blit_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
     if (!dst_format(voodoo, &format))
         return 0;
     gfx3d_blit_reset(op);
-    surface_of(&op->dst, format, voodoo->banshee_blt.dstBaseAddr, voodoo->banshee_blt.dst_stride, voodoo->banshee_blt.dstBaseAddr_tiled != 0);
+    op->dst.format = format;
+    buffer_of(&op->dst.buffer, voodoo->banshee_blt.dstBaseAddr, voodoo->banshee_blt.dst_stride, voodoo->banshee_blt.dstBaseAddr_tiled != 0);
     op->clip_left   = clip->x_min;
     op->clip_top    = clip->y_min;
     op->clip_right  = clip->x_max;
@@ -553,37 +387,78 @@ bound_destination(const voodoo_t *voodoo, gfx3d_blit_t *op)
                                    MIN(op->rects[i].right, op->clip_right), MIN(op->rects[i].bottom, op->clip_bottom));
 }
 
-/* Draws a blit, which the display draws again once video memory holds it. */
+/* Draws a blit, or a line of one along walk with its stipple when walk is not NULL, after the triangles queued
+   before it, with which the renderer orders it; the display draws it again once video memory holds it. */
 static void
-blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op)
+blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *stipple)
 {
     bound_destination(voodoo, op);
-    if (voodoo_gfx3d_blit(voodoo, op))
+    voodoo_wait_for_render_thread_idle(voodoo);
+    if (walk ? voodoo_gfx3d_blit_line(voodoo, op, walk, stipple) : voodoo_gfx3d_blit(voodoo, op))
         mark_drawn(voodoo, op);
 }
 
-/* A blit's source from the registers, but for where its pixels lie. One of a bit a pixel is the foreground colour
-   where the bit is set and the background elsewhere, or with TRANS_MONO a pixel left as it is, and no key compares
-   it. One of the destination's pixels is read as it is, and by ROP2 and ROP3 where it is inside the source key's
-   range, the key's bit of commandExtra set. 0 for a source the engine converts. */
+/* A blit's source from the registers, but for the buffer its pixels lie in. 0 for one the engine does not draw from.
+
+   One of a bit a pixel is the foreground colour where the bit is set and the background elsewhere, or with
+   TRANS_MONO a pixel left as it is, and no key compares it. One of the destination's format is read as it is.
+   Between 16, 24 and 32 bits a pixel the engine converts: fewer bits a channel widen by their top bits again
+   below them, more are cut, and a pixel made 32 bits has a top byte of 0. A 4:2:2 pixel, 16 bits with the chroma
+   of the pair it is in, becomes those formats' red, green and blue by ITU-R BT.601 over the whole of 0 to 255.
+   Indices of 8 bits convert neither way.
+
+   With the source key's bit of commandExtra set, a pixel inside the key's range as the source's own format holds
+   it draws by ROP2 and ROP3; no key compares a 4:2:2 one. */
 static int
 source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
 {
+    static const gfx3d_yuv_matrix_t bt601 = {
+        .coef   = { { 256, 0, 359 }, { 256, -88, -183 }, { 256, 453, 0 } },
+        .offset = { -359 * 128,      (88 + 183) * 128,   -453 * 128      },
+        .shift  = 8
+    };
     const uint32_t format = voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK;
+    const int      yuv    = (format == SRC_FORMAT_COL_YUYV) || (format == SRC_FORMAT_COL_UYVY);
 
-    if (format == SRC_FORMAT_COL_1_BPP) {
-        op->source.kind        = GFX3D_BLIT_SRC_MONO;
-        op->source.foreground  = voodoo->banshee_blt.colorFore;
-        op->source.background  = voodoo->banshee_blt.colorBack;
-        op->source.transparent = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) != 0;
-        return 1;
+    switch (format) {
+        case SRC_FORMAT_COL_1_BPP:
+            op->source.kind        = GFX3D_BLIT_SRC_MONO;
+            op->source.foreground  = voodoo->banshee_blt.colorFore;
+            op->source.background  = voodoo->banshee_blt.colorBack;
+            op->source.transparent = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) != 0;
+            return 1;
+        case SRC_FORMAT_COL_8_BPP:
+            op->source.surface.format = GFX3D_FMT_CI8;
+            break;
+        case SRC_FORMAT_COL_16_BPP:
+            op->source.surface.format = GFX3D_FMT_RGB565;
+            break;
+        case SRC_FORMAT_COL_24_BPP:
+            op->source.surface.format = GFX3D_FMT_RGB888;
+            break;
+        case SRC_FORMAT_COL_32_BPP:
+            op->source.surface.format = GFX3D_FMT_XRGB8888;
+            break;
+        case SRC_FORMAT_COL_YUYV:
+            op->source.surface.format = GFX3D_FMT_YUYV;
+            break;
+        case SRC_FORMAT_COL_UYVY:
+            op->source.surface.format = GFX3D_FMT_UYVY;
+            break;
+
+        default:
+            return 0;
     }
-    if (format != (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK))
-        return 0;
     op->source.kind = GFX3D_BLIT_SRC_SURFACE;
-    if (voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) {
+    if (op->source.surface.format != op->dst.format) {
+        if ((op->source.surface.format == GFX3D_FMT_CI8) || (op->dst.format == GFX3D_FMT_CI8))
+            return 0;
+        op->source.convert = GFX3D_CONVERT_CHANNELS;
+        op->source.yuv     = bt601;
+    }
+    if ((voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) && !yuv) {
         op->source_key.mode   = GFX3D_KEY_RANGE;
-        op->source_key.format = op->dst.format;
+        op->source_key.format = op->source.surface.format;
         op->source_key.low    = voodoo->banshee_blt.srcColorkeyMin;
         op->source_key.high   = voodoo->banshee_blt.srcColorkeyMax;
     }
@@ -646,7 +521,7 @@ blit_rows(voodoo_t *voodoo, gfx3d_blit_t *op, int src_x, int src_y, int x_dir, i
     op->y_reverse  = y_dir < 0;
     op->rects      = &r;
     op->rect_count = 1;
-    blit_draw(voodoo, op);
+    blit_draw(voodoo, op, NULL, NULL);
 }
 
 /* A rectangle of the foreground colour, dstSize pixels from dstXY: to the right and down, or with the command's
@@ -664,376 +539,9 @@ banshee_do_rectfill(voodoo_t *voodoo)
                           voodoo->banshee_blt.dstY, (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1, voodoo->banshee_blt.dstSizeY);
         op.rects      = &r;
         op.rect_count = 1;
-        blit_draw(voodoo, &op);
+        blit_draw(voodoo, &op, NULL, NULL);
     }
     end_command(voodoo);
-}
-
-void
-DECODE_YUYV422(uint32_t *buf, uint8_t *src)
-{
-    do {
-        int wp = 0;
-
-        uint8_t y1;
-        uint8_t y2;
-        int8_t  Cr;
-        int8_t  Cb;
-        int     dR;
-        int     dG;
-        int     dB;
-        int     r;
-        int     g;
-        int     b;
-
-        y1 = src[0];
-        Cr = src[1] - 0x80;
-        y2 = src[2];
-        Cb = src[3] - 0x80;
-
-        dR = (359 * Cr) >> 8;
-        dG = (88 * Cb + 183 * Cr) >> 8;
-        dB = (453 * Cb) >> 8;
-
-        r         = y1 + dR;
-        r         = CLAMP(r);
-        g         = y1 - dG;
-        g         = CLAMP(g);
-        b         = y1 + dB;
-        b         = CLAMP(b);
-        buf[wp++] = r | (g << 8) | (b << 16);
-
-        r         = y2 + dR;
-        r         = CLAMP(r);
-        g         = y2 - dG;
-        g         = CLAMP(g);
-        b         = y2 + dB;
-        b         = CLAMP(b);
-        buf[wp++] = r | (g << 8) | (b << 16);
-    } while (0);
-}
-
-void
-DECODE_YUYV422_16BPP(uint16_t *buf, uint8_t *src)
-{
-    do {
-        int wp = 0;
-
-        uint8_t y1;
-        uint8_t y2;
-        int8_t  Cr;
-        int8_t  Cb;
-        int     dR;
-        int     dG;
-        int     dB;
-        int     r;
-        int     g;
-        int     b;
-
-        y1 = src[0];
-        Cr = src[1] - 0x80;
-        y2 = src[2];
-        Cb = src[3] - 0x80;
-
-        dR = (359 * Cr) >> 8;
-        dG = (88 * Cb + 183 * Cr) >> 8;
-        dB = (453 * Cb) >> 8;
-
-        r = y1 + dR;
-        r = CLAMP(r);
-        r >>= 3;
-        g = y1 - dG;
-        g = CLAMP(g);
-        g >>= 2;
-        b = y1 + dB;
-        b = CLAMP(b);
-        b >>= 3;
-        buf[wp++] = r | (g << 5) | (b << 11);
-
-        r = y2 + dR;
-        r = CLAMP(r);
-        r >>= 3;
-        g = y2 - dG;
-        g = CLAMP(g);
-        g >>= 2;
-        b = y2 + dB;
-        b = CLAMP(b);
-        b >>= 3;
-        buf[wp++] = r | (g << 5) | (b << 11);
-    } while (0);
-}
-
-static void
-do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_addr, const int use_x_dir, int src_x, const int src_tiled)
-{
-    const clip_t  *clip              = &voodoo->banshee_blt.clip[(voodoo->banshee_blt.command & COMMAND_CLIP_SEL) ? 1 : 0];
-    int            dst_y             = voodoo->banshee_blt.dstY;
-    int            pat_y             = (voodoo->banshee_blt.commandExtra & CMDEXTRA_FORCE_PAT_ROW0) ? 0 : (voodoo->banshee_blt.patoff_y + voodoo->banshee_blt.dstY);
-    const uint8_t *pattern_mono      = (uint8_t *) voodoo->banshee_blt.colorPattern;
-    int            use_pattern_trans = (voodoo->banshee_blt.command & (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO)) == (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO);
-    uint8_t        rop               = voodoo->banshee_blt.command >> 24;
-    int            src_colorkey;
-
-    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-        case SRC_FORMAT_COL_1_BPP:
-            src_colorkey = COLORKEY_NONE;
-            break;
-        case SRC_FORMAT_COL_8_BPP:
-            src_colorkey = COLORKEY_8;
-            break;
-        case SRC_FORMAT_COL_16_BPP:
-            src_colorkey = COLORKEY_16;
-            break;
-        default:
-            src_colorkey = COLORKEY_32;
-            break;
-    }
-#if 0
-    bansheeblt_log("do_screen_to_screen_line: srcFormat=%08x dst=%08x\n", voodoo->banshee_blt.srcFormat, voodoo->banshee_blt.dstFormat);
-#endif
-    if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK)) {
-        /*No conversion required*/
-        if (dst_y >= clip->y_min && dst_y < clip->y_max) {
-            int     dst_x        = voodoo->banshee_blt.dstX;
-            int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
-            uint8_t pattern_mask = pattern_mono[pat_y & 7];
-
-            for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
-                int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
-                int src_x_real    = (src_x * voodoo->banshee_blt.src_bpp) >> 3;
-
-                if (src_tiled)
-                    src_x_real = (src_x_real & 127) + ((src_x_real >> 7) * 128 * 32);
-
-                const uintptr_t ptr_base     = ((uintptr_t) src_p) - src_addr;
-                const int       do_something = ((ptr_base) != (uintptr_t) voodoo->vram) || ((src_addr + (uintptr_t) src_x_real) <= voodoo->vram_max);
-
-                if (do_something && dst_x >= clip->x_min && dst_x < clip->x_max && pattern_trans) {
-                    switch (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) {
-                        case DST_FORMAT_COL_8_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x, dst_y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + dst_x + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = src_p[src_x_real];
-                                uint32_t dest     = voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern8[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                     break;
-
-                                voodoo->vram[dst_addr]              = MIX(voodoo, dest, src, pattern, COLORKEY_8, COLORKEY_8);
-                                voodoo->changedvram[dst_addr >> 12] = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_16_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 2, dst_y, 0, 0); // dst_addr = (voodoo->banshee_blt.dstBaseAddr + dst_x*2 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint16_t *) &src_p[src_x_real];
-                                uint32_t dest     = *(uint16_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern16[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                     break;
-
-                                *(uint16_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_16, COLORKEY_16);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_24_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 3, dst_y, 0, 0); // dst_addr = (voodoo->banshee_blt.dstBaseAddr + dst_x*3 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint32_t *) &src_p[src_x_real];
-                                uint32_t dest     = *(uint32_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern24[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                     break;
-
-                                *(uint32_t *) &voodoo->vram[dst_addr] = (MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32) & 0xffffff) | (dest & 0xff000000);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_32_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 4, dst_y, 0, 0); // dst_addr = (voodoo->banshee_blt.dstBaseAddr + dst_x*4 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint32_t *) &src_p[src_x_real];
-                                uint32_t dest     = *(uint32_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                     break;
-
-                                *(uint32_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-
-                        default:
-                            break;
-                    }
-                }
-                if (use_x_dir) {
-                    src_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                    dst_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                    pat_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                } else {
-                    src_x++;
-                    dst_x++;
-                    pat_x++;
-                }
-            }
-        }
-        voodoo->banshee_blt.srcY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
-        voodoo->banshee_blt.dstY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
-    } else {
-        /*Conversion required*/
-        if (dst_y >= clip->y_min && dst_y < clip->y_max) {
-#if 0
-            int src_x = voodoo->banshee_blt.srcX;
-#endif
-            int     dst_x        = voodoo->banshee_blt.dstX;
-            int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
-            uint8_t pattern_mask = pattern_mono[pat_y & 7];
-
-            for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
-                int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
-                int src_x_real    = (src_x * voodoo->banshee_blt.src_bpp) >> 3;
-
-                if (src_tiled)
-                    src_x_real = (src_x_real & 127) + ((src_x_real >> 7) * 128 * 32);
-
-                if (dst_x >= clip->x_min && dst_x < clip->x_max && pattern_trans) {
-                    uint32_t src_data     = 0;
-                    uint32_t src_data_yuv = 0; /* Used in YUYV-to-RGB convesions. */
-                    int      transparent  = 0;
-
-                    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-                        case SRC_FORMAT_COL_1_BPP:
-                            {
-                                uint8_t src_byte = src_p[src_x_real];
-                                src_data         = (src_byte & (0x80 >> (src_x & 7))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack;
-                                if (voodoo->banshee_blt.command & COMMAND_TRANS_MONO)
-                                    transparent = !(src_byte & (0x80 >> (src_x & 7)));
-#if 0
-                                bansheeblt_log(" 1bpp src_byte=%02x src_x=%i src_data=%x transparent=%i\n", src_byte, src_x, src_data, transparent);
-#endif
-                                break;
-                            }
-                        case SRC_FORMAT_COL_8_BPP:
-                            {
-                                src_data = src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_16_BPP:
-                            {
-                                uint16_t src_16 = *(uint16_t *) &src_p[src_x_real];
-                                int      r      = (src_16 >> 11);
-                                int      g      = (src_16 >> 5) & 0x3f;
-                                int      b      = src_16 & 0x1f;
-
-                                r        = (r << 3) | (r >> 2);
-                                g        = (g << 2) | (g >> 4);
-                                b        = (b << 3) | (b >> 2);
-                                src_data = (r << 16) | (g << 8) | b;
-                                break;
-                            }
-                        case SRC_FORMAT_COL_24_BPP:
-                            {
-                                src_data = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_32_BPP:
-                            {
-                                src_data = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_YUYV:
-                            {
-                                src_data_yuv = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_UYVY:
-                            {
-                                src_data_yuv = *(uint32_t *) &src_p[src_x_real];
-                                src_data_yuv = ((src_data_yuv & 0xFF00) >> 8) | ((src_data_yuv & 0xFF) << 8) |
-                                                ((src_data_yuv & 0xFF000000) >> 8) | ((src_data_yuv & 0xFF0000) << 8);
-                                break;
-                            }
-
-                        default:
-                            bansheeblt_log("banshee_do_screen_to_screen_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
-                    }
-
-                    if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP && (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) != SRC_FORMAT_COL_1_BPP) {
-                        int r = src_data >> 16;
-                        int g = (src_data >> 8) & 0xff;
-                        int b = src_data & 0xff;
-
-                        src_data = (b >> 3) | ((g >> 2) << 5) | ((r >> 3) << 11);
-                    }
-
-                    if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_YUYV
-                    || (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_UYVY) {
-                        if (((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_24_BPP) ||
-                            ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_32_BPP)) {
-                            uint32_t rgbcol[2] = { 0, 0 };
-                            DECODE_YUYV422(rgbcol, (uint8_t *) &src_data_yuv);
-
-                            bansheeblt_log("YUV -> 24 bpp or 32 bpp\n");
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, rgbcol[0], src_colorkey);
-                            }
-
-                            if (use_x_dir) {
-                                dst_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                            } else {
-                                dst_x++;
-                            }
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, rgbcol[1], src_colorkey);
-                            }
-                        } else if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP) {
-                            uint32_t rgbcol = 0;
-                            DECODE_YUYV422_16BPP((uint16_t *) &rgbcol, (uint8_t *) &src_data_yuv);
-
-                            bansheeblt_log("YUV -> 16 bpp\n");
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, rgbcol & 0xffff, src_colorkey);
-                            }
-
-                            if (use_x_dir) {
-                                dst_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                            } else {
-                                dst_x++;
-                            }
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, rgbcol >> 16, src_colorkey);
-                            }
-                        } else
-                            bansheeblt_log("banshee_do_screen_to_screen_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
-                    } else {
-                        if (!transparent)
-                            PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, rop, src_data, src_colorkey);
-                    }
-                }
-
-                if (use_x_dir) {
-                    src_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                    dst_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                    pat_x += (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1;
-                } else {
-                    src_x++;
-                    dst_x++;
-                    pat_x++;
-                }
-            }
-        }
-        voodoo->banshee_blt.srcY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
-        voodoo->banshee_blt.dstY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
-    }
 }
 
 /* A rectangle of video memory onto the destination, dstSize pixels from srcXY onto dstXY: to the right and down, or
@@ -1047,286 +555,13 @@ banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
     gfx3d_blit_t op;
 
     if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
-        /* after the triangles queued before it: the renderer orders the blit with what it holds of them */
-        voodoo_wait_for_render_thread_idle(voodoo);
-        surface_of(&op.source.surface, op.dst.format, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_dest,
-                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
+        buffer_of(&op.source.surface.buffer, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_dest,
+                  voodoo->banshee_blt.srcBaseAddr_tiled != 0);
         blit_rows(voodoo, &op, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1, y_dir, rows);
-        voodoo->banshee_blt.srcY += y_dir * rows;
-        voodoo->banshee_blt.dstY += y_dir * rows;
-        end_command(voodoo);
-        return;
     }
-    if (voodoo->gfx3d)
-        voodoo_wait_for_video_memory(voodoo); /* which the launch left to the blit */
-    for (voodoo->banshee_blt.cur_y = 0; voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY; voodoo->banshee_blt.cur_y++) {
-        uint32_t src_addr = get_addr(voodoo, 0, voodoo->banshee_blt.srcY, 1, voodoo->banshee_blt.src_stride_dest);
-
-        do_screen_to_screen_line(voodoo, &voodoo->vram[src_addr], src_addr, 1, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcBaseAddr_tiled);
-    }
+    voodoo->banshee_blt.srcY += y_dir * rows;
+    voodoo->banshee_blt.dstY += y_dir * rows;
     end_command(voodoo);
-}
-
-static void
-do_screen_to_screen_stretch_line(voodoo_t *voodoo, uint8_t *src_p, int src_x, int *src_y)
-{
-    const clip_t *clip = &voodoo->banshee_blt.clip[(voodoo->banshee_blt.command & COMMAND_CLIP_SEL) ? 1 : 0];
-#if 0
-    int src_y = voodoo->banshee_blt.srcY;
-#endif
-    int             dst_y             = voodoo->banshee_blt.dstY;
-    int             pat_y             = (voodoo->banshee_blt.commandExtra & CMDEXTRA_FORCE_PAT_ROW0) ? 0 : (voodoo->banshee_blt.patoff_y + voodoo->banshee_blt.dstY);
-    const uint8_t  *pattern_mono      = (uint8_t *) voodoo->banshee_blt.colorPattern;
-    int             use_pattern_trans = (voodoo->banshee_blt.command & (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO)) == (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO);
-    int             src_colorkey;
-
-    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-        case SRC_FORMAT_COL_1_BPP:
-            src_colorkey = COLORKEY_NONE;
-            break;
-        case SRC_FORMAT_COL_8_BPP:
-            src_colorkey = COLORKEY_8;
-            break;
-        case SRC_FORMAT_COL_16_BPP:
-            src_colorkey = COLORKEY_16;
-            break;
-        default:
-            src_colorkey = COLORKEY_32;
-            break;
-    }
-#if 0
-    int error_y = voodoo->banshee_blt.dstSizeY / 2;
-
-    bansheeblt_log("banshee_do_screen_to_screen_stretch_blt:\n");
-    bansheeblt_log("  srcXY=%i,%i srcsizeXY=%i,%i\n", voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.srcSizeY);
-    bansheeblt_log("  dstXY=%i,%i dstsizeXY=%i,%i\n", voodoo->banshee_blt.dstX, voodoo->banshee_blt.dstY, voodoo->banshee_blt.dstSizeX, voodoo->banshee_blt.dstSizeY);*/
-#endif
-    if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK)) {
-        if (dst_y >= clip->y_min && dst_y < clip->y_max) {
-            int     dst_x        = voodoo->banshee_blt.dstX;
-            int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
-            uint8_t pattern_mask = pattern_mono[pat_y & 7];
-            int     error_x      = stretch_error(voodoo->banshee_blt.bresError1, voodoo->banshee_blt.dstSizeX);
-
-            for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
-                int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
-
-                if (dst_x >= clip->x_min && dst_x < clip->x_max && pattern_trans) {
-                    switch (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) {
-                        case DST_FORMAT_COL_8_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x, dst_y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + dst_x + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = src_p[src_x];
-                                uint32_t dest     = voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern8[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                    break;
-
-                                voodoo->vram[dst_addr]              = MIX(voodoo, dest, src, pattern, COLORKEY_8, COLORKEY_8);
-                                voodoo->changedvram[dst_addr >> 12] = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_16_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 2, dst_y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + dst_x*2 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint16_t *) &src_p[src_x * 2];
-                                uint32_t dest     = *(uint16_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern16[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                    break;
-
-                                *(uint16_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_16, COLORKEY_16);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_24_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 3, dst_y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + dst_x*3 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint32_t *) &src_p[src_x * 3];
-                                uint32_t dest     = *(uint32_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern24[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                    break;
-
-                                *(uint32_t *) &voodoo->vram[dst_addr] = (MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32) & 0xffffff) | (*(uint32_t *) &voodoo->vram[dst_addr] & 0xff000000);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-                        case DST_FORMAT_COL_32_BPP:
-                            {
-                                uint32_t dst_addr = get_addr(voodoo, dst_x * 4, dst_y, 0, 0); //(voodoo->banshee_blt.dstBaseAddr + dst_x*4 + dst_y*voodoo->banshee_blt.dst_stride) & voodoo->fb_mask;
-                                uint32_t src      = *(uint32_t *) &src_p[src_x * 4];
-                                uint32_t dest     = *(uint32_t *) &voodoo->vram[dst_addr];
-                                uint32_t pattern  = (voodoo->banshee_blt.command & COMMAND_PATTERN_MONO) ? ((pattern_mask & (1 << (7 - (pat_x & 7)))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack) : voodoo->banshee_blt.colorPattern[(pat_x & 7) + (pat_y & 7) * 8];
-
-                                if (dst_addr > voodoo->fb_mask)
-                                    break;
-
-                                *(uint32_t *) &voodoo->vram[dst_addr] = MIX(voodoo, dest, src, pattern, COLORKEY_32, COLORKEY_32);
-                                voodoo->changedvram[dst_addr >> 12]   = changeframecount;
-                                break;
-                            }
-
-                        default:
-                            break;
-                    }
-                }
-
-                error_x -= voodoo->banshee_blt.srcSizeX;
-                while (error_x < 0) {
-                    error_x += voodoo->banshee_blt.dstSizeX;
-                    src_x++;
-                }
-                dst_x++;
-                pat_x++;
-            }
-        }
-    } else {
-        /* Color conversion required. */
-        if (dst_y >= clip->y_min && dst_y < clip->y_max) {
-            int     dst_x        = voodoo->banshee_blt.dstX;
-            int     pat_x        = voodoo->banshee_blt.patoff_x + voodoo->banshee_blt.dstX;
-            uint8_t pattern_mask = pattern_mono[pat_y & 7];
-            int     error_x      = stretch_error(voodoo->banshee_blt.bresError1, voodoo->banshee_blt.dstSizeX);
-
-            for (voodoo->banshee_blt.cur_x = 0; voodoo->banshee_blt.cur_x < voodoo->banshee_blt.dstSizeX; voodoo->banshee_blt.cur_x++) {
-                int pattern_trans = use_pattern_trans ? (pattern_mask & (1 << (7 - (pat_x & 7)))) : 1;
-                int src_x_real    = (src_x * voodoo->banshee_blt.src_bpp) >> 3;
-
-                if (dst_x >= clip->x_min && dst_x < clip->x_max && pattern_trans) {
-                    uint32_t src_data     = 0;
-                    uint32_t src_data_yuv = 0; /* Used in YUYV-to-RGB convesions. */
-                    int      transparent  = 0;
-
-                    switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-                        case SRC_FORMAT_COL_1_BPP:
-                            {
-                                uint8_t src_byte = src_p[src_x_real];
-                                src_data         = (src_byte & (0x80 >> (src_x & 7))) ? voodoo->banshee_blt.colorFore : voodoo->banshee_blt.colorBack;
-                                if (voodoo->banshee_blt.command & COMMAND_TRANS_MONO)
-                                    transparent = !(src_byte & (0x80 >> (src_x & 7)));
-#if 0
-                                bansheeblt_log(" 1bpp src_byte=%02x src_x=%i src_data=%x transparent=%i\n", src_byte, src_x, src_data, transparent);
-#endif
-                                break;
-                            }
-                        case SRC_FORMAT_COL_8_BPP:
-                            {
-                                src_data = src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_16_BPP:
-                            {
-                                uint16_t src_16 = *(uint16_t *) &src_p[src_x_real];
-                                int      r      = (src_16 >> 11);
-                                int      g      = (src_16 >> 5) & 0x3f;
-                                int      b      = src_16 & 0x1f;
-
-                                r        = (r << 3) | (r >> 2);
-                                g        = (g << 2) | (g >> 4);
-                                b        = (b << 3) | (b >> 2);
-                                src_data = (r << 16) | (g << 8) | b;
-                                break;
-                            }
-                        case SRC_FORMAT_COL_24_BPP:
-                            {
-                                src_data = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_32_BPP:
-                            {
-                                src_data = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_YUYV:
-                            {
-                                src_data_yuv = *(uint32_t *) &src_p[src_x_real];
-                                break;
-                            }
-                        case SRC_FORMAT_COL_UYVY:
-                            {
-                                src_data_yuv = *(uint32_t *) &src_p[src_x_real];
-                                src_data_yuv = ((src_data_yuv & 0xFF00) >> 8) | ((src_data_yuv & 0xFF) << 8) |
-                                                ((src_data_yuv & 0xFF000000) >> 8) | ((src_data_yuv & 0xFF0000) << 8);
-                                break;
-                            }
-
-                        default:
-                            bansheeblt_log("banshee_do_screen_to_screen_stretch_blt: unknown srcFormat %08x\n", voodoo->banshee_blt.srcFormat);
-                    }
-
-                    if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP && (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) != SRC_FORMAT_COL_1_BPP) {
-                        int r = src_data >> 16;
-                        int g = (src_data >> 8) & 0xff;
-                        int b = src_data & 0xff;
-
-                        src_data = (b >> 3) | ((g >> 2) << 5) | ((r >> 3) << 11);
-                    }
-
-                    if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_YUYV
-                    || (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_UYVY) {
-                        if (((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_24_BPP) ||
-                            ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_32_BPP)) {
-                            uint32_t rgbcol[2] = { 0, 0 };
-                            DECODE_YUYV422(rgbcol, (uint8_t *) &src_data_yuv);
-
-                            bansheeblt_log("YUV -> 24 bpp or 32 bpp\n");
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, rgbcol[0], src_colorkey);
-                            }
-                            dst_x++;
-                            
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, rgbcol[1], src_colorkey);
-                            }
-                        } else if ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP) {
-                            uint32_t rgbcol = 0;
-                            DECODE_YUYV422_16BPP((uint16_t *) &rgbcol, (uint8_t *) &src_data_yuv);
-
-                            bansheeblt_log("YUV -> 16 bpp\n");
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, rgbcol & 0xffff, src_colorkey);
-                            }
-                            dst_x++;
-
-                            if (!transparent) {
-                                PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, rgbcol >> 16, src_colorkey);
-                            }
-                        } else
-                            bansheeblt_log("banshee_do_screen_to_screen_stretch_blt: unknown dstFormat %08x\n", voodoo->banshee_blt.dstFormat);
-                    } else {
-                        if (!transparent)
-                            PLOT(voodoo, dst_x, dst_y, pat_x, pat_y, pattern_mask, 0xFF, src_data, src_colorkey);
-                    }
-                }
-
-                error_x -= voodoo->banshee_blt.srcSizeX;
-                while (error_x < 0) {
-                    error_x += voodoo->banshee_blt.dstSizeX;
-                    src_x++;
-                }
-                dst_x++;
-                pat_x++;
-            }
-        }
-    }
-
-    voodoo->banshee_blt.bres_error_0 -= voodoo->banshee_blt.srcSizeY;
-    while (voodoo->banshee_blt.bres_error_0 < 0) {
-        voodoo->banshee_blt.bres_error_0 += voodoo->banshee_blt.dstSizeY;
-        if (src_y)
-            (*src_y)++;
-    }
-    voodoo->banshee_blt.dstY++;
-#if 0
-    pat_y += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
-#endif
-
 }
 
 /* A rectangle of video memory stretched onto the destination: srcSize texels from srcXY over dstSize pixels from
@@ -1339,24 +574,14 @@ banshee_do_screen_to_screen_stretch_blt(voodoo_t *voodoo)
     gfx3d_blit_t op;
 
     if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
-        /* after the triangles queued before it: the renderer orders the blit with what it holds of them */
-        voodoo_wait_for_render_thread_idle(voodoo);
-        surface_of(&op.source.surface, op.dst.format, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_src,
-                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
+        buffer_of(&op.source.surface.buffer, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_src,
+                  voodoo->banshee_blt.srcBaseAddr_tiled != 0);
         stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
         stretch_step(&op.source.y, voodoo->banshee_blt.bresError0, voodoo->banshee_blt.srcSizeY, rows);
         blit_rows(voodoo, &op, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, 1, 1, rows);
-        voodoo->banshee_blt.srcY += (rows > 0) ? voodoo->banshee_blt.srcSizeY : 0;
-        voodoo->banshee_blt.dstY += rows;
-        end_command(voodoo);
-        return;
     }
-    voodoo->banshee_blt.bres_error_0 = stretch_error(voodoo->banshee_blt.bresError0, voodoo->banshee_blt.dstSizeY);
-    for (voodoo->banshee_blt.cur_y = 0; voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY; voodoo->banshee_blt.cur_y++) {
-        uint32_t src_addr = get_addr(voodoo, 0, voodoo->banshee_blt.srcY, 1, voodoo->banshee_blt.src_stride_src);
-
-        do_screen_to_screen_stretch_line(voodoo, &voodoo->vram[src_addr], voodoo->banshee_blt.srcX, &voodoo->banshee_blt.srcY);
-    }
+    voodoo->banshee_blt.srcY += (rows > 0) ? voodoo->banshee_blt.srcSizeY : 0;
+    voodoo->banshee_blt.dstY += rows;
     end_command(voodoo);
 }
 
@@ -1371,23 +596,16 @@ host_row(voodoo_t *voodoo, int offset, int src_x)
     gfx3d_memory_t row;
     gfx3d_blit_t   op;
 
-    if (!blit_begin(voodoo, &op) || !source_begin(voodoo, &op)) {
+    if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
+        memset(&row, 0, sizeof(row));
+        row.base                        = voodoo->banshee_blt.host_data + offset;
+        row.size                        = sizeof(voodoo->banshee_blt.host_data) - (size_t) offset;
+        op.source.surface.buffer.memory = &row;
+        op.source.surface.buffer.pitch  = (uint32_t) row.size;
         if (stretch)
-            do_screen_to_screen_stretch_line(voodoo, &voodoo->banshee_blt.host_data[offset], src_x, NULL);
-        else
-            do_screen_to_screen_line(voodoo, &voodoo->banshee_blt.host_data[offset], (uintptr_t) offset, 0, src_x, 0);
-        return;
+            stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
+        blit_rows(voodoo, &op, src_x, 0, 1, y_dir, 1);
     }
-    memset(&row, 0, sizeof(row));
-    row.base                        = voodoo->banshee_blt.host_data + offset;
-    row.size                        = sizeof(voodoo->banshee_blt.host_data) - (size_t) offset;
-    op.source.surface.buffer.memory = &row;
-    op.source.surface.buffer.pitch  = (uint32_t) row.size;
-    op.source.surface.format        = op.dst.format;
-    if (stretch)
-        stretch_step(&op.source.x, voodoo->banshee_blt.bresError1, voodoo->banshee_blt.srcSizeX, voodoo->banshee_blt.dstSizeX);
-    blit_rows(voodoo, &op, src_x, 0, 1, y_dir, 1);
-    voodoo->banshee_blt.srcY += stretch ? 0 : y_dir;
     voodoo->banshee_blt.dstY += y_dir;
 }
 
@@ -1502,9 +720,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
                           MIN(voodoo->banshee_blt.srcY, voodoo->banshee_blt.dstY), 1, dy + 1);
         op.rects      = &bounds;
         op.rect_count = 1;
-        bound_destination(voodoo, &op);
-        if (voodoo_gfx3d_blit_line(voodoo, &op, &walk, &stipple))
-            mark_drawn(voodoo, &op);
+        blit_draw(voodoo, &op, &walk, &stipple);
     }
     voodoo->banshee_blt.line_pix_pos = (int) (counted % repeat);
     voodoo->banshee_blt.line_bit_pos = (int) (((unsigned int) voodoo->banshee_blt.line_bit_pos + counted / repeat) % bits);
@@ -1582,7 +798,7 @@ banshee_polyfill_continue(voodoo_t *voodoo, uint32_t data)
         if (draws && (voodoo->banshee_blt.lx_cur < voodoo->banshee_blt.rx_cur)) {
             voodoo_gfx3d_rect(&spans[op.rect_count++], voodoo->banshee_blt.lx_cur, 1, voodoo->banshee_blt.rx_cur - voodoo->banshee_blt.lx_cur, y, 1, 1);
             if (op.rect_count == (sizeof(spans) / sizeof(spans[0]))) {
-                blit_draw(voodoo, &op);
+                blit_draw(voodoo, &op, NULL, NULL);
                 op.rect_count = 0;
             }
         }
@@ -1599,7 +815,7 @@ banshee_polyfill_continue(voodoo_t *voodoo, uint32_t data)
         }
     }
     if (op.rect_count)
-        blit_draw(voodoo, &op);
+        blit_draw(voodoo, &op, NULL, NULL);
 
     if (voodoo->banshee_blt.ry[1] == voodoo->banshee_blt.ly[1]) {
         voodoo->banshee_blt.lx[0] = voodoo->banshee_blt.lx[1];
@@ -1622,19 +838,16 @@ banshee_do_2d_launch(voodoo_t *voodoo)
     voodoo->banshee_blt.rops[0]             = voodoo->banshee_blt.command >> 24;
     voodoo->banshee_blt.patoff_x            = (voodoo->banshee_blt.command & COMMAND_PATOFF_X_MASK) >> COMMAND_PATOFF_X_SHIFT;
     voodoo->banshee_blt.patoff_y            = (voodoo->banshee_blt.command & COMMAND_PATOFF_Y_MASK) >> COMMAND_PATOFF_Y_SHIFT;
-    voodoo->banshee_blt.cur_x               = 0;
     voodoo->banshee_blt.cur_y               = 0;
     voodoo->banshee_blt.dstX                = ((int32_t) (voodoo->banshee_blt.dstXY << 19)) >> 19;
     voodoo->banshee_blt.dstY                = ((int32_t) (voodoo->banshee_blt.dstXY << 3)) >> 19;
     voodoo->banshee_blt.srcX                = ((int32_t) (voodoo->banshee_blt.srcXY << 19)) >> 19;
     voodoo->banshee_blt.srcY                = ((int32_t) (voodoo->banshee_blt.srcXY << 3)) >> 19;
-    voodoo->banshee_blt.old_srcX            = voodoo->banshee_blt.srcX;
-    voodoo->banshee_blt.host_data_remainder = 0;
     voodoo->banshee_blt.host_data_count     = 0;
 }
 
 static void
-banshee_do_2d_blit(voodoo_t *voodoo, int count, uint32_t data)
+banshee_do_2d_blit(voodoo_t *voodoo, uint32_t data)
 {
     if (voodoo->launch_pending) {
         banshee_do_2d_launch(voodoo);
@@ -1728,12 +941,10 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             break;
 
         case 0x28:
-            voodoo->banshee_blt.bresError0   = val;
-            voodoo->banshee_blt.bres_error_0 = val & 0xffff;
+            voodoo->banshee_blt.bresError0 = val;
             break;
         case 0x2c:
-            voodoo->banshee_blt.bresError1   = val;
-            voodoo->banshee_blt.bres_error_1 = val & 0xffff;
+            voodoo->banshee_blt.bresError1 = val;
             break;
 
         case 0x30:
@@ -1818,26 +1029,6 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
             else
                 voodoo->banshee_blt.src_stride = voodoo->banshee_blt.srcFormat & SRC_FORMAT_STRIDE_MASK;
             update_src_stride(voodoo);
-            switch (voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) {
-                case SRC_FORMAT_COL_1_BPP:
-                    voodoo->banshee_blt.src_bpp = 1;
-                    break;
-                case SRC_FORMAT_COL_8_BPP:
-                    voodoo->banshee_blt.src_bpp = 8;
-                    break;
-                case SRC_FORMAT_COL_24_BPP:
-                    voodoo->banshee_blt.src_bpp = 24;
-                    break;
-                case SRC_FORMAT_COL_32_BPP:
-                case SRC_FORMAT_COL_YUYV:
-                case SRC_FORMAT_COL_UYVY:
-                    voodoo->banshee_blt.src_bpp = 32;
-                    break;
-                case SRC_FORMAT_COL_16_BPP:
-                default:
-                    voodoo->banshee_blt.src_bpp = 16;
-                    break;
-            }
 #if 0
             bansheeblt_log("srcFormat=%08x\n", val);
 #endif
@@ -1884,31 +1075,10 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 #endif
             break;
         case 0x70:
-            /* a screen-to-screen blit through gfx3d waits for what it reads itself */
-            if (voodoo->gfx3d && ((val & COMMAND_CMD_MASK) == COMMAND_CMD_SCREEN_TO_SCREEN_BLT))
-                voodoo_wait_for_render_thread_idle(voodoo);
-            else
-                voodoo_wait_for_video_memory(voodoo);
+            /* what the command draws waits for the triangles queued before it as it is drawn */
             voodoo->banshee_blt.command = val;
             voodoo->launch_pending = 1;
             switch (voodoo->banshee_blt.command & COMMAND_CMD_MASK) {
-
-#if 0
-                case COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT:
-                    if (voodoo->banshee_blt.bresError0 & BRES_ERROR_USE)
-                        voodoo->banshee_blt.bres_error_0 = (int32_t)(int16_t)(voodoo->banshee_blt.bresError0 & BRES_ERROR_MASK);
-                    else
-                        voodoo->banshee_blt.bres_error_0 = voodoo->banshee_blt.dstSizeY / 2;
-                    if (voodoo->banshee_blt.bresError1 & BRES_ERROR_USE)
-                        voodoo->banshee_blt.bres_error_1 = (int32_t)(int16_t)(voodoo->banshee_blt.bresError1 & BRES_ERROR_MASK);
-                    else
-                        voodoo->banshee_blt.bres_error_1 = voodoo->banshee_blt.dstSizeX / 2;
-
-                    if (val & COMMAND_INITIATE)
-                        banshee_do_2d_blit(voodoo, -1, 0);
-                    break;*/
-#endif
-
                 case COMMAND_CMD_POLYFILL:
                     banshee_do_2d_launch(voodoo);
                     if (val & COMMAND_INITIATE) {
@@ -1925,7 +1095,7 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
 
                 default:
                     if (val & COMMAND_INITIATE) {
-                        banshee_do_2d_blit(voodoo, -1, 0);
+                        banshee_do_2d_blit(voodoo, 0);
 #if 0
                         fatal("Initiate command!\n");
 #endif
@@ -1988,11 +1158,11 @@ voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val)
                     break;
 
                 case COMMAND_CMD_HOST_TO_SCREEN_BLT:
-                    banshee_do_2d_blit(voodoo, 32, val);
+                    banshee_do_2d_blit(voodoo, val);
                     break;
 
                 case COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT:
-                    banshee_do_2d_blit(voodoo, 32, val);
+                    banshee_do_2d_blit(voodoo, val);
                     break;
 
                 case COMMAND_CMD_RECTFILL:

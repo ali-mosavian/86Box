@@ -1510,6 +1510,129 @@ check_banshee_host_stretch_row(voodoo_t *voodoo)
     b2d_expect(voodoo, "host stretch of bits across two words", 27, 10, 0x1234);
 }
 
+/* b2d_canvas() with a blit's source: a row of bytes of a format in video memory at B2D_SOURCE, width pixels of
+   which go onto 20, 10. */
+static void
+b2d_source(voodoo_t *voodoo, uint32_t format, const uint8_t *bytes, size_t len, int width)
+{
+    b2d_canvas(voodoo);
+    memcpy(voodoo->fb_mem + B2D_SOURCE, bytes, len);
+    voodoo_2d_reg_writel(voodoo, 0x34, B2D_SOURCE);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | format);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(width, 1));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+}
+
+#define B2D_COPY (COMMAND_CMD_SCREEN_TO_SCREEN_BLT | COMMAND_INITIATE | (0xccu << 24))
+
+/* The source key compares a source pixel as its own format holds it, whatever the blit converts it to: a grey of
+   32 bits inside the key's range of 24, onto 16-bit pixels. */
+static void
+check_banshee_convert_key(voodoo_t *voodoo)
+{
+    static const uint8_t grey[4] = { 0x80, 0x80, 0x80, 0x00 };
+
+    b2d_source(voodoo, SRC_FORMAT_COL_32_BPP, grey, sizeof(grey), 1);
+    voodoo_2d_reg_writel(voodoo, 0x18, 0x707070);
+    voodoo_2d_reg_writel(voodoo, 0x1c, 0x909090);
+    voodoo_2d_reg_writel(voodoo, 0x38, CMDEXTRA_SRC_COLORKEY);
+    voodoo_2d_reg_writel(voodoo, 0x30, 0xffffff); /* a pixel inside the range draws white */
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    b2d_expect(voodoo, "a converted pixel inside the source key", 20, 10, 0xffff);
+}
+
+/* A pixel converted to 32 bits has a top byte of 0 ("When any non-32bpp format is converted to 32bpp, the 8msbs of
+   each pixel (i.e. the alpha channel) are filled with zeros"), and one of 16 bits fills its low bits from its top
+   ones. */
+static void
+check_banshee_convert_wider(voodoo_t *voodoo)
+{
+    static const uint8_t packed[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+    static const uint8_t word[2]   = { 0x10, 0x84 }; /* 16 of 31 red, 32 of 63 green, 16 of 31 blue */
+    const uint32_t       at        = B2D_BASE + 10 * ROW_BYTES + 20 * 4;
+    uint32_t             got;
+
+    b2d_source(voodoo, SRC_FORMAT_COL_24_BPP, packed, sizeof(packed), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    memcpy(&got, voodoo->fb_mem + at, 4);
+    if (got != 0x00332211) {
+        fprintf(stderr, "banshee 2d, 24 bits to 32: %08x, expected 00332211\n", got);
+        failures++;
+    }
+    b2d_source(voodoo, SRC_FORMAT_COL_16_BPP, word, sizeof(word), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_32_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    memcpy(&got, voodoo->fb_mem + at, 4);
+    if (got != 0x00848284) {
+        fprintf(stderr, "banshee 2d, 16 bits to 32: %08x, expected 00848284\n", got);
+        failures++;
+    }
+}
+
+/* The engine converts neither indices of 8 bits into colours nor colours into indices (the specification's table
+   has both "not supported"): such a blit draws nothing. */
+static void
+check_banshee_convert_indices(voodoo_t *voodoo)
+{
+    static const uint8_t ones[2] = { 0xff, 0xff };
+
+    b2d_source(voodoo, SRC_FORMAT_COL_8_BPP, ones, sizeof(ones), 1);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    b2d_expect(voodoo, "indices onto 16-bit pixels", 20, 10, 0);
+    b2d_source(voodoo, SRC_FORMAT_COL_16_BPP, ones, sizeof(ones), 1);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_8_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+    if (voodoo->fb_mem[B2D_BASE + 10 * ROW_BYTES + 20]) {
+        fprintf(stderr, "banshee 2d, 16-bit pixels onto indices: drew %02x\n", voodoo->fb_mem[B2D_BASE + 10 * ROW_BYTES + 20]);
+        failures++;
+    }
+}
+
+/* A 4:2:2 pixel as the RGB565 the engine makes of it: red, green and blue by ITU-R BT.601 over the whole of 0 to
+   255 in 8 fraction bits, each held to a byte and cut to the format's bits. */
+static uint16_t
+b2d_yuv565(int y, int u, int v)
+{
+    int r = (256 * y + 359 * (v - 128)) >> 8;
+    int g = (256 * y - 88 * (u - 128) - 183 * (v - 128)) >> 8;
+    int b = (256 * y + 453 * (u - 128)) >> 8;
+
+    r = (r < 0) ? 0 : ((r > 255) ? 255 : r);
+    g = (g < 0) ? 0 : ((g > 255) ? 255 : g);
+    b = (b < 0) ? 0 : ((b > 255) ? 255 : b);
+    return (uint16_t) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+}
+
+/* A blit from 4:2:2 draws a pixel for each of the source's, of 16 bits there, with the chroma of the pair it is in:
+   four pixels of two pairs, as YUYV and as UYVY, and no fifth. */
+static void
+check_banshee_convert_yuv(voodoo_t *voodoo)
+{
+    static const uint8_t luma[4]      = { 0x40, 0x80, 0xc0, 0xff };
+    static const uint8_t chroma[2][2] = {
+        { 0xc0, 0x40 },
+        { 0x80, 0x80 }
+    }; /* U and V of each pair */
+
+    for (int uyvy = 0; uyvy < 2; uyvy++) {
+        uint8_t source[8];
+
+        for (int pair = 0; pair < 2; pair++) {
+            source[pair * 4 + (uyvy ? 1 : 0)] = luma[pair * 2];
+            source[pair * 4 + (uyvy ? 0 : 1)] = chroma[pair][0];
+            source[pair * 4 + (uyvy ? 3 : 2)] = luma[pair * 2 + 1];
+            source[pair * 4 + (uyvy ? 2 : 3)] = chroma[pair][1];
+        }
+        b2d_source(voodoo, uyvy ? SRC_FORMAT_COL_UYVY : SRC_FORMAT_COL_YUYV, source, sizeof(source), 4);
+        voodoo_2d_reg_writel(voodoo, 0x70, B2D_COPY);
+        for (int x = 0; x < 4; x++)
+            b2d_expect(voodoo, uyvy ? "UYVY onto 16-bit pixels" : "YUYV onto 16-bit pixels", 20 + x, 10,
+                       b2d_yuv565(luma[x], chroma[x / 2][0], chroma[x / 2][1]));
+        b2d_expect(voodoo, uyvy ? "UYVY onto 16-bit pixels, past its width" : "YUYV onto 16-bit pixels, past its width", 24, 10, 0);
+    }
+}
+
 /* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
    pixels from 8 before the end, and a copy of 16 from there. */
 static void
@@ -2081,6 +2204,10 @@ main(int argc, char **argv)
         check_banshee_stretch_direction(voodoo);
         check_banshee_stretch_tiles(voodoo);
         check_banshee_host_stretch_row(voodoo);
+        check_banshee_convert_key(voodoo);
+        check_banshee_convert_wider(voodoo);
+        check_banshee_convert_indices(voodoo);
+        check_banshee_convert_yuv(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
