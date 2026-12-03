@@ -144,7 +144,6 @@
    TouchMaster II's display server sets SC_LEFT_RIGHT to 1FFF3FFFh). */
 #define SC_X_BITS 14
 
-
 /* Block 0 registers of the Rage Pro (atiregs.h "GTPro"). */
 #define RP_ALPHA_TST_CNTL      0x150
 #define RP_SECONDARY_STW_EXP   0x158
@@ -2477,6 +2476,238 @@ mach64_3d_draw_rows(mach64_3d_t *ctx, const mach64_3d_rows_job_t *job, uint32_t 
     ctx->dither.valid = own.valid;
 }
 
+/* ---- What gfx3d draws of both engines: the 3D Rage's spans and the Rage Pro's triangles ---- */
+
+/* The comparisons of Z_TEST and the Rage Pro's ALPHA_TEST, by their code. */
+static const gfx3d_compare_t mach64_3d_gfx3d_compare[8] = { GFX3D_CMP_NEVER, GFX3D_CMP_LESS, GFX3D_CMP_LESS_EQUAL, GFX3D_CMP_EQUAL,
+                                                            GFX3D_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER, GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_ALWAYS };
+
+/* A pixel type that holds a colour. The engine packs no other: a pixel of one, 32 bits wide, is stored as 0. */
+static gfx3d_format_t
+mach64_3d_gfx3d_format(int format)
+{
+    switch (format) {
+        case 2: /* RGB332, as a destination */
+        case 7:
+            return GFX3D_FMT_RGB332;
+        case 3:
+            return GFX3D_FMT_ARGB1555;
+        case 4:
+            return GFX3D_FMT_RGB565;
+        case 8:
+            return GFX3D_FMT_Y8;
+        case 15:
+            return GFX3D_FMT_ARGB4444;
+        default:
+            return GFX3D_FMT_ARGB8888;
+    }
+}
+
+static gfx3d_format_t
+mach64_3d_gfx3d_texel(int format)
+{
+    switch (format) {
+        case 2:
+            return GFX3D_FMT_CI8;
+        case 11:
+            return GFX3D_FMT_YUYV;
+        case 14:
+            return GFX3D_FMT_AYUV8888;
+        default:
+            return mach64_3d_gfx3d_format(format);
+    }
+}
+
+/* A stored value's bits, or a mask of them, as those of the ARGB8888 its channels widen to. */
+static uint32_t
+mach64_3d_gfx3d_widen(int format, uint32_t v)
+{
+    switch (format) {
+        case 3:
+            return ((v & 0x8000) << 16) | ((v & 0x7c00) << 9) | ((v & 0x03e0) << 6) | ((v & 0x1f) << 3);
+        case 4:
+            return ((v & 0xf800) << 8) | ((v & 0x07e0) << 5) | ((v & 0x1f) << 3);
+        case 7:
+            return ((v & 0xe0) << 16) | ((v & 0x1c) << 11) | ((v & 0x03) << 6);
+        case 15:
+            return ((v & 0xf000) << 16) | ((v & 0x0f00) << 12) | ((v & 0x00f0) << 8) | ((v & 0x000f) << 4);
+        default:
+            return v & 0xffffff;
+    }
+}
+
+/* A map's texel key: the colour of every type but a pseudo-colour one, which compares its index, as keys gfx3d
+   compares the texel by. */
+static void
+mach64_3d_gfx3d_key(const mach64_3d_texture_t *map, gfx3d_texture_t *t)
+{
+    static const gfx3d_compare_t funcs[8] = { GFX3D_CMP_NEVER, GFX3D_CMP_ALWAYS, GFX3D_CMP_NEVER, GFX3D_CMP_NEVER,
+                                              GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_EQUAL, GFX3D_CMP_NEVER, GFX3D_CMP_NEVER };
+    const int                    index    = map->format == 2;
+
+    t->key[0].func = funcs[map->key_fcn & 7];
+    t->key[0].mask = index ? (map->key_mask & 0xff) : mach64_3d_gfx3d_widen(map->format, map->key_mask);
+    t->key[0].key  = index ? (map->key & 0xff) : mach64_3d_gfx3d_widen(map->format, map->key);
+    if ((map->format == 8) || (map->format == 14)) /* an unpacked type keeps its 24-bit colour */
+        t->key[0].mask &= 0xffffff;
+}
+
+/* A map's texels, as both engines read them: their type, their range, YUV's matrix and chroma, a pseudo-colour type's
+   palette and CI4 nibble, and the key. */
+static void
+mach64_3d_gfx3d_texels(mach64_3d_t *ctx, const mach64_3d_texture_t *map, gfx3d_texture_t *t)
+{
+    t->format        = mach64_3d_gfx3d_texel(map->format);
+    t->zero_extend   = map->dynamic_range ? 0 : GFX3D_ZERO_EXTEND_COLOR;
+    t->yuv           = *mach64_y2r(ctx->mach64->dp_pix_width & DP_CONVERSION_TEMP);
+    t->pair_chroma   = 1;
+    t->signed_chroma = (ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE) != 0;
+    if (t->format == GFX3D_FMT_CI8) {
+        const uint32_t ci4 = ctx->mach64->dp_pix_width & (CI4_RGB_LOW_NIBBLE | CI4_RGB_HIGH_NIBBLE);
+
+        for (int i = 0; i < 256; i++)
+            ctx->palette_argb[i] = 0xff000000 | (ctx->texture_palette[i] & 0x00ffffff);
+        t->palette    = ctx->palette_argb;
+        t->index_mask = 0xff;
+        if ((ci4 == CI4_RGB_LOW_NIBBLE) || (ci4 == CI4_RGB_HIGH_NIBBLE)) {
+            t->index_shift = (ci4 == CI4_RGB_HIGH_NIBBLE) ? 4 : 0;
+            t->index_mask  = 0x0f;
+            t->index_base  = (uint8_t) (((ctx->mach64->dp_pix_width >> CI4_RGB_INDEX_SHIFT) & 0x0f) << 4);
+        }
+    }
+    if (map->key_fcn)
+        mach64_3d_gfx3d_key(map, t);
+}
+
+/* Whether DP_SRC puts a constant colour in place of the engine's: DP_MONO_SRC always one, DP_FRGD_SRC the background
+   or foreground colour. */
+static int
+mach64_3d_dp_constant(const mach64_t *mach64)
+{
+    const uint32_t frgd = (mach64->dp_src >> 8) & 7;
+
+    return (((mach64->dp_src >> 16) & 3) == MONO_SRC_1) && ((frgd == SRC_BG) || (frgd == SRC_FG));
+}
+
+/* The destination of a draw of either engine: its type, place, scissors and write mask; the constant colour DP_SRC puts
+   in place of the engine's, and 0 in a type the engine does not pack; the destination colour key. */
+static void
+mach64_3d_gfx3d_destination(const mach64_t *mach64, const mach64_3d_dst_t *dst, gfx3d_state_t *st)
+{
+    const uint32_t pixel_mask  = (dst->bpp == 4) ? 0xffffffff : ((1u << (dst->bpp * 8)) - 1);
+    const int      dp_constant = mach64_3d_dp_constant(mach64);
+
+    st->color_format        = mach64_3d_gfx3d_format(dst->format);
+    st->color_buffer.offset = dst->base;
+    st->color_buffer.pitch  = (uint32_t) dst->pitch * dst->bpp;
+    st->color_write_mask    = mach64->write_mask & pixel_mask;
+    st->color_constant      = dp_constant || (dst->format == 11) || (dst->format == 14);
+    if (dp_constant)
+        st->constant_color = mach64_3d_dp_select_source(mach64->dp_src, mach64->dp_bkgd_clr, mach64->dp_frgd_clr, 0);
+    st->clip_left   = dst->left;
+    st->clip_top    = dst->top;
+    st->clip_right  = dst->right + 1;
+    st->clip_bottom = dst->bottom + 1;
+    if (mach64_3d_destination_compare_enabled(mach64->clr_cmp_cntl)) {
+        st->dest_key.mode = ((mach64->clr_cmp_cntl & 7) == 4) ? GFX3D_KEY_NOT_EQUAL : GFX3D_KEY_EQUAL;
+        if ((mach64->clr_cmp_cntl & 7) != 1) { /* 1 is always, as of no bits compared */
+            st->dest_key.mask = mach64->clr_cmp_mask & pixel_mask;
+            st->dest_key.key  = mach64->clr_cmp_clr & pixel_mask;
+        }
+    }
+}
+
+/* An operand, the value of a source as it is, of another's alpha, complemented. */
+static gfx3d_operand_t
+mach64_3d_gfx3d_operand(gfx3d_source_t source, int alpha, int complement)
+{
+    gfx3d_operand_t o;
+
+    memset(&o, 0, sizeof(o));
+    o.source     = source;
+    o.alpha      = (uint8_t) alpha;
+    o.complement = (uint8_t) complement;
+    return o;
+}
+
+/* a * 1: a as it is. */
+static gfx3d_combine_t
+mach64_3d_gfx3d_pass(gfx3d_source_t source)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.a = mach64_3d_gfx3d_operand(source, 0, 0);
+    c.c = mach64_3d_gfx3d_operand(GFX3D_SOURCE_ZERO, 0, 1);
+    return c;
+}
+
+/* a * b, the product as given. */
+static gfx3d_combine_t
+mach64_3d_gfx3d_product(gfx3d_source_t a, gfx3d_source_t b, gfx3d_product_t product)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.a           = mach64_3d_gfx3d_operand(a, 0, 0);
+    c.c           = mach64_3d_gfx3d_operand(b, 0, 0);
+    c.own_product = 1;
+    c.product     = product;
+    return c;
+}
+
+/* from a to b by the alpha of f, the one rounding a lerp has. */
+static gfx3d_combine_t
+mach64_3d_gfx3d_lerp(gfx3d_source_t a, gfx3d_source_t b, gfx3d_source_t f, int alpha)
+{
+    gfx3d_combine_t c;
+
+    memset(&c, 0, sizeof(c));
+    c.a           = mach64_3d_gfx3d_operand(b, 0, 0);
+    c.b           = mach64_3d_gfx3d_operand(a, 0, 0);
+    c.c           = mach64_3d_gfx3d_operand(f, alpha, 0);
+    c.d           = mach64_3d_gfx3d_operand(a, 0, 0);
+    c.own_product = 1;
+    c.product     = GFX3D_PRODUCT_ROUND;
+    return c;
+}
+
+/* The texture's alpha as the light takes it: the texture's own, the interpolated one without TEX_MAP_AEN, or what
+   TEX_AMASK_AEN makes of its low bit. */
+static gfx3d_source_t
+mach64_3d_gfx3d_texture_alpha(uint32_t cntl, gfx3d_combiner_t *c)
+{
+    if (!(cntl & TEX_MAP_AEN))
+        return GFX3D_SOURCE_ITERATED;
+    if (!(cntl & TEX_AMASK_AEN))
+        return GFX3D_SOURCE_TEXTURE;
+    if (cntl & TEX_AMASK_MODE) { /* opaque where it is set, else the interpolated one */
+        c->color0      = 0xff000000;
+        c->select_bits = 1;
+        return GFX3D_SOURCE_SELECTED;
+    }
+    c->key[0].source    = GFX3D_SOURCE_TEXTURE; /* no pixel where it is clear, else the interpolated one */
+    c->key[0].test.func = GFX3D_CMP_EQUAL;
+    c->key[0].test.mask = 0x01000000;
+    return GFX3D_SOURCE_ITERATED;
+}
+
+/* A blend factor of the Rage Pro, of the source or of the destination. */
+static int
+mach64_3d_gfx3d_factor(int code, int source, int saturate)
+{
+    static const gfx3d_blend_t of_source[8] = { GFX3D_BLEND_ZERO, GFX3D_BLEND_ONE, GFX3D_BLEND_DST_COLOR, GFX3D_BLEND_INV_DST_COLOR,
+                                                GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA, GFX3D_BLEND_DST_ALPHA,
+                                                GFX3D_BLEND_INV_DST_ALPHA };
+    static const gfx3d_blend_t of_dest[8]   = { GFX3D_BLEND_ZERO, GFX3D_BLEND_ONE, GFX3D_BLEND_SRC_COLOR, GFX3D_BLEND_INV_SRC_COLOR,
+                                                GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA, GFX3D_BLEND_DST_ALPHA,
+                                                GFX3D_BLEND_INV_DST_ALPHA };
+
+    if (source && saturate && (code == 4))
+        return GFX3D_BLEND_SRC_ALPHA_SATURATE;
+    return source ? of_source[code & 7] : of_dest[code & 7];
+}
+
 /*
  * A trapezoid (DST_BRES_LNTH with DRAW_TRAP): the leading edge is DST_Y_X's
  * walker with the 2D engine's error terms, the trailing edge its own one
@@ -2547,7 +2778,7 @@ mach64_3d_draw_trapezoid(mach64_3d_t *ctx, uint32_t cmd)
 
     /* DP_MONO_SRC always one with DP_FRGD_SRC a constant color: the data
        path takes that color instead of the 3D one. */
-    job.dp_constant = (((mach64->dp_src >> 16) & 3) == MONO_SRC_1) && ((((mach64->dp_src >> 8) & 7) == SRC_BG) || (((mach64->dp_src >> 8) & 7) == SRC_FG));
+    job.dp_constant = mach64_3d_dp_constant(mach64);
 
     /*
      * ATI's HAL leaves a positive starting error for the walkers to take up
@@ -4393,9 +4624,6 @@ struct mach64_rp_tri_t {
     int                 secondary_stw;
     int                 texture_light;
     int                 alpha_fog;
-    int                 dst_compare;
-    uint32_t            dst_compare_mask;
-    int                 dp_constant;
     rgba_t              fog;
     int                 shade_flat;
     mach64_rp_texture_t tex;
@@ -4417,64 +4645,6 @@ mach64_rp_plane(mach64_rp_plane_t *p, const double *vx, const double *vy, double
  * The triangle pipeline's state and vertices of a Rage Pro triangle. They
  * hold what the engine's registers say; gfx3d draws.
  */
-
-/* The comparisons of mach64_3d_z_test, by its code. */
-static const gfx3d_compare_t mach64_rp_gfx3d_compare[8] = { GFX3D_CMP_NEVER, GFX3D_CMP_LESS, GFX3D_CMP_LESS_EQUAL, GFX3D_CMP_EQUAL,
-                                                            GFX3D_CMP_GREATER_EQUAL, GFX3D_CMP_GREATER, GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_ALWAYS };
-
-/* A pixel type that holds a colour. The engine packs no other: a pixel of one, 32 bits wide, is stored as 0. */
-static gfx3d_format_t
-mach64_rp_gfx3d_format(int format)
-{
-    switch (format) {
-        case 2: /* RGB332, as a destination */
-        case 7:
-            return GFX3D_FMT_RGB332;
-        case 3:
-            return GFX3D_FMT_ARGB1555;
-        case 4:
-            return GFX3D_FMT_RGB565;
-        case 8:
-            return GFX3D_FMT_Y8;
-        case 15:
-            return GFX3D_FMT_ARGB4444;
-        default:
-            return GFX3D_FMT_ARGB8888;
-    }
-}
-
-static gfx3d_format_t
-mach64_rp_gfx3d_texel(int format)
-{
-    switch (format) {
-        case 2:
-            return GFX3D_FMT_CI8;
-        case 11:
-            return GFX3D_FMT_YUYV;
-        case 14:
-            return GFX3D_FMT_AYUV8888;
-        default:
-            return mach64_rp_gfx3d_format(format);
-    }
-}
-
-/* A stored value's bits, or a mask of them, as those of the ARGB8888 its channels widen to. */
-static uint32_t
-mach64_rp_gfx3d_widen(int format, uint32_t v)
-{
-    switch (format) {
-        case 3:
-            return ((v & 0x8000) << 16) | ((v & 0x7c00) << 9) | ((v & 0x03e0) << 6) | ((v & 0x1f) << 3);
-        case 4:
-            return ((v & 0xf800) << 8) | ((v & 0x07e0) << 5) | ((v & 0x1f) << 3);
-        case 7:
-            return ((v & 0xe0) << 16) | ((v & 0x1c) << 11) | ((v & 0x03) << 6);
-        case 15:
-            return ((v & 0xf000) << 16) | ((v & 0x0f00) << 12) | ((v & 0x00f0) << 8) | ((v & 0x000f) << 4);
-        default:
-            return v & 0xffffff;
-    }
-}
 
 /* The codebook of a VQ map: 256 blocks of 4 texels of its type, range corrected or not, as a triangle pipeline's
    codebook, decoded when the palette image has changed or is read as another type. */
@@ -4510,23 +4680,6 @@ mach64_rp_gfx3d_codebook(mach64_3d_t *ctx, const mach64_3d_texture_t *map, gfx3d
     t->codebook_id = ctx->codebook_id;
 }
 
-/* A map's texel key: the colour of every type but a pseudo-colour one, which compares its index, as keys gfx3d
-   compares the texel by. */
-static void
-mach64_rp_gfx3d_key(const mach64_3d_texture_t *map, gfx3d_texture_t *t)
-{
-    static const gfx3d_compare_t funcs[8] = { GFX3D_CMP_NEVER, GFX3D_CMP_ALWAYS, GFX3D_CMP_NEVER, GFX3D_CMP_NEVER,
-                                              GFX3D_CMP_NOT_EQUAL, GFX3D_CMP_EQUAL, GFX3D_CMP_NEVER, GFX3D_CMP_NEVER };
-    const int                    index    = map->format == 2;
-
-    t->key[0].func = funcs[map->key_fcn & 7];
-    t->key[0].mask = index ? (map->key_mask & 0xff) : mach64_rp_gfx3d_widen(map->format, map->key_mask);
-    t->key[0].key  = index ? (map->key & 0xff) : mach64_rp_gfx3d_widen(map->format, map->key);
-    if ((map->format == 8) || (map->format == 14)) /* an unpacked type keeps its 24-bit colour */
-        t->key[0].mask &= 0xffffff;
-    t->key_rule = GFX3D_KEY_RULE_NEARER_LEVEL;
-}
-
 /* The bytes of a map: those of its indices when it is a VQ one, two a texel of 4:2:2. */
 static uint32_t
 mach64_rp_gfx3d_bytes(const mach64_rp_map_t *map)
@@ -4545,7 +4698,9 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
     int                    tiled = 0;
 
     gfx3d_texture_reset(t);
-    t->format      = largest->vq ? GFX3D_FMT_VQ8 : mach64_rp_gfx3d_texel(largest->tex.format);
+    mach64_3d_gfx3d_texels(ctx, &largest->tex, t);
+    if (largest->vq)
+        t->format = GFX3D_FMT_VQ8;
     t->log2_width  = log2i(largest->w);
     t->log2_height = log2i(largest->h);
     t->levels      = tx->levels;
@@ -4567,23 +4722,6 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
         mach64_rp_gfx3d_codebook(ctx, &largest->tex, t);
     t->wrap_s      = largest->clamp_s ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
     t->wrap_t      = largest->clamp_t ? GFX3D_WRAP_CLAMP : GFX3D_WRAP_REPEAT;
-    t->zero_extend = largest->tex.dynamic_range ? 0 : GFX3D_ZERO_EXTEND_COLOR;
-    t->yuv           = *mach64_y2r(ctx->mach64->dp_pix_width & DP_CONVERSION_TEMP);
-    t->pair_chroma   = 1;
-    t->signed_chroma = (ctx->regs[SCALE_3D_CNTL >> 2] & APPLE_YUV_MODE) != 0;
-    if (t->format == GFX3D_FMT_CI8) {
-        const uint32_t ci4 = ctx->mach64->dp_pix_width & (CI4_RGB_LOW_NIBBLE | CI4_RGB_HIGH_NIBBLE);
-
-        for (int i = 0; i < 256; i++)
-            ctx->palette_argb[i] = 0xff000000 | (ctx->texture_palette[i] & 0x00ffffff);
-        t->palette    = ctx->palette_argb;
-        t->index_mask = 0xff;
-        if ((ci4 == CI4_RGB_LOW_NIBBLE) || (ci4 == CI4_RGB_HIGH_NIBBLE)) {
-            t->index_shift = (ci4 == CI4_RGB_HIGH_NIBBLE) ? 4 : 0;
-            t->index_mask  = 0x0f;
-            t->index_base  = (uint8_t) (((ctx->mach64->dp_pix_width >> CI4_RGB_INDEX_SHIFT) & 0x0f) << 4);
-        }
-    }
     t->filter_rule = GFX3D_FILTER_RULE_CELLS;
     t->weight_bits = mach64_rp_filter_bits(largest);
     t->mag_filter  = tx->bilinear_mag ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
@@ -4592,63 +4730,7 @@ mach64_rp_gfx3d_texture(mach64_3d_t *ctx, const mach64_rp_texture_t *tx, gfx3d_t
         t->mip_filter = (tx->blend_fcn & 1) ? GFX3D_MIP_LINEAR : (composite ? GFX3D_MIP_FLOOR : GFX3D_MIP_NEAREST);
     t->lod_rule = composite ? GFX3D_LOD_FOOTPRINT_LINEAR : GFX3D_LOD_TRIANGLE_W;
     t->lod_bias = composite ? (float) -tx->lod_bias : ((float) -tx->bias16 / 16.0f);
-    if (largest->tex.key_fcn)
-        mach64_rp_gfx3d_key(&largest->tex, t);
-}
-
-/* An operand, the value of a source as it is, of another's alpha, complemented. */
-static gfx3d_operand_t
-mach64_rp_gfx3d_operand(gfx3d_source_t source, int alpha, int complement)
-{
-    gfx3d_operand_t o;
-
-    memset(&o, 0, sizeof(o));
-    o.source     = source;
-    o.alpha      = (uint8_t) alpha;
-    o.complement = (uint8_t) complement;
-    return o;
-}
-
-/* a * 1: a as it is. */
-static gfx3d_combine_t
-mach64_rp_gfx3d_pass(gfx3d_source_t source)
-{
-    gfx3d_combine_t c;
-
-    memset(&c, 0, sizeof(c));
-    c.a = mach64_rp_gfx3d_operand(source, 0, 0);
-    c.c = mach64_rp_gfx3d_operand(GFX3D_SOURCE_ZERO, 0, 1);
-    return c;
-}
-
-/* a * b, the product as given. */
-static gfx3d_combine_t
-mach64_rp_gfx3d_product(gfx3d_source_t a, gfx3d_source_t b, gfx3d_product_t product)
-{
-    gfx3d_combine_t c;
-
-    memset(&c, 0, sizeof(c));
-    c.a           = mach64_rp_gfx3d_operand(a, 0, 0);
-    c.c           = mach64_rp_gfx3d_operand(b, 0, 0);
-    c.own_product = 1;
-    c.product     = product;
-    return c;
-}
-
-/* from a to b by the alpha of f, the one rounding a lerp has. */
-static gfx3d_combine_t
-mach64_rp_gfx3d_lerp(gfx3d_source_t a, gfx3d_source_t b, gfx3d_source_t f, int alpha)
-{
-    gfx3d_combine_t c;
-
-    memset(&c, 0, sizeof(c));
-    c.a           = mach64_rp_gfx3d_operand(b, 0, 0);
-    c.b           = mach64_rp_gfx3d_operand(a, 0, 0);
-    c.c           = mach64_rp_gfx3d_operand(f, alpha, 0);
-    c.d           = mach64_rp_gfx3d_operand(a, 0, 0);
-    c.own_product = 1;
-    c.product     = GFX3D_PRODUCT_ROUND;
-    return c;
+    t->key_rule = GFX3D_KEY_RULE_NEARER_LEVEL;
 }
 
 /* The composite texture combined with the primary, as stage 0 with stage 1 its next output; *lit when it modulates. */
@@ -4657,51 +4739,31 @@ mach64_rp_gfx3d_composite(const mach64_rp_tri_t *tri, gfx3d_combiner_t *c, int *
 {
     const uint32_t cntl = tri->tex_cntl;
 
-    c->stage[1].rgb   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXEL);
-    c->stage[1].alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+    c->stage[1].rgb   = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+    c->stage[1].alpha = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
     switch ((cntl >> RP_COMP_COMBINE_SHIFT) & 3) {
         case 0: /* blend by the factor, or by the composite's alpha */
             if (cntl & RP_COMP_ALPHA) {
-                c->stage[0].rgb   = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE, 1);
-                c->stage[0].alpha = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE, 1);
+                c->stage[0].rgb   = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE, 1);
+                c->stage[0].alpha = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_NEXT_STAGE, 1);
             } else {
                 c->color1         = ((uint32_t) (((cntl >> RP_COMP_FACTOR_SHIFT) & 15) * 255 / 16)) << 24;
-                c->stage[0].rgb   = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_COLOR1, 1);
-                c->stage[0].alpha = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_COLOR1, 1);
+                c->stage[0].rgb   = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_COLOR1, 1);
+                c->stage[0].alpha = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_SOURCE_COLOR1, 1);
             }
             break;
         case 1: /* modulate: mach64_rp_modulate */
-            c->stage[0].rgb            = mach64_rp_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_SHIFT);
+            c->stage[0].rgb            = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_SHIFT);
             c->stage[0].rgb.c.quantize = 1;
-            c->stage[0].alpha          = mach64_rp_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_TRUNCATE);
+            c->stage[0].alpha          = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_NEXT_STAGE, GFX3D_PRODUCT_TRUNCATE);
             *lit                       = 1;
             break;
         default: /* specular addition: the primary lit, plus the composite */
-            c->stage[0].rgb   = mach64_rp_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ITERATED, GFX3D_PRODUCT_TRUNCATE);
-            c->stage[0].rgb.d = mach64_rp_gfx3d_operand(GFX3D_SOURCE_NEXT_STAGE, 0, 0);
-            c->stage[0].alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+            c->stage[0].rgb   = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXEL, GFX3D_SOURCE_ITERATED, GFX3D_PRODUCT_TRUNCATE);
+            c->stage[0].rgb.d = mach64_3d_gfx3d_operand(GFX3D_SOURCE_NEXT_STAGE, 0, 0);
+            c->stage[0].alpha = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
             break;
     }
-}
-
-/* The texture's alpha as the light takes it: the texture's own, the interpolated one without TEX_MAP_AEN, or what
-   TEX_AMASK_AEN makes of its low bit. */
-static gfx3d_source_t
-mach64_rp_gfx3d_texture_alpha(const mach64_rp_tri_t *tri, gfx3d_combiner_t *c)
-{
-    if (!(tri->cntl & TEX_MAP_AEN))
-        return GFX3D_SOURCE_ITERATED;
-    if (!(tri->cntl & TEX_AMASK_AEN))
-        return GFX3D_SOURCE_TEXTURE;
-    if (tri->cntl & TEX_AMASK_MODE) { /* opaque where it is set, else the interpolated one */
-        c->color0      = 0xff000000;
-        c->select_bits = 1;
-        return GFX3D_SOURCE_SELECTED;
-    }
-    c->key[0].source    = GFX3D_SOURCE_TEXTURE; /* no pixel where it is clear, else the interpolated one */
-    c->key[0].test.func = GFX3D_CMP_EQUAL;
-    c->key[0].test.mask = 0x01000000;
-    return GFX3D_SOURCE_ITERATED;
 }
 
 /* The combiner of a triangle: the texel lit, or the shading; what of the composite it has; the fog's. */
@@ -4718,53 +4780,37 @@ mach64_rp_gfx3d_combiner(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 
     st->combine = 1;
     if (tri->textured) {
-        c->stage[0].rgb   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXEL);
-        c->stage[0].alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+        c->stage[0].rgb   = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
+        c->stage[0].alpha = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXEL);
         if (composite)
             mach64_rp_gfx3d_composite(tri, c, &lit);
-        alpha = mach64_rp_gfx3d_texture_alpha(tri, c);
+        alpha = mach64_3d_gfx3d_texture_alpha(tri->cntl, c);
         if ((combine < 2) && (light == 1)) {
-            c->color.rgb   = mach64_rp_gfx3d_product(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, lit ? GFX3D_PRODUCT_SHIFT : GFX3D_PRODUCT_TRUNCATE);
-            c->color.alpha = alpha_on ? mach64_rp_gfx3d_product(alpha, GFX3D_SOURCE_ITERATED, GFX3D_PRODUCT_TRUNCATE)
-                                      : mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
+            c->color.rgb   = mach64_3d_gfx3d_product(GFX3D_SOURCE_TEXTURE, GFX3D_SOURCE_ITERATED, lit ? GFX3D_PRODUCT_SHIFT : GFX3D_PRODUCT_TRUNCATE);
+            c->color.alpha = alpha_on ? mach64_3d_gfx3d_product(alpha, GFX3D_SOURCE_ITERATED, GFX3D_PRODUCT_TRUNCATE)
+                                      : mach64_3d_gfx3d_pass(GFX3D_SOURCE_ITERATED);
         } else if ((combine < 2) && (light == 2)) {
-            c->color.rgb   = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_TEXTURE, alpha, 1);
-            c->color.alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
+            c->color.rgb   = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_ITERATED, GFX3D_SOURCE_TEXTURE, alpha, 1);
+            c->color.alpha = mach64_3d_gfx3d_pass(GFX3D_SOURCE_ITERATED);
         } else {
-            c->color.rgb   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_TEXTURE);
-            c->color.alpha = mach64_rp_gfx3d_pass(alpha);
+            c->color.rgb   = mach64_3d_gfx3d_pass(GFX3D_SOURCE_TEXTURE);
+            c->color.alpha = mach64_3d_gfx3d_pass(alpha);
         }
         if (alpha_on && (tri->alpha_tst & RP_ALPHA_MOD_MSB) && !(tri->cntl & TEX_AMASK_AEN)) {
             /* the interpolated alpha less itself where the texture's top bit is clear, colour 0's of 0 where it is set */
-            c->color.alpha   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
-            c->color.alpha.b = mach64_rp_gfx3d_operand(GFX3D_SOURCE_SELECTED, 0, 0);
+            c->color.alpha   = mach64_3d_gfx3d_pass(GFX3D_SOURCE_ITERATED);
+            c->color.alpha.b = mach64_3d_gfx3d_operand(GFX3D_SOURCE_SELECTED, 0, 0);
         }
     } else {
-        c->color.rgb   = mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
-        c->color.alpha = mach64_rp_gfx3d_pass(GFX3D_SOURCE_ITERATED);
+        c->color.rgb   = mach64_3d_gfx3d_pass(GFX3D_SOURCE_ITERATED);
+        c->color.alpha = mach64_3d_gfx3d_pass(GFX3D_SOURCE_ITERATED);
     }
     if (tri->alpha_fog == ALPHA_FOG_FOG) {
         st->fog       = 1;
         st->fog_color = ((uint32_t) tri->fog.r << 16) | ((uint32_t) tri->fog.g << 8) | (uint32_t) tri->fog.b;
-        c->fog.rgb    = mach64_rp_gfx3d_lerp(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_SOURCE_FOG, 0);
-        c->fog.alpha  = mach64_rp_gfx3d_pass(GFX3D_SOURCE_COLOR);
+        c->fog.rgb    = mach64_3d_gfx3d_lerp(GFX3D_SOURCE_FOG_COLOR, GFX3D_SOURCE_COLOR, GFX3D_SOURCE_FOG, 0);
+        c->fog.alpha  = mach64_3d_gfx3d_pass(GFX3D_SOURCE_COLOR);
     }
-}
-
-/* A blend factor of the Rage Pro, of the source or of the destination. */
-static int
-mach64_rp_gfx3d_factor(int code, int source, int saturate)
-{
-    static const gfx3d_blend_t of_source[8] = { GFX3D_BLEND_ZERO, GFX3D_BLEND_ONE, GFX3D_BLEND_DST_COLOR, GFX3D_BLEND_INV_DST_COLOR,
-                                                GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA, GFX3D_BLEND_DST_ALPHA,
-                                                GFX3D_BLEND_INV_DST_ALPHA };
-    static const gfx3d_blend_t of_dest[8]   = { GFX3D_BLEND_ZERO, GFX3D_BLEND_ONE, GFX3D_BLEND_SRC_COLOR, GFX3D_BLEND_INV_SRC_COLOR,
-                                                GFX3D_BLEND_SRC_ALPHA, GFX3D_BLEND_INV_SRC_ALPHA, GFX3D_BLEND_DST_ALPHA,
-                                                GFX3D_BLEND_INV_DST_ALPHA };
-
-    if (source && saturate && (code == 4))
-        return GFX3D_BLEND_SRC_ALPHA_SATURATE;
-    return source ? of_source[code & 7] : of_dest[code & 7];
 }
 
 /* The alpha test: of the source's alpha, or of the texture's, unmasked, which is FFh without TEX_MAP_AEN. */
@@ -4778,13 +4824,13 @@ mach64_rp_gfx3d_alpha_test(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 
     if (!source && tri->textured && tri->composite && (tri->cntl & TEX_MAP_AEN)) { /* of the two textures combined */
         st->combiner.key[1].source    = GFX3D_SOURCE_TEXTURE;
-        st->combiner.key[1].test.func = mach64_rp_gfx3d_compare[opposite[cmp]];
+        st->combiner.key[1].test.func = mach64_3d_gfx3d_compare[opposite[cmp]];
         st->combiner.key[1].test.key  = ref << 24;
         st->combiner.key[1].test.mask = 0xff000000;
         return;
     }
     st->alpha_test = 1;
-    st->alpha_func = mach64_rp_gfx3d_compare[cmp];
+    st->alpha_func = mach64_3d_gfx3d_compare[cmp];
     st->alpha_ref  = (uint8_t) ref;
     if (source)
         st->alpha_test_input = GFX3D_ALPHA_FRAGMENT;
@@ -4804,8 +4850,8 @@ mach64_rp_gfx3d_pixels(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 
     if (tri->alpha_fog == ALPHA_FOG_BLEND) {
         st->blend     = 1;
-        st->blend_src = (gfx3d_blend_t) mach64_rp_gfx3d_factor(src, 1, sat);
-        st->blend_dst = (gfx3d_blend_t) mach64_rp_gfx3d_factor(dst, 0, sat);
+        st->blend_src = (gfx3d_blend_t) mach64_3d_gfx3d_factor(src, 1, sat);
+        st->blend_dst = (gfx3d_blend_t) mach64_3d_gfx3d_factor(dst, 0, sat);
         st->blend_op  = GFX3D_BLEND_OP_ADD;
         if (!sat && (src == 4) && ((dst == 5) || (dst == 1)))
             st->blend_product = GFX3D_PRODUCT_SHIFT;
@@ -4862,26 +4908,15 @@ mach64_rp_gfx3d_reduce(const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 static void
 mach64_rp_gfx3d_state(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, gfx3d_state_t *st)
 {
-    mach64_t      *mach64     = ctx->mach64;
-    const uint32_t pixel_mask = (tri->dst.bpp == 4) ? 0xffffffff : ((1u << (tri->dst.bpp * 8)) - 1);
+    mach64_t *mach64 = ctx->mach64;
 
     mach64_gfx3d_begin(mach64->gfx3d);
     gfx3d_state_reset(st);
-    st->color_format        = mach64_rp_gfx3d_format(tri->dst.format);
-    st->color_buffer.offset = tri->dst.base;
-    st->color_buffer.pitch  = (uint32_t) tri->dst.pitch * tri->dst.bpp;
-    st->color_write_mask    = mach64->write_mask & pixel_mask;
-    st->color_constant      = tri->dp_constant || (tri->dst.format == 11) || (tri->dst.format == 14);
-    if (tri->dp_constant)
-        st->constant_color = mach64_3d_dp_select_source(mach64->dp_src, mach64->dp_bkgd_clr, mach64->dp_frgd_clr, 0);
-    st->clip_left           = tri->dst.left;
-    st->clip_top            = tri->dst.top;
-    st->clip_right          = tri->dst.right + 1;
-    st->clip_bottom         = tri->dst.bottom + 1;
+    mach64_3d_gfx3d_destination(mach64, &tri->dst, st);
     if (tri->z_on && ((tri->z_test != 7) || tri->z_write)) {
         st->depth_test          = 1;
         st->depth_write         = tri->z_write;
-        st->depth_func          = mach64_rp_gfx3d_compare[tri->z_test];
+        st->depth_func          = mach64_3d_gfx3d_compare[tri->z_test];
         st->depth_bits          = 16;
         st->depth_buffer.offset = tri->z_base;
         st->depth_buffer.pitch  = (uint32_t) tri->z_pitch * 2;
@@ -4897,13 +4932,6 @@ mach64_rp_gfx3d_state(mach64_3d_t *ctx, const mach64_rp_tri_t *tri, gfx3d_state_
     mach64_rp_gfx3d_combiner(tri, st);
     st->specular = (tri->alpha_tst & RP_SPECULAR_LIGHT_EN) != 0;
     mach64_rp_gfx3d_pixels(tri, st);
-    if (tri->dst_compare) {
-        st->dest_key.mode = ((mach64->clr_cmp_cntl & 7) == 4) ? GFX3D_KEY_NOT_EQUAL : GFX3D_KEY_EQUAL;
-        if ((mach64->clr_cmp_cntl & 7) != 1) { /* 1 is always, as of no bits compared */
-            st->dest_key.mask = mach64->clr_cmp_mask & tri->dst_compare_mask;
-            st->dest_key.key  = mach64->clr_cmp_clr & tri->dst_compare_mask;
-        }
-    }
     mach64_rp_gfx3d_reduce(tri, st);
 }
 
@@ -4995,11 +5023,7 @@ mach64_3d_ragepro_triangle(mach64_3d_t *ctx, uint32_t ooa_raw)
     tri.fog.r     = (mach64->dp_frgd_clr >> 16) & 0xff;
     tri.fog.g     = (mach64->dp_frgd_clr >> 8) & 0xff;
     tri.fog.b     = mach64->dp_frgd_clr & 0xff;
-    tri.fog.a     = 255;
-    tri.dst_compare      = mach64_3d_destination_compare_enabled(mach64->clr_cmp_cntl);
-    tri.dst_compare_mask = (tri.dst.bpp == 1) ? 0xff : ((tri.dst.bpp == 2) ? 0xffff : 0xffffffff);
-    tri.dp_constant      = (((mach64->dp_src >> 16) & 3) == MONO_SRC_1) &&
-                      ((((mach64->dp_src >> 8) & 7) == SRC_BG) || (((mach64->dp_src >> 8) & 7) == SRC_FG));
+    tri.fog.a         = 255;
     tri.texture_light = (tri.cntl >> TEX_LIGHT_FCN) & 3;
     tri.composite = 0;
     if (tri.textured) {
