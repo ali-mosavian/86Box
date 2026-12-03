@@ -84,29 +84,6 @@
 #include "vid_ati_rage128.h"
 #include "vid_ati_rage128_regs.h"
 
-/* Coefficient scan orders, indexed by the mode word's alternate-scan flag
-   (bit 4): 0 is the zigzag scan, 1 the MPEG-2 alternate scan (ISO/IEC
-   13818-2, 7.3). Entry [n] is the raster index of scan position n. The HAL
-   image holds the same two tables (RE: atimcraa.dll @b0120110). */
-static const uint8_t mc_scan[2][64] = {
-    { 0x00, 0x01, 0x08, 0x10, 0x09, 0x02, 0x03, 0x0a,
-     0x11, 0x18, 0x20, 0x19, 0x12, 0x0b, 0x04, 0x05,
-     0x0c, 0x13, 0x1a, 0x21, 0x28, 0x30, 0x29, 0x22,
-     0x1b, 0x14, 0x0d, 0x06, 0x07, 0x0e, 0x15, 0x1c,
-     0x23, 0x2a, 0x31, 0x38, 0x39, 0x32, 0x2b, 0x24,
-     0x1d, 0x16, 0x0f, 0x17, 0x1e, 0x25, 0x2c, 0x33,
-     0x3a, 0x3b, 0x34, 0x2d, 0x26, 0x1f, 0x27, 0x2e,
-     0x35, 0x3c, 0x3d, 0x36, 0x2f, 0x37, 0x3e, 0x3f },
-    { 0x00, 0x08, 0x10, 0x18, 0x01, 0x09, 0x02, 0x0a,
-     0x11, 0x19, 0x20, 0x28, 0x30, 0x38, 0x39, 0x31,
-     0x29, 0x21, 0x1a, 0x12, 0x03, 0x0b, 0x04, 0x0c,
-     0x13, 0x1b, 0x22, 0x2a, 0x32, 0x3a, 0x23, 0x2b,
-     0x33, 0x3b, 0x14, 0x1c, 0x05, 0x0d, 0x06, 0x0e,
-     0x15, 0x1d, 0x24, 0x2c, 0x34, 0x3c, 0x25, 0x2d,
-     0x35, 0x3d, 0x16, 0x1e, 0x07, 0x0f, 0x17, 0x1f,
-     0x26, 0x2e, 0x36, 0x3e, 0x27, 0x2f, 0x37, 0x3f }
-};
-
 /* Row orders applied when the six transformed blocks are assembled into the
    residual (16 luma rows, then 8 rows each of Cb and Cr): [n] is the source
    row for destination row n. Luma is indexed by mode word bits [1:0],
@@ -159,334 +136,49 @@ static const uint8_t mc_pitch_adj[4] = { 1, 2, 4, 0 };
 #define MC_IS_HDR(v)   (((v) & 0xc000ffffu) == 0xc0003100u)
 #define MC_CLAMP255(v) ((v) < 0 ? 0 : ((v) > 255 ? 255 : (v)))
 
-/* --- 8x8 IDCT ---------------------------------------------------------
-   The GCS says only that the chip's IDCT is IEEE 1180 compliant (GCS: IDCT
-   Engine, p. 4-4 / PDF 52); its algorithm is not documented. The HAL's
-   software model carries two different integer IDCT routines and picks
-   one at run time (RE: atimcraa.dll @b01032c0, calling @b0103450 or
-   @b0104040). Two software substitutes that differ cannot both describe
-   the chip, so neither is copied here.
-
-   This is the direct separable IDCT in double precision, rounded to the
-   nearest integer: the reference form that IEEE 1180 accuracy is measured
-   against, and the one MPEG-2 decoders are held to (ISO/IEC 13818-2,
-   Annex A). A block whose only nonzero coefficient is DC takes a shortcut:
-   every output sample is DC / 8. */
-static double mc_idct_c[8][8];
-static int    mc_idct_ready = 0;
-
-static void
-mc_idct_init(void)
-{
-    double pi = 4.0 * atan(1.0);
-
-    if (mc_idct_ready)
-        return;
-    for (int u = 0; u < 8; u++)
-        for (int x = 0; x < 8; x++)
-            mc_idct_c[u][x] = (u ? 0.5 : 0.5 / sqrt(2.0))
-                * cos((2.0 * x + 1.0) * u * pi / 16.0);
-    mc_idct_ready = 1;
-}
-
-static void
-mc_idct(int16_t *b)
-{
-    double tmp[64];
-    int    ac = 0;
-
-    for (int i = 1; i < 64; i++)
-        if (b[i]) {
-            ac = 1;
-            break;
-        }
-    if (!ac) {
-        int16_t dc = (int16_t) lrint(b[0] * 0.125);
-
-        for (int i = 0; i < 64; i++)
-            b[i] = dc;
-        return;
-    }
-    /* Row pass. All-zero rows are skipped, and the live-row mask lets the
-       column pass skip them too; in a typical MPEG block most rows below
-       the first few are zero. */
-    uint32_t live = 0;
-
-    for (int y = 0; y < 8; y++) {
-        int nz = 0;
-
-        for (int u = 0; u < 8; u++)
-            if (b[y * 8 + u]) {
-                nz = 1;
-                break;
-            }
-        if (!nz) {
-            memset(&tmp[y * 8], 0, 8 * sizeof(double));
-            continue;
-        }
-        live |= 1u << y;
-        for (int x = 0; x < 8; x++) {
-            double s = 0.0;
-
-            for (int u = 0; u < 8; u++)
-                if (b[y * 8 + u])
-                    s += mc_idct_c[u][x] * b[y * 8 + u];
-            tmp[y * 8 + x] = s;
-        }
-    }
-    for (int x = 0; x < 8; x++)
-        for (int y = 0; y < 8; y++) {
-            double s = 0.0;
-
-            for (int v = 0; v < 8; v++)
-                if (live & (1u << v))
-                    s += mc_idct_c[v][y] * tmp[v * 8 + x];
-            b[y * 8 + x] = (int16_t) lrint(s);
-        }
-}
+static void rage128_mpeg_execute(rage128_t *dev);
 
 /* --- M2IA authentication ----------------------------------------------
-   RAGE128_M2IA_STATUS (0x1f88) and RAGE128_M2IA_DATA (0x1f8c) form an
-   authentication port between the DVD decoder and the chip. The RRG does
-   not list either register. The port gates MPEG decode: the decoder's
-   coefficient copy (RE: cinmst32.dll @4b2466a0, which jumps to
-   @4b246e80) returns without copying unless a session has completed, and
-   the macroblock emitter that calls it ignores the return and advances its
+   RAGE128_M2IA_STATUS (0x1f88) and RAGE128_M2IA_DATA (0x1f8c) are the
+   authentication port the Rage XL has too (vid_ati_idct.c). The port gates
+   MPEG decode: the decoder's coefficient copy (RE: cinmst32.dll @4b2466a0)
+   returns without copying unless a session has completed, and the
+   macroblock emitter that calls it ignores the return and advances its
    write pointer over the span the copy should have filled. An
    unauthenticated stream therefore carries register lists and no
-   coefficients.
-
-   The register-level exchange comes from two driver implementations that
-   share no code and agree on every value: the exported state machine of
-   atimiaxx.dll (RE: atimiaxx.dll @10001a70 starts a session, @10001b40
-   and @10001c20 are the two rounds after it, and its exported
-   ATIMIA_EndAuthentication closes it), and the M2IA surface handler of
-   ati3draa.dll, one routine per surface Lock (RE: ati3draa.dll @b01183c0,
-   @b01184e0, @b0118600). The sequence, with the STATUS value each step
-   checks:
-
-     write 4 then 0 to STATUS   reset; STATUS must read 8
-     read DATA                  the chip's challenge; atimiaxx.dll fails on 0
-     write DATA = H(challenge)  STATUS[1:0] must read 1
-     write DATA = host key      any nonzero value; STATUS[3:0] reads 9
-     read DATA                  must equal H(host key); STATUS reads 0x1a
-
-   A wrong 8, a wrong STATUS[1:0] or a wrong DATA value fails the session;
-   the drivers poll for 9 and 0x1a but carry on when the poll times out.
-   The decoder computes both H values and the drivers only pass them on.
-
-   H is the decoder's hash (RE: cinmst32.dll @4b246740): two fixed bit
-   rearrangements followed by 31 rounds of a shift-and-XOR step. No driver
-   binary contains it -- atimiaxx.dll takes each response as an argument
-   and never computes one -- so the copy below is transcribed from
-   cinmst32.dll alone. It was checked by running the three routines from
-   that image on 47 inputs and comparing with the C; all matched.
-
-   A completed session also keys the coefficient scramble: the decoder
-   starts its running key at H(H(host key) ^ (H(challenge) & 0x9009000c))
-   (RE: cinmst32.dll @4b246c00) and steps it once per 8x8 block. */
-enum {
-    M2IA_RESET = 0, /* after the 4/0 pulse: challenge not yet taken */
-    M2IA_CHAL,      /* challenge presented, awaiting its response   */
-    M2IA_ACK1,      /* response accepted, awaiting the host key     */
-    M2IA_RESP,      /* response to the host key ready on DATA       */
-    M2IA_ARMED,     /* host read it back: session live              */
-    M2IA_FAIL
-};
-
-/* STATUS as read in each state. FAIL reads 0, which matches none of the
-   values the drivers check for; what the chip returns after a wrong
-   response is not documented. */
-static const uint32_t m2ia_status[] = { 8, 8, 1, 9, 0x1a, 0 };
+   coefficients. */
 
 /* One-shot log latches. The first armed session is logged because without
    one no coefficients arrive; the first wrong response is logged because it
    points at a fault in H. */
 static int m2ia_armed_seen = 0;
-
-static void rage128_mpeg_execute(rage128_t *dev);
-static int  m2ia_bad_seen = 0;
-
-/* The two bit rearrangements and the round step of H, transcribed from
-   the decoder (RE: cinmst32.dll @4b2467a0, @4b246820, @4b246880). The
-   second rearrangement also inverts some bits. The masks and shifts are the
-   routines' own; no document names them. */
-static uint32_t
-m2ia_p1(uint32_t c)
-{
-    uint32_t a = ((c >> 5) & 0x07000000u) | (c & 0x0000e000u);
-    uint32_t d;
-
-    a = ((a >> 8) | (c & 0x00001f00u)) >> 2;
-    a = ((a | (c & 0x000e0000u)) >> 1) | (c & 0x00000400u);
-    d = ((c & 0x0000000fu) << 8) | (c & 0x000000f0u);
-    d = ((d << 13) | (c & 0xfe01c000u)) << 1;
-    d |= c & 0x00000100u;
-    return (a >> 2) | (d << 2) | (c & 0x00000200u);
-}
-
-static uint32_t
-m2ia_p2(uint32_t c)
-{
-    uint32_t n = ~c;
-    uint32_t a = ((c >> 4) & 0x00ff0000u) | (c & 0xf00000ffu);
-    uint32_t e;
-
-    a = ((a >> 2) | (n & 0x003fc000u)) >> 2;
-    a |= c & 0x00000ff0u;
-    e = ((c & 0x0000000fu) << 9) | (n & 0xffffe000u);
-    return (a >> 4) | (e << 11) | (n & 0x000f0000u);
-}
-
-static uint32_t
-m2ia_round(uint32_t c)
-{
-    uint32_t a = (c & 0x40u) ^ (c >> 25);
-
-    a = (a >> 1) ^ (c & 0x20u);
-    a = (a >> 4) ^ (c & 0x02u);
-    return (a >> 1) | (c << 1);
-}
-
-static uint32_t
-m2ia_hash(uint32_t v)
-{
-    uint32_t h = m2ia_p2(m2ia_p1(v));
-
-    for (int i = 0; i < 31; i++)
-        h = m2ia_round(h);
-    return h;
-}
-
-static void
-m2ia_reset(rage128_t *dev)
-{
-    dev->mc.m2ia_state     = M2IA_RESET;
-    dev->mc.m2ia_reset_req = 0;
-    dev->mc.m2ia_key1      = 0;
-    dev->mc.m2ia_resp1     = 0;
-    dev->mc.m2ia_key2      = 0;
-    dev->mc.m2ia_resp2     = 0;
-    dev->mc.m2ia_key       = 0;
-}
-
-static int
-m2ia_armed(const rage128_t *dev)
-{
-    return dev->mc.m2ia_state == M2IA_ARMED;
-}
+static int m2ia_bad_seen   = 0;
 
 static uint32_t
 m2ia_data_read(rage128_t *dev)
 {
-    switch (dev->mc.m2ia_state) {
-        case M2IA_RESET:
-            /* The challenge must not be zero: atimiaxx.dll fails the
-               session on a zero read (RE: atimiaxx.dll @10001a70). It is H
-               of a counter stepped by 0x9e3779b9 rather than by 1, because
-               H gives the same result for very small inputs (H(0), H(1)
-               and H(2) are equal). The counter starts at zero on device
-               reset, so the same register traffic always produces the same
-               session. */
-            dev->mc.m2ia_seq += 0x9e3779b9u;
-            dev->mc.m2ia_key1 = m2ia_hash(dev->mc.m2ia_seq);
-            if (!dev->mc.m2ia_key1)
-                dev->mc.m2ia_key1 = 1;
-            dev->mc.m2ia_state = M2IA_CHAL;
-            return dev->mc.m2ia_key1;
-        case M2IA_CHAL:
-        case M2IA_ACK1:
-            return dev->mc.m2ia_key1;
-        case M2IA_RESP:
-            dev->mc.m2ia_state = M2IA_ARMED;
-            dev->mc.m2ia_key   = m2ia_hash(dev->mc.m2ia_resp2
-                                           ^ (dev->mc.m2ia_resp1 & 0x9009000cu));
-            if (!m2ia_armed_seen) {
-                m2ia_armed_seen = 1;
-                rage128_log("[r128 M2IA] session armed: chal=%08x resp1=%08x"
-                            " key2=%08x resp2=%08x scramble=%08x\n",
-                            dev->mc.m2ia_key1, dev->mc.m2ia_resp1,
-                            dev->mc.m2ia_key2, dev->mc.m2ia_resp2, dev->mc.m2ia_key);
-            }
-            return dev->mc.m2ia_resp2;
-        case M2IA_ARMED:
-            return dev->mc.m2ia_resp2;
-        default:
-            break;
+    const int      armed = ati_mia_armed(&dev->mc.mia);
+    const uint32_t v     = ati_mia_read(&dev->mc.mia);
+
+    if (!armed && ati_mia_armed(&dev->mc.mia) && !m2ia_armed_seen) {
+        m2ia_armed_seen = 1;
+        rage128_log("[r128 M2IA] session armed: chal=%08x resp1=%08x resp2=%08x scramble=%08x\n",
+                    dev->mc.mia.challenge, dev->mc.mia.response, dev->mc.mia.host_response, dev->mc.mia.key);
     }
-    return 0;
+    return v;
 }
 
 static void
 m2ia_data_write(rage128_t *dev, uint32_t v)
 {
-    switch (dev->mc.m2ia_state) {
-        case M2IA_RESET:
-            /* Both drivers can write 0, 0, 0x78d828af here before reading
-               the challenge, each behind a flag of its own (RE:
-               atimiaxx.dll @10001a70; RE: ati3draa.dll @b01183c0). What
-               the writes select is not known; the model ignores them. */
-            break;
-        case M2IA_CHAL:
-            if (v && v == m2ia_hash(dev->mc.m2ia_key1)) {
-                dev->mc.m2ia_resp1 = v;
-                dev->mc.m2ia_state = M2IA_ACK1;
-            } else {
-                dev->mc.m2ia_state = M2IA_FAIL;
-                if (!m2ia_bad_seen) {
-                    m2ia_bad_seen = 1;
-                    pclog("[r128 M2IA] wrong response: chal=%08x got=%08x"
-                          " want=%08x\n",
-                          dev->mc.m2ia_key1, v,
-                          m2ia_hash(dev->mc.m2ia_key1));
-                }
-            }
-            break;
-        case M2IA_ACK1:
-            if (!v) {
-                dev->mc.m2ia_state = M2IA_FAIL;
-                break;
-            }
-            dev->mc.m2ia_key2  = v;
-            dev->mc.m2ia_resp2 = m2ia_hash(v);
-            dev->mc.m2ia_state = M2IA_RESP;
-            break;
-        default:
-            break;
+    const ati_mia_state_t was = dev->mc.mia.state;
+
+    ati_mia_write(&dev->mc.mia, v);
+    if ((was == ATI_MIA_CHALLENGE) && (dev->mc.mia.state == ATI_MIA_FAILED) && !m2ia_bad_seen) {
+        m2ia_bad_seen = 1;
+        pclog("[r128 M2IA] wrong response: chal=%08x got=%08x want=%08x\n", dev->mc.mia.challenge, v,
+              ati_mia_hash(dev->mc.mia.challenge));
     }
-}
-
-/* Inverse of the decoder's coefficient scramble (RE: cinmst32.dll
-   @4b246e80). The decoder XORs the run word of each 16-byte coefficient
-   record with the running key masked to 0x7f7f7f7f, except that a word of
-   0xffffffff is left in the clear. It steps the key once for each plaintext
-   run word that has an 0xff byte; 0xff is the block terminator, so that is
-   once per 8x8 block.
-
-   The mask leaves bit 7 of every byte alone, so a scrambled word reads
-   0xffffffff only if every byte of its plaintext has bit 7 set. A run byte
-   is 0..63 or 0xff, so that plaintext is 0xffffffff itself, and the test
-   below tells a clear word from a scrambled one without error. */
-static int
-m2ia_has_ff(uint32_t v)
-{
-    return (v & 0x000000ffu) == 0x000000ffu || (v & 0x0000ff00u) == 0x0000ff00u
-        || (v & 0x00ff0000u) == 0x00ff0000u || (v & 0xff000000u) == 0xff000000u;
-}
-
-static uint32_t
-m2ia_descramble(rage128_t *dev, uint32_t c)
-{
-    uint32_t p;
-
-    if (c == 0xffffffffu) {
-        dev->mc.m2ia_key = m2ia_round(dev->mc.m2ia_key);
-        return c;
-    }
-    p = c ^ (dev->mc.m2ia_key & 0x7f7f7f7fu);
-    if (m2ia_has_ff(p))
-        dev->mc.m2ia_key = m2ia_round(dev->mc.m2ia_key);
-    return p;
 }
 
 /* The key advances six block steps for every packet that carries a
@@ -509,7 +201,7 @@ static uint32_t
 m2ia_advance_mb(uint32_t base)
 {
     for (int i = 0; i < 6; i++)
-        base = m2ia_round(base);
+        base = ati_mia_step(base);
     return base;
 }
 
@@ -619,7 +311,7 @@ rage128_mpeg_reg_read(rage128_t *dev, uint32_t off, uint32_t *val)
             *val = dev->mc.sec_scale_pitch;
             return 1;
         case RAGE128_M2IA_STATUS:
-            *val = m2ia_status[dev->mc.m2ia_state];
+            *val = ati_mia_status(&dev->mc.mia);
             return 1;
         case RAGE128_M2IA_DATA:
             *val = m2ia_data_read(dev);
@@ -653,14 +345,8 @@ rage128_mpeg_reg_write(rage128_t *dev, uint32_t off, uint32_t val, uint32_t mask
             MERGE(dev->mc.sec_scale_pitch);
             return 1;
         case RAGE128_M2IA_STATUS:
-            /* Both drivers open a session by writing 4 and then 0 here,
-               and atimiaxx.dll closes one the same way; they write no
-               other value. The port resets on a 0 that follows a 4. */
             MERGE(dev->mc.m2ia_w88);
-            if (dev->mc.m2ia_w88 == 4)
-                dev->mc.m2ia_reset_req = 1;
-            else if (dev->mc.m2ia_w88 == 0 && dev->mc.m2ia_reset_req)
-                m2ia_reset(dev);
+            ati_mia_write_status(&dev->mc.mia, dev->mc.m2ia_w88);
             return 1;
         case RAGE128_M2IA_DATA:
             MERGE(dev->mc.m2ia_w8c);
@@ -730,7 +416,7 @@ mc_coefs(rage128_t *dev, uint32_t ctrl, uint32_t a, uint32_t b)
             v = -2048;
         else if (v > 2047)
             v = 2047;
-        dev->mc.blk_data[dev->mc.blk][mc_scan[dev->mc.alt_scan][dev->mc.pos]]
+        dev->mc.blk_data[dev->mc.blk][ati_idct_scan[dev->mc.alt_scan][dev->mc.pos]]
             = (int16_t) v;
         dev->mc.pos++;
         dev->mc.dirty = 1;
@@ -957,7 +643,7 @@ mc_block_done(rage128_t *dev)
 {
     int16_t *b = dev->mc.blk_data[dev->mc.blk];
 
-    mc_idct(b);
+    ati_idct(b);
     if (dev->mc.intra)
         for (int i = 0; i < 64; i++)
             b[i] = (int16_t) MC_CLAMP255(b[i] + 128);
@@ -1098,11 +784,11 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
     if (!count)
         return 1; /* no payload, so no macroblock */
 
-    mc_idct_init();
+    ati_idct_init();
     mode     = pl[0];
-    armed    = m2ia_armed(dev);
+    armed    = ati_mia_armed(&dev->mc.mia);
     scratch  = (mode & 0x400) && armed;
-    key_base = dev->mc.m2ia_key;
+    key_base = dev->mc.mia.key;
     if (armed)
         mc_dump(pl, count, key_base);
     mc_set_mode(dev, mode);
@@ -1146,7 +832,7 @@ rage128_mpeg_packet3(rage128_t *dev, uint32_t hdr, const uint32_t *pl, uint32_t 
                 int      term;
 
                 if (scratch)
-                    ctrl = m2ia_descramble(dev, ctrl);
+                    ctrl = ati_mia_descramble(&dev->mc.mia, ctrl);
                 term = mc_coefs(dev, ctrl, pl[p + 1], pl[p + 2]);
                 p += 3;
                 /* On the out-of-line lane the decoder writes only fixed
@@ -1185,7 +871,7 @@ bad:
     mc_drop(dev);
 done:
     if (armed && count > 1)
-        dev->mc.m2ia_key = m2ia_advance_mb(key_base);
+        dev->mc.mia.key = m2ia_advance_mb(key_base);
     return 1;
 }
 
