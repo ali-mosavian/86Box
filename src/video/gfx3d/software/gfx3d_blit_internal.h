@@ -163,11 +163,11 @@ plain_texel(const gfx3d_step_t *s, int origin, uint32_t i)
     return (int) ((uint32_t) origin + ((s->denominator > 1) ? (acc / s->denominator) : acc));
 }
 
-/* A held axis's accumulator at distance i: its step signed, in 64 bits. */
+/* A held axis's accumulator at distance i: its phase and step signed, in 64 bits. */
 static int64_t
 held_accumulated(const gfx3d_step_t *s, int64_t i)
 {
-    return (int64_t) s->phase + (int64_t) i * (int32_t) s->step;
+    return (int64_t) (int32_t) s->phase + (int64_t) i * (int32_t) s->step;
 }
 
 /* acc / den rounded down, and what is left, 0 to den - 1. */

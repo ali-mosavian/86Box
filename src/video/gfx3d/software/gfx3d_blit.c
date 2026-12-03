@@ -346,14 +346,14 @@ steps_forward(const gfx3d_step_t *s)
     return !s->clamp || ((int32_t) s->step > 0);
 }
 
-/* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits, so
-   that it reads them as it would unheld; an axis that is not held always. */
+/* Whether a held axis's texels from distance i0 to i1 lie inside 0 to its limit, its accumulator inside 32 bits and
+   not below 0, so that it reads them as it would unheld; an axis that is not held always. */
 __attribute__((noinline)) static int
 held_inside(const gfx3d_step_t *s, int origin, uint32_t i0, uint32_t i1)
 {
     if (!s->clamp)
         return 1;
-    return ((int32_t) s->step > 0) && (((uint64_t) s->phase + (uint64_t) i1 * s->step) <= UINT32_MAX)
+    return ((int32_t) s->step > 0) && ((int32_t) s->phase >= 0) && (((uint64_t) s->phase + (uint64_t) i1 * s->step) <= UINT32_MAX)
         && (plain_texel(s, origin, i0) >= 0) && (plain_texel(s, origin, i1) <= s->limit);
 }
 
