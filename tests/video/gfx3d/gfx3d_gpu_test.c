@@ -719,6 +719,84 @@ test_depth_above_a_byte(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A renderer's first draw, a stencil test under a 24-bit depth as a GeForce probe lays them: an X8R8G8B8 target of 16
+   pixels a row from 0x2100, the depth 32 a row from 0x2200, an 8 by 8 clip. Its vertex buffer is made after the small
+   images of the copies, beside them in the device's memory, and the draw takes its vertices as they were uploaded: the
+   word that passes both tests takes the reference and the depth, the one whose depth fails is inverted and the one
+   whose stencil fails zeroed, through the write mask, and the pixel that passes is drawn. The process's first device,
+   as an emulator's renderer finds its memory. */
+static void
+test_first_draw_beside_small_copies(gfx3d_backend_t backend)
+{
+    static const struct {
+        int      x, y;
+        uint32_t before, after;
+    } pixels[] = {
+        { 2, 2, 0x9000007d, 0x7fffff4d },
+        { 3, 2, 0x7000005d, 0x700000ad },
+        { 2, 3, 0x9000007c, 0x9000000c },
+    };
+    gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_state_t     st;
+    gfx3d_vertex_t    a;
+    gfx3d_vertex_t    b;
+    gfx3d_vertex_t    c;
+    uint32_t          at;
+
+    if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
+        gfx3d_renderer_close(gpu);
+        return; /* main skips the backend */
+    }
+    reset_memory();
+    target(&st, GFX3D_FMT_XRGB8888);
+    depth_stencil(&st, 1);
+    st.color_buffer.offset = 0x2100;
+    st.color_buffer.pitch  = 0x40;
+    st.depth_buffer.offset = 0x2200;
+    st.depth_buffer.pitch  = 0x80;
+    st.clip_right = st.clip_bottom = 8;
+    st.stencil_test       = 1;
+    st.stencil_func       = GFX3D_CMP_EQUAL;
+    st.stencil_ref        = 0x4d;
+    st.stencil_mask       = 0x0f;
+    st.stencil_write_mask = 0xf0;
+    st.stencil_fail       = GFX3D_STENCIL_ZERO;
+    st.stencil_depth_fail = GFX3D_STENCIL_INVERT;
+    st.stencil_pass       = GFX3D_STENCIL_REPLACE;
+    memset(&a, 0, sizeof(a));
+    a.attr.z = 0.5f;
+    a.attr.g = 255.0f;
+    a.attr.a = 255.0f;
+    a.x = a.y = 2.0f;
+    b         = a;
+    c         = a;
+    b.x       = 6.0f;
+    c.y       = 6.0f;
+    for (unsigned int i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        at = gfx3d_address(&st.depth_buffer, pixels[i].x, pixels[i].y, 4);
+        for (unsigned int k = 0; k < 4; k++)
+            gpu_vram[at + k] = cpu_vram[at + k] = (uint8_t) (pixels[i].before >> (8 * k));
+    }
+    gfx3d_draw(gpu, &st, &a, &b, &c, 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, &st, &a, &b, &c, 0.5f);
+    gfx3d_synchronize(gpu);
+    gfx3d_renderer_close(gpu);
+    for (unsigned int i = 0; i < (sizeof(pixels) / sizeof(pixels[0])); i++) {
+        at = gfx3d_address(&st.depth_buffer, pixels[i].x, pixels[i].y, 4);
+        if ((load(gpu_vram + at, 4) != pixels[i].after) || (load(cpu_vram + at, 4) != pixels[i].after)) {
+            fprintf(stderr, "first draw beside small copies, depth %d,%d: %08x, software %08x, expected %08x\n", pixels[i].x,
+                    pixels[i].y, load(gpu_vram + at, 4), load(cpu_vram + at, 4), pixels[i].after);
+            failures++;
+        }
+    }
+    at = gfx3d_address(&st.color_buffer, 2, 2, 4);
+    if (((load(gpu_vram + at, 4) & 0xffffff) != 0x00ff00) || ((load(cpu_vram + at, 4) & 0xffffff) != 0x00ff00)) {
+        fprintf(stderr, "first draw beside small copies, colour 2,2: %08x, software %08x\n", load(gpu_vram + at, 4),
+                load(cpu_vram + at, 4));
+        failures++;
+    }
+}
+
 /* What a guard told: the colour bytes drawn of its last telling, and whether drawing is held. */
 typedef struct guard_log_t {
     uint32_t offset, size;
@@ -2474,11 +2552,13 @@ int
 main(int argc, char **argv)
 {
     const gfx3d_backend_t backend = gfx3d_backend_named((argc > 1) ? argv[1] : NULL);
-    gfx3d_renderer_t     *gpu     = gfx3d_renderer_create(&gpu_mem, backend);
+    gfx3d_renderer_t     *gpu;
     gfx3d_state_t         st;
     gfx3d_state_t         other;
 
     test_queue_growth();
+    test_first_draw_beside_small_copies(backend);
+    gpu = gfx3d_renderer_create(&gpu_mem, backend);
     if (!gpu || (gfx3d_renderer_backend(gpu) != backend)) {
         printf("%s cannot run here: skipped\n", gfx3d_backend_name(backend));
         gfx3d_renderer_close(gpu);
