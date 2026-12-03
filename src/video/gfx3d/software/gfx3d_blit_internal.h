@@ -78,12 +78,15 @@ typedef struct blit_t {
     int                   triples;      /* packed 24 bpp's bytes, of rectangles */
     int                   scaled;       /* a surface source sampled by gfx3d_blit_sample_scaled */
     int                   filtered_yuv; /* GFX3D_CONVERT_YUV_FILTERED of a 4:2:2 source */
-    /* a YUYV or UYVY destination; its samples colours of Y, U and V at times, which blit_pair_pixel packs;
-       YUV_FILTERED's Y, U and V into it unconverted; to_yuv resolved */
+    /* a YUYV or UYVY destination; colour samples packed as each pixel is drawn, by blit_packed_pixel; YUV_FILTERED's
+       Y, U and V into 4:2:2 unconverted; to_yuv resolved */
     int                           pairs;
     int                           packs;
     int                           passes_yuv;
     const gfx3d_rgb_yuv_matrix_t *to_yuv;
+    int                           reduces; /* reduce is not all zero */
+    gfx3d_dither_carry_t         *carry;   /* the caller's, or own_carry */
+    gfx3d_dither_carry_t          own_carry;
     gfx3d_rop_t                   rop; /* ROP: its outcomes and keys */
 } blit_t;
 
@@ -95,11 +98,12 @@ typedef struct sample_t {
     uint32_t argb; /* blending: the colour S blends with, its alpha the source alpha */
     uint8_t  stores;
     uint8_t  branch;
-    uint8_t  yuv; /* where the blit packs, SAMPLE_YUV_ */
+    uint8_t  color; /* where the blit packs, SAMPLE_COLOR_ */
 } sample_t;
 
-#define SAMPLE_YUV_S 1 /* S is Y, U and V in red, green and blue, which the pixel's place in its pair packs */
-#define SAMPLE_YUV_K 2 /* and K is S */
+#define SAMPLE_COLOR   1 /* S is a colour, ARGB8888 or into 4:2:2 Y, U and V, which the pixel packs as it is drawn */
+#define SAMPLE_COLOR_K 2 /* and K is S */
+#define SAMPLE_BLENDED 4 /* S is the blend's result, packed: the blend takes it as it is */
 
 /* Whether a pixel of bytes at addr lies in the memory, as it always does when addresses wrap. */
 static int

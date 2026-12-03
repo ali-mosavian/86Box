@@ -33,14 +33,18 @@ gfx3d_blit_setup_scaled(blit_t *b)
     const gfx3d_blit_source_t *src    = &b->op->source;
     const gfx3d_format_t       from   = src->surface.format;
     const int                  yuv422 = (from == GFX3D_FMT_YUYV) || (from == GFX3D_FMT_UYVY);
+    const gfx3d_reduce_t      *rd     = &b->op->reduce;
 
     b->filtered_yuv = (src->convert == GFX3D_CONVERT_YUV_FILTERED) && yuv422;
-    b->packs        = b->pairs && (((src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src)) || (src->kind == GFX3D_BLIT_SRC_GRADIENT));
+    b->reduces      = !b->wide && ((rd->dither != GFX3D_DITHER_NONE) || rd->diffuse || rd->round);
+    b->packs        = (b->pairs || b->reduces) && !b->sub
+        && (((src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src)) || (src->kind == GFX3D_BLIT_SRC_GRADIENT));
+    b->carry        = b->op->carry ? b->op->carry : &b->own_carry;
     b->passes_yuv   = b->pairs && (src->convert == GFX3D_CONVERT_YUV_FILTERED) && (yuv422 || (from == GFX3D_FMT_AYUV8888));
     b->to_yuv       = gfx3d_rgb_yuv_matrix_of(&b->op->to_yuv);
     return (src->kind == GFX3D_BLIT_SRC_SURFACE)
         && (((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
-            || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || (b->pairs && converts(src)) || (src->key_taps != GFX3D_KEY_TAPS_NONE)
+            || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || b->packs || (src->key_taps != GFX3D_KEY_TAPS_NONE)
             || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF));
 }
 
@@ -157,13 +161,13 @@ yuv_filtered(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j
     return gfx3d_yuv_argb(b->yuv, 0xff, y, c[0] + 128, c[1] + 128);
 }
 
-/* S, a colour of Y, U and V into a 4:2:2 destination, which the pixel's place in its pair packs; K that pixel under
-   key_converted; and the colour the blend takes. */
+/* S of a blit that packs: a colour, into 4:2:2 Y, U and V, which the pixel packs as it is drawn; K that packed pixel
+   under key_converted; and the colour the blend takes. */
 static void
-yuv_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *out)
+color_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *out)
 {
-    out->s   = c;
-    out->yuv = SAMPLE_YUV_S | (b->op->source.key_converted ? SAMPLE_YUV_K : 0);
+    out->s     = c;
+    out->color = SAMPLE_COLOR | (b->op->source.key_converted ? SAMPLE_COLOR_K : 0);
     if (b->blends)
         out->argb = blend_source(b, c, i, j);
 }
@@ -259,13 +263,13 @@ gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i
             c = filtered(src, c, texel(b, u1, v), texel(b, u, v1), texel(b, u1, v1), wx, wy);
         }
     }
-    if (b->pairs && converts(src))
-        yuv_sampled(b, b->passes_yuv ? c : gfx3d_rgb_yuv(b->to_yuv, c), i, j, out);
+    if (b->packs)
+        color_sampled(b, (!b->pairs || b->passes_yuv) ? c : gfx3d_rgb_yuv(b->to_yuv, c), i, j, out);
     else
         surface_sampled(b, c, i, j, out, 0, converts(src));
     if (src->key_taps != GFX3D_KEY_TAPS_NONE) { /* K the tap the key compares, not S */
         out->k = tapped_key(b, r, i, j, u, v, raw);
-        out->yuv &= (uint8_t) ~SAMPLE_YUV_K;
+        out->color &= (uint8_t) ~SAMPLE_COLOR_K;
     }
     if (src->alpha_mask != GFX3D_ALPHA_MASK_OFF)
         alpha_masked(b, u, v, raw, out);

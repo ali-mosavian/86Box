@@ -2136,21 +2136,24 @@ test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     }
 }
 
-/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2
-   or into 4:2:2, which no device draws: each lands in memory after the drawing in its source and its destination, as
-   software draws it, and the backend keeps drawing. */
+/* Copies the device would take, but selected, averaged, of 4-bit pixels, bounded, of packed 24 bpp, filtered as 4:2:2,
+   into 4:2:2 or diffused into a carry, which no device draws: each lands in memory after the drawing in its source and
+   its destination, as software draws it, the carry's errors left by the time it returns, and the backend keeps
+   drawing. */
 static void
 test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 {
-    static const char *const names[7] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
-                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV" };
+    static const char *const names[8] = { "selected copy", "averaged copy", "copy of 4-bit pixels", "bounded copy",
+                                          "copy of packed 24 bpp", "YUV filtered", "into YUYV", "diffused" };
     const gfx3d_blit_rect_t  r        = { 10, 8, 50, 40, 4, 6, 0, 0 };
 
-    for (int variant = 0; variant < 7; variant++) {
+    for (int variant = 0; variant < 8; variant++) {
         const gfx3d_format_t format = (variant == 4) ? GFX3D_FMT_RGB332 : GFX3D_FMT_RGB565; /* drawn, as copied */
         gfx3d_state_t        first;
         gfx3d_state_t        second;
         gfx3d_blit_t         op;
+        gfx3d_dither_carry_t carry;
+        gfx3d_dither_carry_t cpu_carry;
         char                 what[64];
         int                  taken;
 
@@ -2189,6 +2192,10 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
         } else if (variant == 6) { /* into the drawing as 4:2:2: each pixel the source colour's Y and its U or V */
             op.dst.format     = GFX3D_FMT_YUYV;
             op.source.convert = GFX3D_CONVERT_CHANNELS;
+        } else if (variant == 7) { /* its colours by X error diffusion, the errors into the caller's carry */
+            op.source.convert  = GFX3D_CONVERT_CHANNELS;
+            op.reduce.diffuse  = 1;
+            op.carry           = &cpu_carry;
         } else { /* the drawing read as 4:2:2: its Y of one column, its chroma along pairs to the right of it alone */
             static const gfx3d_step_t still = { 0, 0, 1, INT32_MAX, 0 };
 
@@ -2198,8 +2205,15 @@ test_selected_copy_lands(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
         }
         op.rects      = &r;
         op.rect_count = 1;
+        memset(&cpu_carry, 0, sizeof(cpu_carry));
         gfx3d_blit_memory(&cpu_mem, &op);
-        taken = gfx3d_blit(gpu, &op);
+        memset(&carry, 0, sizeof(carry));
+        op.carry = (variant == 7) ? &carry : NULL;
+        taken    = gfx3d_blit(gpu, &op);
+        if ((variant == 7) && memcmp(&carry, &cpu_carry, sizeof(carry))) { /* left on return, as in memory */
+            fprintf(stderr, "%s: the carry not as software leaves it on return\n", names[variant]);
+            failures++;
+        }
         gfx3d_synchronize(gpu);
         if ((taken != GFX3D_BLIT_LANDED) || (gfx3d_renderer_backend(gpu) != backend)) {
             fprintf(stderr, "%s: taken as %d, drawing with %s\n", names[variant], taken, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
