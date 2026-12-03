@@ -1683,8 +1683,9 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
 /* What a pixel of P, S and K leaves whatever D holds: 1 when it stores *v, 0 when it keeps D, -1 when that depends
    on D. A raster operation, a key's xor and the mask work bit by bit, so D all clear and all set tell every bit's
    case. An average does not, its carries crossing bits, but each of its pieces grows with D's, so that it stores
-   alike over those two only when it stores alike over every D. A destination key may pick either of two outcomes,
-   which must then agree, and the result key sees a result only as a whole, so it may not read D. */
+   alike over those two only when it stores alike over every D, with all of a piece's bits kept: no result bits on
+   the pixel. A destination key may pick either of two outcomes, which must then agree, and the result key sees a
+   result only as a whole, so it may not read D. */
 static int
 fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
 {
@@ -1701,8 +1702,9 @@ fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
         const int                   average = outcome->action == GFX3D_BLIT_STORE_AVERAGE;
         const uint32_t              lo      = outcome_store(b, outcome, p, s, k, 0) & ones;
         const uint32_t              hi      = outcome_store(b, outcome, p, s, k, ones) & ones;
-        const int                   whole   = (op->result_key.mode == GFX3D_KEY_OFF)
-            || (!average && ((outcome->action != GFX3D_BLIT_STORE_ROP) || !(gfx3d_rop_operands(outcome->rop) & GFX3D_ROP_D)));
+        const int                   reads_d = average || ((outcome->action == GFX3D_BLIT_STORE_ROP) && (gfx3d_rop_operands(outcome->rop) & GFX3D_ROP_D));
+        const int                   whole   = !reads_d
+            || ((op->result_key.mode == GFX3D_KEY_OFF) && (!average || !((op->result_clear | op->result_set) & ones)));
         const int is = !whole ? -1 : ((lo == hi) ? 1 : ((!average && !lo && (hi == ones)) ? 0 : -1));
 
         if ((is < 0) || ((i > first) && ((is != kind) || (is && (lo != *v)))))

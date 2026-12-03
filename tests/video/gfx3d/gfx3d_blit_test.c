@@ -2175,42 +2175,61 @@ test_average(void)
         }
     }
 
-    /* no bit by bit outcome, through a mono expansion and a line: bit 7 of 1's average over D clear and D set keeps D's,
-       but (1 + 80h) / 2 clears it, stored through a write mask of that bit; and 0's average over D clear and D set
-       stores 0 with every bit of the result cleared, but (0 + 1) / 2 is 0, which a result key of 0 keeps D from */
-    for (int c = 0; c < 4; c++) {
-        static const gfx3d_blit_rect_t r    = { 0, 0, 8, 1, 0, 0, 0, 0 };
-        static const gfx3d_line_walk_t walk = { 0, 0, 8, 0, 1, 1, 0, 0, 0, 0 };
-        const int                      line = c & 1;
-        const int                      key  = c >> 1;
+    /* no bit by bit outcome, through a fill, a mono expansion and a line: bit 7 of 1's average over D clear and D set
+       keeps D's, but (1 + 80h) / 2 clears it, stored through a write mask of that bit; 0's average over D clear and D
+       set stores 0 with every bit of the result cleared, but (0 + 1) / 2 is 0, which a result key of 0 keeps D from;
+       and bits 2-3 of the piece of bits 2-4, the rest cleared or set, are 0 over D clear and D set for an S of 1 there,
+       but (1 + 2) / 2 is 1 */
+    for (int c = 0; c < 12; c++) {
+        static const struct {
+            uint32_t mask;
+            uint32_t clear;
+            uint32_t set;
+            int      key;
+            uint32_t s;
+            uint32_t breaks;
+            uint8_t  d;
+            uint8_t  stored;
+        } cases[4] = {
+            { 0x80, 0x00, 0x00, 0, 0x01, 0x00, 0x80, 0x00 },
+            { 0xff, 0xff, 0x00, 1, 0x00, 0x00, 0x01, 0x01 },
+            { 0xff, 0xf3, 0x00, 0, 0x04, 0x12, 0x08, 0x04 },
+            { 0xff, 0x00, 0xf3, 0, 0x04, 0x12, 0x08, 0xf7 }
+        };
+        static const gfx3d_blit_rect_t r        = { 0, 0, 8, 1, 0, 0, 0, 0 };
+        static const gfx3d_line_walk_t walk     = { 0, 0, 8, 0, 1, 1, 0, 0, 0, 0 };
+        static const char *const       names[3] = { "fill", "mono", "line" };
+        const int                      shape    = c % 3;
+        const int                      k        = c / 3;
         gfx3d_blit_t                   op;
 
         gfx3d_blit_reset(&op);
         op.dst.format                   = GFX3D_FMT_RGB332;
         op.dst.buffer.pitch             = 16;
-        op.write_mask                   = key ? 0xff : 0x80;
-        op.result_clear                 = key ? 0xff : 0;
-        op.result_key.mode              = key ? GFX3D_KEY_EQUAL : GFX3D_KEY_OFF;
+        op.write_mask                   = cases[k].mask;
+        op.result_clear                 = cases[k].clear;
+        op.result_set                   = cases[k].set;
+        op.result_key.mode              = cases[k].key ? GFX3D_KEY_EQUAL : GFX3D_KEY_OFF;
         op.result_key.key               = 0;
         op.outcome[0].action            = GFX3D_BLIT_STORE_AVERAGE;
-        op.source.kind                  = line ? GFX3D_BLIT_SRC_SOLID : GFX3D_BLIT_SRC_MONO;
-        op.source.value                 = key ? 0 : 1;
+        op.average_breaks               = cases[k].breaks;
+        op.source.kind                  = (shape == 1) ? GFX3D_BLIT_SRC_MONO : GFX3D_BLIT_SRC_SOLID;
+        op.source.value                 = cases[k].s;
         op.source.surface.buffer.offset = 256;
         op.source.surface.buffer.pitch  = 1;
-        op.source.foreground            = op.source.value;
-        op.source.background            = op.source.value;
+        op.source.foreground            = cases[k].s;
+        op.source.background            = cases[k].s;
         op.rects                        = &r;
         op.rect_count                   = 1;
-        memset(vram, key ? 0x01 : 0x80, 8);
+        memset(vram, cases[k].d, 8);
         vram[256] = 0xff;
-        if (line)
+        if (shape == 2)
             gfx3d_blit_line_memory(&vram_mem, &op, &walk, NULL);
         else
             gfx3d_blit_memory(&vram_mem, &op);
         for (int i = 0; i < 8; i++)
-            if (vram[i] != (key ? 0x01 : 0x00)) {
-                fprintf(stderr, "average of %d over %02x, %s: pixel %d is %02x\n", key ? 0 : 1, key ? 0x01 : 0x80,
-                        line ? "line" : "mono", i, vram[i]);
+            if (vram[i] != cases[k].stored) {
+                fprintf(stderr, "average of %02x over %02x, %s: pixel %d is %02x\n", cases[k].s, cases[k].d, names[shape], i, vram[i]);
                 failures++;
                 break;
             }
