@@ -156,8 +156,11 @@ extern void gfx3d_blit_triangle_footprint(const gfx3d_blit_t *op, const gfx3d_ve
                                           const gfx3d_vertex_t *v2, float pixel_center, uint32_t size,
                                           gfx3d_extent_t *dst, gfx3d_extent_t *src);
 
-/* The texel a blit source's axis reads at distance i from its rectangle's edge, from texel origin. */
-extern int gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i);
+/* The texel a blit source's axis reads at distance i from its rectangle's edge, from texel origin; the texel a linear
+   filter weighs in after it, and that texel's weight of 256. */
+extern int      gfx3d_step_texel(const gfx3d_step_t *s, int origin, uint32_t i);
+extern int      gfx3d_step_next(const gfx3d_step_t *s, int origin, uint32_t i);
+extern uint32_t gfx3d_step_weight(const gfx3d_step_t *s, uint32_t i);
 
 /* Moves a line pattern on past pixels walked pixels. */
 extern void gfx3d_line_pattern_advance(gfx3d_line_pattern_t *pattern, uint32_t pixels);
