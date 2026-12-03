@@ -406,11 +406,8 @@ mach64_vblank_start(svga_t *svga)
        (mach64_overlay_draw), has no such function. */
     svga->overlay.ena = (mach64->overlay_scale_cntl & OVERLAY_EN) && ((mach64->chip->overlay == MACH64_OVERLAY_GTB) || (overlay_cmp_mix != 1));
 
-    mach64->overlay_v_acc   = 0;
-    mach64->scaler_update   = 1;
-    mach64->overlay_uv_addr = svga->overlay.addr;
-    mach64->overlay_cur_y   = 0;
-    mach64->overlay_base    = svga->overlay.addr;
+    mach64->overlay_line = 0;
+    mach64->overlay_base = svga->overlay.addr;
 }
 
 /* The picture is off while CRTC_HSYNC_DIS or CRTC_VSYNC_DIS (CRTC_GEN_CNTL

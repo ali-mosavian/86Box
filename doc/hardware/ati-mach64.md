@@ -122,6 +122,25 @@ vertical sync. On the VT2 (VT-A4), writing either register with bit 31,
 OVERLAY_Y_X_LOCK, set holds the window it has. Writing either with the
 bit clear lets the next sync take the new pair (RRG-G02700 5-6).
 
+The overlay and the hardware cursor are composed onto each display line by
+gfx3d (gfx3d_compose_overlay, _cursor). The overlay:
+- reads its source at 4.12 steps held at the last pixel and line;
+- blends YUV with a five-bit multiplier, lines first, U and V at half the
+  step, a 50-50 blend where the next sample is two or more on;
+- holds each step for ECP_DIV's 2 or 4 pixels;
+- keys the frame buffer's pixel as stored and the scaled pixel, mixed by
+  OVERLAY_CMP_MIX's 16 functions (the GT-B's bit 8).
+
+Source types:
+- YUV9 and YUV12 are planar from the Rage Pro on (PRG-215R3 8.6), their U
+  and V planes at SCALER_BUF0_OFFSET_U and _V.
+- On the VT and the 3D Rage those types come through the host aperture's
+  planar-to-packed conversion (HOST_MEM_MODE, RRG-G02700 5-16), which is
+  not modelled, and show nothing.
+- Before, YUV12 was read as a packed layout no guide gives, YUV9 and the
+  unknown types drew magenta, and the frame buffer key could read past
+  video memory.
+
 ## YUV conversion
 
 The overlay, the engine's scaler and the Rage Pro's textures convert YUV by

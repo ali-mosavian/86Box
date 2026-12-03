@@ -279,6 +279,18 @@ mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_li
 }
 
 void
+mach64_gfx3d_compose_cursor(mach64_gfx3d_t *g, const gfx3d_cursor_t *cursor, int y, uint32_t *line, int left, int right)
+{
+    gfx3d_compose_cursor(&g->vram, cursor, y, line, left, right);
+}
+
+void
+mach64_gfx3d_compose_overlay(mach64_gfx3d_t *g, const gfx3d_overlay_t *overlay, int y, uint32_t *line, int left, int right)
+{
+    gfx3d_compose_overlay(&g->vram, overlay, y, line, left, right);
+}
+
+void
 mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                    gfx3d_dither_carry_t *carry)
 {
