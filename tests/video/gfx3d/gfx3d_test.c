@@ -2801,6 +2801,101 @@ random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint
     return tex->memory ? offset : at;
 }
 
+/* The samplers' fast path reads every level it takes as the general path does: random textures of every format, in
+   rows, tiles, Morton and compact Morton layouts or an order of their own, in flat or paged memory or with levels in
+   memories of their own, under every wrap, filter, filter rule, rule of the level of detail, key, key rule and
+   key_nearest, opaque or not, offset by part of a texel or not, each sampled at random places beside the general
+   path's sample, the key it reports with it, and its nearest texel. */
+static void
+test_texel_fast_path(void)
+{
+    static uint8_t      texels[8192];
+    static uint8_t      apart[4096];
+    static uint32_t     pages[sizeof(texels) >> 8];
+    static uint32_t     tables[GFX3D_MAX_LEVELS][2][32];
+    static uint32_t     palette[256];
+    static uint32_t     codebook[1024];
+    gfx3d_texel_order_t order[GFX3D_MAX_LEVELS];
+    const gfx3d_memory_t flat  = { texels, sizeof(texels) };
+    const gfx3d_memory_t own   = { apart, sizeof(apart) };
+    const gfx3d_memory_t paged = { texels, sizeof(texels), pages, 8 };
+    uint32_t            seed   = 31;
+    int                 differ = 0;
+
+    for (size_t i = 0; i < sizeof(texels); i++)
+        texels[i] = (uint8_t) next_random(&seed);
+    for (size_t i = 0; i < sizeof(apart); i++)
+        apart[i] = (uint8_t) next_random(&seed);
+    for (int i = 0; i < 256; i++)
+        palette[i] = next_random(&seed) * 2654435761u;
+    for (int i = 0; i < 1024; i++)
+        codebook[i] = next_random(&seed) * 40503u;
+    for (size_t i = 0; i < (sizeof(pages) / sizeof(pages[0])); i++)
+        pages[i] = (uint32_t) (((i * 7) % (sizeof(pages) / sizeof(pages[0]))) << 8);
+    for (int iter = 0; iter < 3000; iter++) {
+        gfx3d_texture_t       tex;
+        const gfx3d_memory_t *mem;
+
+        random_texture(&seed, &tex, 0, palette, &own);
+        tex.format   = (gfx3d_format_t) (next_random(&seed) % (GFX3D_FMT_VQ8 + 1));
+        tex.codebook = codebook;
+        tex.layout   = (next_random(&seed) % 4) ? GFX3D_LAYOUT_ROWS : ((next_random(&seed) & 1) ? GFX3D_LAYOUT_MORTON : GFX3D_LAYOUT_COMPACT_MORTON);
+        if ((next_random(&seed) % 4) == 0) { /* each level's texels in an order: rows' bits swapped about */
+            for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++) {
+                const uint32_t w    = gfx3d_level_size(tex.log2_width, l);
+                const uint32_t h    = gfx3d_level_size(tex.log2_height, l);
+                const uint32_t flip = next_random(&seed);
+
+                for (uint32_t u = 0; (u < w) && (u < 32); u++)
+                    tables[l][0][u] = u ^ (flip & (w - 1));
+                for (uint32_t v = 0; (v < h) && (v < 32); v++)
+                    tables[l][1][v] = (v ^ ((flip >> 8) & (h - 1))) * w;
+                order[l].u = tables[l][0];
+                order[l].v = tables[l][1];
+            }
+            tex.order = order;
+        }
+        if (!tex.memory && ((next_random(&seed) % 6) == 0))
+            tex.memory = &paged;
+        for (unsigned int l = 0; l < tex.levels; l++)
+            if ((next_random(&seed) % 8) == 0)
+                tex.level_memory[l] = &own;
+        if ((next_random(&seed) % 6) == 0)
+            tex.wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        tex.filter_rule  = (next_random(&seed) & 1) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
+        tex.lod_rule     = (gfx3d_lod_rule_t) (next_random(&seed) % (GFX3D_LOD_TRIANGLE_W + 1));
+        tex.key_nearest  = (next_random(&seed) % 6) == 0;
+        tex.key_rule     = (gfx3d_key_rule_t) (next_random(&seed) % 3);
+        tex.opaque       = next_random(&seed) & 1;
+        tex.pair_chroma  = next_random(&seed) & 1;
+        tex.texel_offset = (next_random(&seed) % 3) ? 0.0f : 0.5f;
+        mem              = tex.memory ? tex.memory : &flat;
+        for (int k = 0; k < 16; k++) {
+            const float s   = (float) (next_random(&seed) % 5000) / 1000.0f - 2.0f;
+            const float t   = (float) (next_random(&seed) % 5000) / 1000.0f - 2.0f;
+            const float lod = (float) (next_random(&seed) % 1000) / 100.0f - 2.0f;
+            uint32_t    fast[2];
+            uint32_t    slow[2];
+            int         keyed[2];
+
+            gfx3d_texel_fast = 1;
+            fast[0]          = gfx3d_sample_texture(mem, &tex, s, t, lod, &keyed[0]);
+            fast[1]          = gfx3d_nearest_texel(mem, &tex, s, t, lod);
+            gfx3d_texel_fast = 0;
+            slow[0]          = gfx3d_sample_texture(mem, &tex, s, t, lod, &keyed[1]);
+            slow[1]          = gfx3d_nearest_texel(mem, &tex, s, t, lod);
+            if ((fast[0] != slow[0]) || (fast[1] != slow[1]) || (keyed[0] != keyed[1])) {
+                if (differ++ < 8)
+                    fprintf(stderr, "fast texels differ: iteration %d format %d layout %d order %d wrap %d/%d filter %d/%d rule %d lod rule %d: %08x/%08x %d, not %08x/%08x %d\n",
+                            iter, tex.format, tex.layout, tex.order != NULL, tex.wrap_s, tex.wrap_t, tex.mag_filter, tex.min_filter,
+                            tex.filter_rule, tex.lod_rule, fast[0], fast[1], keyed[0], slow[0], slow[1], keyed[1]);
+            }
+        }
+    }
+    gfx3d_texel_fast = 1;
+    CHECK(!differ);
+}
+
 /* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
    states and triangles, with colours, depths and texture coordinates out of range, NaN, partial write masks, rows
    that leave video memory, depth in the colour's bytes and texels under the pixels drawn, through up to two random
@@ -6750,6 +6845,7 @@ main(void)
     test_jit_cache();
     test_jit_verify();
     test_compiled_rows();
+    test_texel_fast_path();
     test_jit_host_matches_interpreter();
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     test_jit_tiled_levels_inline();
