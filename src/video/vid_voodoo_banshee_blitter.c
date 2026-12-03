@@ -308,6 +308,23 @@ pattern_of(const voodoo_t *voodoo, gfx3d_pattern_t *p)
     memcpy(p->pixels, pixels, sizeof(p->pixels));
 }
 
+/* Whether a pixel the command draws depends on its pattern: a raster operation its keys may choose reads the pattern,
+   or a monochrome pattern's clear bits leave pixels as they are. A command none of whose pixels does is given no
+   pattern, which gfx3d draws faster. */
+static int
+pattern_shows(const voodoo_t *voodoo)
+{
+    const uint32_t command = voodoo->banshee_blt.command;
+    const int      keyed   = (voodoo->banshee_blt.commandExtra & (CMDEXTRA_SRC_COLORKEY | CMDEXTRA_DST_COLORKEY)) != 0;
+
+    if ((command & (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO)) == (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO))
+        return 1;
+    for (int key = 0; key < (keyed ? 4 : 1); key++)
+        if (gfx3d_rop_operands(voodoo->banshee_blt.rops[key]) & GFX3D_ROP_P)
+            return 1;
+    return 0;
+}
+
 /* A blit of the command's into its destination: inside the clip rectangle the command selects, with its pattern,
    and by ROP0 where the destination's pixel is outside the destination key's range and ROP1 where it is inside,
    the key's bit of commandExtra set. 0 when the engine does not draw at the destination's depth. */
@@ -326,7 +343,8 @@ blit_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
     op->clip_top    = clip->y_min;
     op->clip_right  = clip->x_max;
     op->clip_bottom = clip->y_max;
-    pattern_of(voodoo, &op->pattern);
+    if (pattern_shows(voodoo))
+        pattern_of(voodoo, &op->pattern);
     for (int key = 0; key < 4; key++)
         op->outcome[key].rop = voodoo->banshee_blt.rops[key];
     if (voodoo->banshee_blt.commandExtra & CMDEXTRA_DST_COLORKEY) {
