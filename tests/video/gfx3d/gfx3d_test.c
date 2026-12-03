@@ -5038,6 +5038,101 @@ test_jit_blend_arithmetic(void)
     gfx3d_jit_close(jit);
 }
 
+/* Textures under the ATI Rage Pro's rules draw as the interpreter draws them: GFX3D_FILTER_RULE_CELLS of every
+   weighing a span samples, GFX3D_LOD_TRIANGLE_W under every mipmap filter at levels of detail of the triangle's first
+   vertex and of w, levels in orders of their own, magnified and minified, wrapped every way, with and without
+   perspective and the texel alpha mask. The x86-64 compiler samples each in the span. */
+static void
+test_jit_cells_triangle_w_order(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888,
+                                              GFX3D_FMT_CI8, GFX3D_FMT_RGB332 };
+    static uint32_t             tables[GFX3D_MAX_LEVELS][2][32];
+    gfx3d_texel_order_t         order[GFX3D_MAX_LEVELS];
+    gfx3d_jit_t                *jit  = gfx3d_jit_create(gfx3d_jit_host_compile);
+    uint32_t                    seed = 77;
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (int iter = 0; iter < 600; iter++) {
+        gfx3d_state_t    st;
+        gfx3d_texture_t *tex = &st.texture[0];
+        gfx3d_vertex_t   v[3];
+        uint32_t         at  = 2 * COMPILED_BUFFER;
+        int              match;
+
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_RGB565;
+        st.color_buffer.pitch = 64 * 2;
+        st.clip_right         = 64;
+        st.clip_bottom        = 64;
+        st.gouraud            = 1;
+        st.textures           = 1;
+        st.texture_function   = GFX3D_TEX_MODULATE;
+        st.perspective        = next_random(&seed) & 1;
+        st.texel_alpha_mask   = (next_random(&seed) % 4) ? GFX3D_TEXEL_ALPHA_OFF : (gfx3d_texel_alpha_mask_t) (1 + next_random(&seed) % 3);
+        tex->format           = formats[next_random(&seed) % (sizeof(formats) / sizeof(formats[0]))];
+        tex->palette          = compiled_palette;
+        tex->log2_width       = 2 + next_random(&seed) % 4;
+        tex->log2_height      = 2 + next_random(&seed) % 4;
+        tex->levels           = 1 + next_random(&seed) % (((tex->log2_width > tex->log2_height) ? tex->log2_width : tex->log2_height) + 1);
+        for (unsigned int l = 0; l < tex->levels; l++) {
+            tex->level_offset[l] = at;
+            at += gfx3d_level_size(tex->log2_width, l) * gfx3d_level_size(tex->log2_height, l) * gfx3d_bytes_per_pixel(tex->format);
+        }
+        tex->filter_rule  = (next_random(&seed) % 4) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
+        tex->weight_bits  = (next_random(&seed) % 3) ? (3 + next_random(&seed) % 2) : 0;
+        tex->lod_rule     = (next_random(&seed) % 4) ? GFX3D_LOD_TRIANGLE_W : GFX3D_LOD_FOOTPRINT;
+        tex->mip_filter   = (gfx3d_mip_filter_t) (next_random(&seed) % 4);
+        tex->min_filter   = (gfx3d_filter_t) (next_random(&seed) & 1);
+        tex->mag_filter   = (gfx3d_filter_t) (next_random(&seed) & 1);
+        tex->wrap_s       = (gfx3d_wrap_t) (next_random(&seed) % 4);
+        tex->wrap_t       = (gfx3d_wrap_t) (next_random(&seed) % 4);
+        tex->border_color = next_random(&seed);
+        tex->lod_bias     = (next_random(&seed) & 1) ? 0.0f : ((float) (next_random(&seed) % 20) / 8.0f - 1.0f);
+        tex->texel_offset = (next_random(&seed) % 3) ? 0.0f : 0.5f;
+        if ((next_random(&seed) % 3) == 0) { /* each level's texels in an order: rows' bits swapped about */
+            for (unsigned int l = 0; l < tex->levels; l++) {
+                const uint32_t w    = gfx3d_level_size(tex->log2_width, l);
+                const uint32_t h    = gfx3d_level_size(tex->log2_height, l);
+                const uint32_t flip = next_random(&seed);
+
+                for (uint32_t u = 0; u < w; u++)
+                    tables[l][0][u] = u ^ (flip & (w - 1));
+                for (uint32_t y = 0; y < h; y++)
+                    tables[l][1][y] = (y ^ ((flip >> 8) & (h - 1))) * w;
+                order[l].u = tables[l][0];
+                order[l].v = tables[l][1];
+            }
+            tex->order = order;
+        }
+        for (int k = 0; k < 3; k++) {
+            const float span = (float) (1 + next_random(&seed) % 12) / 2.0f; /* texture repeats across the triangle */
+
+            v[k]               = vertex((k == 1) ? 56.0f : 2.0f, (k == 2) ? 50.0f : 3.0f, 0.5f, 0xff808080 | next_random(&seed));
+            v[k].attr.tex[0].w = st.perspective ? ((float) (next_random(&seed) % 400) / 100.0f + 0.01f) : 1.0f;
+            v[k].attr.tex[0].s = ((k == 1) ? span : -0.3f) * v[k].attr.tex[0].w;
+            v[k].attr.tex[0].t = ((k == 2) ? span : 0.2f) * v[k].attr.tex[0].w;
+            v[k].lod[0]        = (float) (next_random(&seed) % 64) / 8.0f - 2.0f;
+        }
+        match = compiled_draw_matches(jit, &st, v);
+        if ((match == 0) || (defined_x86_64_jit() && ((match != 1) || !gfx3d_jit_stage_inline(&st, 0)))) {
+            fprintf(stderr, "compiled Rage Pro sampling %s: iteration %d format %d rule %d bits %u lod rule %d mip %d filters %d/%d wraps %d/%d order %d perspective %d mask %d\n",
+                    !match ? "differs" : ((match < 0) ? "not compiled" : "not in the span"), iter, tex->format, tex->filter_rule,
+                    tex->weight_bits, tex->lod_rule, tex->mip_filter, tex->min_filter, tex->mag_filter, tex->wrap_s, tex->wrap_t,
+                    tex->order != NULL, st.perspective, st.texel_alpha_mask);
+            failures++;
+            if (failures > 20)
+                break;
+        }
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* A row whose 32-bit colours cover its 16-bit depths, each pixel's colour the next pixel's depth, is drawn by the
    compiled span pixel after pixel, as the interpreter draws it, each depth test reading the colour the pixel before
    wrote. */
@@ -6923,6 +7018,7 @@ main(void)
     test_jit_depth_shift();
     test_jit_blends();
     test_jit_blend_arithmetic();
+    test_jit_cells_triangle_w_order();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
     test_jit_footprint_edges();

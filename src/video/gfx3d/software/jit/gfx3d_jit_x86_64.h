@@ -76,13 +76,16 @@ enum {
 #define FLIP      (INPUTS + 48)     /* where a stage's factors flip, see x64jit_unit */
 #define TEXMEM    (FLIP + 16)       /* each stage sampled in the span: its texel memory's base, then its size */
 #define PALETTE   (TEXMEM + 32)     /* each stage sampled in the span: its palette */
-#define TAPS      (PALETTE + 16)    /* a bilinear sample's four texels */
+#define ORDER     (PALETTE + 16)    /* each stage sampled in the span: its texel order, the call's */
+#define TAPS      (ORDER + 16)      /* a bilinear sample's four texels */
 #define SPOT      (TAPS + 16)       /* a bilinear sample's first texel u and v, and fractions towards the next */
 #define C_TEXEL   (SPOT + 16)       /* floats: the bound of a texel coordinate, its negation, 0.5 */
-#define ROWS      (C_TEXEL + 16)    /* a tiled colour buffer's row of tiles, then a tiled depth buffer's */
+#define C_LERP    (C_TEXEL + 16)    /* the dword 128 in each lane, a rounded lerp's */
+#define ROWS      (C_LERP + 16)     /* a tiled colour buffer's row of tiles, then a tiled depth buffer's */
 #define DYV       (ROWS + 16)       /* dy's attributes, 4 vectors, for a level of detail */
-#define PLAN      (DYV + 64)        /* a sample's levels, whether the second is sampled, its level of detail */
-#define GROUP     (PLAN + 16)       /* four pixels' attributes, depths, test masks, colours, destinations and alphas */
+#define PLAN      (DYV + 64)        /* a sample's levels, whether the second is sampled, its level of detail, then the
+                                       second's weight */
+#define GROUP     (PLAN + 32)       /* four pixels' attributes, depths, test masks, colours, destinations and alphas */
 #define SOAC      (GROUP + 208)     /* the vector loop's constants: the depth mask, the rounding adds, the write mask */
 #define XMM_SAVE  (SOAC + 48)       /* Win64: xmm6-xmm15 */
 #define FRAME_RAW (XMM_SAVE + (WIN64_ABI ? 160 : 0))
