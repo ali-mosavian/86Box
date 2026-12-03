@@ -37,7 +37,7 @@ gfx3d_blit_setup_scaled(const gfx3d_memory_t *mem, blit_t *b)
 
     b->filtered_yuv = (src->convert == GFX3D_CONVERT_YUV_FILTERED) && yuv422;
     b->reduces      = !b->wide && ((rd->dither != GFX3D_DITHER_NONE) || rd->diffuse || rd->round);
-    b->packs        = (b->pairs || b->reduces) && !b->sub
+    b->packs        = (b->pairs || b->reduces || (src->key_after_blend && !b->wide)) && !b->sub
         && (((src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src)) || (src->kind == GFX3D_BLIT_SRC_GRADIENT));
     b->carry        = b->op->carry ? b->op->carry : &b->own_carry;
     b->residual     = src->residual.enable && (src->kind == GFX3D_BLIT_SRC_SURFACE) && converts(src);
@@ -180,13 +180,15 @@ residual_added(const blit_t *b, uint32_t i, uint32_t j, uint32_t c)
     return c;
 }
 
-/* S of a blit that packs: a colour, into 4:2:2 Y, U and V, which the pixel packs as it is drawn; K that packed pixel
-   under key_converted; and the colour the blend takes. */
+/* S of a blit that packs: a colour, into 4:2:2 Y, U and V, which the pixel packs as it is drawn; K the pixel as it is
+   stored under key_after_blend, or S packed under key_converted; and the colour the blend takes. */
 static void
 color_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *out)
 {
+    const gfx3d_blit_source_t *src = &b->op->source;
+
     out->s     = c;
-    out->color = SAMPLE_COLOR | (b->op->source.key_converted ? SAMPLE_COLOR_K : 0);
+    out->color = SAMPLE_COLOR | (src->key_after_blend ? SAMPLE_COLOR_KR : (src->key_converted ? SAMPLE_COLOR_K : 0));
     if (b->blends)
         out->argb = blend_source(b, c, i, j);
 }
@@ -292,7 +294,7 @@ gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i
         surface_sampled(b, c, i, j, out, 0, converts(src));
     if (src->key_taps != GFX3D_KEY_TAPS_NONE) { /* K the tap the key compares, not S */
         out->k = tapped_key(b, r, i, j, u, v, raw);
-        out->color &= (uint8_t) ~SAMPLE_COLOR_K;
+        out->color &= (uint8_t) ~(SAMPLE_COLOR_K | SAMPLE_COLOR_KR);
     }
     if (src->alpha_mask != GFX3D_ALPHA_MASK_OFF)
         alpha_masked(b, u, v, raw, out);

@@ -1010,9 +1010,11 @@ blit_packed_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sam
     if (b->reduces)
         color = reduced(b, color, x, y);
     packed.s = b->pairs ? gfx3d_pair_pixel(format, color, odd) : gfx3d_pack_color(format, color);
-    /* a key-converted K is S before the blend and the reduce */
-    packed.k = !(sample->color & SAMPLE_COLOR_K) ? sample->k
-                                                 : (b->pairs ? gfx3d_pair_pixel(format, sample->s, odd) : gfx3d_pack_color(format, sample->s));
+    /* K the pixel as stored, or a key-converted one S before the blend and the reduce */
+    if (sample->color & SAMPLE_COLOR_KR)
+        packed.k = packed.s;
+    else if (sample->color & SAMPLE_COLOR_K)
+        packed.k = b->pairs ? gfx3d_pair_pixel(format, sample->s, odd) : gfx3d_pack_color(format, sample->s);
     blit_pixel(b, x, y, p, &packed, chosen);
 }
 

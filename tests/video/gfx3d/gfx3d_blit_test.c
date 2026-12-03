@@ -1517,14 +1517,21 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     const int            bits   = wide && op->blend.factor_bits;
     const int            blends = blend && ((op->source.kind == GFX3D_BLIT_SRC_SURFACE) || bits);
     const uint32_t       alpha  = (bits && op->blend.alpha_table) ? op->blend.alpha_table[sample->argb >> 24] : (sample->argb >> 24);
-    /* into 4:2:2 a colour blended first with D as it is held, before the depth test and the keys; then its Y and its U
-       or V by the pixel's place, and K that pixel where it is S */
-    const int            first  = pairs && sample->yuv && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
-    const uint32_t       color  = first ? ref_blend(&op->blend, sample->argb, ref_pair_color(op->dst.format, ref_read(0, dst, dst, &op->dst, x, y), x))
-                                        : sample->s;
-    const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, color, x) : sample->s;
-    /* a key-converted K is S before the blend */
-    const uint32_t       k      = (pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->k;
+    /* a colour into 4:2:2, or of a source keying after the blend, blended first with D as it is held, before the depth
+       test and the keys, and packed, into 4:2:2 by the pixel's place; K that packed pixel after the blend, unless taps
+       chose it, else a key-converted one S before the blend */
+    const int            after  = op->source.key_after_blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE)
+        && (op->source.convert != GFX3D_CONVERT_BYTES) && !wide;
+    const int            first  = ((pairs && sample->yuv) || after) && blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE);
+    const uint32_t       d0     = first ? ref_read(0, dst, dst, &op->dst, x, y) : 0;
+    const uint32_t       color  = !first ? sample->s
+                                         : ref_blend(&op->blend, sample->argb,
+                                                     pairs ? ref_pair_color(op->dst.format, d0, x) : ref_unpack(op->dst.format, d0, NULL));
+    const uint32_t       packed = (pairs && sample->yuv) ? ref_pair_pixel(op->dst.format, color, x)
+                                                         : (first ? ref_pack(op->dst.format, color) : sample->s);
+    const uint32_t       k      = (after && (op->source.key_taps == GFX3D_KEY_TAPS_NONE))
+             ? packed
+             : ((pairs && sample->yuv && sample->k_is_s) ? ref_pair_pixel(op->dst.format, sample->s, x) : sample->k);
     const int            match  = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && ref_key(&op->source_key, k)) ? 2 : 0;
     gfx3d_blit_outcome_t outcome;
     uint32_t             d;
@@ -1555,7 +1562,7 @@ ref_pixel(const gfx3d_blit_t *op, const gfx3d_memory_t *dst, int x, int y, uint3
     else if (blend && bits)
         s = ref_blend_bits(&op->blend, (alpha << 24) | ref_top8(sample->s), sample->s,
                            (ref_unpack(op->dst.format, d, NULL) & 0xff000000) | ref_top8(dw), dw);
-    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && !pairs) {
+    else if (blend && (op->source.kind == GFX3D_BLIT_SRC_SURFACE) && !pairs && !first) {
         s = ref_blend(&op->blend, sample->argb, ref_unpack(op->dst.format, d, NULL));
         s = wide ? ref_rgb10(s) : ref_pack(op->dst.format, s);
     }
@@ -4169,6 +4176,108 @@ test_residual(void)
     }
 }
 
+/* K after the blend: random blits of colours into RGB and 4:2:2, blended at times, under keys on the pixel as stored
+   whose match stores nothing, a raster operation or K, with key_converted and taps at times, which taps take over,
+   against the reference. Then a blend that stores 0 keyed on 0, and a rounded colour keyed on its rounding, K being
+   the pixel as stored. */
+static void
+test_key_after_blend(void)
+{
+    gfx3d_blit_t op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 1200; i++) {
+        const gfx3d_format_t format = (i % 3) ? rgb_formats[i % RGB_FORMATS] : ((i % 2) ? GFX3D_FMT_YUYV : GFX3D_FMT_UYVY);
+
+        random_blit(&op, format);
+        if (i % 4)
+            random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
+        else
+            random_yuv_filtered(&op);
+        if (op.source.convert == GFX3D_CONVERT_BYTES)
+            op.source.convert = GFX3D_CONVERT_CHANNELS;
+        op.source.key_after_blend = 1;
+        op.source.key_converted   = next() % 2;
+        op.source.key_taps        = (i % 6) ? GFX3D_KEY_TAPS_NONE : GFX3D_KEY_TAPS_ANY;
+        if ((format != GFX3D_FMT_YUYV) && (format != GFX3D_FMT_UYVY) && !(next() % 3))
+            random_range(&op.source_key, format);
+        else {
+            op.source_key.mode = (next() % 2) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL;
+            op.source_key.mask = (1u << (next() % 16)) | (1u << (next() % 16));
+            op.source_key.key  = next();
+        }
+        op.outcome[2] = (gfx3d_blit_outcome_t) { (gfx3d_blit_action_t) (next() % 3), (uint8_t) next() };
+        op.xor_value  = next();
+        if (i % 2) {
+            op.blend.enable = 1;
+            random_blend(&op.blend);
+        }
+        random_rgb_yuv(&op.to_yuv);
+        if ((i % 9) == 1) /* into RGB, which keys as key_converted says at RGB10 */
+            op.precision = GFX3D_BLIT_RGB10;
+        compare("key after blend", &op);
+    }
+    summary("key after blend");
+
+    for (int k = 0; k < 4; k++) { /* a key on 0 drops every pixel the blend makes 0; a key on a texel drops none */
+        static const uint16_t texels[4] = { 0x1234, 0x8410, 0xf81f, 0x07e0 };
+        const int             yuyv      = k / 2;
+        gfx3d_blit_rect_t     row       = { 0, 0, 4, 1, 0, 0, 0, 0 };
+
+        memcpy(vram, texels, sizeof(texels));
+        memset(vram + 256, 0xa5, 8);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = yuyv ? GFX3D_FMT_YUYV : GFX3D_FMT_RGB565;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.source.key_after_blend      = 1;
+        op.source_key.mode             = GFX3D_KEY_EQUAL;
+        op.source_key.mask             = 0xffff;
+        op.source_key.key              = (k % 2) ? texels[1] : 0;
+        op.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        op.blend.enable                = 1;
+        op.blend.src                   = GFX3D_BLEND_ZERO;
+        op.blend.dst                   = GFX3D_BLEND_ZERO;
+        op.rects                       = &row;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int x = 0; x < 4; x++) {
+            const uint32_t got = vram[256 + 2 * x] | ((uint32_t) vram[257 + 2 * x] << 8);
+
+            CHECK(got == ((k % 2) ? 0 : 0xa5a5u));
+        }
+    }
+
+    { /* rounded, half a step added: K the rounded pixel, not the truncated one */
+        const uint32_t    c   = 0xff0c0c0c; /* 12: red and blue keep 8 of 5 bits, 16 rounded; green 12, 14 rounded */
+        gfx3d_blit_rect_t one = { 0, 0, 1, 1, 0, 0, 0, 0 };
+
+        memcpy(vram, &c, 4);
+        memset(vram + 256, 0xa5, 2);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_RGB565;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = GFX3D_CONVERT_CHANNELS;
+        op.reduce.round                = 1;
+        op.source.key_after_blend      = 1;
+        op.source_key.mode             = GFX3D_KEY_EQUAL;
+        op.source_key.mask             = 0xffff;
+        op.source_key.key              = gfx3d_pack_color(GFX3D_FMT_RGB565, 0xff100e10);
+        op.outcome[2].action           = GFX3D_BLIT_STORE_NOTHING;
+        op.rects                       = &one;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        CHECK((vram[256] == 0xa5) && (vram[257] == 0xa5));
+    }
+}
+
 /* Channels between every pair of RGB formats gfx3d packs, nearest and linear; CI8 through a palette or as grey;
    YUYV, UYVY and AYUV8888 through the chips' matrices, BT.601 and any other. */
 static void
@@ -5937,6 +6046,8 @@ test_reset(void)
             CHECK(got == (kept ? 0xa5a5u : 0));
         }
     }
+    /* K before the blend */
+    CHECK(!op.source.key_after_blend);
     /* no residual, its steps copies */
     CHECK(!op.source.residual.enable && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
           && (op.source.residual.x.limit == INT32_MAX));
@@ -8503,6 +8614,7 @@ main(void)
         test_key_taps();
         test_reduce();
         test_residual();
+        test_key_after_blend();
         test_conversions();
         test_converted_keys();
         test_rgb10();

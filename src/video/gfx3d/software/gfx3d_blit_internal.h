@@ -104,8 +104,9 @@ typedef struct sample_t {
 } sample_t;
 
 #define SAMPLE_COLOR   1 /* S is a colour, ARGB8888 or into 4:2:2 Y, U and V, which the pixel packs as it is drawn */
-#define SAMPLE_COLOR_K 2 /* and K is S */
+#define SAMPLE_COLOR_K 2 /* and K is S, packed before the blend and the reduce */
 #define SAMPLE_BLENDED 4 /* S is the blend's result, packed: the blend takes it as it is */
+#define SAMPLE_COLOR_KR 8 /* K is the pixel as stored, S blended, reduced and packed */
 
 /* Whether a pixel of bytes at addr lies in the memory, as it always does when addresses wrap. */
 static int
