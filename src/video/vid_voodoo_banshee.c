@@ -1007,6 +1007,17 @@ banshee_render_16bpp_tiled(svga_t *svga)
     banshee->desktop_y++;
 }
 
+/* Whether the overlay's rectangle is the whole display, so that nothing of the desktop shows around it. */
+static int
+banshee_overlay_covers(const banshee_t *banshee)
+{
+    const voodoo_t *voodoo = banshee->voodoo;
+    const svga_t   *svga   = &banshee->svga;
+
+    return !voodoo->overlay.start_x && !voodoo->overlay.start_y && (svga->hdisp == voodoo->overlay.size_x)
+        && (svga->dispend == voodoo->overlay.size_y);
+}
+
 static void
 banshee_recalctimings(svga_t *svga)
 {
@@ -1154,7 +1165,7 @@ banshee_recalctimings(svga_t *svga)
                         voodoo->overlay.size_x, voodoo->overlay.size_y,
                         svga->overlay.pitch);
 #endif
-            if (!voodoo->overlay.start_x && !voodoo->overlay.start_y && svga->hdisp == voodoo->overlay.size_x && svga->dispend == voodoo->overlay.size_y) {
+            if (banshee_overlay_covers(banshee)) {
                 /*Overlay is full screen, so don't bother rendering the desktop
                   behind it*/
                 svga->render = svga_render_null;
@@ -3535,12 +3546,15 @@ banshee_set_overlay_addr(void *priv, uint32_t addr)
 }
 
 /* The bytes of video memory the desktop's visible rows take from vidDesktopStartAddr on; of a tiled desktop, the
-   strips of those rows. */
+   strips of those rows. None behind an overlay that covers the display: a 3D driver may draw into the desktop's
+   memory there, as one of the buffers the overlay shows in turn. */
 static uint32_t
 banshee_desktop_bytes(const banshee_t *banshee)
 {
     const uint32_t rows = (uint32_t) ((banshee->svga.dispend > 0) ? banshee->svga.dispend : 0);
 
+    if (banshee->svga.overlay.ena && banshee_overlay_covers(banshee))
+        return 0;
     if (banshee->vidProcCfg & VIDPROCCFG_DESKTOP_TILE)
         return ((rows + 31) >> 5) * banshee->desktop_stride_tiled;
     return rows * (banshee->vidDesktopOverlayStride & 0x3fff);
@@ -3573,7 +3587,7 @@ banshee_vsync_callback(svga_t *svga)
     drawing = voodoo_retrace_drawing(voodoo);
     if (drawing & VOODOO_GFX3D_DESKTOP)
         svga->fullchange = changeframecount; /* the desktop took what was drawn or copied into it */
-    if (voodoo_flip_due(voodoo, drawing, &flip_offset))
+    if (voodoo_flip_due(voodoo, &flip_offset))
         banshee_set_overlay_addr(banshee, flip_offset);
     thread_wait_mutex(voodoo->swap_mutex);
     if (voodoo->swap_pending && (voodoo->retrace_count > voodoo->swap_interval)) {

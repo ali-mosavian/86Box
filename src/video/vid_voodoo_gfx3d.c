@@ -896,10 +896,12 @@ voodoo_gfx3d_retrace(voodoo_gfx3d_t *g, const voodoo_t *voodoo)
         drawn          = g->shown_drawn;
         g->shown_drawn = 0; /* what is drawn into it from here on sets it again */
         gfx3d_guard_give(g->guard);
-        if (drawn)
-            state = gfx3d_guard_cpu_access_try(g->guard, shown, shown_bytes(voodoo));
-        if (state & GFX3D_SYNC_BEHIND)
-            g->shown_drawn = 1;
+        if (drawn) {
+            /* waited for: the guest takes its swap as done at this retrace, and may clear the other buffer in video
+               memory next, which scan-out must have left by then */
+            gfx3d_guard_cpu_access(g->guard, shown, shown_bytes(voodoo));
+            state = GFX3D_SYNC_LANDED;
+        }
     }
     /* asked for at every retrace: what is drawn or copied into the desktop, or made the desktop, has no swap to say so */
     if (g->desktop_bytes)
