@@ -648,7 +648,7 @@ typedef struct mach64_t {
 
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
-    mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline, vid_ati_mach64_gfx3d.c; NULL without the 3D engine */
+    mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline and the 2D engine's blits, vid_ati_mach64_gfx3d.c */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads of the triangle pipeline's software renderer */
@@ -938,12 +938,15 @@ void     mach64_overlay_access(mach64_t *mach64);
 mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
 void             mach64_3d_close(mach64_3d_t *ctx);
 
-/* vid_ati_mach64_gfx3d.c: the triangle pipeline, which draws the Rage Pro's triangles */
+/* vid_ati_mach64_gfx3d.c: the triangle pipeline, which draws the 3D engines' triangles and spans and the 2D engine's
+   blits */
 mach64_gfx3d_t *mach64_gfx3d_init(mach64_t *mach64);
 void            mach64_gfx3d_close(mach64_gfx3d_t *g);
 /* Draws a triangle of vertices in pixels by their centers: the pixels covered, and in *rows the rows it spans. */
 uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_vertex_t v[3], uint32_t *rows);
 /* Draws the 3D Rage's scan lines, spans of a span state, in video memory on return, carry its X error diffusion's. */
+/* the 2D engine's blits, as the triangles are drawn */
+void mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op);
 void mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                         gfx3d_dither_carry_t *carry);
 /* Before a triangle's state is made: the copies of its AGP textures start anew. */
