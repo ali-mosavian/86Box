@@ -21,10 +21,6 @@
 #include <limits.h>
 #include "vid_ati_mach64.h"
 
-/* DP_MIX's mixes 0-Fh as raster operations of S and D (RRG 3-35). */
-static const uint8_t mix_rops[16] = { 0x55, 0x00, 0xff, 0xaa, 0x33, 0x66, 0x99, 0xcc,
-                                      0x77, 0xbb, 0xdd, 0xee, 0x88, 0x44, 0x22, 0x11 };
-
 /* What a pixel of a mix stores: 0-Fh its raster operation, 17h (D + S) / 2 in DP_CHAIN_MASK's pieces, the rest D as
    it is (RRG 3-35, 3-37). */
 static gfx3d_blit_outcome_t
@@ -33,7 +29,7 @@ mix_outcome(int mix)
     gfx3d_blit_outcome_t outcome = { GFX3D_BLIT_STORE_ROP, 0xaa };
 
     if (mix < 16)
-        outcome.rop = mix_rops[mix];
+        outcome.rop = mach64_mix_rop(mix);
     else if (mix == 0x17)
         outcome.action = GFX3D_BLIT_STORE_AVERAGE;
     return outcome;

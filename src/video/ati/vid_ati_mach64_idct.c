@@ -565,6 +565,16 @@ mach64_idct_residual(const mach64_t *mach64, int dx, int dy)
     return idct->queue[(idct->head + tile) % IDCT_QUEUE][((dy & 7) << 3) | (dx & 7)];
 }
 
+/* The rows of the draw begun, from its first, that the blocks the IDCT has reach: those past them have no residual. */
+int
+mach64_idct_draw_rows(const mach64_t *mach64)
+{
+    const mach64_idct_t *idct = mach64->idct;
+    const unsigned       x    = idct->draw_tiles_x ? (unsigned) idct->draw_tiles_x : 1;
+
+    return (int) (((idct->count + x - 1) / x) * 8);
+}
+
 void
 mach64_idct_draw_end(mach64_t *mach64)
 {

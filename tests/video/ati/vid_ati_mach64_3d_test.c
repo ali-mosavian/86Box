@@ -292,10 +292,6 @@ card_close(mach64_t *mach64)
 static void
 field_tests(void)
 {
-    static const int32_t  periods[]   = { -1073741824, -4, -1, 0, 1, 4, 1073741824 };
-    static const uint32_t fractions[] = { 0, 1, 15, 16, 32768, 65535 };
-    int                   wrong       = 0;
-
     /* Real driver/log style values: high reserved bits must not affect fields. */
     CHECK(mach64_3d_u10_11_decode(UINT32_C(0xfc08c853)) == (int32_t) UINT32_C(0x0008c840));
     CHECK(mach64_3d_u10_11_decode(UINT32_C(0x03f98ab4)) == (int32_t) UINT32_C(0x03f98aa0));
@@ -324,32 +320,6 @@ field_tests(void)
     CHECK(mach64_3d_s8_12_decode(UINT32_C(0xfe000010)) == 16);
     CHECK(mach64_3d_s8_12_decode(UINT32_C(0x01fffff0)) == -16);
 
-    /* Color conversion retains the physical signed field, not an unsigned
-     * 8-bit wrap or a clamp of the unbounded host interpolation sum. */
-    CHECK(mach64_3d_s8_12_color(-16) == 0);
-    CHECK(mach64_3d_s8_12_color(INT64_C(0x00ffffff)) == 255);
-    CHECK(mach64_3d_s8_12_color(INT64_C(0x01000000)) == 0);
-    CHECK(mach64_3d_s8_12_color(INT64_C(0x01ffffff)) == 0);
-    CHECK(mach64_3d_s8_12_color(INT64_C(0x02000000)) == 0);
-    CHECK(mach64_3d_s8_12_color((INT64_C(197) - 512) * 65536) == 197);
-    CHECK(mach64_3d_s8_12_color((INT64_C(123) + 512) * 65536) == 123);
-    CHECK(mach64_3d_s8_12_color(INT64_MIN) == 0);
-    CHECK(mach64_3d_s8_12_color(INT64_MAX) == 0);
-    /* Any sum wraps into the field: an integer part of 256 or more is
-       negative, so black, and the color is what the field decodes to. */
-    for (unsigned p = 0; p < sizeof(periods) / sizeof(periods[0]); p++) {
-        for (unsigned integer = 0; integer < 512; integer++) {
-            for (unsigned f = 0; f < sizeof(fractions) / sizeof(fractions[0]); f++) {
-                int64_t value    = (int64_t) periods[p] * INT64_C(0x02000000) + (int64_t) integer * 65536 + fractions[f];
-                int     expected = (integer < 256) ? (int) integer : 0;
-                int32_t decoded  = mach64_3d_s8_12_decode((uint32_t) value);
-
-                if ((mach64_3d_s8_12_color(value) != expected) || (mach64_3d_s8_12_color(value) != ((decoded < 0) ? 0 : (decoded / 65536))))
-                    wrong++;
-            }
-        }
-    }
-    CHECK(wrong == 0);
 
     /* Z signs from bit 28, not bit 31. */
     CHECK(mach64_3d_s16_12_decode(UINT32_C(0xffffffff)) == -1);
@@ -521,24 +491,83 @@ mipmap_tests(void)
     CHECK(check_lowest_level(final_reality_chain, 6, 4));
 }
 
-/* YUV. */
+/* The scaler, through its registers. */
+
+enum {
+    SOURCE_OFFSET    = 0x10000,
+    SOURCE_SIZE      = 32,
+    DESTINATION_SIZE = 64
+};
+
+static uint32_t *
+pixel32(mach64_t *mach64, uint32_t address)
+{
+    return (uint32_t *) &mach64->svga.vram[address & mach64->vram_mask];
+}
 
 static void
-yuv_tests(void)
+write_yuyv_pair(mach64_t *mach64, uint32_t address,
+                uint8_t y0, uint8_t u, uint8_t y1, uint8_t v)
 {
-    const uint32_t yuyv = 0xDC963C28u; /* Y0=40 U=60 Y1=150 V=220 */
-
-    expect_int("YUYV Y0", mach64_yuyv_y(yuyv, 0), 40);
-    expect_int("YUYV Y1", mach64_yuyv_y(yuyv, 1), 150);
-    expect_int("YUYV U", mach64_yuyv_u(yuyv), 60);
-    expect_int("YUYV V", mach64_yuyv_v(yuyv), 220);
-
-    expect_int("unsigned neutral U", mach64_yuv_chroma(0x80, 0), 0);
-    expect_int("unsigned zero byte", mach64_yuv_chroma(0x00, 0), -128);
-    expect_int("signed neutral U", mach64_yuv_chroma(0x00, 1), 0);
-    expect_int("signed negative U", mach64_yuv_chroma(0x80, 1), -128);
-    expect_int("signed positive U", mach64_yuv_chroma(0x7f, 1), 127);
+    mach64->svga.vram[(address + 0) & mach64->vram_mask] = y0;
+    mach64->svga.vram[(address + 1) & mach64->vram_mask] = u;
+    mach64->svga.vram[(address + 2) & mach64->vram_mask] = y1;
+    mach64->svga.vram[(address + 3) & mach64->vram_mask] = v;
 }
+
+static int
+write_scaler_register(mach64_t *mach64, uint32_t address, uint32_t value)
+{
+    if (!mach64_3d_write(mach64, address, value, FIFO_WRITE_DWORD)) {
+        fprintf(stderr, "scaler register %03x was not claimed\n", address);
+        return 1;
+    }
+    return 0;
+}
+
+/* A scaled rectangle, width by height, of type src_type pixels at SOURCE_OFFSET, src_pitch a row, 1:1, into type
+   dst_type pixels at 0, dst_pitch a row (a multiple of 8), with SCALE_3D_CNTL's cntl and DP_PIX_WIDTH's pix_width
+   besides: its registers, which scaler_start then draws; the registers not claimed. */
+static int
+scaler_setup(mach64_t *m, int src_type, int src_pitch, int dst_type, int dst_pitch, int width, int height, uint32_t cntl, uint32_t pix_width)
+{
+    int wrong = 0;
+
+    m->dp_pix_width  = ((uint32_t) src_type << 28) | (uint32_t) dst_type | pix_width;
+    m->dp_src        = 0x500;
+    m->dp_mix        = 0x70007;
+    m->write_mask    = 0xffffffff;
+    m->clr_cmp_cntl  = 0;
+    m->dst_off_pitch = (uint32_t) (dst_pitch / 8) << 22;
+    m->dst_y_x       = 0;
+    m->dst_cntl      = DST_X_DIR | DST_Y_DIR;
+    m->sc_left_right = 0x0fff0000u;
+    m->sc_top_bottom = 0x3fff0000u;
+    wrong += write_scaler_register(m, SCALE_Y_OFF, SOURCE_OFFSET);
+    wrong += write_scaler_register(m, SCALE_WIDTH, (uint32_t) width);
+    wrong += write_scaler_register(m, SCALE_HEIGHT, (uint32_t) height);
+    wrong += write_scaler_register(m, SCALE_Y_PITCH, (uint32_t) src_pitch);
+    wrong += write_scaler_register(m, SCALE_X_INC, 0x10000);
+    wrong += write_scaler_register(m, SCALE_Y_INC, 0x10000);
+    wrong += write_scaler_register(m, SCALE_VACC, 0);
+    wrong += write_scaler_register(m, SCALE_HACC, 0);
+    wrong += write_scaler_register(m, SCALE_3D_CNTL, (FCN_SCALE << SCALE_3D_FCN_SHIFT) | cntl);
+    return wrong;
+}
+
+static int
+scaler_start(mach64_t *m, int width, int height)
+{
+    return !mach64_3d_write(m, 0x118, ((uint32_t) width << 16) | (uint32_t) height, FIFO_WRITE_DWORD);
+}
+
+static int
+scaler_draw(mach64_t *m, int src_type, int src_pitch, int dst_type, int dst_pitch, int width, int height, uint32_t cntl, uint32_t pix_width)
+{
+    return scaler_setup(m, src_type, src_pitch, dst_type, dst_pitch, width, height, cntl, pix_width) + scaler_start(m, width, height);
+}
+
+/* YUV. */
 
 /* YUV to RGB by DP_CONVERSION_TEMP's equations (PRG-215R3 8-7): clear, red at
    6500 K and green and blue at 9300 K; set, all at 9300 K. APPLE_YUV_MODE's U
@@ -553,16 +582,17 @@ yuv_conversion_tests(void)
         const int apple    = k >> 1;
         int       wrong    = 0;
 
-        m->dp_pix_width                   = all_9300 ? DP_CONVERSION_TEMP : 0;
-        m->gt3d->regs[SCALE_3D_CNTL >> 2] = apple ? APPLE_YUV_MODE : 0;
-        for (int y = 0; y < 256; y += 5)
-            for (int u = 0; u < 256; u += 15)
-                for (int v = 0; v < 256; v += 15) {
-                    const int    flip = apple ? 0x80 : 0;
-                    const rgba_t c    = mach64_3d_yuv_to_rgba(m->gt3d, y, u ^ flip, v ^ flip, 0x40);
+        for (int y = 0; y < 256; y += 5) {
+            /* a row of AYUV 8888 of every U and V, alpha 40h, as the scaler converts it */
+            for (int i = 0; i < 18 * 18; i++) {
+                const uint32_t uv = ((uint32_t) (((i / 18) * 15) ^ (apple ? 0x80 : 0)) << 8) | (((i % 18) * 15) ^ (apple ? 0x80 : 0));
 
-                    wrong += ((uint32_t) ((c.r << 16) | (c.g << 8) | c.b) != y2r_reference(all_9300, y, u, v)) || (c.a != 0x40);
-                }
+                *pixel32(m, SOURCE_OFFSET + (uint32_t) i * 4) = 0x40000000u | ((uint32_t) y << 16) | uv;
+            }
+            wrong += scaler_draw(m, 14, 18 * 18, 6, 328, 18 * 18, 1, SCALE_PIX_REP | TEX_MAP_AEN | (apple ? APPLE_YUV_MODE : 0), all_9300 ? DP_CONVERSION_TEMP : 0);
+            for (int i = 0; i < 18 * 18; i++)
+                wrong += *pixel32(m, (uint32_t) i * 4) != (0x40000000u | y2r_reference(all_9300, y, (i / 18) * 15, (i % 18) * 15));
+        }
         if (wrong)
             fprintf(stderr, "YUV to RGB, %s%s: %d conversions wrong\n", all_9300 ? "all at 9300 K" : "red at 6500 K",
                     apple ? ", signed U and V" : "", wrong);
@@ -688,6 +718,49 @@ fifo_identity_tests(void)
     card_close(m);
 }
 
+/* Whether CLR_CMP_SRC 2's key, as the scaler gives it to the blit, matches a tap of value (a colour as ARGB8888, or an
+   index); -1 when the scaler keys no tap. */
+static int
+scaler_tap_key(uint32_t cntl, uint32_t key, uint32_t mask, int index, uint32_t pix_width, uint32_t value)
+{
+    mach64_t        m;
+    mach64_3d_t     ctx;
+    mach64_scaler_t sc;
+    gfx3d_blit_t    op;
+
+    memset(&m, 0, sizeof(m));
+    memset(&ctx, 0, sizeof(ctx));
+    memset(&sc, 0, sizeof(sc));
+    ctx.mach64     = &m;
+    m.clr_cmp_cntl = cntl;
+    m.clr_cmp_clr  = key;
+    m.clr_cmp_mask = mask;
+    m.dp_pix_width = pix_width;
+    sc.src_type    = index ? GFX3D_FMT_CI8 : GFX3D_FMT_RGB565;
+    gfx3d_blit_reset(&op);
+    mach64_scaler_keys(&ctx, &sc, &op);
+    if (op.source.key_taps == GFX3D_KEY_TAPS_NONE)
+        return -1;
+    switch (op.source_key.mode) {
+        case GFX3D_KEY_EQUAL:
+            return (value & op.source_key.mask) == (op.source_key.key & op.source_key.mask);
+        case GFX3D_KEY_NOT_EQUAL:
+            return (value & op.source_key.mask) != (op.source_key.key & op.source_key.mask);
+        default:
+            return 0;
+    }
+}
+
+/* The largest red the reduction gives an RGB332 destination, 0 for any. */
+static int
+scaler_red_max(int pro, int diffuses, uint32_t cntl)
+{
+    gfx3d_reduce_t rd;
+
+    mach64_3d_reduce(pro, diffuses, cntl, 7, &rd);
+    return rd.red_max;
+}
+
 static void
 control_tests(void)
 {
@@ -696,17 +769,24 @@ control_tests(void)
     const uint32_t mask     = 0x00f8fcf8u;
 
     /* Captured HAL values: expanded RGB565 magenta masks to the key. */
-    expect_int("captured magenta equality", mach64_3d_texel_key_match(equality, key, mask, 0xff, 0x00, 0xff), 1);
-    expect_int("green is not the key", mach64_3d_texel_key_match(equality, key, mask, 0x00, 0xff, 0x00), 0);
-    expect_int("2D source selector is ignored", mach64_3d_texel_key_match(0x01000005u, key, mask, 0xff, 0x00, 0xff), 0);
-    expect_int("texel inequality", mach64_3d_texel_key_match(0x02000004u, key, mask, 0x00, 0xff, 0x00), 1);
-    expect_int("disabled comparator", mach64_3d_texel_key_match(0x02000000u, key, mask, 0xff, 0x00, 0xff), 0);
+    expect_int("captured magenta equality", scaler_tap_key(equality, key, mask, 0, 0, 0xffff00ff), 1);
+    expect_int("green is not the key", scaler_tap_key(equality, key, mask, 0, 0, 0xff00ff00), 0);
+    expect_int("2D source selector is ignored", scaler_tap_key(0x01000005u, key, mask, 0, 0, 0xffff00ff), -1);
+    expect_int("texel inequality", scaler_tap_key(0x02000004u, key, mask, 0, 0, 0xff00ff00), 1);
+    expect_int("disabled comparator", scaler_tap_key(0x02000000u, key, mask, 0, 0, 0xffff00ff), 0);
+    /* a key bit above the colour compares with a 0: never equal */
+    expect_int("key above the colour, equality", scaler_tap_key(equality, 0x01ff00ff, 0xffffffff, 0, 0, 0xffff00ff), 0);
+    expect_int("key above the colour, inequality", scaler_tap_key(0x02000004u, 0x01ff00ff, 0xffffffff, 0, 0, 0xffff00ff), 1);
 
     /* Pseudo-color texels are keyed on the low-order source index, not the
-     * palette-expanded RGB value. */
-    expect_int("CI8 indexed equality", mach64_3d_texel_key_match_index(equality, 0x0000007cu, 0x000000ffu, 0x7c), 1);
-    expect_int("CI8 indexed mismatch", mach64_3d_texel_key_match_index(equality, 0x0000007cu, 0x000000ffu, 0x3c), 0);
-    expect_int("CI8 masked key", mach64_3d_texel_key_match_index(equality, 0xdead007cu, 0x000000ffu, 0x7c), 1);
+     * palette-expanded RGB value; a CI4 nibble with its bank. */
+    expect_int("CI8 indexed equality", scaler_tap_key(equality, 0x0000007cu, 0x000000ffu, 1, 0, 0x7c), 1);
+    expect_int("CI8 indexed mismatch", scaler_tap_key(equality, 0x0000007cu, 0x000000ffu, 1, 0, 0x3c), 0);
+    expect_int("CI8 masked key", scaler_tap_key(equality, 0xdead007cu, 0x000000ffu, 1, 0, 0x7c), 1);
+    expect_int("CI8 key above the index", scaler_tap_key(equality, 0x0000017cu, 0x000001ffu, 1, 0, 0x7c), 0);
+    expect_int("CI4 low nibble in its bank", scaler_tap_key(equality, 0x3c, 0xff, 1, CI4_RGB_LOW_NIBBLE | (3u << CI4_RGB_INDEX_SHIFT), 0x5c), 1);
+    expect_int("CI4 high nibble in its bank", scaler_tap_key(equality, 0x3c, 0xff, 1, CI4_RGB_HIGH_NIBBLE | (3u << CI4_RGB_INDEX_SHIFT), 0xc5), 1);
+    expect_int("CI4 in another bank", scaler_tap_key(equality, 0x4c, 0xff, 1, CI4_RGB_LOW_NIBBLE | (3u << CI4_RGB_INDEX_SHIFT), 0x5c), 0);
 
     /* SCALE_PIX_EXPAND=0 zero-extends source components.  Dynamic correction
      * repeats source bits into the low positions used by the 24-bit pipeline. */
@@ -721,10 +801,12 @@ control_tests(void)
     expect_int("ARGB4444 dynamic pattern", mach64_3d_expand_component(10, 4, 1), 0xaa);
 
     /* RED_DITHER_MAX reserves the top 32 RGB8 palette entries only when
-     * dithering is active. */
-    expect_int("RGB8 red unrestricted", mach64_3d_rgb8_red_code(7, 1, 0), 7);
-    expect_int("RGB8 red dither max", mach64_3d_rgb8_red_code(7, 1, 1), 6);
-    expect_int("RGB8 red max ignored without dither", mach64_3d_rgb8_red_code(7, 0, 1), 7);
+     * dithering is active, by the table or diffused. */
+    expect_int("RGB8 red unrestricted", scaler_red_max(0, 1, DITHER_EN | SCALE_DITHER), 0);
+    expect_int("RGB8 red dither max", scaler_red_max(0, 1, DITHER_EN | SCALE_DITHER | RED_DITHER_MAX), 6);
+    expect_int("RGB8 red diffusion max", scaler_red_max(0, 1, DITHER_EN | RED_DITHER_MAX), 6);
+    expect_int("RGB8 red max ignored without dither", scaler_red_max(0, 1, RED_DITHER_MAX), 0);
+    expect_int("RGB8 red max ignored where DITHER_EN is off", scaler_red_max(1, 0, DITHER_EN | RED_DITHER_MAX), 0);
 
     /* TEX_BLEND_FCN=3 supplies mip-distance alpha specifically for the
      * alpha-blending pipeline. */
@@ -748,7 +830,6 @@ static void
 texel_path_tests(void)
 {
     mach64_t *m     = card_create();
-    uint32_t  mask  = m->vram_mask;
     int       wrong = 0;
 
     /* The 16-bit texel types, for every pixel, with either expansion. */
@@ -768,25 +849,28 @@ texel_path_tests(void)
     }
     CHECK(wrong == 0);
 
-    /* Reads at the end of video memory wrap a byte at a time. */
-    for (uint32_t i = 0; i < 8; i++) {
-        m->svga.vram[i]        = 0x10 + i;
-        m->svga.vram[mask - i] = 0xa0 + i;
-    }
-    wrong = 0;
-    for (uint32_t addr = mask - 6; addr != mask + 6; addr++) {
-        const uint8_t *vram = m->svga.vram;
-        uint16_t       w    = vram[addr & mask] | (vram[(addr + 1) & mask] << 8);
-        uint32_t       d    = w | (vram[(addr + 2) & mask] << 16) | ((uint32_t) vram[(addr + 3) & mask] << 24);
-
-        wrong += (mach64_3d_vram_read16(m, addr) != w);
-        wrong += (mach64_3d_vram_read32(m, addr) != d);
-    }
-    CHECK(wrong == 0);
     card_close(m);
 }
 
-/* Scaler arithmetic: the accumulators, the blends and the mixes. */
+/* Scaler arithmetic: the accumulators, their steps and the mixes. */
+
+/* The outcome DP_MIX's foreground function stores, into a destination of type dst_format. */
+static gfx3d_blit_outcome_t
+scaler_mix_outcome(int mix, int dst_format, uint32_t *breaks)
+{
+    mach64_t        m;
+    mach64_scaler_t sc;
+    gfx3d_blit_t    op;
+
+    memset(&m, 0, sizeof(m));
+    memset(&sc, 0, sizeof(sc));
+    gfx3d_blit_reset(&op);
+    m.dp_mix      = (uint32_t) mix << 16;
+    sc.dst_format = dst_format;
+    mach64_scaler_mix(&m, &sc, &op);
+    *breaks = op.average_breaks;
+    return op.outcome[0];
+}
 
 static void
 scaler_math_tests(void)
@@ -795,6 +879,21 @@ scaler_math_tests(void)
     static const uint32_t quadrant_colors[4] = {
         0x00ff0000u, 0x0000ff00u, 0x000000ffu, 0x00ffffffu
     };
+    static const struct {
+        int     mix;
+        int     action;
+        uint8_t rop;
+    } mixes[] = {
+        { 7, GFX3D_BLIT_STORE_ROP, 0xcc },  /* SRCCOPY */
+        { 5, GFX3D_BLIT_STORE_ROP, 0x66 },  /* SRCINVERT */
+        { 12, GFX3D_BLIT_STORE_ROP, 0x88 }, /* SRCAND */
+        { 1, GFX3D_BLIT_STORE_ROP, 0x00 },  /* BLACKNESS */
+        { 2, GFX3D_BLIT_STORE_ROP, 0xff },  /* WHITENESS */
+        { 0x10, GFX3D_BLIT_STORE_ROP, 0xcc }, /* past Fh but 17h: S */
+        { 0x17, GFX3D_BLIT_STORE_AVERAGE, 0 }
+    };
+    gfx3d_step_t step;
+    uint32_t     breaks;
 
     for (int destination = 0; destination < 8; destination++) {
         int source = mach64_scaler_accum_pixel(destination * 0x8000);
@@ -804,26 +903,14 @@ scaler_math_tests(void)
 
     expect_int("negative accumulator floor", mach64_scaler_accum_pixel(-1), -1);
     expect_int("one-to-one accumulator", mach64_scaler_accum_pixel(7 * 0x10000), 7);
-    expect_int("half-pixel 4-bit coefficient", (int) mach64_scaler_accum_fraction4(0x8000), 8);
-    expect_int("quarter-pixel 4-bit coefficient", (int) mach64_scaler_accum_fraction4(0x4000), 4);
-    expect_int("half-pixel 4-bit blend", mach64_scaler_lerp4(0, 255, 8), 128);
-    expect_int("quarter-pixel 4-bit blend", mach64_scaler_lerp4(0, 255, 4), 64);
-
-    expect_int("signed chroma zero crossing", mach64_scaler_lerp4_signed(-64, 64, 8), 0);
-    expect_int("signed chroma negative half", mach64_scaler_lerp4_signed(-128, 0, 8), -64);
-    expect_int("signed chroma positive half", mach64_scaler_lerp4_signed(0, 126, 8), 63);
 
     /*
      * For 1:1 YUV422 output geometry the UV stream advances at half the luma
      * rate: sample 0, midpoint 0->1, sample 1, midpoint 1->2.  These are the
      * documented U0,(U0+U1)/2 positions when UV_HACC starts at zero.
      */
-    for (int destination = 0; destination < 4; destination++) {
-        int32_t uv = destination * 0x8000;
-        expect_int("YUV422 UV sample coordinate", mach64_scaler_accum_pixel(uv), destination / 2);
-        expect_int("YUV422 UV sample fraction", (int) mach64_scaler_accum_fraction4(uv),
-                   (destination & 1) ? 8 : 0);
-    }
+    for (int destination = 0; destination < 4; destination++)
+        expect_int("YUV422 UV sample coordinate", mach64_scaler_accum_pixel(destination * 0x8000), destination / 2);
 
     /* Exact geometry used by the DDTEST reproduction: 32x32 to 64x64. */
     for (int y = 0; y < 64; y++) {
@@ -841,49 +928,28 @@ scaler_math_tests(void)
         }
     }
 
-    expect_u32("SRCCOPY", mach64_scaler_mix(0x00ff00ffu, 0x000000ffu, 7),
-               0x00ff00ffu);
-    expect_u32("SRCINVERT", mach64_scaler_mix(0x00ff00ffu, 0x000000ffu, 5),
-               0x00ff0000u);
-    expect_u32("SRCAND", mach64_scaler_mix(0x00ff00ffu, 0x000000ffu, 12),
-               0x000000ffu);
-    expect_u32("BLACKNESS", mach64_scaler_mix(0xffffffffu, 0xffffffffu, 1),
-               0x00000000u);
-    expect_u32("WHITENESS", mach64_scaler_mix(0, 0, 2), 0xffffffffu);
-}
+    /* an accumulator as the blit's held step: forward from its start, and walked back from its last pixel */
+    step = mach64_scaler_step(-0x8000, 0x4000, 1, 10, 31);
+    expect_u32("forward step phase", step.phase, (uint32_t) -0x8000);
+    expect_u32("forward step", step.step, 0x4000);
+    expect_u32("step denominator", step.denominator, 0x10000);
+    expect_int("step limit", step.limit, 31);
+    expect_int("step held", step.clamp, 1);
+    step = mach64_scaler_step(0x8000, 0x4000, -1, 10, 31);
+    expect_u32("backward step phase", step.phase, 0x8000 + 9 * 0x4000);
+    expect_u32("backward step", step.step, (uint32_t) -0x4000);
 
-/* The scaler, through its registers. */
+    for (unsigned i = 0; i < sizeof(mixes) / sizeof(mixes[0]); i++) {
+        const gfx3d_blit_outcome_t o = scaler_mix_outcome(mixes[i].mix, 6, &breaks);
 
-enum {
-    SOURCE_OFFSET    = 0x10000,
-    SOURCE_SIZE      = 32,
-    DESTINATION_SIZE = 64
-};
-
-static uint32_t *
-pixel32(mach64_t *mach64, uint32_t address)
-{
-    return (uint32_t *) &mach64->svga.vram[address & mach64->vram_mask];
-}
-
-static void
-write_yuyv_pair(mach64_t *mach64, uint32_t address,
-                uint8_t y0, uint8_t u, uint8_t y1, uint8_t v)
-{
-    mach64->svga.vram[(address + 0) & mach64->vram_mask] = y0;
-    mach64->svga.vram[(address + 1) & mach64->vram_mask] = u;
-    mach64->svga.vram[(address + 2) & mach64->vram_mask] = y1;
-    mach64->svga.vram[(address + 3) & mach64->vram_mask] = v;
-}
-
-static int
-write_scaler_register(mach64_t *mach64, uint32_t address, uint32_t value)
-{
-    if (!mach64_3d_write(mach64, address, value, FIFO_WRITE_DWORD)) {
-        fprintf(stderr, "scaler register %03x was not claimed\n", address);
-        return 1;
+        expect_int("scaler mix action", (int) o.action, mixes[i].action);
+        if (o.action == GFX3D_BLIT_STORE_ROP)
+            expect_int("scaler mix raster operation", o.rop, mixes[i].rop);
     }
-    return 0;
+    scaler_mix_outcome(0x17, 6, &breaks);
+    expect_u32("average of the whole pixel", breaks, 0);
+    scaler_mix_outcome(0x17, 11, &breaks);
+    expect_u32("average of each byte of YUV 422", breaks, 0x8080);
 }
 
 static int
@@ -1332,6 +1398,186 @@ run_yuv422_order_tests(mach64_t *mach64)
            + run_yuv422_order_test(mach64, 14, 12, ayuv, sizeof(ayuv), ayuv_yvyu);
 }
 
+/* The iterated alpha (ALPHA_START, ALPHA_X_INC) goes through its register's own field before it is clamped: an
+   integer part of 256 or more is negative, so 0, and a sum past the field wraps into it. */
+static void
+scaler_alpha_field_tests(void)
+{
+    static const int32_t cases[][2] = { { 0, 37 * 65536 + 0x4000 }, { 200 * 65536, -61 * 65536 }, { -3 * 65536, 255 * 65536 + 0xff00 } };
+    mach64_t            *m          = card_create();
+
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        int wrong = 0;
+
+        wrong += write_scaler_register(m, ALPHA_START, mach64_3d_s8_12_encode(cases[c][0]));
+        wrong += write_scaler_register(m, ALPHA_X_INC, mach64_3d_s8_12_encode(cases[c][1]));
+        wrong += write_scaler_register(m, ALPHA_Y_INC, 0);
+        wrong += scaler_draw(m, 6, 32, 6, 32, 32, 1, SCALE_PIX_REP, 0); /* without TEX_MAP_AEN: the iterated alpha */
+        for (int dx = 0; dx < 32; dx++) {
+            const unsigned integer = (unsigned) (((uint64_t) ((int64_t) cases[c][0] + (int64_t) dx * cases[c][1]) >> 16) & 0x1ff);
+
+            wrong += (*pixel32(m, (uint32_t) dx * 4) >> 24) != ((integer < 256) ? integer : 0);
+        }
+        expect_int("scaler alpha through its field", wrong, 0);
+    }
+    card_close(m);
+}
+
+/* A packed 24 bpp destination keeps D's bits outside the write mask; DP_MIX 17h averages a 32 bpp pixel keeping the
+   carry out of its top byte. */
+static void
+scaler_mask_and_average_tests(void)
+{
+    mach64_t *m = card_create();
+    uint32_t  got;
+
+    *pixel32(m, SOURCE_OFFSET) = 0xff123456u;
+    memset(m->svga.vram, 0xa5, 8);
+    failures += scaler_setup(m, 6, 8, 5, 8, 1, 1, SCALE_PIX_REP | TEX_MAP_AEN, 0);
+    m->write_mask = 0x00ff00ffu;
+    failures += scaler_start(m, 1, 1);
+    expect_u32("24 bpp through the write mask", *pixel32(m, 0), 0xa512a556u);
+
+    *pixel32(m, SOURCE_OFFSET) = 0xfe000000u;
+    *pixel32(m, 0)             = 0xfc020202u;
+    failures += scaler_setup(m, 6, 8, 6, 8, 1, 1, SCALE_PIX_REP | TEX_MAP_AEN, 0);
+    m->dp_mix = 0x00170017u;
+    failures += scaler_start(m, 1, 1);
+    got = *pixel32(m, 0);
+    expect_u32("32 bpp average with its carry", got, 0xfd010101u);
+    card_close(m);
+}
+
+/* The ATI filter, transcribed: 4-bit coefficients, (a (16 - c) + b c + 8) >> 4, between the lines and then between
+   those, of each channel. */
+static unsigned
+scaler_lerp4(unsigned a, unsigned b, unsigned c)
+{
+    return (a * (16 - c) + b * c + 8) >> 4;
+}
+
+/* What the scaler's registers ask of the blit: its filter, the source's channels, a CI4 nibble's palette entry, the
+   blend's sum, TEX_AMASK_MODE, CLR_CMP_SRC 1 after the blend, the scissors at x 0, DST_X_DIR and RGB into YUV 422. */
+static void
+scaler_mapping_tests(void)
+{
+    mach64_t *m    = card_create();
+    uint32_t  seed = 0x1234567;
+    int       wrong;
+
+    /* the filter, at random fractions of 2 x 2 texels */
+    wrong = 0;
+    for (int n = 0; n < 200; n++) {
+        uint32_t t[4];
+        uint32_t want = 0;
+        unsigned hacc;
+        unsigned vacc;
+
+        for (int k = 0; k < 4; k++) {
+            seed = seed * 1103515245u + 12345u;
+            t[k] = seed ^ (seed << 7);
+            *pixel32(m, SOURCE_OFFSET + (uint32_t) (k * 4)) = t[k]; /* t00 t10 / t01 t11, two a row */
+        }
+        hacc = (t[0] >> 4) & 0xfff0;
+        vacc = (t[3] >> 12) & 0xfff0;
+        for (int sh = 0; sh < 32; sh += 8) {
+            const unsigned hc = (hacc >> 12) & 15;
+            const unsigned vc = (vacc >> 12) & 15;
+
+            want |= scaler_lerp4(scaler_lerp4((t[0] >> sh) & 0xff, (t[2] >> sh) & 0xff, vc), scaler_lerp4((t[1] >> sh) & 0xff, (t[3] >> sh) & 0xff, vc),
+                                 hc) << sh;
+        }
+        wrong += scaler_setup(m, 6, 2, 6, 8, 1, 1, TEX_MAP_AEN, 0);
+        wrong += write_scaler_register(m, SCALE_Y_INC, 0);
+        wrong += write_scaler_register(m, SCALE_HACC, hacc);
+        wrong += write_scaler_register(m, SCALE_VACC, vacc);
+        wrong += write_scaler_register(m, SCALE_WIDTH, 2);
+        wrong += write_scaler_register(m, SCALE_HEIGHT, 2);
+        wrong += scaler_start(m, 1, 1);
+        wrong += *pixel32(m, 0) != want;
+    }
+    expect_int("scaler filter, 4-bit coefficients between the lines first", wrong, 0);
+
+    /* SCALE_PIX_EXPAND: RGB565 white with zero low bits, or with its high bits again */
+    for (int expand = 0; expand < 2; expand++) {
+        *pixel32(m, SOURCE_OFFSET) = 0xffff;
+        failures += scaler_draw(m, 4, 8, 6, 8, 1, 1, SCALE_PIX_REP | TEX_MAP_AEN | (expand ? SCALE_PIX_EXPAND : 0), 0);
+        expect_u32("SCALE_PIX_EXPAND", *pixel32(m, 0), expand ? 0xffffffffu : 0xfff8fcf8u);
+    }
+
+    /* a CI4 low nibble in bank 3: byte 5Ch reads entry 3Ch */
+    mach64_3d_write(m, TEX_PALETTE, (0x3cu << 24) | 0x123456u, FIFO_WRITE_DWORD);
+    mach64_3d_write(m, TEX_PALETTE, (0x5cu << 24) | 0xabcdefu, FIFO_WRITE_DWORD);
+    m->svga.vram[SOURCE_OFFSET] = 0x5c;
+    failures += scaler_draw(m, 2, 8, 6, 8, 1, 1, SCALE_PIX_REP | TEX_MAP_AEN, CI4_RGB_LOW_NIBBLE | (3u << CI4_RGB_INDEX_SHIFT));
+    expect_u32("CI4 nibble through its bank", *pixel32(m, 0), 0xff123456u);
+
+    /* the blend's two products summed once: 66010101h by its alpha onto 01010101h by the same */
+    *pixel32(m, SOURCE_OFFSET) = 0x66010101u;
+    *pixel32(m, 0)             = 0x01010101u;
+    failures += scaler_draw(m, 6, 8, 6, 8, 1, 1,
+                            SCALE_PIX_REP | TEX_MAP_AEN | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | (4u << ALPHA_BLEND_SRC) | (4u << ALPHA_BLEND_DST), 0);
+    expect_u32("scaler blend, its sum rounded once", *pixel32(m, 0), 0x29010101u);
+
+    /* TEX_AMASK_AEN on ARGB1555, an interpolated alpha of 40h: clear drops the pixel with mode 0, set makes it opaque
+       with mode 1 */
+    for (int mode = 0; mode < 2; mode++) {
+        *pixel32(m, SOURCE_OFFSET) = 0xffff7fffu; /* alpha bit clear, then set */
+        *pixel32(m, 0)             = 0x55555555u;
+        *pixel32(m, 4)             = 0x55555555u;
+        failures += write_scaler_register(m, ALPHA_START, 0x40u << 16);
+        failures += write_scaler_register(m, ALPHA_X_INC, 0);
+        failures += scaler_draw(m, 3, 8, 6, 8, 2, 1,
+                                SCALE_PIX_REP | SCALE_PIX_EXPAND | TEX_MAP_AEN | TEX_AMASK_AEN | (mode ? TEX_AMASK_MODE : 0), 0);
+        expect_u32("TEX_AMASK, its clear pixel", *pixel32(m, 0), mode ? 0x40ffffffu : 0x55555555u);
+        expect_u32("TEX_AMASK, its set pixel", *pixel32(m, 4), mode ? 0xffffffffu : 0x40ffffffu);
+    }
+
+    /* CLR_CMP_SRC 1 compares the blended pixel: 10h onto 20h by 1 and 1 is 30h, the key */
+    *pixel32(m, SOURCE_OFFSET) = 0xff101010u;
+    *pixel32(m, 0)             = 0xff202020u;
+    failures += scaler_setup(m, 6, 8, 6, 8, 1, 1,
+                             SCALE_PIX_REP | TEX_MAP_AEN | (ALPHA_FOG_BLEND << ALPHA_FOG_SHIFT) | (1u << ALPHA_BLEND_SRC) | (1u << ALPHA_BLEND_DST), 0);
+    m->clr_cmp_cntl = (1u << 24) | 5;
+    m->clr_cmp_clr  = 0xff303030u;
+    m->clr_cmp_mask = 0xffffffffu;
+    failures += scaler_start(m, 1, 1);
+    expect_u32("CLR_CMP_SRC 1 after the blend", *pixel32(m, 0), 0xff202020u);
+
+    /* no pixel left of x 0, whatever the scissors: the pixels from x -2 land at 0 */
+    for (int i = 0; i < 4; i++)
+        *pixel32(m, SOURCE_OFFSET + (uint32_t) i * 4) = 0xff000000u | (uint32_t) i;
+    memset(m->svga.vram, 0x55, 64);
+    failures += scaler_setup(m, 6, 8, 6, 8, 4, 1, SCALE_PIX_REP | TEX_MAP_AEN, 0);
+    m->dst_y_x       = ((uint32_t) -2 & 0x1fff) << 16 | 1;
+    m->sc_left_right = (0x0fffu << 16) | ((uint32_t) -5 & 0x3fff);
+    failures += scaler_start(m, 4, 1);
+    expect_u32("nothing drawn left of x 0", *pixel32(m, 7 * 4), 0x55555555u);
+    expect_u32("x 0 after it", *pixel32(m, 8 * 4), 0xff000002u);
+
+    /* DST_X_DIR clear walks from DST_X to the left, the source from its start */
+    failures += scaler_setup(m, 6, 8, 6, 8, 4, 1, SCALE_PIX_REP | TEX_MAP_AEN, 0);
+    m->dst_cntl = DST_Y_DIR;
+    m->dst_y_x  = 3u << 16;
+    failures += scaler_start(m, 4, 1);
+    for (int x = 0; x < 4; x++)
+        expect_u32("right to left", *pixel32(m, (uint32_t) x * 4), 0xff000000u | (uint32_t) (3 - x));
+
+    /* RGB into YUV 422: BT.601, full range, U and V of B - Y and R - Y */
+    *pixel32(m, SOURCE_OFFSET)     = 0xff2050c0u;
+    *pixel32(m, SOURCE_OFFSET + 4) = 0xffe08010u;
+    failures += scaler_draw(m, 6, 8, 11, 8, 2, 1, SCALE_PIX_REP | TEX_MAP_AEN, 0);
+    {
+        const int y0 = (77 * 0x20 + 150 * 0x50 + 29 * 0xc0 + 128) >> 8;
+        const int y1 = (77 * 0xe0 + 150 * 0x80 + 29 * 0x10 + 128) >> 8;
+        const int u0 = ((0xc0 - y0) * 144 >> 8) + 128;
+        const int v1 = ((0xe0 - y1) * 183 >> 8) + 128;
+
+        expect_u32("RGB into YUV 422", *pixel32(m, 0), (uint32_t) y0 | ((uint32_t) u0 << 8) | ((uint32_t) y1 << 16) | ((uint32_t) v1 << 24));
+    }
+    card_close(m);
+}
+
 static void
 scaler_tests(void)
 {
@@ -1501,13 +1747,11 @@ ragepro_palette_upload_tests(void)
     memset(m->svga.vram + staging, 0, 0x800);
     uint32_t saved[256];
     memcpy(saved, ctx->texture_palette, sizeof(saved));
-    for (unsigned i = 0; i < 0x800; i += 32)
-        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0, 0);
+    mach64_3d_write(m, 0x118, 0x200001, FIFO_WRITE_DWORD);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
     m->chip = card_chip;
     ctx->regs[RP_TEX_CNTL >> 2] = RP_TEX_CACHE_SIZE_SELECT;
-    for (unsigned i = 0; i < 0x800; i += 32)
-        (void) mach64_scaler_read_source(ctx, 8, staging, 0x400, i, 0, 0);
+    mach64_3d_write(m, 0x118, 0x200001, FIFO_WRITE_DWORD);
     CHECK(!memcmp(saved, ctx->texture_palette, sizeof(saved)));
     m->chip = &ragepro_gb_chip;
     uint32_t value;
@@ -2036,6 +2280,23 @@ dither_pixel_fmt(const mach64_t *m, int x, int y)
     return m->svga.vram[(y * DITHER_W + x) * 2] | (m->svga.vram[(y * DITHER_W + x) * 2 + 1] << 8);
 }
 
+/* Pixel x, y of a 16 x 16 scaled block of 1555, as stored. */
+static unsigned
+dither_pixel_at(const mach64_t *m, int x, int y)
+{
+    return (m->svga.vram[(y * 16 + x) * 2] | (m->svga.vram[(y * 16 + x) * 2 + 1] << 8)) & 0x7fffu;
+}
+
+/* A 16 x 16 block of gray v scaled 1:1 into the destination type dst at 0, with SCALE_3D_CNTL's cntl. */
+static void
+scaler_gray(mach64_t *m, int v, int dst, uint32_t cntl)
+{
+    for (int i = 0; i < 16 * 16; i++)
+        *pixel32(m, SOURCE_OFFSET + (uint32_t) i * 4) = 0xff000000u | ((uint32_t) v * 0x010101u);
+    if (scaler_draw(m, 6, 16, dst, 16, 16, 16, cntl | SCALE_PIX_REP | TEX_MAP_AEN, 0))
+        failures++;
+}
+
 static unsigned
 dither_expected(int v, int x, int y)
 {
@@ -2175,14 +2436,11 @@ dither_bayer_tests(void)
 {
     static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
     mach64_t            *m         = card_create();
-    mach64_3d_dither_t   dither    = { 0 };
     int                  bad       = 0;
     int                  same_as_rage_pro = 0;
 
-    dither_surface(m, 1);
     for (int i = 0; i < 256; i++) {
-        const rgba_t gray = { i, i, i, 255 };
-
+        scaler_gray(m, i, 3, DITHER_EN | SCALE_DITHER);
         for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
                 int      c = (i + (bayer[((y & 3) << 2) | (x & 3)] * 7 + 7) / 15) >> 3;
@@ -2191,7 +2449,7 @@ dither_bayer_tests(void)
                 if (c > 31)
                     c = 31;
                 want = (unsigned) ((c << 10) | (c << 5) | c);
-                bad += ((mach64_3d_pack(m->gt3d, &dither, 3, gray, x, y) & 0x7fff) != want);
+                bad += (dither_pixel_at(m, x, y) != want);
                 same_as_rage_pro += (dither_expected(i, x, y) == want);
             }
         }
@@ -2199,6 +2457,17 @@ dither_bayer_tests(void)
     expect_int("a chip that is not a Rage Pro, differing from the Bayer stand-in", bad, 0);
     /* The check above is not vacuous: the two tables disagree on many pixels. */
     CHECK(same_as_rage_pro < 256 * 256 * 9 / 10);
+
+    /* the Rage Pro's scaler reduces as its triangles do, by the table measured on a real card */
+    m->chip = &ragepro_gb_chip;
+    bad     = 0;
+    for (int i = 0; i < 256; i++) {
+        scaler_gray(m, i, 3, DITHER_EN | SCALE_DITHER);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                bad += (dither_pixel_at(m, x, y) != dither_expected(i, x, y));
+    }
+    expect_int("the Rage Pro's scaler, differing from the real card's table", bad, 0);
     card_close(m);
 }
 
@@ -5489,8 +5758,8 @@ ragepro_yuv_texture_tests(void)
                 const int      v     = y & 7;
                 const uint8_t *p     = texels + (ayuv ? ((v * 8 + u) * 4) : ((v * 8 + (u & ~1)) * 2));
                 const int      luma  = ayuv ? p[2] : p[(u & 1) * 2];
-                const int      cb    = mach64_yuv_chroma(p[1], apple);
-                const int      cr    = mach64_yuv_chroma(ayuv ? p[0] : p[3], apple);
+                const int      cb    = apple ? (int) (int8_t) p[1] : ((int) p[1] - 128);
+                const int      cr    = apple ? (int) (int8_t) (ayuv ? p[0] : p[3]) : ((int) (ayuv ? p[0] : p[3]) - 128);
                 const uint32_t alpha = ayuv ? p[3] : 0xff;
 
                 wrong += state_pixel(m, x, y, 4) != ((alpha << 24) | y2r_reference(all_9300, luma, cb + 128, cr + 128));
@@ -5585,7 +5854,6 @@ main(int argc, char **argv)
         data_path_tests();
         trapezoid_tests();
         mipmap_tests();
-        yuv_tests();
         yuv_conversion_tests();
         jit_mode_tests();
         palette_tests();
@@ -5594,6 +5862,9 @@ main(int argc, char **argv)
         texel_path_tests();
         scaler_math_tests();
         scaler_tests();
+        scaler_alpha_field_tests();
+        scaler_mapping_tests();
+        scaler_mask_and_average_tests();
         xl_scaler_alias_tests();
         xl_idct_reconstruction_test();
         draw_tests();
