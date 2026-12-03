@@ -53,8 +53,7 @@ enum {
 #define SLOT(i)   (OUTGOING + 8 * (i))
 #define START     (SLOT(ARG_COUNT)) /* start's attributes, 4 vectors */
 #define STEP      (START + 64)      /* dx's attributes, 4 vectors */
-#define DITHER    (STEP + 64)       /* the dither table, 4 rows of 4 dwords (gfx3d_jit_dither_entry), each row four times */
-#define ONE       (DITHER + 256)    /* 1.0f */
+#define ONE       (STEP + 64)       /* 1.0f */
 #define ZMAX      (ONE + 16)        /* the largest depth, a double, twice */
 #define C_ONE     (ZMAX + 16)       /* the combiner's constants: the dword 1 in each lane */
 #define C_BIAS    (C_ONE + 16)      /* 2 * (127 + 512 * 255) + 1, see x64jit_unit */
