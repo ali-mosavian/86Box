@@ -985,9 +985,9 @@ typedef struct gfx3d_pattern_t {
 /* A source's texel along an axis: origin + acc / denominator, acc = phase + i * step modulo 2^32, i the pixel's
    distance from its rectangle's unclipped left (top) edge, a denominator of 0 taken as 1. A linear filter weighs in
    the next texel by (acc % denominator) * 256 / denominator, rounded down, and from limit on the texel itself. With
-   clamp, step is signed, acc does not wrap and texel = origin + floor(acc / denominator), a step back taking the
-   texels from the right as a mirror does; the texel and the next one are then held to 0 to limit. A copy is 0, 1,
-   1, INT32_MAX. */
+   clamp, phase and step are signed, acc does not wrap and texel = origin + floor(acc / denominator), a phase below 0
+   starting before the texel at origin and a step back taking the texels from the right as a mirror does; the texel
+   and the next one are then held to 0 to limit. A copy is 0, 1, 1, INT32_MAX. */
 typedef struct gfx3d_step_t {
     uint32_t phase;
     uint32_t step;

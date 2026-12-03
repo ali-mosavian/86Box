@@ -522,9 +522,9 @@ ref_placed(const gfx3d_step_t *s, int origin, int64_t i)
 {
     const uint64_t acc = (uint64_t) s->phase + (uint64_t) i * s->step;
 
-    /* a held axis's accumulator does not wrap, its step signed */
+    /* a held axis's accumulator does not wrap, its phase and step signed */
     if (s->clamp)
-        return (int64_t) origin + floor_div((int64_t) s->phase + i * (int64_t) (int32_t) s->step, s->denominator);
+        return (int64_t) origin + floor_div((int64_t) (int32_t) s->phase + i * (int64_t) (int32_t) s->step, s->denominator);
     return (int) (uint32_t) ((int64_t) origin + (acc & 0xffffffffu) / s->denominator);
 }
 
@@ -889,7 +889,7 @@ ref_filter(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t 
 static uint32_t
 ref_weight(const gfx3d_step_t *s, int64_t i)
 {
-    const int64_t  held = (int64_t) s->phase + i * (int64_t) (int32_t) s->step;
+    const int64_t  held = (int64_t) (int32_t) s->phase + i * (int64_t) (int32_t) s->step;
     const uint64_t acc  = s->clamp ? (uint64_t) (held - floor_div(held, s->denominator) * s->denominator)
                                    : (((uint64_t) s->phase + (uint64_t) i * s->step) & 0xffffffffu);
 
@@ -3363,6 +3363,54 @@ test_stretch(void)
         compare("stretch", &op);
     }
     summary("stretch");
+}
+
+/* Held steps from a phase below 0: random stretches held on both axes, nearest and linear, against the reference; and
+   a stretch from a phase of -32768 texels at an origin of -32760, all of whose pixels take texel 0, though the texels
+   its accumulator read as unsigned would make, 8 to 15, lie inside memory and the limit. */
+static void
+test_held_phase(void)
+{
+    static const gfx3d_blit_rect_t row = { 0, 0, 8, 1, -32760, 0, 0, 0 };
+    gfx3d_blit_t                   op;
+
+    randomize(vram, VRAM);
+    for (int i = 0; i < 800; i++) {
+        const gfx3d_format_t format = formats[i % FORMATS];
+
+        random_blit(&op, format);
+        random_stretch(&op, (i % 5) ? format : formats[next() % FORMATS]);
+        for (int a = 0; a < 2; a++) {
+            gfx3d_step_t *s = a ? &op.source.y : &op.source.x;
+
+            s->clamp = 1;
+            s->limit = range(0, CANVAS_W + 4);
+            s->phase = (uint32_t) range(-6 * (int) s->denominator, 2 * (int) s->denominator);
+        }
+        if (i % 3)
+            op.outcome[0].rop = 0xcc;
+        compare("held phase", &op);
+    }
+    summary("held phase");
+
+    for (int convert = 0; convert < 2; convert++) {
+        randomize(vram, 256);
+        memset(vram + 256, 0, 32);
+        gfx3d_blit_reset(&op);
+        op.dst.format                  = GFX3D_FMT_ARGB8888;
+        op.dst.buffer.offset           = 256;
+        op.dst.buffer.pitch            = 64;
+        op.source.kind                 = GFX3D_BLIT_SRC_SURFACE;
+        op.source.surface.format       = GFX3D_FMT_ARGB8888;
+        op.source.surface.buffer.pitch = 64;
+        op.source.convert              = convert ? GFX3D_CONVERT_CHANNELS : GFX3D_CONVERT_BYTES;
+        op.source.x                    = (gfx3d_step_t) { 0x80000000u, 0x10000, 0x10000, 100000, 1 };
+        op.rects                       = &row;
+        op.rect_count                  = 1;
+        gfx3d_blit_memory(&vram_mem, &op);
+        for (int x = 0; x < 8; x++)
+            CHECK(!memcmp(vram + 256 + 4 * x, vram, 4));
+    }
 }
 
 /* Channels of under 8 bits widened with zero low bits: random stretches that convert, of every format, nearest and
@@ -8741,6 +8789,7 @@ main(void)
         test_bounded();
         test_steps();
         test_stretch();
+        test_held_phase();
         test_filter_weights();
         test_zero_extend();
         test_yuv_filtered();
