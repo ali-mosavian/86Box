@@ -26,6 +26,7 @@
 #include "../../../src/video/ati/vid_ati_mach64_fifo.c"
 #include "../../../src/video/ati/vid_ati_mach64_timing.c"
 #include "../../../src/video/ati/vid_ati_mach64_overlay.c"
+#include "../../../src/video/ati/vid_ati_mach64_cursor.c"
 #include "vid_ati_mach64_y2r_reference.h"
 
 #define VRAM_SIZE (4 << 20)
@@ -789,7 +790,6 @@ overlay_draw(const mach64_chip_t *chip, int format, const uint32_t *source, int 
     mach64->overlay_scale_inc            = scale_inc;
     mach64->overlay_key_cntl             = (chip->overlay == MACH64_OVERLAY_GTB) ? 0x111 : 0x200;
     mach64->pll_regs[5]                  = ecp_div << 4;
-    mach64->scaler_update                = 1;
 
     for (int y = 0; y < OVERLAY_H; y++)
         mach64_overlay_draw(&mach64->svga, y);
@@ -1404,33 +1404,203 @@ brush_8x8x8_tests(void)
         brush_8x8x8_blit(c, chips[c].chip, chips[c].brush);
 }
 
-static void
-xl_planar_overlay_test(void)
+/* The overlay's screen lines as the next draws' target, the source written as dwords at 0. */
+static mach64_t *
+overlay_card(const mach64_chip_t *chip, bitmap_t **bitmap)
 {
-    mach64_t *m = card_create();
-    uint32_t out[4];
-    m->idct = mach64_idct_init();
-    m->scaler_format = 0xa;
-    m->overlay_base = 0x100;
-    m->svga.overlay.pitch = 8;
-    m->rp.blk1[0x1d4 >> 2] = 0x1000;
-    m->rp.blk1[0x1d8 >> 2] = 0x2000;
-    for (unsigned y = 0; y < 3; y++) {
-        for (unsigned x = 0; x < 4; x++)
-            m->svga.vram[0x100 + y*8+x] = 20+y*4+x;
-        m->svga.vram[0x1000 + (y>>1)*4] = 80+(y>>1)*8;
-        m->svga.vram[0x1001 + (y>>1)*4] = 90+(y>>1)*8;
-        m->svga.vram[0x2000 + (y>>1)*4] = 140+(y>>1)*8;
-        m->svga.vram[0x2001 + (y>>1)*4] = 150+(y>>1)*8;
-        mach64_overlay_decode(m, out, &m->svga.vram[0x100+y*8], NULL, 4);
-        for (unsigned x = 0; x < 4; x++) {
-            uint32_t expected = (20+y*4+x) | ((80+(x>>1)*10+(y>>1)*8)<<8) | ((140+(x>>1)*10+(y>>1)*8)<<16);
-            CHECK(out[x] == expected, "planar overlay %u,%u: %06x != %06x", x,y,out[x],expected);
-        }
+    mach64_t *mach64 = card_create();
+
+    *bitmap = calloc(1, sizeof(bitmap_t));
+    if (!*bitmap) {
+        fprintf(stderr, "Out of memory\n");
+        exit(1);
     }
-    mach64_idct_close(m->idct);
-    m->idct = NULL;
-    card_close(m);
+    for (int y = 0; y < OVERLAY_H; y++)
+        (*bitmap)->line[y] = overlay_screen[y];
+    monitors[0].target_buffer = *bitmap;
+    monitor_index_global      = 0;
+    mach64->chip              = chip;
+    return mach64;
+}
+
+static void
+overlay_card_close(mach64_t *mach64, bitmap_t *bitmap)
+{
+    monitors[0].target_buffer = NULL;
+    free(bitmap);
+    card_close(mach64);
+}
+
+/* The blender takes the top five bits of the fraction: at a step of C40h a pixel's alpha is 18h of 20h, where eight
+   bits would weigh C4h of 100h. */
+static void
+overlay_weight_test(void)
+{
+    static const int luma[4] = { 0x20, 0x60, 0xa0, 0xe0 };
+    uint32_t         want[OVERLAY_W];
+
+    overlay_draw_yuv(&rage2p_chip, overlay_grey, SCALE_VERT_MODE, 0x0c401000);
+    for (int x = 0; x < OVERLAY_W; x++) {
+        const int acc   = (x * 0xc40 < (3 << 12)) ? (x * 0xc40) : (3 << 12);
+        const int h     = acc >> 12;
+        const int alpha = (acc >> 7) & 0x1f;
+        const int y     = ((luma[h] * (32 - alpha)) + (luma[(h < 3) ? (h + 1) : 3] * alpha) + 16) >> 5;
+
+        want[x] = y2r_reference(0, y, 0x80, 0x80);
+    }
+    overlay_check("GT-B", "five-bit weights", 0, want);
+}
+
+/* OVERLAY_KEY_CNTL: the graphics key on the frame buffer's pixel as stored (here 16 bpp, its row the display line's),
+   the video key on the scaled pixel, and OVERLAY_CMP_MIX's 16 functions of the two; the GT-B's mixer, bit 8 alone,
+   the graphics key or both, its video key in the source's 15 or 16 bits. */
+static void
+overlay_key_tests(void)
+{
+    /* by function, whether the overlay shows with the graphics key matched (g) and the video key matched (v) */
+    static const uint8_t shows[16] = { 0xc, 0x0, 0xf, 0x3, 0x5, 0x6, 0x9, 0xa, 0x7, 0xd, 0xb, 0xe, 0x8, 0x2, 0x4, 0x1 };
+
+    for (int gtb = 0; gtb < 2; gtb++)
+        for (int fn = 0; fn < (gtb ? 2 : 16); fn++) {
+            bitmap_t *bitmap;
+            mach64_t *m = overlay_card(gtb ? &rage2p_chip : &mach64vt2_chip, &bitmap);
+
+            /* RGB565 source: pixel x of every line 0841h * x, the video key the colour of pixel 1 */
+            for (int x = 0; x < OVERLAY_W; x++)
+                for (int y = 0; y < OVERLAY_H; y++)
+                    vram_write(m, 16, (uint32_t) (y * OVERLAY_PITCH + x) * 2, 0x0841u * (uint32_t) x);
+            /* the frame: 16 bpp at 8000h, 8 pixels a row, 1234h where the graphics key matches: row r's pixel r, and
+               pixel 1, where the video key matches too; the overlay from display line 2, its line y on the frame's row
+               y + 2 */
+            m->svga.bpp           = 16;
+            m->svga.rowoffset     = 2;
+            m->svga.memaddr_latch = 0x8000 / 4;
+            for (int r = 0; r < OVERLAY_W; r++)
+                for (int x = 0; x < OVERLAY_W; x++)
+                    vram_write(m, 16, 0x8000 + (uint32_t) (r * 8 + x) * 2, ((x == r) || (x == 1)) ? 0x1234 : 0x5678);
+            for (int y = 0; y < OVERLAY_H; y++)
+                bitmap->line[y + 2] = overlay_screen[y];
+            m->svga.overlay.pitch           = OVERLAY_PITCH;
+            m->svga.overlay_latch.cur_xsize = OVERLAY_W;
+            m->scaler_format                = 4;
+            m->scaler_height_width          = (OVERLAY_W << 16) | OVERLAY_H;
+            m->overlay_scale_inc            = 0x10001000;
+            m->overlay_graphics_key_clr     = 0x1234;
+            m->overlay_graphics_key_msk     = 0xffff;
+            m->overlay_video_key_clr        = gtb ? 0x0841 : mach64_overlay_rgb888(0x0841, 4);
+            m->overlay_video_key_msk        = gtb ? 0xffff : 0xffffff;
+            /* graphics and video keys "equal" (5), the mix function in 11:8, the GT-B's bit 8 */
+            m->overlay_key_cntl = 0x55 | ((uint32_t) (gtb ? (fn << 8) : (fn << 8)));
+            for (int y = 0; y < OVERLAY_H; y++) {
+                for (int x = 0; x < OVERLAY_W; x++)
+                    overlay_screen[y][x] = 0x00abcdef;
+                mach64_overlay_draw(&m->svga, y + 2);
+                for (int x = 0; x < OVERLAY_W; x++) {
+                    const int      g    = (x == (y + 2)) || (x == 1);
+                    const int      v    = x == 1;
+                    const int      mix  = gtb ? (fn ? 0xc : 0x0) : fn;
+                    const uint32_t want = ((shows[mix] >> (g * 2 + v)) & 1) ? mach64_overlay_rgb888((uint16_t) (0x0841u * (uint32_t) x), 4) : 0x00abcdef;
+
+                    CHECK((overlay_screen[y][x] & 0xffffff) == want, "%s overlay keys, function %X: pixel %d,%d is %06x, not %06x", gtb ? "GT-B" : "VT2",
+                          fn, x, y, overlay_screen[y][x] & 0xffffff, want);
+                }
+            }
+            overlay_card_close(m, bitmap);
+        }
+}
+
+/* YUV12 and YUV9 are planar from the Rage Pro on (PRG-215R3 8.6): Y a byte a pixel, U and V a byte each of 2 x 2 or
+   4 x 4 pixels, their planes at SCALER_BUF0_OFFSET_U and _V, a half or a quarter of the Y plane's pitch. The VT's
+   come through the host aperture's packing, which is not modelled, and show nothing. */
+static void
+planar_overlay_tests(void)
+{
+    static const struct {
+        const mach64_chip_t *chip;
+        const char          *name;
+        int                  shows;
+    } cards[] = { { &ragexl_chip, "Rage XL", 1 }, { &ragepro_gb_chip, "Rage Pro", 1 }, { &mach64vt2_chip, "VT2", 0 } };
+
+    for (size_t c = 0; c < sizeof(cards) / sizeof(cards[0]); c++)
+        for (int format = 0x9; format <= 0xa; format++) {
+            const int sh = (format == 0x9) ? 2 : 1;
+            bitmap_t *bitmap;
+            mach64_t *m = overlay_card(cards[c].chip, &bitmap);
+
+            m->scaler_format                = format;
+            m->overlay_base                 = 0x100;
+            m->svga.overlay.pitch           = 8;
+            m->svga.overlay_latch.cur_xsize = 4;
+            m->scaler_height_width          = (4 << 16) | 8;
+            m->overlay_scale_cntl           = SCALE_REPLICATE;
+            m->overlay_scale_inc            = 0x10002000; /* every other line, so that a quarter's pitch shows */
+            m->overlay_key_cntl             = (cards[c].chip->overlay == MACH64_OVERLAY_GTB) ? 0x111 : 0x200;
+            m->rp.blk1[RP1_SCALER_BUF0_OFFSET_U >> 2] = 0x1000;
+            m->rp.blk1[RP1_SCALER_BUF0_OFFSET_V >> 2] = 0x2000;
+            for (unsigned y = 0; y < 8; y++)
+                for (unsigned x = 0; x < 4; x++) {
+                    m->svga.vram[0x100 + y * 8 + x]                           = (uint8_t) (20 + y * 4 + x);
+                    m->svga.vram[0x1000 + (y >> sh) * (8 >> sh) + (x >> sh)] = (uint8_t) (80 + (x >> sh) * 10 + (y >> sh) * 8);
+                    m->svga.vram[0x2000 + (y >> sh) * (8 >> sh) + (x >> sh)] = (uint8_t) (140 + (x >> sh) * 10 + (y >> sh) * 8);
+                }
+            for (unsigned y = 0; y < 4; y++) {
+                const unsigned r = 2 * y; /* the source's row */
+
+                for (unsigned x = 0; x < OVERLAY_W; x++)
+                    overlay_screen[y][x] = 0x123456;
+                mach64_overlay_draw(&m->svga, (int) y);
+                for (unsigned x = 0; x < 4; x++) {
+                    const uint32_t want = cards[c].shows ? y2r_reference(0, 20 + r * 4 + x, 80 + (x >> sh) * 10 + (r >> sh) * 8, 140 + (x >> sh) * 10 + (r >> sh) * 8)
+                                                         : 0x123456;
+
+                    CHECK((overlay_screen[y][x] & 0xffffff) == want, "%s overlay type %Xh, pixel %u,%u: %06x, not %06x", cards[c].name, format, x, y,
+                          overlay_screen[y][x] & 0xffffff, want);
+                }
+            }
+            overlay_card_close(m, bitmap);
+        }
+}
+
+/* The cursor's display line: 2 bits a pixel, four to a byte from bit 0 up, or two to a byte in its low nibble in a
+   packed 4 bpp mode; 0 CUR_CLR0, 1 CUR_CLR1, 2 the screen, 3 the screen inverted. Its pixels from CUR_HORZ_OFF on are
+   shown, the first at CUR_HORZ_POSN, and the line after it is a row of the cursor on. */
+static void
+cursor_tests(void)
+{
+    static uint32_t screen[128]; /* a line the 64 pixels of the cursor fit in */
+
+    for (int packed = 0; packed < 2; packed++) {
+        bitmap_t *bitmap;
+        mach64_t *m    = overlay_card(&rage2p_chip, &bitmap);
+        svga_t   *svga = &m->svga;
+        uint32_t  want[128];
+
+        m->cur_clr0                    = 0x10203000;
+        m->cur_clr1                    = 0x40506000;
+        svga->packed_4bpp              = packed;
+        svga->hwcursor_latch.x         = 3;
+        svga->hwcursor_latch.xoff      = 1;
+        svga->hwcursor_latch.cur_xsize = 64;
+        svga->hwcursor_latch.addr      = 0x400;
+        if (packed) { /* codes 1, 0, 1 and 3 in the bytes' low nibbles: the first, CUR_HORZ_OFF's, hidden */
+            svga->vram[0x400] = 0xf0 | (0 << 2) | 1;
+            svga->vram[0x401] = 0xf0 | (3 << 2) | 1;
+        } else
+            svga->vram[0x400] = (3 << 6) | (1 << 4) | (0 << 2) | 1;
+        bitmap->line[0] = screen;
+        for (int x = 0; x < 128; x++)
+            screen[x] = 0x00abcdef;
+        mach64_int_hwcursor_draw(svga, 0);
+        for (int x = 0; x < 128; x++) /* left of the cursor, its hidden pixel 0 and past it, and the colour 0 of the rest */
+            want[x] = ((x >= 6) && (x < 66)) ? 0x102030 : 0x00abcdef;
+        want[3] = 0x102030;
+        want[4] = 0x405060;
+        want[5] = 0x00543210;
+        for (int x = 0; x < 128; x++)
+            CHECK(screen[x] == want[x], "%s: pixel %d is %06x, not %06x", packed ? "packed cursor" : "cursor", x, screen[x], want[x]);
+        CHECK(svga->hwcursor_latch.addr == (packed ? 0x420u : 0x410u), "cursor row %s: %x", packed ? "packed" : "", svga->hwcursor_latch.addr);
+        overlay_card_close(m, bitmap);
+    }
 }
 
 int
@@ -1441,7 +1611,10 @@ main(void)
     host_data_cut_tests();
     extended_raw_format_tests();
     brush_8x8x8_tests();
-    xl_planar_overlay_test();
+    planar_overlay_tests();
+    overlay_weight_test();
+    overlay_key_tests();
+    cursor_tests();
     gui_engine_tests();
     composite_tests();
     overlay_tests();
