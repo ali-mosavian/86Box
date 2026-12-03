@@ -1364,8 +1364,9 @@ ref_blit(const gfx3d_memory_t *mem, const gfx3d_blit_t *op)
             for (int64_t col = 0; col < ((int64_t) r->right - r->left); col++) {
                 const int x = (int) (op->x_reverse ? (r->right - 1 - col) : (r->left + col));
 
-                /* the boundary's bits of the rows inside the clip bounds, every pixel's */
+                /* the boundary's bits of the rows of the rectangle's part inside the clip bounds, every pixel's */
                 if (op->boundary.enable && ref_draws(op) && (y >= op->clip_top) && (y < op->clip_bottom)
+                    && (r->left < op->clip_right) && (r->right > op->clip_left)
                     && !ref_boundary_draws(op, r, x, y, bnd, bnd_view, &running))
                     continue;
                 ref_rect_pixel(op, r, dst, x, y, src, view, sel, sel_view);
@@ -3269,6 +3270,22 @@ test_footprint(void)
         op.boundary.surface.buffer.memory = NULL;
         footprint_case(&op);
     }
+    /* none of a rectangle wholly left of them, whose bits lie apart from the other's */
+    random_blit(&op, GFX3D_FMT_RGB565);
+    random_boundary(&op);
+    op.source.kind                    = GFX3D_BLIT_SRC_SOLID;
+    op.boundary.surface.buffer.memory = NULL;
+    op.boundary.surface.buffer.offset = 1000;
+    op.boundary.surface.buffer.pitch  = 8;
+    op.boundary.bit_pitch             = 0;
+    op.boundary.x                     = op.source.x;
+    op.boundary.y                     = op.source.y;
+    op.clip_left                      = 16;
+    rects[0]                          = (gfx3d_blit_rect_t) { 0, 0, 8, 4, 0, 0, 0, 0 };
+    rects[1]                          = (gfx3d_blit_rect_t) { 16, 0, 24, 4, 32, 0, 0, 0 };
+    op.rects                          = rects;
+    op.rect_count                     = 2;
+    footprint_case(&op);
     /* none for memory of its own */
     random_blit(&op, GFX3D_FMT_RGB565);
     random_source(&op, GFX3D_BLIT_SRC_MONO, 1);
