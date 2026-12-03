@@ -18,4 +18,8 @@
 void banshee_cmd_write(void *priv, uint32_t addr, uint32_t val);
 void banshee_set_overlay_addr(void *priv, uint32_t addr);
 
+/* The buffer scan-out shows with the overlay at addr, as voodoo_gfx3d_show() takes it: none while the overlay is off
+   and the desktop alone is shown. */
+uint32_t banshee_shown(void *priv, uint32_t addr);
+
 #endif /*VIDEO_VOODOO_BANSHEE_H*/

@@ -866,8 +866,9 @@ voodoo_gfx3d_show(voodoo_gfx3d_t *g, const voodoo_t *voodoo, uint32_t offset)
 {
     gfx3d_guard_take(g->guard);
     g->shown       = offset;
-    g->shown_drawn = 1;
-    gfx3d_synchronize_begin(g->renderer, offset, shown_bytes(voodoo));
+    g->shown_drawn = offset != VOODOO_GFX3D_NOTHING;
+    if (g->shown_drawn)
+        gfx3d_synchronize_begin(g->renderer, offset, shown_bytes(voodoo));
     gfx3d_guard_give(g->guard);
 }
 

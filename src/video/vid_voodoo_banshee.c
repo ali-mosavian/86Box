@@ -42,6 +42,7 @@
 #include <86box/vid_xga.h>
 #include <86box/vid_svga.h>
 #include <86box/vid_svga_render.h>
+#include <86box/vid_voodoo_banshee.h>
 #include <86box/vid_voodoo_common.h>
 #include <86box/vid_voodoo_display.h>
 #include <86box/vid_voodoo_fb.h>
@@ -99,6 +100,7 @@ enum {
 
 typedef struct banshee_t {
     svga_t svga;
+    int    overlay_shown; /* as the gfx3d renderer was last told: scan-out shows the overlay's buffer */
 
     rom_t bios_rom;
 
@@ -1139,6 +1141,11 @@ banshee_recalctimings(svga_t *svga)
             svga->overlay.pitch *= 128 * 32;
         if (svga->overlay.cur_xsize <= 0 || svga->overlay.cur_ysize <= 0)
             svga->overlay.ena = 0;
+        /* the overlay going on or off changes the buffer scan-out shows, with no swap to say so */
+        if (voodoo->gfx3d && (banshee->overlay_shown != (svga->overlay.ena != 0))) {
+            banshee->overlay_shown = svga->overlay.ena != 0;
+            voodoo_gfx3d_show(voodoo->gfx3d, voodoo, banshee_shown(banshee, svga->overlay.addr));
+        }
         if (svga->overlay.ena) {
 #if 0
             banshee_log("Overlay enabled : start=%i,%i end=%i,%i size=%i,%i pitch=%x\n",
@@ -3525,6 +3532,12 @@ banshee_set_overlay_addr(void *priv, uint32_t addr)
     banshee->svga.overlay.addr       = addr & 0xfffffff;
     banshee->svga.overlay_latch.addr = addr & 0xfffffff;
     memset(voodoo->dirty_line, 1, sizeof(voodoo->dirty_line));
+}
+
+uint32_t
+banshee_shown(void *priv, uint32_t addr)
+{
+    return ((banshee_t *) priv)->svga.overlay.ena ? (addr & 0xfffff0) : VOODOO_GFX3D_NOTHING;
 }
 
 static void
