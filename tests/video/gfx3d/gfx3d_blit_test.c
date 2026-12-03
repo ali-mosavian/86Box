@@ -4816,12 +4816,51 @@ static uint8_t  paged_before[VRAM];
 static uint8_t  paged_told[VRAM];
 static uint32_t page_at[PAGES];
 
+/* A copy of vram that is not paged and asks to be told of what is written, and the bytes it was told of. */
+static uint8_t told_vram[VRAM];
+static uint8_t told_before[VRAM];
+static uint8_t flat_told[VRAM];
+
 static void
 note_written(void *priv, uint32_t offset, uint32_t size)
 {
-    (void) priv;
+    uint8_t *told = priv ? (uint8_t *) priv : paged_told;
+
     for (uint32_t i = 0; (i < size) && ((offset + i) < VRAM); i++)
-        paged_told[offset + i] = 1;
+        told[offset + i] = 1;
+}
+
+/* Draws a blit's rectangles into the copy that asks to be told, as vram now holds, before compare draws it into
+   vram itself; told_check then compares the two, and that every byte the blit changed was told. */
+static int
+told_draw(const gfx3d_blit_t *op)
+{
+    const gfx3d_memory_t told = { told_vram, VRAM, NULL, 0, note_written, flat_told };
+
+    if (as_lines || as_triangles || op->dst.buffer.memory)
+        return 0;
+    memcpy(told_before, vram, VRAM);
+    memcpy(told_vram, vram, VRAM);
+    memset(flat_told, 0, VRAM);
+    gfx3d_blit_memory(&told, op);
+    return 1;
+}
+
+static void
+told_check(const char *name)
+{
+    for (uint32_t a = 0; a < VRAM; a++) {
+        if (told_vram[a] != vram[a]) {
+            fprintf(stderr, "%s case %d: byte %05x of the memory told is %02x, vram's %02x\n", name, cases, a, told_vram[a], vram[a]);
+            failures++;
+            return;
+        }
+        if ((told_vram[a] != told_before[a]) && !flat_told[a]) {
+            fprintf(stderr, "%s case %d: byte %05x changed untold\n", name, cases, a);
+            failures++;
+            return;
+        }
+    }
 }
 
 /* Draws a blit into a paged copy of vram as it now holds, before compare draws it into vram itself; paged_check
@@ -4865,12 +4904,13 @@ paged_check(const char *name)
 }
 
 /* Checks the path a blit takes, NULL for the generic path, then draws it as compare does, and into a paged copy of
-   vram, which stores the same bytes and is told of them. */
+   vram and one that is not, which store the same bytes and are told of them. */
 static void
 compare_path(const char *name, const gfx3d_blit_t *op, const char *path)
 {
     const char *taken = gfx3d_blit_path(&vram_mem, op, NULL, NULL);
     const int   paged = paged_draw(op);
+    const int   told  = told_draw(op);
 
     if (path ? (!taken || strcmp(taken, path)) : (taken != NULL)) {
         fprintf(stderr, "%s case %d: takes %s, not %s\n", name, cases + 1, taken ? taken : "the generic path",
@@ -4880,6 +4920,8 @@ compare_path(const char *name, const gfx3d_blit_t *op, const char *path)
     compare(name, op);
     if (paged)
         paged_check(name);
+    if (told)
+        told_check(name);
 }
 
 /* The path a step away from a copy or stretch path takes: the blend path for a blend of nearest texels in rows into
@@ -5134,6 +5176,10 @@ test_copy_path(void)
         }
         if (((format == GFX3D_FMT_RGB565) || (format == GFX3D_FMT_ARGB8888) || (format == GFX3D_FMT_RGB888)) && (next() % 2))
             op.source.convert = GFX3D_CONVERT_CHANNELS; /* which packs back to the texel */
+        if ((i % 9) == 5) {                             /* held along x alone: a run that leaves the limit goes pixel by pixel */
+            op.source.x.clamp = 1;
+            op.source.x.limit = range(4, 40);
+        }
         random_clip_rects(&op);
         compare_path("copy path", &op, "copy");
 

@@ -2729,6 +2729,68 @@ blit_rect_copied(const blit_t *b, const gfx3d_blit_rect_t *r, int x0, int y0, in
     free(copied);
 }
 
+/* Whether pixels x0 <= x < x1 of rows y0 <= y < y1 of a surface are rows of bytes a pitch apart in host memory:
+   rows of a memory that is not paged, all inside it, where a surface that wraps has nothing to wrap; *first the
+   first row's. */
+static int
+flat_rows(const gfx3d_memory_t *mem, const gfx3d_surface_t *sf, unsigned int bytes, int x0, int y0, int x1, int y1,
+          uint8_t **first)
+{
+    const uint32_t at  = gfx3d_address(&sf->buffer, x0, y0, bytes);
+    const uint64_t end = (uint64_t) at + (uint64_t) ((int64_t) y1 - 1 - y0) * sf->buffer.pitch
+        + (uint64_t) ((int64_t) x1 - x0) * bytes;
+
+    if ((sf->buffer.layout != GFX3D_LAYOUT_ROWS) || mem->pages || (end > mem->size))
+        return 0;
+    *first = gfx3d_memory_ptr(mem, at);
+    return 1;
+}
+
+/* Draws the clipped pixels of a rectangle whose rows are flat in memory, without a row's bookkeeping: a fill of
+   one pixel everywhere, or a copy at unit steps from rows as flat, each row as the copy path moves it. 0 when the
+   rectangle is not one of those, or the memory asks to be told of what is written. */
+static int
+flat_rect(const blit_t *b, const gfx3d_blit_rect_t *r, path_t path, int x0, int y0, int x1, int y1, int x_reverse,
+          int y_reverse)
+{
+    const gfx3d_blit_t *op    = b->op;
+    const size_t        len   = (size_t) ((int64_t) x1 - x0) * b->bytes;
+    const int64_t       rows  = (int64_t) y1 - y0;
+    const int           fills = (path == PATH_FILL) && ((op->pattern.kind == GFX3D_PATTERN_SOLID) || (b->value[0] == b->value[1]));
+    const int           moves = (path == PATH_COPY) && unit_step(&op->source.x) && unit_step(&op->source.y);
+    uint8_t             pixel[4];
+    uint8_t            *d;
+    uint8_t            *s;
+
+    if ((!fills && !moves) || op->clip_rects || b->dst_mem->written
+        || !flat_rows(b->dst_mem, &op->dst, b->bytes, x0, y0, x1, y1, &d))
+        return 0;
+    if (fills) {
+        gfx3d_store_le(pixel, b->bytes, b->value[2]);
+        for (int64_t n = 0; n < rows; n++)
+            stamp_row(d + (size_t) n * op->dst.buffer.pitch, pixel, b->bytes, len);
+        return 1;
+    }
+    if (!flat_rows(b->src_mem, &op->source.surface, b->bytes, column_of(b, r, x0), row_of(b, r, y0),
+                   column_of(b, r, x0) + (x1 - x0), row_of(b, r, y0) + (y1 - y0), &s))
+        return 0;
+    for (int64_t n = 0; n < rows; n++) {
+        const size_t   row = (size_t) (y_reverse ? (rows - 1 - n) : n);
+        uint8_t       *dr  = d + row * op->dst.buffer.pitch;
+        const uint8_t *sr  = s + row * op->source.surface.buffer.pitch;
+
+        if (moves_whole(dr, sr, len, x_reverse))
+            memmove(dr, sr, len);
+        else
+            for (int64_t i = 0; i < ((int64_t) x1 - x0); i++) {
+                const size_t at = (size_t) (x_reverse ? ((int64_t) x1 - x0 - 1 - i) : i) * b->bytes;
+
+                gfx3d_store_le(dr + at, b->bytes, gfx3d_load_le(sr + at, b->bytes));
+            }
+    }
+    return 1;
+}
+
 /* Draws a rectangle by the blit's path. A source that reads what the rectangle writes keeps to the generic path's
    order of reads and writes: walked as the generic path walks it, or as copied, in the order that reads every
    texel before it is written, or else from a copy. */
@@ -2759,7 +2821,8 @@ blit_rect(const blit_t *b, const gfx3d_blit_rect_t *r)
             y_reverse = x_reverse;
         }
     }
-    walk_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse);
+    if (!flat_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse))
+        walk_rect(b, r, path, x0, y0, x1, y1, x_reverse, y_reverse);
 }
 
 /* Draws a line, each pixel by the generic path, or by its fixed store on PATH_LINE; P from its pattern, or without
