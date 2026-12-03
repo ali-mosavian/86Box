@@ -1103,40 +1103,6 @@ held_in_desktop(voodoo_gfx3d_t *g, const gfx3d_blit_t *op)
     }
 }
 
-int
-voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
-{
-    gfx3d_blit_t      op;
-    gfx3d_blit_rect_t r;
-    int               taken;
-
-    gfx3d_blit_reset(&op);
-    buffer_of(&op.dst.buffer, copy->dst_offset, copy->dst_pitch, copy->dst_tiled);
-    op.dst.format  = GFX3D_FMT_RGB565;
-    op.source.kind = GFX3D_BLIT_SRC_SURFACE;
-    buffer_of(&op.source.surface.buffer, copy->src_offset, copy->src_pitch, copy->src_tiled);
-    op.source.surface.format = GFX3D_FMT_RGB565;
-    op.clip_left             = copy->clip_left;
-    op.clip_top              = copy->clip_top;
-    op.clip_right            = copy->clip_right;
-    op.clip_bottom           = copy->clip_bottom;
-    r.left                   = copy->dst_x;
-    r.top                    = copy->dst_y;
-    r.right                  = copy->dst_x + copy->width;
-    r.bottom                 = copy->dst_y + copy->height;
-    r.src_x                  = copy->src_x;
-    r.src_y                  = copy->src_y;
-    op.rects                 = &r;
-    op.rect_count            = 1;
-    gfx3d_guard_take(g->guard);
-    taken = gfx3d_blit(g->renderer, &op);
-    gfx3d_guard_blitted(g->guard, &op, NULL);
-    if (taken == GFX3D_BLIT_HELD)
-        held_in_desktop(g, &op);
-    gfx3d_guard_give(g->guard);
-    return taken == GFX3D_BLIT_LANDED;
-}
-
 /* A board's video memory, for what is drawn into it at once. */
 static void
 video_memory_of(const voodoo_t *voodoo, gfx3d_memory_t *mem)

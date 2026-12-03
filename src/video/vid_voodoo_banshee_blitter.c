@@ -397,8 +397,7 @@ dst_format(const voodoo_t *voodoo, gfx3d_format_t *format)
 }
 
 /* A surface of the engine's: pixels from a base in rows a stride of bytes apart, or with the base's tiled bit in
-   tiles of 128 bytes by 32 rows, a stride of bytes from a band of them to the next. An address wraps at the end of
-   video memory. */
+   tiles of 128 bytes by 32 rows, a stride of bytes from a band of them to the next. */
 static void
 surface_of(gfx3d_surface_t *s, gfx3d_format_t format, uint32_t base, int stride, int tiled)
 {
@@ -411,7 +410,27 @@ surface_of(gfx3d_surface_t *s, gfx3d_format_t format, uint32_t base, int stride,
         s->buffer.log2_tile_height = 5;
     }
     s->format = format;
-    s->wrap   = 1;
+}
+
+/* Whether a pixel of a surface in video memory may lie past its end, where an address wraps: one of columns left
+   to right in rows top to bottom, the last of each not among them, of bytes each. A surface none of whose pixels
+   does is left to say so, for a renderer that copies only such. */
+static int
+past_memory(const voodoo_t *voodoo, const gfx3d_buffer_t *b, unsigned int bytes, int left, int top, int right, int bottom)
+{
+    const uint64_t row_end = (uint64_t) right * bytes;
+    uint64_t       end;
+
+    if ((left < 0) || (top < 0))
+        return 1;
+    if ((right <= left) || (bottom <= top))
+        return 0;
+    if (b->layout == GFX3D_LAYOUT_TILES)
+        end = b->offset + (uint64_t) ((uint32_t) (bottom - 1) >> b->log2_tile_height) * b->pitch
+            + ((((row_end - 1) >> b->log2_tile_width) + 1) << (b->log2_tile_width + b->log2_tile_height));
+    else
+        end = b->offset + (uint64_t) (bottom - 1) * b->pitch + row_end;
+    return end > ((uint64_t) voodoo->fb_mask + 1);
 }
 
 /* The command's pattern, 8 pixels by 8: its pixel 0, 0 lies at the command's offsets from the destination's, and
@@ -522,12 +541,79 @@ mark_drawn(voodoo_t *voodoo, const gfx3d_blit_t *op)
     }
 }
 
+/* Has a blit's destination wrap at the end of video memory where a pixel its rectangles cover inside the clip
+   rectangle may lie past it. */
+static void
+bound_destination(const voodoo_t *voodoo, gfx3d_blit_t *op)
+{
+    const unsigned int bytes = gfx3d_bytes_per_pixel(op->dst.format);
+
+    for (unsigned int i = 0; (i < op->rect_count) && !op->dst.wrap; i++)
+        op->dst.wrap = past_memory(voodoo, &op->dst.buffer, bytes, MAX(op->rects[i].left, op->clip_left), MAX(op->rects[i].top, op->clip_top),
+                                   MIN(op->rects[i].right, op->clip_right), MIN(op->rects[i].bottom, op->clip_bottom));
+}
+
 /* Draws a blit, which the display draws again once video memory holds it. */
 static void
-blit_draw(voodoo_t *voodoo, const gfx3d_blit_t *op)
+blit_draw(voodoo_t *voodoo, gfx3d_blit_t *op)
 {
+    bound_destination(voodoo, op);
     if (voodoo_gfx3d_blit(voodoo, op))
         mark_drawn(voodoo, op);
+}
+
+/* A blit's source from the registers, but for where its pixels lie. One of a bit a pixel is the foreground colour
+   where the bit is set and the background elsewhere, or with TRANS_MONO a pixel left as it is, and no key compares
+   it. One of the destination's pixels is read as it is, and by ROP2 and ROP3 where it is inside the source key's
+   range, the key's bit of commandExtra set. 0 for a source the engine converts. */
+static int
+source_begin(const voodoo_t *voodoo, gfx3d_blit_t *op)
+{
+    const uint32_t format = voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK;
+
+    if (format == SRC_FORMAT_COL_1_BPP) {
+        op->source.kind        = GFX3D_BLIT_SRC_MONO;
+        op->source.foreground  = voodoo->banshee_blt.colorFore;
+        op->source.background  = voodoo->banshee_blt.colorBack;
+        op->source.transparent = (voodoo->banshee_blt.command & COMMAND_TRANS_MONO) != 0;
+        return 1;
+    }
+    if (format != (voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK))
+        return 0;
+    op->source.kind = GFX3D_BLIT_SRC_SURFACE;
+    if (voodoo->banshee_blt.commandExtra & CMDEXTRA_SRC_COLORKEY) {
+        op->source_key.mode   = GFX3D_KEY_RANGE;
+        op->source_key.format = op->dst.format;
+        op->source_key.low    = voodoo->banshee_blt.srcColorkeyMin;
+        op->source_key.high   = voodoo->banshee_blt.srcColorkeyMax;
+    }
+    return 1;
+}
+
+/* Draws rows of the blit under way from dstXY on, dstSize's width of pixels each: the first pixel from texel src_x,
+   src_y of the source, the others along the row by x_dir and down the screen, or up it with the command's DY, the
+   source's texels the same way. Each pixel reads what those before it wrote. A source in video memory wraps at its
+   end as the destination does. */
+static void
+blit_rows(voodoo_t *voodoo, gfx3d_blit_t *op, int src_x, int src_y, int x_dir, int rows)
+{
+    const int         mono = op->source.kind == GFX3D_BLIT_SRC_MONO;
+    gfx3d_surface_t  *from = &op->source.surface;
+    gfx3d_blit_rect_t r;
+
+    voodoo_gfx3d_rect(&r, voodoo->banshee_blt.dstX, x_dir, voodoo->banshee_blt.dstSizeX, voodoo->banshee_blt.dstY,
+                      (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1, rows);
+    r.src_x = src_x + (r.left - voodoo->banshee_blt.dstX);
+    r.src_y = src_y + (r.top - voodoo->banshee_blt.dstY);
+    if (!from->buffer.memory)
+        from->wrap = past_memory(voodoo, &from->buffer, mono ? 1 : gfx3d_bytes_per_pixel(from->format), mono ? (r.src_x >> 3) : r.src_x, r.src_y,
+                                 mono ? ((r.src_x + (r.right - r.left) + 7) >> 3) : (r.src_x + (r.right - r.left)), r.src_y + rows);
+    op->order      = GFX3D_BLIT_WALKED;
+    op->x_reverse  = x_dir < 0;
+    op->y_reverse  = (voodoo->banshee_blt.command & COMMAND_DY) != 0;
+    op->rects      = &r;
+    op->rect_count = 1;
+    blit_draw(voodoo, op);
 }
 
 /* A rectangle of the foreground colour, dstSize pixels from dstXY: to the right and down, or with the command's
@@ -917,81 +1003,58 @@ do_screen_to_screen_line(voodoo_t *voodoo, uint8_t *src_p, const uintptr_t src_a
     }
 }
 
-/* Whether the screen-to-screen blit under way only copies 16-bit pixels: SRCCOPY, left to right and top to bottom,
-   with no key and no transparent pattern. */
-static int
-copies_pixels(const voodoo_t *voodoo)
-{
-    const uint32_t command = voodoo->banshee_blt.command;
-
-    return ((command >> 24) == 0xcc) && !(command & (COMMAND_DX | COMMAND_DY))
-        && ((command & (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO)) != (COMMAND_PATTERN_MONO | COMMAND_TRANS_MONO))
-        && !(voodoo->banshee_blt.commandExtra & (CMDEXTRA_SRC_COLORKEY | CMDEXTRA_DST_COLORKEY))
-        && ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_16_BPP)
-        && ((voodoo->banshee_blt.dstFormat & DST_FORMAT_COL_MASK) == DST_FORMAT_COL_16_BPP);
-}
-
-/* The copy copies_pixels() tells of, through gfx3d: between the buffers where the renderer holds the source's
-   drawing, as a swap by a blit finds it, and in video memory otherwise. */
-static void
-copy_through_gfx3d(voodoo_t *voodoo)
-{
-    const clip_t             *clip = &voodoo->banshee_blt.clip[(voodoo->banshee_blt.command & COMMAND_CLIP_SEL) ? 1 : 0];
-    const voodoo_gfx3d_copy_t copy = {
-        .src_offset  = voodoo->banshee_blt.srcBaseAddr,
-        .dst_offset  = voodoo->banshee_blt.dstBaseAddr,
-        .src_pitch   = voodoo->banshee_blt.src_stride_dest,
-        .dst_pitch   = voodoo->banshee_blt.dst_stride,
-        .src_tiled   = voodoo->banshee_blt.srcBaseAddr_tiled,
-        .dst_tiled   = voodoo->banshee_blt.dstBaseAddr_tiled,
-        .src_x       = voodoo->banshee_blt.srcX,
-        .src_y       = voodoo->banshee_blt.srcY,
-        .dst_x       = voodoo->banshee_blt.dstX,
-        .dst_y       = voodoo->banshee_blt.dstY,
-        .width       = voodoo->banshee_blt.dstSizeX,
-        .height      = voodoo->banshee_blt.dstSizeY,
-        .clip_left   = clip->x_min,
-        .clip_top    = clip->y_min,
-        .clip_right  = clip->x_max,
-        .clip_bottom = clip->y_max
-    };
-
-    voodoo_wait_for_render_thread_idle(voodoo);
-    if (voodoo_gfx3d_copy(voodoo->gfx3d, &copy) && (copy.width > 0) && (copy.height > 0)) {
-        const uint32_t first = get_addr(voodoo, copy.dst_x * 2, copy.dst_y, 0, 0);
-        const uint32_t last  = get_addr(voodoo, (copy.dst_x + copy.width) * 2 - 1, copy.dst_y + copy.height - 1, 0, 0);
-
-        for (uint32_t page = first >> 12; page <= (last >> 12); page++)
-            voodoo->changedvram[page] = changeframecount;
-    }
-    voodoo->banshee_blt.srcY += voodoo->banshee_blt.dstSizeY;
-    voodoo->banshee_blt.dstY += voodoo->banshee_blt.dstSizeY;
-}
-
+/* A rectangle of video memory onto the destination, dstSize pixels from srcXY onto dstXY: to the right and down, or
+   with the command's direction bits to the left and up, both rectangles from the corner the bits name. The
+   source's rows are the stride a row of the blit has by srcFormat's packing bits apart. */
 static void
 banshee_do_screen_to_screen_blt(voodoo_t *voodoo)
 {
-    if (voodoo->gfx3d) {
-        if (copies_pixels(voodoo)) {
-            copy_through_gfx3d(voodoo);
-            end_command(voodoo);
-            return;
-        }
-        voodoo_wait_for_video_memory(voodoo); /* which the launch left to the blit */
+    const int    rows  = voodoo->banshee_blt.dstSizeY;
+    const int    y_dir = (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
+    gfx3d_blit_t op;
+
+    if (blit_begin(voodoo, &op) && source_begin(voodoo, &op)) {
+        /* after the triangles queued before it: the renderer orders the blit with what it holds of them */
+        voodoo_wait_for_render_thread_idle(voodoo);
+        surface_of(&op.source.surface, op.dst.format, voodoo->banshee_blt.srcBaseAddr, voodoo->banshee_blt.src_stride_dest,
+                   voodoo->banshee_blt.srcBaseAddr_tiled != 0);
+        blit_rows(voodoo, &op, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcY, (voodoo->banshee_blt.command & COMMAND_DX) ? -1 : 1, rows);
+        voodoo->banshee_blt.srcY += y_dir * rows;
+        voodoo->banshee_blt.dstY += y_dir * rows;
+        end_command(voodoo);
+        return;
     }
-#if 0
-    bansheeblt_log("screen_to_screen: %08x %08x %08x\n", voodoo->banshee_blt.srcFormat, voodoo->banshee_blt.src_stride, voodoo->banshee_blt.src_stride_dest);
-    return;
-#endif
+    if (voodoo->gfx3d)
+        voodoo_wait_for_video_memory(voodoo); /* which the launch left to the blit */
     for (voodoo->banshee_blt.cur_y = 0; voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY; voodoo->banshee_blt.cur_y++) {
         uint32_t src_addr = get_addr(voodoo, 0, voodoo->banshee_blt.srcY, 1, voodoo->banshee_blt.src_stride_dest);
-#if 0
-        if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP)
-            bansheeblt_log(" srcY=%i src_addr=%08x\n", voodoo->banshee_blt.srcY, src_addr);
-#endif
+
         do_screen_to_screen_line(voodoo, &voodoo->vram[src_addr], src_addr, 1, voodoo->banshee_blt.srcX, voodoo->banshee_blt.srcBaseAddr_tiled);
     }
     end_command(voodoo);
+}
+
+/* Draws the row of a host blit that host_data holds from byte offset on, its first pixel the src_x th of those
+   bytes, left to right, and moves the blit on a row: down the screen, or up it with the command's DY. */
+static void
+host_row(voodoo_t *voodoo, int offset, int src_x)
+{
+    gfx3d_memory_t row;
+    gfx3d_blit_t   op;
+
+    if (!blit_begin(voodoo, &op) || !source_begin(voodoo, &op)) {
+        do_screen_to_screen_line(voodoo, &voodoo->banshee_blt.host_data[offset], (uintptr_t) offset, 0, src_x, 0);
+        return;
+    }
+    memset(&row, 0, sizeof(row));
+    row.base                        = voodoo->banshee_blt.host_data + offset;
+    row.size                        = sizeof(voodoo->banshee_blt.host_data) - (size_t) offset;
+    op.source.surface.buffer.memory = &row;
+    op.source.surface.buffer.pitch  = (uint32_t) row.size;
+    op.source.surface.format        = op.dst.format;
+    blit_rows(voodoo, &op, src_x, 0, 1, 1);
+    voodoo->banshee_blt.srcY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
+    voodoo->banshee_blt.dstY += (voodoo->banshee_blt.command & COMMAND_DY) ? -1 : 1;
 }
 
 static void
@@ -1023,9 +1086,9 @@ banshee_do_host_to_screen_blt(voodoo_t *voodoo, UNUSED(int count), uint32_t data
 #endif
             if (voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY) {
                 if ((voodoo->banshee_blt.srcFormat & SRC_FORMAT_COL_MASK) == SRC_FORMAT_COL_1_BPP)
-                    do_screen_to_screen_line(voodoo, &voodoo->banshee_blt.host_data[(voodoo->banshee_blt.srcX >> 3) & 3], (voodoo->banshee_blt.srcX >> 3) & 3, 0, voodoo->banshee_blt.srcX & 7, 0);
+                    host_row(voodoo, (voodoo->banshee_blt.srcX >> 3) & 3, voodoo->banshee_blt.srcX & 7);
                 else
-                    do_screen_to_screen_line(voodoo, &voodoo->banshee_blt.host_data[voodoo->banshee_blt.srcX & 3], voodoo->banshee_blt.srcX & 3,0, 0, 0);
+                    host_row(voodoo, voodoo->banshee_blt.srcX & 3, 0);
                 voodoo->banshee_blt.cur_y++;
                 if (voodoo->banshee_blt.cur_y == voodoo->banshee_blt.dstSizeY)
                     end_command(voodoo);
@@ -1048,7 +1111,7 @@ banshee_do_host_to_screen_blt(voodoo_t *voodoo, UNUSED(int count), uint32_t data
             bansheeblt_log("  %i %i\n", voodoo->banshee_blt.cur_y, voodoo->banshee_blt.dstSizeY);
 #endif
             if (voodoo->banshee_blt.cur_y < voodoo->banshee_blt.dstSizeY) {
-                do_screen_to_screen_line(voodoo, voodoo->banshee_blt.host_data, 0, 0, 0, 0);
+                host_row(voodoo, 0, 0);
                 voodoo->banshee_blt.cur_y++;
                 if (voodoo->banshee_blt.cur_y == voodoo->banshee_blt.dstSizeY)
                     end_command(voodoo);
@@ -1478,6 +1541,7 @@ banshee_do_line(voodoo_t *voodoo, int draw_last_pixel)
                           MIN(voodoo->banshee_blt.srcY, voodoo->banshee_blt.dstY), 1, dy + 1);
         op.rects      = &bounds;
         op.rect_count = 1;
+        bound_destination(voodoo, &op);
         if (voodoo_gfx3d_blit_line(voodoo, &op, &walk, &stipple))
             mark_drawn(voodoo, &op);
     }

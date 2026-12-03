@@ -114,6 +114,29 @@ voodoo_create(void)
     return voodoo;
 }
 
+/* The Banshee's and the Voodoo3's 2D engine drawing into the test's memory: through the renderer g, or at once with
+   none. */
+static void
+banshee_2d_begin(voodoo_t *voodoo, voodoo_gfx3d_t *g)
+{
+    voodoo->gfx3d       = g;
+    voodoo->vram        = voodoo->fb_mem;
+    voodoo->vram_max    = FB_SIZE; /* past which a blit reads no source */
+    voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
+    changeframecount    = 2; /* what the engine marks a page it wrote with */
+    memset(&voodoo->banshee_blt, 0, sizeof(voodoo->banshee_blt));
+}
+
+static void
+banshee_2d_end(voodoo_t *voodoo)
+{
+    free(voodoo->changedvram);
+    voodoo->changedvram = NULL;
+    voodoo->vram        = NULL;
+    voodoo->vram_max    = 0;
+    voodoo->gfx3d       = NULL;
+}
+
 /* A render worker that draws a queued triangle gives up its texture cache entries, through either renderer, or the
    cache fills with entries in use and voodoo_use_texture() waits for them forever. */
 static void
@@ -451,29 +474,27 @@ check_show_nothing(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
         fail("show nothing: the retraces after showing the buffer left its drawing out");
 }
 
-/* A copy from a buffer into the desktop, as a swap by the 2D engine's blit: the pixels drawn into the first reach the
-   second. A host GPU that holds the first's drawing copies there and brings nothing back for it; the retraces after
-   bring the copy, and say that the desktop took pixels. */
+/* A copy from a buffer into the desktop, as a swap by the 2D engine's screen-to-screen blit: the pixels drawn into
+   the first reach the second. A host GPU that holds the first's drawing copies there and brings nothing back for it;
+   the retraces after bring the copy, and say that the desktop took pixels. */
 static void
 check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
 {
-    const uint32_t      to = 4 * ROW_BYTES * HEIGHT;
-    const uint32_t      at = address(0, 0, ROW_BYTES, 40, 30);
-    voodoo_params_t     params;
-    voodoo_gfx3d_copy_t copy;
-    uint16_t            first;
-    int                 landed;
-    int                 state;
-    int                 wrong = 0;
+    const uint32_t  to      = 4 * ROW_BYTES * HEIGHT;
+    const uint32_t  at      = address(0, 0, ROW_BYTES, 40, 30);
+    const uint32_t  command = COMMAND_CMD_SCREEN_TO_SCREEN_BLT | COMMAND_INITIATE | (0xccu << 24);
+    voodoo_params_t params;
+    uint16_t        first;
+    int             landed;
+    int             state;
+    int             wrong = 0;
 
-    memset(&copy, 0, sizeof(copy));
-    copy.dst_offset  = to;
-    copy.src_pitch   = ROW_BYTES;
-    copy.dst_pitch   = ROW_BYTES;
-    copy.width       = WIDTH;
-    copy.height      = HEIGHT;
-    copy.clip_right  = WIDTH;
-    copy.clip_bottom = HEIGHT;
+    banshee_2d_begin(voodoo, g);
+    voodoo_2d_reg_writel(voodoo, 0x10, to);
+    voodoo_2d_reg_writel(voodoo, 0x14, ROW_BYTES | DST_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x0c, WIDTH | (HEIGHT << 16));
+    voodoo_2d_reg_writel(voodoo, 0x68, WIDTH | (HEIGHT << 16));
 
     voodoo->row_width = ROW_BYTES;
     memset(voodoo->fb_mem, 0x55, FB_SIZE);
@@ -482,7 +503,7 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     voodoo_gfx3d_scan_out(g, to, ROW_BYTES * HEIGHT);
     draw_into(voodoo, g, 0);
     /* the first copy takes in what video memory holds of the rectangle beside the triangle, which is in memory then */
-    voodoo_gfx3d_copy(g, &copy);
+    voodoo_2d_reg_writel(voodoo, 0x70, command);
     voodoo_gfx3d_synchronize(g);
     first = load16(voodoo->fb_mem, at);
 
@@ -490,7 +511,9 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     params.startR = 0xe0 << 12;
     params.startB = 0x20 << 12;
     voodoo_gfx3d_triangle(g, voodoo, &params);
-    landed = voodoo_gfx3d_copy(g, &copy);
+    memset(voodoo->changedvram, 0, FB_SIZE >> 12);
+    voodoo_2d_reg_writel(voodoo, 0x70, command);
+    landed = voodoo->changedvram[(to + at) >> 12] != 0; /* the engine marks what video memory holds */
     if (host && (landed || (load16(voodoo->fb_mem, at) != first) || (load16(voodoo->fb_mem, to + at) != first)))
         fail("copy: a host GPU brought the buffer back to copy it");
     state = retraces(g, voodoo);
@@ -509,6 +532,7 @@ check_copy(voodoo_t *voodoo, voodoo_gfx3d_t *g, int host)
     }
     voodoo_gfx3d_scan_out(g, 0, 0);
     voodoo_gfx3d_show(g, voodoo, 0);
+    banshee_2d_end(voodoo);
 }
 
 /* A buffer made the desktop once it is drawn, as DirectDraw flips to it by the desktop's start address, with no swap
@@ -1265,26 +1289,6 @@ check_v2_blit_flush(voodoo_t *voodoo)
     }
 }
 
-/* The Banshee's and the Voodoo3's 2D engine draws into the test's memory at once, with no renderer. */
-static void
-banshee_2d_begin(voodoo_t *voodoo)
-{
-    voodoo->gfx3d       = NULL;
-    voodoo->vram        = voodoo->fb_mem;
-    voodoo->vram_max    = FB_SIZE; /* past which a blit reads no source */
-    voodoo->changedvram = calloc((FB_SIZE >> 12) + 1, 1);
-    changeframecount    = 2; /* what the engine marks a page it wrote with */
-}
-
-static void
-banshee_2d_end(voodoo_t *voodoo)
-{
-    free(voodoo->changedvram);
-    voodoo->changedvram = NULL;
-    voodoo->vram        = NULL;
-    voodoo->vram_max    = 0;
-}
-
 #define B2D_BASE 0x10000u
 
 static uint32_t
@@ -1445,6 +1449,34 @@ check_banshee_stretch_pattern(voodoo_t *voodoo)
             b2d_expect(voodoo, "stretch of a colour pattern", 16 + x, 8 + y, (uint16_t) (0x4000 + y * 8 + x));
 }
 
+/* An address past the end of video memory wraps to its start, a destination's and a source's alike: a fill of 16
+   pixels from 8 before the end, and a copy of 16 from there. */
+static void
+check_banshee_wrap(voodoo_t *voodoo)
+{
+    b2d_canvas(voodoo);
+    memset(voodoo->fb_mem, 0, 64);
+    memset(voodoo->fb_mem + FB_SIZE - 64, 0, 64);
+    voodoo_2d_reg_writel(voodoo, 0x10, FB_SIZE - 16);
+    voodoo_2d_reg_writel(voodoo, 0x64, 0x1234);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(16, 1));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_RECTFILL | (0xccu << 24));
+    voodoo_2d_reg_writel(voodoo, 0x80, 0);
+    if ((load16(voodoo->fb_mem, FB_SIZE - 16) != 0x1234) || (load16(voodoo->fb_mem, FB_SIZE - 2) != 0x1234) || (load16(voodoo->fb_mem, 0) != 0x1234)
+        || (load16(voodoo->fb_mem, 14) != 0x1234) || load16(voodoo->fb_mem, 16) || load16(voodoo->fb_mem, FB_SIZE - 18))
+        fail("banshee 2d, wrap: a fill across the end of video memory is not 8 pixels at its end and 8 at its start");
+
+    b2d_canvas(voodoo);
+    voodoo_2d_reg_writel(voodoo, 0x34, FB_SIZE - 16);
+    voodoo_2d_reg_writel(voodoo, 0x54, ROW_BYTES | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(16, 1));
+    voodoo_2d_reg_writel(voodoo, 0x6c, b2d_xy(20, 10));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_BLT | COMMAND_INITIATE | (0xccu << 24));
+    b2d_expect(voodoo, "a copy from across the end of video memory", 27, 10, 0x1234);
+    b2d_expect(voodoo, "a copy from across the end of video memory", 28, 10, 0x1234);
+    b2d_expect(voodoo, "a copy from across the end of video memory", 35, 10, 0x1234);
+}
+
 /* The Banshee's and the Voodoo3's 2D engine against vectors: a case writes the engine's registers and its launch
    area as a driver does, from numbers taken at random, and video memory after every 16 cases is digested with the
    positions the engine keeps. The digests in vid_voodoo_banshee_2d_vectors.h are the engine's as it was when they
@@ -1485,13 +1517,15 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
                                              COMMAND_CMD_POLYLINE, COMMAND_CMD_POLYFILL };
     const uint32_t        cmd            = commands[lfb_random(seed) % 11];
     const int             host           = (cmd == COMMAND_CMD_HOST_TO_SCREEN_BLT) || (cmd == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT);
+    /* a blit of a surface onto itself a few pixels away, as a scroll, in a case of three */
+    const int             scroll         = ((cmd == COMMAND_CMD_SCREEN_TO_SCREEN_BLT) || (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT)) && !(lfb_random(seed) % 3);
     const uint32_t        dst_fmt        = dst_formats[lfb_random(seed) % 4];
-    const uint32_t        src_fmt        = (lfb_random(seed) & 1) ? dst_fmt : src_formats[lfb_random(seed) % 7];
+    const uint32_t        src_fmt        = (scroll || (lfb_random(seed) & 1)) ? dst_fmt : src_formats[lfb_random(seed) % 7];
     const uint32_t        src_bits       = (src_fmt == 0) ? 1 : ((src_fmt == 1) ? 8 : ((src_fmt == 3) ? 16 : ((src_fmt == 4) ? 24 : 32)));
     const uint32_t        dst_tiled      = !(lfb_random(seed) % 4) ? 0x80000000u : 0;
-    const uint32_t        src_tiled      = !(lfb_random(seed) % 4) ? 0x80000000u : 0;
+    const uint32_t        src_tiled      = scroll ? dst_tiled : (!(lfb_random(seed) % 4) ? 0x80000000u : 0);
     const uint32_t        dst_base       = 0x10000u * (1 + lfb_random(seed) % 3);
-    const uint32_t        src_base       = (lfb_random(seed) % 4) ? (0x80000u + 0x10000u * (lfb_random(seed) % 3)) : dst_base;
+    const uint32_t        src_base       = (!scroll && (lfb_random(seed) % 4)) ? (0x80000u + 0x10000u * (lfb_random(seed) % 3)) : dst_base;
     const int             w              = 1 + (int) (lfb_random(seed) % 48);
     const int             h              = 1 + (int) (lfb_random(seed) % 10);
     const int             sw             = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) || (cmd == COMMAND_CMD_HOST_TO_SCREEN_STRETCH_BLT)
@@ -1500,9 +1534,10 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     const int             sh             = (cmd == COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT) ? (1 + (int) (lfb_random(seed) % 10)) : h;
     const int             dx             = 16 + (int) (lfb_random(seed) % 164);
     const int             dy             = 8 + (int) (lfb_random(seed) % 92);
-    const int             sx             = host ? (int) (lfb_random(seed) % 8) : (16 + (int) (lfb_random(seed) % 164));
+    const int             sx             = host ? (int) (lfb_random(seed) % 8) : (scroll ? (dx - 8 + (int) (lfb_random(seed) % 17)) : (16 + (int) (lfb_random(seed) % 164)));
     /* a polygon's two edges start on one row */
-    const int      sy        = host ? 0 : ((cmd == COMMAND_CMD_POLYFILL) ? dy : (8 + (int) (lfb_random(seed) % 92)));
+    const int      sy        = host ? 0
+                                    : ((cmd == COMMAND_CMD_POLYFILL) ? dy : (scroll ? (dy - 3 + (int) (lfb_random(seed) % 7)) : (8 + (int) (lfb_random(seed) % 92))));
     const uint32_t row_bytes = (((uint32_t) sw * src_bits + 31) / 32) * 4;
     const int      initiate  = !host && !(lfb_random(seed) % 3);
     uint32_t       command;
@@ -1977,11 +2012,12 @@ main(int argc, char **argv)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
     voodoo_gfx3d_close(g);
     if (!host) { /* in memory, whatever the renderer */
-        banshee_2d_begin(voodoo);
+        banshee_2d_begin(voodoo, NULL);
         check_banshee_source_key(voodoo);
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_launch(voodoo);
         check_banshee_stretch_pattern(voodoo);
+        check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
         banshee_2d_end(voodoo);
     }
