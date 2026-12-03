@@ -231,6 +231,66 @@ extern void gfx3d_blit_stretch_row(const gfx3d_stretch_row_t *row, int vector);
 /* The vector loops built: 0 none, 1 Advanced SIMD, 2 SSE2. */
 extern int gfx3d_blit_stretch_vector(void);
 
+/* gfx3d_blit_rop.c: runs of a blit whose every outcome works bit by bit on a pixel's P, S and D. */
+
+/* What an outcome leaves of a pixel, or nothing: bit j of it is bit j of table[p << 2 | s << 1 | d], for the pixel's
+   bits j of P, S and D; result the same of its result before the result bits and the write mask, which is what the
+   result key compares. */
+typedef struct gfx3d_rop_store_t {
+    int      stores;
+    uint32_t table[8];
+    uint32_t result[8];
+} gfx3d_rop_store_t;
+
+/* A key as the runs compare it: whether (v ^ key) & mask is 0, or with differs is not, which a key that is off
+   never is under a mask of no bits; with fields a range, by the bits that hold each channel and the channel's
+   bounds in them; with whole a range of a format whose channels do not compare in place, by
+   gfx3d_color_key_matches. */
+typedef struct gfx3d_rop_key_t {
+    int                      on;
+    uint32_t                 mask;
+    uint32_t                 key;
+    int                      differs;
+    unsigned int             fields;
+    uint32_t                 field[4];
+    uint32_t                 low[4];
+    uint32_t                 high[4];
+    const gfx3d_color_key_t *whole;
+} gfx3d_rop_key_t;
+
+typedef struct gfx3d_rop_t {
+    unsigned int      bytes;      /* of a pixel, 1 to 4 */
+    gfx3d_rop_store_t outcome[4]; /* [source key matched * 2 + destination key matched] */
+    gfx3d_rop_key_t   source_key; /* compares S */
+    gfx3d_rop_key_t   dest_key;
+    gfx3d_rop_key_t   result_key;
+    int               keyed; /* a key is on: each pixel takes its outcome */
+} gfx3d_rop_t;
+
+/* n pixels that follow one another in memory, drawn in walk order, back from the last with reverse. */
+typedef struct gfx3d_rop_run_t {
+    uint8_t       *d; /* the first */
+    const uint8_t *s; /* their texels; NULL: every S is s_value */
+    uint32_t       s_value;
+    /* P: p_value, or with p not NULL the pattern's row, p_period bytes of it and then its first 8 again, the run's
+       first pixel at byte p_at of it */
+    const uint8_t *p;
+    uint32_t       p_value;
+    size_t         p_at;
+    size_t         p_period;
+    int            n;
+    int            reverse;
+} gfx3d_rop_run_t;
+
+/* An outcome's store, of a pixel of ones' bits: its raster operation or its key's xor, of a K that is S, then the
+   blit's result bits and write mask. 0 for an outcome that does not work bit by bit. */
+extern int gfx3d_blit_rop_store(const gfx3d_blit_t *op, const gfx3d_blit_outcome_t *outcome, uint32_t ones,
+                                gfx3d_rop_store_t *store);
+/* A key for the runs. */
+extern void gfx3d_blit_rop_key(const gfx3d_color_key_t *key, gfx3d_rop_key_t *out);
+/* Draws a run: what drawing its pixels one at a time in walk order leaves. */
+extern void gfx3d_blit_rop_run(const gfx3d_rop_t *rop, const gfx3d_rop_run_t *run);
+
 /* gfx3d_batch.c: draws deferred into a batch that worker threads draw in the order they came, each its own rows.
    A draw that needs the pixels of earlier draws (it samples bytes they wrote, writes bytes they sampled, or targets
    other buffers) waits for the batch first, as does work drawn at once that gfx3d_batch_conflicts names. */

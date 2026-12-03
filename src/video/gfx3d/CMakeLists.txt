@@ -25,6 +25,7 @@ add_library(gfx3d OBJECT
     gfx3d_state.c
     software/gfx3d_batch.c
     software/gfx3d_blit.c
+    software/gfx3d_blit_rop.c
     software/gfx3d_blit_scaled.c
     software/gfx3d_blit_stretch.c
     software/gfx3d_combine.c
