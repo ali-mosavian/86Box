@@ -35,6 +35,7 @@ typedef struct gfx3d_backend_ops_t {
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
+    int (*synchronize_try)(void *priv, uint32_t offset, uint32_t size);    /* NULL: synchronize_range, which waits */
     void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot fill, which the renderer does in
        memory, that fill alone */
@@ -254,7 +255,8 @@ extern int gfx3d_batch_conflicts(const gfx3d_batch_t *batch, const gfx3d_extent_
                                  const gfx3d_memory_t *written_memory, const gfx3d_extent_t *read,
                                  const gfx3d_memory_t *read_memory);
 
-/* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]; those of GFX3D_DITHER_2X2, [y & 1][x & 1]. */
+/* Ordered dither thresholds, 0-15, indexed [y & 3][x & 3]; those of GFX3D_DITHER_2X2, [y & 1][x & 1]. Those of
+   GFX3D_DITHER_4X8 are the 4x4's rows from the last to the first, from the third column on every other 4 rows. */
 extern const uint8_t gfx3d_bayer4[4][4];
 extern const uint8_t gfx3d_bayer2[2][2];
 
@@ -283,7 +285,14 @@ gfx3d_w_float16(float w)
 static inline uint32_t
 gfx3d_dither_threshold(const gfx3d_state_t *st, int x, int y)
 {
-    return (st->dither_matrix == GFX3D_DITHER_2X2) ? gfx3d_bayer2[y & 1][x & 1] : gfx3d_bayer4[y & 3][x & 3];
+    switch (st->dither_matrix) {
+        case GFX3D_DITHER_2X2:
+            return gfx3d_bayer2[y & 1][x & 1];
+        case GFX3D_DITHER_4X8:
+            return gfx3d_bayer4[~y & 3][(x + ((y & 4) >> 1)) & 3];
+        default:
+            return gfx3d_bayer4[y & 3][x & 3];
+    }
 }
 
 /* Little-endian load and store of 1-4 bytes. */
@@ -316,6 +325,33 @@ gfx3d_memory_at(const gfx3d_memory_t *mem, uint32_t addr)
     if (!mem->pages)
         return addr;
     return mem->pages[addr >> mem->page_shift] + (addr & ((1u << mem->page_shift) - 1));
+}
+
+/* Whether a key matches the value v as stored. */
+static inline int
+gfx3d_color_key_matches(const gfx3d_color_key_t *key, uint32_t v)
+{
+    uint32_t c;
+    uint32_t low;
+    uint32_t high;
+
+    switch (key->mode) {
+        case GFX3D_KEY_EQUAL:
+            return !((v ^ key->key) & key->mask);
+        case GFX3D_KEY_NOT_EQUAL:
+            return !!((v ^ key->key) & key->mask);
+        case GFX3D_KEY_RANGE:
+            /* unpacking keeps each channel's order, so these compare as the stored channels do */
+            c    = gfx3d_unpack_color(key->format, v, NULL);
+            low  = gfx3d_unpack_color(key->format, key->low, NULL);
+            high = gfx3d_unpack_color(key->format, key->high, NULL);
+            for (unsigned int shift = 0; shift < 32; shift += 8)
+                if ((((c >> shift) & 0xff) < ((low >> shift) & 0xff)) || (((c >> shift) & 0xff) > ((high >> shift) & 0xff)))
+                    return 0;
+            return 1;
+        default:
+            return 0;
+    }
 }
 
 static inline uint8_t *
@@ -558,6 +594,24 @@ extern unsigned int gfx3d_nearest_level(const gfx3d_texture_t *tex, float lod);
 
 /* The bits of a decoded texel the texture keeps: all, or those its zero extension leaves. */
 extern uint32_t gfx3d_texel_mask(const gfx3d_texture_t *tex);
+
+/* The samplers read a level whose texels read each by itself, unkeyed, through a reader that takes the level's place
+   once for its taps; 0 reads every tap the general way. The tests compare the two. */
+extern int gfx3d_texel_fast;
+
+/* Whether a combine, or a unit's two, is one the compilers and the shaders have: no operand quantized, the product the
+   combiner's. */
+static inline int
+gfx3d_combine_plain(const gfx3d_combine_t *c)
+{
+    return !c->own_product && !c->a.quantize && !c->b.quantize && !c->c.quantize && !c->d.quantize;
+}
+
+static inline int
+gfx3d_unit_plain(const gfx3d_unit_t *u)
+{
+    return gfx3d_combine_plain(&u->rgb) && gfx3d_combine_plain(&u->alpha);
+}
 
 /* A raw texel, a palette index for CI4 and CI8, as ARGB8888; not of a 4:2:2 format, which needs its pair. */
 extern uint32_t gfx3d_decode_texel(const gfx3d_texture_t *tex, uint32_t raw);

@@ -114,13 +114,15 @@ gfx3d_queue_clear(gfx3d_queue_t *q, void *image, const gfx3d_rect_t *r, const fl
 }
 
 int
-gfx3d_queue_copy(gfx3d_queue_t *q, void *color, void *destination, const gfx3d_rect_t *r)
+gfx3d_queue_copy(gfx3d_queue_t *q, void *color, void *to, const gfx3d_rect_t *r, int x, int y)
 {
     gfx3d_op_t *op = add(q, GFX3D_OP_COPY, color, r);
 
     if (!op)
         return 0;
-    op->to = destination;
+    op->to = to;
+    op->x  = x;
+    op->y  = y;
     return 1;
 }
 

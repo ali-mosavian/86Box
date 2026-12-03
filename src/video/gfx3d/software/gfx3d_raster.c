@@ -118,6 +118,22 @@ blend_factor(gfx3d_blend_t f, uint32_t src, uint32_t prefog, uint32_t dst, unsig
     }
 }
 
+/* The blend of GFX3D_BLEND_SUM_ONCE: the two products' sum rounded once. */
+static uint32_t
+blend_sum_once(const gfx3d_state_t *st, uint32_t src, uint32_t prefog, uint32_t dst)
+{
+    uint32_t out = 0;
+
+    for (unsigned int sh = 0; sh < 32; sh += 8) {
+        const uint32_t sum = channel(src, sh) * blend_factor(st->blend_src, src, prefog, dst, sh)
+            + channel(dst, sh) * blend_factor(st->blend_dst, src, prefog, dst, sh) + 127;
+        const uint32_t c = sum / 255;
+
+        out |= (st->blend_wrap ? (c & 0xff) : min_u32(c, 255)) << sh;
+    }
+    return out;
+}
+
 uint32_t
 gfx3d_blend_color(gfx3d_blend_t src_factor, gfx3d_blend_t dst_factor, gfx3d_blend_op_t op, gfx3d_product_t product, int wrap,
                   uint32_t src, uint32_t prefog, uint32_t dst)
@@ -193,9 +209,10 @@ add_step_fraction(gfx3d_format_t format, uint32_t argb, uint32_t d)
 }
 
 /* Each colour channel spread over the bits a 15/16-bit destination keeps of it, 255 at their largest value, then t
-   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says: the channel holds the result in those bits. */
+   sixteenths of a step added, as GFX3D_DITHER_FULL_RANGE says, or GFX3D_DITHER_FULL_RANGE_GREEN with green_less: the
+   channel holds the result in those bits. */
 static uint32_t
-spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
+spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t, int green_less)
 {
     unsigned int bits[3];
 
@@ -206,11 +223,23 @@ spread_full_range(gfx3d_format_t format, uint32_t argb, uint32_t t)
         const unsigned int b  = bits[i];
         const uint32_t     c  = channel(argb, sh);
         const uint32_t     up = (b >= 4) ? (c << (b - 4)) : (c >> (4 - b));
-        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) + t) >> 4;
+        const uint32_t     lo = (green_less && (i == 1) && (b == 5)) ? ((c >> 3) & ~(c >> 6) & 1) : 0;
+        const uint32_t     v  = (up - (c >> 4) + (c >> (12 - b)) - lo + t) >> 4;
 
         argb = (argb & ~(0xffu << sh)) | ((v << (8 - b)) << sh);
     }
     return argb;
+}
+
+/* A colour whose red, in the bits the destination keeps of it, is no more than max. */
+static uint32_t
+limit_red(gfx3d_format_t format, uint32_t argb, uint32_t max)
+{
+    unsigned int bits[3];
+
+    if (!gfx3d_dither_bits(format, &bits[0], &bits[1], &bits[2]) || ((channel(argb, 16) >> (8 - bits[0])) <= max))
+        return argb;
+    return (argb & ~0xff0000u) | (max << (24 - bits[0]));
 }
 
 /* The colour at pixel (x, y) dithered to the destination's precision, as the state's dither says. */
@@ -221,10 +250,14 @@ dither_color(const gfx3d_state_t *st, uint32_t color, int x, int y)
 
     switch (st->dither) {
         case GFX3D_DITHER_FULL_RANGE:
-            return spread_full_range(st->color_format, color, t);
+        case GFX3D_DITHER_FULL_RANGE_GREEN:
+            color = spread_full_range(st->color_format, color, t, st->dither == GFX3D_DITHER_FULL_RANGE_GREEN);
+            break;
         default:
-            return add_step_fraction(st->color_format, color, t);
+            color = add_step_fraction(st->color_format, color, t);
+            break;
     }
+    return st->dither_red_max ? limit_red(st->color_format, color, st->dither_red_max) : color;
 }
 
 /* The destination a blend reads with the dither taken back, as dither_subtract says: each colour channel of b bits
@@ -267,7 +300,23 @@ mask_texel_alpha(gfx3d_texel_alpha_mask_t mask, uint32_t nearest, uint32_t diffu
     return 1;
 }
 
-/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates. */
+/* -log2 of w as GFX3D_LOD_TRIANGLE_W takes it: w's exponent, and a 16th by the top 3 bits of its mantissa; 0 of a w
+   that is not positive and finite. */
+static float
+w_lod(float w)
+{
+    static const uint8_t sixteenths[8] = { 0, 2, 5, 7, 9, 11, 13, 14 };
+    int                  e;
+    int                  j;
+
+    if (!(w > 0.0f) || !isfinite(w))
+        return 0.0f;
+    j = (int) ((frexpf(w, &e) * 2.0f - 1.0f) * 8.0f);
+    return (float) (1 - e) - (float) sixteenths[j] / 16.0f;
+}
+
+/* log2 of the texel footprint of one pixel, from the screen-space derivatives of a stage's coordinates, or as the
+   texture's rule says. */
 static float
 texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coord_t *p, const gfx3d_coord_t *dx,
             const gfx3d_coord_t *dy, float s, float t)
@@ -281,6 +330,8 @@ texture_lod(const gfx3d_state_t *st, const gfx3d_texture_t *tex, const gfx3d_coo
     float       rho_x;
     float       rho_y;
 
+    if (tex->lod_rule == GFX3D_LOD_TRIANGLE_W)
+        return tex->lod + w_lod(p->w);
     if (st->perspective && (p->w != 0.0f)) {
         const float iw = 1.0f / p->w;
 
@@ -424,6 +475,15 @@ pixel_address(int flat, const gfx3d_buffer_t *b, int x, int y, unsigned int byte
     return flat ? gfx3d_address_rows(b, x, y, bytes) : gfx3d_address(b, x, y, bytes);
 }
 
+/* A destination pixel as stored. */
+static inline uint32_t
+dest_pixel(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x, int y)
+{
+    const unsigned int cbpp = gfx3d_bytes_per_pixel(st->color_format);
+
+    return read_pixel(flat, gfx3d_buffer_memory(mem, &st->color_buffer), pixel_address(flat, &st->color_buffer, x, y, cbpp), cbpp);
+}
+
 /* Blends and writes a pixel's colour; returns the alpha it leaves in the destination. prefog is the colour before the
    fog, and planes the destination alpha of the depth word under alpha_in_depth. */
 __attribute__((always_inline)) static inline uint32_t
@@ -440,6 +500,10 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
 
     if (cbpp == 0)
         return src_a;
+    if (st->color_constant) {
+        write_pixel(flat, cmem, caddr, cbpp, st->constant_color, st->color_write_mask);
+        return src_a;
+    }
     if (st->blend || dest) {
         dst = gfx3d_unpack_color(st->color_format, read_pixel(flat, cmem, caddr, cbpp), NULL);
         if (st->dest_zero_extend)
@@ -449,7 +513,9 @@ write_color(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int x,
         if (st->dither_subtract)
             dst = subtract_dither(st, dst, x, y);
     }
-    if (st->blend)
+    if (st->blend && (st->blend_arithmetic == GFX3D_BLEND_SUM_ONCE) && (st->blend_op == GFX3D_BLEND_OP_ADD))
+        color = blend_sum_once(st, color, prefog, dst);
+    else if (st->blend)
         color = gfx3d_blend_color(st->blend_src, st->blend_dst, st->blend_op, st->blend_product, st->blend_wrap, color, prefog, dst);
     if (dest)
         color = (color & 0xffffff) | (dest_alpha(st->dest_alpha, src_a, dst >> 24) << 24);
@@ -622,6 +688,8 @@ shade_pixels(int flat, const gfx3d_memory_t *mem, const gfx3d_state_t *st, int y
             if (!s_pass || !z_pass)
                 continue;
         }
+        if ((st->dest_key.mode != GFX3D_KEY_OFF) && gfx3d_color_key_matches(&st->dest_key, dest_pixel(flat, mem, st, x, y)))
+            continue;
         if (st->alpha_in_depth) {
             const uint32_t alpha = write_color(flat, mem, st, x, y, color, prefog, cell & 0xff);
 
@@ -1031,6 +1099,24 @@ gfx3d_count_triangle(const gfx3d_state_t *st, const gfx3d_vertex_t *v0, const gf
     return d.covered;
 }
 
+/* The state a triangle of a first vertex v draws with: st, or own, st with the vertex's lod in its textures of
+   GFX3D_LOD_TRIANGLE_W. */
+static const gfx3d_state_t *
+triangle_state(const gfx3d_state_t *st, const gfx3d_vertex_t *v, gfx3d_state_t *own)
+{
+    const gfx3d_state_t *drawn = st;
+
+    for (unsigned int i = 0; (i < st->textures) && (i < GFX3D_MAX_TEXTURES); i++)
+        if (st->texture[i].lod_rule == GFX3D_LOD_TRIANGLE_W) {
+            if (drawn == st) {
+                *own  = *st;
+                drawn = own;
+            }
+            own->texture[i].lod = v->lod[i];
+        }
+    return drawn;
+}
+
 unsigned int
 gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, const gfx3d_vertex_t *v0,
                          const gfx3d_vertex_t *v1, const gfx3d_vertex_t *v2, float pixel_center, unsigned int row,
@@ -1044,8 +1130,9 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
     gfx3d_attr_t a0;
     gfx3d_attr_t a1;
     gfx3d_attr_t a2;
-    draw_t       d;
-    double       inv_area;
+    gfx3d_state_t own;
+    draw_t        d;
+    double        inv_area;
 
     if (!has_area(area))
         return 0;
@@ -1069,7 +1156,7 @@ gfx3d_draw_triangle_rows(const gfx3d_memory_t *mem, const gfx3d_state_t *st, con
 #undef FLAT
     }
 
-    draw_init(&d, mem, st, pixel_center, row, rows, compiled);
+    draw_init(&d, mem, triangle_state(st, v0, &own), pixel_center, row, rows, compiled);
     gfx3d_walk_triangle(v0, v1, v2, st->clip_top, st->clip_bottom, pixel_center, draw_span, &d);
     return d.covered;
 }

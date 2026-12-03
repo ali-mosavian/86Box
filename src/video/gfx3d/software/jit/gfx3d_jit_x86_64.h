@@ -53,14 +53,15 @@ enum {
 #define SLOT(i)   (OUTGOING + 8 * (i))
 #define START     (SLOT(ARG_COUNT)) /* start's attributes, 4 vectors */
 #define STEP      (START + 64)      /* dx's attributes, 4 vectors */
-#define DITHER    (STEP + 64)       /* the dither adds, 4 rows of 4 dwords, each row twice */
-#define ONE       (DITHER + 128)    /* 1.0f */
+#define DITHER    (STEP + 64)       /* the dither table, 4 rows of 4 dwords (gfx3d_jit_dither_entry), each row four times */
+#define ONE       (DITHER + 256)    /* 1.0f */
 #define ZMAX      (ONE + 16)        /* the largest depth, a double, twice */
 #define C_ONE     (ZMAX + 16)       /* the combiner's constants: the dword 1 in each lane */
 #define C_BIAS    (C_ONE + 16)      /* 2 * (127 + 512 * 255) + 1, see x64jit_unit */
 #define C_512     (C_BIAS + 16)     /* 512 */
 #define C_RCP     (C_512 + 16)      /* 1 / 510.0f */
-#define V_ITER    (C_RCP + 16)      /* the values a pixel's units read, each ARGB8888: the iterated colour */
+#define C_TRUNC   (C_RCP + 16)      /* 2 * 512 * 255 + 1, see x64jit_unit */
+#define V_ITER    (C_TRUNC + 16)    /* the values a pixel's units read, each ARGB8888: the iterated colour */
 #define V_COLOR   (V_ITER + 4)      /* the colour unit's output, lit, for the fog unit */
 #define V_DEPTH   (V_COLOR + 4)     /* the depth as a source: min(depth16 >> 8, 255) in each channel */
 #define V_FOG     (V_DEPTH + 4)     /* the fog, 0 to 255 */
@@ -129,6 +130,8 @@ extern void x64jit_pack(x64_t *a, const gfx3d_jit_layout_t *l);
 extern void x64jit_blend(x64_t *a, const gfx3d_state_t *st);
 extern void x64jit_dest_alpha(x64_t *a, gfx3d_dest_alpha_t mode);
 extern void x64jit_add_steps(x64_t *a);
+extern void x64jit_full_range(x64_t *a, gfx3d_format_t format, int green_less);
+extern void x64jit_limit_red(x64_t *a, gfx3d_format_t format, uint32_t max);
 extern void x64jit_masked_store(x64_t *a, unsigned int bytes, int addr, int value, uint32_t mask);
 
 /* gfx3d_jit_x86_64_combine.c: the units of the combiner, as gfx3d_combine.c */

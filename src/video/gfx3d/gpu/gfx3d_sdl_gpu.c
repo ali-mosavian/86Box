@@ -74,6 +74,13 @@ typedef struct transfer_t {
     Uint32                 size;
 } transfer_t;
 
+/* What a start sent to run, its downloads landing when its fence is waited for; none in flight with a NULL fence. */
+typedef struct sent_t {
+    gfx3d_queue_t queue;
+    transfer_t    download;
+    SDL_GPUFence *fence;
+} sent_t;
+
 typedef struct sdl_gpu_t {
     SDL_GPUDevice           *device;
     SDL_GPUShader           *draw_vert, *draw_frag, *clear_vert, *clear_color_frag, *clear_depth_frag;
@@ -90,6 +97,7 @@ typedef struct sdl_gpu_t {
     SDL_GPUBuffer *vertex_buffer;
     Uint32         vertex_bytes;
     transfer_t     vertex_transfer, upload, download;
+    sent_t         sent;
 } sdl_gpu_t;
 
 /* ---- Shaders and pipelines ---- */
@@ -468,7 +476,7 @@ sdl_release(void *dev, void *image)
 
     if (!im)
         return;
-    if (gfx3d_queue_uses(&s->queue, im))
+    if (gfx3d_queue_uses(&s->queue, im) || gfx3d_queue_uses(&s->sent.queue, im))
         sdl_finish(dev);
     SDL_ReleaseGPUTexture(s->device, im->texture);
     free(im);
@@ -505,9 +513,9 @@ sdl_clear(void *dev, void *image, const gfx3d_rect_t *r, const float value[4])
 }
 
 static void
-sdl_copy(void *dev, void *color, void *destination, const gfx3d_rect_t *r)
+sdl_copy(void *dev, void *color, void *to, const gfx3d_rect_t *r, int x, int y)
 {
-    gfx3d_queue_copy(&((sdl_gpu_t *) dev)->queue, color, destination, r);
+    gfx3d_queue_copy(&((sdl_gpu_t *) dev)->queue, color, to, r, x, y);
 }
 
 static void
@@ -825,8 +833,9 @@ record_copy(pass_t *p, const gfx3d_op_t *op)
     from.texture = ((const image_t *) op->image)->texture;
     from.x       = (Uint32) op->r.left;
     from.y       = (Uint32) op->r.top;
-    to           = from;
     to.texture   = ((const image_t *) op->to)->texture;
+    to.x         = (Uint32) op->x;
+    to.y         = (Uint32) op->y;
     SDL_CopyGPUTextureToTexture(copy_pass(p), &from, &to, (Uint32) (op->r.right - op->r.left), (Uint32) (op->r.bottom - op->r.top), 1, false);
 }
 
@@ -949,15 +958,15 @@ land_depth_stencil(const gfx3d_op_t *op, const uint8_t *from)
     }
 }
 
+/* Puts the downloads of a queue that ran, in a transfer buffer, where they go. */
 static void
-land_downloads(sdl_gpu_t *s)
+land_downloads(sdl_gpu_t *s, const gfx3d_queue_t *q, const transfer_t *download)
 {
-    const gfx3d_queue_t *q = &s->queue;
-    const uint8_t       *from;
+    const uint8_t *from;
 
     if (!q->downloads)
         return;
-    from = (const uint8_t *) SDL_MapGPUTransferBuffer(s->device, s->download.buffer, false);
+    from = (const uint8_t *) SDL_MapGPUTransferBuffer(s->device, download->buffer, false);
     if (!from)
         return;
     for (size_t i = 0; i < q->nops; i++) {
@@ -970,18 +979,16 @@ land_downloads(sdl_gpu_t *s)
         else
             memcpy(op->pixels, from + op->at, op->bytes);
     }
-    SDL_UnmapGPUTransferBuffer(s->device, s->download.buffer);
+    SDL_UnmapGPUTransferBuffer(s->device, download->buffer);
 }
 
-static void
-sdl_finish(void *dev)
+/* Records and submits what the queue holds; NULL when it could not be. */
+static SDL_GPUFence *
+submit_queue(sdl_gpu_t *s)
 {
-    sdl_gpu_t    *s = (sdl_gpu_t *) dev;
     pass_t        p;
-    SDL_GPUFence *fence;
+    SDL_GPUFence *fence = NULL;
 
-    if (!s->queue.nops)
-        return;
     memset(&p, 0, sizeof(p));
     p.cmd = SDL_AcquireGPUCommandBuffer(s->device);
     if (p.cmd && stage(s, &p)) {
@@ -999,14 +1006,82 @@ sdl_finish(void *dev)
         }
         end_passes(&p);
         fence = SDL_SubmitGPUCommandBufferAndAcquireFence(p.cmd);
-        if (fence) {
-            SDL_WaitForGPUFences(s->device, true, &fence, 1);
-            SDL_ReleaseGPUFence(s->device, fence);
-            land_downloads(s);
-        }
     } else if (p.cmd) {
         end_passes(&p);
         SDL_CancelGPUCommandBuffer(p.cmd);
+    }
+    return fence;
+}
+
+/* Waits for what a start sent. */
+static void
+land_sent(sdl_gpu_t *s)
+{
+    if (!s->sent.fence)
+        return;
+    SDL_WaitForGPUFences(s->device, true, &s->sent.fence, 1);
+    SDL_ReleaseGPUFence(s->device, s->sent.fence);
+    s->sent.fence = NULL;
+    land_downloads(s, &s->sent.queue, &s->sent.download);
+    gfx3d_queue_reset(&s->sent.queue);
+}
+
+/* Sends what the queue holds; the empty queue that ran before takes its place. */
+static int
+sdl_start(void *dev)
+{
+    sdl_gpu_t    *s = (sdl_gpu_t *) dev;
+    SDL_GPUFence *fence;
+
+    if (!s->queue.nops)
+        return 0;
+    land_sent(s);
+    fence = submit_queue(s);
+    if (!fence) {
+        gfx3d_queue_reset(&s->queue);
+        return 0;
+    }
+    {
+        const gfx3d_queue_t queue    = s->sent.queue;
+        const transfer_t    download = s->sent.download;
+
+        s->sent.queue    = s->queue;
+        s->sent.download = s->download;
+        s->queue         = queue;
+        s->download      = download;
+    }
+    s->sent.fence = fence;
+    return 1;
+}
+
+static int
+sdl_ran(void *dev)
+{
+    sdl_gpu_t *s = (sdl_gpu_t *) dev;
+
+    return !s->sent.fence || SDL_QueryGPUFence(s->device, s->sent.fence);
+}
+
+static void
+sdl_land(void *dev)
+{
+    land_sent((sdl_gpu_t *) dev);
+}
+
+static void
+sdl_finish(void *dev)
+{
+    sdl_gpu_t    *s = (sdl_gpu_t *) dev;
+    SDL_GPUFence *fence;
+
+    land_sent(s);
+    if (!s->queue.nops)
+        return;
+    fence = submit_queue(s);
+    if (fence) {
+        SDL_WaitForGPUFences(s->device, true, &fence, 1);
+        SDL_ReleaseGPUFence(s->device, fence);
+        land_downloads(s, &s->queue, &s->download);
     }
     gfx3d_queue_reset(&s->queue);
 }
@@ -1021,6 +1096,10 @@ sdl_close(void *dev)
     if (s->device) {
         gfx3d_queue_reset(&s->queue); /* what was not finished is dropped */
         SDL_WaitForGPUIdle(s->device);
+        if (s->sent.fence)
+            SDL_ReleaseGPUFence(s->device, s->sent.fence);
+        s->sent.fence = NULL;
+        gfx3d_queue_reset(&s->sent.queue);
         for (int i = 0; i < s->npipelines; i++)
             SDL_ReleaseGPUGraphicsPipeline(s->device, s->pipelines[i].pipeline);
         release_stencil(s);
@@ -1038,11 +1117,13 @@ sdl_close(void *dev)
         SDL_ReleaseGPUTransferBuffer(s->device, s->vertex_transfer.buffer);
         SDL_ReleaseGPUTransferBuffer(s->device, s->upload.buffer);
         SDL_ReleaseGPUTransferBuffer(s->device, s->download.buffer);
+        SDL_ReleaseGPUTransferBuffer(s->device, s->sent.download.buffer);
         SDL_DestroyGPUDevice(s->device);
     }
     if (s->started)
         gfx3d_sdl_stop();
     gfx3d_queue_free(&s->queue);
+    gfx3d_queue_free(&s->sent.queue);
     free(s);
 }
 
@@ -1118,5 +1199,8 @@ const gfx3d_device_t gfx3d_sdl_gpu_device = {
     .clear    = sdl_clear,
     .copy     = sdl_copy,
     .draw     = sdl_draw,
-    .finish   = sdl_finish
+    .start    = sdl_start,
+    .finish   = sdl_finish,
+    .ran      = sdl_ran,
+    .land     = sdl_land
 };

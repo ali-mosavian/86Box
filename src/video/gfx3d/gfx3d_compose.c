@@ -92,22 +92,7 @@ gfx3d_compose_cursor(const gfx3d_memory_t *mem, const gfx3d_cursor_t *cursor, in
 static int
 shows_over(const gfx3d_color_key_t *key, uint32_t d)
 {
-    switch (key->mode) {
-        case GFX3D_KEY_EQUAL:
-            return !((d ^ key->key) & key->mask);
-        case GFX3D_KEY_RANGE:
-            for (unsigned int sh = 0; sh < 32; sh += 8) {
-                const uint32_t c    = (gfx3d_unpack_color(key->format, d, NULL) >> sh) & 0xff;
-                const uint32_t low  = (gfx3d_unpack_color(key->format, key->low, NULL) >> sh) & 0xff;
-                const uint32_t high = (gfx3d_unpack_color(key->format, key->high, NULL) >> sh) & 0xff;
-
-                if ((c < low) || (c > high))
-                    return 0;
-            }
-            return 1;
-        default:
-            return 1;
-    }
+    return (key->mode == GFX3D_KEY_OFF) || gfx3d_color_key_matches(key, d);
 }
 
 /* Y, U and V through an overlay's controls and matrix to RGB888. */

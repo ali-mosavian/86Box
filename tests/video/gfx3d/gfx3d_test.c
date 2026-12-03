@@ -20,6 +20,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __GLIBC__
+#    include <malloc.h>
+#endif
 #include <86box/gfx3d.h>
 #include "gfx3d_atlas.h"
 #include "gfx3d_internal.h"
@@ -73,6 +76,17 @@ state_rgb565(gfx3d_state_t *st)
     st->clip_bottom         = HEIGHT;
     st->depth_buffer.offset = PITCH * HEIGHT;
     st->depth_buffer.pitch  = PITCH;
+}
+
+/* 1 where the host's span compiler is x86-64's. */
+static int
+defined_x86_64_jit(void)
+{
+#if defined(GFX3D_JIT_X86_64)
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 static gfx3d_vertex_t
@@ -870,18 +884,21 @@ test_depth_sources(void)
     }
 }
 
-/* A flat colour dithered over the destination's whole range, by either matrix: every pixel of every 8-bit value as
-   the 3dfx Voodoo's dither tables have it. */
+/* The dither matrices, 0 to 15, as the chips have them: the 3dfx Voodoo's two, and the ATI Rage Pro's. */
+static const uint32_t dither_matrices[3][8][4] = {
+    { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 }, { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
+    { { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 } },
+    { { 15, 7, 13, 5 }, { 3, 11, 1, 9 },  { 12, 4, 14, 6 }, { 0, 8, 2, 10 },  { 13, 5, 15, 7 }, { 1, 9, 3, 11 },  { 14, 6, 12, 4 }, { 2, 10, 0, 8 }  }
+};
+
+/* A flat colour dithered over the destination's whole range, by each matrix: every pixel of every 8-bit value as
+   the 3dfx Voodoo's dither tables have it, and the Rage Pro's. */
 static void
 test_dither_full_range(void)
 {
-    static const uint32_t matrix[2][4][4] = {
-        { { 0, 8, 2, 10 },  { 12, 4, 14, 6 }, { 3, 11, 1, 9 },  { 15, 7, 13, 5 } },
-        { { 2, 10, 2, 10 }, { 14, 6, 14, 6 }, { 2, 10, 2, 10 }, { 14, 6, 14, 6 } }
-    };
     gfx3d_state_t st;
 
-    for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_2X2; m++) {
+    for (int m = GFX3D_DITHER_4X4; m <= GFX3D_DITHER_4X8; m++) {
         int wrong = 0;
 
         for (uint32_t c = 0; c < 256; c++) {
@@ -893,9 +910,9 @@ test_dither_full_range(void)
             st.dither            = GFX3D_DITHER_FULL_RANGE;
             st.dither_matrix     = (gfx3d_dither_matrix_t) m;
             gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
-            for (int y = 0; y < 4; y++)
+            for (int y = 0; y < 8; y++)
                 for (int x = 0; x < 4; x++) {
-                    const uint32_t t  = matrix[m][y][x];
+                    const uint32_t t  = dither_matrices[m][y][x];
                     const uint32_t rb = ((c << 1) - (c >> 4) + (c >> 7) + t) >> 4;
                     const uint32_t g  = ((c << 2) - (c >> 4) + (c >> 6) + t) >> 4;
 
@@ -904,6 +921,112 @@ test_dither_full_range(void)
         }
         CHECK(!wrong);
     }
+}
+
+/* The ATI Rage Pro's dither on a 15-bit destination and on a 16-bit one: the full-range dither by its own matrix, and
+   on the 15-bit one a green less 1 before the threshold where the value has bit 3 set and bit 6 clear. Without the
+   dither the value is truncated. */
+static void
+test_dither_rage_pro(void)
+{
+    gfx3d_state_t st;
+
+    for (int fives = 0; fives <= 1; fives++) {
+        int wrong = 0;
+
+        for (uint32_t c = 0; c < 256; c++) {
+            const uint32_t       argb  = 0xff000000 | (c << 16) | (c << 8) | c;
+            const gfx3d_vertex_t v[3]  = { vertex(0, 0, 0.0f, argb), vertex(16, 0, 0.0f, argb), vertex(0, 16, 0.0f, argb) };
+            const uint32_t       green = fives ? ((c << 1) - (c >> 4) + (c >> 7) - ((c >> 3) & ~(c >> 6) & 1))
+                                               : ((c << 2) - (c >> 4) + (c >> 6));
+
+            state_rgb565(&st);
+            st.color_format  = fives ? GFX3D_FMT_XRGB1555 : GFX3D_FMT_RGB565;
+            st.gouraud       = 0;
+            st.dither        = GFX3D_DITHER_FULL_RANGE_GREEN;
+            st.dither_matrix = GFX3D_DITHER_4X8;
+            gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 4; x++) {
+                    const uint32_t t  = dither_matrices[GFX3D_DITHER_4X8][y][x];
+                    const uint32_t rb = ((c << 1) - (c >> 4) + (c >> 7) + t) >> 4;
+                    const uint32_t g  = (green + t) >> 4;
+
+                    wrong += (pixel(x, y) & (fives ? 0x7fff : 0xffff)) != ((rb << (fives ? 10 : 11)) | (g << 5) | rb);
+                }
+        }
+        CHECK(!wrong);
+    }
+
+    /* the x86-64 compiler compiles the matrix under any dither; the arm64 one leaves it to the interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.dither = GFX3D_DITHER_TRUNCATED;
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+        st.dither_matrix = GFX3D_DITHER_4X4;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* A dither holds the destination's red to the state's largest, green and blue and an undithered red as they are. */
+static void
+test_dither_red_max(void)
+{
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0.0f, 0xffffffff), vertex(16, 0, 0.0f, 0xffffffff), vertex(0, 16, 0.0f, 0xffffffff) };
+    gfx3d_state_t        st;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_RGB332;
+    st.color_buffer.pitch = WIDTH;
+    st.gouraud            = 0;
+    for (int kind = GFX3D_DITHER_NONE; kind <= GFX3D_DITHER_FULL_RANGE_GREEN; kind++) {
+        int wrong = 0;
+
+        st.dither         = (gfx3d_dither_kind_t) kind;
+        st.dither_red_max = 6;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 4; x++)
+                wrong += vram[y * WIDTH + x] != ((kind == GFX3D_DITHER_NONE) ? 0xff : 0xdf);
+        CHECK(!wrong);
+    }
+
+    /* a red below it, dithered to 5 and 6, stays, and without it the red reaches 7 */
+    {
+        const gfx3d_vertex_t w[3] = { vertex(0, 0, 0.0f, 0xffb00000), vertex(16, 0, 0.0f, 0xffb00000), vertex(0, 16, 0.0f, 0xffb00000) };
+        int                  low  = 0;
+        int                  high = 0;
+
+        st.dither = GFX3D_DITHER_TRUNCATED;
+        memset(vram, 0, sizeof(vram));
+        gfx3d_draw_triangle(&mem, &st, &w[0], &w[1], &w[2], 0.5f);
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++) {
+                low += vram[y * WIDTH + x] == 0xa0;
+                high += vram[y * WIDTH + x] == 0xc0;
+            }
+        CHECK((low == 8) && (high == 8));
+        st.dither_red_max = 0;
+        gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        CHECK(vram[0] == 0xff);
+    }
+
+    /* the x86-64 compiler compiles it under a dither; the arm64 one leaves it to the interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_jit_layout_t layout;
+
+        st.color_format   = GFX3D_FMT_RGB565;
+        st.dither_red_max = 6;
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+        st.dither = GFX3D_DITHER_NONE;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
 }
 
 /* A paged memory of 32-byte pages in a scrambled order, the same bytes as an unpaged one: 64 rows of 64 RGB565
@@ -1238,6 +1361,369 @@ test_morton_texture(void)
                 for (uint32_t u = 0; u < (1u << lw); u++)
                     CHECK((gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL) & 0xff) == ((u + 3 * v) & 15));
         }
+}
+
+/* A texture of 16-bit texels in the order the ATI Rage Pro tiles them: 4x4 tiles of rows, the tiles in Morton order,
+   each column and row of the level's texels a share of the index. The order is of 8 by 8 and of 4 by 4 texels; in the
+   first a row's third bit is turned by a column's third. */
+static uint32_t            order_u[2][8];
+static uint32_t            order_v[2][8];
+static gfx3d_texel_order_t texel_orders[2];
+
+static void
+texel_orders_init(void)
+{
+    for (uint32_t c = 0; c < 8; c++) {
+        order_u[0][c] = (c & 3) | ((c & 4) << 2);
+        order_v[0][c] = ((c & 3) << 2) | ((c & 4) << 3) | ((c & 4) << 2);
+        order_u[1][c] = c & 3;
+        order_v[1][c] = (c & 3) << 2;
+    }
+    texel_orders[0].u = order_u[0];
+    texel_orders[0].v = order_v[0];
+    texel_orders[1].u = order_u[1];
+    texel_orders[1].v = order_v[1];
+}
+
+/* Texels of two levels in an order are where the order puts each, of whole bytes and of 4 bits; a level spans its
+   texels packed, whatever its pitch. */
+static void
+test_texel_order(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    texel_orders_init();
+    for (int level = 0; level < 2; level++) {
+        const uint32_t side = 8u >> level;
+
+        for (int ci4 = 0; ci4 < 2; ci4++) {
+            memset(vram, 0, sizeof(vram));
+            small_texture(&tex, 0);
+            tex.log2_width         = 3;
+            tex.log2_height        = 3;
+            tex.levels             = 2;
+            tex.format             = ci4 ? GFX3D_FMT_CI4 : GFX3D_FMT_RGB565;
+            tex.level_offset[0]    = 64;
+            tex.level_offset[1]    = 64 + 128;
+            tex.level_pitch[level] = 64;
+            tex.order              = texel_orders;
+            for (uint32_t v = 0; v < side; v++)
+                for (uint32_t u = 0; u < side; u++) {
+                    const uint32_t i = order_u[level][u] ^ order_v[level][v];
+
+                    if (ci4)
+                        vram[tex.level_offset[level] + (i >> 1)] |= (uint8_t) (((u + 3 * v) & 15) << ((i & 1) * 4));
+                    else
+                        gfx3d_store_le(vram + tex.level_offset[level] + i * 2, 2, (v << 11) | (u << 5) | 1);
+                }
+            for (uint32_t v = 0; v < side; v++)
+                for (uint32_t u = 0; u < side; u++) {
+                    const uint32_t got = gfx3d_fetch_texel(&mem, &tex, (unsigned int) level, (int) u, (int) v, NULL);
+
+                    if (ci4)
+                        CHECK((got & 0xff) == ((u + 3 * v) & 15));
+                    else
+                        CHECK(got == gfx3d_unpack_color(GFX3D_FMT_RGB565, (v << 11) | (u << 5) | 1, NULL));
+                }
+            gfx3d_level_bytes(&tex, (unsigned int) level, &begin, &end);
+            CHECK((end - begin) == (ci4 ? (side * side / 2) : (side * side * 2)));
+        }
+    }
+}
+
+static uint32_t vq_blocks[256][4];
+
+static void
+vq_blocks_init(void)
+{
+    for (uint32_t b = 0; b < 256; b++)
+        for (uint32_t k = 0; k < 4; k++)
+            vq_blocks[b][k] = (0x40000000u + (k << 28)) | (b << 16) | (k << 8) | (b ^ 0x55);
+}
+
+/* Texels of VQ8 levels of 8 by 8 texels and of 1 by 1, with the index of each 2 by 2 in rows, or where an order puts
+   it; a level spans the indices it has, and the key compares the texel's colour. */
+static void
+test_vq_texture(void)
+{
+    gfx3d_texture_t tex;
+    uint64_t        begin;
+    uint64_t        end;
+
+    texel_orders_init();
+    vq_blocks_init();
+    for (int ordered = 0; ordered < 2; ordered++)
+        for (uint32_t pitch = 0; pitch < 2; pitch++) {
+            const uint32_t step  = pitch ? 8 : 4; /* bytes between rows of indices */
+            int            wrong = 0;
+
+            memset(vram, 0, sizeof(vram));
+            small_texture(&tex, 64);
+            tex.format         = GFX3D_FMT_VQ8;
+            tex.log2_width     = 3;
+            tex.log2_height    = 3;
+            tex.level_pitch[0] = pitch ? 16 : 0;
+            tex.codebook       = vq_blocks[0];
+            tex.order          = ordered ? (texel_orders + 1) : NULL; /* the order of 4 by 4 blocks */
+            for (uint32_t v = 0; v < 4; v++)
+                for (uint32_t u = 0; u < 4; u++)
+                    vram[64 + (ordered ? (order_u[1][u] ^ order_v[1][v]) : (v * step + u))] = (uint8_t) (u + 16 * v + 3);
+            for (uint32_t v = 0; v < 8; v++)
+                for (uint32_t u = 0; u < 8; u++)
+                    wrong += gfx3d_fetch_texel(&mem, &tex, 0, (int) u, (int) v, NULL)
+                        != vq_blocks[(u >> 1) + 16 * (v >> 1) + 3][(v & 1) * 2 + (u & 1)];
+            CHECK(!wrong);
+            gfx3d_level_bytes(&tex, 0, &begin, &end);
+            CHECK((end - begin) == ((ordered || !pitch) ? 16 : (3 * 8 + 4)));
+        }
+
+    /* a keyed texel reads as 0 */
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = vq_blocks[3][0];
+    tex.key[0].mask = 0xffffffff;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == vq_blocks[3][1]);
+
+    /* one texel, and no codebook */
+    small_texture(&tex, 64);
+    tex.format      = GFX3D_FMT_VQ8;
+    tex.log2_width  = 0;
+    tex.log2_height = 0;
+    tex.codebook    = vq_blocks[0];
+    vram[64]        = 9;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == vq_blocks[9][0]);
+    gfx3d_level_bytes(&tex, 0, &begin, &end);
+    CHECK((end - begin) == 1);
+    tex.codebook = NULL;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0);
+}
+
+/* A texture of 4 by 1 texels of ARGB8888 levels 0, 40, 80 and 120, in rows, filtered by the Rage Pro's rule. */
+static void
+cells_texture(gfx3d_texture_t *tex, unsigned int bits, gfx3d_filter_t filter)
+{
+    small_texture(tex, 64);
+    tex->format      = GFX3D_FMT_ARGB8888;
+    tex->log2_width  = 2;
+    tex->log2_height = 0;
+    tex->filter_rule = GFX3D_FILTER_RULE_CELLS;
+    tex->weight_bits = bits;
+    tex->mag_filter  = filter;
+    tex->min_filter  = filter;
+    for (uint32_t u = 0; u < 4; u++)
+        gfx3d_store_le(vram + 64 + u * 4, 4, 0xff000000u | ((u * 40) * 0x10101u));
+}
+
+/* The ATI Rage Pro's filter: an edge between texels, and between the cells a bilinear fraction lies in, is the lower
+   one's, and the lerps round. */
+static void
+test_filter_cells(void)
+{
+    static const float edges[6]  = { 0.0f, 1.0f, 2.0f, 3.0f, 1.0f + 1.0f / 1024.0f, 0.5f };
+    static const int   texels[6] = { 0, 0, 1, 2, 1, 0 };
+    gfx3d_texture_t    tex;
+    int                wrong = 0;
+
+    cells_texture(&tex, 4, GFX3D_FILTER_NEAREST);
+    for (int i = 0; i < 6; i++) /* 2^-10 texel beyond an edge is the texel beyond it */
+        wrong += (gfx3d_sample_texture(&mem, &tex, edges[i] / 4.0f, 0.5f, 0.0f, NULL) & 0xff) != (uint32_t) (texels[i] * 40);
+    CHECK(wrong == 0);
+    tex.filter_rule = GFX3D_FILTER_RULE_FLOOR;
+    CHECK((gfx3d_sample_texture(&mem, &tex, 1.0f / 4.0f, 0.5f, 0.0f, NULL) & 0xff) == 40);
+
+    /* a = u - 1/2, the cell of a number m - 1 above ceil(a L) - 1; the right texel weighs m % L parts of L */
+    for (unsigned int bits = 3; bits <= 4; bits++) {
+        const int one = 1 << bits;
+
+        cells_texture(&tex, bits, GFX3D_FILTER_LINEAR);
+        wrong = 0;
+        for (int i = 1; i < 4 * 2048 - 1; i++) { /* a coordinate a multiple of 1/2048, so an edge now and then */
+            const double a    = i / 2048.0;
+            const int    m    = (int) ceil(a * one) - 1;
+            const int    left = m >> bits;
+            const int    w    = (m & (one - 1)) << (8 - bits);
+            const int    l    = (left < 0) ? 0 : left; /* clamped, as the texture wraps */
+            const int    r    = ((left + 1) > 3) ? 3 : (left + 1);
+            const int    want = ((l * 40) * (256 - w) + (r * 40) * w + 128) >> 8;
+            const float  s    = (float) ((a + 0.5) / 4.0);
+
+            tex.wrap_s = GFX3D_WRAP_CLAMP;
+            wrong += (gfx3d_sample_texture(&mem, &tex, s, 0.5f, 0.0f, NULL) & 0xff) != (uint32_t) want;
+        }
+        CHECK(wrong == 0);
+    }
+
+    /* the fraction in 256ths, the lerps rounded: 4/256 of 0 and 40 is 1, where the truncated lerp is 0 */
+    cells_texture(&tex, 8, GFX3D_FILTER_LINEAR);
+    CHECK((gfx3d_sample_texture(&mem, &tex, (0.5f + 0.015625f) / 4.0f, 0.5f, 0.0f, NULL) & 0xff) == 1);
+
+    /* the key is of the texel that weighs more: 40 is keyed, and the cell below the middle is the left's */
+    cells_texture(&tex, 4, GFX3D_FILTER_LINEAR);
+    tex.key_rule    = GFX3D_KEY_RULE_NEARER_LEVEL;
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0xff282828;
+    tex.key[0].mask = 0xffffffff;
+    for (int right = 0; right < 2; right++) {
+        int keyed = 0;
+
+        gfx3d_sample_texture(&mem, &tex, (1.0f + (right ? 1.0f : 0.0f) * 0.01f) / 4.0f, 0.5f, 0.0f, &keyed);
+        CHECK(keyed == right);
+    }
+}
+
+/* A texture of levels levels of 8 by 8 texels, each of one colour, the level's number times 16, past the rows of
+   RGB565 pixels drawn. */
+static void
+leveled_texture(gfx3d_texture_t *tex, unsigned int levels)
+{
+    uint32_t at = PITCH * HEIGHT;
+
+    small_texture(tex, 0);
+    tex->format      = GFX3D_FMT_ARGB8888;
+    tex->log2_width  = 3;
+    tex->log2_height = 3;
+    tex->levels      = levels;
+    for (unsigned int level = 0; level < levels; level++) {
+        const uint32_t side = 8u >> level;
+
+        tex->level_offset[level] = at;
+        for (uint32_t i = 0; i < side * side; i++)
+            gfx3d_store_le(vram + at + i * 4, 4, 0xff000000u | (level * 0x101010u));
+        at += side * side * 4;
+    }
+}
+
+/* What a texture samples at a level of detail under each rule: the levels, and the second's weight. */
+static void
+test_lod_rules(void)
+{
+    static const struct {
+        gfx3d_lod_rule_t   rule;
+        gfx3d_filter_t     min;
+        gfx3d_mip_filter_t mip;
+        float              lod;
+        unsigned int       levels;
+        unsigned int       first;
+        uint32_t           fraction;
+    } cases[] = {
+        { GFX3D_LOD_FOOTPRINT,        GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  0.5f,    2, 0, 128 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  0.5f,    2, 0, 106 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  1.75f,   2, 1, 174 },
+        { GFX3D_LOD_FOOTPRINT_LINEAR, GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  3.0f,    1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0.0f,    1, 0, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 0.0625f, 1, 1, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 1.0f,    1, 1, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 1.0625f, 1, 2, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_NEAREST, 40.0f,   1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_NEAREST, 2.5f,    1, 1, 0   }, /* two short of 3 */
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  1.5625f, 2, 1, 144 },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  2.0f,    2, 2, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_NEAREST, GFX3D_MIP_LINEAR,  3.0f,    1, 3, 0   },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  0.25f,   2, 0, 64  },
+        { GFX3D_LOD_TRIANGLE_W,       GFX3D_FILTER_LINEAR,  GFX3D_MIP_LINEAR,  1.0f,    1, 1, 0   },
+    };
+    gfx3d_texture_plan_t plan;
+    gfx3d_texture_t      tex;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        leveled_texture(&tex, 4);
+        tex.lod_rule   = cases[i].rule;
+        tex.min_filter = cases[i].min;
+        tex.mip_filter = cases[i].mip;
+        gfx3d_texture_plan(&tex, cases[i].lod, &plan);
+        CHECK((plan.levels == cases[i].levels) && (plan.level[0] == cases[i].first));
+        CHECK((plan.levels < 2) || (plan.level[1] == cases[i].first + 1));
+        CHECK(plan.fraction == cases[i].fraction);
+    }
+
+    /* two levels: a bilinear filter reaches the last */
+    leveled_texture(&tex, 2);
+    tex.lod_rule   = GFX3D_LOD_TRIANGLE_W;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    tex.mip_filter = GFX3D_MIP_NEAREST;
+    gfx3d_texture_plan(&tex, 1.0f, &plan);
+    CHECK(plan.level[0] == 1);
+
+    /* the lerp between two levels rounds as well: level 0 is 0 and level 1 is 1 in its one texel, weighed 1/2 is 0.5 */
+    leveled_texture(&tex, 2);
+    tex.filter_rule = GFX3D_FILTER_RULE_CELLS;
+    tex.mip_filter  = GFX3D_MIP_LINEAR;
+    for (uint32_t i = 0; i < 64; i++)
+        gfx3d_store_le(vram + tex.level_offset[0] + i * 4, 4, 0xff000000u);
+    for (uint32_t i = 0; i < 16; i++)
+        gfx3d_store_le(vram + tex.level_offset[1] + i * 4, 4, 0xff010101u);
+    CHECK((gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.5f, NULL) & 0xff) == 1); /* (0 * 128 + 1 * 128 + 128) >> 8 */
+    tex.filter_rule = GFX3D_FILTER_RULE_FLOOR;
+    CHECK((gfx3d_sample_texture(&mem, &tex, 0.5f, 0.5f, 0.5f, NULL) & 0xff) == 0);
+}
+
+/* The level of detail of GFX3D_LOD_TRIANGLE_W is the first vertex's lod less log2 of w, in 16ths for the mantissa; one
+   state serves triangles of other values, drawn alike by the interpreter, on four threads and by a compiled span. */
+static void
+test_triangle_lod(void)
+{
+    static const struct {
+        float        lod;
+        float        w;
+        unsigned int level;
+    } cases[] = {
+        { 1.0f,    1.0f,  1 },
+        { 1.0625f, 1.0f,  2 },
+        { 0.0f,    1.0f,  0 },
+        { 0.0f,    0.5f,  1 },
+        { 1.0f,    0.5f,  2 },
+        { 0.0f,    0.75f, 1 }, /* 0.4375, above 0 */
+        { -1.0f,   0.75f, 0 }, /* below 0: the largest */
+        { 0.5f,    0.75f, 1 },
+        { 1.5f,    2.0f,  1 },
+        { 9.0f,    1.0f,  3 },
+        { 1.0f,    0.0f,  1 }, /* no w: no term */
+    };
+    gfx3d_state_t  st;
+    gfx3d_batch_t *batch;
+    gfx3d_vertex_t v[3];
+    uint8_t        serial[sizeof(vram)];
+
+    state_rgb565(&st);
+    st.gouraud          = 0;
+    st.textures         = 1;
+    st.perspective      = 1;
+    st.texture_function = GFX3D_TEX_REPLACE;
+    for (int mode = 0; mode < 2; mode++) {
+        memset(vram, 0, sizeof(vram));
+        leveled_texture(&st.texture[0], 4);
+        st.texture[0].lod_rule   = GFX3D_LOD_TRIANGLE_W;
+        st.texture[0].mip_filter = GFX3D_MIP_NEAREST;
+        batch                    = mode ? gfx3d_batch_create(&mem, 4) : NULL;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            const float y = (float) (i * 2) + 1.0f;
+
+            v[0] = vertex(0, y, 0.0f, 0xffffffff);
+            v[1] = vertex(6, y, 0.0f, 0xffffffff);
+            v[2] = vertex(0, y + 2, 0.0f, 0xffffffff);
+            for (int k = 0; k < 3; k++) {
+                v[k].lod[0]        = (k == 0) ? cases[i].lod : 77.0f; /* the first vertex's */
+                v[k].attr.tex[0].s = 0.0f;
+                v[k].attr.tex[0].t = 0.0f;
+                v[k].attr.tex[0].w = cases[i].w;
+            }
+            if (batch)
+                gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+            else
+                gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+            if (!batch)
+                CHECK((pixel(0, (int) y) & 31) == (cases[i].level * 16) >> 3);
+        }
+        if (batch) {
+            CHECK(gfx3d_batch_pending(batch) == sizeof(cases) / sizeof(cases[0])); /* one state for all */
+            gfx3d_batch_flush(batch);
+            gfx3d_batch_close(batch);
+            CHECK(!memcmp(vram, serial, sizeof(vram)));
+        } else
+            memcpy(serial, vram, sizeof(serial));
+    }
 }
 
 /* A colour and a depth buffer in a Morton order draw, fill and blit each pixel where its order puts it, as the same
@@ -1818,6 +2304,64 @@ test_batch_keeps_palette(void)
     gfx3d_renderer_close(renderer);
 }
 
+/* A batch of more paletted states than it first has room for keeps each state's palette. The C library overwrites what
+   it frees, and a block behind the states keeps them from growing in place, so that a palette left where they were
+   shows. */
+static void
+test_batch_keeps_palettes_of_many_states(void)
+{
+    enum { COUNT = 64 };
+    void           *behind[COUNT];
+    gfx3d_memory_t  serial_mem;
+    static uint8_t  serial_vram[sizeof(vram)];
+    static uint32_t palettes[COUNT][256];
+    gfx3d_state_t   st;
+    gfx3d_batch_t  *batch;
+
+    serial_mem      = mem;
+    serial_mem.base = serial_vram;
+    memset(vram, 0, sizeof(vram));
+    memset(serial_vram, 0, sizeof(serial_vram));
+    state_rgb565(&st);
+    st.textures = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_CI8;
+    st.texture[0].log2_width      = 2;
+    st.texture[0].log2_height     = 2;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = sizeof(vram) - 16;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+    batch                         = gfx3d_batch_create(&mem, 4);
+    CHECK(batch != NULL);
+    if (!batch)
+        return;
+#ifdef __GLIBC__
+    mallopt(M_PERTURB, 0x5a);
+    mallopt(M_MMAP_THRESHOLD, 1 << 25); /* blocks that can be left behind, not remapped */
+#endif
+    for (int i = 0; i < COUNT; i++) { /* each in a cell of 4 pixels of its own */
+        const float          x    = (float) ((i % (WIDTH / 4)) * 4);
+        const float          y    = (float) ((i / (WIDTH / 4)) * 4);
+        const gfx3d_vertex_t v[3] = { vertex(x, y, 0.0f, 0xffffffff), vertex(x + 4, y, 0.0f, 0xffffffff), vertex(x, y + 4, 0.0f, 0xffffffff) };
+
+        for (int k = 0; k < 256; k++)
+            palettes[i][k] = 0xff000000u | ((uint32_t) (i * 37 + k * 5) * 0x10101u);
+        st.texture[0].palette = palettes[i];
+        gfx3d_batch_draw(batch, &st, NULL, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&serial_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        behind[i] = malloc(64);
+    }
+    CHECK(gfx3d_batch_pending(batch) == COUNT); /* drawn together, as a batch of one state each */
+    gfx3d_batch_flush(batch);
+    gfx3d_batch_close(batch);
+    for (int i = 0; i < COUNT; i++)
+        free(behind[i]);
+#ifdef __GLIBC__
+    mallopt(M_PERTURB, 0);
+#endif
+    CHECK(!memcmp(vram, serial_vram, sizeof(vram)));
+}
+
 /* The interpreter as a span. */
 static void
 interpreted_span(const gfx3d_span_memory_t *m, const gfx3d_state_t *st, int y, int x0, int x1, const gfx3d_attr_t *start,
@@ -2151,6 +2695,45 @@ random_unit(uint32_t *seed, gfx3d_source_t first, gfx3d_source_t second)
     return u;
 }
 
+#if defined(GFX3D_JIT_X86_64)
+/* A part given its own product a fourth of the time, and an operand of it quantized an eighth: c only where the part
+   weighs by GFX3D_PRODUCT_SHIFT, as the x86-64 compiler weighs it. */
+static void
+random_part_product(uint32_t *seed, gfx3d_combine_t *k, gfx3d_product_t product)
+{
+    gfx3d_operand_t *o[4] = { &k->a, &k->b, &k->c, &k->d };
+    unsigned int     i;
+
+    if ((next_random(seed) % 4) == 0) {
+        k->own_product = 1;
+        k->product     = (gfx3d_product_t) (next_random(seed) % 3);
+    }
+    if (next_random(seed) % 8)
+        return;
+    i = next_random(seed) % 4;
+    if ((i != 2) || ((k->own_product ? k->product : product) == GFX3D_PRODUCT_SHIFT))
+        o[i]->quantize = 1;
+}
+
+/* Every product for a random combiner, its units' own and quantized operands, and SELECTED by other bits. */
+static void
+random_unit_products(uint32_t *seed, gfx3d_combiner_t *c)
+{
+    gfx3d_unit_t *units[GFX3D_MAX_TEXTURES + 2];
+
+    c->product     = (gfx3d_product_t) (next_random(seed) % 3);
+    c->select_bits = (next_random(seed) % 4) ? 0 : (uint8_t) next_random(seed);
+    for (int i = 0; i < GFX3D_MAX_TEXTURES; i++)
+        units[i] = &c->stage[i];
+    units[GFX3D_MAX_TEXTURES]     = &c->color;
+    units[GFX3D_MAX_TEXTURES + 1] = &c->fog;
+    for (int i = 0; i < GFX3D_MAX_TEXTURES + 2; i++) {
+        random_part_product(seed, &units[i]->rgb, c->product);
+        random_part_product(seed, &units[i]->alpha, c->product);
+    }
+}
+#endif
+
 /* A random texture of up to 32x32 texels from offset, or anywhere in its own memory, past whose end it may run;
    its levels one after another, some rows apart by more than their width; with every format, wrap, filter, mipmap
    filter and parity, a fixed or a biased level of detail, colour keys, palette indices, bilinear weights and zero
@@ -2218,6 +2801,101 @@ random_texture(uint32_t *seed, gfx3d_texture_t *tex, uint32_t offset, const uint
     return tex->memory ? offset : at;
 }
 
+/* The samplers' fast path reads every level it takes as the general path does: random textures of every format, in
+   rows, tiles, Morton and compact Morton layouts or an order of their own, in flat or paged memory or with levels in
+   memories of their own, under every wrap, filter, filter rule, rule of the level of detail, key, key rule and
+   key_nearest, opaque or not, offset by part of a texel or not, each sampled at random places beside the general
+   path's sample, the key it reports with it, and its nearest texel. */
+static void
+test_texel_fast_path(void)
+{
+    static uint8_t      texels[8192];
+    static uint8_t      apart[4096];
+    static uint32_t     pages[sizeof(texels) >> 8];
+    static uint32_t     tables[GFX3D_MAX_LEVELS][2][32];
+    static uint32_t     palette[256];
+    static uint32_t     codebook[1024];
+    gfx3d_texel_order_t order[GFX3D_MAX_LEVELS];
+    const gfx3d_memory_t flat  = { texels, sizeof(texels) };
+    const gfx3d_memory_t own   = { apart, sizeof(apart) };
+    const gfx3d_memory_t paged = { texels, sizeof(texels), pages, 8 };
+    uint32_t            seed   = 31;
+    int                 differ = 0;
+
+    for (size_t i = 0; i < sizeof(texels); i++)
+        texels[i] = (uint8_t) next_random(&seed);
+    for (size_t i = 0; i < sizeof(apart); i++)
+        apart[i] = (uint8_t) next_random(&seed);
+    for (int i = 0; i < 256; i++)
+        palette[i] = next_random(&seed) * 2654435761u;
+    for (int i = 0; i < 1024; i++)
+        codebook[i] = next_random(&seed) * 40503u;
+    for (size_t i = 0; i < (sizeof(pages) / sizeof(pages[0])); i++)
+        pages[i] = (uint32_t) (((i * 7) % (sizeof(pages) / sizeof(pages[0]))) << 8);
+    for (int iter = 0; iter < 3000; iter++) {
+        gfx3d_texture_t       tex;
+        const gfx3d_memory_t *mem;
+
+        random_texture(&seed, &tex, 0, palette, &own);
+        tex.format   = (gfx3d_format_t) (next_random(&seed) % (GFX3D_FMT_VQ8 + 1));
+        tex.codebook = codebook;
+        tex.layout   = (next_random(&seed) % 4) ? GFX3D_LAYOUT_ROWS : ((next_random(&seed) & 1) ? GFX3D_LAYOUT_MORTON : GFX3D_LAYOUT_COMPACT_MORTON);
+        if ((next_random(&seed) % 4) == 0) { /* each level's texels in an order: rows' bits swapped about */
+            for (unsigned int l = 0; l < GFX3D_MAX_LEVELS; l++) {
+                const uint32_t w    = gfx3d_level_size(tex.log2_width, l);
+                const uint32_t h    = gfx3d_level_size(tex.log2_height, l);
+                const uint32_t flip = next_random(&seed);
+
+                for (uint32_t u = 0; (u < w) && (u < 32); u++)
+                    tables[l][0][u] = u ^ (flip & (w - 1));
+                for (uint32_t v = 0; (v < h) && (v < 32); v++)
+                    tables[l][1][v] = (v ^ ((flip >> 8) & (h - 1))) * w;
+                order[l].u = tables[l][0];
+                order[l].v = tables[l][1];
+            }
+            tex.order = order;
+        }
+        if (!tex.memory && ((next_random(&seed) % 6) == 0))
+            tex.memory = &paged;
+        for (unsigned int l = 0; l < tex.levels; l++)
+            if ((next_random(&seed) % 8) == 0)
+                tex.level_memory[l] = &own;
+        if ((next_random(&seed) % 6) == 0)
+            tex.wrap_s = GFX3D_WRAP_MIRROR_COMPLEMENT;
+        tex.filter_rule  = (next_random(&seed) & 1) ? GFX3D_FILTER_RULE_CELLS : GFX3D_FILTER_RULE_FLOOR;
+        tex.lod_rule     = (gfx3d_lod_rule_t) (next_random(&seed) % (GFX3D_LOD_TRIANGLE_W + 1));
+        tex.key_nearest  = (next_random(&seed) % 6) == 0;
+        tex.key_rule     = (gfx3d_key_rule_t) (next_random(&seed) % 3);
+        tex.opaque       = next_random(&seed) & 1;
+        tex.pair_chroma  = next_random(&seed) & 1;
+        tex.texel_offset = (next_random(&seed) % 3) ? 0.0f : 0.5f;
+        mem              = tex.memory ? tex.memory : &flat;
+        for (int k = 0; k < 16; k++) {
+            const float s   = (float) (next_random(&seed) % 5000) / 1000.0f - 2.0f;
+            const float t   = (float) (next_random(&seed) % 5000) / 1000.0f - 2.0f;
+            const float lod = (float) (next_random(&seed) % 1000) / 100.0f - 2.0f;
+            uint32_t    fast[2];
+            uint32_t    slow[2];
+            int         keyed[2];
+
+            gfx3d_texel_fast = 1;
+            fast[0]          = gfx3d_sample_texture(mem, &tex, s, t, lod, &keyed[0]);
+            fast[1]          = gfx3d_nearest_texel(mem, &tex, s, t, lod);
+            gfx3d_texel_fast = 0;
+            slow[0]          = gfx3d_sample_texture(mem, &tex, s, t, lod, &keyed[1]);
+            slow[1]          = gfx3d_nearest_texel(mem, &tex, s, t, lod);
+            if ((fast[0] != slow[0]) || (fast[1] != slow[1]) || (keyed[0] != keyed[1])) {
+                if (differ++ < 8)
+                    fprintf(stderr, "fast texels differ: iteration %d format %d layout %d order %d wrap %d/%d filter %d/%d rule %d lod rule %d: %08x/%08x %d, not %08x/%08x %d\n",
+                            iter, tex.format, tex.layout, tex.order != NULL, tex.wrap_s, tex.wrap_t, tex.mag_filter, tex.min_filter,
+                            tex.filter_rule, tex.lod_rule, fast[0], fast[1], keyed[0], slow[0], slow[1], keyed[1]);
+            }
+        }
+    }
+    gfx3d_texel_fast = 1;
+    CHECK(!differ);
+}
+
 /* The host's compiler, where it has one, draws every state it compiles exactly as the interpreter does: random
    states and triangles, with colours, depths and texture coordinates out of range, NaN, partial write masks, rows
    that leave video memory, depth in the colour's bytes and texels under the pixels drawn, through up to two random
@@ -2280,7 +2958,18 @@ test_jit_host_matches_interpreter(void)
         st.blend_src           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.blend_dst           = (gfx3d_blend_t) (next_random(&seed) % 11);
         st.dest_alpha          = (gfx3d_dest_alpha_t) (next_random(&seed) % 7);
+#if defined(GFX3D_JIT_X86_64)
+        st.blend_product       = (gfx3d_product_t) (next_random(&seed) % 3);
+        st.blend_arithmetic    = (gfx3d_blend_arithmetic_t) (next_random(&seed) & 1);
+        st.dest_key.mode       = (next_random(&seed) % 4) ? GFX3D_KEY_OFF : ((next_random(&seed) & 1) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL);
+        st.dest_key.mask       = next_random(&seed) * 2654435761u;
+        st.dest_key.key        = next_random(&seed);
+        st.dither              = ((next_random(&seed) % 3) == 0) ? (gfx3d_dither_kind_t) (1 + next_random(&seed) % 3) : GFX3D_DITHER_NONE;
+        st.dither_matrix       = (gfx3d_dither_matrix_t) (next_random(&seed) % 3);
+        st.dither_red_max      = (next_random(&seed) % 4) ? 0 : (uint8_t) (1 + next_random(&seed) % 7);
+#else /* what the other compilers compile so far */
         st.dither              = ((next_random(&seed) % 3) == 0) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+#endif
         st.round               = next_random(&seed) & 1;
         st.fog                 = next_random(&seed) & 1;
         st.fog_color           = next_random(&seed);
@@ -2304,6 +2993,9 @@ test_jit_host_matches_interpreter(void)
             st.combiner.fog.alpha = random_combine(&seed);
             st.combiner.color0    = next_random(&seed) * 2654435761u;
             st.combiner.color1    = next_random(&seed) * 40503u;
+#if defined(GFX3D_JIT_X86_64)
+            random_unit_products(&seed, &st.combiner);
+#endif
         }
         for (int k = 0; k < 3; k++) {
             const float x = (float) (next_random(&seed) % 80) - 8.0f;
@@ -2337,11 +3029,12 @@ test_jit_host_matches_interpreter(void)
         if (!match) {
             fprintf(stderr,
                     "compiled span differs: iteration %d format %d gouraud %d depth %d/%d func %d bits %u specular %d "
-                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d round %d fog %d combine %d/%d "
+                    "alpha test %d/%d/%d blend %d %d/%d dest alpha %d dither %d/%d/%u round %d fog %d combine %d/%d "
                     "textures %u perspective %d function %d mask %d diffuse texel %d\n",
                     iter, st.color_format, st.gouraud, st.depth_test, st.depth_write, st.depth_func, st.depth_bits,
                     st.specular, st.alpha_test, st.alpha_func, st.alpha_test_input, st.blend, st.blend_src,
-                    st.blend_dst, st.dest_alpha, st.dither, st.round, st.fog, st.combine, st.combiner.product,
+                    st.blend_dst, st.dest_alpha, st.dither, st.dither_matrix, st.dither_red_max, st.round, st.fog, st.combine,
+                    st.combiner.product,
                     st.textures, st.perspective, st.texture_function, st.texel_alpha_mask, st.diffuse_texel);
             failures++;
             break;
@@ -2596,8 +3289,8 @@ test_jit_register_combiner(void)
 }
 
 /* The host's compiler draws what the interpreter does, or leaves the draw to it, under the keys it does not
-   compile: the second key, a key on an opaque texture's stored alpha, and a key on the nearest texel. Each keys
-   the ARGB1555 texels whose alpha is 0. */
+   compile: the second key, a key on an opaque texture's stored alpha, a key on the nearest texel, and the two rules
+   that leave the texels' colour as it is. Each keys the ARGB1555 texels whose alpha is 0. */
 static void
 test_jit_texel_keys(void)
 {
@@ -2617,17 +3310,19 @@ test_jit_texel_keys(void)
         v[k].attr.tex[0].s = (k == 1) ? 1.25f : -0.25f;
         v[k].attr.tex[0].t = (k == 2) ? 1.25f : -0.25f;
     }
-    for (int variant = 0; variant < 3; variant++) {
+    for (int variant = 0; variant < 5; variant++) {
         gfx3d_state_t      st;
         gfx3d_texture_t   *tex = &st.texture[0];
         gfx3d_texel_key_t *key = &tex->key[(variant == 0) ? 1 : 0];
 
         compiled_texture_state(&st);
         tex->format      = GFX3D_FMT_ARGB1555;
-        tex->mag_filter  = (variant == 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
+        tex->mag_filter  = (variant >= 2) ? GFX3D_FILTER_LINEAR : GFX3D_FILTER_NEAREST;
         tex->min_filter  = tex->mag_filter;
         tex->opaque      = variant == 1;
         tex->key_nearest = variant == 2;
+        if (variant >= 3)
+            tex->key_rule = (variant == 3) ? GFX3D_KEY_RULE_ANY : GFX3D_KEY_RULE_NEARER_LEVEL;
         key->func        = GFX3D_CMP_EQUAL;
         key->key         = 0;
         key->mask        = 0xff000000;
@@ -2694,6 +3389,85 @@ test_jit_combine_operands(void)
                             failures++;
                         }
                     }
+    gfx3d_jit_close(jit);
+}
+
+/* A colour unit draws as the interpreter draws it under every product, the combiner's or the unit's own, with SELECTED
+   looking at other bits of the texture's alpha, and with quantized operands. The x86-64 compiler compiles each but a
+   quantized c under a product other than GFX3D_PRODUCT_SHIFT, whose -1 it leaves to the interpreter. */
+static void
+test_jit_unit_products(void)
+{
+    static const uint8_t select[] = { 0, 1, 0x40, 0x81 };
+    gfx3d_jit_t         *jit      = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t       v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0, 0x80c04020);
+    v[1] = vertex(48, 0, 0, 0x30208010);
+    v[2] = vertex(0, 48, 0, 0xf0ff00e0);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = (k == 1) ? 1.0f : 0.0f;
+        v[k].attr.tex[0].t = (k == 2) ? 1.0f : 0.0f;
+    }
+    for (int product = GFX3D_PRODUCT_ROUND; product <= GFX3D_PRODUCT_TRUNCATE; product++)
+        for (int own = -1; own <= GFX3D_PRODUCT_TRUNCATE; own++)
+            for (int variant = 0; variant < 4; variant++) {
+                const gfx3d_product_t weighs = (own < 0) ? (gfx3d_product_t) product : (gfx3d_product_t) own;
+                gfx3d_state_t         st;
+                gfx3d_combine_t       k;
+                int                   match;
+                int                   want;
+
+                memset(&k, 0, sizeof(k));
+                k.a = operand_of(GFX3D_SOURCE_TEXTURE);
+                k.c = operand_of(GFX3D_SOURCE_ITERATED);
+                if (own >= 0) {
+                    k.own_product = 1;
+                    k.product     = (gfx3d_product_t) own;
+                }
+                switch (variant) {
+                    case 1: /* the factor's top 4 bits */
+                        k.c.quantize = 1;
+                        break;
+                    case 2: /* the others' */
+                        k.a.quantize = 1;
+                        k.b          = operand_of(GFX3D_SOURCE_ITERATED);
+                        k.b.quantize = 1;
+                        k.d          = operand_of(GFX3D_SOURCE_TEXTURE);
+                        k.d.quantize = 1;
+                        break;
+                    case 3:
+                        k.a = operand_of(GFX3D_SOURCE_SELECTED);
+                        k.c = one();
+                        break;
+                    default:
+                        break;
+                }
+                compiled_texture_state(&st);
+                st.gouraud                 = 1;
+                st.combine                 = 1;
+                st.combiner.product        = (gfx3d_product_t) product;
+                st.combiner.select_bits    = select[(product * 4 + own + 1) & 3];
+                st.combiner.color0         = 0x80c04020;
+                st.combiner.stage[0].rgb   = pass_of(GFX3D_SOURCE_TEXEL);
+                st.combiner.stage[0].alpha = pass_of(GFX3D_SOURCE_TEXEL);
+                st.combiner.color.rgb      = k;
+                st.combiner.color.alpha    = k;
+                match                      = compiled_draw_matches(jit, &st, v);
+                want = (defined_x86_64_jit() && !((variant == 1) && (weighs != GFX3D_PRODUCT_SHIFT))) ? 1 : -1;
+                if ((match == 0) || (defined_x86_64_jit() && (match != want))) {
+                    fprintf(stderr, "compiled unit %s: product %d own %d variant %d select %02x\n",
+                            match ? ((match < 0) ? "not compiled" : "compiled where it should not be") : "differs", product, own,
+                            variant, st.combiner.select_bits);
+                    failures++;
+                }
+            }
     gfx3d_jit_close(jit);
 }
 
@@ -3180,6 +3954,142 @@ test_truncating_products(void)
     CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xffffff) == 0x404040);
 }
 
+/* SELECTED is colour 0 where stage 0's output alpha has bit 7 set, or of select_bits any of those bits, else the
+   iterated colour. */
+static void
+test_select_bits(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.stage[0].alpha.a            = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].alpha.c            = operand_of(GFX3D_SOURCE_ZERO);
+    c.stage[0].alpha.c.complement = 1; /* as it is */
+    c.color.alpha                 = c.stage[0].alpha;
+    c.color.alpha.a.source        = GFX3D_SOURCE_SELECTED;
+    c.color0                      = 0xff000000;
+    in.iterated                   = 0x30000000;
+
+    for (uint32_t bits = 0; bits <= 0x81; bits += (bits ? 0x80 : 1)) /* 0, 1 and 81h */
+        for (uint32_t a = 0; a < 256; a++) {
+            c.select_bits = (uint8_t) bits;
+            in.texel[0]   = a << 24;
+            CHECK((gfx3d_combine_pixel(&c, 1, &in) >> 24) == ((a & (bits ? bits : 0x80)) ? 0xff : 0x30));
+        }
+
+    /* the x86-64 compiler compiles a combiner that selects by other bits; the arm64 one leaves it to the interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_state_t      st;
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        st.combine      = 1;
+        st.combiner     = c;
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+        st.combiner.select_bits = 0;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* The combines of a combiner take products of their own, and the rest the combiner's: a modulate that truncates beside a
+   fog that rounds, as the ATI Rage Pro's. An operand quantized to its top 4 bits n, under the shifted product, weighs by
+   n + 1 16ths, none of n 0. */
+static void
+test_unit_products(void)
+{
+    gfx3d_combiner_t c;
+    gfx3d_inputs_t   in;
+
+    memset(&c, 0, sizeof(c));
+    memset(&in, 0, sizeof(in));
+    c.color.rgb.a = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c = operand_of(GFX3D_SOURCE_COLOR0);
+    c.fog         = c.color;
+    c.color0      = 0x00646464;
+    in.iterated   = 0xfffefefe;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 100); /* 254 * 100 / 255 is 99.6: rounded */
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+    c.color.rgb.own_product = 1;
+    c.color.rgb.product     = GFX3D_PRODUCT_TRUNCATE;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 99);
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+    c.product         = GFX3D_PRODUCT_TRUNCATE;
+    c.fog.rgb.own_product = 1;
+    c.fog.rgb.product     = GFX3D_PRODUCT_ROUND;
+    CHECK((gfx3d_fog_pixel(&c, &in, 0) & 0xff) == 100);
+
+    /* a unit's alpha takes the combiner's where its colour has its own */
+    memset(&c, 0, sizeof(c));
+    c.color.rgb.a           = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c           = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.alpha           = c.color.rgb;
+    c.color.rgb.own_product = 1;
+    c.color.rgb.product     = GFX3D_PRODUCT_TRUNCATE;
+    c.color0                = 0x64646464;
+    in.iterated             = 0xfefefefe;
+    CHECK(gfx3d_combine_pixel(&c, 0, &in) == 0x64636363);
+    in.iterated = 0xfffefefe;
+
+    /* a stage's, and the texel stage beside it the combiner's */
+    memset(&c, 0, sizeof(c));
+    c.stage[1]               = c.stage[0];
+    c.stage[0].rgb.a         = operand_of(GFX3D_SOURCE_TEXEL);
+    c.stage[0].rgb.c         = operand_of(GFX3D_SOURCE_COLOR0);
+    c.stage[0].rgb.own_product = 1;
+    c.stage[0].rgb.product     = GFX3D_PRODUCT_TRUNCATE;
+    c.color0                 = 0x00646464;
+    c.color.rgb.a            = operand_of(GFX3D_SOURCE_TEXTURE);
+    c.color.rgb.c            = operand_of(GFX3D_SOURCE_ZERO);
+    c.color.rgb.c.complement = 1; /* as it is */
+    in.texel[0]              = 0x00fefefe;
+    CHECK((gfx3d_combine_pixel(&c, 1, &in) & 0xff) == 99);
+
+    /* the quantized operand: 0x7f is n 7, 0x0f n 0 */
+    memset(&c, 0, sizeof(c));
+    c.product              = GFX3D_PRODUCT_SHIFT;
+    c.color.rgb.a          = operand_of(GFX3D_SOURCE_ITERATED);
+    c.color.rgb.c          = operand_of(GFX3D_SOURCE_COLOR0);
+    c.color.rgb.c.quantize = 1;
+    in.iterated            = 0xffc8c8c8; /* 200 */
+    c.color0               = 0x007f7f7f;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((16 * 8 * 200) >> 8));
+    c.color0 = 0x00ffffff;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 200);
+    c.color0 = 0x000f0f0f;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == 0);
+    c.color0 = 0x00101010;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((16 * 2 * 200) >> 8));
+    c.color.rgb.c.quantize = 0;
+    CHECK((gfx3d_combine_pixel(&c, 0, &in) & 0xff) == ((17 * 200) >> 8));
+
+    /* the x86-64 compiler compiles either but a quantized c under a rounding product; the arm64 one leaves both to the
+       interpreter */
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    {
+        gfx3d_state_t      st;
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        st.combine      = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.combiner.color.rgb.own_product = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+        st.combiner.color.rgb.own_product = 0;
+        st.combiner.color.rgb.c.quantize = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+        st.combiner.color.rgb.c.quantize   = 0;
+        st.combiner.color.alpha.b.quantize = 1;
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+    }
+#endif
+}
+
 /* Pixel x,y of a flat triangle drawn over rows of RGB565 red 30, green 62 and blue 0. */
 static uint32_t
 drawn_over_red_green(const gfx3d_state_t *st, int x, int y)
@@ -3289,6 +4199,174 @@ test_alpha_in_depth(void)
     st.depth_write = 0;
     draw_over_depth(&st, 0x1234, &color, &z);
     CHECK((color == 0x31a6) && (z == 0x1234));
+}
+
+/* The destination key of a triangle: a pixel whose stored destination matches is dropped, its depth and colour left
+   as they are, and one that does not match is drawn as without it. */
+static void
+test_dest_key(void)
+{
+    gfx3d_state_t st;
+    uint32_t      color;
+    uint32_t      z;
+
+    state_rgb565(&st);
+    st.gouraud     = 0;
+    st.dither      = GFX3D_DITHER_NONE;
+    st.depth_bits  = 16;
+    st.depth_write = 1;
+
+    /* equal to the key: dropped, the white and the old depth stay */
+    st.dest_key.mode = GFX3D_KEY_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0xffff;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x1234));
+
+    /* not equal to the key: drawn */
+    st.dest_key.key = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+
+    /* the mask picks the compared bits: the destination's red differs from the key's 0, so it is drawn */
+    st.dest_key.mask = 0xf800;
+    st.dest_key.key  = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the x86-64 compiler compiles a keyed state; the arm64 one leaves it to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+        gfx3d_state_t      jit_st = st;
+
+        jit_st.depth_write   = 0;
+        jit_st.dest_key.mode = GFX3D_KEY_EQUAL;
+        CHECK(gfx3d_jit_covered(&jit_st, &layout) == defined_x86_64_jit());
+        jit_st.dest_key.mode = GFX3D_KEY_OFF;
+        CHECK(gfx3d_jit_covered(&jit_st, &layout));
+    }
+#endif
+
+    /* NOT_EQUAL: dropped where the destination differs from the key, drawn where it is the same */
+    st.dest_key.mode = GFX3D_KEY_NOT_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0x0000;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x1234));
+    st.dest_key.key = 0xffff;
+    draw_over_depth(&st, 0x1234, &color, &z);
+    CHECK((color == 0xfa10) && (z == 0x3fff));
+}
+
+/* A drawn pixel stores the state's constant, through the write mask, in place of its colour: no blend, dither or
+   destination alpha applies, and the tests, the keys and the depth write do as without it. */
+static void
+test_constant_color(void)
+{
+    gfx3d_state_t st;
+    uint32_t      color;
+    uint32_t      z;
+
+    state_rgb565(&st);
+    st.gouraud        = 0;
+    st.dither         = GFX3D_DITHER_TRUNCATED;
+    st.depth_bits     = 16;
+    st.depth_write    = 1;
+    st.blend          = 1;
+    st.blend_src      = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst      = GFX3D_BLEND_INV_SRC_ALPHA;
+    st.dest_alpha     = GFX3D_DEST_ALPHA_ONE;
+    st.color_constant = 1;
+    st.constant_color = 0x1234;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0x1234) && (z == 0x3fff));
+    st.color_write_mask = 0x00f0;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xff3f) && (z == 0x3fff));
+    st.color_write_mask = 0xffff;
+
+    /* the alpha test sees the pixel's own alpha, 80h, and the destination key its stored colour */
+    st.alpha_test = 1;
+    st.alpha_func = GFX3D_CMP_GREATER;
+    st.alpha_ref  = 0x80;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x5678));
+    st.alpha_ref = 0x7f;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0x1234) && (z == 0x3fff));
+    st.dest_key.mode = GFX3D_KEY_EQUAL;
+    st.dest_key.mask = 0xffff;
+    st.dest_key.key  = 0xffff;
+    draw_over_depth(&st, 0x5678, &color, &z);
+    CHECK((color == 0xffff) && (z == 0x5678));
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the span compilers leave it to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+
+        gfx3d_state_reset(&st);
+        st.color_format = GFX3D_FMT_RGB565;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.color_constant = 1;
+        CHECK(!gfx3d_jit_covered(&st, &layout));
+    }
+#endif
+}
+
+/* The Mach64's blend rounds the sum of its two products once: (1 * 100 + 1 * 100 + 127) / 255 is 1, where a sum of the
+   two terms, each rounded, is 0. The factors are those of the state; the difference lasts through clamping. */
+static void
+test_blend_sum_once(void)
+{
+    gfx3d_state_t        st;
+    const gfx3d_vertex_t v[3] = { vertex(0, 0, 0, 0x64010101), vertex(8, 0, 0, 0x64010101), vertex(0, 8, 0, 0x64010101) };
+    const uint32_t       at   = (1 * WIDTH + 1) * 4;
+    uint32_t             got;
+
+    state_rgb565(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = WIDTH * 4;
+    st.gouraud            = 0;
+    st.dither             = GFX3D_DITHER_NONE;
+    st.blend              = 1;
+    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_dst          = GFX3D_BLEND_SRC_ALPHA;
+    st.blend_op           = GFX3D_BLEND_OP_ADD;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00010101);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0x000000); /* the terms round to 0 */
+
+    st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00010101);
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0x010101);
+
+#if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
+    /* the x86-64 compiler compiles it; the arm64 one leaves it to the interpreter */
+    {
+        gfx3d_jit_layout_t layout;
+
+        CHECK(gfx3d_jit_covered(&st, &layout) == defined_x86_64_jit());
+        st.blend_arithmetic = GFX3D_BLEND_TERMS;
+        CHECK(gfx3d_jit_covered(&st, &layout));
+        st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    }
+#endif
+
+    /* clamped at 255, not wrapped */
+    memset(vram, 0, sizeof(vram));
+    gfx3d_store_le(vram + at, 4, 0x00ffffff);
+    st.blend_src = GFX3D_BLEND_ONE;
+    st.blend_dst = GFX3D_BLEND_ONE;
+    gfx3d_draw_triangle(&mem, &st, &v[0], &v[1], &v[2], 0.5f);
+    got = gfx3d_load_le(vram + at, 4);
+    CHECK((got & 0xffffff) == 0xffffff);
 }
 
 /* The blend operations on one pixel: the weighed source and destination added, subtracted either way with a
@@ -3438,6 +4516,201 @@ test_jit_wrap_mirror_complement(void)
     gfx3d_jit_close(jit);
 }
 
+/* A texture in an order draws as the interpreter draws it: the host's compiler samples it with a call. */
+static void
+test_jit_texel_order(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    texel_orders_init();
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_RGB565;
+    st.texture[0].log2_width      = 3;
+    st.texture[0].log2_height     = 3;
+    st.texture[0].levels          = 2;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 128;
+    st.texture[0].order           = texel_orders;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* A 4444 texel widened with zero bits, in its colours alone, and with its own high bits. */
+static void
+test_zero_extend_color(void)
+{
+    gfx3d_texture_t tex;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 64);
+    tex.format = GFX3D_FMT_ARGB4444;
+    gfx3d_store_le(vram + 64, 2, 0x8123);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x88112233);
+    tex.zero_extend = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80102030);
+    tex.zero_extend = GFX3D_ZERO_EXTEND_COLOR;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x88102030);
+}
+
+/* A VQ8 texture draws as the interpreter draws it: the host's compiler samples it with a call. */
+static void
+test_jit_vq_texture(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    vq_blocks_init();
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_VQ8;
+    st.texture[0].log2_width      = 4;
+    st.texture[0].log2_height     = 4;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].codebook        = vq_blocks[0];
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* Textures of the Rage Pro's filter rule draw as the interpreter draws them: the host's compiler samples them with a
+   call. */
+static void
+test_jit_filter_cells(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    gfx3d_state_reset(&st);
+    st.color_format       = GFX3D_FMT_ARGB8888;
+    st.color_buffer.pitch = 64 * 4;
+    st.clip_right         = 64;
+    st.clip_bottom        = 64;
+    st.textures           = 1;
+    gfx3d_texture_reset(&st.texture[0]);
+    st.texture[0].format          = GFX3D_FMT_ARGB8888;
+    st.texture[0].log2_width      = 3;
+    st.texture[0].log2_height     = 3;
+    st.texture[0].levels          = 1;
+    st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+    st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter      = GFX3D_FILTER_LINEAR;
+    st.texture[0].filter_rule     = GFX3D_FILTER_RULE_CELLS;
+    st.texture[0].weight_bits     = 4;
+    st.texture_function           = GFX3D_TEX_REPLACE;
+
+    v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+    v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+    v[2] = vertex(2, 44, 0.5f, 0xff802010);
+    for (int k = 0; k < 3; k++) {
+        v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+        v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+    }
+    CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* A texture of each level of detail rule draws as the interpreter draws it: the host's compiler samples it with a
+   call, with the triangle's own value under GFX3D_LOD_TRIANGLE_W. */
+static void
+test_jit_lod_rules(void)
+{
+    gfx3d_jit_t   *jit = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_state_t  st;
+    gfx3d_vertex_t v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_TRIANGLE_W; rule++) {
+        gfx3d_state_reset(&st);
+        st.color_format       = GFX3D_FMT_ARGB8888;
+        st.color_buffer.pitch = 64 * 4;
+        st.clip_right         = 64;
+        st.clip_bottom        = 64;
+        st.perspective        = 1;
+        st.textures           = 1;
+        gfx3d_texture_reset(&st.texture[0]);
+        st.texture[0].format          = GFX3D_FMT_ARGB8888;
+        st.texture[0].log2_width      = 4;
+        st.texture[0].log2_height     = 4;
+        st.texture[0].levels          = 3;
+        st.texture[0].level_offset[0] = COMPILED_BUFFER * 2;
+        st.texture[0].level_offset[1] = COMPILED_BUFFER * 2 + 1024;
+        st.texture[0].level_offset[2] = COMPILED_BUFFER * 2 + 1024 + 256;
+        st.texture[0].mag_filter      = GFX3D_FILTER_LINEAR;
+        st.texture[0].min_filter      = GFX3D_FILTER_NEAREST;
+        st.texture[0].mip_filter      = GFX3D_MIP_LINEAR;
+        st.texture[0].lod_rule        = (gfx3d_lod_rule_t) rule;
+        st.texture_function           = GFX3D_TEX_REPLACE;
+
+        v[0] = vertex(0, 0, 0.5f, 0xff20c040);
+        v[1] = vertex(48, 3, 0.5f, 0xff40a020);
+        v[2] = vertex(2, 44, 0.5f, 0xff802010);
+        for (int k = 0; k < 3; k++) {
+            v[k].attr.tex[0].s = 0.3f + 1.7f * (float) k;
+            v[k].attr.tex[0].t = 2.6f - 1.1f * (float) k;
+            v[k].attr.tex[0].w = 0.4f + 0.4f * (float) k;
+            v[k].lod[0]        = 0.75f;
+        }
+        CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    }
+    gfx3d_jit_close(jit);
+}
+
 /* A blend and a combine weighing by truncated products, and a blend by the colour before the fog, draw as the
    interpreter draws them: the host's compiler leaves them to the interpreter. */
 static void
@@ -3516,6 +4789,62 @@ test_jit_dither_subtract(void)
     v[1] = vertex(48, 4, 0.5f, 0x2020c010);
     v[2] = vertex(2, 40, 0.9f, 0x4090ff30);
     CHECK(compiled_draw_matches(jit, &st, v) != 0);
+    gfx3d_jit_close(jit);
+}
+
+/* Every dither draws as the interpreter draws it: each kind, each matrix and the cap on red, into every 15/16-bit
+   target and one it leaves be, blended and not. The x86-64 compiler compiles each. */
+static void
+test_jit_dither_kinds(void)
+{
+    static const gfx3d_format_t        formats[]  = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_XRGB1555, GFX3D_FMT_ARGB4444,
+                                                      GFX3D_FMT_ARGB8888 };
+    static const gfx3d_dither_kind_t   kinds[]    = { GFX3D_DITHER_TRUNCATED, GFX3D_DITHER_FULL_RANGE, GFX3D_DITHER_FULL_RANGE_GREEN };
+    static const gfx3d_dither_matrix_t matrices[] = { GFX3D_DITHER_4X4, GFX3D_DITHER_4X8, GFX3D_DITHER_2X2 };
+    static const uint8_t               red_max[]  = { 0, 3, 6 };
+    gfx3d_jit_t                       *jit        = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t                     v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff0800);
+    v[1] = vertex(60, 3, 0.6f, 0xf008f7c4);
+    v[2] = vertex(5, 50, 0.9f, 0x803c10fb);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (size_t k = 0; k < (sizeof(kinds) / sizeof(kinds[0])); k++)
+            for (size_t m = 0; m < (sizeof(matrices) / sizeof(matrices[0])); m++)
+                for (size_t r = 0; r < (sizeof(red_max) / sizeof(red_max[0])); r++) {
+                    const uint32_t bpp = gfx3d_bytes_per_pixel(formats[f]);
+                    gfx3d_state_t  st;
+                    int            match;
+
+                    gfx3d_state_reset(&st);
+                    st.color_format       = formats[f];
+                    st.color_buffer.pitch = 64 * bpp;
+                    st.clip_right         = 64;
+                    st.clip_bottom        = 64;
+                    st.gouraud            = 1;
+                    st.dither             = kinds[k];
+                    st.dither_matrix      = matrices[m];
+                    st.dither_red_max     = red_max[r];
+                    st.blend              = (f + k + m + r) & 1;
+                    st.blend_src          = GFX3D_BLEND_SRC_ALPHA;
+                    st.blend_dst          = GFX3D_BLEND_INV_SRC_ALPHA;
+                    match                 = compiled_draw_matches(jit, &st, v);
+#if defined(GFX3D_JIT_X86_64)
+                    if (match != 1) {
+#else
+                    if (match == 0) {
+#endif
+                        fprintf(stderr, "compiled dither %s: format %d kind %d matrix %d red max %u blend %d\n",
+                                match ? "not compiled" : "differs", formats[f], kinds[k], matrices[m], red_max[r], st.blend);
+                        failures++;
+                    }
+                }
     gfx3d_jit_close(jit);
 }
 
@@ -3650,6 +4979,62 @@ test_jit_blends(void)
                     failures++;
                 }
             }
+    gfx3d_jit_close(jit);
+}
+
+/* A blend under every product and both arithmetics, with every pair of factors and every operation, and the
+   destination key's two modes on stored colours, draw as the interpreter draws them; the x86-64 compiler compiles each,
+   the arm64 one only the rounded terms without a key. */
+static void
+test_jit_blend_arithmetic(void)
+{
+    static const gfx3d_format_t formats[] = { GFX3D_FMT_RGB565, GFX3D_FMT_ARGB1555, GFX3D_FMT_ARGB4444, GFX3D_FMT_ARGB8888 };
+    gfx3d_jit_t                *jit       = gfx3d_jit_create(gfx3d_jit_host_compile);
+    gfx3d_vertex_t              v[3];
+
+    if (!gfx3d_jit_host_compile)
+        return; /* no compiler on this host */
+    CHECK(jit != NULL);
+    if (!jit)
+        return;
+    compiled_init();
+    v[0] = vertex(0, 0, 0.2f, 0x10ff8000);
+    v[1] = vertex(40, 2, 0.6f, 0xf000ff40);
+    v[2] = vertex(3, 30, 0.9f, 0x8040a0ff);
+    for (size_t f = 0; f < (sizeof(formats) / sizeof(formats[0])); f++)
+        for (int product = GFX3D_PRODUCT_ROUND; product <= GFX3D_PRODUCT_TRUNCATE; product++)
+            for (int arithmetic = GFX3D_BLEND_TERMS; arithmetic <= GFX3D_BLEND_SUM_ONCE; arithmetic++)
+                for (int fsrc = GFX3D_BLEND_ZERO; fsrc <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fsrc++)
+                    for (int fdst = GFX3D_BLEND_ZERO; fdst <= GFX3D_BLEND_SRC_ALPHA_SATURATE; fdst += 3) {
+                        const uint32_t bpp = gfx3d_bytes_per_pixel(formats[f]);
+                        const int      key = (fsrc + fdst + product) % 3; /* none, equal, not equal */
+                        gfx3d_state_t  st;
+                        int            match;
+
+                        gfx3d_state_reset(&st);
+                        st.color_format       = formats[f];
+                        st.color_buffer.pitch = 64 * bpp;
+                        st.clip_right         = 64;
+                        st.clip_bottom        = 64;
+                        st.gouraud            = 1;
+                        st.blend              = 1;
+                        st.blend_src          = (gfx3d_blend_t) fsrc;
+                        st.blend_dst          = (gfx3d_blend_t) fdst;
+                        st.blend_op           = (gfx3d_blend_op_t) ((fsrc + fdst) % 5);
+                        st.blend_wrap         = (fsrc >> 2) & 1;
+                        st.blend_product      = (gfx3d_product_t) product;
+                        st.blend_arithmetic   = (gfx3d_blend_arithmetic_t) arithmetic;
+                        st.dither             = (fdst & 1) ? GFX3D_DITHER_TRUNCATED : GFX3D_DITHER_NONE;
+                        st.dest_key.mode      = (key == 0) ? GFX3D_KEY_OFF : ((key == 1) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL);
+                        st.dest_key.mask      = (bpp == 2) ? 0x0f0f : 0x0000ff00;
+                        st.dest_key.key       = (uint32_t) (fsrc * 0x1111);
+                        match                 = compiled_draw_matches(jit, &st, v);
+                        if ((match == 0) || (defined_x86_64_jit() && (match != 1))) {
+                            fprintf(stderr, "compiled blend %s: format %d product %d arithmetic %d factors %d %d op %d key %d\n",
+                                    match ? "not compiled" : "differs", formats[f], product, arithmetic, fsrc, fdst, st.blend_op, key);
+                            failures++;
+                        }
+                    }
     gfx3d_jit_close(jit);
 }
 
@@ -4262,6 +5647,37 @@ test_texture_formats_more(void)
     }
 }
 
+/* A YUV texture converts by a matrix of its own, 4:2:2 and AYUV8888, and without one by BT.601. */
+static void
+test_yuv_matrix(void)
+{
+    /* red = Y, green = U, blue = V + 1 */
+    static const gfx3d_yuv_matrix_t own = {
+        .coef   = { { 2, 0, 0 }, { 0, 2, 0 }, { 0, 0, 2 } },
+        .offset = { 0, 0, 2 },
+        .shift  = 1
+    };
+    gfx3d_texture_t tex;
+
+    memset(vram, 0, sizeof(vram));
+    small_texture(&tex, 0);
+    gfx3d_store_le(vram, 4, 0x80408060); /* 4:2:2: Y0 60, U 80, Y1 40, V 80 */
+    tex.format      = GFX3D_FMT_YUYV;
+    tex.pair_chroma = 1;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == gfx3d_yuv_argb(&gfx3d_bt601, 0xff, 0x40, 0x80, 0x80));
+    tex.yuv = own;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xff608081);
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 1, 0, NULL) == 0xff408081);
+    tex.signed_chroma = 1; /* 80 is 128 below 0, which the conversion's unsigned chroma has at 0 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0xff600001);
+
+    small_texture(&tex, 0);
+    tex.format = GFX3D_FMT_AYUV8888; /* A 80, Y 40, U 80, V 60 */
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == gfx3d_yuv_argb(&gfx3d_bt601, 0x80, 0x40, 0x80, 0x60));
+    tex.yuv = own;
+    CHECK(gfx3d_fetch_texel(&mem, &tex, 0, 0, 0, NULL) == 0x80408061);
+}
+
 /* S3TC blocks of one 4x4 texture: DXT1 with four colours and with three and transparent black, made opaque, DXT3's
    4-bit alphas and DXT5's alphas with six between and with four and 0 and 255. Texel i of a block is (i & 3, i >> 2),
    its selector bits 2i. */
@@ -4501,6 +5917,79 @@ test_texel_keys(void)
     CHECK(!keyed);
 }
 
+/* The rules a keyed texel takes: under ANY the taps keep their colour and one keyed tap of any level discards the
+   pixel; under NEARER_LEVEL only the texel nearest the sample counts, in the level the fraction is nearer to. Both
+   leave the fetch of a texel as it is, keyed or not. */
+static void
+test_key_rules(void)
+{
+    gfx3d_texture_t tex;
+    uint32_t        plain;
+    int             keyed;
+
+    /* ARGB8888, 4x4, bilinear: texel (1, 1) keyed, at (1.2 / 4, 1.7 / 4) among the four the filter reads */
+    small_texture(&tex, 128);
+    tex.format     = GFX3D_FMT_ARGB8888;
+    tex.mag_filter = GFX3D_FILTER_LINEAR;
+    tex.min_filter = GFX3D_FILTER_LINEAR;
+    for (int i = 0; i < 16; i++)
+        gfx3d_store_le(vram + 128 + 4 * i, 4, 0xff000000u | (uint32_t) (i * 0x0f0f0f));
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+    tex.key[0].key  = 0xff000000u | 5 * 0x0f0f0f;
+
+    /* ZERO, the default: one keyed tap does not discard */
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+
+    /* ANY: it does, and the fetched texel keeps its colour */
+    tex.key_rule = GFX3D_KEY_RULE_ANY;
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(keyed);
+    CHECK((gfx3d_fetch_texel(&mem, &tex, 0, 1, 1, &keyed) == tex.key[0].key) && keyed);
+
+    /* ANY: no keyed tap draws as the texture without a key would */
+    tex.key[0].key = 0x12345678;
+    plain          = gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+    tex.key[0].func = GFX3D_CMP_NEVER;
+    CHECK(gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, NULL) == plain);
+    tex.key[0].func = GFX3D_CMP_EQUAL;
+
+    /* with a 2x2 level 1, trilinear at (0.6, 0.6): texel (2, 2) of level 0 and (1, 1) of level 1 are nearest */
+    tex.levels          = 2;
+    tex.level_offset[1] = 192;
+    tex.mip_filter      = GFX3D_MIP_LINEAR;
+    for (int i = 0; i < 4; i++)
+        gfx3d_store_le(vram + 192 + 4 * i, 4, 0xff100000u | (uint32_t) i);
+
+    /* ANY: a tap of level 1 alone discards */
+    tex.key[0].key = 0xff100003u;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.5f, &keyed);
+    CHECK(keyed);
+
+    /* NEARER_LEVEL: level 0 is nearer below the half, level 1 above it */
+    tex.key_rule   = GFX3D_KEY_RULE_NEARER_LEVEL;
+    tex.key[0].key = 0xff100003u;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
+    CHECK(!keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.7f, &keyed);
+    CHECK(keyed);
+    tex.key[0].key = 0xff000000u | 10 * 0x0f0f0f;
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.3f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.6f, 0.6f, 0.7f, &keyed);
+    CHECK(!keyed);
+
+    /* NEARER_LEVEL, one level: the nearest texel alone, not the others the filter reads */
+    tex.mip_filter = GFX3D_MIP_NONE;
+    tex.levels     = 1;
+    tex.key[0].key = 0xff000000u | 5 * 0x0f0f0f;
+    gfx3d_sample_texture(&mem, &tex, 1.2f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(keyed);
+    gfx3d_sample_texture(&mem, &tex, 0.8f / 4, 1.7f / 4, 0.0f, &keyed);
+    CHECK(!keyed);
+}
+
 /* A level in a memory of its own is read there, the others in the texture's: by a fetch, by a sample at its level
    of detail, and in a batch after a draw that wrote the level the texture's memory holds, which the batch draws
    first. */
@@ -4681,6 +6170,34 @@ test_texcache_finds_and_orders(void)
     small_texture(&tex, 32);
     CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
     CHECK((cache.oldest == &entries[2]) && (entries[2].older == NULL));
+
+    /* widened by another rule they are another texture */
+    small_texture(&tex, 64);
+    tex.format      = GFX3D_FMT_ARGB4444;
+    tex.zero_extend = 1;
+    gfx3d_texcache_add(&cache, &entries[2], &mem, &tex);
+    tex.zero_extend = GFX3D_ZERO_EXTEND_COLOR;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+
+    /* the same texels in another order are another texture, and so are the same indices by another codebook */
+    small_texture(&tex, 64);
+    tex.order = texel_orders;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+    small_texture(&tex, 64);
+    tex.format = GFX3D_FMT_VQ8;
+    gfx3d_texcache_add(&cache, &entries[1], &mem, &tex);
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == &entries[1]);
+    tex.codebook_id = 1;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
+
+    /* and so are the same YUV texels by another matrix */
+    small_texture(&tex, 96);
+    tex.format = GFX3D_FMT_YUYV;
+    gfx3d_texcache_remove(&cache, &entries[2]);
+    gfx3d_texcache_add(&cache, &entries[2], &mem, &tex);
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == &entries[2]);
+    tex.yuv = gfx3d_bt601;
+    CHECK(gfx3d_texcache_find(&cache, &mem, &tex) == NULL);
 }
 
 /* Texel memory is compared once per epoch, a memory_id names the texels instead, and a palette is compared always. */
@@ -5337,12 +6854,21 @@ main(void)
     test_guard();
     test_guard_drew_triangle();
     test_dither_full_range();
+    test_dither_rage_pro();
+    test_dither_red_max();
     test_fog_table_w();
     test_combine_keys();
     test_depth_sources();
     test_paged_memory();
     test_morton_index();
     test_morton_texture();
+    test_texel_order();
+    test_vq_texture();
+    test_zero_extend_color();
+    test_yuv_matrix();
+    test_filter_cells();
+    test_lod_rules();
+    test_triangle_lod();
     test_morton_buffers();
     test_memory_written();
     test_batch_other_pages();
@@ -5376,9 +6902,11 @@ main(void)
     test_batch_draws_past_the_row_at_once();
     test_batch_tiled_level_bands();
     test_batch_keeps_palette();
+    test_batch_keeps_palettes_of_many_states();
     test_jit_cache();
     test_jit_verify();
     test_compiled_rows();
+    test_texel_fast_path();
     test_jit_host_matches_interpreter();
 #if defined(GFX3D_JIT_X86_64) || defined(GFX3D_JIT_ARM64)
     test_jit_tiled_levels_inline();
@@ -5391,8 +6919,10 @@ main(void)
     test_jit_register_combiner();
     test_jit_bilinear_whole_fraction();
     test_jit_combine_operands();
+    test_jit_unit_products();
     test_jit_depth_shift();
     test_jit_blends();
+    test_jit_blend_arithmetic();
     test_jit_depth_under_color();
     test_jit_perspective_odd_w();
     test_jit_footprint_edges();
@@ -5405,12 +6935,22 @@ main(void)
     test_jit_detail_factor();
     test_jit_alpha_in_depth();
     test_jit_dither_subtract();
+    test_jit_dither_kinds();
     test_jit_truncating_products();
     test_jit_wrap_mirror_complement();
+    test_jit_texel_order();
+    test_jit_vq_texture();
+    test_jit_filter_cells();
+    test_jit_lod_rules();
     test_blend_ops();
+    test_blend_sum_once();
     test_alpha_in_depth();
+    test_dest_key();
+    test_constant_color();
     test_dither_subtract();
     test_truncating_products();
+    test_unit_products();
+    test_select_bits();
     test_blend_prefog_color();
     test_register_combiner();
     test_register_combiner_nv4();
@@ -5421,6 +6961,7 @@ main(void)
     test_far_texture_coordinates();
     test_texture_border();
     test_texel_keys();
+    test_key_rules();
     test_texture_formats_more();
     test_texture_blocks();
     test_texture_tiled_levels();

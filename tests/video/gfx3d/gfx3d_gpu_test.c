@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_queue.h"
 
@@ -160,6 +161,32 @@ texture(gfx3d_state_t *st, gfx3d_format_t format, unsigned int log2_size, unsign
         tex->level_offset[level] = at;
         at += side * side * gfx3d_bytes_per_pixel(format);
     }
+}
+
+/* An order of a level of 8x8 texels, 4x4 tiles of rows with a row's third bit turned by a column's third. */
+static const gfx3d_texel_order_t *
+order_of_8(void)
+{
+    static uint32_t            u[8];
+    static uint32_t            v[8];
+    static gfx3d_texel_order_t order = { u, v };
+
+    for (uint32_t c = 0; c < 8; c++) {
+        u[c] = (c & 3) | ((c & 4) << 2);
+        v[c] = ((c & 3) << 2) | ((c & 4) << 3) | ((c & 4) << 2);
+    }
+    return &order;
+}
+
+/* One of two codebooks of 256 blocks of 4 colours. */
+static const uint32_t *
+codebook_of(int k)
+{
+    static uint32_t blocks[2][1024];
+
+    for (uint32_t i = 0; i < 1024; i++)
+        blocks[k][i] = (i * 0x01040b13u) ^ (k ? 0x7f3a0055u : 0);
+    return blocks[k];
 }
 
 /* Stage 1 on a texture of its own, after stage 0's. */
@@ -384,6 +411,39 @@ fill_both(gfx3d_renderer_t *gpu, const gfx3d_buffer_t *b, unsigned int bytes, co
     gfx3d_fill(gpu, &f);
 }
 
+/* A rectangle of one 565 buffer into another, its corner from (src_x, src_y), under a raster operation, drawn both
+   ways in the memories given; a guard is told of it. What the renderer made of it. */
+static int
+copy_both(gfx3d_renderer_t *gpu, const gfx3d_memory_t *cpu, gfx3d_guard_t *guard, const gfx3d_buffer_t *from,
+          const gfx3d_buffer_t *to, const int rect[4], int src_x, int src_y, uint8_t rop)
+{
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t r;
+    int               taken;
+
+    gfx3d_blit_reset(&op);
+    op.dst.buffer            = *to;
+    op.dst.format            = GFX3D_FMT_RGB565;
+    op.source.kind           = GFX3D_BLIT_SRC_SURFACE;
+    op.source.surface.buffer = *from;
+    op.source.surface.format = GFX3D_FMT_RGB565;
+    for (int i = 0; i < 4; i++)
+        op.outcome[i].rop = rop;
+    r.left        = rect[0];
+    r.top         = rect[1];
+    r.right       = rect[2];
+    r.bottom      = rect[3];
+    r.src_x       = src_x;
+    r.src_y       = src_y;
+    op.rects      = &r;
+    op.rect_count = 1;
+    gfx3d_blit_memory(cpu, &op);
+    taken = gfx3d_blit(gpu, &op);
+    if (guard)
+        gfx3d_guard_blitted(guard, &op, NULL);
+    return taken;
+}
+
 /* A depth fill's word, a step deeper each round: a 16-bit depth, or a 24-bit one beside a stencil byte. */
 static uint32_t
 depth_fill(const gfx3d_state_t *st, int round)
@@ -558,6 +618,53 @@ test_paged_memory(gfx3d_backend_t backend)
     diff = differences(&st, 1);
     if (diff > OUTLIERS) {
         fprintf(stderr, "paged memory: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
+/* A copy held on the device over a paged video memory lands where the pages put its destination's pixels, as a CPU
+   that reads them finds. */
+static void
+test_copy_on_paged_memory(gfx3d_backend_t backend)
+{
+    static const int  rect[4]   = { 6, 3, 70, 60 };
+    gfx3d_memory_t    gpu_paged = gpu_mem;
+    gfx3d_memory_t    cpu_paged = cpu_mem;
+    gfx3d_renderer_t *gpu;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    int               taken;
+    int               diff;
+
+    for (uint32_t i = 0; i < (VRAM >> PAGE_LOG2); i++)
+        pages[i] = ((i * 173u + 5u) % (VRAM >> PAGE_LOG2)) << PAGE_LOG2;
+    gpu_paged.pages = cpu_paged.pages = pages;
+    gpu_paged.page_shift = cpu_paged.page_shift = PAGE_LOG2;
+    gpu                                         = gfx3d_renderer_create(&gpu_paged, backend);
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    for (int i = 0; i < 12; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, &first, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_paged, &first, &a, &b, &c, 0.5f);
+    }
+    taken = copy_both(gpu, &cpu_paged, NULL, &first.color_buffer, &second.color_buffer, rect, 9, 7, 0xcc);
+    gfx3d_synchronize_range(gpu, second.color_buffer.offset, (uint32_t) second.color_buffer.pitch * HEIGHT);
+    gfx3d_synchronize(gpu);
+    gfx3d_renderer_close(gpu);
+    unpage();
+    if (taken != GFX3D_BLIT_HELD) {
+        fprintf(stderr, "copy on paged memory: taken as %d\n", taken);
+        failures++;
+    }
+    diff = differences(&first, 1) + differences(&second, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "copy on paged memory: %d pixels differ\n", diff);
         failures++;
     }
 }
@@ -759,6 +866,59 @@ test_lines(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A device copies a rectangle of one colour image into another at a place of its own, and leaves the rest of it. */
+static void
+test_copy_to_a_position(gfx3d_backend_t backend)
+{
+    enum { SIZE = 16 };
+    static const gfx3d_rect_t all     = { 0, 0, SIZE, SIZE };
+    static const gfx3d_rect_t part    = { 2, 3, 10, 9 };
+    static const uint8_t      rest[4] = { 1, 2, 3, 4 };
+    const int                 x       = 5;
+    const int                 y       = 6;
+    const gfx3d_device_t     *device  = (backend == GFX3D_BACKEND_OPENGL) ? &gfx3d_gl_device : &gfx3d_sdl_gpu_device;
+    void                     *dev     = device->open((backend == GFX3D_BACKEND_VULKAN) ? "vulkan" : ((backend == GFX3D_BACKEND_METAL) ? "metal" : NULL));
+    uint8_t                   from[SIZE * SIZE * 4];
+    uint8_t                   to[SIZE * SIZE * 4];
+    void                     *source;
+    void                     *other;
+    int                       wrong = 0;
+
+    if (!dev) {
+        fprintf(stderr, "copy to a position: the device did not open\n");
+        failures++;
+        return;
+    }
+    source = device->image(dev, GFX3D_IMAGE_COLOR, SIZE, SIZE);
+    other  = device->image(dev, GFX3D_IMAGE_COLOR, SIZE, SIZE);
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        from[i * 4]     = (uint8_t) (16 * (i % SIZE));
+        from[i * 4 + 1] = (uint8_t) (16 * (i / SIZE));
+        from[i * 4 + 2] = (uint8_t) i;
+        from[i * 4 + 3] = 255;
+        memcpy(&to[i * 4], rest, 4);
+    }
+    device->upload(dev, source, &all, from);
+    device->upload(dev, other, &all, to);
+    device->copy(dev, source, other, &part, x, y);
+    device->download(dev, other, &all, to);
+    device->finish(dev);
+    for (int py = 0; py < SIZE; py++)
+        for (int px = 0; px < SIZE; px++) {
+            const int      inside = (px >= x) && (px < (x + part.right - part.left)) && (py >= y) && (py < (y + part.bottom - part.top));
+            const uint8_t *want   = inside ? &from[((py - y + part.top) * SIZE + (px - x + part.left)) * 4] : rest;
+
+            wrong += memcmp(&to[(py * SIZE + px) * 4], want, 4) != 0;
+        }
+    if (wrong) {
+        fprintf(stderr, "copy to a position: %d pixels differ\n", wrong);
+        failures++;
+    }
+    device->release(dev, source);
+    device->release(dev, other);
+    device->close(dev);
+}
+
 /* Draws queued past the queue's first growth, each with its own uniforms: a backend records each draw's uniforms
    from its batch, which must still name that draw's own bytes once the operations have moved. */
 static void
@@ -916,8 +1076,8 @@ test_wide_clip_shader_blend(gfx3d_renderer_t *gpu)
 
         for (int k = 0; k < 3; k++) {
             t[k]   = random_vertex();
-            t[k].x = inside(t[k].x, 16);
-            t[k].y = inside(t[k].y, 16);
+            t[k].x = inside(t[k].x * 0.125f, 16); /* spread over it: clamped to it alone, few have an area */
+            t[k].y = inside(t[k].y * 0.125f, 16);
         }
         gfx3d_draw(gpu, &blend, &t[0], &t[1], &t[2], 0.5f);
         gfx3d_draw_triangle(&cpu_mem, &blend, &t[0], &t[1], &t[2], 0.5f);
@@ -1200,6 +1360,601 @@ test_unrelated_range_keeps_batch(gfx3d_renderer_t *gpu)
     }
 }
 
+/* A triangle of the state from the top left corner, its legs of a length, drawn both ways. */
+static void
+draw_corner(gfx3d_renderer_t *gpu, const gfx3d_state_t *st, float leg)
+{
+    gfx3d_vertex_t v[3];
+
+    memset(v, 0, sizeof(v));
+    v[1].x      = leg;
+    v[2].y      = leg;
+    v[0].attr.g = v[1].attr.g = v[2].attr.g = 200.0f;
+    gfx3d_draw(gpu, st, &v[0], &v[1], &v[2], 0.5f);
+    gfx3d_draw_triangle(&cpu_mem, st, &v[0], &v[1], &v[2], 0.5f);
+}
+
+/* A read-back takes the rectangle drawn into since the last, not all that the copy holds. */
+static void
+test_read_back_of_what_was_drawn(gfx3d_renderer_t *gpu)
+{
+    enum { LEFT   = 8,
+           TOP    = 8,
+           RIGHT  = 16,
+           BOTTOM = 12 };
+    gfx3d_state_t     st;
+    gfx3d_transfers_t before;
+    gfx3d_transfers_t after;
+    uint64_t          taken;
+    int               diff;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    draw_corner(gpu, &st, 60.0f);
+    gfx3d_synchronize(gpu); /* the copy stays, as wide as the triangle */
+    st.clip_left   = LEFT;
+    st.clip_top    = TOP;
+    st.clip_right  = RIGHT;
+    st.clip_bottom = BOTTOM;
+    st.gouraud     = 0;
+    before         = gfx3d_transfers(gpu);
+    draw_corner(gpu, &st, 40.0f);
+    gfx3d_synchronize(gpu);
+    after = gfx3d_transfers(gpu);
+    taken = after.read_back - before.read_back;
+    if (taken != (uint64_t) ((RIGHT - LEFT) * (BOTTOM - TOP) * 2)) {
+        fprintf(stderr, "read-back of what was drawn: %d bytes, not the %d of the rectangle\n", (int) taken, (RIGHT - LEFT) * (BOTTOM - TOP) * 2);
+        failures++;
+    }
+    diff = differences(&st, 1);
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "read-back of what was drawn: %d pixels differ\n", diff);
+        failures++;
+    }
+}
+
+/* Each term of a blend weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, over one layer: the
+   device's own blending, within a step, and so without a copy of the target for each batch, as a shader blend takes. */
+static void
+test_truncated_blend(gfx3d_renderer_t *gpu)
+{
+    for (int f = 0; f < 2; f++) {
+        gfx3d_state_t     st;
+        gfx3d_vertex_t    v[3];
+        gfx3d_transfers_t before;
+        gfx3d_transfers_t after;
+        int               diff;
+
+        reset_memory();
+        target(&st, f ? GFX3D_FMT_ARGB8888 : GFX3D_FMT_RGB565);
+        st.gouraud       = 0;
+        st.blend         = 1;
+        st.blend_src     = GFX3D_BLEND_SRC_ALPHA;
+        st.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
+        st.blend_product = GFX3D_PRODUCT_TRUNCATE;
+        memset(v, 0, sizeof(v));
+        for (int i = 0; i < 3; i++) {
+            v[i].attr.r = 90.0f;
+            v[i].attr.g = 200.0f;
+            v[i].attr.b = 30.0f;
+            v[i].attr.a = 128.0f;
+        }
+        v[0].x = v[0].y = v[1].y = v[2].x = -4.0f;
+        v[1].x                            = 4.0f * WIDTH;
+        v[2].y                            = 4.0f * HEIGHT;
+        before                            = gfx3d_transfers(gpu);
+        gfx3d_draw(gpu, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, &st, &v[0], &v[1], &v[2], 0.5f);
+        gfx3d_synchronize(gpu);
+        after = gfx3d_transfers(gpu);
+        diff  = differences(&st, f ? 2 : 1);
+        if ((diff > OUTLIERS) || (after.copies != before.copies) || (after.draws == before.draws)) {
+            fprintf(stderr, "truncated blend %d: %d pixels differ, %d copies of the target, %d draws\n", f, diff,
+                    (int) (after.copies - before.copies), (int) (after.draws - before.draws));
+            failures++;
+        }
+    }
+}
+
+/* Random triangles of the state drawn both ways. */
+static void
+draw_both(gfx3d_renderer_t *gpu, const gfx3d_state_t *st)
+{
+    for (int i = 0; i < 12; i++) {
+        const gfx3d_vertex_t a = random_vertex();
+        const gfx3d_vertex_t b = random_vertex();
+        const gfx3d_vertex_t c = random_vertex();
+
+        gfx3d_draw(gpu, st, &a, &b, &c, 0.5f);
+        gfx3d_draw_triangle(&cpu_mem, st, &a, &b, &c, 0.5f);
+    }
+}
+
+static void
+drawn_as_software(const char *what, const gfx3d_state_t *st)
+{
+    const int diff = differences(st, 1);
+
+    if (diff > OUTLIERS) {
+        fprintf(stderr, "synchronize begin, %s: %d pixels differ\n", what, diff);
+        failures++;
+    }
+}
+
+/* A read-back begun without waiting: what is drawn after it elsewhere goes on, its bytes land at the next synchronize
+   that covers any of them, the renderer holds drawing until then, and what is drawn over them after it waits for it.
+   A renderer closed with one in flight drops it. */
+static void
+test_synchronize_begin(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    static const int  filled[4] = { 8, 4, 40, 30 };
+    gfx3d_renderer_t *closed;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    uint32_t          at;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    if (gfx3d_transfers(gpu).started != (before.started + (uint64_t) begins)) {
+        fprintf(stderr, "synchronize begin: %d read-backs started\n", (int) (gfx3d_transfers(gpu).started - before.started));
+        failures++;
+    }
+    if (!gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize begin: nothing held while it is in flight\n");
+        failures++;
+    }
+    draw_both(gpu, &second);
+    gfx3d_synchronize_range(gpu, first.color_buffer.offset, size);
+    drawn_as_software("range", &first);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("the buffer beside", &second);
+    if (gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize begin: drawing held after everything landed\n");
+        failures++;
+    }
+
+    /* over its bytes after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("drawn over", &first);
+
+    /* a reader of part of them */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    at = gfx3d_address(&first.color_buffer, 8, 8, 2);
+    gfx3d_synchronize_range(gpu, at, 2);
+    if (load(gpu_vram + at, 2) != load(cpu_vram + at, 2)) {
+        fprintf(stderr, "synchronize begin: a reader of one pixel read %04x, not %04x\n", load(gpu_vram + at, 2), load(cpu_vram + at, 2));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("after a partial read", &first);
+
+    /* sampled by a draw after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    second.textures                   = 1;
+    second.texture[0].format          = GFX3D_FMT_RGB565;
+    second.texture[0].log2_width      = 6;
+    second.texture[0].log2_height     = 6;
+    second.texture[0].level_offset[0] = first.color_buffer.offset;
+    second.texture[0].level_pitch[0]  = WIDTH;
+    second.texture[0].wrap_s          = GFX3D_WRAP_CLAMP;
+    second.texture[0].wrap_t          = GFX3D_WRAP_CLAMP;
+    draw_both(gpu, &second);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("sampled", &second);
+    drawn_as_software("sampled buffer", &first);
+    second.textures = 0;
+
+    /* it lands once: what the CPU writes into a depth buffer after it stays where drawing after that does not reach */
+    first.depth_test  = 1;
+    first.depth_write = 1;
+    first.depth_func  = GFX3D_CMP_ALWAYS;
+    draw_corner(gpu, &first, 2.0f * WIDTH);
+    gfx3d_synchronize_begin(gpu, DEPTH, (uint32_t) first.depth_buffer.pitch * HEIGHT);
+    gfx3d_synchronize_range(gpu, DEPTH, (uint32_t) first.depth_buffer.pitch * HEIGHT);
+    cpu_write(gpu, &first.depth_buffer, 2, 60);
+    draw_corner(gpu, &first, 8.0f);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("after a CPU write", &first);
+    first.depth_test  = 0;
+    first.depth_write = 0;
+
+    /* a fill over its bytes after it */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    fill_both(gpu, &first.color_buffer, 2, filled, 0x1234);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("filled over", &first);
+
+    /* a guard's CPU access */
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);
+    if (guard) {
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &first);
+        gfx3d_guard_drew(guard, &first, 0, HEIGHT);
+        gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, at, 2);
+        if (load(gpu_vram + at, 2) != load(cpu_vram + at, 2)) {
+            fprintf(stderr, "synchronize begin: a guard's access read %04x, not %04x\n", load(gpu_vram + at, 2), load(cpu_vram + at, 2));
+            failures++;
+        }
+        gfx3d_guard_synchronize(guard);
+        gfx3d_guard_close(guard);
+    }
+
+    closed = gfx3d_renderer_create(&gpu_mem, backend);
+    if (closed) {
+        draw_both(closed, &first);
+        gfx3d_synchronize_begin(closed, first.color_buffer.offset, size);
+        gfx3d_renderer_close(closed);
+    }
+}
+
+/* Drawing over the bytes of a read-back in flight does not wait for it: a draw and a fill over them land nothing,
+   and a begin with one in flight starts no other. Video memory ends as software draws it however it is read then,
+   by a range or through a guard, which tells of the rows drawn after; and what the CPU stores once it has read
+   stays, no landing after it putting older pixels back. */
+static void
+test_drawing_over_a_read_back(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins    = backend != GFX3D_BACKEND_OPENGL;
+    static const int  filled[4] = { 8, 4, 40, 30 };
+    gfx3d_state_t     st;
+    gfx3d_transfers_t begun;
+    gfx3d_transfers_t after;
+    guard_log_t       log;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    size = (uint32_t) st.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    draw_both(gpu, &st);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    begun = gfx3d_transfers(gpu);
+    draw_both(gpu, &st);
+    fill_both(gpu, &st.color_buffer, 2, filled, 0x1234);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    after = gfx3d_transfers(gpu);
+    if (begins && ((after.read_back != begun.read_back) || (after.started != begun.started))) {
+        fprintf(stderr, "drawing over a read-back: %d bytes landed and %d read-backs started with one in flight\n",
+                (int) (after.read_back - begun.read_back), (int) (after.started - begun.started));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("drawn and filled over one in flight", &st);
+
+    draw_both(gpu, &st);
+    gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+    draw_both(gpu, &st);
+    gfx3d_synchronize_range(gpu, st.color_buffer.offset, size);
+    drawn_as_software("drawn over one in flight and read by a range", &st);
+    gfx3d_synchronize(gpu);
+
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, guard_drawn, guard_holding, &log);
+    if (!guard)
+        return;
+    for (int stored = 0; stored < 2; stored++) {
+        memset(&log, 0, sizeof(log));
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &st);
+        gfx3d_guard_drew(guard, &st, 0, HEIGHT - 1);
+        gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+        draw_both(gpu, &st);
+        gfx3d_guard_drew(guard, &st, 0, HEIGHT - 1);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, st.color_buffer.offset, size);
+        if (!stored) {
+            drawn_as_software("drawn over one in flight and read through a guard", &st);
+            if (!log.told || (log.offset != st.color_buffer.offset) || (log.size != size)) {
+                fprintf(stderr, "drawing over a read-back: the guard told of %x+%x, not of the rows drawn\n", log.offset, log.size);
+                failures++;
+            }
+            continue;
+        }
+        cpu_write(gpu, &st.color_buffer, 2, 20);
+        gfx3d_guard_take(guard);
+        draw_corner(gpu, &st, 8.0f);
+        gfx3d_guard_drew(guard, &st, 0, 8);
+        gfx3d_synchronize_begin(gpu, st.color_buffer.offset, size);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_synchronize(guard);
+        drawn_as_software("stored by the CPU after one in flight", &st);
+    }
+    gfx3d_guard_close(guard);
+}
+
+/* Asks for the bytes again and again, as scan-out does a frame after another, until drawing over them is in video
+   memory or ten seconds of asking have gone: GFX3D_SYNC_BEHIND when it never was, GFX3D_SYNC_LANDED when memory took
+   pixels on the way. */
+static int
+ask_until_landed(gfx3d_renderer_t *gpu, gfx3d_guard_t *guard, uint32_t offset, uint32_t size)
+{
+    const clock_t end   = clock() + 10 * CLOCKS_PER_SEC;
+    int           state = GFX3D_SYNC_BEHIND;
+    int           all   = 0;
+
+    while ((state & GFX3D_SYNC_BEHIND) && (clock() < end)) {
+        state = guard ? gfx3d_guard_cpu_access_try(guard, offset, size) : gfx3d_synchronize_try(gpu, offset, size);
+        all |= state;
+    }
+    return (state & GFX3D_SYNC_BEHIND) | (all & GFX3D_SYNC_LANDED);
+}
+
+/* A synchronize that does not wait: with nothing held over the bytes it takes and begins nothing; with drawing held
+   over them it begins a read-back and says it is behind, then takes it once the device has run it, with what was
+   drawn over them meanwhile after it; one in flight elsewhere lands on the way. Through a guard it tells of what
+   landed and holds nothing after, and what the CPU stores after a read stays. A backend that begins none waits. */
+static void
+test_synchronize_try(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    guard_log_t       log;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    int               state;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    if (gfx3d_synchronize_try(gpu, first.color_buffer.offset, size)) {
+        fprintf(stderr, "synchronize try: a state with nothing held\n");
+        failures++;
+    }
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &second);
+    if (gfx3d_synchronize_try(gpu, first.color_buffer.offset, size) || (gfx3d_transfers(gpu).started != before.started)) {
+        fprintf(stderr, "synchronize try: took or began something for bytes nothing is held over\n");
+        failures++;
+    }
+
+    draw_both(gpu, &first);
+    state = gfx3d_synchronize_try(gpu, first.color_buffer.offset, size);
+    if (state != (begins ? GFX3D_SYNC_BEHIND : GFX3D_SYNC_LANDED)) {
+        fprintf(stderr, "synchronize try: state %d with drawing held over the bytes\n", state);
+        failures++;
+    }
+    if (gfx3d_transfers(gpu).started != (before.started + (uint64_t) begins)) {
+        fprintf(stderr, "synchronize try: %d read-backs started\n", (int) (gfx3d_transfers(gpu).started - before.started));
+        failures++;
+    }
+    state = ask_until_landed(gpu, NULL, first.color_buffer.offset, size);
+    if (begins && (state != GFX3D_SYNC_LANDED)) {
+        fprintf(stderr, "synchronize try: state %d, the read-back did not land\n", state);
+        failures++;
+    }
+    drawn_as_software("try", &first);
+    if (!gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize try: the drawing held elsewhere went\n");
+        failures++;
+    }
+
+    /* one in flight elsewhere, and drawing over these bytes while theirs is */
+    gfx3d_synchronize_try(gpu, second.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    ask_until_landed(gpu, NULL, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    gfx3d_synchronize_try(gpu, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    if (ask_until_landed(gpu, NULL, first.color_buffer.offset, size) & GFX3D_SYNC_BEHIND) {
+        fprintf(stderr, "synchronize try: behind after ten seconds of asking\n");
+        failures++;
+    }
+    ask_until_landed(gpu, NULL, second.color_buffer.offset, size);
+    drawn_as_software("try, drawn over while in flight", &first);
+    drawn_as_software("try, the buffer beside", &second);
+    if (gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize try: drawing held after everything landed\n");
+        failures++;
+    }
+
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, guard_drawn, guard_holding, &log);
+    if (!guard)
+        return;
+    memset(&log, 0, sizeof(log));
+    gfx3d_guard_take(guard);
+    draw_both(gpu, &first);
+    gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+    gfx3d_guard_give(guard);
+    state = ask_until_landed(gpu, guard, first.color_buffer.offset, size);
+    if ((state != GFX3D_SYNC_LANDED) || !log.told || (log.offset != first.color_buffer.offset) || (log.size != size) || log.holding) {
+        fprintf(stderr, "synchronize try: a guard's gave state %d, told %d times of %x+%x, holding %d\n", state, log.told, log.offset,
+                log.size, log.holding);
+        failures++;
+    }
+    drawn_as_software("try through a guard", &first);
+
+    gfx3d_guard_take(guard);
+    draw_both(gpu, &first);
+    gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+    gfx3d_guard_give(guard);
+    gfx3d_guard_cpu_access_try(guard, first.color_buffer.offset, size);
+    gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+    cpu_write(gpu, &first.color_buffer, 2, 20);
+    if (gfx3d_guard_cpu_access_try(guard, first.color_buffer.offset, size)) {
+        fprintf(stderr, "synchronize try: a guard's took or began something after everything was read\n");
+        failures++;
+    }
+    drawn_as_software("stored by the CPU after a try", &first);
+    gfx3d_guard_close(guard);
+}
+
+/* A plain copy from a buffer that holds drawing video memory lacks goes from one image to another on the device:
+   it is held, nothing lands for it, and the destination ends as a copy in memory leaves it. So does one from a
+   buffer with a read-back in flight, into one with a read-back in flight, and of more than was drawn, the rest
+   from memory. Overlapping rectangles and another raster operation are drawn in memory, the latter reading what a
+   held copy wrote. A draw samples a held copy's pixels, and a CPU store to the source after it leaves the copy. */
+static void
+test_copy_on_the_device(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    static const int  part[4]  = { 10, 8, 50, 40 };
+    static const int  most[4]  = { 2, 4, 54, 44 };
+    static const int  again[4] = { 20, 12, 60, 44 };
+    const int         begins   = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    gfx3d_renderer_t *fresh;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    int               taken;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    draw_both(gpu, &first);
+    before = gfx3d_transfers(gpu);
+    taken  = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    if ((taken != GFX3D_BLIT_HELD) || (gfx3d_transfers(gpu).read_back != before.read_back)) {
+        fprintf(stderr, "copy on the device: taken as %d, %d bytes landed for it\n", taken, (int) (gfx3d_transfers(gpu).read_back - before.read_back));
+        failures++;
+    }
+    /* another raster operation reads what the held copy wrote */
+    taken = copy_both(gpu, &cpu_mem, NULL, &second.color_buffer, &first.color_buffer, part, 12, 10, 0x66);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: a raster operation over the source taken as %d\n", taken);
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy, its source", &first);
+    drawn_as_software("copy, its destination", &second);
+
+    /* from a buffer whose drawing is in memory, nothing is gained on the device */
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, again, 8, 2, 0xcc);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: from a buffer with nothing held taken as %d\n", taken);
+        failures++;
+    }
+
+    /* inside one buffer, the rectangles overlapping */
+    draw_both(gpu, &first);
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &first.color_buffer, part, 14, 12, 0xcc);
+    if (taken != GFX3D_BLIT_LANDED) {
+        fprintf(stderr, "copy on the device: overlapping rectangles taken as %d\n", taken);
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy over itself", &first);
+
+    /* from a buffer with a read-back in flight, then into one with a read-back in flight */
+    draw_both(gpu, &first);
+    gfx3d_synchronize_begin(gpu, first.color_buffer.offset, size);
+    taken = copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    gfx3d_synchronize(gpu);
+    draw_both(gpu, &first);
+    copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, part, 4, 6, 0xcc);
+    gfx3d_synchronize_begin(gpu, second.color_buffer.offset, size);
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &first);
+    if ((copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, again, 30, 20, 0xcc) != GFX3D_BLIT_HELD)
+        || (taken != GFX3D_BLIT_HELD) || (begins && (gfx3d_transfers(gpu).read_back != before.read_back))) {
+        fprintf(stderr, "copy on the device: with a read-back in flight, from its buffer taken as %d, into its buffer %d bytes landed\n",
+                taken, (int) (gfx3d_transfers(gpu).read_back - before.read_back));
+        failures++;
+    }
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy from and into a read-back in flight, its source", &first);
+    drawn_as_software("copy from and into a read-back in flight, its destination", &second);
+
+    /* a draw samples the pixels of a held copy */
+    draw_both(gpu, &second);
+    copy_both(gpu, &cpu_mem, NULL, &second.color_buffer, &first.color_buffer, most, 3, 5, 0xcc);
+    second.textures                   = 1;
+    second.texture[0].format          = GFX3D_FMT_RGB565;
+    second.texture[0].log2_width      = 6;
+    second.texture[0].log2_height     = 6;
+    second.texture[0].level_offset[0] = first.color_buffer.offset;
+    second.texture[0].level_pitch[0]  = WIDTH;
+    second.texture[0].wrap_s          = GFX3D_WRAP_CLAMP;
+    second.texture[0].wrap_t          = GFX3D_WRAP_CLAMP;
+    draw_both(gpu, &second);
+    gfx3d_synchronize(gpu);
+    drawn_as_software("copy sampled, the draw", &second);
+    drawn_as_software("copy sampled, the copy", &first);
+    second.textures = 0;
+
+    /* blended pixels are not as memory holds them once landed: the destination's copy takes them from memory again */
+    first.blend         = 1;
+    first.blend_src     = GFX3D_BLEND_SRC_ALPHA;
+    first.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
+    first.blend_product = GFX3D_PRODUCT_TRUNCATE;
+    draw_corner(gpu, &first, 60.0f);
+    first.blend = 0;
+    copy_both(gpu, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, most, 3, 5, 0xcc);
+    gfx3d_synchronize(gpu);
+    before = gfx3d_transfers(gpu);
+    draw_corner(gpu, &second, 8.0f);
+    gfx3d_synchronize(gpu);
+    if (gfx3d_transfers(gpu).uploaded == before.uploaded) {
+        fprintf(stderr, "copy on the device: a copy of blended pixels drawn on as the device held them\n");
+        failures++;
+    }
+    drawn_as_software("copy of blended pixels, its source", &first);
+    drawn_as_software("copy of blended pixels, its destination", &second);
+
+    /* a CPU store to the source after it, read before and after through a guard */
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, NULL, NULL, NULL);
+    if (guard) {
+        gfx3d_guard_take(guard);
+        draw_both(gpu, &first);
+        gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+        copy_both(gpu, &cpu_mem, guard, &first.color_buffer, &second.color_buffer, most, 40, 10, 0xcc);
+        gfx3d_guard_give(guard);
+        gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+        cpu_write(gpu, &first.color_buffer, 2, 20);
+        gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+        gfx3d_guard_synchronize(guard);
+        drawn_as_software("copy and a CPU store to its source, the source", &first);
+        drawn_as_software("copy and a CPU store to its source, the copy", &second);
+        gfx3d_guard_close(guard);
+    }
+
+    /* more than was drawn: the rest as memory holds it */
+    fresh = gfx3d_renderer_create(&gpu_mem, backend);
+    if (fresh) {
+        draw_corner(fresh, &first, 20.0f);
+        taken = copy_both(fresh, &cpu_mem, NULL, &first.color_buffer, &second.color_buffer, most, 0, 0, 0xcc);
+        gfx3d_synchronize(fresh);
+        gfx3d_renderer_close(fresh);
+        if (taken != GFX3D_BLIT_HELD) {
+            fprintf(stderr, "copy on the device: more than was drawn taken as %d\n", taken);
+            failures++;
+        }
+        drawn_as_software("copy of more than was drawn, its source", &first);
+        drawn_as_software("copy of more than was drawn, its destination", &second);
+    }
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -1298,12 +2053,16 @@ test_blit_lands_between_draws(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
 /* A draw no device runs is drawn in memory, that draw alone, between what the backend drew before and after it,
    and the renderer stays on its backend: one with its colour and depth in the same bytes, one keyed on the nearest
    texel, one sampling a level in a memory of its own, one to a buffer outside video memory, one with a stencil and
-   its destination alpha in a draw of its own, and a line. */
+   its destination alpha in a draw of its own, one whose blend rounds its sum once, one dithered as the Rage Pro
+   dithers, and one with a destination key. The device runs the other two draws alone, which its count of draws says
+   where the pixels differ by no more than the steps allowed. A line between two draws is drawn by the device as runs,
+   and is checked by its pixels. */
 static void
 refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gfx3d_state_t *st,
                              const gfx3d_state_t *refused, int line)
 {
     gfx3d_renderer_t *gpu = gfx3d_renderer_create(&gpu_mem, backend);
+    uint64_t          draws;
     int               diff;
 
     for (int i = 0; i < 3; i++) {
@@ -1323,6 +2082,11 @@ refused_draw_lands_in_memory(gfx3d_backend_t backend, const char *name, const gf
     gfx3d_synchronize(gpu);
     if (gfx3d_renderer_backend(gpu) != backend) {
         fprintf(stderr, "%s: now drawing with %s\n", name, gfx3d_backend_name(gfx3d_renderer_backend(gpu)));
+        failures++;
+    }
+    draws = gfx3d_transfers(gpu).draws;
+    if ((draws > 2) && !line) {
+        fprintf(stderr, "%s: %d draws on the device\n", name, (int) draws);
         failures++;
     }
     diff = differences(st, 1);
@@ -1359,6 +2123,30 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused                        = st;
     refused.texture[0].key_nearest = 1;
     refused_draw_lands_in_memory(backend, "refused nearest key", &st, &refused, 0);
+
+    /* the same keys under the rules that leave the texels' colour as it is */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].key[0].func   = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key    = 0x40;
+    st.texture[0].key[0].mask   = 0xc0;
+    refused                     = st;
+    refused.texture[0].key_rule = GFX3D_KEY_RULE_ANY;
+    refused_draw_lands_in_memory(backend, "refused any key", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter    = GFX3D_FILTER_LINEAR;
+    st.texture[0].key[0].func   = GFX3D_CMP_EQUAL;
+    st.texture[0].key[0].key    = 0x40;
+    st.texture[0].key[0].mask   = 0xc0;
+    refused                     = st;
+    refused.texture[0].key_rule = GFX3D_KEY_RULE_NEARER_LEVEL;
+    refused_draw_lands_in_memory(backend, "refused nearer level key", &st, &refused, 0);
 
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
@@ -1400,6 +2188,113 @@ test_refused_draws_land_in_memory(gfx3d_backend_t backend)
     refused.dest_alpha     = GFX3D_DEST_ALPHA_ADD;
     refused_draw_lands_in_memory(backend, "refused alpha planes read", &st, &refused, 0);
 
+    /* a blend that rounds the sum of its two products once */
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    refused                  = st;
+    refused.blend            = 1;
+    refused.blend_src        = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst        = GFX3D_BLEND_INV_SRC_ALPHA;
+    refused.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+    refused_draw_lands_in_memory(backend, "refused sum-once blend", &st, &refused, 0);
+
+    /* the Rage Pro's dither: its matrix, under a dither and a dither taken back, and its green */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused               = st;
+    refused.dither        = GFX3D_DITHER_TRUNCATED;
+    refused.dither_matrix = GFX3D_DITHER_4X8;
+    refused_draw_lands_in_memory(backend, "refused 4x8 dither", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                 = st;
+    refused.dither_matrix   = GFX3D_DITHER_4X8;
+    refused.dither_subtract = 1;
+    refused.blend           = 1;
+    refused.blend_src       = GFX3D_BLEND_SRC_ALPHA;
+    refused.blend_dst       = GFX3D_BLEND_INV_SRC_ALPHA;
+    refused_draw_lands_in_memory(backend, "refused 4x8 dither subtract", &st, &refused, 0);
+    reset_memory();
+    target(&st, GFX3D_FMT_XRGB1555);
+    refused        = st;
+    refused.dither = GFX3D_DITHER_FULL_RANGE_GREEN;
+    refused_draw_lands_in_memory(backend, "refused green dither", &st, &refused, 0);
+
+    /* a combiner with a unit's own product, and one with a quantized operand */
+    for (int k = 0; k < 2; k++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        refused                             = st;
+        refused.combine                     = 1;
+        refused.combiner.color.rgb.a.source = GFX3D_SOURCE_ITERATED;
+        refused.combiner.color.rgb.c.source = GFX3D_SOURCE_ITERATED;
+        if (k)
+            refused.combiner.color.rgb.c.quantize = 1;
+        else
+            refused.combiner.color.rgb.own_product = 1;
+        refused_draw_lands_in_memory(backend, k ? "refused quantized operand" : "refused unit product", &st, &refused, 0);
+    }
+
+    /* a combiner that selects a colour by other bits than the shader */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_ARGB8888, 4, 1, TEXELS);
+    refused                                  = st;
+    refused.combine                          = 1;
+    refused.combiner.stage[0].alpha.a.source = GFX3D_SOURCE_TEXEL;
+    refused.combiner.stage[0].alpha.c.source = GFX3D_SOURCE_TEXEL;
+    refused.combiner.color.rgb.a.source      = GFX3D_SOURCE_SELECTED;
+    refused.combiner.color.rgb.c.source      = GFX3D_SOURCE_SELECTED;
+    refused.combiner.color0                  = 0x00ff8040;
+    refused.combiner.select_bits             = 1;
+    refused_draw_lands_in_memory(backend, "refused selecting bits", &st, &refused, 0);
+
+    /* a texture of the Rage Pro's filter rule */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    texture(&st, GFX3D_FMT_RGB565, 5, 1, TEXELS);
+    st.texture[0].mag_filter       = GFX3D_FILTER_LINEAR;
+    st.texture[0].min_filter       = GFX3D_FILTER_LINEAR;
+    refused                        = st;
+    refused.texture[0].filter_rule = GFX3D_FILTER_RULE_CELLS;
+    refused.texture[0].weight_bits = 4;
+    refused_draw_lands_in_memory(backend, "refused filter cells", &st, &refused, 0);
+    for (int rule = GFX3D_LOD_FOOTPRINT_LINEAR; rule <= GFX3D_LOD_TRIANGLE_W; rule++) {
+        reset_memory();
+        target(&st, GFX3D_FMT_RGB565);
+        texture(&st, GFX3D_FMT_RGB565, 5, 4, TEXELS);
+        st.texture[0].mip_filter    = GFX3D_MIP_LINEAR;
+        refused                     = st;
+        refused.texture[0].lod_rule = (gfx3d_lod_rule_t) rule;
+        refused_draw_lands_in_memory(backend, (rule == GFX3D_LOD_TRIANGLE_W) ? "refused triangle lod" : "refused linear lod", &st,
+                                     &refused, 0);
+    }
+
+    /* a destination key, which compares the colours stored at each pixel */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused               = st;
+    refused.dest_key.mode = GFX3D_KEY_NOT_EQUAL;
+    refused.dest_key.mask = 0xffff;
+    refused.dest_key.key  = 0x0000;
+    refused_draw_lands_in_memory(backend, "refused destination key", &st, &refused, 0);
+
+    /* a constant in place of the pixel's colour */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.color_constant = 1;
+    refused.constant_color = 0x1234;
+    refused_draw_lands_in_memory(backend, "refused constant colour", &st, &refused, 0);
+
+    /* a dither that holds the red to a largest */
+    reset_memory();
+    target(&st, GFX3D_FMT_RGB565);
+    refused                = st;
+    refused.dither         = GFX3D_DITHER_TRUNCATED;
+    refused.dither_red_max = 6;
+    refused_draw_lands_in_memory(backend, "refused red limit", &st, &refused, 0);
+
     reset_memory();
     target(&st, GFX3D_FMT_RGB565);
     refused_draw_lands_in_memory(backend, "line", &st, &st, 1);
@@ -1424,6 +2319,23 @@ test_fill_other_memory(gfx3d_renderer_t *gpu)
         fprintf(stderr, "fill other memory: not landed\n");
         failures++;
     }
+}
+
+/* YUV texels by BT.601 and by a matrix in its place, as the interpreter converts them. */
+static void
+test_yuv_matrix(gfx3d_renderer_t *gpu)
+{
+    gfx3d_state_t st;
+
+    reset_memory();
+    target(&st, GFX3D_FMT_ARGB8888);
+    texture(&st, GFX3D_FMT_YUYV, 4, 1, TEXELS);
+    st.texture_function = GFX3D_TEX_REPLACE;
+    check_on_device(gpu, "yuv", &st, NULL, 1);
+    st.texture[0].yuv.coef[0][0] = 1;
+    st.texture[0].yuv.coef[1][1] = 1;
+    st.texture[0].yuv.coef[2][2] = 1;
+    check_on_device(gpu, "yuv of a matrix", &st, NULL, 1);
 }
 
 int
@@ -1641,6 +2553,26 @@ main(int argc, char **argv)
         st.texture[0].log2_height = 3;
         st.texture[0].layout      = GFX3D_LAYOUT_COMPACT_MORTON;
         check(gpu, "morton", &st, NULL, 1);
+
+        /* a texture in an order of its own, after the same texels in rows */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_ARGB8888, 3, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_REPLACE;
+        check(gpu, "rows before an order", &st, NULL, 1);
+        st.texture[0].order = order_of_8();
+        check_on_device(gpu, "texel order", &st, NULL, 1);
+
+        /* indices of 2 x 2 texels by a codebook, and by another */
+        reset_memory();
+        target(&st, format);
+        texture(&st, GFX3D_FMT_VQ8, 4, 1, TEXELS);
+        st.texture_function = GFX3D_TEX_REPLACE;
+        for (int k = 0; k < 2; k++) {
+            st.texture[0].codebook    = codebook_of(k);
+            st.texture[0].codebook_id = (uint64_t) k + 1;
+            check_on_device(gpu, k ? "another codebook" : "codebook", &st, NULL, 1);
+        }
 
         reset_memory();
         target(&st, format);
@@ -1908,13 +2840,14 @@ main(int argc, char **argv)
         st.blend_wrap = 1;
         check_on_device(gpu, "blend wrap", &st, NULL, 0);
 
-        /* each term weighed and truncated, as Glide's blend equation has the 3dfx Voodoo's, in the shader */
+        /* each term weighed by shifts, as the ATI Rage Pro weighs its source alpha, in the shader and exactly */
         st.blend_wrap    = 0;
         st.blend_op      = GFX3D_BLEND_OP_ADD;
         st.blend_src     = GFX3D_BLEND_SRC_ALPHA;
         st.blend_dst     = GFX3D_BLEND_INV_SRC_ALPHA;
-        st.blend_product = GFX3D_PRODUCT_TRUNCATE;
-        check_on_device(gpu, "blend truncated", &st, NULL, 0);
+        st.blend_product = GFX3D_PRODUCT_SHIFT;
+        check_on_device(gpu, "blend shifted", &st, NULL, 0);
+
         st.blend_product = GFX3D_PRODUCT_ROUND;
 
         /* the destination weighed by the source as it was before the fog, as Glide's GR_BLEND_PREFOG_COLOR, in the
@@ -2084,6 +3017,7 @@ main(int argc, char **argv)
         check_on_device(gpu, two ? "dither subtract 2x2" : "dither subtract", &st, NULL, 0);
     }
     test_wide_clip_shader_blend(gpu);
+    test_truncated_blend(gpu);
 
     test_texels_without_identity(gpu);
     test_coverage(gpu);
@@ -2096,11 +3030,19 @@ main(int argc, char **argv)
     test_morton_synchronize_range(gpu);
     test_depth_above_a_byte(gpu);
     test_unrelated_range_keeps_batch(gpu);
+    test_read_back_of_what_was_drawn(gpu);
+    test_synchronize_begin(gpu, backend);
+    test_drawing_over_a_read_back(gpu, backend);
+    test_synchronize_try(gpu, backend);
+    test_copy_on_the_device(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
+    test_yuv_matrix(gpu);
     gfx3d_renderer_close(gpu);
     test_refused_draws_land_in_memory(backend);
     test_paged_memory(backend);
+    test_copy_on_paged_memory(backend);
+    test_copy_to_a_position(backend);
 
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

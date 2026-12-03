@@ -71,7 +71,8 @@ source(gfx3d_source_t s, const values_t *v)
             depth = v->in->depth >> 8;
             return ((depth > 0xff) ? 0xff : depth) * 0x01010101u;
         case GFX3D_SOURCE_SELECTED:
-            return (v->texture & 0x80000000) ? v->combiner->color0 : v->in->iterated;
+            return ((v->texture >> 24) & (v->combiner->select_bits ? v->combiner->select_bits : 0x80)) ? v->combiner->color0
+                                                                                                        : v->in->iterated;
         case GFX3D_SOURCE_COLOR:
             return v->color;
         case GFX3D_SOURCE_FOG_COLOR:
@@ -87,20 +88,25 @@ source(gfx3d_source_t s, const values_t *v)
     }
 }
 
-/* An operand on the channel at shift, 24 for the alpha; complemented once more where complement says. */
+/* An operand on the channel at shift, 24 for the alpha; complemented once more where complement says, and quantized
+   then. */
 static int32_t
 operand(const gfx3d_operand_t *o, const values_t *v, unsigned int shift, int complement)
 {
-    const uint32_t x = channel(source(o->source, v), o->alpha ? 24 : shift);
+    uint32_t x = channel(source(o->source, v), o->alpha ? 24 : shift);
 
-    return (int32_t) (((o->complement != 0) != (complement != 0)) ? (x ^ 0xff) : x);
+    if ((o->complement != 0) != (complement != 0))
+        x ^= 0xff;
+    if (o->quantize)
+        return (x >> 4) ? (int32_t) (x | 0xf) : -1;
+    return (int32_t) x;
 }
 
 /* One channel of a combine, shift 24 for the alpha; flip complements c once more. */
 static uint32_t
 combine(const gfx3d_combine_t *c, gfx3d_product_t product, const values_t *v, unsigned int shift, int flip)
 {
-    int32_t x = gfx3d_weigh(product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
+    int32_t x = gfx3d_weigh(c->own_product ? c->product : product, operand(&c->a, v, shift, 0) - operand(&c->b, v, shift, 0), operand(&c->c, v, shift, flip));
 
     x += operand(&c->d, v, shift, 0) - (c->signed_add ? 128 : 0);
     x *= 1 << c->scale;

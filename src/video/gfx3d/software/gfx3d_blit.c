@@ -829,31 +829,6 @@ source_at(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, s
         out->argb = blend_source(b, (src->kind == GFX3D_BLIT_SRC_GRADIENT) ? out->argb : (0xff000000 | top8_of(out->s)), i, j);
 }
 
-/* Whether a key matches v. */
-static int
-key_matches(const gfx3d_color_key_t *key, uint32_t v)
-{
-    uint32_t c;
-    uint32_t low;
-    uint32_t high;
-
-    switch (key->mode) {
-        case GFX3D_KEY_EQUAL:
-            return !((v ^ key->key) & key->mask);
-        case GFX3D_KEY_RANGE:
-            /* unpacking keeps each channel's order, so these compare as the stored channels do */
-            c    = gfx3d_unpack_color(key->format, v, NULL);
-            low  = gfx3d_unpack_color(key->format, key->low, NULL);
-            high = gfx3d_unpack_color(key->format, key->high, NULL);
-            for (unsigned int shift = 0; shift < 32; shift += 8)
-                if ((((c >> shift) & 0xff) < ((low >> shift) & 0xff)) || (((c >> shift) & 0xff) > ((high >> shift) & 0xff)))
-                    return 0;
-            return 1;
-        default:
-            return 0;
-    }
-}
-
 /* A factor of the blend at n bits, 2^n for one, on the channel at shift sh (24 the alpha) of the source s and the
    destination d as ARGB8888: its top n bits, all ones counting one, an inverse one less them. */
 static uint32_t
@@ -1086,8 +1061,8 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
     addr         = gfx3d_address(&op->dst.buffer, x, y, b->bytes);
     d            = read_pixel(b->dst_mem, wrap, addr, b->bytes);
     dw           = b->wide ? widened(op->dst.format, d) : d;
-    source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && key_matches(&op->source_key, sample->k);
-    outcome      = &op->outcome[source_match * 2 + key_matches(&op->dest_key, dw)];
+    source_match = (op->source.kind != GFX3D_BLIT_SRC_NONE) && gfx3d_color_key_matches(&op->source_key, sample->k);
+    outcome      = &op->outcome[source_match * 2 + gfx3d_color_key_matches(&op->dest_key, dw)];
     switch (outcome->action) {
         case GFX3D_BLIT_STORE_NOTHING:
             return;
@@ -1098,7 +1073,7 @@ blit_pixel(const blit_t *b, int x, int y, uint32_t p, const sample_t *sample)
             r = gfx3d_rop3(outcome->rop, p, b->blends ? blended(b, sample, d, dw, x, y) : sample->s, dw);
             break;
     }
-    if (key_matches(&op->result_key, r))
+    if (gfx3d_color_key_matches(&op->result_key, r))
         return;
     if (b->wide)
         r = narrowed(b, r, x, y);
@@ -1417,7 +1392,7 @@ outcome_store(const blit_t *b, const gfx3d_blit_outcome_t *outcome, uint32_t p, 
             r = gfx3d_rop3(outcome->rop, p, s, d);
             break;
     }
-    if (key_matches(&b->op->result_key, r))
+    if (gfx3d_color_key_matches(&b->op->result_key, r))
         return d;
     r = (r & ~b->op->result_clear) | b->op->result_set;
     return (r & mask) | (d & ~mask);
@@ -1432,7 +1407,7 @@ fixed_store(const blit_t *b, uint32_t p, uint32_t s, uint32_t k, uint32_t *v)
 {
     const gfx3d_blit_t *op    = b->op;
     const uint32_t      ones  = low_bytes(b->bytes);
-    const int           first = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && key_matches(&op->source_key, k)) ? 2 : 0;
+    const int           first = ((op->source.kind != GFX3D_BLIT_SRC_NONE) && gfx3d_color_key_matches(&op->source_key, k)) ? 2 : 0;
     const int           last  = first + (op->dest_key.mode != GFX3D_KEY_OFF);
     int                 kind  = -1;
 
@@ -1947,7 +1922,7 @@ key_copy_pixels(const blit_t *b, uint8_t *d, const uint8_t *s, int n, int revers
         const size_t   at = (size_t) (reverse ? (n - 1 - i) : i) * bytes;
         const uint32_t sv = gfx3d_load_le(s + at, bytes);
 
-        if (b->stores[key_matches(&op->source_key, sv) * 2 + key_matches(&op->dest_key, gfx3d_load_le(d + at, bytes))])
+        if (b->stores[gfx3d_color_key_matches(&op->source_key, sv) * 2 + gfx3d_color_key_matches(&op->dest_key, gfx3d_load_le(d + at, bytes))])
             gfx3d_store_le(d + at, bytes, sv);
     }
 }
@@ -2292,7 +2267,7 @@ blend_pixels(const blit_t *b, const gfx3d_blit_rect_t *r, uint8_t *d, int v, uin
                 u++;
             }
         }
-        if (skips && key_matches(&op->source_key, key))
+        if (skips && gfx3d_color_key_matches(&op->source_key, key))
             continue;
         gfx3d_store_le(p, bytes, blend_pixel(b, c, gfx3d_load_le(p, bytes), i, j));
     }
