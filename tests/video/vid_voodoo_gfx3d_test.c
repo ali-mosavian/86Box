@@ -1541,7 +1541,13 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     for (uint32_t i = 0; i < 64; i++)
         voodoo_2d_reg_writel(voodoo, 0x100 + i * 4, lfb_random(seed));
     voodoo_2d_reg_writel(voodoo, 0x3c, lfb_random(seed));
-    voodoo_2d_reg_writel(voodoo, 0x40, (lfb_random(seed) % 4) | ((lfb_random(seed) % 32) << 8) | ((lfb_random(seed) % 4) << 16) | ((lfb_random(seed) % 32) << 24));
+    /* a stipple's position inside its repeat count and its mask: past either, the engine is undefined */
+    {
+        const uint32_t repeat = lfb_random(seed) % 4;
+        const uint32_t mask   = lfb_random(seed) % 32;
+
+        voodoo_2d_reg_writel(voodoo, 0x40, repeat | (mask << 8) | ((lfb_random(seed) % (repeat + 1)) << 16) | ((lfb_random(seed) % (mask + 1)) << 24));
+    }
     /* a stretch's error terms, its own in a case of four */
     voodoo_2d_reg_writel(voodoo, 0x28, (lfb_random(seed) % 12) | ((lfb_random(seed) % 4) ? 0 : BRES_ERROR_USE));
     voodoo_2d_reg_writel(voodoo, 0x2c, (lfb_random(seed) % 50) | ((lfb_random(seed) % 4) ? 0 : BRES_ERROR_USE));

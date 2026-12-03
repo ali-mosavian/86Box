@@ -1137,30 +1137,64 @@ voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
     return taken == GFX3D_BLIT_LANDED;
 }
 
-int
-voodoo_gfx3d_blit(voodoo_t *voodoo, const gfx3d_blit_t *op)
+/* A board's video memory, for what is drawn into it at once. */
+static void
+video_memory_of(const voodoo_t *voodoo, gfx3d_memory_t *mem)
 {
-    voodoo_gfx3d_t *g = voodoo->gfx3d;
-    int             taken;
+    memset(mem, 0, sizeof(gfx3d_memory_t));
+    mem->base = voodoo->fb_mem;
+    mem->size = voodoo->fb_mask + 1;
+}
 
-    if (!g) {
-        gfx3d_memory_t mem;
-
-        memset(&mem, 0, sizeof(mem));
-        mem.base = voodoo->fb_mem;
-        mem.size = voodoo->fb_mask + 1;
-        gfx3d_blit_memory(&mem, op);
-        return 1;
-    }
-    gfx3d_guard_take(g->guard);
-    taken = gfx3d_blit(g->renderer, op);
-    gfx3d_guard_blitted(g->guard, op, NULL);
+/* After the renderer took a blit, or a line of one when walk is not NULL, under the guard: whether video memory
+   holds its pixels. */
+static int
+blit_landed(voodoo_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, int taken)
+{
+    gfx3d_guard_blitted(g->guard, op, walk);
     if (taken == GFX3D_BLIT_HELD) {
         g->shown_drawn = 1; /* wherever it drew: the next retrace asks for the shown buffer's bytes */
         held_in_desktop(g, op);
     }
-    gfx3d_guard_give(g->guard);
     return taken == GFX3D_BLIT_LANDED;
+}
+
+int
+voodoo_gfx3d_blit(voodoo_t *voodoo, const gfx3d_blit_t *op)
+{
+    voodoo_gfx3d_t *g = voodoo->gfx3d;
+    gfx3d_memory_t  mem;
+    int             landed;
+
+    if (!g) {
+        video_memory_of(voodoo, &mem);
+        gfx3d_blit_memory(&mem, op);
+        return 1;
+    }
+    gfx3d_guard_take(g->guard);
+    landed = blit_landed(g, op, NULL, gfx3d_blit(g->renderer, op));
+    gfx3d_guard_give(g->guard);
+    return landed;
+}
+
+int
+voodoo_gfx3d_blit_line(voodoo_t *voodoo, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk, const gfx3d_line_pattern_t *pattern)
+{
+    voodoo_gfx3d_t      *g = voodoo->gfx3d;
+    gfx3d_line_pattern_t moved;
+    gfx3d_memory_t       mem;
+    int                  landed;
+
+    if (!g) {
+        video_memory_of(voodoo, &mem);
+        gfx3d_blit_line_memory(&mem, op, walk, pattern);
+        return 1;
+    }
+    moved = *pattern; /* the renderer moves a pattern on past the walk; the engine keeps its own place */
+    gfx3d_guard_take(g->guard);
+    landed = blit_landed(g, op, walk, gfx3d_blit_line(g->renderer, op, walk, &moved));
+    gfx3d_guard_give(g->guard);
+    return landed;
 }
 
 void

@@ -90,6 +90,13 @@ extern int voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
 struct gfx3d_blit_t;
 extern int voodoo_gfx3d_blit(voodoo_t *voodoo, const struct gfx3d_blit_t *op);
 
+/* Draws a line of a blit as voodoo_gfx3d_blit() draws a blit, by gfx3d_blit_line(), which reads none of the blit's
+   rectangles: they bound the line here, for the rows a retrace brings. The pattern stays as it was. */
+struct gfx3d_line_walk_t;
+struct gfx3d_line_pattern_t;
+extern int voodoo_gfx3d_blit_line(voodoo_t *voodoo, const struct gfx3d_blit_t *op, const struct gfx3d_line_walk_t *walk,
+                                  const struct gfx3d_line_pattern_t *pattern);
+
 /* A blit's rectangle of count pixels along a row from x and of rows along a column from y, each way by its
    direction, 1 or -1. */
 struct gfx3d_blit_rect_t;
