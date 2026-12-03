@@ -108,6 +108,8 @@ hardware.
   offset in the row, twice the column.
 - Fog by alpha takes the alpha written, the iterated one. The renderer
   took the alpha combine's output.
+- The sum with a constant fog colour is held to 255. The renderer added
+  it in the pixel's bytes, where it wrapped first.
 
 ## Model choices
 
