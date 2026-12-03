@@ -41,22 +41,15 @@ add_test(NAME Mach64.Composite COMMAND mach64_3d_tests --composite)
 add_test(NAME Mach64.Bilinear COMMAND mach64_3d_tests --bilinear)
 add_test(NAME Mach64.Modulate COMMAND mach64_3d_tests --modulate)
 
-# the same vectors with the Rage Pro's triangles drawn through the triangle pipeline
+# the same vectors with every row the JIT compiles checked against the interpreter's
 foreach(vectors IN ITEMS 3D Palette VQ Mip Dither Composite Bilinear Modulate)
     string(TOLOWER ${vectors} option)
-    if(vectors STREQUAL "3D")
-        add_test(NAME Mach64.Gfx3D.3D COMMAND mach64_3d_tests)
-    else()
-        add_test(NAME Mach64.Gfx3D.${vectors} COMMAND mach64_3d_tests --${option})
-    endif()
-    set_tests_properties(Mach64.Gfx3D.${vectors} PROPERTIES ENVIRONMENT MACH64_GFX3D=1)
-    # and with every row the JIT compiles checked against the interpreter's
     if(vectors STREQUAL "3D")
         add_test(NAME Mach64.Jit.3D COMMAND mach64_3d_tests)
     else()
         add_test(NAME Mach64.Jit.${vectors} COMMAND mach64_3d_tests --${option})
     endif()
-    set_tests_properties(Mach64.Jit.${vectors} PROPERTIES ENVIRONMENT "MACH64_GFX3D=1;MACH64_JIT=verify")
+    set_tests_properties(Mach64.Jit.${vectors} PROPERTIES ENVIRONMENT MACH64_JIT=verify)
 endforeach()
 
 add_executable(mach64_busmaster_tests vid_ati_mach64_busmaster_test.c)

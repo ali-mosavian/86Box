@@ -46,16 +46,13 @@ struct mach64_gfx3d_t {
     uint32_t       copy_room;
 };
 
-/* MACH64_GFX3D, a developer's switch: unset or 0 the triangle pipeline does not draw, 1 it draws in software, else on
-   the backend it names. */
+/* The backend the triangle pipeline draws on: software, or the one MACH64_GFX3D names, a developer's switch. */
 static const char *
-switched_on(void)
+backend_named(void)
 {
     const char *env = getenv("MACH64_GFX3D");
 
-    if (!env || !env[0] || !strcmp(env, "0"))
-        return NULL;
-    return strcmp(env, "1") ? env : "software";
+    return (!env || !env[0] || !strcmp(env, "1")) ? "software" : env;
 }
 
 gfx3d_jit_mode_t
@@ -86,18 +83,14 @@ mark_drawn(void *priv, uint32_t offset, uint32_t size)
 mach64_gfx3d_t *
 mach64_gfx3d_init(mach64_t *mach64)
 {
-    const char            *backend = switched_on();
-    const gfx3d_jit_mode_t jit     = mach64_gfx3d_jit_mode(mach64);
+    const gfx3d_jit_mode_t jit = mach64_gfx3d_jit_mode(mach64);
     mach64_gfx3d_t        *g;
-
-    if (!backend)
-        return NULL;
     g = (mach64_gfx3d_t *) calloc(1, sizeof(mach64_gfx3d_t));
     if (!g)
         fatal("Mach64: out of memory for the 3D engine\n");
     g->vram.base = mach64->svga.vram;
     g->vram.size = mach64->vram_mask + 1;
-    g->renderer  = gfx3d_renderer_create(&g->vram, gfx3d_backend_named(backend));
+    g->renderer  = gfx3d_renderer_create(&g->vram, gfx3d_backend_named(backend_named()));
     if (g->renderer)
         g->guard = gfx3d_guard_create(g->renderer, GFX3D_GUARD_OTHER_THREAD, mark_drawn, NULL, mach64);
     if (!g->guard)

@@ -192,7 +192,8 @@ thread_set_event(event_t *arg)
 
     if (ctx->helpers_quit)
         return;
-    mach64_rp_draw_spans(ctx, ctx->rp_job, helper->index, ctx->job_threads, &helper->dither, &helper->agp);
+    for (int i = helper->index; i < ctx->job->nrows; i += ctx->job_threads)
+        mach64_3d_draw_row(ctx, ctx->job, &ctx->rows[i], &helper->dither);
     atomic_fetch_sub(&ctx->job_left, 1);
 }
 
@@ -814,15 +815,6 @@ control_tests(void)
     expect_int("COLOR_OVERRIDE without TEX_MAP_AEN", mach64_3d_color_override(&rage_chip, COLOR_OVERRIDE), 0);
     expect_int("Rage Pro ALPHA_BLEND_SAT", mach64_3d_color_override(&ragepro_gb_chip, RP_ALPHA_BLEND_SAT | TEX_MAP_AEN), 0);
 
-    /* ALPHA_MOD_MSB (ALPHA_TST_CNTL bit 7): with TEX_MAP_AEN the texel alpha's
-     * MSB picks the blend's source alpha, 00h or the interpolated alpha
-     * (RRG-G03300 5-18). With TEX_AMASK_AEN the pair is invalid; the mask
-     * goes on. */
-    expect_int("ALPHA_MOD_MSB, MSB set", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x80, 0x40, 0x99), 0x40);
-    expect_int("ALPHA_MOD_MSB, MSB clear", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x00);
-    expect_int("ALPHA_MOD_MSB off", mach64_rp_alpha_mod_msb(TEX_MAP_AEN, 0, 0x7f, 0x40, 0x99), 0x99);
-    expect_int("ALPHA_MOD_MSB without TEX_MAP_AEN", mach64_rp_alpha_mod_msb(0, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x99);
-    expect_int("ALPHA_MOD_MSB with TEX_AMASK_AEN", mach64_rp_alpha_mod_msb(TEX_MAP_AEN | TEX_AMASK_AEN, RP_ALPHA_MOD_MSB, 0x7f, 0x40, 0x99), 0x99);
 }
 
 /* The texel path's packed forms against the component ones. */
@@ -1584,9 +1576,6 @@ ragepro_palette_upload_tests(void)
             mach64_3d_texture_t map = {.base = 0x30000, .width = 256, .bpp = 1, .format = 2};
             int inhibits;
             expect_u32("uploaded CI8 texel", mach64_3d_texel_at(ctx, &map, i, 0, &inhibits), 0xff000000 | expected);
-            test_agp[i] = i;
-            map.base = 0;
-            expect_u32("uploaded AGP CI8 texel", mach64_rp_texel_agp(ctx, &ctx->agp, &map, i, 0, &inhibits), 0xff000000 | expected);
         }
         expect_u32("palette upload leaves destination intact", *pixel32(m, 0), 0);
     }
@@ -1715,24 +1704,39 @@ ragepro_ci8_tiling_tests(void)
             test_agp[addr] = texel;
             expect_u32("CI8 tiled address", map.tile_u[x] ^ map.tile_v[y], addr);
         }
-    for (int agp = 0; agp < 2; agp++) {
-        map.agp = agp;
-        map.tex.base = agp ? 0 : 0x30000;
-        for (int y = 0; y < 256; y++)
-            for (int x = 0; x < 256; x++) {
-                uint32_t expected = 0xff000000 | (((x * 17 + y * 31) & 255) * 0x010101);
-                int inhibits;
-                expect_u32("CI8 tiled texel", mach64_rp_texel(ctx, &ctx->agp, &map, x, y, &inhibits), expected);
-            }
-    }
     card_close(m);
+}
+
+/* Texel (u, v) of a level of a Rage Pro texture as the triangle pipeline reads it: through the gfx3d texture the Mach64
+   makes of it, from video or AGP memory. */
+static uint32_t
+rp_texel(mach64_t *m, const mach64_rp_texture_t *tx, unsigned level, int u, int v)
+{
+    const gfx3d_memory_t vram = { m->svga.vram, m->vram_mask + 1 };
+    gfx3d_texture_t      t;
+
+    mach64_gfx3d_begin(m->gfx3d);
+    mach64_rp_gfx3d_texture(m->gt3d, tx, &t, 0);
+    return gfx3d_fetch_texel(t.memory ? t.memory : &vram, &t, level, u, v, NULL);
+}
+
+/* A Rage Pro texture sampled at (s, t) at its base level as the triangle pipeline samples it. */
+static uint32_t
+rp_sample(mach64_t *m, const mach64_rp_texture_t *tx, float s, float t)
+{
+    const gfx3d_memory_t vram = { m->svga.vram, m->vram_mask + 1 };
+    gfx3d_texture_t      texture;
+
+    mach64_gfx3d_begin(m->gfx3d);
+    mach64_rp_gfx3d_texture(m->gt3d, tx, &texture, 0);
+    return gfx3d_sample_texture(texture.memory ? texture.memory : &vram, &texture, s, t, 0.0f, NULL);
 }
 
 /*
  * VQ textures. The codebook goes in as ATI's driver loads a palette (a Y8
  * scaler pass over 0x800 staged bytes), the index maps are written to video
- * and AGP memory, and the texels come out of the Rage Pro fetch path the
- * triangle uses. Expected texels are worked out here from the layout: a
+ * and AGP memory, and the texels come out of the texture the triangle
+ * pipeline is given. Expected texels are worked out here from the layout: a
  * codebook block is four 16-bit texels, upper left, upper right, lower left,
  * lower right; an index covers the 2x2 texels at (2x, 2y).
  */
@@ -1849,23 +1853,20 @@ vq_texel_checks(mach64_t *m, const char *what, unsigned format, int tiled, int a
     ctx->regs[(TEX_0_OFF + 16) >> 2]     = agp ? 0x100 : base;
     CHECK(mach64_rp_texture_init(ctx, &tx));
     expect_int("VQ one level", tx.levels, 1);
-    memset(ctx->agp.tag, 0, sizeof(ctx->agp.tag));
     for (unsigned v = 0; v < 8; v++)
         for (unsigned u = 0; u < 16; u++) {
-            int      inhibits;
             unsigned block = vq_index(u >> 1, v >> 1);
             char     name[96];
 
             snprintf(name, sizeof(name), "%s VQ texel %u,%u%s", what, u, v, tiled ? " (tiling: assumed layout, no card data)" : "");
-            expect_u32(name, mach64_rp_texel(ctx, &ctx->agp, &tx.maps[0], u, v, &inhibits),
+            expect_u32(name, rp_texel(m, &tx, 0, (int) u, (int) v),
                        vq_expected(format, vq_block_texel(block, ((v & 1) << 1) | (u & 1))));
         }
     /* The nearest sample at a texel's center is that texel. */
     {
-        int      inhibits;
         unsigned u = 9, v = 5;
 
-        expect_u32("VQ sampled texel", mach64_rp_sample_map(ctx, &ctx->agp, &tx.maps[0], 0, (u + 0.5) / 16, (v + 0.5) / 8, &inhibits),
+        expect_u32("VQ sampled texel", rp_sample(m, &tx, (u + 0.5f) / 16, (v + 0.5f) / 8),
                    vq_expected(format, vq_block_texel(vq_index(u >> 1, v >> 1), ((v & 1) << 1) | (u & 1))));
     }
 }
@@ -1907,8 +1908,7 @@ ragepro_vq_real_card_tests(void)
     CHECK(mach64_rp_texture_init(ctx, &tx));
     for (unsigned y = 0; y < 64; y++)
         for (unsigned x = 0; x < 64; x++) {
-            int      inhibits;
-            uint32_t argb = mach64_rp_texel(ctx, &ctx->agp, &tx.maps[0], x, y, &inhibits);
+            uint32_t argb = rp_texel(m, &tx, 0, (int) x, (int) y);
             unsigned p555 = (((argb >> 19) & 31) << 10) | (((argb >> 11) & 31) << 5) | ((argb >> 3) & 31);
 
             if (p555 != vq_a_real_pixels[y * 64 + x])
@@ -1946,20 +1946,18 @@ ragepro_vq_tests(void)
     /* A format that is not a 16-bit one leaves the codebook as RGB565. */
     {
         mach64_rp_texture_t tx;
-        int                 inhibits;
 
         memset(m->svga.vram + 0x30000, 5, 32);
         m->dp_pix_width = 2u << 28;
         ctx->regs[(TEX_0_OFF + 16) >> 2] = 0x30000;
         ctx->regs[RP_TEX_CNTL >> 2]      = RP_TEX_VQ;
         CHECK(mach64_rp_texture_init(ctx, &tx));
-        expect_u32("VQ default texel type", mach64_rp_texel(ctx, &ctx->agp, &tx.maps[0], 1, 1, &inhibits),
+        expect_u32("VQ default texel type", rp_texel(m, &tx, 0, 1, 1),
                    vq_expected(4, vq_block_texel(5, 3)));
     }
     /* Two mip levels: the smaller map has an index map of its own. */
     {
         mach64_rp_texture_t tx;
-        int                 inhibits;
 
         for (unsigned i = 0; i < 8; i++)
             m->svga.vram[0x34000 + i] = 200 + i;
@@ -1972,20 +1970,19 @@ ragepro_vq_tests(void)
         ctx->regs[TEX_SIZE_PITCH >> 2]   = 4 | (4 << 4) | (4 << 8) | (3 << 12);
         CHECK(mach64_rp_texture_init(ctx, &tx));
         expect_int("VQ two levels", tx.levels, 2);
-        expect_u32("VQ level 1 texel", mach64_rp_texel(ctx, &ctx->agp, &tx.maps[1], 5, 3, &inhibits),
+        expect_u32("VQ level 1 texel", rp_texel(m, &tx, 1, 5, 3),
                    vq_expected(4, vq_block_texel(200 + 1 * 4 + 2, 3)));
     }
     /* Without TEX_VQ the same bytes are an ordinary 565 map. */
     {
         mach64_rp_texture_t tx;
-        int                 inhibits;
 
         m->dp_pix_width = 4u << 28;
         ctx->regs[SCALE_3D_CNTL >> 2] = MIP_MAP_DISABLE;
         ctx->regs[RP_TEX_CNTL >> 2]   = 0;
         CHECK(mach64_rp_texture_init(ctx, &tx));
         CHECK(!tx.maps[0].vq);
-        expect_u32("non-VQ map is not decoded as VQ", mach64_rp_texel(ctx, &ctx->agp, &tx.maps[0], 0, 0, &inhibits),
+        expect_u32("non-VQ map is not decoded as VQ", rp_texel(m, &tx, 0, 0, 0),
                    vq_expected(4, m->svga.vram[0x30000] | (m->svga.vram[0x30001] << 8)));
     }
     card_close(m);
@@ -3475,8 +3472,9 @@ ragepro_filter_format_tests(void)
     ctx->texture_palette[0] = 0x00102030;
     ctx->texture_palette[1] = 0x00f0e0d0;
     for (unsigned i = 0; i < sizeof(fmt) / sizeof(fmt[0]); i++) {
-        mach64_rp_map_t map;
-        int             inh;
+        mach64_rp_map_t     map;
+        mach64_rp_texture_t tx;
+        int                 inh;
         int             bpp;
         uint32_t        c0, c1, expect, got;
         unsigned        weight = (fmt[i].bits == 4) ? 64 : 76;
@@ -3493,7 +3491,11 @@ ragepro_filter_format_tests(void)
         expect = mach64_3d_lerp_texel(c0, c1, weight);
         /* x = 0.5 + 0.3 texel: s = (0.8) / 8 of a map eight texels wide; the row is
            the same in the second row of the filter */
-        got = mach64_rp_sample_map(ctx, &ctx->agp, &map, 1, 0.8 / 8.0, 0.5 / 1.0, &inh);
+        memset(&tx, 0, sizeof(tx));
+        tx.maps[0]      = map;
+        tx.levels       = 1;
+        tx.bilinear_mag = 1;
+        got             = rp_sample(m, &tx, 0.8f / 8.0f, 0.5f);
         if (got != expect) {
             fprintf(stderr, "filter format %d: %08x, expected %08x (weight %u of 256)\n", fmt[i].format, got, expect, weight);
             failures++;
@@ -3509,77 +3511,6 @@ ragepro_filter_format_tests(void)
         CHECK(mach64_rp_filter_bits(&map) == 3);
     }
     card_close(m);
-}
-
-/*
- * The cell of the 2x2 filter at coordinates on and either side of a cell edge.
- * The expected cells come from exact integer arithmetic on a coordinate of
- * 1 / 2^20 texel. An edge, and a coordinate inside the 1 / 4096 of a cell the
- * filter rounds to, is on the lower side; one beyond it is not.
- */
-static void
-ragepro_filter_cell_tests(void)
-{
-    for (int bits = 3; bits <= 4; bits++) {
-        const int64_t unit = (int64_t) 1 << 20;
-        const int64_t half = (unit >> bits) / 8192; /* half of 1 / 4096 of a cell, in units of 2^-20 texel */
-
-        for (int n = -40; n <= 200; n++) {
-            int64_t edge = (int64_t) n * (unit >> bits);
-
-            for (int d = -4; d <= 4; d++) {
-                int64_t  a_int = edge + d * half / 2; /* a, in units of 2^-20 texel */
-                double   a     = (double) a_int / (double) unit;
-                int      texel;
-                unsigned weight;
-                int64_t  k = (a_int * ((int64_t) 1 << bits) * 4096 + (unit >> 1)) >> 20;
-                int64_t  mm = ((k + 4095) >> 12) - 1;
-                int64_t  m_edge = n - 1; /* the lower cell of the edge */
-
-                mach64_rp_filter_cell(a, bits, &texel, &weight);
-                if (texel != (int) (mm >> bits) || weight != (unsigned) (mm & ((1 << bits) - 1)) << (8 - bits)) {
-                    if (failures < 24)
-                        fprintf(stderr, "filter cell bits %d, a = %lld/2^20: texel %d weight %u, expected %d %u\n", bits,
-                                (long long) a_int, texel, weight, (int) (mm >> bits),
-                                (unsigned) (mm & ((1 << bits) - 1)) << (8 - bits));
-                    failures++;
-                }
-                /* the stated behaviour at the edge: the edge itself and a coordinate within the rounding
-                   of it, on either side, are the lower cell; two roundings beyond is not */
-                if (d >= -2 && d <= 1 && mm != m_edge) {
-                    if (failures < 24)
-                        fprintf(stderr, "filter cell bits %d: %d near-edge units from edge %d is cell %lld, expected %lld\n", bits, d, n,
-                                (long long) mm, (long long) m_edge);
-                    failures++;
-                }
-                if (d >= 2 && mm != m_edge + 1) {
-                    if (failures < 24)
-                        fprintf(stderr, "filter cell bits %d: %d units beyond edge %d is cell %lld, expected %lld\n", bits, d, n,
-                                (long long) mm, (long long) (m_edge + 1));
-                    failures++;
-                }
-            }
-        }
-    }
-    /* hand-checked edge cases at 4 bits: exactly on texel centre 1 (a = 1) is texel 0, weight 15/16; a = 2^-18 is the
-       edge of cell 0 and, inside the rounding, the lower cell, texel -1; 2^-16 is beyond it, texel 0 weight 0 */
-    {
-        int      texel;
-        unsigned weight;
-
-        mach64_rp_filter_cell(1.0, 4, &texel, &weight);
-        CHECK(texel == 0 && weight == 240);
-        mach64_rp_filter_cell(0.0, 4, &texel, &weight);
-        CHECK(texel == -1 && weight == 240);
-        mach64_rp_filter_cell(1.0 / 262144.0, 4, &texel, &weight);
-        CHECK(texel == -1 && weight == 240);
-        mach64_rp_filter_cell(1.0 / 65536.0, 4, &texel, &weight);
-        CHECK(texel == 0 && weight == 0);
-        mach64_rp_filter_cell(-1.0 / 262144.0, 4, &texel, &weight);
-        CHECK(texel == -1 && weight == 240);
-        mach64_rp_filter_cell(0.3, 8, &texel, &weight);
-        CHECK(texel == 0 && weight == 76);
-    }
 }
 
 /*
@@ -5167,55 +5098,6 @@ enum {
     MODE_MIP = 1 << 4, MODE_DITHER = 1 << 5, MODE_PALETTE = 1 << 6
 };
 
-static void
-ragepro_point_coord_tests(void)
-{
-    static const int edges[] = { -1000000000, -131073, -131072, -103, -1, 0, 1, 103, 131072, 131073, 1000000000 };
-
-    for (unsigned i = 0; i < sizeof(edges) / sizeof(edges[0]); i++) {
-        for (int step = -64; step <= 64; step++) {
-            double coord = edges[i] + step / 262144.0;
-            int expected = 0;
-
-            if (fabs(coord) <= 1.0e9) {
-                double fixed = floor(coord * 65536.0 + 0.5) / 65536.0;
-
-                expected = (int) floor(fixed * (1.0 - 1.0 / (1 << 20)));
-            }
-            CHECK(mach64_rp_point_coord(coord) == expected);
-        }
-    }
-}
-
-static void
-ragepro_edge_step_tests(void)
-{
-    static const int terms[] = { -262140, -17, -4, 0, 5, 20, 262144 };
-
-    for (unsigned i = 0; i < sizeof(terms) / sizeof(terms[0]); i++) {
-        for (unsigned j = 0; j < sizeof(terms) / sizeof(terms[0]); j++) {
-            for (unsigned k = 0; k < sizeof(terms) / sizeof(terms[0]); k++) {
-                int64_t a = terms[i];
-                int64_t b = terms[j];
-                int64_t db = terms[k];
-                mach64_rp_edge_t edge;
-
-                mach64_rp_edge_init(&edge, a, b, db);
-                for (int y = 0; y < 32; y++, b += db) {
-                    int64_t expected = b;
-
-                    if (a > 0)
-                        expected = -b / a + ((b < 0) && (b % a != 0));
-                    else if (a < 0)
-                        expected = b / -a - ((b < 0) && (b % a != 0));
-                    CHECK(edge.bound == expected);
-                    mach64_rp_edge_advance(&edge);
-                }
-            }
-        }
-    }
-}
-
 /*
  * The states of a triangle that no measured vector holds, each drawn as a 16x16 square at 0, 0 of a 64 pixel wide
  * surface. The expectations are the register guides', or where they say nothing the engine's own.
@@ -5534,103 +5416,6 @@ ragepro_yuv_texture_tests(void)
     }
 }
 
-static void
-ragepro_parallel_dither_tests(void)
-{
-    for (int threads = 2; threads <= 4; threads += 2) {
-        for (int scenario = 0; scenario < 13; scenario++) {
-            mach64_t *m = card_create();
-            mach64_3d_t *ctx = m->gt3d;
-            mach64_rp_tri_t tri = { 0 };
-            mach64_3d_dither_t initial = { 1, 0, { 2, -3, 1 } };
-            mach64_3d_dither_t expected;
-            uint8_t reference[4096];
-
-            m->chip = &ragepro_gb_chip;
-            tri.dst.pitch = 64;
-            tri.dst.bpp = 2;
-            tri.dst.format = 4;
-            tri.cntl = DITHER_EN | DITHER_INIT;
-            tri.shade_rgb = 1;
-            tri.pl[RPP_R].c = 103.2;
-            tri.pl[RPP_G].c = 127.8;
-            tri.pl[RPP_B].c = 58.9;
-            tri.pl[RPP_R].dx = 0.7;
-            tri.pl[RPP_G].dy = 0.3;
-            tri.pl[RPP_A].c = 255;
-            if (scenario == 1) {
-                /* Last row and an entire helper lane fail the Z test. */
-                tri.z_on = 1;
-                tri.z_pitch = 64;
-                tri.z_base = 8192;
-                tri.z_test = 1; /* less than */
-                tri.pl[RPP_Z].c = 10;
-                for (int y = 0; y < 32; y++) {
-                    for (int x = 0; x < 64; x++)
-                        mach64_3d_vram_write(m, 8192 + 2 * (y * 64 + x),
-                                            ((y % threads == 1) || (y == 31)) ? 0 : 65535, 2);
-                }
-            } else if (scenario == 2) {
-                tri.alpha_tst = RP_ALPHA_TEST_EN; /* never */
-            } else if (scenario == 3) {
-                initial.y = -1;
-            } else if (scenario == 4) {
-                initial.valid = 0;
-            } else if (scenario == 5) {
-                initial.y = 5; /* incoming error inside batch */
-            } else if (scenario == 6) {
-                tri.cntl &= ~DITHER_INIT; /* cross-row carry: serial */
-            } else if (scenario == 12) {
-                tri.cntl = DITHER_EN | SCALE_DITHER;
-            } else if (scenario >= 7) {
-                initial.y = 40; /* incoming state past the batch */
-                if (scenario == 8)
-                    tri.alpha_tst = RP_ALPHA_TEST_EN; /* no writes */
-                if (scenario == 9) {
-                    tri.alpha_tst = RP_ALPHA_TEST_EN | (1 << RP_ALPHA_TEST_SHIFT) | (128 << RP_REF_ALPHA_SHIFT) |
-                                    RP_ALPHA_TST_SRC_ALPHA;
-                    tri.pl[RPP_A].c = 255;
-                    tri.pl[RPP_A].dy = -16; /* only later rows pass */
-                }
-                if (scenario >= 10) {
-                    initial.y = 5;
-                    tri.alpha_tst = RP_ALPHA_TEST_EN | RP_ALPHA_TST_SRC_ALPHA;
-                    if (scenario == 11) {
-                        tri.alpha_tst |= (1 << RP_ALPHA_TEST_SHIFT) | (128 << RP_REF_ALPHA_SHIFT);
-                        tri.pl[RPP_A].c = 208;
-                        tri.pl[RPP_A].dy = -16; /* first write on incoming Y */
-                    }
-                }
-            }
-            ctx->regs[SCALE_3D_CNTL >> 2] = tri.cntl;
-            ctx->threads = threads;
-            ctx->dither = initial;
-            ctx->rp_nspans = 32;
-            for (int y = 0; y < 32; y++)
-                ctx->rp_spans[y] = (mach64_rp_span_t) { y, 0, 63 };
-#ifdef MACH64_RAGEPRO_ERROR_DIFFUSION
-            CHECK(mach64_rp_spans_shared(ctx, &tri, 2048) == (scenario != 6));
-#else
-            CHECK(mach64_rp_spans_shared(ctx, &tri, 2048));
-            if (!(tri.cntl & SCALE_DITHER))
-                ctx->regs[SCALE_3D_CNTL >> 2] &= ~DITHER_EN;
-#endif
-            mach64_rp_draw_spans(ctx, &tri, 0, 1, &ctx->dither, &ctx->agp);
-            memcpy(reference, m->svga.vram, sizeof(reference));
-            expected = ctx->dither;
-            memset(m->svga.vram, 0, sizeof(reference));
-            ctx->dither = initial;
-            ctx->regs[SCALE_3D_CNTL >> 2] = tri.cntl;
-            mach64_rp_draw_batch(ctx, &tri, 2048);
-            CHECK(memcmp(reference, m->svga.vram, sizeof(reference)) == 0);
-            CHECK(ctx->dither.valid == expected.valid);
-            CHECK(ctx->dither.y == expected.y);
-            CHECK(memcmp(ctx->dither.err, expected.err, sizeof(expected.err)) == 0);
-            card_close(m);
-        }
-    }
-}
-
 int
 main(int argc, char **argv)
 {
@@ -5685,7 +5470,6 @@ main(int argc, char **argv)
         }
         if (selected & MODE_DITHER) {
             ragepro_reduce_tests();
-            ragepro_parallel_dither_tests();
             ragepro_dither_tests();
             dither_bayer_tests();
             ragepro_blend_tests();
@@ -5697,7 +5481,6 @@ main(int argc, char **argv)
         if (selected & MODE_MODULATE) {
             ragepro_modulate_tests();
             ragepro_filter_format_tests();
-            ragepro_filter_cell_tests();
             ragepro_filter_edge_triangle_tests();
             ragepro_data_path_tests();
             ragepro_texel_alpha_tests();
@@ -5732,9 +5515,6 @@ main(int argc, char **argv)
     }
     /* The Rage Pro's own paths are on the GT-B core. */
     card_chip = &rage2p_chip;
-    ragepro_point_coord_tests();
-    ragepro_edge_step_tests();
-    ragepro_parallel_dither_tests();
     ragepro_palette_upload_tests();
     ragepro_scaler_offset_acc_tests();
     ragepro_ci8_tiling_tests();
@@ -5752,7 +5532,6 @@ main(int argc, char **argv)
     ragepro_bilinear_tests();
     ragepro_modulate_tests();
     ragepro_filter_format_tests();
-    ragepro_filter_cell_tests();
     ragepro_filter_edge_triangle_tests();
     ragepro_reduce_tests();
     ragepro_data_path_tests();

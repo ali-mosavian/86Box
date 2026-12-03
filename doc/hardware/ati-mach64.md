@@ -193,7 +193,7 @@ family's in [ati-ragepro.md](ati-ragepro.md).
 
 | Variable | Values | Effect |
 |---|---|---|
-| `MACH64_GFX3D` | unset or `0`, `1`, a backend name | The Rage Pro's triangles go through gfx3d: `1` in software, a name on that backend. Unset, the old spans draw them. |
+| `MACH64_GFX3D` | unset, `1`, a backend name | The backend gfx3d draws the Rage Pro's triangles on: software, unset or `1`, else the one named. |
 | `MACH64_JIT` | `0`, `1`, `verify` | Overrides the 3D boards' "recompiler" option, which compiles gfx3d's software spans. `verify` draws every compiled row with the interpreter too and keeps its bytes; it draws on one thread. |
 
 ## Before the VT-B

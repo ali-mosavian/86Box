@@ -648,7 +648,7 @@ typedef struct mach64_t {
 
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
-    mach64_gfx3d_t  *gfx3d;       /* draws the Rage Pro's triangles, vid_ati_mach64_gfx3d.c; NULL: the old spans do */
+    mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline, vid_ati_mach64_gfx3d.c; NULL without the 3D engine */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads drawing a large trapezoid's rows, or the triangle pipeline's */
@@ -938,7 +938,7 @@ void     mach64_overlay_access(mach64_t *mach64);
 mach64_3d_t     *mach64_3d_init(mach64_t *mach64);
 void             mach64_3d_close(mach64_3d_t *ctx);
 
-/* vid_ati_mach64_gfx3d.c: the triangle pipeline, NULL when it does not draw */
+/* vid_ati_mach64_gfx3d.c: the triangle pipeline, which draws the Rage Pro's triangles */
 mach64_gfx3d_t *mach64_gfx3d_init(mach64_t *mach64);
 void            mach64_gfx3d_close(mach64_gfx3d_t *g);
 /* Draws a triangle of vertices in pixels by their centers: the pixels covered, and in *rows the rows it spans. */
