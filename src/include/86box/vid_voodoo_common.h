@@ -658,6 +658,13 @@ typedef struct voodoo_t {
 
         uint8_t host_data[16384];
         int     host_data_count;
+        /* a host blit's complete rows that wait to be drawn as one blit: how many, the destination row of the
+           first, the pixel of a row's bytes its first pixel is, and a row's bytes */
+        int     host_rows;
+        int     host_rows_y;
+        int     host_rows_x;
+        int     host_rows_pitch;
+        uint8_t host_rows_data[8192];
         int     host_data_size_src;
         int     host_data_size_dest;
         int     src_stride_src;

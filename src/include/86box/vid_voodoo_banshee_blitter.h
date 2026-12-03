@@ -17,4 +17,8 @@
 
 void voodoo_2d_reg_writel(voodoo_t *voodoo, uint32_t addr, uint32_t val);
 
+/* Draws the rows of a host blit that wait to be drawn together. After a run of writes to the 2D registers: a write to
+   any but the launch area draws them first itself, so nothing reads the registers or video memory ahead of them. */
+void voodoo_2d_flush(voodoo_t *voodoo);
+
 #endif /*VIDEO_VOODOO_BANSHEE_BLITTER_H*/
