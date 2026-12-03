@@ -185,6 +185,12 @@ of upstream's blitter from the specification, each fixed with a test:
   the bit srcXY names in the row's first word, as a host blit does. The
   blitter counted from that bit's byte modulo 4, and drew a row that
   ended in a later word before the word had come.
+- A stretch draws to the right and down the screen whatever the
+  command's direction bits ("The x and y direction bits do not apply to
+  stretch blits"). The blitter drew up the screen with DY set.
+- A stretch reads a tiled source by its tiles, as a blit does. Between
+  surfaces of one depth the blitter read along a tile's first row past
+  its last column, into the row below.
 
 ## Model choices
 

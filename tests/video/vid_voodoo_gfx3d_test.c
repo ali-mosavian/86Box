@@ -1449,6 +1449,48 @@ check_banshee_stretch_pattern(voodoo_t *voodoo)
             b2d_expect(voodoo, "stretch of a colour pattern", 16 + x, 8 + y, (uint16_t) (0x4000 + y * 8 + x));
 }
 
+/* What b2d_stretch_canvas() leaves at column x and row y of its stretch, from error terms of half the destination's
+   size. */
+static uint16_t
+b2d_stretched(int x, int y)
+{
+    return (uint16_t) (((b2d_stretch_texel(y, 2, 4, 2) + 1) << 8) | (b2d_stretch_texel(x, 2, 4, 2) + 1));
+}
+
+/* A stretch draws to the right and down the screen whatever the command's direction bits ("The x and y direction
+   bits do not apply to stretch blits. I.e., only top-down, left-to-right stretch blits can be done"). */
+static void
+check_banshee_stretch_direction(voodoo_t *voodoo)
+{
+    b2d_stretch_canvas(voodoo, 20, 10);
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | COMMAND_DX | COMMAND_DY | (0xccu << 24));
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            b2d_expect(voodoo, "stretch with the direction bits set", 20 + x, 10 + y, b2d_stretched(x, y));
+}
+
+/* A stretch reads a tiled source by its tiles, as a blit does: the texel past a tile's last column is the first of
+   the tile beside it, 4096 bytes on, not of the tile's next row. Two by two texels either side of the first tile's
+   edge, 64 texels of 16 bits along. */
+static void
+check_banshee_stretch_tiles(voodoo_t *voodoo)
+{
+    b2d_stretch_canvas(voodoo, 20, 10);
+    for (int v = 0; v < 2; v++)
+        for (int u = 0; u < 2; u++) {
+            const uint16_t texel = (uint16_t) (((v + 1) << 8) | (u + 1));
+
+            memcpy(voodoo->fb_mem + B2D_SOURCE + (uint32_t) v * 128 + (u ? 4096 : 126), &texel, 2);
+        }
+    voodoo_2d_reg_writel(voodoo, 0x34, B2D_SOURCE | 0x80000000u);
+    voodoo_2d_reg_writel(voodoo, 0x54, 8 | SRC_FORMAT_COL_16_BPP);
+    voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(63, 0));
+    voodoo_2d_reg_writel(voodoo, 0x70, COMMAND_CMD_SCREEN_TO_SCREEN_STRETCH_BLT | COMMAND_INITIATE | (0xccu << 24));
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            b2d_expect(voodoo, "stretch of a tiled source", 20 + x, 10 + y, b2d_stretched(x, y));
+}
+
 /* A host stretch of a bit a pixel waits for all of a row's bits, as a host blit does: a row of 8 from bit 25 of its
    first word ends in the second word, whose top bit of its first byte is the row's last pixel. */
 static void
@@ -1566,11 +1608,11 @@ b2d_case(voodoo_t *voodoo, uint32_t *seed)
     voodoo_2d_reg_writel(voodoo, 0x14, (dst_tiled ? 8 : 1024) | (dst_fmt << 16));
     voodoo_2d_reg_writel(voodoo, 0x34, src_base | src_tiled);
     /* host data in rows of its stride, or packed to bytes, words or double words, its words' bytes swapped at times;
-       video memory in rows of its stride */
+       video memory */
     if (host)
         voodoo_2d_reg_writel(voodoo, 0x54, (row_bytes + 4 * (lfb_random(seed) % 2)) | (src_fmt << 16) | ((lfb_random(seed) & 0xf) << 20));
-    else
-        voodoo_2d_reg_writel(voodoo, 0x54, (src_tiled ? 8 : 1024) | (src_fmt << 16));
+    else /* in rows of its stride, or in a case of four of rows the stride its packing bits give a row of the blit */
+        voodoo_2d_reg_writel(voodoo, 0x54, (src_tiled ? 8 : 1024) | (src_fmt << 16) | ((src_tiled || (lfb_random(seed) % 4)) ? 0 : ((lfb_random(seed) & 3) << 22)));
     voodoo_2d_reg_writel(voodoo, 0x58, b2d_xy(sw, sh));
     voodoo_2d_reg_writel(voodoo, 0x5c, b2d_xy(sx, sy));
     voodoo_2d_reg_writel(voodoo, 0x68, b2d_xy(w, h));
@@ -2036,6 +2078,8 @@ main(int argc, char **argv)
         check_banshee_stretch_error(voodoo);
         check_banshee_stretch_launch(voodoo);
         check_banshee_stretch_pattern(voodoo);
+        check_banshee_stretch_direction(voodoo);
+        check_banshee_stretch_tiles(voodoo);
         check_banshee_host_stretch_row(voodoo);
         check_banshee_wrap(voodoo);
         check_banshee_2d(voodoo);
