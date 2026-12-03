@@ -1515,7 +1515,7 @@ raw_texels(const blit_t *b)
 {
     const gfx3d_blit_source_t *src = &b->op->source;
 
-    if ((src->filter == GFX3D_FILTER_LINEAR) || b->blends || (b->src_bytes != b->bytes))
+    if ((src->filter == GFX3D_FILTER_LINEAR) || b->blends || b->scaled || (b->src_bytes != b->bytes))
         return 0;
     return (src->convert == GFX3D_CONVERT_BYTES)
         || ((src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == b->op->dst.format) && packs_back(src->surface.format));

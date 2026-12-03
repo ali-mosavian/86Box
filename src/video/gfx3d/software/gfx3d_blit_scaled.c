@@ -9,8 +9,9 @@
  *          Triangle pipeline: the 2D blitter's scaled sources, apart
  *          from gfx3d_blit.c so that their arithmetic stays out of its
  *          paths: a linear filter of fewer weight bits or rows first,
- *          GFX3D_CONVERT_YUV_FILTERED, and colours into YUYV or UYVY, as
- *          the ATI Mach64's scaler samples and writes them.
+ *          GFX3D_CONVERT_YUV_FILTERED, colours into YUYV or UYVY, a key on
+ *          the filter's taps and an alpha mask, as the ATI Mach64's scaler
+ *          samples and writes them.
  *
  * Authors: Ali Mosavian
  *
@@ -39,7 +40,8 @@ gfx3d_blit_setup_scaled(blit_t *b)
     b->to_yuv       = gfx3d_rgb_yuv_matrix_of(&b->op->to_yuv);
     return (src->kind == GFX3D_BLIT_SRC_SURFACE)
         && (((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
-            || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || (b->pairs && converts(src)));
+            || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || (b->pairs && converts(src)) || (src->key_taps != GFX3D_KEY_TAPS_NONE)
+            || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF));
 }
 
 /* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them: unsigned, under
@@ -166,6 +168,73 @@ yuv_sampled(const blit_t *b, uint32_t c, uint32_t i, uint32_t j, sample_t *out)
         out->argb = blend_source(b, c, i, j);
 }
 
+/* Texel (u, v) of raw bits raw as ARGB8888: converted, or as its format unpacks it. */
+static uint32_t
+texel_color(const blit_t *b, int u, int v, uint32_t raw)
+{
+    const gfx3d_blit_source_t *src = &b->op->source;
+
+    return converts(src) ? converted(b, u, v, raw) : gfx3d_unpack_color(src->surface.format, raw, NULL);
+}
+
+/* A tap's value, texel (u, v) of raw bits raw: a CI8 texel's index, else its colour. */
+static uint32_t
+tap_value(const blit_t *b, int u, int v, uint32_t raw)
+{
+    return (b->op->source.surface.format == GFX3D_FMT_CI8) ? raw : texel_color(b, u, v, raw);
+}
+
+/* The value of the tap at texel (u, v), of whole bytes. */
+static uint32_t
+tap_at(const blit_t *b, int u, int v)
+{
+    const gfx3d_surface_t *sf = &b->op->source.surface;
+
+    return tap_value(b, u, v, read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, b->src_bytes), b->src_bytes));
+}
+
+/* K under key_taps at pixel i, j of rectangle r, its nearest texel (u, v) of raw bits raw. */
+static uint32_t
+tapped_key(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, int u, int v, uint32_t raw)
+{
+    const gfx3d_blit_source_t *src     = &b->op->source;
+    const uint32_t             nearest = tap_value(b, u, v, raw);
+    int                        u1;
+    int                        v1;
+    uint32_t                   tap[3];
+
+    if ((src->filter != GFX3D_FILTER_LINEAR) || ((src->key_taps == GFX3D_KEY_TAPS_ANY) && gfx3d_color_key_matches(&b->op->source_key, nearest)))
+        return nearest;
+    u1 = src->x.clamp ? held_next(&src->x, r->src_x, i) : next_texel(&src->x, u);
+    v1 = src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v);
+    if (src->key_taps == GFX3D_KEY_TAPS_HEAVIEST) {
+        const int hu = (weight_at(&src->x, i) >= 128) ? u1 : u;
+        const int hv = (weight_at(&src->y, j) >= 128) ? v1 : v;
+
+        return ((hu == u) && (hv == v)) ? nearest : tap_at(b, hu, hv);
+    }
+    tap[0] = tap_at(b, u1, v);
+    tap[1] = tap_at(b, u, v1);
+    tap[2] = tap_at(b, u1, v1);
+    for (int k = 0; k < 3; k++)
+        if (gfx3d_color_key_matches(&b->op->source_key, tap[k]))
+            return tap[k];
+    return nearest;
+}
+
+/* The alpha mask on a sample, its nearest texel (u, v) of raw bits raw: a clear lowest bit stores nothing, or a set one
+   makes the blend's source alpha FFh. */
+static void
+alpha_masked(const blit_t *b, int u, int v, uint32_t raw, sample_t *out)
+{
+    const uint32_t set = (texel_color(b, u, v, raw) >> 24) & 1;
+
+    if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_DROP) && !set)
+        out->stores = 0;
+    else if ((b->op->source.alpha_mask == GFX3D_ALPHA_MASK_OPAQUE) && set)
+        out->argb |= 0xff000000;
+}
+
 void
 gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
 {
@@ -173,8 +242,10 @@ gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i
     int                        u;
     int                        v;
     uint32_t                   c;
+    uint32_t                   raw;
 
     nearest_at(b, r, i, j, out, 0, &u, &v);
+    raw = out->k;
     if (b->filtered_yuv)
         c = yuv_filtered(b, r, i, j, u, v);
     else {
@@ -192,6 +263,12 @@ gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i
         yuv_sampled(b, b->passes_yuv ? c : gfx3d_rgb_yuv(b->to_yuv, c), i, j, out);
     else
         surface_sampled(b, c, i, j, out, 0, converts(src));
+    if (src->key_taps != GFX3D_KEY_TAPS_NONE) { /* K the tap the key compares, not S */
+        out->k = tapped_key(b, r, i, j, u, v, raw);
+        out->yuv &= (uint8_t) ~SAMPLE_YUV_K;
+    }
+    if (src->alpha_mask != GFX3D_ALPHA_MASK_OFF)
+        alpha_masked(b, u, v, raw, out);
 }
 
 int
