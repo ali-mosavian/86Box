@@ -673,6 +673,26 @@ check_lfb_fog_by_alpha(voodoo_t *voodoo)
     }
 }
 
+/* A constant fog colour added to a pixel written through the pixel pipeline is held to 255, as a triangle's: 200, 100
+   and 20 with 100 added are 255, 200 and 120. The renderer added it in the pixel's bytes, where 300 wrapped to 44. */
+static void
+check_lfb_constant_fog(voodoo_t *voodoo)
+{
+    const uint16_t expected = (uint16_t) (((255 >> 3) << 11) | ((200 >> 2) << 5) | (120 >> 3));
+    uint16_t       got;
+
+    lfb_setup(voodoo, LFB_FORMAT_ARGB8888, 0);
+    voodoo->params.fogMode    = FOG_ENABLE | FOG_CONSTANT;
+    voodoo->params.fogColor.r = voodoo->params.fogColor.g = voodoo->params.fogColor.b = 100;
+    memset(voodoo->fb_mem, 0, FB_SIZE);
+    voodoo_fb_writel(lfb_address(LFB_FORMAT_ARGB8888, 5, 3), 0xffc86414, voodoo);
+    got = load16(voodoo->fb_mem, address(0, 0, ROW_BYTES, 5, 3));
+    if (got != expected) {
+        fprintf(stderr, "lfb constant fog: %04x, expected %04x\n", got, expected);
+        failures++;
+    }
+}
+
 int
 main(int argc, char **argv)
 {
@@ -991,6 +1011,7 @@ main(int argc, char **argv)
 
     check_lfb_stipple(voodoo);
     check_lfb_fog_by_alpha(voodoo);
+    check_lfb_constant_fog(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));

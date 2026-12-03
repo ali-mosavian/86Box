@@ -291,6 +291,25 @@ lfb_stipple_drops(voodoo_t *voodoo, int x, int y)
     return !(voodoo->params.stipple & 0x80000000);
 }
 
+/* The fog of a pixel a write puts through the pixel pipeline, as APPLY_FOG applies it to a triangle's: on its depth
+   and on the alpha written, which is the iterated one, not the alpha combine's; in int, where the sum with a
+   constant fog colour is held to 255, which in the pixel's bytes wrapped first. */
+static inline void
+lfb_fog(const voodoo_params_t *params, rgba8_t *colour, uint16_t depth, uint8_t alpha)
+{
+    const int32_t z       = depth << 12;
+    const int64_t w_depth = depth;
+    const int32_t ia      = alpha << 12;
+    int           r       = colour->r;
+    int           g       = colour->g;
+    int           b       = colour->b;
+
+    APPLY_FOG(r, g, b, z, ia, w_depth);
+    colour->r = (uint8_t) r;
+    colour->g = (uint8_t) g;
+    colour->b = (uint8_t) b;
+}
+
 /*Colour combine for LFB writes with the pixel pipeline enabled. This isn't
   obviously documented in any 3dfx/Glide documentation, but has been verified
   on hardware. It functions as in normal rendering, except the written colour
@@ -626,13 +645,8 @@ voodoo_fb_writew(uint32_t addr, uint16_t val, void *priv)
             colbfog_g = write_data.g;
             colbfog_b = write_data.b;
 
-            if (params->fogMode & FOG_ENABLE) {
-                int32_t z       = new_depth << 12;
-                int64_t w_depth = (int64_t) (int32_t) new_depth;
-                int32_t ia      = alpha_data << 12; /* the alpha written is the iterated one, which fogs */
-
-                APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
-            }
+            if (params->fogMode & FOG_ENABLE)
+                lfb_fog(params, &write_data, new_depth, alpha_data);
 
             if (params->alphaMode & 1)
                 ALPHA_TEST(write_data.a);
@@ -837,13 +851,8 @@ voodoo_fb_writel(uint32_t addr, uint32_t val, void *priv)
             colbfog_g = write_data.g;
             colbfog_b = write_data.b;
 
-            if (params->fogMode & FOG_ENABLE) {
-                int32_t z       = new_depth << 12;
-                int64_t w_depth = new_depth;
-                int32_t ia      = alpha_data[c] << 12; /* the alpha written is the iterated one, which fogs */
-
-                APPLY_FOG(write_data.r, write_data.g, write_data.b, z, ia, w_depth);
-            }
+            if (params->fogMode & FOG_ENABLE)
+                lfb_fog(params, &write_data, new_depth, alpha_data[c]);
 
             if (params->alphaMode & 1)
                 ALPHA_TEST(write_data.a);
