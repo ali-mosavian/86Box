@@ -92,6 +92,7 @@ gfx3d_blit_reset(gfx3d_blit_t *op)
     op->select.y              = copy;
     op->boundary.x            = copy;
     op->boundary.y            = copy;
+    op->source.chroma_x       = copy;
     op->source.filter         = GFX3D_FILTER_NEAREST;
     op->source.convert        = GFX3D_CONVERT_BYTES;
     op->source_key.format     = GFX3D_FMT_RGB565;
@@ -523,7 +524,8 @@ weighed_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t 
     return out;
 }
 
-/* S and K of a surface at pixel i, j of rectangle r, by a filter of 8 bits along x first. A plain source, of steps not held, a filter that rounds down and its raw texel for K, samples with that arithmetic
+/* S and K of a surface at pixel i, j of rectangle r, by BYTES or CHANNELS and a filter of 8 bits along x first. A
+   plain source, of steps not held, a filter that rounds down and its raw texel for K, samples with that arithmetic
    alone, which the compiler keeps apart from the rest. */
 __attribute__((always_inline)) static inline void
 sample_surface(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out, const int plain)
@@ -1045,7 +1047,9 @@ blit_setup(const gfx3d_memory_t *mem, const gfx3d_blit_t *op, blit_t *b)
     b->bnd_mem       = gfx3d_buffer_memory(mem, &op->boundary.surface.buffer);
     b->bnd_bit_pitch = op->boundary.bit_pitch ? op->boundary.bit_pitch : ((uint64_t) op->boundary.surface.buffer.pitch * 8);
     b->triples       = op->triples.enable;
-    b->yuv       = (src->convert == GFX3D_CONVERT_CHANNELS) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
+    b->yuv           = converts(src) ? gfx3d_yuv_matrix_of(&src->yuv) : &src->yuv;
+    b->filtered_yuv  = (src->convert == GFX3D_CONVERT_YUV_FILTERED)
+        && ((src->surface.format == GFX3D_FMT_YUYV) || (src->surface.format == GFX3D_FMT_UYVY));
     b->wide      = op->precision == GFX3D_BLIT_RGB10;
     b->bits      = b->wide && op->blend.enable && op->blend.factor_bits;
     b->blends        = op->blend.enable && ((src->kind == GFX3D_BLIT_SRC_SURFACE) || b->bits) && !b->selects;
@@ -1193,11 +1197,25 @@ grow_source(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, int x0, i
             u0 = (int) ((uint32_t) u0 & ~1u);
             u1 = (int) ((uint32_t) u1 | 1u);
         }
-        if ((src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == GFX3D_FMT_YUV420))
+        if (converts(src) && (src->surface.format == GFX3D_FMT_YUV420))
             for (int k = 0; k < 2; k++) { /* and its chroma's */
                 box_bytes(&src->chroma[k], 1, half(u0), half(v0), half(u1), half(v1), &first, &last);
                 grow(span, &src->surface, 0, first, last, size);
             }
+        if (b->filtered_yuv) { /* and the pairs its chroma reads */
+            const uint32_t i0 = (uint32_t) x0 - (uint32_t) r->left;
+            const uint32_t i1 = (uint32_t) x1 - (uint32_t) r->left;
+            int            p0;
+            int            p1;
+
+            if (texel_range(&src->chroma_x, half(r->src_x), i0, i1, &p0, &p1)) {
+                if (src->filter == GFX3D_FILTER_LINEAR)
+                    p1 = next_texel(&src->chroma_x, p1);
+                box_bytes(&src->surface.buffer, 4, p0, v0, p1, v1, &first, &last);
+                grow(span, &src->surface, 0, first, last, size);
+            } else
+                grow(span, &src->surface, 1, 0, 0, size);
+        }
         pixel_box(&src->surface.buffer, b->src_bytes, b->src_sub, u0, v0, u1, v1, &first, &last);
     } else if (known && (src->surface.buffer.layout == GFX3D_LAYOUT_TILES))
         box_bytes(&src->surface.buffer, 1, byte_column(u0, 1), v0, byte_column(u1, 1), v1, &first, &last);
@@ -1485,7 +1503,8 @@ raw_texels(const blit_t *b)
 
     if ((src->filter == GFX3D_FILTER_LINEAR) || b->blends || (b->src_bytes != b->bytes))
         return 0;
-    return (src->convert == GFX3D_CONVERT_BYTES) || ((src->surface.format == b->op->dst.format) && packs_back(src->surface.format));
+    return (src->convert == GFX3D_CONVERT_BYTES)
+        || ((src->convert == GFX3D_CONVERT_CHANNELS) && (src->surface.format == b->op->dst.format) && packs_back(src->surface.format));
 }
 
 /* FILL: S fixed, the pattern opaque, and every P storing a value whatever D holds. */
@@ -1647,7 +1666,7 @@ blends_rows(blit_t *b)
     const gfx3d_blit_source_t *src = &op->source;
     const gfx3d_blit_blend_t  *bl  = &op->blend;
 
-    if (!b->blends || (src->filter == GFX3D_FILTER_LINEAR) || src->bounded || (op->dst.buffer.layout != GFX3D_LAYOUT_ROWS)
+    if (!b->blends || b->scaled || (src->filter == GFX3D_FILTER_LINEAR) || src->bounded || (op->dst.buffer.layout != GFX3D_LAYOUT_ROWS)
         || (src->surface.buffer.layout != GFX3D_LAYOUT_ROWS) || !opaque(&op->pattern) || (op->dest_key.mode != GFX3D_KEY_OFF)
         || !stores_source(b, &op->outcome[0])
         || ((op->source_key.mode != GFX3D_KEY_OFF) && (op->outcome[2].action != GFX3D_BLIT_STORE_NOTHING)

@@ -8,8 +8,8 @@
  *
  *          Triangle pipeline: the 2D blitter's scaled sources, apart
  *          from gfx3d_blit.c so that their arithmetic stays out of its
- *          paths: a linear filter of fewer weight bits or rows first, as
- *          the ATI Mach64's scaler samples.
+ *          paths: a linear filter of fewer weight bits or rows first, and
+ *          GFX3D_CONVERT_YUV_FILTERED, as the ATI Mach64's scaler samples.
  *
  * Authors: Ali Mosavian
  *
@@ -28,18 +28,23 @@ weight_bits(const gfx3d_blit_source_t *src)
 int
 gfx3d_blit_scaled(const gfx3d_blit_source_t *src)
 {
-    return (src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first);
+    return ((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
+        || (src->convert == GFX3D_CONVERT_YUV_FILTERED);
 }
 
-/* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them, under round
-   halving up. */
-static inline uint32_t
-weighed_value(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f)
+/* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them: unsigned, under
+   round halves up, or signed, under round halves away from 0 and else toward it. */
+static inline int32_t
+weighed_value(const gfx3d_blit_source_t *src, int32_t a, int32_t b, uint32_t f, int is_signed)
 {
-    const unsigned int n = weight_bits(src);
-    const uint32_t     w = f >> (8 - n);
+    const unsigned int n    = weight_bits(src);
+    const int32_t      w    = (int32_t) (f >> (8 - n));
+    const int32_t      half = src->round ? (1 << (n - 1)) : 0;
+    const int32_t      sum  = a * ((1 << n) - w) + b * w;
 
-    return (a * ((1u << n) - w) + b * w + (src->round ? (1u << (n - 1)) : 0)) >> n;
+    if (!is_signed || (sum >= 0))
+        return (sum + half) >> n;
+    return -((-sum + half) >> n);
 }
 
 /* Each byte of a and b weighed so. */
@@ -49,7 +54,7 @@ scaled_texels(const gfx3d_blit_source_t *src, uint32_t a, uint32_t b, uint32_t f
     uint32_t out = 0;
 
     for (unsigned int sh = 0; sh < 32; sh += 8)
-        out |= weighed_value(src, (a >> sh) & 0xff, (b >> sh) & 0xff, f) << sh;
+        out |= (uint32_t) weighed_value(src, (int32_t) ((a >> sh) & 0xff), (int32_t) ((b >> sh) & 0xff), f, 0) << sh;
     return out;
 }
 
@@ -63,21 +68,90 @@ filtered(const gfx3d_blit_source_t *src, uint32_t t00, uint32_t t10, uint32_t t0
     return scaled_texels(src, scaled_texels(src, t00, t10, wx), scaled_texels(src, t01, t11, wx), wy);
 }
 
+/* A filter's four values weighed as filtered() weighs texels, unsigned or signed. */
+static int32_t
+filtered_value(const gfx3d_blit_source_t *src, int32_t t00, int32_t t10, int32_t t01, int32_t t11, uint32_t wx, uint32_t wy,
+               int is_signed)
+{
+    if (src->rows_first)
+        return weighed_value(src, weighed_value(src, t00, t01, wy, is_signed), weighed_value(src, t10, t11, wy, is_signed), wx,
+                             is_signed);
+    return weighed_value(src, weighed_value(src, t00, t10, wx, is_signed), weighed_value(src, t01, t11, wx, is_signed), wy,
+                         is_signed);
+}
+
+/* The Y of 4:2:2 texel (u, v). */
+static int32_t
+luma_of(const blit_t *b, int u, int v)
+{
+    const gfx3d_surface_t *sf  = &b->op->source.surface;
+    const uint32_t         raw = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, u, v, 2), 2);
+
+    return (int32_t) ((sf->format == GFX3D_FMT_YUYV) ? (raw & 0xff) : (raw >> 8));
+}
+
+/* The U (index 0) or V (1) of 4:2:2 pair p of row v, about 0. */
+static int32_t
+chroma_of(const blit_t *b, int p, int v, unsigned int index)
+{
+    const gfx3d_blit_source_t *src  = &b->op->source;
+    const gfx3d_surface_t     *sf   = &src->surface;
+    const uint32_t             pair = read_pixel(b->src_mem, sf->wrap, gfx3d_address(&sf->buffer, p, v, 4), 4);
+    const uint32_t             raw  = (gfx3d_pair_chroma(sf->format, pair) >> (8 * index)) & 0xff;
+
+    return src->signed_chroma ? (int32_t) (int8_t) raw : ((int32_t) raw - 128);
+}
+
+/* GFX3D_CONVERT_YUV_FILTERED's colour at pixel i, j of rectangle r, its nearest texel (u, v). */
+static uint32_t
+yuv_filtered(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, int u, int v)
+{
+    const gfx3d_blit_source_t *src = &b->op->source;
+    const int                  p   = texel_at(&src->chroma_x, half(r->src_x), i);
+    int32_t                    y;
+    int32_t                    c[2];
+
+    if (src->filter == GFX3D_FILTER_LINEAR) {
+        const int      u1 = src->x.clamp ? held_next(&src->x, r->src_x, i) : next_texel(&src->x, u);
+        const int      v1 = src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v);
+        const int      p1 = src->chroma_x.clamp ? held_next(&src->chroma_x, half(r->src_x), i) : next_texel(&src->chroma_x, p);
+        const uint32_t wx = weight_at(&src->x, i);
+        const uint32_t wy = weight_at(&src->y, j);
+        const uint32_t wc = weight_at(&src->chroma_x, i);
+
+        y = filtered_value(src, luma_of(b, u, v), luma_of(b, u1, v), luma_of(b, u, v1), luma_of(b, u1, v1), wx, wy, 0);
+        for (unsigned int k = 0; k < 2; k++)
+            c[k] = filtered_value(src, chroma_of(b, p, v, k), chroma_of(b, p1, v, k), chroma_of(b, p, v1, k), chroma_of(b, p1, v1, k),
+                                  wc, wy, 1);
+    } else {
+        y = luma_of(b, u, v);
+        for (unsigned int k = 0; k < 2; k++)
+            c[k] = chroma_of(b, p, v, k);
+    }
+    return gfx3d_yuv_argb(b->yuv, 0xff, y, c[0] + 128, c[1] + 128);
+}
+
 void
 gfx3d_blit_sample_scaled(const blit_t *b, const gfx3d_blit_rect_t *r, uint32_t i, uint32_t j, sample_t *out)
 {
-    const gfx3d_blit_source_t *src      = &b->op->source;
-    const int                  channels = src->convert == GFX3D_CONVERT_CHANNELS;
+    const gfx3d_blit_source_t *src = &b->op->source;
     int                        u;
     int                        v;
-    int                        u1;
-    int                        v1;
     uint32_t                   c;
 
     nearest_at(b, r, i, j, out, 0, &u, &v);
-    u1 = src->x.clamp ? held_next(&src->x, r->src_x, i) : next_texel(&src->x, u);
-    v1 = src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v);
-    c  = channels ? converted(b, u, v, out->k) : out->k;
-    c  = filtered(src, c, texel(b, u1, v), texel(b, u, v1), texel(b, u1, v1), weight_at(&src->x, i), weight_at(&src->y, j));
-    surface_sampled(b, c, i, j, out, 0, channels);
+    if (b->filtered_yuv)
+        c = yuv_filtered(b, r, i, j, u, v);
+    else {
+        c = converts(src) ? converted(b, u, v, out->k) : out->k;
+        if (src->filter == GFX3D_FILTER_LINEAR) {
+            const int      u1 = src->x.clamp ? held_next(&src->x, r->src_x, i) : next_texel(&src->x, u);
+            const int      v1 = src->y.clamp ? held_next(&src->y, r->src_y, j) : next_texel(&src->y, v);
+            const uint32_t wx = weight_at(&src->x, i);
+            const uint32_t wy = weight_at(&src->y, j);
+
+            c = filtered(src, c, texel(b, u1, v), texel(b, u, v1), texel(b, u1, v1), wx, wy);
+        }
+    }
+    surface_sampled(b, c, i, j, out, 0, converts(src));
 }
