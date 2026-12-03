@@ -346,6 +346,17 @@ gfx3d_synchronize_begin(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t si
         renderer->ops->synchronize_begin(renderer->priv, offset, size);
 }
 
+int
+gfx3d_synchronize_try(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
+{
+    if (renderer->ops->synchronize_try)
+        return renderer->ops->synchronize_try(renderer->priv, offset, size);
+    if (!gfx3d_deferred(renderer))
+        return 0;
+    gfx3d_synchronize_range(renderer, offset, size);
+    return GFX3D_SYNC_LANDED;
+}
+
 void
 gfx3d_cpu_written(gfx3d_renderer_t *renderer, uint32_t offset, uint32_t size)
 {
