@@ -216,6 +216,7 @@ typedef struct surface_t {
     rect_t         reach;         /* colour: what batches drawn into it reached; kept when the copy is dropped */
     int            width, height;
     int            dirty;      /* drawn since video memory last matched */
+    rect_t         drawn;      /* what was drawn into it since then, which a read-back takes; empty when not dirty */
     int            blended;    /* blended into since the upload: the copy holds what memory will not */
     uint32_t       write_mask; /* every colour write mask drawn with since the upload */
     unsigned int   used;       /* epoch of the last use */
@@ -301,9 +302,10 @@ typedef struct setup_t {
     rect_t     since_copy;             /* what the batch drew since the copy, which no draw after may meet */
 } setup_t;
 
-/* A read-back: the copies it takes, each with where its bytes start. */
+/* A read-back: the copies it takes, each with the rectangle taken and where its bytes start. */
 typedef struct pending_t {
     surface_t *surface[GPU_MAX_SURFACES];
+    rect_t     r[GPU_MAX_SURFACES];
     size_t     at[GPU_MAX_SURFACES];
     int        n; /* 0: none */
 } pending_t;
@@ -861,28 +863,32 @@ store_depth_run(gpu_t *v, surface_t *s, int x, int y, uint8_t *bytes, size_t cou
     }
 }
 
-/* Puts a read-back of the copy, valid and laid out as image_t, into video memory. */
+static size_t
+rect_pixels(const rect_t *r)
+{
+    return (size_t) (r->right - r->left) * (size_t) (r->bottom - r->top);
+}
+
+/* Puts a read-back of r of the copy, laid out as image_t, into video memory. */
 static void
-store(gpu_t *v, surface_t *s, uint8_t *pixels)
+store(gpu_t *v, surface_t *s, const rect_t *r, uint8_t *pixels)
 {
     image_t im;
 
-    im.r       = s->valid;
+    im.r       = *r;
     im.size    = gfx3d_pixel_bytes(copy_kind(s));
     im.pixels  = pixels;
-    im.written = pixels + (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top) * im.size;
-    for_each_run(v, s, &s->valid, s->is_depth ? store_depth_run : store_color_run, &im);
-    for (int y = s->valid.top; (y < s->valid.bottom) && v->mem.written; y++)
-        gfx3d_row_written(&v->mem, &s->buffer, y, s->valid.left, s->valid.right, s->bytes);
+    im.written = pixels + rect_pixels(r) * im.size;
+    for_each_run(v, s, r, s->is_depth ? store_depth_run : store_color_run, &im);
+    for (int y = r->top; (y < r->bottom) && v->mem.written; y++)
+        gfx3d_row_written(&v->mem, &s->buffer, y, r->left, r->right, s->bytes);
 }
 
-/* Bytes a read-back of the copy takes: the image, and for colour its written mask. */
+/* Bytes a read-back of r of the copy takes: the image, and for colour its written mask. */
 static size_t
-readback_size(const surface_t *s)
+readback_size(const surface_t *s, const rect_t *r)
 {
-    const size_t pixels = (size_t) (s->valid.right - s->valid.left) * (size_t) (s->valid.bottom - s->valid.top);
-
-    return pixels * gfx3d_pixel_bytes(copy_kind(s)) * (s->is_depth ? 1 : 2);
+    return rect_pixels(r) * gfx3d_pixel_bytes(copy_kind(s)) * (s->is_depth ? 1 : 2);
 }
 
 static void
@@ -890,6 +896,7 @@ drop(surface_t *s)
 {
     s->valid.left = s->valid.top = s->valid.right = s->valid.bottom = 0;
     s->dirty                                                        = 0;
+    s->drawn                                                        = (rect_t) { 0, 0, 0, 0 };
     s->blended                                                      = 0;
     s->write_mask                                                   = 0;
 }
@@ -903,6 +910,14 @@ selected(const surface_t *s, const span_t *range)
     return s->in_use && s->dirty && !rect_empty(&s->valid) && (!range || span_overlaps(&ss, range));
 }
 
+/* Marks r of the copy drawn into: video memory lacks it until a read-back. */
+static void
+mark_drawn(surface_t *s, const rect_t *r)
+{
+    s->dirty = 1;
+    s->drawn = rect_cover(&s->drawn, r);
+}
+
 /* Downloads what was drawn into the copies over range, or into all of them when it is NULL, into bytes of a read-back
    of the pending ones; their number, 0 when there are none or no memory for them. */
 static int
@@ -914,17 +929,18 @@ read_back(gpu_t *v, const span_t *range, uint8_t **bytes, size_t *size, pending_
     for (int i = 0; i < GPU_MAX_SURFACES; i++)
         if (selected(&v->surfaces[i], range)) {
             p->surface[p->n] = &v->surfaces[i];
+            p->r[p->n]       = v->surfaces[i].drawn;
             p->at[p->n++]    = total;
-            total += readback_size(&v->surfaces[i]);
+            total += readback_size(&v->surfaces[i], &v->surfaces[i].drawn);
         }
     if (!p->n || !reserve(bytes, size, total))
         p->n = 0;
     for (int k = 0; k < p->n; k++) {
         const surface_t *s = p->surface[k];
 
-        v->device->download(v->dev, s->image, &s->valid, *bytes + p->at[k]);
+        v->device->download(v->dev, s->image, &p->r[k], *bytes + p->at[k]);
         if (!s->is_depth)
-            v->device->download(v->dev, s->written, &s->valid, *bytes + p->at[k] + readback_size(s) / 2);
+            v->device->download(v->dev, s->written, &p->r[k], *bytes + p->at[k] + readback_size(s, &p->r[k]) / 2);
     }
     return p->n;
 }
@@ -936,9 +952,10 @@ landed(gpu_t *v, pending_t *p, uint8_t *bytes, int keep)
     for (int k = 0; k < p->n; k++) {
         surface_t *s = p->surface[k];
 
-        store(v, s, bytes + p->at[k]);
-        v->transfers.read_back += (uint64_t) (s->valid.right - s->valid.left) * (uint64_t) (s->valid.bottom - s->valid.top) * s->bytes;
+        store(v, s, &p->r[k], bytes + p->at[k]);
+        v->transfers.read_back += (uint64_t) rect_pixels(&p->r[k]) * s->bytes;
         s->dirty = 0;
+        s->drawn = (rect_t) { 0, 0, 0, 0 };
         v->epoch++; /* video memory changed */
         if (!keep || s->blended)
             drop(s);
@@ -2030,11 +2047,11 @@ begin(gpu_t *v, const gfx3d_state_t *st, const rect_t *reach)
         return PATH_REFUSED;
     setup.color->reach = rect_cover(&setup.color->reach, &clip);
 
-    setup.color->dirty = 1;
+    mark_drawn(setup.color, &clip);
     setup.color->write_mask |= st->color_write_mask;
     setup.color->blended = setup.color->blended || st->blend || ((st->color_write_mask & kept) != kept);
     if (setup.depth && (st->depth_write || (st->stencil_test && st->stencil_write_mask)))
-        setup.depth->dirty = 1;
+        mark_drawn(setup.depth, &clip);
     setup.color_span = cspan;
     setup.depth_span = dspan;
     for (unsigned int i = 0; i < st->textures; i++)
@@ -2425,7 +2442,7 @@ gpu_fill(void *priv, const gfx3d_fill_t *fill)
     copy = acquire(v, copy, &r, 0, 0);
     if (!copy || !clear_copy(v, copy, &r, fill->value))
         return 0;
-    copy->dirty = 1;
+    mark_drawn(copy, &r);
     copy->write_mask |= 0xffffffff;
     copy->used = v->epoch;
     v->live    = 1;
