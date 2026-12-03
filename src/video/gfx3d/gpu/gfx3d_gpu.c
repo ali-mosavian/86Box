@@ -988,8 +988,21 @@ land(gpu_t *v)
 {
     if (!v->pending.n)
         return;
-    v->device->finish(v->dev);
+    v->device->land(v->dev);
     landed(v, &v->pending, v->pending_bytes, 1);
+}
+
+/* Whether the read-back in flight takes bytes of the span. */
+static int
+pending_overlaps(const gpu_t *v, const span_t *span)
+{
+    for (int k = 0; k < v->pending.n; k++) {
+        const span_t taken = surface_span(v->pending.surface[k], &v->pending.r[k]);
+
+        if (span_overlaps(&taken, span))
+            return 1;
+    }
+    return 0;
 }
 
 /* Puts what was drawn into the copies over range, or into all of them when it is NULL, into video memory. keep
@@ -2327,6 +2340,17 @@ gpu_synchronize(void *priv)
         synchronize_all(v, 1);
 }
 
+/* Whether drawing still waits outside video memory; with none, nothing waits any more. */
+static int
+holding(gpu_t *v)
+{
+    for (int i = 0; i < GPU_MAX_SURFACES; i++)
+        if (v->surfaces[i].in_use && v->surfaces[i].dirty)
+            return 1;
+    settle(v);
+    return 0;
+}
+
 static int
 gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
 {
@@ -2342,11 +2366,7 @@ gpu_synchronize_range(void *priv, uint32_t offset, uint32_t size)
         write_back(v, &range, 1);
         submit(v);
     }
-    for (int i = 0; i < GPU_MAX_SURFACES; i++)
-        if (v->surfaces[i].in_use && v->surfaces[i].dirty)
-            return 1;
-    settle(v);
-    return 0;
+    return holding(v);
 }
 
 static void
@@ -2366,6 +2386,34 @@ gpu_synchronize_begin(void *priv, uint32_t offset, uint32_t size)
         v->transfers.started++;
     else
         abandon(&v->pending);
+}
+
+/* Lands the read-back in flight once the device has run it, and begins one for what video memory still lacks of the
+   range, without waiting for either. A device that starts none waits, as gpu_synchronize_range. */
+static int
+gpu_synchronize_try(void *priv, uint32_t offset, uint32_t size)
+{
+    gpu_t       *v      = (gpu_t *) priv;
+    const span_t range  = { offset, (uint64_t) offset + size };
+    int          result = 0;
+
+    if (!v->live)
+        return 0;
+    if (v->pending.n) {
+        if (!v->device->ran(v->dev))
+            return stale(v, &range, 1) ? GFX3D_SYNC_BEHIND : 0;
+        result = pending_overlaps(v, &range) ? GFX3D_SYNC_LANDED : 0;
+        land(v);
+    }
+    if (stale(v, &range, 1)) {
+        gpu_synchronize_begin(priv, offset, size);
+        if (v->pending.n)
+            return result | GFX3D_SYNC_BEHIND;
+        gpu_synchronize_range(priv, offset, size); /* none began: the waiting way */
+        return GFX3D_SYNC_LANDED;
+    }
+    holding(v);
+    return result;
 }
 
 /* Clears r of a copy to a pixel as video memory holds it, which the copy holds exactly. */
@@ -2528,6 +2576,7 @@ gpu_init(const gfx3d_memory_t *mem, const gfx3d_device_t *device, const char *dr
         .synchronize       = gpu_synchronize,       \
         .synchronize_range = gpu_synchronize_range, \
         .synchronize_begin = gpu_synchronize_begin, \
+        .synchronize_try   = gpu_synchronize_try,   \
         .cpu_written       = gpu_cpu_written,       \
         .fill              = gpu_fill,              \
         .deferred          = gpu_deferred,          \

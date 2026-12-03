@@ -35,6 +35,7 @@ typedef struct gfx3d_backend_ops_t {
     void (*synchronize)(void *priv);
     int (*synchronize_range)(void *priv, uint32_t offset, uint32_t size);  /* NULL: synchronize everything */
     void (*synchronize_begin)(void *priv, uint32_t offset, uint32_t size); /* NULL: nothing to start */
+    int (*synchronize_try)(void *priv, uint32_t offset, uint32_t size);    /* NULL: synchronize_range, which waits */
     void (*cpu_written)(void *priv, uint32_t offset, uint32_t size);       /* NULL: no copies to update */
     /* GFX3D_BLIT_HELD or GFX3D_BLIT_LANDED; NULL, or 0: the backend cannot fill, which the renderer does in
        memory, that fill alone */

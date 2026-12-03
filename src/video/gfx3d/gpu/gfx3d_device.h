@@ -85,6 +85,11 @@ typedef struct gfx3d_device_t {
        written then. 0 when it could not. NULL: no device runs without waiting. */
     int (*start)(void *dev);
     void (*finish)(void *dev);
+    /* Whether what start sent has run, so that landing it does not wait. NULL: with start NULL. */
+    int (*ran)(void *dev);
+    /* Waits for what start sent and writes its downloads' pixels. What the device was given since stays with it.
+       NULL: with start NULL. */
+    void (*land)(void *dev);
 } gfx3d_device_t;
 
 /* Bytes of a pixel of an image as upload and download take it. */

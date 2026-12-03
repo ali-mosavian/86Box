@@ -1054,6 +1054,20 @@ sdl_start(void *dev)
     return 1;
 }
 
+static int
+sdl_ran(void *dev)
+{
+    sdl_gpu_t *s = (sdl_gpu_t *) dev;
+
+    return !s->sent.fence || SDL_QueryGPUFence(s->device, s->sent.fence);
+}
+
+static void
+sdl_land(void *dev)
+{
+    land_sent((sdl_gpu_t *) dev);
+}
+
 static void
 sdl_finish(void *dev)
 {
@@ -1186,5 +1200,7 @@ const gfx3d_device_t gfx3d_sdl_gpu_device = {
     .copy     = sdl_copy,
     .draw     = sdl_draw,
     .start    = sdl_start,
-    .finish   = sdl_finish
+    .finish   = sdl_finish,
+    .ran      = sdl_ran,
+    .land     = sdl_land
 };

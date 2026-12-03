@@ -294,23 +294,43 @@ guarded(const gfx3d_guard_t *g, uint32_t offset, uint32_t size)
     return atomic_load(&g->live) && (offset < atomic_load(&g->end)) && (((uint64_t) offset + size) > atomic_load(&g->begin));
 }
 
+/* After the renderer put drawing over [offset, offset + size) into memory when landed, holding more when live: tells
+   of those bytes, or of every byte drawn once it holds none. */
+static void
+took(gfx3d_guard_t *g, uint32_t offset, uint32_t size, int landed, int live)
+{
+    if (!live)
+        tell_all(g);
+    else if (landed)
+        tell(g, offset, (uint32_t) ((((uint64_t) offset + size) < 0xffffffffull) ? (offset + size) : 0xffffffffu));
+    set_live(g, live);
+}
+
 void
 gfx3d_guard_cpu_access(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
 {
-    int live;
-
     if (!guarded(g, offset, size))
         return;
     gfx3d_guard_take(g);
+    if (atomic_load(&g->live))
+        took(g, offset, size, 1, gfx3d_synchronize_range(g->renderer, offset, size));
+    gfx3d_guard_give(g);
+}
+
+int
+gfx3d_guard_cpu_access_try(gfx3d_guard_t *g, uint32_t offset, uint32_t size)
+{
+    int state = 0;
+
+    if (!guarded(g, offset, size))
+        return 0;
+    gfx3d_guard_take(g);
     if (atomic_load(&g->live)) {
-        live = gfx3d_synchronize_range(g->renderer, offset, size);
-        if (live)
-            tell(g, offset, (uint32_t) ((((uint64_t) offset + size) < 0xffffffffull) ? (offset + size) : 0xffffffffu));
-        else
-            tell_all(g);
-        set_live(g, live);
+        state = gfx3d_synchronize_try(g->renderer, offset, size);
+        took(g, offset, size, state & GFX3D_SYNC_LANDED, gfx3d_deferred(g->renderer));
     }
     gfx3d_guard_give(g);
+    return state;
 }
 
 void

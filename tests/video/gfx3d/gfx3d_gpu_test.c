@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <86box/gfx3d.h>
 #include "gfx3d_queue.h"
 
@@ -1602,6 +1603,128 @@ test_drawing_over_a_read_back(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
     gfx3d_guard_close(guard);
 }
 
+/* Asks for the bytes again and again, as scan-out does a frame after another, until drawing over them is in video
+   memory or ten seconds of asking have gone: GFX3D_SYNC_BEHIND when it never was, GFX3D_SYNC_LANDED when memory took
+   pixels on the way. */
+static int
+ask_until_landed(gfx3d_renderer_t *gpu, gfx3d_guard_t *guard, uint32_t offset, uint32_t size)
+{
+    const clock_t end   = clock() + 10 * CLOCKS_PER_SEC;
+    int           state = GFX3D_SYNC_BEHIND;
+    int           all   = 0;
+
+    while ((state & GFX3D_SYNC_BEHIND) && (clock() < end)) {
+        state = guard ? gfx3d_guard_cpu_access_try(guard, offset, size) : gfx3d_synchronize_try(gpu, offset, size);
+        all |= state;
+    }
+    return (state & GFX3D_SYNC_BEHIND) | (all & GFX3D_SYNC_LANDED);
+}
+
+/* A synchronize that does not wait: with nothing held over the bytes it takes and begins nothing; with drawing held
+   over them it begins a read-back and says it is behind, then takes it once the device has run it, with what was
+   drawn over them meanwhile after it; one in flight elsewhere lands on the way. Through a guard it tells of what
+   landed and holds nothing after, and what the CPU stores after a read stays. A backend that begins none waits. */
+static void
+test_synchronize_try(gfx3d_renderer_t *gpu, gfx3d_backend_t backend)
+{
+    const int         begins = backend != GFX3D_BACKEND_OPENGL;
+    gfx3d_state_t     first;
+    gfx3d_state_t     second;
+    gfx3d_transfers_t before;
+    guard_log_t       log;
+    gfx3d_guard_t    *guard;
+    uint32_t          size;
+    int               state;
+
+    reset_memory();
+    target(&first, GFX3D_FMT_RGB565);
+    target(&second, GFX3D_FMT_RGB565);
+    second.color_buffer.offset = TEXELS;
+    size                       = (uint32_t) first.color_buffer.pitch * HEIGHT;
+    gfx3d_synchronize(gpu);
+
+    if (gfx3d_synchronize_try(gpu, first.color_buffer.offset, size)) {
+        fprintf(stderr, "synchronize try: a state with nothing held\n");
+        failures++;
+    }
+    before = gfx3d_transfers(gpu);
+    draw_both(gpu, &second);
+    if (gfx3d_synchronize_try(gpu, first.color_buffer.offset, size) || (gfx3d_transfers(gpu).started != before.started)) {
+        fprintf(stderr, "synchronize try: took or began something for bytes nothing is held over\n");
+        failures++;
+    }
+
+    draw_both(gpu, &first);
+    state = gfx3d_synchronize_try(gpu, first.color_buffer.offset, size);
+    if (state != (begins ? GFX3D_SYNC_BEHIND : GFX3D_SYNC_LANDED)) {
+        fprintf(stderr, "synchronize try: state %d with drawing held over the bytes\n", state);
+        failures++;
+    }
+    if (gfx3d_transfers(gpu).started != (before.started + (uint64_t) begins)) {
+        fprintf(stderr, "synchronize try: %d read-backs started\n", (int) (gfx3d_transfers(gpu).started - before.started));
+        failures++;
+    }
+    state = ask_until_landed(gpu, NULL, first.color_buffer.offset, size);
+    if (begins && (state != GFX3D_SYNC_LANDED)) {
+        fprintf(stderr, "synchronize try: state %d, the read-back did not land\n", state);
+        failures++;
+    }
+    drawn_as_software("try", &first);
+    if (!gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize try: the drawing held elsewhere went\n");
+        failures++;
+    }
+
+    /* one in flight elsewhere, and drawing over these bytes while theirs is */
+    gfx3d_synchronize_try(gpu, second.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    ask_until_landed(gpu, NULL, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    gfx3d_synchronize_try(gpu, first.color_buffer.offset, size);
+    draw_both(gpu, &first);
+    if (ask_until_landed(gpu, NULL, first.color_buffer.offset, size) & GFX3D_SYNC_BEHIND) {
+        fprintf(stderr, "synchronize try: behind after ten seconds of asking\n");
+        failures++;
+    }
+    ask_until_landed(gpu, NULL, second.color_buffer.offset, size);
+    drawn_as_software("try, drawn over while in flight", &first);
+    drawn_as_software("try, the buffer beside", &second);
+    if (gfx3d_deferred(gpu)) {
+        fprintf(stderr, "synchronize try: drawing held after everything landed\n");
+        failures++;
+    }
+
+    guard = gfx3d_guard_create(gpu, GFX3D_GUARD_OTHER_THREAD, guard_drawn, guard_holding, &log);
+    if (!guard)
+        return;
+    memset(&log, 0, sizeof(log));
+    gfx3d_guard_take(guard);
+    draw_both(gpu, &first);
+    gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+    gfx3d_guard_give(guard);
+    state = ask_until_landed(gpu, guard, first.color_buffer.offset, size);
+    if ((state != GFX3D_SYNC_LANDED) || !log.told || (log.offset != first.color_buffer.offset) || (log.size != size) || log.holding) {
+        fprintf(stderr, "synchronize try: a guard's gave state %d, told %d times of %x+%x, holding %d\n", state, log.told, log.offset,
+                log.size, log.holding);
+        failures++;
+    }
+    drawn_as_software("try through a guard", &first);
+
+    gfx3d_guard_take(guard);
+    draw_both(gpu, &first);
+    gfx3d_guard_drew(guard, &first, 0, HEIGHT - 1);
+    gfx3d_guard_give(guard);
+    gfx3d_guard_cpu_access_try(guard, first.color_buffer.offset, size);
+    gfx3d_guard_cpu_access(guard, first.color_buffer.offset, size);
+    cpu_write(gpu, &first.color_buffer, 2, 20);
+    if (gfx3d_guard_cpu_access_try(guard, first.color_buffer.offset, size)) {
+        fprintf(stderr, "synchronize try: a guard's took or began something after everything was read\n");
+        failures++;
+    }
+    drawn_as_software("stored by the CPU after a try", &first);
+    gfx3d_guard_close(guard);
+}
+
 /* A blit and a line of one the backend does not draw land in memory after the triangle it holds, which they read
    and write over, and before the one drawn after them, which draws over what they wrote; the backend keeps
    drawing. */
@@ -2680,6 +2803,7 @@ main(int argc, char **argv)
     test_read_back_of_what_was_drawn(gpu);
     test_synchronize_begin(gpu, backend);
     test_drawing_over_a_read_back(gpu, backend);
+    test_synchronize_try(gpu, backend);
     test_blit_lands_between_draws(gpu, backend);
     test_fill_other_memory(gpu);
     test_yuv_matrix(gpu);
