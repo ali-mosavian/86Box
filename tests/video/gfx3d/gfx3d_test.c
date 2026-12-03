@@ -2964,7 +2964,7 @@ test_jit_host_matches_interpreter(void)
         st.dest_key.mode       = (next_random(&seed) % 4) ? GFX3D_KEY_OFF : ((next_random(&seed) & 1) ? GFX3D_KEY_EQUAL : GFX3D_KEY_NOT_EQUAL);
         st.dest_key.mask       = next_random(&seed) * 2654435761u;
         st.dest_key.key        = next_random(&seed);
-        st.dither              = ((next_random(&seed) % 3) == 0) ? (gfx3d_dither_kind_t) (1 + next_random(&seed) % 3) : GFX3D_DITHER_NONE;
+        st.dither              = ((next_random(&seed) % 3) == 0) ? (gfx3d_dither_kind_t) (1 + next_random(&seed) % 4) : GFX3D_DITHER_NONE;
         st.dither_matrix       = (gfx3d_dither_matrix_t) (next_random(&seed) % 3);
         st.dither_red_max      = (next_random(&seed) % 4) ? 0 : (uint8_t) (1 + next_random(&seed) % 7);
 #else /* what the other compilers compile so far */
@@ -6805,7 +6805,7 @@ test_spans_read_their_sums(void)
 
         memset(vram, 0, sizeof(vram));
         memcpy(vram + st.depth_buffer.offset, depth0, sizeof(depth0));
-        pixels = gfx3d_draw_fixed_spans(&mem, &st, spans, count);
+        pixels = gfx3d_draw_fixed_spans(&mem, &st, spans, count, NULL);
         if (memcmp(vram, expected, sizeof(vram)) || (pixels != covered)) {
             fprintf(stderr, "spans %d: not as the rules read them (%u pixels, %u covered)\n", n, pixels, covered);
             failures++;
@@ -6823,7 +6823,7 @@ test_spans_read_their_sums(void)
         tri.span_depth = (gfx3d_fixed_rule_t) { 0, 0, 0 };
         memset(vram, 0xff, sizeof(vram));
         gfx3d_draw_triangle(&mem, &tri, &t[0], &t[1], &t[2], 0.5f);
-        gfx3d_draw_fixed_spans(&mem, &st, spans, 24);
+        gfx3d_draw_fixed_spans(&mem, &st, spans, 24, NULL);
         memcpy(expected, vram, sizeof(vram));
         for (int threads = 1; threads <= 4; threads += 3) {
             gfx3d_renderer_t *renderer = gfx3d_renderer_create(&mem, GFX3D_BACKEND_SOFTWARE);
@@ -6836,10 +6836,10 @@ test_spans_read_their_sums(void)
             gfx3d_renderer_set_coverage(renderer, 1);
             memset(vram, 0xff, sizeof(vram));
             gfx3d_draw(renderer, &tri, &t[0], &t[1], &t[2], 0.5f);
-            c = gfx3d_draw_spans(renderer, &st, spans, 24);
+            c = gfx3d_draw_spans(renderer, &st, spans, 24, NULL);
             gfx3d_synchronize(renderer);
             CHECK(!memcmp(vram, expected, sizeof(vram)));
-            CHECK(c.fragments == gfx3d_draw_fixed_spans(&mem, &st, spans, 24));
+            CHECK(c.fragments == gfx3d_draw_fixed_spans(&mem, &st, spans, 24, NULL));
             gfx3d_renderer_close(renderer);
         }
     }
@@ -6912,7 +6912,7 @@ test_spans_share_the_pixel_pipeline(void)
                     s.r.at        = (int64_t) ((argb >> 16) & 0xff) << 16;
                     s.g.at        = (int64_t) ((argb >> 8) & 0xff) << 16;
                     s.b.at        = (int64_t) (argb & 0xff) << 16;
-                    gfx3d_draw_fixed_spans(&mem, &sp, &s, 1);
+                    gfx3d_draw_fixed_spans(&mem, &sp, &s, 1, NULL);
                 } else {
                     const gfx3d_vertex_t v[4] = { vertex((float) x, (float) y, 0, argb), vertex((float) (x + n), (float) y, 0, argb),
                                                   vertex((float) x, (float) (y + 1), 0, argb),
@@ -7171,7 +7171,7 @@ gt_span_draws_alike(const gt_texture_t *g, const gfx3d_memory_t *tmem, const gfx
         q.ty.at += q.ty.step;
     }
     memset(vram, 0, sizeof(vram));
-    gfx3d_draw_fixed_spans(&mem, &st, sp, 1);
+    gfx3d_draw_fixed_spans(&mem, &st, sp, 1, NULL);
     return !memcmp(vram, expected, sizeof(expected));
 }
 
@@ -7305,7 +7305,7 @@ test_span_alpha_mask(void)
         sp.s.at   = (int64_t) 1 << 15; /* texel 0's centre, then a sixteenth of a texel a pixel */
         sp.s.step = (int64_t) 1 << 12;
         memset(vram, 0, sizeof(vram));
-        gfx3d_draw_fixed_spans(&mem, &st, &sp, 1);
+        gfx3d_draw_fixed_spans(&mem, &st, &sp, 1, NULL);
         for (int x = 0; x < 16; x++) {
             const uint32_t f     = (uint32_t) x * 16; /* 256ths of the way to texel 1 */
             const uint32_t blend = gt_lerp_texel(texel[0], texel[1], f);
@@ -7319,6 +7319,227 @@ test_span_alpha_mask(void)
         if (!ok) {
             fprintf(stderr, "spans: the texel alpha mask (filtered %d) reads another texel\n", filtered);
             failures++;
+        }
+    }
+}
+
+/* The 3D Rage's reduction of a pixel to its destination, transcribed from its row code (mach64_3d_pack and
+   mach64_3d_write_dst), with its X error diffusion's state: SCALE_3D_CNTL's DITHER_EN, SCALE_DITHER, DITHER_INIT,
+   ROUND_EN and RED_DITHER_MAX, and whether it blends (ALPHA_FOG_BLEND). */
+#define GT_DITHER_EN      1
+#define GT_SCALE_DITHER   2
+#define GT_DITHER_INIT    4
+#define GT_ROUND_EN       8
+#define GT_RED_DITHER_MAX 16
+#define GT_BLEND          32
+
+typedef struct gt_dither_t {
+    int valid;
+    int y;
+    int err[3];
+} gt_dither_t;
+
+static int
+gt_quantize(gt_dither_t *d, unsigned int cntl, int v, int bits, int ch, int x, int y)
+{
+    static const uint8_t bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    const int            drop      = 8 - bits;
+    const int            max       = (1 << bits) - 1;
+    int                  q;
+
+    if ((cntl & GT_DITHER_EN) && (cntl & GT_SCALE_DITHER))
+        q = (v + (bayer[((y & 3) << 2) | (x & 3)] * ((1 << drop) - 1) + 7) / 15) >> drop;
+    else if (cntl & GT_DITHER_EN) {
+        int a = v + d->err[ch];
+
+        a          = (a < 0) ? 0 : ((a > 255) ? 255 : a);
+        q          = a >> drop;
+        q          = (q > max) ? max : q;
+        d->err[ch] = a - (q * 255 + max / 2) / max;
+    } else if (cntl & GT_ROUND_EN)
+        q = (v + (1 << (drop - 1))) >> drop;
+    else
+        q = v >> drop;
+    return (q > max) ? max : q;
+}
+
+static uint32_t
+gt_pack(gt_dither_t *d, unsigned int cntl, int format, uint32_t argb, int x, int y)
+{
+    const int a = (int) (argb >> 24);
+    const int r = (int) ((argb >> 16) & 0xff);
+    const int g = (int) ((argb >> 8) & 0xff);
+    const int b = (int) (argb & 0xff);
+    int       qr;
+
+    if (!(cntl & GT_DITHER_EN))
+        d->valid = 0;
+    else if (!(cntl & GT_SCALE_DITHER)) {
+        if (!d->valid) {
+            d->valid  = 1;
+            d->y      = y;
+            d->err[0] = d->err[1] = d->err[2] = 0;
+        } else if (y != d->y) {
+            if (cntl & GT_DITHER_INIT)
+                d->err[0] = d->err[1] = d->err[2] = 0;
+            d->y = y;
+        }
+    }
+    switch (format) {
+        case 3:
+            qr = gt_quantize(d, cntl, r, 5, 0, x, y);
+            return ((a >= 128) ? 0x8000u : 0) | ((uint32_t) qr << 10) | ((uint32_t) gt_quantize(d, cntl, g, 5, 1, x, y) << 5)
+                | (uint32_t) gt_quantize(d, cntl, b, 5, 2, x, y);
+        case 4:
+            qr = gt_quantize(d, cntl, r, 5, 0, x, y);
+            return ((uint32_t) qr << 11) | ((uint32_t) gt_quantize(d, cntl, g, 6, 1, x, y) << 5) | (uint32_t) gt_quantize(d, cntl, b, 5, 2, x, y);
+        case 7:
+            qr = gt_quantize(d, cntl, r, 3, 0, x, y) & 7;
+            {
+                const int qg = gt_quantize(d, cntl, g, 3, 1, x, y);
+                const int qb = gt_quantize(d, cntl, b, 2, 2, x, y);
+
+                if ((cntl & GT_DITHER_EN) && (cntl & GT_RED_DITHER_MAX) && (qr > 6))
+                    qr = 6;
+                return ((uint32_t) qr << 5) | ((uint32_t) qg << 2) | (uint32_t) qb;
+            }
+        case 15:
+            qr = gt_quantize(d, cntl, r, 4, 0, x, y);
+            return ((uint32_t) (a >> 4) << 12) | ((uint32_t) qr << 8) | ((uint32_t) gt_quantize(d, cntl, g, 4, 1, x, y) << 4)
+                | (uint32_t) gt_quantize(d, cntl, b, 4, 2, x, y);
+        default:
+            return argb;
+    }
+}
+
+/* The gfx3d format of a 3D Rage destination type, and its bytes. */
+static gfx3d_format_t
+gt_format(int format)
+{
+    switch (format) {
+        case 3:
+            return GFX3D_FMT_ARGB1555;
+        case 4:
+            return GFX3D_FMT_RGB565;
+        case 7:
+            return GFX3D_FMT_RGB332;
+        case 15:
+            return GFX3D_FMT_ARGB4444;
+        default:
+            return GFX3D_FMT_ARGB8888;
+    }
+}
+
+/* Spans reduce their pixels as the 3D Rage does: its table's dither (GFX3D_DITHER_FIFTEENTHS), its X error diffusion
+   carried across spans and draws, from no error at a new row under DITHER_INIT and ended by a draw that does not
+   dither, RED_DITHER_MAX on RGB332, rounding, and a blended channel of 15 and 16 bits equal to the destination's
+   keeping its bits under the table's dither; random draws of random spans against the 3D Rage's own reduction,
+   transcribed. */
+static void
+test_spans_pack_as_the_3d_rage(void)
+{
+    static const int     formats[5] = { 3, 4, 7, 15, 6 };
+    static uint8_t       expected[sizeof(vram)];
+    gfx3d_dither_carry_t carry;
+    gt_dither_t          gt;
+    uint32_t             seed = 23;
+
+    memset(&carry, 0, sizeof(carry));
+    memset(&gt, 0, sizeof(gt));
+    for (size_t i = 0; i < sizeof(vram); i++)
+        vram[i] = expected[i] = (uint8_t) next_random(&seed);
+    for (int n = 0; n < 4000; n++) {
+        const int          format = formats[next_random(&seed) % 5];
+        const unsigned int bpp    = gfx3d_bytes_per_pixel(gt_format(format));
+        const unsigned int cntl   = next_random(&seed) & 63;
+        const int          alpha  = next_random(&seed) & 1; /* SRC_ALPHA, INV_SRC_ALPHA; else ONE, ONE */
+        gfx3d_fixed_span_t spans[3];
+        const unsigned int count = 1 + next_random(&seed) % 3;
+        gfx3d_state_t      st;
+
+        span_state(&st);
+        st.color_format       = gt_format(format);
+        st.color_buffer.pitch = 16 * bpp;
+        st.depth_test         = 0;
+        st.depth_write        = 0;
+        if (cntl & GT_BLEND) {
+            st.blend            = 1;
+            st.blend_arithmetic = GFX3D_BLEND_SUM_ONCE;
+            st.blend_src        = alpha ? GFX3D_BLEND_SRC_ALPHA : GFX3D_BLEND_ONE;
+            st.blend_dst        = alpha ? GFX3D_BLEND_INV_SRC_ALPHA : GFX3D_BLEND_ONE;
+        }
+        if ((cntl & GT_DITHER_EN) && (cntl & GT_SCALE_DITHER))
+            st.dither = GFX3D_DITHER_FIFTEENTHS;
+        st.span_diffuse           = (cntl & GT_DITHER_EN) && !(cntl & GT_SCALE_DITHER);
+        st.span_diffuse_row_reset = (cntl & GT_DITHER_INIT) != 0;
+        st.round                  = !(cntl & GT_DITHER_EN) && (cntl & GT_ROUND_EN);
+        st.dither_red_max         = ((format == 7) && (cntl & GT_DITHER_EN) && (cntl & GT_RED_DITHER_MAX)) ? 6 : 0;
+        st.span_keep_equal        = (cntl & GT_BLEND) && ((format == 3) || (format == 4)) && (cntl & GT_DITHER_EN) && (cntl & GT_SCALE_DITHER);
+        for (unsigned int i = 0; i < count; i++) {
+            memset(&spans[i], 0, sizeof(spans[i]));
+            spans[i].y      = (int) (next_random(&seed) % 4); /* rows repeat and change */
+            spans[i].x      = (int) (next_random(&seed) % 8);
+            spans[i].n      = 1 + (int) (next_random(&seed) % 8);
+            spans[i].r.at   = (int64_t) (next_random(&seed) % 256) << 16;
+            spans[i].g.at   = (int64_t) (next_random(&seed) % 256) << 16;
+            spans[i].b.at   = (int64_t) (next_random(&seed) % 256) << 16;
+            spans[i].a.at   = (int64_t) (next_random(&seed) % 256) << 16;
+            spans[i].r.step = (int64_t) (next_random(&seed) % 4096) - 2048;
+            spans[i].g.step = (int64_t) (next_random(&seed) % 4096) - 2048;
+            spans[i].b.step = (int64_t) (next_random(&seed) % 4096) - 2048;
+        }
+
+        /* the 3D Rage's */
+        for (unsigned int i = 0; i < count; i++) {
+            gfx3d_fixed_span_t q = spans[i];
+
+            for (int k = 0; k < q.n; k++) {
+                const int      x   = q.x + k;
+                uint8_t       *px  = &expected[q.y * 16 * bpp + x * bpp];
+                const uint32_t old = gfx3d_load_le(px, bpp);
+                uint32_t       c   = (ref_rage_field(q.a.at, 16, 9) << 24) | (ref_rage_field(q.r.at, 16, 9) << 16)
+                    | (ref_rage_field(q.g.at, 16, 9) << 8) | ref_rage_field(q.b.at, 16, 9);
+                uint32_t raw;
+
+                if (cntl & GT_BLEND) {
+                    const uint32_t d  = gfx3d_unpack_color(gt_format(format), old, NULL);
+                    const uint32_t sa = c >> 24;
+                    uint32_t       o  = 0;
+
+                    for (int sh = 0; sh < 32; sh += 8) {
+                        const uint32_t sc = (c >> sh) & 0xff;
+                        const uint32_t dc = (d >> sh) & 0xff;
+                        const uint32_t v  = alpha ? ((sc * sa + dc * (255 - sa) + 127) / 255) : ((sc * 255 + dc * 255 + 127) / 255);
+
+                        o |= ((v > 255) ? 255 : v) << sh;
+                    }
+                    c = o;
+                }
+                raw = gt_pack(&gt, cntl, format, c, x, q.y);
+                if (st.span_keep_equal) {
+                    const uint32_t d    = gfx3d_unpack_color(gt_format(format), old, NULL);
+                    uint32_t       keep = 0;
+
+                    if (((c >> 16) & 0xff) == ((d >> 16) & 0xff))
+                        keep |= (format == 3) ? 0x7c00 : 0xf800;
+                    if (((c >> 8) & 0xff) == ((d >> 8) & 0xff))
+                        keep |= (format == 3) ? 0x03e0 : 0x07e0;
+                    if ((c & 0xff) == (d & 0xff))
+                        keep |= 0x001f;
+                    raw = (raw & ~keep) | (old & keep);
+                }
+                for (unsigned int byte = 0; byte < bpp; byte++)
+                    px[byte] = (uint8_t) (raw >> (8 * byte));
+                q.r.at += q.r.step;
+                q.g.at += q.g.step;
+                q.b.at += q.b.step;
+            }
+        }
+        gfx3d_draw_fixed_spans(&mem, &st, spans, count, &carry);
+        if (memcmp(vram, expected, sizeof(vram))) {
+            fprintf(stderr, "spans: draw %d (type %d, cntl %02x, alpha %d) not reduced as the 3D Rage reduces\n", n, format, cntl, alpha);
+            failures++;
+            return;
         }
     }
 }
@@ -7416,15 +7637,15 @@ test_span_states_refused(void)
                 tex->wrap_t = GFX3D_WRAP_MIRROR_COMPLEMENT;
                 break;
         }
-        c[4] = gfx3d_draw_spans(renderer, &st, &s, 1);
-        CHECK(!c[4].fragments && !gfx3d_spans_drawn(&st) && !gfx3d_draw_fixed_spans(&mem, &st, &s, 1));
+        c[4] = gfx3d_draw_spans(renderer, &st, &s, 1, NULL);
+        CHECK(!c[4].fragments && !gfx3d_spans_drawn(&st) && !gfx3d_draw_fixed_spans(&mem, &st, &s, 1, NULL));
     }
     gfx3d_synchronize(renderer);
     CHECK(!memcmp(vram, zeros, sizeof(vram)));
 
     span_state(&st);
     st.depth_test = 0;
-    c[4]          = gfx3d_draw_spans(renderer, &st, &s, 1);
+    c[4]          = gfx3d_draw_spans(renderer, &st, &s, 1, NULL);
     CHECK((c[4].fragments == 8) && (vram[4 * 64 + 2 * 4 + 1] == 0x7f) && (vram[4 * 64 + 9 * 4 + 1] == 0x7f));
     st.textures = 1; /* textured, perspective as gfx3d_state_reset leaves it */
     gfx3d_texture_reset(&st.texture[0]);
@@ -7862,6 +8083,7 @@ main(void)
     test_spans_share_the_pixel_pipeline();
     test_spans_sample_as_the_3d_rage();
     test_span_alpha_mask();
+    test_spans_pack_as_the_3d_rage();
     test_span_states_refused();
     test_guard_drew_spans();
     test_batch_matches_serial();
