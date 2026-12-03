@@ -1127,6 +1127,16 @@ voodoo_gfx3d_copy(voodoo_gfx3d_t *g, const voodoo_gfx3d_copy_t *copy)
     return taken == GFX3D_BLIT_LANDED;
 }
 
+void
+voodoo_gfx3d_blit(voodoo_gfx3d_t *g, const gfx3d_blit_t *op)
+{
+    gfx3d_guard_take(g->guard);
+    if (gfx3d_blit(g->renderer, op) == GFX3D_BLIT_HELD)
+        g->shown_drawn = 1; /* wherever it drew: the next retrace asks for the shown buffer's bytes */
+    gfx3d_guard_blitted(g->guard, op, NULL);
+    gfx3d_guard_give(g->guard);
+}
+
 /* Whether [offset, offset + size) lies in a command FIFO that is on: its words are commands and no pixels of a buffer,
    a draw over them overwriting the commands themselves. */
 static int
