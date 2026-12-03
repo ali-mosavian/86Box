@@ -87,6 +87,31 @@ ends a draw that is still waiting for host data. The manual says the draw
 BUS_HOST_ERR_INT (BUS_CNTL bit 23) sets. A 1 written to that bit, or to the
 FIFO error bit 21, acknowledges it, and a 0 leaves it (RRG-G02700 4-8).
 
+### Drawing
+
+The 2D engine draws through gfx3d's blits. An operation's registers make one
+blit:
+- the destination and clip, with MEM_BNDRY as exclude rectangles;
+- the mono bit and the source and mix of each of its values;
+- the pattern, CLR_CMP, the write mask and mix 17h's pieces;
+- the polygon boundary and packed 24 bpp.
+
+The engine's walk gives the rectangles: a piece of a row up to where its
+source wraps, a block of whole rows, or a pixel of a line. Host data is
+staged a row at a time.
+
+Drawing the old pixel code and the blits from the same 20,000 random
+register states (about 9,000 drew) leaves these differences:
+- DST_24_ROT_EN on a destination wider than 8 bpp draws unrotated. Packed 24
+  bpp is defined only at 8 bpp.
+- A polygon fill whose source column wraps within a row restarts its fill at
+  the wrap.
+- Host colour in one value's source and the blit source in the other's both
+  read the foreground's. The VT-B's 8x8x8 brush in one and a colour pattern
+  in the other both read the brush.
+- MEM_BNDRY over a destination that wraps past the end of memory guards only
+  the rows that lie below it unwrapped.
+
 ## Overlay
 
 The overlay takes its window from OVERLAY_Y_X_START and _END at the

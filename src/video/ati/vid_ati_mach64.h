@@ -231,6 +231,26 @@ typedef struct fifo_entry_t {
 
 typedef struct mach64_3d_t     mach64_3d_t;
 typedef struct mach64_gfx3d_t  mach64_gfx3d_t;
+
+#define MACH64_2D_RECTS  1024 /* rectangles a blit of the 2D engine draws at most */
+#define MACH64_2D_STAGED 8192 /* host values and mono bits it reads staged, a row's at most */
+
+/* The 2D engine's operation as a gfx3d blit (vid_ati_mach64_2d_blit.c): the blit, its rectangles so far, and the host
+   values and mono bits they read, staged. */
+typedef struct mach64_2d_batch_t {
+    gfx3d_blit_t      op;
+    gfx3d_blit_rect_t rects[MACH64_2D_RECTS];
+    unsigned int      count;
+    int               line;         /* a line's pixels, not a rectangle's pieces */
+    int               stage_values; /* S is host data, staged */
+    int               stage_bits;   /* the mono bit is staged: host data's, or the mono pattern's */
+    uint32_t          bias;         /* a staged S under a boundary: its index less the column in video memory */
+    unsigned int      staged;
+    uint32_t          values[MACH64_2D_STAGED];
+    uint8_t           bits[MACH64_2D_STAGED / 8]; /* LSB first */
+    gfx3d_memory_t    values_mem;
+    gfx3d_memory_t    bits_mem;
+} mach64_2d_batch_t;
 /* What a chip of the mach64 family is and has: one mach64_chip_t for each,
    in vid_ati_mach64gx.c, vid_ati_mach64ct.c, vid_ati_mach64vt.c,
    vid_ati_rage.c, vid_ati_ragepro.c, vid_ati_ragexl.c and vid_ati_ragelt.c,
@@ -571,7 +591,7 @@ typedef struct mach64_t {
         int rot;
         int skip_byte;
         int row_ended;     /* for HOST_BYTE_ALIGN */
-        int poly_draw;
+        int      row_staged;    /* host pixels of the row staged, drawn once it is whole */
     } accel;
 
     fifo_entry_t fifo[FIFO_SIZE];
@@ -649,6 +669,7 @@ typedef struct mach64_t {
     /* 3D Rage II+ (GT-B) */
     mach64_3d_t     *gt3d;        /* 3D engine and scaler, vid_ati_mach64_3d.c */
     mach64_gfx3d_t  *gfx3d;       /* the triangle pipeline and the 2D engine's blits, vid_ati_mach64_gfx3d.c */
+    mach64_2d_batch_t *batch2d;     /* the 2D engine's operation as a blit */
     mach64_timing_t *timing;      /* draw engine timing, vid_ati_mach64_timing.c */
     mach64_idct_t   *idct;        /* the Rage XL's MPEG IDCT, vid_ati_mach64_idct.c */
     int              render_threads; /* threads of the triangle pipeline's software renderer */
@@ -898,6 +919,19 @@ void     mach64_accel_write_fifo_w(mach64_t *mach64, uint32_t addr, uint16_t val
 void     mach64_accel_write_fifo_l(mach64_t *mach64, uint32_t addr, uint32_t val);
 void     mach64_accel_host_data_cut(mach64_t *mach64, uint32_t addr);
 void     mach64_reset_engine(mach64_t *mach64);
+int      mach64_pix_bits(int size);
+
+/* vid_ati_mach64_2d_blit.c: the 2D engine's operations as gfx3d blits. mach64_2d_begin makes the blit of the operation
+   started, of a line's pixels or a rectangle's pieces; mach64_2d_rect adds a rectangle of pixels at column u and row
+   v of the source and the boundary, reading what is staged from staged_at on, and draws a full batch;
+   mach64_2d_flush draws what is batched. mach64_2d_room tells whether staged more fit, else flush first. */
+void mach64_2d_init(mach64_t *mach64);
+void mach64_2d_close(mach64_t *mach64);
+void mach64_2d_begin(mach64_t *mach64, int line);
+int  mach64_2d_room(const mach64_t *mach64, unsigned int staged);
+void mach64_2d_stage(mach64_t *mach64, unsigned int at, uint32_t value, int bit);
+void mach64_2d_rect(mach64_t *mach64, int left, int top, int right, int bottom, int u, int v, int staged_at);
+void mach64_2d_flush(mach64_t *mach64);
 
 /* The command FIFO (vid_ati_mach64_fifo.c). */
 void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
