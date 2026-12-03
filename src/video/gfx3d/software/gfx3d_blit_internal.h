@@ -364,9 +364,9 @@ converted(const blit_t *b, int u, int v, uint32_t raw)
             return gfx3d_yuv_argb(b->yuv, 0xff, raw & 0xff,
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[0], half(u), half(v), 1), 1),
                                   read_pixel(b->src_mem, sf->wrap, gfx3d_address(&src->chroma[1], half(u), half(v), 1), 1));
-        default: /* at RGB10, the colour's channels widen with zero low bits */
+        default: /* at RGB10 or under zero_extend, the colour's channels widen with zero low bits */
             return gfx3d_unpack_color(sf->format, raw, src->palette)
-                & (b->wide ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
+                & ((b->wide || src->zero_extend) ? (gfx3d_zero_extend_mask(sf->format) | 0xff000000) : 0xffffffff);
     }
 }
 

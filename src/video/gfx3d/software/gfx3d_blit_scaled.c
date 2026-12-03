@@ -47,7 +47,7 @@ gfx3d_blit_setup_scaled(const gfx3d_memory_t *mem, blit_t *b)
     return (src->kind == GFX3D_BLIT_SRC_SURFACE)
         && (((src->filter == GFX3D_FILTER_LINEAR) && ((weight_bits(src) != 8) || src->rows_first))
             || (src->convert == GFX3D_CONVERT_YUV_FILTERED) || b->packs || (src->key_taps != GFX3D_KEY_TAPS_NONE)
-            || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF) || b->residual);
+            || (src->alpha_mask != GFX3D_ALPHA_MASK_OFF) || b->residual || (src->zero_extend && converts(src)));
 }
 
 /* a and b weighed, b by f of 256 and a by the rest, f's top bits as the source's filter weighs them: unsigned, under
