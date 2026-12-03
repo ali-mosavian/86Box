@@ -25,6 +25,7 @@
 #include <86box/gfx3d.h>
 #include "../../src/video/vid_voodoo_render.c"
 #include "../../src/video/vid_voodoo_fb.c"
+#include "../../src/video/vid_voodoo_blitter.c"
 #include <86box/vid_voodoo_gfx3d.h>
 
 #define FB_SIZE   (1 << 21)
@@ -896,6 +897,287 @@ check_lfb_pipeline(voodoo_t *voodoo, voodoo_gfx3d_t *g)
     free(before);
 }
 
+static void
+store16(uint8_t *fb, uint32_t at, uint16_t v)
+{
+    fb[at & (FB_SIZE - 1)]       = (uint8_t) v;
+    fb[(at + 1) & (FB_SIZE - 1)] = (uint8_t) (v >> 8);
+}
+
+/* The Voodoo2's 2D engine by its rules, into a memory of its own: the model voodoo_v2_blit_start() and
+   voodoo_v2_blit_data() are held to. Rows lie stride bytes apart from a base, both in bytes, or with the command's
+   tiled bits in pages of 4096 bytes and rows of 64; a pixel's address wraps at the memory's size. */
+typedef struct blt_model_t {
+    uint8_t *fb;
+    int      dst_x, dst_y, cur_x, size_x, size_y, x_dir, y_dir; /* a CPU-to-screen blit under way */
+    int      launched;
+} blt_model_t;
+
+static uint32_t
+blt_base(const voodoo_t *v, int dst)
+{
+    const uint32_t base = dst ? v->bltDstBaseAddr : v->bltSrcBaseAddr;
+
+    return (v->bltCommand & (dst ? BLTCMD_DST_TILED : BLTCMD_SRC_TILED)) ? ((base & 0x3ff) << 12) : (base & 0x3ffff8);
+}
+
+static int
+blt_stride(const voodoo_t *v, int dst)
+{
+    const int stride = dst ? v->bltDstXYStride : v->bltSrcXYStride;
+
+    return (v->bltCommand & (dst ? BLTCMD_DST_TILED : BLTCMD_SRC_TILED)) ? ((stride & 0x3f) * 64) : (stride & 0xff8);
+}
+
+static uint32_t
+blt_at(const voodoo_t *v, int dst, int x, int y)
+{
+    return blt_base(v, dst) + (uint32_t) (y * blt_stride(v, dst)) + (uint32_t) (x * 2);
+}
+
+/* Whether the clip rectangle, when on, drops the pixel. */
+static int
+blt_clipped(const voodoo_t *v, int x, int y)
+{
+    return (v->bltCommand & BLIT_CLIPPING_ENABLED)
+        && ((x < v->bltClipLeft) || (x >= v->bltClipRight) || (y < v->bltClipLowY) || (y >= v->bltClipHighY));
+}
+
+static int
+blt_in_range(uint16_t p, uint32_t range)
+{
+    const int r = p >> 11;
+    const int g = (p >> 5) & 0x3f;
+    const int b = p & 0x1f;
+
+    return (r >= (int) ((range >> 11) & 0x1f)) && (r <= (int) ((range >> 27) & 0x1f)) && (g >= (int) ((range >> 5) & 0x3f))
+        && (g <= (int) ((range >> 21) & 0x3f)) && (b >= (int) (range & 0x1f)) && (b <= (int) ((range >> 16) & 0x1f));
+}
+
+/* A source pixel onto the destination's: one of the four raster operations, by whether each lies in its chroma range,
+   a raster operation the four results of source and destination bits 11, 10, 01 and 00. */
+static void
+blt_mix(const voodoo_t *v, uint8_t *fb, uint32_t at, uint16_t src)
+{
+    const uint16_t dst  = load16(fb, at);
+    const int      pass = (((v->bltCommand & BLIT_SRC_CHROMA) && blt_in_range(src, v->bltSrcChromaRange)) ? 2 : 0)
+        | (((v->bltCommand & BLIT_DST_CHROMA) && blt_in_range(dst, v->bltDstChromaRange)) ? 1 : 0);
+    const int rop = v->bltRop[pass];
+    uint16_t  out = 0;
+
+    for (int bit = 0; bit < 16; bit++)
+        out |= (uint16_t) (((rop >> ((((src >> bit) & 1) << 1) | ((dst >> bit) & 1))) & 1) << bit);
+    store16(fb, at, out);
+}
+
+static void
+blt_model_start(const voodoo_t *v, blt_model_t *m)
+{
+    const int size_x = abs(v->bltSizeX);
+    const int size_y = abs(v->bltSizeY);
+    const int x_dir  = (v->bltSizeX > 0) ? 1 : -1;
+    const int y_dir  = (v->bltSizeY > 0) ? 1 : -1;
+
+    switch (v->bltCommand & BLIT_COMMAND_MASK) {
+        case BLIT_COMMAND_SCREEN_TO_SCREEN: /* size + 1 pixels each way, each reading what those before it wrote */
+            for (int y = 0; y <= size_y; y++)
+                for (int x = 0; x <= size_x; x++) {
+                    const int dx = v->bltDstX + x * x_dir;
+                    const int dy = (v->bltDstY & 0x7ff) + y * y_dir;
+
+                    if (!blt_clipped(v, dx, dy))
+                        blt_mix(v, m->fb, blt_at(v, 1, dx, dy),
+                                load16(m->fb, blt_at(v, 0, v->bltSrcX + x * x_dir, (v->bltSrcY & 0x7ff) + y * y_dir)));
+                }
+            break;
+        case BLIT_COMMAND_CPU_TO_SCREEN:
+            m->launched = 1;
+            break;
+        case BLIT_COMMAND_RECT_FILL: /* size + 1 rows of size pixels, of the foreground */
+            for (int y = 0; y <= size_y; y++)
+                for (int x = 0; x < size_x; x++) {
+                    const int dx = v->bltDstX + x * x_dir;
+                    const int dy = (v->bltDstY & 0x7ff) + y * y_dir;
+
+                    if (!blt_clipped(v, dx, dy))
+                        store16(m->fb, blt_at(v, 1, dx, dy), v->bltColorFg);
+                }
+            break;
+        case BLIT_COMMAND_SGRAM_FILL: /* whole pages of 4096 bytes from page Y, size + 1 of them */
+            for (int y = 0; y <= (v->bltSizeY & 0x3ff); y++)
+                for (uint32_t x = 0; x < 4096; x += 2)
+                    store16(m->fb, (uint32_t) ((v->bltDstY & 0x3ff) + y) * 4096 + x, v->bltColorFg);
+            break;
+        default:
+            break;
+    }
+}
+
+/* A word of a CPU-to-screen blit: 32 pixels of a bit each from bit 0, the foreground where set, two of 16 bits, or one
+   of 24 in the order the command names, truncated to RGB565 or dithered into it by the destination's column and row.
+   A row takes pixels up to its size, counted from 0; the word that passes it ends the row, and its other bits are
+   lost. A size below 0 takes none. */
+static void
+blt_model_data(const voodoo_t *v, blt_model_t *m, uint32_t data)
+{
+    const uint32_t format = v->bltCommand & BLIT_SRC_FORMAT;
+    const int      swap   = ((v->bltCommand & BLIT_SRC_RGB_FORMAT) == BLIT_SRC_RGB_ABGR)
+        || ((v->bltCommand & BLIT_SRC_RGB_FORMAT) == BLIT_SRC_RGB_BGRA);
+    int bits = 32;
+
+    if ((v->bltCommand & BLIT_COMMAND_MASK) != BLIT_COMMAND_CPU_TO_SCREEN)
+        return;
+    if (m->launched) {
+        m->dst_x    = v->bltDstX;
+        m->dst_y    = v->bltDstY;
+        m->cur_x    = 0;
+        m->size_x   = v->bltSizeX;
+        m->size_y   = v->bltSizeY;
+        m->x_dir    = (v->bltSizeX > 0) ? 1 : -1;
+        m->y_dir    = (v->bltSizeY > 0) ? 1 : -1;
+        m->launched = 0;
+    }
+    while (bits && (m->cur_x <= m->size_x)) {
+        const int x   = m->dst_x + m->cur_x * m->x_dir;
+        uint16_t  src = 0;
+
+        if ((format == BLIT_SRC_1BPP) || (format == BLIT_SRC_1BPP_BYTE_PACKED)) {
+            src = (data & 1) ? v->bltColorFg : v->bltColorBg;
+            data >>= 1;
+            bits--;
+        } else if (format == BLIT_SRC_16BPP) {
+            src = swap ? (uint16_t) (((data & 0xf800) >> 11) | (data & 0x07c0) | ((data & 0x0038) << 11)) : (uint16_t) data;
+            data >>= 16;
+            bits -= 16;
+        } else if (format <= BLIT_SRC_24BPP_DITHER_4X4) {
+            const int at = ((v->bltCommand & BLIT_SRC_RGB_FORMAT) >= BLIT_SRC_RGB_RGBA) ? 8 : 0; /* past the alpha */
+            int       r  = (int) ((data >> (at + (swap ? 0 : 16))) & 0xff);
+            int       g  = (int) ((data >> (at + 8)) & 0xff);
+            int       b  = (int) ((data >> (at + (swap ? 16 : 0))) & 0xff);
+
+            if (format == BLIT_SRC_24BPP_DITHER_2X2) {
+                r = dither_rb2x2[r][m->dst_y & 1][x & 1];
+                g = dither_g2x2[g][m->dst_y & 1][x & 1];
+                b = dither_rb2x2[b][m->dst_y & 1][x & 1];
+            } else if (format == BLIT_SRC_24BPP_DITHER_4X4) {
+                r = dither_rb[r][m->dst_y & 3][x & 3];
+                g = dither_g[g][m->dst_y & 3][x & 3];
+                b = dither_rb[b][m->dst_y & 3][x & 3];
+            }
+            src  = (uint16_t) ((b >> 3) | ((g & 0xfc) << 3) | ((r & 0xf8) << 8));
+            bits = 0;
+        }
+        if (!blt_clipped(v, x, m->dst_y))
+            blt_mix(v, m->fb, blt_base(v, 1) + (uint32_t) (m->dst_y * blt_stride(v, 1)) + (uint32_t) (x * 2), src);
+        m->cur_x++;
+    }
+    if (m->cur_x > m->size_x) {
+        m->size_y--;
+        if (m->size_y >= 0) {
+            m->cur_x = 0;
+            m->dst_y += m->y_dir;
+        }
+    }
+}
+
+/* Registers of the 2D engine taken at random, as the register writes store them, for blits of a few dozen pixels. */
+static void
+blt_case(voodoo_t *v, uint32_t *seed)
+{
+    const uint32_t used = BLIT_COMMAND_MASK | BLIT_SRC_FORMAT | BLIT_SRC_RGB_FORMAT | BLIT_SRC_CHROMA | BLIT_DST_CHROMA
+        | BLTCMD_SRC_TILED | BLTCMD_DST_TILED | BLIT_CLIPPING_ENABLED;
+    const uint32_t sizes = lfb_random(seed);
+    uint32_t       val;
+
+    v->bltCommand     = lfb_random(seed) & used & ~4u; /* the four commands */
+    v->bltSrcBaseAddr = lfb_random(seed) & 0x3fffff;
+    v->bltDstBaseAddr = lfb_random(seed) & 0x3fffff;
+    v->bltSrcXYStride = (int) (lfb_random(seed) & 0xfff);
+    v->bltDstXYStride = (int) (lfb_random(seed) & 0xfff);
+    v->bltSrcX        = (int) (lfb_random(seed) & 0x7ff);
+    v->bltSrcY        = (int) (lfb_random(seed) & 0x7ff);
+    v->bltDstX        = (int) (lfb_random(seed) & 0x7ff);
+    v->bltDstY        = (int) (lfb_random(seed) & 0x7ff);
+    v->bltSizeX       = (int) (sizes % 81) - 40;
+    v->bltSizeY       = (int) ((sizes >> 8) % 25) - 12;
+    if ((v->bltCommand & BLIT_COMMAND_MASK) == BLIT_COMMAND_SGRAM_FILL)
+        v->bltSizeY &= 3;
+    for (int i = 0; i < 4; i++)
+        v->bltRop[i] = (int) (lfb_random(seed) & 0xf);
+    v->bltColorFg   = (uint16_t) lfb_random(seed);
+    v->bltColorBg   = (uint16_t) lfb_random(seed);
+    v->bltClipLeft  = v->bltDstX - (int) (lfb_random(seed) % 48);
+    v->bltClipRight = v->bltDstX + (int) (lfb_random(seed) % 48);
+    v->bltClipLowY  = (v->bltDstY & 0x7ff) - (int) (lfb_random(seed) % 16);
+    v->bltClipHighY = (v->bltDstY & 0x7ff) + (int) (lfb_random(seed) % 16);
+    /* the ranges as the two registers hold them, a channel's low bound mostly below its high one */
+    val                  = lfb_random(seed);
+    v->bltSrcChromaRange = (lfb_random(seed) & 1) ? val : ((val & 0x0000ffff) | 0xffff0000u);
+    val                  = lfb_random(seed);
+    v->bltDstChromaRange = (lfb_random(seed) & 1) ? val : ((val & 0x0000ffff) | 0xffff0000u);
+    v->bltSrcChromaMinB  = (int) (v->bltSrcChromaRange & 0x1f);
+    v->bltSrcChromaMinG  = (int) ((v->bltSrcChromaRange >> 5) & 0x3f);
+    v->bltSrcChromaMinR  = (int) ((v->bltSrcChromaRange >> 11) & 0x1f);
+    v->bltSrcChromaMaxB  = (int) ((v->bltSrcChromaRange >> 16) & 0x1f);
+    v->bltSrcChromaMaxG  = (int) ((v->bltSrcChromaRange >> 21) & 0x3f);
+    v->bltSrcChromaMaxR  = (int) ((v->bltSrcChromaRange >> 27) & 0x1f);
+    v->bltDstChromaMinB  = (int) (v->bltDstChromaRange & 0x1f);
+    v->bltDstChromaMinG  = (int) ((v->bltDstChromaRange >> 5) & 0x3f);
+    v->bltDstChromaMinR  = (int) ((v->bltDstChromaRange >> 11) & 0x1f);
+    v->bltDstChromaMaxB  = (int) ((v->bltDstChromaRange >> 16) & 0x1f);
+    v->bltDstChromaMaxG  = (int) ((v->bltDstChromaRange >> 21) & 0x3f);
+    v->bltDstChromaMaxR  = (int) ((v->bltDstChromaRange >> 27) & 0x1f);
+}
+
+/* The Voodoo2's blits leave video memory as the model's rules do, in every byte, over registers and data taken at
+   random: a launch, then for a CPU-to-screen blit words enough for a few rows. */
+static void
+check_v2_blits(voodoo_t *voodoo)
+{
+    uint8_t    *before   = malloc(FB_SIZE);
+    uint32_t    seed     = 0x9e3779b9;
+    int         reported = 0;
+    blt_model_t model;
+
+    for (uint32_t i = 0; i < FB_SIZE; i += 4) {
+        const uint32_t v = lfb_random(&seed);
+
+        memcpy(before + i, &v, 4);
+    }
+    memset(&model, 0, sizeof(model));
+    model.fb = reference;
+    for (int n = 0; (n < 3000) && (reported < 4); n++) {
+        const int words = (int) (lfb_random(&seed) % 40);
+        uint32_t  at    = 0;
+
+        blt_case(voodoo, &seed);
+        memcpy(voodoo->fb_mem, before, FB_SIZE);
+        memcpy(reference, before, FB_SIZE);
+        voodoo_v2_blit_start(voodoo);
+        blt_model_start(voodoo, &model);
+        for (int i = 0; i < words; i++) {
+            const uint32_t data = lfb_random(&seed);
+
+            voodoo_v2_blit_data(voodoo, data);
+            blt_model_data(voodoo, &model, data);
+        }
+        if (!memcmp(reference, voodoo->fb_mem, FB_SIZE))
+            continue;
+        while (reference[at] == voodoo->fb_mem[at])
+            at++;
+        at &= ~1u;
+        fprintf(stderr,
+                "v2 blit, case %d: %04x at %06x, the model's %04x, was %04x; command %08x src %d,%d dst %d,%d size %d,%d rops "
+                "%x %x %x %x, %d words\n",
+                n, load16(voodoo->fb_mem, at), at, load16(reference, at), load16(before, at), voodoo->bltCommand, voodoo->bltSrcX,
+                voodoo->bltSrcY, voodoo->bltDstX, voodoo->bltDstY, voodoo->bltSizeX, voodoo->bltSizeY, voodoo->bltRop[0],
+                voodoo->bltRop[1], voodoo->bltRop[2], voodoo->bltRop[3], words);
+        failures++;
+        reported++;
+    }
+    free(before);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1217,6 +1499,7 @@ main(int argc, char **argv)
     check_lfb_constant_fog(voodoo, g);
     check_lfb_depth_pair_colour(voodoo, g);
     check_lfb_pipeline(voodoo, g);
+    check_v2_blits(voodoo);
 
     if (host)
         check_show_starts(voodoo, g, !strcmp(backend, "vulkan"));
