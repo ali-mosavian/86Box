@@ -242,8 +242,11 @@ typedef struct mach64_2d_batch_t {
     gfx3d_blit_rect_t rects[MACH64_2D_RECTS];
     unsigned int      count;
     int               line;         /* a line's pixels, not a rectangle's pieces */
+    int               walk_line;    /* the line drawn as gfx3d walks it, at its first pixel: of a fixed S, no outline */
     int               stage_values; /* S is host data, staged */
+    int               source_bits;  /* S is the staged mono bits, a mono source's */
     int               stage_bits;   /* the mono bit is staged: host data's, or the mono pattern's */
+    int               places;       /* the blit reads the source's place: the blit source, its bits or the boundary */
     uint32_t          bias;         /* a staged S under a boundary: its index less the column in video memory */
     unsigned int      staged;
     uint32_t          values[MACH64_2D_STAGED];
@@ -592,6 +595,7 @@ typedef struct mach64_t {
         int skip_byte;
         int row_ended;     /* for HOST_BYTE_ALIGN */
         int      row_staged;    /* host pixels of the row staged, drawn once it is whole */
+        int      row_base;      /* where the row's are staged */
     } accel;
 
     fifo_entry_t fifo[FIFO_SIZE];
@@ -921,6 +925,13 @@ void     mach64_accel_host_data_cut(mach64_t *mach64, uint32_t addr);
 void     mach64_reset_engine(mach64_t *mach64);
 int      mach64_pix_bits(int size);
 
+/* A field of bits bits, sign-extended. */
+static inline int
+mach64_sext(uint32_t v, int bits)
+{
+    return (int) (v << (32 - bits)) >> (32 - bits);
+}
+
 /* vid_ati_mach64_2d_blit.c: the 2D engine's operations as gfx3d blits. mach64_2d_begin makes the blit of the operation
    started, of a line's pixels or a rectangle's pieces; mach64_2d_rect adds a rectangle of pixels at column u and row
    v of the source and the boundary, reading what is staged from staged_at on, and draws a full batch;
@@ -932,6 +943,7 @@ int  mach64_2d_room(const mach64_t *mach64, unsigned int staged);
 void mach64_2d_stage(mach64_t *mach64, unsigned int at, uint32_t value, int bit);
 void mach64_2d_rect(mach64_t *mach64, int left, int top, int right, int bottom, int u, int v, int staged_at);
 void mach64_2d_flush(mach64_t *mach64);
+void mach64_2d_line(mach64_t *mach64);
 
 /* The command FIFO (vid_ati_mach64_fifo.c). */
 void     mach64_queue(mach64_t *mach64, uint32_t addr, uint32_t val, uint32_t type);
@@ -981,6 +993,7 @@ uint32_t         mach64_gfx3d_triangle(mach64_gfx3d_t *g, const gfx3d_state_t *s
 /* Draws the 3D Rage's scan lines, spans of a span state, in video memory on return, carry its X error diffusion's. */
 /* the 2D engine's blits, as the triangles are drawn */
 void mach64_gfx3d_blit(mach64_gfx3d_t *g, const gfx3d_blit_t *op);
+void mach64_gfx3d_blit_line(mach64_gfx3d_t *g, const gfx3d_blit_t *op, const gfx3d_line_walk_t *walk);
 void mach64_gfx3d_spans(mach64_gfx3d_t *g, const gfx3d_state_t *st, const gfx3d_fixed_span_t *spans, unsigned int count,
                         gfx3d_dither_carry_t *carry);
 /* Before a triangle's state is made: the copies of its AGP textures start anew. */

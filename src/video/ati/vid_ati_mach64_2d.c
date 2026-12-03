@@ -534,12 +534,6 @@ mach64_reset_engine(mach64_t *mach64)
 /* DP_*_PIX_WIDTH: 0 mono, 1 4 bpp, 2 8 bpp, 3 15 bpp, 4 16 bpp, 6 32 bpp (RRG 3-39). */
 static const int mach64_width[8] = { WIDTH_1BIT, WIDTH_4BIT, 0, 1, 1, 2, 2, 0 };
 
-static inline int
-mach64_sext(uint32_t v, int bits)
-{
-    return (int) (v << (32 - bits)) >> (32 - bits);
-}
-
 /* The bits one pixel of this width takes. */
 int
 mach64_pix_bits(int size)
@@ -865,6 +859,7 @@ static void
 mach64_rect_pieces(mach64_t *mach64, int n, int staged)
 {
     const int linear   = !!(mach64->src_cntl & SRC_LINEAR_EN);
+    const int wraps    = !linear && mach64->batch2d->places; /* where nothing reads the source, it wraps unseen */
     const int xinc     = mach64->accel.xinc;
     const int y        = mach64->accel.dst_y_start + mach64->accel.dst_y;
     const int row_left = (xinc > 0) ? mach64->accel.dst_x_start : (mach64->accel.dst_x_start - mach64->accel.dst_width + 1);
@@ -876,7 +871,7 @@ mach64_rect_pieces(mach64_t *mach64, int n, int staged)
         int       u;
         int       at = 0;
 
-        if (!linear && (mach64->accel.src_x_count < run))
+        if (wraps && (mach64->accel.src_x_count < run))
             run = (mach64->accel.src_x_count > 0) ? mach64->accel.src_x_count : 1;
         left = (xinc > 0) ? first : (first - run + 1);
         if (linear) /* counting up as the destination walks either way */
@@ -884,7 +879,7 @@ mach64_rect_pieces(mach64_t *mach64, int n, int staged)
         else
             u = mach64->accel.src_x_start + mach64->accel.src_x + (left - first);
         if (staged)
-            at = left - row_left;
+            at = mach64->accel.row_base + left - row_left;
         else if (mach64->batch2d->stage_bits) {
             if (!mach64_2d_room(mach64, (unsigned int) run))
                 mach64_2d_flush(mach64);
@@ -898,7 +893,7 @@ mach64_rect_pieces(mach64_t *mach64, int n, int staged)
         n -= run;
         if (linear)
             mach64->accel.src_x += run;
-        else {
+        else if (wraps) {
             mach64->accel.src_x += run * xinc;
             mach64->accel.src_x_count -= run;
             if (mach64->accel.src_x_count <= 0)
@@ -980,10 +975,12 @@ mach64_rect_block(mach64_t *mach64)
     int       first;
     int       last;
 
-    if ((mach64->src_cntl & SRC_LINEAR_EN) || (mach64->accel.x_count != width) || (mach64->accel.src_width1 < width)
-        || (mach64->accel.src_x_count < width) || mach64->batch2d->stage_bits)
+    if (mach64->batch2d->places
+        && ((mach64->src_cntl & SRC_LINEAR_EN) || (mach64->accel.src_width1 < width) || (mach64->accel.src_x_count < width)))
         return 0;
-    if ((mach64->src_cntl & SRC_PATT_EN) && (mach64->accel.src_y_count < rows))
+    if ((mach64->accel.x_count != width) || mach64->batch2d->stage_bits)
+        return 0;
+    if (mach64->batch2d->places && (mach64->src_cntl & SRC_PATT_EN) && (mach64->accel.src_y_count < rows))
         rows = (mach64->accel.src_y_count > 0) ? mach64->accel.src_y_count : 1;
     left  = (mach64->accel.xinc > 0) ? mach64->accel.dst_x_start : (mach64->accel.dst_x_start - width + 1);
     first = mach64->accel.dst_y_start + mach64->accel.dst_y;
@@ -1020,16 +1017,23 @@ mach64_rect_host(mach64_t *mach64, uint32_t host)
     const int y   = mach64->accel.dst_y_start + mach64->accel.dst_y;
     int       bit = 0;
 
+    if (!m) { /* rows staged one after another, drawn together as the staging fills or the operation ends */
+        if (!mach64_2d_room(mach64, (unsigned int) mach64->accel.dst_width))
+            mach64_2d_flush(mach64);
+        mach64->accel.row_base = (int) mach64->batch2d->staged;
+    }
     if (mach64->accel.source_mix == MONO_SRC_HOST)
         bit = host & 1;
     else if (mach64->accel.source_mix == MONO_SRC_PAT)
         bit = mach64_pattern_bit(mach64, x, y);
-    mach64_2d_stage(mach64, (unsigned int) ((mach64->accel.xinc > 0) ? m : (mach64->accel.dst_width - 1 - m)), host, bit);
+    mach64_2d_stage(mach64, (unsigned int) (mach64->accel.row_base + ((mach64->accel.xinc > 0) ? m : (mach64->accel.dst_width - 1 - m))),
+                    host, bit);
     if (mach64->accel.row_staged < mach64->accel.dst_width)
         return;
     mach64_rect_pieces(mach64, mach64->accel.x_count, 1);
-    mach64_2d_flush(mach64);
     mach64_rect_row_end(mach64);
+    if (!mach64->accel.busy)
+        mach64_2d_flush(mach64);
 }
 
 /* One pixel of a Bresenham line, a rectangle of its own. There is no 24 bpp line: "the line draw engine does not
@@ -1054,7 +1058,10 @@ mach64_line_pixel(mach64_t *mach64, uint32_t host)
     if ((mach64->accel.x_count == 1) && !(mach64->dst_cntl & DST_LAST_PEL))
         draw = 0;
 
-    if (draw) {
+    if (mach64->batch2d->walk_line) { /* the whole line at its first pixel, the walk stepped on for where it ends */
+        if (mach64->accel.x_count == (int) (mach64->dst_bres_lnth & 0x7fff))
+            mach64_2d_line(mach64);
+    } else if (draw) {
         int          bit = 0;
         unsigned int at;
 
