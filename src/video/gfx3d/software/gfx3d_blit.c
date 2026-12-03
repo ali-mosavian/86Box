@@ -1352,7 +1352,7 @@ grow_residual(span_t *span, const blit_t *b, const gfx3d_blit_rect_t *r, uint32_
         return;
     if (texel_range(&res->x, 0, (uint32_t) x0 - (uint32_t) r->left, (uint32_t) (x1 - 1) - (uint32_t) r->left, &u0, &u1)
         && texel_range(&res->y, 0, (uint32_t) y0 - (uint32_t) r->top, (uint32_t) (y1 - 1) - (uint32_t) r->top, &v0, &v1)) {
-        box_bytes(&res->surface.buffer, 1, u0, v0, u1, v1, &first, &last);
+        box_bytes(&res->surface.buffer, 2, u0, v0, u1, v1, &first, &last);
         grow(span, &res->surface, 0, first, last, size);
     } else
         grow(span, &res->surface, 1, 0, 0, size);

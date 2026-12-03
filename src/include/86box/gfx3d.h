@@ -1044,12 +1044,12 @@ typedef enum gfx3d_alpha_mask_t {
 } gfx3d_alpha_mask_t;
 
 /* A residual added to a surface's colour, as the ATI Rage XL's IDCT adds its decoded blocks to the scaled prediction:
-   at pixel i, j of a rectangle, the signed byte at texel (u, v) of surface, u at the x step from 0 at i and v at the y
+   at pixel i, j of a rectangle, the signed 16-bit value, little endian, at texel (u, v) of surface, u at the x step from 0 at i and v at the y
    step from 0 at j, added to each of S's colour channels (Y, U and V into 4:2:2) and held to 0 to 255, before the
    blend. Only a surface that converts takes it. */
 typedef struct gfx3d_blit_residual_t {
     int             enable;
-    gfx3d_surface_t surface; /* a byte a texel, its format unread */
+    gfx3d_surface_t surface; /* two bytes a texel, its format unread */
     gfx3d_step_t    x;       /* a copy is 0, 1, 1, INT32_MAX */
     gfx3d_step_t    y;
 } gfx3d_blit_residual_t;

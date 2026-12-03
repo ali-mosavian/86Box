@@ -170,7 +170,7 @@ residual_added(const blit_t *b, uint32_t i, uint32_t j, uint32_t c)
     const gfx3d_blit_residual_t *res = &b->op->source.residual;
     const int                    u   = texel_at(&res->x, 0, i);
     const int                    v   = texel_at(&res->y, 0, j);
-    const int32_t                d   = (int8_t) read_pixel(b->res_mem, res->surface.wrap, gfx3d_address(&res->surface.buffer, u, v, 1), 1);
+    const int32_t                d   = (int16_t) read_pixel(b->res_mem, res->surface.wrap, gfx3d_address(&res->surface.buffer, u, v, 2), 2);
 
     for (unsigned int sh = 0; sh < 24; sh += 8) {
         const int32_t x = (int32_t) ((c >> sh) & 0xff) + d;

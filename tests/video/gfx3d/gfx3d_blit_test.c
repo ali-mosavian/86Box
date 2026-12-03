@@ -1353,8 +1353,8 @@ ref_residual(const gfx3d_blit_t *op, int64_t i, int64_t j, uint32_t c)
     const gfx3d_blit_residual_t *res = &op->source.residual;
     const int                    u   = ref_texel(&res->x, 0, i);
     const int                    v   = ref_texel(&res->y, 0, j);
-    const int64_t                d   = (int8_t) ref_load(1, ref_res_mem, ref_res_view, res->surface.wrap,
-                                                         ref_address(&res->surface.buffer, u, v, 1), 1);
+    const int64_t                d   = (int16_t) ref_load(1, ref_res_mem, ref_res_view, res->surface.wrap,
+                                                          ref_address(&res->surface.buffer, u, v, 2), 2);
     uint32_t                     out = c & 0xff000000;
 
     for (int sh = 0; sh < 24; sh += 8)
@@ -4150,7 +4150,7 @@ test_residual(void)
         op.source.convert         = (i % 7) ? ((op.source.convert == GFX3D_CONVERT_BYTES) ? GFX3D_CONVERT_CHANNELS : op.source.convert)
                                             : GFX3D_CONVERT_BYTES;
         op.source.residual.enable = 1;
-        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (next() % 4) ? 0 : (int) (1 + next() % 2)); /* a byte a texel */
+        place(&op.source.residual.surface, GFX3D_FMT_RGB565, (next() % 4) ? 0 : (int) (1 + next() % 2)); /* two bytes a texel */
         if ((i % 5) == 0) { /* the source in memory of its own, the residual in the memory drawn to */
             op.source.surface.buffer.offset %= OTHER / 2;
             op.source.surface.buffer.memory = &other_mem;
@@ -4174,12 +4174,12 @@ test_residual(void)
     for (int n = 0; n < 1000; n++) {
         const int      yuv = n % 2;
         uint32_t       t[8];
-        int8_t         resid[8];
+        int16_t        resid[8];
         gfx3d_blit_rect_t row = { 0, 0, 8, 1, 0, 0, 0, 0 };
 
         for (int k = 0; k < 8; k++) {
             t[k]     = next();
-            resid[k] = (int8_t) next();
+            resid[k] = (int16_t) range(-400, 400); /* an inter IDCT's, -256 to 255, and past it */
         }
         memcpy(vram, t, sizeof(t));
         memcpy(vram + 128, resid, sizeof(resid));
@@ -4715,7 +4715,7 @@ test_footprint(void)
         random_stretch(&op, rgb_formats[next() % RGB_FORMATS]);
         op.source.convert         = GFX3D_CONVERT_CHANNELS;
         op.source.residual.enable = 1;
-        place(&op.source.residual.surface, GFX3D_FMT_RGB332, (int) (next() % 3));
+        place(&op.source.residual.surface, GFX3D_FMT_RGB565, (int) (next() % 3)); /* two bytes a texel */
         if (next() % 2) {
             random_step(&op.source.residual.x);
             random_step(&op.source.residual.y);
@@ -6181,7 +6181,8 @@ test_reset(void)
     /* K before the blend, and each of the blend's products rounded */
     CHECK(!op.source.key_after_blend && (op.blend.arithmetic == GFX3D_BLEND_TERMS));
     /* no residual, its steps copies */
-    CHECK(!op.source.residual.enable && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
+    CHECK(!op.source.residual.enable && !op.source.residual.surface.buffer.memory && !op.source.residual.surface.buffer.offset
+          && !op.source.residual.surface.buffer.pitch && (op.source.residual.x.step == 1) && (op.source.residual.y.denominator == 1)
           && (op.source.residual.x.limit == INT32_MAX));
     /* nothing reduced, no carry */
     CHECK(!op.reduce.dither && !op.reduce.diffuse && !op.reduce.round && !op.reduce.red_max && !op.carry);
