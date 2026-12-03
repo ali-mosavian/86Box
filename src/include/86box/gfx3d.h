@@ -1505,11 +1505,14 @@ extern gfx3d_transfers_t gfx3d_transfers(const gfx3d_renderer_t *renderer);
 typedef enum gfx3d_cursor_kind_t {
     GFX3D_CURSOR_PREMULTIPLIED, /* ARGB8888: each channel c + d * (255 - a) / 255, rounding down, held to 255 */
     GFX3D_CURSOR_MASKED,        /* A1R5G5B5: a set alpha bit stores the colour, each channel v * 255 / 31 rounded down */
-    GFX3D_CURSOR_AND_XOR        /* AND and XOR bits: AND 0 stores colors[XOR], AND 1 keeps d (XOR 0) or inverts it */
+    GFX3D_CURSOR_AND_XOR,       /* AND and XOR bits: AND 0 stores colors[XOR], AND 1 keeps d (XOR 0) or inverts it */
+    GFX3D_CURSOR_PAIRS          /* 2 bits a pixel, AND the high and XOR the low, as AND_XOR takes them */
 } gfx3d_cursor_kind_t;
 
 /* A cursor of width x height pixels at screen pixel (x, y), its rows in buffer: pixels of its kind; AND_XOR rows of
-   width AND bits then width XOR bits, each byte's bit 7 first. Pixel (i, j) covers screen pixel (x + i, y + j). */
+   width AND bits then width XOR bits, each byte's bit 7 first; PAIRS rows of 2 bits a pixel, four to a byte from its
+   bit 0 up, or with nibbles two to a byte in its low nibble (the ATI Mach64's packed 4 bpp). Pixel (i, j) covers
+   screen pixel (x + i, y + j). */
 typedef struct gfx3d_cursor_t {
     gfx3d_cursor_kind_t kind;
     int                 x, y;
@@ -1518,6 +1521,7 @@ typedef struct gfx3d_cursor_t {
     uint32_t            colors[2];    /* AND_XOR, XRGB8888 */
     int                 inverts;      /* MASKED: a clear alpha bit with a colour not 0 XORs the colour onto d */
     int                 widen_repeat; /* MASKED: each channel (v << 3) | (v >> 2), its top bits repeated below it */
+    int                 nibbles;      /* PAIRS */
 } gfx3d_cursor_t;
 
 /* Video controls of a 4:2:2 overlay ahead of its matrix, in 4096ths: Y' = (Y - 16) * contrast / 4096 +

@@ -46,6 +46,7 @@ cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, u
     unsigned int   bit;
     uint32_t       and_bit;
     uint32_t       xor_bit;
+    unsigned int   per;
 
     switch (c->kind) {
         case GFX3D_CURSOR_PREMULTIPLIED:
@@ -63,15 +64,22 @@ cursor_pixel(const gfx3d_memory_t *mem, const gfx3d_cursor_t *c, int i, int j, u
             if (v & 0x8000)
                 return (d & 0xff000000) | out;
             return (c->inverts && (v & 0x7fff)) ? (d ^ out) : d;
+        case GFX3D_CURSOR_PAIRS: /* AND the high bit, XOR the low */
+            per     = c->nibbles ? 2 : 4;
+            v       = (gfx3d_read_mem(mem, row + (uint32_t) i / per, 1) >> (2 * ((unsigned int) i % per))) & 3;
+            and_bit = v >> 1;
+            xor_bit = v & 1;
+            break;
         default:
             bit     = (unsigned int) i;
             and_bit = (gfx3d_read_mem(mem, row + bit / 8, 1) >> (7 - bit % 8)) & 1;
             bit += c->width;
             xor_bit = (gfx3d_read_mem(mem, row + bit / 8, 1) >> (7 - bit % 8)) & 1;
-            if (!and_bit)
-                return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
-            return xor_bit ? (d ^ 0xffffff) : d;
+            break;
     }
+    if (!and_bit)
+        return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
+    return xor_bit ? (d ^ 0xffffff) : d;
 }
 
 void

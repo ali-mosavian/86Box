@@ -7799,13 +7799,19 @@ ref_cursor_pixel(const gfx3d_cursor_t *c, int i, int j, uint32_t d)
             if (v & 0x8000)
                 return (d & 0xff000000) | out;
             return (c->inverts && (v & 0x7fff)) ? (d ^ out) : d;
+        case GFX3D_CURSOR_PAIRS: /* the pixel's 2 bits from the byte's low end, AND the high one */
+            v       = (scan_load(row + (uint32_t) i / (c->nibbles ? 2 : 4), 1) >> (2 * (i % (c->nibbles ? 2 : 4)))) & 3;
+            and_bit = (int) (v >> 1);
+            xor_bit = (int) (v & 1);
+            break;
         default:
             and_bit = (scan_load(row + (uint32_t) i / 8, 1) >> (7 - i % 8)) & 1;
             xor_bit = (scan_load(row + (c->width + (uint32_t) i) / 8, 1) >> (7 - (c->width + (uint32_t) i) % 8)) & 1;
-            if (!and_bit)
-                return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
-            return xor_bit ? (d ^ 0xffffff) : d;
+            break;
     }
+    if (!and_bit)
+        return (d & 0xff000000) | (c->colors[xor_bit] & 0xffffff);
+    return xor_bit ? (d ^ 0xffffff) : d;
 }
 
 static void
@@ -7825,14 +7831,25 @@ test_compose_cursor(void)
         memset(&c, 0, sizeof(c));
         for (size_t i = 0; i < SCAN; i++)
             scan[i] = (uint8_t) scan_next();
-        c.kind          = (gfx3d_cursor_kind_t) (n % 3);
+        c.kind          = (gfx3d_cursor_kind_t) (n % 4);
         c.inverts       = scan_next() % 2;
         c.widen_repeat  = scan_next() % 2;
+        c.nibbles       = (c.kind == GFX3D_CURSOR_PAIRS) && (scan_next() % 2);
         c.width         = sizes[scan_next() % 2];
         c.height        = sizes[scan_next() % 2];
         c.x             = scan_range(-70, 150);
         c.y             = scan_range(-70, 100);
-        c.buffer.pitch  = (c.kind == GFX3D_CURSOR_AND_XOR) ? (c.width / 4) : (c.width * ((c.kind == GFX3D_CURSOR_MASKED) ? 2 : 4));
+        switch (c.kind) {
+            case GFX3D_CURSOR_AND_XOR:
+                c.buffer.pitch = c.width / 4;
+                break;
+            case GFX3D_CURSOR_PAIRS:
+                c.buffer.pitch = c.width / (c.nibbles ? 2 : 4);
+                break;
+            default:
+                c.buffer.pitch = c.width * ((c.kind == GFX3D_CURSOR_MASKED) ? 2 : 4);
+                break;
+        }
         c.buffer.offset = (uint32_t) scan_range(0, SCAN - 64 * 256);
         c.colors[0]     = scan_next();
         c.colors[1]     = scan_next();
@@ -7891,6 +7908,42 @@ test_cursor_inverts_and_repeats(void)
         line[x] = 0x11111111;
     gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
     CHECK((line[3] == 0x11111111) && (line[5] == 0x118308f6));
+}
+
+/* The ATI Mach64's 2 bpp cursor, by its codes: 0 and 1 its two colours, 2 the screen, 3 the screen inverted, four to a
+   byte from bit 0 up, or in a byte's low nibble in its packed 4 bpp mode. */
+static void
+test_cursor_pairs(void)
+{
+    static const uint32_t colors[2] = { 0x00102030, 0x00405060 };
+    gfx3d_memory_t        scan_mem  = { scan, SCAN };
+    gfx3d_cursor_t        c;
+    uint32_t              line[8];
+
+    for (int nibbles = 0; nibbles < 2; nibbles++) {
+        memset(&c, 0, sizeof(c));
+        memset(scan, 0, 64);
+        if (nibbles) {
+            scan[0] = 0xf0 | (1 << 2) | 0; /* codes 0 and 1, the high nibble unread */
+            scan[1] = 0xf0 | (3 << 2) | 2; /* codes 2 and 3 */
+        } else
+            scan[0] = (3 << 6) | (2 << 4) | (1 << 2) | 0;
+        c.kind         = GFX3D_CURSOR_PAIRS;
+        c.nibbles      = nibbles;
+        c.width        = 4;
+        c.height       = 1;
+        c.buffer.pitch = nibbles ? 2 : 1;
+        c.colors[0]    = colors[0];
+        c.colors[1]    = colors[1];
+        for (int x = 0; x < 8; x++)
+            line[x] = 0x11abcdef;
+        gfx3d_compose_cursor(&scan_mem, &c, 0, line, 0, 8);
+        CHECK(line[0] == 0x11102030);
+        CHECK(line[1] == 0x11405060);
+        CHECK(line[2] == 0x11abcdef);
+        CHECK(line[3] == 0x11543210);
+        CHECK(line[4] == 0x11abcdef);
+    }
 }
 
 /* The texel an overlay's axis reads at distance i, as gfx3d.h steps a blit source. */
@@ -8081,6 +8134,7 @@ main(void)
     test_renderer_fill();
     test_compose_cursor();
     test_cursor_inverts_and_repeats();
+    test_cursor_pairs();
     test_compose_overlay();
     test_point();
     test_color_op_and_texel_offset();
